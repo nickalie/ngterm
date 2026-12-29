@@ -575,18 +575,18 @@ selection clipboard), `conformance/docs/rust-build.md`, `README.md` (modify)
 **Must have first:** Task 1
 **Size:** M
 
-- [ ] `\u{…}` in a list value: a letter digit counts 10 to 15. `skip_unicode_digits` copies the old fault of Ghostty,
+- [x] `\u{…}` in a list value: a letter digit counts 10 to 15. `skip_unicode_digits` copies the old fault of Ghostty,
   so it accepts values over U+10FFFF now. Correct its comment.
-- [ ] No change for #14879 (cut UTF-8 in `selection-word-chars`) and #14908 (output of a long `env` value): see Context,
+- [x] No change for #14879 (cut UTF-8 in `selection-word-chars`) and #14908 (output of a long `env` value): see Context,
   and ngterm prints no config.
-- [ ] `command` and `initial-command` with `direct:` or `shell:` and nothing after it give a "value required"
+- [x] `command` and `initial-command` with `direct:` or `shell:` and nothing after it give a "value required"
   diagnostic. The two keys have no check of their value now (`Kind::Opaque`).
-- [ ] The action `set_window_theme` with `config`, `system`, `light` or `dark` is known and has no effect, as the other
+- [x] The action `set_window_theme` with `config`, `system`, `light` or `dark` is known and has no effect, as the other
   actions of Ghostty's app. Another value gives a diagnostic. Today each use gives one.
-- [ ] `window-close-tab-focus` gets its row in `docs/ghostty-config-parity.md` (category 3), with the new counts.
+- [x] `window-close-tab-focus` gets its row in `docs/ghostty-config-parity.md` (category 3), with the new counts.
   `toggle_background_opacity` is no longer for macOS only.
-- [ ] Tests: the Zig cases; the count of diagnostics for each new value.
-- [ ] Checks: unit tests of `ngterm-core`, `tests/protocol/test_config_diagnostics.py`.
+- [x] Tests: the Zig cases; the count of diagnostics for each new value.
+- [x] Checks: unit tests of `ngterm-core`, `tests/protocol/test_config_diagnostics.py`.
 
 ### Task 15: Record the new pin in the docs
 

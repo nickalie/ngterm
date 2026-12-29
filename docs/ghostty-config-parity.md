@@ -13,7 +13,7 @@ diagnostics. The typed model (`GhosttyConfig`, `model.rs`) carries only a subset
 "ghostty config key not supported; ignored" arms of `GhosttyConfig::apply` (logged at debug level) and change nothing.
 A user who sets one gets Ghostty's default behavior, or ngterm's own behavior where ngterm owns the feature.
 
-146 keys are in that state. The list comes from the key table itself: each key in `known_keys()` was applied to a
+147 keys are in that state. The list comes from the key table itself: each key in `known_keys()` was applied to a
 default `GhosttyConfig`, and the keys the model refused were collected. Three more keys miss the model but are read
 elsewhere, so they are not listed: `keybind` (`binds.rs`), `config-file` (the loader's includes) and `command`
 (`ngterm-gpui` `session_host.rs`, a pane's default program).
@@ -45,7 +45,7 @@ this build, not to Linux.
 |---|---:|---|
 | honored by the GTK build | 49 | deferred work (the backlog item) |
 | macOS only | 31 | no Linux meaning; revisit with a macOS port |
-| Ghostty app-runtime keys the GTK build did not honor | 62 | not a parity gap; ngterm owns the UI they shape |
+| Ghostty app-runtime keys the GTK build did not honor | 63 | not a parity gap; ngterm owns the UI they shape |
 | not in the GTK build's Ghostty (new at the pin) | 3 | not a parity gap |
 | CLI only | 1 | no effect in a config file, in Ghostty too |
 
@@ -162,7 +162,7 @@ Ghostty's default when the key is unset (Option is Alt on the U.S. layouts only,
 | `quick-terminal-animation-duration` | the quick terminal's slide animation | macOS app ("only implemented on macOS") |
 | `quick-terminal-space-behavior` | the quick terminal across Spaces | macOS app |
 
-## 3. Ghostty app-runtime keys the GTK build did not honor (62)
+## 3. Ghostty app-runtime keys the GTK build did not honor (63)
 
 Ghostty's own GTK app runtime (or both of its runtimes) reads these keys. The GTK build ran the embedded runtime, and
 `agterm-gtk` did not read them, so setting them changed nothing there either. Several of them shape UI that ngterm
@@ -215,6 +215,7 @@ draws itself, after upstream: windows, titlebar, sidebar, splits, quick terminal
 | `window-subtitle` | a subtitle under the title | `apprt/gtk/class/window.zig` |
 | `window-show-tab-bar` | when the tab bar shows | `apprt/gtk/class/window.zig` |
 | `window-new-tab-position` | where a new tab goes | `apprt/gtk/class/window.zig` |
+| `window-close-tab-focus` | which neighbor gets the focus after the focused tab closes | Ghostty app runtimes (new after Ghostty 1.4.0, #14370); agterm owns the tabs |
 | `window-width` | the first window's width in cells | `Surface.zig` → `initial_size` action, which the GTK build dropped (`Other`) |
 | `window-height` | the first window's height in cells | as `window-width` |
 | `maximize` | start maximized | `apprt/gtk/class/window.zig` |

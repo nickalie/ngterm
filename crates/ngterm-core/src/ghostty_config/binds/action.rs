@@ -121,6 +121,16 @@ pub enum OpenConfig {
     NewWindow,
 }
 
+/// `WindowTheme`: the theme of Ghostty's windows; `config` goes back to `window-theme`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString, IntoStaticStr, EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum WindowTheme {
+    Config,
+    System,
+    Light,
+    Dark,
+}
+
 /// `CloseTabMode`: `this` (the default), `other` or `right`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString, IntoStaticStr, EnumIter)]
 #[strum(serialize_all = "snake_case")]
@@ -218,6 +228,7 @@ pub enum Action {
     ShowOnScreenKeyboard,
     OpenConfig(OpenConfig),
     ReloadConfig,
+    SetWindowTheme(WindowTheme),
     CloseSurface,
     CloseTab(CloseTabMode),
     CloseWindow,
@@ -321,6 +332,7 @@ impl Action {
             | Self::Unbind
             | Self::OpenConfig(_)
             | Self::ReloadConfig
+            | Self::SetWindowTheme(_)
             | Self::CloseAllWindows
             | Self::Quit
             | Self::ToggleQuickTerminal
@@ -428,6 +440,7 @@ impl Action {
             K::ResizeSplit => resize_split(param)?,
             K::Inspector => Self::Inspector(named(param)?),
             K::OpenConfig => Self::OpenConfig(named_or(param, OpenConfig::OsOpen)?),
+            K::SetWindowTheme => Self::SetWindowTheme(named(param)?),
             K::CloseTab => Self::CloseTab(named_or(param, CloseTabMode::This)?),
             K::Crash => Self::Crash(named(param)?),
             _ => return Err(BindError::InvalidAction),
@@ -465,6 +478,7 @@ impl Action {
             Self::ResizeSplit(direction, amount) => Some(format!("{},{amount}", <&str>::from(direction))),
             Self::Inspector(mode) => name(mode.into()),
             Self::OpenConfig(open) => name(open.into()),
+            Self::SetWindowTheme(theme) => name(theme.into()),
             Self::CloseTab(mode) => name(mode.into()),
             Self::Crash(thread) => name(thread.into()),
             _ => None,

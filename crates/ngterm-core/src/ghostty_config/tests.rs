@@ -434,6 +434,61 @@ fn quoted_theme_sides_decode_zig_string_escapes() {
     }
 }
 
+/// `CommaSplitter.zig`'s "splitter rejects oversized ... Unicode escape" tests, and the largest scalar value.
+#[test]
+fn a_list_value_refuses_a_unicode_escape_past_the_last_scalar_value() {
+    for escape in [r"\u{aaaaaa}", r"\u{AAAAAA}", r"\u{11ffff}", r"\u{11FFFF}"] {
+        for value in [format!("light:{escape},dark:y"), format!("light:\"{escape}\",dark:y")] {
+            assert_eq!(
+                validate::parse_theme(&value),
+                Err(ValueError::Other("error.IllegalEscape")),
+                "{value}"
+            );
+        }
+    }
+    for escape in [r"\u{10ffff}", r"\u{10FFFF}", r"\u{abcde}"] {
+        for value in [format!("light:{escape},dark:y"), format!("light:\"{escape}\",dark:y")] {
+            assert!(validate::parse_theme(&value).is_ok(), "{value}");
+        }
+    }
+}
+
+/// `command.zig`'s "parseCLI errors" test: a command must not be empty, with or without its prefix.
+#[test]
+fn a_command_needs_more_than_its_prefix() {
+    for key in ["command", "initial-command"] {
+        for value in [
+            None,
+            Some(" "),
+            Some("direct:"),
+            Some("shell:"),
+            Some(" direct: "),
+            Some("shell:  "),
+        ] {
+            assert_eq!(
+                validate::check(key, value),
+                Err("value required".to_owned()),
+                "{key} {value:?}"
+            );
+        }
+        for value in [
+            "echo hello",
+            "shell:echo hello",
+            " direct: echo hello",
+            "direct:echo   hello",
+            "direct",
+            "other:",
+            "direct :",
+        ] {
+            assert!(validate::check(key, Some(value)).is_ok(), "{key} {value:?}");
+        }
+        assert!(
+            validate::check(key, Some("")).is_ok(),
+            "{key}: an empty value resets it"
+        );
+    }
+}
+
 #[test]
 fn other_kinds_follow_their_parse() {
     assert_eq!(check_kind(kind("window-decoration"), None), Ok(()));
@@ -518,7 +573,6 @@ fn residual_differences_accept_any_value_of_an_opaque_key() {
     expected.extend([
         "background-blur",
         "clipboard-codepoint-map",
-        "command",
         "command-palette-entry",
         "font-codepoint-map",
         "font-style",
@@ -529,7 +583,6 @@ fn residual_differences_accept_any_value_of_an_opaque_key() {
         "font-variation-bold",
         "font-variation-bold-italic",
         "font-variation-italic",
-        "initial-command",
         "key-remap",
         "macos-icon-screen-color",
         "mouse-scroll-multiplier",
