@@ -127,6 +127,7 @@ async fn stream(actor: &Actor) -> ChannelPeer {
         [CatalogFrame::Hello(CatalogHello {
             version: 1,
             page_rows: Some(true),
+            activity: Some(true),
             ..CatalogHello::default()
         })]
     );

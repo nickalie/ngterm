@@ -22,6 +22,10 @@
 //!     desktop beside the phone rather than to it;
 //!   - an ask for an attached session is always accepted (the app shows it as a dialog when the session is on screen,
 //!     otherwise as a notification) and its answer echoes the request's `owner`, kept here;
+//!   - the hello lists the progress kinds: each pane's progress is a [`MobileEvent::PaneProgress`], cleared by the origin,
+//!     by its time or with the stream;
+//!   - the hello lists `appearance` and names the phone. The origin's look is kept, and reaches the app
+//!     ([`MobileEvent::SessionLook`]) only while the app's own setting takes it (`Presentations::use_look`);
 //!   - the hello lists the pick kinds, so a pick bound to an attached session (`pick --session`) is handed to the phone
 //!     that presents it, accepted as an ask is (the app shows it as a picker while the session is on screen) and
 //!     answered with its `owner`; and the held kinds, so a headless origin hands the phone what it held for the next
@@ -66,12 +70,13 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use ngterm_core::model::progress::ProgressState;
 use ngterm_core::model::{RemoteConnection, StatusKeystroke};
 use ngterm_core::pane_env::uuid_string;
 use ngterm_core::remote::client::{ClientEffect, PAGES_UNSUPPORTED, PresentationClient};
 use ngterm_core::remote::frames::{
-    Body, MAX_FRAME_BYTES, PresentationAgent, PresentationAskAnswer, PresentationOverlayChange, PresentationPageChange,
-    PresentationPane, PresentationPickAnswer, PresentationRespawns,
+    Body, MAX_FRAME_BYTES, PresentationAgent, PresentationAppearance, PresentationAskAnswer, PresentationOverlayChange,
+    PresentationPageChange, PresentationPane, PresentationPickAnswer, PresentationProgress, PresentationRespawns,
 };
 use ngterm_core::remote::hub::ENDED_KIND;
 use ngterm_core::remote::origin::OriginForm;
@@ -85,8 +90,9 @@ use uuid::Uuid;
 
 pub use self::picker::{PickRow, pick_rows};
 pub use self::records::{
-    AskReply, PickReply, PresentationRole, RemoteAsk, RemoteAskButton, RemoteAskChoice, RemoteAskChoices,
-    RemoteAskInput, RemoteHud, RemoteLayout, RemoteNotice, RemotePick, RemotePickItem, RemoteStatus, StreamState,
+    AskReply, HostLook, PhoneDevice, PickReply, PresentationRole, RemoteAsk, RemoteAskButton, RemoteAskChoice,
+    RemoteAskChoices, RemoteAskInput, RemoteHud, RemoteLayout, RemoteNotice, RemotePick, RemotePickItem,
+    RemoteProgress, RemoteStatus, StreamState,
 };
 use crate::api::{MobileError, MobileEvent};
 use crate::pane::{EndCheck, PaneRef};
@@ -94,6 +100,9 @@ use crate::transport::{ChannelEnd, ChannelOutput, Connection};
 
 /// How often the clients are ticked (desktop's one-second remote tick).
 pub const TICK: Duration = Duration::from_secs(1);
+
+/// The longest that a progress stays without another report, whatever the origin says.
+const PROGRESS_LIMIT: Duration = Duration::from_secs(600);
 
 /// Why a stream launched while its machine's connection is down ended at once.
 pub const CONNECTION_DOWN: &str = "the connection to the machine is down";
@@ -343,6 +352,12 @@ struct Attached<C> {
     unended: Vec<EndCheck>,
     /// The respawn counts reported and not yet handed to the panes, each with whether a snapshot carried it.
     respawns: Vec<(PresentationRespawns, bool)>,
+    /// The panes whose progress is shown, with when it goes unless reported again.
+    progress: HashMap<Uuid, Instant>,
+    /// The origin's look, kept also while the app does not take it.
+    look: Option<HostLook>,
+    /// See [`Presentations::use_look`].
+    uses_look: bool,
 }
 
 /// What an answer about one hand-over echoes: the `owner` of the request and, under `offer.id`, its `offer`.
@@ -367,6 +382,8 @@ pub(crate) struct Presentations<C> {
     attached: Vec<Attached<C>>,
     /// The id of the last client made, so a session attached again never reuses an earlier client's link keys.
     last_client: u64,
+    device: Option<PhoneDevice>,
+    uses_look: bool,
 }
 
 impl<C> Default for Presentations<C> {
@@ -374,6 +391,8 @@ impl<C> Default for Presentations<C> {
         Self {
             attached: Vec::new(),
             last_client: 0,
+            device: None,
+            uses_look: false,
         }
     }
 }
@@ -408,6 +427,9 @@ impl<C: Connection> Presentations<C> {
         client.set_shows_picks(true);
         client.set_takes_held(true);
         client.set_echoes_offers(true);
+        client.set_shows_progress(true);
+        client.set_takes_look(true);
+        client.set_device(self.device.map(Into::into));
         let mut attached = Attached {
             machine_id: machine_id.to_owned(),
             session_id: session_id.to_owned(),
@@ -420,11 +442,36 @@ impl<C: Connection> Presentations<C> {
             settling: Vec::new(),
             unended: Vec::new(),
             respawns: Vec::new(),
+            progress: HashMap::new(),
+            look: None,
+            uses_look: self.uses_look,
         };
         let effects = attached.client.start(&attached.links, now);
         let events = attached.apply_all(effects);
         self.attached.push(attached);
         Ok(events)
+    }
+
+    /// The phone that the hello of each stream opened from now on names.
+    pub(crate) fn set_device(&mut self, device: PhoneDevice) {
+        self.device = Some(device);
+        for attached in &mut self.attached {
+            attached.client.set_device(Some(device.into()));
+        }
+    }
+
+    /// Whether the app takes the look of the origins (its own setting): the looks to show from now on.
+    pub(crate) fn use_look(&mut self, uses_look: bool) -> Vec<MobileEvent> {
+        if std::mem::replace(&mut self.uses_look, uses_look) == uses_look {
+            return Vec::new();
+        }
+        self.attached
+            .iter_mut()
+            .filter_map(|attached| {
+                attached.uses_look = uses_look;
+                attached.look.is_some().then(|| attached.look_event())
+            })
+            .collect()
     }
 
     /// Ends `session_id`'s stream, reporting nothing: the app is leaving the session.
@@ -521,6 +568,7 @@ impl<C: Connection> Presentations<C> {
         for attached in &mut self.attached {
             let effects = attached.client.tick(&attached.links, now);
             events.extend(attached.apply_all(effects));
+            attached.end_progress(|until| until <= now, &mut events);
         }
         events
     }
@@ -715,15 +763,20 @@ impl<C> Attached<C> {
             | ClientEffect::PickRequest(_)
             | ClientEffect::PickDismiss(_)) => return events.extend(self.interaction(effect)),
             ClientEffect::Respawns(respawns, seed) => return self.respawns.push((respawns, seed)),
-            ClientEffect::Agent(agent) => {
-                let Some(event) = self.agent(agent) else {
-                    return;
-                };
-                event
-            }
+            ClientEffect::Agent(agent) => return events.extend(self.agent(agent)),
+            ClientEffect::Progress(report) => return events.extend(self.progress(report)),
+            ClientEffect::Look(look) => return events.extend(self.looked(look)),
             other => return self.refuse(other),
         };
         events.push(event);
+    }
+
+    /// The origin's look, as its event when it changed and the app takes it.
+    fn looked(&mut self, look: Option<Box<PresentationAppearance>>) -> Option<MobileEvent> {
+        let look = look.and_then(|look| HostLook::shared(*look));
+        let changed = look != self.look;
+        self.look = look;
+        (changed && self.uses_look).then(|| self.look_event())
     }
 
     /// An ask or a pick the origin handed over or ended, as its event; the end of one not shown makes none.
@@ -776,6 +829,54 @@ impl<C> Attached<C> {
             }
             _ => return None,
         })
+    }
+
+    /// The look the app shows the session with: the origin's while the app takes it, else its own.
+    fn look_event(&self) -> MobileEvent {
+        MobileEvent::SessionLook {
+            machine_id: self.machine_id.clone(),
+            session_id: self.session_id.clone(),
+            look: self.look.clone().filter(|_| self.uses_look),
+        }
+    }
+
+    fn progress_event(&self, pane: Uuid, progress: Option<RemoteProgress>) -> MobileEvent {
+        MobileEvent::PaneProgress {
+            machine_id: self.machine_id.clone(),
+            session_id: self.session_id.clone(),
+            pane_id: uuid_string(pane),
+            progress,
+        }
+    }
+
+    /// One progress report, as its event: none for a clear of a pane that shows none, or a state unknown here.
+    fn progress(&mut self, report: PresentationProgress) -> Option<MobileEvent> {
+        let Some(state) = report.state else {
+            self.progress.remove(&report.pane)?;
+            return Some(self.progress_event(report.pane, None));
+        };
+        ProgressState::from_wire(&state)?;
+        let left = Duration::try_from_secs_f64(report.remaining).ok()?.min(PROGRESS_LIMIT);
+        self.progress.insert(report.pane, crate::sessions::now() + left);
+        let percent = report
+            .percent
+            .map(|percent| u32::try_from(percent.clamp(0, 100)).unwrap_or_default());
+        Some(self.progress_event(report.pane, Some(RemoteProgress { state, percent })))
+    }
+
+    /// Takes down each progress whose end is `over`.
+    fn end_progress(&mut self, over: impl Fn(Instant) -> bool, events: &mut Vec<MobileEvent>) {
+        let mut ended: Vec<Uuid> = self
+            .progress
+            .iter()
+            .filter(|(_, until)| over(**until))
+            .map(|(pane, _)| *pane)
+            .collect();
+        ended.sort();
+        for pane in ended {
+            self.progress.remove(&pane);
+            events.push(self.progress_event(pane, None));
+        }
     }
 
     /// What a pane runs, as its event; the scratch pane keeps no agent record.
@@ -839,6 +940,7 @@ impl<C> Attached<C> {
         if !left {
             return;
         }
+        self.end_progress(|_| true, events);
         let mut asks: Vec<String> = self.asks.drain().map(|(id, _)| id).collect();
         asks.sort();
         events.extend(asks.into_iter().map(|ask_id| MobileEvent::AskDismiss {

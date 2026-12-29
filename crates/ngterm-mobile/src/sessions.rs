@@ -48,6 +48,7 @@ use ngterm_proto::{ControlRemoteSession, ControlRemoteTree, RemotePeer};
 
 use crate::applog::tag;
 use crate::note;
+use crate::questions::HeldQuestion;
 use crate::transport::{ChannelEnd, ChannelOutput, Connection};
 
 /// What replaces desktop's CLI advice in a created-but-unattached failure ([`phone_wording`]).
@@ -95,6 +96,22 @@ pub struct RemoteSession {
     /// Whether it is one of its window's top-level sessions, in no workspace: `workspace_name` is then empty.
     #[uniffi(default = false)]
     pub workspace_root: bool,
+    /// The id of the window it lives in there; `None` on a machine without windows.
+    #[uniffi(default = None)]
+    pub window_id: Option<String>,
+    /// Whether its status blinks; `None` is the shape's own way. This and the fields below come only from a catalog
+    /// with activity.
+    #[uniffi(default = None)]
+    pub status_blink: Option<bool>,
+    /// When the status took its value, in milliseconds since the epoch; `None` when the machine does not know.
+    #[uniffi(default = None)]
+    pub status_since_ms: Option<i64>,
+    /// The question that its agent asked and the machine holds for the phones.
+    #[uniffi(default = None)]
+    pub question: Option<HeldQuestion>,
+    /// Its catalog is not live: the row is the last one known.
+    #[uniffi(default = false)]
+    pub stale: bool,
 }
 
 impl RemoteSession {
@@ -119,6 +136,11 @@ impl RemoteSession {
             page: None,
             scratch: None,
             workspace_root: session.workspace_root == Some(true),
+            window_id: Some(session.window_id.clone()).filter(|id| !id.is_empty()),
+            status_blink: None,
+            status_since_ms: None,
+            question: None,
+            stale: false,
         }
     }
 }
@@ -244,12 +266,30 @@ pub async fn run<C: Connection>(
     command: &str,
     deadline: Duration,
 ) -> Result<RemoteCommandResult, String> {
+    run_with_input(connection, command, None, deadline).await
+}
+
+/// [`run`], with `input` and its end on the command's standard input when given.
+///
+/// # Errors
+///
+/// As [`run`].
+pub async fn run_with_input<C: Connection>(
+    connection: &C,
+    command: &str,
+    input: Option<&[u8]>,
+    deadline: Duration,
+) -> Result<RemoteCommandResult, String> {
     let until = tokio::time::Instant::now() + deadline;
     let mut channel = match tokio::time::timeout_at(until, connection.exec(command, None)).await {
         Ok(Ok(channel)) => channel,
         Ok(Err(error)) => return Err(error.to_string()),
         Err(_) => return Ok(out_of_time()),
     };
+    if let Some(input) = input {
+        // a channel already gone reports its end below
+        let _ = channel.writer.write(input) && channel.writer.eof();
+    }
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let end = loop {

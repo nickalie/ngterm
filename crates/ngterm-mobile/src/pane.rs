@@ -413,6 +413,11 @@ impl<C: Connection> Panes<C> {
         self.book.observe(mark, local, session, true);
     }
 
+    /// The shown panes.
+    pub(crate) fn references(&self) -> impl Iterator<Item = &PaneRef> {
+        self.shown.iter().map(|shown| &shown.reference)
+    }
+
     /// Whether the pane `pane` of `session_id` is shown.
     pub(crate) fn is_shown(&self, machine_id: &str, session_id: &str, pane: Uuid) -> bool {
         self.find(machine_id, session_id, pane).is_some()

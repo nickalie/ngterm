@@ -30,6 +30,10 @@
 //! [`HostKeyStore::pinned`] is the only authority on the pin: the [`Machine`] record carries none, so removing a pin
 //! from the store is never undone by a stale record.
 //!
+//! A pairing logs in through [`Transport::log_in`]: the host key passes only when the pairing code lists it and it is the
+//! known one, or the user confirms it with the same question as above. Such a login never pins; the pairing does that
+//! once the machine accepts the app's own key.
+//!
 //! Each exec channel is bridged to the core's [`Channel`] by two tasks: one copies the machine's output into the
 //! [`ChannelPeer`], one copies the core's input to ssh. russh hands every channel's messages over from one session loop
 //! and opens ssh's window as data arrives, not as it is read, so the output task never stops taking them: a reader
@@ -69,8 +73,8 @@ use tokio::time::Instant;
 use zeroize::Zeroizing;
 
 use super::{
-    Backlog, Channel, ChannelEnd, ChannelInput, ChannelOutput, ChannelPeer, Connection, Learned, PEER_GONE, Transport,
-    TransportError,
+    Backlog, Channel, ChannelEnd, ChannelInput, ChannelOutput, ChannelPeer, Connection, HostKeyVerdict, Learned,
+    LoggedIn, Login, LoginError, LoginKey, PEER_GONE, Transport, TransportError,
 };
 use crate::api::{EventSink, HostKeyStore, KeyVault, Machine, MobileEvent};
 use crate::applog::{self, tag};
@@ -228,6 +232,7 @@ impl RusshTransport {
         machine: &Machine,
         key: ::russh::keys::PrivateKey,
         attempt: &Withdraw,
+        pairing: Option<PairingCheck>,
     ) -> Result<RusshConnection, TransportError> {
         // One deadline for resolving, connecting, the handshake and authentication, held off while the user is asked
         // about the host key, and replaced by the sign-in's once the machine sends a banner with a link.
@@ -242,6 +247,7 @@ impl RusshTransport {
             token: attempt.token,
             withdrawn: Arc::clone(&attempt.withdrawn),
             pinned: self.hosts.pinned(machine.id.clone()),
+            pairing,
             hosts: Arc::clone(&self.hosts),
             sink: Arc::clone(&self.sink),
             challenges: Arc::clone(&self.challenges),
@@ -263,6 +269,12 @@ impl RusshTransport {
                         machine = machine.id.as_str(),
                         kind = kind.as_str()
                     );
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::HostUnreachable | std::io::ErrorKind::NetworkUnreachable
+                    ) {
+                        return TransportError::NoRoute(failed_text(machine, &error));
+                    }
                     unreachable(machine, &error)
                 })?;
             // Keystrokes go out at once rather than waiting to fill a segment.
@@ -303,6 +315,28 @@ impl RusshTransport {
             gone,
         })
     }
+
+    /// The key `key_id` from the vault, for the machine `id`.
+    fn vault_key(&self, key_id: &str, id: &str) -> Result<::russh::keys::PrivateKey, String> {
+        let bytes = self.vault.load(key_id.to_owned()).map_err(|error| {
+            note!(WARN, tag::SSH, "key not available", machine = id, class = error.class());
+            error.to_string()
+        })?;
+        keys::load(&Zeroizing::new(bytes)).map_err(|error| {
+            note!(WARN, tag::SSH, "key not usable", machine = id, class = error.class());
+            error.to_string()
+        })
+    }
+
+    /// The guard of one attempt's question about `machine_id`'s host key.
+    fn withdraw(&self, machine_id: &str) -> Withdraw {
+        Withdraw {
+            challenges: Arc::clone(&self.challenges),
+            machine_id: machine_id.to_owned(),
+            token: self.challenges.token(),
+            withdrawn: Arc::new(AtomicBool::new(false)),
+        }
+    }
 }
 
 impl Transport for RusshTransport {
@@ -310,24 +344,12 @@ impl Transport for RusshTransport {
 
     async fn connect(&self, machine: &Machine) -> Result<RusshConnection, TransportError> {
         let id = machine.id.as_str();
-        let bytes = self.vault.load(machine.key_id.clone()).map_err(|error| {
-            note!(WARN, tag::SSH, "key not available", machine = id, class = error.class());
-            TransportError::Unreachable(error.to_string())
-        })?;
-        let bytes = Zeroizing::new(bytes);
-        let key = keys::load(&bytes).map_err(|error| {
-            note!(WARN, tag::SSH, "key not usable", machine = id, class = error.class());
-            TransportError::Unreachable(error.to_string())
-        })?;
-        drop(bytes);
+        let key = self
+            .vault_key(&machine.key_id, id)
+            .map_err(TransportError::Unreachable)?;
         // Dropped with the connect (a disconnect, an edit), it withdraws the question this connect asked, if any.
-        let withdraw = Withdraw {
-            challenges: Arc::clone(&self.challenges),
-            machine_id: machine.id.clone(),
-            token: self.challenges.token(),
-            withdrawn: Arc::new(AtomicBool::new(false)),
-        };
-        let reached = self.reach(machine, key, &withdraw).await;
+        let withdraw = self.withdraw(id);
+        let reached = self.reach(machine, key, &withdraw, None).await;
         if let Err(error) = &reached {
             note!(
                 WARN,
@@ -343,6 +365,96 @@ impl Transport for RusshTransport {
 
     fn answer_host_key(&self, machine_id: &str, fingerprint: &str, trust: bool) {
         self.challenges.answer(machine_id, fingerprint, trust);
+    }
+
+    async fn log_in(&self, login: &Login) -> Result<LoggedIn<RusshConnection>, LoginError> {
+        let id = login.machine_id.as_str();
+        let key = match &login.key {
+            LoginKey::Vault(key_id) => self.vault_key(key_id, id).map_err(LoginError::NoKey)?,
+            LoginKey::Invite(seed) => keys::from_seed(seed.bytes()),
+        };
+        // no vault key: the record only says where the login goes
+        let machine = Machine {
+            id: login.machine_id.clone(),
+            label: String::new(),
+            host: login.host.clone(),
+            port: login.port,
+            user: login.user.clone(),
+            key_id: String::new(),
+            connect_timeout_secs: None,
+        };
+        let withdraw = self.withdraw(id);
+        let seen = Arc::new(Mutex::new(PairingSeen::default()));
+        let check = PairingCheck {
+            login: login.clone(),
+            seen: Arc::clone(&seen),
+        };
+        let reached = self.reach(&machine, key, &withdraw, Some(check)).await;
+        let seen = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        match reached {
+            Ok(connection) => Ok(LoggedIn {
+                connection,
+                host_key: seen.offered,
+            }),
+            Err(error) => {
+                note!(
+                    WARN,
+                    tag::SSH,
+                    "pairing login failed",
+                    machine = id,
+                    class = error.class(),
+                    why = failure_class(&error)
+                );
+                Err(login_error(error, seen))
+            }
+        }
+    }
+
+    fn authorized_key(&self, key_id: &str) -> Result<String, String> {
+        let key = self.vault_key(key_id, "")?;
+        keys::authorized_line(&key).map_err(|error| error.to_string())
+    }
+
+    fn pinned_host_key(&self, machine_id: &str) -> Option<String> {
+        self.hosts.pinned(machine_id.to_owned())
+    }
+
+    fn pin_host_key(&self, machine_id: &str, fingerprint: &str) {
+        note!(INFO, tag::SSH, "host key of a pairing pinned", machine = machine_id);
+        self.hosts.pin(machine_id.to_owned(), fingerprint.to_owned());
+    }
+}
+
+/// How a pairing's login judges the host key, and what it saw of it.
+struct PairingCheck {
+    login: Login,
+    seen: Arc<Mutex<PairingSeen>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct PairingSeen {
+    offered: String,
+    /// `None` before the machine offered a key.
+    verdict: Option<HostKeyVerdict>,
+    /// Whether the key passed: known, or listed and then trusted by the user.
+    passed: bool,
+}
+
+/// What `error` means to a pairing whose host key check saw `seen`.
+fn login_error(error: TransportError, seen: PairingSeen) -> LoginError {
+    let offered = seen.offered;
+    match (seen.verdict, error) {
+        (Some(HostKeyVerdict::Changed), _) => LoginError::HostKeyChanged { offered },
+        (Some(HostKeyVerdict::NotInCode), _) => LoginError::HostKeyNotInCode { offered },
+        (_, TransportError::Refused(reason)) if reason == HOST_KEY_REFUSED => LoginError::HostKeyNotTrusted,
+        (_, TransportError::Refused(_)) => LoginError::KeyNotAccepted { host_key: offered },
+        (_, TransportError::NoRoute(reason)) => LoginError::NoRoute(reason),
+        (_, TransportError::Unreachable(reason))
+            if seen.passed && !reason.ends_with(NO_ANSWER) && reason != SIGN_IN_UNFINISHED =>
+        {
+            LoginError::Closed(reason)
+        }
+        (_, error) => LoginError::Unreachable(error.to_string()),
     }
 }
 
@@ -621,6 +733,8 @@ struct Client {
     /// Set once the connect is over: no question is asked after.
     withdrawn: Arc<AtomicBool>,
     pinned: Option<String>,
+    /// Set for a pairing's login, which goes by its code instead of the pin.
+    pairing: Option<PairingCheck>,
     hosts: Arc<dyn HostKeyStore>,
     sink: Arc<dyn EventSink>,
     challenges: Arc<Challenges>,
@@ -641,30 +755,55 @@ impl Client {
         false
     }
 
+    /// Asks the user about an unknown host key, and pins it once trusted.
     async fn ask(&self, offered: String) -> bool {
+        let trusted = self.confirmed(&offered).await;
+        if trusted {
+            note!(
+                INFO,
+                tag::SSH,
+                "host key trusted and pinned",
+                machine = self.machine_id.as_str()
+            );
+            self.hosts.pin(self.machine_id.clone(), offered);
+        }
+        trusted
+    }
+
+    async fn check_pairing(&self, check: &PairingCheck, offered: String) -> bool {
+        let seen = || check.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let verdict = check.login.judge(&offered);
+        {
+            let mut seen = seen();
+            seen.offered.clone_from(&offered);
+            seen.verdict = Some(verdict);
+        }
+        let passed = match verdict {
+            HostKeyVerdict::Known => true,
+            HostKeyVerdict::Listed => self.confirmed(&offered).await,
+            HostKeyVerdict::Changed | HostKeyVerdict::NotInCode => {
+                self.refuse(TransportError::Refused(HOST_KEY_CHANGED.to_owned()))
+            }
+        };
+        seen().passed = passed;
+        passed
+    }
+
+    async fn confirmed(&self, offered: &str) -> bool {
         let Some(decision) = self
             .challenges
-            .ask(&self.machine_id, self.token, &offered, &self.withdrawn)
+            .ask(&self.machine_id, self.token, offered, &self.withdrawn)
         else {
             return self.refuse(TransportError::Unreachable(HOST_KEY_WITHDRAWN.to_owned()));
         };
         self.sink.on_event(MobileEvent::HostKeyUnknown {
             machine_id: self.machine_id.clone(),
-            fingerprint: offered.clone(),
+            fingerprint: offered.to_owned(),
         });
         let answer = self.deadline.hold(tokio::time::timeout(self.confirm, decision)).await;
         self.challenges.withdraw(&self.machine_id, self.token);
         match answer {
-            Ok(Ok(true)) => {
-                note!(
-                    INFO,
-                    tag::SSH,
-                    "host key trusted and pinned",
-                    machine = self.machine_id.as_str()
-                );
-                self.hosts.pin(self.machine_id.clone(), offered);
-                true
-            }
+            Ok(Ok(true)) => true,
             Ok(Ok(false)) => self.refuse(TransportError::Refused(HOST_KEY_REFUSED.to_owned())),
             Ok(Err(_)) => self.refuse(TransportError::Unreachable(HOST_KEY_WITHDRAWN.to_owned())),
             Err(_) => self.refuse(TransportError::Unreachable(HOST_KEY_UNCONFIRMED.to_owned())),
@@ -707,6 +846,9 @@ impl client::Handler for Client {
         server_public_key: &::russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
         let offered = fingerprint(server_public_key);
+        if let Some(pairing) = &self.pairing {
+            return Ok(self.check_pairing(pairing, offered).await);
+        }
         let trusted = match self.pinned.clone() {
             Some(pinned) if pinned == offered => {
                 note!(
@@ -793,10 +935,12 @@ async fn authenticate(
 /// Which of the connect's own failures `error` is, for the log; `other` for one worded by the system or russh, whose
 /// kind its own line gives.
 fn failure_class(error: &TransportError) -> &'static str {
-    let (TransportError::Unreachable(reason) | TransportError::Refused(reason) | TransportError::Rejected(reason)) =
-        error
-    else {
-        return "closed";
+    let reason = match error {
+        TransportError::Unreachable(reason) | TransportError::Refused(reason) | TransportError::Rejected(reason) => {
+            reason
+        }
+        TransportError::NoRoute(_) => return "no-route",
+        TransportError::Closed => return "closed",
     };
     match reason.as_str() {
         HOST_KEY_REFUSED => "host-key-not-trusted",
@@ -819,8 +963,12 @@ fn timed_out(machine: &Machine) -> TransportError {
     TransportError::Unreachable(format!("{}:{}{NO_ANSWER}", machine.host, machine.port))
 }
 
+fn failed_text(machine: &Machine, error: &dyn std::fmt::Display) -> String {
+    format!("{}:{}: {error}", machine.host, machine.port)
+}
+
 fn unreachable(machine: &Machine, error: &dyn std::fmt::Display) -> TransportError {
-    TransportError::Unreachable(format!("{}:{}: {error}", machine.host, machine.port))
+    TransportError::Unreachable(failed_text(machine, error))
 }
 
 /// A handshake that failed: the host key's refusal when that is why, else russh's error.

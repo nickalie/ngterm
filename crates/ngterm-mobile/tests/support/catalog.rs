@@ -289,7 +289,7 @@ fn a_session_whose_live_session_is_lost_stays_listed_as_ended(world: &World, pho
 
 impl Client {
     /// Takes in events until the last listing's rows satisfy `done`; answers them.
-    fn wait_rows(&mut self, what: &str, done: impl Fn(&[RemoteSession]) -> bool) -> Vec<RemoteSession> {
+    pub(crate) fn wait_rows(&mut self, what: &str, done: impl Fn(&[RemoteSession]) -> bool) -> Vec<RemoteSession> {
         self.wait(what, |seen| seen.trees.last().is_some_and(|rows| done(rows)));
         last_rows(self)
     }
