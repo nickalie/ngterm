@@ -7,7 +7,7 @@ mod key_log;
 
 use std::path::{Path, PathBuf};
 
-use key_log::{LOG, MODE, PROBE, lines, wait, windows_build};
+use key_log::{LOG, MODE, PROBE, WAKE, lines, wait, windows_build};
 use ngterm_core::ghostty_config::binds::{KeyAction, Mods, PhysicalKey};
 use ngterm_term::{GridSize, KeyInput, ModSides, Pane, PaneCommand, PaneConfig, TextRegion, Win32Key};
 
@@ -78,6 +78,7 @@ fn a_program_that_reads_key_records_gets_each_key_with_its_modifiers_and_its_rel
     let dir = tempfile::tempdir()?;
     let log = dir.path().join("keys");
     let pane = probe(&log, 0)?;
+    let keys = || lines(&log).join("\n");
     let mut expected = vec!["ready"];
     for (key, records) in [
         (
@@ -103,8 +104,14 @@ fn a_program_that_reads_key_records_gets_each_key_with_its_modifiers_and_its_rel
             expected.extend(records);
         }
         let expected = expected.join("\n");
-        wait(&format!("{key:?}"), || lines(&log).join("\n"), |log| log == expected);
+        wait(&format!("{key:?}"), keys, |keys| keys == expected);
     }
+    wait(
+        "the wake",
+        || std::fs::read_to_string(&log).unwrap_or_default(),
+        |log| log.lines().next_back() == Some(WAKE),
+    );
+    assert_eq!(keys(), expected.join("\n"));
     Ok(())
 }
 
