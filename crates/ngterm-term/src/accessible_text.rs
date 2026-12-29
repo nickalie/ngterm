@@ -7,7 +7,7 @@
 //! GTK: the extents, the character at a point, and the difference between two texts, where it does not find a scroll as
 //! Ghostty does. The selection is ngterm's own: Ghostty gives GTK none.
 
-use crate::render::{CellFlags, CellWidth, Frame, Row};
+use crate::render::{CellWidth, Frame, Row};
 
 /// The text of one viewport.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -23,8 +23,8 @@ pub struct AccessibleText {
     pub selection: Option<(TextPosition, TextPosition)>,
 }
 
-/// One row: its text with no line break, blank cells after the last character left out. A concealed cell (SGR 8) is
-/// blank, as in the window.
+/// One row: its text with no line break, blank cells after the last character left out. A cell whose
+/// characters the window does not draw ([`Row::shown_text`]) is blank.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccessibleRow {
     text: String,
@@ -101,8 +101,8 @@ impl AccessibleRow {
                 continue;
             }
             let mut width = if cell.width == CellWidth::Wide { 2 } else { 1 };
-            let text = row.text(column);
-            if text.is_empty() || cell.flags.contains(CellFlags::INVISIBLE) {
+            let text = row.shown_text(column);
+            if text.is_empty() {
                 blanks += usize::from(width);
                 continue;
             }
@@ -339,7 +339,7 @@ mod tests {
         assert_eq!(lines(&screen.text()), ["2nd", ""]);
     }
 
-    // ngterm's own: concealed text
+    // ngterm's own: characters that the window does not draw
 
     #[test]
     fn concealed_characters_are_as_many_blanks_as_their_columns() {
@@ -354,6 +354,14 @@ mod tests {
         let text = Screen::new(20, 2, "ab\x1b[8m c日\r\nall").text();
         assert_eq!(lines(&text), ["ab", ""]);
         assert_eq!(text.caret, at(1, 0));
+    }
+
+    #[test]
+    fn the_cells_of_a_kitty_image_are_blanks() {
+        let image = "\u{10EEEE}\u{305}\u{305}\u{10EEEE}\u{305}\u{30D}";
+        let text = Screen::new(20, 2, &format!("a{image}b\r\n{image}")).text();
+        assert_eq!(lines(&text), ["a  b", ""]);
+        assert_eq!(text.rows[0].widths, [1; 4]);
     }
 
     #[test]

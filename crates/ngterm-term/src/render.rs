@@ -134,6 +134,18 @@ impl Row {
         })
     }
 
+    /// The part of [`Self::text`] that the window draws: empty for a concealed cell (SGR 8), and for a Kitty placeholder
+    /// cell, whose image is drawn there (Ghostty shapes it as a space, `font/shaper/run.zig`).
+    #[must_use]
+    pub fn shown_text(&self, column: usize) -> &str {
+        let concealed = |cell: &Cell| cell.flags.contains(CellFlags::INVISIBLE);
+        let text = self.text(column);
+        if text.starts_with(crate::PLACEHOLDER) || self.cells.get(column).is_some_and(concealed) {
+            return "";
+        }
+        text
+    }
+
     /// The row as the screen shows it: blank cells as spaces, spacer cells as nothing, trailing blanks trimmed.
     #[must_use]
     pub fn line(&self) -> String {
