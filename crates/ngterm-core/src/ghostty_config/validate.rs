@@ -52,6 +52,9 @@ pub enum Kind {
     Keybind,
     /// `SelectionWordChars`: a Zig string literal's characters ([`decode_codepoints`]).
     SelectionWordChars,
+    /// `Command`: a command line, `shell:` or `direct:` before it or not; nothing after the prefix is
+    /// `error.ValueRequired`.
+    Command,
     /// `RepeatableStringMap`: `KEY=VALUE` (`env`); a value without `=` is `error.ValueRequired`.
     StringMap,
     /// `RepeatableReadableIO` (`input`): a Zig string literal's body ([`decode_zig_string`]), tagged `raw:`/`path:`
@@ -220,6 +223,7 @@ fn check_value(kind: Kind, value: &str) -> Result<(), ValueError> {
         Kind::Limit => parse_limit(value).map(drop),
         Kind::Keybind => super::binds::check(value).map_err(|error| ValueError::Other(error.zig_name())),
         Kind::SelectionWordChars => decode_codepoints(value).map(drop).ok_or(ValueError::Invalid),
+        Kind::Command => check_command(value),
         Kind::StringMap => value.contains('=').then_some(()).ok_or(ValueError::Required),
         Kind::ReadableIo => decode_zig_string(value).map(drop),
         Kind::Bool
@@ -230,6 +234,16 @@ fn check_value(kind: Kind, value: &str) -> Result<(), ValueError> {
         | Kind::Opaque { .. }
         | Kind::NotImplemented => Ok(()),
     }
+}
+
+/// `Command.parseCLI`: the edge spaces off (no other whitespace), then the prefix.
+fn check_command(value: &str) -> Result<(), ValueError> {
+    let value = value.trim_matches(' ');
+    let command = value
+        .strip_prefix("direct:")
+        .or_else(|| value.strip_prefix("shell:"))
+        .unwrap_or(value);
+    (!command.is_empty()).then_some(()).ok_or(ValueError::Required)
 }
 
 /// `cli.args.parseBool`.
@@ -805,8 +819,8 @@ fn skip_escape(bytes: &[u8], at: usize) -> Result<usize, ValueError> {
     }
 }
 
-/// `CommaSplitter`'s `\u{...}` digits from `at`: at least one, then `}`. Its running value is its own (a letter digit
-/// adds its offset from `a`/`A`, not 10 more), checked against U+10FFFF after each digit.
+/// `CommaSplitter`'s `\u{...}` digits from `at`: at least one, then `}`, the value checked against U+10FFFF after each
+/// digit.
 fn skip_unicode_digits(bytes: &[u8], mut at: usize) -> Result<usize, ValueError> {
     const UNFINISHED: ValueError = ValueError::Other("error.UnfinishedEscape");
     const ILLEGAL: ValueError = ValueError::Other("error.IllegalEscape");
@@ -818,8 +832,8 @@ fn skip_unicode_digits(bytes: &[u8], mut at: usize) -> Result<usize, ValueError>
             b'}' if digits == 0 => return Err(ILLEGAL),
             b'}' => return Ok(at),
             b'0'..=b'9' => byte - b'0',
-            b'a'..=b'f' => byte - b'a',
-            b'A'..=b'F' => byte - b'A',
+            b'a'..=b'f' => byte - b'a' + 10,
+            b'A'..=b'F' => byte - b'A' + 10,
             _ => return Err(ILLEGAL),
         };
         digits += 1;

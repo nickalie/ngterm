@@ -68,11 +68,13 @@ PORTED = {
     # validate.rs: RepeatableStringMap.parseCLI's `=` and ReadableIO.parseCLI's string.parse (decode_zig_string)
     "RepeatableStringMap": "StringMap",
     "RepeatableReadableIO": "ReadableIo",
+    # validate.rs's check_command: Command.parseCLI's `direct:` and `shell:` prefixes and its refusal of an empty command
+    "Command": "Command",
 }
 # Types with a parseCLI validate.rs does not port (by their declaration's name): their values are accepted as is, the
 # residual differences ghostty_config/mod.rs lists. Any other unported parseCLI type stops the script.
 OPAQUE = {
-    "Modifier", "Command", "RemapSet", "RepeatableFontVariation",
+    "Modifier", "RemapSet", "RepeatableFontVariation",
     "RepeatableCodepointMap", "RepeatableClipboardCodepointMap", "FontStyle", "RepeatableLink", "RepeatableCommand",
     "QuickTerminalSize", "BackgroundBlur", "MouseScrollMultiplier", "WorkingDirectory",
     "ColorList",
