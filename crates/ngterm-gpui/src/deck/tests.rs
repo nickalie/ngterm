@@ -1452,6 +1452,36 @@ fn a_key_closes_no_remote_pane_until_its_origin_settled_what_its_exit_means(cx: 
 }
 
 #[gpui_kit::test]
+fn a_directory_report_follows_a_new_name_of_the_machine(cx: &mut TestAppContext) {
+    thread_local!(static NAME: std::cell::Cell<&'static str> = const { std::cell::Cell::new("old") });
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    h.deck.update(h.cx, |deck, _| {
+        Rc::get_mut(&mut deck.env).unwrap().hostname = || Some(NAME.get().to_owned());
+    });
+    let session = ids[0];
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    let token = h.token(session, StatusPane::Left);
+    for (name, uri, expected) in [
+        ("old", "kitty-shell-cwd://old/a", "/a"),
+        ("new", "kitty-shell-cwd://old/b", "/a"),
+        ("new", "kitty-shell-cwd://new/c", "/c"),
+    ] {
+        NAME.set(name);
+        h.deck.update_in(h.cx, |deck, window, cx| {
+            let event = TerminalEvent::Pane(ngterm_term::PaneEvent::Pwd(uri.to_owned()));
+            deck.terminal_event(session, &token, &event, window, cx);
+        });
+        h.turn();
+        assert_eq!(
+            h.session(session).current_cwd.as_deref(),
+            Some(expected),
+            "{uri} on {name}"
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn a_replaced_terminals_queued_exit_leaves_the_pane_to_its_successor(cx: &mut TestAppContext) {
     // A restart ends the pane's shell and replaces its terminal; the dying terminal's exit can reach the deck while
     // the restart's step that installs the replacement already waits on the main loop. Its report, queued behind

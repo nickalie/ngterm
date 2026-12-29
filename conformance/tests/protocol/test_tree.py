@@ -3,6 +3,7 @@ so it stays fresh for all of them; a test that changes state takes an instance o
 
 import shlex
 import shutil
+import socket
 import time
 
 import pytest
@@ -332,3 +333,24 @@ def test_scratch_cwd_keeps_its_own_directory_until_its_shell_exits(app, ctl):
         assert node["cwd"] == str(primary)
     finally:
         ctl.request("session.close", sid)
+
+
+@pytest.mark.requires("posix-command-line", reason="the program emits OSC 7 with printf")
+@pytest.mark.covers("field:tree.session.cwd")
+def test_only_a_report_of_this_machine_moves_the_folder(app, ctl):
+    # a shell over ssh reports the folders of its own machine
+    local, foreign = ctl.instance.root / "local", ctl.instance.root / "foreign"
+    local.mkdir()
+    foreign.mkdir()
+    name = socket.gethostname()
+
+    def report(host, folder):
+        return "printf '\\033]7;file://%s%s\\007' " + f"{shlex.quote(host)} {shlex.quote(str(folder))}"
+
+    others = ["elsewhere", f"{name}x", "zz:zz:zz:zz:zz:00", ""]
+    reports = [report(name, local), *(report(host, foreign) for host in others)]
+    script = "; ".join([*reports, "printf '\\033]0;all reported\\007'", "exec cat"])
+    sid = assert_ok(ctl.request("session.new", command="sh -c " + shlex.quote(script)))["id"]
+    # the title comes after each report, so a report that moves the folder shows by then
+    tree = ctl.wait_tree(lambda tree: find_session(tree, sid).get("title") == "all reported")
+    assert find_session(tree, sid)["cwd"] == str(local)
