@@ -16,11 +16,16 @@ import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.NoHandle
 import com.nickalie.ngterm.core.ffi.Pane
+import com.nickalie.ngterm.core.ffi.PairingOutcome
+import com.nickalie.ngterm.core.ffi.PairingRequest
+import com.nickalie.ngterm.core.ffi.PairingStep
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSize
 import com.nickalie.ngterm.core.ffi.PeerCapabilities
 import com.nickalie.ngterm.core.ffi.PeerKind
+import com.nickalie.ngterm.core.ffi.PhoneDevice
 import com.nickalie.ngterm.core.ffi.PickReply
+import com.nickalie.ngterm.core.ffi.QuestionOutcome
 import com.nickalie.ngterm.core.ffi.RemoteSession
 import com.nickalie.ngterm.core.ffi.UploadCancel
 import com.nickalie.ngterm.core.ffi.UploadProgress
@@ -83,6 +88,10 @@ data class FakeCall(
  *   gate when a test set one (the machine storing what it got), and answers `/state/uploads/1/<name>`, keeping what it
  *   took in [uploads].
  *   Chat events themselves are what a test [emit]s.
+ *
+ * - [pair] reports the machine's [pairingSteps] and ends as its [pairingOutcomes] says ([PairingOutcome.NotACode] for
+ *   one with none), and [cancelPairing] cancels one held at its gate; [answerQuestion] takes one answer to a question
+ *   that a session of [sessions] holds, and answers [QuestionOutcome.Ended] for any other.
  *
  * [showPane] returns what [paneFactory] makes; the default is a `Pane(NoHandle)`, a placeholder whose methods must not
  * be called (they would reach the native library): a test that drives a pane subclasses it.
@@ -229,6 +238,49 @@ class FakeMobileCore(
         listedPanes[machineId] = listing.mapNotNull { session -> panes[session.id]?.let { session.id to it } }.toMap()
         emit(MobileEvent.Tree(machineId, listing, hints[machineId]))
         return listing
+    }
+
+    /** The steps that a pairing reports, by machine id. */
+    val pairingSteps: MutableMap<String, List<PairingStep>> = mutableMapOf()
+
+    /** How a pairing ends, by machine id. */
+    val pairingOutcomes: MutableMap<String, PairingOutcome> = mutableMapOf()
+
+    // each machine's cancelled pairings so far: a pairing made before the latest one is cancelled
+    private val pairingCancels = mutableMapOf<String, Int>()
+
+    override suspend fun pair(request: PairingRequest): PairingOutcome {
+        val id = request.machineId
+        val before = pairingCancels[id]
+        pairingSteps[id].orEmpty().forEach { emit(MobileEvent.Pairing(id, it)) }
+        recordHeld("pair", request)
+        if (pairingCancels[id] != before) throw MobileException.Cancelled()
+        return pairingOutcomes[id] ?: PairingOutcome.NotACode
+    }
+
+    override fun cancelPairing(machineId: String) {
+        record("cancelPairing", machineId)
+        pairingCancels[machineId] = (pairingCancels[machineId] ?: 0) + 1
+    }
+
+    override fun followWindows(follow: Boolean) = record("followWindows", follow)
+
+    override fun setDevice(device: PhoneDevice) = record("setDevice", device)
+
+    override fun useHostLook(usesLook: Boolean) = record("useHostLook", usesLook)
+
+    override suspend fun answerQuestion(
+        machineId: String,
+        paneId: String,
+        questionId: String,
+        answer: AskReply,
+    ): QuestionOutcome {
+        recordHeld("answerQuestion", machineId, paneId, questionId, answer)
+        val list = sessionsOf(machineId)
+        val at = list.indexOfFirst { it.question?.ask?.id == questionId && it.question?.paneId == paneId }
+        if (at < 0) return QuestionOutcome.Ended
+        list[at] = list[at].copy(question = null)
+        return QuestionOutcome.Accepted
     }
 
     override suspend fun connect(machine: Machine) {
