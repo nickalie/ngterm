@@ -1947,8 +1947,10 @@ nothing, and `phone push` says `phone alerts are not available in this build`.
   private to the user, on Windows through its DACL. Its writers share the lock `phone-push.json.lock` and replace the
   file by a rename. Before each alert the host drops the registrations of the phones that are no longer paired.
 - An episode of a session starts with its first held question or its first `blocked`, and ends when it holds no question
-  and is not blocked. A block of the scratch pane does not count, and the undo of a close starts no episode. One episode
-  gives one alert. For 10 minutes after an alert that the relay took, only a new held question alerts again.
+  and is not blocked. A block of the scratch pane starts no episode and does not extend that of a question. But an
+  episode with a block of another pane lasts until the session leaves `blocked`, also when the scratch pane takes
+  the block, as upstream. The undo of a close starts no episode. One episode gives one alert. For 10 minutes after an
+  alert that the relay took, only a new held question alerts again.
 - No alert goes out while this machine or one that shows its sessions is in use. The host tries again every 5 s while the
   episode runs. `ngterm-headless` knows only the machines that are connected to it.
 - A pane that a connected machine shows or that a phone has open gives no alert, and neither does a scratch pane, a page

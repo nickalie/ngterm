@@ -4,7 +4,8 @@
 //! a new held question alerts again.
 //!
 //! A block counts from the write of the status, and only in a pane that a phone can open. Thus the undo of a close
-//! starts no episode, and a block of the scratch pane neither starts one nor keeps one open.
+//! starts no episode, and a block of the scratch pane neither starts one nor extends that of a question. An episode with
+//! a block that counts lasts until the session leaves `blocked`, also when the scratch pane takes the block.
 //!
 //! [`PhonePush`] is the book of the episodes. `crate::commands::phone_alerts` tells it what the sessions do, and a
 //! frontend runs the [`AlertJob`]s off its main thread, because each one waits for the push relay.
