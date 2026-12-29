@@ -360,27 +360,27 @@ the line limit of the scrollback and the temporary file medium.
 **Size:** L
 **Phones:** yes, overlap with 2170 to 2183
 
-- [ ] Measure first, in the Windows VM, because the way to the program has two console hosts. The one of sshd reads the
+- [x] Measure first, in the Windows VM, because the way to the program has two console hosts. The one of sshd reads the
   records and gives the attach client console events. That client asks for VT input
   (`ENABLE_VIRTUAL_TERMINAL_INPUT`, `windows.rs`), keeps only the characters of presses (`key_input`), and sends plain
   bytes to the server. Thus a record of a viewer does not reach the program today. Find which one works: the client sets
   mode 9001 on its own console, or it makes the records from the console events. If none works, stop, keep the legacy
   bytes, and report to the lead. Land no part of this task then.
-- [ ] The input of the client keeps its meaning with records: the detach key, the envelopes in an APC, a paste, the
+- [x] The input of the client keeps its meaning with records: the detach key, the envelopes in an APC, a paste, the
   answers of the outer terminal (`attach_tty/input.rs`). A release does not start a detach.
-- [ ] Only a client on a console that carries the records says so after its Hello, in the form of
+- [x] Only a client on a console that carries the records says so after its Hello, in the form of
   `Message::ApcInput`. A viewer sends records only then. An older origin gets the legacy bytes, as now, and so does the
   plain `ngtermctl live attach` in another terminal.
-- [ ] The rules of Task 5 are valid for the two console hosts: bytes that the first record makes the console host hold
+- [x] The rules of Task 5 are valid for the two console hosts: bytes that the first record makes the console host hold
   (a bare Esc of an older viewer or of a second viewer), and Alt+Esc as two Esc.
-- [ ] A viewer that has no native key code (macOS, Linux, the phones) sends what the encoder derives from the key and
+- [x] A viewer that has no native key code (macOS, Linux, the phones) sends what the encoder derives from the key and
   its text. On macOS and iOS the library knows Option as AltGr if `macos-option-as-alt` is off: test Option+letter
   there.
-- [ ] `filter.rs` still drops mode 9001 from what goes to the outer terminal of `ngtermctl live attach`. The reason in
+- [x] `filter.rs` still drops mode 9001 from what goes to the outer terminal of `ngtermctl live attach`. The reason in
   its docs (the client reads VT, and the detach key) stays correct for that terminal.
-- [ ] Tests: the capability in both directions between an old and a new side; the bytes of Esc, Shift+Tab and Alt+letter
+- [x] Tests: the capability in both directions between an old and a new side; the bytes of Esc, Shift+Tab and Alt+letter
   from a viewer; the overlay of a job on a Windows origin.
-- [ ] Checks: unit tests of `ngterm-core`, `ngterm-session`, `ngterm-mobile`; one attach from Linux to the Windows VM.
+- [x] Checks: unit tests of `ngterm-core`, `ngterm-session`, `ngterm-mobile`; one attach from Linux to the Windows VM.
 
 ### Task 7: The color font for emoji clusters (#15338)
 

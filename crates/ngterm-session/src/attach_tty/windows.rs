@@ -38,6 +38,8 @@ const RECORDS: u32 = 64;
 /// How often the window's size is looked at.
 const SIZE_POLL: Duration = Duration::from_millis(200);
 
+/// The Alt key's virtual-key code (`VK_MENU`).
+const VK_MENU: u16 = 0x12;
 /// The space bar's virtual-key code (`VK_SPACE`).
 const VK_SPACE: u16 = 0x20;
 /// The 2 key's virtual-key code (`'2'`), Ctrl+@ with Shift.
@@ -192,6 +194,7 @@ pub(super) fn size() -> Option<TtySize> {
 
 pub(super) fn start_threads<E: From<TtyEvent> + Send + 'static>(
     raw: Option<&RawMode>,
+    key_records: bool,
     events: &Sender<E>,
 ) -> io::Result<()> {
     let input = events.clone();
@@ -200,7 +203,7 @@ pub(super) fn start_threads<E: From<TtyEvent> + Send + 'static>(
     thread::Builder::new()
         .name("attach-input".to_owned())
         .spawn(move || match console {
-            Some(console) => read_console(&console, &input),
+            Some(console) => read_console(&console, key_records, &input),
             None => read_piped(&input),
         })?;
     if watch {
@@ -236,8 +239,8 @@ unsafe impl Send for ConsoleInput {}
 
 /// The console's input records until it fails: the characters of key presses (the VT bytes the console encodes the
 /// keys, and the terminal's answers, as; NUL from the key a record without a character names, [`nul_key`]), and
-/// window-size events.
-fn read_console<E: From<TtyEvent>>(console: &ConsoleInput, events: &Sender<E>) {
+/// window-size events; with `key_records`, the noncharacters of a viewer's key records too.
+fn read_console<E: From<TtyEvent>>(console: &ConsoleInput, key_records: bool, events: &Sender<E>) {
     let mut records = [INPUT_RECORD::default(); RECORDS as usize];
     let mut decoder = Utf16Decoder::default();
     loop {
@@ -254,7 +257,12 @@ fn read_console<E: From<TtyEvent>>(console: &ConsoleInput, events: &Sender<E>) {
                 KEY_EVENT => {
                     // SAFETY: the record is a key event, so the union holds a key event record.
                     let key = unsafe { record.Event.KeyEvent };
-                    key_input(&key, &mut decoder, &mut bytes);
+                    if key_records && is_record_text(&key) {
+                        // SAFETY: as in `key_input`.
+                        decoder.push(unsafe { key.uChar.UnicodeChar }, &mut bytes);
+                    } else {
+                        key_input(&key, &mut decoder, &mut bytes);
+                    }
                 }
                 WINDOW_BUFFER_SIZE_EVENT => resized = true,
                 _ => {}
@@ -268,6 +276,14 @@ fn read_console<E: From<TtyEvent>>(console: &ConsoleInput, events: &Sender<E>) {
         }
     }
     let _ = events.send(TtyEvent::InputEnd.into());
+}
+
+/// Whether `key` is a noncharacter of a viewer's key record: the console gives a character that no key types as a press
+/// of Alt without it, then a release of Alt with it.
+fn is_record_text(key: &KEY_EVENT_RECORD) -> bool {
+    // SAFETY: as in `key_input`.
+    let unit = unsafe { key.uChar.UnicodeChar };
+    key.bKeyDown == 0 && key.wVirtualKeyCode == VK_MENU && (0xFDD0..=0xFDEF).contains(&unit)
 }
 
 /// The bytes a key event record carries: a press's character, as many times as it repeats (NUL from the key when it
@@ -427,7 +443,7 @@ mod tests {
     fn console_input_that_cannot_be_read_ends_at_once() {
         let file = tempfile::tempfile().unwrap();
         let (send, receive) = mpsc::channel::<TtyEvent>();
-        read_console(&ConsoleInput(file.as_raw_handle()), &send);
+        read_console(&ConsoleInput(file.as_raw_handle()), false, &send);
         drop(send);
         assert_eq!(receive.iter().collect::<Vec<_>>(), [TtyEvent::InputEnd]);
     }
@@ -499,6 +515,27 @@ mod tests {
         record
     }
 
+    fn alt_release(unit: u16) -> INPUT_RECORD {
+        let mut record = key(unit, false);
+        record.Event.KeyEvent.wVirtualKeyCode = VK_MENU;
+        record
+    }
+
+    #[test]
+    fn only_the_noncharacters_of_a_key_record_are_read_from_a_release_of_alt() {
+        for (record, read) in [
+            (alt_release(0xFDD0), true),
+            (alt_release(0xFDE1), true),
+            (alt_release(0x20AC), false),
+            (alt_release(0), false),
+            (key(0xFDD0, false), false),
+            (key(0xFDD0, true), false),
+        ] {
+            // SAFETY: `key` gives a key event.
+            assert_eq!(is_record_text(unsafe { &record.Event.KeyEvent }), read);
+        }
+    }
+
     fn write_input(console: &File, records: &[INPUT_RECORD]) {
         let mut written = 0_u32;
         let length = u32::try_from(records.len()).unwrap();
@@ -508,7 +545,8 @@ mod tests {
         assert_eq!(written, length);
     }
 
-    /// The console in raw mode reads key presses as their characters and a window-size record as a size change,
+    /// The console in raw mode reads key presses as their characters, with the text of a viewer's key records, and a
+    /// window-size record as a size change,
     /// ignores the records it has no use for (focus), stops once nobody takes its events, and is restored on drop.
     #[test]
     fn a_console_reads_keys_and_size_changes_until_nobody_listens() {
@@ -541,13 +579,20 @@ mod tests {
         };
         write_input(
             &input,
-            &[focus, key(u16::from(b'a'), true), key(u16::from(b'a'), false), resize],
+            &[
+                focus,
+                key(u16::from(b'a'), true),
+                key(u16::from(b'a'), false),
+                alt_release(0xFDD1),
+                alt_release(0x20AC),
+                resize,
+            ],
         );
         let (send, receive) = mpsc::channel::<TtyEvent>();
         let console_input = ConsoleInput(input.as_raw_handle());
-        let reader = thread::spawn(move || read_console(&console_input, &send));
+        let reader = thread::spawn(move || read_console(&console_input, true, &send));
         let timeout = Duration::from_secs(10);
-        assert_eq!(receive.recv_timeout(timeout), Ok(TtyEvent::Input(b"a".to_vec())));
+        assert_eq!(receive.recv_timeout(timeout), Ok(TtyEvent::Input("a\u{FDD1}".into())));
         assert_eq!(receive.recv_timeout(timeout), Ok(TtyEvent::Resize));
         drop(receive);
         write_input(&input, &[key(u16::from(b'b'), true)]);

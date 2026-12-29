@@ -327,6 +327,62 @@ fn a_leader_held_into_its_autorepeat_goes_up_at_its_release(cx: &mut TestAppCont
     assert_got(&mut f, &[&sent, &sent, X_DOWN, X_UP].concat());
 }
 
+/// A pane of a Windows origin whose attach client reads key records, on a viewer that has no Windows key data.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_waiting_key_of_a_viewer_goes_to_the_origin_with_its_release_or_not_at_all(cx: &mut TestAppContext) {
+    use ngterm_core::attach_bridge::{Envelope, Message, VERSION, keys::frames, text::TextChannel};
+    let announced: String = [Message::Hello, Message::KeyRecords(true)]
+        .map(|message| {
+            let envelope = Envelope {
+                version: VERSION,
+                nonce: "connection".into(),
+                message,
+            };
+            String::from_utf8(envelope.encode()).unwrap()
+        })
+        .concat();
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in");
+    let mut f = Fixture::with_pane(
+        cx,
+        TerminalSpec::default(),
+        &format!(
+            "stty raw -echo; printf '%s' '{announced}'; printf 'ready\\r\\n'; exec cat > '{}'",
+            input.display()
+        ),
+        "keybind = ctrl+a>c=copy_to_clipboard\n",
+        |config| PaneConfig {
+            legacy_keys: true,
+            attach_bridge: Some("connection".into()),
+            native_win32_keys: false,
+            ..config
+        },
+    );
+    f.wait("ready");
+    let view = f.view.clone();
+    let mut type_keys = |keys: &[(char, bool, bool)]| {
+        for (key, ctrl, down) in keys {
+            let mut stroke = windows_letter(*key, *ctrl, !down);
+            stroke.win32 = None;
+            f.cx.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    if *down {
+                        assert!(view.key_down(&stroke, window, cx));
+                    } else {
+                        view.release(&stroke, cx);
+                    }
+                });
+            });
+        }
+    };
+    type_keys(&[LEADER, C, LEADER, X].concat());
+    let records = [CTRL_A_DOWN, A_UP, X_DOWN, X_UP].concat().replace("^[", "\x1b");
+    let sent = frames(&TextChannel::new("connection"), records.as_bytes()).unwrap();
+    f.settle(|_| std::fs::read(&input).is_ok_and(|got| got.len() >= sent.len()));
+    assert_eq!(std::fs::read(&input).unwrap(), sent);
+}
+
 #[gpui_kit::test]
 fn a_program_on_an_origin_gets_no_key_records(cx: &mut TestAppContext) {
     const SIZE: GridSize = GridSize {

@@ -339,6 +339,7 @@ pub struct Relay {
     bridge_nonce: Option<String>,
     /// Where role reports go besides the title ([`Relay::report_roles_in_bridge`]).
     role_channel: RoleChannel,
+    key_records: bridge::KeyRecords,
     bridge_hello_sent: bool,
     /// Viewer request ids remain unique across server handoffs, which restart server ids and epochs.
     bridge_next_id: u64,
@@ -375,6 +376,7 @@ impl Relay {
             reply_owner: false,
             bridge_nonce: None,
             role_channel: RoleChannel::Title,
+            key_records: bridge::KeyRecords::Unread,
             bridge_hello_sent: false,
             bridge_next_id: 1,
             bridge_pending: None,
@@ -500,6 +502,7 @@ impl Relay {
         self.bridge_hello(fx);
         let bytes = self.program_decoder.feed(bytes);
         self.filtered_bytes(&bytes, fx);
+        self.bridge_key_records(fx);
     }
 
     fn filtered_bytes(&mut self, bytes: &[u8], fx: &mut Effects) {

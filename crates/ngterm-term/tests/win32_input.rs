@@ -1,19 +1,18 @@
 //! The keys of a Windows keyboard behind the pseudoconsole ([`ngterm_term::PaneConfig::win32_input`]): a program that
 //! reads key records gets each key with its modifiers and its release, and a program that reads virtual terminal input
-//! gets the bytes of the key. The first one is this test binary itself ([`key_probe`]).
+//! gets the bytes of the key. The first one is this test binary itself ([`key_log::key_probe`]).
 #![cfg(all(windows, feature = "local"))]
 
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+mod key_log;
 
+use std::path::{Path, PathBuf};
+
+use key_log::{LOG, MODE, PROBE, lines, wait};
 use ngterm_core::ghostty_config::binds::{KeyAction, Mods, PhysicalKey};
 use ngterm_term::{GridSize, KeyInput, ModSides, Pane, PaneCommand, PaneConfig, TextRegion, Win32Key};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-const PATIENCE: Duration = Duration::from_secs(60);
-const LOG: &str = "NGTERM_TERM_KEY_LOG";
-const MODE: &str = "NGTERM_TERM_KEY_MODE";
 const SIZE: GridSize = GridSize {
     cols: 80,
     rows: 24,
@@ -22,46 +21,6 @@ const SIZE: GridSize = GridSize {
 };
 const ALT_GR: Mods = Mods::CTRL.union(Mods::ALT);
 
-/// Not a test of its own: the program of the tests below, which logs `ready`, then each key record. A record's form is
-/// `<down> <key code> <character> <control key state>`.
-#[test]
-#[ignore = "the key tests' console program"]
-fn key_probe() {
-    use std::io::Write as _;
-    use windows_sys::Win32::System::Console::{
-        GetStdHandle, INPUT_RECORD, KEY_EVENT, ReadConsoleInputW, STD_INPUT_HANDLE, SetConsoleMode,
-    };
-    let (Some(log), Ok(mode)) = (std::env::var_os(LOG), std::env::var(MODE)) else {
-        return;
-    };
-    let mut log = std::fs::File::create(log).expect("the key log");
-    // SAFETY: a plain call on the process's standard handle.
-    let input = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-    let mode = mode.parse().expect("a console mode");
-    // SAFETY: a plain call on the console input handle.
-    let set = unsafe { SetConsoleMode(input, mode) };
-    assert_ne!(set, 0, "the console mode");
-    writeln!(log, "ready").expect("the key log takes it");
-    let mut record = INPUT_RECORD::default();
-    let mut count = 0_u32;
-    // SAFETY: the console input handle and a buffer of one record.
-    while unsafe { ReadConsoleInputW(input, &raw mut record, 1, &raw mut count) } != 0 {
-        if u32::from(record.EventType) != KEY_EVENT {
-            continue;
-        }
-        // SAFETY: a key event's record holds the key member.
-        let key = unsafe { record.Event.KeyEvent };
-        // SAFETY: the console fills the UTF-16 member for the W API.
-        let unit = unsafe { key.uChar.UnicodeChar };
-        writeln!(
-            log,
-            "{} {} {unit} {}",
-            key.bKeyDown, key.wVirtualKeyCode, key.dwControlKeyState
-        )
-        .expect("the key log takes it");
-    }
-}
-
 fn clean(command: PaneCommand) -> PaneCommand {
     std::env::vars_os()
         .map(|(key, _)| key)
@@ -69,27 +28,10 @@ fn clean(command: PaneCommand) -> PaneCommand {
         .fold(command, PaneCommand::env_remove)
 }
 
-fn lines(log: &Path) -> Vec<String> {
-    let text = std::fs::read_to_string(log).unwrap_or_default();
-    text.lines().map(str::to_owned).collect()
-}
-
-fn wait(what: &str, state: impl Fn() -> String, done: impl Fn(&str) -> bool) {
-    let deadline = Instant::now() + PATIENCE;
-    loop {
-        let now = state();
-        if done(&now) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "{what}: {now}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-/// A pane that runs [`key_probe`] with the console mode `mode`, once the console host asked for records.
+/// A pane that runs [`key_log::key_probe`] with the console mode `mode`, once the console host asked for records.
 fn probe(log: &Path, mode: u32) -> TestResult<Pane> {
     let command = clean(PaneCommand::new(std::env::current_exe()?))
-        .args(["--ignored", "--exact", "key_probe", "--nocapture"])
+        .args(["--ignored", "--exact", PROBE, "--nocapture"])
         .env(LOG, log)
         .env(MODE, mode.to_string());
     let pane = Pane::spawn(&command, &PaneConfig::new(SIZE))?;

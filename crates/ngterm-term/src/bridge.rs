@@ -1,7 +1,7 @@
 //! The private attach bridge, enabled only on designated viewer panes.
 use crate::pane::{OpenRequest, Pane, Worker};
 use crate::{ClipboardAnswer, ClipboardLocation, ClipboardReadRequest, PaneEvent, ReadScope};
-use ngterm_core::attach_bridge::{Envelope, Message, VERSION};
+use ngterm_core::attach_bridge::{Envelope, Message, VERSION, text::TextChannel};
 use ngterm_core::clipboard_wire as wire;
 use ngterm_core::live::lead::LeadNotice;
 use std::collections::VecDeque;
@@ -148,6 +148,15 @@ pub(crate) struct Peer {
     /// [`crate::PaneStats::bridged_pastes`].
     pub(crate) sent_pastes: u64,
 }
+/// What an envelope is to the connection's handshake.
+enum Handshake {
+    /// Nothing more to do: a part of it, or an envelope of no connection of this pane.
+    Taken,
+    /// The origin reads key records from here on, or does not.
+    KeyRecords(bool),
+    /// Another message of the connection.
+    Other,
+}
 #[derive(Clone, Copy)]
 pub(crate) struct PasteOptions<'a> {
     pub text_source: bool,
@@ -165,25 +174,25 @@ impl Peer {
         }
     }
 
-    /// Takes the connection's handshake (its Hello, then whether the origin reads APC envelopes); whether the envelope
-    /// is another message of the connection.
-    fn handshake(&mut self, nonce: &str, message: &Message) -> bool {
+    /// Takes the connection's handshake (its Hello, then whether the origin reads APC envelopes).
+    fn handshake(&mut self, nonce: &str, message: &Message) -> Handshake {
         if self.expected_nonce.as_deref() != Some(nonce) {
-            return false;
+            return Handshake::Taken;
         }
         match message {
             Message::Hello => {
                 self.pastes.clear();
                 self.nonce = Some(nonce.to_owned());
                 self.apc_input = false;
-                false
+                Handshake::KeyRecords(false)
             }
-            _ if self.nonce.as_deref() != Some(nonce) => false,
+            _ if self.nonce.as_deref() != Some(nonce) => Handshake::Taken,
             Message::ApcInput => {
                 self.apc_input = true;
-                false
+                Handshake::Taken
             }
-            _ => true,
+            Message::KeyRecords(on) => Handshake::KeyRecords(*on),
+            _ => Handshake::Other,
         }
     }
 
@@ -309,8 +318,16 @@ impl Worker {
             .bridge
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !peer.handshake(&envelope.nonce, &envelope.message) {
-            return true;
+        match peer.handshake(&envelope.nonce, &envelope.message) {
+            Handshake::Taken => return true,
+            Handshake::KeyRecords(on) => {
+                // a paste takes the two locks the other way round
+                drop(peer);
+                let channel = on.then(|| TextChannel::new(&envelope.nonce));
+                crate::pane::lock(&self.shared.vt).input.send_key_records(channel);
+                return true;
+            }
+            Handshake::Other => {}
         }
         let apc_input = peer.apc_input;
         let (id, epoch, request) = match envelope.message {

@@ -989,3 +989,6 @@ mod clipboard_cases;
 
 #[path = "bridge_cases.rs"]
 mod bridge_cases;
+
+#[path = "key_record_cases.rs"]
+mod key_record_cases;

@@ -427,12 +427,10 @@ impl TerminalView {
         let handed_back = self.keys.handed_back.take_if(|key| *key == stroke.identity).is_some();
         let config = self.shared.config();
         let stroke = stroke.with_option_as_alt(config.macos_option_as_alt);
-        let position = stroke.input().windows_position();
+        let same_key = |held: &KeyStroke| pane.records_same_key(&held.input(), &stroke.input());
         if pane.holds_key(&stroke.input()) {
             // whatever the binds remember and read-only mode drops; an autorepeat that waits would press the key again
-            self.keys
-                .queued
-                .retain(|held| held.input().windows_position() != position);
+            self.keys.queued.retain(|held| !same_key(held));
             encode(&pane, &stroke);
             return;
         }
@@ -450,7 +448,7 @@ impl TerminalView {
             handed_back: None,
         };
         let result = keyboard.handle(&config.keybinds, &stroke.input().binds_event(), &mut performer);
-        if position.is_some() && queued.iter().any(|held| held.input().windows_position() == position) {
+        if queued.iter().any(same_key) {
             // its press still waits, and the program gets both or none
             queued.push(stroke.into_owned());
         } else if result.effect == KeyEffect::Encode {
