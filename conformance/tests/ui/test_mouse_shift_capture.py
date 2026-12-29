@@ -1,8 +1,11 @@
 """Who gets the mouse while a person holds Shift over a program that tracks it (Ghostty's `mouseShiftCapture` at the
 libghostty-vt pin): the config's `mouse-shift-capture` decides, and for `false` and `true` the program's own request
 (XTSHIFTESCAPE, `CSI > 1 s` asks, `CSI > 0 s` refuses) comes first. A Live session gives the request to each terminal
-that attaches after it: the app's own after a relaunch, and a viewer's on another machine."""
+that attaches after it: the app's own after a relaunch, and a viewer's on another machine.
 
+The press decides who has the button until it goes up, which is ngterm's own rule: in Ghostty each event decides."""
+
+import contextlib
 import re
 import sys
 
@@ -56,6 +59,14 @@ def _shift_drag(program):
         program.drag((FIRST, ROW), (LAST, ROW))
 
 
+def _wait_selected(ctl, sid, text, program):
+    def selected(response):
+        assert assert_ok(response) == {"text": text}, program.received()
+        return True
+
+    ctl.wait_response("session.copy", sid, selected)
+
+
 def _assert_shift_drag_goes_to(receiver, ctl, sid, program):
     """A drag with Shift over `WORD`: the program reads it and nothing is selected, or it selects and the program reads
     nothing."""
@@ -66,11 +77,7 @@ def _assert_shift_drag_goes_to(receiver, ctl, sid, program):
         assert_error(ctl.request("session.copy", sid), "no selection")
         return
 
-    def selected(response):
-        assert assert_ok(response) == {"text": WORD}, program.received()[before:]
-        return True
-
-    ctl.wait_response("session.copy", sid, selected)
+    _wait_selected(ctl, sid, WORD, program)
     assert program.received_before_key()[before:] == b"", "the program got the drag too"
 
 
@@ -120,6 +127,41 @@ def test_a_program_that_refuses_shift_during_a_shift_drag_still_gets_the_release
         reports = re.findall(rb"\x1b\[<(\d+);\d+;\d+([Mm])", program.received_before_key())
         assert [report for report in reports if report[0] != b"36"] == [(b"4", b"M"), (b"4", b"m")], reports
         _assert_shift_drag_goes_to("selection", ctl, sid, program)
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("session.new", "behavior:pane.mouse-reports", "behavior:pane.mouse-selection")
+@pytest.mark.parametrize(("change", "next_receiver"), [("asks", "program"), ("shift-goes-up", "selection")],
+                         ids=["asks", "shift-goes-up"])
+def test_a_shift_drag_stays_a_selection_until_the_button_goes_up(ctl, ui, change, next_receiver):
+    program = RecordingProgram(ctl, ui)
+    sid = assert_ok(ctl.request("session.new", command=program.command))["id"]
+    part = WORD[:4]
+    try:
+        ctl.wait_mounted(sid, "left")
+        program.show(f"{TRACK}{SCREEN}")
+        with contextlib.ExitStack() as keys:
+
+            def change_and_go_on():
+                _wait_selected(ctl, sid, part, program)
+                if change == "asks":
+                    program.write(f"{ASKS}{at(COL, ROW + 2)}asked")
+                    ctl.wait_text(sid, "asked")
+                else:
+                    keys.close()
+                ui.move(ui.window(), offset=program.offset(LAST, ROW, 0.9))
+                _wait_selected(ctl, sid, WORD, program)
+
+            width, _ = program.cell_size
+            start = program.offset(FIRST, ROW, 0.1)
+            keys.enter_context(ui.holding("shift"))
+            ui.drag_by(ui.window(), width * (len(part) - 0.2), 0, offset=start, duration=0.3,
+                       hold_until=change_and_go_on)
+        _wait_selected(ctl, sid, WORD, program)
+        assert program.received_before_key() == b"", "the program got a part of the drag"
+        # the key above took the selection away, so this one is new
+        _assert_shift_drag_goes_to(next_receiver, ctl, sid, program)
     finally:
         ctl.request("session.close", sid)
 
