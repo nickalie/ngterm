@@ -97,15 +97,16 @@ fn cursor(terminal: &vt::Terminal) -> Place {
     }
 }
 
-/// The first row of the last prompt that starts at `row` or above it (`PromptIterator.nextLeftUp`). When the
-/// scrollback lost the start of the prompt, that is the first row left of it.
+/// The first row of the last prompt that starts at `row` or above it (`PromptIterator.nextLeftUp`). When the scrollback
+/// lost the start of the prompt, that is the row below the last one of no prompt, or the first continuation from `row`
+/// up when there is no such row.
 fn first_prompt_row(terminal: &vt::Terminal, row: u32) -> Result<Option<u32>, vt::Error> {
     let mut continuation = None;
     for row in (0..=row).rev() {
         match terminal.row_mark(row)? {
             RowMark::Prompt => return Ok(Some(row)),
-            RowMark::Continuation => continuation = Some(row),
-            RowMark::None if continuation.is_some() => break,
+            RowMark::Continuation => continuation = continuation.or(Some(row)),
+            RowMark::None if continuation.is_some() => return Ok(Some(row + 1)),
             RowMark::None => {}
         }
     }
