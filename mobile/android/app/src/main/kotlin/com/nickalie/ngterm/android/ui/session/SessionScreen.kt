@@ -45,10 +45,12 @@ import androidx.compose.ui.unit.dp
 import com.nickalie.ngterm.android.R
 import com.nickalie.ngterm.android.data.ExtraKeysChoice
 import com.nickalie.ngterm.android.data.SessionKey
+import com.nickalie.ngterm.android.data.session
 import com.nickalie.ngterm.android.ui.chat.ChatViewModel
 import com.nickalie.ngterm.android.ui.chat.PaneView
 import com.nickalie.ngterm.android.ui.components.ErrorState
 import com.nickalie.ngterm.android.ui.components.PanelAction
+import com.nickalie.ngterm.android.ui.terminal.ComposeDrafts
 import com.nickalie.ngterm.android.ui.terminal.CompositionStrip
 import com.nickalie.ngterm.android.ui.terminal.ExtraKeysRow
 import com.nickalie.ngterm.android.ui.terminal.TerminalKeyboard
@@ -56,10 +58,11 @@ import com.nickalie.ngterm.android.ui.terminal.TerminalShortcuts
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
 import com.nickalie.ngterm.android.ui.terminal.extraKeysHeight
 import com.nickalie.ngterm.android.ui.terminal.hardwareKeyboardAttached
+import com.nickalie.ngterm.android.ui.terminal.pasted
+import com.nickalie.ngterm.android.ui.terminal.rememberComposeDrafts
 import com.nickalie.ngterm.android.ui.terminal.rememberTerminalKeyboard
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.core.ffi.PaneRef
-import com.nickalie.ngterm.core.ffi.PaneSize
 import com.nickalie.ngterm.core.ffi.StreamState
 
 /**
@@ -73,7 +76,8 @@ import com.nickalie.ngterm.core.ffi.StreamState
  * move between the panes and the sessions. [views] says how each pane running an agent shows (by pane id), and the bar
  * switches the selected one's; a pane in chat view draws its open chat from [chats] (by pane) in its terminal's place.
  * The extra keys type into no chat, and step aside while every pane on screen is one; its terminal's grid then still
- * leaves them their room, so switching between the chat and the terminal never resizes the pane.
+ * leaves them their room, so switching between the chat and the terminal never resizes the pane. The bar's Compose
+ * text opens the selected terminal's draft in [drafts] over the session.
  *
  * The [focused] pane is the selected one, the only one anything typed reaches: a tab, a swipe, a chord and a touch
  * on a pane ask [SessionViewActions.onFocus] to select it, and the keyboard's target and the input focus follow the
@@ -93,6 +97,7 @@ fun SessionScreen(
     views: Map<String, PaneView> = emptyMap(),
     chats: Map<PaneRef, ChatViewModel> = emptyMap(),
     alone: Boolean = false,
+    drafts: ComposeDrafts = rememberComposeDrafts(),
 ) {
     val key = session.key
     val live = session.live
@@ -135,6 +140,7 @@ fun SessionScreen(
                 onDuplicate = { actions.onDuplicate(key) },
                 // with no row to hold it; over chats alone the keyboard has no terminal, so nothing is held
                 held = if (keysHeight == 0.dp) keyboard.target?.composing.orEmpty() else "",
+                onCompose = typed?.let { { drafts.start(it) } },
             )
             live.hud?.takeIf { roomy }?.let { HudBanner(it, Modifier.padding(NgtermTheme.spacing.sm)) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -144,6 +150,7 @@ fun SessionScreen(
             if (!chatsOnly) ExtraKeysRow(keyboard, layout = extraKeys)
         }
     }
+    Composing(session, drafts, typed, spots, onInsert = keyboard::pasted)
 }
 
 // the origin's axis of two panes one over the other: the divider runs horizontally
