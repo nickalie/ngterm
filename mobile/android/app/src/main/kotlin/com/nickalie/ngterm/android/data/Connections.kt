@@ -382,6 +382,12 @@ class Connections(
         }
     }
 
+    /** Connects again the unreachable machines that log in with one of the keys [ids]. */
+    fun retryKeys(ids: Set<String>) =
+        records.values
+            .filter { it.keyId in ids && linkState.value[it.id] is Link.Unreachable }
+            .forEach(::connect)
+
     // the machine's connection is replaced by one with another record: its attached sessions' streams went with the old
     // one, and a listing call on it no longer counts
     private fun replaced(machineId: String) {

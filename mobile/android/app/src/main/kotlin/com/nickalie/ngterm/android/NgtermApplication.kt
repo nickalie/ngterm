@@ -14,6 +14,7 @@ import com.nickalie.ngterm.android.data.Connections
 import com.nickalie.ngterm.android.data.CrashLogger
 import com.nickalie.ngterm.android.data.Diagnostics
 import com.nickalie.ngterm.android.data.LiveSessions
+import com.nickalie.ngterm.android.data.LockedKeys
 import com.nickalie.ngterm.android.data.LogTag
 import com.nickalie.ngterm.android.data.MachineStore
 import com.nickalie.ngterm.android.data.NativeKeyMaker
@@ -25,6 +26,7 @@ import com.nickalie.ngterm.android.data.Questions
 import com.nickalie.ngterm.android.data.SessionChatViews
 import com.nickalie.ngterm.android.data.SessionList
 import com.nickalie.ngterm.android.data.SettingsStore
+import com.nickalie.ngterm.android.data.retryLockedKeys
 import com.nickalie.ngterm.android.platform.AndroidClipboard
 import com.nickalie.ngterm.android.platform.AndroidKeystoreWrapper
 import com.nickalie.ngterm.android.platform.Foreground
@@ -85,8 +87,10 @@ class NgtermApplication :
         val logs = openLog()
         val vault = KeystoreKeyVault(File(noBackupFilesDir, "keys"), AndroidKeystoreWrapper())
         val pins = PinnedHostKeys(store("host_keys"))
+        val lockedKeys = LockedKeys(vault)
         val connections =
-            Connections(scope, SystemClock::elapsedRealtime) { sink -> MobileCore(sink, vault, pins) }
+            Connections(scope, SystemClock::elapsedRealtime) { sink -> MobileCore(sink, lockedKeys, pins) }
+        retryLockedKeys(scope, foreground.visible, lockedKeys, connections)
         val network = NetworkMonitor(this, connections::networkChanged).also { it.start() }
         scope.logStates(network)
         val clipboard = AndroidClipboard(this)
