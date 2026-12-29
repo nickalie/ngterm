@@ -50,6 +50,7 @@ mod lead_saves;
 mod link_forwards;
 mod live;
 mod live_capture;
+mod live_listing;
 mod live_scratch;
 mod live_scratch_desktop;
 mod markdown_links;

@@ -2,6 +2,9 @@
 //! no longer than that reply has left, so a listing that a stalled session server does not answer cannot hold the reply
 //! past its wait. A listing on another thread holds no reply and keeps the host's own timeout. So does each other call
 //! (a screen, typed input, a kill), on the main loop too.
+//!
+//! A command that waited for a listing off the main loop ([`super::listing`]) gets that one here, and a kill tells the
+//! listing that runs which live sessions ended.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -9,6 +12,8 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, SessionHost};
+
+use super::listing::{Listed, Listings};
 
 /// The longest one main-loop listing holds a restart's reply: the session client's own call timeout.
 const LISTING: Duration = Duration::from_secs(3);
@@ -19,15 +24,17 @@ pub(crate) type Restarting = Arc<Mutex<HashMap<String, Option<Instant>>>>;
 pub(super) struct MainLoopHost {
     inner: Arc<dyn SessionHost>,
     restarting: Restarting,
+    listings: Arc<Listings>,
     main_loop: ThreadId,
 }
 
 impl MainLoopHost {
     /// Wraps `inner` for the core on the calling thread, the main loop.
-    pub(super) fn new(inner: Arc<dyn SessionHost>, restarting: Restarting) -> Self {
+    pub(super) fn new(inner: Arc<dyn SessionHost>, restarting: Restarting, listings: Arc<Listings>) -> Self {
         Self {
             inner,
             restarting,
+            listings,
             main_loop: thread::current().id(),
         }
     }
@@ -48,6 +55,13 @@ impl MainLoopHost {
         Some(due.saturating_duration_since(Instant::now()).min(LISTING))
     }
 
+    /// The listing a main-loop caller gets without a call to the server ([`Listings::answer`]).
+    fn answered(&self, bounded: bool) -> Option<Listed> {
+        (thread::current().id() == self.main_loop)
+            .then(|| self.listings.answer(bounded))
+            .flatten()
+    }
+
     fn list_bounded(&self, timeout: Option<Duration>) -> Result<Vec<LiveSessionRecord>, HostError> {
         match timeout {
             None => self.inner.list(),
@@ -63,15 +77,20 @@ impl SessionHost for MainLoopHost {
     }
 
     fn list(&self) -> Result<Vec<LiveSessionRecord>, HostError> {
-        self.list_bounded(self.bound())
+        self.answered(false).unwrap_or_else(|| self.list_bounded(self.bound()))
     }
 
     fn list_within(&self, timeout: Duration) -> Result<Vec<LiveSessionRecord>, HostError> {
-        self.list_bounded(Some(self.bound().map_or(timeout, |bound| bound.min(timeout))))
+        self.answered(true)
+            .unwrap_or_else(|| self.list_bounded(Some(self.bound().map_or(timeout, |bound| bound.min(timeout)))))
     }
 
     fn kill(&self, name: &str, force: bool) -> KillOutcome {
-        self.inner.kill(name, force)
+        let outcome = self.inner.kill(name, force);
+        if outcome == KillOutcome::Killed {
+            self.listings.note_ended(&[name.to_owned()]);
+        }
+        outcome
     }
 
     fn screen(&self, name: &str, all: bool) -> Result<LiveScreen, HostError> {
@@ -83,7 +102,11 @@ impl SessionHost for MainLoopHost {
     }
 
     fn kill_batch(&self, names: &[String]) -> bool {
-        self.inner.kill_batch(names)
+        let ended = self.inner.kill_batch(names);
+        if ended {
+            self.listings.note_ended(names);
+        }
+        ended
     }
 
     fn foreground_job(&self, shell: i32) -> Option<Vec<ProcessRecord>> {
@@ -110,7 +133,7 @@ mod tests {
         inner.set_record("one", Some(1), Some(100), None);
         let restarting = Restarting::default();
         restarting.lock().unwrap().insert("pane".to_owned(), due);
-        let host = MainLoopHost::new(Arc::clone(&inner) as Arc<dyn SessionHost>, restarting);
+        let host = MainLoopHost::new(Arc::clone(&inner) as Arc<dyn SessionHost>, restarting, Arc::default());
         (inner, host)
     }
 

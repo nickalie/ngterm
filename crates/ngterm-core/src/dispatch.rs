@@ -992,8 +992,19 @@ impl Core {
         })
     }
 
+    /// Whether the tree `request` asks for reads the listing of the live sessions; a refused one reads nothing.
+    pub(crate) fn tree_lists(&self, request: &Request) -> bool {
+        let window = request.args.as_ref().and_then(|args| args.window.as_deref());
+        Resolver::new(&self.library)
+            .placement_window(window)
+            .ok()
+            .flatten()
+            .and_then(|window| self.library.store(window))
+            .is_some_and(|store| self.wraps_a_pane(store) || self.mail_probes_daemons(store))
+    }
+
     /// One arm per group, routing to the group's handler; groups without one yet are refused by name.
-    fn route(&mut self, request: &Request) -> Result<Response, ControlError> {
+    pub(crate) fn route(&mut self, request: &Request) -> Result<Response, ControlError> {
         match request.cmd {
             Command::Session(
                 cmd @ (SessionCmd::Status

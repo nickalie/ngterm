@@ -377,6 +377,11 @@ impl HeadlessState {
                 self.unchanged = true;
                 return response.into();
             }
+            // a follower's poll that waits for a listing changes no more than one that answers at once
+            waiting @ Dispatched::Pending { .. } if !ngterm_core::settles_after(request.cmd) => {
+                self.unchanged = true;
+                return self.reply(request, waiting);
+            }
             Dispatched::Done(response) if request.cmd == Command::Session(SessionCmd::OverlayJobRun) && response.ok => {
                 self.job_stream(response)
             }
@@ -708,7 +713,11 @@ impl HeadlessState {
     /// One step of a waiting command; a panic in it answers `ok:false` as a handler's panic does.
     fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter) {
         let step = panic::catch_unwind(AssertUnwindSafe(|| resume(&mut self.core)));
-        self.settle();
+        if ngterm_core::settles_after(cmd) {
+            self.settle();
+        } else {
+            self.unchanged = true;
+        }
         match step {
             Ok(Dispatched::Done(response)) => sender.send(response),
             Ok(Dispatched::Pending { after, resume }) => self.schedule(cmd, after, resume, sender),

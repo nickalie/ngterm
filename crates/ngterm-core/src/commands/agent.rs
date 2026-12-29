@@ -563,8 +563,10 @@ impl Core {
     pub(crate) fn presented_agent(&mut self, identity: Uuid) -> Option<(AgentKind, String)> {
         let record = self.agents.by_pane.get(&identity)?;
         let present = (record.agent, record.conversation.clone());
-        let exited = locate(self.library(), identity)
-            .is_some_and(|(session, role)| agent_exited(self.pane_foreground(session, role).as_ref(), cfg!(windows)));
+        let exited = locate(self.library(), identity).is_some_and(|(session, role)| {
+            let foreground = self.refresh_leaders_behind(|core| core.pane_foreground(session, role));
+            agent_exited(foreground.as_ref(), cfg!(windows))
+        });
         if exited {
             self.agents.by_pane.remove(&identity);
             return None;
