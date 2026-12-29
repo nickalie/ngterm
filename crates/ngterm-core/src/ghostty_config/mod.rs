@@ -21,12 +21,11 @@
 //! goldens, which hold every other case above at the counts libghostty gave for it; no libghostty is linked to
 //! compare against since the GTK build went):
 //! - count: keys whose type has a `parseCLI` ngterm does not port ([`validate::Kind::Opaque`]: `font-style*`,
-//!   `font-variation*`, `font-codepoint-map`, `clipboard-codepoint-map`, `adjust-*`, `command`, `initial-command`,
-//!   `working-directory`, `quick-terminal-size`, `background-blur`, `mouse-scroll-multiplier`,
-//!   `macos-icon-screen-color`, `command-palette-entry`, `key-remap`) take any value: a malformed one counts 0 here,
-//!   1 in libghostty (a bare key still counts when the type needs a value). `keybind` is ported ([`binds`]) and
-//!   counts as libghostty counts it (a `chain=` with nothing before it to extend counts when the line is applied,
-//!   [`GhosttyConfig::apply`]);
+//!   `font-variation*`, `font-codepoint-map`, `clipboard-codepoint-map`, `adjust-*`, `working-directory`,
+//!   `quick-terminal-size`, `background-blur`, `mouse-scroll-multiplier`, `macos-icon-screen-color`,
+//!   `command-palette-entry`, `key-remap`) take any value: a malformed one counts 0 here, 1 in libghostty (a bare key
+//!   still counts when the type needs a value). `keybind` is ported ([`binds`]) and counts as libghostty counts it (a
+//!   `chain=` with nothing before it to extend counts when the line is applied, [`GhosttyConfig::apply`]);
 //! - message only: an include, theme or path that cannot be read for a reason other than its absence counts once as
 //!   in libghostty, its I/O error named after the closest Zig error;
 //! - value only: a relative path set by a theme file stays relative (libghostty makes it absolute against the first

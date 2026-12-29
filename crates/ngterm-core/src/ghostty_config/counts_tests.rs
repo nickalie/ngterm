@@ -1,10 +1,10 @@
 //! The diagnostic counts libghostty gave, as goldens: the cases the GTK build's `config_parity` test checked
 //! ngterm-core against the linked libghostty (at upstream agterm v0.36.0's Ghostty, 683d8db), with libghostty's
 //! counts and keybind messages as it reported them there. The parse code they exercise (`cli/args.zig`, `Binding.zig`,
-//! `Config.zig`'s value types) is unchanged at `LIBGHOSTTY_VT_REV` but for `copy-on-select` and `middle-click-action`,
-//! which none of those cases sets, so the goldens stand for the one Ghostty pin; the cases Ghostty 1.4's keys and
-//! values add are at the end of [`LINES`], read from `Config.zig` at the pin. Since libghostty is no longer linked,
-//! these hold the counts in place of the comparison.
+//! `Config.zig`'s value types) gives those cases the same counts at `LIBGHOSTTY_VT_REV`, so the goldens stand for the
+//! one Ghostty pin; the cases that later keys, values and actions add (the end of [`LINES`], `set_window_theme`) are
+//! read from Ghostty's source at the pin. Since libghostty is no longer linked, these hold the counts in place of the
+//! comparison.
 
 use std::error::Error;
 use std::path::Path;
@@ -172,6 +172,23 @@ const LINES: &[(&str, usize)] = &[
     ("gtk-tabs-inverted = true", 0),
     ("gtk-tabs-inverted", 0),
     ("gtk-tabs-inverted = maybe", 1),
+    // the values that change after Ghostty 1.4.0, and the key that it adds
+    (r"theme = light:a\u{aaaaaa},dark:x", 1),
+    (r"theme = light:a\u{AAAAAA},dark:x", 1),
+    ("command = direct:", 1),
+    ("command = shell:", 1),
+    ("command = \"direct: \"", 1),
+    ("command", 1),
+    ("command =", 0),
+    ("command = direct:echo   hello", 0),
+    ("command = shell:echo hello", 0),
+    ("initial-command = direct:", 1),
+    ("initial-command = shell:", 1),
+    ("initial-command = echo hello", 0),
+    ("window-close-tab-focus = left", 0),
+    ("window-close-tab-focus = right", 0),
+    ("window-close-tab-focus = middle", 1),
+    ("window-close-tab-focus", 1),
 ];
 
 /// `keybind` lines (Task 8's port of `Binding.zig`): triggers, flags, sequences, tables, chains and parameters, with
@@ -211,6 +228,10 @@ const KEYBIND_LINES: &[(&str, &[&str])] = &[
     ("keybind = ctrl+a=write_scrollback_file:paste", &[]),
     ("keybind = ctrl+a=close_tab", &[]),
     ("keybind = ctrl+a=open_config:new_window", &[]),
+    ("keybind = ctrl+a=set_window_theme:config", &[]),
+    ("keybind = ctrl+a=set_window_theme:system", &[]),
+    ("keybind = ctrl+a=set_window_theme:light", &[]),
+    ("keybind = ctrl+a=set_window_theme:dark", &[]),
     ("keybind = ctrl+a=jump_to_prompt:-1", &[]),
     ("keybind = ctrl+a=move_tab:+3", &[]),
     ("keybind = ctrl+a=scroll_page_lines:-0", &[]),
@@ -317,6 +338,14 @@ const KEYBIND_LINES: &[(&str, &[&str])] = &[
         &["1:keybind: unknown error error.InvalidFormat"],
     ),
     (
+        "keybind = a=set_window_theme:ghostty",
+        &["1:keybind: unknown error error.InvalidFormat"],
+    ),
+    (
+        "keybind = a=set_window_theme:",
+        &["1:keybind: unknown error error.InvalidFormat"],
+    ),
+    (
         "keybind = a=write_screen_file",
         &["1:keybind: unknown error error.InvalidFormat"],
     ),
@@ -383,6 +412,7 @@ const BARE_REFUSED: &[&str] = &[
     "goto_window",
     "resize_split",
     "inspector",
+    "set_window_theme",
     "activate_key_table",
     "activate_key_table_once",
     "crash",
@@ -420,10 +450,12 @@ fn every_action_parses_as_libghostty_parsed_it() -> TestResult {
     let mut mismatches = Vec::new();
     for name in action_names() {
         // the bare name, then a parameter that fits
-        let fitting = [":x", ":1", ":up,1", ":copy", ":main", ":toggle", ":next", ":left"]
-            .iter()
-            .map(|param| format!("{name}{param}"))
-            .find(|action| action.parse::<Action>().is_ok());
+        let fitting = [
+            ":x", ":1", ":up,1", ":copy", ":main", ":toggle", ":next", ":left", ":dark",
+        ]
+        .iter()
+        .map(|param| format!("{name}{param}"))
+        .find(|action| action.parse::<Action>().is_ok());
         if fitting.is_none() && name.parse::<Action>().is_err() {
             mismatches.push(format!("{name}: no parameter tried parses"));
         }

@@ -74,6 +74,7 @@ const GHOSTTY_ACTIONS: &[&str] = &[
     "show_on_screen_keyboard",
     "open_config",
     "reload_config",
+    "set_window_theme",
     "close_surface",
     "close_tab",
     "close_window",
@@ -293,6 +294,8 @@ fn actions_take_their_parameters_as_ghostty_parses_them() {
         ("resize_split:up,1,2", BindError::InvalidFormat),
         ("write_screen_file:copy,pdf", BindError::InvalidFormat),
         ("copy_to_clipboard:Plain", BindError::InvalidFormat),
+        ("set_window_theme", BindError::InvalidFormat),
+        ("set_window_theme:auto", BindError::InvalidFormat),
     ] {
         assert_eq!(bad.parse::<Action>(), Err(error), "{bad:?}");
     }
@@ -340,6 +343,10 @@ fn every_parameter_prints_back_as_the_line_that_set_it() {
         "new_split:left",
         "inspector:toggle",
         "open_config:new_window",
+        "set_window_theme:config",
+        "set_window_theme:system",
+        "set_window_theme:light",
+        "set_window_theme:dark",
         "close_tab:right",
         "crash:render",
     ] {
@@ -385,6 +392,7 @@ fn actions_know_their_scope_and_whether_they_close() {
     assert_eq!(action("quit").scope(), Scope::App);
     assert_eq!(action("new_window").scope(), Scope::App);
     assert_eq!(action("ignore").scope(), Scope::App);
+    assert_eq!(action("set_window_theme:dark").scope(), Scope::App);
     assert_eq!(action("copy_to_clipboard").scope(), Scope::Surface);
     assert_eq!(action("new_tab").scope(), Scope::Surface);
     assert!(action("close_surface").closes());

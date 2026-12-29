@@ -211,12 +211,13 @@ impl AppConfig {
 }
 
 /// The last `command` line of `loaded`, without Ghostty's `shell:`/`direct:` prefix (a `direct:` command still runs
-/// through `/bin/sh -c` here); an empty value resets it.
+/// through `/bin/sh -c` here); an empty value resets it, and a refused line changes nothing.
 fn command_of(loaded: &LoadedConfig) -> Option<String> {
     let mut command = None;
     for step in loaded.steps() {
         if let Step::Setting(setting) = step
             && setting.key == "command"
+            && setting.accepted.is_ok()
         {
             command = setting
                 .value
@@ -227,6 +228,7 @@ fn command_of(loaded: &LoadedConfig) -> Option<String> {
                         .strip_prefix("shell:")
                         .or_else(|| value.strip_prefix("direct:"))
                         .unwrap_or(value)
+                        .trim()
                 })
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned);
@@ -293,11 +295,21 @@ mod tests {
             Some("zsh -l")
         );
         assert_eq!(command_of(&loaded("command = direct:nvim\n")).as_deref(), Some("nvim"));
+        for spaced in ["command = shell: zsh -l", "command = direct: zsh -l"] {
+            assert_eq!(command_of(&loaded(spaced)).as_deref(), Some("zsh -l"), "{spaced}");
+        }
         assert_eq!(
             command_of(&loaded("command = /bin/sh\ncommand =\n")),
             None,
             "an empty value resets it"
         );
+        for refused in ["command = direct:", "command = shell:", "command"] {
+            assert_eq!(
+                command_of(&loaded(&format!("command = /bin/sh\n{refused}\n"))).as_deref(),
+                Some("/bin/sh"),
+                "{refused}: a refused line changes nothing"
+            );
+        }
     }
 
     #[test]
