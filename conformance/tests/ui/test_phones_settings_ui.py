@@ -36,6 +36,12 @@ def _open_phones(ui):
     ui.click(ui.tab("Phones"))
 
 
+def _click_port(ui):
+    # this row comes when the keys file is read, and it moves the port field down
+    ui.find("settings-phones-none")
+    ui.mouse_click("settings-phones-sshd-port")
+
+
 def _settings(ctl):
     """What the app stored; nothing before its first change."""
     path = ctl.instance.state_dir / "settings.json"
@@ -105,7 +111,7 @@ def test_another_ssh_server_is_checked_and_its_fields_reset(launch, ui_for, tmp_
     assert ui.text("settings-phones-sshd-problem") == f"{program} is not an executable file."
     ui.find("settings-phones-add", enabled=False)
 
-    ui.mouse_click("settings-phones-sshd-port")
+    _click_port(ui)
     # not type_text: GPUI on Windows drops its text until the next frame gives the field the keyboard
     ui.press(*"2222")
     wait_until(lambda: _settings(ctl)["pairingSshd"]["port"] == "2222")
@@ -301,7 +307,12 @@ def test_remove_stops_the_login_and_the_quit_ends_a_code_and_neither_loses_a_lin
     assert host.keys.stat().st_mode & 0o777 == 0o640
 
 
-@pytest.mark.covers("ui:settings-phones-sshd-port", "ui:settings-phones-sshd-problem", "ui:settings-phones-add")
+@pytest.mark.covers(
+    "ui:settings-phones-none",
+    "ui:settings-phones-sshd-port",
+    "ui:settings-phones-sshd-problem",
+    "ui:settings-phones-add",
+)
 @pytest.mark.since("0.47.2")
 def test_a_wrong_port_turns_add_phone_off_until_it_is_right_and_stays_after_a_restart(launch, ui_for, tmp_path):
     server = {"enabled": True, "program": sys.executable, "config": "", "port": ""}
@@ -309,7 +320,7 @@ def test_a_wrong_port_turns_add_phone_off_until_it_is_right_and_stays_after_a_re
     ui = ui_for(ctl)
     _open_phones(ui)
     ui.find("settings-phones-add", enabled=True)
-    ui.mouse_click("settings-phones-sshd-port")
+    _click_port(ui)
     ui.press(*"65536")
     wait_until(lambda: _settings(ctl)["pairingSshd"]["port"] == "65536")
     assert ui.text("settings-phones-sshd-problem") == "The port must be 1 to 65535."
@@ -320,7 +331,7 @@ def test_a_wrong_port_turns_add_phone_off_until_it_is_right_and_stays_after_a_re
     _open_phones(ui)
     ui.find("settings-phones-sshd-port", value="65536")
     ui.find("settings-phones-add", enabled=False)
-    ui.mouse_click("settings-phones-sshd-port")
+    _click_port(ui)
     ui.press("end", "delete")
     wait_until(lambda: _settings(ctl)["pairingSshd"]["port"] == "6553")
     ui.absent("settings-phones-sshd-problem")
