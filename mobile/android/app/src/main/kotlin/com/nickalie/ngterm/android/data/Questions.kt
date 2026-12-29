@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Where the answer to an open question stands. */
+/** Where the answer to a question stands. */
 sealed interface Answering {
     /** Whether an answer can go now. */
     val takesAnswer: Boolean get() = this == Open || this is Unsent
@@ -30,7 +30,10 @@ sealed interface Answering {
         val reason: String?,
     ) : Answering
 
-    /** The question is over: answered, handed back to its terminal or out of time. */
+    /** The machine took the answer. */
+    data object Accepted : Answering
+
+    /** The question ended without an accepted answer: answered elsewhere, handed back or out of time. */
     data object Over : Answering
 }
 
@@ -51,35 +54,51 @@ data class OpenQuestion(
 /**
  * The held question the user opened from a list, answered without its pane. One answer goes at a time, and none once
  * the question is over: its machine no longer lists it, or its time is up on the clock [now] (epoch milliseconds).
- * An answer with no reply can go again, as the machine takes only one. A question closed and opened again is where
- * its answer left it.
+ * An answer with no reply can go again, as the machine takes only one. A question opened again, from the entry of any
+ * machine that lists it, is where its answer left it.
  */
 class Questions(
     private val scope: CoroutineScope,
     private val connections: Connections,
     val now: () -> Long = System::currentTimeMillis,
 ) {
-    // the questions opened so far, by id, and the one on screen
-    private data class Desk(
-        val questions: Map<String, OpenQuestion> = emptyMap(),
-        val shown: String? = null,
+    private data class Standing(
+        val answering: Answering = Answering.Open,
+        val unconfirmed: Boolean = false,
     )
+
+    // the question on screen as its list gave it, and the answers by the question's id: a computer added twice lists
+    // one question under two machines
+    private data class Desk(
+        val shown: OpenQuestion? = null,
+        val answers: Map<String, Standing> = emptyMap(),
+    ) {
+        fun standing(id: String) = answers[id] ?: Standing()
+
+        fun stands(
+            id: String,
+            standing: Standing,
+        ) = copy(answers = answers + (id to standing))
+    }
 
     private val desk = MutableStateFlow(Desk())
 
     /** The question on screen, if any. */
     val open: StateFlow<OpenQuestion?> =
         combine(desk, connections.trees) { desk, trees ->
-            desk.questions[desk.shown]?.let { if (gone(it, trees)) it.copy(answering = Answering.Over) else it }
+            desk.shown?.let {
+                val (answering, unconfirmed) = desk.standing(it.id)
+                val over = answering.takesAnswer && gone(it, trees)
+                it.copy(answering = if (over) Answering.Over else answering, unconfirmed = unconfirmed)
+            }
         }.stateIn(scope, SharingStarted.Eagerly, null)
 
-    // a machine that is out of reach says nothing about its questions, and an answer on its way has its own end
+    // a machine that is out of reach says nothing about its questions
     private fun gone(
         question: OpenQuestion,
         trees: Map<String, List<RemoteSession>>,
     ): Boolean {
-        val listing = trees[question.session.machineId]
-        if (question.answering == Answering.Sending || listing == null) return false
+        val listing = trees[question.session.machineId] ?: return false
         return listing.none { it.id == question.session.sessionId && it.question?.ask?.id == question.id }
     }
 
@@ -89,11 +108,7 @@ class Questions(
         session: RemoteSession,
     ) {
         val held = session.question ?: return
-        val fresh = OpenQuestion(SessionKey(machineId, session.id), session.name, held)
-        desk.update { desk ->
-            val kept = desk.questions.filterValues { !gone(it, connections.trees.value) }
-            Desk(mapOf(fresh.id to fresh) + kept, fresh.id)
-        }
+        desk.update { it.copy(shown = OpenQuestion(SessionKey(machineId, session.id), session.name, held)) }
     }
 
     /** Closes the question; it stays held on its machine. */
@@ -107,12 +122,9 @@ class Questions(
     /** Sends [reply] as the open question's answer. */
     fun answer(reply: AskReply) {
         val question = open.value?.takeIf { it.answering.takesAnswer } ?: return
-        if (expired(question)) {
-            change(question.id) { it.copy(answering = Answering.Over) }
-        } else {
-            change(question.id) { it.copy(answering = Answering.Sending) }
-            scope.launch { answered(question.id, send(question, reply)) }
-        }
+        val next = if (expired(question)) Answering.Over else Answering.Sending
+        desk.update { it.stands(question.id, it.standing(question.id).copy(answering = next)) }
+        if (next == Answering.Sending) scope.launch { answered(question.id, send(question, reply)) }
     }
 
     private suspend fun send(
@@ -128,19 +140,24 @@ class Questions(
     private fun answered(
         id: String,
         outcome: QuestionOutcome,
-    ) = when (outcome) {
-        QuestionOutcome.Accepted -> change(id, closes = true) { it.copy(answering = Answering.Over) }
-        QuestionOutcome.Ended -> change(id) { it.copy(answering = Answering.Over) }
-        QuestionOutcome.Unanswered -> change(id) { it.copy(answering = Answering.Unsent(null), unconfirmed = true) }
-        is QuestionOutcome.Failed -> change(id) { it.copy(answering = Answering.Unsent(outcome.reason)) }
-    }
-
-    private fun change(
-        id: String,
-        closes: Boolean = false,
-        by: (OpenQuestion) -> OpenQuestion,
     ) = desk.update { desk ->
-        val question = desk.questions[id] ?: return@update desk
-        Desk(desk.questions + (id to by(question)), desk.shown.takeUnless { closes && it == id })
+        val sent = desk.standing(id)
+        when (outcome) {
+            QuestionOutcome.Accepted -> {
+                desk.stands(id, Standing(Answering.Accepted)).copy(shown = desk.shown?.takeIf { it.id != id })
+            }
+
+            QuestionOutcome.Ended -> {
+                desk.stands(id, sent.copy(answering = Answering.Over))
+            }
+
+            QuestionOutcome.Unanswered -> {
+                desk.stands(id, Standing(Answering.Unsent(null), unconfirmed = true))
+            }
+
+            is QuestionOutcome.Failed -> {
+                desk.stands(id, sent.copy(answering = Answering.Unsent(outcome.reason)))
+            }
+        }
     }
 }

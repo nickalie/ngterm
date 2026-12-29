@@ -114,7 +114,8 @@ internal fun QuestionContent(
     var draft by rememberSaveable(ask.id, saver = draftSaver(ask)) { mutableStateOf(AskDraft.of(ask)) }
     val left = secondsLeft(question.held.expiresMs, now)
     val answering = question.answering
-    if (answering == Answering.Over || (left == 0L && answering != Answering.Sending)) {
+    val ended = answering == Answering.Over || answering == Answering.Accepted
+    if (ended || (left == 0L && answering != Answering.Sending)) {
         Over(question, onOpenSession, onClose, modifier)
         return
     }
@@ -272,7 +273,11 @@ private fun Over(
         Text(
             text =
                 stringResource(
-                    if (question.unconfirmed) R.string.question_over_unconfirmed else R.string.question_over,
+                    when {
+                        question.answering == Answering.Accepted -> R.string.question_accepted
+                        question.unconfirmed -> R.string.question_over_unconfirmed
+                        else -> R.string.question_over
+                    },
                 ),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,

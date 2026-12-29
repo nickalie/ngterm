@@ -169,6 +169,7 @@
   <string name="question_failed">Your answer wasn\'t taken: %1$s. Try again.</string>
   <string name="question_minutes_left">Goes back to the terminal in %1$d min</string>
   <string name="question_seconds_left">Goes back to the terminal in %1$d s</string>
+  <string name="question_accepted">The machine took your answer.</string>
   <string name="question_over">This question no longer waits here. It was answered in the terminal, it went back there, or its time ran out.</string>
   <string name="question_over_unconfirmed">This question no longer waits. The machine didn\'t confirm your answer, so open the session to see if it was taken.</string>
 
