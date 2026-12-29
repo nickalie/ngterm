@@ -869,6 +869,21 @@ listing, so it is answered from Needs you or the session's row, with no pane att
   Close. After an answer with no reply it says that the machine did not confirm it.
 - **Closing** the sheet answers nothing: only a button does, so a swipe can't answer an agent by accident.
 
+#### Text for the terminal (`ui/terminal/ComposeSheet.kt`)
+
+Compose text leads the open session's More menu while its selected pane shows a terminal. It is a **sheet over the
+session** for text that is easier to write whole than to type into a program.
+
+- **Content:** "Text for docs-site" (headlineSmall, a heading); an editing area of four to ten lines in mono with the
+  keyboard open on it; Insert, filled; Cancel, a text button. The keyboard offers all that it has (suggestions, voice,
+  gestures), but it corrects nothing by itself: a shell reads what was typed.
+- **Insert** pastes the text with no Enter after it and closes the sheet. Text that the program could run asks first, in
+  the paste's own dialog.
+- **The draft belongs to its pane.** While the pane can't take text (its link dropped, another device has control) or
+  another pane is selected, one line over the buttons says why and Insert rests; the text stays.
+- **Closing** the sheet (a swipe, Back) keeps the draft for the next Compose text on that pane, through a rotation and the
+  process's death too. Cancel and Insert let it go.
+
 #### An agent picks (`ui/asks/PickSheet.kt`, `data/Picks.kt`)
 
 An origin hands this app a pick bound to an attached session (`ngtermctl pick --session`) while the phone presents

@@ -361,7 +361,10 @@ internal fun TerminalKeyboard.endsCompositionsFor(
     input.endHeldComposition = { endHeldComposition(state) }
     input.endComposition = { endComposition(state) }
     selection.endHeldComposition = { endHeldComposition(state) }
-    selection.endComposition = { endComposition(state) }
+    selection.endComposition = {
+        endComposition(state)
+        pasted()
+    }
 }
 
 /**

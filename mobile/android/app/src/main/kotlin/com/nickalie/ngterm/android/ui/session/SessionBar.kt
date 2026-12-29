@@ -53,7 +53,7 @@ import com.nickalie.ngterm.core.ffi.StreamState
  * Detach ([onDetach], at once), Duplicate session ([onDuplicate]; "Duplicating" stands in for the state while it
  * runs), Chat view (the session's, flipped through [onChatView]; off on an app without one) and End session ([onEnd],
  * once confirmed). A session of a machine running another app than ngterm has that app's [PeerBadge] after its name,
- * whose tap says what the app lacks. Text
+ * whose tap says what the app lacks. More leads with Compose text while [onCompose] opens it. Text
  * waiting to be typed ([held]) shows in the name's place while there is no extra-keys row to hold it.
  */
 @Composable
@@ -71,6 +71,7 @@ fun SessionBar(
     onChatView: (Boolean) -> Unit = {},
     onDuplicate: () -> Unit = {},
     held: String = "",
+    onCompose: (() -> Unit)? = null,
 ) {
     val spacing = NgtermTheme.spacing
     Row(
@@ -117,7 +118,7 @@ fun SessionBar(
             alone = alone,
         )
         view?.let { ViewSwitch(it, onView) }
-        BarMenu(session, onDetach, onChatView, onEnd, onDuplicate)
+        BarMenu(session, onDetach, onChatView, onEnd, onDuplicate, onCompose)
     }
 }
 
@@ -129,6 +130,7 @@ private fun BarMenu(
     onChatView: (Boolean) -> Unit,
     onEnd: () -> Unit,
     onDuplicate: () -> Unit,
+    onCompose: (() -> Unit)?,
 ) {
     var confirming by rememberSaveable { mutableStateOf(false) }
     SessionMenu(
@@ -142,6 +144,7 @@ private fun BarMenu(
         noChatOn = session.noChatOn,
         ended = session.ended,
         chatViewItem = session.chatViewItem,
+        onCompose = onCompose,
     )
     if (confirming) {
         EndSessionDialog(

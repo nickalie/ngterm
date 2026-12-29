@@ -60,6 +60,7 @@ import com.nickalie.ngterm.android.ui.session.rememberAloneSessions
 import com.nickalie.ngterm.android.ui.settings.SettingsRoute
 import com.nickalie.ngterm.android.ui.terminal.ClipboardReadPrompt
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
+import com.nickalie.ngterm.android.ui.terminal.rememberComposeDrafts
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.android.ui.updates.UpdatePrompt
 import com.nickalie.ngterm.core.ffi.PaneRef
@@ -259,6 +260,7 @@ private fun Frame(
     val groups = sessions.state.groups
     // the sessions showing a pane alone, kept through a trip to another destination
     val alone = rememberAloneSessions()
+    val drafts = rememberComposeDrafts()
     AdaptiveScaffold(
         destinations = AppDestinations,
         selected = selected,
@@ -297,6 +299,7 @@ private fun Frame(
                         extraKeys = settings.extraKeys,
                         chats = sessions.chats,
                         alone = alone,
+                        drafts = drafts,
                     )
                 }
 

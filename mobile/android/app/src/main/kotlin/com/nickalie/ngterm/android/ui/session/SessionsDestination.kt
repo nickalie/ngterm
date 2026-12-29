@@ -34,7 +34,9 @@ import com.nickalie.ngterm.android.ui.chat.ChatViewModel
 import com.nickalie.ngterm.android.ui.components.EmptyState
 import com.nickalie.ngterm.android.ui.components.PanelAction
 import com.nickalie.ngterm.android.ui.components.SessionSearchField
+import com.nickalie.ngterm.android.ui.terminal.ComposeDrafts
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
+import com.nickalie.ngterm.android.ui.terminal.rememberComposeDrafts
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSize
@@ -46,7 +48,8 @@ import com.nickalie.ngterm.core.ffi.PaneSize
  * closes an open session. [compact] (a phone) shows one pane at a time and a Back of its own; [notice] is a failure
  * to show once in a snackbar; [extraKeys] lays out the open session's extra keys; [chats] are the open chats of the
  * panes shown in chat view, by pane; [alone] are the sessions showing their selected pane alone
- * ([rememberAloneSessions]), held by the caller so a trip to another destination keeps them.
+ * ([rememberAloneSessions]) and [drafts] the text written for the terminals ([rememberComposeDrafts]), both held by the
+ * caller so a trip to another destination keeps them.
  */
 @Composable
 fun SessionsDestination(
@@ -60,6 +63,7 @@ fun SessionsDestination(
     extraKeys: ExtraKeysChoice = ExtraKeysChoice.Fit,
     chats: Map<PaneRef, ChatViewModel> = emptyMap(),
     alone: SnapshotStateList<String> = rememberAloneSessions(),
+    drafts: ComposeDrafts = rememberComposeDrafts(),
 ) {
     val open = state.open
     BackHandler(enabled = open != null) { actions.onClose() }
@@ -74,7 +78,7 @@ fun SessionsDestination(
     Box(modifier.fillMaxSize()) {
         when (open) {
             is OpenSession.Live -> {
-                LiveSession(state, open, panes, failures, compact, actions, extraKeys, chats, alone)
+                LiveSession(state, open, panes, failures, compact, actions, extraKeys, chats, alone, drafts)
             }
 
             is OpenSession.Gone -> {
@@ -118,6 +122,7 @@ private fun LiveSession(
     extraKeys: ExtraKeysChoice,
     chats: Map<PaneRef, ChatViewModel>,
     alone: SnapshotStateList<String>,
+    drafts: ComposeDrafts,
 ) {
     val sessions by rememberUpdatedState(state.sessions.map { it.key })
     val key = open.key
@@ -157,6 +162,7 @@ private fun LiveSession(
         views = open.views,
         chats = chats,
         alone = key.saved in alone,
+        drafts = drafts,
     )
 }
 
