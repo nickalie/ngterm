@@ -34,6 +34,13 @@
 //! Alt, but with the key code of the US layout and with no records of the Alt and Shift keys. Alt+Esc goes as two Esc,
 //! as the console host drops its win32-input-mode form. A handoff needs no state for this: the new owner's first
 //! write leads with a key-up.
+//!
+//! A program that waits for input can miss a key: the console host finds its input queue empty, releases its lock, and
+//! only then registers the wait (`ApiDispatchers::ServerGetConsoleInput` before microsoft/terminal#18816, with
+//! `ReadConsoleW` and `ReadFile` the same). A key that comes between the two stays in the queue and wakes nobody until
+//! the next input. Thus from the first win32-input-mode sequence on, a key-up follows the last write by
+//! [`WAKE_DELAY`]: it wakes the program, which then reads the key. None follows a write that ends inside a sequence or a
+//! character ([`Tail`]), as the key-up would cut it.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -62,6 +69,9 @@ const IDLE_WAIT: Duration = Duration::from_secs(1);
 const RESIZE_SETTLE: Duration = Duration::from_millis(50);
 /// A win32-input-mode key-up with no key and no character, which console programs ignore (module docs).
 const KEY_UP: &[u8] = b"\x1b[0;0;0;0;0;1_";
+/// How long after the last write a key-up wakes a program that missed it (module docs). Longer than the console host
+/// takes to register a wait, also with its thread preempted.
+const WAKE_DELAY: Duration = Duration::from_millis(50);
 /// The most key-ups one write leads with, however many resizes came before it.
 const MAX_KEY_UPS: u8 = 4;
 /// The Esc key as win32-input-mode's press and release.
@@ -229,6 +239,41 @@ fn free_held_keys(chunk: &[u8]) -> Vec<u8> {
     keys.push(rest.to_vec());
     keys.reverse();
     keys.concat()
+}
+
+/// Where the bytes written so far end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tail {
+    /// After a whole key, sequence or character.
+    Whole,
+    Esc,
+    Csi,
+    Ss3,
+    /// In an OSC, DCS, SOS, PM or APC.
+    Text,
+    /// In a UTF-8 character with this many bytes to come.
+    Character(u8),
+}
+
+impl Tail {
+    fn after(self, bytes: &[u8]) -> Self {
+        bytes.iter().fold(self, |tail, byte| tail.then(*byte))
+    }
+
+    fn then(self, byte: u8) -> Self {
+        match (self, byte) {
+            (_, 0x1b) => Self::Esc,
+            (_, 0x18 | 0x1a) | (Self::Text, 0x07) => Self::Whole,
+            (Self::Text, _) | (Self::Esc, b'P' | b']' | b'X' | b'^' | b'_') => Self::Text,
+            (Self::Esc, b'[') | (Self::Csi, 0x20..0x40) => Self::Csi,
+            (Self::Esc, b'O') => Self::Ss3,
+            (Self::Character(left @ 2..), 0x80..0xc0) => Self::Character(left - 1),
+            (_, 0xc0..0xe0) => Self::Character(1),
+            (_, 0xe0..0xf0) => Self::Character(2),
+            (_, 0xf0..) => Self::Character(3),
+            _ => Self::Whole,
+        }
+    }
 }
 
 /// What the handles and the two threads share beside the outbox.
@@ -593,6 +638,11 @@ fn duplicate(raw: RawHandle) -> io::Result<OwnedHandle> {
 }
 
 pub(crate) fn spawn_actor(config: ActorConfig) -> io::Result<ActorHandle> {
+    spawn_waking_actor(config, WAKE_DELAY)
+}
+
+/// [`spawn_actor`] with `wake_delay` in place of [`WAKE_DELAY`]; one past the clock's range never wakes.
+fn spawn_waking_actor(config: ActorConfig, wake_delay: Duration) -> io::Result<ActorHandle> {
     let ActorConfig {
         name,
         master,
@@ -647,7 +697,7 @@ pub(crate) fn spawn_actor(config: ActorConfig) -> io::Result<ActorHandle> {
         let (writer_shared, writer_inner) = (Arc::clone(&shared), Arc::clone(&inner));
         std::thread::Builder::new()
             .name(format!("pty-write-{name}"))
-            .spawn(move || write_loop(&writer_shared, &writer_inner))
+            .spawn(move || write_loop(&writer_shared, &writer_inner, wake_delay))
     };
     if let Err(err) = writer {
         control.shutdown(&shared);
@@ -776,8 +826,9 @@ fn os_error(err: &io::Error) -> Option<u32> {
     err.raw_os_error().and_then(|code| u32::try_from(code).ok())
 }
 
-/// The next chunk for the writer, which holds it (`busy`) until written; `None` once the outbox closed.
-fn next_chunk(shared: &Shared) -> Option<Vec<u8>> {
+/// The next chunk for the writer, which holds it (`busy`) until written: what is queued, or a [`KEY_UP`] when nothing is
+/// by `wake_at`; `None` once the outbox closed.
+fn next_chunk(shared: &Shared, wake_at: Option<Instant>) -> Option<Vec<u8>> {
     let mut outbox = shared.outbox();
     loop {
         if outbox.gate == Gate::Closed {
@@ -789,16 +840,27 @@ fn next_chunk(shared: &Shared) -> Option<Vec<u8>> {
             outbox.busy = true;
             return Some(chunk);
         }
-        outbox = shared.wait_outbox(outbox, IDLE_WAIT);
+        let wait = match wake_at {
+            Some(at) if outbox.gate == Gate::Open => at.saturating_duration_since(Instant::now()),
+            _ => IDLE_WAIT,
+        };
+        if wait.is_zero() {
+            outbox.busy = true;
+            return Some(KEY_UP.to_vec());
+        }
+        outbox = shared.wait_outbox(outbox, wait.min(IDLE_WAIT));
     }
 }
 
 /// Write the outbox into the console's input pipe, a chunk at a time, until it closes or a write fails; a chunk after a
 /// resize leads with [`Inner::resize_lead`], and each chunk from the first lead or key record on goes through
-/// [`free_held_keys`].
-fn write_loop(shared: &Shared, inner: &Inner) {
+/// [`free_held_keys`] and, unless it ends inside a sequence, is followed by one [`KEY_UP`] when no other chunk comes
+/// within `wake_delay`.
+fn write_loop(shared: &Shared, inner: &Inner, wake_delay: Duration) {
     let mut sent_record = false;
-    while let Some(chunk) = next_chunk(shared) {
+    let mut tail = Tail::Whole;
+    let mut wake_at = None;
+    while let Some(chunk) = next_chunk(shared, wake_at) {
         let mut writer = &inner.input;
         let lead = inner.resize_lead();
         sent_record =
@@ -808,6 +870,10 @@ fn write_loop(shared: &Shared, inner: &Inner) {
             .write_all(&lead)
             .and_then(|()| writer.write_all(&chunk))
             .and_then(|()| writer.flush());
+        tail = tail.after(&lead).after(&chunk);
+        wake_at = Instant::now()
+            .checked_add(wake_delay)
+            .filter(|_| sent_record && tail == Tail::Whole && chunk != KEY_UP);
         shared.outbox().busy = false;
         shared.outbox_changed.notify_all();
         if let Err(err) = result {
@@ -831,12 +897,14 @@ mod tests {
     use portable_pty::win::conpty::ConPtySystem;
 
     use super::*;
-    use crate::{Actor, WriteError};
+    use crate::WriteError;
 
     /// How long a test waits for the actor's threads (a CI runner can be slow to start a console host).
     const PATIENCE: Duration = Duration::from_secs(60);
     /// More than a pipe's buffer holds: a write of it blocks until the other end reads.
     const BIG: usize = 4 * 1024 * 1024;
+    /// The press of a key as a program's pane sends it.
+    const RECORD: &[u8] = b"\x1b[65;30;97;1;0;1_";
     /// What a stopped actor's calls fail with.
     const STOPPED: &str = "the PTY actor stopped";
 
@@ -946,9 +1014,14 @@ mod tests {
         }
     }
 
-    /// Start an actor over `master`, its config changed by `tune`; its read callback answers the cursor query a
-    /// pseudoconsole starts with.
+    /// [`start_waking`] with no key-up after the last write, which would come between the writes of a slow test.
     fn start(master: Master, tune: impl FnOnce(&mut ActorConfig)) -> Started {
+        start_waking(master, Duration::MAX, tune)
+    }
+
+    /// Start an actor over `master` that wakes the program `wake_delay` after the last write, its config changed by
+    /// `tune`; its read callback answers the cursor query a pseudoconsole starts with.
+    fn start_waking(master: Master, wake_delay: Duration, tune: impl FnOnce(&mut ActorConfig)) -> Started {
         let (reads, delivered) = mpsc::channel();
         let (exits, exit) = mpsc::channel();
         let on_read = Box::new(move |bytes: &[u8]| {
@@ -965,7 +1038,7 @@ mod tests {
         }));
         tune(&mut config);
         Started {
-            handle: Actor::spawn(config).expect("an actor"),
+            handle: spawn_waking_actor(config, wake_delay).expect("an actor"),
             delivered,
             exit,
         }
@@ -1269,8 +1342,13 @@ mod tests {
 
     /// An actor over test pipes whose console host asked for win32-input-mode.
     fn win32_input_actor() -> (Started, Pipes) {
+        waking_win32_input_actor(Duration::MAX)
+    }
+
+    /// [`win32_input_actor`] that wakes the program `wake_delay` after the last write.
+    fn waking_win32_input_actor(wake_delay: Duration) -> (Started, Pipes) {
         let (master, pipes) = piped_master();
-        let actor = start(master, |_| {});
+        let actor = start_waking(master, wake_delay, |_| {});
         pipes.feed(WIN32_INPUT_MODE);
         actor.received(WIN32_INPUT_MODE.len());
         (actor, pipes)
@@ -1489,16 +1567,116 @@ mod tests {
     #[test]
     fn an_esc_goes_as_a_win32_key_after_the_first_key_record() {
         let (actor, pipes) = win32_input_actor();
-        let record = b"\x1b[65;30;97;1;0;1_";
         for (chunk, written) in [
             (&b"\x1b[A\x1b"[..], &b"\x1b[A\x1b"[..]),
-            (record, record),
+            (RECORD, RECORD),
             (b"\x1b", ESC_KEY),
             (b"\x1b\x1b", &ESC_KEY.repeat(2)),
         ] {
             actor.handle.write_input(chunk).expect("queued");
             assert_eq!(pipes.written(written.len()), written, "{chunk:?}");
         }
+    }
+
+    #[test]
+    fn one_key_up_follows_the_last_write_after_a_key_record() {
+        let (actor, pipes) = waking_win32_input_actor(WAKE_DELAY);
+        for chunk in [RECORD, b"a"] {
+            actor.handle.write_input(chunk).expect("queued");
+            assert_eq!(pipes.written(chunk.len() + KEY_UP.len()), [chunk, KEY_UP].concat());
+        }
+        std::thread::sleep(WAKE_DELAY * 4);
+        actor.handle.write_input(b"b").expect("queued");
+        assert_eq!(pipes.written(1), b"b", "a key-up followed a key-up");
+    }
+
+    #[test]
+    fn no_key_up_comes_between_writes_in_a_row() {
+        let (actor, pipes) = waking_win32_input_actor(Duration::from_secs(1));
+        for chunk in [RECORD, b"a", b"b"] {
+            actor.handle.write_input(chunk).expect("queued");
+        }
+        let written = [RECORD, b"ab", KEY_UP].concat();
+        assert_eq!(pipes.written(written.len()), written);
+    }
+
+    #[test]
+    fn no_key_up_follows_a_write_before_the_first_key_record() {
+        let (actor, pipes) = waking_win32_input_actor(WAKE_DELAY);
+        actor.handle.write_input(b"\x1b").expect("queued");
+        std::thread::sleep(WAKE_DELAY * 4);
+        actor.handle.write_input(b"a").expect("queued");
+        assert_eq!(pipes.written(2), b"\x1ba");
+    }
+
+    #[test]
+    fn no_key_up_cuts_a_sequence_that_comes_in_two_writes() {
+        let (actor, pipes) = waking_win32_input_actor(WAKE_DELAY);
+        actor
+            .handle
+            .write_input(&[RECORD, b"\x1b[20"].concat())
+            .expect("queued");
+        std::thread::sleep(WAKE_DELAY * 4);
+        actor.handle.write_input(b"1~").expect("queued");
+        let written = [RECORD, b"\x1b[201~", KEY_UP].concat();
+        assert_eq!(pipes.written(written.len()), written);
+    }
+
+    #[test]
+    fn a_tail_is_whole_only_after_a_whole_sequence_or_character() {
+        for whole in [
+            &b"a"[..],
+            RECORD,
+            ESC_KEY,
+            b"\x1ba",
+            b"\x1b\r",
+            b"\x1bOP",
+            b"\x1b[200~x\x1b[201~",
+            b"\x1b]0;a\x07",
+            b"\x1b_e30=\x1b\\",
+            b"\x1b[5\x18",
+            "é你😀".as_bytes(),
+        ] {
+            assert_eq!(Tail::Whole.after(whole), Tail::Whole, "{whole:?}");
+            for cut in 1..whole.len() {
+                let (first, second) = whole.split_at(cut);
+                assert_eq!(
+                    Tail::Whole.after(first).after(second),
+                    Tail::Whole,
+                    "{first:?} {second:?}"
+                );
+            }
+        }
+        for open in [
+            &b"\x1b"[..],
+            b"\x1b[",
+            b"\x1b[20",
+            b"\x1bO",
+            b"\x1b]0;a",
+            b"\x1b_e30=",
+            b"\x1b_e30=\x1b",
+            &"é".as_bytes()[..1],
+            &"你".as_bytes()[..2],
+            &"😀".as_bytes()[..3],
+        ] {
+            assert_ne!(Tail::Whole.after(open), Tail::Whole, "{open:?}");
+        }
+    }
+
+    #[test]
+    fn a_quiesced_actor_sends_its_key_up_only_once_rolled_back() {
+        let wake_delay = Duration::from_millis(500);
+        let (actor, pipes) = waking_win32_input_actor(wake_delay);
+        actor.handle.write_input(RECORD).expect("queued");
+        assert_eq!(pipes.written(RECORD.len()), RECORD);
+        actor.handle.begin_handoff(PATIENCE).expect("a handoff");
+        std::thread::scope(|scope| {
+            let key_up = scope.spawn(|| pipes.written(KEY_UP.len()));
+            std::thread::sleep(wake_delay * 2);
+            assert!(!key_up.is_finished(), "a quiesced actor wrote");
+            actor.handle.rollback_handoff().expect("the rollback");
+            assert_eq!(key_up.join().expect("the reader"), KEY_UP);
+        });
     }
 
     #[test]
