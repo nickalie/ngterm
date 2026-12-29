@@ -53,6 +53,15 @@ fn key_probe() {
     }
 }
 
+/// The build of this Windows, from what `ver` prints: `Microsoft Windows [Version 10.0.26100.1]`.
+pub fn windows_build() -> Result<u32, Box<dyn std::error::Error>> {
+    let output = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "ver"])
+        .output()?;
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    Ok(text.split('.').nth(2).ok_or("no build")?.parse()?)
+}
+
 pub fn lines(log: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(log).unwrap_or_default();
     text.lines().map(str::to_owned).collect()
