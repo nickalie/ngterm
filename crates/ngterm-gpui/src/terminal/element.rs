@@ -23,8 +23,8 @@ use std::sync::Arc;
 use gpui_kit::{
     App, BorderStyle, Bounds, ContentMask, Context, DevicePixels, Element, ElementId, Entity, FontId, GlobalElementId,
     GlyphId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, LayoutId, LineLayout, PathBuilder, Pixels, Point,
-    RenderAlphaMaskParams, Style, TextRun as GpuiRun, Window, WindowTextSystem, fill, outline, point, px, relative,
-    size,
+    RenderAlphaMaskParams, ShapedGlyph, Style, TextRun as GpuiRun, Window, WindowTextSystem, fill, outline, point, px,
+    relative, size,
 };
 use ngterm_core::ghostty_config::PaddingColor;
 use ngterm_term::{CellWidth, Colors, Cursor, CursorStyle, Frame, KittyLayer, Row, Underline};
@@ -564,15 +564,18 @@ pub fn shape_row(layout: &RowLayout, fonts: &Fonts, font_size: Pixels, text: &Wi
             };
             text.layout_line(part, font_size, &[gpui_run], None)
         };
-        // the first glyph of each cluster anchors the others, across the shaped runs fallback fonts split it into
+        // the glyph at the start of a cluster's text anchors the others, across the shaped runs of fallback fonts
         let mut anchors: Vec<Option<Pixels>> = vec![None; run.clusters.len()];
         for part in shaped_parts(run, |text| first_font(&shape(text))) {
             let start = part.start;
             let line = shape(&run.text[part]);
+            for (_, glyph) in in_text_order(&line) {
+                anchors[run.cluster_of(start + glyph.index)].get_or_insert(glyph.position.x);
+            }
             for shaped in &line.runs {
                 for glyph in &shaped.glyphs {
                     let cluster = run.cluster_of(start + glyph.index);
-                    let anchor = *anchors[cluster].get_or_insert(glyph.position.x);
+                    let anchor = anchors[cluster].unwrap_or_default();
                     glyphs.push(PlacedGlyph {
                         col: run.clusters[cluster].col,
                         x: glyph.position.x - anchor,
@@ -590,13 +593,20 @@ pub fn shape_row(layout: &RowLayout, fonts: &Fonts, font_size: Pixels, text: &Wi
 }
 
 /// The font of the glyph at the start of the text. An invisible character after it, such as a U+200C, can have a font
-/// of its own, and a U+200F can come before it in the layout.
+/// of its own.
 fn first_font(line: &LineLayout) -> Option<FontId> {
-    let glyphs = line
-        .runs
-        .iter()
-        .flat_map(|run| run.glyphs.iter().map(|glyph| (glyph.index, run.font_id)));
-    glyphs.min_by_key(|(index, _)| *index).map(|(_, font)| font)
+    in_text_order(line).first().map(|(font, _)| *font)
+}
+
+/// The glyphs of the line and their fonts, in the order of the text: an invisible U+200F after an emoji can come before
+/// it in the layout.
+fn in_text_order(line: &LineLayout) -> Vec<(FontId, &ShapedGlyph)> {
+    let fonts = line.runs.iter();
+    let mut glyphs: Vec<_> = fonts
+        .flat_map(|run| run.glyphs.iter().map(|glyph| (run.font_id, glyph)))
+        .collect();
+    glyphs.sort_by_key(|(_, glyph)| glyph.index);
+    glyphs
 }
 
 /// The parts of the text of `run` to shape apart: a part ends between two cells that must not share a cluster.
