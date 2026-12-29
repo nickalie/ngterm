@@ -81,7 +81,8 @@ class Terminal:
                 more = b""
             if not more:
                 raise RuntimeError(f"ngtermctl never showed {pattern}")
-            self.screen += more.decode(errors="replace").replace("\r\n", "\n")
+            # a read can end inside a line, and between its \r and its \n
+            self.screen = (self.screen + more.decode(errors="replace")).replace("\r\n", "\n")
         return found
 
     def close(self):
@@ -95,13 +96,13 @@ def pair(connection, argv, environment):
     terminal = Terminal(argv, environment)
     try:
         lines = connection.makefile("rw")
-        lines.write(terminal.shows(r"(?m)^(ngterm://\S+)$")[1] + "\n")
+        lines.write(terminal.shows(r"(?m)^(ngterm://\S+)\n")[1] + "\n")
         lines.flush()
         shown = re.sub(r"\D", "", lines.readline())
         first, last = terminal.shows(r"the phone shows (\d{3}) (\d{3})\.").groups()
         terminal.shows(r"Add it\?.*:\n")
         os.write(terminal.master, b"y\n" if shown == first + last else b"n\n")
-        lines.write(terminal.shows(r"(?m)^((?:added|declined|no answer).*)$")[1] + "\n")
+        lines.write(terminal.shows(r"(?m)^((?:added|declined|no answer).*)\n")[1] + "\n")
         lines.flush()
     finally:
         terminal.close()

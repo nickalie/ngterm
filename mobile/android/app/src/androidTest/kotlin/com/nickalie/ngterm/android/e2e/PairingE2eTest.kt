@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.hardware.camera2.CameraManager
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
 import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -20,7 +23,6 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nickalie.ngterm.android.R
-import com.nickalie.ngterm.android.e2e.PickDriving.assertNotShown
 import com.nickalie.ngterm.android.e2e.PickDriving.awaitGone
 import com.nickalie.ngterm.android.e2e.PickDriving.leaveTheSessionView
 import com.nickalie.ngterm.android.e2e.PickDriving.openFromSessions
@@ -30,6 +32,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A phone with a key of its own pairs with a machine by its code: both show the same digits, and the machine's user
@@ -105,14 +108,32 @@ class PairingE2eTest {
             instrumentation.targetContext.packageName,
             Manifest.permission.CAMERA,
         )
-        compose.onNodeWithText(text(R.string.pair_scan)).performScrollTo().performClick()
-        compose.waitUntil(SessionLinkDriver.CONNECT_WAIT_MS) {
-            nodes(hasContentDescription(text(R.string.pair_scan_picture))) > 0
+        val cameras = instrumentation.targetContext.getSystemService(CameraManager::class.java)
+        val inUse = CamerasInUse()
+        cameras.registerAvailabilityCallback(inUse, Handler(Looper.getMainLooper()))
+        try {
+            compose.onNodeWithText(text(R.string.pair_scan)).performScrollTo().performClick()
+            compose.waitUntil("the camera opens", SessionLinkDriver.CONNECT_WAIT_MS) { inUse.any }
+            compose.onNodeWithText(text(R.string.pair_scan_stop)).performScrollTo().performClick()
+            compose.waitUntil("the camera closes", SessionLinkDriver.CONNECT_WAIT_MS) { !inUse.any }
+        } finally {
+            cameras.unregisterAvailabilityCallback(inUse)
         }
-        Thread.sleep(CAMERA_WAIT_MS)
-        assertNotShown(text(R.string.pair_camera_failed))
-        compose.onNodeWithText(text(R.string.pair_scan_stop)).performScrollTo().performClick()
         awaitText(text(R.string.pair_scan))
+    }
+
+    // the cameras that an app has open, as the system tells it
+    private class CamerasInUse : CameraManager.AvailabilityCallback() {
+        private val ids = ConcurrentHashMap.newKeySet<String>()
+        val any: Boolean get() = ids.isNotEmpty()
+
+        override fun onCameraUnavailable(cameraId: String) {
+            ids += cameraId
+        }
+
+        override fun onCameraAvailable(cameraId: String) {
+            ids -= cameraId
+        }
     }
 
     private fun SessionLinkDriver.copy(code: String) =
@@ -144,7 +165,6 @@ class PairingE2eTest {
     }
 
     private companion object {
-        const val CAMERA_WAIT_MS = 5_000L
         const val QUESTION = "Run the QA tests?"
         const val TWO_LINES = "printf '%s-%s\\n' first line\nprintf '%s-%s\\n' second line"
 
