@@ -113,7 +113,7 @@ class QuestionFlowTest {
         compose.awaitText("Sending your answer")
         compose.onNodeWithText(button).assertIsNotEnabled()
         gate.complete(Unit)
-        compose.waitUntil { compose.onAllNodes(hasText("From docs-site")).fetchSemanticsNodes().isEmpty() }
+        compose.awaitStore { compose.onAllNodes(hasText("From docs-site")).fetchSemanticsNodes().isEmpty() }
         assertEquals(1, answers().size)
     }
 
@@ -141,7 +141,7 @@ class QuestionFlowTest {
         }
         compose.awaitText("This question no longer waits here.", substring = true)
         tap("Close")
-        compose.waitUntil { compose.onAllNodes(hasText("Needs you")).fetchSemanticsNodes().isEmpty() }
+        compose.awaitStore { compose.onAllNodes(hasText("Needs you")).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test
@@ -150,7 +150,7 @@ class QuestionFlowTest {
             test.core.sessions["m1"] = mutableListOf(asking.copy(question = null))
             test.core.emit(MobileEvent.Tree("m1", listOf(asking.copy(question = null)), null))
         }
-        compose.waitUntil {
+        compose.awaitStore {
             compose.onAllNodes(hasText(InputAsk.title)).fetchSemanticsNodes().isEmpty()
         }
         tap("docs-site")

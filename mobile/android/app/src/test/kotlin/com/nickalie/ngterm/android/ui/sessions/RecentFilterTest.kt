@@ -1,11 +1,13 @@
 package com.nickalie.ngterm.android.ui.sessions
 
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.nickalie.ngterm.android.TestGraph
+import com.nickalie.ngterm.android.awaitStore
 import com.nickalie.ngterm.android.awaitText
 import com.nickalie.ngterm.android.testMachine
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
@@ -19,6 +21,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 
 private const val MINUTE = 60_000L
 
@@ -61,7 +65,7 @@ class RecentFilterTest {
     }
 
     private fun gone(text: String) =
-        compose.waitUntil {
+        compose.awaitStore {
             compose
                 .onAllNodes(
                     androidx.compose.ui.test
@@ -109,15 +113,31 @@ class RecentFilterTest {
         fun progress(value: RemoteProgress?) = test.core.emit(MobileEvent.PaneProgress("m1", "s1", "P1", value))
         compose.runOnIdle { kotlinx.coroutines.runBlocking { test.connections.attach("m1", "s1") } }
         progress(RemoteProgress("set", 40u))
-        compose.waitUntil { described("40% done") }
+        compose.awaitStore { described("40% done") }
         progress(RemoteProgress("error", null))
-        compose.waitUntil { described("Stopped with an error") }
+        compose.awaitStore { described("Stopped with an error") }
         progress(RemoteProgress("pause", 70u))
-        compose.waitUntil { described("Paused") }
+        compose.awaitStore { described("Paused") }
         progress(null)
-        compose.waitUntil { !described("Paused") }
+        compose.awaitStore { !described("Paused") }
     }
 
     private fun described(text: String) =
         compose.onAllNodes(hasContentDescription(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun aSessionLeavesTheRecentListAsTimePasses() {
+        open(
+            fakeSession("s1", name = "changed").copy(statusSinceMs = test.wallClock - 4 * MINUTE),
+            fakeSession("s2", name = "busy").copy(status = "active", statusSinceMs = test.wallClock - 90 * MINUTE),
+            fakeSession("s3", name = "quiet").copy(statusSinceMs = test.wallClock - 90 * MINUTE),
+        )
+        choose("All sessions", "Last 5 minutes")
+        gone("quiet")
+        test.wallClock += 2 * MINUTE
+        compose.onNodeWithText("changed").assertExists()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(31))
+        gone("changed")
+        compose.onNodeWithText("busy").assertExists()
+    }
 }
