@@ -10,6 +10,7 @@ viewer's ssh connections, as a dropped link does:
 - While the origin does not answer, the pane waits to reconnect: a click on its cover and one on the reconnect panel
   retry at once and claim nothing.
 - A dashboard cell's cover offers no takeover and lets a click through to the cell.
+- A screen reader gets no text from the pane below a cover, as the cover hides it from everyone.
 
 A slow link holds the reattach open while the test acts: the viewer's ssh holds the reattach's first call (its
 `ssh -G` probe) until the block ends."""
@@ -200,6 +201,39 @@ def test_a_click_on_a_pane_waiting_to_reconnect_retries_and_claims_nothing(remot
             ui.absent(notice)
             remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "follower", timeout=PROBE_TIMEOUT)
             wait_until(lambda: FOLLOWING in _words(ui, cover))
+    finally:
+        _close(origin, remote_viewer, sid, local)
+
+
+@pytest.mark.covers("live.attach", "tree", "ui:pane-lead-cover-{pane}")
+def test_a_screen_reader_gets_no_text_from_below_the_cover(remote_origin, remote_viewer, ui_for):
+    origin, sid, local = _attach(remote_origin, remote_viewer, "lead-cover-text")
+    ui = ui_for(remote_viewer)
+    cover = ui.ui_ids.expand(COVER, pane="left")
+
+    def reads(word):
+        text = "\n".join(ui.terminal_text().lines)
+        assert word in text, text
+        return True
+
+    def held():
+        """Every text that the accessibility tree holds."""
+        return "\n".join(ui.texts(ui.window()))
+
+    try:
+        assert_ok(origin.request("session.type", sid, text="echo before-the-cover\n"))
+        wait_until(lambda: reads("\nbefore-the-cover"), timeout=30)
+        assert "before-the-cover" in held()
+        with _origin_leads(origin, sid):
+            remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "follower", timeout=30)
+            ui.find(cover)
+            wait_until(lambda: "before-the-cover" not in held())
+            assert_ok(origin.request("session.type", sid, text="echo below-the-cover\n"))
+            origin.wait_text(sid, "\nbelow-the-cover", timeout=30)
+            assert "the-cover" not in held()
+            _take("key", ui, cover, None, local)
+            remote_viewer.wait_tree(lambda tree: _lead(tree, local) == "leader", timeout=PROBE_TIMEOUT)
+            wait_until(lambda: reads("\nbelow-the-cover"), timeout=30)
     finally:
         _close(origin, remote_viewer, sid, local)
 
