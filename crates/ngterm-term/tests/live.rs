@@ -1215,7 +1215,7 @@ fn paste_reaches_the_origins_program(osc_input: bool, console: bool) -> TestResu
         false,
     )?;
     assert_eq!(pasted, ngterm_term::Paste::Written);
-    assert_eq!(pane.stats().bridged_pastes, u64::from(!older || osc_input && !console));
+    assert_eq!(pane.stats().bridged_pastes, u64::from(!older || osc_input));
     pane.write(b"\r")?;
     wait_text(&pane, "pasted-text");
     Ok(())

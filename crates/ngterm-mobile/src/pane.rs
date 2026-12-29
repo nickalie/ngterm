@@ -760,7 +760,6 @@ impl<C: Connection> Panes<C> {
         config.attach_bridge = ngterm_core::attach_bridge::launch_nonce(&shown.endpoint, &lead).map(str::to_owned);
         // a Windows origin's sshd runs the attach in a pseudoconsole, which drops the other encodings
         config.legacy_keys = ngterm_core::remote::origin::needs_legacy_keys(&shown.endpoint);
-        config.windows_origin = config.legacy_keys;
         let (terminal, feed, out) = match ngterm_term::Pane::stream(&config) {
             Ok(made) => made,
             Err(error) => {

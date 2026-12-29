@@ -11,9 +11,6 @@ use wire::{DelegatedReply, DelegatedRequest};
 
 pub(crate) mod framing;
 
-/// The time that a program has to read a paste event before its reply counts as late.
-const EVENT_READ: Duration = Duration::from_secs(1);
-
 pub(crate) fn delegated_event(id: u64, request: &DelegatedRequest) -> PaneEvent {
     let location = |selection: &str| match selection {
         "s" => ClipboardLocation::Selection,
@@ -188,41 +185,13 @@ impl Peer {
         }
     }
 
-    /// Whether the program gets the text of `contents` if it reads it after a paste event.
-    pub(crate) fn passes_event(&self, contents: &[crate::ClipboardContent]) -> bool {
-        let text = |part: &&crate::ClipboardContent| crate::clipboard_mime::text_source(&part.mime) == "text/plain";
-        let (Some(nonce), Some(text)) = (&self.nonce, contents.iter().find(text)) else {
-            return true;
-        };
-        let reply = Envelope {
-            version: VERSION,
-            nonce: nonce.clone(),
-            message: Message::Reply {
-                id: 0,
-                epoch: 0,
-                reply: DelegatedReply::ClipboardMime {
-                    contents: vec![wire::ClipboardRepresentation {
-                        mime: text.mime.clone(),
-                        data: text.data.clone(),
-                    }],
-                    available: Vec::new(),
-                    remember: false,
-                    status: wire::ClipboardStatus::Success,
-                },
-            },
-        };
-        matches!(self.framing.framed_reply(&reply, EVENT_READ), Framed::Bytes(_))
+    /// Whether a paste must carry its text and go in as text. A console host on the way drops a Kitty paste event, or passes
+    /// the reply to the read after it too late.
+    pub(crate) fn pastes_text(&self) -> bool {
+        self.nonce.is_some() && self.framing.console
     }
 
-    /// Refuses `bytes`, a paste as plain input, if the program would get only a part of them.
-    pub(crate) fn check_plain(&self, bytes: &[u8]) -> Result<(), crate::PaneError> {
-        if self.nonce.is_some() && !self.framing.passes_plain(bytes) {
-            return Err(crate::PaneError::OlderOrigin);
-        }
-        Ok(())
-    }
-
-    /// Sends `contents` in an envelope; `false` if none reaches the origin whole.
+    /// Sends `contents` in an envelope, whole or not at all; `false` if the origin reads none that this viewer can send.
     pub fn paste(
         &mut self,
         pane: &Pane,
@@ -235,12 +204,9 @@ impl Peer {
             allow_unsafe,
             lazy,
         } = options;
-        let Some(nonce) = self.nonce.clone() else {
+        let Some(nonce) = self.nonce.clone().filter(|_| self.framing.envelopes()) else {
             return Ok(false);
         };
-        if !self.framing.envelopes() {
-            return Ok(false);
-        }
         self.next_id += 1;
         let id = self.next_id.to_string();
         let bridge = if lazy && !text_source {
@@ -275,7 +241,7 @@ impl Peer {
         let bytes = match self.framing.framed(&envelope) {
             Framed::Bytes(bytes) => bytes,
             Framed::TooLong => return Err(crate::PaneError::Backpressure),
-            Framed::Unsafe | Framed::Late => return Ok(false),
+            Framed::Lost => return Err(crate::PaneError::OlderOrigin),
         };
         pane.write(&bytes)?;
         self.sent_pastes += 1;
@@ -406,12 +372,8 @@ impl Worker {
             .framed_reply(&envelope, asked.elapsed());
         let status = match framed {
             Framed::TooLong => Some(wire::ClipboardStatus::InvalidData),
-            Framed::Unsafe => {
-                tracing::warn!("the clipboard reply is too long for an older origin");
-                Some(wire::ClipboardStatus::IoError)
-            }
-            Framed::Late => {
-                tracing::warn!("the clipboard reply is too long to arrive before the origin gives it up");
+            Framed::Lost => {
+                tracing::warn!("the clipboard reply is too long to reach the origin whole and in time");
                 Some(wire::ClipboardStatus::IoError)
             }
             Framed::Bytes(bytes) => {

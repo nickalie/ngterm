@@ -1152,7 +1152,7 @@ fn a_phones_large_paste_goes_to_a_windows_origin_as_text_or_is_refused() {
 
     let reason = ngterm_term::PaneError::OlderOrigin.to_string();
     let (sent, _) = typed_at_a_windows_origin(&[], paste(Err(PaneInputError::Refused { reason })));
-    assert_eq!(sent, b"", "an older origin would lose the symbols");
+    assert_eq!(sent, b"", "a console host would cut it on the way to an older origin");
 }
 
 #[test]
