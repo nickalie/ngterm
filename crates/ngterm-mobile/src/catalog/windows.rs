@@ -171,14 +171,6 @@ impl WindowFeed {
         }
     }
 
-    /// The desktop does not serve this app: the plain listing shows.
-    pub fn refuse(&mut self, reason: String) {
-        self.close();
-        self.windows.clear();
-        self.catalogs.clear();
-        self.state = CatalogState::Refused { reason };
-    }
-
     fn close(&mut self) {
         self.listed = false;
         self.queue.clear();

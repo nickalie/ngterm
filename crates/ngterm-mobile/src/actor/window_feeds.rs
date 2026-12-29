@@ -2,7 +2,8 @@
 //! for it. A desktop that serves no windows keeps its plain listing, and the app hears nothing of it.
 //!
 //! The user can update, downgrade or restart the desktop under a live connection. Thus each stream asks `version` first,
-//! and a listing asks a desktop that refused again (upstream's `HostSessions.reload`).
+//! and its answer replaces [`Follow::served`], the only thing kept of the desktop. A refusal empties it and ends the
+//! task. The next listing or connection asks again (upstream's `HostSessions.loadServed`).
 
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -30,12 +31,17 @@ pub(super) struct Feeds {
     follows: HashMap<String, Follow>,
 }
 
+#[derive(Default)]
 struct Follow {
-    feed: WindowFeed,
-    /// The desktop's last answer to whether it serves its windows; `None` before the first one.
-    served: Option<bool>,
-    holds_questions: bool,
+    /// `None` leaves the machine to its plain listing.
+    served: Option<Served>,
     task: Option<AbortHandle>,
+}
+
+/// What a desktop that serves its windows gives.
+struct Served {
+    feed: WindowFeed,
+    holds_questions: bool,
 }
 
 impl Follow {
@@ -79,23 +85,12 @@ pub(super) fn listed<T: Transport>(state: &Rc<State<T>>, machine_id: &str, tree:
     if desktop(tree).is_none() {
         return;
     }
-    let host = state
-        .connections
-        .borrow()
-        .get(machine_id)
-        .map(|link| super::shown_name(&link.machine));
-    let Some(host) = host else { return };
     {
         let mut feeds = state.windows.borrow_mut();
         if !feeds.wanted {
             return;
         }
-        let follow = feeds.follows.entry(machine_id.to_owned()).or_insert_with(|| Follow {
-            feed: WindowFeed::new(&host),
-            served: None,
-            holds_questions: false,
-            task: None,
-        });
+        let follow = feeds.follows.entry(machine_id.to_owned()).or_default();
         if follow.task.as_ref().is_some_and(|task| !task.is_finished()) {
             return;
         }
@@ -111,18 +106,18 @@ fn desktop(tree: &ControlRemoteTree) -> Option<&ControlRemoteTree> {
 
 /// Starts `machine_id`'s stream on its current connection.
 pub(super) fn start<T: Transport>(state: &Rc<State<T>>, machine_id: &str) {
-    let connection = state
+    let link = state
         .connections
         .borrow()
         .get(machine_id)
-        .map(|link| Rc::clone(&link.connection));
-    let Some(connection) = connection else { return };
+        .map(|link| (Rc::clone(&link.connection), super::shown_name(&link.machine)));
+    let Some((connection, host)) = link else { return };
     let mut feeds = state.windows.borrow_mut();
     let Some(follow) = feeds.follows.get_mut(machine_id) else {
         return;
     };
     follow.stop();
-    let run = run(Rc::downgrade(state), machine_id.to_owned(), connection);
+    let run = run(Rc::downgrade(state), machine_id.to_owned(), connection, host);
     follow.task = Some(tokio::task::spawn_local(run).abort_handle());
 }
 
@@ -132,9 +127,7 @@ pub(super) fn stop<T: Transport>(state: &State<T>, machine_id: &str, reason: &st
         follow.stop();
     }
     with_feed(state, machine_id, |feed| {
-        if !matches!(feed.state(), CatalogState::Refused { .. }) {
-            feed.lost(reason);
-        }
+        feed.lost(reason);
         true
     });
 }
@@ -150,10 +143,10 @@ pub(super) fn clear<T: Transport>(state: &State<T>) {
 /// Whether the desktop `machine_id` holds questions for the phones.
 pub(super) fn holds_questions<T: Transport>(state: &State<T>, machine_id: &str) -> bool {
     let feeds = state.windows.borrow();
-    feeds
-        .follows
-        .get(machine_id)
-        .is_some_and(|follow| follow.holds_questions)
+    let follow = feeds.follows.get(machine_id);
+    follow
+        .and_then(|follow| follow.served.as_ref())
+        .is_some_and(|served| served.holds_questions)
 }
 
 /// What `read` finds in the feed of `machine_id`.
@@ -162,13 +155,15 @@ pub(super) fn read<T: Transport, R>(
     machine_id: &str,
     read: impl FnOnce(&WindowFeed) -> Option<R>,
 ) -> Option<R> {
-    read(&state.windows.borrow().follows.get(machine_id)?.feed)
+    read(&state.windows.borrow().follows.get(machine_id)?.served.as_ref()?.feed)
 }
 
 /// Applies a plain command's own change to the feed of `machine_id`; the stream brings the same change later.
 pub(super) fn change<T: Transport>(state: &State<T>, machine_id: &str, change: impl FnOnce(&mut WindowFeed)) {
-    if let Some(follow) = state.windows.borrow_mut().follows.get_mut(machine_id) {
-        change(&mut follow.feed);
+    if let Some(follow) = state.windows.borrow_mut().follows.get_mut(machine_id)
+        && let Some(served) = &mut follow.served
+    {
+        change(&mut served.feed);
     }
 }
 
@@ -191,7 +186,7 @@ pub(super) fn rows<T: Transport>(
     tree: Option<&ControlRemoteTree>,
 ) -> Option<Vec<RemoteSession>> {
     let feeds = state.windows.borrow();
-    let feed = &feeds.follows.get(machine_id)?.feed;
+    let feed = &feeds.follows.get(machine_id)?.served.as_ref()?.feed;
     if feed.windows().is_empty() && *feed.state() != CatalogState::Connected {
         return None;
     }
@@ -246,20 +241,18 @@ pub(super) fn question<'a>(
     })
 }
 
-/// Runs `act` on `machine_id`'s feed, then reports what changed; `act` says whether the rows moved.
+/// Runs `act` on `machine_id`'s feed, then reports what changed; `act` says whether the rows moved. `false` when the
+/// desktop serves no windows.
 fn with_feed<T: Transport>(state: &State<T>, machine_id: &str, act: impl FnOnce(&mut WindowFeed) -> bool) -> bool {
     let changed = {
         let mut feeds = state.windows.borrow_mut();
-        let Some(follow) = feeds.follows.get_mut(machine_id) else {
+        let follow = feeds.follows.get_mut(machine_id);
+        let Some(Served { feed, .. }) = follow.and_then(|follow| follow.served.as_mut()) else {
             return false;
         };
-        let before = follow.feed.state().clone();
-        let moved = act(&mut follow.feed);
-        // a desktop that serves no windows is one the app hears nothing of
-        if follow.served != Some(true) {
-            return true;
-        }
-        let now = follow.feed.state().clone();
+        let before = feed.state().clone();
+        let moved = act(feed);
+        let now = feed.state().clone();
         (moved, (before != now).then_some(now))
     };
     if let Some(now) = changed.1 {
@@ -274,16 +267,27 @@ fn with_feed<T: Transport>(state: &State<T>, machine_id: &str, act: impl FnOnce(
     true
 }
 
-async fn run<T: Transport>(state: Weak<State<T>>, machine_id: String, connection: Rc<T::Connection>) {
+/// The desktop does not serve this app: the plain listing takes the place of what it served.
+fn refuse<T: Transport>(state: &State<T>, machine_id: &str, reason: String) {
+    let served = {
+        let mut feeds = state.windows.borrow_mut();
+        feeds
+            .follows
+            .get_mut(machine_id)
+            .and_then(|follow| follow.served.take())
+    };
+    if served.is_some() {
+        state.emit(MobileEvent::Catalog {
+            machine_id: machine_id.to_owned(),
+            state: CatalogState::Refused { reason },
+        });
+        catalogs::report(state, machine_id);
+    }
+}
+
+async fn run<T: Transport>(state: Weak<State<T>>, machine_id: String, connection: Rc<T::Connection>, host: String) {
     let mut attempt = 0;
     loop {
-        let host = {
-            let Some(state) = state.upgrade() else { return };
-            let Some(host) = read(&state, &machine_id, |feed| Some(feed.host().to_owned())) else {
-                return;
-            };
-            host
-        };
         let ended = match serves(&state, &machine_id, &*connection, &host).await {
             Ok(true) => subscribe(&state, &machine_id, &*connection, &host, &mut attempt).await,
             Ok(false) => return,
@@ -313,8 +317,7 @@ async fn run<T: Transport>(state: Weak<State<T>>, machine_id: String, connection
     }
 }
 
-/// Asks the desktop whether it serves its windows and holds questions. One that stopped to serve them is refused, so
-/// its plain listing shows.
+/// Asks the desktop whether it serves its windows, and keeps its answer.
 ///
 /// # Errors
 ///
@@ -326,34 +329,33 @@ async fn serves<T: Transport>(
     host: &str,
 ) -> Result<bool, String> {
     let versions = catalogs::version(connection, host).await?.mac_catalog;
-    let refusal = if versions.as_ref().is_some_and(|versions| versions.windows == Some(true)) {
-        catalog::version_refusal(host, versions.as_ref())
-    } else {
-        Some(format!("{host} does not serve its windows"))
+    let versions = versions.filter(|versions| versions.windows == Some(true));
+    let refusal = match &versions {
+        None => Some(format!("{host} does not serve its windows")),
+        versions => catalog::version_refusal(host, versions.as_ref()),
     };
-    let served = refusal.is_none();
     note!(
         INFO,
         tag::SESSIONS,
         "windows asked",
         machine = machine_id,
-        served = served
+        served = refusal.is_none()
     );
     let Some(state) = state.upgrade() else {
         return Ok(false);
     };
     if let Some(reason) = refusal {
-        // before the new answer is kept: an app that followed the windows hears that they went
-        with_feed(&state, machine_id, |feed| {
-            feed.refuse(reason);
-            true
-        });
+        refuse(&state, machine_id, reason);
+        return Ok(false);
     }
     if let Some(follow) = state.windows.borrow_mut().follows.get_mut(machine_id) {
-        follow.served = Some(served);
-        follow.holds_questions = served && versions.is_some_and(|versions| versions.status_since == Some(true));
+        let served = follow.served.get_or_insert_with(|| Served {
+            feed: WindowFeed::new(host),
+            holds_questions: false,
+        });
+        served.holds_questions = versions.is_some_and(|versions| versions.status_since == Some(true));
     }
-    Ok(served)
+    Ok(true)
 }
 
 async fn subscribe<T: Transport>(
@@ -448,15 +450,14 @@ fn take<T: Transport>(
             *attempt = 0;
         }
         end = step.end;
-        if let Some(End::Refused(reason)) = &end {
-            feed.refuse(reason.clone());
-            return true;
-        }
         step.moved
     });
     match end {
         _ if !known => Some(Ended::Done),
-        Some(End::Refused(_)) => Some(Ended::Done),
+        Some(End::Refused(reason)) => {
+            refuse(state, machine_id, reason);
+            Some(Ended::Done)
+        }
         Some(End::Lost(reason)) => Some(Ended::Lost(reason)),
         None => None,
     }
