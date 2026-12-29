@@ -639,6 +639,20 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_inside_a_sequence_does_not_run_the_start_of_it_in_a_client() {
+        let mut session = tracked();
+        let mut client = client(b"");
+        let effects = CutEffects::default();
+        client.set_effects(Box::new(effects.clone())).unwrap();
+        for terminal in [&mut session, &mut client] {
+            terminal.vt_write(b"\x1b]2;ne");
+        }
+        client.vt_write(&reset(&mut session).unwrap());
+        client.vt_write(b"w\x07");
+        assert_eq!(*effects.titles.lock().unwrap(), ["new"]);
+    }
+
+    #[test]
     fn a_reset_keeps_the_colours_and_the_default_modes_that_ghostty_keeps() {
         let output = b"\x1b]10;rgb:11/22/33\x07\x1b]11;rgb:12/34/56\x07\x1b]12;rgb:21/43/65\x07";
         let mut session = tracked();
