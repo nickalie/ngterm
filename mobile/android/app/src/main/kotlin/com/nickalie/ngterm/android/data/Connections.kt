@@ -12,6 +12,7 @@ import com.nickalie.ngterm.core.ffi.PairingRequest
 import com.nickalie.ngterm.core.ffi.PairingStep
 import com.nickalie.ngterm.core.ffi.PeerCapabilities
 import com.nickalie.ngterm.core.ffi.PeerKind
+import com.nickalie.ngterm.core.ffi.PhoneDevice
 import com.nickalie.ngterm.core.ffi.RemoteSession
 import com.nickalie.ngterm.core.ffi.peerCapabilities
 import kotlinx.coroutines.CoroutineScope
@@ -489,6 +490,16 @@ class Connections(
         renamed(machineId)
         guarded { core.detachSession(machineId, sessionId) }
     }
+
+    /**
+     * Follows the sessions of a desktop's windows as they change, with the questions they hold, and tells each machine
+     * that an Android device answers them.
+     */
+    fun showWindows() =
+        guarded {
+            core.setDevice(PhoneDevice.ANDROID)
+            core.followWindows(true)
+        }
 
     /**
      * Pairs with the machine of [request]'s code: its steps show in [pairings] and its host key's question in [links],

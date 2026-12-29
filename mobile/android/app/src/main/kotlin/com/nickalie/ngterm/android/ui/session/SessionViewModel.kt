@@ -33,11 +33,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** An agent's status as the origin sets it: its words, its `#rrggbb` color and its shape's wire name. */
+/** An agent's status as the origin sets it: its words, `#rrggbb` color, its shape's wire name, whether it blinks. */
 data class AgentStatus(
     val text: String,
     val color: String?,
     val shape: String?,
+    val blinks: Boolean = false,
 )
 
 /**
@@ -473,10 +474,10 @@ private fun attached(
     // the stream's word wins once it has said one, a clear included; the listing's stands in until then
     val status =
         if (stream.statusSaid) {
-            stream.status?.let { AgentStatus(it.status, it.color, it.shape) }
+            stream.status?.let { AgentStatus(it.status, it.color, it.shape, it.blink) }
         } else {
             listing?.status?.takeIf { it.isNotBlank() }?.let {
-                AgentStatus(it, listing.statusColor, listing.statusShape)
+                AgentStatus(it, listing.statusColor, listing.statusShape, listing.statusBlink == true)
             }
         }
     return AttachedSession(

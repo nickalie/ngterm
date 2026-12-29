@@ -20,6 +20,7 @@ import com.nickalie.ngterm.android.data.NotificationPrefs
 import com.nickalie.ngterm.android.data.OpenRequests
 import com.nickalie.ngterm.android.data.PassphraseRule
 import com.nickalie.ngterm.android.data.Picks
+import com.nickalie.ngterm.android.data.Questions
 import com.nickalie.ngterm.android.data.SessionChatViews
 import com.nickalie.ngterm.android.data.SessionList
 import com.nickalie.ngterm.android.data.SettingsStore
@@ -270,6 +271,10 @@ class TestGraph(
             rankCommands(query, items)
         }
     val asks = Asks(scope, connections)
+
+    /** The device's clock, in epoch milliseconds: what a question's deadline and the recent sessions count by. */
+    var wallClock = 1_800_000_000_000L
+    val questions = Questions(scope, connections) { wallClock }
     val picks = Picks(scope, connections, ::rankPicks)
 
     // the notification permission counts as asked unless the test is about its question
@@ -289,6 +294,8 @@ class TestGraph(
             { status -> shownStatusWord(status, ApplicationProvider.getApplicationContext<Context>()::getString) },
             ::showSessions,
             ::keepSessionsCollapsed,
+            ::waitingOn,
+            { wallClock },
         )
 
     /** The diagnostic log, in memory: the app's own lines go to it too while this graph is the newest. */
@@ -306,6 +313,7 @@ class TestGraph(
             panes = panes,
             chats = chats,
             asks = asks,
+            questions = questions,
             picks = picks,
             notificationPrefs = notificationPrefs,
             settings = settings,

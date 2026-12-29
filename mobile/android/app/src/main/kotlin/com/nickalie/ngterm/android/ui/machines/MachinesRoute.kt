@@ -36,6 +36,7 @@ import com.nickalie.ngterm.android.ui.components.ScreenExit
 import com.nickalie.ngterm.android.ui.onboarding.PublicKeyScreen
 import com.nickalie.ngterm.android.ui.pairing.PairingRoute
 import com.nickalie.ngterm.android.ui.sessions.SessionsRoute
+import com.nickalie.ngterm.core.ffi.WaitingSession
 
 /** A screen of the Machines destination, above the list. */
 private sealed interface MachinesPage {
@@ -119,13 +120,15 @@ class PageViewModels : ViewModel() {
  * The Machines destination: the home and the screens it opens (a machine's sessions, pairing by a code, Add and Edit
  * machine, a key's public half, a changed host key), stacked, with back returning down the stack, and the removal's
  * Undo. The stack
- * and each screen's fields survive a configuration change and a trip up the stack and back.
+ * and each screen's fields survive a configuration change and a trip up the stack and back. [onReachSession] opens a
+ * session that may not be attached yet.
  */
 @Composable
 fun MachinesRoute(
     graph: AppGraph,
     modifier: Modifier = Modifier,
     onOpenSession: (SessionKey) -> Unit = {},
+    onReachSession: (SessionKey) -> Unit = onOpenSession,
     viewModel: MachinesViewModel = viewModel { MachinesViewModel(graph) },
     pages: PageViewModels = viewModel { PageViewModels() },
 ) {
@@ -153,7 +156,7 @@ fun MachinesRoute(
         stack = (routes.dropLast(1) + page.route).joinToString("|")
     }
     BackHandler(enabled = routes.isNotEmpty(), onBack = pop)
-    val actions = machineActions(viewModel, push)
+    val actions = machineActions(viewModel, push).copy(onWaiting = { answerOrOpen(graph, it, onReachSession) })
     val snackbar = remember { SnackbarHostState() }
     RemovalUndo(removed, snackbar, viewModel::undoRemove, viewModel::forgetRemoval)
     Box(modifier = modifier.fillMaxSize()) {
@@ -201,6 +204,20 @@ private fun machineActions(
     onReviewHostKey = { push(MachinesPage.HostKeyChanged(it)) },
     onRetryRead = viewModel::retry,
 )
+
+// what a session waits with: its question opens as a sheet; one that is blocked in its terminal opens there
+private fun answerOrOpen(
+    graph: AppGraph,
+    waiting: WaitingSession,
+    onReachSession: (SessionKey) -> Unit,
+) {
+    val session = waiting.session
+    if (session.question != null) {
+        graph.questions.show(waiting.machineId, session)
+    } else {
+        onReachSession(SessionKey(waiting.machineId, session.id))
+    }
+}
 
 // the snackbar that offers to undo the removal of [removed]
 @Composable

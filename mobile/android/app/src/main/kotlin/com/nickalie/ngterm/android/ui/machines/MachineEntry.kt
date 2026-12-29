@@ -210,6 +210,7 @@ private fun Sessions(listed: List<RemoteSession>) {
             colorHex = first.statusColor,
             shape = first.statusShape,
             label = stringResource(R.string.machine_status_count, group.size, agentStatusWord(status).lowercase()),
+            blinks = group.any { it.statusBlink == true },
         )
     }
     if (idle.isNotEmpty()) {

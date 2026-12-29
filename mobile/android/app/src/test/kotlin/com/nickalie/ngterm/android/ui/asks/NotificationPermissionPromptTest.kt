@@ -83,6 +83,7 @@ class NotificationPermissionPromptTest {
                 panes = original.panes,
                 chats = original.chats,
                 asks = original.asks,
+                questions = original.questions,
                 picks = original.picks,
                 notificationPrefs = prefs,
                 settings = original.settings,

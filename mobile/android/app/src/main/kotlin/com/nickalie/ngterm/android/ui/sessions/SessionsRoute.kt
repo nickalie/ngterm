@@ -112,6 +112,8 @@ private fun rememberActions(
             onChatView = viewModel::setChatView,
             onSearch = viewModel::search,
             onCollapse = viewModel::collapse,
+            onRecent = viewModel::showRecent,
+            onQuestion = viewModel::openQuestion,
         )
     }
 }

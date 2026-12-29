@@ -106,6 +106,7 @@
   <string name="machines_failed_title">Your machines couldn\'t be read</string>
   <string name="machines_failed_body">The app\'s storage answered: %1$s. Try again; if it keeps failing, restart the app.</string>
   <string name="machines_offline">You\'re offline. Connected machines reconnect when the network is back.</string>
+  <string name="machines_waiting">Needs you</string>
   <string name="machines_removed">Removed %1$s</string>
   <string name="machine_connect">Connect</string>
   <string name="machine_disconnect">Disconnect</string>
@@ -133,6 +134,33 @@
     <item quantity="one">%1$d ended</item>
     <item quantity="other">%1$d ended</item>
   </plurals>
+
+  <!-- how far back a machine's list goes -->
+  <string name="recent_all">All sessions</string>
+  <string name="recent_5">Last 5 minutes</string>
+  <string name="recent_15">Last 15 minutes</string>
+  <string name="recent_60">Last hour</string>
+  <string name="recent_none_title">Nothing recent</string>
+  <string name="recent_none_body">No session is busy, waits for you or changed in this time: %1$s.</string>
+  <string name="recent_none_untimed">No session is busy or waits for you. This machine doesn\'t say when its sessions changed.</string>
+
+  <!-- what a session's program shows of its work, for TalkBack -->
+  <string name="progress">Working</string>
+  <string name="progress_percent">%1$d percent done</string>
+  <string name="progress_failed">Stopped with an error</string>
+  <string name="progress_paused">Paused</string>
+
+  <!-- a question an agent holds for the user, answered from a list (ui/asks/QuestionSheet.kt) -->
+  <string name="session_question">Asks: %1$s</string>
+  <string name="question_from">From %1$s</string>
+  <string name="question_open_session">Open session</string>
+  <string name="question_sending">Sending your answer</string>
+  <string name="question_unanswered">The machine didn\'t answer. Check the connection and try again.</string>
+  <string name="question_failed">Your answer wasn\'t taken: %1$s. Try again.</string>
+  <string name="question_minutes_left">Goes back to the terminal in %1$d min</string>
+  <string name="question_seconds_left">Goes back to the terminal in %1$d s</string>
+  <string name="question_over">This question no longer waits here. It was answered in the terminal, it went back there, or its time ran out.</string>
+  <string name="question_over_unconfirmed">This question no longer waits. The machine didn\'t confirm your answer, so open the session to see if it was taken.</string>
 
   <!-- pairing with a machine by its code (ui/pairing) -->
   <string name="pair_title">Add machine</string>

@@ -32,19 +32,24 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.nickalie.ngterm.android.R
 import com.nickalie.ngterm.android.ui.NavLayout
+import com.nickalie.ngterm.android.ui.components.AgentStatusBadge
 import com.nickalie.ngterm.android.ui.components.Banner
 import com.nickalie.ngterm.android.ui.components.EmptyState
 import com.nickalie.ngterm.android.ui.components.ErrorState
 import com.nickalie.ngterm.android.ui.components.PanelAction
+import com.nickalie.ngterm.android.ui.components.SectionHeader
+import com.nickalie.ngterm.android.ui.components.SessionRow
 import com.nickalie.ngterm.android.ui.currentNavLayout
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.android.ui.theme.StatusTone
+import com.nickalie.ngterm.core.ffi.WaitingSession
 
 /**
  * The Machines home: a card per machine with its connection and its sessions' status, and the action its state calls
- * for; Add machine at the top. While the list is read it shows a spinner, when it can't be read an error with Retry,
- * with no machines the invitation to add one, and over the list a banner while the device is offline. [now] is the
- * clock the reconnect countdowns count against.
+ * for; Add machine at the top, then the sessions on any machine that wait for the user.
+ * While the list is read it shows a spinner, when it can't be read an error with Retry, with no machines the invitation
+ * to add one, and over the list a banner while the device is offline. [now] is the clock the reconnect countdowns count
+ * against.
  */
 @Composable
 fun MachinesScreen(
@@ -138,6 +143,11 @@ private fun MachineList(
         if (state.offline) {
             item(key = "offline") { OfflineBanner() }
         }
+        if (state.waiting.isNotEmpty()) {
+            item(key = "waiting") {
+                NeedsYou(state.waiting, actions.onWaiting, Modifier.widthIn(max = spacing.readableWidth).animateItem())
+            }
+        }
         items(state.items, key = { it.machine.id }) { item ->
             MachineEntry(
                 item = item,
@@ -147,6 +157,39 @@ private fun MachineList(
             )
         }
         item(key = "end") { Box(Modifier.heightIn(min = spacing.xxxl)) }
+    }
+}
+
+/** The sessions on all machines that wait for the user, above the machines: a tap opens the question or the session. */
+@Composable
+private fun NeedsYou(
+    waiting: List<WaitingSession>,
+    onOpen: (WaitingSession) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        SectionHeader(title = stringResource(R.string.machines_waiting), count = waiting.size)
+        waiting.forEach { item ->
+            val session = item.session
+            SessionRow(
+                name = session.name,
+                onClick = { onOpen(item) },
+                context = listOfNotNull(item.machineLabel, item.windowName, item.parentName).joinToString(" · "),
+                question =
+                    session.question
+                        ?.ask
+                        ?.title,
+            ) {
+                session.status?.takeIf { it.isNotBlank() }?.let {
+                    AgentStatusBadge(
+                        it,
+                        session.statusColor,
+                        session.statusShape,
+                        blinks = session.statusBlink == true,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -182,4 +225,5 @@ data class MachineActions(
     val onRemove: (String) -> Unit,
     val onReviewHostKey: (String) -> Unit,
     val onRetryRead: () -> Unit,
+    val onWaiting: (WaitingSession) -> Unit = {},
 )

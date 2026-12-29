@@ -150,10 +150,13 @@ above headings.
 
 ## Motion
 
-`ui/theme/Motion.kt`. Motion answers an action and shows what changed; nothing moves on its own, and nothing loops.
+`ui/theme/Motion.kt`. Motion answers an action and shows what changed; nothing moves on its own but
+what a program asks to move: a status that its origin blinks, and the progress line of work with no known end.
 
 - Durations: 120ms quick (a selection, a tint), 220ms standard (the rail opening, a destination fading in), 320ms
   emphasized (a layout swap, a cover). Easing: Material's emphasized decelerate.
+- A blinking status fades its glyph to 20% and back, 500ms each way, as the desktop does; its word stands still, and with
+  animations off the glyph does too.
 - Every tap gets the ripple at once, well inside 100ms.
 - The bus bar grows from its middle when its item is selected.
 - Reduced motion: Compose scales every animation by the system's animator duration scale, so "Remove animations"
@@ -185,7 +188,9 @@ white on nothing, as Android masks it. The status glyphs are 16dp filled or stro
 | `MachineCard` | a machine: name, mono address (with its app's `PeerBadge` beside it, moving under it when both don't fit), connection badge, and a summary slot for its sessions' status |
 | `OutlineTag` | a fact about a thing as a word: `labelMedium`, on-surface-variant ink, inside a 1dp `outline` hairline at the badges' 6dp radius; no fill and no status color. `PeerBadge` is one; a page row's kind ("File page", "Web page") is another |
 | `PeerBadge` | the app a machine runs when it isn't ngterm ("agterm"): the word in `labelMedium`, on-surface-variant ink, inside a 1dp `outline` hairline at the badges' 6dp radius; no fill and no status color, since it is a fact about the machine, not a state or a place. With the app's note it takes a tap (48dp target) or a long press and shows the note in a rich tooltip under it, titled with the word; TalkBack reads "agterm. Attached from agterm: …" with the action "Show what it lacks". Without one it is a plain label |
-| `SessionRow` | a session: name, context or companion line, a `CompanionsToggle` when it has companions to hide or show (a machine's list indents every companion; Sessions only one under its attached parent), status slot, its app's `PeerBadge` as a plain label when the machine's own app is another, Attached mark, the bus bar when on screen, and an optional menu at the end (Attach or Detach, Duplicate session, Chat view, Rename session, End session). A row that is not `enabled` (an ended session with no running scratch, a page) takes no tap and draws its name in on-surface-variant ink; its menu still works |
+| `SessionRow` | a session: name, context or companion line, a `CompanionsToggle` when it has companions to hide or show (a machine's list indents every companion; Sessions only one under its attached parent), status slot, its app's `PeerBadge` as a plain label when the machine's own app is another, Attached mark, the bus bar when on screen, and an optional menu at the end (Attach or Detach, Duplicate session, Chat view, Rename session, End session). Under the status, the title of a question it holds (`bodyMedium` in the attention color, two lines at most) and a `ProgressLine`. A row that is not `enabled` (an ended session with no running scratch, a page) takes no tap and draws its name in on-surface-variant ink; its menu still works |
+| `ProgressLine` | a program's progress (OSC 9;4): a 3dp line in copper, as far as its percentage or moving when it has none; the error color once it failed, on-surface-variant while paused. TalkBack reads "40 percent done", "Working", "Stopped with an error" or "Paused" |
+| `RecentChoice` | how far back a list goes: a filter chip with the choice and the Chevron, on while it hides anything, opening a menu of All sessions, Last 5 minutes, Last 15 minutes and Last hour |
 | `SectionHeader` | a group's heading with an optional count and one text action |
 | `SessionSearchField` | the session lists' search: Material's docked search bar (`surfaceContainerHigh`, fully round), never expanded, as the list under it is the results; the Search glyph leads, "Search sessions" holds its place, Clear search (the Close glyph, 48dp) ends it once there is text. The list follows each letter; the keyboard's search key only closes the keyboard |
 | `CompanionsToggle` | a session row's control over its companions, before its menu: the Chevron in on-surface-variant ink, 48dp, pointing down while they show and along the line (mirrored right to left) while they are collapsed, turning between the two in the quick duration. TalkBack reads what a tap does ("Hide the companions of api", "Show the 3 companions of api") and the state it leaves (Expanded, Collapsed). While collapsed the row says "3 companions" under its status, `labelMedium` in on-surface-variant ink |
@@ -288,6 +293,10 @@ reading, not a poster), the mark on top of the welcome.
   status the origin reports with how many have it ("2 working"), then "1 idle", then "1 ended" (the Offline glyph); a
   page row is no terminal session and is not counted. Tapping a card opens the machine's
   sessions; its More menu holds Connect or Disconnect, Edit and Remove (in the error color).
+- **Needs you:** above the cards, while any connected machine has them, the sessions that wait for the user (blocked, or
+  holding a question), under one heading with their count: a `SessionRow` each, its line the machine, the window when the
+  machine has several, and the parent. A tap opens the question ([below](#a-question-from-a-list-uiasksquestionsheetkt-dataquestionskt)),
+  or the session when there is none. With nothing waiting there is no heading.
 - **States:** a spinner while the list is read; an error with Retry when it can't be; the empty state with Add
   machine; an offline banner over the list while the device has no network.
 - **Another app:** a machine whose listing came from agterm (upstream's app on a Mac, reached as ngterm reaches its
@@ -371,6 +380,9 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
   collapsed family with a match inside opens while the search holds (its toggle steps aside meanwhile). The headings'
   counts are of the rows shown. A search that finds none shows the `EmptyState` with the Search glyph, "No sessions
   match “api”", what the search reads, and Clear search, under the banners.
+- **Recent:** a `RecentChoice` under the search narrows the list to the sessions that are busy, wait for the user or
+  changed in the last 5, 15 or 60 minutes. One choice serves every machine until the app's process ends. With none left:
+  the `EmptyState` "Nothing recent" with All sessions; it says so when the machine gives no change times.
 - **Collapse:** a session with companions starts open; its `CompanionsToggle` hides them, at every depth, and the row
   says how many. The choice is kept on the device across restarts, for the session on that machine, and holds on the
   Sessions destination too (one choice per session, whichever list made it).
@@ -382,7 +394,7 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
   session, Chat view (off on an agterm session, below) and End session (in the error color). On a machine that runs
   both apps, ngterm's sessions come first and each agterm session has the `PeerBadge` "agterm" at the row's end, before
   its menu, as a plain label: the top row has no badge then, the row's tap attaches, and the session bar gives the note. Companions sit indented under their parent with "Companion
-  of …" as their line. Tapping a row attaches it (the session view opens from there). A row being ended says "Ending",
+  of …" as their line. Tapping a row attaches it (the session view opens from there); a row that holds a question opens the question instead, and Attach in its menu still attaches. A row being ended says "Ending",
   one being duplicated "Duplicating", with a small spinner in place of its status. Pull to refresh lists again; on a machine not connected it connects.
 - **New session** takes one tap: the machine creates a session it names, the app attaches it and the session view
   opens on it, in control. Its pane takes the lead when its first attach reports that another device has it (Take
@@ -841,6 +853,21 @@ The plan, reviewed against the brief:
   elsewhere, ended there, its stream gone) closes its sheet; one answered here goes once.
 - **Not here:** the origin's style (terminal or GUI), button alignment, width and hotkeys are desktop's; the sheet is
   the app's one look, and its buttons stack at every width.
+
+#### A question from a list (`ui/asks/QuestionSheet.kt`, `data/Questions.kt`)
+
+A desktop holds an agent's question for its phones when nobody is at it. The question is on its session in the machine's
+listing, so it is answered from Needs you or the session's row, with no pane attached: the ask's sheet, over the list.
+
+- **Added to the ask's sheet:** "From docs-site" (labelLarge) and the terminal's text around the question (bodySmall on a
+  `surfaceContainerLow` plate, ten lines at most) over the title; over the buttons, one line on where it stands; Open
+  session as a text button after them.
+- **The line over the buttons** counts down to the question's return ("Goes back to the terminal in 4 min", then
+  seconds), says "Sending your answer" while the buttons rest, or, in the error color, that the answer wasn't taken.
+  What was typed stays, and a button sends it again.
+- **Over:** a question answered elsewhere, handed back or out of time gives way to one sentence with Open session and
+  Close. After an answer with no reply it says that the machine did not confirm it.
+- **Closing** the sheet answers nothing: only a button does, so a swipe can't answer an agent by accident.
 
 #### An agent picks (`ui/asks/PickSheet.kt`, `data/Picks.kt`)
 

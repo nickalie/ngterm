@@ -14,7 +14,9 @@ import com.nickalie.ngterm.android.FAKE_PUBLIC_KEY
 import com.nickalie.ngterm.android.data.AppKey
 import com.nickalie.ngterm.android.data.Link
 import com.nickalie.ngterm.android.data.MachinePeer
+import com.nickalie.ngterm.android.data.RecentSpan
 import com.nickalie.ngterm.android.testMachine
+import com.nickalie.ngterm.android.ui.asks.ButtonAsk
 import com.nickalie.ngterm.android.ui.machines.MachineActions
 import com.nickalie.ngterm.android.ui.machines.MachineItem
 import com.nickalie.ngterm.android.ui.machines.MachinesScreen
@@ -25,7 +27,10 @@ import com.nickalie.ngterm.android.ui.sessions.SessionsScreen
 import com.nickalie.ngterm.core.fake.TailscaleSignIn
 import com.nickalie.ngterm.core.fake.fakePeerCapabilities
 import com.nickalie.ngterm.core.fake.fakeSession
+import com.nickalie.ngterm.core.ffi.HeldQuestion
 import com.nickalie.ngterm.core.ffi.PeerKind
+import com.nickalie.ngterm.core.ffi.RemoteProgress
+import com.nickalie.ngterm.core.ffi.WaitingSession
 
 // The screens' content for the screenshot tests: real-looking machines and made-up keys (never a real one).
 
@@ -189,3 +194,39 @@ fun SessionsSample(
 ) {
     InScaffold(modifier) { SessionsScreen(state, NoSessionActions, now = { SAMPLE_NOW }, starting = starting) }
 }
+
+private val SampleQuestion = HeldQuestion(ButtonAsk, "P1", null, null)
+
+/** What waits for the user on two machines: a question and a blocked session. */
+val SampleWaiting =
+    listOf(
+        WaitingSession(
+            "m1",
+            "build-01",
+            status("s3", "blocked").copy(name = "docs-site", question = SampleQuestion),
+            null,
+            null,
+        ),
+        WaitingSession("m2", "studio", status("s9", "blocked").copy(name = "installer"), "release", "Work"),
+    )
+
+/** A machine's recent sessions with a held question, and programs at work, failed and paused. */
+val SampleWork =
+    SampleSessions.copy(
+        sessions =
+            listOf(
+                status("s1", "active").copy(name = "api-refactor", context = "Split the billing service"),
+                status("s3", "blocked").copy(name = "docs-site", question = SampleQuestion),
+                fakeSession("s4", name = "nightly-build").copy(cwd = "/srv/app"),
+                fakeSession("s5", name = "upload").copy(cwd = "/srv/app"),
+            ),
+        attached = setOf("s1", "s4", "s5"),
+        ending = emptySet(),
+        recent = RecentSpan.Minutes15,
+        progress =
+            mapOf(
+                "s1" to RemoteProgress("set", 40u),
+                "s4" to RemoteProgress("error", null),
+                "s5" to RemoteProgress("pause", 70u),
+            ),
+    )

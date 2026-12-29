@@ -21,6 +21,7 @@ import com.nickalie.ngterm.android.data.NotificationPrefs
 import com.nickalie.ngterm.android.data.OpenRequests
 import com.nickalie.ngterm.android.data.PhoneName
 import com.nickalie.ngterm.android.data.Picks
+import com.nickalie.ngterm.android.data.Questions
 import com.nickalie.ngterm.android.data.SessionChatViews
 import com.nickalie.ngterm.android.data.SessionList
 import com.nickalie.ngterm.android.data.SettingsStore
@@ -91,6 +92,7 @@ class NgtermApplication :
         val clipboard = AndroidClipboard(this)
         val live = LiveSessions(scope, connections, clipboard)
         val settings = SettingsStore(store("settings"))
+        connections.showWindows()
         connections.followConnectTimeout(settings.settings.map { it.connectTimeout })
         val machines = MachineStore(store("machines"))
         val asks = Asks(scope, connections)
@@ -122,6 +124,7 @@ class NgtermApplication :
             panes = panes,
             chats = PaneChats(scope, connections, live, panes.shown, chatViews),
             asks = asks,
+            questions = Questions(scope, connections),
             picks = Picks(scope, connections),
             sessionList = SessionList(store("collapsed_sessions"), { shownStatusWord(it, ::getString) }),
             notificationPrefs = prefs,

@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import com.nickalie.ngterm.android.R
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
+import com.nickalie.ngterm.core.ffi.RemoteProgress
 
 /**
  * [peer] is the app the session is one of when its machine's own is another (`PeerBadge`, a plain label here: the
@@ -29,7 +30,8 @@ import com.nickalie.ngterm.android.ui.theme.NgtermTheme
  * [nested] is separate from [companionOf] because Sessions indents a companion only under its attached parent, so one
  * whose parent isn't attached never reads as another session's; a machine's list indents every companion.
  * [onCollapse] gives a row with [companions] under it the [CompanionsToggle] before its menu; while they are
- * [collapsed] the row gives their count under its status.
+ * [collapsed] the row gives their count under its status. [progress] is what the session's program shows of its work,
+ * as a line under the status, and [question] the title of a question it holds for the user.
  */
 @Composable
 fun SessionRow(
@@ -47,6 +49,8 @@ fun SessionRow(
     companions: Int = 0,
     collapsed: Boolean = false,
     onCollapse: ((Boolean) -> Unit)? = null,
+    progress: RemoteProgress? = null,
+    question: String? = null,
     status: @Composable () -> Unit = {},
 ) {
     val spacing = NgtermTheme.spacing
@@ -80,6 +84,7 @@ fun SessionRow(
             )
             Detail(companionOf?.let { stringResource(R.string.session_companion, it) } ?: context)
             status()
+            SessionWork(question, progress)
             if (collapsed && companions > 0) {
                 Text(
                     text = pluralStringResource(R.plurals.session_companions, companions, companions),

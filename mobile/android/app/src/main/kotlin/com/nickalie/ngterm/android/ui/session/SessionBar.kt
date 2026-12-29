@@ -210,7 +210,7 @@ private fun StateBadge(
     }
     when (session.live.connection) {
         StreamState.Connected -> {
-            session.status?.let { AgentStatusBadge(it.text, it.color, it.shape, modifier) }
+            session.status?.let { AgentStatusBadge(it.text, it.color, it.shape, modifier, blinks = it.blinks) }
         }
 
         StreamState.Connecting -> {
