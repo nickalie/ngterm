@@ -342,16 +342,14 @@ fn paste(pane: &Pane, text: &str) -> Result<ngterm_term::Paste, ngterm_term::Pan
     pane.paste(text, ngterm_term::PasteSource::Clipboard, location, false)
 }
 
-fn older_client() -> Option<std::path::PathBuf> {
-    std::env::var_os(APC_CLIENT).map(Into::into)
+fn older_client() -> TestResult<std::path::PathBuf> {
+    Ok(std::env::var_os(APC_CLIENT).ok_or(APC_CLIENT)?.into())
 }
 
-/// Runs only with an older attach client ([`APC_CLIENT`]).
 #[test]
-fn a_paste_reaches_an_older_origin_whole_or_is_refused() {
-    let Some(older) = older_client() else {
-        return;
-    };
+#[ignore = "needs NGTERM_TEST_APC_CLIENT: an ngterm-session of a version from 0.2.11 to 0.2.18"]
+fn a_paste_reaches_an_older_origin_whole_or_is_refused() -> TestResult {
+    let older = older_client()?;
     each_way(|way| {
         let viewer = Viewer::after(way, Some(&older), "")?;
         for (size, word) in [
@@ -374,6 +372,7 @@ fn a_paste_reaches_an_older_origin_whole_or_is_refused() {
         assert_eq!(got, "", "{way:?}");
         Ok(())
     });
+    Ok(())
 }
 
 #[test]
@@ -412,13 +411,31 @@ fn a_paste_of_a_viewer_reaches_the_program_whole_and_the_next_key_after_it() {
 
 #[test]
 fn no_part_of_a_large_clipboard_reply_of_a_viewer_is_typed_and_the_next_request_is_answered() {
-    each_way(|way| large_reply(way, None));
-    if let Some(older) = older_client() {
-        each_way(|way| large_reply(way, Some(&older)));
-    }
+    each_way(|way| {
+        let size = match way {
+            Way::NoSsh => 20 * 1024,
+            Way::SshInAConsole => 5 * 1024,
+            Way::PipedSsh => 200 * 1024,
+        };
+        large_reply(way, None, size)
+    });
 }
 
-fn large_reply(way: Way, client: Option<&Path>) -> TestResult {
+/// ssh in a console needs more time for it than the origin waits.
+#[test]
+fn a_clipboard_reply_that_a_console_passes_too_slowly_does_not_hold_the_next_request() {
+    each_way(|way| large_reply(way, None, 200 * 1024));
+}
+
+#[test]
+#[ignore = "needs NGTERM_TEST_APC_CLIENT: an ngterm-session of a version from 0.2.11 to 0.2.18"]
+fn no_part_of_a_large_clipboard_reply_is_typed_at_an_older_origin() -> TestResult {
+    let older = older_client()?;
+    each_way(|way| large_reply(way, Some(&older), 200 * 1024));
+    Ok(())
+}
+
+fn large_reply(way: Way, client: Option<&Path>, size: usize) -> TestResult {
     // the shell asks for the clipboard's text/plain, then for a write; its console host passes no read of OSC 52
     let ask = |request: &str| format!("[Console]::Write([char]27 + ']{request}' + [char]27 + '\\')");
     let read = ask("5522;type=read;dGV4dC9wbGFpbg==");
@@ -430,11 +447,7 @@ fn large_reply(way: Way, client: Option<&Path>) -> TestResult {
         PaneEvent::ClipboardRead(read) => Some(read.id),
         _ => None,
     });
-    let size = if way == Way::SshInAConsole {
-        5 * 1024
-    } else {
-        200 * 1024
-    };
+    let before = viewer.records(0).len();
     let answer = ngterm_term::ClipboardAnswer::Text(Some("clip".repeat(size / 4)));
     let start = Instant::now();
     viewer.pane.answer_clipboard_read(id.ok_or("no read")?, answer);
@@ -443,8 +456,9 @@ fn large_reply(way: Way, client: Option<&Path>) -> TestResult {
     let took = start.elapsed();
     println!("{way:?}: a reply of {size} bytes in {} ms", took.as_millis());
     assert!(took < Duration::from_secs(20), "{way:?}: {took:?}");
-    let typed = viewer.text_of(|_| Ok(()))?;
+    viewer.text_of(|_| Ok(()))?;
+    let typed = text(&viewer.records(before));
     let head: String = typed.chars().take(80).collect();
-    assert_eq!((typed.len(), head.as_str()), (0, ""), "{way:?}");
+    assert_eq!((typed.chars().count(), head), (1, END.to_string()), "{way:?}");
     Ok(())
 }
