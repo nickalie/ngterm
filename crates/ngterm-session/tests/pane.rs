@@ -35,20 +35,23 @@ fn exit_code(status: &ExitStatus) -> Option<u32> {
 
 /// The screen of the pane's own terminal, as text.
 fn screen(pane: &Pane) -> String {
-    pane.with_terminal(|terminal| {
-        let options = ngterm_ghostty_vt::FormatOptions {
-            format: ngterm_ghostty_vt::Format::Plain,
-            unwrap: true,
-            trim: true,
-            extras: ngterm_ghostty_vt::FormatExtras::empty(),
-        };
-        let text = terminal
-            .format(ngterm_ghostty_vt::Region::Screen, options)
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        String::from_utf8_lossy(&text).into_owned()
-    })
+    pane.with_terminal(whole_text)
+}
+
+/// The screen and scrollback of `terminal`, as text.
+fn whole_text(terminal: &mut ngterm_ghostty_vt::Terminal) -> String {
+    let options = ngterm_ghostty_vt::FormatOptions {
+        format: ngterm_ghostty_vt::Format::Plain,
+        unwrap: true,
+        trim: true,
+        extras: ngterm_ghostty_vt::FormatExtras::empty(),
+    };
+    let text = terminal
+        .format(ngterm_ghostty_vt::Region::Screen, options)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    String::from_utf8_lossy(&text).into_owned()
 }
 
 #[test]
@@ -866,4 +869,128 @@ fn alive(pid: u32) -> bool {
     // SAFETY: the handle was opened above and is closed once.
     unsafe { CloseHandle(handle) };
     running
+}
+
+/// A script that prints more rows than the screen holds, its terminal raw.
+#[cfg(unix)]
+const OLD_ROWS: &str = "stty raw -echo; i=0; while [ $i -lt 100 ]; do printf 'old-%s\r\n' $i; i=$((i+1)); done; ";
+/// What a client that attaches now is shown.
+#[cfg(unix)]
+fn reattached(pane: &Pane) -> TestResult<String> {
+    let mut client = Client::attach(pane)?;
+    client.drain();
+    Ok(whole_text(client.terminal.as_mut().ok_or("no snapshot")?))
+}
+
+#[cfg(unix)]
+#[test]
+fn a_clear_at_a_prompt_clears_the_session_and_every_client_and_asks_for_the_prompt_again() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let program = format!(
+        "{OLD_ROWS}printf '\\033]133;A\\007ready> \\033]133;B\\007typed'; \
+         key=$(dd bs=1 count=1 2>/dev/null | od -An -tx1); printf '\\rready> typed key:%s.' $key; sleep 60"
+    );
+    let (pane, creator) = Pane::spawn(config("clear", dir.path(), script(&program)))?;
+    let mut leader = Client::new(creator);
+    let mut other = Client::attach(&pane)?;
+    leader.expect("typed");
+    let revision = pane.revision();
+    assert!(pane.clear_screen(leader.id()));
+    assert_ne!(pane.revision(), revision);
+    leader.expect("key:0c.");
+    other.expect("key:0c.");
+    assert_eq!(screen(&pane), "ready> typed key:0c.");
+    for client in [&mut leader, &mut other] {
+        let terminal = client.terminal.as_mut().ok_or("no client terminal")?;
+        assert_eq!(whole_text(terminal), "ready> typed key:0c.");
+    }
+    assert_eq!(reattached(&pane)?, "ready> typed key:0c.");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_clear_inside_a_sequence_waits_for_its_end_and_keeps_the_output_after_it() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let program = format!(
+        "{OLD_ROWS}printf 'last\\033[3'; dd bs=1 count=1 >/dev/null 2>&1; printf '1mafter-'; \
+         printf 'key:%s.' $(dd bs=1 count=1 2>/dev/null | od -An -tx1); sleep 60"
+    );
+    let (pane, creator) = Pane::spawn(config("clear-cut", dir.path(), script(&program)))?;
+    let mut client = Client::new(creator);
+    client.expect("last");
+    support::wait_for(
+        "the cut sequence",
+        || pane.with_terminal(|t| t.at_ground()),
+        |ground| !ground,
+    );
+    assert!(pane.clear_screen(client.id()));
+    assert!(
+        screen(&pane).contains("old-99"),
+        "the clear waits for the end of the sequence"
+    );
+    // the input after the clear reaches the program, and no form feed goes ahead of it
+    assert!(pane.input(client.id(), b"ab")?);
+    client.expect("key:62.");
+    assert_eq!(screen(&pane), "lastafter-key:62.");
+    assert_eq!(
+        whole_text(client.terminal.as_mut().ok_or("no terminal")?),
+        "lastafter-key:62."
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_clear_under_a_full_screen_program_loses_no_row_and_one_before_it_stays_cleared() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let program = format!(
+        "{OLD_ROWS}printf 'prompt'; dd bs=1 count=1 >/dev/null 2>&1; printf '\\033[?1049h\\033[Hfull'; \
+         dd bs=1 count=1 >/dev/null 2>&1; printf '\\033[?1049lafter'; sleep 60"
+    );
+    for clear_first in [true, false] {
+        let (pane, creator) = Pane::spawn(config("clear-full", dir.path(), script(&program)))?;
+        let mut client = Client::new(creator);
+        client.expect("prompt");
+        if clear_first {
+            assert!(pane.clear_screen(client.id()));
+        }
+        assert!(pane.input(client.id(), b"x")?);
+        client.expect("full");
+        assert!(pane.clear_screen(client.id()));
+        assert_eq!(screen(&pane), "full");
+        let mut viewer = Client::attach(&pane)?;
+        assert!(pane.input(client.id(), b"x")?);
+        viewer.expect("after");
+        let below = whole_text(viewer.terminal.as_mut().ok_or("no snapshot")?);
+        assert_eq!(below, screen(&pane));
+        assert!(below.ends_with("promptafter"), "{below}");
+        assert_eq!(below.contains("old-0\n"), !clear_first, "{below}");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_client_whose_input_is_dropped_clears_nothing() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let managed = |nonce: &str, claim| ngterm_session::protocol::Managed {
+        nonce: nonce.to_owned(),
+        claim,
+        reclaim: None,
+    };
+    let mut config = config("clear-follower", dir.path(), script(&format!("{OLD_ROWS}sleep 60")));
+    config.managed = Some(managed("leader", true));
+    let (pane, creator) = Pane::spawn(config)?;
+    let mut leader = Client::new(creator);
+    leader.expect("old-99");
+    let follower = Client::join(&pane, SIZE, Some(&managed("follower", false)))?;
+    assert!(!pane.clear_screen(follower.id()));
+    assert!(screen(&pane).contains("old-0\n"));
+    // an unmanaged client takes the lead by a clear, as by typing
+    let typing = Client::attach(&pane)?;
+    assert!(pane.clear_screen(typing.id()));
+    assert_eq!(pane.leader(), Some(typing.id()));
+    assert_eq!(screen(&pane), "");
+    Ok(())
 }

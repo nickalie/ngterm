@@ -427,6 +427,42 @@ fn a_dropped_live_pane_leaves_its_session_and_a_reattach_paints_its_snapshot() -
     Ok(())
 }
 
+/// The screen and scrollback of the one session of `live`, as its server holds them.
+fn server_text(live: &Live) -> TestResult<String> {
+    let host = live.session_host();
+    let name = host.list()?.first().ok_or("no session")?.name.clone();
+    Ok(host.screen(&name, true)?.text)
+}
+
+/// Prints rows into `pane`, clears it and types on: the rows are gone from the session's server too.
+fn clear_reaches_the_server(live: &Live, pane: &Pane) -> TestResult {
+    pane.write(&typed("echo old-\"\"row", "echo ('old-' + 'row')"))?;
+    wait_text(pane, "old-row");
+    assert!(server_text(live)?.contains("old-row"));
+    assert!(pane.clear_screen());
+    wait_frame(pane, |frame| !frame.lines().join("\n").contains("old-row"));
+    pane.write(&typed("echo new-\"\"row", "echo ('new-' + 'row')"))?;
+    wait_text(pane, "new-row");
+    let held = server_text(live)?;
+    assert!(held.contains("new-row") && !held.contains("old-row"), "{held}");
+    Ok(())
+}
+
+#[test]
+fn a_cleared_row_does_not_come_back_at_a_reattach() -> TestResult {
+    let live = Live::new()?;
+    let configuration = live.configuration()?;
+    let pane = live.pane(&configuration)?;
+    wait_frame(&pane, prompt_painted);
+    clear_reaches_the_server(&live, &pane)?;
+    drop(pane);
+    wait_detached(&live, &configuration.daemon_name)?;
+    let again = live.pane(&configuration)?;
+    let lines = wait_text(&again, "new-row").lines().join("\n");
+    assert!(!lines.contains("old-row"), "{lines}");
+    Ok(())
+}
+
 /// A restart of the app under a full-screen program: the new pane paints the program first, and what the shell showed
 /// when the program ends.
 #[cfg(unix)]
@@ -1143,6 +1179,20 @@ fn paste_reaches_the_origins_program(osc_input: bool) -> TestResult {
 fn a_paste_into_a_viewer_pane_reaches_the_origins_program() -> TestResult {
     for osc_input in osc_inputs() {
         paste_reaches_the_origins_program(osc_input)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_clear_in_a_viewer_pane_clears_the_origins_session() -> TestResult {
+    for osc_input in osc_inputs() {
+        let live = Live::new()?;
+        let (executable, older) = origin_executable(&live);
+        if older {
+            return Ok(());
+        }
+        let pane = viewer(&live, &executable, osc_input)?;
+        clear_reaches_the_server(&live, &pane)?;
     }
     Ok(())
 }

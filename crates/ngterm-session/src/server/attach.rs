@@ -27,7 +27,7 @@
 //!   the session shares (upstream zmx patch 0007 at v0.45.0). The session takes no attach, input or command once its
 //!   program ended: it is gone from the registry, and its pane refuses them.
 //!
-//! Meanwhile the connection's own thread reads the client's input, resizes, reply metadata, delegated answers
+//! Meanwhile the connection's own thread reads the client's input, clears, resizes, reply metadata, delegated answers
 //! ([`Pane::answer`]) and its terminal's Kitty answers ([`Pane::complete`]), until it detaches or the connection ends;
 //! either detaches it and closes the connection.
 
@@ -240,6 +240,11 @@ fn take_message(pane: &Pane, id: u64, message: AttachClientMessage) -> Result<bo
         AttachClientMessage::Resize { size } => pane.resize_client(id, size),
         AttachClientMessage::Metadata(metadata) => pane.set_metadata(id, metadata),
         AttachClientMessage::ConfigReload(metadata) => pane.config_reloaded(id, metadata),
+        AttachClientMessage::ClearScreen => {
+            if !pane.clear_screen(id) {
+                tracing::debug!("a clear of a client that does not lead was dropped");
+            }
+        }
         AttachClientMessage::DelegatedReply {
             id: request,
             epoch,

@@ -716,6 +716,8 @@ pub struct Replies {
     overflow_deadline: Option<Instant>,
     /// Owner pruning during a feed must not resume output or publish an unfinished write capture.
     feeding: bool,
+    /// A clear waits for the program's output to reach a ground point ([`super::pane::Pane::clear_screen`]).
+    clear_due: bool,
     /// The program ended: every read is denied without asking, and no Kitty barrier opens.
     denied: bool,
     /// How long a clipboard read waits for the owner's answer.
@@ -772,6 +774,7 @@ impl Replies {
             writes: VecDeque::new(),
             overflow_deadline: None,
             feeding: false,
+            clear_due: false,
             denied: false,
             wait,
             kitty_wait,
@@ -986,19 +989,60 @@ impl State {
         self.replies.outlet.expire(now);
     }
 
+    /// Feed `bytes` to the terminal and the clients, a pending clear at the first ground point.
+    pub(super) fn feed(&mut self, bytes: &[u8], discard: bool) {
+        self.replies.feeding = true;
+        self.feed_chunks(bytes, discard);
+        let mut writes = lock(&self.replies.outlet.writes);
+        writes.finish_feed();
+        if discard {
+            self.replies.writes.extend(writes.take().into_iter().map(|mut write| {
+                write.discard_reply = true;
+                write
+            }));
+        }
+        drop(writes);
+        self.replies.feeding = false;
+    }
+
+    /// Clear the screen now, or at the next ground point of the output ([`super::pane::Pane::clear_screen`]).
+    pub(super) fn clear_screen(&mut self) {
+        self.replies.clear_due = true;
+        self.feed(b"", false);
+    }
+
+    /// The pending clear, with the parser at ground: into the output, and its input behind the replies made so far.
+    fn clear_now(&mut self) {
+        self.replies.clear_due = false;
+        let Some(clear) = self.terminal.clear_screen() else {
+            return;
+        };
+        self.feed_chunks(&clear.output, true);
+        if !clear.input.is_empty() {
+            self.replies.outlet.push(clear.input);
+        }
+    }
+
     /// Feed each prefix once, forwarding its output before opening its Kitty barrier. Ghostty alone decides the
     /// boundaries and whether the command ran; the scanner only identifies its first payload byte.
     #[expect(
         clippy::expect_used,
-        reason = "live handle, slice and fixed APC_END flag satisfy the C argument contract"
+        reason = "live handle, slice and nonempty flags satisfy the C argument contract"
     )]
-    pub(super) fn feed(&mut self, mut bytes: &[u8], discard: bool) {
-        self.replies.feeding = true;
-        while !bytes.is_empty() {
+    fn feed_chunks(&mut self, mut bytes: &[u8], discard: bool) {
+        loop {
+            if self.replies.clear_due && self.terminal.at_ground() {
+                self.clear_now();
+            }
+            if bytes.is_empty() {
+                return;
+            }
+            let mut boundaries = Boundaries::APC_END;
+            boundaries.set(Boundaries::GROUND, self.replies.clear_due);
             let stop = self
                 .terminal
-                .vt_write_until(bytes, Boundaries::APC_END)
-                .expect("a live terminal and APC_END satisfy write-until's argument contract");
+                .vt_write_until(bytes, boundaries)
+                .expect("a live terminal and nonempty flags satisfy write-until's argument contract");
             let (chunk, rest) = bytes.split_at(stop.consumed);
             let kitty = if stop.reached.contains(Boundaries::APC_END) {
                 follow(&mut self.replies.graphics, &chunk[..chunk.len() - 1]);
@@ -1016,15 +1060,6 @@ impl State {
             }
             bytes = rest;
         }
-        let mut writes = lock(&self.replies.outlet.writes);
-        writes.finish_feed();
-        if discard {
-            self.replies.writes.extend(writes.take().into_iter().map(|mut write| {
-                write.discard_reply = true;
-                write
-            }));
-        }
-        self.replies.feeding = false;
     }
 
     /// `chunk`, just written to the terminal, at the next offset for every client; the revision moves.

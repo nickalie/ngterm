@@ -703,6 +703,7 @@ impl<'a> Loop<'a> {
         }
         self.connection += 1;
         self.first_snapshot = true;
+        self.relay.server_clears_screen(attachment.writer.clears_screen());
         self.writer = Some(attachment.writer);
         spawn_reader(
             attachment.reader,
@@ -873,6 +874,7 @@ impl<'a> Loop<'a> {
                 }
                 Waiting::Paste(paste) => writer.clipboard_paste(paste),
                 Waiting::Input(bytes) => writer.input(&bytes),
+                Waiting::ClearScreen => writer.clear_screen().map(drop),
             };
         }
     }
@@ -978,6 +980,11 @@ impl<'a> Loop<'a> {
                     self.paste(paste);
                     continue;
                 }
+                Outgoing::ClearScreen => {
+                    self.waiting.push_back(Waiting::ClearScreen);
+                    self.send_waiting();
+                    continue;
+                }
                 Outgoing::Answer(request, reply) => writer.map(|writer| writer.answer(request, reply).map(drop)),
                 Outgoing::Complete(barrier, data) => writer.map(|writer| writer.complete(barrier, data).map(drop)),
                 Outgoing::Metadata(metadata) => writer.map(|writer| writer.metadata(metadata)),
@@ -993,11 +1000,12 @@ impl Drop for Loop<'_> {
     }
 }
 
-/// Input or a paste for the server that waits for the connection ([`Loop::send_waiting`]).
+/// Input, a paste or a clear for the server that waits for the connection ([`Loop::send_waiting`]).
 #[derive(Debug, PartialEq, Eq)]
 enum Waiting {
     Input(Vec<u8>),
     Paste(ClipboardPaste),
+    ClearScreen,
 }
 
 /// Drops the waiting pastes whose data stays with the outer terminal: a reattach invalidates their bridges, so the

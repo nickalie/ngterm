@@ -1042,3 +1042,30 @@ fn the_wait_between_tries_grows_to_its_limit_and_ends_when_the_pane_leaves() {
     live.leave();
     assert!(!waiter.join().unwrap());
 }
+
+#[test]
+fn a_clear_goes_to_a_server_that_takes_it_in_order_and_is_dropped_with_a_refused_attach() {
+    let live = Live::new(ReadPause::new(), 1024, true);
+    assert!(!live.clear_screen(), "no server that clears the screen yet");
+    lock(&live.outbox).clears_screen = true;
+    live.input(b"before").unwrap();
+    assert!(live.clear_screen());
+    live.input(b"after").unwrap();
+    assert!(matches!(
+        lock(&live.outbox).queue.make_contiguous(),
+        [Message::Input(_), Message::ClearScreen, Message::Input(_)]
+    ));
+    live.refused();
+    assert!(lock(&live.outbox).queue.is_empty());
+    assert!(!live.clear_screen(), "a refused pane has only its own screen");
+}
+
+#[test]
+fn a_pane_of_a_server_that_does_not_clear_the_screen_clears_its_own() {
+    let server = FakeServer::start([Turn::Answer(showing("old\r\nlast"))]);
+    let pane = crate::Pane::attach_live(Ok(server.prepared()), &crate::PaneConfig::new(SIZE)).unwrap();
+    wait_screen(&pane, "last");
+    assert!(pane.clear_screen());
+    let lines = pane.frame().frame.lines();
+    assert!(!lines.iter().any(|line| line.contains("old")), "{lines:?}");
+}
