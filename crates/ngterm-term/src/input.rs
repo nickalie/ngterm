@@ -115,6 +115,19 @@ impl<'a> KeyInput<'a> {
         }
     }
 
+    /// The key as Windows reports it in a record: `AltGr` is the right Alt with the left Ctrl, where a phone and a Mac
+    /// give Alt alone.
+    fn as_on_windows(&self) -> Self {
+        let mut key = *self;
+        if self.win32.is_none() && self.alt_gr().contains(Mods::ALT) {
+            key.mods |= Mods::CTRL;
+            key.consumed |= Mods::CTRL;
+            key.sides.remove(ModSides::CTRL);
+            key.sides.insert(ModSides::ALT);
+        }
+        key
+    }
+
     fn engine(&self) -> vt::KeyEvent<'a> {
         vt::KeyEvent {
             action: match self.action {
@@ -431,11 +444,10 @@ impl InputState {
         // a press starts the key again, also when its last release never came here
         let held = key.action != KeyAction::Repeat && position.is_some_and(|position| self.recorded.remove(&position));
         let records = self.asks_for_records(terminal);
-        let alt_gr = key.alt_gr();
         let mut encode = |key: &KeyInput<'_>, win32_input| {
             let options = vt::KeyOptions {
-                // the library's records take each other Option of an Apple device for AltGr
-                option_as_alt: key.macos_option_as_alt || (win32_input && !alt_gr.contains(Mods::ALT)),
+                // else the library's records take each Option of an Apple device for AltGr
+                option_as_alt: key.macos_option_as_alt || win32_input,
                 win32_input,
             };
             self.keys.encode_with_options(terminal, &key.engine(), options)
@@ -443,16 +455,17 @@ impl InputState {
         if !records || position.is_none() {
             return encode(key, false).map(told_as_sent);
         }
+        let reported = key.as_on_windows();
         if key.action == KeyAction::Release {
-            let record = if held { encode(key, true)? } else { Vec::new() };
+            let record = if held { encode(&reported, true)? } else { Vec::new() };
             return Ok(self.record(record, false));
         }
         let typed = KeyInput {
-            mods: key.mods - alt_gr,
+            mods: key.mods - key.alt_gr(),
             ..*key
         };
         let legacy = encode(&typed, false)?;
-        let record = encode(key, true)?;
+        let record = encode(&reported, true)?;
         // without a record, no single key typed the text (a dead key's accent before it)
         let native = windows_key(key, &record).filter(|_| record.starts_with(b"\x1b["));
         if native.is_none_or(|native| stays_legacy(&typed, native, &legacy)) {

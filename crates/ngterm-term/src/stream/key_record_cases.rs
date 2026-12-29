@@ -134,22 +134,24 @@ fn alt_with_a_key_that_types_no_character_with_it_goes_as_alt() {
     }
 }
 
-/// Option types its character as `AltGr` does, unless `macos-option-as-alt` makes it Alt.
-#[cfg(target_os = "macos")]
+/// `AltGr` of an Android keyboard and an Option of a Mac both come as Alt that the character used up.
 #[test]
-fn option_and_a_letter_types_its_character_unless_option_is_alt() {
+fn a_character_that_alt_made_goes_as_alt_gr_unless_option_is_alt() {
     let viewer = viewer(false);
     viewer.takes(&envelope(NONCE, Message::Hello));
     viewer.announces(true);
-    let option_v = KeyInput {
-        consumed: Mods::ALT,
-        unshifted: Some('v'),
-        ..press("key_v", Mods::ALT, "√")
+    let made_by_alt = |name, unshifted, text| KeyInput {
+        unshifted: Some(unshifted),
+        ..option(name, Mods::empty(), text)
     };
-    assert_sent(
-        &viewer.types(&[option_v, release(option_v)]),
-        &framed(b"\x1b[86;47;8730;1;9;1_\x1b[86;47;0;0;9;1_"),
-    );
+    for (key, records) in [
+        (made_by_alt("key_q", 'q', "@"), "81;16;64;1;9;1_\x1b[81;16;0;0;9;1_"),
+        (made_by_alt("digit_7", '7', "{"), "55;8;123;1;9;1_\x1b[55;8;0;0;9;1_"),
+        (made_by_alt("key_v", 'v', "√"), "86;47;8730;1;9;1_\x1b[86;47;0;0;9;1_"),
+    ] {
+        let sent = viewer.types(&[key, release(key)]);
+        assert_sent(&sent, &framed(format!("\x1b[{records}").as_bytes()));
+    }
     let as_alt = KeyInput {
         macos_option_as_alt: true,
         ..press("key_v", Mods::ALT, "v")

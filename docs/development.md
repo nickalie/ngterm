@@ -1316,9 +1316,10 @@ third one, in front of its ssh.
 - The rules of the local keys above stay: the keys that keep their legacy bytes, and a release only after a press that
   went as a record.
 - A viewer on macOS, Linux or a phone has no Windows key code. The encoder derives the record from the position of the
-  key and its text (`PaneConfig::native_win32_keys` is false). Option on an Apple device is AltGr in a record only if it
-  made the character of the key. With each other key it is Alt. A key with Super (Command) keeps its legacy bytes, because
-  a record cannot carry Super.
+  key and its text (`PaneConfig::native_win32_keys` is false). Alt (Option on an Apple device, AltGr on an Android
+  keyboard) is AltGr in a record only if it made the character of the key: the right Alt with the left Ctrl, as Windows
+  reports it. With each other key it is Alt. A key with Super (Command) keeps its legacy bytes, because a record cannot
+  carry Super.
 - The job of a replica overlay gets the legacy bytes: ssh runs it without the attach client, so nothing reads a frame.
 
 Measured on Windows Server 2025 (10.0.26100) with a pseudoconsole alone, with ssh in a console (a Windows desktop) and
