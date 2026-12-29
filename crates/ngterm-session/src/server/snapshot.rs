@@ -240,7 +240,7 @@ fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(
 /// own configuration, and the colours that OSC 10, 11 and 12 set stay, as on the server. [`RESYNC_RESET`] would drop
 /// those. No other sequences reach all of the state (the marks of a prompt, the content of the hidden screen). CAN goes
 /// first because the output can stand inside a sequence. RIS leaves the parser at ground, so the continuation then
-/// starts that sequence again.
+/// starts that sequence again. The title and the directory go too, which no client reports: the caller puts them back.
 ///
 /// # Errors
 ///

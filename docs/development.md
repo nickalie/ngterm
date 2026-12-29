@@ -1533,6 +1533,9 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   server does not keep, delays the reset until its end. The program reads nothing for a reset, so a shell
   shows its prompt again only after the next key, and a full-screen program must paint again itself (often Ctrl+L). The
   row in the sidebar keeps its title and its directory. A progress report ends.
+- The server keeps the last title and the last directory that the program reported. A reset, also a RIS from the program,
+  empties both in the terminal, so the server puts them back there. Thus a later attach, a relaunch, a new viewer and
+  the update handoff give them too. The reset itself reports no title.
 - The update handoff: a launch that finds a server of another build than the staged one asks it to hand every
   session over to the staged binary. A build's id is the one in `share/ngterm/session-BUILD`, which `scripts/stage.sh`
   writes for the binary's size and modification time. Without that file it is the id the binary was built with: its

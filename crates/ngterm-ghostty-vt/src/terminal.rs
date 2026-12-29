@@ -647,18 +647,38 @@ impl Terminal {
     ///
     /// [`Error::InvalidValue`] for a name longer than 128 bytes.
     pub fn set_terminfo_name(&mut self, name: Option<&str>) -> Result<(), Error> {
-        let name = name.map(|name| ffi::GhosttyString {
-            ptr: name.as_ptr(),
-            len: name.len(),
+        self.set_string(ffi::GHOSTTY_TERMINAL_OPT_TERMINFO_NAME, name)
+    }
+
+    /// Set the window title from the embedder's side: [`Effects::title_changed`] does not run.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutOfMemory`], the title as it was.
+    pub fn set_title(&mut self, title: &str) -> Result<(), Error> {
+        self.set_string(ffi::GHOSTTY_TERMINAL_OPT_TITLE, Some(title))
+    }
+
+    /// Set the raw working directory from the embedder's side: [`Effects::pwd_changed`] does not run.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutOfMemory`], the directory as it was.
+    pub fn set_pwd(&mut self, pwd: &str) -> Result<(), Error> {
+        self.set_string(ffi::GHOSTTY_TERMINAL_OPT_PWD, Some(pwd))
+    }
+
+    fn set_string(&mut self, option: ffi::GhosttyTerminalOption, text: Option<&str>) -> Result<(), Error> {
+        let text = text.map(|text| ffi::GhosttyString {
+            ptr: text.as_ptr(),
+            len: text.len(),
         });
-        let value = name
+        let value = text
             .as_ref()
-            .map_or(std::ptr::null(), |name| std::ptr::from_ref(name).cast());
-        // SAFETY: the terminal is live and `&mut self` serializes the call; `OPT_TERMINFO_NAME` copies the string
-        // during the call, and null clears it.
-        Error::check(unsafe {
-            ffi::ghostty_terminal_set(self.raw.ptr(), ffi::GHOSTTY_TERMINAL_OPT_TERMINFO_NAME, value)
-        })
+            .map_or(std::ptr::null(), |text| std::ptr::from_ref(text).cast());
+        // SAFETY: the terminal is live and `&mut self` serializes the call; the options passed here take a
+        // `GhosttyString`, copy it during the call, and null clears them.
+        Error::check(unsafe { ffi::ghostty_terminal_set(self.raw.ptr(), option, value) })
     }
 
     /// Own a terminal the library created (a decoded snapshot), with no effects and no pending history. The caller

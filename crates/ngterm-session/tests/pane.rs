@@ -1123,7 +1123,6 @@ fn a_reset_reaches_the_session_and_every_client_and_the_program_reads_nothing_fo
     let is_reset = |terminal: &mut ngterm_ghostty_vt::Terminal| {
         assert_eq!(whole_text(terminal), "key:6b.");
         assert!(!terminal.alternate_screen());
-        assert_eq!(terminal.title(), "");
         assert!(!terminal.mode(Mode::dec(1002)) && terminal.mode(Mode::dec(25)));
     };
     pane.with_terminal(is_reset);
@@ -1131,6 +1130,10 @@ fn a_reset_reaches_the_session_and_every_client_and_the_program_reads_nothing_fo
     for client in [&mut leader, &mut attached, &mut between, &mut later] {
         is_reset(client.terminal.as_mut().ok_or("no client terminal")?);
         assert_eq!(client.epoch, 1, "what a client still answers counts after a reset");
+    }
+    for client in [&between, &later] {
+        let terminal = client.terminal.as_ref().ok_or("no client terminal")?;
+        assert_eq!(terminal.title(), "busy", "a client that attaches after the reset");
     }
     Ok(())
 }

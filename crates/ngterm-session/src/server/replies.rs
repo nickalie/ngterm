@@ -101,6 +101,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use ngterm_core::title_admission::is_notice;
 use ngterm_ghostty_vt as vt;
 use ngterm_pty::ReadPause;
 use vt::{Boundaries, ReadCandidate, ReadScope, StringEnd};
@@ -378,6 +379,18 @@ pub struct Outlet {
     dark: AtomicBool,
     writes: Mutex<vt::DeferredClipboardWrites>,
     paste: Mutex<Option<Vec<u8>>>,
+    reported: Mutex<Reported>,
+}
+
+/// The title and the directory that the program last reported. A full reset empties both in the terminal and tells no
+/// client, so the server's terminal gets them back ([`State::put_back_reported`]): each snapshot and handoff reads them
+/// there.
+#[derive(Debug, Default)]
+struct Reported {
+    title: String,
+    pwd: String,
+    /// The terminal holds something else.
+    lost: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -389,6 +402,20 @@ impl Outlet {
         let mut key = lock(&self.alias_key);
         key.get_or_insert_with(|| crate::protocol::ClipboardAlias(uuid::Uuid::new_v4().simple().to_string()))
             .clone()
+    }
+    /// Take the title and the directory of `terminal`, which another server filled, as the last reported ones.
+    pub(in crate::server) fn adopt_reported(&self, terminal: &vt::Terminal) {
+        self.report_title(&terminal.title());
+        lock(&self.reported).pwd = terminal.pwd();
+    }
+    /// A role report or a link notice is no title of the program.
+    fn report_title(&self, title: &str) {
+        let mut reported = lock(&self.reported);
+        if is_notice(title) {
+            reported.lost = true;
+        } else {
+            title.clone_into(&mut reported.title);
+        }
     }
     pub(in crate::server) fn set_alias_key(&self, key: Option<crate::protocol::ClipboardAlias>) {
         *lock(&self.alias_key) = key;
@@ -604,6 +631,15 @@ impl ServerEffects {
 impl vt::Effects for ServerEffects {
     fn reset(&mut self) {
         self.outlet.set_alias_key(None);
+        lock(&self.outlet.reported).lost = true;
+    }
+
+    fn title_changed(&mut self, title: &str) {
+        self.outlet.report_title(title);
+    }
+
+    fn pwd_changed(&mut self, pwd: &str) {
+        pwd.clone_into(&mut lock(&self.outlet.reported).pwd);
     }
 
     fn write_pty(&mut self, data: &[u8]) {
@@ -1006,9 +1042,23 @@ impl State {
                     return;
                 };
                 self.replies.clear_due = None;
+                lock(&self.replies.outlet.reported).lost = true;
+                self.put_back_reported();
                 self.advance(&reset);
             }
             _ => {}
+        }
+    }
+
+    /// Put the title and the directory that the program last reported back into the terminal, when it lost them.
+    fn put_back_reported(&mut self) {
+        let mut reported = lock(&self.replies.outlet.reported);
+        if !std::mem::take(&mut reported.lost) {
+            return;
+        }
+        let title = self.terminal.set_title(&reported.title);
+        if let Err(err) = title.and_then(|()| self.terminal.set_pwd(&reported.pwd)) {
+            tracing::warn!(%err, "a live session's terminal lost its title or its directory at a reset");
         }
     }
 
@@ -1048,6 +1098,7 @@ impl State {
                 .terminal
                 .vt_write_until(bytes, boundaries)
                 .expect("a live terminal and nonempty flags satisfy write-until's argument contract");
+            self.put_back_reported();
             let (chunk, rest) = bytes.split_at(stop.consumed);
             let kitty = if stop.reached.contains(Boundaries::APC_END) {
                 follow(&mut self.replies.graphics, &chunk[..chunk.len() - 1]);
