@@ -120,7 +120,8 @@ def test_the_rows_of_a_cleared_screen_do_not_return_from_a_new_session_server(la
     ctl = launch.relaunch(ctl, between=lambda: _install_another_server(ctl), user_quit=True)
     ctl.wait_mounted(sid, "left")
     ctl.wait_text(sid, r"\Aquestion:\s*\Z", timeout=SLOW)
-    assert not servers & {*base.session_servers(ctl.instance.live_dir, ctl.vocabulary)}, "the server is the old one"
+    # the old server answers the handoff before it exits
+    wait_until(lambda: not servers & {*base.session_servers(ctl.instance.live_dir, ctl.vocabulary)}, SLOW)
     ctl.wait_text(sid, r"\Aquestion:\s*\Z", all=True)
     program.write("answered")
     ctl.wait_text(sid, r"\Aquestion: answered\s*\Z", all=True)
@@ -134,6 +135,7 @@ def _lead(ctl, sid):
 @BOTH_ORIGINS
 @LIVE
 @pytest.mark.requires("posix-origin", reason="the origin is behind a real sshd")
+@pytest.mark.requires("posix-command-line", reason="the program of the session runs from this host's files")
 @CLEARS_THE_SURFACE_ALONE
 @pytest.mark.covers("live.attach", "session.text", "behavior:pane.binding-actions")
 def test_a_clear_in_a_viewer_clears_the_session_on_its_origin(remote_origin, remote_viewer, ui_for):
@@ -233,13 +235,18 @@ def test_the_images_of_a_cleared_screen_and_history_are_gone_and_a_new_one_shows
         ui.press(CLEAR)
         ctl.wait_text(sid, r"\Alast\s*\Z", all=True)
         shows(ui)
+        # an image at the new top makes the scroll visible: a frame from before it cannot pass
+        program.write("\r\n" + _image(present, 3) + "\r\n" * 80 + "end")
+        ctl.wait_text(sid, r"\A\s*end\s*\Z")
         ui.press(top)
-        shows(ui)
+        shows(ui, present)
+        ui.press(CLEAR)
+        ctl.wait_text(sid, r"\Aend\s*\Z", all=True)
 
     ctl = launch.relaunch(ctl, user_quit=True)
     ctl.wait_mounted(sid, "left")
-    ctl.wait_text(sid, r"\Alast\s*\Z")
+    ctl.wait_text(sid, r"\Aend\s*\Z")
     ui = ui_for(ctl)
     shows(ui)
-    program.write("\r\n" + _image(later, 3))
+    program.write("\r\n" + _image(later, 4))
     shows(ui, later)
