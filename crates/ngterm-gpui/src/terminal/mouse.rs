@@ -72,11 +72,13 @@ impl TerminalView {
         if focused {
             window.handle_input(&self.focus, ElementInputHandler::new(bounds, view.clone()), cx);
         }
+        let had_focus = focused && window.is_window_active();
         let target = view.downgrade();
         let over = hitbox.clone();
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && over.is_hovered(window) {
-                let _ = target.update(cx, |view, cx| view.mouse_down(event, bounds, focused, window, cx));
+                let had_focus = had_focus && window.is_window_active() && !activates_window(event);
+                let _ = target.update(cx, |view, cx| view.mouse_down(event, bounds, had_focus, window, cx));
             }
         });
         let target = view.downgrade();
@@ -214,6 +216,12 @@ fn modifier_shape(mods: Mods, macos: bool, requested: impl FnOnce() -> bool) -> 
         (false, true) => (!requested()).then_some(MouseShape::Crosshair),
         (false, false) => None,
     }
+}
+
+/// Whether the system says that `event` is the press that activates the window. Only macOS does: Wayland's flag is also
+/// set for a press long after the activation, if the pointer did not move.
+fn activates_window(event: &MouseDownEvent) -> bool {
+    cfg!(target_os = "macos") && event.first_mouse
 }
 
 fn button_index(button: MouseButton) -> Option<usize> {
@@ -357,7 +365,8 @@ impl TerminalView {
         }
     }
 
-    /// `had_focus`: in the last frame. At the press, a menu that it closes may have given the keyboard back already.
+    /// `had_focus`: the view had the keyboard of an active window before the press, thus in the last frame too. At the
+    /// press, a menu that it closes may have given the keyboard back, and the window may be active already.
     pub(super) fn mouse_down(
         &mut self,
         event: &MouseDownEvent,

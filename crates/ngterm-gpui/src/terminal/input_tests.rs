@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, CursorStyle, Entity, EntityInputHandler as _, InteractiveElement as _,
-    IntoElement, Keystroke, Modifiers, MouseButton, ParentElement as _, Pixels, Point, Render, ScrollDelta,
-    ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
+    AppContext as _, ClipboardItem, Context, CursorStyle, Entity, EntityInputHandler as _, InputEvent as _,
+    InteractiveElement as _, IntoElement, Keystroke, Modifiers, MouseButton, MouseDownEvent, ParentElement as _,
+    Pixels, Point, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div,
+    point, px, size,
 };
 use ngterm_core::clipboard_policy::{ClipboardAccess, ClipboardDecision};
 use ngterm_core::ghostty_config::binds::KeyAction;
@@ -1435,6 +1436,7 @@ fn a_click_at_a_prompt_moves_the_shells_cursor_when_the_config_says_so(cx: &mut 
     ] {
         let mut f = fixture(cx, &prompt_script(options), config(extra));
         f.wait_painted("hello");
+        f.activate();
         f.focus();
         f.click(3, 1, Modifiers::default());
         assert_eq!(f.program_input(), expected, "{options} {extra}");
@@ -1479,6 +1481,7 @@ fn a_click_that_gives_the_terminal_the_keyboard_leaves_the_shells_cursor(cx: &mu
         dir,
     };
     f.wait_painted("hello");
+    f.activate();
     f.focus();
     let row = f.cx.debug_bounds("row").unwrap().center();
     f.cx.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
@@ -1492,11 +1495,97 @@ fn a_click_that_gives_the_terminal_the_keyboard_leaves_the_shells_cursor(cx: &mu
     assert_eq!(f.program_input(), "\x1b[D\x1b[D\x1b[D\x1b[Dx");
 }
 
+/// When a press arrives, compared to the change of the window that comes with it.
+#[derive(Clone, Copy, Debug)]
+enum PressAt {
+    /// Before the system tells of the activation.
+    Inactive,
+    /// After the window is active, or inactive, and before its next frame.
+    Change { active: bool },
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_click_that_activates_the_window_leaves_the_shells_cursor(cx: &mut TestAppContext) {
+    for press_at in [
+        PressAt::Inactive,
+        PressAt::Change { active: true },
+        PressAt::Change { active: false },
+    ] {
+        let on = config("cursor-click-to-move = true\n");
+        let mut f = fixture(cx, &prompt_script("cl=line"), on);
+        f.wait_painted("hello");
+        f.activate();
+        f.focus();
+        let at = Fixture::at(6, 1);
+        match press_at {
+            PressAt::Inactive => {
+                f.cx.deactivate_window();
+                f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+            }
+            PressAt::Change { active } => {
+                if active {
+                    f.cx.deactivate_window();
+                }
+                let press = left_press(at, false);
+                let presses = f.view.update_in(f.cx, |_, window, cx| {
+                    cx.observe_window_activation(window, move |_, window, cx| {
+                        assert_eq!(window.is_window_active(), active);
+                        let press = press.clone();
+                        window.defer(cx, move |window, cx| {
+                            window.dispatch_event(press.to_platform_input(), cx);
+                        });
+                    })
+                });
+                if active {
+                    f.activate();
+                } else {
+                    f.cx.deactivate_window();
+                }
+                drop(presses);
+            }
+        }
+        f.activate();
+        f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        f.click(3, 1, Modifiers::default());
+        assert_eq!(f.program_input(), "\x1b[D\x1b[D\x1b[D\x1b[Dx", "{press_at:?}");
+    }
+}
+
+fn left_press(position: Point<Pixels>, first_mouse: bool) -> MouseDownEvent {
+    MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse,
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn only_macos_tells_which_press_activates_the_window(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, &prompt_script("cl=line"), config("cursor-click-to-move = true\n"));
+    f.wait_painted("hello");
+    f.activate();
+    f.focus();
+    let at = Fixture::at(3, 1);
+    f.cx.simulate_event(left_press(at, true));
+    f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    let expected = if cfg!(target_os = "macos") {
+        "x"
+    } else {
+        "\x1b[D\x1b[D\x1b[D\x1b[Dx"
+    };
+    assert_eq!(f.program_input(), expected);
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_drag_a_link_and_read_only_mode_leave_the_shells_cursor(cx: &mut TestAppContext) {
     let mut f = fixture(cx, &prompt_script("cl=line"), config("cursor-click-to-move = true\n"));
     f.wait_painted("hello");
+    f.activate();
     f.focus();
     let (from, to) = (
         Fixture::at(2, 1),
