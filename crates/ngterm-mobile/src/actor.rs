@@ -34,6 +34,10 @@ mod catalogs;
 mod chats;
 mod ends;
 mod inputs;
+mod pairings;
+mod phones;
+mod presence;
+mod window_feeds;
 
 #[cfg(test)]
 mod both_apps_tests;
@@ -54,7 +58,11 @@ mod link_tests;
 #[cfg(test)]
 mod log_tests;
 #[cfg(test)]
+mod pairing_tests;
+#[cfg(test)]
 mod pane_tests;
+#[cfg(test)]
+mod phone_tests;
 #[cfg(test)]
 mod presentation_tests;
 #[cfg(test)]
@@ -91,8 +99,12 @@ use crate::catalog::operations::{self, Operation, Settled};
 use crate::chat::input::{Action, AgentInputOutcome, InputTiming};
 use crate::chat::{AgentCommand, ChatEvent, ChatKey, Chats, UploadCancel};
 use crate::note;
+use crate::pairing::PairingRequest;
 use crate::pane::{self, ClipboardReply, ClipboardWriteStatus, EndOutcome, Note, PaneRef, Panes, Target};
-use crate::presentation::{self, AskReply, ChannelLinks, LinkEvent, PickReply, Presentations, Reporter, StreamState};
+use crate::presentation::{
+    self, AskReply, ChannelLinks, LinkEvent, PhoneDevice, PickReply, Presentations, Reporter, StreamState,
+};
+use crate::questions::QuestionOutcome;
 use crate::reconnect::Retry;
 use crate::sessions::{self, RemoteSession};
 use crate::transport::{Connection, Learned, Transport, TransportError};
@@ -231,6 +243,25 @@ pub(crate) enum Command {
         raw: String,
         reply: oneshot::Sender<Result<Option<RemoteSession>, PaneInputError>>,
     },
+    /// Pairs with the machine of a pairing code ([`crate::pairing`]).
+    Pair {
+        request: PairingRequest,
+        reply: pairings::Reply,
+    },
+    CancelPairing {
+        machine_id: String,
+    },
+    /// Follow the windows of the desktops ([`window_feeds`]), or no longer.
+    FollowWindows(bool),
+    AnswerQuestion {
+        machine_id: String,
+        pane_id: String,
+        question_id: String,
+        answer: AskReply,
+        reply: oneshot::Sender<Result<QuestionOutcome, MobileError>>,
+    },
+    SetDevice(PhoneDevice),
+    UseHostLook(bool),
     NetworkChanged,
     Suspend,
     Resume,
@@ -349,6 +380,9 @@ struct State<T: Transport> {
     suspended: RefCell<HashMap<String, SetAside>>,
     /// The catalogs of the headless machines ([`catalogs`]).
     catalogs: RefCell<HashMap<String, catalogs::Follow>>,
+    pairings: RefCell<pairings::Pairings>,
+    windows: RefCell<window_feeds::Feeds>,
+    marks: RefCell<presence::Marks<T::Connection>>,
 }
 
 /// What the actor knows of a connected machine's sessions.
@@ -432,6 +466,9 @@ impl<T: Transport> State<T> {
             chats: RefCell::new(Chats::default()),
             suspended: RefCell::new(HashMap::new()),
             catalogs: RefCell::new(HashMap::new()),
+            pairings: RefCell::default(),
+            windows: RefCell::default(),
+            marks: RefCell::default(),
         }
     }
 
@@ -459,6 +496,7 @@ impl<T: Transport> State<T> {
             crate::catalog::session(catalog, session_id)?;
             tree.apps().find(|app| app.headless == Some(true))
         })
+        .or_else(|| window_feeds::app_of(self, machine_id, session_id, tree))
         .map(read)
     }
 
@@ -629,14 +667,19 @@ async fn run<T: Transport>(
             Command::NetworkChanged => network_changed(&state),
             Command::Suspend => suspend(&state).await,
             Command::Resume => resume(&state),
+            command if phones::handles(&command) => phones::command(&state, command),
             command if chats::handles(&command) => chats::command(&state, command),
             command @ (Command::PaneInput { .. } | Command::ApprovalLabels { .. }) => inputs::command(&state, command),
             command => pane_command(&state, command),
         }
+        presence::sync(&state);
     }
     ticker.abort();
     pane_notes.abort();
     state.catalogs.borrow_mut().clear();
+    *state.pairings.borrow_mut() = pairings::Pairings::default();
+    window_feeds::clear(&state);
+    *state.marks.borrow_mut() = presence::Marks::default();
     *state.presentations.borrow_mut() = Presentations::default();
     state.chats.borrow_mut().clear();
     // Nobody is left to tell: the panes' threads stop and their channels close.
@@ -1005,6 +1048,8 @@ fn network_changed<T: Transport>(state: &Rc<State<T>>) {
 ///
 /// [`FLUSH_LIMIT`]: crate::presentation::FLUSH_LIMIT
 async fn suspend<T: Transport>(state: &State<T>) {
+    pairings::suspend(state);
+    presence::suspend(state).await;
     let mut connected: Vec<String> = state.connections.borrow().keys().cloned().collect();
     connected.sort();
     note!(INFO, tag::LINK, "suspend", connected = connected.len());
@@ -1050,11 +1095,13 @@ async fn suspend<T: Transport>(state: &State<T>) {
         catalogs::stop(state, &machine_id, "the app is in the background");
         state.suspended.borrow_mut().insert(machine_id, machine);
     }
+    presence::suspended(state);
 }
 
 /// The app is back: each machine [`suspend`] set aside is connected again at once, one that had been connected as a
 /// reconnect (on the reconnect schedule), one never connected as the connect the app asked for.
 fn resume<T: Transport>(state: &Rc<State<T>>) {
+    pairings::resume(state);
     let mut machines: Vec<SetAside> = std::mem::take(&mut *state.suspended.borrow_mut())
         .into_values()
         .collect();
@@ -1393,13 +1440,13 @@ async fn catalog_action<T: Transport>(
     Some(match settled {
         Settled::Failed(reason) => Err(remote(reason)),
         Settled::NoChange => Ok(None),
-        Settled::Applied { epoch, rev, reply } => {
+        Settled::Applied { rev, reply } => {
             // New Session's caller waits for its row instead
             let waits = !matches!(operation, Operation::NewSession { .. });
-            if let Some(rev) = rev.filter(|_| waits) {
+            if rev.is_some() && waits {
                 // the answer waits for the rows to show the change; a catalog that never gets there still answers
                 let _ = catalogs::wait_for(state, machine_id, READY_BUDGET, |mirror| {
-                    mirror.reaches(&epoch, rev).then_some(())
+                    mirror.shows(operation).then_some(())
                 })
                 .await;
             }
@@ -1579,6 +1626,7 @@ async fn tick<T: Transport>(state: Weak<State<T>>) {
         let events = state.presentations.borrow_mut().tick(sessions::now());
         state.presented(events);
         state.chats.borrow_mut().tick(sessions::now());
+        presence::sync(&state);
     }
 }
 

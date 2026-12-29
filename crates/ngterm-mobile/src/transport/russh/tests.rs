@@ -1,6 +1,8 @@
 //! The russh transport against an in-process russh server: keys from a test vault, host keys pinned in a test store,
 //! and exec channels whose commands the server scripts.
 
+mod pairing;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -145,6 +147,8 @@ struct Script {
     banner: Option<String>,
     /// How long the answer to the client's key waits.
     auth_hold: Duration,
+    /// Whether the log has a line for each key that a client authenticates with.
+    logs_auth: bool,
 }
 
 impl Handler {
@@ -233,6 +237,9 @@ impl server::Handler for Handler {
     }
 
     async fn auth_publickey(&mut self, user: &str, key: VerifiedPublicKey<'_>) -> Result<Auth, Self::Error> {
+        if self.script.logs_auth {
+            self.record("auth".to_owned());
+        }
         tokio::time::sleep(self.script.auth_hold).await;
         if user == USER && key.public_key.key_data() == self.authorized.key_data() {
             Ok(Auth::Accept)
@@ -1012,6 +1019,7 @@ fn a_connect_already_dropped_asks_nothing() {
             token: 7,
             withdrawn: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             pinned: None,
+            pairing: None,
             hosts: Arc::clone(&fixture.transport.hosts),
             sink: Arc::clone(&fixture.transport.sink),
             challenges: Arc::clone(&fixture.transport.challenges),

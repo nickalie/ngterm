@@ -906,13 +906,13 @@ kinds; `since("0.47.0")`.
 host with no `windows` kind keeps the list of today.
 **Conformance:** crate tests on the fakes and against a real `ngterm-headless`.
 
-- [ ] Read a pairing code, redeem it, show the digits, check the host key and save the machine.
-- [ ] Read the window list, `activity`, `statusSince`, the status look, progress and held questions.
-- [ ] Answer a question through `question answer`. Send `question presence` while the pane or the chat is open.
-- [ ] A filter gives sessions that are busy, wait or were recently active. A second list gives the sessions that wait
+- [x] Read a pairing code, redeem it, show the digits, check the host key and save the machine.
+- [x] Read the window list, `activity`, `statusSince`, the status look, progress and held questions.
+- [x] Answer a question through `question answer`. Send `question presence` while the pane or the chat is open.
+- [x] A filter gives sessions that are busy, wait or were recently active. A second list gives the sessions that wait
   for the user on all machines.
-- [ ] Take the theme and cursor of the host only when the app setting permits it.
-- [ ] Checks: `cargo test` and clippy for `ngterm-mobile`; new tests for the new code, with the Swift cases named
+- [x] Take the theme and cursor of the host only when the app setting permits it.
+- [x] Checks: `cargo test` and clippy for `ngterm-mobile`; new tests for the new code, with the Swift cases named
   above; the iOS tests on a CI runner.
 
 ### Task 36: Android: pairing, questions, lists and compose

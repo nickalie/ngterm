@@ -770,8 +770,8 @@ impl Core {
             ClientEffect::LinkSnapshot(snapshot) => self.receive_link_snapshot(session, &snapshot),
             ClientEffect::Warn(reason) => tracing::warn!(%session, %reason, "presentation stream"),
             // desktop shows no agent chat, so its hello never lists the kind
-            // `Acked`: only the mobile core pings
-            ClientEffect::Acked | ClientEffect::Agent(_) => {}
+            // `Acked` and `Look`: only the mobile core pings, and takes a look
+            ClientEffect::Acked | ClientEffect::Agent(_) | ClientEffect::Look(_) => {}
             ClientEffect::Companions(list) => self.apply_origin_companions(list, session),
         }
     }
