@@ -243,10 +243,10 @@ shell on this build alone.
 Ghostty config keys mean what Ghostty at `LIBGHOSTTY_VT_REV` makes of them, not upstream's older libghostty. Where
 the two differ the build follows the pin: `copy-on-select = clipboard`, both clipboards in upstream's libghostty
 (upstream's docs give it for a selection on the system clipboard "as well"), is the system clipboard only, the
-selection clipboard untouched (`both` is upstream's meaning); an explicit `copy-on-select = true`, upstream's
-selection pasteboard on macOS, goes through Ghostty's compatibility handler, the selection clipboard on Linux and the
-system clipboard only on macOS and Windows (docs/development.md > The selection clipboard). No capability marks it: the harness's
-ghostty config sets `copy-on-select = false`.
+selection clipboard untouched (`both` is upstream's meaning). An explicit `copy-on-select = true` goes through Ghostty's
+compatibility handler: the selection clipboard on Linux and macOS, as upstream's selection pasteboard, and the system
+clipboard only on Windows, the one OS where `true` differs from upstream's (docs/development.md > The selection
+clipboard). No capability marks it: the harness's ghostty config sets `copy-on-select = false`.
 
 ## Rust-only extensions
 

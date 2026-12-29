@@ -721,16 +721,50 @@ fn agterms_defaults_load_clean() {
 
 #[test]
 fn the_built_in_defaults_copy_a_selection_to_the_selection_clipboard_on_every_os() {
-    // Ghostty's default on Linux, the bundled line on macOS and Windows (upstream's selection pasteboard, #792)
+    // Ghostty's default on Linux and macOS, the bundled line on Windows (upstream's selection pasteboard, #792)
     for terminfo in [true, false] {
         assert_eq!(
             load(&defaults_text(terminfo)).config.copy_on_select,
             CopyOnSelect::Primary
         );
     }
+    assert_eq!(defaults_text(true).contains("copy-on-select"), cfg!(windows));
+    for os in ["linux", "macos"] {
+        assert_eq!(selection_default_on(os), "", "{os}: Ghostty's own default");
+    }
     assert_eq!(
-        defaults_text(true).contains("copy-on-select"),
-        cfg!(any(target_os = "macos", windows))
+        load(selection_default_on("windows")).config.copy_on_select,
+        CopyOnSelect::Primary
+    );
+}
+
+/// Ghostty's `copy-on-select default uses the selection clipboard on Linux and macOS`.
+#[test]
+fn copy_on_select_default_uses_the_selection_clipboard_on_linux_and_macos() {
+    for (os, copy) in [
+        ("linux", CopyOnSelect::Primary),
+        ("macos", CopyOnSelect::Primary),
+        ("freebsd", CopyOnSelect::None),
+        ("windows", CopyOnSelect::None),
+    ] {
+        assert_eq!(CopyOnSelect::default_on(os), copy, "{os}");
+    }
+}
+
+/// Ghostty's `compatibility: copy-on-select true and false`.
+#[test]
+fn compatibility_copy_on_select_true_and_false() {
+    for (os, copy) in [
+        ("linux", CopyOnSelect::Primary),
+        ("freebsd", CopyOnSelect::Primary),
+        ("macos", CopyOnSelect::Primary),
+        ("windows", CopyOnSelect::Clipboard),
+    ] {
+        assert_eq!(CopyOnSelect::compat_true_on(os), copy, "{os}");
+    }
+    assert_eq!(
+        load("copy-on-select = false\n").config.copy_on_select,
+        CopyOnSelect::None
     );
 }
 
@@ -893,9 +927,9 @@ fn middle_click_takes_ghostty_1_4s_clipboard_paste() {
 
 #[test]
 fn copy_on_select_key() {
-    // Ghostty's default: the selection clipboard on Linux, nothing elsewhere; an old `true` is the selection
-    // clipboard on Linux and the system clipboard elsewhere (`compatCopyOnSelect`)
-    let (default, compat_true) = if cfg!(target_os = "linux") {
+    // Ghostty's default: the selection clipboard on Linux and macOS, nothing elsewhere; an old `true` is the selection
+    // clipboard on both and the system clipboard elsewhere (`compatCopyOnSelect`)
+    let (default, compat_true) = if cfg!(any(target_os = "linux", target_os = "macos")) {
         (CopyOnSelect::Primary, CopyOnSelect::Primary)
     } else {
         (CopyOnSelect::None, CopyOnSelect::Clipboard)
