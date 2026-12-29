@@ -233,7 +233,7 @@ fn an_episode_ends_only_when_the_status_leaves_blocked_and_no_question_remains()
 
 /// The block of the scratch pane holds against the writes of the main pane, so the status stays `blocked`.
 #[test]
-fn a_block_of_the_scratch_pane_keeps_no_episode_open() {
+fn a_block_of_the_scratch_pane_does_not_extend_the_episode_of_a_question() {
     let mut alerts = Alerts::desktop();
     alerts.status("blocked", "scratch");
     let mut asked = Vec::new();
@@ -249,6 +249,20 @@ fn a_block_of_the_scratch_pane_keeps_no_episode_open() {
     alerts.later(REPEAT_QUIET);
     alerts.block();
     assert_eq!(alerts.count(), 3, "the block of the main pane is a new episode");
+}
+
+#[test]
+fn an_episode_lasts_while_the_scratch_pane_takes_its_block() {
+    let mut alerts = Alerts::desktop();
+    alerts.block();
+    assert_eq!(alerts.count(), 1);
+    alerts.status("blocked", "scratch");
+    alerts.status("active", "left");
+    alerts.later(REPEAT_QUIET);
+    alerts.block();
+    assert_eq!(alerts.count(), 1, "the session never left `blocked`");
+    alerts.flip();
+    assert_eq!(alerts.count(), 2);
 }
 
 /// Upstream's regression: a session that went to `blocked` and back made a sound on the phone each time.
