@@ -96,6 +96,21 @@ pub(crate) fn run_frame(cx: &mut gpui_kit::VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// Quits a test's app when it goes. GPUI's own teardown keeps the window of `add_window_view`, and thus the PTYs of its
+/// panes, until the process ends, and macOS gives all processes only 511.
+#[cfg(test)]
+pub(crate) struct QuitAtEnd(pub(crate) gpui_kit::TestAppContext);
+
+#[cfg(test)]
+impl Drop for QuitAtEnd {
+    fn drop(&mut self) {
+        // a test that panics can hold the app
+        if !std::thread::panicking() {
+            self.0.quit();
+        }
+    }
+}
+
 /// What a terminal draws and starts with, from the ghostty config.
 #[expect(
     clippy::struct_excessive_bools,
