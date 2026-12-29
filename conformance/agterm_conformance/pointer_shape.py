@@ -1,8 +1,8 @@
 """The shape of the mouse pointer as the display shows it (Linux and Windows): the image on the instance's own Xvfb, the
 cursor handle of the desktop on Windows.
 
-`PointerShape.of` names the shapes from the ones that a program asks for (`OSC 22`) in the same app, so no test holds a
-cursor theme or a handle."""
+`PointerShape.of` names the shapes from the ones that a program asks for (`OSC 22`) in the same app, so no test holds an
+image or a handle. On Linux a shape has an image of its own only when `cursor_theme.COLORS` holds it."""
 
 from __future__ import annotations
 

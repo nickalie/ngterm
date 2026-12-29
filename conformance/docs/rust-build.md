@@ -65,8 +65,9 @@ instead, since Wayland gives a client neither global coordinates nor input injec
   session bus, on which a helper (`a11y_status.py`) answers `org.a11y.Bus.GetAddress` with the run's bus and
   `IsEnabled` true, as AccessKit asks before it publishes;
 - the env: `DISPLAY` the instance's Xvfb, `GDK_BACKEND=x11`, `AT_SPI_BUS_ADDRESS` the run's, `GSETTINGS_BACKEND=memory`,
-  no `WAYLAND_DISPLAY` or `XAUTHORITY`. `check_launch_env` lets exactly these through and refuses any other display or
-  a11y address.
+  no `WAYLAND_DISPLAY` or `XAUTHORITY`. `XCURSOR_PATH` and `XCURSOR_THEME` name the cursor theme that the harness
+  writes under the root (`agterm_conformance/cursor_theme.py`), thus no test depends on a cursor theme of the host.
+  `check_launch_env` lets exactly these through and refuses any other display, a11y address or cursor theme.
 
 The build publishes its AccessKit tree there (GPUI's X11 backend, `accesskit_unix`) with each node's author id as its
 `AccessibleId` and screen extents (`build/patches/gpui-pre-linux/0005-a11y-window-bounds.patch` reports the window's

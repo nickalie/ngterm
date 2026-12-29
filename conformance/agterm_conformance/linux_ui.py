@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agterm_conformance import clock
+from agterm_conformance import clock, cursor_theme
 from agterm_conformance.impls import base
 
 LIBEXEC_DIRS = ('/usr/libexec', '/usr/lib', '/usr/lib/at-spi2-core', '/usr/lib64')
@@ -213,8 +213,11 @@ class X11Context:
         self.run.check()
         env.pop('WAYLAND_DISPLAY', None)
         env.pop('XAUTHORITY', None)
-        env.update(DISPLAY=self.display, AT_SPI_BUS_ADDRESS=self.run.address,
-                   GDK_BACKEND='x11', GSETTINGS_BACKEND='memory')
+        env.update(self.variables())
+
+    def variables(self) -> dict[str, str]:
+        return {'DISPLAY': self.display, 'AT_SPI_BUS_ADDRESS': self.run.address, 'GDK_BACKEND': 'x11',
+                'GSETTINGS_BACKEND': 'memory', **cursor_theme.variables(self.root)}
 
     def check(self, env, root) -> None:
         self.run.check()
@@ -224,8 +227,7 @@ class X11Context:
             raise base.LaunchError(f'Linux UI Xvfb exited: {base._tail(self.root / "xvfb.log")}')
         if Path(root) != self.root:
             raise base.LaunchRefused('Xvfb does not belong to the instance root')
-        for key, value in {'DISPLAY': self.display, 'AT_SPI_BUS_ADDRESS': self.run.address,
-                           'GDK_BACKEND': 'x11', 'GSETTINGS_BACKEND': 'memory'}.items():
+        for key, value in self.variables().items():
             if env.get(key) != value:
                 raise base.LaunchRefused(f'{key} is not the instance/run-owned UI value')
         if 'WAYLAND_DISPLAY' in env or 'XAUTHORITY' in env:
@@ -269,6 +271,7 @@ def start_xvfb(root: Path, env: dict[str, str], run: A11yRun, timeout: float):
             raise base.LaunchError(f'Linux UI setup: Xvfb invalid displayfd {value!r}: {base._tail(root / "xvfb.log")}')
         context = X11Context(run, ':' + value, root)
         context.apply(env)
+        cursor_theme.write(root)
         status = start_status(root, env, timeout)
         return process, X11Context(run, context.display, root, status, process)
     except BaseException:
