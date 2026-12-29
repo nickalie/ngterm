@@ -1712,6 +1712,8 @@ the command line does not move the cursor.
 - libghostty-vt keeps this state, but its C API does not give it. `PromptTracker`
   (`crates/ngterm-ghostty-vt/src/scan/prompt.rs`) reads it from the bytes that the terminal gets.
   `crates/ngterm-term/src/prompt_click.rs` makes the keys.
+- A click that gives the terminal the keyboard, or that activates the window, does not move the cursor. The next click
+  does.
 - A session snapshot does not have the state. After an attach to a live session, a click does nothing until the shell
   writes its next prompt.
 
