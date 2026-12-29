@@ -118,22 +118,17 @@ fn start_server<T: Transport>(state: &Rc<State<T>>, machine_id: &str) {
 /// `machine_id`'s connection went for `reason` (lost or suspended): the stream stops, the rows stay, Disconnected.
 pub(super) fn stop<T: Transport>(state: &State<T>, machine_id: &str, reason: &str) {
     window_feeds::stop(state, machine_id, reason);
-    let changed = {
-        let mut catalogs = state.catalogs.borrow_mut();
-        let Some(follow) = catalogs.get_mut(machine_id) else {
-            return;
-        };
-        if let Some(task) = follow.task.take() {
-            task.abort();
-        }
-        let before = follow.mirror.state().clone();
-        follow.mirror.connection_lost(reason.to_owned());
-        follow.moved.notify_waiters();
-        before != *follow.mirror.state()
-    };
-    if changed {
-        emit_state(state, machine_id);
+    if let Some(follow) = state.catalogs.borrow_mut().get_mut(machine_id)
+        && let Some(task) = follow.task.take()
+    {
+        task.abort();
     }
+    with_mirror(
+        state,
+        machine_id,
+        |mirror| mirror.connection_lost(reason.to_owned()),
+        |()| false,
+    );
 }
 
 /// `machine_id` was disconnected or edited: its catalog goes.
@@ -215,7 +210,8 @@ fn emit_state<T: Transport>(state: &State<T>, machine_id: &str) {
     }
 }
 
-/// Runs `act` on `machine_id`'s mirror, then reports what changed: its state, and its rows when they moved.
+/// Runs `act` on `machine_id`'s mirror, then reports what changed: its state, and its rows when they moved, went with a
+/// refusal, or became stale with a loss.
 fn with_mirror<T: Transport, R>(
     state: &State<T>,
     machine_id: &str,
@@ -228,7 +224,12 @@ fn with_mirror<T: Transport, R>(
         let before = follow.mirror.state().clone();
         let answer = act(&mut follow.mirror);
         let state_changed = before != *follow.mirror.state();
-        let rows_moved = moved(&answer) || (state_changed && follow.mirror.is_refused());
+        let rows_changed = match follow.mirror.state() {
+            CatalogState::Refused { .. } => true,
+            CatalogState::Disconnected { .. } => follow.mirror.catalog().is_some(),
+            CatalogState::Connecting | CatalogState::Connected => false,
+        };
+        let rows_moved = moved(&answer) || (state_changed && rows_changed);
         if state_changed || rows_moved {
             follow.moved.notify_waiters();
         }

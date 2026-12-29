@@ -200,7 +200,7 @@ fn waiting_on(machine: MachineSessions) -> Vec<WaitingSession> {
         .iter()
         .map(|session| (session.id.clone(), session.name.clone()))
         .collect();
-    let windows: HashSet<Option<String>> = sessions.iter().map(|session| session.window_id.clone()).collect();
+    let names_windows = sessions.iter().filter_map(known_window).collect::<HashSet<_>>().len() > 1;
     sessions
         .into_iter()
         .filter(waits)
@@ -208,10 +208,17 @@ fn waiting_on(machine: MachineSessions) -> Vec<WaitingSession> {
             machine_id: machine_id.clone(),
             machine_label: machine_label.clone(),
             parent_name: session.parent.as_ref().and_then(|parent| names.get(parent).cloned()),
-            window_name: (windows.len() > 1).then(|| session.window_name.clone()),
+            window_name: known_window(&session)
+                .filter(|_| names_windows)
+                .map(|_| session.window_name.clone()),
             session,
         })
         .collect()
+}
+
+/// The window of `session`; `None` also for a row that its machine's last listing does not have yet.
+fn known_window(session: &RemoteSession) -> Option<&str> {
+    session.window_id.as_deref().filter(|id| !id.is_empty())
 }
 
 fn matches(session: &ListedSession, terms: &[String]) -> bool {

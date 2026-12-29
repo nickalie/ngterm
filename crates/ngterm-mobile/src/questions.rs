@@ -112,14 +112,13 @@ pub fn answer_body(question: &CatalogQuestion, reply: AskReply) -> Vec<u8> {
     serde_json::to_vec(&answer).unwrap_or_default()
 }
 
-/// What `result`, an answer's run, says.
+/// What `result`, an answer's run, says. A reply counts also when the exit status was lost after it.
 #[must_use]
 pub fn answered(result: &RemoteCommandResult) -> QuestionOutcome {
-    let reply = reply(result);
-    match reply {
+    match reply(result) {
         Some(reply) if reply.ok => QuestionOutcome::Accepted,
         Some(Response { error: Some(error), .. }) if error == "question ended" => QuestionOutcome::Ended,
-        None if result.status < 0 => QuestionOutcome::Unanswered,
+        _ if result.status < 0 => QuestionOutcome::Unanswered,
         reply => QuestionOutcome::Failed {
             reason: reply
                 .and_then(|reply| reply.error)
@@ -142,7 +141,7 @@ pub fn presence_line(form: OriginForm, pane_id: &str, viewer: &str, close: bool)
 /// exit status alone proves nothing, as an older CLI there refuses the command before the app sees it.
 #[must_use]
 pub fn kept(result: &RemoteCommandResult) -> bool {
-    let Some(reply) = reply(result) else {
+    let Some(reply) = reply(result).filter(|_| result.status >= 0) else {
         return false;
     };
     reply.ok
@@ -154,5 +153,5 @@ pub fn kept(result: &RemoteCommandResult) -> bool {
 
 fn reply(result: &RemoteCommandResult) -> Option<Response<Value>> {
     let line = result.stdout.lines().rfind(|line| !line.trim().is_empty())?;
-    serde_json::from_str(line).ok().filter(|_| result.status >= 0)
+    serde_json::from_str(line).ok()
 }

@@ -4,7 +4,7 @@
 //! next one brings them again.
 //!
 //! A window whose catalog cannot be followed is asked for again [`REREADS`] times, then given up, so it never restarts
-//! the others. Its sessions stay on the plain listing.
+//! the others. Its sessions stay on the plain listing until the next window list asks for it again.
 
 #[cfg(test)]
 mod tests;
@@ -56,6 +56,8 @@ pub struct Step {
     pub send: Vec<CatalogFrame>,
     /// The rows moved.
     pub moved: bool,
+    /// The catalog of a window came or changed, so the desktop serves this stream.
+    pub followed: bool,
     /// The stream is over.
     pub end: Option<End>,
 }
@@ -285,6 +287,7 @@ impl WindowFeed {
             step.moved = true;
             self.advance(id, step);
         } else if received.moved {
+            step.followed = true;
             window.misreads = 0;
             window.closed = 0;
             window.retry_at = None;
@@ -310,6 +313,7 @@ impl WindowFeed {
             return;
         }
         window.mirror.refuse(refusal);
+        window.asked = false;
         window.unanswered = 0;
         step.moved = true;
         self.advance(id, step);
