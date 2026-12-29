@@ -867,7 +867,8 @@ listing, so it is answered from Needs you or the session's row, with no pane att
   What was typed stays, and a button sends it again.
 - **Over:** a question answered elsewhere, handed back or out of time gives way to one sentence with Open session and
   Close. After an answer with no reply it says that the machine did not confirm it.
-- **Closing** the sheet answers nothing: only a button does, so a swipe can't answer an agent by accident.
+- **Closing** the sheet answers nothing: only a button does, so a swipe can't answer an agent by accident. A question
+  opened again shows where its answer stands: on its way, or why it failed.
 
 #### Text for the terminal (`ui/terminal/ComposeSheet.kt`)
 
@@ -880,7 +881,8 @@ session** for text that is easier to write whole than to type into a program.
 - **Insert** pastes the text with no Enter after it and closes the sheet. Text that the program could run asks first, in
   the paste's own dialog.
 - **The draft belongs to its pane.** While the pane can't take text (its link dropped, another device has control) or
-  another pane is selected, one line over the buttons says why and Insert rests; the text stays.
+  another pane is selected, one line over the buttons says why and Insert rests; the text stays. An edit that makes the
+  text too long is refused whole, and the same line says so.
 - **Closing** the sheet (a swipe, Back) keeps the draft for the next Compose text on that pane, through a rotation and the
   process's death too. Cancel and Insert let it go.
 

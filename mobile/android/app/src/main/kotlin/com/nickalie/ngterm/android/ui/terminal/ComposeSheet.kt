@@ -76,7 +76,7 @@ private fun ComposeForm(
     val text = drafts.text(pane)
     val sending = remember(drafts, pane) { ComposeInsert(drafts, pane) }
     val block = ComposeBlock.of(pane, shown, takes = terminal != null)
-    val insert = { allowUnsafe: Boolean -> if (sending.insert(terminal, allowUnsafe)) onInsert() }
+    val insert = { allowUnsafe: Boolean -> if (sending.insert(terminal, block, allowUnsafe)) onInsert() }
     Column(
         modifier =
             modifier

@@ -6,17 +6,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.nickalie.ngterm.android.R
+import com.nickalie.ngterm.android.data.wellFormed
 import com.nickalie.ngterm.core.ffi.PaneInputException
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSendOutcome
 
-/** Why a draft can't go into the terminal now. */
+/** Why a draft can't go into the terminal now, or can't be changed as the user wants. */
 internal enum class ComposeBlock(
     @param:StringRes val words: Int,
 ) {
     OtherPane(R.string.compose_other_pane),
     Paused(R.string.compose_paused),
     Busy(R.string.compose_busy),
+    TooLong(R.string.compose_too_long),
     ;
 
     companion object {
@@ -40,7 +42,7 @@ internal class ComposeInsert(
     private val drafts: ComposeDrafts,
     private val pane: PaneRef,
 ) {
-    /** Why the last insert failed; the next edit clears it. */
+    /** Why the last insert or edit failed; the next edit clears it. */
     var refusal by mutableStateOf<ComposeBlock?>(null)
         private set
 
@@ -49,8 +51,7 @@ internal class ComposeInsert(
         private set
 
     fun write(text: String) {
-        refusal = null
-        drafts.write(pane, text)
+        refusal = if (drafts.write(pane, text)) null else ComposeBlock.TooLong
     }
 
     /** The user's no to text that could run a command: it stays a draft. */
@@ -58,15 +59,20 @@ internal class ComposeInsert(
         confirming = false
     }
 
-    /** Pastes the draft into [terminal] and lets it go; whether it went. */
+    /**
+     * Pastes the draft into [terminal] and lets it go, unless [block] keeps it back: the pane may have changed while
+     * the user was asked. Whether it went.
+     */
     fun insert(
         terminal: TerminalState?,
+        block: ComposeBlock?,
         allowUnsafe: Boolean,
     ): Boolean {
         confirming = false
         refusal = null
+        if (block != null) return false
         try {
-            when (terminal?.pane?.paste(drafts.text(pane), allowUnsafe)) {
+            when (terminal?.pane?.paste(drafts.text(pane).wellFormed(), allowUnsafe)) {
                 PaneSendOutcome.UNSAFE -> confirming = true
                 PaneSendOutcome.WRITTEN, PaneSendOutcome.EMPTY -> drafts.drop(pane)
                 null -> refusal = ComposeBlock.Paused
