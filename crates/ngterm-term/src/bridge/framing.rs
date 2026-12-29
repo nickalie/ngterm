@@ -11,13 +11,6 @@ pub(crate) const REPLY_WAIT: Duration = Duration::from_secs(30);
 /// How many console records ssh.exe takes in a second at the least (docs/development.md). The console host makes two of
 /// a character, and one of a press.
 const CONSOLE_SSH_SPEED: u32 = 2000;
-/// How many times longer a character of a frame is as a press.
-#[cfg(feature = "local")]
-pub(crate) const PRESS_GROWTH: usize = 4;
-/// The most characters that go as presses.
-const PRESSES_LIMIT: usize = 1 << 20;
-/// The start of a win32-input-mode record that names no key, only a character.
-const PRESS: &[u8] = b"\x1b[;;";
 
 /// The newest form that the origin reads: it reads the ones before it too.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,24 +34,9 @@ pub(crate) struct Framing {
     origin: Form,
 }
 
-/// `frame`, a frame of text, with each character as a win32-input-mode press without its release: `CSI ;; Uc ; 1 _`. A
-/// console host that takes them gives its program the same character in half of the records.
-fn presses(frame: &[u8]) -> Option<Vec<u8>> {
-    let frame = std::str::from_utf8(frame).ok()?;
-    if frame.chars().count() > PRESSES_LIMIT {
-        return None;
-    }
-    let units = frame.encode_utf16();
-    Some(
-        units
-            .flat_map(|unit| [PRESS, format!("{unit};1_").as_bytes()].concat())
-            .collect(),
-    )
-}
-
-/// Whether `bytes` are a frame of [`presses`].
-pub(crate) fn is_presses(bytes: &[u8]) -> bool {
-    bytes.starts_with(PRESS)
+/// Whether `envelope` is a frame of text, not an escape sequence.
+pub(crate) fn is_text(envelope: &[u8]) -> bool {
+    !envelope.starts_with(b"\x1b")
 }
 
 /// An envelope as the origin's input reads it.
@@ -127,83 +105,24 @@ impl Framing {
         }
     }
 
-    /// [`Framing::framed`] for the pane's own input, whose console host takes a frame as presses if `records` is set.
-    pub(crate) fn sent(&self, envelope: &Envelope, records: bool) -> Framed {
+    /// [`Framing::framed`] for the reply to a request, which is sent `waited` after it. `presses` says that a frame of text
+    /// goes to the console host as key presses.
+    pub(crate) fn framed_reply(&self, envelope: &Envelope, presses: bool, waited: Duration) -> Framed {
         match self.framed(envelope) {
-            Framed::Bytes(bytes) if records && !bytes.starts_with(b"\x1b") => {
-                Framed::Bytes(presses(&bytes).unwrap_or(bytes))
-            }
+            Framed::Bytes(bytes) if !self.in_time(&bytes, presses, waited) => Framed::Lost,
             framed => framed,
         }
-    }
-
-    /// [`Framing::sent`] for the reply to a request, which is sent `waited` after it.
-    pub(crate) fn sent_reply(&self, envelope: &Envelope, records: bool, waited: Duration) -> Framed {
-        match self.sent(envelope, records) {
-            Framed::Bytes(bytes) if !self.in_time(&bytes, waited) => Framed::Lost,
-            framed => framed,
-        }
-    }
-
-    /// Whether the console host on the way is the pane's own, as on Windows.
-    pub(crate) fn own_console(&self) -> bool {
-        self.console && !self.osc_input
     }
 
     /// Whether the origin still waits when a reply of `bytes` arrives that is sent `waited` after its request. Only ssh in
     /// a console, which is how a viewer on Windows runs it, is slow enough to miss that.
-    pub(crate) fn in_time(&self, bytes: &[u8], waited: Duration) -> bool {
-        if !self.own_console() {
+    pub(crate) fn in_time(&self, bytes: &[u8], presses: bool, waited: Duration) -> bool {
+        if !self.console || self.osc_input {
             return true;
         }
-        let records = if is_presses(bytes) {
-            bytes.split(|byte| *byte == b'_').skip(1).count()
-        } else {
-            2 * bytes.iter().filter(|byte| **byte & 0xC0 != 0x80).count()
-        };
-        let records = u64::try_from(records).unwrap_or(u64::MAX);
-        waited.saturating_add(Duration::from_secs(records) / CONSOLE_SSH_SPEED) < REPLY_WAIT
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_frame_as_presses_has_one_record_for_each_utf16_unit() {
-        assert_eq!(
-            presses("\u{FDE0}\u{E001}\u{1F600}".as_bytes()).unwrap(),
-            b"\x1b[;;64992;1_\x1b[;;57345;1_\x1b[;;55357;1_\x1b[;;56832;1_"
-        );
-        assert_eq!(presses("\u{E000}".repeat(PRESSES_LIMIT + 1).as_bytes()), None);
-    }
-
-    #[test]
-    fn only_a_frame_of_text_goes_as_presses_and_only_to_a_console_host_that_reads_them() {
-        let envelope = Envelope {
-            version: ngterm_core::attach_bridge::VERSION,
-            nonce: "connection".into(),
-            message: Message::Hello,
-        };
-        let sent = |origin: &Message, records| {
-            let mut framing = Framing {
-                console: true,
-                ..Framing::default()
-            };
-            assert!(framing.learn(origin));
-            match framing.sent(&envelope, records) {
-                Framed::Bytes(bytes) => bytes,
-                Framed::TooLong | Framed::Lost => panic!("not sent"),
-            }
-        };
-        for origin in [Message::TextInput, Message::CompressedInput] {
-            let text = sent(&origin, false);
-            assert!(text.iter().all(|byte| *byte >= 0x80));
-            assert_eq!(Some(sent(&origin, true)), presses(&text));
-        }
-        let apc = sent(&Message::ApcInput, true);
-        assert_eq!(apc, sent(&Message::ApcInput, false));
-        assert!(apc.starts_with(b"\x1b_"));
+        let characters = bytes.iter().filter(|byte| **byte & 0xC0 != 0x80).count();
+        let records = characters * if presses && is_text(bytes) { 1 } else { 2 };
+        let passes = Duration::from_secs(u64::try_from(records).unwrap_or(u64::MAX)) / CONSOLE_SSH_SPEED;
+        waited.saturating_add(passes) < REPLY_WAIT
     }
 }
