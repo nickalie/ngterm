@@ -332,12 +332,11 @@ impl Vt {
     fn follow(&mut self, mut bytes: &[u8], mut write: impl FnMut(&mut Self, &[u8])) {
         while let Some(end) = self.prompt.scan(bytes) {
             write(self, &bytes[..end]);
-            self.prompt.settle(self.terminal.alternate_screen());
+            self.prompt
+                .settle(self.terminal.alternate_screen(), self.terminal.cursor().0);
             bytes = &bytes[end..];
         }
-        if !bytes.is_empty() {
-            write(self, bytes);
-        }
+        write(self, bytes);
     }
 
     /// Whether an input path cleared the selection under this lock (taking the mark).
