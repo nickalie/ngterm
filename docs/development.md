@@ -1793,6 +1793,11 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   clears at the same point of the output, whatever its grid, and no cleared row comes back at a reattach. A pane asks a
   server that lists `clear.screen.v1`, and a desktop viewer asks an origin that says so in the attach bridge
   (`Message::ClearsScreen`). With an older server or origin, the pane clears only its own screen, as upstream does.
+- A reset of the terminal (`reset`) goes the same way, in the same message. The server resets its own terminal as Ghostty
+  does (`fullReset`) and puts a RIS into the output, which does the same in each client. It does not wait for the end of a
+  sequence: after the RIS it sends the start of that sequence again. The program reads nothing for a reset, so a shell
+  shows its prompt again only after the next key, and a full-screen program must paint again itself (often Ctrl+L). The
+  row in the sidebar keeps its title and its directory. A progress report ends.
 - The update handoff: a launch that finds a server of another build than the staged one asks it to hand every
   session over to the staged binary. A build's id is the one in `share/ngterm/session-BUILD`, which `scripts/stage.sh`
   writes for the binary's size and modification time. Without that file it is the id the binary was built with: its

@@ -152,7 +152,7 @@ impl Relay {
             Message::Paste(paste) => {
                 fx.outgoing.push(Outgoing::Paste(paste));
             }
-            Message::ClearScreen => fx.outgoing.push(Outgoing::ClearScreen),
+            Message::Clear(clear) => fx.outgoing.push(Outgoing::Clear(clear)),
             _ => {}
         }
     }

@@ -55,9 +55,10 @@ use ngterm_core::live;
 use crate::endpoint::{self, Endpoint, Stream, is_connection_closed_error};
 use crate::protocol::{
     ApiCall, ApiError, ApiReply, ApiRequest, ApiResponse, AttachClientMessage, AttachRefusal, AttachRequest,
-    AttachServerMessage, CAPABILITY_CLEAR_SCREEN, CAPABILITY_RESIZE_WITH_METADATA, DelegatedReply, DelegatedRequest,
-    ErrorCode, ExitStatus, FramingError, GridSize, Hello, JobProcess, KillResult, LIST_AND_KILL_SINCE, LeadRole,
-    PROTOCOL_VERSION, ReplyMetadata, Role, Screen, SessionRecord, Welcome, read_frame, write_message, write_message_at,
+    AttachServerMessage, CAPABILITY_CLEAR_SCREEN, CAPABILITY_RESIZE_WITH_METADATA, Clear, DelegatedReply,
+    DelegatedRequest, ErrorCode, ExitStatus, FramingError, GridSize, Hello, JobProcess, KillResult,
+    LIST_AND_KILL_SINCE, LeadRole, PROTOCOL_VERSION, ReplyMetadata, Role, Screen, SessionRecord, Welcome, read_frame,
+    write_message, write_message_at,
 };
 use crate::server;
 use crate::server::spawn::{self, Connected, HandoffAttempt, StartError, StartOptions};
@@ -769,21 +770,21 @@ impl AttachWriter {
         self.send(&AttachClientMessage::Input { data: data.to_vec() })
     }
 
-    /// Whether the server clears the session's screen for its clients ([`AttachWriter::clear_screen`]).
+    /// Whether the server clears the session's terminal for its clients ([`AttachWriter::clear`]).
     #[must_use]
     pub fn clears_screen(&self) -> bool {
         self.shared.clears_screen
     }
 
-    /// Clears the session's screen and scrollback, for every client; false, sending nothing, for a server that does
-    /// not know the message.
+    /// Clears the session's terminal, for every client; false, sending nothing, for a server that does not know the
+    /// message.
     ///
     /// # Errors
     ///
     /// The write failed.
-    pub fn clear_screen(&self) -> Result<bool, ClientError> {
+    pub fn clear(&self, clear: Clear) -> Result<bool, ClientError> {
         if self.clears_screen() {
-            self.send(&AttachClientMessage::ClearScreen)?;
+            self.send(&AttachClientMessage::Clear(clear))?;
         }
         Ok(self.clears_screen())
     }
