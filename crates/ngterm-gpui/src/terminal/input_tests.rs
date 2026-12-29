@@ -11,9 +11,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, EntityInputHandler as _, InteractiveElement as _, IntoElement,
-    Keystroke, Modifiers, MouseButton, ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent,
-    Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
+    AppContext as _, ClipboardItem, Context, CursorStyle, Entity, EntityInputHandler as _, InteractiveElement as _,
+    IntoElement, Keystroke, Modifiers, MouseButton, ParentElement as _, Pixels, Point, Render, ScrollDelta,
+    ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use ngterm_core::clipboard_policy::{ClipboardAccess, ClipboardDecision};
 use ngterm_core::ghostty_config::binds::KeyAction;
@@ -459,7 +459,6 @@ fn a_cmd_chord_resolves_through_the_command_table() {
 
 #[test]
 fn the_wheel_multiplier_and_the_pointer_shapes_follow_ghostty() {
-    use gpui_kit::CursorStyle;
     use ngterm_term::MouseShape;
     assert_eq!(super::scroll_multiplier(None), (1.0, 3.0));
     assert_eq!(super::scroll_multiplier(Some("precision:2,discrete:5")), (2.0, 5.0));
@@ -2375,6 +2374,120 @@ fn a_dragged_reveal_chord_keeps_the_block_selection_and_opens_nothing(cx: &mut T
     assert_eq!(f.selection().as_deref(), Some("tmp\ntmp"), "a block, not a stream");
 }
 
+/// The keys of a block selection: Option on macOS, Ctrl+Alt elsewhere.
+const BLOCK: Modifiers = Modifiers {
+    control: !cfg!(target_os = "macos"),
+    ..CTRL_ALT
+};
+
+fn pointer(f: &Fixture<'_>) -> CursorStyle {
+    f.view.read_with(f.cx, |view, _| view.pointer_style())
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn the_pointer_shows_what_a_drag_with_the_held_keys_does(cx: &mut TestAppContext) {
+    const PROGRAM: CursorStyle = CursorStyle::Arrow;
+    for (mode, block) in [("", CursorStyle::Crosshair), ("\\033[?1000h", PROGRAM)] {
+        let script = format!("printf '\\033]22;progress\\033\\\\{mode}ready'; exec sleep 30");
+        let mut f = fixture(cx, &script, config(""));
+        f.settle(|f| pointer(f) == PROGRAM);
+        f.focus();
+        // the mouse mode alone counts, not whether the pane lets the program have the mouse
+        f.pane().set_mouse_reporting(false);
+        let redraws = Rc::new(std::cell::Cell::new(0));
+        let view = f.view.clone();
+        f.cx.update(|_, cx| {
+            let redraws = Rc::clone(&redraws);
+            cx.observe(&view, move |_, _| redraws.set(redraws.get() + 1)).detach();
+        });
+        f.cx.simulate_mouse_move(Fixture::at(1, 3), None, Modifiers::default());
+        for (held, expected) in [
+            (BLOCK, block),
+            (BLOCK | Modifiers::shift(), CursorStyle::Crosshair),
+            (Modifiers::shift(), CursorStyle::IBeam),
+            (Modifiers::default(), PROGRAM),
+        ] {
+            let (shown, before) = (pointer(&f), redraws.get());
+            f.cx.simulate_modifiers_change(held);
+            assert_eq!(pointer(&f), expected, "{mode:?} {held:?}");
+            assert_eq!(redraws.get() > before, shown != expected, "{mode:?} {held:?}: drawn");
+        }
+
+        f.cx.simulate_modifiers_change(Modifiers::shift());
+        assert_eq!(pointer(&f), CursorStyle::IBeam);
+        f.cx.simulate_mouse_move(Fixture::at(2, 3), None, Modifiers::default());
+        assert_eq!(pointer(&f), PROGRAM, "{mode:?}: the keys went up in another window");
+        let at = Fixture::at(2, 3);
+        f.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::shift());
+        assert_eq!(pointer(&f), CursorStyle::IBeam, "{mode:?}: a press tells of the keys");
+        f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        assert_eq!(pointer(&f), PROGRAM, "{mode:?}: a release tells of the keys");
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_window_that_loses_the_keyboard_drops_the_shape_of_the_keys(cx: &mut TestAppContext) {
+    let script = "printf '\\033]22;progress\\033\\\\ready'; exec sleep 30";
+    let mut f = fixture(cx, script, config(""));
+    f.settle(|f| pointer(f) == CursorStyle::Arrow);
+    f.cx.update(|window, _| window.activate_window());
+    f.focus();
+    f.cx.simulate_modifiers_change(BLOCK);
+    assert_eq!(pointer(&f), CursorStyle::Crosshair);
+    f.cx.deactivate_window();
+    assert_eq!(pointer(&f), CursorStyle::Arrow);
+
+    f.cx.update(|window, _| window.activate_window());
+    f.cx.run_until_parked();
+    let at = Fixture::at(2, 3);
+    f.cx.simulate_mouse_down(at, MouseButton::Left, BLOCK);
+    f.cx.deactivate_window();
+    assert_eq!(pointer(&f), CursorStyle::Crosshair, "a drag still selects a block");
+    f.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    assert_eq!(pointer(&f), CursorStyle::Arrow);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_live_link_keeps_the_hand_under_the_keys_of_a_selection(cx: &mut TestAppContext) {
+    for (mode, held, beside) in [
+        ("", CTRL_ALT, CursorStyle::Crosshair),
+        ("\\033[?1000h", CTRL_SHIFT, CursorStyle::IBeam),
+    ] {
+        let script =
+            format!("printf '\\033]22;progress\\033\\\\{mode}ready\\r\\nsee https://example.com/p'; exec sleep 30");
+        let mut f = fixture(cx, &script, config(""));
+        f.wait_painted("example.com/p");
+        f.focus();
+        f.cx.simulate_mouse_move(Fixture::at(8, 1), None, Modifiers::default());
+        f.cx.simulate_modifiers_change(held);
+        assert_eq!(pointer(&f), CursorStyle::PointingHand, "{mode:?}");
+        f.cx.simulate_mouse_move(Fixture::at(1, 3), None, held);
+        assert_eq!(pointer(&f), beside, "{mode:?}");
+        f.cx.simulate_modifiers_change(Modifiers::default());
+        assert_eq!(pointer(&f), CursorStyle::Arrow, "{mode:?}");
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn alt_alone_drags_a_block_on_macos_only(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, "printf 'ready\\r\\nabcdef\\r\\nghijkl'; exec sleep 30", config(""));
+    f.wait_painted("ghijkl");
+    let alt = Modifiers::alt();
+    f.cx.simulate_mouse_down(Fixture::at(1, 1), MouseButton::Left, alt);
+    f.cx.simulate_mouse_move(Fixture::at(4, 2), Some(MouseButton::Left), alt);
+    f.cx.simulate_mouse_up(Fixture::at(4, 2), MouseButton::Left, alt);
+    let expected = if cfg!(target_os = "macos") {
+        "bcd\nhij"
+    } else {
+        "bcdef\nghij"
+    };
+    assert_eq!(f.selection().as_deref(), Some(expected));
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn right_click_follows_right_click_action(cx: &mut TestAppContext) {
@@ -2474,6 +2587,61 @@ fn middle_click_follows_its_action_not_copy_on_select(cx: &mut TestAppContext) {
         painted.lines().nth(1).map(str::trim_end),
         Some("clipboard-textprimary-text"),
         "{painted}"
+    );
+}
+
+/// The deck tells a hidden terminal of a release, which ends the press and does nothing that the user cannot see.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_release_on_a_hidden_terminal_copies_and_pastes_nothing(cx: &mut TestAppContext) {
+    let script = "stty -echo -icanon; printf 'ready\\r\\nhello world\\r\\n'; exec cat";
+    let mut f = fixture(cx, script, config("right-click-action = context-menu\n"));
+    f.wait_painted("hello world");
+    let set_primary = |f: &mut Fixture<'_>| {
+        f.cx.update(|_, cx| {
+            super::selection_clipboard::write(
+                ngterm_term::ClipboardLocation::Selection,
+                ClipboardItem::new_string("primary".into()),
+                cx,
+            );
+        });
+    };
+    set_primary(&mut f);
+    f.click(1, 1, Modifiers::default());
+    for (button, column, selection) in [
+        (MouseButton::Left, 1, "hello"),
+        (MouseButton::Middle, 1, "hello"),
+        (MouseButton::Right, 8, "world"),
+    ] {
+        let position = Fixture::at(column, 1);
+        f.cx.simulate_mouse_down(position, button, Modifiers::default());
+        run_queued(&f.terminal, f.cx);
+        set_primary(&mut f);
+        let up = gpui_kit::MouseUpEvent {
+            button,
+            position,
+            ..gpui_kit::MouseUpEvent::default()
+        };
+        f.view.update(f.cx, |view, cx| {
+            view.set_shown(false, cx);
+            view.mouse_up(&up, cx);
+            view.set_shown(true, cx);
+        });
+        run_queued(&f.terminal, f.cx);
+        let primary = f.cx.update(|_, cx| {
+            super::selection_clipboard::read(ngterm_term::ClipboardLocation::Selection, cx).and_then(|item| item.text())
+        });
+        assert_eq!(primary.as_deref(), Some("primary"), "{button:?}");
+        f.cx.simulate_mouse_move(Fixture::at(10, 1), None, Modifiers::default());
+        assert_eq!(f.selection().as_deref(), Some(selection), "{button:?}: the press ended");
+    }
+    f.wait_painted("primary");
+    f.pane().write(b"end\n").unwrap();
+    f.wait_painted("end");
+    assert_eq!(
+        f.painted().matches("primary").count(),
+        1,
+        "only the middle press pasted"
     );
 }
 

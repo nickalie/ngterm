@@ -45,7 +45,7 @@ use crate::deck::Deck;
 use crate::hud::HudContext;
 use crate::split::{PanePlan, Slot};
 use crate::state::{AppState, Poster, post};
-use crate::terminal::{KeyHold, Shared, Terminal, TerminalEvent, TerminalSpec, TerminalView, ViewRole};
+use crate::terminal::{KeyHold, Shared, Terminal, TerminalEvent, TerminalSpec, TerminalView};
 
 /// A floating program is a window hovering over the session: a wide radius and a shadow carry the separation and a
 /// faint border edges it (upstream's `floatingCornerRadius`, `floatingBorderOpacity`, `floatingShadowRadius`).
@@ -685,11 +685,7 @@ fn spawn(
         pane: pane.is_some(),
     }));
     shared.set_paste_sink(crate::pane::paste_sink(&env.poster, id));
-    let view = cx.new(|cx| {
-        let mut view = TerminalView::new(&terminal, ViewRole::Owner, cx);
-        view.set_shown(false, cx);
-        view
-    });
+    let view = crate::deck::owner_view(&terminal, mount.window, cx);
     let route = Route {
         poster: env.poster.clone(),
         session: id,
