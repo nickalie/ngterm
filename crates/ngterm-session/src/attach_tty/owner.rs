@@ -339,7 +339,9 @@ pub struct Relay {
     bridge_nonce: Option<String>,
     /// Where role reports go besides the title ([`Relay::report_roles_in_bridge`]).
     role_channel: RoleChannel,
-    key_records: bridge::KeyRecords,
+    /// Whether the viewer sends key records, as it was told last; `None` when the client reads none
+    /// ([`Relay::read_key_records`]).
+    viewer_records: Option<bool>,
     bridge_hello_sent: bool,
     /// Viewer request ids remain unique across server handoffs, which restart server ids and epochs.
     bridge_next_id: u64,
@@ -376,7 +378,7 @@ impl Relay {
             reply_owner: false,
             bridge_nonce: None,
             role_channel: RoleChannel::Title,
-            key_records: bridge::KeyRecords::Unread,
+            viewer_records: None,
             bridge_hello_sent: false,
             bridge_next_id: 1,
             bridge_pending: None,
@@ -763,6 +765,7 @@ impl Relay {
     pub fn reattached(&mut self) {
         self.bridge_pending = None;
         self.bridge_hello_sent = false;
+        self.filter.forget_key_records();
         self.program_decoder = ngterm_core::attach_bridge::Suppressor::default();
         self.filtered_decoder = ngterm_core::attach_bridge::Suppressor::default();
         self.native_clipboard.invalidate();

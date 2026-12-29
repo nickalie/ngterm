@@ -387,7 +387,8 @@ fn a_key_record_reaches_the_program_as_its_sequence_wherever_it_is_cut() {
         let mut parser = key_parser(true);
         let mut tokens = parser.feed(&whole[..cut]);
         // quiet: a cut record waits for its rest and is never typed
-        if parser.held().is_none() {
+        if cut <= whole.len() - b"\x1b[A".len() {
+            assert_eq!(parser.held(), None, "cut at {cut}");
             assert_eq!(parser.flush(false), [], "cut at {cut}");
         }
         tokens.extend(parser.feed(&whole[cut..]));
@@ -415,6 +416,18 @@ fn a_key_record_that_breaks_off_is_not_typed() {
     assert_eq!(parser.feed(&[cut, b"text"].concat()), [input(b"text")]);
     assert_eq!(parser.feed(&[cut, &record].concat()), [input(PRESS_A)]);
     assert_eq!(parser.feed(&[cut, b"\x1c"].concat()), [Token::Detach]);
+}
+
+#[test]
+fn a_key_record_that_never_ends_is_not_held_whole_and_blocks_nothing() {
+    let long = keys().frame(text::Kind::Key, &"7".repeat(10_000));
+    let (digits, end) = long.split_at(long.len() - "\u{FDE1}".len());
+    let mut parser = key_parser(true);
+    for read in digits.chunks(100) {
+        assert_eq!(parser.feed(read), []);
+        assert!(parser.held.len() < 100, "{} bytes held", parser.held.len());
+    }
+    assert_eq!(parser.feed(&[end, b"x"].concat()), [input(b"x")]);
 }
 
 #[test]
@@ -470,7 +483,8 @@ fn a_key_record_after_an_unfinished_sequence_reaches_the_program_wherever_it_is_
         for cut in typed.len()..=whole.len() {
             let mut parser = key_parser(true);
             let mut tokens = parser.feed(&whole[..cut]);
-            if parser.held().is_none() {
+            if cut > typed.len() {
+                assert_eq!(parser.held(), None, "{typed:?} cut at {cut}");
                 assert_eq!(parser.flush(true), [], "{typed:?} cut at {cut}");
             }
             tokens.extend(parser.feed(&whole[cut..]));

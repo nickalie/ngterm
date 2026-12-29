@@ -9,17 +9,6 @@ pub(super) struct Pending {
     pub(super) deadline: Instant,
 }
 
-/// A viewer's key records ([`Relay::read_key_records`]).
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum KeyRecords {
-    /// The client does not read them.
-    Unread,
-    /// It reads them, and the viewer does not know it yet.
-    Untold,
-    /// The viewer was told last that the session's console host asks for them, or does not.
-    Told(bool),
-}
-
 impl Relay {
     pub fn enable_bridge(&mut self, nonce: Option<String>) {
         self.bridge_nonce = nonce;
@@ -36,18 +25,18 @@ impl Relay {
     /// Tells the viewer when the session's console host asks for win32-input-mode, and when it stops: the viewer then
     /// sends its keys as records, which `InputParser::read_key_records` reads.
     pub fn read_key_records(&mut self, on: bool) {
-        self.key_records = if on { KeyRecords::Untold } else { KeyRecords::Unread };
+        self.viewer_records = on.then_some(false);
     }
     /// Announces the filter's newest answer, where the output stands at ground.
     pub(super) fn bridge_key_records(&mut self, fx: &mut Effects) {
-        let asked = self.filter.key_records();
-        let (Some(nonce), Some(on)) = (&self.bridge_nonce, asked) else {
+        let (Some(nonce), Some(told)) = (&self.bridge_nonce, &mut self.viewer_records) else {
             return;
         };
-        if [KeyRecords::Unread, KeyRecords::Told(on)].contains(&self.key_records) || !self.filter.can_inject() {
+        let on = self.filter.key_records().unwrap_or_default();
+        if *told == on || !self.filter.can_inject() {
             return;
         }
-        self.key_records = KeyRecords::Told(on);
+        *told = on;
         fx.stdout.extend(
             Envelope {
                 version: VERSION,
@@ -82,6 +71,8 @@ impl Relay {
             return;
         }
         self.bridge_hello_sent = true;
+        // the viewer stops its key records at a Hello
+        self.viewer_records = self.viewer_records.map(|_| false);
         for message in [Message::Hello, Message::ApcInput] {
             fx.stdout.extend(
                 Envelope {

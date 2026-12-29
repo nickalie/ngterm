@@ -155,6 +155,11 @@ impl OutputFilter {
         self.key_records
     }
 
+    /// Forgets what the console host asked for: the snapshot of a new connection says it again.
+    pub fn forget_key_records(&mut self) {
+        self.key_records = None;
+    }
+
     /// Filter delegated clipboard OSCs for a live VT without changing queries, modes or prompt marks.
     #[must_use]
     pub fn clipboard_only() -> Self {
