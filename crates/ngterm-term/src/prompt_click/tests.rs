@@ -224,6 +224,11 @@ fn a_prompt_counts_from_its_first_row_in_the_scrollback() {
     let shell = Shell::new("click_events=2", 20, &lost);
     assert_eq!(shell.click(0, 2).as_deref(), Some("\x1b[<0;1;2M"));
     assert_eq!(shell.click(0, 0), None);
+    // no row above the continuations: the one nearest to the cursor counts
+    let top = format!("\x1b]133;C\x07{CONTINUATION}a\r\nb\r\nc{INPUT}");
+    let shell = Shell::new("click_events=2", 20, &top);
+    assert_eq!(shell.click(0, 2).as_deref(), Some("\x1b[<0;1;1M"));
+    assert_eq!(shell.click(0, 1), None);
     // no row of a prompt at all, only its input
     let shell = Shell::new("click_events=2", 20, &format!("\x1b]133;C\x07{INPUT}ls"));
     assert!(shell.terminal.cursor_at_prompt());
