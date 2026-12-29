@@ -130,7 +130,7 @@ class AppLogsE2eTest {
         awaitText(text(R.string.key_done))
         compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
         awaitText(text(R.string.machines_add))
-        compose.onAllNodesWithText(text(R.string.machines_add))[0].performClick()
+        compose.openMachineForm()
         compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
         compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
         compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())

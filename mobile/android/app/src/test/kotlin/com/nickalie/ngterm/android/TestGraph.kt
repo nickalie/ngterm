@@ -41,6 +41,7 @@ import com.nickalie.ngterm.core.ffi.ExportProtection
 import com.nickalie.ngterm.core.ffi.HostKeyStore
 import com.nickalie.ngterm.core.ffi.KeyException
 import com.nickalie.ngterm.core.ffi.KeyPair
+import com.nickalie.ngterm.core.ffi.PairingOffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -292,6 +293,9 @@ class TestGraph(
 
     /** The diagnostic log, in memory: the app's own lines go to it too while this graph is the newest. */
     val logs = FakeAppLog().also { Diagnostics.log = it }
+
+    /** The texts that read as pairing codes, with what each offers. */
+    val codes: MutableMap<String, PairingOffer> = mutableMapOf()
     val graph =
         AppGraph(
             machines = MachineStore(testStore(dir, "machines")),
@@ -310,6 +314,8 @@ class TestGraph(
             logs = logs,
             sessionList = sessionList,
             updates = updates,
+            readCode = codes::get,
+            phoneName = "Pixel-9",
         )
 
     /** Makes the app's first key, as the first run would. */

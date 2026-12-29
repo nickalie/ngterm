@@ -12,6 +12,14 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <!-- the system's prompt for the screen lock (a biometric or the credential) before a private key is exported -->
   <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+  <!-- scanning a machine's pairing code, asked for only as the scan starts; a code can be pasted without it -->
+  <uses-permission android:name="android.permission.CAMERA" />
+  <uses-feature
+      android:name="android.hardware.camera.any"
+      android:required="false" />
+  <uses-feature
+      android:name="android.hardware.camera"
+      android:required="false" />
 
   <!-- enableOnBackInvokedCallback opts Android 13-15 into predictive back (16 has it by default at target SDK 36);
        older versions ignore it and keep the classic back, hence targetApi 33 for lint's UnusedAttribute -->

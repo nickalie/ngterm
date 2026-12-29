@@ -114,6 +114,7 @@ class MachinesRouteTest {
         restoration.setContent { NgtermTheme { MachinesRoute(test.graph) } }
         compose.awaitText("Add machine")
         compose.onNodeWithText("Add machine").performClick()
+        compose.onNodeWithText("Enter the details by hand").performScrollTo().performClick()
         compose.onNode(hasText("Name") and hasSetTextAction()).performTextReplacement("unsaved")
         compose.onNodeWithText("Show public key").performScrollTo().performClick()
         compose.awaitText("Add this key to your machines")
@@ -125,6 +126,7 @@ class MachinesRouteTest {
         back()
         compose.awaitText("Add machine")
         compose.onNodeWithText("Add machine").performClick()
+        compose.onNodeWithText("Enter the details by hand").performScrollTo().performClick()
         compose.onNodeWithText("unsaved").assertDoesNotExist()
         compose.onNodeWithContentDescription("Close").performClick()
         compose.awaitText("No machines yet")
@@ -159,6 +161,7 @@ class MachinesRouteTest {
         restoration.setContent { NgtermTheme { MachinesRoute(graph) } }
         compose.awaitText("Add machine")
         compose.onNodeWithText("Add machine").performClick()
+        compose.onNodeWithText("Enter the details by hand").performScrollTo().performClick()
         compose.onNodeWithText("Show public key").performScrollTo().performClick()
         compose.awaitText("Add this key to your machines")
         // A process restoration makes fresh view models; here the machines are read before the keys are.

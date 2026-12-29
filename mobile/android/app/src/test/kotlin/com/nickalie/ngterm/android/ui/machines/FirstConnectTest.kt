@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -88,6 +89,7 @@ class FirstConnectTest {
         app()
         compose.awaitText("Add machine")
         compose.onNodeWithText("Add machine").performClick()
+        compose.onNodeWithText("Enter the details by hand").performScrollTo().performClick()
         compose.onNodeWithText("Save").performClick()
         // Save with empty fields only shows what is missing
         compose.onNodeWithText("Enter the machine's hostname or IP address.").assertExists()

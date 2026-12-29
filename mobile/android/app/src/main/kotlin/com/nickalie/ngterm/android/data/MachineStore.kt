@@ -45,6 +45,20 @@ data class StoredMachine(
             keyId = keyId,
             connectTimeoutSecs = connectTimeout?.toUInt(),
         )
+
+    companion object {
+        /** The machine that the core paired with, as the app keeps it. */
+        fun of(machine: Machine): StoredMachine =
+            StoredMachine(
+                id = machine.id,
+                label = machine.label,
+                host = machine.host,
+                port = machine.port.toInt(),
+                user = machine.user,
+                keyId = machine.keyId,
+                connectTimeout = machine.connectTimeoutSecs?.toInt(),
+            )
+    }
 }
 
 /**

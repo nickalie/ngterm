@@ -163,7 +163,8 @@ above headings.
 
 Line icons drawn for the app in `res/drawable/ic_*.xml`: 24dp, 2dp strokes, round ends, tinted by `Icon`. Machines
 (two racked servers), Sessions (a terminal window), Settings (sliders), Menu and Menu open, Add, Retry, Alert, Offline
-(a struck signal), Close, Search (a magnifier, `ic_search`), Chevron (pointing down, turned for a closed group, `ic_chevron`), Lock, Back (mirrored right to left), More (an item's menu), Send (the return key's arrow,
+(a struck signal), Close, Search (a magnifier, `ic_search`), Chevron (pointing down, turned for a closed group, `ic_chevron`), Scan (a
+viewfinder's corners round a code, `ic_scan`), Lock, Back (mirrored right to left), More (an item's menu), Send (the return key's arrow,
 mirrored right to left, `ic_send`), Attach (a paperclip, `ic_attach`), Chat (a speech bubble with two
 lines, `ic_chat`) and the extra keys' arrow
 (`ic_key_arrow`, turned for each direction). The chat's lines have a glyph per tool kind (`ic_tool_*`): shell (a `>_`
@@ -271,7 +272,8 @@ reading, not a poster), the mark on top of the welcome.
   never in saved state. The key and passphrase fields, and the export's passphrases, are not autofillable
   (`notAutofilled`), so no autofill service fills them or offers to save them as a password.
 - **Public key:** the three steps, numbered because they are a sequence; the `authorized_keys` line on a `KeyPlate`
-  with Copy and Share; its fingerprint; the one command that appends it, with Copy; Done. The machine form opens the
+  with Copy and Share; its fingerprint; the one command that appends it, with Copy; on the first run a line that a
+  pairing code does all of this; Done. The machine form opens the
   same screen with Back.
 - **States:** nothing while the keys are read; "Your keys couldn't be read", the store's reason and Retry when they
   can't be. No key is made or imported until a retry reads the store successfully.
@@ -296,6 +298,23 @@ reading, not a poster), the mark on top of the welcome.
   While its ngterm lists no session, every listed session is agterm's, so it reads as agterm's and shows the badge.
 - **Remove** asks nothing: the machine goes at once and a snackbar offers Undo, which puts it back where it was, with
   its pinned key.
+- **Pairing** (`ui/pairing/`): Add machine opens it, titled "Add machine" with Close. The page says where the code is
+  ("On the machine, open ngterm's Settings, choose Phones, then Add Phone."), shows `ngtermctl phone pair` on a plate
+  for a machine with no desktop app, and holds this device's name on the machine (mono; spaces and quotes go as they
+  are typed, as the machine drops them) and the key when there is more than one. Then three ways, one under the other:
+  **Scan the code** (filled, `ic_scan`), **Paste the code** (outlined), **Enter the details by hand** (text), which
+  puts the form in this page's place. The app asks for the camera only on the tap on Scan. A refused camera, or one
+  that can't be opened, says so in the error color above the buttons, with Open settings after a refusal; a device
+  with no camera shows no Scan. The code itself never shows, and the scan keeps the window out of screenshots.
+  - *Scan:* the camera's picture in a square plate, what to point it at, Paste the code and Stop scanning. Back stops
+    the scan. A text that is no pairing code says so under the picture, and the scan goes on.
+  - *Under way:* "Pairing with build-01.lan", the mono address, a 20dp spinner with where it is, and Cancel. When the
+    machine confirms each phone, its six digits stand in the display size of the mono face, in two groups of three,
+    with "Check that build-01.lan shows the same digits, and confirm there." TalkBack reads digit by digit. The host
+    key's question is the first-connect sheet below, with "The pairing code names this key."
+  - *Ended:* a 28dp glyph (the copper check, or the error triangle), what happened and what to do, and the way on as
+    the filled button: Show its sessions, Retry when the same code may still work, Use another code when it can't,
+    Done for a machine already in the list. A host key that the code doesn't name shows on a plate and has no way past.
 - **Add and Edit machine:** a `ScreenFrame` with Close and Save. Name, Host, Port and User (mono for what is compared
   character by character), the key (a radio choice only when there is more than one), Show public key, Connection
   timeout (mono, digits only, optional: its hint names Settings' value, which an empty field takes; 3 to 60 s), and

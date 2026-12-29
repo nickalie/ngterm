@@ -8,6 +8,7 @@ import com.nickalie.ngterm.android.data.Creates
 import com.nickalie.ngterm.android.data.MachineStore
 import com.nickalie.ngterm.android.data.NotificationPrefs
 import com.nickalie.ngterm.android.data.OpenRequests
+import com.nickalie.ngterm.android.data.PhoneName
 import com.nickalie.ngterm.android.data.Picks
 import com.nickalie.ngterm.android.data.SessionList
 import com.nickalie.ngterm.android.data.SettingsStore
@@ -16,6 +17,8 @@ import com.nickalie.ngterm.android.ui.chat.PaneChats
 import com.nickalie.ngterm.android.ui.session.SessionPanes
 import com.nickalie.ngterm.android.update.AppUpdates
 import com.nickalie.ngterm.core.ffi.AppLogInterface
+import com.nickalie.ngterm.core.ffi.PairingOffer
+import com.nickalie.ngterm.core.ffi.readPairingCode
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -24,7 +27,8 @@ import kotlinx.coroutines.flow.StateFlow
  * and their chats, the programs' clipboard reads, the origins' open asks and picks, the notification choices, the app's
  * settings, where a notification's tap asked the app to go, whether the device is online, the app's own updates
  * (the GitHub build's; none in Google Play's), the session create under way, the diagnostic log Settings shows, and
- * what the session lists show (their search and the collapsed sessions).
+ * what the session lists show (their search and the collapsed sessions), the core's reader of a pairing code and the
+ * name this device pairs under until the user gives another.
  * [NgtermApplication] makes the real one; the tests make one over fakes.
  */
 @Suppress("LongParameterList") // the process's one graph: a parameter per part the screens share
@@ -46,6 +50,8 @@ class AppGraph(
     val sessionList: SessionList,
     val updates: AppUpdates? = null,
     val creates: Creates = Creates(),
+    val readCode: (String) -> PairingOffer? = { readPairingCode(it) },
+    val phoneName: String = PhoneName.FALLBACK,
 )
 
 /** The application, as what holds the process's [AppGraph]: the app's own, or a test's. */
