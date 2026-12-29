@@ -82,6 +82,8 @@ WAIT_OUTPUT_LOST = pytest.mark.upstream_bug(
 )
 # The line a `--wait` pane holds on once its command ended (Ghostty's `wait-after-command`).
 HELD_PROMPT = r"Process exited\. Press any key to close the terminal\."
+# The prompt of sh, bash, zsh and fish, as a user and as root.
+SHELL_PROMPT = r"[$#%>❯]\s*\Z"
 # A restart command any Live shell runs as a program of its own, and the foreground argv it shows: PowerShell's `cat`
 # is its own Get-Content, which starts no process.
 RESTART_COMMAND, RESTART_ARGV = (
@@ -555,7 +557,7 @@ def test_restart_replay_refuses_a_program_whose_folder_is_gone(live, tmp_path):
     folder = tmp_path / "gone"
     folder.mkdir()
     sid = _live_session(live, cwd=str(folder))
-    live.wait_text(sid, r"\S")
+    live.wait_text(sid, SHELL_PROMPT)
     assert_ok(live.request("session.type", sid, text="sleep 600\n"))
 
     def runs(tree):
