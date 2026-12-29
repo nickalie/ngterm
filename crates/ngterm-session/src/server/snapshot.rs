@@ -36,7 +36,8 @@
 //!    leaves out because the formatter it pins set them after the cursor, while the pinned one writes them ahead of
 //!    the cells), the program's synchronized output (DECSET 2026) left out: replayed, it would hold off a new
 //!    client's rendering until its own timeout; the mode that item 2 switched with left out too, as xterm saves the
-//!    cursor and clears the screen at each DECSET 1049; then, when the program turned autowrap off, DECRST 7 after the
+//!    cursor and clears the screen at each DECSET 1049; on the primary screen each mode of the alternate screen left
+//!    out, as a program that set two of them and left by one has the other still set; then, when the program turned autowrap off, DECRST 7 after the
 //!    restored cursor, so the rows ahead of it still wrap on the client;
 //! 6. the program's wish for the mouse with Shift held (XTSHIFTESCAPE, when it said one), the working directory
 //!    (OSC 7) and the title (OSC 2), which the formatter does not write; after the reset the title is written even
@@ -137,9 +138,18 @@ pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotE
         primary_screen(terminal, mode, &mut out)?;
     }
     color_overrides(terminal, &mut out);
-    with_mode(terminal, Mode::SYNC_OUTPUT, false, |terminal| match switch {
-        Some(mode) => with_mode(terminal, Mode::dec(mode), false, |terminal| visible(terminal, &mut out)),
-        None => scrollback(terminal, &mut out).and_then(|()| visible(terminal, &mut out)),
+    let mut left_out = vec![Mode::SYNC_OUTPUT];
+    match switch {
+        Some(mode) => left_out.push(Mode::dec(mode)),
+        None if terminal.alternate_screen() => {}
+        None => left_out.extend(ALTERNATE_MODES.map(Mode::dec)),
+    }
+    with_modes(terminal, &left_out, false, |terminal| {
+        if switch.is_none() {
+            scrollback(terminal, &mut out)?;
+        }
+        out.extend_from_slice(&visible(terminal, None)?);
+        Ok(())
     })?;
     if let Some(asked) = terminal.mouse_shift_capture() {
         out.extend_from_slice(if asked { b"\x1b[>1s" } else { b"\x1b[>0s" });
@@ -229,7 +239,8 @@ fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(
 /// The client got the session's output, so it has the session's modes, pen, colours and title. Its rows and cursor can
 /// be anywhere: it may have drawn that output at a grid of its own, or have started from a snapshot, which carries no
 /// prompt marks. Thus nothing here counts on them. There is no reset, which would lose what no snapshot restores (the
-/// cursor's shape, the saved cursor).
+/// cursor's shape, the saved cursor). Of the modes only those that [`BLANK`] changes are written: a mode that is set
+/// again can act again (1047 shows the alternate screen, 1048 saves the cursor, 2048 reports the size).
 ///
 /// # Errors
 ///
@@ -239,27 +250,38 @@ pub fn repaint(terminal: &mut Terminal) -> Result<Vec<u8>, SnapshotError> {
     if designates_charsets(terminal)? {
         out.extend_from_slice(FRESH_CHARSETS);
     }
-    with_mode(terminal, Mode::SYNC_OUTPUT, false, |terminal| {
-        visible(terminal, &mut out)
-    })?;
+    out.extend_from_slice(&visible(terminal, Some(&BLANKED_MODES))?);
     Ok(out)
 }
 
 /// A blank screen without scrollback, the cursor home, with what [`visible`] counts on in a fresh terminal: no margins,
-/// no origin or insert mode, autowrap, no style, protection or hyperlink. ED 2 moves the rows of a prompt into the
-/// scrollback, so ED 3 comes after it.
-pub const BLANK: &[u8] = b"\x1b[?6l\x1b[?69l\x1b[r\x1b[4l\x1b[?7h\x1b[0m\x1b[0\"q\x1b]8;;\x1b\\\x1b[2J\x1b[3J\x1b[H";
+/// no origin or insert mode, autowrap, no style, protection or hyperlink. The rows scroll away, then ED 3 drops them:
+/// ED 2 keeps the protected cells of a program that used SPA (`ESC V`), whatever DECSCA says after it.
+pub const BLANK: &[u8] =
+    b"\x1b[?6l\x1b[?69l\x1b[r\x1b[4l\x1b[?7h\x1b[0m\x1b[0\"q\x1b]8;;\x1b\\\x1b[65535S\x1b[3J\x1b[H";
+
+/// The modes [`BLANK`] turns off. It turns autowrap on, which [`visible`] puts back.
+const BLANKED_MODES: [(Mode, &[u8]); 3] = [
+    (Mode::ansi(4), b"\x1b[4h"),
+    (Mode::dec(6), b"\x1b[?6h"),
+    (Mode::dec(69), b"\x1b[?69h"),
+];
 
 /// Whether the cursor of `terminal` holds character sets other than a fresh terminal's.
 fn designates_charsets(terminal: &mut Terminal) -> Result<bool, SnapshotError> {
+    Ok(extra_len(terminal, FormatExtras::CHARSETS)? > 0)
+}
+
+/// How many bytes the formatter writes for `extra`. It writes the modes ahead of everything else.
+fn extra_len(terminal: &mut Terminal, extra: FormatExtras) -> Result<usize, SnapshotError> {
     let home = Point::new(PointTag::Active, 0, 0);
     let cell = Region::Range {
         start: home,
         end: home,
         rectangle: false,
     };
-    let with = format(terminal, cell, FormatExtras::CHARSETS, false)?;
-    Ok(with != format(terminal, cell, FormatExtras::empty(), false)?)
+    let without = format(terminal, cell, FormatExtras::empty(), false)?.len();
+    Ok(format(terminal, cell, extra, false)?.len() - without)
 }
 
 /// `bytes` put into `snapshot` right after its [`RESYNC_RESET`], ahead of everything the snapshot writes, its parser
@@ -278,20 +300,25 @@ fn set_mode(terminal: &mut Terminal, mode: Mode, value: bool) -> Result<(), Snap
         .map_err(|err| SnapshotError::Format(err.to_string()))
 }
 
-/// `read` of `terminal` with `mode` at `value`, the program's own value back after it.
-fn with_mode<T>(
+/// `read` of `terminal` with `modes` at `value`, the program's own values back after it.
+fn with_modes<T>(
     terminal: &mut Terminal,
-    mode: Mode,
+    modes: &[Mode],
     value: bool,
     read: impl FnOnce(&mut Terminal) -> Result<T, SnapshotError>,
 ) -> Result<T, SnapshotError> {
-    let own = terminal.mode(mode);
-    if own == value {
-        return read(terminal);
+    let changed: Vec<Mode> = modes
+        .iter()
+        .copied()
+        .filter(|mode| terminal.mode(*mode) != value)
+        .collect();
+    for mode in &changed {
+        set_mode(terminal, *mode, value)?;
     }
-    set_mode(terminal, mode, value)?;
     let result = read(terminal);
-    set_mode(terminal, mode, own)?;
+    for mode in changed {
+        set_mode(terminal, mode, !value)?;
+    }
     result
 }
 
@@ -353,20 +380,27 @@ fn scroll_away(history: usize, cells: &[u8], rows: u16) -> Vec<u8> {
 /// The visible rows with the state that restores them, the tab stops included: the formatter writes those ahead of the
 /// cells and sets the cursor home between the two, and the cursor goes back where it was after them. The rows are
 /// written with autowrap on, so joined soft wraps wrap again on the client; autowrap the program turned off goes off
-/// (`CSI ?7l`) only after the formatter's bytes, the restored cursor included.
-fn visible(terminal: &mut Terminal, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
+/// (`CSI ?7l`) only after the formatter's bytes, the restored cursor included. With `modes`, only those of them that the
+/// program set are written, in place of all.
+fn visible(terminal: &mut Terminal, modes: Option<&[(Mode, &[u8])]>) -> Result<Vec<u8>, SnapshotError> {
     let region = active(terminal);
     // Cells can still wrap from before the program disabled autowrap. Replay them with wrapping enabled, then
     // restore the program's mode after the formatter has restored the cursor.
     let wrapping = terminal.mode(Mode::dec(7));
-    let cells = with_mode(terminal, Mode::dec(7), true, |terminal| {
-        joined_or_laid_out(terminal, region, FormatExtras::RESTORE | FormatExtras::TABSTOPS)
+    let mut out = with_modes(terminal, &[Mode::dec(7)], true, |terminal| {
+        let mut out = joined_or_laid_out(terminal, region, FormatExtras::RESTORE | FormatExtras::TABSTOPS)?;
+        if let Some(modes) = modes {
+            // the formatter must know the modes to place the cursor, so they are cut off after it
+            let set = modes.iter().filter(|(mode, _)| terminal.mode(*mode));
+            let set: Vec<u8> = set.flat_map(|(_, bytes)| bytes.iter().copied()).collect();
+            out.splice(..extra_len(terminal, FormatExtras::MODES)?, set);
+        }
+        Ok(out)
     })?;
-    out.extend_from_slice(&cells);
     if !wrapping {
         out.extend_from_slice(b"\x1b[?7l");
     }
-    Ok(())
+    Ok(out)
 }
 
 /// The visible rows.
@@ -478,9 +512,10 @@ mod tests {
 
     #[test]
     fn a_repaint_shows_the_cleared_screen_whatever_the_client_showed() {
-        let rows = b"old\r\n".repeat(20);
+        let rows = b"old\r\n\x1bVprotected\x1bW\r\n".repeat(10);
         // the output both got, then the grid the client drew it at
-        let cases: [(&[u8], (u16, u16)); 5] = [
+        let cases: [(&[u8], (u16, u16)); 6] = [
+            (b"\x1b[?69h\x1b[3;20s\x1b[2;4r\x1b[?6h\x1b[2;4Hlast", (COLS, ROWS)),
             (b"last\r\nbelow\x1b[A", (COLS, 30)),
             (b"last\r\nbelow\x1b[A", (COLS, 3)),
             // a resize drops the margins
@@ -519,6 +554,41 @@ mod tests {
         assert_eq!(render.cursor().unwrap().style, ngterm_ghostty_vt::CursorStyle::Bar);
         client.vt_write(b"\x1b8");
         assert_eq!(client.cursor(), (2, 1));
+    }
+
+    /// A program that sets two of the modes of the alternate screen and leaves by one is on the primary screen, with
+    /// the other mode still set.
+    #[test]
+    fn a_mode_of_the_alternate_screen_that_is_left_on_moves_no_client_to_it() {
+        let output = b"\x1b[2;3H\x1b[?1048h\x1b[?1049h\x1b[?1047h\x1b[?1049llast";
+        let rows = b"old\r\n".repeat(20);
+        let mut session = tracked();
+        let mut attached = client(b"");
+        for terminal in [&mut session, &mut attached] {
+            terminal.vt_write(&rows);
+            terminal.vt_write(output);
+        }
+        assert!(session.mode(Mode::dec(1047)) && !session.alternate_screen());
+        let mut reattached = client(&snapshot(&mut session));
+        assert!(!reattached.alternate_screen());
+        assert_eq!(
+            plain(&mut reattached, Region::Screen),
+            plain(&mut session, Region::Screen)
+        );
+
+        session.clear_screen().unwrap();
+        let bytes = repaint(&mut session).unwrap();
+        assert!(session.mode(Mode::dec(1047)), "the session keeps its modes");
+        for client in [&mut attached, &mut reattached] {
+            client.vt_write(&bytes);
+            assert!(!client.alternate_screen());
+            assert_eq!(plain(client, Region::Screen), plain(&mut session, Region::Screen));
+        }
+        assert_eq!(state(&mut attached), state(&mut session));
+        for terminal in [&mut session, &mut attached] {
+            terminal.vt_write(b"\x1b8");
+        }
+        assert_eq!(attached.cursor(), session.cursor(), "the saved cursor");
     }
 
     #[test]
