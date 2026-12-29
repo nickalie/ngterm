@@ -96,6 +96,21 @@ pub(crate) fn run_frame(cx: &mut gpui_kit::VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// Quits a test's app when it goes. GPUI's own teardown keeps the window of `add_window_view`, and thus the PTYs of its
+/// panes, until the process ends, and macOS gives all processes only 511.
+#[cfg(test)]
+pub(crate) struct QuitAtEnd(pub(crate) gpui_kit::TestAppContext);
+
+#[cfg(test)]
+impl Drop for QuitAtEnd {
+    fn drop(&mut self) {
+        // a test that panics can hold the app
+        if !std::thread::panicking() {
+            self.0.quit();
+        }
+    }
+}
+
 /// What a terminal draws and starts with, from the ghostty config.
 #[expect(
     clippy::struct_excessive_bools,
@@ -115,6 +130,8 @@ pub struct TerminalConfig {
     /// `selection-clear-on-typing`.
     pub selection_clear_on_typing: bool,
     pub mouse: ghostty_config::Mouse,
+    /// `cursor-click-to-move`.
+    pub click_to_move: bool,
     pub link: ghostty_config::Link,
     pub clipboard: ghostty_config::Clipboard,
     /// `background-image*`, drawn behind the grid.
@@ -175,6 +192,7 @@ impl TerminalConfig {
             keybinds: SharedKeybinds(Arc::new(config.keybind.clone())),
             selection_clear_on_typing: config.selection.clear_on_typing,
             mouse: config.mouse.clone(),
+            click_to_move: config.cursor.click_to_move,
             link: config.link,
             clipboard: config.clipboard.clone(),
             background_image: config.background_image.clone(),
@@ -915,20 +933,7 @@ impl Shared {
             return;
         };
         let config = self.config();
-        let wake = self.wake.clone();
-        let pane_config = PaneConfig {
-            scrollback: config.scrollback,
-            colors: config.theme.clone(),
-            cursor: config.cursor,
-            kitty_image_limit: config.kitty_image_limit,
-            grapheme_clusters: config.grapheme_width_method == ghostty_config::GraphemeWidthMethod::Unicode,
-            color_scheme: config.color_scheme,
-            wake: Some(Arc::new(move || {
-                let _ = wake.try_send(());
-            })),
-            ..PaneConfig::new(laid.grid)
-        };
-        match spawn(pane_config) {
+        match spawn(self.pane_config(PaneConfig::new(laid.grid))) {
             Ok(pane) => {
                 pane.set_padding(engine_padding(laid.padding));
                 // the pane's reporting setting starts from the config; `toggle_mouse_reporting` flips it from there
@@ -944,6 +949,26 @@ impl Shared {
                 tracing::error!(target: "ngterm::surface", key = self.key, %err, "could not create the terminal surface");
                 self.queue(Effect::Emit(TerminalEvent::SpawnFailed(err.to_string())));
             }
+        }
+    }
+
+    /// The pane's configuration over `platform`, the defaults of this OS.
+    fn pane_config(&self, platform: PaneConfig) -> PaneConfig {
+        let config = self.config();
+        let wake = self.wake.clone();
+        PaneConfig {
+            scrollback: config.scrollback,
+            colors: config.theme.clone(),
+            cursor: config.cursor,
+            kitty_image_limit: config.kitty_image_limit,
+            grapheme_clusters: config.grapheme_width_method == ghostty_config::GraphemeWidthMethod::Unicode,
+            color_scheme: config.color_scheme,
+            wake: Some(Arc::new(move || {
+                let _ = wake.try_send(());
+            })),
+            // an origin's keys pass two console hosts, whose way for records is not known yet
+            win32_input: platform.win32_input && self.spec.remote_host.is_none(),
+            ..platform
         }
     }
 

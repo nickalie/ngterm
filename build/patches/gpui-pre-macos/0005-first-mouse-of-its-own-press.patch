@@ -1,0 +1,41 @@
+The flag that AppKit's `acceptsFirstMouse:` sets belongs to the next press, whatever its button. GPUI cleared it only
+for a left press without Control. Thus a ctrl-left click that activated the window left the flag set, and a later left
+click also said that it activates the window. The terminal then did not move the shell's cursor to that click.
+scripts/vendor-gpui.sh applies this to the verified crates.io archive.
+
+diff -ruN a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3097,6 +3097,11 @@
+             lock.cursor_visible.store(true, Ordering::Relaxed);
+         }
+ 
++        // The flag is of this press only, also when a ctrl-left click becomes a right click.
++        if let PlatformInput::MouseDown(event) = &mut event {
++            event.first_mouse = mem::take(&mut lock.first_mouse);
++        }
++
+         match &mut event {
+             PlatformInput::MouseDown(
+                 event @ MouseDownEvent {
+@@ -3117,20 +3122,6 @@
+                 };
+             }
+ 
+-            // Handles focusing click.
+-            PlatformInput::MouseDown(
+-                event @ MouseDownEvent {
+-                    button: MouseButton::Left,
+-                    ..
+-                },
+-            ) if (lock.first_mouse) => {
+-                *event = MouseDownEvent {
+-                    first_mouse: true,
+-                    ..*event
+-                };
+-                lock.first_mouse = false;
+-            }
+-
+             // Because we map a ctrl-left_down to a right_down -> right_up let's ignore
+             // the ctrl-left_up to avoid having a mismatch in button down/up events if the
+             // user is still holding ctrl when releasing the left mouse button

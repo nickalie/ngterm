@@ -9,9 +9,10 @@
 //!   the pane's current setting read on each event).
 //! - Otherwise the left button selects through Ghostty's gesture (`Pane::gesture`: clicks counted within
 //!   `click-repeat-interval` and a cell's width, word and line clicks, Ctrl/Super triple-click for command output,
-//!   Ctrl+Alt for a block, autoscroll every 15 ms past an edge); Shift extends the selection; the release copies it
-//!   per `copy-on-select` (`Shared::copy_on_select`). ⚠️ `cursor-click-to-move = true` is not carried out (the C API
-//!   has no prompt-click state); ngterm's default is `false`.
+//!   Ctrl+Alt or Super+Alt for a block (Option alone on macOS), autoscroll every 15 ms past an edge); Shift extends
+//!   the selection; the release copies it per `copy-on-select` (`Shared::copy_on_select`). With
+//!   `cursor-click-to-move = true` (ngterm's default is `false`) a plain click at a shell prompt moves the shell's cursor
+//!   ([`Pane::prompt_click`]).
 //! - The middle button follows `middle-click-action` (`primary-paste`: the selection clipboard, `clipboard-paste`: the
 //!   system clipboard, as Ghostty reads them; `selection_clipboard.rs` says where each lives per OS); the right button
 //!   follows `right-click-action` (`paste`, `copy`, `copy-or-paste`, `ignore`, or `context-menu`: the word or link
@@ -27,10 +28,12 @@
 //!   manager, while a drag with it still draws a block selection.
 //! - The wheel goes to `Pane::wheel` (alternate scroll, a report, or the viewport) in whole steps: precise deltas
 //!   accumulate per cell height, `mouse-scroll-multiplier` (default `precision:1,discrete:3`) applies.
-//! - The pointer's shape is the program's (OSC 22; the I-beam by default), a hand over a live link. Hiding it while
-//!   typing (`mouse-hide-while-typing`) is GPUI's app-wide cursor hide mode, set from the config.
+//! - The pointer's shape is the program's (OSC 22; the I-beam by default), a hand over a live link. The keys of a
+//!   block selection make it a crosshair and Shift an I-beam (Ghostty's `surface_mouse.zig`, [`modifier_shape`]).
+//!   Hiding it while typing (`mouse-hide-while-typing`) is GPUI's app-wide cursor hide mode, set from the config.
 //!
-//! Positions are device pixels from the view's top left (the pane's surface coordinates).
+//! The pointer is kept as a place in the window ([`PointerState::last`]). The pane gets device pixels from the view's top
+//! left (its surface coordinates, [`TerminalView::surface_position`]).
 
 use std::time::{Duration, Instant};
 
@@ -65,28 +68,35 @@ impl TerminalView {
     ) {
         window.set_cursor_style(self.pointer_style(), hitbox);
         keyboard::painted_in(self.shared.key(), window.window_handle());
-        if self.focus.is_focused(window) {
+        let focused = self.focus.is_focused(window);
+        if focused {
             window.handle_input(&self.focus, ElementInputHandler::new(bounds, view.clone()), cx);
         }
+        let had_focus = focused && window.is_window_active();
         let target = view.downgrade();
         let over = hitbox.clone();
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && over.is_hovered(window) {
-                let _ = target.update(cx, |view, cx| view.mouse_down(event, bounds, window, cx));
+                let had_focus = had_focus && window.is_window_active() && !activates_window(event);
+                let _ = target.update(cx, |view, cx| view.mouse_down(event, bounds, had_focus, window, cx));
             }
         });
         let target = view.downgrade();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
             if phase == DispatchPhase::Bubble {
-                let _ = target.update(cx, |view, cx| view.mouse_up(event, bounds, cx));
+                let _ = target.update(cx, |view, cx| view.mouse_up(event, cx));
             }
         });
         let target = view.downgrade();
         let over = hitbox.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-            if phase == DispatchPhase::Bubble {
+            // the deck told a view that hid after this frame already
+            let shown = target.upgrade().filter(|view| view.read(cx).shown);
+            if phase == DispatchPhase::Bubble
+                && let Some(view) = shown
+            {
                 let hovered = over.is_hovered(window);
-                let _ = target.update(cx, |view, cx| view.mouse_move(event, bounds, hovered, window, cx));
+                view.update(cx, |view, cx| view.mouse_move(event, bounds, hovered, window, cx));
             }
         });
         let target = view.downgrade();
@@ -118,10 +128,14 @@ pub(super) struct PointerState {
     /// The buttons held, as this view saw them: left, middle, right.
     held: [bool; 3],
     reported: [bool; 3],
-    /// The last pointer position, device pixels from the view's top left.
-    last: Option<(f32, f32)>,
+    /// The last pointer position in the window.
+    last: Option<Point<Pixels>>,
+    /// Where the view was last laid out in the window.
+    bounds: Bounds<Pixels>,
     /// The modifiers last seen with the pointer.
     mods: Mods,
+    /// The shape `mods` give the pointer in place of the program's.
+    shape: Option<MouseShape>,
     /// The pointer was over the grid at `last`, not under anything drawn on top.
     over: bool,
     /// The live link under the pointer.
@@ -132,6 +146,8 @@ pub(super) struct PointerState {
     wheel: (f64, f64),
     /// When the left button last went down for a selection.
     last_click: Option<Instant>,
+    /// The view had the keyboard when the left button last went down.
+    had_focus: bool,
     /// `focus-follows-mouse` asked for focus since the pointer entered or the focus changed.
     focus_asked: bool,
     autoscroll: Option<Task<()>>,
@@ -189,6 +205,29 @@ pub fn cursor_style(shape: MouseShape) -> CursorStyle {
     }
 }
 
+/// Whether a drag with `mods` selects a block (Ghostty's `isRectangleSelectState`): Option on macOS, Ctrl or Super with
+/// Alt elsewhere.
+fn selects_block(mods: Mods, macos: bool) -> bool {
+    mods.contains(Mods::ALT) && (macos || mods.intersects(Mods::CTRL | Mods::SUPER))
+}
+
+/// The shape `mods` give the pointer in place of the program's (Ghostty's `modsToMouseShape`), `None` for the
+/// program's own; `requested`: the program turned a mouse mode on. Shift counts whoever gets it with the mouse.
+fn modifier_shape(mods: Mods, macos: bool, requested: impl FnOnce() -> bool) -> Option<MouseShape> {
+    match (mods.contains(Mods::SHIFT), selects_block(mods, macos)) {
+        (true, true) => Some(MouseShape::Crosshair),
+        (true, false) => Some(MouseShape::Text),
+        (false, true) => (!requested()).then_some(MouseShape::Crosshair),
+        (false, false) => None,
+    }
+}
+
+/// Whether the system says that `event` is the press that activates the window. Only macOS does: Wayland's flag is also
+/// set for a press long after the activation, if the pointer did not move.
+fn activates_window(event: &MouseDownEvent) -> bool {
+    cfg!(target_os = "macos") && event.first_mouse
+}
+
 fn button_index(button: MouseButton) -> Option<usize> {
     match button {
         MouseButton::Left => Some(0),
@@ -217,6 +256,22 @@ impl TerminalView {
         let scale = self.shared.scale().max(1.0);
         let offset = position - bounds.origin;
         (f32::from(offset.x) * scale, f32::from(offset.y) * scale)
+    }
+
+    /// The place on the grid, as laid out now, that the pointer rests over.
+    fn resting(&self) -> Option<(f32, f32)> {
+        let (over, bounds) = (self.pointer.over, self.pointer.bounds);
+        let last = self.pointer.last.filter(|last| over && bounds.contains(last))?;
+        Some(self.surface_position(last, bounds))
+    }
+
+    /// The view is laid out at `bounds`. If they moved under a resting pointer, it is over another cell now.
+    pub(super) fn laid_out(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let moved = std::mem::replace(&mut self.pointer.bounds, bounds) != bounds;
+        if moved && self.shown && self.pointer.over {
+            let view = cx.entity();
+            cx.defer(move |cx| view.update(cx, Self::link_follows_output));
+        }
     }
 
     /// Whether the program may have Shift with the mouse (`mouse-shift-capture` and the program's own request).
@@ -291,19 +346,36 @@ impl TerminalView {
     }
 
     /// The cursor the pointer shows over the grid.
-    pub(super) fn pointer_style(&self) -> CursorStyle {
+    pub(crate) fn pointer_style(&self) -> CursorStyle {
         if self.pointer.link.is_some() {
             return CursorStyle::PointingHand;
         }
-        self.painted
-            .as_ref()
-            .map_or(CursorStyle::IBeam, |frame| cursor_style(frame.mouse_shape))
+        self.pointer
+            .shape
+            .or_else(|| self.painted.as_ref().map(|frame| frame.mouse_shape))
+            .map_or(CursorStyle::IBeam, cursor_style)
     }
 
+    /// The modifiers an event carries, and the shape they give the pointer. A mouse event tells of a key whose release
+    /// went to another window (Ghostty's `mouseModsChanged`).
+    fn hold(&mut self, modifiers: gpui_kit::Modifiers, cx: &mut Context<Self>) {
+        let shown = self.pointer_style();
+        self.pointer.mods = mods(&modifiers);
+        self.pointer.shape = modifier_shape(self.pointer.mods, cfg!(target_os = "macos"), || {
+            self.live_pane().is_some_and(|pane| pane.mouse_requested())
+        });
+        if self.pointer_style() != shown {
+            cx.notify();
+        }
+    }
+
+    /// `had_focus`: the view had the keyboard of an active window before the press, thus in the last frame too. At the
+    /// press, a menu that it closes may have given the keyboard back, and the window may be active already.
     pub(super) fn mouse_down(
         &mut self,
         event: &MouseDownEvent,
         bounds: Bounds<Pixels>,
+        had_focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -312,12 +384,12 @@ impl TerminalView {
         };
         // only the left button moves focus; right and middle act without it (upstream)
         if index == 0 {
+            self.pointer.had_focus = had_focus;
             window.focus(&self.focus, cx);
         }
         let position = self.surface_position(event.position, bounds);
-        self.pointer.last = Some(position);
-        let held = mods(&event.modifiers);
-        self.pointer.mods = held;
+        self.pointer.last = Some(event.position);
+        self.hold(event.modifiers, cx);
         let Some(pane) = self.live_pane() else {
             return;
         };
@@ -491,7 +563,9 @@ impl TerminalView {
         self.shared.config().link.url
     }
 
-    pub(super) fn mouse_up(&mut self, event: &MouseUpEvent, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+    /// A button went up anywhere in the window. The deck tells a hidden view, which has no listener: there it only ends
+    /// the press, for the selection and for the program.
+    pub(crate) fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         let Some(index) = button_index(event.button) else {
             return;
         };
@@ -500,9 +574,10 @@ impl TerminalView {
             return;
         }
         let reported = std::mem::take(&mut self.pointer.reported[index]);
+        let bounds = self.pointer.bounds;
         let position = self.surface_position(event.position, bounds);
-        self.pointer.last = Some(position);
-        self.pointer.mods = mods(&event.modifiers);
+        self.pointer.last = Some(event.position);
+        self.hold(event.modifiers, cx);
         let Some(pane) = self.live_pane() else {
             return;
         };
@@ -518,20 +593,36 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// The left button released: update the gesture, copy the selection, and open a live link after a click.
+    /// The left button released: update the gesture. On a shown view, copy the selection, and after a click open a live
+    /// link or else move the shell's cursor.
     fn left_release(&mut self, pane: &Pane, (x, y): (f32, f32), cx: &mut Context<Self>) {
         let released = pane.gesture(GestureEvent::Release { x, y });
         self.pointer.autoscroll = None;
-        // the selection is copied once the drag ends, not on every move (Ghostty)
-        self.shared.copy_on_select();
-        let dragged = released.is_ok_and(|gesture| gesture.dragged);
-        let Some(link) = self.pointer.link.clone().filter(|_| !dragged) else {
-            return;
-        };
-        let at = pane.cell_at(x, y);
-        if !u16::try_from(at.y).is_ok_and(|row| link.covers(at.x, row)) {
+        if !self.shown {
             return;
         }
+        // the selection is copied once the drag ends, not on every move (Ghostty)
+        self.shared.copy_on_select();
+        if released.is_ok_and(|gesture| gesture.dragged) || self.open_link_at(pane, (x, y), cx) {
+            return;
+        }
+        // Ghostty's frontends drop the whole click that gives a terminal the keyboard; here only this part of it
+        if self.shared.config().click_to_move
+            && !self.shared.is_readonly()
+            && self.pointer.had_focus
+            && let Err(err) = pane.prompt_click(x, y)
+        {
+            tracing::warn!(target: "ngterm::surface", %err, "the click at the prompt failed");
+        }
+    }
+
+    /// Opens the live link at a surface position; whether there is one.
+    fn open_link_at(&self, pane: &Pane, (x, y): (f32, f32), cx: &mut Context<Self>) -> bool {
+        let at = pane.cell_at(x, y);
+        let covers = |link: &Link| u16::try_from(at.y).is_ok_and(|row| link.covers(at.x, row));
+        let Some(link) = self.pointer.link.clone().filter(covers) else {
+            return false;
+        };
         let intent = self.click_intent(pane, self.pointer.mods, cx);
         self.terminal.update(cx, |_, cx| {
             cx.emit(TerminalEvent::OpenUrl {
@@ -540,6 +631,7 @@ impl TerminalView {
                 kind: link.kind,
             });
         });
+        true
     }
 
     /// The pointer moved anywhere in the window; `hovered`: over this view's grid, not under anything drawn on top.
@@ -555,8 +647,8 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         let position = self.surface_position(event.position, bounds);
-        self.pointer.last = Some(position);
-        self.pointer.mods = mods(&event.modifiers);
+        self.pointer.last = Some(event.position);
+        self.hold(event.modifiers, cx);
         self.pointer.over = hovered && bounds.contains(&event.position);
         self.follow_focus(hovered, event.pressed_button.is_none(), window, cx);
         let Some(pane) = self.live_pane() else {
@@ -621,9 +713,9 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// Ghostty's block selection: Ctrl (or Super) and Alt held.
+    /// Whether the keys held now make a drag select a block.
     fn rectangle(&self) -> bool {
-        self.pointer.mods.intersects(Mods::CTRL | Mods::SUPER) && self.pointer.mods.contains(Mods::ALT)
+        selects_block(self.pointer.mods, cfg!(target_os = "macos"))
     }
 
     /// Ticks the gesture every 15 ms while it asks for autoscroll.
@@ -642,10 +734,11 @@ impl TerminalView {
 
     /// One autoscroll step; whether to go on.
     fn autoscroll_tick(&mut self, cx: &mut Context<Self>) -> bool {
-        let (Some(pane), Some((x, y))) = (self.live_pane(), self.pointer.last) else {
+        let (Some(pane), Some(last)) = (self.live_pane(), self.pointer.last) else {
             self.pointer.autoscroll = None;
             return false;
         };
+        let (x, y) = self.surface_position(last, self.pointer.bounds);
         let rectangle = self.rectangle();
         let going = pane
             .gesture(GestureEvent::Tick { x, y, rectangle })
@@ -701,18 +794,18 @@ impl TerminalView {
     /// the underline and the label show the new text (Ghostty finds the link cells in each frame it renders). This runs
     /// outside the draw, which never waits on the terminal's lock.
     pub(super) fn link_follows_output(&mut self, cx: &mut Context<Self>) {
-        let Some(position) = self.pointer.last.filter(|_| self.pointer.over) else {
+        if !self.pointer.over {
             return;
-        };
+        }
         let Some(pane) = self.live_pane() else {
             return;
         };
         self.pointer.link_key = None;
-        self.refresh_link(&pane, Some(position), cx);
+        self.refresh_link(&pane, self.resting(), cx);
     }
 
-    /// The pointer left the window: the hovered link goes (Ghostty's cursor position off the surface), and a modifier
-    /// pressed outside brings none back; a drag the view began keeps its last position.
+    /// The pointer left the window, or moved while the view was hidden: the hovered link goes (Ghostty's cursor position
+    /// off the surface), and a modifier pressed later brings none back; a drag the view began keeps its last position.
     pub(crate) fn pointer_left(&mut self, cx: &mut Context<Self>) {
         if !self.pointer.held.iter().any(|held| *held) {
             self.pointer.last = None;
@@ -723,15 +816,23 @@ impl TerminalView {
         }
     }
 
-    /// The modifiers changed under a resting pointer: links over this view's grid may come alive or go. The focused
-    /// view hears of it itself; the deck tells the others ([`crate::deck::Deck::modifiers_changed`]).
+    /// The modifiers changed under a resting pointer: its shape follows them, and links over this view's grid may come
+    /// alive or go. The focused view hears of it itself; the deck tells the others
+    /// ([`crate::deck::Deck::modifiers_changed`]).
     pub fn modifiers_changed(&mut self, modifiers: gpui_kit::Modifiers, cx: &mut Context<Self>) {
-        self.pointer.mods = mods(&modifiers);
+        self.hold(modifiers, cx);
         let Some(pane) = self.live_pane() else {
             return;
         };
-        let position = self.pointer.last.filter(|_| self.pointer.over);
-        self.refresh_link(&pane, position, cx);
+        self.refresh_link(&pane, self.resting(), cx);
+    }
+
+    /// The window lost the keyboard, so no release of a held key reaches it. A drag keeps its keys: its own events tell
+    /// of them.
+    pub(super) fn keyboard_lost(&mut self, cx: &mut Context<Self>) {
+        if !self.pointer.held.contains(&true) {
+            self.modifiers_changed(gpui_kit::Modifiers::default(), cx);
+        }
     }
 
     pub(super) fn scroll_wheel(&mut self, event: &ScrollEvent, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {

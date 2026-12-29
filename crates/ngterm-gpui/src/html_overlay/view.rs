@@ -374,8 +374,14 @@ impl PageView {
         }
     }
 
-    /// The user picked row `index` of the popup.
+    /// The user picked row `index` of the popup. The popup of a page that hid is still hit until the next frame, and
+    /// closes unanswered.
     pub(super) fn pick(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.page.on_screen() {
+            self.close_menu();
+            cx.notify();
+            return;
+        }
         let Some(menu) = self.menu.take() else { return };
         match menu {
             Menu::Options { token, .. } => {
@@ -610,7 +616,7 @@ impl PageView {
     /// A press on the panel over the page gives the page the keyboard as one on its content does, and the document gets
     /// no press. It runs before the error text's own press, which then keeps the keyboard for its selection.
     fn cover_pressed(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.released {
+        if self.released || !self.page.on_screen() {
             return;
         }
         window.focus(&self.focus, cx);

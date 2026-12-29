@@ -43,9 +43,10 @@ use uuid::Uuid;
 
 use crate::deck::Deck;
 use crate::hud::HudContext;
+use crate::inert::Inert;
 use crate::split::{PanePlan, Slot};
 use crate::state::{AppState, Poster, post};
-use crate::terminal::{KeyHold, Shared, Terminal, TerminalEvent, TerminalSpec, TerminalView, ViewRole};
+use crate::terminal::{KeyHold, Shared, Terminal, TerminalEvent, TerminalSpec, TerminalView};
 
 /// A floating program is a window hovering over the session: a wide radius and a shadow carry the separation and a
 /// faint border edges it (upstream's `floatingCornerRadius`, `floatingBorderOpacity`, `floatingShadowRadius`).
@@ -183,6 +184,12 @@ impl OverlayPage {
         self.generation
     }
 
+    /// The deck's focus key for it.
+    #[must_use]
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
     /// Whether it shows.
     #[must_use]
     pub fn is_shown(&self) -> bool {
@@ -213,6 +220,13 @@ impl OverlayLayer {
     #[must_use]
     pub fn program(&self) -> Option<&OverlayTerminal> {
         self.program.as_ref()
+    }
+
+    /// The deck's focus key of the program, a terminal or a page.
+    #[must_use]
+    pub fn program_key(&self) -> Option<&str> {
+        let terminal = self.program.as_ref().map(OverlayTerminal::key);
+        terminal.or_else(|| self.program_page.as_ref().map(OverlayPage::key))
     }
 
     /// Where the program shows; `None` while it does not.
@@ -685,11 +699,7 @@ fn spawn(
         pane: pane.is_some(),
     }));
     shared.set_paste_sink(crate::pane::paste_sink(&env.poster, id));
-    let view = cx.new(|cx| {
-        let mut view = TerminalView::new(&terminal, ViewRole::Owner, cx);
-        view.set_shown(false, cx);
-        view
-    });
+    let view = crate::deck::owner_view(&terminal, mount.window, cx);
     let route = Route {
         poster: env.poster.clone(),
         session: id,
@@ -817,7 +827,7 @@ fn post_exit(poster: &Poster, session: Uuid, generation: u64, pane: Option<Overl
 /// The program panel's element: the terminal, chromeless while it covers the page, rounded, edged and shadowed while
 /// it floats; drawn only while it shows.
 #[must_use]
-pub fn program_element(layer: &OverlayLayer) -> Option<impl IntoElement> {
+pub fn program_element(layer: &OverlayLayer) -> Option<Inert> {
     let content: gpui_kit::AnyElement = match (&layer.program, &layer.program_page) {
         (Some(program), _) => program.view.clone().into_any_element(),
         (None, Some(page)) => page.element.clone().into_any_element(),
@@ -860,14 +870,14 @@ pub fn program_element(layer: &OverlayLayer) -> Option<impl IntoElement> {
 
 /// A pane overlay's element: its terminal, drawn only while it shows.
 #[must_use]
-pub fn pane_element(overlay: &OverlayTerminal, cx: &gpui_kit::App) -> impl IntoElement {
+pub fn pane_element(overlay: &OverlayTerminal, cx: &gpui_kit::App) -> Inert {
     let shown = overlay.view.read(cx).is_shown();
     crate::inert::hide(div().size_full().child(overlay.view.clone()), !shown)
 }
 
 /// A pane page's element, drawn only while it shows.
 #[must_use]
-pub fn pane_page_element(page: &OverlayPage) -> impl IntoElement {
+pub fn pane_page_element(page: &OverlayPage) -> Inert {
     crate::inert::hide(div().size_full().child(page.element.clone()), !page.shown)
 }
 

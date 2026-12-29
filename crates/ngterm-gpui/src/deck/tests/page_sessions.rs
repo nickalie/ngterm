@@ -12,14 +12,14 @@ use super::overlay::overlay_harness;
 use super::*;
 
 /// The recording engine and the page host on `h`'s core.
-fn page_host(h: &mut Harness<'_>) {
+pub(super) fn page_host(h: &mut Harness<'_>) {
     let _web = crate::html_overlay::testing::install();
     let poster = h.state.poster().clone();
     crate::html_overlay::install(&mut h.state.core, h.state_dir.path().to_path_buf(), poster);
 }
 
 /// A selected page session after `anchor` showing a chromeless loopback page, which has no strip: its row and page.
-fn chromeless_page_session(h: &mut Harness<'_>, anchor: Uuid) -> (Uuid, Uuid) {
+pub(super) fn chromeless_page_session(h: &mut Harness<'_>, anchor: Uuid) -> (Uuid, Uuid) {
     let args = Args {
         url: Some("http://127.0.0.1:2/".to_owned()),
         chromeless: Some(true),

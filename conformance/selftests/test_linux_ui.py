@@ -1,5 +1,6 @@
 """Private X11/a11y lifecycle and launch selection, without GI or an X server."""
 import os
+import struct
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,7 +52,8 @@ def test_x11_env_allows_only_owned_display_and_bus(ui_run, tmp_path):
     assert 'WAYLAND_DISPLAY' not in env
     assert env['GDK_BACKEND'] == 'x11'
     assert env['GSETTINGS_BACKEND'] == 'memory'
-    for key, value in [('DISPLAY', ':0'), ('AT_SPI_BUS_ADDRESS', 'unix:path=/foreign'), ('GDK_BACKEND', 'wayland'), ('WAYLAND_DISPLAY', 'other'), ('XAUTHORITY', '/foreign')]:
+    for key, value in [('DISPLAY', ':0'), ('AT_SPI_BUS_ADDRESS', 'unix:path=/foreign'), ('GDK_BACKEND', 'wayland'), ('WAYLAND_DISPLAY', 'other'), ('XAUTHORITY', '/foreign'),
+                       ('XCURSOR_PATH', '/usr/share/icons'), ('XCURSOR_THEME', 'Adwaita')]:
         with pytest.raises(base.LaunchRefused):
             base.check_launch_env({**env, key: value}, root, True, True, True, base.RUST_PREFIX, ui=context)
     with pytest.raises(base.LaunchRefused, match='root'):
@@ -129,6 +131,36 @@ def test_ui_instances_have_distinct_displays_and_keep_them_on_relaunch(ui_run, f
     assert process.poll() is not None and bus.poll() is not None
     assert context.status.poll() is not None
     assert not first.root.exists() and not second.root.exists()
+
+
+def _xcursor_image(data):
+    """The one image of an Xcursor file as (width, height, pixels), read as Xcursor(3) gives the format."""
+    magic, header, _version, entries = struct.unpack_from('<4s3I', data)
+    assert (magic, header, entries) == (b'Xcur', 16, 1)
+    kind, size, position = struct.unpack_from('<3I', data, header)
+    chunk, chunk_kind, chunk_size, version, width, height, xhot, yhot, _delay = struct.unpack_from('<9I', data, position)
+    assert (chunk, chunk_kind, chunk_size, version) == (36, kind, size, 1) and kind == 0xFFFD0002
+    assert xhot < width and yhot < height
+    pixels = data[position + chunk:]
+    assert len(pixels) == width * height * 4
+    return width, height, pixels
+
+
+def test_a_ui_instance_has_a_cursor_theme_with_an_image_for_each_shape(ui_run, fake_xvfb, fake_bin, roots, monkeypatch):
+    monkeypatch.setenv('XCURSOR_PATH', '/home/user/.icons')
+    monkeypatch.setenv('XCURSOR_THEME', 'Adwaita')
+    adapter = RustAdapter(fake_bin)
+    instance = adapter.launch(ui=ui_run)
+    try:
+        themes = Path(instance.env['XCURSOR_PATH'])
+        assert themes.is_relative_to(instance.root)
+        cursors = themes / instance.env['XCURSOR_THEME'] / 'cursors'
+        shapes = ['left_ptr', 'text', 'crosshair', 'ew-resize', 'pointer']
+        images = {_xcursor_image((cursors / shape).read_bytes()) for shape in shapes}
+        assert len(images) == len(shapes)
+        assert all(any(pixels) for _, _, pixels in images), 'an empty image reads as a hidden pointer'
+    finally:
+        adapter.stop(instance)
 
 
 def test_xvfb_failure_reaps_bus_and_root(ui_run, fake_bin, roots, monkeypatch):

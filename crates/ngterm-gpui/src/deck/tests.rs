@@ -28,7 +28,7 @@ use ngterm_term::{Launch, Pane, PaneCommand, PaneConfig};
 
 use super::*;
 use crate::pane::tests::{idle_command, three_sessions};
-use crate::terminal::Spawn;
+use crate::terminal::{QuitAtEnd, Spawn};
 
 const DEADLINE: Duration = Duration::from_secs(20);
 /// How long [`Harness::quiet`] waits with nothing posted.
@@ -186,6 +186,7 @@ struct Harness<'a> {
     launches: Arc<Mutex<Vec<Launch>>>,
     state_dir: tempfile::TempDir,
     cx: &'a mut VisualTestContext,
+    _end: QuitAtEnd,
 }
 
 fn core_of(library: WindowLibrary) -> Core {
@@ -238,6 +239,7 @@ fn harness_with(
             config_with: Rc::new(config_with),
         },
     ));
+    let end = QuitAtEnd(cx.clone());
     let (deck, cx) = cx.add_window_view(|_, _| Deck::new(window, env));
     cx.simulate_scale_factor_change(1.0);
     cx.simulate_resize(size(px(803.), px(600.)));
@@ -253,6 +255,7 @@ fn harness_with(
         launches,
         state_dir,
         cx,
+        _end: end,
     }
 }
 
@@ -2400,13 +2403,10 @@ fn a_hud_panel_mounts_passive_is_replaced_and_goes_with_the_slot(cx: &mut TestAp
     assert_eq!(hud_generation(&mut h, session), None, "a close drops it");
 }
 
-#[gpui_kit::test]
-fn the_platform_link_modifier_opens_a_hud_link_and_a_plain_click_reaches_the_pane(cx: &mut TestAppContext) {
-    let (library, window, ids) = three_sessions();
-    let mut h = harness(cx, core_of(library), window);
-    let session = ids[0];
-    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
-    install_hud(&mut h);
+/// Opens a HUD with a link over the pane of `session`, which is shown: a place on the link.
+#[expect(clippy::cast_possible_truncation, reason = "test coordinates")]
+fn hud_link(h: &mut Harness<'_>, session: Uuid) -> gpui_kit::Point<Pixels> {
+    install_hud(h);
     h.dispatch(Command::Session(SessionCmd::HudOpen), session, |args| {
         // wide enough for the link on one row
         args.message = Some("a panel as wide as this line of text, for its link".to_owned());
@@ -2439,11 +2439,19 @@ fn the_platform_link_modifier_opens_a_hud_link_and_a_plain_click_reaches_the_pan
     });
     let rect = placement.style.panel_frame(area);
     let (cell_x, cell_y) = terminal.read_with(h.cx, |terminal, _| terminal.shared().cell_size());
-    #[expect(clippy::cast_possible_truncation, reason = "test coordinates")]
-    let at = gpui_kit::point(
+    gpui_kit::point(
         px((f64::from(rect.x) + 8.0 + 5.5 * cell_x) as f32),
         px((f64::from(rect.y) + 6.0 + 0.75 * cell_y) as f32),
-    );
+    )
+}
+
+#[gpui_kit::test]
+fn the_platform_link_modifier_opens_a_hud_link_and_a_plain_click_reaches_the_pane(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    let at = hud_link(&mut h, session);
     h.cx.simulate_click(
         at,
         gpui_kit::Modifiers {
@@ -2547,6 +2555,7 @@ mod ask_form;
 #[cfg(unix)]
 mod color_scheme;
 mod dashboard;
+mod last_frame;
 mod overlay;
 mod overlay_visibility;
 #[cfg(all(feature = "html", target_os = "linux"))]
@@ -2715,6 +2724,258 @@ fn an_unfocused_panes_label_goes_with_the_modifier_or_under_the_hud_pointer(cx: 
         view.read_with(h.cx, |view, _| view.link_target().is_none()),
         "a modifier pressed after the pointer left the window lights no link"
     );
+}
+
+/// A hidden page hears of no key: shown again, its pointer has the shape of the keys held then.
+#[gpui_kit::test]
+fn a_page_shown_again_shapes_its_pointer_by_the_keys_held_now(cx: &mut TestAppContext) {
+    use gpui_kit::{CursorStyle, Modifiers};
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    h.until("every pane to start", |h| {
+        ids.iter().all(|id| h.realized(*id, StatusPane::Left))
+    });
+    let token = h.token(ids[0], StatusPane::Left);
+    let view = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(ids[0], &token).unwrap().view.clone());
+    let shape = |h: &Harness<'_>| view.read_with(h.cx, |view, _| view.pointer_style());
+    let show = |h: &mut Harness<'_>, id: Uuid| {
+        h.store().select_session(Some(id));
+        h.turn();
+    };
+    let block = Modifiers {
+        control: !cfg!(target_os = "macos"),
+        alt: true,
+        ..Modifiers::default()
+    };
+
+    h.cx.simulate_modifiers_change(block);
+    assert_eq!(shape(&h), CursorStyle::Crosshair);
+    show(&mut h, ids[1]);
+    h.cx.simulate_modifiers_change(Modifiers::default());
+    show(&mut h, ids[0]);
+    assert_eq!(shape(&h), CursorStyle::IBeam, "the keys went up over another page");
+
+    show(&mut h, ids[1]);
+    h.cx.simulate_modifiers_change(block);
+    show(&mut h, ids[0]);
+    assert_eq!(shape(&h), CursorStyle::Crosshair, "the keys are down");
+
+    show(&mut h, ids[1]);
+    h.cx.deactivate_window();
+    // Wayland and X11 still give the keys of the last event
+    h.cx.update(|window, _| window.set_modifiers(block));
+    show(&mut h, ids[0]);
+    assert_eq!(shape(&h), CursorStyle::IBeam, "an inactive window hears of no release");
+}
+
+/// A hidden terminal hears of no move: shown again while the link modifier is down, it lights the link of its old pointer
+/// position only if the pointer still rests there.
+#[gpui_kit::test]
+fn a_terminal_shown_again_lights_no_link_that_the_pointer_left(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, point};
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    h.until("every pane to start", |h| {
+        ids.iter().all(|id| h.realized(*id, StatusPane::Left))
+    });
+    let token = h.token(ids[0], StatusPane::Left);
+    let view = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(ids[0], &token).unwrap().view.clone());
+    let shared = h.shared(ids[0], &token);
+    print_link(&mut h, &view, &shared, "https://example.com/0123456789");
+    let held = Modifiers {
+        platform: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    };
+    let lit = |h: &Harness<'_>| view.read_with(h.cx, |view, _| view.link_target().is_some());
+    for scratch in [false, true] {
+        let hide = |h: &mut Harness<'_>, hidden: bool| {
+            if scratch {
+                h.dispatch(Command::Session(SessionCmd::Scratch), ids[0], |_| {});
+            } else {
+                h.store().select_session(Some(ids[usize::from(hidden)]));
+            }
+            h.turn();
+        };
+        hover_first_link(&mut h, &view, &shared);
+        assert!(lit(&h), "scratch {scratch}");
+        hide(&mut h, true);
+        hide(&mut h, false);
+        assert!(lit(&h), "scratch {scratch}: the pointer did not move");
+        // X11 rounds the position it gives after a resize or an activation
+        h.cx.update(gpui_kit::Window::bounds_changed);
+        let deck = h.deck.clone();
+        for modifiers in [Modifiers::default(), held] {
+            h.cx.update(|window, cx| deck.update(cx, |deck, cx| deck.modifiers_changed(modifiers, window, cx)));
+        }
+        assert!(lit(&h), "scratch {scratch}: only the window changed");
+
+        hide(&mut h, true);
+        h.cx.simulate_mouse_move(point(px(400.), px(300.)), None, held);
+        hide(&mut h, false);
+        assert!(!lit(&h), "scratch {scratch}: the pointer is on no link");
+    }
+}
+
+/// A terminal that hides during a drag still hears the button go up: shown again, the pointer drags no selection.
+#[gpui_kit::test]
+fn a_button_released_over_another_page_ends_the_drag(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    h.until("every pane to start", |h| {
+        ids.iter().all(|id| h.realized(*id, StatusPane::Left))
+    });
+    let token = h.token(ids[0], StatusPane::Left);
+    let view = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(ids[0], &token).unwrap().view.clone());
+    let shared = h.shared(ids[0], &token);
+    print_link(&mut h, &view, &shared, "https://example.com/0123456789");
+    let at = |x: f32| point(px(x), px(10.));
+    let selected = || shared.pane().unwrap().selection();
+    let show = |h: &mut Harness<'_>, id: Uuid| {
+        h.store().select_session(Some(id));
+        h.turn();
+    };
+
+    h.cx.simulate_mouse_down(at(3.), MouseButton::Left, Modifiers::default());
+    h.cx.simulate_mouse_move(at(60.), Some(MouseButton::Left), Modifiers::default());
+    let dragged = selected();
+    assert!(dragged.is_some());
+    show(&mut h, ids[1]);
+    h.cx.simulate_mouse_up(at(60.), MouseButton::Left, Modifiers::default());
+    show(&mut h, ids[0]);
+    h.cx.simulate_mouse_move(at(150.), None, Modifiers::default());
+    assert_eq!(selected(), dragged);
+}
+
+/// A click is a press and a release on a link that shows: a release over another page opens nothing.
+#[gpui_kit::test]
+fn a_release_over_another_page_opens_no_link_of_the_hidden_one(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    h.until("every pane to start", |h| {
+        ids.iter().all(|id| h.realized(*id, StatusPane::Left))
+    });
+    let token = h.token(ids[0], StatusPane::Left);
+    let (view, terminal) = h.deck.read_with(h.cx, |deck, _| {
+        let pane = deck.terminal(ids[0], &token).unwrap();
+        (pane.view.clone(), pane.terminal.clone())
+    });
+    let shared = h.shared(ids[0], &token);
+    print_link(&mut h, &view, &shared, "https://example.com/0123456789");
+    let opened = Rc::new(std::cell::Cell::new(0));
+    let count = Rc::clone(&opened);
+    h.cx.update(|_, cx| {
+        cx.subscribe(&terminal, move |_, event, _| {
+            if matches!(event, crate::terminal::TerminalEvent::OpenUrl { .. }) {
+                count.set(count.get() + 1);
+            }
+        })
+        .detach();
+    });
+    let held = Modifiers {
+        platform: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    };
+    for (over, opens) in [(ids[1], 0), (ids[0], 1)] {
+        hover_first_link(&mut h, &view, &shared);
+        let at = h.cx.update(|window, _| window.mouse_position());
+        h.cx.simulate_mouse_down(at, MouseButton::Left, held);
+        h.store().select_session(Some(over));
+        h.turn();
+        h.cx.simulate_mouse_up(at, MouseButton::Left, held);
+        assert_eq!(opened.get(), opens);
+        h.store().select_session(Some(ids[0]));
+        h.turn();
+    }
+}
+
+/// The keys of a block selection, which make the pointer a crosshair.
+fn block_keys() -> gpui_kit::Modifiers {
+    gpui_kit::Modifiers {
+        control: !cfg!(target_os = "macos"),
+        alt: true,
+        ..gpui_kit::Modifiers::default()
+    }
+}
+
+/// A new terminal heard of no key: it opens under a resting pointer with the shape of the keys held then, also while the
+/// sidebar's search keeps the keyboard.
+#[gpui_kit::test]
+fn a_scratch_that_opens_shapes_its_pointer_by_the_keys_held_now(cx: &mut TestAppContext) {
+    use gpui_kit::CursorStyle;
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    let search = focus_elsewhere(&mut h);
+    h.deck
+        .update(h.cx, |deck, _| deck.set_fields(search.clone(), search.clone()));
+    h.cx.simulate_modifiers_change(block_keys());
+    h.dispatch(Command::Session(SessionCmd::Scratch), session, |_| {});
+    h.until("the scratch to start", |h| h.realized(session, StatusPane::Scratch));
+    let shape = |h: &mut Harness<'_>, session: Uuid, pane: StatusPane| {
+        let token = h.token(session, pane);
+        assert!(h.shown(session, &token) && !h.focused(session, &token));
+        h.deck.read_with(h.cx, |deck, cx| {
+            deck.terminal(session, &token).unwrap().view.read(cx).pointer_style()
+        })
+    };
+    assert_eq!(shape(&mut h, session, StatusPane::Scratch), CursorStyle::Crosshair);
+
+    h.store().select_session(Some(ids[1]));
+    h.turn();
+    h.cx.deactivate_window();
+    // Wayland and X11 still give the keys of the last event
+    h.cx.update(|window, _| window.set_modifiers(block_keys()));
+    h.dispatch(Command::Session(SessionCmd::Scratch), ids[1], |_| {});
+    h.until("the scratch to start", |h| h.realized(ids[1], StatusPane::Scratch));
+    assert_eq!(
+        shape(&mut h, ids[1], StatusPane::Scratch),
+        CursorStyle::IBeam,
+        "an inactive window hears of no release"
+    );
+}
+
+/// A pane that moves under a resting pointer has another cell there, so its link goes, and comes back with the pane.
+#[gpui_kit::test]
+fn a_pane_that_moves_under_the_pointer_lights_only_the_link_there_now(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.until("the primary to start", |h| h.realized(session, StatusPane::Left));
+    h.dispatch(Command::Session(SessionCmd::Split), session, |_| {});
+    h.until("the split pane to start", |h| h.realized(session, StatusPane::Right));
+    let token = h.token(session, StatusPane::Right);
+    h.until("the even split", |h| h.cols(session, &token) == 39);
+    let view = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(session, &token).unwrap().view.clone());
+    let shared = h.shared(session, &token);
+    print_link(&mut h, &view, &shared, "https://e.test");
+    let held = Modifiers {
+        platform: cfg!(target_os = "macos"),
+        control: !cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    };
+    let lit = |h: &Harness<'_>| view.read_with(h.cx, |view, _| view.link_target().is_some());
+
+    h.cx.simulate_mouse_move(point(px(430.), px(10.)), None, held);
+    assert!(lit(&h));
+    for (ratio, cols, live) in [(0.25, 59, false), (0.5, 39, true)] {
+        h.state.set_split_ratio(session, ratio);
+        h.until("the moved divider", |h| h.cols(session, &token) == cols);
+        assert_eq!(lit(&h), live, "ratio {ratio}");
+    }
 }
 
 #[test]
