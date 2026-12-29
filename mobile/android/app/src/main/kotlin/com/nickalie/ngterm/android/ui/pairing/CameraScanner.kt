@@ -25,17 +25,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.Observer
+import androidx.lifecycle.asFlow
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.CompletableDeferred
+import androidx.lifecycle.flowWithLifecycle
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.runningFold
+import kotlinx.coroutines.flow.transformLatest
 
 // a code holds a key and several fingerprints, so its modules are small in the picture
 private val AnalysisSize = Size(1280, 960)
+
+// how long CameraX may take to get past a trouble before the user hears of it
+internal const val RECOVERY_MS = 5_000L
 
 /**
  * The camera's picture, handing [onCode] the text of each QR code in it while the screen shows. [onUnavailable] hears
@@ -99,29 +110,39 @@ private suspend fun scan(
     val camera = if (provider.hasCamera(back)) back else CameraSelector.DEFAULT_FRONT_CAMERA
     try {
         val bound = provider.bindToLifecycle(owner, camera, preview, analysis)
-        bound.cameraInfo.cameraState.awaitRefusal()
+        bound.cameraInfo.cameraState
+            .asFlow()
+            .awaitRefusal(owner.lifecycle)
     } finally {
         analysis.clearAnalyzer()
         provider.unbind(preview, analysis)
     }
 }
 
-// CameraX opens the camera after the bind and says only here that another app has it or a policy forbids it. It gets
-// past the one error left out by itself. Called on the main thread
-internal suspend fun LiveData<CameraState>.awaitRefusal() {
-    val refused = CompletableDeferred<Unit>()
-    val observer =
-        Observer<CameraState> { state ->
-            val code = state.error?.code
-            if (code != null && code != CameraState.ERROR_OTHER_RECOVERABLE_ERROR) refused.complete(Unit)
-        }
-    observeForever(observer)
-    try {
-        refused.await()
-    } finally {
-        removeObserver(observer)
-    }
+// how the camera's opening goes: a passing trouble lasts until the camera is open
+private enum class Opening { Well, Troubled, Refused }
+
+/**
+ * Waits until these states of the camera say that it can't be opened: at once for an error that CameraX gives up on,
+ * and after [RECOVERY_MS] for one that it tries to get past by itself, as when another app has the camera. Only the
+ * time that [lifecycle] is started counts, since CameraX lets the camera go outside of it.
+ */
+internal suspend fun Flow<CameraState>.awaitRefusal(lifecycle: Lifecycle) {
+    refusals().flowWithLifecycle(lifecycle).firstOrNull() ?: awaitCancellation()
 }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun Flow<CameraState>.refusals(): Flow<Unit> =
+    runningFold(Opening.Well) { before, state ->
+        when (state.error?.type) {
+            CameraState.ErrorType.CRITICAL -> Opening.Refused
+            CameraState.ErrorType.RECOVERABLE -> Opening.Troubled
+            null -> if (state.type == CameraState.Type.OPEN) Opening.Well else before
+        }
+    }.distinctUntilChanged().transformLatest { opening ->
+        if (opening == Opening.Troubled) delay(RECOVERY_MS)
+        if (opening != Opening.Well) emit(Unit)
+    }
 
 // the picture's first plane is its luminance
 internal fun readCode(image: ImageProxy): String? {
