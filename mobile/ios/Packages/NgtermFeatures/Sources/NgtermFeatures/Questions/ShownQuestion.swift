@@ -1,8 +1,8 @@
 import NgtermCore
 
 /// A question an agent's session holds, open in the app: whose it is, the question, what the user typed or picked, and
-/// where its answer stands (mobile/android's `OpenQuestion`).
-public struct OpenQuestion: Hashable, Sendable, Identifiable {
+/// where its answer stands (mobile/android's `ShownQuestion`).
+public struct ShownQuestion: Hashable, Sendable, Identifiable {
     /// The session that holds it.
     public let key: SessionKey
     /// The session's name.
