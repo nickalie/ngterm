@@ -374,6 +374,22 @@ fn an_image_over_the_limit_shows_nothing_and_the_program_learns_it() {
     assert!(fixture.paint().kitty.images.is_empty());
 }
 
+impl Pane {
+    /// A frame that shows the terminal now. A stale paint draws the previous frame while the IO thread holds a lock,
+    /// and the frontend asks for another one at once.
+    pub(crate) fn fresh_frame(&self) -> Arc<crate::Frame> {
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            let snapshot = self.frame();
+            if !snapshot.stale {
+                return snapshot.frame;
+            }
+            assert!(Instant::now() < deadline, "every paint stayed stale");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
 struct Fixture {
     pane: Pane,
     feed: StreamFeed,
@@ -421,18 +437,8 @@ impl Fixture {
         }
     }
 
-    /// A frame that shows the terminal now. A stale paint draws the previous frame while the IO thread holds a lock,
-    /// and the frontend asks for another one at once.
     fn paint(&self) -> Arc<crate::Frame> {
-        let deadline = Instant::now() + DEADLINE;
-        loop {
-            let snapshot = self.pane.frame();
-            if !snapshot.stale {
-                return snapshot.frame;
-            }
-            assert!(Instant::now() < deadline, "every paint stayed stale");
-            std::thread::sleep(Duration::from_millis(1));
-        }
+        self.pane.fresh_frame()
     }
 
     fn screen_until(&self, want: &str) {
