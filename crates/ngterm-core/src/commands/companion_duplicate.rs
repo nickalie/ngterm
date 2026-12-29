@@ -26,6 +26,7 @@ use crate::error::ControlError;
 use crate::live::daemon_name;
 use crate::model::{CompanionCopy, OverlayPane, PaneCopy, Session, SessionContent, StatusPane};
 use crate::pane_env::uuid_string;
+use crate::paths::can_start_in;
 use crate::persist::RestoreMode;
 use crate::restart_replay::{self, Observation};
 use crate::restore::capture::ForegroundReader;
@@ -178,7 +179,7 @@ impl Core {
             is_daemon_leader: leader == Some(pid),
             working_directory: table
                 .working_directory(pid)
-                .filter(|directory| Path::new(directory).is_dir()),
+                .filter(|directory| can_start_in(Path::new(directory))),
             executable_path: table.executable_path(pid),
             search_path: table.search_path(pid),
         }

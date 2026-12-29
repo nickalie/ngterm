@@ -160,7 +160,7 @@ fn reset_restart_child() {
             host: Host::new(&config, None, None, None),
             config,
             grid: (80, 24),
-            hostname: "box".into(),
+            hostname: || Some("box".into()),
         },
         Arc::new(|_, _| {}),
     );
@@ -201,7 +201,7 @@ fn process_completions_return_to_the_main_loop_and_settle_their_core_changes() {
             host: Host::new(&config, None, None, None),
             config,
             grid: (80, 24),
-            hostname: "box".into(),
+            hostname: || Some("box".into()),
         },
         Arc::new(|_, _| {}),
     );

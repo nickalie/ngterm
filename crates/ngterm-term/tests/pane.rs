@@ -78,6 +78,30 @@ fn osc_sequences_and_bel_become_events_in_stream_order() {
     );
 }
 
+/// Ghostty's RIS ends the progress report and tells the surface neither a title nor a directory.
+#[test]
+fn a_programs_reset_keeps_the_title_and_the_directory_that_the_app_was_told() {
+    let fixture = spawn(concat!(
+        "printf '\\033]2;kept\\007\\033]7;file://host/tmp/x\\033\\\\\\033]9;4;1;50\\007'; ",
+        "printf '\\033c\\007'"
+    ))
+    .unwrap();
+    let events: Vec<_> = wait_events(&fixture.pane, exited)
+        .into_iter()
+        .filter(|event| !matches!(event, PaneEvent::Exited(_) | PaneEvent::ProgramStatus(_)))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            PaneEvent::Title("kept".to_owned()),
+            PaneEvent::Pwd("file://host/tmp/x".to_owned()),
+            PaneEvent::Progress(Progress::Set(50)),
+            PaneEvent::Progress(Progress::Remove),
+            PaneEvent::Bell,
+        ]
+    );
+}
+
 /// 5,000 copies of one title, then a different one (upstream's #911 title flood).
 const TITLE_FLOOD: &str = "awk 'BEGIN { for (i = 0; i < 5000; i++) printf \"\\033]2;spam\\007\"; \
                            printf \"\\033]2;last\\007done\" }'; exec sleep 5";

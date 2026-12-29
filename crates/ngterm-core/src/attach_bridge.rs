@@ -1,5 +1,5 @@
-//! Private attach-bridge envelopes on designated attach panes: clipboard delegation, and the role reports of an attach
-//! from a Windows origin. The attach relay suppresses this
+//! Private attach-bridge envelopes on designated attach panes: clipboard delegation, a viewer's clear or reset,
+//! and the role reports of an attach from a Windows origin. The attach relay suppresses this
 //! reserved OSC on every program-output path before injecting its own envelopes. A viewer frames its envelopes to the
 //! origin as an APC instead once the origin says it reads one ([`Message::ApcInput`]); a viewer never reads an APC one.
 use crate::clipboard_wire::{ClipboardPaste, DelegatedReply, DelegatedRequest};
@@ -77,6 +77,20 @@ pub enum Message {
     /// The origin's attach client also reads the viewer's envelopes framed as an APC ([`APC_PREFIX`]). It follows the
     /// Hello; a viewer too old to know it drops it as an envelope it cannot decode, and keeps the OSC.
     ApcInput,
+    /// The origin's session server clears a session's terminal for all its viewers, on [`Message::Clear`]. It follows
+    /// the Hello; without it, a viewer clears its own terminal alone.
+    ClearsScreen,
+    /// From a viewer: clear the session's terminal, in order with the input.
+    Clear(Clear),
+}
+
+/// What a user clears in a session's terminal. The later one clears all that the earlier one does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Clear {
+    /// Ghostty's `clear_screen`: the scrollback, and the screen but for the cursor's row and those below it.
+    Screen,
+    /// Ghostty's `reset`: the whole state of the terminal.
+    Terminal,
 }
 impl Envelope {
     #[must_use]
