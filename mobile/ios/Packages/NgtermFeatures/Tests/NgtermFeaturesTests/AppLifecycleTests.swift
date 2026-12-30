@@ -84,10 +84,8 @@ internal struct AppLifecycleTests {
         #expect(methods() == ["suspend"], "signed in with nothing attached: nothing is left to keep")
     }
 
-    @Test("a pairing goes on through the grace, and one waiting for its sign-in keeps the app from suspending")
-    internal func pairing() async throws {
-        defer { test.remove() }
-        let life = lifecycle()
+    // a pairing under way as the app leaves the foreground: its end, and the gate that holds it
+    private func leavePairing(_ life: AppLifecycle) async -> (Task<PairingOutcome, any Error>, FakeGate<Void>) {
         let gate = test.core.hold("pair")
         let request = PairingRequest(
             machineId: "paired-1",
@@ -100,10 +98,23 @@ internal struct AppLifecycleTests {
         await gate.reached()
         life.lifecycle.sceneEntered(window)
         life.lifecycle.sceneLeft(window)
-        #expect(grace.isRunning)
+        return (pairing, gate)
+    }
+
+    private func askToSignIn() async {
         let asked = FakeSignIn.tailscale
         test.core.emit(.signInRequested(machineId: "paired-1", message: asked.message, url: asked.url))
         await test.settled()
+    }
+
+    @Test("a pairing goes on through the grace, and one waiting for its sign-in keeps the app from suspending")
+    internal func pairing() async throws {
+        defer { test.remove() }
+        test.core.pairingOutcomes["paired-1"] = .paired(machine: TestPairing.machine(id: "paired-1", keyId: "k1"))
+        let life = lifecycle()
+        let (pairing, gate) = await leavePairing(life)
+        #expect(grace.isRunning)
+        await askToSignIn()
         #expect(!grace.isRunning)
         #expect(methods().isEmpty)
         test.core.emit(.pairing(machineId: "paired-1", step: .waitingForHost))
@@ -111,7 +122,22 @@ internal struct AppLifecycleTests {
         #expect(grace.isRunning, "signed in: the pairing has its grace again")
         gate.open()
         _ = try await pairing.value
+        #expect(!life.lifecycle.isSuspended, "the connect of the new machine comes before a suspend")
         grace.runOut()
+        #expect(methods() == ["suspend"])
+    }
+
+    @Test("a pairing that fails in the background, though it waits for its sign-in, lets the app suspend")
+    internal func failedPairing() async throws {
+        defer { test.remove() }
+        test.core.pairingOutcomes["paired-1"] = .unreachable(reason: "no route")
+        let life = lifecycle()
+        let (pairing, gate) = await leavePairing(life)
+        await askToSignIn()
+        #expect(!life.lifecycle.isSuspended)
+        gate.open()
+        _ = try await pairing.value
+        #expect(life.lifecycle.isSuspended)
         #expect(methods() == ["suspend"])
     }
 

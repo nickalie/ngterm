@@ -10,8 +10,25 @@ extension Connections {
     /// - Throws: ``MobileError/Cancelled`` after ``cancelPairing(machineId:)``, or ``MobileError/Stopped``.
     public func pair(_ request: PairingRequest) async throws -> PairingOutcome {
         pairings[request.machineId] = .connecting
-        defer { endPairing(request.machineId) }
-        return try await core.pair(request: request)
+        var isPaired = false
+        defer {
+            endPairing(request.machineId)
+            if !isPaired {
+                for watcher in failedPairingWatchers {
+                    watcher()
+                }
+            }
+        }
+        let outcome = try await core.pair(request: request)
+        if case .paired = outcome {
+            isPaired = true
+        }
+        return outcome
+    }
+
+    /// Calls `watcher` after each pairing that ends with no machine, from now on.
+    internal func watchFailedPairings(_ watcher: @escaping @MainActor () -> Void) {
+        failedPairingWatchers.append(watcher)
     }
 
     /// Cancels the pairing that makes `machineId`, if it is under way.
