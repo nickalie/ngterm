@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, FocusHandle, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Role,
-    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled as _, Text, Window, canvas, div, px, svg,
+    SharedString, Stateful, StatefulInteractiveElement, Styled as _, Text, Window, canvas, div, px, svg,
 };
 use ngterm_core::chrome::Rgb;
 use ngterm_core::model::StatusShape;
@@ -24,7 +24,7 @@ use super::form::{Action, Control, GlyphSlot, Item, Picker, Section, SliderKey};
 use super::{Edits, PORT_FIELD, SettingsView, TITLE, Tab, keyboard};
 use crate::chrome::button::{Button, help_text};
 use crate::interface_glyph;
-use crate::modal::focus::FocusRing;
+use crate::modal::focus::{FocusRing, Panel};
 use crate::modal::{self, ButtonLook};
 
 /// A leading glyph's size in its slot (a sidebar mask keeps its own 16).
@@ -90,10 +90,11 @@ impl Look {
         self.ring.clone()
     }
 
-    /// This look for the controls that `scroll` holds, which scrolls to the one the keyboard moves to.
-    pub(super) fn scrolled_by(&self, scroll: &ScrollHandle, view: &SettingsView) -> Self {
+    /// This look for the controls that `panel` scrolls, which scrolls to the one the keyboard moves to.
+    pub(super) fn scrolled_by(&self, panel: &Panel, view: &SettingsView) -> Self {
+        let ring = self.ring.as_ref();
         Self {
-            ring: self.ring.as_ref().map(|_| FocusRing::scrolled_by(scroll, &view.reveal)),
+            ring: ring.map(|_| FocusRing::scrolled_by(&panel.scroll, &view.reveal)),
             ..self.clone()
         }
     }
@@ -150,7 +151,7 @@ pub fn panel(view: &SettingsView, window: &Window, cx: &mut Context<SettingsView
         .aria_label(TITLE)
         .debug_selector(|| "settings".to_owned())
         .key_context(super::KEY_CONTEXT)
-        .track_focus(&view.focus)
+        .track_focus(&view.panel.root)
         .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
             if view.tab_pressed(event, window, cx) {
                 cx.stop_propagation();
@@ -170,7 +171,7 @@ pub fn panel(view: &SettingsView, window: &Window, cx: &mut Context<SettingsView
         .child(pointer_watch(cx))
         .child(header(&look, cx))
         .child(tabs(view, &look, cx))
-        .child(page(view, &look.scrolled_by(&view.scroll, view)))
+        .child(page(view, &look.scrolled_by(&view.panel, view)))
         .children(super::phone_dialog::layer(view, &look, window, cx))
 }
 
@@ -238,10 +239,10 @@ fn tabs(view: &SettingsView, look: &Look, cx: &mut Context<SettingsView>) -> Div
         .on_key_down(cx.listener(SettingsView::tab_row_key))
         .children(view.tabs().map(|tab| {
             let id = SharedString::from(keyboard::tab_id(tab));
-            let stop = view.stop(&id);
-            let ring = look.ring_on(stop, CORNER);
             let selector = id.to_string();
             let selected = tab == shown;
+            let stop = selected.then_some(&view.tab_row);
+            let ring = look.ring_on(stop, CORNER);
             let wash = look.ink(0.1);
             let hover = look.ink(0.05);
             div()
@@ -268,7 +269,10 @@ fn tabs(view: &SettingsView, look: &Look, cx: &mut Context<SettingsView>) -> Div
                 ))
                 .child(div().text_size(px(HINT)).child(tab.title()))
                 .children(ring)
-                .on_click(cx.listener(move |view, _, _, cx| view.select(tab, cx)))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.select(tab, cx);
+                    window.focus(&view.tab_row, cx);
+                }))
         }))
 }
 
@@ -293,7 +297,7 @@ fn page(view: &SettingsView, look: &Look) -> Stateful<Div> {
         .flex_1()
         .min_h(px(0.))
         .overflow_y_scroll()
-        .track_scroll(&view.scroll)
+        .track_scroll(&view.panel.scroll)
         .px(px(20.))
         .py(px(padding))
         .child(

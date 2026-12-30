@@ -645,7 +645,7 @@ impl WindowView {
     /// Gives the keyboard to the Settings popup when it is up.
     pub fn focus_settings(&self, window: &mut Window, cx: &mut App) {
         if let Some(view) = self.settings() {
-            let focus = view.read(cx).focus_target(window, cx);
+            let focus = view.read(cx).focus_target(window);
             window.focus(&focus, cx);
         }
     }
@@ -945,7 +945,7 @@ impl WindowView {
                 let popovers = self.popovers.read(cx);
                 popovers.is_open().then(|| popovers.focus_handle().clone())
             })
-            .or_else(|| self.settings().map(|view| view.read(cx).focus_target(window, cx)));
+            .or_else(|| self.settings().map(|view| view.read(cx).focus_target(window)));
         if let Some(handle) = held.or_else(|| self.deck.read(cx).focus_target(cx)) {
             window.focus(&handle, cx);
         }

@@ -14,7 +14,7 @@ fn popup(cx: &mut TestAppContext, tab: Tab, settings: AppSettings) -> (Harness, 
     let (mut h, cx) = harness(cx, settings);
     ready(&h, cx, || true);
     h.tab(cx, tab);
-    let popup = h.view.read_with(cx, |view, _| view.focus.clone());
+    let popup = h.view.read_with(cx, |view, _| view.panel.root.clone());
     cx.update(|window, cx| window.focus(&popup, cx));
     cx.run_until_parked();
     (h, cx)
@@ -318,6 +318,15 @@ fn the_arrows_change_the_tab_and_go_round(cx: &mut TestAppContext) {
     }
     press(cx, "ctrl-right");
     assert_eq!(h.view.read_with(cx, |view, _| view.tab()), Tab::General);
+
+    click(cx, "settings-tab-appearance");
+    assert_eq!(
+        focused(cx),
+        "settings-tab-appearance",
+        "a click gives the tab the keyboard"
+    );
+    press(cx, "right");
+    assert_eq!(focused(cx), "settings-tab-interface");
 }
 
 #[gpui_kit::test]
@@ -450,6 +459,9 @@ fn the_dialog_scrolls_to_the_control_that_gets_the_keyboard(cx: &mut TestAppCont
     assert!(!in_view(cx));
     tab_to(cx, address);
     assert!(in_view(cx));
+    click(cx, "settings-phones-cancel");
+    click(cx, "settings-phones-add");
+    assert!(!in_view(cx), "a new dialog starts at its top");
 }
 
 /// The colors that Tab reaches in an open picker have the library's own ring, a shadow around the swatch.
