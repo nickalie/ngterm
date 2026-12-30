@@ -122,13 +122,19 @@ fn the_document_checks_read_their_files_and_say_why_not() {
     let gone = path.to_str().unwrap();
     assert_eq!(
         PageHost.check_markdown(gone),
-        ngterm_app::documents::check_markdown(&path)
+        ngterm_core::html::documents::check_markdown(&path)
     );
     assert!(PageHost.check_markdown(gone).is_err());
-    assert_eq!(PageHost.check_text(gone), ngterm_app::documents::check_text(&path));
-    assert_eq!(PageHost.check_log(gone, 5), ngterm_app::documents::check_log(&path, 5));
+    assert_eq!(
+        PageHost.check_text(gone),
+        ngterm_core::html::documents::check_text(&path)
+    );
+    assert_eq!(
+        PageHost.check_log(gone, 5),
+        ngterm_core::html::documents::check_log(&path, 5)
+    );
     let image: Result<ImageData, String> = PageHost.probe_image(gone);
-    assert_eq!(image.err(), ngterm_app::documents::probe_image(&path).err());
+    assert_eq!(image.err(), ngterm_core::html::documents::probe_image(&path).err());
 }
 
 #[test]
