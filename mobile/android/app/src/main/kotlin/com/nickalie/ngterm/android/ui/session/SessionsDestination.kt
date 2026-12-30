@@ -49,8 +49,8 @@ import com.nickalie.ngterm.core.ffi.PaneSize
  * to show once in a snackbar; [extraKeys] lays out the open session's extra keys; [chats] are the open chats of the
  * panes shown in chat view, by pane; [alone] are the sessions showing their selected pane alone
  * ([rememberAloneSessions]) and [drafts] the text written for the terminals ([rememberComposeDrafts]), both held by the
- * caller so a trip to another destination keeps them. [query] is what the search field holds; the list may still show an
- * earlier search.
+ * caller so a trip to another destination keeps them. [query] is what the search field holds; the list may still
+ * show an earlier search.
  */
 @Composable
 fun SessionsDestination(
