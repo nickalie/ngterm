@@ -15,16 +15,16 @@ class PageStoresTest {
     val dir = TemporaryFolder()
 
     private class Kept(
-        val names: MutableList<String>,
+        val names: MutableList<String>?,
         val used: Set<String> = emptySet(),
     ) : PageStores.Profiles {
         var asked = 0
 
-        override fun names(): List<String> = names.toList().also { asked += 1 }
+        override fun names(): List<String>? = names?.toList().also { asked += 1 }
 
         override fun delete(name: String) {
             check(name !in used) { "in use" }
-            names -= name
+            checkNotNull(names) -= name
         }
     }
 
@@ -41,11 +41,20 @@ class PageStoresTest {
         PageStores(marker, kept).sweep()
         // no page was ever open: the web view is not even loaded
         assertEquals(0, kept.asked)
-        kept.names += PageStores(marker, kept).next()
-        kept.names += PageStores(marker, kept).next()
+        repeat(2) { kept.names?.add(PageStores(marker, kept).next()) }
         PageStores(marker, kept).sweep()
         assertEquals(listOf("Default"), kept.names)
         assertFalse(marker.exists())
+    }
+
+    @Test
+    fun aDeviceWithNoWebViewKeepsTheStoresForAStartThatHasOne() {
+        val marker = File(dir.root, "pages")
+        val name = PageStores(marker, Kept(null)).next()
+        PageStores(marker, Kept(null)).sweep()
+        val kept = Kept(mutableListOf(name))
+        PageStores(marker, kept).sweep()
+        assertEquals(emptyList<String>(), kept.names)
     }
 
     @Test

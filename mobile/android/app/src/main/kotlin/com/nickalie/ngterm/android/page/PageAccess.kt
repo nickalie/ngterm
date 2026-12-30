@@ -60,10 +60,13 @@ internal class PageAccess(
         clicked: Boolean,
     ): PageNavigation {
         val named = addresses.toCore(address)
-        if (limits.rules?.blocks(named) == true) return PageNavigation.Refuse
-        return runBlocking {
-            withTimeoutOrNull(DECIDE_MS) { core.pageNavigation(page, named, target, clicked) }
-        } ?: PageNavigation.Refuse
+        val answer =
+            runBlocking {
+                withTimeoutOrNull(DECIDE_MS) { core.pageNavigation(page, named, target, clicked) }
+            }
+        // the rules limit what loads here: an address that the core only offers loads elsewhere
+        val blocked = answer == PageNavigation.Allow && limits.rules?.blocks(named) == true
+        return answer?.takeUnless { blocked } ?: PageNavigation.Refuse
     }
 
     /** The answer to [request], or `null` when the web view may send it on to the network. */
@@ -133,7 +136,6 @@ internal class PageAccess(
         val headers =
             buildMap {
                 put("Cache-Control", "no-store")
-                put("Permissions-Policy", "accelerometer=(), gyroscope=(), magnetometer=()")
                 limits.policy?.let { put("Content-Security-Policy", it) }
             }
         return WebResourceResponse(type, charset, OK, "OK", headers, ByteArrayInputStream(file.bytes))

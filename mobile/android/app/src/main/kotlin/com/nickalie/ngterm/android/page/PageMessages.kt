@@ -6,7 +6,6 @@ import com.nickalie.ngterm.core.ffi.PageHandler
 import com.nickalie.ngterm.core.ffi.PageReport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import org.json.JSONException
 import org.json.JSONObject
 
 /** A message of a page's script, as the web view hands it over: its [text], and which frame sent it. */
@@ -31,12 +30,13 @@ internal class PageMessages(
 ) {
     /** Takes [post]. */
     fun take(post: PagePost) {
-        val message = json(post.text) ?: return
-        val handler = handlers.firstOrNull { it.name == message.optString("name") } ?: return
-        val id = message.optLong("id")
-        val body = message.optString("body").takeIf { json(it) != null }
+        // the body is the page's own text, which the core alone reads
+        val (name, number, body) = post.text.split('\n', limit = PARTS).takeIf { it.size == PARTS } ?: return
+        val handler = handlers.firstOrNull { it.name == name }
+        val id = number.toLongOrNull()
+        if (handler == null || id == null) return
         when {
-            !post.mainFrame || post.origin != own || body == null -> {
+            !post.mainFrame || post.origin != own -> {
                 if (handler.replies) post.reply(refusal(id, MAIN_FRAME_ONLY))
             }
 
@@ -65,14 +65,9 @@ internal class PageMessages(
         reason: String,
     ): String = JSONObject().put("id", id).put("error", reason).toString()
 
-    private fun json(text: String): JSONObject? =
-        try {
-            JSONObject(text)
-        } catch (_: JSONException) {
-            null
-        }
-
     private companion object {
+        // a handler's name, the message's number and its body, a line for each
+        const val PARTS = 3
         const val MAIN_FRAME_ONLY = "only the main frame may call the bridge"
     }
 }

@@ -121,7 +121,6 @@ class PageRulesTest {
         assertNotNull(
             others.firstOrNull { "Content-Security-Policy" in it.source && "default-src 'none'" in it.source },
         )
-        assertNotNull(others.firstOrNull { "devicemotion" in it.source })
         assertNotNull(others.firstOrNull { "everywhere()" in it.source })
         assertEquals(setOf("*"), PageScripts.atStart(scripts, handlers, null, null).last().origins)
     }

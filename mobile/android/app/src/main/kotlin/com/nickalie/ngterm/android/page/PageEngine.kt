@@ -94,7 +94,14 @@ internal object SystemPageEngine : PageEngine {
         address: String,
         cookie: PageCookie,
         done: () -> Unit,
-    ) = manager(store).setCookie(address, "${cookie.name}=${cookie.value}; Path=/; HttpOnly") { done() }
+    ) {
+        // Chromium sends a cookie that names no `SameSite` with no POST from another site, as a sign-in can end; one
+        // that is `None` must be `Secure`. The loopback of a forward gets it all the same, but the web view takes it
+        // for an `https` address alone
+        val attributes = "Path=/; HttpOnly; Secure; SameSite=None"
+        val secure = address.replaceFirst("http:", "https:")
+        manager(store).setCookie(secure, "${cookie.name}=${cookie.value}; $attributes") { done() }
+    }
 
     // only the main thread may look for the profile
     override fun cookies(store: String): (String) -> String? = manager(store)::getCookie

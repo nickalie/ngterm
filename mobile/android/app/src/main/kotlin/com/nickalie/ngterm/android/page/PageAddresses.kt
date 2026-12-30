@@ -16,15 +16,19 @@ internal class PageAddresses(
     /** The origin of the page's own files in the web view. */
     val origin: String = "https://${id.lowercase(Locale.ROOT)}.page.ngterm.invalid"
 
+    private val shown = Regex("""${Regex.escape(origin + DOCUMENTS)}\d+(#.*)?""")
+
     /** Whether [address] is one of the page's own in the web view. */
     fun isOwn(address: String): Boolean = address.isUnder(origin)
 
     /** [address], one of the core's, as the web view loads it. */
     fun toWeb(address: String): String = address.renamed(core, origin)
 
-    /** [address], one of the web view's, as the core knows it: a document that it handed over has no address. */
-    fun toCore(address: String): String =
-        if (address.startsWith("$origin$DOCUMENTS")) "about:blank" else address.renamed(origin, core)
+    /**
+     * [address], one of the web view's, as the core knows it: a document that it handed over has no address, while a
+     * relative link in one names a file of the page.
+     */
+    fun toCore(address: String): String = if (shown.matches(address)) "about:blank" else address.renamed(origin, core)
 
     /** Where the web view finds the page's document [number], which the core handed over. */
     fun document(number: Int): String = "$origin$DOCUMENTS$number"

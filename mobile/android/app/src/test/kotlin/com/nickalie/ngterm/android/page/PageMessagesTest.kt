@@ -33,11 +33,7 @@ class PageMessagesTest {
         origin: String = own,
         mainFrame: Boolean = true,
     ) = PagePost(
-        JSONObject()
-            .put("name", name)
-            .put("id", 7)
-            .put("body", body)
-            .toString(),
+        "$name\n7\n$body",
         origin,
         mainFrame,
     ) { replies += JSONObject(it) }
@@ -49,6 +45,14 @@ class PageMessagesTest {
         assertEquals(listOf(FakeCall("pageRequest", listOf("p", """{"command":"tree"}"""))), core.calls)
         assertEquals(7, replies.single().getInt("id"))
         assertEquals(3, replies.single().getJSONObject("result").getInt("count"))
+    }
+
+    @Test
+    fun theCoreAloneReadsWhatAPageWrote() {
+        core.pages.answer = "{}"
+        val deep = "[".repeat(1_000_000) + "\n"
+        messages().take(post("ngterm", deep))
+        assertEquals(listOf(FakeCall("pageRequest", listOf("p", deep))), core.calls)
     }
 
     @Test
@@ -69,12 +73,11 @@ class PageMessagesTest {
         val messages = messages()
         messages.take(post("ngterm", "{}", mainFrame = false))
         messages.take(post("ngterm", "{}", origin = "https://example.com"))
-        messages.take(post("ngterm", "\"text\""))
         assertEquals(emptyList<FakeCall>(), core.calls)
-        assertEquals(List(3) { "only the main frame may call the bridge" }, replies.map { it.getString("error") })
+        assertEquals(List(2) { "only the main frame may call the bridge" }, replies.map { it.getString("error") })
         messages.take(post("ngtermTextPage", "{}", mainFrame = false))
         assertEquals(emptyList<PageReport>(), reports)
-        assertEquals(3, replies.size)
+        assertEquals(2, replies.size)
     }
 
     @Test
@@ -83,7 +86,9 @@ class PageMessagesTest {
         messages.take(post("ngtermTextPage", """{"copy":"a"}"""))
         assertEquals(listOf<PageReport>(PageReport.Posted("""{"copy":"a"}""")), reports)
         messages.take(post("another", "{}"))
-        messages.take(PagePost("no json", own, true) { replies += JSONObject(it) })
+        for (text in listOf("no message", "ngterm\n7", "ngterm\nseven\n{}")) {
+            messages.take(PagePost(text, own, true) { replies += JSONObject(it) })
+        }
         assertEquals(1, reports.size)
         assertTrue(replies.isEmpty())
         assertTrue(core.calls.isEmpty())

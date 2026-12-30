@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
+import androidx.core.net.toUri
 import com.nickalie.ngterm.core.ffi.MobileCoreInterface
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.PageCommand
@@ -19,7 +20,6 @@ import com.nickalie.ngterm.core.ffi.RemotePage
 import kotlinx.coroutines.CoroutineScope
 import org.json.JSONException
 import org.json.JSONTokener
-import java.net.URI
 
 /** What a [WebPageBrowser] works with beside its page: the [app], its web view, the pages' stores and a PDF reader. */
 internal class PageTools(
@@ -51,10 +51,11 @@ internal class WebPageBrowser(
     private val words = PageWords(app)
     private val addresses = PageAddresses(setup.scheme, page.id)
     private val rules = setup.contentRules?.let(ContentRules::of)
-    private val pdf = PdfPages(tools.pdf, words)
     private val loads = PageLoads(::report, host::broken)
     private val messages = PageMessages(page.id, setup.handlers, addresses.origin, core, scope, ::report)
-    private val store = tools.stores.next()
+
+    // the page's browser store, once a web view had it: the page may leave data there until it closes
+    private var store: String? = null
 
     private var background = groundOf(page)
     private val context = MutableContextWrapper(app.onGround(background))
@@ -72,6 +73,7 @@ internal class WebPageBrowser(
         val web: WebView,
         val access: PageAccess,
         val policy: String?,
+        val pdf: PdfPages,
         val removals: MutableList<() -> Unit> = mutableListOf(),
     )
 
@@ -126,6 +128,7 @@ internal class WebPageBrowser(
 
     // the web view of this page, whose first address is [first]: where the forward of a page with a cookie is
     private fun make(first: String?): Shown {
+        val store = store ?: tools.stores.next().also { store = it }
         val web = WebView(context)
         // the store comes first: a web view that did anything has one already
         tools.engine.open(web, store)
@@ -135,6 +138,7 @@ internal class WebPageBrowser(
         val forward = first?.takeIf { setup.cookie != null }?.let(::originOf)
         val policy = PagePolicy.of(setup, addresses.origin, forward)
         val playlists = forward?.let { Playlists(it, tools.engine.cookies(store)) }
+        val pdf = PdfPages(tools.pdf, words)
         val access = PageAccess(page, core, addresses, PageLimits(rules, policy, playlists), pdf)
         web.webViewClient =
             PageClient(access, loads, words, offer = host::offer, onShown = ::tellShown, onGone = ::processEnded)
@@ -153,7 +157,7 @@ internal class WebPageBrowser(
             web,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
         )
-        val made = Shown(web, access, policy)
+        val made = Shown(web, access, policy, pdf)
         addScripts(made)
         val cookie = setup.cookie
         if (cookie != null && forward != null) {
@@ -213,12 +217,12 @@ internal class WebPageBrowser(
     }
 
     private fun drop() {
-        val web = shown?.web ?: return
+        val last = shown ?: return
         shown = null
         waiting = null
-        frame.removeView(web)
-        web.destroy()
-        pdf.close()
+        frame.removeView(last.web)
+        last.web.destroy()
+        last.pdf.close()
     }
 
     override fun wear(background: Int) {
@@ -244,10 +248,9 @@ internal class WebPageBrowser(
     override fun close() {
         if (closed) return
         closed = true
-        val used = shown != null
         detach()
         drop()
-        if (used) tools.engine.wipe(store)
+        store?.let(tools.engine::wipe)
     }
 
     private fun report(report: PageReport) {
@@ -260,13 +263,14 @@ internal class WebPageBrowser(
     }
 
     private companion object {
+        // the core's parser takes addresses that java.net.URI does not
         fun originOf(address: String): String =
-            URI(address).let { "${it.scheme}://${it.rawAuthority.substringAfter('@')}" }
+            address.toUri().let { "${it.scheme}://${it.encodedAuthority.orEmpty().substringAfterLast('@')}" }
 
         // the string that a script gave, which the web view hands over as JSON
         fun textOf(value: String?): String? =
             try {
-                value?.let { JSONTokener(it).nextValue() as? String }
+                value?.takeIf { it.startsWith('"') }?.let { JSONTokener(it).nextValue() as? String }
             } catch (_: JSONException) {
                 null
             }

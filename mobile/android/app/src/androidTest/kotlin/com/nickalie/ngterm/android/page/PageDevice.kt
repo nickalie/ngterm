@@ -34,7 +34,7 @@ internal class PageDevice : ExternalResource() {
     private val pages = CopyOnWriteArrayList<Page>()
 
     val core = FakeMobileCore()
-    val stores = PageStores(File(app.noBackupFilesDir, "pages-device-test"))
+    val stores = PageStores(File(app.noBackupFilesDir, "pages-device-test"), SystemProfiles(app))
 
     /** A page with its web view, and what it told the app. */
     inner class Page(
@@ -87,6 +87,16 @@ internal class PageDevice : ExternalResource() {
         }
 
         fun awaitTrue(script: String) = await("$script never held") { ask(script) == "true" }
+
+        /** Waits until each of the page's attempts told that it is over ([ATTEMPTS]). */
+        fun awaitAttempts() {
+            val deadline = System.currentTimeMillis() + WAIT_MS
+            while (ask("tries.done") != "true") {
+                val open = { ask("[...tries.open].join()") }
+                check(System.currentTimeMillis() < deadline) { "attempts that never ended: ${open()}" }
+                Thread.sleep(POLL_MS)
+            }
+        }
 
         /** The page's web view; on the main thread. */
         fun web() = frame.getChildAt(0) as WebView
@@ -155,6 +165,28 @@ internal class PageDevice : ExternalResource() {
     companion object {
         const val WAIT_MS = 20_000L
         private const val POLL_MS = 50L
+
+        /**
+         * A page's script that counts its attempts: `begin(name)` and `end(name)` for each, or `attempt(name, run)`
+         * for one whose promise or worker tells its end. A frame tells its own with a message of its name. The
+         * page's last script calls `tries.all()`.
+         */
+        val ATTEMPTS =
+            """
+            window.tries = {open: new Set(), made: false, get done() { return this.made && !this.open.size; },
+              all() { this.made = true; }};
+            const begin = (...names) => names.forEach((name) => tries.open.add(name));
+            const end = (name) => tries.open.delete(name);
+            addEventListener('message', (event) => end(event.data));
+            const attempt = (name, run) => {
+              begin(name);
+              const over = () => end(name);
+              let got;
+              try { got = run(); } catch (error) { return over(); }
+              if (got instanceof Promise || typeof got?.then === 'function') return got.then(over, over);
+              for (const type of ['error', 'close', 'loadend', 'message']) got.addEventListener(type, over);
+            };
+            """.trimIndent()
         private val FULL =
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
 
