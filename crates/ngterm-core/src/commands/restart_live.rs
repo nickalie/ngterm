@@ -39,7 +39,7 @@ use crate::restore::capture::ForegroundReader;
 const SHELL_WAIT: Duration = Duration::from_secs(5);
 /// How long the old program has to act on the hangup before it is killed, and then to die of that.
 const HANGUP_GRACE: Duration = Duration::from_secs(1);
-const KILL_GRACE: Duration = Duration::from_millis(500);
+pub(super) const KILL_GRACE: Duration = Duration::from_millis(500);
 /// The pause between probes.
 const POLL: Duration = Duration::from_millis(100);
 
@@ -223,7 +223,7 @@ fn end_old_shell(core: &mut Core, job: Job, old: i32) -> Dispatched {
         program,
         replay,
         deadline: Instant::now(),
-        killed: false,
+        kills: 0,
     };
     poll_kill(core, job, ending, result, previous)
 }
@@ -269,8 +269,8 @@ struct Ending {
     program: Vec<ProcessRecord>,
     replay: Option<Launch>,
     deadline: Instant,
-    /// The old program outlived the hangup grace and was killed.
-    killed: bool,
+    /// How many kills went to the old program, which outlived the hangup grace.
+    kills: u32,
 }
 
 fn await_program_end(core: &mut Core, job: Job, mut ending: Ending) -> Dispatched {
@@ -279,23 +279,25 @@ fn await_program_end(core: &mut Core, job: Job, mut ending: Ending) -> Dispatche
         return rebuild(core, job, &ending);
     }
     let now = Instant::now();
-    if now >= ending.deadline {
-        if ending.killed {
-            close_ended_pane(core, &job);
-            return failure(format!(
-                "the old shell ended (pid {}) but its program is still running; nothing was started and the pane was \
-                 closed",
-                ending.old
-            ));
-        }
-        ending.killed = true;
-        ending.deadline = now + KILL_GRACE;
+    let expired = now >= ending.deadline;
+    if expired && ending.kills > 1 {
+        close_ended_pane(core, &job);
+        return failure(format!(
+            "the old shell ended (pid {}) but its program is still running; nothing was started and the pane was \
+             closed",
+            ending.old
+        ));
     }
-    if ending.killed
-        && let Some(host) = core.live.host()
-    {
-        // at each poll: a member can start a process between the read of the table and the signals
-        host.end_job(&ending.program);
+    if expired || ending.kills > 0 {
+        // the grace counts from the second kill: a main loop that stood still can use up the time after the first
+        if ending.kills < 2 {
+            ending.deadline = now + KILL_GRACE;
+        }
+        ending.kills += 1;
+        if let Some(host) = core.live.host() {
+            // at each poll: a member can start a process between the read of the table and the signals
+            host.end_job(&ending.program);
+        }
     }
     later(move |core| await_program_end(core, job, ending))
 }
