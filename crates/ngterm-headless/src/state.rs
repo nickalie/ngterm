@@ -371,6 +371,7 @@ impl HeadlessState {
     /// Answers one control request and settles what it changed (the GPUI frontend's `handle_request`); a follower's
     /// poll settles nothing ([`ngterm_core::settles_after`]).
     pub fn handle_request(&mut self, request: &Request) -> Reply {
+        let ends = self.core.pane_ends_started();
         let dispatched = self.core.begin(request);
         let reply = match dispatched {
             Dispatched::Done(response) if !ngterm_core::settles_after(request.cmd) => {
@@ -392,12 +393,20 @@ impl HeadlessState {
                 self.page_serve_stream(response)
             }
             other => {
-                self.settle();
-                return self.reply(request, other);
+                let step = self.settle_step(ends, other);
+                return self.reply(request, step);
             }
         };
         self.settle();
         reply
+    }
+
+    /// Settles what a step of a request changed. Its answer waits for the ends of the panes that the step removed, as
+    /// counted since `ends`, a server scratch included.
+    fn settle_step(&mut self, ends: u64, step: Dispatched) -> Dispatched {
+        self.settle();
+        self.panes.borrow_mut().end_dropped_scratches(&self.core);
+        self.core.answer_after_pane_ends(ends, step)
     }
 
     fn reply(&self, request: &Request, dispatched: Dispatched) -> Reply {
@@ -552,14 +561,15 @@ impl HeadlessState {
             return;
         };
         let cmd = call.request.cmd;
+        let ends = self.core.pane_ends_started();
         let dispatched = panic::catch_unwind(AssertUnwindSafe(|| self.core.begin(&call.request)));
-        self.settle();
-        match dispatched {
+        match dispatched.map(|step| self.settle_step(ends, step)) {
             Ok(Dispatched::Done(response)) => call.reply.answer(&response),
             Ok(Dispatched::Pending { after, resume }) => {
                 self.schedule(cmd, after, resume, Waiter::PageServe(call.reply));
             }
             Err(_) => {
+                self.settle();
                 tracing::error!(%cmd, "control handler panicked on a page channel's request");
                 call.reply.answer(&ControlError::HandlerPanicked(cmd).into());
             }
@@ -707,12 +717,13 @@ impl HeadlessState {
 
     /// One step of a waiting command; a panic in it answers `ok:false` as a handler's panic does.
     fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter) {
+        let ends = self.core.pane_ends_started();
         let step = panic::catch_unwind(AssertUnwindSafe(|| resume(&mut self.core)));
-        self.settle();
-        match step {
+        match step.map(|step| self.settle_step(ends, step)) {
             Ok(Dispatched::Done(response)) => sender.send(response),
             Ok(Dispatched::Pending { after, resume }) => self.schedule(cmd, after, resume, sender),
             Err(_) => {
+                self.settle();
                 tracing::error!(%cmd, "control handler panicked in a deferred step");
                 sender.send(Response::from(ControlError::HandlerPanicked(cmd)));
             }

@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::Duration;
 
@@ -455,6 +455,8 @@ pub struct FakeSessionHost {
     bounded_listings: Mutex<Vec<Duration>>,
     /// Every kill asked for, in order: the name and whether it was forced (a batch records each name forced).
     kills: Mutex<Vec<(String, bool)>>,
+    /// While set, each kill waits ([`FakeSessionHost::hold_kills`]).
+    kills_held: (Mutex<bool>, Condvar),
     /// The outcome a kill of a name reports instead of killing it.
     kill_outcomes: Mutex<BTreeMap<String, KillOutcome>>,
     /// The foreground job each shell pid reports.
@@ -472,6 +474,14 @@ impl Default for FakeSessionHost {
 }
 
 impl FakeSessionHost {
+    const LONGEST_HOLD: Duration = Duration::from_secs(10);
+
+    /// Lets each kill wait, before it counts, until the next call with `false`: a program that holds up its end.
+    pub fn hold_kills(&self, held: bool) {
+        *lock(&self.kills_held.0) = held;
+        self.kills_held.1.notify_all();
+    }
+
     /// An available host with no daemons.
     #[must_use]
     pub fn new() -> Self {
@@ -482,6 +492,7 @@ impl FakeSessionHost {
             screen_errors: Mutex::default(),
             bounded_listings: Mutex::default(),
             kills: Mutex::default(),
+            kills_held: (Mutex::default(), Condvar::new()),
             kill_outcomes: Mutex::default(),
             jobs: Mutex::default(),
             running: Mutex::default(),
@@ -666,6 +677,11 @@ impl SessionHost for FakeSessionHost {
         if let Err(error) = self.require_available() {
             return KillOutcome::Failed(error.0);
         }
+        let held = self
+            .kills_held
+            .1
+            .wait_timeout_while(lock(&self.kills_held.0), Self::LONGEST_HOLD, |held| *held);
+        drop(held);
         lock(&self.kills).push((name.to_owned(), force));
         if let Some(outcome) = lock(&self.kill_outcomes).get(name) {
             return outcome.clone();

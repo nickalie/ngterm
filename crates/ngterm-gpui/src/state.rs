@@ -957,6 +957,7 @@ impl AppState {
     /// connection's thread waits for the deferred reply. A follower's poll settles nothing and leaves the windows
     /// alone ([`ngterm_core::settles_after`]).
     pub fn handle_request(&mut self, request: &Request) -> Reply {
+        let ends = self.core.pane_ends_started();
         let dispatched = self.core.begin(request);
         let reply = match dispatched {
             Dispatched::Done(response) if !ngterm_core::settles_after(request.cmd) => {
@@ -978,12 +979,19 @@ impl AppState {
                 self.page_serve_stream(response)
             }
             other => {
-                self.settle();
-                return self.reply(request, other);
+                let step = self.settle_step(ends, other);
+                return self.reply(request, step);
             }
         };
         self.settle();
         reply
+    }
+
+    /// Settles what a step of a request changed. Its answer waits for the ends of the panes that the step removed, as
+    /// counted since `ends`.
+    fn settle_step(&mut self, ends: u64, step: Dispatched) -> Dispatched {
+        self.settle();
+        self.core.answer_after_pane_ends(ends, step)
     }
 
     /// The reply of a dispatched request: its answer, or a deferred one its next step sends.
@@ -1002,14 +1010,15 @@ impl AppState {
     /// [`AppState::handle_request`] answers the socket (upstream's `HtmlBridgeDispatch`, the socket's entry point).
     pub fn handle_page_request(&mut self, request: &Request, token: u64) {
         // a panic answers `ok:false` as the socket's handler does, rather than unwinding into the main loop
+        let ends = self.core.pane_ends_started();
         let dispatched = panic::catch_unwind(AssertUnwindSafe(|| self.core.begin(request)));
-        self.settle();
-        match dispatched {
+        match dispatched.map(|step| self.settle_step(ends, step)) {
             Ok(Dispatched::Done(response)) => crate::html_overlay::answer(token, &response),
             Ok(Dispatched::Pending { after, resume }) => {
                 self.schedule(request.cmd, after, resume, Waiter::Page(token));
             }
             Err(_) => {
+                self.settle();
                 tracing::error!(cmd = %request.cmd, "control handler panicked on a page's request");
                 crate::html_overlay::answer(token, &ControlError::HandlerPanicked(request.cmd).into());
             }
@@ -1194,14 +1203,15 @@ impl AppState {
             return;
         };
         let cmd = call.request.cmd;
+        let ends = self.core.pane_ends_started();
         let dispatched = panic::catch_unwind(AssertUnwindSafe(|| self.core.begin(&call.request)));
-        self.settle();
-        match dispatched {
+        match dispatched.map(|step| self.settle_step(ends, step)) {
             Ok(Dispatched::Done(response)) => call.reply.answer(&response),
             Ok(Dispatched::Pending { after, resume }) => {
                 self.schedule(cmd, after, resume, Waiter::PageServe(call.reply));
             }
             Err(_) => {
+                self.settle();
                 tracing::error!(%cmd, "control handler panicked on a page channel's request");
                 call.reply.answer(&ControlError::HandlerPanicked(cmd).into());
             }
@@ -1321,12 +1331,13 @@ impl AppState {
 
     /// One step of a waiting command; a panic in it answers `ok:false` as a handler's panic does.
     fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter) {
+        let ends = self.core.pane_ends_started();
         let step = panic::catch_unwind(AssertUnwindSafe(|| resume(&mut self.core)));
-        self.settle();
-        match step {
+        match step.map(|step| self.settle_step(ends, step)) {
             Ok(Dispatched::Done(response)) => sender.send(response),
             Ok(Dispatched::Pending { after, resume }) => self.schedule(cmd, after, resume, sender),
             Err(_) => {
+                self.settle();
                 tracing::error!(%cmd, "control handler panicked in a deferred step");
                 sender.send(ngterm_proto::Response::from(ControlError::HandlerPanicked(cmd)));
             }

@@ -811,6 +811,38 @@ fn a_dropped_live_scratch_ends_its_live_session() {
     assert_eq!(host.kills(), [(name(&first), true), (name(&second), true)]);
 }
 
+/// The loop of the state is closed, so an answer that waits is the refusal of a closed app.
+#[cfg(unix)]
+#[test]
+fn the_answer_of_a_replaced_live_scratch_waits_for_its_end() {
+    let (mut core, session, host) = scratch_core();
+    session_mut(&mut core, session).ended = true;
+    let mut panes = Panes::new(shell_environment(), Arc::new(|_, _| {}));
+    show_scratch(&mut core, session, "exec cat");
+    panes.sync(&mut core);
+    let first = scratch_token(&core, session).unwrap();
+    scratch_surface(&panes, session, &first).0.live.set(true);
+    let closed = std::sync::Weak::<crate::main_loop::ThreadMainLoop<crate::state::HeadlessState>>::new();
+    let mut state = crate::state::HeadlessState::new(core, closed, panes);
+    let request = ngterm_proto::Request {
+        cmd: ngterm_proto::Command::Session(ngterm_proto::command::SessionCmd::Scratch),
+        target: Some(session.to_string()),
+        args: Some(ngterm_proto::Args {
+            mode: Some("on".to_owned()),
+            command: Some("exec cat".to_owned()),
+            ..ngterm_proto::Args::default()
+        }),
+    };
+    host.hold_kills(true);
+    let answer = state.handle_request(&request).settled().response;
+    assert_eq!(answer.error.as_deref(), Some("the app is shutting down"));
+    host.hold_kills(false);
+    state.core.finish_pane_ends();
+    let name = ngterm_core::live::scratch_daemon_name(Uuid::parse_str(&first).unwrap());
+    assert_eq!(host.kills(), [(name, true)]);
+    state.teardown();
+}
+
 /// A scratch whose program exited closes, and its live session, gone with it, is not ended again.
 #[cfg(unix)]
 #[test]
