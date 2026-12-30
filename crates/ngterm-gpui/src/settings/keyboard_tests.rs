@@ -25,7 +25,7 @@ fn ready(h: &Harness, cx: &mut VisualTestContext, full_keyboard: fn() -> bool) {
     cx.activate_a11y();
 }
 
-fn key_down(cx: &mut VisualTestContext, key: &'static str, is_held: bool) {
+pub(crate) fn key_down(cx: &mut VisualTestContext, key: &'static str, is_held: bool) {
     cx.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse(key).unwrap(),
         is_held,
