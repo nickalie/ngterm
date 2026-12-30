@@ -195,6 +195,8 @@ internal struct PageBrowserTests {
         #expect(kept.map(\.value) == [cookie.value])
         #expect(kept.map(\.domain) == [cookie.host])
         #expect(kept.map(\.isHTTPOnly) == [true])
+        let limits: [HTTPCookieStringPolicy] = [.sameSiteLax, .sameSiteStrict]
+        #expect(!kept.compactMap(\.sameSitePolicy).contains { limits.contains($0) }, "another site can lead back")
     }
 
     @Test("a page that calls window.close() asks the app to close it")
