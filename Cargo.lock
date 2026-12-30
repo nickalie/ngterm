@@ -5430,8 +5430,6 @@ name = "ngterm-app"
 version = "0.2.19"
 dependencies = [
  "base64 0.23.1",
- "image",
- "image-webp",
  "libc",
  "ngterm-core",
  "ngterm-host",
@@ -5459,6 +5457,8 @@ dependencies = [
  "flate2",
  "idna",
  "if-addrs",
+ "image",
+ "image-webp",
  "libc",
  "mime_guess",
  "ngterm-host",

@@ -972,7 +972,7 @@ fn tagged_control(fixture: &mut Fixture, app: RemotePeer) -> Result<(), String> 
 /// closed shadow root arrives cancelled. The page paints yellow once its scripted checks hold, green once the click
 /// arrived cancelled, blue on a failure.
 fn file_chooser_guard(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
-    const GUARD: &str = include_str!("../../src/html_overlay/webview2/guard.js");
+    const GUARD: &str = include_str!("../../../../resources/html/file-guard.js");
     const YELLOW: [u8; 4] = [0xc0, 0xc0, 0x30, 0xff];
     const GREEN: [u8; 4] = [0x30, 0xc0, 0x30, 0xff];
     const BLUE: [u8; 4] = [0x30, 0x30, 0xc0, 0xff];
@@ -1023,7 +1023,7 @@ fn file_chooser_guard(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
 /// any other paste with a file is cancelled, and the page hears only the paste of text alone. Red once all hold, blue
 /// otherwise.
 fn paste_guard(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
-    const GUARD: &str = include_str!("../../src/html_overlay/webview2/guard.js");
+    const GUARD: &str = include_str!("../../../../resources/html/file-guard.js");
     const BLUE: [u8; 4] = [0x30, 0x30, 0xc0, 0xff];
     let page = format!(
         "<html><body style='margin:0'><input id='field'><script>{GUARD}</script><script>

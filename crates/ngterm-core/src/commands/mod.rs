@@ -217,7 +217,7 @@ pub(crate) fn unknown_pane_id(token: &str) -> ControlError {
 /// An on/off/toggle mode argument, `toggle` when absent (upstream's `ControlToggleMode`). Each command keeps its own
 /// refusal message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ToggleMode {
+pub enum ToggleMode {
     On,
     Off,
     Toggle,
@@ -241,7 +241,8 @@ impl ToggleMode {
     }
 
     /// The value the mode asks for, given the `current` one.
-    pub(crate) fn desired_value(self, current: bool) -> bool {
+    #[must_use]
+    pub fn desired_value(self, current: bool) -> bool {
         match self {
             Self::On => true,
             Self::Off => false,

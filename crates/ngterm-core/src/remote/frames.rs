@@ -36,7 +36,8 @@ pub const MAX_FRAME_BYTES: usize = 256 * 1024;
 pub const MAX_PENDING_FRAMES: usize = 256;
 
 /// A UUID as Foundation reads one: the hyphenated form, either case.
-pub(crate) fn parse_uuid(raw: &str) -> Option<Uuid> {
+#[must_use]
+pub fn parse_uuid(raw: &str) -> Option<Uuid> {
     (raw.len() == 36).then(|| Uuid::parse_str(raw).ok()).flatten()
 }
 

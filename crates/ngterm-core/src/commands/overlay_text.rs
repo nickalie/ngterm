@@ -33,8 +33,8 @@ use super::{Outcome, ToggleMode, args_of, with_id};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
-use crate::html::text_page::{self, TextChanges, TextFiles};
-use crate::html::{HtmlOverlay, HtmlPageKind, HtmlSource, ReplicaContent, SearchCount, SearchStep};
+use crate::html::text_page::{TextChanges, TextFiles};
+use crate::html::{HtmlOverlay, HtmlPageKind, SearchCount, SearchStep, text_action};
 use crate::model::{OverlayPane, TextChangesFailure, TextExpandFailure, TextSearchFailure, TextWrapFailure};
 use crate::pane_env::uuid_string;
 use crate::remote::remote_text::{RemoteTextOutcome, RemoteTextPoll, RemoteTextWait, SearchRequest, TextPageAction};
@@ -149,7 +149,7 @@ pub(crate) fn local_text_action(
                     let files = files.ok_or_else(|| changes_refused(&TextChangesFailure::NoFile(target)))?;
                     core.library_mut().set_text_files_report(jumped, Some(files.clone()));
                     Ok(ControlResult {
-                        text: Some(format!("{} of {}: {}", files.current, files.count, files.path)),
+                        text: Some(text_action::files_answer(&files)),
                         ..with_id(session)
                     })
                 },
@@ -189,7 +189,7 @@ fn record_search_step(core: &mut Core, page: Uuid, step: &SearchStep, count: Sea
 /// A search step's answer: `N of M` for the match it reached.
 fn searched(session: Uuid, count: SearchCount) -> ControlResult {
     ControlResult {
-        text: Some(format!("{} of {}", count.current, count.matches)),
+        text: Some(text_action::search_answer(count)),
         ..with_id(session)
     }
 }
@@ -298,11 +298,9 @@ pub(crate) fn begin_changes(core: &mut Core, request: &Request) -> Dispatched {
 
 /// A change step's answer: `N of M` for the change it reached, `no changes` when the page has none.
 fn stepped(session: Uuid, changes: TextChanges) -> Result<ControlResult, ControlError> {
-    if changes.count == 0 {
-        return Err(changes_refused(&TextChangesFailure::NoChanges));
-    }
+    let answer = text_action::changes_answer(changes).map_err(|failure| changes_refused(&failure))?;
     Ok(ControlResult {
-        text: Some(format!("{} of {}", changes.current, changes.count)),
+        text: Some(answer),
         ..with_id(session)
     })
 }
@@ -379,14 +377,7 @@ fn text_changes_page(
         TextSearchFailure::Remote => TextChangesFailure::Remote,
         _ => TextChangesFailure::NotDiff,
     })?;
-    match &found.source {
-        HtmlSource::Text { path, .. }
-        | HtmlSource::Replica {
-            path,
-            content: ReplicaContent::Text { .. },
-        } if found.text_log.is_none() && text_page::is_diff(path) => Ok(found),
-        _ => Err(TextChangesFailure::NotDiff),
-    }
+    found.steps_changes().map(|()| found)
 }
 
 fn changes_refused(failure: &TextChangesFailure) -> ControlError {
@@ -425,7 +416,7 @@ fn wrap(core: &mut Core, session: Uuid, pane: Option<OverlayPane>, mode: ToggleM
     let (id, wrapped) = (shown.id, mode.desired_value(shown.text_wrap));
     core.library_mut().set_text_wrap(id, wrapped);
     Ok(ControlResult {
-        text: Some((if wrapped { "wrapped" } else { "unwrapped" }).to_owned()),
+        text: Some(text_action::wrap_answer(wrapped)),
         ..with_id(session)
     })
 }
@@ -453,24 +444,11 @@ fn expand(core: &mut Core, session: Uuid, pane: Option<OverlayPane>, mode: Toggl
             _ => TextExpandFailure::NotJsonLines,
         })
     })?;
-    let records = matches!(
-        &shown.source,
-        HtmlSource::Text { path, .. }
-        | HtmlSource::Replica {
-            path,
-            content: ReplicaContent::Text { .. },
-        } if text_page::language(path) == Some(text_page::RECORDS_LANGUAGE)
-    );
-    if !records {
-        return Err(refused(TextExpandFailure::NotJsonLines));
-    }
-    if shown.text_log.is_some() {
-        return Err(refused(TextExpandFailure::Log));
-    }
+    shown.lays_out_records().map_err(refused)?;
     let (id, expanded) = (shown.id, mode.desired_value(shown.text_expand));
     core.library_mut().set_text_expand(id, expanded);
     Ok(ControlResult {
-        text: Some((if expanded { "expanded" } else { "collapsed" }).to_owned()),
+        text: Some(text_action::expand_answer(expanded)),
         ..with_id(session)
     })
 }
@@ -494,7 +472,7 @@ fn follow(core: &mut Core, session: Uuid, pane: Option<OverlayPane>, mode: Toggl
         .set_text_log_following(session, pane, |current| mode.desired_value(current))
         .map_err(|failure| ControlError::rejected(failure.message()))?;
     Ok(ControlResult {
-        text: Some((if following { "following" } else { "paused" }).to_owned()),
+        text: Some(text_action::follow_answer(following)),
         ..with_id(session)
     })
 }
