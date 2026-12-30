@@ -2343,6 +2343,7 @@ fn main_loop_listings_during_a_restart_s_wait_take_no_longer_than_the_reply_has_
     live.core().live.restart_waits = crate::commands::restart_follow::RestartWaits {
         shell: SHORT_WAIT,
         follow: SHORT_WAIT,
+        ..Default::default()
     };
     let dispatched = begin_restart(&mut live);
     let host = Arc::clone(&live.host);
@@ -2664,6 +2665,12 @@ fn quirky_live(quirks: Quirks) -> Live {
     live
 }
 
+const SHORT_KILL: std::time::Duration = std::time::Duration::from_millis(500);
+
+fn shorten_kill_wait(live: &mut Live) {
+    live.core().live.restart_waits.kill = SHORT_KILL;
+}
+
 /// Runs a restart of the main pane with `exit` to its answer, `between` before each pending step.
 fn run_restart(live: &mut Live, between: impl FnMut(&mut Core, usize)) -> Response {
     let request = Request {
@@ -2754,6 +2761,7 @@ fn an_old_program_that_will_not_die_closes_the_pane() {
         kills_missed: usize::MAX,
         ..Quirks::default()
     });
+    shorten_kill_wait(&mut live);
     let job = ProcessRecord {
         pid: 101,
         started: 7,
@@ -2786,9 +2794,10 @@ fn an_old_program_that_will_not_die_closes_the_pane() {
 fn a_restart_kills_again_what_its_first_kill_missed() {
     let mut live = quirky_live(Quirks {
         kills_missed: 1,
-        stall: crate::commands::restart_live::KILL_GRACE,
+        stall: SHORT_KILL,
         ..Quirks::default()
     });
+    shorten_kill_wait(&mut live);
     let job = ProcessRecord {
         pid: 101,
         started: 7,
@@ -2806,6 +2815,41 @@ fn a_restart_kills_again_what_its_first_kill_missed() {
     });
     assert_eq!(result(&response)["restart"]["newPid"], 200);
     assert_eq!(live.host.ended(), [job]);
+}
+
+/// The kernel frees the memory of a killed program before the program is gone, which can take longer than the 0.5 s
+/// that upstream waits.
+#[test]
+fn a_restart_waits_for_a_killed_program_that_ends_slowly() {
+    let mut live = quirky_live(Quirks {
+        kills_missed: usize::MAX,
+        ..Quirks::default()
+    });
+    let job = ProcessRecord {
+        pid: 101,
+        started: 7,
+        group: 101,
+        foreground: 101,
+    };
+    live.host.set_job(100, vec![job]);
+    let host = Arc::clone(&live.host);
+    let daemon = daemon_name(live.left);
+    let begun = std::time::Instant::now();
+    let response = run_restart(&mut live, |core, _| {
+        // the hangup grace of 1 s, then 1.5 s for the end
+        if begun.elapsed() > std::time::Duration::from_millis(2500) {
+            host.finish_job_process(101);
+        }
+        if !core.take_pane_replacements().is_empty() {
+            assert!(
+                !host.job_running(&[job]),
+                "the new shell started beside the old program"
+            );
+            host.set_record(&daemon, Some(1), Some(200), None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    });
+    assert_eq!(result(&response)["restart"]["newPid"], 200);
 }
 
 /// A wrap that breaks while the old program ends leaves the pane unbuildable: it is closed rather than left dead.
