@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use super::live::PaneSource;
 use super::live::listing::after_listing;
+use super::live::pin::pinned;
 use super::surface::{POLL_INTERVAL, missing_split, no_scratch, not_realized};
 use super::{Outcome, args_of, parse_surface_pane, session_store, session_store_ref, unknown_pane_id, with_id};
 use crate::Core;
@@ -38,10 +39,10 @@ struct TypeJob {
 
 /// Starts `session.type`: answers at once unless the main pane has no terminal yet, or the server's scratch no live
 /// session yet. A pane with no terminal types through its live session when one runs, which a listing off the main loop
-/// tells.
+/// tells. The text then goes to the pane that the command named before the wait, or nowhere.
 pub(crate) fn begin(core: &mut Core, request: &Request) -> Dispatched {
     if source_lists(core, request) {
-        let request = request.clone();
+        let request = pinned(core, request);
         return after_listing(core, move |core, _served| begin_listed(core, &request));
     }
     begin_listed(core, request)

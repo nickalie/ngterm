@@ -3,6 +3,8 @@
 //!
 //! - A command that reads the listing asks for one ([`after_listing`]) and goes on, on the main loop, when it landed. It
 //!   joins the listing with the state of the core at that time. Each listing it makes then gets the one that landed.
+//!   What the command acts on is fixed before the wait ([`super::pin`]).
+//! - A command waits [`LONGEST_WAIT`] at most, and then goes on as after a listing that failed.
 //! - One listing runs at a time, on one worker. A request made while one runs waits for the next one, because the
 //!   listing that runs can be older than what the request must see. All the requests that wait share that next one.
 //! - A live session that this app ended after the start of a listing is taken out of it. Its pane is gone from the core,
@@ -12,18 +14,22 @@ use std::collections::HashSet;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ngterm_host::{HostError, LiveSessionRecord, SessionHost};
 use ngterm_proto::command::{AgentCmd, AskCmd, LiveCmd, SessionCmd, SurfaceCmd};
 use ngterm_proto::{Command, Request, Response};
 
+use super::pin::pinned;
 use crate::Core;
 use crate::dispatch::Dispatched;
 
 /// The first pause of a step that waits for a listing; each next one is twice as long, up to [`LONGEST_PAUSE`].
 const FIRST_PAUSE: Duration = Duration::from_millis(2);
 const LONGEST_PAUSE: Duration = Duration::from_millis(50);
+/// Longer than one listing takes to time out (3 s), and shorter than a hook waits for its answer (5 s): mail that a
+/// later answer took from the mailbox would reach nobody.
+const LONGEST_WAIT: Duration = Duration::from_secs(4);
 
 pub(crate) type Listed = Result<Vec<LiveSessionRecord>, HostError>;
 
@@ -168,11 +174,13 @@ impl Listings {
         Trial(Answering(Arc::clone(self)))
     }
 
-    /// The listing `wanted`, once it landed, in place of each listing on the main loop until the guard goes.
-    fn serve(self: &Arc<Self>, wanted: u64) -> Option<Served> {
+    /// The listing `wanted`, once it landed, in place of each listing on the main loop until the guard goes; a failed one
+    /// when it is `overdue`.
+    fn serve(self: &Arc<Self>, wanted: u64, overdue: bool) -> Option<Served> {
         let mut state = self.lock();
-        let last = state.last.clone().filter(|_| state.landed >= wanted)?;
-        state.answer = Answer::Landed(last);
+        let landed = state.last.clone().filter(|_| state.landed >= wanted);
+        let late = || overdue.then(|| Err(HostError("the listing takes too long".to_owned())));
+        state.answer = Answer::Landed(landed.or_else(late)?);
         drop(state);
         Some(Served(Some(Answering(Arc::clone(self)))))
     }
@@ -213,12 +221,14 @@ impl Trial {
     }
 }
 
-/// Starts a command that reads the listing and changes nothing by it, when it reads it now; `None` for each other one.
+/// Starts a command whose answer reads the listing, when it reads it now; `None` for each other one. None of them ends,
+/// restarts or prunes a live session by it. A command of the last arm runs a second time after a run whose listings were
+/// refused, so such a run must change nothing.
 pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
     let lists = match request.cmd {
         Command::Live(LiveCmd::List) => true,
         Command::Tree => core.tree_lists(request),
-        Command::Msg(_) => crate::commands::messages::lists(core, request),
+        Command::Msg(cmd) => return crate::commands::messages::begin(core, cmd, request),
         Command::Ask(AskCmd::Agent) => core.presenter_only() && core.held_questions().is_some(),
         Command::Session(SessionCmd::Text | SessionCmd::Progress)
         | Command::Surface(SurfaceCmd::Cursor)
@@ -241,14 +251,15 @@ fn try_unlisted(core: &mut Core, request: &Request) -> Dispatched {
 }
 
 fn answer_after_listing(core: &mut Core, request: &Request) -> Dispatched {
-    let request = request.clone();
+    let request = pinned(core, request);
     after_listing(core, move |core, _served| {
         Dispatched::Done(core.route(&request).unwrap_or_else(Response::from))
     })
 }
 
-/// Runs `step` on the main loop once a listing that started after this call landed. `step` keeps the guard for as long
-/// as it reads that listing. Without a session host there is nothing to list, and `step` gives the refusal at once.
+/// Runs `step` on the main loop once a listing that started after this call landed, or [`LONGEST_WAIT`] passed. `step`
+/// keeps the guard for as long as it reads that listing. Without a session host there is nothing to list, and `step`
+/// gives the refusal at once.
 pub(crate) fn after_listing(
     core: &mut Core,
     step: impl FnOnce(&mut Core, Served) -> Dispatched + Send + 'static,
@@ -257,19 +268,22 @@ pub(crate) fn after_listing(
         return step(core, Served(None));
     };
     let wanted = core.live.listings.request(host);
-    wait(wanted, FIRST_PAUSE, step)
+    wait(wanted, Instant::now() + LONGEST_WAIT, FIRST_PAUSE, step)
 }
 
 fn wait(
     wanted: u64,
+    due: Instant,
     after: Duration,
     step: impl FnOnce(&mut Core, Served) -> Dispatched + Send + 'static,
 ) -> Dispatched {
     Dispatched::Pending {
         after,
-        resume: Box::new(move |core: &mut Core| match core.live.listings.serve(wanted) {
-            Some(served) => step(core, served),
-            None => wait(wanted, (after * 2).min(LONGEST_PAUSE), step),
-        }),
+        resume: Box::new(
+            move |core: &mut Core| match core.live.listings.serve(wanted, Instant::now() >= due) {
+                Some(served) => step(core, served),
+                None => wait(wanted, due, (after * 2).min(LONGEST_PAUSE), step),
+            },
+        ),
     }
 }
