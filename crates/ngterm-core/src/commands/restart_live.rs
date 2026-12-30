@@ -36,9 +36,9 @@ use crate::restore::capture::ForegroundReader;
 
 /// How long the old shell may take to show up in the listing.
 const SHELL_WAIT: Duration = Duration::from_secs(5);
-/// How long the old program has to act on the hangup before it is killed, and then to die of that.
+/// How long the old program has to act on the hangup before it is killed; [`super::restart_follow::RestartWaits::kill`]
+/// is the time it then has to end.
 const HANGUP_GRACE: Duration = Duration::from_secs(1);
-pub(super) const KILL_GRACE: Duration = Duration::from_millis(500);
 /// The pause between probes.
 const POLL: Duration = Duration::from_millis(100);
 
@@ -290,7 +290,7 @@ fn await_program_end(core: &mut Core, job: Job, mut ending: Ending) -> Dispatche
     if expired || ending.kills > 0 {
         // the grace counts from the second kill: a main loop that stood still can use up the time after the first
         if ending.kills < 2 {
-            ending.deadline = now + KILL_GRACE;
+            ending.deadline = now + core.live.restart_waits.kill;
         }
         ending.kills += 1;
         if let Some(host) = core.live.host() {
