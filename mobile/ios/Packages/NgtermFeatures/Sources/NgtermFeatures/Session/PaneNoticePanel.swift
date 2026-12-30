@@ -21,13 +21,16 @@ internal struct PaneNoticePanel: View {
     private static let scrim = 0.4
 
     internal let kind: Kind
+    /// The terminal's ground, which the scrim is of: the screen fades and still reads whichever ground its machine
+    /// chose.
+    internal let ground: Color
     internal let onRetry: @MainActor () -> Void
     internal let onClose: @MainActor () -> Void
 
     internal var body: some View {
         ZStack(alignment: .bottom) {
             Rectangle()
-                .fill(Color(uiColor: .systemBackground).opacity(Self.scrim))
+                .fill(ground.opacity(Self.scrim))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     // the scrim takes the touch, as the pane under it isn't live; a reconnecting pane tries again

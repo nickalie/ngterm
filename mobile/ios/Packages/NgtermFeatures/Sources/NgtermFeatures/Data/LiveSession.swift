@@ -27,6 +27,8 @@ public struct LiveSession: Hashable, Sendable {
     public var agents: [String: PaneAgent] = [:]
     /// The progress that each pane's program shows, by pane id.
     public var progresses: [String: RemoteProgress] = [:]
+    /// The colors and the cursor of its machine: `nil` while the machine sends none, or Settings takes none.
+    public var look: HostLook?
 
     /// The session's one progress for a list's row: the first pane's that shows any, in its layout's order.
     public var progress: RemoteProgress? {

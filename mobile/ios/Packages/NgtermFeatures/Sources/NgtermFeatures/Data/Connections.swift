@@ -89,6 +89,8 @@ public final class Connections {
     @ObservationIgnored private var consumer: Task<Void, Never>?
     // the app-wide connect timeout last handed to the core
     @ObservationIgnored private var connectTimeout: Int?
+    // whether the core was last told to take the machines' looks, which it doesn't until it is
+    @ObservationIgnored internal var usesHostLook = false
     // the app's other parts that take the core's events (the live sessions), and those that follow the attached set
     @ObservationIgnored private var listeners: [@MainActor (MobileEvent) -> Void] = []
     @ObservationIgnored private var attachedWatchers: [@MainActor ([String: Set<String>]) -> Void] = []
