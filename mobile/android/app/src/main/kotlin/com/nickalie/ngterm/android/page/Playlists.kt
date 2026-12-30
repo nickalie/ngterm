@@ -4,24 +4,27 @@ import android.webkit.WebResourceRequest
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 
 /**
- * Keeps the HLS playlists of a page's own server at [origin] from the player. The system plays such a list outside the
- * page, where neither the app nor the page's policy sees what it asks for: a part of the list on another port of the
- * phone would get the page's cookie ([cookie], of an address). A list is known by what the server sends, as its address
- * can be any, so the app asks first, and only what it saw to be no list goes to the player. The app's own request is
- * outside the page's policy too, so it goes to that server alone.
+ * Keeps the HLS playlists of a page's own server, which a forward brings to [origin], from the player. The system plays
+ * such a list outside the page, where neither the app nor the page's policy sees what it asks for: a part of the list
+ * on another port of the phone would get the page's cookie ([cookie], of an address). A list is known by what the
+ * server sends, as its address can be any, so the app asks first, and of that server's files only what it saw to be no
+ * list goes to the player. It does not look at a file of another server, as the player sends that server's own cookies.
  */
 internal class Playlists(
-    private val origin: String,
+    origin: String,
     private val cookie: (String) -> String?,
 ) {
-    /** Whether [request] may go on to the server: it is of no video or sound, or it brings no playlist. */
+    private val own = URL(origin)
+
+    /** Whether [request] may go on: it is of no video or sound, of another server, or it brings no playlist. */
     fun permit(request: WebResourceRequest): Boolean {
         // only a player asks for a range of a file, and it always does
         val plays = request.method == "GET" && request.requestHeaders.keys.any { it.equals("Range", ignoreCase = true) }
-        if (!plays || request.url.scheme != "http") return true
+        if (!plays || request.url.host != own.host) return true
         return try {
             bringsNoList(URL(request.url.toString()), request.requestHeaders["User-Agent"], MAX_REDIRECTS)
         } catch (_: IOException) {
@@ -36,8 +39,8 @@ internal class Playlists(
         left: Int,
     ): Boolean =
         when {
-            // the page's policy lets a request leave for TLS alone, and the player sends that server's own cookies
-            "${address.protocol}://${address.authority}" != origin -> {
+            // a forwarded page reaches other servers over TLS alone
+            !address.isOwn() -> {
                 address.protocol == "https"
             }
 
@@ -46,7 +49,7 @@ internal class Playlists(
             }
 
             else -> {
-                val connection = address.openConnection() as HttpURLConnection
+                val connection = connect(address)
                 try {
                     val to = connection.ask(cookie(address.toString()), agent)
                     if (to == null) !connection.bringsPlaylist() else bringsNoList(URL(address, to), agent, left - 1)
@@ -55,6 +58,16 @@ internal class Playlists(
                 }
             }
         }
+
+    private fun URL.isOwn() = protocol == own.protocol && host == own.host && port == own.port
+
+    // straight to the forward's listener: a name server or a proxy of the phone's network would get the page's cookie
+    private fun connect(address: URL): HttpURLConnection {
+        val listener = URL(own.protocol, LISTENER, own.port, address.file)
+        val connection = listener.openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        connection.setRequestProperty("Host", own.authority)
+        return connection
+    }
 
     // where the server sends the request on to, if it does
     private fun HttpURLConnection.ask(
@@ -90,6 +103,9 @@ internal class Playlists(
     }
 
     private companion object {
+        // where each forward listens, whatever the page's own host is
+        const val LISTENER = "127.0.0.1"
+
         // a server can make a film as it is asked for
         const val WAIT_MS = 30_000
         const val HEAD = "#EXTM3U"
