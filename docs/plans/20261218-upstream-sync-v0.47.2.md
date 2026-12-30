@@ -955,8 +955,8 @@ cards, top-level sessions first, the lead card.
 **ngterm's own:** as Task 36. Examples of present parts: `FlingDecay`, the HUD `remaining` time.
 **Conformance:** unit, snapshot and UI tests of the iOS section in docs/development.md.
 
-- [ ] The same six items as Task 36. Use the system code scanner and say in Info.plist why the camera is necessary.
-- [ ] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
+- [x] The same six items as Task 36. Use the system code scanner and say in Info.plist why the camera is necessary.
+- [x] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
   line; the iOS tests on a CI runner.
 
 ### Task 38: `ngterm-mobile` and iOS: pages on the phone (#1215, #1233)
