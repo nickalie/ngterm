@@ -207,8 +207,9 @@ impl RequestCommand for Prune {
                   was running.\n\
                   \n\
                   On macOS and Linux the pane's shell ends and its foreground program is hung up, as when a terminal \
-                  closes. A program that ignores the hangup and the shell's background, nohup or disowned jobs are not \
-                  ended. On Windows every program of the pane ends.\n\
+                  closes. A program that ignores the hangup is not ended, and a background, nohup or disowned job of \
+                  the shell gets no signal. The shell can hang up its own jobs when it exits, as interactive bash and \
+                  zsh do; nohup or disown keeps a job from that. On Windows every program of the pane ends.\n\
                   \n\
                   Killing the daemon of the pane you are typing in can kill this ngtermctl before it reads the reply, \
                   the same way \"session close\" on your own session can.\n\

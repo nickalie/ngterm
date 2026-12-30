@@ -3,7 +3,7 @@ The skill says what the end of a pane ends: the shell and its foreground program
 Applied after 0038-restore-gaps.patch.
 
 diff --git a/SKILL.md b/SKILL.md
-index eab42b366..8050a743b 100644
+index eab42b366..c07cffbad 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -471,7 +471,7 @@ omitted when expanded).
@@ -15,17 +15,19 @@ index eab42b366..8050a743b 100644
  - `session lead [--pane left|right|scratch]`: for a session shared with another Mac, take the lead of a pane here
    (what a key press or click on its "in use" cover does). `tree`'s `surfaces[].lead` reads `leader`/`follower`/
    `unowned`. On the Mac the session runs on, a covered pane still takes `session type`/`text`.
-@@ -480,7 +480,7 @@ omitted when expanded).
+@@ -480,7 +480,9 @@ omitted when expanded).
    `--command` it runs the program the pane is running now again, with the same arguments, and refuses when
    a shell holds the pane or the program cannot be read. Use it to start a program over in its pane instead
    of typing into it; the reply carries the old and new shell pids, and `restart.replayedArgv` on a replay.
 -  Live sessions mode only.
-+  Background, `nohup` and `disown`ed jobs of the old shell are not ended (on Windows they are). Live sessions mode only.
++  ngterm sends no signal to the old shell's background jobs, but interactive bash and zsh hang up their plain `&`
++  jobs when they exit: start a job that must survive with `nohup` or `disown`. On Windows every program of the
++  pane ends. Live sessions mode only.
  - `session swap`: exchange the two terminals' physical positions and primary/split roles without restarting
    them. Focus follows the terminal; axis and divider ratio stay fixed. Works on shown or hidden splits and
    under zoom/dashboard; errors when there is no split or either surface is not ready. Read the new primary
 diff --git a/reference.md b/reference.md
-index 3e7a1b9ec..834b60d5c 100644
+index 3e7a1b9ec..854a230d1 100644
 --- a/reference.md
 +++ b/reference.md
 @@ -837,9 +837,9 @@ error keeps those names for compatibility.
@@ -41,7 +43,7 @@ index 3e7a1b9ec..834b60d5c 100644
    (nested shell, ssh, an agent). Answers ok on a session with no split.
  - `session restart [--command LINE] (--pane-id ID | --pane left|right) [--target] [--window W]`: replace one
    pane's shell. Ends the shell and its foreground program, then starts a new login shell in the same pane
-@@ -861,13 +861,19 @@ error keeps those names for compatibility.
+@@ -861,13 +861,20 @@ error keeps those names for compatibility.
    4096 bytes. Clears that pane's status, ask, HUD and pane overlay; keeps its restore pin,
    which runs instead of LINE when the pane needs a new live session, as after a reboot ("restore modes"). When LINE
    replaces an agent, drop the agent's pin with `session restore --clear` for that pane, unless LINE starts an agent
@@ -57,14 +59,15 @@ index 3e7a1b9ec..834b60d5c 100644
    Does not need the display awake.
 +- What the end of a pane ends (`session close`, `session split close`, `session restart`, `live kill`, `live prune`,
 +  `live reset`): on macOS and Linux the pane's shell ends and its foreground program gets a hangup (SIGHUP), as when
-+  a terminal closes. A foreground program that ignores the hangup survives; only `session restart` kills it. A
++  a terminal closes. A shell that ignores the hangup is killed, except by `live prune`, which leaves it running and
++  reports it as not killed. A foreground program that ignores the hangup survives; only `session restart` kills it. A
 +  background, `nohup` or `disown`ed job in a process group of its own gets no signal from ngterm. The shell can hang up
 +  its own jobs when it exits, as interactive bash and zsh do by default; `nohup` or `disown` keeps a job from that. A
 +  job that survives loses its terminal, so redirect its output. On Windows every program of the pane ends with it.
  - `session swap [--target] [--window W]`: exchange both terminals' physical positions and primary/split
    roles without restarting either process. Focus follows its terminal; split axis and ratio stay fixed.
    Works when the split is shown or hidden and under zoom/dashboard. Errors when there is no split or a
-@@ -2695,8 +2701,9 @@ Recent Closed can reopen, and says how many it kept. It reports each daemon sepa
+@@ -2695,8 +2702,9 @@ Recent Closed can reopen, and says how many it kept. It reports each daemon sepa
  not reach, and that daemon may still be running.
  
  `ngtermctl live kill --target ID --pane left|right --force` — destroy one pane's daemon and the process in
