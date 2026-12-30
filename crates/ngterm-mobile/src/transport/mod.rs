@@ -56,6 +56,9 @@ pub enum TransportError {
     /// The connection is up but refused to open the channel.
     #[error("{0}")]
     Rejected(String),
+    /// The machine's rules for this phone's key do not permit the forward.
+    #[error("{0}")]
+    Prohibited(String),
     /// The connection was closed before or while the channel opened.
     #[error("the connection to the machine is closed")]
     Closed,
@@ -70,6 +73,7 @@ impl TransportError {
             Self::NoRoute(_) => "no-route",
             Self::Refused(_) => "refused",
             Self::Rejected(_) => "rejected",
+            Self::Prohibited(_) => "prohibited",
             Self::Closed => "closed",
         }
     }
@@ -221,6 +225,10 @@ pub trait Connection: 'static {
     /// Runs `command` (the remote shell line, as `ngterm_core::remote::ssh`'s tails build it) on a new exec channel,
     /// with a pty of `pty`'s size when given.
     async fn exec(&self, command: &str, pty: Option<GridSize>) -> Result<Channel, TransportError>;
+
+    /// Opens a connection from the machine to `port` of `host`, as the machine resolves it (ssh's `direct-tcpip`). Its
+    /// bytes are the channel's standard output and input. The caller names a loopback host only ([`crate::pages`]).
+    async fn forward(&self, host: &str, port: u16) -> Result<Channel, TransportError>;
 
     /// What this connection has learned of its machine, for the commands that follow on it.
     fn learned(&self) -> Learned;
