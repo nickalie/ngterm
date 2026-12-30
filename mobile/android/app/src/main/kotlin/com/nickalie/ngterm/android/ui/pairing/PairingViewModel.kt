@@ -98,7 +98,7 @@ class PairingViewModel(
 
     private val connections = graph.connections
     private val stage = MutableStateFlow<Stage>(Stage.Code())
-    private val name = MutableStateFlow<String?>(null)
+    private val named = MutableStateFlow<String?>(null)
     private val picked = MutableStateFlow<String?>(null)
 
     /**
@@ -107,11 +107,15 @@ class PairingViewModel(
      */
     var camera by mutableStateOf(CameraUse.Off)
 
+    /** What the field of this device's name holds: the field gets it back at once, and [state] follows. */
+    var name by mutableStateOf("")
+        private set
+
     /** The page's state. */
     val state: StateFlow<PairingUiState> =
         combine(
             combine(stage, connections.pairings, connections.links, ::shown),
-            name,
+            named,
             picked,
             graph.keys.keys.catch { emit(emptyList()) },
         ) { stage, name, picked, keys ->
@@ -126,7 +130,8 @@ class PairingViewModel(
                     .catch { emit(AppSettings()) }
                     .first()
                     .phoneName
-            name.compareAndSet(null, kept.ifEmpty { graph.phoneName })
+            val offered = kept.ifEmpty { graph.phoneName }
+            if (named.compareAndSet(null, offered)) name = offered
         }
     }
 
@@ -156,7 +161,8 @@ class PairingViewModel(
 
     /** The user names this device [text], as the machines will list it. */
     fun rename(text: String) {
-        name.value = PhoneName.clean(text)
+        name = PhoneName.clean(text)
+        named.value = name
     }
 
     /** The user picks the key [id]. */
@@ -166,7 +172,8 @@ class PairingViewModel(
 
     /** Takes [text], scanned or pasted: a pairing code starts the pairing, any other text says so. */
     fun take(text: String) {
-        val now = state.value
+        // the name of this moment: the state may still have the one before the last key
+        val now = state.value.copy(name = name)
         if (stage.value !is Stage.Code || !now.ready) return
         val code = text.trim()
         val offer = graph.readCode(code)

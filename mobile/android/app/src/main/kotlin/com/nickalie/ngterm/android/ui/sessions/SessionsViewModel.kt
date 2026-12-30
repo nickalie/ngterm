@@ -1,5 +1,8 @@
 package com.nickalie.ngterm.android.ui.sessions
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nickalie.ngterm.android.AppGraph
@@ -66,7 +69,7 @@ data class MachineSessions(
     val sessionPeers: Map<String, MachinePeer> = emptyMap(),
     // where the machine's catalog stream is; null for a machine with no catalog
     val catalog: CatalogState? = null,
-    // what the search field holds
+    // the search that the list shows
     val query: String = "",
     // how far back the list goes
     val recent: RecentSpan = RecentSpan.All,
@@ -122,7 +125,7 @@ class SessionsViewModel(
     private val renames = MutableStateFlow<RenameState?>(null)
     private val lands = MutableStateFlow<SessionKey?>(null)
     private val notices = MutableStateFlow<String?>(null)
-    private val query = MutableStateFlow("")
+    private val searched = MutableStateFlow("")
 
     // which opening of the New session dialog is showing (main thread): a create answers only the dialog it began in
     private var dialog = 0
@@ -207,7 +210,7 @@ class SessionsViewModel(
 
     private val underWay = combine(ending, creates.underWay, ::UnderWay)
 
-    private val search = combine(query, graph.sessionList.collapsed, recentAsTimePasses(), ::Triple)
+    private val search = combine(searched, graph.sessionList.collapsed, recentAsTimePasses(), ::Triple)
 
     // a session leaves the recent list as time passes, with no word from its machine
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -224,6 +227,10 @@ class SessionsViewModel(
         val ending: Set<String>,
         val create: Create?,
     )
+
+    /** What the search field holds: the field gets it back at once, and the list follows. */
+    var query by mutableStateOf("")
+        private set
 
     /** The screen's state. */
     val state: StateFlow<SessionsUiState> =
@@ -474,7 +481,8 @@ class SessionsViewModel(
 
     /** Narrows the list to the sessions [text] finds (a blank text shows them all). */
     fun search(text: String) {
-        query.value = text
+        query = text
+        searched.value = text
     }
 
     /** Narrows the list to [recent]'s sessions. */

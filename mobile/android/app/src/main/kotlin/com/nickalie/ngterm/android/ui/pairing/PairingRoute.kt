@@ -79,6 +79,7 @@ fun PairingRoute(
                 onOpen = onOpen,
             ),
         modifier = modifier,
+        name = viewModel.name,
     ) { scanModifier ->
         scanner(viewModel::take, { viewModel.camera = CameraUse.Failed }, scanModifier)
     }

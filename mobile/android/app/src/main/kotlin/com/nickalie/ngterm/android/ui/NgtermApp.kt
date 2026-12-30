@@ -88,6 +88,7 @@ private class SessionsUi(
     val failures: Map<PaneRef, String>,
     val notice: String?,
     val chats: Map<PaneRef, ChatViewModel>,
+    val query: String,
 )
 
 /**
@@ -147,7 +148,7 @@ fun NgtermApp(
                 layout = layout,
                 selected = selected,
                 onSelect = select,
-                sessions = SessionsUi(attached, panes, failures, notice, chats),
+                sessions = SessionsUi(attached, panes, failures, notice, chats, sessions.query),
                 actions = actions,
                 modifier = modifier,
             )
@@ -300,6 +301,7 @@ private fun Frame(
                         chats = sessions.chats,
                         alone = alone,
                         drafts = drafts,
+                        query = sessions.query,
                     )
                 }
 

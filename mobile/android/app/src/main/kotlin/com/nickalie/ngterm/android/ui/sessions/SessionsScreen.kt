@@ -71,7 +71,8 @@ import com.nickalie.ngterm.android.ui.theme.NgtermTheme
  * filter that leaves no row says so and offers the whole list. Instead of
  * the list it shows what the machine's link or listing calls for ([SessionsBody]), always with the one action that
  * moves on: Connect, Retry, Review, New session, or the README when the machine has no `ngtermctl`. [now] is the clock
- * a reconnect's countdown counts against.
+ * a reconnect's countdown counts against. [query] is what the search field holds; the list may still show an earlier
+ * search.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,6 +82,7 @@ fun SessionsScreen(
     now: () -> Long,
     modifier: Modifier = Modifier,
     starting: Boolean = false,
+    query: String = state.query,
 ) {
     val connected = state.link == Link.Connected
     // the session whose End waits for its confirmation
@@ -91,7 +93,7 @@ fun SessionsScreen(
         TopRow(state, actions, newSession = connected, starting = starting)
         if (body is SessionsBody.Sessions || body is SessionsBody.NoMatch || body is SessionsBody.NoneRecent) {
             SessionSearchField(
-                query = state.query,
+                query = query,
                 onQuery = actions.onSearch,
                 modifier =
                     Modifier
