@@ -269,13 +269,7 @@ impl RusshTransport {
                         machine = machine.id.as_str(),
                         kind = kind.as_str()
                     );
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::HostUnreachable | std::io::ErrorKind::NetworkUnreachable
-                    ) {
-                        return TransportError::NoRoute(NO_ROUTE.to_owned());
-                    }
-                    TransportError::Unreachable(io_words(&error).to_owned())
+                    unopened(&error)
                 })?;
             // Keystrokes go out at once rather than waiting to fill a segment.
             let _ = socket.set_nodelay(true);
@@ -960,6 +954,8 @@ const NO_ANSWER: &str = "the machine did not answer in time";
 const KEY_NOT_ACCEPTED: &str = " did not accept the key";
 const PORT_REFUSED: &str = "the machine refused the connection";
 const NO_ROUTE: &str = "no network leads to the machine";
+/// Also of a machine on the phone's own network that is off or asleep.
+const NOT_ON_NETWORK: &str = "the machine was not found on the network";
 const NAME_NOT_FOUND: &str = "the machine's name was not found";
 const CLOSED_BY_MACHINE: &str = "the machine closed the connection";
 const NO_COMMON_SECURITY: &str = "the machine's ssh server and this app have no security method in common";
@@ -990,14 +986,25 @@ fn io_words(error: &std::io::Error) -> &'static str {
     match error.kind() {
         ErrorKind::ConnectionRefused => PORT_REFUSED,
         ErrorKind::TimedOut => NO_ANSWER,
-        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => NO_ROUTE,
-        ErrorKind::ConnectionReset
-        | ErrorKind::ConnectionAborted
-        | ErrorKind::BrokenPipe
-        | ErrorKind::UnexpectedEof => CLOSED_BY_MACHINE,
+        ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => NO_ROUTE,
+        ErrorKind::HostUnreachable => NOT_ON_NETWORK,
+        ErrorKind::ConnectionReset | ErrorKind::BrokenPipe | ErrorKind::UnexpectedEof => CLOSED_BY_MACHINE,
+        // the phone's own side ended it
+        ErrorKind::ConnectionAborted => CONNECTION_LOST,
         // the standard library gives a failed lookup no kind of its own
         _ if error.to_string().starts_with("failed to lookup address") => NAME_NOT_FOUND,
         _ => FAILED,
+    }
+}
+
+/// A connect whose socket did not open.
+fn unopened(error: &std::io::Error) -> TransportError {
+    use std::io::ErrorKind;
+
+    let words = io_words(error).to_owned();
+    match error.kind() {
+        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable => TransportError::NoRoute(words),
+        _ => TransportError::Unreachable(words),
     }
 }
 

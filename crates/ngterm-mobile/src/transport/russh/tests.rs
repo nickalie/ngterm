@@ -1596,7 +1596,12 @@ fn a_failures_words_name_no_code_no_address_and_nothing_of_the_library() {
     for (error, words) in [
         (io(ErrorKind::ConnectionRefused), "the machine refused the connection"),
         (io(ErrorKind::TimedOut), "the machine did not answer in time"),
-        (io(ErrorKind::HostUnreachable), "no network leads to the machine"),
+        (io(ErrorKind::NetworkUnreachable), "no network leads to the machine"),
+        (
+            io(ErrorKind::HostUnreachable),
+            "the machine was not found on the network",
+        ),
+        (io(ErrorKind::ConnectionAborted), "the connection was lost"),
         (io(ErrorKind::ConnectionReset), "the machine closed the connection"),
         (io(ErrorKind::PermissionDenied), "the connection to the machine failed"),
         (
@@ -1609,6 +1614,26 @@ fn a_failures_words_name_no_code_no_address_and_nothing_of_the_library() {
     ] {
         assert_eq!(super::words(&error), words, "{error:?}");
     }
+}
+
+#[test]
+fn a_connect_with_no_way_to_the_machine_is_no_route_with_words_for_its_cause() {
+    use std::io::ErrorKind;
+
+    let unopened = |kind: ErrorKind| super::unopened(&kind.into());
+    let no_route = |words: &str| TransportError::NoRoute(words.to_owned());
+    assert_eq!(
+        unopened(ErrorKind::HostUnreachable),
+        no_route("the machine was not found on the network")
+    );
+    assert_eq!(
+        unopened(ErrorKind::NetworkUnreachable),
+        no_route("no network leads to the machine")
+    );
+    assert_eq!(
+        unopened(ErrorKind::ConnectionRefused),
+        TransportError::Unreachable("the machine refused the connection".to_owned())
+    );
 }
 
 #[test]
