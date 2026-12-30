@@ -36,7 +36,9 @@
 //! - [`ApiRequest::Print`]: the bytes written into the session's output as if its program printed them
 //!   ([`Pane::print`]): `clipboard set`'s OSC 52 write reaches every attached client in order with the output.
 //! - [`ApiRequest::ForegroundJob`], [`ApiRequest::JobRunning`], [`ApiRequest::EndJob`]: the job rules of
-//!   [`crate::job`] over this host's process table, for a caller that waits for a restarted pane's old job to end.
+//!   [`crate::job`] over this host's process table, for a caller that waits for a restarted pane's old job to end. The
+//!   wire carries no session of a process, so a job that crossed it is its recorded processes alone, without what
+//!   joined its group later.
 //!
 //! # Errors
 //!
