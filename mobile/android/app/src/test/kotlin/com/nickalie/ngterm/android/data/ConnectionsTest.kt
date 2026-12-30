@@ -111,6 +111,22 @@ class ConnectionsTest {
         }
 
     @Test
+    fun eachChangeOfTheMachinesLookSettingReachesTheCoreOnce() =
+        runTest {
+            val connections = connections()
+            val uses = MutableStateFlow(true)
+            connections.followHostLook(uses)
+            advanceUntilIdle()
+            uses.value = false
+            advanceUntilIdle()
+            assertEquals(
+                listOf(listOf(true), listOf(false)),
+                core.calls.filter { it.method == "useHostLook" }.map { it.args },
+            )
+            coroutineContext.cancelChildren()
+        }
+
+    @Test
     fun anUnreadableAppWideConnectTimeoutLeavesTheCoreItsLastValue() =
         runTest {
             val connections = connections()

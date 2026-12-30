@@ -108,6 +108,23 @@ Every palette's text is 4.5:1 on its ground and on its selection, and its cursor
 to the pane (`Pane.set_colors`), so the terminal resolves ANSI colors with it and every reattach starts from it; colors
 a program sets (OSC 4/10/11/12) win, as on desktop.
 
+**The machine's look.** When its machine sends one, an attached session shows that look instead (`hostPalette` in
+`ui/theme/HostPalette.kt`): the foreground, the background, the 16 colors, the cursor's color, style and blink. Settings
+> Terminal turns this off, and a machine that sends none keeps the palette above.
+
+- They are defaults, set on each fresh terminal and at each change. What a program sets wins, and its reset goes back
+  to them. A change on the machine shows at once and keeps the screen.
+- A color that the machine leaves out is Ghostty's. A cursor with no color takes the color of the text under it.
+- The machine sends no selection color. It is the ground moved toward the text: a quarter of the way, or less (down
+  to a tenth) until the text is 4.5:1 on it. The selection's handles take the cursor's color, moved until it is 3:1 on
+  the ground.
+- A program that asks for light or dark gets the side of the ground, not the app's.
+- The look stays inside the panes (`TerminalTheme`): their ground, the gutters beside them and the scrim over them.
+  Everything else keeps the app's surfaces, with the app's text on them: the bar, the HUD, the extra keys, the
+  toolbars, the menus, the panels, and the strips under the system's bars. So a light machine in a dark app, and the
+  opposite, reads everywhere. The two things of the app that stand on the machine's ground are checked against it: the
+  bus bar is moved to 3:1 (`readableOn`), and a `Cover`'s veil keeps its text above 4.5:1 over black and over white.
+
 ## Type
 
 `ui/theme/Type.kt`. One family in two widths, both variable fonts (wght 200-800) bundled from Google Fonts under the
@@ -151,12 +168,16 @@ above headings.
 ## Motion
 
 `ui/theme/Motion.kt`. Motion answers an action and shows what changed; nothing moves on its own but
-what a program asks to move: a status that its origin blinks, and the progress line of work with no known end.
+what a program or a machine asks to move: a status that its origin blinks, the cursor of a machine's look, and the
+progress line of work with no known end.
 
 - Durations: 120ms quick (a selection, a tint), 220ms standard (the rail opening, a destination fading in), 320ms
   emphasized (a layout swap, a cover). Easing: Material's emphasized decelerate.
 - A blinking status fades its glyph to 20% and back, 500ms each way, as the desktop does; its word stands still, and with
   animations off the glyph does too.
+- The cursor of a machine's look goes and comes, 600ms each, as Ghostty's, with no fade. It blinks only where typing
+  goes: in the selected pane, with no cover over it, in the window that has the input. Each new frame shows it again.
+  With animations off it stays.
 - Every tap gets the ripple at once, well inside 100ms.
 - The bus bar grows from its middle when its item is selected.
 - Reduced motion: Compose scales every animation by the system's animator duration scale, so "Remove animations"
@@ -479,8 +500,8 @@ terminal's ground, which is the chrome's ground in Copper and Drafting, so the t
   the underline color when the program set one. Blinking text holds still.
 - **Cursor:** a block in the palette's cursor color (copper in Copper, rust in Drafting) with the character under it
   in the ground's color; a bar, an underline, or a hollow block as the program asks. A terminal without focus shows a
-  hollow block. It never blinks: nothing on screen moves on its own (Motion). On a wide character it covers both
-  columns.
+  hollow block. In the app's own palettes it never blinks. In a machine's look it has that machine's color, style and
+  blink (Motion). On a wide character it covers both columns.
 - **Selection:** a tonal fill in the palette's selection color under the text, which keeps its own colors (not
   Ghostty's inverse: an inverted block of copper text on a phone reads as an error).
 - **Before the first frame** and while the pane has no terminal (hidden, between attaches) the view keeps what it
@@ -1237,6 +1258,8 @@ The plan, reviewed against the brief:
 | Text size                     14 sp  |
 | ===========o-----------------------  |
 | Font   (o) JetBrains Mono            |
+| Use the machine's colors and    [on] |
+| cursor                               |
 | Colors (o) Match the theme  [######] |
 | Keep the screen on              [on] |
 | Appearance  Extra keys  Connections  |
@@ -1249,7 +1272,8 @@ The plan, reviewed against the brief:
 - **Terminal:** the sample (`TerminalPreview`: a prompt, a listing, `git status` with a line selected, the cursor)
   in the chosen palette, font and size, cut at the plate's edge as a terminal's lines are; TalkBack reads "A sample of
   the terminal in Copper at 14 sp". Text size is a slider of whole sp (8-32) that sets every pane. Font: JetBrains
-  Mono or the device's monospace. Colors: Match the theme (Copper when dark, Drafting when light), Copper, Drafting
+  Mono or the device's monospace. Use the machine's colors and cursor, a switch over the colors it takes the place of
+  (`hostLook`): on by default, but off at first for a person who pinned a palette before the app had it. Colors: Match the theme (Copper when dark, Drafting when light), Copper, Drafting
   or Ghostty, each with its strip (`PaletteSwatch`). Keep the screen on, while an attached session is open
   (`KeepScreenOn`, off by default).
 - **Appearance:** Match the system, Light or Dark; Wallpaper colors on Android 12 and later. The system bars' icons

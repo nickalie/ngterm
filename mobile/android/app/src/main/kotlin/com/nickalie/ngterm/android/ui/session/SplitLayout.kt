@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -50,7 +51,9 @@ import com.nickalie.ngterm.android.ui.terminal.TerminalView
 import com.nickalie.ngterm.android.ui.terminal.gridFor
 import com.nickalie.ngterm.android.ui.terminal.move
 import com.nickalie.ngterm.android.ui.terminal.rememberTerminalFont
+import com.nickalie.ngterm.android.ui.theme.GRAPHIC_CONTRAST
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
+import com.nickalie.ngterm.android.ui.theme.readableOn
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSize
 
@@ -129,7 +132,7 @@ fun PaneSlot(
     Box(
         modifier
             .onSizeChanged { size = it }
-            .background(NgtermTheme.terminal.background)
+            .background(paneGround(spot))
             .pointerInput(Unit) {
                 // seen before the terminal's own gestures take it, so a touch selects the pane whatever it does next
                 awaitEachGesture {
@@ -155,6 +158,7 @@ fun PaneSlot(
                     readAloud = readAloud && !cover.veils,
                     onSwipe = onSwipe,
                     onSessionLink = { actions.onSessionLink(it.id) },
+                    takesInput = focused && cover == null,
                 )
             } else {
                 // no terminal yet (attaching, or it couldn't be shown): the slot still takes a hardware keyboard's
@@ -287,7 +291,7 @@ fun SplitLayout(
     if (!split) {
         val alone = panes.firstOrNull { it.ref.paneId == focused } ?: panes.firstOrNull() ?: return
         // a gutter as a split's, so the text keeps off the screen's edge
-        pane(alone, modifier.fillMaxSize().padding(horizontal = NgtermTheme.spacing.xs))
+        pane(alone, modifier.fillMaxSize().background(paneGround(alone)).padding(horizontal = NgtermTheme.spacing.xs))
         return
     }
     val rule = MaterialTheme.colorScheme.outlineVariant
@@ -314,11 +318,22 @@ private fun SplitHalf(
     modifier: Modifier = Modifier,
     pane: @Composable (PaneSpot, Modifier) -> Unit,
 ) {
-    Row(modifier.background(NgtermTheme.terminal.background)) {
-        BusBar(active = spot.ref.paneId == focused, length = FocusBarLength)
+    val bar = MaterialTheme.colorScheme.primary
+    val ground = paneGround(spot)
+    Row(modifier.background(ground)) {
+        BusBar(
+            active = spot.ref.paneId == focused,
+            length = FocusBarLength,
+            color = readableOn(bar, ground, GRAPHIC_CONTRAST),
+        )
         pane(spot, Modifier.weight(1f).fillMaxHeight())
     }
 }
+
+// what a pane's slot and its gutter stand on: the terminal's ground, which its machine may choose, or a chat's
+@Composable
+internal fun paneGround(spot: PaneSpot): Color =
+    if (spot.chatView) MaterialTheme.colorScheme.background else NgtermTheme.terminal.background
 
 /** The origin's axis of two panes side by side: the divider runs vertically. */
 private const val SIDE_BY_SIDE = "vertical"

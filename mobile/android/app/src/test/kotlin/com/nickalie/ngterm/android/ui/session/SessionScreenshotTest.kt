@@ -8,6 +8,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.nickalie.ngterm.android.DarkHostLook
+import com.nickalie.ngterm.android.LightHostLook
 import com.nickalie.ngterm.android.data.Link
 import com.nickalie.ngterm.android.data.LiveSession
 import com.nickalie.ngterm.android.data.PaneLive
@@ -61,7 +63,8 @@ private class SessionWindowRule(
  * time, the bar stepped aside), a medium window (the rail of attached sessions) and an expanded one (the sidebar of
  * machines and their sessions beside the split). Each shows one pane with the HUD, two panes side by side and
  * stacked, a hidden split, a follower's cover, a reconnecting pane, an ended session's pane and a session of an
- * agterm machine (its badge in the bar); and with none open, the attached sessions as a tree, a companion under its
+ * agterm machine (its badge in the bar), and a split, a cover and a reconnecting pane in the look of a machine on the
+ * other side of light and dark; and with none open, the attached sessions as a tree, a companion under its
  * parent.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -280,6 +283,42 @@ class SessionScreenshotTest(
             "ended",
             RemoteLayout(listOf("P1"), "P1", null, false),
             mapOf("P1" to PaneLive(end = PaneEnd.Gone, notice = PaneNotice.Ended)),
+        )
+
+    // a machine on the other side: light under the dark app, dark under the light one
+    private val otherSide = if (window.name.endsWith("dark")) LightHostLook else DarkHostLook
+
+    private fun captureHost(
+        scene: String,
+        layout: RemoteLayout,
+        pane: PaneLive? = null,
+    ) {
+        val panes = pane?.let { mapOf("P1" to it) }.orEmpty()
+        val live = LiveSession(StreamState.Connected, null, CONTEXT, layout, panes = panes, look = otherSide)
+        shoot(scene, AttachedSession(key, "build-01", "docs-site", CONTEXT, Waiting, Link.Connected, live))
+    }
+
+    @Test
+    fun hostSplit() = captureHost("host_split", RemoteLayout(listOf("P1", "P2"), "P2", "vertical", true))
+
+    @Test
+    fun hostFollower() =
+        captureHost(
+            "host_follower",
+            RemoteLayout(listOf("P1"), "P1", null, false),
+            PaneLive(PaneRole.FOLLOWER, covered = true),
+        )
+
+    @Test
+    fun hostReconnecting() =
+        captureHost(
+            "host_reconnecting",
+            RemoteLayout(listOf("P1"), "P1", null, false),
+            PaneLive(
+                PaneRole.LEADER,
+                end = PaneEnd.Lost("link down"),
+                notice = PaneNotice.Reconnecting("Connection timed out during banner exchange"),
+            ),
         )
 
     companion object {

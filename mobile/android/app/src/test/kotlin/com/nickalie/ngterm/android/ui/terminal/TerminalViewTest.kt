@@ -13,11 +13,15 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import com.nickalie.ngterm.android.DarkHostLook
+import com.nickalie.ngterm.android.LightHostLook
 import com.nickalie.ngterm.android.ui.theme.CopperTerminal
 import com.nickalie.ngterm.android.ui.theme.DraftingTerminal
 import com.nickalie.ngterm.android.ui.theme.TerminalPalette
+import com.nickalie.ngterm.android.ui.theme.hostPalette
 import com.nickalie.ngterm.core.fake.FakePane
 import com.nickalie.ngterm.core.fake.RowBufferWriter
+import com.nickalie.ngterm.core.ffi.PaneColorScheme
 import com.nickalie.ngterm.core.ffi.PaneInputException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -183,6 +187,34 @@ class TerminalViewTest {
         assertEquals(TerminalPalette.ANSI_COLORS, colors.palette.size)
         assertEquals(0xFFF6F8F8u, colors.background)
         assertEquals(0xFF984A19u, colors.cursor)
+    }
+
+    @Test
+    fun aMachinesLookGivesThePaneItsColorsItsCursorAndItsSideInPlace() {
+        val pane = numberedPane()
+        show(pane)
+        assertEquals("the app's own cursor is Ghostty's block", null to null, pane.cursors.last())
+        val screen = state.screen
+        val attaches = pane.asked.count { it == 0uL }
+
+        palette = hostPalette(LightHostLook)
+        compose.waitForIdle()
+        assertEquals(LightHostLook.background, pane.colors.last().background)
+        assertEquals("bar" to null, pane.cursors.last())
+        assertEquals(PaneColorScheme.LIGHT, pane.colorSchemes.last())
+
+        palette = hostPalette(DarkHostLook)
+        compose.waitForIdle()
+        assertEquals(DarkHostLook.background, pane.colors.last().background)
+        assertEquals("underline" to false, pane.cursors.last())
+        assertEquals(PaneColorScheme.DARK, pane.colorSchemes.last())
+        assertEquals("the same screen, not a fresh one", attaches, pane.asked.count { it == 0uL })
+        assertEquals("row 0 of ${pane.sizes.last().rows}", screen.text(0))
+
+        palette = CopperTerminal
+        compose.waitForIdle()
+        assertEquals(CopperTerminal.toPaneColors(), pane.colors.last())
+        assertEquals(null to null, pane.cursors.last())
     }
 
     private companion object {
