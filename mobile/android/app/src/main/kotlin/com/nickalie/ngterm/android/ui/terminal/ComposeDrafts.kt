@@ -5,6 +5,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,14 +54,21 @@ class ComposeDrafts {
         if (open == pane) open = null
     }
 
+    private fun take(saved: List<String>) {
+        val size = saved.first().toInt()
+        if (size > 0) open = pane(saved.subList(1, 1 + size))
+        saved.drop(1 + size).chunked(PARTS).forEach { texts[pane(it)] = it.last() }
+    }
+
     internal companion object {
         private const val PARTS = 4
 
         private fun pane(saved: List<String>): PaneRef = PaneRef(saved[0], saved[1], saved[2])
 
-        val Saved: Saver<ComposeDrafts, Any> =
+        /** Saves [drafts]; restored, they take what was saved only while they hold nothing, as in a new process. */
+        fun saver(drafts: ComposeDrafts): Saver<ComposeDrafts, Any> =
             listSaver(
-                save = { drafts ->
+                save = {
                     var room = SAVED_CHARS
                     val kept =
                         drafts.texts.filter { (_, text) ->
@@ -71,16 +79,13 @@ class ComposeDrafts {
                         kept.flatMap { (pane, text) -> listOf(pane.machineId, pane.sessionId, pane.paneId, text) }
                 },
                 restore = { saved ->
-                    val size = saved.first().toInt()
-                    ComposeDrafts().apply {
-                        if (size > 0) open = pane(saved.subList(1, 1 + size))
-                        saved.drop(1 + size).chunked(PARTS).forEach { texts[pane(it)] = it.last() }
-                    }
+                    drafts.apply { if (open == null && texts.isEmpty()) take(saved) }
                 },
             )
     }
 }
 
-/** The drafts of the app's terminals, held above the destinations and kept in its saved state. */
+/** [drafts], which the app's process holds, kept in its saved state for the next process. */
 @Composable
-fun rememberComposeDrafts(): ComposeDrafts = rememberSaveable(saver = ComposeDrafts.Saved) { ComposeDrafts() }
+fun rememberComposeDrafts(drafts: ComposeDrafts = remember { ComposeDrafts() }): ComposeDrafts =
+    rememberSaveable(drafts, saver = ComposeDrafts.saver(drafts)) { drafts }

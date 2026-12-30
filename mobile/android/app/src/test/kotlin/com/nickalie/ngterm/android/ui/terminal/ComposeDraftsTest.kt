@@ -12,10 +12,11 @@ class ComposeDraftsTest {
     private val other = PaneRef("m1", "s1", "P2")
     private val drafts = ComposeDrafts()
 
-    private fun restored(): ComposeDrafts {
+    // [held], as the process has them, after the app's saved state came back
+    private fun restored(held: ComposeDrafts = ComposeDrafts()): ComposeDrafts {
         val scope = SaverScope { true }
-        val saved = with(ComposeDrafts.Saved) { scope.save(drafts) }
-        return checkNotNull(ComposeDrafts.Saved.restore(checkNotNull(saved)))
+        val saved = with(ComposeDrafts.saver(drafts)) { scope.save(drafts) }
+        return checkNotNull(ComposeDrafts.saver(held).restore(checkNotNull(saved)))
     }
 
     @Test
@@ -60,5 +61,14 @@ class ComposeDraftsTest {
         drafts.write(other, "y".repeat(SAVED_CHARS))
         val back = restored()
         assertEquals(SAVED_CHARS, back.text(pane).length + back.text(other).length)
+    }
+
+    @Test
+    fun theSavedStateChangesNothingWhileTheProcessHoldsTheDrafts() {
+        drafts.write(pane, "x".repeat(SAVED_CHARS + 1))
+        drafts.write(other, "two")
+        val back = restored(held = drafts)
+        assertEquals(SAVED_CHARS + 1, back.text(pane).length)
+        assertEquals("two", back.text(other))
     }
 }

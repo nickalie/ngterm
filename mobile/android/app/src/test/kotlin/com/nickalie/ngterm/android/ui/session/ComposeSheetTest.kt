@@ -4,13 +4,20 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import com.nickalie.ngterm.android.ui.terminal.ComposeDrafts
+import com.nickalie.ngterm.android.ui.terminal.KeyMapping
+import com.nickalie.ngterm.android.ui.terminal.SAVED_CHARS
+import com.nickalie.ngterm.android.ui.terminal.rememberComposeDrafts
 import com.nickalie.ngterm.core.fake.FakeInput
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.PaneInputException
+import com.nickalie.ngterm.core.ffi.PaneKeyAction
 import com.nickalie.ngterm.core.ffi.PaneNotice
 import com.nickalie.ngterm.core.ffi.RemoteLayout
 import org.junit.Assert.assertEquals
@@ -84,6 +91,47 @@ class ComposeSheetTest : SessionViewFixture() {
         insert.performClick()
         waitFor { !shows("Text for docs-site") }
         assertEquals(listOf(FakeInput.Paste("later", false)), pastes)
+    }
+
+    @Test
+    fun aRotationKeepsATextTooLongForTheSavedState() {
+        val restoration = StateRestorationTester(compose)
+        openSession(restoration = restoration)
+        waitFor { panes["P1"] != null }
+        openCompose()
+        val long = "word ".repeat(SAVED_CHARS / 5 + 1)
+        editor.performTextReplacement(long)
+        restoration.emulateSavedInstanceStateRestore()
+        waitFor { shows("Text for docs-site") }
+        insert.assertIsEnabled().performClick()
+        waitFor { pastes.isNotEmpty() }
+        assertEquals(long.length, pastes.single().text.length)
+    }
+
+    @Test
+    fun aNewProcessTakesTheTextBackFromTheSavedState() {
+        val restoration = StateRestorationTester(compose)
+        var held = ComposeDrafts()
+        restoration.setContent { rememberComposeDrafts(held) }
+        held.write(p1, "a long answer")
+        held = ComposeDrafts()
+        restoration.emulateSavedInstanceStateRestore()
+        assertEquals("a long answer", held.text(p1))
+    }
+
+    @Test
+    fun anInsertLetsAOnceHeldCtrlGoBeforeTheNextKey() {
+        openSession()
+        waitFor { panes["P1"] != null }
+        compose.onNodeWithContentDescription("Control").performClick()
+        openCompose()
+        editor.performTextInput("make test")
+        insert.performClick()
+        waitFor { !shows("Text for docs-site") }
+        compose.onNodeWithContentDescription("Escape").performClick()
+        val keys = { panes.getValue("P1").inputs.filterIsInstance<FakeInput.Key>().map { it.key } }
+        waitFor { keys().isNotEmpty() }
+        assertEquals(KeyMapping.named("escape", 0), keys().first { it.action != PaneKeyAction.RELEASE })
     }
 
     @Test
