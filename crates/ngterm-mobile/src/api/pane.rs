@@ -22,8 +22,8 @@ use ngterm_core::ghostty_config::binds::{KeyAction, Mods, PhysicalKey};
 use ngterm_core::interrupt;
 use ngterm_core::model::StatusKeystroke;
 use ngterm_term::{
-    ClipboardLocation, ColorScheme, GridPoint, GridSize, KeyInput, ModSides, MouseAction, MouseButton, MouseInput,
-    Paste, PasteSource, Rgb, SelectionText, ThemeColors, Wake, Wheel, WheelInput,
+    ClipboardLocation, ColorScheme, CursorDefaults, CursorStyle, GridPoint, GridSize, KeyInput, ModSides, MouseAction,
+    MouseButton, MouseInput, Paste, PasteSource, Rgb, SelectionText, ThemeColors, Wake, Wheel, WheelInput,
 };
 
 use crate::actor::Command;
@@ -304,6 +304,8 @@ pub(crate) struct PaneSlot {
     size: Mutex<GridSize>,
     /// The theme the view gave ([`Pane::set_colors`]), which every terminal put in place starts from.
     colors: Mutex<Option<ThemeColors>>,
+    /// The cursor the view gave ([`Pane::set_cursor`]), which every terminal put in place starts from.
+    cursor: Mutex<CursorDefaults>,
     /// The app's appearance ([`Pane::set_color_scheme`]): dark when set. Every terminal put in place starts on it.
     dark: AtomicBool,
     /// Tells the actor the view gave a grid while the slot held no terminal: a pane waiting for one attaches.
@@ -356,6 +358,7 @@ impl std::fmt::Debug for PaneSlot {
             .field("terminal", &self.terminal)
             .field("size", &self.size)
             .field("colors", &self.colors)
+            .field("cursor", &self.cursor)
             .field("dark", &self.dark)
             .finish_non_exhaustive()
     }
@@ -368,6 +371,7 @@ impl PaneSlot {
             terminal: Mutex::new(None),
             size: Mutex::new(size),
             colors: Mutex::new(None),
+            cursor: Mutex::new(CursorDefaults::default()),
             dark: AtomicBool::new(false),
             sized,
             delivery: AtomicU8::new(0),
@@ -413,6 +417,11 @@ impl PaneSlot {
             // the terminal keeps its built-in colors when the library refuses these, as it would refuse them again
             let _ = terminal.set_colors(colors);
         }
+        let cursor = *lock(&self.cursor);
+        // a fresh terminal has ghostty's own already; one more call would only wake the view
+        if cursor != CursorDefaults::default() {
+            let _ = terminal.set_cursor_defaults(cursor);
+        }
         terminal.set_color_scheme(self.color_scheme());
         *current = Some(terminal);
     }
@@ -423,6 +432,19 @@ impl PaneSlot {
         *lock(&self.colors) = Some(colors.clone());
         match lock(&self.terminal).as_ref() {
             Some(terminal) => Ok(terminal.set_colors(colors)?),
+            None => Ok(()),
+        }
+    }
+
+    /// Stores the view's cursor and gives it to the current terminal, in the order [`Self::set_colors`] keeps.
+    fn set_cursor(&self, cursor: CursorDefaults) -> Result<(), PaneInputError> {
+        let current = lock(&self.terminal);
+        // the terminal's setter selects the default again, which undoes a blink that a program set (DEC mode 12)
+        if std::mem::replace(&mut *lock(&self.cursor), cursor) == cursor {
+            return Ok(());
+        }
+        match current.as_ref() {
+            Some(terminal) => Ok(terminal.set_cursor_defaults(cursor)?),
             None => Ok(()),
         }
     }
@@ -572,6 +594,16 @@ fn backgrounds_claude(terminal: &ngterm_term::Pane, input: &KeyInput<'_>) -> boo
             .is_some_and(|screen| left_arrow_backgrounds(&screen.frame))
 }
 
+/// The style a ghostty `cursor-style` name gives.
+fn cursor_style(name: Option<&str>) -> CursorStyle {
+    match name {
+        Some("bar") => CursorStyle::Bar,
+        Some("underline") => CursorStyle::Underline,
+        Some("block_hollow") => CursorStyle::BlockHollow,
+        _ => CursorStyle::Block,
+    }
+}
+
 #[uniffi::export]
 impl Pane {
     /// The pane's identity in its session, as the session's layout names it.
@@ -619,6 +651,24 @@ impl Pane {
     )]
     pub fn set_colors(&self, colors: PaneColors) -> Result<(), PaneInputError> {
         self.slot.set_colors(&ThemeColors::try_from(&colors)?)
+    }
+
+    /// The cursor the terminal starts from and a reset restores, kept for every later attach, as [`crate::HostLook`]
+    /// gives it: `style` is a ghostty `cursor-style` name. A `style` of `None`, or one not known, is a block, and a
+    /// `blink` of `None` blinks, as in ghostty. A cursor a program set (DECSCUSR) stays as it set it.
+    ///
+    /// # Errors
+    ///
+    /// [`PaneInputError::Refused`] for a cursor the terminal refuses.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "UniFFI passes the foreign side's arguments owned"
+    )]
+    pub fn set_cursor(&self, style: Option<String>, blink: Option<bool>) -> Result<(), PaneInputError> {
+        self.slot.set_cursor(CursorDefaults {
+            style: cursor_style(style.as_deref()),
+            blink: blink.unwrap_or(true),
+        })
     }
 
     /// The app's appearance, light or dark, kept for every later attach: the terminal answers a program's color scheme
