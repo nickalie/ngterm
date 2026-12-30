@@ -9,8 +9,12 @@ internal final class FakeBrowsers {
     internal private(set) var made: [String: FakeBrowser] = [:]
 
     /// A browser for `page`.
-    internal func make(_ page: RemotePage, offer: @escaping @MainActor (String) -> Void) -> FakeBrowser {
-        let browser = FakeBrowser(ground: page.background, offer: offer)
+    internal func make(
+        _ page: RemotePage,
+        offer: @escaping @MainActor (String) -> Void,
+        close: @escaping @MainActor () -> Void
+    ) -> FakeBrowser {
+        let browser = FakeBrowser(ground: page.background, offer: offer, closeItself: close)
         made[page.id] = browser
         return browser
     }

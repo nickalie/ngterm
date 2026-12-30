@@ -92,6 +92,17 @@ internal struct PagesTests {
         #expect(try browser("page-1").isClosed)
     }
 
+    @Test("a page that closes itself goes as with the bar's Close")
+    internal func closedItself() async throws {
+        defer { world.remove() }
+        try await world.attach()
+        await open(fakePage())
+        try browser("page-1").closeItself()
+        await world.test.settled()
+        #expect(world.core.calls.contains(FakeCall("closePage", ["page-1"])))
+        #expect(pages.pages.isEmpty)
+    }
+
     @Test(
         "a page its machine takes back goes, and so does one whose connection was lost",
         arguments: [PageEnd.takenBack, .lost]

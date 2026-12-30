@@ -2,6 +2,7 @@ import Foundation
 import NgtermCore
 import NgtermCoreFakes
 import Testing
+import UIKit
 import WebKit
 
 @testable import NgtermFeatures
@@ -13,6 +14,8 @@ internal struct PageBrowserTests {
     @MainActor
     private final class Offers {
         var addresses: [String] = []
+        // how often the page asked to close
+        var closes = 0
 
         deinit {
             // nothing to release
@@ -44,9 +47,13 @@ internal struct PageBrowserTests {
 
     private func browser(_ setup: PageSetup) -> PageBrowser {
         core.emit(.pageOpened(page: fakePage(), setup: setup))
-        return PageBrowser(page: fakePage(), setup: setup, core: core) { [offers] address in
-            offers.addresses.append(address)
-        }
+        return PageBrowser(
+            page: fakePage(),
+            setup: setup,
+            core: core,
+            offer: { [offers] address in offers.addresses.append(address) },
+            close: { [offers] in offers.closes += 1 }
+        )
     }
 
     private func reports() -> [PageReport] {
@@ -129,11 +136,17 @@ internal struct PageBrowserTests {
     @Test("a navigation the core refuses loads nothing, and one it offers goes to the user")
     internal func navigation() async {
         let away = "https://example.com/"
-        core.pageNavigations[away] = .offer(address: away)
-        let html = "<title>Guide</title><script>location.href = '\(away)'</script>"
-        let browser = await loaded(html, fakePageSetup(javascript: true))
+        let refused = "ngterm-page://page-1/refused.html"
+        core.pageNavigations = [away: .offer(address: away), refused: .refuse]
+        core.pageFiles[refused] = file("<title>Refused</title>")
+        let browser = await loaded("<title>Guide</title>", fakePageSetup())
         defer { browser.close() }
-        await Wait.until { offers.addresses == [away] }
+        browser.perform(.run(call: 1, script: "location.href = '\(refused)'"))
+        await Wait.until { reads("pageNavigation").contains(refused) }
+        browser.perform(.run(call: 2, script: "location.href = '\(away)'"))
+        await Wait.until { !offers.addresses.isEmpty }
+        #expect(offers.addresses == [away])
+        #expect(reads("pageResource") == [Self.address])
         #expect((browser.view as? WKWebView)?.url?.absoluteString == Self.address)
     }
 
@@ -145,14 +158,54 @@ internal struct PageBrowserTests {
         await Wait.until { reports().contains(.failed(reason: FakeMobileCore.noSuchFile)) }
     }
 
-    @Test("a page whose content rules are no rules loads nothing")
+    @Test("a page's content rules keep it from what they block")
+    internal func rules() async {
+        let blocked = "ngterm-page://page-1/blocked.png"
+        let kept = "ngterm-page://page-1/kept.png"
+        for image in [blocked, kept] {
+            core.pageFiles[image] = PageFile(mimeType: "image/png", bytes: Data())
+        }
+        let rules = #"[{"trigger":{"url-filter":"/blocked\\.png$"},"action":{"type":"block"}}]"#
+        let html = "<title>Guide</title><img src='blocked.png'><img src='kept.png'>"
+        let browser = await loaded(html, fakePageSetup(contentRules: rules))
+        defer { browser.close() }
+        await Wait.until { reads("pageResource").contains(kept) }
+        #expect(!reads("pageResource").contains(blocked))
+    }
+
+    @Test("the cookie of a page's forward is in its store before the page loads")
+    internal func cookie() async throws {
+        let cookie = PageCookie(host: "127.0.0.1", name: "ngterm-page", value: "secret")
+        let browser = await loaded("<title>Guide</title>", fakePageSetup(cookie: cookie))
+        defer { browser.close() }
+        let web = try #require(browser.view as? WKWebView)
+        let kept = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
+        #expect(kept.map(\.name) == [cookie.name])
+        #expect(kept.map(\.value) == [cookie.value])
+        #expect(kept.map(\.domain) == [cookie.host])
+        #expect(kept.map(\.isHTTPOnly) == [true])
+    }
+
+    @Test("a page that calls window.close() asks the app to close it")
+    internal func closesItself() async {
+        let browser = await loaded("<title>Guide</title>", fakePageSetup())
+        defer { browser.close() }
+        browser.perform(.run(call: 1, script: "window.close()"))
+        await Wait.until { offers.closes == 1 }
+    }
+
+    @Test("a page whose content rules are no rules loads nothing, and each load tries them again")
     internal func badRules() async {
         core.pageFiles[Self.address] = file("<title>Guide</title>")
         let browser = browser(fakePageSetup(contentRules: "no rules"))
         defer { browser.close() }
         browser.perform(.load(address: Self.address))
         await Wait.until { !reports().isEmpty }
-        #expect(reports() == [.failed(reason: "this device cannot keep the page off the network")])
+        let failed = PageReport.failed(reason: "this device cannot limit what the page may reach")
+        #expect(reports() == [failed])
+        browser.perform(.load(address: Self.address))
+        await Wait.until { reports().count > 1 }
+        #expect(reports() == [failed, failed])
         #expect(reads("pageResource").isEmpty)
     }
 
@@ -180,15 +233,24 @@ internal struct PageBrowserTests {
         #expect(stores.first !== stores.last)
     }
 
-    @Test("a closed page answers nothing more")
+    @Test("a closed page leaves its place and loads nothing more")
     internal func closes() async {
-        let browser = await loaded("<title>Guide</title>", fakePageSetup())
-        browser.close()
-        let before = reports().count
-        browser.perform(.reload)
-        await Task.yield()
-        #expect(reports().count == before)
-        #expect(browser.view.superview == nil)
+        let place = UIView()
+        let closed = await loaded("<title>Guide</title>", fakePageSetup())
+        place.addSubview(closed.view)
+        closed.close()
+        #expect(place.subviews.isEmpty)
+
+        let late = "ngterm-page://page-1/late.html"
+        let next = "ngterm-page://page-1/next.html"
+        core.pageFiles[late] = file("<title>Late</title>")
+        core.pageFiles[next] = file("<title>Next</title>")
+        closed.perform(.load(address: late))
+        let open = browser(fakePageSetup())
+        defer { open.close() }
+        open.perform(.load(address: next))
+        await Wait.until { title() == "Next" }
+        #expect(reads("pageResource") == [Self.address, next])
     }
 
     @Test("an attachment is a download, whatever its type")
