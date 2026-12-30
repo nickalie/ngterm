@@ -40,9 +40,9 @@ internal struct MachinesModelTests {
         try test.seed(TestGraph.machine(keyId: "k1"))
         test.graph.start()
         await Wait.until { test.connects() == 1 }
-        let told = test.core.calls.filter { $0.method != "setConnectTimeoutSecs" }.prefix(3)
-        #expect(told.map(\.method) == ["setDevice", "followWindows", "connect"])
-        #expect(told.first == FakeCall("setDevice", [PhoneDevice.iphone]))
+        let told = test.core.calls.filter { $0.method != "setConnectTimeoutSecs" }.prefix(4)
+        #expect(told.map(\.method) == ["useHostLook", "setDevice", "followWindows", "connect"])
+        #expect(told.dropFirst().first == FakeCall("setDevice", [PhoneDevice.iphone]))
     }
 
     @Test("the sessions that wait are those of the connected machines, blocked or holding a question")
