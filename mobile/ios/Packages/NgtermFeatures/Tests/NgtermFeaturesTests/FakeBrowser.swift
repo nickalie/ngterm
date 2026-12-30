@@ -15,9 +15,16 @@ internal final class FakeBrowser: PageBrowsing {
     internal private(set) var isClosed = false
     /// Offers an address to the user, as a page's web view does.
     internal let offer: @MainActor (String) -> Void
+    /// Closes the page as its own `window.close()` does.
+    internal let closeItself: @MainActor () -> Void
 
-    internal init(ground: String, offer: @escaping @MainActor (String) -> Void) {
+    internal init(
+        ground: String,
+        offer: @escaping @MainActor (String) -> Void,
+        closeItself: @escaping @MainActor () -> Void
+    ) {
         self.offer = offer
+        self.closeItself = closeItself
         wear(RGB(parsing: ground) ?? .black)
     }
 

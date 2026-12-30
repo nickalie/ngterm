@@ -129,7 +129,33 @@ internal struct PageSessionsTests {
         #expect(pages.sessions.isEmpty)
     }
 
-    @Test("a disconnect of the machine, or an edit of it, leaves its page sessions")
+    @Test("a page session whose page closes itself is left, and stays on its machine")
+    internal func closedItself() async throws {
+        defer { world.remove() }
+        try await connect()
+        pages.open(Self.key)
+        await arrive()
+        try #require(world.test.browsers.made["docs"]).closeItself()
+        await world.test.settled()
+        #expect(calls == ["openPageSession", "closePageSession"])
+        #expect(pages.sessions.isEmpty)
+        #expect(pages.pages.isEmpty)
+    }
+
+    @Test("an edit of where the machine is leaves its page sessions")
+    internal func edited() async throws {
+        defer { world.remove() }
+        try await connect()
+        pages.open(Self.key)
+        await arrive()
+        let edited = TestGraph.machine(id: "m1", label: "build-01", host: "build-02.lan", keyId: "k1").core
+        await world.test.connections.connect(edited).value
+        await world.test.settled()
+        #expect(pages.sessions.isEmpty)
+        #expect(!pages.isHolding)
+    }
+
+    @Test("a disconnect of the machine leaves its page sessions")
     internal func disconnected() async throws {
         defer { world.remove() }
         try await connect()
