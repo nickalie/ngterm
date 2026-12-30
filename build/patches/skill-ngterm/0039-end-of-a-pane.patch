@@ -3,7 +3,7 @@ The skill says what the end of a pane ends: the shell and its foreground program
 Applied after 0038-restore-gaps.patch.
 
 diff --git a/SKILL.md b/SKILL.md
-index eab42b366..d13f5215c 100644
+index eab42b366..7b7dacf53 100644
 --- a/SKILL.md
 +++ b/SKILL.md
 @@ -470,8 +470,8 @@ omitted when expanded).
@@ -22,14 +22,14 @@ index eab42b366..d13f5215c 100644
    a shell holds the pane or the program cannot be read. Use it to start a program over in its pane instead
    of typing into it; the reply carries the old and new shell pids, and `restart.replayedArgv` on a replay.
 -  Live sessions mode only.
-+  ngterm sends no signal to the old shell's background jobs, but interactive bash and zsh hang up their plain `&`
-+  jobs when they exit: start a job that must survive with `nohup` or `disown`. On Windows every program of the
-+  pane ends. Live sessions mode only.
++  ngterm sends no signal to the old shell's background jobs, but interactive bash, zsh and fish hang up their
++  plain `&` jobs when they exit: start a job that must survive with `nohup` or `disown`. On Windows every program of
++  the pane ends. Live sessions mode only.
  - `session swap`: exchange the two terminals' physical positions and primary/split roles without restarting
    them. Focus follows the terminal; axis and divider ratio stay fixed. Works on shown or hidden splits and
    under zoom/dashboard; errors when there is no split or either surface is not ready. Read the new primary
 diff --git a/reference.md b/reference.md
-index 3e7a1b9ec..346cbfc66 100644
+index 3e7a1b9ec..2c5274a76 100644
 --- a/reference.md
 +++ b/reference.md
 @@ -837,9 +837,9 @@ error keeps those names for compatibility.
@@ -53,8 +53,8 @@ index 3e7a1b9ec..346cbfc66 100644
 -  background or disowned job of the old shell is not ended. An error naming the old shell's pid means its
 -  daemon kill was confirmed. If the old foreground job survives SIGKILL or the pane cannot be rebuilt, the
 +  that pins its own conversation. The new shell starts only after the old foreground program ended: one that
-+  ignores the hangup is killed after a second. For the background jobs of the old shell, see "What the end of a
-+  pane ends" below. An error naming the old shell's pid means its daemon kill was confirmed. If the old foreground job survives SIGKILL or the pane cannot be rebuilt, the
++  ignores the hangup is killed after a second, and the restart then waits up to five seconds for its end. For the
++  background jobs of the old shell, see "What the end of a pane ends" below. An error naming the old shell's pid means its daemon kill was confirmed. If the old foreground job survives SIGKILL or the pane cannot be rebuilt, the
    pane closes and the error says so. A new shell not confirmed within 10 s is an error ("could not be verified in
    time"), though the line may already run, so read `tree` before retrying. Attached Macs still follow a
    shell that comes up within a minute.
@@ -64,8 +64,8 @@ index 3e7a1b9ec..346cbfc66 100644
 +  a terminal closes. In a live session a shell that ignores the hangup is killed, except by `live prune`, which leaves
 +  it running and reports it as not killed; with no live session it gets only the hangup. A foreground program that
 +  ignores the hangup survives; only `session restart` kills it. A background, `nohup` or `disown`ed job in a process
-+  group of its own gets no signal from ngterm. The shell can hang up its own jobs when it exits, as interactive bash
-+  and zsh do by default; `nohup` or `disown` keeps a job from that. A job that survives loses its terminal, so
++  group of its own gets no signal from ngterm. The shell can hang up its own jobs when it exits, as interactive bash,
++  zsh and fish do by default; `nohup` or `disown` keeps a job from that. A job that survives loses its terminal, so
 +  redirect its output. On Windows every program of the pane ends with it.
  - `session swap [--target] [--window W]`: exchange both terminals' physical positions and primary/split
    roles without restarting either process. Focus follows its terminal; split axis and ratio stay fixed.

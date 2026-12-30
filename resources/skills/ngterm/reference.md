@@ -862,8 +862,8 @@ error keeps those names for compatibility.
   which runs instead of LINE when the pane needs a new live session, as after a reboot ("restore modes"). When LINE
   replaces an agent, drop the agent's pin with `session restore --clear` for that pane, unless LINE starts an agent
   that pins its own conversation. The new shell starts only after the old foreground program ended: one that
-  ignores the hangup is killed after a second. For the background jobs of the old shell, see "What the end of a
-  pane ends" below. An error naming the old shell's pid means its daemon kill was confirmed. If the old foreground job survives SIGKILL or the pane cannot be rebuilt, the
+  ignores the hangup is killed after a second, and the restart then waits up to five seconds for its end. For the
+  background jobs of the old shell, see "What the end of a pane ends" below. An error naming the old shell's pid means its daemon kill was confirmed. If the old foreground job survives SIGKILL or the pane cannot be rebuilt, the
   pane closes and the error says so. A new shell not confirmed within 10 s is an error ("could not be verified in
   time"), though the line may already run, so read `tree` before retrying. Attached Macs still follow a
   shell that comes up within a minute.
@@ -873,8 +873,8 @@ error keeps those names for compatibility.
   a terminal closes. In a live session a shell that ignores the hangup is killed, except by `live prune`, which leaves
   it running and reports it as not killed; with no live session it gets only the hangup. A foreground program that
   ignores the hangup survives; only `session restart` kills it. A background, `nohup` or `disown`ed job in a process
-  group of its own gets no signal from ngterm. The shell can hang up its own jobs when it exits, as interactive bash
-  and zsh do by default; `nohup` or `disown` keeps a job from that. A job that survives loses its terminal, so
+  group of its own gets no signal from ngterm. The shell can hang up its own jobs when it exits, as interactive bash,
+  zsh and fish do by default; `nohup` or `disown` keeps a job from that. A job that survives loses its terminal, so
   redirect its output. On Windows every program of the pane ends with it.
 - `session swap [--target] [--window W]`: exchange both terminals' physical positions and primary/split
   roles without restarting either process. Focus follows its terminal; split axis and ratio stay fixed.
