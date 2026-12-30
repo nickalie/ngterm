@@ -1,12 +1,13 @@
-//! The way to a page that a machine serves on its own loopback: a listener on the phone's loopback whose connections
-//! go to that one address and port of the machine, each on its own ssh channel, for as long as the page is shown.
+//! The way to a page that a machine serves on its own loopback: a listener on the phone's loopback (`127.0.0.1`, and
+//! `[::1]` too for a name under `localhost`) whose connections go to that one address and port of the machine, each on
+//! its own ssh channel, for as long as the page is shown.
 //!
 //! Every app on the phone can connect to the phone's loopback, and so can another page. The listener therefore takes a
 //! connection only when its first request carries the page's own secret, a cookie the app puts into the page's store
 //! before the first load. Any other connection gets `403` and reaches nothing: no channel opens for it. After that first
-//! request the bytes pass as they are. A cookie holds for every port of its host, so the page's content rules
-//! (`setup`) keep it from the other ports, where another app could listen for it. A page on `https` is refused, as its
-//! requests cannot be read here.
+//! request the bytes pass as they are. A cookie holds for every port of its host, so the page's content rules (`setup`)
+//! block the other ports, where another app could listen for it. A page on `https` is refused, as its requests cannot be
+//! read here.
 
 use std::cell::Cell;
 use std::io;
