@@ -63,6 +63,7 @@ class CompositionStripTest {
                         keyboard.target = state
                         onDispose { pane.onWake = null }
                     }
+                    HasLook(state, NgtermTheme.terminal)
                     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             TerminalView(state, Modifier.fillMaxSize(), keyboard = keyboard)

@@ -59,6 +59,7 @@ class TerminalKeyboardScreenshotTest {
                     state.composing = ACCENT
                     onDispose { pane.onWake = null }
                 }
+                HasLook(state, NgtermTheme.terminal)
                 Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     Box(Modifier.fillMaxWidth().height(TERMINAL_HEIGHT)) {
                         TerminalView(state, Modifier.fillMaxSize(), keyboard = keyboard)

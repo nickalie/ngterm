@@ -91,6 +91,15 @@ private class SessionsUi(
     val query: String,
 )
 
+/** What the panes of [graph] need of the app on every destination: their chats' drafts kept, and the theme's look. */
+@Composable
+private fun KeepPanes(graph: AppGraph) {
+    KeepDrafts(graph.chats)
+    val palette = NgtermTheme.terminal
+    val dark = NgtermTheme.dark
+    LaunchedEffect(graph, palette, dark) { graph.panes.looks.themed(palette, dark) }
+}
+
 /**
  * The app over [graph]: the first run until it has a key, then [AdaptiveScaffold] over the top-level destinations,
  * with the host-key question, a program's clipboard read, the session on screen's ask,
@@ -112,7 +121,7 @@ fun NgtermApp(
     sessions: SessionViewModel = viewModel { SessionViewModel(graph) },
 ) {
     val step by onboarding.step.collectAsStateWithLifecycle()
-    KeepDrafts(graph.chats)
+    KeepPanes(graph)
     when (step) {
         OnboardingStep.Loading -> {
             Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
