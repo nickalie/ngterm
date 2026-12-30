@@ -9,7 +9,7 @@
 //! program set is carried too; a client that was already sent some of the session's output is fully reset first
 //! ([`RESYNC_RESET`]), rather than reset only for what a short burst of output before a first attach leaves; the
 //! primary screen under the alternate one is carried, where zmx carries the shown screen alone (item 2); the
-//! visible rows' soft wraps are joined, where zmx writes each row as laid out (item 5); OSC 133 prompt marks are left
+//! soft wraps are joined, where zmx writes each row as laid out (items 4 and 5); OSC 133 prompt marks are left
 //! as the program wrote them (zmx's `redraw=0` rewrite is for an outer terminal, the attach CLI's to make).
 //!
 //! # The bytes
@@ -25,11 +25,12 @@
 //!    2026) is on from here to the end of item 6, so a client's terminal that knows it does not paint the primary
 //!    screen;
 //! 3. the program's colours (OSC 4 for the palette, OSC 10, 11, 12), where they differ from the terminal's defaults;
-//! 4. the scrollback, when there is any: its cells in VT, styles included, with no terminal state around them, then
-//!    the pen reset and a line feed for each of its rows still on the client's screen and each visible row, so every
-//!    scrollback row scrolls into the client's scrollback and the visible rows start from a blank, homed screen (zmx's
-//!    two phases; zmx clears with `ESC [2J` instead, which a Ghostty client erases rather than scrolls away, losing
-//!    the scrollback's last screenful);
+//! 4. the scrollback, when there is any: its cells in VT, styles included, soft wraps joined so the client wraps them
+//!    again, with no terminal state around them, then the pen reset and line feeds for the rows of the client's screen,
+//!    so every scrollback row scrolls into the client's scrollback and the visible rows start from a blank, homed
+//!    screen (zmx's two phases; zmx clears with `ESC [2J` instead, which a Ghostty client erases rather than scrolls
+//!    away, losing the scrollback's last screenful). `history` has the rules for a line that ends on the visible
+//!    screen and for rows that would not come back;
 //! 5. the visible rows, soft wraps joined so the client wraps them again (written with autowrap on), unless the joined
 //!    rows would not come back as the session's: then as laid out, as zmx writes them; with the terminal state that
 //!    restores them ([`FormatExtras::RESTORE`]: the modes, the scrolling region, the keyboard modes, the cursor with
@@ -39,7 +40,8 @@
 //!    client's rendering until its own timeout; the mode that item 2 switched with left out too, as xterm saves the
 //!    cursor and clears the screen at each DECSET 1049; on the primary screen each mode of the alternate screen left
 //!    out, as a program that set two of them and left by one has the other still set; then, when the program turned
-//!    autowrap off, DECRST 7 after the restored cursor, so the rows ahead of it still wrap on the client; then the
+//!    autowrap off, DECRST 7 after the restored cursor, so the rows ahead of it still wrap on the client, and insert
+//!    mode when the program turned it on, as these rows go over the end of a line from the scrollback; then the
 //!    cursor's shape and blink as the program set them (DECSCUSR), or `CSI 0 SP q` when it set none, so the client
 //!    shows the `cursor-style` of its own user (`cursor`);
 //! 6. the program's wish for the mouse with Shift held (XTSHIFTESCAPE, when it said one), the working directory
@@ -59,12 +61,14 @@
 //! Kitty image sent inline) the cut is unavailable until the sequence ends: [`cut_available`] says whether a snapshot
 //! can be taken now, and the pane waits for one within a deadline.
 
+use crate::protocol::GridSize;
 use ngterm_ghostty_vt::{
     Continuation, Format, FormatExtras, FormatOptions, KITTY_DELETE_ALL, Mode, Point, PointTag, Region, Rgb,
     ScrollbackLimits, SnapshotOptions, Terminal,
 };
 
 mod cursor;
+mod history;
 
 pub use cursor::mark_default as mark_default_cursor;
 
@@ -122,14 +126,24 @@ pub fn cut_available(terminal: &Terminal) -> bool {
         || matches!(terminal.continuation(), Ok(Continuation::Bytes(_)))
 }
 
-/// The snapshot of `terminal` (module docs) of the `kind` given. The terminal is left as it was. Its default cursor is
-/// the one of [`mark_default_cursor`]: any other counts as the program's choice.
+/// The snapshot of `terminal` (module docs) of the `kind` given, for a client of the same grid. The terminal is left as
+/// it was. Its default cursor is the one of [`mark_default_cursor`]: any other counts as the program's choice.
 ///
 /// # Errors
 ///
 /// [`SnapshotError::Unavailable`] when no cut is available ([`cut_available`]), except for [`Kind::Last`];
 /// [`SnapshotError::Format`] when the formatter fails.
 pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotError> {
+    let (cols, rows) = (terminal.cols(), terminal.rows());
+    capture_for(terminal, kind, GridSize { cols, rows })
+}
+
+/// As [`capture`], for a client whose terminal has the grid `client`: one that follows the leader keeps its own.
+///
+/// # Errors
+///
+/// As [`capture`].
+pub fn capture_for(terminal: &mut Terminal, kind: Kind, client: GridSize) -> Result<Vec<u8>, SnapshotError> {
     let continuation = match terminal.continuation() {
         Ok(Continuation::Bytes(bytes)) => Some(bytes),
         Ok(Continuation::Unavailable) | Err(_) if kind == Kind::Last => None,
@@ -143,10 +157,11 @@ pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotE
     let switch = (terminal.alternate_screen() && continuation.is_some()).then(|| alternate_mode(terminal));
     if let Some(mode) = switch {
         out.extend_from_slice(HOLD);
-        primary_screen(terminal, mode, &mut out)?;
+        primary_screen(terminal, mode, client, &mut out)?;
     }
     color_overrides(terminal, &mut out);
-    let mut left_out = vec![Mode::SYNC_OUTPUT, cursor::BLINK];
+    let inserts = terminal.mode(INSERT);
+    let mut left_out = vec![Mode::SYNC_OUTPUT, cursor::BLINK, INSERT];
     match switch {
         Some(mode) => left_out.push(Mode::dec(mode)),
         None if terminal.alternate_screen() => {}
@@ -154,11 +169,14 @@ pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotE
     }
     with_modes(terminal, &left_out, false, |terminal| {
         if switch.is_none() {
-            scrollback(terminal, &mut out)?;
+            history::write(terminal, client, &mut out)?;
         }
         out.extend_from_slice(&visible(terminal, None)?);
         Ok(())
     })?;
+    if inserts {
+        out.extend_from_slice(b"\x1b[4h");
+    }
     cursor::write(terminal, &mut out)?;
     if let Some(asked) = terminal.mouse_shift_capture() {
         out.extend_from_slice(if asked { b"\x1b[>1s" } else { b"\x1b[>0s" });
@@ -191,6 +209,9 @@ const FRESH_PEN: &[u8] = b"\x1b[?6l\x1b[0m\x1b[0\"q";
 /// ASCII in G0 to G3, G0 in GL and G2 in GR.
 const FRESH_CHARSETS: &[u8] = b"\x1b(B\x1b)B\x1b*B\x1b+B\x0f\x1b}";
 
+/// Insert mode (IRM). The visible rows go over those of a line that started in the history, which it would shift.
+const INSERT: Mode = Mode::ansi(4);
+
 /// The modes that show the alternate screen, the one most programs use first.
 const ALTERNATE_MODES: [u16; 3] = [1049, 1047, 47];
 
@@ -207,7 +228,7 @@ fn alternate_mode(terminal: &Terminal) -> u16 {
 /// alone, so a copy of the terminal leaves its alternate screen for it. The copy leaves as `CSI ?1049l` does: its
 /// cursor is then the saved one, the only cursor of the primary screen a program can return to (`CSI ?47l` and
 /// `CSI ?1047l` bring the alternate screen's along).
-fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
+fn primary_screen(terminal: &Terminal, mode: u16, client: GridSize, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
     let failed = |err: ngterm_ghostty_vt::Error| SnapshotError::Format(err.to_string());
     let options = SnapshotOptions {
         kitty_image_storage_limit: Some(0),
@@ -222,7 +243,7 @@ fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(
     while primary.restore_history_page().map_err(failed)?.is_some() {}
     // CAN ends the sequence the session's parser stands in
     primary.vt_write(b"\x18\x1b[?1049l");
-    scrollback(&mut primary, out)?;
+    history::write(&mut primary, client, out)?;
     set_mode(&mut primary, Mode::dec(7), true)?;
     out.extend_from_slice(&joined_or_laid_out(
         &mut primary,
@@ -378,39 +399,6 @@ fn color_overrides(terminal: &Terminal, out: &mut Vec<u8>) {
     }
 }
 
-/// The scrollback's cells, then what scrolls them all into the client's scrollback and leaves a blank screen with the
-/// cursor home; nothing without a scrollback.
-fn scrollback(terminal: &mut Terminal, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
-    let history = terminal.total_rows().saturating_sub(usize::from(terminal.rows()));
-    if history == 0 {
-        return Ok(());
-    }
-    let last_row = u32::try_from(history - 1).unwrap_or(u32::MAX);
-    let last_col = terminal.cols().saturating_sub(1);
-    let region = Region::Range {
-        start: Point::new(PointTag::History, 0, 0),
-        end: Point::new(PointTag::History, last_col, last_row),
-        rectangle: false,
-    };
-    let cells = format(terminal, region, FormatExtras::empty(), false)?;
-    out.extend_from_slice(&cells);
-    out.extend_from_slice(&scroll_away(history, &cells, terminal.rows()));
-    Ok(())
-}
-
-/// What follows the scrollback's `cells` (its `history` rows, one per line, trailing blank rows trimmed) on a client of
-/// `rows` rows: the pen reset (a scrolled-in row takes the pen's background), the trimmed rows, and a line feed per
-/// row of the screen, which scrolls exactly the rows written into the scrollback, whether or not they filled the
-/// screen, then the cursor home.
-fn scroll_away(history: usize, cells: &[u8], rows: u16) -> Vec<u8> {
-    let written = cells.windows(2).filter(|pair| pair == b"\r\n").count() + 1;
-    let feeds = history.saturating_sub(written) + usize::from(rows);
-    let mut out = b"\x1b[0m".to_vec();
-    out.extend(std::iter::repeat_n(*b"\r\n", feeds).flatten());
-    out.extend_from_slice(b"\x1b[H");
-    out
-}
-
 /// The visible rows with the state that restores them, the tab stops included: the formatter writes those ahead of the
 /// cells and sets the cursor home between the two, and the cursor goes back where it was after them. The rows are
 /// written with autowrap on, so joined soft wraps wrap again on the client; autowrap the program turned off goes off
@@ -456,19 +444,40 @@ fn active(terminal: &Terminal) -> Region {
 /// up one, and a blank where a wrapped row ends in a spacer head whose wide character was erased since.
 fn joined_or_laid_out(terminal: &mut Terminal, region: Region, extras: FormatExtras) -> Result<Vec<u8>, SnapshotError> {
     let joined = format(terminal, region, extras, true)?;
-    let mut replayed =
-        Terminal::new(terminal.cols(), terminal.rows()).map_err(|err| SnapshotError::Format(err.to_string()))?;
-    replayed.vt_write(&joined);
-    let cells = |terminal: &mut Terminal| format(terminal, region, FormatExtras::empty(), false);
-    if cells(&mut replayed)? == cells(terminal)? {
+    let rows = terminal.rows();
+    if replay(terminal, region, rows, &joined)?.is_some() {
         Ok(joined)
     } else {
         format(terminal, region, extras, false)
     }
 }
 
-/// `region` in VT, trailing whitespace trimmed, soft wraps joined (`unwrap`) or each row as laid out: the scrollback's
-/// separate pass needs physical rows for its padding.
+/// The terminal of the session's width and of `rows` rows that took `joined`, when it shows the cells of `region`.
+fn replay(
+    terminal: &mut Terminal,
+    region: Region,
+    rows: u16,
+    joined: &[u8],
+) -> Result<Option<Terminal>, SnapshotError> {
+    let cols = terminal.cols();
+    let fresh = |bytes: &[u8]| -> Result<Terminal, SnapshotError> {
+        let mut fresh = Terminal::new(cols, rows).map_err(|err| SnapshotError::Format(err.to_string()))?;
+        fresh.vt_write(bytes);
+        Ok(fresh)
+    };
+    let shown = |terminal: &mut Terminal| format(terminal, active(terminal), FormatExtras::empty(), false);
+    let mut replayed = fresh(joined)?;
+    if replayed.total_rows() != usize::from(rows) {
+        return Ok(None);
+    }
+    let cells = shown(&mut replayed)?;
+    let expected = format(terminal, region, FormatExtras::empty(), false)?;
+    // the formatter ends a style at the end of a page, and a fresh terminal has other pages than the session's
+    let same = cells == expected || cells == shown(&mut fresh(&expected)?)?;
+    Ok(same.then_some(replayed))
+}
+
+/// `region` in VT, trailing whitespace trimmed, soft wraps joined (`unwrap`) or each row as laid out.
 fn format(
     terminal: &mut Terminal,
     region: Region,
