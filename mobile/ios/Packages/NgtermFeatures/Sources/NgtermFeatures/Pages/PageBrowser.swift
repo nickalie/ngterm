@@ -104,6 +104,7 @@ internal final class PageBrowser: PageBrowsing {
         }
     }
 
+    // no SameSite policy: a page that comes back from another site, as after a sign-in, needs the cookie too
     private static func cookie(_ cookie: PageCookie) -> HTTPCookie? {
         HTTPCookie(properties: [
             .domain: cookie.host,
@@ -111,7 +112,6 @@ internal final class PageBrowser: PageBrowsing {
             .name: cookie.name,
             .value: cookie.value,
             HTTPCookiePropertyKey("HttpOnly"): "TRUE",
-            .sameSitePolicy: HTTPCookieStringPolicy.sameSiteStrict,
         ])
     }
 
