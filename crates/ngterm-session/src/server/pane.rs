@@ -97,7 +97,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use ngterm_ghostty_vt as vt;
-use ngterm_host::ProcessRecord;
 use ngterm_pty::{
     Actor, ActorConfig, ActorHandle, Child, ExitReason, Gate, Killer, ReadPause, Size, Spawned, WriteError,
 };
@@ -109,7 +108,7 @@ use super::replies::{
     Answer, DELEGATION_WAIT, Facts, KITTY_STORAGE_LIMIT, KITTY_WAIT, Outlet, PARK_LOW, Replies, ServerEffects,
 };
 use super::snapshot::{self, Kind, SnapshotError};
-use crate::job::{Hangup, ProcessEntry, Signal, Sweeper};
+use crate::job::{Hangup, Signal, Sweeper};
 use crate::protocol::{DelegatedReply, ExitStatus, GridSize, LeadRole, Managed, ReplyMetadata, SessionSpec};
 
 /// The variable naming a session in its program's environment.
@@ -1299,7 +1298,6 @@ impl Pane {
         let jobs = Sweeper::live();
         // read before the hangup: the terminal names its foreground group only while the program runs
         let mut left = foreground_left(&jobs, self.pid);
-        let members = adopted_members(self);
         let hung_up = self.killer.hang_up();
         if let Some(left) = &left {
             jobs.send(Signal::HangUp, &left.job);
@@ -1315,7 +1313,7 @@ impl Pane {
             wait_for_group(self.pid, deadline);
         }
         self.core.leave_pty();
-        let killed = if still_the_group(self, &members) {
+        let killed = if still_the_group(self) {
             self.killer.kill_tree()
         } else {
             Ok(())
@@ -1387,36 +1385,21 @@ fn still_the_program(pane: &Pane) -> bool {
     }
 }
 
-/// The members of the group of a program an update handoff brought over on Unix, for [`still_the_group`]; none for a
-/// child of this server.
-#[cfg(unix)]
-fn adopted_members(pane: &Pane) -> Vec<ProcessRecord> {
-    let Some(group) = pane.adopted.and_then(|_| i32::try_from(pane.pid).ok()) else {
-        return Vec::new();
-    };
-    let table = crate::job::read_table().unwrap_or_default();
-    let records = table.iter().map(|entry| entry.record);
-    records.filter(|record| record.group == group).collect()
-}
-
-#[cfg(windows)]
-fn adopted_members(_pane: &Pane) -> Vec<ProcessRecord> {
-    Vec::new()
-}
-
-/// Whether `pane`'s group is still its program's once the program was hung up: while [`still_the_program`], or while
-/// one of `members`, read before the hangup, is in the group. Nothing here holds the pid of an adopted program, but the
-/// system gives no process the id of a group that has a member.
-fn still_the_group(pane: &Pane, members: &[ProcessRecord]) -> bool {
-    still_the_program(pane) || holds_group(members, &crate::job::read_table().unwrap_or_default())
-}
-
-/// Whether `table` shows one of `members`, matched on pid and start time, in the group it was in.
-fn holds_group(members: &[ProcessRecord], table: &[ProcessEntry]) -> bool {
-    let identity = |record: &ProcessRecord| (record.pid, record.started, record.group);
-    table
-        .iter()
-        .any(|entry| members.iter().any(|member| identity(member) == identity(&entry.record)))
+/// Whether `pane`'s group is still its program's once the program was hung up, so the kill may reach what is left of
+/// it: always where [`still_the_program`] always holds; for a program an update handoff brought over on Unix, as
+/// [`handoff::Adopted::holds_group`] tells.
+fn still_the_group(pane: &Pane) -> bool {
+    #[cfg(unix)]
+    {
+        pane.adopted
+            .as_ref()
+            .is_none_or(|adopted| adopted.holds_group(pane.pid))
+    }
+    #[cfg(windows)]
+    {
+        let _ = pane;
+        true
+    }
 }
 
 /// The foreground job of the terminal the program `pid` leads, which a hangup of the program's group does not reach.
@@ -1433,7 +1416,7 @@ fn foreground_left(jobs: &Sweeper, pid: u32) -> Option<Hangup> {
 /// An unreadable table ends the wait. Nothing on Windows, whose job holds the tree.
 #[cfg(unix)]
 fn wait_for_group(pid: u32, deadline: Instant) {
-    use crate::job::Activity;
+    use crate::job::{Activity, ProcessEntry};
 
     let Ok(group) = i32::try_from(pid) else {
         return;
