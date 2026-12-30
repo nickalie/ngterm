@@ -780,10 +780,9 @@ pub(super) fn posting(live: &mut Live) -> Posted {
 
 /// Runs the tasks the worker posted, waiting for the first.
 pub(super) fn land(live: &mut Live, posted: &Posted) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut polls = crate::polls::Polls::new("no read landed");
     while posted.lock().unwrap().is_empty() {
-        assert!(std::time::Instant::now() < deadline, "no read landed");
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        polls.again();
     }
     let tasks = std::mem::take(&mut *posted.lock().unwrap());
     for task in tasks {

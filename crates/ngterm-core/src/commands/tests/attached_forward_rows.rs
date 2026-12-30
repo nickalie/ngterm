@@ -3,7 +3,7 @@
 //! session it created is listed there until it is attachable, and it attaches here beside the row.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ngterm_host::fakes::FakeSurface;
 use ngterm_proto::command::SessionCmd;
@@ -17,6 +17,7 @@ use super::{failure, wire};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::live::daemon_name;
+use crate::polls::Polls;
 use crate::remote::tree::RemoteCommandResult;
 use crate::remote::viewer_run::readable;
 use crate::sidebar_actions::SidebarAction;
@@ -62,9 +63,9 @@ fn start_until(viewer: &mut Viewer, cmd: Command, stop: impl Fn(&Core) -> bool) 
         ..Request::new(cmd)
     };
     let mut dispatched = viewer.fixture.core.begin(&request);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut polls = Polls::new("the run never got there");
     while !stop(&viewer.fixture.core) {
-        assert!(Instant::now() < deadline, "the run never got there");
+        polls.again();
         dispatched = match dispatched {
             Dispatched::Pending { resume, .. } => resume(&mut viewer.fixture.core),
             done @ Dispatched::Done(_) => return done,
@@ -304,10 +305,9 @@ fn a_duplicate_with_no_answer_is_unknown_and_attaches_nothing() {
 
 /// Moves the GUI's forwards on until none waits.
 pub(super) fn settle(viewer: &mut Viewer) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut polls = Polls::new("the forward never finished");
     while !viewer.fixture.core.remote.viewer.attached_forwards.is_empty() {
-        assert!(Instant::now() < deadline, "the forward never finished");
-        std::thread::sleep(Duration::from_millis(5));
+        polls.again();
         viewer.fixture.core.advance_attached_forwards(Instant::now());
     }
 }

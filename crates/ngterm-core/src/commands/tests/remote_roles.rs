@@ -9,7 +9,6 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use ngterm_proto::command::{LiveCmd, SessionCmd};
 use ngterm_proto::{Command, Request};
@@ -21,14 +20,14 @@ use super::remote::{frame, node, set_lead, subscribe_listing};
 use super::viewer::{Viewer, viewer_built};
 use super::{Fixture, args, wire};
 use crate::html::{HtmlHost, HtmlLoadState, HtmlNavigation, HtmlPageInfo};
+use crate::polls::Polls;
 use crate::remote::LineChannel;
 use crate::remote::page_channel::{ChannelLink, Permits};
 use crate::remote::page_serve::{PageChannel, PageServeStream};
 use crate::remote::replica_page::{HelperKey, PageHelperLauncher, PageResource};
 
-/// How long the pump waits for the origin's file thread before it calls the roles quiet.
-const SETTLE: Duration = Duration::from_millis(300);
-const PATIENCE: Duration = Duration::from_secs(10);
+/// The polls with no line from the origin's file thread before the pump calls the roles quiet.
+const QUIET: u32 = 300;
 
 struct Host;
 
@@ -223,18 +222,11 @@ impl Roles {
     /// Moves what either side sent to the other until both are quiet: the stream both ways, the helpers' claims, the
     /// page channels both ways (the origin's file thread given time to answer).
     fn pump(&mut self) {
-        let mut quiet_since = None;
-        let deadline = Instant::now() + PATIENCE;
-        while Instant::now() < deadline {
-            if self.step() {
-                quiet_since = None;
-            } else {
-                let since = *quiet_since.get_or_insert_with(Instant::now);
-                if since.elapsed() > SETTLE {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
+        let mut polls = Polls::new("the roles never went quiet");
+        let mut quiet = 0;
+        while quiet < QUIET {
+            quiet = if self.step() { 0 } else { quiet + 1 };
+            polls.again();
         }
     }
 

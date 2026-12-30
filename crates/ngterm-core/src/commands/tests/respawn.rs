@@ -2,7 +2,7 @@
 //! `pane.respawn` once a different live leader runs under the daemon's name, and a viewer's held pane attaches again
 //! only for a respawn it has not attached to yet.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::json;
 use uuid::Uuid;
@@ -20,6 +20,7 @@ use super::wire;
 use crate::live::daemon_name;
 use crate::model::{CompanionOptions, StatusPane};
 use crate::pane_env::uuid_string;
+use crate::polls::Polls;
 use crate::remote::attached_route::RESTART_RESPAWN_KIND;
 use ngterm_host::fakes::FakeSurface;
 
@@ -91,9 +92,9 @@ fn the_origin_publishes_a_respawn_once_a_different_live_leader_runs_under_the_na
     // the old leader still listed is not the new shell
     live.fixture.core.remote_tick(Instant::now());
     live.host.set_record(&daemon, Some(1), Some(21), None);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while viewer.frames("pane.respawn").is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
+    let mut polls = Polls::new("the respawn was never published");
+    while viewer.frames("pane.respawn").is_empty() {
+        polls.again();
         live.fixture.core.remote_tick(Instant::now());
     }
 

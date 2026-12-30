@@ -425,12 +425,11 @@ fn a_move_the_origin_made_that_cannot_land_here_says_it_moved_there_only() {
         .store_mut()
         .unwrap()
         .close_exactly(&std::collections::HashSet::from([b]));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut polls = crate::polls::Polls::new("the move never finished");
     let response = loop {
-        assert!(std::time::Instant::now() < deadline, "the move never finished");
         dispatched = match dispatched {
             Dispatched::Pending { resume, .. } => {
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                polls.again();
                 resume(&mut rows.viewer.fixture.core)
             }
             Dispatched::Done(response) => break response,

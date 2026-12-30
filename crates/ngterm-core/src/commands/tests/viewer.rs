@@ -14,11 +14,13 @@ use ngterm_proto::{Args, Command, ControlAskOutcome, ControlAskResult, EventKind
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::ssh_calls::SshCalls;
 use super::{Fixture, args, failure, wire};
 use crate::Core;
 use crate::live::daemon_name;
 use crate::model::StatusPane;
 use crate::model::progress::{PaneProgress, ProgressState};
+use crate::polls::{self, Polls};
 use crate::remote::reconnect::RemoteLinkNotice;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::{LinkKey, PresentationLink, PresentationTransport};
@@ -62,9 +64,7 @@ impl RemoteCommandRunner for Runner {
             .is_some_and(|last| last.contains("--parent") || last.contains("--companion"))
             && let Some(answer) = self.create.lock().unwrap().take()
         {
-            return answer
-                .recv_timeout(Duration::from_secs(10))
-                .expect("the create's answer");
+            return polls::recv(&answer, "the create was never answered");
         }
         self.tree.lock().unwrap().clone()
     }
@@ -133,6 +133,7 @@ impl PresentationTransport for Transport {
 pub(super) struct Viewer {
     pub(super) fixture: Fixture,
     runner: Arc<Runner>,
+    ssh: SshCalls,
     transport: Rc<Transport>,
     pub(super) session: Uuid,
     /// The origin's pane identities, left and right.
@@ -265,7 +266,7 @@ fn viewer_placed(
         page_attach: Mutex::new(None),
         create: Mutex::new(None),
     });
-    fixture.core.set_remote_runner(runner.clone());
+    let ssh = SshCalls::of(&mut fixture.core, runner.clone());
     let transport = Rc::new(Transport::default());
     fixture.core.set_presentation_transport(transport.clone());
     let session = place(&mut fixture, origin);
@@ -285,6 +286,7 @@ fn viewer_placed(
     Viewer {
         fixture,
         runner,
+        ssh,
         transport,
         session,
         origin,
@@ -1937,12 +1939,15 @@ fn keys_do_not_hurry_the_reads_of_an_origin_that_answers_again() {
     assert!(viewer.fixture.core.retry_pane_reconnect(&token));
     let start = Instant::now();
     let reads = viewer.lists();
-    while start.elapsed() < crate::remote::origin_replies::PAUSE / 2 {
-        // a key stamps its retry with the wall clock: a tick on an earlier clock never sees it due
-        viewer.fixture.core.remote_tick(Instant::now());
+    let mut now = start;
+    while now - start < crate::remote::origin_replies::PAUSE / 2 {
+        viewer.fixture.core.remote_tick(now);
         viewer.fixture.core.retry_pane_reconnect(&token);
         std::thread::sleep(Duration::from_millis(5));
+        // a key stamps its retry with the wall clock: a tick on an earlier clock never sees it due
+        now = Instant::now();
     }
+    viewer.ssh.end();
     assert_eq!(viewer.lists(), reads + 1, "the pause between two answers stays");
     assert!(!viewer.fixture.core.held_exit_closes(&token), "the pane still settles");
 }
@@ -2469,15 +2474,14 @@ fn attach_remote_lists_the_machines_sessions_in_the_picker_and_attaches_the_chos
     );
     let pending = |core: &Core| core.modal_slot(window).and_then(|slot| slot.pending().cloned());
     let settle = |core: &mut Core| {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
+        let mut polls = Polls::new("the attach flow never settled");
+        loop {
             core.remote_tick(Instant::now());
             if core.remote_wake() != Some(Duration::from_millis(100)) || pending(core).is_some() {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(5));
+            polls.again();
         }
-        panic!("the attach flow never settled");
     };
     fixture.core.attach_remote(window);
     let hosts = pending(&fixture.core).expect("which machine?");
@@ -2721,15 +2725,11 @@ fn retrying_the_remote_links_now_skips_every_backoff() {
     // `now`, so every tick of an iteration shares it and the next iteration is past any backoff
     let mut now = Instant::now();
     let drain = |viewer: &mut Viewer, now: Instant| {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if viewer.fixture.core.remote.viewer.probes_idle() {
-                return;
-            }
+        let mut polls = Polls::new("the probe never finished");
+        while !viewer.fixture.core.remote.viewer.probes_idle() {
             viewer.fixture.core.remote_tick(now);
-            std::thread::sleep(Duration::from_millis(5));
+            polls.again();
         }
-        panic!("the probe never finished");
     };
     let failures = |viewer: &Viewer| {
         viewer
@@ -3003,39 +3003,40 @@ impl Viewer {
         );
     }
 
-    /// Runs the remote tick until one `live list` read more is applied.
+    /// Runs the remote tick until one `live list` read more is applied, on a clock of its own.
+    #[track_caller]
     fn read_once(&mut self) {
         let reads = self.lists();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        // the second read starts only once the first one is applied
-        while self.lists() < reads + 2 {
-            assert!(Instant::now() < deadline, "the origin's listing was never read");
-            std::thread::sleep(Duration::from_millis(5));
-            let passed = if self.lists() > reads { 2 } else { 0 };
-            self.fixture
-                .core
-                .remote_tick(Instant::now() + Duration::from_secs(passed));
+        let mut now = Instant::now();
+        for _ in 0..polls::LIMIT {
+            self.ssh.end();
+            // the second read starts only once the first one is applied
+            if self.lists() >= reads + 2 {
+                return;
+            }
+            self.fixture.core.remote_tick(now);
             self.fixture.core.commit();
+            now += Duration::from_millis(100);
         }
+        panic!("the origin's listing was never read");
     }
 
     /// Runs the remote tick from `now` until no ended-row check is left but one whose origin gave no answer, letting each
     /// `live list` read finish and the pause after a read pass; the clock the last tick ran at.
+    #[track_caller]
     fn settle_checks(&mut self, now: Instant) -> Instant {
-        let deadline = Instant::now() + Duration::from_secs(5);
         let mut at = now;
         let active = crate::remote::ended_rows::EndedCheck::active;
-        while self.fixture.core.remote.viewer.ended_rows.iter().any(active) {
-            assert!(
-                Instant::now() < deadline,
-                "the origin's listing was never read to the end"
-            );
-            std::thread::sleep(Duration::from_millis(5));
+        for _ in 0..polls::LIMIT {
+            if !self.fixture.core.remote.viewer.ended_rows.iter().any(active) {
+                return at;
+            }
+            self.ssh.end();
             at += Duration::from_millis(100);
             self.fixture.core.remote_tick(at);
             self.fixture.core.commit();
         }
-        at
+        panic!("the origin's listing was never read to the end");
     }
 }
 

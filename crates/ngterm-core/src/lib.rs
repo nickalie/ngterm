@@ -66,6 +66,8 @@ pub mod persist;
 pub mod phones;
 #[cfg(windows)]
 pub mod pipe_security;
+#[cfg(test)]
+mod polls;
 pub mod projection;
 pub mod quick_metrics;
 pub mod remote;

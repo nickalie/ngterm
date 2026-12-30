@@ -115,6 +115,7 @@ mod shared_panes;
 mod shutdown_rows;
 mod sidebar;
 mod snapshot_offers;
+mod ssh_calls;
 mod status_clears;
 mod surface;
 mod text_changes;

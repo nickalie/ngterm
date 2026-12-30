@@ -16,6 +16,7 @@ use crate::dispatch::Dispatched;
 use crate::html::{HtmlHost, HtmlNavigation};
 use crate::live::daemon_name;
 use crate::model::{NewSession, RemoteBinding, Session};
+use crate::polls::Polls;
 use crate::remote::page_channel::{ChannelLink, Permits};
 use crate::remote::replica_page::{HelperKey, PageHelperLauncher};
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
@@ -40,14 +41,12 @@ impl RemoteCommandRunner for Runner {
         let index = gate.calls.len();
         gate.calls.push(argv.to_vec());
         self.changed.notify_all();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut polls = Polls::new("a fake remote call was never answered");
         loop {
             if let Some(answer) = gate.answers.get_mut(index).and_then(Option::take) {
                 return answer;
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            assert!(!remaining.is_zero(), "unanswered fake remote call {index}");
-            gate = self.changed.wait_timeout(gate, remaining).unwrap().0;
+            gate = polls.wait(&self.changed, gate);
         }
     }
 }
@@ -249,19 +248,15 @@ impl Group {
             .all(|store| store.sessions().all(|row| row.remote_host().is_none()))
     }
 
+    #[track_caller]
     fn until_calls(&mut self, mut dispatch: Dispatched, count: usize) -> Dispatched {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut polls = Polls::new("the next remote call never came");
         while self.runner.calls().len() < count {
-            assert!(
-                Instant::now() < deadline,
-                "expected {count} calls, got {:?}",
-                self.runner.calls()
-            );
+            polls.again();
             dispatch = match dispatch {
                 Dispatched::Pending { resume, .. } => resume(&mut self.fixture.core),
                 Dispatched::Done(response) => panic!("completed early: {response:?}"),
             };
-            std::thread::yield_now();
         }
         dispatch
     }
@@ -1040,9 +1035,9 @@ fn a_page_root_ending_there_while_its_group_is_parked_finalizes_the_group() {
     let key = group.launcher.0.borrow()[0];
     group.fixture.core.page_helper_closed(key, "exit 0");
     group.fixture.core.commit();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while group.fixture.store().pending_close_session(root).is_some() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
+    let mut polls = Polls::new("the closed group stayed undoable");
+    while group.fixture.store().pending_close_session(root).is_some() {
+        polls.again();
         group.fixture.core.remote_tick(Instant::now() + Duration::from_secs(60));
         group.fixture.core.commit();
     }
