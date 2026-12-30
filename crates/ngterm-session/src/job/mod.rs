@@ -288,10 +288,13 @@ impl Sweeper {
         }
     }
 
-    /// Whether any process of `job` is [`still_running`]; an unreadable table counts as running.
+    /// Whether any process of `job` is [`still_running`]; an unreadable table counts as running. A table is no snapshot:
+    /// the system lists the processes, then each one is read. A member that starts a child after the list and ends
+    /// before its read leaves neither in the table, so only a second table without a member tells that the job ended.
     #[must_use]
     pub fn is_running(&self, job: &[ProcessRecord]) -> bool {
-        (self.table)().map_or(!job.is_empty(), |table| !still_running(job, &table).is_empty())
+        let seen = || (self.table)().is_none_or(|table| !still_running(job, &table).is_empty());
+        !job.is_empty() && (seen() || seen())
     }
 
     /// Whether anything but `leader` runs in the process group it leads; an unreadable table shows nothing.
