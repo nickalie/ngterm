@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::catalog_origin::{land, origin, posting};
 use super::held_interactions::headless;
 use super::live::{Live, live_with};
-use super::live_listing::{finish, record, stall};
+use super::live_listing::{finish, record, stall, swap};
 use super::remote::{Viewer, ask_result, frame, node, set_lead, subscribe_listing};
 use super::{UNKNOWN, args, failure, viewer, wire};
 use crate::held_questions::{HeldQuestions, LEASE, POLL_GRACE};
@@ -736,16 +736,21 @@ fn a_sweep_waits_for_its_listing_off_the_main_loop() {
     assert_eq!(next, 4, "a sweep during another one asked for a listing of its own");
 }
 
-/// Its hook asks at any time, and a session server that stalls must not hold the app for it.
+/// Its hook asks at any time, and a session server that stalls must not hold the app for it. The question stays with the
+/// pane that the hook named, also when a swap in the wait gives that pane the other role.
 #[test]
 fn a_question_for_a_headless_origin_waits_for_its_listing_off_the_main_loop() {
     let mut host = Host::headless();
+    let split = host.live.split();
     let stall = stall(&mut host.live);
-    let request = host.ask_request(|_| {});
+    let request = host.ask_request(|a| (a.pane, a.pane_id) = (Some("right".to_owned()), None));
     let waits = host.live.fixture.core.begin(&request);
     stall.started();
-    stall.answer(Ok(vec![record(host.live.left, 1, 7)]));
+    swap(&mut host.live);
+    stall.answer(Ok(vec![record(host.live.left, 1, 7), record(split, 1, 8)]));
     let response = finish(&mut host.live.fixture.core, waits);
     assert!(response.ok, "{response:?}");
+    let book = host.live.fixture.core.held_questions().unwrap();
+    assert_eq!((book.holds(split), book.holds(host.live.left)), (true, false));
     assert_eq!(stall.host.held_the_loop.load(std::sync::atomic::Ordering::Relaxed), 0);
 }
