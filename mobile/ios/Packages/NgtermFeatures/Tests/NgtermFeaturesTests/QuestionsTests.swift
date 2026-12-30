@@ -10,6 +10,7 @@ import Testing
 @Suite("the held questions", .timeLimit(.minutes(1)))
 internal struct QuestionsTests {
     private static let yes = AskReply(button: "yes", text: nil, selected: nil)
+    private static let typed = AskDraft(TestAsks.plain()).withText("after lunch")
 
     private let test = TestGraph()
 
@@ -43,6 +44,7 @@ internal struct QuestionsTests {
     internal func accepted() async throws {
         defer { test.remove() }
         let questions = try await open()
+        questions.keep(Self.typed, of: "A1")
         #expect(questions.open?.sessionName == "docs-site")
         #expect(questions.open?.answering == .open)
         let gate = test.core.hold("answerQuestion")
@@ -56,6 +58,7 @@ internal struct QuestionsTests {
         #expect(answers == [FakeCall("answerQuestion", ["m1", "P1", "A1", Self.yes])])
         questions.show(machineId: "m1", session: TestQuestions.plain(expiresMs: nil))
         #expect(questions.open?.answering == .accepted, "opened again before the next listing")
+        #expect(questions.open?.draft == AskDraft(TestAsks.plain()), "a taken answer is no draft any more")
         #expect(questions.answer(Self.yes) == nil)
     }
 
@@ -63,8 +66,7 @@ internal struct QuestionsTests {
     internal func sentAgain() async throws {
         defer { test.remove() }
         let questions = try await open()
-        let typed = AskDraft(TestAsks.asking(RemoteAskInput(multiline: false, value: "later", placeholder: nil)))
-        questions.keep(typed, of: "A1")
+        questions.keep(Self.typed, of: "A1")
         test.core.questionOutcomes = [.unanswered, .failed(reason: "the disk is full")]
         await questions.answer(Self.yes)?.value
         #expect(questions.open?.answering == .unsent(reason: nil))
@@ -73,7 +75,7 @@ internal struct QuestionsTests {
         test.core.failNext("answerQuestion", with: .Remote(reason: "no answer"))
         await questions.answer(Self.yes)?.value
         #expect(questions.open?.answering == .unsent(reason: "No answer."))
-        #expect(questions.open?.draft == typed)
+        #expect(questions.open?.draft == Self.typed)
         await questions.answer(Self.yes)?.value
         #expect(questions.open == nil)
     }
@@ -103,10 +105,11 @@ internal struct QuestionsTests {
         #expect(questions.open?.isUnconfirmed == true)
     }
 
-    @Test("a question opened again, also in another window, waits for the answer on its way")
+    @Test("a question opened again, also in another window, has what was typed and waits for the answer on its way")
     internal func openedAgain() async throws {
         defer { test.remove() }
         let questions = try await open()
+        questions.keep(Self.typed, of: "A1")
         test.core.questionOutcomes = [.failed(reason: "the disk is full")]
         let gate = test.core.hold("answerQuestion")
         let sending = questions.answer(Self.yes)
@@ -116,12 +119,15 @@ internal struct QuestionsTests {
         for window in [questions, other] {
             window.show(machineId: "m1", session: TestQuestions.plain(expiresMs: nil))
             #expect(window.open?.answering == .sending)
+            #expect(window.open?.draft == Self.typed)
             #expect(window.answer(Self.yes) == nil, "one answer at a time")
         }
         gate.open()
         await sending?.value
         #expect(questions.open?.answering == .unsent(reason: "the disk is full"))
         #expect(other.open?.answering == .unsent(reason: "the disk is full"))
+        #expect(questions.open?.draft == Self.typed, "what goes again is what the user typed")
+        #expect(other.open?.draft == Self.typed)
         #expect(answers.count == 1)
     }
 
@@ -161,13 +167,17 @@ internal struct QuestionsTests {
         #expect(answers.isEmpty)
     }
 
-    @Test("closing answers nothing, and a session with no question opens none")
+    @Test("closing answers nothing and keeps what was typed, and a session with no question opens none")
     internal func closed() async throws {
         defer { test.remove() }
         let questions = try await open()
+        questions.keep(Self.typed, of: "A1")
         questions.close()
         #expect(questions.open == nil)
         #expect(answers.isEmpty)
+        questions.show(machineId: "m1", session: TestQuestions.plain(expiresMs: nil))
+        #expect(questions.open?.draft == Self.typed)
+        questions.close()
         questions.show(machineId: "m1", session: fakeSession(id: "s2"))
         #expect(questions.open == nil)
     }

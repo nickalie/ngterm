@@ -1,10 +1,11 @@
 import NgtermCore
 import Observation
 
-/// Where the user's answers to the held questions stand, by the question's id, for all the app's windows.
+/// The user's answers to the held questions, by the question's id, for all the app's windows: what is typed or picked,
+/// and where the answer stands.
 ///
-/// A question closed and opened again, in another window or from another entry of the same machine, is where its answer
-/// left it, so a second answer can't go while one is on its way.
+/// A question closed and opened again, in another window or from another entry of the same machine, is as the user and
+/// its answer left it, so a second answer can't go while one is on its way, and one that failed goes again as it was.
 @preconcurrency
 @MainActor
 @Observable
@@ -16,6 +17,7 @@ public final class QuestionAnswers {
     }
 
     private var standings: [String: Standing] = [:]
+    private var drafts: [String: AskDraft] = [:]
 
     /// No question answered yet.
     public init() {
@@ -25,6 +27,16 @@ public final class QuestionAnswers {
     /// Where the answer to the question `id` stands.
     internal func standing(of id: String) -> Standing {
         standings[id] ?? Standing()
+    }
+
+    /// The answer to the question `ask` that the user has not sent yet: as they left it, or a new one.
+    internal func draft(of ask: RemoteAsk) -> AskDraft {
+        drafts[ask.id] ?? AskDraft(ask)
+    }
+
+    /// Keeps `draft` as what the user typed or picked for the question `id`, until its machine takes an answer.
+    internal func keep(_ draft: AskDraft, of id: String) {
+        drafts[id] = draft
     }
 
     /// An answer to the question `id` goes to its machine.
@@ -37,9 +49,11 @@ public final class QuestionAnswers {
         switch outcome {
         case .accepted:
             standings[id] = Standing(answering: .accepted)
+            drafts[id] = nil
 
         case .ended:
             standings[id, default: Standing()].answering = .over
+            drafts[id] = nil
 
         case .unanswered:
             standings[id] = Standing(answering: .unsent(reason: nil), isUnconfirmed: true)
