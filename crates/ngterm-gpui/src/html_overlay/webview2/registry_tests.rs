@@ -1695,7 +1695,7 @@ fn a_page_holds_the_windows_keyboard_through_its_element_or_its_web_view(cx: &mu
         width: 10.,
         height: 10.,
     });
-    let held = |cx: &mut VisualTestContext| cx.update(|window, cx| page_holds_keyboard(window, cx));
+    let held = |cx: &mut VisualTestContext| cx.update(|window, cx| page_with_keyboard(window, cx).is_some());
     assert!(!held(cx));
     let keystroke = gpui_kit::Keystroke::parse("x").unwrap();
     let stroke = crate::terminal::input::KeyStroke::new(&keystroke, &crate::terminal::input::Source::Keystroke, false);
@@ -1719,6 +1719,46 @@ fn a_page_holds_the_windows_keyboard_through_its_element_or_its_web_view(cx: &mu
     cx.update(|_, cx| page.report(Report::Focus(true), cx));
     cx.run_until_parked();
     assert!(held(cx), "a field inside the page holds the native keyboard");
+}
+
+/// Such a key does not come through the window, which still knows its page: held on after the page closes, it is not
+/// the next page's.
+#[gpui_kit::test]
+fn a_key_that_went_down_in_a_web_view_is_not_released_to_another_page(cx: &mut TestAppContext) {
+    let engine = pumped(cx);
+    let directory = TempDir::new().unwrap();
+    state_dir_at(directory.path());
+    engine.windows_have(7);
+    let (root, cx) = cx.add_window_view(|_, _| Holder { element: None });
+    cx.update(|window, _| window.activate_window());
+    let shows = |made: usize, cx: &mut VisualTestContext| {
+        let source = url_overlay();
+        let element = cx.update(|window, cx| mount(&source, None, window, cx)).unwrap();
+        root.update(cx, |root, cx| {
+            root.element = Some(element);
+            cx.notify();
+        });
+        cx.update(|_, cx| apply(&source, None, true, cx));
+        settle_until(cx, || engine.made() == made);
+        let page = page(source.id).unwrap();
+        cx.update(|_, cx| page.report(Report::Focus(true), cx));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|window, cx| page_with_keyboard(window, cx)), Some(source.id));
+        page
+    };
+    let up = gpui_kit::KeyUpEvent {
+        keystroke: gpui_kit::Keystroke::parse("x").unwrap(),
+    };
+    let first = shows(1, cx);
+    assert!(!takes_page_key("x"), "the page keeps it");
+    cx.update(|_, cx| first.report(Report::Focus(false), cx));
+    shows(2, cx);
+    assert!(cx.update(|window, cx| crate::keymap_dispatch::key_up(&up, window, cx)));
+    assert!(!takes_page_key("x"));
+    assert!(
+        !cx.update(|window, cx| crate::keymap_dispatch::key_up(&up, window, cx)),
+        "it gets the release of its own"
+    );
 }
 
 /// Upstream's #1176, #1188: a failed page's web view is hidden, so its keys come from the window. A bare Esc or Ctrl+.

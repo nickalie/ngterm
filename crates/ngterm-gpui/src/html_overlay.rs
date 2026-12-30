@@ -13,7 +13,7 @@
 //! palette, the `toggle_overlay` chord and `session overlay show` bring a hidden page back either way. The registry is
 //! the core's [`ngterm_core::html::HtmlHost`] ([`install`]).
 //!
-//! While a page holds the keyboard ([`page_holds_keyboard`]) the `undo_close` chord is the page's own undo, not the
+//! While a page holds the keyboard ([`page_with_keyboard`]) the `undo_close` chord is the page's own undo, not the
 //! pending close's (`crate::keymap_dispatch`, upstream's 00fc83d). On macOS the native page responder also
 //! consumes Escape, preserving fullscreen.
 //!
@@ -94,7 +94,7 @@ pub use panel::{TerminalColors, sync_hide_shown as sync_strip_hide};
 #[cfg(all(feature = "html", target_os = "linux"))]
 pub use registry::{
     ReadAnswer, ReplicaLink, answer, answer_resource, answer_value, apply, file_list_holds_keyboard, init, install,
-    key_down, mount, page_holds_keyboard, refresh_themes, reject, set_replica_link, set_window_scale, settle, shutdown,
+    key_down, mount, page_with_keyboard, refresh_themes, reject, set_replica_link, set_window_scale, settle, shutdown,
 };
 #[cfg(all(feature = "html", target_os = "linux"))]
 use registry::{copy_link, navigate};
@@ -103,7 +103,8 @@ pub use view::{FrameStats, PageView};
 #[cfg(all(feature = "html", windows))]
 pub use webview2::{
     PageView, answer, apply, file_list_holds_keyboard, file_list_holds_native_keyboard, hide, init, install, key_down,
-    mount, page_holds_keyboard, refresh_themes, reject, set_covered, set_window_scale, settle, shutdown,
+    mount, page_with_keyboard, page_with_native_keyboard, refresh_themes, reject, set_covered, set_window_scale,
+    settle, shutdown,
 };
 #[cfg(all(feature = "html", windows))]
 use webview2::{copy_link, navigate};
@@ -113,7 +114,8 @@ mod wkwebview;
 #[cfg(all(feature = "html", target_os = "macos"))]
 pub use wkwebview::{
     PageView, answer, apply, file_list_holds_keyboard, file_list_holds_native_keyboard, hide, init, install, key_down,
-    mount, page_holds_keyboard, refresh_themes, reject, set_covered, set_window_scale, settle, shutdown,
+    mount, page_with_keyboard, page_with_native_keyboard, refresh_themes, reject, set_covered, set_window_scale,
+    settle, shutdown,
 };
 #[cfg(all(feature = "html", target_os = "macos"))]
 use wkwebview::{copy_link, navigate};
@@ -250,8 +252,8 @@ mod unavailable {
 
     /// No page holds the keyboard.
     #[must_use]
-    pub fn page_holds_keyboard(_: &Window, _: &App) -> bool {
-        false
+    pub fn page_with_keyboard(_: &Window, _: &App) -> Option<uuid::Uuid> {
+        None
     }
 
     /// No page's file list holds the keyboard.
@@ -284,7 +286,7 @@ mod unavailable {
 #[cfg(not(all(feature = "html", any(target_os = "linux", target_os = "macos", windows))))]
 pub use unavailable::{
     PageView, TerminalColors, answer, apply, colors_of, file_list_holds_keyboard, hide, init, install, key_down, mount,
-    page_holds_keyboard, refresh_themes, reject, settle, shutdown, sync_strip_hide,
+    page_with_keyboard, refresh_themes, reject, settle, shutdown, sync_strip_hide,
 };
 
 /// A build without page support has no display-scale registry.

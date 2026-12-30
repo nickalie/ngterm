@@ -1388,11 +1388,11 @@ pub fn key_down(
     focused.update(cx, |element, cx| element.key_down(keystroke, stroke, &source, cx))
 }
 
-/// Whether a page holds `window`'s keyboard (upstream's `htmlPageOwnsKeys` with no session): focus inside a page's
+/// The page that holds `window`'s keyboard (upstream's `htmlPageOwnsKeys` with no session): focus inside a page's
 /// element, never a page that merely covers the session while the terminal, the sidebar or the chrome has it.
 #[must_use]
-pub fn page_holds_keyboard(window: &Window, cx: &App) -> bool {
-    focused_element(window, cx).is_some()
+pub fn page_with_keyboard(window: &Window, cx: &App) -> Option<Uuid> {
+    focused_element(window, cx).map(|element| element.read(cx).page().id())
 }
 
 /// Whether the page holding `window`'s keyboard is a diff page whose file list has it, which takes Ctrl-N and Ctrl-P

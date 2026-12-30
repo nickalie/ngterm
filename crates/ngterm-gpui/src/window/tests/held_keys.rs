@@ -134,6 +134,17 @@ impl Shell<'_> {
         self.cx.update(|window, cx| window.focused(cx))
     }
 
+    /// Waits until the recording terminal `view` shows `text`, and gives all that its program got.
+    fn typed(&mut self, view: &Entity<crate::terminal::TerminalView>, text: &str) -> String {
+        let shown = self.wait_for(view, text);
+        shown.trim().trim_start_matches("ready").to_owned()
+    }
+
+    fn select(&mut self, session: Uuid) {
+        let select = Command::Session(ngterm_proto::command::SessionCmd::Select);
+        self.request(select, Some(session.to_string()), Args::default());
+    }
+
     fn repeat(&mut self, key: &'static str) {
         for _ in 0..2 {
             key_down(self.cx, key, true);
@@ -144,6 +155,10 @@ impl Shell<'_> {
 
 /// Letters, with the codes that the Kitty protocol gives them.
 const MARKS: [(&str, u32); 4] = [("x", 120), ("y", 121), ("z", 122), ("w", 119)];
+
+/// What a program that asked for all events gets for one press and one release of `x`, and of `y`.
+const X: &str = "^[[120u^[[120;1:3u";
+const Y: &str = "^[[121u^[[121;1:3u";
 
 /// A shell whose terminal shows each press, repeat and release that its program gets.
 fn recording_shell(cx: &mut TestAppContext) -> (Shell<'_>, Entity<crate::terminal::TerminalView>) {
@@ -186,8 +201,7 @@ fn a_key_that_went_down_in_the_app_reaches_no_terminal(cx: &mut TestAppContext) 
             // a letter of its own for each key marks what came before it
             settings_press(s.cx, mark);
             expected = format!("{expected}^[[{code}u^[[{code};1:3u");
-            let shown = s.wait_for(&view, &format!("[{code};1:3u")).replace('\n', "");
-            let typed = shown.trim().trim_start_matches("ready");
+            let typed = s.typed(&view, &format!("[{code};1:3u"));
             assert_eq!(typed, expected, "{key} held in the {}", surface.0);
         }
     }
@@ -216,8 +230,7 @@ fn an_escape_that_went_down_in_the_search_bar_reaches_no_terminal(cx: &mut TestA
     s.repeat("escape");
     key_up(s.cx, "escape");
     settings_press(s.cx, "x");
-    let shown = s.wait_for(&view, "[120;1:3u").replace('\n', "");
-    assert_eq!(shown.trim().trim_start_matches("ready"), "^[[120u^[[120;1:3u");
+    assert_eq!(s.typed(&view, "[120;1:3u"), X);
 }
 
 #[gpui_kit::test]
@@ -240,6 +253,141 @@ fn a_key_that_went_down_in_a_terminal_answers_nothing_in_the_app(cx: &mut TestAp
             // a simulated key has no native record that says it went up
             crate::keymap_dispatch::keyboard_left();
         }
+    }
+}
+
+/// The program that saw a key go down gets its release when a part of the app takes the keyboard, and not a second one
+/// when the key goes up there.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_held_in_a_terminal_is_released_for_its_program_when_the_app_takes_the_keyboard(cx: &mut TestAppContext) {
+    for surface in SURFACES.into_iter().chain([DASHBOARD]) {
+        let (mut s, view) = recording_shell(cx);
+        key_down(s.cx, "x", false);
+        s.open(surface);
+        key_up(s.cx, "x");
+        settings_press(s.cx, "escape");
+        s.settle();
+        assert!(s.terminal_focused(), "{} is closed", surface.0);
+        settings_press(s.cx, "y");
+        assert_eq!(s.typed(&view, "[121;1:3u"), format!("{X}{Y}"), "{}", surface.0);
+    }
+}
+
+/// The terminal has the keyboard back while the key is still down: only a key that repeats there goes up again.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_held_in_a_terminal_goes_on_when_the_ask_over_it_is_gone(cx: &mut TestAppContext) {
+    for (repeats, more) in [(false, ""), (true, "^[[120;1:2u^[[120;1:2u^[[120;1:3u")] {
+        let (mut s, view) = recording_shell(cx);
+        key_down(s.cx, "x", false);
+        let dialog = open_gui_ask(&mut s);
+        let ask = dialog.read_with(s.cx, |dialog, _| dialog.id().to_owned());
+        drop(dialog);
+        s.repeat("x");
+        s.request(Command::Ask(AskCmd::Cancel), Some(ask), Args::default());
+        assert!(s.terminal_focused());
+        if repeats {
+            s.repeat("x");
+        }
+        key_up(s.cx, "x");
+        settings_press(s.cx, "y");
+        assert_eq!(s.typed(&view, "[121;1:3u"), format!("{X}{more}{Y}"));
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_held_in_a_terminal_reaches_no_other_terminal(cx: &mut TestAppContext) {
+    let (mut s, first) = recording_shell(cx);
+    let from = s.active().unwrap();
+    let to = {
+        let store = s.state.core.library().store(s.window).unwrap();
+        store.sessions().map(Session::id).find(|id| *id != from).unwrap()
+    };
+    key_down(s.cx, "x", false);
+    s.select(to);
+    let (second, _) = s.start_terminal();
+    s.wait_for(&second, "ready");
+    assert!(s.terminal_focused());
+    s.repeat("x");
+    key_up(s.cx, "x");
+    settings_press(s.cx, "y");
+    assert_eq!(s.typed(&second, "[121;1:3u"), Y, "the terminal selected");
+    s.select(from);
+    settings_press(s.cx, "y");
+    assert_eq!(
+        s.typed(&first, "[121;1:3u"),
+        format!("{X}{Y}"),
+        "the terminal it went down in"
+    );
+}
+
+/// A page over a terminal: a key held in the one reaches the other neither with its repeats nor with its release.
+#[cfg(all(feature = "html", target_os = "linux"))]
+#[gpui_kit::test]
+fn a_key_held_in_a_terminal_or_a_page_stays_there(cx: &mut TestAppContext) {
+    use crate::html_overlay::testing::Call;
+    use ngterm_proto::command::SessionCmd;
+
+    let (mut s, view) = recording_shell(cx);
+    let web = crate::html_overlay::testing::install();
+    let pages = tempfile::tempdir().unwrap();
+    let poster = s.state.poster().clone();
+    crate::html_overlay::install(&mut s.state.core, pages.path().to_path_buf(), poster);
+    let session = s.active().map(|session| session.to_string());
+    let engine_keys = || {
+        let calls = web.take();
+        let is_key = |call: &&Call| matches!(call, Call::Input(ngterm_wpe_client::Input::Key(_)));
+        calls.iter().filter(is_key).count()
+    };
+
+    key_down(s.cx, "x", false);
+    let args = Args {
+        url: Some("https://example.invalid/".to_owned()),
+        ..Args::default()
+    };
+    s.request(Command::Session(SessionCmd::OverlayOpen), session.clone(), args);
+    let page_has_keyboard = |s: &mut Shell<'_>| {
+        s.cx.update(|window, cx| crate::html_overlay::page_with_keyboard(window, cx).is_some())
+    };
+    assert!(page_has_keyboard(&mut s));
+    s.repeat("x");
+    key_up(s.cx, "x");
+    assert_eq!(engine_keys(), 0, "held into the page");
+
+    key_down(s.cx, "escape", false);
+    assert_eq!(engine_keys(), 1, "a fresh key in the page");
+    s.request(Command::Session(SessionCmd::OverlayClose), session, Args::default());
+    assert!(s.terminal_focused());
+    s.repeat("escape");
+    key_up(s.cx, "escape");
+    settings_press(s.cx, "y");
+    assert_eq!(s.typed(&view, "[121;1:3u"), format!("{X}{Y}"));
+}
+
+#[gpui_kit::test]
+fn a_letter_held_in_a_terminal_presses_no_button_of_an_ask_that_opens(cx: &mut TestAppContext) {
+    for style in ["gui", "terminal"] {
+        let mut s = shell(cx);
+        s.with_keys();
+        let session = s.active().filter(|_| style == "terminal");
+        key_down(s.cx, "y", false);
+        s.open_ask(session, |args| {
+            args.style = Some(style.to_owned());
+            args.buttons = Some(vec![AskButton {
+                id: "yes".to_owned(),
+                label: "Yes".to_owned(),
+                hotkey: Some("y".to_owned()),
+            }]);
+        });
+        assert!(!s.terminal_focused());
+        s.repeat("y");
+        assert!(!s.terminal_focused(), "{style}: a held y answers nothing");
+        key_up(s.cx, "y");
+        settings_press(s.cx, "y");
+        s.settle();
+        assert!(s.terminal_focused(), "{style}: a fresh y answers");
     }
 }
 
