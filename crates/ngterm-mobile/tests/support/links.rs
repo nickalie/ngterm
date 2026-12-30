@@ -4,7 +4,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use ngterm_mobile::{CellPoint, PaneColorScheme, PaneRole};
+use ngterm_mobile::{CellPoint, PaneColorScheme, PaneColors, PaneRole};
 
 use crate::machine::World;
 use crate::phone::{Client, GRID, MACHINE_ID, block_on, enter, poll, screen_text};
@@ -23,6 +23,30 @@ printf '%s:%s|\n' asked "$r" | tr -d '\033'
 const AWAIT_FLIP: &str = r#"stty raw -echo; printf '\033[?2031h%s%s\r\n' arm ed; r=$(dd bs=1 count=9 2>/dev/null)
 printf '\033[?2031l'; stty sane; printf '%s%s:%s\n' flip ped "$r" | tr -d '\033'
 "#;
+
+/// A program that asks for the ground (OSC 11) until it is `GROUND` and prints what it was told last, for ten seconds at
+/// most.
+const ASK_GROUND: &str = r#"for i in $(seq 20); do stty raw -echo; printf '\033]11;?\033\\'
+r=$(dd bs=1 count=25 2>/dev/null | tr -d '\033\\'); stty sane
+[ "$r" = "]11;rgb:GROUND" ] && break; sleep 0.5; done; printf '%s%s:%s\n' gro und "$r"
+"#;
+
+/// The colors the app gives its pane reach the program in it, at the start and after each change, also when the
+/// appearance stays.
+pub(crate) fn the_program_gets_the_apps_colors(client: &mut Client) {
+    let pane = client.terminal.clone().expect("a shown pane");
+    for (background, ground) in [(0xff_fd_f6_e3, "fdfd/f6f6/e3e3"), (0xff_28_2a_36, "2828/2a2a/3636")] {
+        pane.set_colors(PaneColors {
+            foreground: 0xff_80_80_80,
+            background,
+            cursor: None,
+            palette: Vec::new(),
+        })
+        .expect("the pane takes the colors");
+        run(client, &ASK_GROUND.replace("GROUND", ground));
+        client.wait_screen(&format!("ground:]11;rgb:{ground}"));
+    }
+}
 
 /// The phone's appearance reaches the program in its pane: a query sent right after a change gets the app's new light
 /// or dark, and with mode 2031 on, a flip of the appearance is reported.
