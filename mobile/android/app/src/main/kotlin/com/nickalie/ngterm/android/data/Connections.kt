@@ -245,9 +245,7 @@ class Connections(
         sessionPeerState.update { known -> known.filterKeys { it.machineId != machineId } }
     }
 
-    // a stream's word on its session's name; it reaches the listing once the session is attached, as one may land before
-    // its attach is recorded. A blank one is a session with no name of its own: its listing's name stands, and a machine
-    // that took a name back is listed afresh, as the last listing may still have it
+    // a blank name is a session with no name of its own, and the last listing can still hold the old one
     private fun named(
         machineId: String,
         sessionId: String,
