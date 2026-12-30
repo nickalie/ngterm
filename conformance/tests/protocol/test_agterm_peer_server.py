@@ -18,6 +18,7 @@ from agterm_conformance.agterm_server import AgtermServer
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_ok, find_session, session_ids, sessions
 from agterm_conformance.plugin import Cli, Ctl, launch_options
+from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.remote_origin import SSH_BOUND_REPLY, ssh_bound_request
 from agterm_conformance.wait import wait_until
 
@@ -294,6 +295,29 @@ def test_status_context_hud_and_notifications_set_on_the_server_show_on_the_row(
     viewer.wait_event(baseline, "notify", lambda event: "done on the server" in str(event), timeout=OVER_SSH)
 
 
+@pytest.mark.since("0.47.0")
+def test_a_name_given_or_cleared_at_either_end_shows_at_both(origin, pinned, viewer):
+    sid = assert_ok(origin.request("session.new"))["id"]
+    automatic = find_session(origin.tree(), sid)["name"]
+    local = _attach(viewer, pinned, sid)
+    _wait_presenter(viewer, local)
+
+    def shown(name):
+        viewer.wait_tree(lambda tree: find_session(tree, local)["name"] == name, timeout=OVER_SSH)
+        assert find_session(origin.tree(), sid)["name"] == name
+
+    shown(automatic)
+    for end, row in ((origin, sid), (viewer, local)):
+        for name, expected in (("given", "given"), ("", automatic)):
+            assert_ok(ssh_bound_request(end, "session.rename", row, name=name))
+            shown(expected)
+
+
+test_a_name_given_or_cleared_at_either_end_shows_at_both_below_the_level = ported_ahead(
+    test_a_name_given_or_cleared_at_either_end_shows_at_both
+)
+
+
 def test_a_program_overlay_opened_on_the_server_runs_there_and_shows_here(server, origin, pinned, viewer):
     sid = _served(origin, "overlaid")
     local = _attach(viewer, pinned, sid)
@@ -424,3 +448,27 @@ def test_a_remote_window_mirrors_the_server_and_changes_it(origin, viewer, windo
     assert_ok(ssh_bound_request(viewer, "session.close", sid, window=window))
     wait_until(lambda: sid not in session_ids(origin.tree()), timeout=OVER_SSH)
     wait_until(lambda: sid not in session_ids(tree()), timeout=OVER_SSH)
+
+
+def test_a_page_made_from_a_remote_window_loads_there_and_the_server_keeps_its_outcome(server, origin, viewer, window):
+    def pages(row):
+        tree = assert_ok(viewer.request("tree", window=window))
+        shown = find_session(tree, row).get("htmlOverlays", []) if row in session_ids(tree) else []
+        return [(page["state"], page.get("title")) for page in shown]
+
+    def outcome(page):
+        return assert_ok(ssh_bound_request(viewer, "session.overlay.result", page=page))["pageOutcome"]
+
+    sid = _served(origin, "site")
+    wait_until(lambda: sid in session_ids(assert_ok(viewer.request("tree", window=window))), timeout=OVER_SSH)
+    file = server.instance.home / "window.html"
+    file.write_text("<!doctype html><title>Made Here</title><p>a file on the server</p>\n")
+    made = assert_ok(ssh_bound_request(viewer, "session.page", sid, html=str(file), window=window))
+    row, page = made["id"], made["pageID"]
+    wait_until(lambda: pages(row) == [("loaded", "Made Here")], timeout=OVER_SSH)
+    assert find_session(origin.tree(), row)["content"] == "page"
+    assert outcome(page) == {"pageID": page, "outcome": "pending"}
+
+    assert_ok(ssh_bound_request(viewer, "session.overlay.close", row, window=window))
+    wait_until(lambda: row not in session_ids(origin.tree()), timeout=OVER_SSH)
+    assert outcome(page) == {"pageID": page, "outcome": "dismissed"}
