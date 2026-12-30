@@ -786,7 +786,7 @@ impl Page {
         if change == ThemeChange::Unchanged {
             return;
         }
-        let script = bridge::theme_script(&next.script(themed));
+        let script = bridge::theme_script(&self.overlay().theme_script(&next));
         self.theme.replace(next);
         let reload = change == ThemeChange::ReinstallAndReload;
         if let Some(native) = self.native() {
