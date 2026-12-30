@@ -1124,12 +1124,7 @@ async fn reach<T: Transport>(
         Err(error) => return Err(error.to_string()),
     };
     let carrier = own.as_ref().map_or(connection, |own| Rc::clone(&own.0));
-    let held: Vec<u16> = {
-        let pages = state.pages.borrow();
-        let plans = pages.open.values().filter_map(|shown| shown.page.plan());
-        plans.map(|plan| plan.local_port).collect()
-    };
-    let forward = forward::open(carrier, address, held).await?;
+    let forward = forward::open(carrier, address).await?;
     Ok((forward, own))
 }
 

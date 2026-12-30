@@ -59,7 +59,11 @@ impl Served {
     /// A page at `host`, on a port that no other test here takes.
     async fn start_at(host: &str) -> Self {
         static PORT: AtomicU16 = AtomicU16::new(4000);
-        let address = &format!("http://{host}:{}/", PORT.fetch_add(1, Ordering::Relaxed));
+        Self::start_on(host, PORT.fetch_add(1, Ordering::Relaxed)).await
+    }
+
+    async fn start_on(host: &str, port: u16) -> Self {
+        let address = &format!("http://{host}:{port}/");
         let transport = FakeTransport::new();
         let machine = crate::api::Machine {
             id: "m1".to_owned(),
@@ -71,7 +75,7 @@ impl Served {
             connect_timeout_secs: None,
         };
         let connection = Rc::new(transport.connect(&machine).await.unwrap());
-        let forward = open(connection, address, Vec::new()).await.unwrap();
+        let forward = open(connection, address).await.unwrap();
         Self { transport, forward }
     }
 
@@ -153,7 +157,8 @@ async fn another_apps_connection_reaches_nothing() {
 #[tokio::test]
 async fn two_pages_do_not_take_each_others_cookie() {
     let test = async {
-        let (one, two) = (Served::start().await, Served::start().await);
+        let one = Served::start().await;
+        let two = Served::start_on("127.0.0.1", one.forward.plan.target_port).await;
         assert_ne!(one.forward.plan.local_port, two.forward.plan.local_port);
         assert_eq!(read_all(two.visit(&one.own()).await).await, REFUSED);
     };
