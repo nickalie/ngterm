@@ -342,12 +342,12 @@ fn painted_in_pieces(snapshot: &[u8]) -> Option<Fixture> {
 #[cfg(feature = "local")]
 #[test]
 fn a_snapshot_under_a_full_screen_program_never_paints_the_screen_below() {
-    use ngterm_session::server::snapshot::{CONTINUATION_LIMIT, Kind, UNMARKED_CURSOR, capture};
+    use ngterm_session::server::snapshot::{CONTINUATION_LIMIT, Kind, capture};
 
     let mut session = ngterm_ghostty_vt::Terminal::new(SIZE.cols, SIZE.rows).unwrap();
     session.set_continuation_limit(CONTINUATION_LIMIT).unwrap();
     session.vt_write(b"below 1\r\nbelow 2\r\nbelow 3\r\nbelow 4\r\nbelow 5\r\n$ vim\x1b[?1049h\x1b[Hfile text");
-    let snapshot = capture(&mut session, Kind::Attach, UNMARKED_CURSOR).unwrap();
+    let snapshot = capture(&mut session, Kind::Attach).unwrap();
 
     let fixture = (0..10)
         .find_map(|_| painted_in_pieces(&snapshot))

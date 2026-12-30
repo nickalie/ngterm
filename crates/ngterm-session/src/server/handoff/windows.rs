@@ -650,7 +650,6 @@ mod tests {
             offset: 0,
             revision: 0,
             vt: VtEncoding::Binary,
-            cursor_marked: true,
             vt_len: 0,
             replies_len: 0,
         }
