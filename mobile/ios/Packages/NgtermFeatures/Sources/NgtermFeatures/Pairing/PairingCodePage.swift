@@ -20,6 +20,7 @@ internal struct PairingCodePage: View {
     internal let onManual: @MainActor () -> Void
     @State private var typed: String
     @State private var isAsking = false
+    @FocusState private var isNaming: Bool
 
     internal var body: some View {
         PairingPage {
@@ -44,26 +45,34 @@ internal struct PairingCodePage: View {
     private var nameField: some View {
         VStack(alignment: .leading, spacing: Spacing.small) {
             FormHint(String(localized: "This device's name"), .header)
-            TextField(String(localized: "This device's name"), text: $typed)
-                .font(Typography.plateValue)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .submitLabel(.done)
-                .padding(.horizontal, Spacing.medium)
-                .padding(.vertical, Spacing.small)
-                .frame(minHeight: Spacing.hitTarget)
-                .background(
-                    Color(uiColor: .secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: Radius.medium, style: .continuous)
-                )
-                .accessibilityIdentifier("pairing-name")
-                .onChange(of: typed) { _, text in
-                    // the field shows what the machine's list will
-                    model.rename(text)
-                    if typed != model.name {
-                        typed = model.name
-                    }
+            // built as the machine form's name is (FormField): it wraps at large text sizes, and the plate's padding is
+            // around the field, not in it, or the accessibility audit finds its text clipped
+            VStack {
+                TextField(String(localized: "This device's name"), text: $typed, axis: .vertical)
+                    .font(Typography.plateValue)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.done)
+                    .frame(minHeight: Spacing.hitTarget)
+                    .focused($isNaming)
+                    .accessibilityIdentifier("pairing-name")
+            }
+            .padding(.horizontal, Spacing.medium)
+            .background(
+                Color(uiColor: .secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: Radius.medium, style: .continuous)
+            )
+            .onChange(of: typed) { _, text in
+                // in a field that wraps, Done types a line break
+                if text.contains(where: \.isNewline) {
+                    isNaming = false
                 }
+                // the field shows what the machine's list will
+                model.rename(text)
+                if typed != model.name {
+                    typed = model.name
+                }
+            }
             if model.name.isEmpty {
                 InlineProblem(String(localized: "Enter a name for the machine's list."))
             } else {
