@@ -11,6 +11,8 @@ import SwiftUI
 /// A turn of the pane to its terminal (`SessionModel.showTerminal(of:)`) draws that terminal focused at once, before
 /// the view changes.
 ///
+/// A page over the pane covers all of it (``PageCover``), and the pane takes no keyboard under it.
+///
 /// The selected one (`isFocused`) draws its cursor as it is, the others' go hollow, and only it says its cursor's
 /// line to VoiceOver. A touch on it, or its taking the focus, selects it; `swipe` takes a finger's sideways swipe (a
 /// phone's next or previous pane), and `link` a tap on a session link.
@@ -59,11 +61,12 @@ internal struct PaneSlot: View {
                 if let shown = spot.shown {
                     // one terminal in both views, so the chat view's coming finds the keyboard handed over to it
                     let isChat = spot.isChatView
+                    let isCovered = isChat || page != nil
                     let cover = isChat ? nil : veil(size: size)
-                    terminal(shown, isChat: isChat)
+                    terminal(shown, isChat: isCovered)
                         .opacity(isChat ? 0 : 1)
-                        .allowsHitTesting(!isChat)
-                        .accessibilityHidden(isChat || cover != nil)
+                        .allowsHitTesting(!isCovered)
+                        .accessibilityHidden(isCovered || cover != nil)
                         .overlay {
                             if let cover {
                                 cover
@@ -72,6 +75,7 @@ internal struct PaneSlot: View {
                     if isChat {
                         chatContent
                             .covered(by: veil(size: size))
+                            .accessibilityHidden(page != nil)
                     }
                 }
                 if spot.shown == nil, let veil = veil(size: size) {
@@ -80,9 +84,10 @@ internal struct PaneSlot: View {
                     ChatLoading(machine: actions.machine)
                         .background(ChatGrounds.chat)
                 }
-                if let notice {
+                if let notice, page == nil {
                     PaneNoticePanel(kind: notice, onRetry: retryNow, onClose: actions.model.detach)
                 }
+                pageCover
             }
             .task(id: showKey(size: size)) {
                 if spot.shown == nil, spot.failure == nil, let grid = grid(fitting: size) {
@@ -92,6 +97,18 @@ internal struct PaneSlot: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pane-\(spot.id)")
+    }
+
+    // the page over this pane alone
+    private var page: OpenPage? {
+        actions.model.graph.pages.page(over: spot.ref)
+    }
+
+    @ViewBuilder private var pageCover: some View {
+        if let page {
+            PageCover(shown: page, pages: actions.model.graph.pages)
+                .id(page.id)
+        }
     }
 
     // a pane in chat view: its chat once open, the backlog's wait until then; a touch on it selects the pane

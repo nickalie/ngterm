@@ -11,7 +11,7 @@ import NgtermPlatform
 /// ``MemoryClipboard``, the notifications a ``RecordingNotices``, the diagnostic log a ``MemoryAppLog`` (``log``), the
 /// device's owner a ``FakeDeviceAuth``, an exported key's clipboard a ``MemoryKeyClipboard``, the camera a
 /// ``FakeCamera`` with ``TestPairing``'s codes, and the background refresh's core another ``FakeMobileCore``
-/// (``refreshCore``) with the same sessions.
+/// (``refreshCore``) with the same sessions, and what draws the pages ``FakeBrowsers``.
 ///
 /// The keys the core would read come from a ``LockedVault``. ``remove()`` deletes the directory.
 ///
@@ -30,6 +30,7 @@ internal final class TestGraph {
     internal let auth = FakeDeviceAuth()
     internal let camera = FakeCamera()
     internal let keyClipboard = MemoryKeyClipboard()
+    internal let browsers = FakeBrowsers()
     internal let deviceVault = LockedVault()
     internal let lockedKeys: LockedKeys
     internal let core: FakeMobileCore
@@ -54,6 +55,8 @@ internal final class TestGraph {
         let refreshing = FakeMobileCore(hosts: pins)
         refreshCore = refreshing
         let main = core
+        let drawn = browsers
+        let browser: Pages.BrowserMaker = { page, _, _, offer in drawn.make(page, offer: offer) }
         graph = AppGraph(
             machines: MachineStore(directory: directory),
             settings: SettingsStore(directory: directory),
@@ -81,7 +84,8 @@ internal final class TestGraph {
             lockedKeys: lockedKeys,
             screenAwake: ScreenAwake { _ in
                 // the tests' screen never dims
-            }
+            },
+            pageBrowsers: browser
         )
     }
 
