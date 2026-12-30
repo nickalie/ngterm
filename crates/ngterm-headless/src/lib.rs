@@ -244,19 +244,19 @@ struct PageFiles;
 
 impl ngterm_core::html::PageProbe for PageFiles {
     fn probe_image(&self, path: &str) -> Result<ngterm_core::html::image_page::ImageData, String> {
-        ngterm_app::documents::probe_image(Path::new(path))
+        ngterm_core::html::documents::probe_image(Path::new(path))
     }
 
     fn check_markdown(&self, path: &str) -> Result<(), String> {
-        ngterm_app::documents::check_markdown(Path::new(path))
+        ngterm_core::html::documents::check_markdown(Path::new(path))
     }
 
     fn check_text(&self, path: &str) -> Result<(), String> {
-        ngterm_app::documents::check_text(Path::new(path))
+        ngterm_core::html::documents::check_text(Path::new(path))
     }
 
     fn check_log(&self, path: &str, tail: usize) -> Result<(), String> {
-        ngterm_app::documents::check_log(Path::new(path), tail)
+        ngterm_core::html::documents::check_log(Path::new(path), tail)
     }
 }
 

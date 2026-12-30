@@ -451,7 +451,7 @@ impl Page {
             } else if self.text_bridge.is_some() || overlay.source.kind().is_viewer() {
                 // the renderer's reports, in its world alone
                 vec![MessageHandler {
-                    name: text_page::HANDLER.to_owned(),
+                    name: ngterm_core::html::text_bridge::HANDLER.to_owned(),
                     world: Some(super::documents::WORLD.to_owned()),
                 }]
             } else {
@@ -627,7 +627,7 @@ impl Page {
     /// page where it sits when the task runs, so a page that left its slot is refused before anything runs.
     fn bridge_message(&self, message: &ScriptMessage) {
         let Some(web) = self.web() else { return };
-        if message.handler == text_page::HANDLER {
+        if message.handler == ngterm_core::html::text_bridge::HANDLER {
             web.reply_script_message(message.token, Ok("null".to_owned()));
             let Some(body) = message.body.as_deref().filter(|_| self.active()) else {
                 return;
@@ -1554,7 +1554,7 @@ mod tests {
         assert!(
             page.scripts(&source)
                 .iter()
-                .any(|script| script.source.starts_with(&super::super::documents::script()))
+                .any(|script| script.source.starts_with(&ngterm_core::html::renderer::script()))
         );
         source.reload_revision += 1;
         cx.update(|cx| page.apply(&source, true, cx));
@@ -2201,7 +2201,7 @@ mod tests {
         ScriptMessage {
             token: ReplyToken::from_raw(41),
             view: page.view_id().unwrap(),
-            handler: text_page::HANDLER.to_owned(),
+            handler: ngterm_core::html::text_bridge::HANDLER.to_owned(),
             body: Some(r#"{"escape":true}"#.to_owned()),
         }
     }
@@ -2689,11 +2689,7 @@ mod document_tests {
             Some(renderer.source.clone()),
             crate::html_overlay::documents::renderer(&page.overlay().source)
         );
-        assert!(
-            renderer
-                .source
-                .starts_with(&crate::html_overlay::documents::text_script())
-        );
+        assert!(renderer.source.starts_with(&ngterm_core::html::renderer::text_script()));
         assert!(!renderer.source.contains("markdownit"));
     }
 
@@ -3024,7 +3020,7 @@ mod document_tests {
     fn a_log_pages_ticks_run_on_screen_and_end_off_screen_and_at_close(cx: &mut gpui_kit::TestAppContext) {
         use std::io::Write as _;
         cx.update(|cx| super::text_page::init(cx));
-        let interval = ngterm_app::log_follower::INTERVAL;
+        let interval = ngterm_core::html::log_follower::INTERVAL;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.log");
         std::fs::write(&path, "first\n").unwrap();

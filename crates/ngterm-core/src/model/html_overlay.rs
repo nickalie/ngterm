@@ -19,7 +19,7 @@ use super::pane_overlay::PaneOverlay;
 use super::session::Session;
 use super::store::AppStore;
 use super::window_library::WindowLibrary;
-use crate::html::text_page::{self, TextChanges, TextFiles, TextLogReport, TextSearch};
+use crate::html::text_page::{TextChanges, TextFiles, TextLogReport};
 use crate::html::{HtmlLoadState, HtmlOverlay, HtmlPageInfo, HtmlPageKind, HtmlReloadTarget, SearchCount, errors};
 
 /// Why [`AppStore::open_html_overlay`] refused (upstream's `HtmlOverlayOpenFailure`; its `presenter` case is the
@@ -431,7 +431,7 @@ impl AppStore {
     ) -> Result<(), HtmlOverlayCommandFailure> {
         let page_id = self.html_overlay(id, pane)?.id;
         if let Some(session) = self.session_mut(id) {
-            session.update_html_overlay(page_id, |page| reload(page, target));
+            session.update_html_overlay(page_id, |page| page.reload(target));
         }
         Ok(())
     }
@@ -461,34 +461,12 @@ impl AppStore {
         if wanted != state.following {
             if let Some(session) = self.session_mut(id) {
                 session.update_html_overlay(page_id, |page| {
-                    set_following(page, wanted);
+                    page.set_text_log_following(wanted);
                 });
             }
             self.schedule_tree_changed();
         }
         Ok(wanted)
-    }
-}
-
-/// Records `following` on a log page; false when it is no log page or already says so.
-fn set_following(page: &mut HtmlOverlay, following: bool) -> bool {
-    match page.log_state.as_mut() {
-        Some(state) if state.following != following => {
-            state.following = following;
-            true
-        }
-        _ => false,
-    }
-}
-
-/// One reload of `page` (upstream's `reloadHtmlOverlay` change).
-fn reload(page: &mut HtmlOverlay, target: HtmlReloadTarget) {
-    page.reload_revision += 1;
-    page.reload_target = target;
-    page.load_state = HtmlLoadState::Loading;
-    page.load_error = None;
-    if target == HtmlReloadTarget::Original {
-        page.current = None;
     }
 }
 
@@ -580,12 +558,7 @@ impl WindowLibrary {
     pub fn set_html_load_state(&mut self, id: Uuid, state: HtmlLoadState, error: Option<String>) -> bool {
         let mut changed = false;
         self.update_html_overlay(id, |page| {
-            if page.load_state != state || page.load_error != error {
-                page.load_state = state;
-                page.load_error = error;
-                changed = true;
-            }
-            page.content_shown |= state == HtmlLoadState::Loaded;
+            changed = page.set_load_state(state, error);
         });
         changed
     }
@@ -600,7 +573,7 @@ impl WindowLibrary {
     /// left alone. Whether it changed.
     pub fn set_text_log_following(&mut self, id: Uuid, following: bool) -> bool {
         let mut changed = false;
-        self.update_html_overlay(id, |page| changed = set_following(page, following));
+        self.update_html_overlay(id, |page| changed = page.set_text_log_following(following));
         if changed && let Some(session) = self.session_holding_page(id) {
             self.schedule_tree_changed_for(session);
         }
@@ -610,30 +583,16 @@ impl WindowLibrary {
     /// Records what the app last read for log page `id` (upstream's `setTextLogReport`): written only on a change and
     /// never emitted, so a follower's ticks wake no hook; a page that is not a log page is left alone.
     pub fn set_text_log_report(&mut self, id: Uuid, report: TextLogReport) {
-        self.update_html_overlay(id, |page| {
-            if let Some(state) = page.log_state.as_mut() {
-                state.report = report;
-            }
-        });
+        self.update_html_overlay(id, |page| page.set_text_log_report(report));
     }
 
-    /// Sets text page `id`'s query wherever its slot now is, cut to [`text_page::MAX_QUERY`], an empty one closing the
+    /// Sets text page `id`'s query wherever its slot now is, cut to [`crate::html::text_page::MAX_QUERY`], an empty one closing the
     /// search, from control or the page's own field (upstream's `setTextSearch`). A change moves the search revision,
     /// clears the report and emits `tree.changed`; the new revision, `None` for no change or a page that is not a text
     /// page.
     pub fn set_text_search(&mut self, id: Uuid, query: &str) -> Option<u64> {
-        let query = text_page::cut_query(query);
-        let query = query.as_str();
         let mut revision = None;
-        self.update_html_overlay(id, |page| {
-            let current = page.text_search.as_ref().map_or("", |search| search.query.as_str());
-            if page.source.kind() != HtmlPageKind::Text || current == query {
-                return;
-            }
-            page.search_revision += 1;
-            page.text_search = (!query.is_empty()).then(|| TextSearch::new(query));
-            revision = Some(page.search_revision);
-        });
+        self.update_html_overlay(id, |page| revision = page.set_text_search(query));
         if revision.is_some()
             && let Some(session) = self.session_holding_page(id)
         {
@@ -646,35 +605,19 @@ impl WindowLibrary {
     /// `setTextSearchReport`), dropped when either is not the model's, so counts never land under another query. Never
     /// emitted, like [`WindowLibrary::set_text_log_report`].
     pub fn set_text_search_report(&mut self, id: Uuid, revision: u64, query: &str, count: SearchCount) {
-        self.update_html_overlay(id, |page| {
-            if page.search_revision != revision {
-                return;
-            }
-            if let Some(search) = page.text_search.as_mut().filter(|search| search.query == query) {
-                search.matches = count.matches;
-                search.current = count.current;
-            }
-        });
+        self.update_html_overlay(id, |page| page.set_text_search_report(revision, query, count));
     }
 
     /// Records diff page `id`'s count and current change, `None` clearing it while a fresh read is under way (upstream's
     /// `setTextChangesReport`). Only a text page takes it; never emitted, like [`WindowLibrary::set_text_search_report`].
     pub fn set_text_changes_report(&mut self, id: Uuid, changes: Option<TextChanges>) {
-        self.update_html_overlay(id, |page| {
-            if page.source.kind() == HtmlPageKind::Text {
-                page.text_changes = changes;
-            }
-        });
+        self.update_html_overlay(id, |page| page.set_text_changes_report(changes));
     }
 
     /// Records diff page `id`'s file count and the file in view, `None` clearing it while a fresh read is under way
     /// (upstream's `setTextFilesReport`). Only a text page takes it; never emitted, since scrolling moves it.
     pub fn set_text_files_report(&mut self, id: Uuid, files: Option<TextFiles>) {
-        self.update_html_overlay(id, |page| {
-            if page.source.kind() == HtmlPageKind::Text {
-                page.text_files = files;
-            }
-        });
+        self.update_html_overlay(id, |page| page.set_text_files_report(files));
     }
 
     /// Records whether text page `id` wraps its long lines, from control or the page's own toggle, wherever its slot now
@@ -682,12 +625,7 @@ impl WindowLibrary {
     /// it changed.
     pub fn set_text_wrap(&mut self, id: Uuid, wrapped: bool) -> bool {
         let mut changed = false;
-        self.update_html_overlay(id, |page| {
-            if page.source.kind() == HtmlPageKind::Text && page.text_wrap != wrapped {
-                page.text_wrap = wrapped;
-                changed = true;
-            }
-        });
+        self.update_html_overlay(id, |page| changed = page.set_text_wrap(wrapped));
         if changed && let Some(session) = self.session_holding_page(id) {
             self.schedule_tree_changed_for(session);
         }
@@ -699,12 +637,7 @@ impl WindowLibrary {
     /// Whether it changed.
     pub fn set_text_expand(&mut self, id: Uuid, expanded: bool) -> bool {
         let mut changed = false;
-        self.update_html_overlay(id, |page| {
-            if page.source.kind() == HtmlPageKind::Text && page.text_expand != expanded {
-                page.text_expand = expanded;
-                changed = true;
-            }
-        });
+        self.update_html_overlay(id, |page| changed = page.set_text_expand(expanded));
         if changed && let Some(session) = self.session_holding_page(id) {
             self.schedule_tree_changed_for(session);
         }

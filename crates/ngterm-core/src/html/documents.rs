@@ -3,7 +3,7 @@
 //! Click handlers and renderers call these services on a worker thread. The control path performs its initial
 //! probe synchronously, matching upstream; even opening a regular file can wait on network storage.
 //!
-//! Every read opens its file once and judges what that descriptor names ([`ngterm_core::bounded_file`]): a symlink is
+//! Every read opens its file once and judges what that descriptor names ([`crate::bounded_file`]): a symlink is
 //! measured at its target, and a FIFO or device is refused before a byte is read. Files open with the platform's default
 //! sharing, so a log's writer can still append to it, rename it away or replace it while a page reads.
 
@@ -11,14 +11,14 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use crate::bounded_file::{self, Failure, read_tail};
+pub use crate::bounded_file::{FileStamp, TailRead};
+use crate::html::image_page::{self, ImageData};
+use crate::html::markdown_page::{self, Embedded, MarkdownDocument};
+use crate::html::{ReplicaContent, document_page, pdf_page};
+use crate::html::{log_tail, text_page};
+use crate::remote::replica_page::ContentFailures;
 use image::{ImageDecoder as _, ImageFormat, ImageReader};
-use ngterm_core::bounded_file::{self, Failure, read_tail};
-pub use ngterm_core::bounded_file::{FileStamp, TailRead};
-use ngterm_core::html::image_page::{self, ImageData};
-use ngterm_core::html::markdown_page::{self, Embedded, MarkdownDocument};
-use ngterm_core::html::{ReplicaContent, document_page, pdf_page};
-use ngterm_core::html::{log_tail, text_page};
-use ngterm_core::remote::replica_page::ContentFailures;
 
 /// Read one raster image, judging exactly the descriptor whose bytes are sniffed and probed.
 ///
@@ -269,7 +269,7 @@ fn embed(markdown: &str, folder: &Path) -> Embedded {
     for image in markdown_page::image_references(markdown, folder) {
         // Lexical containment was established before this first filesystem access to the candidate.
         let canonical = canonical_candidate(&image.path);
-        if canonical == root || !ngterm_core::html::contains(&root.to_string_lossy(), &canonical.to_string_lossy()) {
+        if canonical == root || !crate::html::contains(&root.to_string_lossy(), &canonical.to_string_lossy()) {
             continue;
         }
         let key = canonical.to_string_lossy().into_owned();
