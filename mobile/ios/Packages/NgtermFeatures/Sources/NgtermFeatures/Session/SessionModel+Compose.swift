@@ -20,10 +20,16 @@ extension SessionModel {
 
     /// The session's name, as the compose sheet says it.
     internal var name: String {
-        guard case .live(let session, _) = state else {
-            return key.sessionId
+        switch state {
+        case .gone(let name, _):
+            name
+
+        case .live(let session, _):
+            session.name
+
+        case nil:
+            graph.attachedSessions.lastSeen(key)?.name ?? key.sessionId
         }
-        return session.name
     }
 
     /// Why the open draft can't go into its terminal now, if it can't.
@@ -31,10 +37,20 @@ extension SessionModel {
         guard let composer else {
             return nil
         }
-        guard focusedPane == composer.pane.paneId else {
+        let paneId = composer.pane.paneId
+        switch state {
+        case .gone:
+            return .closed
+
+        case .live(let session, _) where session.live.layout?.panes.contains(paneId) == false:
+            return .closed
+
+        case .live(_, .some(let focused)) where focused != paneId:
             return .otherPane
+
+        case .live, nil:
+            return composedTerminal == nil ? .paused : nil
         }
-        return composedTerminal == nil ? .paused : nil
     }
 
     /// Opens the selected pane's draft in the compose sheet, as it was left.

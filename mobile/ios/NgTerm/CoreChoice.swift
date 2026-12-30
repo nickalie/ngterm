@@ -38,8 +38,8 @@ internal struct CoreChoice {
     /// With the fake core, the launch argument that saves a Mac whose agterm is not in Live sessions mode
     /// (``FakeAgtermWorld/seedNotLive(_:core:keyId:)``).
     internal static let fakeAgtermNotLiveArgument = "-ngterm-fake-agterm-not-live"
-    /// With the fake session, the launch argument that drops its first pane's link and ends it on the origin, each on
-    /// its cue (``FakeSessionWorld/script(_:cue:)``).
+    /// With the fake session, the launch argument that drops its first pane's link, has its origin ask, and ends it on
+    /// the origin, each on its cue (``FakeSessionWorld/script(_:cue:)``).
     internal static let fakeSessionEndArgument = "-ngterm-fake-session-end"
     /// With the fake session, the launch argument that has the first Duplicate fail.
     internal static let fakeDuplicateFailsArgument = "-ngterm-fake-duplicate-fails"
