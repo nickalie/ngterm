@@ -512,8 +512,8 @@ the tone's glyph, the question as a heading, the machine's mono address (read by
 build-01.lan, port 22"), what it means, then its plates and actions.
 
 - **Trust build-01?** The fingerprint (in a pairing with "The pairing code names this key." under it), the command that
-  prints the machine's own (with Copy), **Trust and connect** and **Don't connect**. Swiping the sheet away is Don't
-  connect.
+  prints the machine's own (with the port when it is not 22, and with Copy), **Trust and connect** and **Don't
+  connect**. Swiping the sheet away is Don't connect.
 - **build-01 asks you to sign in:** the machine's message with its link (tappable, and Copy link), "Waiting for you to
   sign in" with a spinner, **Open link** and **Don't connect**. The link opens in Safari's view inside the app
   (`SFSafariViewController`), so the app stays in the foreground while the user signs in; the sheet goes by itself
@@ -563,7 +563,7 @@ session** is the toolbar's `+` while the machine is connected.
   with no refresh (new, closed and renamed sessions, workspace order). While the catalog stream isn't up, a banner
   over the list (under the offline and out-of-date ones) says so in words about the list, not the machine, whose
   link stays up: `connecting` "Connecting the live list" ("Changes on build-01 show here once it connects."),
-  `offline` "The live list is disconnected" (the core's reason, then "Retrying."), and `attention` "The list doesn't
+  `offline` "Live updates stopped" (the core's reason, then "Trying again."), and `attention` "The list doesn't
   update live" (the core's reason why it never will: the list stays the plain listing). No action: the core retries
   on its own, and pull to refresh still lists the machine. Upstream's words are a strip over the remote window's
   terminals ("Connecting to build-01…", "Disconnected: …. Retrying.").
@@ -701,7 +701,7 @@ compact: the selected pane alone                regular: the origin's split
   takes the touches, with a card along the pane's bottom (`secondarySystemBackground`, the medium radius, the glyph at its leading edge), announced as it comes.
   Reconnecting: `wifi.exclamationmark`, "Connection to build-01 lost", "Reconnecting… · tap to retry now", and the
   core's reason (the words of ssh, of the machine or of the core) after a fixed "ssh: ", in the mono face on one line,
-  cut at its end ("ssh: Connection timed out"); a tap on the card or the scrim tries again now (VoiceOver: a button, "Retries now"). Ended (the session ended on its machine, or has no live
+  cut at its end ("ssh: the machine did not answer in time"); a tap on the card or the scrim tries again now (VoiceOver: a button, "Retries now"). Ended (the session ended on its machine, or has no live
   session there, while this app did not end it; it goes when the pane attaches again): `xmark.circle`, "api
   on build-01 ended", **Close** (detaches it and the view closes).
 - **States:** "Opening api" (a spinner) before the layout; "build-01's ngterm can't share live sessions" with
@@ -812,7 +812,7 @@ SF Pro. The behavior is Android's (`ui/chat/`); the look is the system's grounds
   MB at most, refused before a byte is read when larger). Over the pill: "Uploading shot.png", the percentage and
   **Cancel upload** over a progress bar; "Saving shot.png" with no Cancel once every byte has gone; done, the stored
   path goes in at the cursor with a space on each side (quoted when it holds a space); stopped short, "Couldn't attach
-  shot.png: …" in `failed` with Dismiss. Cancel goes through the core's cancel token (`UploadCancel`), as a Swift task's
+  shot.png. …" in `failed` with Dismiss. Cancel goes through the core's cancel token (`UploadCancel`), as a Swift task's
   cancel can't stop the core's call.
 - **The `/` menu** (`SlashCommandMenu`): a `/` at the start of the field, with no space or line break after it, opens
   it over the foot of the rows (over the card while one waits); what follows narrows it, ranked by the core's
@@ -1093,3 +1093,8 @@ down. Until the app can read the user's choices (before the device's first unloc
 Plain verbs, sentence case, no filler. Name things by what the user sees: "Machines", "Add machine", "End session",
 "Take control". Errors say what happened and the fix ("ngtermctl isn't on build-01: install ngterm there and make
 sure ngtermctl is on the PATH of ssh logins"). Numbers carry units ("in 4 s").
+
+A reason of the core shows as a full sentence (`Sentence`, the one place that makes it), alone or after another
+sentence, never after a colon: "build-01 couldn't be reached. The machine refused the connection." It has no error
+number, and it names no address that the screen already shows. The one exception is the reconnecting panel's "ssh: "
+line.

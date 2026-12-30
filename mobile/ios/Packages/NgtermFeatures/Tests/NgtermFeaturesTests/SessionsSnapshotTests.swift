@@ -113,7 +113,7 @@ internal struct SessionsSnapshotTests {
 
         case .unreachable:
             connections.receive(
-                .machineState(machineId: "m1", state: .unreachable(reason: "build-01.lan:22: connection refused"))
+                .machineState(machineId: "m1", state: .unreachable(reason: "the machine refused the connection"))
             )
         }
     }
@@ -247,7 +247,7 @@ internal struct SessionsSnapshotTests {
     internal func newSessionStates() {
         for (name, state) in [
             ("new-session-creating", NewSessionState(isRunning: true)),
-            ("new-session-failed", NewSessionState(failure: "build-01 does not run live sessions")),
+            ("new-session-failed", NewSessionState(failure: "build-01 does not run live sessions.")),
         ] {
             let sheet = NewSessionSheet(machine: "build-01", state: state) { _ in
                 // a golden creates nothing

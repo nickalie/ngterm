@@ -369,7 +369,7 @@ public final class Connections {
             links[machineId] = .reconnecting(retryAt: retryAt)
 
         case .unreachable(let reason):
-            failed(machineId, reason)
+            failed(machineId, Sentence.of(reason))
         }
     }
 

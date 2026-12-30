@@ -87,12 +87,12 @@ internal struct SessionSnapshotTests {
         defer { world.remove() }
         try await live(SessionWorld.layout(["P1"], axis: nil, shown: true))
         await world.emit(
-            .paneEnded(pane: SessionWorld.pane("P1"), end: .lost(reason: "connection reset")),
+            .paneEnded(pane: SessionWorld.pane("P1"), end: .lost(reason: "the link went")),
             .paneNotice(
                 pane: SessionWorld.pane("P1"),
-                notice: .reconnecting(reason: "Connection to build-01.lan port 22 timed out")
+                notice: .reconnecting(reason: "the machine did not answer in time")
             ),
-            .sessionConnection(machineId: "m1", sessionId: "s1", state: .failed(reason: "connection reset"))
+            .sessionConnection(machineId: "m1", sessionId: "s1", state: .failed(reason: "the link went"))
         )
         for shot in [Self.phone, Self.tablet] {
             await SessionShot.check(world, named: "reconnecting", shot: shot, hasTerminals: true)

@@ -53,7 +53,7 @@ internal struct QuestionSnapshotTests {
 
     @Test("an answer that wasn't taken", arguments: [ScreenVariant.light, .dark])
     internal func unsent(variant: ScreenVariant) {
-        let question = Self.question(.unsent(reason: "no space left on device"), seconds: 40)
+        let question = Self.question(.unsent(reason: "no space left on the device"), seconds: 40)
         ScreenSnapshot.check(Self.page(question), named: "question-unsent", variant: variant)
     }
 

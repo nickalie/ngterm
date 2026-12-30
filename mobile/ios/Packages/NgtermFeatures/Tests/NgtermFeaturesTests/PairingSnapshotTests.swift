@@ -146,7 +146,7 @@ internal struct PairingSnapshotTests {
     internal func unreachable() async throws {
         defer { test.remove() }
         ScreenSnapshot.check(
-            sheet(try await ended(.unreachable(reason: "no route to host"))),
+            sheet(try await ended(.unreachable(reason: "no network leads to the machine"))),
             named: "pairing-unreachable",
             variant: .light
         )

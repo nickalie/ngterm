@@ -35,9 +35,18 @@ internal struct PairingEndingTests {
         let foreign = PairingEnding(.hostKeyNotInCode(offered: "SHA256:x"), host: "studio.lan")
         #expect(foreign.offered == "SHA256:x")
         #expect(foreign.body.hasPrefix("studio.lan offered a host key that the code doesn't name."))
-        let away = PairingEnding(.unreachable(reason: "no route"), host: "studio.lan")
+        let away = PairingEnding(.unreachable(reason: "the machine did not answer in time"), host: "studio.lan")
         #expect(away.offered == nil)
-        #expect(away.body == "studio.lan couldn't be reached: no route. Check that both are on the same network.")
+        #expect(
+            away.body == """
+                studio.lan couldn't be reached. The machine did not answer in time. Check that both are on the same \
+                network.
+                """
+        )
+        let stopped = PairingEnding(.failed(reason: "the machine closed the connection"), host: "studio.lan")
+        #expect(stopped.body == "The pairing stopped. The machine closed the connection.")
+        let refused = PairingEnding(.notConfirmed, host: "studio.lan")
+        #expect(refused.body == "This device wasn't confirmed on studio.lan. Make a new code there.")
     }
 
     @Test("the digits show in groups of three, and VoiceOver says each")

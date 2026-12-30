@@ -85,7 +85,7 @@ public enum ChatProblem: Equatable, Sendable {
             self = .notReading
 
         case .Refused(let reason):
-            self = .refused(reason: reason)
+            self = .refused(reason: Sentence.of(reason))
         }
     }
 }

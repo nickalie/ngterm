@@ -1,4 +1,5 @@
 import Foundation
+import NgtermCore
 import NgtermDesign
 import SwiftUI
 
@@ -37,7 +38,7 @@ internal struct QuestionStanding: View {
 
     /// Why the last answer wasn't taken, for the machine's `reason` if it gave one.
     nonisolated internal static func words(unsent reason: String?) -> String {
-        reason.map { String(localized: "Your answer wasn't taken: \($0). Try again.") }
+        reason.map { String(localized: "Your answer wasn't taken. \(Sentence.of($0)) Try again.") }
             ?? String(localized: "The machine didn't answer. Check the connection and try again.")
     }
 

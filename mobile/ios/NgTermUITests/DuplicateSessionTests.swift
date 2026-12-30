@@ -9,8 +9,8 @@ import XCTest
 /// and New session and every other Duplicate take no tap. In an iPad's session window the copy opens in a window of
 /// its own. An agterm Mac's session duplicates as an ngterm machine's does.
 internal final class DuplicateSessionTests: XCTestCase {
-    // what the fake world's first Duplicate fails with, when asked (FakeSessionWorld.duplicateRefusal)
-    private static let refusal = "split could not copy work"
+    // what the app says of the fake world's first Duplicate, which fails when asked (FakeSessionWorld.duplicateRefusal)
+    private static let refusal = "The machine could not copy work."
     // the cue that lets the Duplicate under way land, when the fake world holds it (FakeCues.Cue.duplicateLands)
     private static let duplicateLands = "duplicate-lands"
     // how long a press on a row holds to bring up its context menu
