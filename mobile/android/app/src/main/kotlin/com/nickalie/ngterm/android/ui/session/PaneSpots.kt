@@ -26,7 +26,7 @@ internal fun PaneSpot.inView(
 ): PaneSpot = if (view == PaneView.Chat) copy(chatView = true, chat = chats[ref]) else this
 
 // whether the keys can type into the spot: it shows a terminal, not a chat or a page
-private val PaneSpot.typed: Boolean get() = !chatView && page == null
+private val PaneSpot.typed: Boolean get() = !chatView && !underPage
 
 /** Whether the keys type into [pane], as far as its spot says: one with no spot yet takes them. */
 internal fun List<PaneSpot>.typesInto(pane: PaneRef): Boolean = none { it.ref == pane && !it.typed }

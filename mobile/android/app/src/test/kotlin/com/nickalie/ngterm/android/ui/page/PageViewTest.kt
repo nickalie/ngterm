@@ -252,6 +252,20 @@ class PageViewTest : SessionViewFixture() {
         assertEquals(emptyList<String>(), reached("P1") + reached("P2"))
         press("Close page")
         compose.onNodeWithText("a").assertExists()
+        // the Tab key selected no other pane under the page: the typing goes on where it was
+        types()
+        assertEquals(emptyList<String>(), reached("P1") + reached("P2"))
+        compose.onNodeWithText("aa").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp-mdpi-qwerty")
+    fun theTypingGoesOnWhereItWasWhenAPageOfTheWholeSessionCloses() {
+        openAChatWithADraft()
+        open()
+        press("Close page")
+        types()
+        compose.onNodeWithText("aa").assertExists()
     }
 
     @Test

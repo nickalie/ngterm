@@ -149,7 +149,7 @@ fun SessionScreen(
             live.hud?.takeIf { roomy }?.let { HudBanner(it, Modifier.padding(NgtermTheme.spacing.sm)) }
             if (roomy) HiddenPages(pages, key)
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                val paneActions = rememberPaneActions(keyboard, session, actions).copy(pages = pages.actions)
+                val paneActions = rememberPaneActions(keyboard, session, actions, pages)
                 Box(Modifier.fillMaxSize().underCover(over != null)) {
                     TerminalTheme(terminalPalette(live.look)) {
                         Panes(session, spots, focused, compact, splittable && !alone, paneActions, move, reserve)
@@ -187,7 +187,7 @@ private fun Panes(
             val ids = spots.map { it.ref.paneId }
             val requesters = remember(ids) { ids.associateWith { FocusRequester() } }
             val selected = spots.firstOrNull { it.ref.paneId == focused }
-            val ready = selected?.state != null && selected.page == null
+            val ready = selected?.state != null && !selected.underPage
             // the pane that has the input focus, which may still be one the selection has left; a switch between the
             // split and a pane alone builds the panes' views anew, so none of them holds it then
             var holder by remember(split) { mutableStateOf<String?>(null) }
