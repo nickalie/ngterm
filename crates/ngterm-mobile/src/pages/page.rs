@@ -279,8 +279,8 @@ impl Page {
         }))
     }
 
-    /// What the page's machine hears when the page goes and their stream stays: why it went, and a refusal of each action
-    /// still waiting.
+    /// What the page's machine hears when the page goes and their stream stays: why it went, and a refusal of each
+    /// action still waiting.
     pub(crate) fn departed(&mut self, departure: Option<Departure>, detaching: bool) -> Vec<Body> {
         let change = PresentationPageChange {
             offer: self.offer,
@@ -380,8 +380,8 @@ impl Page {
         self.settle(outcome);
     }
 
-    /// Takes how a load stands, and with it whether the page still owes it. A page whose channel is away does not have it
-    /// whole: the web view also reports a load that missed its files as finished.
+    /// Takes how a load stands, and with it whether the page still owes it. A page whose channel is away does not have
+    /// it whole: the web view also reports a load that missed its files as finished.
     fn settle(&mut self, outcome: LoadOutcome) {
         match outcome {
             LoadOutcome::None => {}
