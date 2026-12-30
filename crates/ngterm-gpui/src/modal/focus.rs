@@ -1,0 +1,132 @@
+//! The keyboard's focus in a panel of controls (the Settings popup and its Add Phone dialog): Tab moves it between
+//! the panel's stops ([`advance`]), a ring shows the control that has it ([`FocusRing`]), and a panel that scrolls
+//! brings that control into view ([`reveal_canvas`], the ask dialog's too).
+
+use std::cell::Cell;
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, FocusHandle, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, ScrollHandle,
+    Styled as _, Window, canvas, div, point, px,
+};
+
+/// The ring's line.
+const RING: Pixels = px(2.);
+/// The ground between a control's edge and its ring, which keeps the ring apart from a control in the accent itself.
+const RING_GAP: Pixels = px(1.);
+/// What a panel keeps in view around the control the keyboard moved to: about the rest of its row.
+const REVEAL_MARGIN: Pixels = px(8.);
+
+/// Moves the keyboard's focus to the next stop of the Tab order in `container` that `accepts` takes, to the one before
+/// it when not `forward`, going round at the end. It stays where it is, and the answer is `false`, when `container` has no
+/// such stop. The stops of a window are in one order, so the walk passes over those of the views behind the panel.
+pub fn advance(
+    container: &FocusHandle,
+    forward: bool,
+    accepts: impl Fn(&FocusHandle) -> bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let start = window.focused(cx);
+    let mut passed = Vec::new();
+    loop {
+        if forward {
+            window.focus_next(cx);
+        } else {
+            window.focus_prev(cx);
+        }
+        let Some(now) = window.focused(cx).filter(|now| !passed.contains(now)) else {
+            break;
+        };
+        if now != *container && container.contains(&now, window) && accepts(&now) {
+            return true;
+        }
+        passed.push(now);
+    }
+    window.focus(start.as_ref().unwrap_or(container), cx);
+    false
+}
+
+/// The ring around the control that the keyboard moved to; a panel draws none after a press of the pointer.
+#[derive(Clone, Default)]
+pub struct FocusRing {
+    scroll: Option<(ScrollHandle, Rc<Cell<bool>>)>,
+}
+
+impl FocusRing {
+    /// The ring of the controls that `scroll` holds: it brings its control into view when `reveal` asks to.
+    #[must_use]
+    pub fn scrolled_by(scroll: &ScrollHandle, reveal: &Rc<Cell<bool>>) -> Self {
+        Self {
+            scroll: Some((scroll.clone(), Rc::clone(reveal))),
+        }
+    }
+
+    /// The ring as a child of its control, whose corners have `radius` and whose border is `border` wide.
+    #[must_use]
+    pub fn around(&self, radius: Pixels, border: Pixels) -> AnyElement {
+        let out = RING + RING_GAP;
+        let reveal = self.scroll.as_ref().map(|(scroll, reveal)| {
+            div()
+                .absolute()
+                .inset(-REVEAL_MARGIN)
+                .child(reveal_canvas(scroll.clone(), Rc::clone(reveal)))
+        });
+        div()
+            .debug_selector(|| "focus-ring".to_owned())
+            .absolute()
+            .inset(-(out + border))
+            .rounded(radius + out)
+            .border(RING)
+            .border_color(crate::chrome::color(super::ACCENT, 1.0))
+            .when_some(reveal, gpui_kit::ParentElement::child)
+            .into_any_element()
+    }
+}
+
+/// The scroll offset (GPUI's: negative going down) that brings an item spanning `item` (as drawn at `offset`) into
+/// the content's `viewport`, moving it the least (the GTK build's `clamp_page`, upstream's `scrollTo`): its top first
+/// when it is taller than the viewport; `offset` when it is in view already.
+#[must_use]
+pub fn reveal_offset(viewport: Range<Pixels>, item: Range<Pixels>, offset: Pixels) -> Pixels {
+    if item.start < viewport.start || item.end - item.start > viewport.end - viewport.start {
+        offset + (viewport.start - item.start)
+    } else if item.end > viewport.end {
+        offset - (item.end - viewport.end)
+    } else {
+        offset
+    }
+}
+
+/// Over an item `scroll` holds: once it is laid out, brings it into the view if `reveal` asks to, on the next
+/// frame (a frame being drawn takes no refresh).
+#[must_use]
+pub fn reveal_canvas(scroll: ScrollHandle, reveal: Rc<Cell<bool>>) -> AnyElement {
+    canvas(
+        move |bounds, window, _| {
+            let viewport = scroll.bounds();
+            if !reveal.get() || viewport.size.height <= px(0.) {
+                return;
+            }
+            reveal.set(false);
+            let offset = scroll.offset();
+            let y = reveal_offset(
+                viewport.top()..viewport.bottom(),
+                bounds.top()..bounds.bottom(),
+                offset.y,
+            );
+            if y != offset.y {
+                window.on_next_frame(move |window, _| {
+                    scroll.set_offset(point(offset.x, y));
+                    window.refresh();
+                });
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
