@@ -2,8 +2,9 @@ import NgtermCore
 import NgtermDesign
 import SwiftUI
 
-/// A session that waits for the user, above the machines: where it is, its status and the question it holds. A tap
-/// opens the question, or the session when it holds none (`onOpen`).
+/// A session that waits for the user, above the machines: where it is, its status and the question it holds.
+///
+/// A tap opens the question, or the session when it holds none (`onOpen`).
 internal struct WaitingSessionRow: View {
     internal let waiting: WaitingSession
     internal let onOpen: @MainActor () -> Void

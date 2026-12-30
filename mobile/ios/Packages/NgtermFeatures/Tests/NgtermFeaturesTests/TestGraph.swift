@@ -10,6 +10,7 @@ import NgtermPlatform
 /// ``RecordingNotices``, the diagnostic log a ``MemoryAppLog`` (``log``), the device's owner a ``FakeDeviceAuth``, an
 /// exported key's clipboard a ``MemoryKeyClipboard``, the camera a ``FakeCamera`` with ``TestPairing``'s codes, and the
 /// background refresh's core another ``FakeMobileCore`` (``refreshCore``), which keeps the sessions of ``core``.
+///
 /// The keys the core would read come from a ``LockedVault``. ``remove()`` deletes the directory.
 ///
 /// A graph made over another's `directory` reads the files that one wrote, as a process started afresh does.

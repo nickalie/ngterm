@@ -16,7 +16,9 @@ public enum SessionsBody: Hashable, Sendable {
     /// The search for `query` finds no session; `failure` is why the last refresh failed, if it did.
     case noMatch(query: String, failure: String?)
     /// No session is busy, waits or changed within `recent`; not `isTimed` when the machine doesn't say when its
-    /// sessions changed. `failure` is why the last refresh failed, if it did.
+    /// sessions changed.
+    ///
+    /// `failure` is why the last refresh failed, if it did.
     case noneRecent(recent: RecentSpan, isTimed: Bool, failure: String?)
     /// Not connected and not trying; `isDeviceOffline` when the device has no network either.
     case notConnected(isDeviceOffline: Bool)
@@ -26,8 +28,10 @@ public enum SessionsBody: Hashable, Sendable {
     case reconnecting(retryAt: Date)
     /// The sessions by family (a parent, then its companions right under it), in the machine's order of parents: the
     /// families with a session this app has `attached` (the top-level sessions' first), then the others: the `topLevel`
-    /// sessions' (in no workspace), then the rest (`others`). `failure` is why the last refresh failed, if it did (the
-    /// list is the one before). The search, the recent choice and the collapsed sessions leave out what they hide.
+    /// sessions' (in no workspace), then the rest (`others`).
+    ///
+    /// `failure` is why the last refresh failed, if it did (the list is the one before). The search, the recent choice
+    /// and the collapsed sessions leave out what they hide.
     case sessions(attached: [SessionLine], topLevel: [SessionLine], others: [SessionLine], failure: String?)
     /// The machine can't be reached, for `reason`.
     case unreachable(reason: String)

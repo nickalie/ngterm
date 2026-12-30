@@ -1,7 +1,9 @@
 import Foundation
 
 /// How far back a machine's list goes: every session, or those busy, waiting or changed in the last minutes
-/// (mobile/android's `RecentSpan`). Its raw value is the minutes.
+/// (mobile/android's `RecentSpan`).
+///
+/// Its raw value is the minutes.
 public enum RecentSpan: Int64, Hashable, Sendable, Identifiable {
     case all = 0
     case fifteenMinutes = 15

@@ -28,7 +28,7 @@ internal enum TestPairing {
         text == code ? offer : nil
     }
 
-    /// The services over `camera` that read ``code``, on an iPhone; the machines get the ids `paired-1`, `paired-2`…
+    /// The services over `camera` that read ``code``, on an iPhone, with the ids `paired-1`, `paired-2` and so on.
     internal static func services(camera: FakeCamera) -> PairingServices {
         let made = FetchCount()
         return PairingServices(

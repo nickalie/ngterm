@@ -1,7 +1,9 @@
 import SwiftUI
 
 /// A program's progress as a line: as far as its percentage, or moving when it doesn't say how far it is; in `failed`
-/// once it stopped with an error, in `secondaryText` while it is paused. VoiceOver reads it in words.
+/// once it stopped with an error, in `secondaryText` while it is paused.
+///
+/// VoiceOver reads it in words.
 public struct ProgressLine: View {
     private static let height: Double = 3
     private static let whole = 100
