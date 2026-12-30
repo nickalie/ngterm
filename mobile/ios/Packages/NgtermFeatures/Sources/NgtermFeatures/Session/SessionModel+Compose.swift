@@ -6,15 +6,12 @@ extension SessionModel {
         focusedPane.map { view(of: $0) != .chat } ?? false
     }
 
-    // what the open draft goes into: its pane's terminal, while the user may type there
-    private var composedTerminal: (any PaneClient)? {
-        guard case .live(let session, _) = state, let spot = composedSpot(in: session) else {
+    // the open draft's pane as the view places it, while its session's layout has it
+    private var composedSpot: PaneSpot? {
+        guard case .live(let session, _) = state else {
             return nil
         }
-        guard !spot.isChatView, spot.cover == nil else {
-            return nil
-        }
-        return spot.shown?.client
+        return spots(of: session).first { $0.ref == composer?.pane }
     }
 
     /// The session's name, as the compose sheet says it.
@@ -40,23 +37,18 @@ extension SessionModel {
         case .gone:
             return .closed
 
-        case .live(let session, .some(let focused)):
-            guard let spot = composedSpot(in: session), spot.cover?.isOver != true else {
+        case .live(_, .some(let focused)):
+            guard let spot = composedSpot, spot.cover?.isOver != true else {
                 return .closed
             }
             guard focused == composer.pane.paneId else {
                 return .otherPane
             }
-            return composedTerminal == nil ? .paused : nil
+            return spot.isChatView || spot.cover != nil ? .paused : nil
 
         case .live, nil:
             return .paused
         }
-    }
-
-    // the open draft's pane as the view places it, while its session's layout has it
-    private func composedSpot(in session: AttachedSession) -> PaneSpot? {
-        spots(of: session).first { $0.ref == composer?.pane }
     }
 
     /// Opens the selected pane's draft in the compose sheet, as it was left.
@@ -88,7 +80,7 @@ extension SessionModel {
             composer?.refuse()
             return
         }
-        guard let composer, composer.insert(into: composedTerminal, allowUnsafe: allowUnsafe) else {
+        guard let composer, composer.insert(into: composedSpot?.shown?.client, allowUnsafe: allowUnsafe) else {
             return
         }
         keyboard.pasted()
