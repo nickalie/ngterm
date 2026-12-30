@@ -57,7 +57,7 @@ pub enum TransportError {
     #[error("{0}")]
     Rejected(String),
     /// The connection was closed before or while the channel opened.
-    #[error("the connection is closed")]
+    #[error("the connection to the machine is closed")]
     Closed,
 }
 

@@ -705,9 +705,9 @@ fn a_machine_that_never_answers_times_out() {
 
         assert_eq!(
             connected.err(),
-            Some(TransportError::Unreachable(format!(
-                "127.0.0.1:{port} did not answer in time"
-            )))
+            Some(TransportError::Unreachable(
+                "the machine did not answer in time".to_owned()
+            ))
         );
         drop(listener);
     });
@@ -941,10 +941,9 @@ fn a_banner_without_a_link_changes_nothing() {
         let connected = fixture.transport.connect(&machine(held.port)).await;
         assert_eq!(
             connected.err(),
-            Some(TransportError::Unreachable(format!(
-                "127.0.0.1:{} did not answer in time",
-                held.port
-            ))),
+            Some(TransportError::Unreachable(
+                "the machine did not answer in time".to_owned()
+            )),
             "the network deadline still counts"
         );
 
@@ -1563,6 +1562,56 @@ fn a_connect_logs_the_keys_class_and_how_it_ended_never_the_key_or_a_fingerprint
 }
 
 #[test]
+fn a_port_that_refuses_and_a_machine_that_hangs_up_have_their_own_words() {
+    run(async {
+        let fixture = fixture(quick());
+        let closed = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        assert_eq!(
+            fixture.transport.connect(&machine(port)).await.err(),
+            Some(TransportError::Unreachable(
+                "the machine refused the connection".to_owned()
+            ))
+        );
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::task::spawn_local(async move { while listener.accept().await.is_ok() {} });
+        assert_eq!(
+            fixture.transport.connect(&machine(port)).await.err(),
+            Some(TransportError::Unreachable(
+                "the machine closed the connection".to_owned()
+            ))
+        );
+    });
+}
+
+#[test]
+fn a_failures_words_name_no_code_no_address_and_nothing_of_the_library() {
+    use std::io::{Error as IoError, ErrorKind};
+
+    let io = |kind: ErrorKind| ::russh::Error::IO(IoError::new(kind, "10.0.0.7:22 (os error 111)"));
+    let lookup = "failed to lookup address information: Name or service not known";
+    for (error, words) in [
+        (io(ErrorKind::ConnectionRefused), "the machine refused the connection"),
+        (io(ErrorKind::TimedOut), "the machine did not answer in time"),
+        (io(ErrorKind::HostUnreachable), "no network leads to the machine"),
+        (io(ErrorKind::ConnectionReset), "the machine closed the connection"),
+        (io(ErrorKind::PermissionDenied), "the connection to the machine failed"),
+        (
+            ::russh::Error::IO(IoError::other(lookup)),
+            "the machine's name was not found",
+        ),
+        (::russh::Error::Disconnect, "the machine closed the connection"),
+        (::russh::Error::KeepaliveTimeout, "the machine did not answer in time"),
+        (::russh::Error::Kex, "the connection to the machine failed"),
+    ] {
+        assert_eq!(super::words(&error), words, "{error:?}");
+    }
+}
+
+#[test]
 fn a_failed_connects_class_names_its_cause_without_its_wording() {
     use super::failure_class;
 
@@ -1579,7 +1628,7 @@ fn a_failed_connects_class_names_its_cause_without_its_wording() {
     );
     assert_eq!(failure_class(&refused(HOST_KEY_CHANGED)), "host-key-changed");
     assert_eq!(failure_class(&unreachable(SIGN_IN_UNFINISHED)), "sign-in-unfinished");
-    assert_eq!(failure_class(&super::timed_out(&machine(22))), "no-answer-in-time");
+    assert_eq!(failure_class(&super::timed_out()), "no-answer-in-time");
     assert_eq!(
         failure_class(&refused("nick@box did not accept the key")),
         "key-not-accepted"

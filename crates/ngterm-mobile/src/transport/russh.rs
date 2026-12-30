@@ -273,9 +273,9 @@ impl RusshTransport {
                         error.kind(),
                         std::io::ErrorKind::HostUnreachable | std::io::ErrorKind::NetworkUnreachable
                     ) {
-                        return TransportError::NoRoute(failed_text(machine, &error));
+                        return TransportError::NoRoute(NO_ROUTE.to_owned());
                     }
-                    unreachable(machine, &error)
+                    TransportError::Unreachable(io_words(&error).to_owned())
                 })?;
             // Keystrokes go out at once rather than waiting to fill a segment.
             let _ = socket.set_nodelay(true);
@@ -290,7 +290,7 @@ impl RusshTransport {
                         machine = machine.id.as_str(),
                         kind = kind.as_str()
                     );
-                    refused(machine, &refusal, &error)
+                    refused(&refusal, &error)
                 })?;
             authenticate(&mut handle, machine, key).await?;
             Ok::<_, TransportError>(handle)
@@ -303,7 +303,7 @@ impl RusshTransport {
         let handle = tokio::select! {
             reached = work => reached?,
             expired = deadline.passed() => return Err(match expired {
-                Expired::Network => timed_out(machine),
+                Expired::Network => timed_out(),
                 Expired::SignIn => TransportError::Unreachable(SIGN_IN_UNFINISHED.to_owned()),
             }),
             never = prompt.run(asked) => match never {},
@@ -450,7 +450,7 @@ fn login_error(error: TransportError, seen: PairingSeen) -> LoginError {
         (_, TransportError::Refused(_)) => LoginError::KeyNotAccepted { host_key: offered },
         (_, TransportError::NoRoute(reason)) => LoginError::NoRoute(reason),
         (_, TransportError::Unreachable(reason))
-            if seen.passed && !reason.ends_with(NO_ANSWER) && reason != SIGN_IN_UNFINISHED =>
+            if seen.passed && reason != NO_ANSWER && reason != SIGN_IN_UNFINISHED =>
         {
             LoginError::Closed(reason)
         }
@@ -902,7 +902,7 @@ async fn authenticate(
         handle
             .best_supported_rsa_hash()
             .await
-            .map_err(|error| unreachable(machine, &error))?
+            .map_err(|error| TransportError::Unreachable(words(&error).to_owned()))?
             .flatten()
     } else {
         None
@@ -910,7 +910,7 @@ async fn authenticate(
     let result = handle
         .authenticate_publickey(machine.user.clone(), PrivateKeyWithHashAlg::new(key, hash))
         .await
-        .map_err(|error| unreachable(machine, &error))?;
+        .map_err(|error| TransportError::Unreachable(words(&error).to_owned()))?;
     match result {
         AuthResult::Success => {
             note!(INFO, tag::SSH, "authenticated", machine = id);
@@ -948,36 +948,66 @@ fn failure_class(error: &TransportError) -> &'static str {
         HOST_KEY_WITHDRAWN => "host-key-question-withdrawn",
         HOST_KEY_CHANGED => "host-key-changed",
         SIGN_IN_UNFINISHED => "sign-in-unfinished",
-        reason if reason.ends_with(NO_ANSWER) => "no-answer-in-time",
+        NO_ANSWER => "no-answer-in-time",
         reason if reason.ends_with(KEY_NOT_ACCEPTED) => "key-not-accepted",
         _ => "other",
     }
 }
 
-/// How a connect that ran out of time ends its reason.
-const NO_ANSWER: &str = " did not answer in time";
+/// The reason of a connect that ran out of time.
+const NO_ANSWER: &str = "the machine did not answer in time";
 /// How a connect whose key the machine refused ends its reason.
 const KEY_NOT_ACCEPTED: &str = " did not accept the key";
+const PORT_REFUSED: &str = "the machine refused the connection";
+const NO_ROUTE: &str = "no network leads to the machine";
+const NAME_NOT_FOUND: &str = "the machine's name was not found";
+const CLOSED_BY_MACHINE: &str = "the machine closed the connection";
+const NO_COMMON_SECURITY: &str = "the machine's ssh server and this app have no security method in common";
+const FAILED: &str = "the connection to the machine failed";
+/// The reason of a channel that a live connection did not open.
+const NOT_TAKEN: &str = "the machine did not take the request";
 
-fn timed_out(machine: &Machine) -> TransportError {
-    TransportError::Unreachable(format!("{}:{}{NO_ANSWER}", machine.host, machine.port))
+fn timed_out() -> TransportError {
+    TransportError::Unreachable(NO_ANSWER.to_owned())
 }
 
-fn failed_text(machine: &Machine, error: &dyn std::fmt::Display) -> String {
-    format!("{}:{}: {error}", machine.host, machine.port)
+/// What a user reads of `error`: no code, no address, nothing of the library's or the system's own words.
+fn words(error: &::russh::Error) -> &'static str {
+    use ::russh::Error;
+
+    match error {
+        Error::IO(error) => io_words(error),
+        Error::ConnectionTimeout | Error::KeepaliveTimeout | Error::InactivityTimeout | Error::Elapsed(_) => NO_ANSWER,
+        Error::Disconnect | Error::HUP | Error::SendError | Error::RecvError => CLOSED_BY_MACHINE,
+        Error::NoCommonAlgo { .. } => NO_COMMON_SECURITY,
+        _ => FAILED,
+    }
 }
 
-fn unreachable(machine: &Machine, error: &dyn std::fmt::Display) -> TransportError {
-    TransportError::Unreachable(failed_text(machine, error))
+fn io_words(error: &std::io::Error) -> &'static str {
+    use std::io::ErrorKind;
+
+    match error.kind() {
+        ErrorKind::ConnectionRefused => PORT_REFUSED,
+        ErrorKind::TimedOut => NO_ANSWER,
+        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => NO_ROUTE,
+        ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::BrokenPipe
+        | ErrorKind::UnexpectedEof => CLOSED_BY_MACHINE,
+        // the standard library gives a failed lookup no kind of its own
+        _ if error.to_string().starts_with("failed to lookup address") => NAME_NOT_FOUND,
+        _ => FAILED,
+    }
 }
 
-/// A handshake that failed: the host key's refusal when that is why, else russh's error.
-fn refused(machine: &Machine, refusal: &Mutex<Option<TransportError>>, error: &::russh::Error) -> TransportError {
+/// A handshake that failed: the host key's refusal when that is why, else what `error` says.
+fn refused(refusal: &Mutex<Option<TransportError>>, error: &::russh::Error) -> TransportError {
     refusal
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .take()
-        .unwrap_or_else(|| unreachable(machine, error))
+        .unwrap_or_else(|| TransportError::Unreachable(words(error).to_owned()))
 }
 
 /// One machine's ssh connection.
@@ -1054,11 +1084,11 @@ impl Connection for RusshConnection {
 
 /// Opens a session channel for `exec`, handing it over as an [`Opening`]: one `exec` no longer waits for is closed.
 async fn open_session(handle: Rc<Handle<Client>>, opened: oneshot::Sender<Result<Opening, TransportError>>) {
-    let result = handle.channel_open_session().await.map_err(|error| {
+    let result = handle.channel_open_session().await.map_err(|_| {
         if handle.is_closed() {
             TransportError::Closed
         } else {
-            TransportError::Rejected(error.to_string())
+            TransportError::Rejected(NOT_TAKEN.to_owned())
         }
     });
     // A failed send drops the `Opening`, which closes the channel.
