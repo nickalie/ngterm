@@ -81,6 +81,7 @@ class NotificationPermissionPromptTest {
                 connections = original.connections,
                 clipboardReads = original.clipboardReads,
                 panes = original.panes,
+                pages = original.pages,
                 chats = original.chats,
                 asks = original.asks,
                 questions = original.questions,

@@ -20,6 +20,7 @@ import com.nickalie.ngterm.android.data.MachineStore
 import com.nickalie.ngterm.android.data.NativeKeyMaker
 import com.nickalie.ngterm.android.data.NotificationPrefs
 import com.nickalie.ngterm.android.data.OpenRequests
+import com.nickalie.ngterm.android.data.Pages
 import com.nickalie.ngterm.android.data.PhoneName
 import com.nickalie.ngterm.android.data.Picks
 import com.nickalie.ngterm.android.data.Questions
@@ -27,6 +28,11 @@ import com.nickalie.ngterm.android.data.SessionChatViews
 import com.nickalie.ngterm.android.data.SessionList
 import com.nickalie.ngterm.android.data.SettingsStore
 import com.nickalie.ngterm.android.data.retryLockedKeys
+import com.nickalie.ngterm.android.page.IsolatedPdfReader
+import com.nickalie.ngterm.android.page.PageStores
+import com.nickalie.ngterm.android.page.PageTools
+import com.nickalie.ngterm.android.page.SystemPageEngine
+import com.nickalie.ngterm.android.page.WebPageBrowser
 import com.nickalie.ngterm.android.platform.AndroidClipboard
 import com.nickalie.ngterm.android.platform.AndroidKeystoreWrapper
 import com.nickalie.ngterm.android.platform.Foreground
@@ -58,12 +64,12 @@ import java.io.File
 /**
  * The app's process: it makes the [AppGraph] on first use (not in `onCreate`, so the JVM tests, which run this class
  * without the native library, never load the core), with what works beside the screens: the network's nudges, the
- * notifications ([Alerts]), the foreground service while sessions are attached ([LinkKeeper]), and the core's
- * connections closed while the app is in the background with nothing attached and no sign-in under way ([IdleKeeper]).
- * Its [updates] (the GitHub build's) stand apart from the graph, so the background check and the installer's answers
- * never start the core. The graph's first step opens the diagnostic log, so the core's own lines reach it from its
- * first connect, and from then on the app's start, its coming to the screen and leaving it, the network and an
- * uncaught exception are logged ([Diagnostics]).
+ * notifications ([Alerts]), the foreground service while sessions are attached or page sessions open ([LinkKeeper]),
+ * and the core's connections closed while the app is in the background with nothing attached and no sign-in under
+ * way ([IdleKeeper]). Its [updates] (the GitHub build's) stand apart from the graph, so the background check and the
+ * installer's answers never start the core. The graph's first step opens the diagnostic log, so the core's own lines
+ * reach it from its first connect, and from then on the app's start, its coming to the screen and leaving it, the
+ * network and an uncaught exception are logged ([Diagnostics]).
  */
 class NgtermApplication :
     Application(),
@@ -102,17 +108,10 @@ class NgtermApplication :
         val asks = Asks(scope, connections)
         val chatViews = SessionChatViews(store("session_chat_views"), settings.settings)
         val panes = SessionPanes(scope, connections, live, settings = settings.settings)
+        val pages = makePages(scope, connections)
         val prefs = NotificationPrefs(store("notifications"))
         Alerts(scope, connections, asks, machines.machines, prefs.enabled, Notifications(this), live.sessions)
-        LinkKeeper(scope, connections.attached) { LinkService.start(this) }
-        IdleKeeper(
-            scope,
-            foreground.visible,
-            connections.attached,
-            connections.signingIn,
-            connections::suspend,
-            connections::resume,
-        )
+        keepLinks(scope, connections, pages)
         return AppGraph(
             machines = machines,
             keys = AppKeys(store("keys"), vault, NativeKeyMaker, comment = "ngterm@${PhoneName.ofModel(Build.MODEL)}"),
@@ -126,6 +125,7 @@ class NgtermApplication :
                     clipboard = clipboard,
                 ),
             panes = panes,
+            pages = pages,
             chats = PaneChats(scope, connections, live, panes.shown, chatViews),
             asks = asks,
             questions = Questions(scope, connections),
@@ -139,6 +139,38 @@ class NgtermApplication :
             updates = updates,
             phoneName = PhoneName.ofModel(Build.MODEL),
         )
+    }
+
+    private fun keepLinks(
+        scope: CoroutineScope,
+        connections: Connections,
+        pages: Pages,
+    ) {
+        LinkKeeper(scope, pages.holding) { LinkService.start(this) }
+        IdleKeeper(
+            scope,
+            foreground.visible,
+            pages.holding,
+            connections.signingIn,
+            connections::suspend,
+            connections::resume,
+        )
+    }
+
+    // the pages of the machines, each in a web view of its own; what the pages of an ended process left goes first
+    private fun makePages(
+        scope: CoroutineScope,
+        connections: Connections,
+    ): Pages {
+        val stores = PageStores(File(noBackupFilesDir, "pages"))
+        val tools = PageTools(this, SystemPageEngine, stores, IsolatedPdfReader(this))
+        val pages =
+            Pages(scope, connections) { page, setup, host ->
+                WebPageBrowser(page, setup, connections.core, scope, tools, host)
+            }
+        scope.launch { stores.sweep() }
+        pages.showPages()
+        return pages
     }
 
     // the process's log, in storage no backup takes, with the line every later one is read against

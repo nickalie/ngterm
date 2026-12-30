@@ -8,8 +8,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nickalie.ngterm.android.TestApplication
 import com.nickalie.ngterm.android.TestGraph
+import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.testMachine
 import com.nickalie.ngterm.core.fake.fakeSession
+import com.nickalie.ngterm.core.ffi.MobileEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -82,6 +84,29 @@ class LinkServiceTest {
         idle()
         assertEquals(emptyMap<String, Set<String>>(), test.connections.attached.value)
         assertEquals(2, test.core.calls.count { it.method == "detachSession" })
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test
+    fun aPageSessionKeepsTheServiceAsAnAttachedSessionDoes() {
+        attachTwo()
+        val sessions = listOf("s1" to "docs-site", "s2" to "api-refactor", "p1" to "notes.md")
+        test.core.emit(MobileEvent.Tree("m1", sessions.map { (id, name) -> fakeSession(id, name) }, null))
+        test.pages.open(SessionKey("m1", "p1"))
+        idle()
+        val service =
+            Robolectric
+                .buildService(LinkService::class.java)
+                .create()
+                .startCommand(0, 1)
+                .get()
+        idle()
+        val shown = shadowOf(service).lastForegroundNotification
+        assertEquals("3 sessions attached", shown.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue("notes.md" in shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        service.onStartCommand(Intent(app, LinkService::class.java).setAction(LinkService.ACTION_DETACH_ALL), 0, 2)
+        idle()
+        assertEquals(1, test.core.calls.count { it.method == "closePageSession" })
         assertTrue(shadowOf(service).isStoppedBySelf)
     }
 

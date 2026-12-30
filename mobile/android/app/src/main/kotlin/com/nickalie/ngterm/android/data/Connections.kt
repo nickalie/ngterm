@@ -175,6 +175,9 @@ class Connections(
     // the app's other parts that take the core's events (clipboard reads, panes), called on the core's thread
     private val listeners = CopyOnWriteArrayList<(MobileEvent) -> Unit>()
 
+    // called on the main thread with each machine whose connection is closed here, or replaced after an edit
+    private val leaving = CopyOnWriteArrayList<(String) -> Unit>()
+
     /** The core, for what this class doesn't wrap. */
     val core: MobileCoreInterface = coreFactory(this)
 
@@ -199,6 +202,11 @@ class Connections(
      */
     fun listen(listener: (MobileEvent) -> Unit) {
         listeners += listener
+    }
+
+    /** Calls [watcher] with a machine's id each time its connection is closed here, or replaced after an edit. */
+    fun watchDisconnects(watcher: (String) -> Unit) {
+        leaving += watcher
     }
 
     // a listing replaces the last one and its failure; an attached session it no longer has has ended there, so its
@@ -397,6 +405,7 @@ class Connections(
         }
         catalogState.update { it - machineId }
         attachedState.value[machineId].orEmpty().forEach { detach(machineId, it) }
+        leaving.forEach { it(machineId) }
     }
 
     /**
@@ -561,6 +570,7 @@ class Connections(
         catalogState.update { it - machineId }
         attachedState.update { it - machineId }
         streamNames.keys.removeIf { it.machineId == machineId }
+        leaving.forEach { it(machineId) }
     }
 
     /**

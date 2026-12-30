@@ -11,6 +11,7 @@ import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.testMachine
 import com.nickalie.ngterm.core.fake.FakePane
 import com.nickalie.ngterm.core.fake.fakeSession
+import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -95,6 +96,34 @@ class SessionLinkViewModelTest {
                 ?.key == key
         }
         assertEquals("an attached one is opened as it is", setOf("s1", "s2"), test.connections.attached.value["m1"])
+    }
+
+    @Test
+    fun aSessionLinkToAPageSessionOpensItsPage() {
+        attached("s1", "s2")
+        val rows = listOf(fakeSession("s1"), fakeSession("s2", name = "docs").copy(page = "url"))
+        test.core.emit(MobileEvent.Tree("m1", rows, null))
+        val model = model()
+        model.open(key)
+        val linked = SessionKey("m1", "s2")
+        model.openLinked(linked)
+        eventually { (model.state.value.open as? OpenSession.Page)?.name == "docs" }
+        assertEquals(1, test.core.calls.count { it.method == "openPageSession" })
+        assertEquals(setOf("s1"), test.connections.attached.value["m1"])
+        val listed =
+            model.state.value.sessions
+                .first { it.key == linked }
+        assertEquals("url", listed.page)
+
+        // a detach of its row leaves it, and its view closes
+        model.detach(linked)
+        eventually { model.state.value.open == null }
+        assertEquals(1, test.core.calls.count { it.method == "closePageSession" })
+        model.openLinked(linked)
+        eventually { model.state.value.open is OpenSession.Page }
+        model.end(linked)
+        eventually { model.state.value.open == null }
+        assertEquals(1, test.core.calls.count { it.method == "endSession" })
     }
 
     @Test

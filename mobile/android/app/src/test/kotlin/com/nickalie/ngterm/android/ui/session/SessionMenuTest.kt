@@ -71,7 +71,7 @@ class SessionMenuTest {
     @Test
     fun anEndedSessionsMenuHasNoDuplicateOrChatView() {
         openMenu {
-            SessionMenu(name = "build", chatView = false, onDetach = {}, onChatView = {}, onEnd = {}, ended = true)
+            SessionMenu(name = "build", chatView = false, onDetach = {}, onChatView = {}, onEnd = {}, terminal = false)
         }
         assertEndedMenu()
     }

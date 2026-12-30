@@ -1,5 +1,6 @@
 package com.nickalie.ngterm.android.ui.components
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -24,8 +25,9 @@ import com.nickalie.ngterm.android.ui.theme.StatusTone
 
 /**
  * A strip across the top of a screen about something that holds for the whole screen while the content stays usable
- * ("Reconnecting in 4 s", "Showing the last list"): the [tone]'s glyph and color, the [message], an optional [action]
- * and an optional dismiss. TalkBack announces it when it appears or changes.
+ * ("Reconnecting in 4 s", "Showing the last list"): the [tone]'s glyph and color, the [message] over an optional
+ * [note] that says more, an optional [action] and an optional dismiss. TalkBack announces it when it appears or
+ * changes.
  */
 @Composable
 fun Banner(
@@ -34,6 +36,7 @@ fun Banner(
     modifier: Modifier = Modifier,
     action: SectionAction? = null,
     onDismiss: (() -> Unit)? = null,
+    note: String? = null,
 ) {
     val spacing = NgtermTheme.spacing
     Surface(
@@ -46,12 +49,20 @@ fun Banner(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StatusGlyph(tone.shape, tone.color(NgtermTheme.status))
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f).padding(horizontal = spacing.md, vertical = spacing.sm),
-            )
+            Column(Modifier.weight(1f).padding(horizontal = spacing.md, vertical = spacing.sm)) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (note != null) {
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (action != null) {
                 TextButton(onClick = action.onClick) { Text(action.label) }
             }

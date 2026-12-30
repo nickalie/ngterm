@@ -10,6 +10,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.nickalie.ngterm.android.GraphOwner
 import com.nickalie.ngterm.android.data.Connections
+import com.nickalie.ngterm.android.data.Pages
 import com.nickalie.ngterm.android.platform.LINK_NOTIFICATION_ID
 import com.nickalie.ngterm.android.platform.Notifications
 import kotlinx.coroutines.CoroutineScope
@@ -24,14 +25,16 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the process, and with it the mobile core and its ssh connections, alive while any session is attached: a
- * `specialUse` foreground service (its subtype in the manifest says why), started by [LinkKeeper] as the first
- * session is attached and stopping itself once none is. Its notification counts the attached sessions, names them,
- * and offers Detach all. A process the system ends anyway is not restarted: its connections went with it.
+ * Keeps the process, and with it the mobile core and its ssh connections, alive while any session is attached or any
+ * page session is open: a `specialUse` foreground service (its subtype in the manifest says why), started by
+ * [LinkKeeper] as the first session is attached and stopping itself once none is. Its notification counts the
+ * attached sessions, names them, and offers Detach all. A process the system ends anyway is not restarted: its
+ * connections went with it.
  */
 class LinkService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var connections: Connections
+    private lateinit var pages: Pages
     private lateinit var notifications: Notifications
     private var names: List<String> = emptyList()
 
@@ -44,10 +47,11 @@ class LinkService : Service() {
         super.onCreate()
         val graph = (application as GraphOwner).graph
         connections = graph.connections
+        pages = graph.pages
         notifications = Notifications(this)
-        names = attachedNames(connections.attached.value, connections)
+        names = attachedNames(pages.holding.value, connections)
         scope.launch {
-            combine(connections.attached, connections.trees) { attached, _ -> attachedNames(attached, connections) }
+            combine(pages.holding, connections.trees) { attached, _ -> attachedNames(attached, connections) }
                 .distinctUntilChanged()
                 .collect { now ->
                     names = now
@@ -93,6 +97,7 @@ class LinkService : Service() {
         connections.attached.value.forEach { (machine, sessions) ->
             sessions.forEach { connections.detach(machine, it) }
         }
+        pages.leaveAll()
     }
 
     companion object {

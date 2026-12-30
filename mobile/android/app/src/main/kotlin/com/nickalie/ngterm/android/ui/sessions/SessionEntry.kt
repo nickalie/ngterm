@@ -40,8 +40,9 @@ import com.nickalie.ngterm.core.ffi.RemoteSession
  * its agent's status, the control over its companions when it has any, and a menu with Attach or Detach, Duplicate
  * session, Chat view, Rename session and End session ([onAskEnd]: the screen confirms it). Tapping it attaches it (the
  * session view opens from there once it lands). While its End or its Duplicate is under way it says so instead of its
- * status. An ended session says "Ended on build-01" and a page row its kind; neither takes a tap, and their menus hold
- * only Rename session and End session (and Detach while an ended session is still attached). An ended session whose
+ * status. A page session's row shows its kind, and a tap opens its page; its menu holds Attach (or Detach), Rename
+ * session and End session. An ended session says "Ended on build-01" and takes no tap, and its menu holds only Rename
+ * session and End session (and Detach while it is still attached). An ended session whose
  * server scratch still runs takes a tap and opens on that scratch; its menu holds Attach (or Detach), Rename session
  * and End session. A session that holds a question for the user shows its title, and a tap opens the question; Attach
  * in the menu opens the session.
@@ -73,7 +74,7 @@ internal fun SessionEntry(
             SessionMenu(
                 name = session.name,
                 attachable = session.attachable,
-                ended = session.ended,
+                terminal = !session.ended && session.page == null,
                 attached = line.attached,
                 ending = line.ending,
                 onAttach = { actions.onOpen(session.id) },
@@ -113,7 +114,7 @@ private fun Standing(
         }
 
         session.page != null -> {
-            OutlineTag(pageKind(session))
+            OutlineTag(pageKind(session.page))
         }
 
         !session.status.isNullOrBlank() -> {
@@ -127,18 +128,14 @@ private fun Standing(
     }
 }
 
-@Composable
 private fun detail(session: RemoteSession): String? =
-    if (session.page != null) {
-        stringResource(R.string.machine_sessions_page_note)
-    } else {
-        session.context?.takeIf { it.isNotBlank() } ?: session.cwd.takeIf { it.isNotBlank() }
-    }
+    session.context?.takeIf { it.isNotBlank() } ?: session.cwd.takeIf { it.isNotBlank() }
 
+/** What kind of page a page session of [page] (the machine's word) shows. */
 @Composable
-private fun pageKind(session: RemoteSession): String =
+internal fun pageKind(page: String?): String =
     stringResource(
-        when (session.page) {
+        when (page) {
             "file" -> R.string.machine_sessions_page_file
             "url" -> R.string.machine_sessions_page_url
             else -> R.string.machine_sessions_page
@@ -169,7 +166,7 @@ internal fun UnderWay(
 private fun SessionMenu(
     name: String,
     attachable: Boolean,
-    ended: Boolean,
+    terminal: Boolean,
     attached: Boolean,
     ending: Boolean,
     onAttach: () -> Unit,
@@ -209,8 +206,8 @@ private fun SessionMenu(
                     },
                 )
             }
-            // an ended session's scratch is no session to copy or chat with
-            if (attachable && !ended) {
+            // an ended session's scratch and a page are no session to copy or chat with
+            if (attachable && terminal) {
                 DuplicateItem(enabled = canDuplicate && !ending) {
                     open = false
                     onDuplicate()
