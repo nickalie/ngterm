@@ -128,8 +128,7 @@ impl<C: Connection> Panes<C> {
     /// The attach exited: the origin is asked what the exit means, and nothing is reported yet.
     pub(super) fn exited(&mut self, index: usize, exit: Exit) -> Handled {
         let shown = &mut self.shown[index];
-        let events = shown.leave();
-        self.progress.push((shown.reference.clone(), None));
+        let events = shown.leave(&mut self.progress);
         shown.phase = Phase::Checking;
         shown.exited_lead = shown.lead.take().and_then(|lead| lead.reclaim_after_drop());
         shown.exit = exit;
@@ -189,7 +188,7 @@ impl<C: Connection> Panes<C> {
         if matches!(outcome, EndOutcome::Exited | EndOutcome::Missing) && shown.phase == Phase::Exited {
             return Vec::new();
         }
-        let mut events = shown.leave();
+        let mut events = shown.leave(&mut self.progress);
         let Exit { code, signal, .. } = shown.exit.clone();
         let (phase, end) = match outcome {
             EndOutcome::Exited | EndOutcome::Missing => (Phase::Exited, PaneEnd::Exited { code, signal }),
@@ -246,7 +245,7 @@ impl<C: Connection> Panes<C> {
             let lead = shown.reattachment();
             return self.attach(index, lead, true);
         }
-        let mut events = shown.leave();
+        let mut events = shown.leave(&mut self.progress);
         shown.phase = Phase::Waiting;
         events.extend(shown.set_notice(None));
         shown.retry_after(retry_delay(waits), notes);
