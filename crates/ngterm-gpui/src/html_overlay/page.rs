@@ -13,7 +13,7 @@ use std::rc::{Rc, Weak};
 
 use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity};
 use ngterm_core::html::bridge::{
-    ADAPTER_SCRIPT, FILES_HANDLER_NAME, HANDLER_NAME, HELPER_SCRIPT, RELAY_SCRIPT, WORLD, files_relay_script,
+    FILES_HANDLER_NAME, HANDLER_NAME, RELAY_SCRIPT, WORLD, adapter_script, files_relay_script, helper_script,
 };
 use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationDecision, HtmlOverlay, HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind,
@@ -524,14 +524,18 @@ impl Page {
         }
         if overlay.flags.javascript {
             scripts.push(script(RELAY_SCRIPT, InjectionTime::Start, Some(WORLD)));
-            scripts.push(script(HELPER_SCRIPT, InjectionTime::Start, None));
+            scripts.push(script(&helper_script(overlay.app), InjectionTime::Start, None));
         }
         if self.files.accepts() {
-            scripts.push(script(&files_relay_script(), InjectionTime::Start, Some(WORLD)));
+            scripts.push(script(
+                &files_relay_script(overlay.app),
+                InjectionTime::Start,
+                Some(WORLD),
+            ));
         }
         let media_world = (!overlay.flags.javascript).then_some(WORLD);
         scripts.push(script(MEDIA_SCRIPT, InjectionTime::Start, media_world));
-        scripts.push(script(ADAPTER_SCRIPT, InjectionTime::End, Some(WORLD)));
+        scripts.push(script(&adapter_script(overlay.app), InjectionTime::End, Some(WORLD)));
         scripts
     }
 
@@ -2061,6 +2065,43 @@ mod tests {
         page.bridge_message(&message);
         assert_eq!(web.replies.borrow().len(), 3);
         assert_eq!(web.replies.borrow().last().unwrap().1, Err("page closed".to_owned()));
+    }
+
+    #[gpui_kit::test]
+    fn a_page_of_an_agterm_origin_gets_agterms_names_in_the_same_worlds(_: &mut TestAppContext) {
+        let mut page = overlay(HtmlSource::Replica {
+            path: "/a.html".to_owned(),
+            content: ngterm_core::html::ReplicaContent::Html,
+        });
+        page.flags.javascript = true;
+        page.flags.accept_files = true;
+        let worlds = |page: &HtmlOverlay, name: &str| {
+            let (_, web) = realized(page);
+            let spec = web.recorder.specs.borrow().last().unwrap().clone();
+            assert!(
+                spec.message_handlers
+                    .iter()
+                    .all(|handler| handler.world.as_deref() == Some(WORLD)),
+                "no page script reaches a handler"
+            );
+            [
+                format!("(window, '{name}', "),
+                format!("data-{name}"),
+                format!("{name}:files"),
+            ]
+            .map(|part| {
+                spec.scripts
+                    .iter()
+                    .find(|script| script.source.contains(&part))
+                    .map(|script| script.world.clone())
+            })
+        };
+        let named = [None, Some(WORLD.to_owned()), Some(WORLD.to_owned())].map(Some);
+        assert_eq!(worlds(&page, "ngterm"), named);
+        assert_eq!(worlds(&page, "agterm"), [None, None, None]);
+        page.app = ngterm_proto::RemotePeer::Agterm;
+        assert_eq!(worlds(&page, "agterm"), named);
+        assert_eq!(worlds(&page, "ngterm"), [None, None, None]);
     }
 
     #[gpui_kit::test]

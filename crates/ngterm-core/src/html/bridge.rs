@@ -2,12 +2,15 @@
 //! with the answer it reads back (`Views/HtmlOverlayBridge.swift`). A page speaks the wire protocol and nothing else:
 //! what it left out is filled from where it sits, and only there, so an explicit target, `active`, window or batch
 //! resolves exactly as it would over the socket.
+//!
+//! The scripts name the app whose page they serve ([`super::HtmlOverlay::app`]): a page that an agterm origin opened is
+//! written for `window.agterm`, `data-agterm` tags and `agterm:files`, every other page for ngterm's names.
 
 use ngterm_proto::command::{
     AskCmd, BrowserCmd, CatalogCmd, FontCmd, HooksCmd, KeymapCmd, LiveCmd, RecentCmd, RemoteCmd, SessionCmd, UpdateCmd,
     WindowCmd,
 };
-use ngterm_proto::{Args, Command, Request, Response};
+use ngterm_proto::{Args, Command, RemotePeer, Request, Response};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -19,16 +22,16 @@ pub const HANDLER_NAME: &str = "ngterm";
 /// The script world ngterm's adapter runs in, apart from the page's own (upstream's `world`).
 pub const WORLD: &str = "ngterm-bridge";
 
-/// The `data-ngterm` adapter (upstream's `adapterScript`), run in [`WORLD`] so it works with the page's JavaScript off
+/// The adapter of a page's tags ([`adapter_script`]), run in [`WORLD`] so it works with the page's JavaScript off
 /// and the page cannot replace it, while the DOM it listens on is shared with the page. Its submit and click listeners
 /// run in the capture phase and cancel the default before anything awaits, so a tagged form never navigates. A button
 /// inside a tagged form belongs to the form's submit; a tagged button elsewhere must be `type="button"`, or it would
 /// submit an untagged form it sits in as well. A key is refused when it would take two values, because keeping either
 /// one silently drops the other. `postMessage` answers with a promise: the handler is registered with a reply.
-pub const ADAPTER_SCRIPT: &str = r"(() => {
+const ADAPTER_SCRIPT: &str = r"(() => {
   const handler = window.webkit.messageHandlers.ngterm;
   const show = (el, text) => {
-    const selector = el.getAttribute('data-ngterm-into');
+    const selector = el.getAttribute('data-{app}-into');
     const into = selector ? document.querySelector(selector) : null;
     if (into) into.textContent = text;
   };
@@ -67,11 +70,11 @@ pub const ADAPTER_SCRIPT: &str = r"(() => {
     return args;
   };
   const send = (el, form, submitter) => {
-    const body = {cmd: el.getAttribute('data-ngterm')};
-    const target = el.getAttribute('data-ngterm-target');
+    const body = {cmd: el.getAttribute('data-{app}')};
+    const target = el.getAttribute('data-{app}-target');
     if (target !== null) body.target = target;
     try {
-      const base = el.getAttribute('data-ngterm-args');
+      const base = el.getAttribute('data-{app}-args');
       let args = base === null ? undefined : JSON.parse(base);
       if (form) args = formArgs(form, args ?? {}, submitter);
       if (args !== undefined) body.args = args;
@@ -83,13 +86,13 @@ pub const ADAPTER_SCRIPT: &str = r"(() => {
   };
   document.addEventListener('submit', (event) => {
     const form = event.target;
-    if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-ngterm')) return;
+    if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-{app}')) return;
     event.preventDefault();
     send(form, form, event.submitter);
   }, true);
   document.addEventListener('click', (event) => {
-    const el = event.target instanceof Element ? event.target.closest('[data-ngterm]') : null;
-    if (!el || el instanceof HTMLFormElement || el.closest('form[data-ngterm]')) return;
+    const el = event.target instanceof Element ? event.target.closest('[data-{app}]') : null;
+    if (!el || el instanceof HTMLFormElement || el.closest('form[data-{app}]')) return;
     if (el instanceof HTMLButtonElement && el.type !== 'button') return;
     event.preventDefault();
     send(el, null, null);
@@ -111,9 +114,9 @@ pub const RELAY_SCRIPT: &str = r"(() => {
   });
 })();";
 
-/// A `--js` page's `ngterm.request` in its own world, over the relay (upstream's `helperScript`, the same entry point
-/// and envelope, where upstream posts to a second registration of the handler); the second argument is the request envelope, not the arguments themselves.
-pub const HELPER_SCRIPT: &str = r"(() => {
+/// A `--js` page's `request` in its own world ([`helper_script`]), over the relay, where upstream posts to a second
+/// registration of the handler; the second argument is the request envelope, not the arguments themselves.
+const HELPER_SCRIPT: &str = r"(() => {
   let next = 0;
   const waiting = new Map();
   window.addEventListener('message', (event) => {
@@ -136,8 +139,24 @@ pub const HELPER_SCRIPT: &str = r"(() => {
       reject(error);
     }
   });
-  Object.defineProperty(window, 'ngterm', {value: Object.freeze({request}), enumerable: false});
+  Object.defineProperty(window, '{app}', {value: Object.freeze({request}), enumerable: false});
 })();";
+
+/// Where a script names the app whose page it serves.
+const APP: &str = "{app}";
+
+/// The `data-ngterm` adapter (upstream's `adapterScript`); a page of an agterm origin has `data-agterm` tags.
+#[must_use]
+pub fn adapter_script(app: RemotePeer) -> String {
+    ADAPTER_SCRIPT.replace(APP, app.name())
+}
+
+/// A `--js` page's `ngterm.request` (upstream's `helperScript`, the same entry point and envelope), `agterm.request` on
+/// a page of an agterm origin.
+#[must_use]
+pub fn helper_script(app: RemotePeer) -> String {
+    HELPER_SCRIPT.replace(APP, app.name())
+}
 
 /// The handler an accepting page's wait posts to (upstream's `HtmlOverlayFileDrop.handlerName`).
 pub const FILES_HANDLER_NAME: &str = "ngtermFiles";
@@ -173,18 +192,24 @@ pub fn files_wait_script(ask: &str, deliver: &str) -> String {
     )
 }
 
-/// A function that gives the page the files of one drop or paste as an event. It takes what it calls before the page's
-/// scripts run.
-pub const FILES_EVENT: &str = "((dispatch, FilesEvent) => (files) => { \
-     dispatch(new FilesEvent('ngterm:files', {detail: files})); })(window.dispatchEvent.bind(window), CustomEvent)";
+/// A function that gives the page the files of one drop or paste as an `ngterm:files` event, `agterm:files` on a page of
+/// an agterm origin. It takes what it calls before the page's scripts run.
+#[must_use]
+pub fn files_event(app: RemotePeer) -> String {
+    format!(
+        "((dispatch, FilesEvent) => (files) => {{ \
+         dispatch(new FilesEvent('{}:files', {{detail: files}})); }})(window.dispatchEvent.bind(window), CustomEvent)",
+        app.name()
+    )
+}
 
 /// [`files_wait_script`] for [`WORLD`], where the handler is registered. `WebKit` gives the page's listeners the event
 /// with a copy of its detail for their own world.
 #[must_use]
-pub fn files_relay_script() -> String {
+pub fn files_relay_script(app: RemotePeer) -> String {
     files_wait_script(
         &format!("() => window.webkit.messageHandlers.{FILES_HANDLER_NAME}.postMessage(null)"),
-        FILES_EVENT,
+        &files_event(app),
     )
 }
 
@@ -784,25 +809,53 @@ mod tests {
 
     #[test]
     fn the_scripts_post_to_the_ngterm_handler() {
-        for script in [ADAPTER_SCRIPT, RELAY_SCRIPT] {
+        let (adapter, helper) = (adapter_script(RemotePeer::Ngterm), helper_script(RemotePeer::Ngterm));
+        for script in [adapter.as_str(), RELAY_SCRIPT] {
             assert!(script.starts_with("(() => {\n  const handler = window.webkit.messageHandlers.ngterm;\n"));
         }
-        for script in [ADAPTER_SCRIPT, RELAY_SCRIPT, HELPER_SCRIPT] {
+        for script in [adapter.as_str(), RELAY_SCRIPT, helper.as_str()] {
             assert!(script.ends_with("\n})();"));
         }
         assert!(
-            !HELPER_SCRIPT.contains("messageHandlers"),
+            !helper.contains("messageHandlers"),
             "the page world reaches the handler only through the relay"
         );
-        assert!(HELPER_SCRIPT.contains(
+        assert!(helper.contains(
             "Object.defineProperty(window, 'ngterm', {value: Object.freeze({request}), enumerable: false});"
         ));
-        assert!(ADAPTER_SCRIPT.contains("if (el instanceof HTMLButtonElement && el.type !== 'button') return;"));
+        assert!(adapter.contains("if (el instanceof HTMLButtonElement && el.type !== 'button') return;"));
+    }
+
+    /// Upstream's `HtmlOverlayBridge` and `HtmlOverlayFileDrop` names; the handlers and the relay keep this build's, as no
+    /// page reaches them.
+    #[test]
+    fn a_page_finds_the_names_of_the_app_that_opened_it_and_no_other() {
+        for (app, other) in [(RemotePeer::Ngterm, "agterm"), (RemotePeer::Agterm, "ngterm")] {
+            let own = app.name();
+            let adapter = adapter_script(app);
+            for attribute in ["", "-target", "-args", "-into"] {
+                assert!(
+                    adapter.contains(&format!("getAttribute('data-{own}{attribute}')")),
+                    "{own}{attribute}"
+                );
+            }
+            assert!(adapter.contains(&format!("closest('form[data-{own}]')")), "{own}");
+            assert!(!adapter.contains(&format!("data-{other}")), "{own}");
+            let helper = helper_script(app);
+            assert!(helper.contains(&format!("defineProperty(window, '{own}', ")), "{own}");
+            assert!(!helper.contains(&format!("window, '{other}'")), "{own}");
+            let files = files_relay_script(app);
+            assert!(files.contains(&format!("'{own}:files'")), "{own}");
+            assert!(!files.contains(&format!("{other}:files")), "{own}");
+            for script in [adapter, helper, files] {
+                assert!(!script.contains(APP), "{own}");
+            }
+        }
     }
 
     #[test]
     fn the_wait_for_files_reaches_its_handler_from_ngterms_world_alone() {
-        let relay = files_relay_script();
+        let relay = files_relay_script(RemotePeer::Ngterm);
         assert!(relay.contains("window.webkit.messageHandlers.ngtermFiles.postMessage(null)"));
         assert!(relay.contains("=== 'document changed') arm();"));
         assert!(relay.contains("window.addEventListener('DOMContentLoaded', arm, {once: true, capture: true});"));

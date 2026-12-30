@@ -619,7 +619,7 @@ fn late_replies(h: &Harness, _: &Context) -> Outcome {
         session: h.ephemeral(),
         settings: Settings::overlay(true),
         scripts: vec![UserScript {
-            source: files_relay_script(),
+            source: files_relay_script(ngterm_core::remote::peer::RemotePeer::Ngterm),
             time: InjectionTime::Start,
             world: Some(WORLD.to_owned()),
             all_frames: false,

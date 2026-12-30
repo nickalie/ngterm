@@ -180,8 +180,14 @@ mod smoke {
         let view = wry::WebViewBuilder::new()
             .with_incognito(true)
             .with_ipc_handler(|_| {})
-            .with_initialization_script(bridge::helper_script())
-            .with_initialization_script(bridge::page_script(&nonce, true, true, true))
+            .with_initialization_script(bridge::helper_script(ngterm_proto::RemotePeer::Ngterm))
+            .with_initialization_script(bridge::page_script(
+                &nonce,
+                ngterm_proto::RemotePeer::Ngterm,
+                true,
+                true,
+                true,
+            ))
             .with_html(
                 "<html><body>bridge regression<script>addEventListener('ngterm:files', \
                  event => { window.heard = event.detail.paths[0] })</script></body></html>",

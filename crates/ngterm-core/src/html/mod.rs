@@ -636,6 +636,9 @@ pub struct HtmlOverlay {
     pub id: uuid::Uuid,
     /// The page's id on the machine that opened it, set only on a page shown here for it (upstream's `replicaOf`).
     pub replica_of: Option<uuid::Uuid>,
+    /// The app that opened the page, whose names its bridge has ([`bridge`]): ngterm but on a page shown here for an
+    /// agterm origin.
+    pub app: ngterm_proto::RemotePeer,
     pub source: HtmlSource,
     pub flags: HtmlPageFlags,
     pub load_state: HtmlLoadState,
@@ -718,6 +721,7 @@ impl HtmlOverlay {
         Self {
             id: uuid::Uuid::new_v4(),
             replica_of: None,
+            app: ngterm_proto::RemotePeer::Ngterm,
             source,
             flags,
             load_state: HtmlLoadState::Loading,

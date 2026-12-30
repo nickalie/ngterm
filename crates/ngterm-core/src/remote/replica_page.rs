@@ -44,7 +44,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ngterm_proto::command::SessionCmd;
-use ngterm_proto::{Command, Response};
+use ngterm_proto::{Command, RemotePeer, Response};
 
 use uuid::Uuid;
 
@@ -64,7 +64,7 @@ use crate::commands::overlay_text::local_text_action;
 use crate::dispatch::{Dispatched, Resume};
 use crate::html::image_page::{self, ImagePixels};
 use crate::html::{HtmlNavigation, HtmlOverlay, HtmlPageFlags, HtmlReloadTarget, HtmlSource, ReplicaContent, errors};
-use crate::model::{HtmlPageSlot, OverlayPane};
+use crate::model::{HtmlPageSlot, OverlayPane, Session};
 use crate::pane_env::uuid_string;
 use crate::{ControlError, Core};
 
@@ -126,13 +126,14 @@ pub(crate) fn replica_flags(page: &PresentationPage) -> HtmlPageFlags {
     }
 }
 
-/// The origin's page id of handed-over `page`, and the overlay that shows it here under a new id; `None` for a page id
-/// or an address that this machine cannot show.
-pub(crate) fn handed_over_overlay(page: &PresentationPage) -> Option<(Uuid, HtmlOverlay)> {
+/// The origin's page id of `page`, which an origin that runs `peer` handed over, and the overlay that shows it here under
+/// a new id; `None` for a page id or an address that this machine cannot show.
+pub(crate) fn handed_over_overlay(page: &PresentationPage, peer: RemotePeer) -> Option<(Uuid, HtmlOverlay)> {
     let origin = frames::parse_uuid(&page.page)?;
     let source = replica_source(&page.source)?;
     let overlay = HtmlOverlay {
         replica_of: Some(origin),
+        app: peer,
         ..HtmlOverlay::linked(source, replica_flags(page), page.markdown_links.clone())
     };
     Some((origin, overlay))
@@ -696,6 +697,11 @@ impl Core {
         if let Some(pane) = &request.pane {
             self.ensure_replica_page_pane(session, pane)?;
         }
+        let peer = self
+            .presented_session(session)
+            .and_then(Session::remote_host)
+            .map(|host| self.remote_row_peer(session, host))
+            .unwrap_or_default();
         let store = self.library_mut().store_for_session_mut(session).ok_or(NO_SESSION)?;
         let found = store
             .session(session)
@@ -715,6 +721,7 @@ impl Core {
         // the origin's grant keeps a Markdown page's navigation; without one it has none
         let mut overlay = HtmlOverlay::linked(source, flags, request.markdown_links.clone()).with_text_log(text_log);
         overlay.replica_of = Some(origin);
+        overlay.app = peer;
         remote_text::seed(&mut overlay, request.text_seed.as_ref());
         let local = overlay.id;
         store

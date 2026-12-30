@@ -20,6 +20,7 @@ use ngterm_core::html::{HtmlOverlay, HtmlPageFlags, HtmlSource, SearchCount, Sea
 use ngterm_core::remote::replica_page::{ContentFailures, PageResource};
 use ngterm_gpui::external_texture::{FrameSource, negotiate};
 use ngterm_gpui::html_overlay::{self, FrameStats, PageView, ReadAnswer, ReplicaLink};
+use ngterm_proto::RemotePeer;
 use uuid::Uuid;
 
 /// What a case runs with.
@@ -838,35 +839,50 @@ fn replica_slow(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
 /// The page's script asks over the bridge; the request goes to the origin as sent and the reply keeps a field this
 /// build does not know (`ControlServerRemotePageTests.testThePageScriptsBridgeRelaysToTheOriginAndKeepsUnknownFields`).
 fn replica_bridge(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
-    let origin = FakeOrigin::new(&[(
-        "/docs/index.html",
-        "text/html",
-        "<body style='margin:0'><script>ngterm.request('tree').then(r => { \
-         if (r.extra && r.extra.nested === 'kept') document.body.style.background = '#c03030'; })</script></body>"
-            .to_owned(),
-    )]);
-    let overlay = Fixture::replica(&origin, true);
-    let element = fixture.mount(&overlay, 320., 240.)?;
-    fixture.until("the reply's field on screen", &element, |_, width, pixels| {
-        close(pixel(pixels, width, width / 2, 200), RED)
-    })?;
-    let bridged = origin.bridged.borrow().clone();
-    check(bridged.len() == 1 && bridged[0].contains(r#""cmd":"tree""#), || {
-        format!("the origin got {bridged:?}")
-    })
+    for (app, other) in [(RemotePeer::Ngterm, "agterm"), (RemotePeer::Agterm, "ngterm")] {
+        let origin = FakeOrigin::new(&[(
+            "/docs/index.html",
+            "text/html",
+            format!(
+                "<body style='margin:0'><script>{}.request('tree').then(r => {{ \
+                 if (r.extra && r.extra.nested === 'kept' && !('{other}' in window)) \
+                 document.body.style.background = '#c03030'; }})</script></body>",
+                app.name()
+            ),
+        )]);
+        let mut overlay = Fixture::replica(&origin, true);
+        overlay.app = app;
+        let element = fixture.mount(&overlay, 320., 240.)?;
+        fixture.until("the reply's field on screen", &element, |_, width, pixels| {
+            close(pixel(pixels, width, width / 2, 200), RED)
+        })?;
+        let bridged = origin.bridged.borrow().clone();
+        check(bridged.len() == 1 && bridged[0].contains(r#""cmd":"tree""#), || {
+            format!("the origin got {bridged:?}")
+        })?;
+    }
+    Ok(())
 }
 
 /// A tagged control relays through the bridge with the page's own scripts off
 /// (`ControlServerRemotePageTests.testATaggedControlRelaysWithPageScriptOff`).
 fn replica_tagged(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
+    [RemotePeer::Ngterm, RemotePeer::Agterm]
+        .into_iter()
+        .try_for_each(|app| tagged_control(fixture, app))
+}
+
+fn tagged_control(fixture: &mut Fixture, app: RemotePeer) -> Result<(), String> {
+    let name = app.name();
     let origin = FakeOrigin::new(&[
         (
             "/docs/index.html",
             "text/html",
-            "<link rel='stylesheet' href='style.css'><body>\
-             <div role='button' id='b' data-ngterm='session.select' data-ngterm-target='3F2A' \
-             data-ngterm-into='#out'>go</div><p id='out'></p></body>"
-                .to_owned(),
+            format!(
+                "<link rel='stylesheet' href='style.css'><body>\
+                 <div role='button' id='b' data-{name}='session.select' data-{name}-target='3F2A' \
+                 data-{name}-into='#out'>go</div><p id='out'></p></body>"
+            ),
         ),
         (
             "/docs/style.css",
@@ -876,7 +892,8 @@ fn replica_tagged(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
                 .to_owned(),
         ),
     ]);
-    let overlay = Fixture::replica(&origin, false);
+    let mut overlay = Fixture::replica(&origin, false);
+    overlay.app = app;
     let element = fixture.mount(&overlay, 320., 240.)?;
     fixture.until("the page on screen", &element, |_, width, pixels| {
         close(pixel(pixels, width, width / 2, 200), RED)

@@ -189,6 +189,11 @@ fn agterm_tree_answer(origin: (Uuid, Uuid), split: bool) -> String {
     format!("{}\n{value}", crate::remote::peer::AGTERM_ANSWER)
 }
 
+/// [`viewer_built`] attached from an agterm Mac.
+pub(super) fn agterm_viewer_built(split: bool, setup: impl FnOnce(&mut Fixture)) -> Viewer {
+    viewer_answered("agterm-origin.example", split, setup, agterm_tree_answer)
+}
+
 /// [`viewer_built`] attached from a headless origin, whose listing reports `headless`.
 pub(super) fn headless_viewer_built(split: bool) -> Viewer {
     viewer_answered("origin", split, |_| {}, headless_tree_answer)

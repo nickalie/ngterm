@@ -7,6 +7,8 @@ use std::collections::VecDeque;
 use std::sync::Condvar;
 use std::sync::atomic::AtomicUsize;
 
+use ngterm_proto::RemotePeer;
+
 use super::*;
 use crate::html::{HtmlHost, HtmlNavigation, HtmlSource};
 use crate::remote::catalog::page::CLAIM_PAUSE;
@@ -325,6 +327,17 @@ fn the_page_commands_of_a_window_onto_agterm_run_agtermctl() {
     }
     lines.retain(|line| !line.contains("agtermctl session overlay "));
     assert!(lines.is_empty(), "{lines:#?}");
+}
+
+#[test]
+fn a_page_of_a_remote_window_has_the_names_of_the_app_the_window_is_pinned_to() {
+    for (host, app) in [("box", RemotePeer::Ngterm), ("agterm:studio", RemotePeer::Agterm)] {
+        let mut pages = Pages::onto(host, |_| {});
+        pages.attaches().script(&[handed("t1")]);
+        pages.feed(0, vec![page_row()]);
+        pages.until("the view", |pages| pages.viewing(1));
+        assert_eq!(pages.page().unwrap().app, app, "{host}");
+    }
 }
 
 #[test]

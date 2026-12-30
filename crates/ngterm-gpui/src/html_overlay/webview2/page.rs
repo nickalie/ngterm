@@ -728,12 +728,13 @@ impl Page {
         }
         scripts.push(bridge::page_script(
             &self.nonce,
+            overlay.app,
             themed,
             overlay.flags.javascript,
             accepts_files,
         ));
         if themed && overlay.flags.javascript {
-            scripts.push(bridge::helper_script());
+            scripts.push(bridge::helper_script(overlay.app));
         }
         scripts
     }

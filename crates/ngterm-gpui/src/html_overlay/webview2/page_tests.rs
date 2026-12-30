@@ -546,10 +546,36 @@ fn a_page_with_scripts_gets_the_helper_only_when_bridged_and_scripted() {
     assert_eq!(driven_page.page.scripts().len(), 2, "no helper without scripts");
     file.flags.javascript = true;
     let scripted = realized(&file);
-    assert_eq!(scripted.page.scripts()[2], bridge::helper_script());
+    assert_eq!(
+        scripted.page.scripts()[2],
+        bridge::helper_script(ngterm_proto::RemotePeer::Ngterm)
+    );
     let mut url = url_overlay();
     url.flags.javascript = true;
     assert_eq!(realized(&url).page.scripts().len(), 2, "a URL page has no bridge");
+}
+
+#[test]
+fn a_page_of_an_agterm_origin_gets_agterms_names() {
+    let mut page = accepting();
+    let named = |page: &HtmlOverlay, name: &str| {
+        let scripts = realized(page).page.scripts().concat();
+        [
+            format!("(window, '{name}', "),
+            format!("data-{name}"),
+            format!("{name}:files"),
+        ]
+        .map(|part| scripts.contains(&part))
+    };
+    assert_eq!(
+        (named(&page, "ngterm"), named(&page, "agterm")),
+        ([true; 3], [false; 3])
+    );
+    page.app = ngterm_proto::RemotePeer::Agterm;
+    assert_eq!(
+        (named(&page, "ngterm"), named(&page, "agterm")),
+        ([false; 3], [true; 3])
+    );
 }
 
 #[test]
