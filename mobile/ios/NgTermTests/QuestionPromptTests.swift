@@ -7,9 +7,10 @@ import UIKit
 
 @testable import NgTerm
 
-/// The sheet of a held question opened from a list, over a window of the app's scene on the fake world's `desk`: a
-/// swipe answers nothing and keeps what was typed, and the sheet goes once the machine took an answer. Return and the
-/// buttons are the UI tests' (`QuestionTests`): SwiftUI's field takes no Return from code.
+/// The sheet of a held question opened from a list, over a window of the app's scene on the fake world's `desk`.
+///
+/// A swipe answers nothing and keeps what was typed, and the sheet goes once the machine took an answer. Return and
+/// the buttons are the UI tests' (`QuestionTests`): SwiftUI's field takes no Return from code.
 @MainActor
 @Suite("the sheet of a question opened from a list")
 internal struct QuestionPromptTests {
