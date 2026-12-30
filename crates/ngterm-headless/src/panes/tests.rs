@@ -860,7 +860,6 @@ fn a_dropped_live_scratch_ends_its_live_session() {
     assert_eq!(host.kills(), [(name(&first), true), (name(&second), true)]);
 }
 
-/// The loop of the state is closed, so an answer that waits is the refusal of a closed app.
 #[cfg(unix)]
 #[test]
 fn the_answer_of_a_replaced_live_scratch_waits_for_its_end() {
@@ -883,10 +882,17 @@ fn the_answer_of_a_replaced_live_scratch_waits_for_its_end() {
         }),
     };
     host.hold_kills(true);
-    let answer = state.handle_request(&request).settled().response;
-    assert_eq!(answer.error.as_deref(), Some("the app is shutting down"));
+    let reply = state.handle_request(&request);
+    let (sender, answered) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || sender.send(reply.settled().response).unwrap());
+    let patience = std::time::Duration::from_millis(100);
+    assert!(
+        answered.recv_timeout(patience).is_err(),
+        "the answer came before the end"
+    );
     host.hold_kills(false);
-    state.core.finish_pane_ends();
+    assert!(answered.recv_timeout(patience * 50).unwrap().ok);
+    client.join().unwrap();
     let name = ngterm_core::live::scratch_daemon_name(Uuid::parse_str(&first).unwrap());
     assert_eq!(host.kills(), [(name, true)]);
     state.teardown();

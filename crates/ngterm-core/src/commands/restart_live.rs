@@ -39,7 +39,7 @@ use crate::restore::capture::ForegroundReader;
 const SHELL_WAIT: Duration = Duration::from_secs(5);
 /// How long the old program has to act on the hangup before it is killed; [`super::restart_follow::RestartWaits::kill`]
 /// is the time it then has to end.
-const HANGUP_GRACE: Duration = Duration::from_secs(1);
+pub(crate) const HANGUP_GRACE: Duration = Duration::from_secs(1);
 /// The pause between probes.
 const POLL: Duration = Duration::from_millis(100);
 
