@@ -40,6 +40,7 @@ import com.nickalie.ngterm.core.ffi.ChatBody
 import com.nickalie.ngterm.core.ffi.ChatEvent
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.PaneColorScheme
 import com.nickalie.ngterm.core.ffi.PaneEnd
 import com.nickalie.ngterm.core.ffi.PaneKeyAction
 import com.nickalie.ngterm.core.ffi.PaneRole
@@ -500,6 +501,22 @@ class SessionViewTest : SessionViewFixture() {
         waitFor { described("Terminal") && described("Escape") }
         // switching the view never resized the pane: its terminal kept its grid behind the chat
         assertEquals(sized, panes.getValue("P1").sizes.toList())
+    }
+
+    @Test
+    fun aPaneInChatViewTakesTheLookOfItsMachineForItsPrograms() {
+        openSession()
+        test.core.emit(MobileEvent.PaneAgent("m1", "s1", "P1", "claude", "c1"))
+        waitFor { described("Chat with The agent") }
+        val pane = panes.getValue("P1")
+        for ((look, side) in listOf(DarkHostLook to PaneColorScheme.DARK, LightHostLook to PaneColorScheme.LIGHT)) {
+            test.core.emit(MobileEvent.SessionLook("m1", "s1", look))
+            compose.waitForIdle()
+            waitFor { pane.colors.last().background == look.background }
+            assertEquals(side, pane.colorSchemes.last())
+            assertEquals(look.cursorStyle to look.cursorBlink, pane.cursors.last())
+        }
+        assertTrue("its terminal was never drawn", described("Terminal").not())
     }
 
     @Test
