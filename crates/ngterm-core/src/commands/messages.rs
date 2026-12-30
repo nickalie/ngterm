@@ -8,7 +8,6 @@ use ngterm_proto::{Args, ControlResult, ControlTree, MessageRejection, MessageRe
 use uuid::Uuid;
 
 use super::live::listing::after_listing;
-use super::live::pin;
 use super::{Outcome, args_of};
 use crate::Core;
 use crate::dispatch::Dispatched;
@@ -32,9 +31,10 @@ pub(crate) fn begin(core: &mut Core, command: MsgCmd, request: &Request) -> Opti
     if !lists(core, request) {
         return None;
     }
-    let pinned = pin::pinned(core, request);
+    let pinned = pinned(core, request);
     let spelled = args_of(request).recipients.clone().unwrap_or_default();
-    Some(after_listing(core, move |core, _served| {
+    let due = core.live.listing_wait.due();
+    Some(after_listing(core, due, move |core, _served| {
         Dispatched::done(answer(core, command, args_of(&pinned), &spelled))
     }))
 }
@@ -68,7 +68,7 @@ fn answer(core: &mut Core, command: MsgCmd, args: &Args, spelled: &[String]) -> 
 }
 
 /// `request` with ids for its workspace, its identity and the panes of its recipients; one that does not resolve stays.
-pub(super) fn pinned(core: &Core, request: &Request) -> Request {
+fn pinned(core: &Core, request: &Request) -> Request {
     let mut request = request.clone();
     let pinned = request.args.get_or_insert_default();
     let resolver = Resolver::new(core.library());
@@ -107,16 +107,17 @@ fn pinned_address(core: &Core, text: &str, identity: bool) -> Option<String> {
 }
 
 /// Whether `request` reads the listing of the live sessions: for a pane it names that has no terminal here, or whose
-/// mailbox has the leader of its live session on record.
+/// mailbox has the leader of its live session on record. The command itself makes no trial, as a read takes the mail out.
 fn lists(core: &Core, request: &Request) -> bool {
     let args = args_of(request);
-    let probes = core.daemon_probes().dry();
+    let trial = core.live.listings.trial();
+    let probes = core.daemon_probes();
     if let Some(identity) = args.identity.as_deref() {
         let _ = resolve(core, identity, true, &probes);
     }
     let named = args.recipients.as_deref().unwrap_or_default();
     let _ = recipients(core, args, named, args.all == Some(true), &probes);
-    probes.asked()
+    trial.asked()
 }
 
 fn message_ids(raw: &[String]) -> Result<Vec<Uuid>, ControlError> {
@@ -239,15 +240,6 @@ fn recipients(
 }
 
 impl Core {
-    /// Whether [`Core::project_mail_panes`] reads the listing of the live sessions for `store`.
-    pub(crate) fn mail_probes_daemons(&self, store: &AppStore) -> bool {
-        let probes = self.daemon_probes().dry();
-        store.sessions().any(|session| {
-            let _ = store.mail_panes(session, &probes);
-            probes.asked()
-        })
-    }
-
     /// Gives the tree's surface with no terminal token the identity of a pane mail reaches (upstream's daemon-based
     /// `paneID` fallback): a split or scratch hidden since a Live relaunch, while its live session runs. The counts are
     /// read after the probe, as it can drop the mail of a live session that ended or was replaced (upstream's

@@ -1,7 +1,7 @@
 //! What the session host shows of a pane's daemon (upstream's `DaemonProbe` and `ZmxDaemonForeground.probe`): running
 //! with its leader, absent when the host lists no session of the pane's name, or unknown.
 
-use std::cell::{Cell, OnceCell};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,7 +24,6 @@ pub(crate) enum DaemonProbe {
 pub(crate) struct DaemonProbes {
     host: Option<Arc<dyn SessionHost>>,
     listing: OnceCell<Option<HashMap<String, Option<i32>>>>,
-    asked: Cell<bool>,
 }
 
 impl DaemonProbes {
@@ -32,27 +31,12 @@ impl DaemonProbes {
         Self {
             host,
             listing: OnceCell::new(),
-            asked: Cell::new(false),
         }
-    }
-
-    /// Probes that list nothing, so each pane is `Unknown`: a run with them tells if a command needs the listing.
-    pub(crate) fn dry(self) -> Self {
-        Self {
-            listing: OnceCell::from(None),
-            ..self
-        }
-    }
-
-    /// Whether a pane was probed.
-    pub(crate) fn asked(&self) -> bool {
-        self.asked.get()
     }
 
     /// `None` when no Live session runs here.
     pub(crate) fn probe(&self, pane: Uuid) -> Option<DaemonProbe> {
         let host = self.host.as_ref()?;
-        self.asked.set(true);
         let listing = self.listing.get_or_init(|| {
             host.list().ok().map(|records| {
                 records

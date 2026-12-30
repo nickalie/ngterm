@@ -131,6 +131,7 @@ pub(crate) use self::viewer::refuse_threads;
 pub(crate) use self::viewer::row_changes;
 use crate::Core;
 use crate::commands::Outcome;
+use crate::commands::live::listing::after_listing;
 pub use crate::commands::overlay::LineChannel;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
@@ -354,7 +355,8 @@ pub(crate) fn begin_tree(core: &mut Core, request: &Request) -> Dispatched {
         .and_then(|args| trimmed(args.host.as_deref()))
         .map(str::to_owned);
     let Some(host) = host else {
-        return crate::commands::live::listing::after_listing(core, |core, _served| Dispatched::done(local_tree(core)));
+        let due = core.live.listing_wait.due();
+        return after_listing(core, due, |core, _served| Dispatched::done(local_tree(core)));
     };
     match attach::start_listing_read(core, &host) {
         Ok(answer) => poll_tree(answer, host),
