@@ -797,7 +797,7 @@ fn keys_page(
     dir: &Path,
     reports: &Rc<RefCell<Vec<Report>>>,
 ) -> Native {
-    let script = super::super::bridge::page_script(KEYS_NONCE, false, true, false);
+    let script = super::super::bridge::page_script(KEYS_NONCE, ngterm_proto::RemotePeer::Ngterm, false, true, false);
     focused_page(parent, environment, dir, reports, vec![script])
 }
 
@@ -855,34 +855,36 @@ fn an_accepting_page_hears_the_files_that_answer_its_wait(
 ) {
     use super::super::bridge::{self, Message};
 
-    let reports = Rc::new(RefCell::new(Vec::new()));
-    let mut spec = spec(parent, &dir.join("files"), &reports);
-    spec.store.environment = Some(environment.clone());
-    spec.store.profile = "files".into();
-    spec.theme = None;
-    spec.scripts = vec![bridge::page_script(KEYS_NONCE, true, true, true)];
-    spec.trusted_document_script = None;
-    spec.text_channel = false;
-    spec.block_network = false;
-    spec.accept_files = true;
-    let native = Native::create(&spec).unwrap();
-    spec.text.as_ref().unwrap().lock().unwrap().replace(
-        "<!doctype html><script>addEventListener('ngterm:files', event => \
-         chrome.webview.postMessage('files:' + event.detail.paths.join()));</script>"
-            .into(),
-    );
-    native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
-    let waited = |raw: &str| match bridge::parse(raw, KEYS_NONCE) {
-        Some(Message::Files { id }) => Some(id),
-        _ => None,
-    };
-    for path in ["/tmp/a b.txt", "/tmp/c.txt"] {
-        let wait = take_report(&reports, |r| matches!(r, Report::Message(raw) if waited(raw).is_some()));
-        let Report::Message(raw) = wait else { unreachable!() };
-        let files = serde_json::json!({"paths": [path], "kind": "paste"});
-        native.post_json(&bridge::reply(waited(&raw).unwrap(), KEYS_NONCE, Ok(files)));
-        let heard = format!("files:{path}");
-        take_report(&reports, |r| matches!(r, Report::Message(s) if *s == heard));
+    for app in [ngterm_proto::RemotePeer::Ngterm, ngterm_proto::RemotePeer::Agterm] {
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        let mut spec = spec(parent, &dir.join(format!("files-{}", app.name())), &reports);
+        spec.store.environment = Some(environment.clone());
+        spec.store.profile = format!("files-{}", app.name());
+        spec.theme = None;
+        spec.scripts = vec![bridge::page_script(KEYS_NONCE, app, true, true, true)];
+        spec.trusted_document_script = None;
+        spec.text_channel = false;
+        spec.block_network = false;
+        spec.accept_files = true;
+        let native = Native::create(&spec).unwrap();
+        spec.text.as_ref().unwrap().lock().unwrap().replace(format!(
+            "<!doctype html><script>addEventListener('{}:files', event => \
+             chrome.webview.postMessage('files:' + event.detail.paths.join()));</script>",
+            app.name()
+        ));
+        native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
+        let waited = |raw: &str| match bridge::parse(raw, KEYS_NONCE) {
+            Some(Message::Files { id }) => Some(id),
+            _ => None,
+        };
+        for path in ["/tmp/a b.txt", "/tmp/c.txt"] {
+            let wait = take_report(&reports, |r| matches!(r, Report::Message(raw) if waited(raw).is_some()));
+            let Report::Message(raw) = wait else { unreachable!() };
+            let files = serde_json::json!({"paths": [path], "kind": "paste"});
+            native.post_json(&bridge::reply(waited(&raw).unwrap(), KEYS_NONCE, Ok(files)));
+            let heard = format!("files:{path}");
+            take_report(&reports, |r| matches!(r, Report::Message(s) if *s == heard));
+        }
     }
 }
 
@@ -914,7 +916,13 @@ fn pastes_reach_the_host_or_the_field_and_never_the_page(
     use super::super::bridge::{self, Message};
 
     let reports = Rc::new(RefCell::new(Vec::new()));
-    let scripts = vec![bridge::page_script(KEYS_NONCE, true, true, true)];
+    let scripts = vec![bridge::page_script(
+        KEYS_NONCE,
+        ngterm_proto::RemotePeer::Ngterm,
+        true,
+        true,
+        true,
+    )];
     let native = focused_page(parent, environment, dir, &reports, scripts);
     let press = |modifiers: u32| {
         for kind in ["rawKeyDown", "keyUp"] {
@@ -1068,7 +1076,7 @@ fn the_script_reports_a_click_with_or_without_javascript(
         spec.theme = Some(theme("first"));
         spec.scripts = vec![
             bridge::GUARD_SCRIPT.to_owned(),
-            bridge::page_script(KEYS_NONCE, false, javascript, false),
+            bridge::page_script(KEYS_NONCE, ngterm_proto::RemotePeer::Ngterm, false, javascript, false),
         ];
         spec.trusted_document_script = None;
         spec.text_channel = false;
@@ -1129,7 +1137,13 @@ fn a_file_page_wears_the_terminal_theme_with_or_without_javascript(
         spec.store.profile = format!("theme-{javascript}");
         spec.javascript = javascript;
         spec.theme = Some(bridge::theme_script(&dark.script(true)));
-        spec.scripts = vec![bridge::page_script(KEYS_NONCE, false, javascript, false)];
+        spec.scripts = vec![bridge::page_script(
+            KEYS_NONCE,
+            ngterm_proto::RemotePeer::Ngterm,
+            false,
+            javascript,
+            false,
+        )];
         spec.trusted_document_script = None;
         spec.text_channel = false;
         spec.block_network = false;
@@ -1777,7 +1791,13 @@ fn close_while_loading(parent: isize, environment: &ICoreWebView2Environment, di
     closing.store.profile = "coverage-close-loading".into();
     closing.trusted_document_script = None;
     closing.text_channel = false;
-    closing.scripts = vec![super::super::bridge::page_script("request:reply", false, true, false)];
+    closing.scripts = vec![super::super::bridge::page_script(
+        "request:reply",
+        ngterm_proto::RemotePeer::Ngterm,
+        false,
+        true,
+        false,
+    )];
     closing
         .text
         .as_ref()
@@ -1808,7 +1828,13 @@ fn close_while_a_subresource_stalls(parent: isize, environment: &ICoreWebView2En
     closing.trusted_document_script = None;
     closing.text_channel = false;
     closing.block_network = false;
-    closing.scripts = vec![super::super::bridge::page_script("request:reply", false, true, false)];
+    closing.scripts = vec![super::super::bridge::page_script(
+        "request:reply",
+        ngterm_proto::RemotePeer::Ngterm,
+        false,
+        true,
+        false,
+    )];
     closing.text.as_ref().unwrap().lock().unwrap().replace(format!(
         "<title>Stalled</title><img src='{image}'><script>window.close()</script>"
     ));

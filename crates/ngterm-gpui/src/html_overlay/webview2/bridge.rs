@@ -53,7 +53,8 @@
 
 use std::fmt::Write as _;
 
-use ngterm_core::html::bridge::{ADAPTER_SCRIPT, FILES_EVENT, HELPER_SCRIPT, RELAY_SCRIPT, files_wait_script};
+use ngterm_core::html::bridge::{self, RELAY_SCRIPT, files_event, files_wait_script};
+use ngterm_proto::RemotePeer;
 use serde_json::Value;
 
 /// How core's scripts reach the bridge's handler on `WebKit`; here the closure's own name for it.
@@ -75,9 +76,10 @@ pub const THEME_WORLD: &str = "ngterm-theme";
 
 /// The script that reports the user's input and, on a themed page, carries the bridge (module docs), for the top
 /// frame only, and an accepting page's wait for files (`files`), whose script holds the guard for every frame, as the
-/// guard reports the pastes; `nonce` holds the page's independent post and reply credentials.
+/// guard reports the pastes; `nonce` holds the page's independent post and reply credentials, and `app` is the app whose
+/// names the page knows ([`ngterm_core::html::HtmlOverlay::app`]).
 #[must_use]
-pub fn page_script(nonce: &str, themed: bool, javascript: bool, accepts_files: bool) -> String {
+pub fn page_script(nonce: &str, app: RemotePeer, themed: bool, javascript: bool, accepts_files: bool) -> String {
     let (request_nonce, response_nonce) = credentials(nonce);
     let mut script = format!(
         r#"(() => {{
@@ -100,11 +102,11 @@ pub fn page_script(nonce: &str, themed: bool, javascript: bool, accepts_files: b
         script.push_str(&close_after_load());
     }
     if themed {
-        push_bridge(&mut script, javascript);
+        push_bridge(&mut script, app, javascript);
     }
     let accepts_files = accepts_files && themed && javascript;
     if accepts_files {
-        push_files(&mut script);
+        push_files(&mut script, app);
     }
     script.push_str("})();");
     if accepts_files {
@@ -116,15 +118,15 @@ pub fn page_script(nonce: &str, themed: bool, javascript: bool, accepts_files: b
 /// An accepting page's wait for files, over the bridge's requests, and what the guard does with a paste that can carry
 /// files: it reports the paste, and the host reads the clipboard itself. `WebKit` enables the menu's Paste outside a
 /// text field only for a page that cancels `beforepaste`.
-fn push_files(script: &mut String) {
-    script.push_str(&files_wait_script("() => ask('files', '')", FILES_EVENT));
+fn push_files(script: &mut String, app: RemotePeer) {
+    script.push_str(&files_wait_script("() => ask('files', '')", &files_event(app)));
     let menu = cfg!(target_os = "macos");
     let _ = writeln!(script, "\n  acceptPastes(() => send('paste', ''), {menu});");
 }
 
 /// The bridge's handler on a themed page: core's relay on a scripted one, then its adapter. A request's number starts at
 /// random, so an answer to one of the document before never settles one of this document.
-fn push_bridge(script: &mut String, javascript: bool) {
+fn push_bridge(script: &mut String, app: RemotePeer, javascript: bool) {
     let _ = write!(
         script,
         r#"  const waiting = new Map();
@@ -152,7 +154,7 @@ fn push_bridge(script: &mut String, javascript: bool) {
         script.push_str(&RELAY_SCRIPT.replace(WEBKIT_HANDLER, HANDLER));
         script.push('\n');
     }
-    script.push_str(&ADAPTER_SCRIPT.replace(WEBKIT_HANDLER, HANDLER));
+    script.push_str(&bridge::adapter_script(app).replace(WEBKIT_HANDLER, HANDLER));
     script.push('\n');
 }
 
@@ -323,10 +325,10 @@ fn credentials(nonce: &str) -> (&str, &str) {
     nonce.split_once(':').unwrap_or((nonce, nonce))
 }
 
-/// A `--js` file page's `ngterm.request` (core's helper), in the top frame.
+/// A `--js` file page's `request` under the name of `app` (core's helper), in the top frame.
 #[must_use]
-pub fn helper_script() -> String {
-    format!("if (window.top === window) {HELPER_SCRIPT}")
+pub fn helper_script(app: RemotePeer) -> String {
+    format!("if (window.top === window) {}", bridge::helper_script(app))
 }
 
 /// The guard every frame of every page runs (module docs). It takes every function it calls before the page's
@@ -615,7 +617,7 @@ mod tests {
     /// parses whatever the key is called; macOS's monitor hears every press itself, so its reports stay as they were.
     #[test]
     fn only_windows_pages_say_which_key_they_typed() {
-        let script = page_script(&nonce(), false, false, false);
+        let script = page_script(&nonce(), RemotePeer::Ngterm, false, false, false);
         let says = script.contains(r#","key":' + stringify(keyName(event)"#);
         assert_eq!(says, !cfg!(target_os = "macos"));
         assert_eq!(
@@ -674,7 +676,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_script_stops_live_keys_and_reports_them_as_trusted_only() {
-        let script = page_script(&nonce(), false, false, false);
+        let script = page_script(&nonce(), RemotePeer::Ngterm, false, false, false);
         assert!(script.contains("data.ngterm !== 'keys' || data.n !== responseNonce"));
         assert!(script.contains("if (!event.isTrusted || !stops(event))"));
         assert!(script.contains("window.addEventListener('keydown', keydown, true)"));
@@ -686,7 +688,7 @@ mod tests {
     #[test]
     fn a_page_without_javascript_reports_through_its_world() {
         for themed in [false, true] {
-            let isolated = page_script(&nonce(), themed, false, false);
+            let isolated = page_script(&nonce(), RemotePeer::Ngterm, themed, false, false);
             assert!(isolated.contains(&format!("const nativePost = {INPUT_BINDING};")));
             assert!(isolated.contains(&format!("globalThis.{INPUT_RECEIVE} = ")));
             assert!(
@@ -694,7 +696,7 @@ mod tests {
                 "a restored document names its context"
             );
             assert!(!isolated.contains("chrome.webview"));
-            let scripted = page_script(&nonce(), themed, true, false);
+            let scripted = page_script(&nonce(), RemotePeer::Ngterm, themed, true, false);
             assert!(scripted.contains("window.chrome.webview") && !scripted.contains(INPUT_BINDING));
         }
     }
@@ -702,7 +704,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_macos_page_stops_no_key() {
-        let script = page_script(&nonce(), false, false, false);
+        let script = page_script(&nonce(), RemotePeer::Ngterm, false, false, false);
         assert!(script.contains("const keydown = report(false);"));
         assert!(!script.contains("preventDefault") && !script.contains("stopImmediatePropagation"));
         let credential = nonce();
@@ -773,19 +775,19 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_uses_a_native_reply_transport() {
-        let script = page_script(&nonce(), true, true, false);
+        let script = page_script(&nonce(), RemotePeer::Ngterm, true, true, false);
         assert!(script.contains("window.ipc") && script.contains("ngtermBridge"));
         assert!(!script.contains("window.chrome") && !script.contains("window.dispatchEvent"));
     }
 
     #[test]
     fn only_an_accepting_page_waits_for_files_and_reports_a_paste_of_them() {
-        let accepting = page_script("n:r", true, true, true);
+        let accepting = page_script("n:r", RemotePeer::Ngterm, true, true, true);
         for part in ["ask('files', '')", "ngterm:files", "send('paste', '')"] {
             assert!(accepting.contains(part), "{part}");
             for (themed, javascript, accepts) in [(true, true, false), (false, true, true), (true, false, true)] {
                 assert!(
-                    !page_script("n:r", themed, javascript, accepts).contains(part),
+                    !page_script("n:r", RemotePeer::Ngterm, themed, javascript, accepts).contains(part),
                     "{part}"
                 );
             }
@@ -800,6 +802,20 @@ mod tests {
         );
         assert_eq!(parse(r#"{"n":"n","k":"paste"}"#, "n:r"), Some(Message::Paste));
         assert_eq!(parse(r#"{"n":"x","k":"paste"}"#, "n:r"), None, "the page's own post");
+    }
+
+    #[test]
+    fn a_page_of_an_agterm_origin_finds_agterms_names_and_no_page_finds_both() {
+        for (app, other) in [(RemotePeer::Ngterm, "agterm"), (RemotePeer::Agterm, "ngterm")] {
+            let own = app.name();
+            let page = page_script("n:r", app, true, true, true);
+            assert!(page.contains(&format!("data-{own}")) && page.contains(&format!("{own}:files")));
+            assert!(!page.contains(&format!("data-{other}")) && !page.contains(&format!("{other}:files")));
+            assert!(page.contains(&format!("const handler = {HANDLER};")), "{own}");
+            let helper = helper_script(app);
+            assert!(helper.contains(&format!("(window, '{own}', ")), "{own}");
+            assert!(!helper.contains(&format!("(window, '{other}', ")), "{own}");
+        }
     }
 
     #[test]
@@ -827,10 +843,10 @@ mod tests {
     fn the_page_script_holds_the_bridge_only_on_a_themed_page() {
         let credential = nonce();
         let nonce = credentials(&credential).0;
-        let url_page = page_script(&credential, false, true, false);
+        let url_page = page_script(&credential, RemotePeer::Ngterm, false, true, false);
         assert!(url_page.contains(nonce) && url_page.contains("'input'"));
         assert!(!url_page.contains(HANDLER), "a URL page gets no bridge");
-        let file_page = page_script(&credential, true, false, false);
+        let file_page = page_script(&credential, RemotePeer::Ngterm, true, false, false);
         assert!(file_page.contains("data-ngterm") && file_page.contains(HANDLER));
         assert!(
             !file_page.contains(&format!("{WEBKIT_HANDLER};")),
@@ -838,9 +854,9 @@ mod tests {
         );
         assert!(!file_page.contains("'request'"), "no relay without --js");
         assert!(
-            page_script(&credential, true, true, false).contains("data.ngterm !== 'request'"),
+            page_script(&credential, RemotePeer::Ngterm, true, true, false).contains("data.ngterm !== 'request'"),
             "the --js relay"
         );
-        assert!(helper_script().starts_with("if (window.top === window)"));
+        assert!(helper_script(RemotePeer::Ngterm).starts_with("if (window.top === window)"));
     }
 }

@@ -884,8 +884,8 @@ impl Core {
                 return Ok(self.reuse_page_companion(attach, shown));
             }
         }
-        let (origin, overlay) =
-            replica_page::handed_over_overlay(page).ok_or_else(|| "the page cannot be shown here".to_owned())?;
+        let (origin, overlay) = replica_page::handed_over_overlay(page, attach.peer)
+            .ok_or_else(|| "the page cannot be shown here".to_owned())?;
         let serve = page_serve_command(host, attach.peer, &page.token)
             .map_err(|_| format!("the page cannot be reached on {host}"))?;
         let local = overlay.id;

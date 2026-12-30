@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ngterm_proto::command::{LiveCmd, SessionCmd};
-use ngterm_proto::{Args, Command, ControlHtmlPageOutcomeState, Request, Response};
+use ngterm_proto::{Args, Command, ControlHtmlPageOutcomeState, RemotePeer, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -173,6 +173,12 @@ struct Remote {
 
 impl Remote {
     fn new(results: Vec<RemoteCommandResult>) -> Self {
+        Self::onto("buildbox", results)
+    }
+
+    /// [`Remote::new`] with a row attached from `host`.
+    fn onto(host: &str, results: Vec<RemoteCommandResult>) -> Self {
+        let remote_host = Some(host.to_owned());
         let mut fixture = Fixture::new(0);
         let runner = Scripted::new(results);
         let ssh = SshCalls::of(&mut fixture.core, runner.clone());
@@ -183,7 +189,7 @@ impl Remote {
         let workspace = fixture.workspace;
         let store = fixture.store_mut().unwrap();
         let spec = NewSession {
-            remote_host: Some("buildbox".to_owned()),
+            remote_host,
             ..NewSession::at_cwd("/home/u")
         };
         let row = store.add_session(workspace, spec).unwrap();
@@ -905,6 +911,20 @@ fn a_page_companion_of_a_remote_row_is_created_there_and_shown_here_through_its_
     assert_eq!(local, wire(overlay.id), "a --block caller polls the view's own page");
     let outcome = remote.fixture.core.page_outcome(overlay.id).unwrap();
     assert_eq!(outcome.outcome, ControlHtmlPageOutcomeState::Pending);
+}
+
+#[test]
+fn a_page_companion_has_the_names_of_the_app_its_origin_runs() {
+    for (host, app) in [
+        ("buildbox", RemotePeer::Ngterm),
+        ("agterm:buildbox", RemotePeer::Agterm),
+    ] {
+        let mut remote = Remote::onto(host, vec![origin(), reply(CREATED), page_attach(CREATED)]);
+        let response = remote.page_companion(page_file);
+        assert!(response.ok, "{response:?}");
+        let shown = remote.fixture.store().session(remote.companions()[0]).unwrap();
+        assert_eq!(shown.overlay.page().unwrap().app, app, "{host}");
+    }
 }
 
 /// The origin's handover of its page companion `CREATED` (a headless origin's `companion.page`).
