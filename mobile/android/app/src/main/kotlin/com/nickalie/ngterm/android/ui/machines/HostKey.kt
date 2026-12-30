@@ -36,8 +36,14 @@ import com.nickalie.ngterm.android.ui.components.StatusGlyph
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.android.ui.theme.StatusShape
 
-/** What prints a machine's host key fingerprints, whatever kinds of key it has. */
-const val FINGERPRINT_COMMAND = "ssh-keyscan localhost 2>/dev/null | ssh-keygen -lf -"
+private const val SSH_PORT = "22"
+
+/** What prints on a machine reached at [address] (`user@host:port`) its host key fingerprints, of every kind it has. */
+fun fingerprintCommand(address: String): String {
+    val port = address.substringAfterLast(':', SSH_PORT)
+    val option = if (port == SSH_PORT) "" else "-p $port "
+    return "ssh-keyscan ${option}localhost 2>/dev/null | ssh-keygen -lf -"
+}
 
 /**
  * The first connection to [machine], reached at [address] (`user@host:port`, which tells apart machines that share a
@@ -112,11 +118,12 @@ internal fun HostKeyQuestion(
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
+        val command = fingerprintCommand(address)
         KeyPlate(
-            text = FINGERPRINT_COMMAND,
+            text = command,
             label = stringResource(R.string.hostkey_check),
             style = NgtermTheme.mono.small,
-        ) { CopyButton(FINGERPRINT_COMMAND) }
+        ) { CopyButton(command) }
         Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
             Button(onClick = { onAnswer(true) }, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.hostkey_trust))
