@@ -2,6 +2,9 @@ package com.nickalie.ngterm.android.page
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -28,8 +31,10 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executor
 
 /** The service that draws a PDF file and its client, over a stand-in for the system's renderer. */
 @RunWith(RobolectricTestRunner::class)
@@ -37,37 +42,107 @@ import java.util.concurrent.CompletableFuture
 @Config(shadows = [PdfServiceTest.Renderer::class, PdfServiceTest.Page::class])
 class PdfServiceTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
-    private val reader = IsolatedPdfReader(app)
+    private val processes = mutableListOf<String>()
+    private var connects = true
+    private var cache: File? = null
+    private val reader = IsolatedPdfReader(Device())
+
+    // Robolectric knows no isolated process, and this device can have no room or a service that does not start
+    private inner class Device : ContextWrapper(app) {
+        override fun bindIsolatedService(
+            service: Intent,
+            flags: Int,
+            instanceName: String,
+            executor: Executor,
+            conn: ServiceConnection,
+        ): Boolean {
+            processes += instanceName
+            return !connects || super.bindService(service, flags, executor, conn)
+        }
+
+        override fun unbindService(conn: ServiceConnection) {
+            ended += 1
+            if (connects) super.unbindService(conn)
+        }
+
+        override fun getCacheDir(): File = cache ?: super.getCacheDir()
+    }
+
+    private var ended = 0
 
     private fun serve(binder: IBinder) =
         shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PdfService::class.java), binder)
 
+    // the pages of a file of [sizes], as the service opens it
+    private fun sheets(
+        service: IBinder,
+        sizes: String,
+    ): PdfService.Sheets {
+        content = sizes
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        ParcelFileDescriptor.createPipe().first().writeToParcel(data, 0)
+        data.setDataPosition(0)
+        service.transact(PdfService.OPEN, data, reply, 0)
+        reply.setDataPosition(0)
+        reply.createIntArray()
+        return reply.readStrongBinder() as PdfService.Sheets
+    }
+
+    private fun PdfService.Sheets.drawn(index: Int): Bitmap {
+        val (from, into) = ParcelFileDescriptor.createPipe()
+        draw(index, 50, into)
+        return BitmapFactory.decodeStream(ParcelFileDescriptor.AutoCloseInputStream(from))
+    }
+
     @Test
     fun aFileGivesTheSizeOfEachPageAndItsPictures() {
+        val service = Robolectric.setupService(PdfService::class.java).onBind(null)
+        serve(service)
         content = "200x100 100x400"
-        val service = Robolectric.setupService(PdfService::class.java)
-        serve(service.onBind(null))
-        val file = checkNotNull(offMain { reader.open(byteArrayOf(1)) })
-        assertEquals(listOf(PdfSize(200, 100), PdfSize(100, 400)), file.pages)
-        val (from, into) = ParcelFileDescriptor.createPipe()
-        assertTrue(service.draw(1, 50, into))
-        val drawn = BitmapFactory.decodeStream(ParcelFileDescriptor.AutoCloseInputStream(from))
+        val file = reader.make()
+        assertEquals(listOf(PdfSize(200, 100), PdfSize(100, 400)), offMain { file.read(byteArrayOf(1)) })
+        val drawn = sheets(service, content).drawn(1)
         assertEquals(50, drawn.width)
         assertEquals(200, drawn.height)
         assertEquals("a page has a white ground", Color.WHITE, drawn.getPixel(40, 150))
         assertEquals(Color.RED, drawn.getPixel(0, 0))
         file.close()
-        assertEquals(1, shadowOf(app).unboundServiceConnections.size)
+        file.close()
+        assertEquals(1, ended)
     }
 
     @Test
-    fun aFileThatCannotBeReadGivesNoneAndLetsItsProcessGo() {
+    fun twoOpenFilesDrawEachItsOwnPagesInAProcessOfItsOwn() {
+        val service = Robolectric.setupService(PdfService::class.java).onBind(null)
+        val first = sheets(service, "100x100")
+        val second = sheets(service, "100x300")
+        assertEquals(listOf(50, 150, 50), listOf(first, second, first).map { it.drawn(0).height })
+        serve(service)
+        repeat(2) { offMain { reader.make().read(byteArrayOf(1)) } }
+        assertEquals(2, processes.toSet().size)
+        assertTrue("the system takes no other sign", processes.all { name -> name.all { it.isLetterOrDigit() } })
+    }
+
+    @Test
+    @Config(sdk = [26])
+    fun aFileOpensBeforeAndroidHadAProcessForEach() {
+        serve(Robolectric.setupService(PdfService::class.java).onBind(null))
+        content = "200x100"
+        val file = reader.make()
+        assertEquals(listOf(PdfSize(200, 100)), offMain { file.read(byteArrayOf(1)) })
+        file.close()
+        assertEquals(1, ended)
+        assertEquals(emptyList<String>(), processes)
+    }
+
+    @Test
+    fun aFileThatCannotBeReadHasNoPages() {
         serve(Robolectric.setupService(PdfService::class.java).onBind(null))
         for (unreadable in listOf("no pdf", "locked")) {
             content = unreadable
-            assertNull(unreadable, offMain { reader.open(byteArrayOf(1)) })
+            assertEquals(unreadable, emptyList<PdfSize>(), offMain { reader.make().read(byteArrayOf(1)) })
         }
-        assertEquals(2, shadowOf(app).unboundServiceConnections.size)
         assertEquals(
             "no copy of the file stays",
             emptyList<String>(),
@@ -76,6 +151,23 @@ class PdfServiceTest {
                 .orEmpty()
                 .toList(),
         )
+        content = "1x1"
+        cache = File(app.cacheDir, "no room")
+        assertEquals(emptyList<PdfSize>(), offMain { reader.make().read(byteArrayOf(1)) })
+    }
+
+    @Test(timeout = WAIT_MS)
+    fun aFileClosesWhileItsProcessStarts() {
+        connects = false
+        val file = reader.make()
+        val read = CompletableFuture.supplyAsync { file.read(byteArrayOf(1)) }
+        while (processes.isEmpty()) Thread.sleep(POLL_MS)
+        file.close()
+        assertEquals(emptyList<PdfSize>(), read.get())
+        assertEquals(1, ended)
+        val late = reader.make().also { it.close() }
+        assertEquals(emptyList<PdfSize>(), late.read(byteArrayOf(1)))
+        assertEquals("a closed file starts no process", 1, processes.size)
     }
 
     @Test
@@ -90,18 +182,21 @@ class PdfServiceTest {
                     flags: Int,
                 ): Boolean {
                     if (dead) throw DeadObjectException()
-                    if (code == PdfService.OPEN) reply?.writeIntArray(intArrayOf(200, 100)) else reply?.writeInt(0)
+                    reply?.writeIntArray(intArrayOf(200, 100))
+                    reply?.writeStrongBinder(this)
                     return true
                 }
             },
         )
-        val file = checkNotNull(offMain { reader.open(byteArrayOf(1)) })
+        val file = reader.make()
+        assertNull("not read yet", file.draw(0, 50))
+        assertEquals(1, offMain { file.read(byteArrayOf(1)) }.size)
         assertNull("the page did not draw", offMain { file.draw(0, 50) })
         dead = true
         assertNull(offMain { file.draw(0, 50) })
-        assertNull(offMain { reader.open(byteArrayOf(1)) })
+        assertEquals(emptyList<PdfSize>(), offMain { reader.make().read(byteArrayOf(1)) })
         shadowOf(app).declareComponentUnbindable(ComponentName(app, PdfService::class.java))
-        assertNull(offMain { reader.open(byteArrayOf(1)) })
+        assertEquals(emptyList<PdfSize>(), offMain { reader.make().read(byteArrayOf(1)) })
     }
 
     // the reader waits for the main thread, so it runs on another one
@@ -166,6 +261,7 @@ class PdfServiceTest {
 
     private companion object {
         const val POLL_MS = 5L
+        const val WAIT_MS = 20_000L
         var content = ""
     }
 }

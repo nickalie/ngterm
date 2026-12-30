@@ -9,26 +9,28 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.Binder
+import android.os.Build
 import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
+import android.os.Parcelable
 import android.os.RemoteException
 import androidx.core.graphics.createBitmap
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /**
- * Draws one PDF file with the system's [PdfRenderer], in an isolated process (the manifest): a machine's file is not
- * trusted, and the process that reads it has no file, no network and none of the app's keys.
+ * Opens PDF files with the system's [PdfRenderer], in an isolated process (the manifest): a machine's file is not
+ * trusted, and the process that reads it has no file, no network and none of the app's keys. Each open file is a
+ * binder of its own ([Sheets]), so whoever has one file reaches no other.
  */
 class PdfService : Service() {
-    private var renderer: PdfRenderer? = null
-
     private val binder =
         object : Binder() {
             override fun onTransact(
@@ -37,51 +39,63 @@ class PdfService : Service() {
                 reply: Parcel?,
                 flags: Int,
             ): Boolean {
-                when (code) {
-                    OPEN -> reply?.writeIntArray(open(data.descriptor()))
-                    DRAW -> reply?.writeInt(if (draw(data.readInt(), data.readInt(), data.descriptor())) 1 else 0)
-                    else -> return super.onTransact(code, data, reply, flags)
-                }
+                if (code != OPEN) return super.onTransact(code, data, reply, flags)
+                val sheets = open(data.descriptor())
+                reply?.writeIntArray(sheets?.sizes() ?: IntArray(0))
+                reply?.writeStrongBinder(sheets)
                 return true
             }
         }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
-    // each page's width and height in turn; none for a file that cannot be read
-    @Synchronized
-    private fun open(file: ParcelFileDescriptor): IntArray {
-        val opened =
-            try {
-                PdfRenderer(file)
-            } catch (_: IOException) {
-                null
-            } catch (_: SecurityException) {
-                // it needs a password
-                null
-            }
-        renderer = opened
-        return (0 until (opened?.pageCount ?: 0))
-            .flatMap { index -> checkNotNull(opened).openPage(index).use { listOf(it.width, it.height) } }
-            .toIntArray()
-    }
+    private fun open(file: ParcelFileDescriptor): Sheets? =
+        try {
+            Sheets(PdfRenderer(file))
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            // it needs a password
+            null
+        }
 
-    @Synchronized
-    internal fun draw(
-        index: Int,
-        width: Int,
-        into: ParcelFileDescriptor,
-    ): Boolean =
-        ParcelFileDescriptor.AutoCloseOutputStream(into).use { out ->
-            val page = renderer?.openPage(index) ?: return false
-            page.use {
+    /** The pages of one open file. Its draws are one-way calls, which the system runs one after another. */
+    internal class Sheets(
+        private val renderer: PdfRenderer,
+    ) : Binder() {
+        /** Each page's width and height in turn. */
+        fun sizes(): IntArray =
+            (0 until renderer.pageCount)
+                .flatMap { index -> renderer.openPage(index).use { listOf(it.width, it.height) } }
+                .toIntArray()
+
+        override fun onTransact(
+            code: Int,
+            data: Parcel,
+            reply: Parcel?,
+            flags: Int,
+        ): Boolean {
+            if (code != DRAW) return super.onTransact(code, data, reply, flags)
+            draw(data.readInt(), data.readInt(), data.descriptor())
+            return true
+        }
+
+        /** Writes page [index], [width] pixels wide, as a PNG [into] a pipe, and closes it. */
+        fun draw(
+            index: Int,
+            width: Int,
+            into: ParcelFileDescriptor,
+        ) = ParcelFileDescriptor.AutoCloseOutputStream(into).use { out ->
+            renderer.openPage(index).use {
                 val height = (width.toLong() * it.height / it.width.coerceAtLeast(1)).coerceIn(1, MAX_HEIGHT).toInt()
                 val picture = createBitmap(width, height)
                 picture.eraseColor(Color.WHITE)
                 it.render(picture, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                picture.compress(Bitmap.CompressFormat.PNG, BEST, out).also { picture.recycle() }
+                picture.compress(Bitmap.CompressFormat.PNG, BEST, out)
+                picture.recycle()
             }
         }
+    }
 
     internal companion object {
         const val OPEN = IBinder.FIRST_CALL_TRANSACTION
@@ -93,40 +107,62 @@ class PdfService : Service() {
     }
 }
 
-/** [PdfReader] over [PdfService], in a process of its own for each file. Call it off the main thread. */
+/** [PdfReader] over [PdfService]: each file has a process of its own, or shares one before Android 10. */
 internal class IsolatedPdfReader(
     private val context: Context,
 ) : PdfReader {
-    override fun open(bytes: ByteArray): PdfFile? {
-        val connection = Connection()
-        val bound = context.bindService(Intent(context, PdfService::class.java), connection, Context.BIND_AUTO_CREATE)
-        val file =
-            try {
-                if (bound) opened(connection, bytes) else null
-            } catch (_: RemoteException) {
-                // the file ended the process that read it
-                null
-            } catch (_: TimeoutException) {
-                null
-            } catch (_: ExecutionException) {
-                null
-            }
-        if (file == null) context.unbindService(connection)
-        return file
+    override fun make(): PdfFile = IsolatedPdf(context)
+}
+
+private class IsolatedPdf(
+    private val context: Context,
+) : PdfFile,
+    ServiceConnection {
+    private val service = CompletableFuture<IBinder>()
+
+    @Volatile private var sheets: IBinder? = null
+    private var bound = false
+    private var closed = false
+
+    override fun read(bytes: ByteArray): List<PdfSize> =
+        try {
+            if (bind()) sealed(bytes).use(::open) else emptyList()
+        } catch (_: IOException) {
+            // the device has no room for the file
+            emptyList()
+        } catch (_: RemoteException) {
+            // the file ended the process that read it
+            emptyList()
+        } catch (_: ExecutionException) {
+            // closed, or the process ended as it started
+            emptyList()
+        } catch (_: TimeoutException) {
+            emptyList()
+        }
+
+    @Synchronized
+    private fun bind(): Boolean {
+        if (closed) return false
+        bound = true
+        val intent = Intent(context, PdfService::class.java)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val own = "pdf${UUID.randomUUID().toString().replace("-", "")}"
+            context.bindIsolatedService(intent, Context.BIND_AUTO_CREATE, own, Runnable::run, this)
+        } else {
+            context.bindService(intent, this, Context.BIND_AUTO_CREATE)
+        }
     }
 
-    private fun opened(
-        connection: Connection,
-        bytes: ByteArray,
-    ): PdfFile? {
-        val binder = connection.binder.get(START_SECONDS, TimeUnit.SECONDS)
-        val sizes =
-            sealed(bytes).use { file ->
-                binder.ask(PdfService.OPEN, { file.writeToParcel(it, 0) }) { it.createIntArray() }
-            }
-        val pages = (sizes ?: IntArray(0)).asList().chunked(2) { (width, height) -> PdfSize(width, height) }
-        if (pages.isEmpty()) return null
-        return Drawn(binder, pages) { context.unbindService(connection) }
+    private fun open(file: ParcelFileDescriptor): List<PdfSize> {
+        val reply = Parcel.obtain()
+        try {
+            service.get(START_SECONDS, TimeUnit.SECONDS).send(PdfService.OPEN, reply) { file.writeToParcel(it, 0) }
+            val sizes = reply.createIntArray() ?: IntArray(0)
+            sheets = reply.readStrongBinder()
+            return sizes.asList().chunked(2) { (width, height) -> PdfSize(width, height) }
+        } finally {
+            reply.recycle()
+        }
     }
 
     // a file with no name, which only the descriptor reaches: the isolated process can read no other
@@ -140,76 +176,67 @@ internal class IsolatedPdfReader(
         }
     }
 
-    private class Connection : ServiceConnection {
-        val binder = CompletableFuture<IBinder>()
-
-        override fun onServiceConnected(
-            name: ComponentName,
-            service: IBinder,
-        ) {
-            binder.complete(service)
-        }
-
-        override fun onServiceDisconnected(name: ComponentName) {
-            binder.completeExceptionally(DeadObjectException())
+    // this thread itself empties the pipe, which holds far less than a picture; the pipe tells when its writer died
+    override fun draw(
+        index: Int,
+        width: Int,
+    ): ByteArray? {
+        val file = sheets ?: return null
+        return try {
+            val (from, into) = ParcelFileDescriptor.createReliablePipe()
+            ParcelFileDescriptor.AutoCloseInputStream(from).use { picture ->
+                into.use { pipe ->
+                    file.send(PdfService.DRAW, null) {
+                        it.writeInt(index)
+                        it.writeInt(width)
+                        // the flag gives the pipe away: only the service says how the picture ended
+                        pipe.writeToParcel(it, Parcelable.PARCELABLE_WRITE_RETURN_VALUE)
+                    }
+                }
+                picture.readBytes().takeIf { it.isNotEmpty() }
+            }
+        } catch (_: IOException) {
+            null
+        } catch (_: RemoteException) {
+            null
         }
     }
 
-    private class Drawn(
-        private val binder: IBinder,
-        override val pages: List<PdfSize>,
-        private val end: () -> Unit,
-    ) : PdfFile {
-        override fun draw(
-            index: Int,
-            width: Int,
-        ): ByteArray? {
-            val (from, into) = ParcelFileDescriptor.createPipe()
-            return ParcelFileDescriptor.AutoCloseInputStream(from).use { picture ->
-                val read = CompletableFuture.supplyAsync { picture.readBytes() }
-                val drawn =
-                    try {
-                        into.use { pipe ->
-                            binder.ask(PdfService.DRAW, { it.page(index, width, pipe) }) { it.readInt() }
-                        }
-                    } catch (_: RemoteException) {
-                        0
-                    }
-                read.get().takeIf { drawn == 1 }
-            }
+    // with no reply to wait for, the call is one-way
+    private fun IBinder.send(
+        code: Int,
+        reply: Parcel?,
+        write: (Parcel) -> Unit,
+    ) {
+        val data = Parcel.obtain()
+        try {
+            write(data)
+            transact(code, data, reply, if (reply == null) IBinder.FLAG_ONEWAY else 0)
+        } finally {
+            data.recycle()
         }
+    }
 
-        override fun close() = end()
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        closed = true
+        service.completeExceptionally(DeadObjectException())
+        if (bound) context.unbindService(this)
+    }
 
-        private fun Parcel.page(
-            index: Int,
-            width: Int,
-            pipe: ParcelFileDescriptor,
-        ) {
-            writeInt(index)
-            writeInt(width)
-            pipe.writeToParcel(this, 0)
-        }
+    override fun onServiceConnected(
+        name: ComponentName,
+        service: IBinder,
+    ) {
+        this.service.complete(service)
+    }
+
+    override fun onServiceDisconnected(name: ComponentName) {
+        service.completeExceptionally(DeadObjectException())
     }
 
     private companion object {
         const val START_SECONDS = 10L
-
-        fun <T> IBinder.ask(
-            code: Int,
-            write: (Parcel) -> Unit,
-            read: (Parcel) -> T,
-        ): T {
-            val data = Parcel.obtain()
-            val reply = Parcel.obtain()
-            try {
-                write(data)
-                transact(code, data, reply, 0)
-                return read(reply)
-            } finally {
-                data.recycle()
-                reply.recycle()
-            }
-        }
     }
 }
