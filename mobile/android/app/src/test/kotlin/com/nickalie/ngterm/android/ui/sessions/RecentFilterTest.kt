@@ -12,6 +12,7 @@ import com.nickalie.ngterm.android.awaitText
 import com.nickalie.ngterm.android.testMachine
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.core.fake.fakeSession
+import com.nickalie.ngterm.core.ffi.CatalogState
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.RemoteProgress
 import org.junit.After
@@ -64,15 +65,17 @@ class RecentFilterTest {
         compose.onNodeWithText(next).performClick()
     }
 
-    private fun gone(text: String) =
-        compose.awaitStore {
-            compose
-                .onAllNodes(
-                    androidx.compose.ui.test
-                        .hasText(text),
-                ).fetchSemanticsNodes()
-                .isEmpty()
-        }
+    private fun gone(
+        text: String,
+        substring: Boolean = false,
+    ) = compose.awaitStore {
+        compose
+            .onAllNodes(
+                androidx.compose.ui.test
+                    .hasText(text, substring),
+            ).fetchSemanticsNodes()
+            .isEmpty()
+    }
 
     @Test
     fun theRecentListHoldsTheBusyAndTheLatelyChanged() {
@@ -92,11 +95,29 @@ class RecentFilterTest {
 
     @Test
     fun aListWithNothingRecentSaysSoAndShowsAllAgain() {
-        open(fakeSession("s1", name = "quiet").copy(statusSinceMs = test.wallClock - 90 * MINUTE))
+        open(fakeSession("s1", name = "quiet").copy(statusSinceMs = test.wallClock - 90 * MINUTE, statusTimed = true))
         choose("All sessions", "Last hour")
         compose.awaitText("No session is busy, waits for you or changed in this time: Last hour.")
         compose.onNodeWithText("All sessions").performClick()
         compose.awaitText("quiet")
+    }
+
+    @Test
+    fun aMachineThatTimesItsStatusesIsNotSaidToKeepNoTimesWhenNoSessionHadOne() {
+        open(fakeSession("s1", name = "quiet").copy(statusTimed = true))
+        choose("All sessions", "Last hour")
+        compose.awaitText("No session is busy, waits for you or changed in this time: Last hour.")
+        gone("This machine doesn't say when its sessions changed.", substring = true)
+    }
+
+    @Test
+    fun aCatalogOnItsWayIsNotSaidToKeepNoTimes() {
+        open(fakeSession("s1", name = "quiet"))
+        test.core.emit(MobileEvent.Catalog("m1", CatalogState.Connecting))
+        choose("All sessions", "Last hour")
+        compose.awaitText("No session is busy, waits for you or changed in this time: Last hour.")
+        test.core.emit(MobileEvent.Catalog("m1", CatalogState.Refused("too old")))
+        compose.awaitText("This machine doesn't say when its sessions changed.", substring = true)
     }
 
     @Test

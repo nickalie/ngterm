@@ -7,6 +7,7 @@ import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.data.badge
 import com.nickalie.ngterm.android.data.families
 import com.nickalie.ngterm.android.data.offersChat
+import com.nickalie.ngterm.core.ffi.CatalogState
 import com.nickalie.ngterm.core.ffi.RemoteProgress
 import com.nickalie.ngterm.core.ffi.RemoteSession
 
@@ -192,7 +193,9 @@ private fun MachineSessions.lines(listed: List<RemoteSession>): SessionsBody {
     val (keptMine, keptTop, keptRest) = Triple(kept(mine), kept(top), kept(rest))
     if (keptMine.isEmpty() && keptTop.isEmpty() && keptRest.isEmpty()) {
         return if (query.isBlank() && recent != RecentSpan.All) {
-            SessionsBody.NoneRecent(recent, timed = listed.any { it.statusSinceMs != null }, failure)
+            // a catalog on its way has not said yet what the machine tells
+            val timed = catalog == CatalogState.Connecting || listed.any { it.statusTimed }
+            SessionsBody.NoneRecent(recent, timed, failure)
         } else {
             SessionsBody.NoMatch(query, failure)
         }
