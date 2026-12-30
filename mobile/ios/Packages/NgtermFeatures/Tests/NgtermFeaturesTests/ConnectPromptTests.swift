@@ -28,4 +28,13 @@ internal struct ConnectPromptTests {
         )
         #expect(prompts.map(\.machine.id) == ["m1", "m1", "m2", "m1", "m1", "m2"])
     }
+
+    @Test("the command for a host key names the port of a machine whose ssh server is not on 22")
+    internal func hostKeyCommand() {
+        #expect(HostKeyPage.fingerprintCommand(port: 22) == "ssh-keyscan localhost 2>/dev/null | ssh-keygen -lf -")
+        #expect(
+            HostKeyPage.fingerprintCommand(port: 2_222)
+                == "ssh-keyscan -p 2222 localhost 2>/dev/null | ssh-keygen -lf -"
+        )
+    }
 }
