@@ -16,6 +16,7 @@
 //!   draws the front one ([`alert_layer`]); the [`Alerts`] registry tells observers when one opens or closes, which is
 //!   how the window gives the keyboard back to the shown terminal once the last one is answered. A window that goes,
 //!   closed by the app or by the system, cancels its alerts.
+//! - The keyboard's focus in a panel of controls: [`focus`].
 
 use std::collections::HashMap;
 
@@ -30,6 +31,8 @@ use gpui_kit::{
 use ngterm_core::chrome::{ChromeColors, Rgb};
 
 use crate::split::Rect;
+
+pub mod focus;
 
 // MARK: - geometry
 
