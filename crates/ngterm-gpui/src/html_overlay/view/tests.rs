@@ -1811,7 +1811,7 @@ impl Harness {
 fn the_apps_chords_fire_over_a_failed_page(cx: &mut TestAppContext) {
     let (harness, mut model, cx) = failed_viewer(cx);
     assert!(cx.debug_bounds("htmlOverlay.error").is_some());
-    assert!(cx.update(|window, cx| registry::page_holds_keyboard(window, cx)));
+    assert!(cx.update(|window, cx| registry::page_with_keyboard(window, cx).is_some()));
     press_and_release("ctrl-shift-f", cx);
     assert_eq!(
         crate::keymap_dispatch::take_fired(),

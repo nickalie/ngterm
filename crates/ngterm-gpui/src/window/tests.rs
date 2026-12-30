@@ -1652,14 +1652,14 @@ impl Shell<'_> {
         }
     }
 
-    /// Waits until the terminal `view` shows `text`, and gives all that it shows.
+    /// Waits until the terminal `view` shows `text`, and gives all that it shows, its rows joined: a long line wraps.
     fn wait_for(&mut self, view: &Entity<crate::terminal::TerminalView>, text: &str) -> String {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             self.settle();
             crate::terminal::run_frame(self.cx);
             std::thread::sleep(std::time::Duration::from_millis(5));
-            let painted = view.read_with(self.cx, |view, _| view.painted().map(|frame| frame.lines().join("\n")));
+            let painted = view.read_with(self.cx, |view, _| view.painted().map(|frame| frame.lines().concat()));
             if let Some(painted) = painted.filter(|painted| painted.contains(text)) {
                 return painted;
             }
