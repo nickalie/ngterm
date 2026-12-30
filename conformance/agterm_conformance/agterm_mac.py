@@ -3,7 +3,7 @@
 app shows (`add_session`, `add_page`), reads what the viewer ran there (`calls`) and drives the presentation stream
 (`push`, `received`). A machine may also have ngterm installed beside it (`install_ngtermctl`), answering for another
 instance of the build under test, or run agterm-server instead of the Mac app (`AgtermWorld.agterm_server`), which
-serves a remote window's catalog stream (`catalog_received`). The app answers as agterm v0.45.0, or as an older release
+serves a remote window's catalog stream (`catalog_received`). The app answers as agterm v0.47.2, or as an older release
 a test names (`release`). A machine reached through a proxy (`AgtermWorld.agterm_mac(severable=True)`) can lose every
 ssh link at once (`sever`), as on a lost network."""
 
@@ -104,10 +104,12 @@ class AgtermMac:
         context: str | None = None,
         snapshot: dict[str, Any] | None = None,
         parent: dict[str, Any] | None = None,
+        window: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        """A live session of the app's, every pane's daemon running, a companion of `parent` when given; its listing
-        entry."""
+        """A live session of the app's, every pane's daemon running, a companion of `parent` when given, in its first
+        window or in `window`; its listing entry."""
         state = self.state()
+        window = window or state["window"]
         panes = [{"pane": "left", "daemon": f"agterm-{uuid.uuid4().hex}"}]
         if foreground:
             panes[0]["foreground"] = foreground
@@ -116,8 +118,8 @@ class AgtermMac:
         session: dict[str, Any] = {
             "id": str(uuid.uuid4()).upper(),
             "name": name,
-            "windowID": state["window"]["id"],
-            "windowName": state["window"]["name"],
+            "windowID": window["id"],
+            "windowName": window["name"],
             "workspaceID": state["workspace"]["id"],
             "workspaceName": state["workspace"]["name"],
             "cwd": cwd,
@@ -136,9 +138,18 @@ class AgtermMac:
         self._save(state)
         return session
 
-    def add_page(self, name: str, parent: dict[str, Any] | None = None) -> dict[str, Any]:
+    def add_window(self, name: str) -> dict[str, str]:
+        """One more open window of the app's."""
+        window = {"id": str(uuid.uuid4()).upper(), "name": name}
+        self.update(lambda state: state.setdefault("otherWindows", []).append(window))
+        return window
+
+    def add_page(
+        self, name: str, parent: dict[str, Any] | None = None, accept_files: bool = False
+    ) -> dict[str, Any]:
         """A page of the app's, a companion of `parent` when given; it owns no daemon. It shows an HTML file of the
-        machine's titled `name` (`page_title`), which a viewer that attaches the page loads over `page-serve`."""
+        machine's titled `name` (`page_title`), which a viewer that attaches the page loads over `page-serve`, and takes
+        dropped files with `accept_files`."""
         state = self.state()
         page_id = str(uuid.uuid4()).upper()
         folder = self.machine.home / "pages" / page_id
@@ -158,6 +169,8 @@ class AgtermMac:
         }
         if parent is not None:
             page["parent"] = parent["id"]
+        if accept_files:
+            page["acceptFiles"] = True
         state["pages"].append(page)
         self._save(state)
         return page
@@ -194,6 +207,8 @@ class AgtermMac:
             state.pop("release", None)
             state.pop("presenterHeld", None)
             state.pop("pageOffers", None)
+            state.pop("otherWindows", None)
+            state.pop("mute", None)
 
         self.update(clear)
 
@@ -204,6 +219,10 @@ class AgtermMac:
     def hold_presenter(self, held: bool) -> None:
         """Another viewer holds the presenter role of every session, so an acquire is refused, or no longer does."""
         self.update(lambda state: state.update(presenterHeld=held))
+
+    def mute(self) -> None:
+        """The app takes a viewer's `rename` and does not answer it."""
+        self.update(lambda state: state.update(mute=True))
 
     def leader(self, daemon: str) -> int | None:
         """The pid of the attach that leads the daemon, while it runs; `None` while the app's window leads."""

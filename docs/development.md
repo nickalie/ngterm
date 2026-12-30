@@ -1768,9 +1768,14 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   that does not list `name` (the phones, an older ngterm) gets the name that the origin shows. The title bar
   shows an `agterm`
   badge beside the host, with that list as its tooltip; `live tree HOST` prints it as a header; the mobile core gives
-  each listed session its `peer` and `peer_capabilities` the apps' line. An agterm before v0.44.0 also hands over no
-  page companions opened later; only its stream tells, so only the tooltip names them, once the hello answer of the
-  group's stream leaves `companions` out.
+  each listed session its `peer` and `peer_capabilities` the apps' line. An older agterm lacks more, and only its stream
+  tells: the hello answer of the group's stream leaves `name` out before v0.47.0 and `companions` too before v0.44.0.
+  Then the tooltip, and nothing else, also names the renames and the page companions opened later.
+- The phones list `name` toward an agterm origin alone, as agterm sends the name only to a viewer that lists it. A
+  session with no manual name there keeps the name of the listing.
+- Pairing codes do not work across the apps. agterm's code has the fields of ngterm's, but its scheme is `agterm`, its
+  login runs `agtermctl phone redeem` and agterm installs P-256 keys alone. The mobile core gives the apps a sentence
+  that says so (`agterm_code_note`).
 - Checked against agterm v0.41.1's bundled zmx on a Mac (an attach through these lines reports `zmx-role;<nonce>:leader:<generation>`
   and runs what is typed); the listing and stream are pinned by upstream's own fixtures, as a locked Mac's agterm
   answers no control socket.

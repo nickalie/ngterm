@@ -31,8 +31,8 @@ use super::hub::{
     URL_OPEN_NAMES_KIND, VIEW_REPORT_KIND,
 };
 use super::origin_rename::{NOT_CONNECTED, NOT_PRESENTER, OriginRename, PendingRenames, TOO_LONG};
-use super::peer::RemotePeer;
 use super::peer::agterm::PAGE_FORWARD_KIND;
+use super::peer::{RemotePeer, StreamLacks};
 use super::reconnect::retry_delay;
 use crate::model::naming::{sanitized, trimmed_or_none};
 use crate::model::{RemoteConnection, StatusKeystroke};
@@ -423,6 +423,16 @@ impl PresentationClient {
     #[must_use]
     pub fn origin_lacks(&self, kind: &str) -> bool {
         self.origin_kinds.is_some() && !self.origin_speaks(kind)
+    }
+
+    /// What the origin's last hello answer left out of what an older one lacks. A name counts only when this viewer's
+    /// hello asked for it: an observer, or the stream of a page, does not.
+    #[must_use]
+    pub fn lacks(&self) -> StreamLacks {
+        StreamLacks {
+            companions: self.origin_lacks(super::hub::COMPANIONS_KIND),
+            names: self.renames.is_some() && !self.observes() && self.origin_lacks(NAME_KIND),
+        }
     }
 
     /// [`Self::origin_speaks`] on a link that is up now (upstream's `originSupports`): a frame sent with none is
@@ -1826,6 +1836,25 @@ mod tests {
             OBSERVER_KINDS,
             [super::super::hub::COMPANIONS_KIND, ENDED_KIND, VIEW_REPORT_KIND]
         );
+    }
+
+    #[test]
+    fn an_answer_lacks_the_names_only_for_a_viewer_that_asked_for_them() {
+        let lacks = |mut harness: Harness| {
+            harness.client.set_takes_names(true);
+            harness.start();
+            assert_eq!(harness.client.lacks(), StreamLacks::default(), "before the answer");
+            harness.deliver(&observer_hello(&[super::super::hub::COMPANIONS_KIND]));
+            harness.client.lacks()
+        };
+        let mut observing = Harness::new(Some(1));
+        observing.client.set_observer(true);
+        assert_eq!(lacks(observing), StreamLacks::default());
+        let older = StreamLacks {
+            names: true,
+            ..StreamLacks::default()
+        };
+        assert_eq!(lacks(Harness::new(Some(1))), older);
     }
 
     /// Upstream's `anObserverTakesOnlyTheMembershipAndAnswersNothingButPings`.

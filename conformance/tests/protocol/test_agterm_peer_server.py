@@ -31,7 +31,7 @@ pytestmark = [
 
 # A change that goes over ssh, with room for a loaded host.
 OVER_SSH = 60.0
-MISSING = "the agent chat view, Kitty clipboard paste and renames made there are not available"
+MISSING = "the agent chat view and Kitty clipboard paste are not available"
 UNKNOWN = "AAAAAAAA-0000-0000-0000-000000000000"
 
 

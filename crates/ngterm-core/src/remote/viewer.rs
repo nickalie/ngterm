@@ -905,9 +905,9 @@ impl Core {
             .is_some_and(|client| client.origin_speaks(kind))
     }
 
-    /// Whether the stream of `session`'s group (its root's, for a companion) answered its hello without `kind`; false
-    /// with no stream client or no answer yet.
-    pub(crate) fn group_origin_lacks(&self, session: Uuid, kind: &str) -> bool {
+    /// What the stream of `session`'s group (its root's, for a companion) left out of its hello answer; nothing with no
+    /// stream client or no answer yet.
+    pub(crate) fn group_stream_lacks(&self, session: Uuid) -> super::peer::StreamLacks {
         let root = self
             .library()
             .store_for_session(session)
@@ -916,7 +916,8 @@ impl Core {
             .viewer
             .clients
             .get(&root)
-            .is_some_and(|client| client.origin_lacks(kind))
+            .map(PresentationClient::lacks)
+            .unwrap_or_default()
     }
 
     /// Whether `session`'s origin speaks `kind` on a link that is up now; false with no stream client.
