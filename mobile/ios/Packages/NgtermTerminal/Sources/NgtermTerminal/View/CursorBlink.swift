@@ -99,11 +99,11 @@ internal final class CursorBlink {
         turn(on: !isOn)
     }
 
-    private func turn(on: Bool) {
-        guard on != isOn else {
+    private func turn(on isDrawn: Bool) {
+        guard isDrawn != isOn else {
             return
         }
-        isOn = on
+        isOn = isDrawn
         if let view, let cursor = view.screen.header?.cursor {
             view.redraw(rows: [cursor.row])
         }

@@ -3,8 +3,10 @@ import NgtermDesign
 
 extension TerminalPalette {
     // how far the selection may move from the ground toward the text, the farthest first
-    private static let selectionSteps = [0.25, 0.2, 0.15]
-    private static let leastSelection = 0.1
+    private static let farthestSelection = 0.25
+    private static let fartherSelection = 0.2
+    private static let nearerSelection = 0.15
+    private static let nearestSelection = 0.1
 
     /// The palette of a session's machine, from the `look` it sends (mobile/android's `hostPalette`).
     ///
@@ -30,8 +32,10 @@ extension TerminalPalette {
     }
 
     private static func selection(on background: RGB, under foreground: RGB) -> RGB {
-        let steps = selectionSteps.map { background.mixed(with: foreground, by: $0) }
+        let steps = [farthestSelection, fartherSelection, nearerSelection].map { step in
+            background.mixed(with: foreground, by: step)
+        }
         let readable = steps.first { Contrast.ratio(foreground, $0) >= Contrast.text }
-        return readable ?? background.mixed(with: foreground, by: leastSelection)
+        return readable ?? background.mixed(with: foreground, by: nearestSelection)
     }
 }
