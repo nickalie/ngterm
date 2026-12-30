@@ -109,6 +109,12 @@ internal struct RecentSessionsTests {
         test.connections.receive(.tree(machineId: "m1", sessions: [quiet], hint: nil))
         let untimed = SessionsBody.noneRecent(recent: .fiveMinutes, isTimed: false, failure: nil)
         #expect(model.state.map(SessionsBody.init) == untimed)
+        var other = fakeSession(id: "s2")
+        for told in [true, nil] {
+            other.statusTimed = told
+            test.connections.receive(.tree(machineId: "m1", sessions: [quiet, other], hint: nil))
+            #expect(model.state.map(SessionsBody.init) == timed, "a machine that runs both apps times some sessions")
+        }
     }
 
     @Test("a row says the question its session holds, and only such a session has one to open")
