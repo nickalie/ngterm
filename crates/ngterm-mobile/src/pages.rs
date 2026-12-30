@@ -11,7 +11,8 @@
 //! - **What a page gets.** What it gets on a desktop, and no more: with no `--js` its own JavaScript is off; the bridge
 //!   is only in its own world of the main frame of a file page; which commands it may send, and to which target, its
 //!   machine checks; a document and a PDF reach no network. The app must refuse what no rule here decides: downloads,
-//!   new windows, dialogs, file choosers, and the camera and microphone.
+//!   new windows, dialogs, file choosers, and the camera and microphone. A page that calls `window.close()` goes as
+//!   with the Close of its bar.
 //! - **The content.** An HTML page loads through its own scheme, file by file, over the page's channel (`ngtermctl
 //!   session overlay page-serve`). Markdown, an image, a clicked HTML file, a PDF and a text file or log are read
 //!   whole and built here ([`ngterm_core::html::renderer`]). A URL page loads its address.
