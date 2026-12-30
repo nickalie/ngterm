@@ -15,6 +15,7 @@ use super::presentation_tests::settle;
 use crate::api::MobileEvent;
 use crate::pages::{PageCommand, PageError, PageFile, PageLoad, PageNavigation, PageReport, PageTarget, RemotePage};
 use crate::transport::ChannelPeer;
+use crate::transport::fake::Opened;
 
 const GONE: &str = "page not shown";
 
@@ -254,19 +255,25 @@ fn shows(origin: &Origin, text: &str) -> bool {
     commands.iter().any(given)
 }
 
+/// A log page that follows its file and shows its first line, with its channel.
+async fn open_log() -> (Origin, RemotePage, Opened) {
+    let mut origin = Origin::start(true).await;
+    let request = PresentationPage {
+        text_log: serde_json::from_value(serde_json::json!({"tail": 50, "follow": true})).unwrap(),
+        ..page(1, text("/var/log/app.log"))
+    };
+    let (page, _) = origin.open(request).await;
+    let mut channel = origin.channel();
+    assert_eq!(answers_log(&mut channel.peer, Some("first\n")).await, None);
+    assert!(document(&origin).await.contains("first"));
+    ready(&origin, &page).await;
+    (origin, page, channel)
+}
+
 #[tokio::test]
 async fn a_log_page_follows_its_file_on_the_machine() {
     paused(async {
-        let mut origin = Origin::start(true).await;
-        let request = PresentationPage {
-            text_log: serde_json::from_value(serde_json::json!({"tail": 50, "follow": true})).unwrap(),
-            ..page(1, text("/var/log/app.log"))
-        };
-        let (page, _) = origin.open(request).await;
-        let mut channel = origin.channel();
-        assert_eq!(answers_log(&mut channel.peer, Some("first\n")).await, None);
-        assert!(document(&origin).await.contains("first"));
-        ready(&origin, &page).await;
+        let (origin, _, mut channel) = open_log().await;
 
         let seen = answers_log(&mut channel.peer, None).await;
         assert_eq!(seen.map(|stamp| stamp.size), Some(6), "it asks only for what is new");
@@ -279,16 +286,7 @@ async fn a_log_page_follows_its_file_on_the_machine() {
 #[tokio::test]
 async fn a_slow_machine_gets_one_look_at_its_log_at_a_time() {
     paused(async {
-        let mut origin = Origin::start(true).await;
-        let request = PresentationPage {
-            text_log: serde_json::from_value(serde_json::json!({"tail": 50, "follow": true})).unwrap(),
-            ..page(1, text("/var/log/app.log"))
-        };
-        let (page, _) = origin.open(request).await;
-        let mut channel = origin.channel();
-        answers_log(&mut channel.peer, Some("first\n")).await;
-        document(&origin).await;
-        ready(&origin, &page).await;
+        let (origin, page, mut channel) = open_log().await;
 
         let asked = wait_for(|| served(&mut channel.peer).pop()).await;
         for hidden in [true, false, true, false] {
@@ -309,16 +307,7 @@ async fn a_slow_machine_gets_one_look_at_its_log_at_a_time() {
 #[tokio::test]
 async fn a_log_page_shown_again_after_a_long_time_follows_its_file_again() {
     paused(async {
-        let mut origin = Origin::start(true).await;
-        let request = PresentationPage {
-            text_log: serde_json::from_value(serde_json::json!({"tail": 50, "follow": true})).unwrap(),
-            ..page(1, text("/var/log/app.log"))
-        };
-        let (page, _) = origin.open(request).await;
-        let mut channel = origin.channel();
-        answers_log(&mut channel.peer, Some("first\n")).await;
-        document(&origin).await;
-        ready(&origin, &page).await;
+        let (origin, page, mut channel) = open_log().await;
 
         let hide = |hidden| {
             let page_id = page.id.clone();
