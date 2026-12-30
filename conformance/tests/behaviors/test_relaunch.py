@@ -557,6 +557,36 @@ def test_live_session_survives_the_relaunch(launch):
     assert_absent(find_session(ctl.tree(), sid), "liveHostStale")
 
 
+def _numbered_lines(marker, count):
+    """A line for the shell of a Live pane that prints `marker` with the numbers 1 to `count`, one on each line."""
+    if WINDOWS:
+        return f'1..{count} | ForEach-Object {{ "{marker}-$_" }}\n'
+    return f"seq -f '{marker}-%g' 1 {count}\n"
+
+
+# zmx keeps 10,000 lines since the pin of 0.44.0, and 2,000 before.
+@LIVE_IN_ANY_SHELL
+@pytest.mark.since("0.44.0")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch")
+def test_a_live_session_keeps_thousands_of_lines_of_history_after_a_relaunch(launch):
+    lines = 6000
+    ctl = launch(settings={"restoreMode": "live"})
+    sid = _new(ctl)
+    ctl.wait_tree(lambda tree: find_session(tree, sid).get(ctl.vocabulary.backed_key) is True)
+    marker = _marker()
+    assert_ok(ctl.request("session.type", sid, text=_numbered_lines(marker, lines)))
+    ctl.wait_text(sid, rf"(?m)^{marker}-{lines}\s*$", timeout=SHELL_START)
+
+    ctl = launch.relaunch(ctl)
+    ctl.wait_mounted(sid, "left")
+    ctl.wait_text(sid, rf"(?m)^{marker}-{lines}\s*$")
+    text = assert_ok(ctl.request("session.text", sid, all=True))["text"]
+    numbers = [int(number) for number in re.findall(rf"(?m)^{marker}-(\d+)\s*$", text)]
+    assert len(numbers) == lines, f"{len(numbers)} lines, the first is {numbers[:1]}"
+    assert numbers == list(range(1, lines + 1))
+    assert_ok(ctl.request("session.close", sid))
+
+
 def _live_rows(ctl, sid):
     rows = assert_ok(ctl.request(ctl.vocabulary.command("live.list")))[ctl.vocabulary.result_key]["entries"]
     return {row["pane"]: row for row in rows if row.get("sessionID") == sid}
