@@ -564,15 +564,12 @@ class SessionViewModelTest {
                 test.connections.attached.value["m1"]
                     .orEmpty()
         }
+        // the state follows the end of the duplicate later, and may still show what came before it
+        eventually { test.graph.creates.underWay.value == null }
         eventually {
-            model.state.value.sessions
-                .none { it.duplicating }
-        }
-        assertEquals(
-            SessionKey("m1", "s2"),
             model.state.value.open
-                ?.key,
-        )
+                ?.key == SessionKey("m1", "s2")
+        }
         assertEquals(emptySet<SessionKey>(), test.graph.panes.claims.held.value)
     }
 
