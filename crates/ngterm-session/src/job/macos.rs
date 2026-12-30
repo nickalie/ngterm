@@ -128,9 +128,6 @@ impl KinfoProc {
                 started: self.started(),
                 group: self.group(),
                 foreground: self.terminal_foreground(),
-                // `kinfo_proc` holds the session only as a scrubbed kernel pointer
-                // SAFETY: `getsid` has no memory preconditions; a process gone meanwhile answers -1.
-                session: unsafe { libc::getsid(self.pid()) },
             },
             parent: self.parent(),
             activity: match self.kp_proc.p_stat {

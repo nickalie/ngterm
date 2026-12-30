@@ -40,9 +40,8 @@
 //! - **The foreground job** of a killed session's shell is hung up by the server (`server::api`), so the host does not
 //!   sweep after a kill as `ZmxClient` did. A restart's own job calls ([`SessionHost::foreground_job`],
 //!   [`SessionHost::job_running`], [`SessionHost::end_job`]) read and signal this machine's process table directly
-//!   ([`crate::job::Sweeper`]): the restart reads the job before the kill, and waits for it and ends it after, when the
-//!   server may already have stopped with its last session. The server's api has the same calls, but its wire carries no
-//!   session of a process, so there a process that joined the job's group later is not of the job.
+//!   ([`crate::job::Sweeper`], the rules the server's api runs too): the restart reads the job before the kill, and
+//!   waits for it and ends it after, when the server may already have stopped with its last session.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
