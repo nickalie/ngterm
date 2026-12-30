@@ -567,6 +567,16 @@ impl Pane {
         self.key_held(lock(&self.shared().vt), input)
     }
 
+    /// Send the release `input` of a key whose real release did not come here. As [`Pane::key`], but the user did not
+    /// type now, so the selection and the scroll position stay.
+    ///
+    /// # Errors
+    ///
+    /// As [`Pane::key`].
+    pub fn end_press(&self, input: &KeyInput<'_>) -> Result<bool, PaneError> {
+        self.send_key(&mut lock(&self.shared().vt), input)
+    }
+
     /// Whether the key of `input` is one of [`Pane::held_keys`].
     #[must_use]
     pub fn holds_key(&self, input: &KeyInput<'_>) -> bool {
@@ -600,13 +610,19 @@ impl Pane {
 
     /// [`Pane::key`] under the VT lock `vt`.
     fn key_held(&self, mut vt: std::sync::MutexGuard<'_, Vt>, input: &KeyInput<'_>) -> Result<bool, PaneError> {
+        let sent = self.send_key(&mut vt, input)?;
+        self.after_typing(vt, sent && !input.key.is_modifier(), input.key.name() == "escape");
+        Ok(sent)
+    }
+
+    /// Sends a key and keeps the record of the pressed keys; whether it sent anything.
+    fn send_key(&self, vt: &mut Vt, input: &KeyInput<'_>) -> Result<bool, PaneError> {
         let Vt {
             terminal, input: state, ..
-        } = &mut *vt;
+        } = vt;
         let (bytes, record) = state.encode_key(terminal, input).map_err(PaneError::terminal)?;
         let sent = self.queue(&bytes)?;
         state.track(input, sent, record);
-        self.after_typing(vt, sent && !input.key.is_modifier(), input.key.name() == "escape");
         Ok(sent)
     }
 
