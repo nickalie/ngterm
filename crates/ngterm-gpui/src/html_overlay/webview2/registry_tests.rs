@@ -440,6 +440,18 @@ fn link_page_case() -> SourceCheck {
     )
 }
 
+fn agterm_page_case() -> SourceCheck {
+    let mut page = url_overlay();
+    page.app = ngterm_proto::RemotePeer::Agterm;
+    (page, |spec: &Spec| {
+        let theme = spec.theme.as_ref().unwrap();
+        assert!(
+            theme.contains("--agterm-background: ") && !theme.contains("--ngterm-"),
+            "{theme}"
+        );
+    })
+}
+
 /// A clicked HTML file, of this machine or another one, is read again for each load of its text address.
 fn clicked_page_cases() -> [SourceCheck; 2] {
     let local = HtmlSource::Document {
@@ -466,8 +478,9 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
     let mut scripted = url_overlay();
     scripted.flags.javascript = true;
     let [local, remote] = clicked_page_cases();
-    let cases: [SourceCheck; 10] = [
+    let cases: [SourceCheck; 11] = [
         (scripted, |spec: &Spec| assert!(spec.javascript && spec.theme.is_some())),
+        agterm_page_case(),
         (
             overlay(HtmlSource::Image {
                 path: "a.png".to_owned(),

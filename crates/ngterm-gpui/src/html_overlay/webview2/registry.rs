@@ -578,7 +578,7 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         visible: false,
         // an image and a PDF file wear no theme (`Spec::theme`)
         theme: (!matches!(overlay.source.kind(), HtmlPageKind::Image | HtmlPageKind::Pdf))
-            .then(|| super::bridge::theme_script(&page.theme().script(overlay.themed()))),
+            .then(|| super::bridge::theme_script(&overlay.theme_script(&page.theme()))),
         scripts: page.scripts(),
         trusted_document_script: super::super::documents::document_start_script(&overlay.source),
         text_channel: overlay.source.kind().is_viewer(),

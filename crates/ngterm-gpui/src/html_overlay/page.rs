@@ -482,7 +482,6 @@ impl Page {
     /// The theme, and on a file page the bridge's scripts (upstream's `installScripts`); a picture wears only its Esc
     /// report (`documents::renderer`), a replica of one included, and a PDF page's go into its viewer's frame too.
     fn scripts(&self, overlay: &HtmlOverlay) -> Vec<UserScript> {
-        let themed = overlay.themed();
         let script = |source: &str, time: InjectionTime, world: Option<&str>| UserScript {
             source: source.to_owned(),
             time,
@@ -512,7 +511,7 @@ impl Page {
                 .collect();
         }
         let mut scripts = vec![script(
-            &self.theme.borrow().script(themed),
+            &overlay.theme_script(&self.theme.borrow()),
             InjectionTime::Start,
             Some(THEME_WORLD),
         )];
@@ -2229,6 +2228,40 @@ mod tests {
             cx.update(|cx| page.close(cx));
             cx.update(|cx| page.apply_theme(&colors, cx));
             assert_eq!(web.scripts.borrow().len(), 1);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_new_theme_keeps_the_names_of_the_first(cx: &mut TestAppContext) {
+        let colors = super::super::panel::TerminalColors {
+            background: Some("#fafafa".to_owned()),
+            foreground: Some("#111111".to_owned()),
+            palette: Vec::new(),
+        };
+        let replica = |content| {
+            let mut page = overlay(HtmlSource::Replica {
+                path: "/a".to_owned(),
+                content,
+            });
+            page.app = ngterm_proto::RemotePeer::Agterm;
+            page
+        };
+        for (source, name) in [
+            (
+                replica(ngterm_core::html::ReplicaContent::Html),
+                "--agterm-background: ",
+            ),
+            (
+                replica(ngterm_core::html::ReplicaContent::Markdown),
+                "--ngterm-background: ",
+            ),
+        ] {
+            let (page, web) = realized(&source);
+            let first = web.recorder.specs.borrow().last().unwrap().scripts[0].source.clone();
+            cx.update(|cx| page.apply_theme(&colors, cx));
+            let next = web.scripts.borrow().last().unwrap()[0].source.clone();
+            assert!(first.contains(name) && !first.contains("#fafafa"), "{first}");
+            assert!(next.contains(&format!("{name}#fafafa")), "{next}");
         }
     }
 

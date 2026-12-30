@@ -30,7 +30,7 @@ pub struct Gpu {
 
 pub type Case = fn(&mut Fixture, &Gpu) -> Result<(), String>;
 
-pub const CASES: [(&str, Case); 38] = [
+pub const CASES: [(&str, Case); 39] = [
     (
         "an_image_document_renders_and_current_reload_rereads_the_source",
         image_document,
@@ -89,6 +89,10 @@ pub const CASES: [(&str, Case); 38] = [
     (
         "a_tagged_control_on_a_replica_relays_with_page_script_off",
         replica_tagged,
+    ),
+    (
+        "a_page_of_another_machine_wears_the_theme_and_its_change_under_the_names_it_reads",
+        replica_themed,
     ),
     (
         "the_webview2_guard_keeps_scripted_and_shadowed_clicks_off_file_inputs",
@@ -874,6 +878,54 @@ fn replica_tagged(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
     [RemotePeer::Ngterm, RemotePeer::Agterm]
         .into_iter()
         .try_for_each(|app| tagged_control(fixture, app))
+}
+
+/// A page finds the colors under the names of the app it was written for, at its first load and after a change; a
+/// Markdown file of an agterm origin wears them in this build's own template (its quote's rule is palette color 4).
+fn replica_themed(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
+    use ngterm_core::html::ReplicaContent;
+
+    let colors = |accent: &str| {
+        let mut palette = vec![String::new(); 16];
+        accent.clone_into(&mut palette[4]);
+        html_overlay::TerminalColors {
+            background: Some("#102030".to_owned()),
+            foreground: Some("#f0f0f0".to_owned()),
+            palette,
+        }
+    };
+    let authored = |name: &str| format!("<body style='margin:0;background:var(--{name}-color-4, #c03030)'></body>");
+    let origin = FakeOrigin::new(&[
+        ("/docs/ngterm.html", "text/html", authored("ngterm")),
+        ("/docs/agterm.html", "text/html", authored("agterm")),
+    ]);
+    origin
+        .content
+        .borrow_mut()
+        .insert("/docs/doc.md", b"> quoted\n".to_vec());
+    for (path, content, app) in [
+        ("/docs/ngterm.html", ReplicaContent::Html, RemotePeer::Ngterm),
+        ("/docs/agterm.html", ReplicaContent::Html, RemotePeer::Agterm),
+        ("/docs/doc.md", ReplicaContent::Markdown, RemotePeer::Agterm),
+    ] {
+        fixture
+            .cx
+            .update(|cx| html_overlay::refresh_themes(&colors("#3030c0"), cx));
+        let mut overlay = content_replica(&origin, path, content);
+        overlay.app = app;
+        let element = fixture.mount(&overlay, 320., 240.)?;
+        let holds = |pixels: &[u8], color| pixels.as_chunks::<4>().0.iter().any(|&rgba| close(rgba, color));
+        fixture.until(&format!("the theme on {path}"), &element, |_, _, pixels| {
+            holds(pixels, [0x30, 0x30, 0xc0, 0xff])
+        })?;
+        fixture
+            .cx
+            .update(|cx| html_overlay::refresh_themes(&colors("#30c030"), cx));
+        fixture.until(&format!("the new theme on {path}"), &element, |_, _, pixels| {
+            holds(pixels, [0x30, 0xc0, 0x30, 0xff])
+        })?;
+    }
+    Ok(())
 }
 
 fn tagged_control(fixture: &mut Fixture, app: RemotePeer) -> Result<(), String> {

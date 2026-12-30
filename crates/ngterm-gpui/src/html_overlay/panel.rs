@@ -616,7 +616,11 @@ mod tests {
         assert_eq!(theme.background, "#101010");
         assert_eq!(theme.foreground, "#eeeeee");
         assert!(theme.dark);
-        assert!(theme.stylesheet(false).contains("--ngterm-color-15: #00000f"));
+        assert!(
+            theme
+                .stylesheet(false, ngterm_proto::RemotePeer::Ngterm)
+                .contains("--ngterm-color-15: #00000f")
+        );
     }
 
     #[test]

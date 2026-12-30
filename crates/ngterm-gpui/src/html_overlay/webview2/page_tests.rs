@@ -1203,7 +1203,7 @@ fn a_file_page_reloads_once_its_new_theme_script_is_in_place(cx: &mut TestAppCon
     assert_eq!(
         driven.view.take(),
         [
-            Call::Theme(bridge::theme_script(&next.script(true))),
+            Call::Theme(bridge::theme_script(&source.theme_script(&next))),
             Call::Background((0x10, 0x20, 0x30))
         ]
     );
@@ -1217,14 +1217,31 @@ fn a_file_page_reloads_once_its_new_theme_script_is_in_place(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn a_url_page_wears_a_new_theme_at_its_next_load(cx: &mut TestAppContext) {
-    let driven = driven(&url_overlay());
+    let source = url_overlay();
+    let driven = driven(&source);
     let colors = terminal("#102030");
     cx.update(|cx| driven.page.apply_theme(&colors, cx));
     let next = PanelColors::resolve(&colors, None).theme();
     assert_eq!(
         driven.view.take(),
-        [Call::Theme(bridge::theme_script(&next.script(false)))],
+        [Call::Theme(bridge::theme_script(&source.theme_script(&next)))],
         "no reload and no canvas for a URL page"
+    );
+}
+
+#[gpui_kit::test]
+fn a_new_theme_of_an_agterm_page_has_agterms_names(cx: &mut TestAppContext) {
+    let mut source = url_overlay();
+    source.app = ngterm_proto::RemotePeer::Agterm;
+    let driven = driven(&source);
+    cx.update(|cx| driven.page.apply_theme(&terminal("#102030"), cx));
+    let calls = driven.view.take();
+    let [Call::Theme(script)] = calls.as_slice() else {
+        panic!("a theme alone");
+    };
+    assert!(
+        script.contains("--agterm-background: #102030; ") && !script.contains("--ngterm-"),
+        "{script}"
     );
 }
 

@@ -9,6 +9,7 @@ presenter role another viewer holds).
 
 The typed lines are shell-neutral, as the server's panes run the account's login shell."""
 
+import re
 import shlex
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit
@@ -399,13 +400,17 @@ def test_companions_made_on_the_server_attach_under_the_row(server, origin, pinn
     _wait_page(viewer, follower(page), "Server Notes")
 
 
-# A page as people write it for agterm: `window.agterm` is the bridge, and no `window.ngterm` is there.
+# A page as people write it for agterm: `window.agterm` is the bridge, the theme is in `--agterm-*`, and ngterm's names
+# are not there.
 SUBMITS = """<!doctype html><title>Asks</title><script>
 addEventListener("load", () => {
-  agterm.request("session.overlay.submit", {args: {value: `ngterm is ${typeof window.ngterm}`}});
+  const style = getComputedStyle(document.documentElement);
+  const [agterm_, ngterm_] = ["agterm", "ngterm"].map((app) => style.getPropertyValue(`--${app}-background`).trim());
+  const value = `ngterm: ${typeof window.ngterm} "${ngterm_}", background: ${agterm_}`;
+  agterm.request("session.overlay.submit", {args: {value}});
 });
 </script>"""
-SUBMITTED = {"outcome": "submitted", "value": "ngterm is undefined"}
+SUBMITTED = re.compile(r'ngterm: undefined "", background: #[0-9a-fA-F]{6}')
 
 
 def _submits(server, name):
@@ -415,10 +420,12 @@ def _submits(server, name):
 
 
 def _wait_submitted(origin, page):
-    origin.wait_response(
+    reply = origin.wait_response(
         "session.overlay.result", None,
-        lambda reply: assert_ok(reply)["pageOutcome"] == {"pageID": page, **SUBMITTED}, timeout=OVER_SSH, page=page,
+        lambda reply: assert_ok(reply)["pageOutcome"]["outcome"] != "pending", timeout=OVER_SSH, page=page,
     )
+    outcome = assert_ok(reply)["pageOutcome"]
+    assert outcome["outcome"] == "submitted" and SUBMITTED.fullmatch(outcome["value"]), outcome
 
 
 @pytest.mark.covers("session.overlay.submit", "field:result.pageOutcome")
