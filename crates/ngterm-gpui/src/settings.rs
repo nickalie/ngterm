@@ -7,12 +7,12 @@
 //! Upstream's Settings scene is a window of its own; here, at the user's request, it is a modal popup inside the ngterm
 //! window it was opened from (a separate window drifts off to a tiling compositor's next column): the window
 //! (`crate::window`) draws it centered over a dimmed layer that takes every click, sized like upstream's 540x710 window
-//! and shrinking to fit a smaller one ([`panel_size`]). It holds the window's keyboard while it is up (the key monitor
-//! leaves its [`KEY_CONTEXT`] alone, as it does an alert's); Escape, its close button and a click outside it close it,
-//! and the keyboard goes back to the window's terminal. There is one at a time in the app, as there is one Settings
-//! window upstream: asking for it again while it is up brings its window to the front with the popup holding the
-//! keyboard; a new one opens over the window whose app menu asked (the frontmost one when that window is no longer
-//! on screen). It goes with its window. Tab reaches its controls ([`keyboard`]).
+//! and shrinking to fit a smaller one ([`panel_size`]). It holds the window's keyboard while it is up (its
+//! [`KEY_CONTEXT`] keeps the keys from the keymap and the terminal, `crate::keymap_dispatch`); Escape, its close button
+//! and a click outside it close it, and the keyboard goes back to the window's terminal. There is one at a time in the
+//! app, as there is one Settings window upstream: asking for it again while it is up brings its window to the front
+//! with the popup holding the keyboard; a new one opens over the window whose app menu asked (the frontmost one when
+//! that window is no longer on screen). It goes with its window. Tab reaches its controls ([`keyboard`]).
 //!
 //! The core owns every setting: a control's edit is one [`SettingsChange`] (or a core call, the two Reloads) posted to
 //! the main loop through [`Edits`], which the core validates, writes to `settings.json` and applies. The windows' sync
@@ -66,7 +66,8 @@ pub const PANEL_SIZE: (f32, f32) = (540.0, 710.0);
 pub const PANEL_MARGIN: f32 = 16.0;
 /// The popup's title.
 pub const TITLE: &str = "Settings";
-/// The key context the popup holds the keyboard in, which the key monitor leaves alone.
+/// The key context the popup holds the keyboard in: the key monitor (`crate::keymap_dispatch`) leaves it each key that
+/// goes down there.
 pub const KEY_CONTEXT: &str = "NgtermSettings";
 
 /// The element id of the Phones page's port field.
