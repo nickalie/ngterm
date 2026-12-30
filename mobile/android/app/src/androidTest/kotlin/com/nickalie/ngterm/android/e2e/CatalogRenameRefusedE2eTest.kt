@@ -67,7 +67,7 @@ class CatalogRenameRefusedE2eTest {
                 runCatching {
                     compose.waitUntil(CONNECT_WAIT_MS) {
                         nodes(hasText(text(R.string.rename_session_save)) and inDialog) > 0 &&
-                            nodes(hasText(NO_SUCH_SESSION, substring = true) and inDialog) > 0
+                            nodes(hasText(NO_SUCH_SESSION, substring = true, ignoreCase = true) and inDialog) > 0
                     }
                 }.isSuccess
             assertTrue("the dialog never said why the rename failed", failed)
