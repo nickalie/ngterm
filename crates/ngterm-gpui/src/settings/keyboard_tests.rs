@@ -25,16 +25,25 @@ fn ready(h: &Harness, cx: &mut VisualTestContext, full_keyboard: fn() -> bool) {
     cx.activate_a11y();
 }
 
-/// Presses and releases `key`, and lets the frame it asks for come.
-fn press(cx: &mut VisualTestContext, key: &'static str) {
-    let keystroke = Keystroke::parse(key).unwrap();
+fn key_down(cx: &mut VisualTestContext, key: &'static str, is_held: bool) {
     cx.simulate_event(KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
+        keystroke: Keystroke::parse(key).unwrap(),
+        is_held,
         prefer_character_input: false,
     });
+    cx.run_until_parked();
+}
+
+fn key_up(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = Keystroke::parse(key).unwrap();
     cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
     cx.run_until_parked();
+}
+
+/// Presses and releases `key`, and lets the frame it asks for come.
+pub(crate) fn press(cx: &mut VisualTestContext, key: &'static str) {
+    key_down(cx, key, false);
+    key_up(cx, key);
     cx.update(Window::simulate_next_frame);
     cx.run_until_parked();
 }
@@ -79,7 +88,8 @@ fn tab_to(cx: &mut VisualTestContext, id: &str) {
     panic!("Tab never reaches {id}");
 }
 
-fn ring(cx: &mut VisualTestContext) -> Option<gpui_kit::Bounds<Pixels>> {
+/// The ring of the control that has the keyboard, while one is drawn.
+pub(crate) fn ring(cx: &mut VisualTestContext) -> Option<gpui_kit::Bounds<Pixels>> {
     cx.debug_bounds("focus-ring")
 }
 
@@ -356,6 +366,44 @@ fn the_ring_is_around_the_control_and_only_after_a_key(cx: &mut TestAppContext) 
     assert!(ring(cx).is_some(), "a pointer that only moves takes nothing over");
 }
 
+/// What is drawn over the panel takes the pointer from it, and a press there is still the pointer's.
+#[gpui_kit::test]
+fn a_press_in_a_menu_a_picker_or_the_dialog_ends_the_ring(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (mut h, cx) = host.page(cx, AppSettings::default());
+    ready(&h, cx, || true);
+    tab_to(cx, "settings-phones-add");
+    press(cx, "space");
+    click(cx, "settings-phones-cancel");
+    cx.run_until_parked();
+    assert_eq!(focused(cx), "settings-phones-add", "the dialog closed");
+    assert!(ring(cx).is_none(), "the pointer closed it");
+
+    h.tab(cx, Tab::General);
+    let menu = "settings-link-open-mode";
+    tab_to(cx, menu);
+    press(cx, "space");
+    let trigger = bounds(cx, menu);
+    cx.simulate_click(
+        point(trigger.right() - px(30.), trigger.bottom() + px(20.)),
+        Modifiers::default(),
+    );
+    h.settle(cx);
+    assert_eq!(focused(cx), menu, "the menu closed");
+    assert!(ring(cx).is_none(), "the pointer picked a row");
+
+    h.tab(cx, Tab::AgentStatus);
+    let well = "settings-status-active";
+    tab_to(cx, well);
+    press(cx, "space");
+    let swatch = bounds(cx, well);
+    cx.simulate_click(
+        point(swatch.left() + px(20.), swatch.bottom() + px(60.)),
+        Modifiers::default(),
+    );
+    assert!(!h.view.read_with(cx, |view, _| view.keyboard));
+}
+
 #[gpui_kit::test]
 fn the_page_scrolls_to_the_control_that_gets_the_keyboard(cx: &mut TestAppContext) {
     let (_h, cx) = popup(cx, Tab::General, AppSettings::default());
@@ -383,6 +431,45 @@ fn the_page_scrolls_to_the_control_that_gets_the_keyboard(cx: &mut TestAppContex
     tab_to(cx, "settings-scroll-speed");
     let first = bounds(cx, "settings-scroll-speed");
     assert!(first.top() >= page.top() && first.bottom() <= page.bottom());
+}
+
+#[gpui_kit::test]
+fn the_dialog_scrolls_to_the_control_that_gets_the_keyboard(cx: &mut TestAppContext) {
+    let host = Host::new();
+    let (h, cx) = host.page(cx, AppSettings::default());
+    ready(&h, cx, || true);
+    click(cx, "settings-phones-add");
+    cx.simulate_resize(size(px(640.), px(220.)));
+    cx.run_until_parked();
+    let address = "settings-phones-address";
+    let in_view = |cx: &mut VisualTestContext| {
+        let (content, control) = (bounds(cx, "settings-phones-content"), bounds(cx, address));
+        control.top() >= content.top() && control.bottom() <= content.bottom()
+    };
+    assert!(!in_view(cx));
+    tab_to(cx, address);
+    assert!(in_view(cx));
+}
+
+/// The colors that Tab reaches in an open picker have the library's own ring, a shadow around the swatch.
+#[gpui_kit::test]
+fn a_color_that_has_the_keyboard_shows_a_ring(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+    let (mut h, cx) = popup(cx, Tab::AgentStatus, AppSettings::default());
+    let rings = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let ring = cx.theme().ring;
+            let shadows = window.painted_shadows();
+            shadows.iter().filter(|shadow| shadow.color == ring).count()
+        })
+    };
+    tab_to(cx, "settings-status-active");
+    press(cx, "space");
+    h.settle(cx);
+    assert_eq!(rings(cx), 0, "the well has the keyboard");
+    press(cx, "tab");
+    press(cx, "tab");
+    assert_eq!(rings(cx), 1);
 }
 
 #[gpui_kit::test]
@@ -461,6 +548,29 @@ fn the_add_phone_dialog_keeps_tab_and_gives_the_keyboard_back(cx: &mut TestAppCo
     assert_eq!(focused(cx), "settings-phones-add");
 }
 
+/// A Return that is held repeats, and the button that gets the keyboard back must not take the repeats.
+#[gpui_kit::test]
+fn a_held_return_closes_the_dialog_once_and_opens_no_new_one(cx: &mut TestAppContext) {
+    for on_done in [false, true] {
+        let host = Host::new();
+        let (h, cx) = host.page(cx, AppSettings::default());
+        ready(&h, cx, || true);
+        tab_to(cx, "settings-phones-add");
+        press(cx, "space");
+        host.scan("Pocket");
+        crate::settings::phones::tests::pass(cx, std::time::Duration::from_secs(1));
+        if on_done {
+            tab_to(cx, "settings-phones-done");
+        }
+        for is_held in [false, true, true] {
+            key_down(cx, "enter", is_held);
+        }
+        key_up(cx, "enter");
+        assert!(phones(&h, cx).read_with(cx, |phones, _| phones.adding().is_none()));
+        assert_eq!(focused(cx), "settings-phones-add");
+    }
+}
+
 #[gpui_kit::test]
 fn without_the_systems_keyboard_navigation_tab_reaches_the_fields_alone(cx: &mut TestAppContext) {
     let host = Host::new();
@@ -503,9 +613,10 @@ fn only_tab_alone_or_with_shift_is_a_move() {
     }
 }
 
-#[test]
-fn the_popup_follows_the_systems_keyboard_navigation() {
-    if cfg!(not(target_os = "macos")) {
-        assert!(full_keyboard_access(), "Tab reaches every control elsewhere");
-    }
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn tab_reaches_every_control_where_the_system_has_no_setting_for_it(cx: &mut TestAppContext) {
+    let (h, cx) = popup(cx, Tab::General, AppSettings::default());
+    h.view.update(cx, |view, _| view.full_keyboard = full_keyboard_access);
+    assert!(round(cx, "tab").contains(&"settings-right-click-paste".to_owned()));
 }

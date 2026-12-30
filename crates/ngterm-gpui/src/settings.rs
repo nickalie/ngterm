@@ -32,7 +32,7 @@ pub mod form;
 mod general;
 mod interface;
 mod key_mapping;
-mod keyboard;
+pub(crate) mod keyboard;
 mod notifications;
 mod phone_dialog;
 pub mod phones;
@@ -403,10 +403,13 @@ pub struct SettingsView {
     stops: std::collections::HashMap<String, FocusHandle>,
     /// The keyboard moved the focus last, not the pointer: the control that has it shows its ring.
     keyboard: bool,
+    /// The control that had the keyboard last, and the stops of the Tab order when Tab last moved, round.
+    held: Option<FocusHandle>,
+    order: Vec<FocusHandle>,
     /// The control the keyboard moved to is to be brought into view at the next layout.
     reveal: Rc<Cell<bool>>,
     /// Whether Tab reaches every control now ([`keyboard::full_keyboard_access`]).
-    full_keyboard: fn() -> bool,
+    pub(crate) full_keyboard: fn() -> bool,
     phones: Option<PhonesPart>,
     _subscriptions: Vec<Subscription>,
 }
@@ -422,6 +425,10 @@ struct PhonesPart {
     dialog_shown: bool,
     /// What had the keyboard as the dialog opened, and gets it back.
     before_dialog: Option<FocusHandle>,
+    /// The scroll position of the dialog's content.
+    dialog_scroll: ScrollHandle,
+    /// Return went down on the dialog itself, whose release closes it.
+    return_down: Rc<Cell<bool>>,
 }
 
 impl SettingsView {
@@ -487,6 +494,8 @@ impl SettingsView {
             scroll: ScrollHandle::new(),
             stops,
             keyboard: false,
+            held: None,
+            order: Vec::new(),
             reveal: Rc::default(),
             full_keyboard: keyboard::full_keyboard_access,
             phones,
@@ -544,6 +553,8 @@ impl SettingsView {
             dialog: cx.focus_handle(),
             dialog_shown: false,
             before_dialog: None,
+            dialog_scroll: ScrollHandle::new(),
+            return_down: Rc::default(),
         }
     }
 
@@ -772,6 +783,7 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_selectables(window, cx);
         self.sync_stops(cx);
+        self.sync_held(window, cx);
         draw::panel(self, window, cx)
     }
 }
