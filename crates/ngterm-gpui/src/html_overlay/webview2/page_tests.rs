@@ -5,6 +5,7 @@ use std::io::Write as _;
 
 use gpui_kit::{TestAppContext, VisualTestContext, px, size};
 use ngterm_core::html::ReplicaContent;
+use ngterm_proto::RemotePeer;
 use tempfile::{NamedTempFile, TempDir};
 
 use super::super::fake_native::{self, Call, FakeEngine, FakeView, Model, Probe, overlay, url_overlay};
@@ -640,10 +641,7 @@ fn a_page_with_scripts_gets_the_helper_only_when_bridged_and_scripted() {
     assert_eq!(driven_page.page.scripts().len(), 2, "no helper without scripts");
     file.flags.javascript = true;
     let scripted = realized(&file);
-    assert_eq!(
-        scripted.page.scripts()[2],
-        bridge::helper_script(ngterm_proto::RemotePeer::Ngterm)
-    );
+    assert_eq!(scripted.page.scripts()[2], bridge::helper_script(RemotePeer::Ngterm));
     let mut url = url_overlay();
     url.flags.javascript = true;
     assert_eq!(realized(&url).page.scripts().len(), 2, "a URL page has no bridge");
@@ -665,7 +663,7 @@ fn a_page_of_an_agterm_origin_gets_agterms_names() {
         (named(&page, "ngterm"), named(&page, "agterm")),
         ([true; 3], [false; 3])
     );
-    page.app = ngterm_proto::RemotePeer::Agterm;
+    page.app = RemotePeer::Agterm;
     assert_eq!(
         (named(&page, "ngterm"), named(&page, "agterm")),
         ([false; 3], [true; 3])
@@ -1203,7 +1201,7 @@ fn a_file_page_reloads_once_its_new_theme_script_is_in_place(cx: &mut TestAppCon
     assert_eq!(
         driven.view.take(),
         [
-            Call::Theme(bridge::theme_script(&source.theme_script(&next))),
+            Call::Theme(bridge::theme_script(&next.script(true, RemotePeer::Ngterm))),
             Call::Background((0x10, 0x20, 0x30))
         ]
     );
@@ -1217,14 +1215,15 @@ fn a_file_page_reloads_once_its_new_theme_script_is_in_place(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn a_url_page_wears_a_new_theme_at_its_next_load(cx: &mut TestAppContext) {
-    let source = url_overlay();
-    let driven = driven(&source);
+    let driven = driven(&url_overlay());
     let colors = terminal("#102030");
     cx.update(|cx| driven.page.apply_theme(&colors, cx));
     let next = PanelColors::resolve(&colors, None).theme();
     assert_eq!(
         driven.view.take(),
-        [Call::Theme(bridge::theme_script(&source.theme_script(&next)))],
+        [Call::Theme(bridge::theme_script(
+            &next.script(false, RemotePeer::Ngterm)
+        ))],
         "no reload and no canvas for a URL page"
     );
 }
@@ -1232,7 +1231,7 @@ fn a_url_page_wears_a_new_theme_at_its_next_load(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_new_theme_of_an_agterm_page_has_agterms_names(cx: &mut TestAppContext) {
     let mut source = url_overlay();
-    source.app = ngterm_proto::RemotePeer::Agterm;
+    source.app = RemotePeer::Agterm;
     let driven = driven(&source);
     cx.update(|cx| driven.page.apply_theme(&terminal("#102030"), cx));
     let calls = driven.view.take();

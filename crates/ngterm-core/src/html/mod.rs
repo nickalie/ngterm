@@ -1211,6 +1211,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_theme_script_gives_a_web_address_the_variables_without_the_look() {
+        let theme = HtmlOverlayTheme::new("#102030", "#e0e0e0", true, &[]);
+        let url = HtmlSource::Url(Url::parse("https://example.com/").unwrap());
+        let served = HtmlSource::Replica {
+            path: "/docs/page".to_owned(),
+            content: ReplicaContent::Html,
+        };
+        for (source, look) in [(url, ""), (served, "color-scheme: dark; color: #e0e0e0; ")] {
+            for app in [ngterm_proto::RemotePeer::Ngterm, ngterm_proto::RemotePeer::Agterm] {
+                let mut page = HtmlOverlay::new(source.clone(), HtmlPageFlags::default());
+                page.app = app;
+                let start = format!(":where(html) {{ {look}--{}-background: #102030; ", app.name());
+                let script = page.theme_script(&theme);
+                assert!(script.contains(&start), "{:?}: {script}", page.source);
+            }
+        }
+    }
+
     fn home() -> String {
         os_path("/Users/me")
     }
