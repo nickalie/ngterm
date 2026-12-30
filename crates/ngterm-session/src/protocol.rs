@@ -91,8 +91,8 @@ pub const HEADER_LEN: usize = 16;
 pub const MAX_FRAME_SIZE: usize = 2 * 1024 * 1024;
 
 /// The largest message: its parts' payloads together (module docs, [`FrameKind::MessagePart`]). An operational
-/// ceiling on encoded bytes, checked while a message is encoded and before each part's payload is read; a screen past
-/// it (an unlimited scrollback can hold more) is refused as [`FramingError::Oversized`], never cut.
+/// ceiling on encoded bytes, checked while a message is encoded and before each part's payload is read; a message past
+/// it is refused as [`FramingError::Oversized`], never cut.
 pub const MAX_MESSAGE_SIZE: usize = 256 * 1024 * 1024;
 
 /// The largest payload of a control frame, checked before anything is allocated.

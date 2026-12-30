@@ -41,8 +41,8 @@
 //!
 //! [`ApiErrorKind::NoSuchSession`] for a screen, type or print of a name with no running session (none was there, or
 //! its program ended), with `no live session named "<name>"`; [`ApiErrorKind::Failed`] for one that ran but failed,
-//! and for a reply too large for a message ([`crate::protocol::MAX_MESSAGE_SIZE`]: an unlimited scrollback can hold
-//! more), with the reason. A message that is not an [`ApiCall`] closes the connection.
+//! and for a reply too large for a message ([`crate::protocol::MAX_MESSAGE_SIZE`]), with the reason. A message that is
+//! not an [`ApiCall`] closes the connection.
 
 use std::io::Write as _;
 use std::thread;
