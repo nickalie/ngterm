@@ -20,7 +20,9 @@ internal struct SessionListTests {
 
     @Test("the recent filter keeps the sessions that wait or changed lately, and is off by default")
     internal func recentFilter() {
-        let sessions = [Self.listed("asks", waits: true), Self.listed("new", since: 100), Self.listed("old", since: 99)]
+        let sessions = [
+            Self.listed("asks", waits: true), Self.listed("new", since: 100), Self.listed("old", since: 99),
+        ]
         let all = shownSessions(machineId: "m1", sessions: sessions, query: "", collapsed: [])
         #expect(all.map(\.id) == ["asks", "new", "old"])
         let recent = shownSessions(machineId: "m1", sessions: sessions, query: "", collapsed: [], recentSinceMs: 100)
