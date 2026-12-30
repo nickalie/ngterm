@@ -395,7 +395,7 @@ impl PresentationClient {
     }
 
     /// Whether this viewer takes the origin's manual name and renames the session there, which the next hello says
-    /// ([`NAME_KIND`]). Off by default, so a viewer gets the name the origin shows.
+    /// ([`NAME_KIND`]). Off by default: ngterm then sends the name that it shows, and agterm sends none.
     pub fn set_takes_names(&mut self, takes_names: bool) {
         self.renames = takes_names.then(PendingRenames::default);
     }
@@ -450,13 +450,14 @@ impl PresentationClient {
         self.origin_kinds.is_some() && !self.origin_speaks(kind)
     }
 
-    /// What the origin's last hello answer left out of what an older one lacks. A name counts only when this viewer's
-    /// hello asked for it: an observer, the stream of a page and a row of a remote window do not.
+    /// The kinds that this viewer's hello asked for and the origin's last answer left out.
     #[must_use]
     pub fn lacks(&self) -> StreamLacks {
+        let asked = self.hello_kinds();
+        let lacks = |kind: &str| asked.iter().any(|asked| asked == kind) && self.origin_lacks(kind);
         StreamLacks {
-            companions: self.origin_lacks(super::hub::COMPANIONS_KIND),
-            names: self.renames.is_some() && !self.observes() && self.origin_lacks(NAME_KIND),
+            companions: lacks(super::hub::COMPANIONS_KIND),
+            names: lacks(NAME_KIND),
         }
     }
 
@@ -1868,23 +1869,22 @@ mod tests {
 
     #[test]
     fn an_answer_lacks_the_names_only_for_a_viewer_that_asked_for_them() {
-        let lacks = |mut harness: Harness, takes_names: bool| {
+        for (observes, takes_names) in [(true, true), (false, false), (false, true)] {
+            let mut harness = Harness::new(Some(1));
+            harness.client.set_observer(observes);
             harness.client.set_takes_names(takes_names);
             harness.start();
             assert_eq!(harness.client.lacks(), StreamLacks::default(), "before the answer");
             harness.deliver(&observer_hello(&[super::super::hub::COMPANIONS_KIND]));
-            harness.client.lacks()
-        };
-        let mut observing = Harness::new(Some(1));
-        observing.client.set_observer(true);
-        assert_eq!(lacks(observing, true), StreamLacks::default());
-        let not_asking = Harness::new(Some(1));
-        assert_eq!(lacks(not_asking, false), StreamLacks::default());
-        let older = StreamLacks {
-            names: true,
-            ..StreamLacks::default()
-        };
-        assert_eq!(lacks(Harness::new(Some(1)), true), older);
+            let names = takes_names && !observes;
+            assert_eq!(
+                harness.client.lacks(),
+                StreamLacks {
+                    companions: false,
+                    names
+                }
+            );
+        }
     }
 
     /// Upstream's `anObserverTakesOnlyTheMembershipAndAnswersNothingButPings`.

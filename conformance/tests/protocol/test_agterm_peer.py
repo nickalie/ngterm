@@ -1,10 +1,9 @@
 """Attaching a Mac that runs upstream agterm, not ngterm (`agterm-peer`, a Rust-only extension): `ngtermctl live tree
 HOST`, `live attach HOST ID` and what an attached session then shows, a remote window onto an agterm-server or a Mac
 app (`window.remote.open agterm:HOST`) and a page on its loopback, against loopback machines whose far side answers as
-agterm v0.47.2 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real `sshd`
-(`agterm_conformance.loopback_ssh`). The last section holds what the remote layer took from v0.43.0 to v0.47.2, each
-toward agterm's names: the new stream kinds, `--attach-pending`, the lead a reconnect takes back, pages that take
-dropped files, the progress of a pane, renames, and an app with several windows.
+agterm does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real `sshd`
+(`agterm_conformance.loopback_ssh`). The last section holds what the remote layer took from upstream since
+v0.43.0, each toward agterm's names.
 
 The module's viewer runs with the machines' ssh client first on its PATH. `studio` runs agterm alone; `both` runs agterm
 and an ngterm (another instance of the build, Live on), so a listing of both apps shows; `server` runs agterm-server;
@@ -19,6 +18,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit
 
 import pytest
+from agterm_conformance import fake_agterm
 from agterm_conformance.agterm_mac import LISTING_HEADER, AgtermMac, AgtermWorld
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids, sessions
@@ -653,14 +653,7 @@ def test_an_agterm_servers_loopback_page_loads_through_a_forward_of_the_viewers_
         server.remove_all()
 
 
-# -- an agterm v0.47.2 origin: what the remote layer ported from v0.43.0 to v0.47.2, toward agterm's names
-
-# the kinds this build and agterm v0.45.0 both speak that v0.42.3 did not (`PresentationHub.supportedKinds`);
-# `fake_agterm.KINDS_SINCE` has the first release of each
-NEW_KINDS = [
-    "message", "mail", "link.snapshot", "page.files", "page.expand", "status.clear", "restart.respawn",
-    "presenter.vacant", "lead.report", "offer.id", "ended", "companions",
-]
+# -- what the remote layer ported from upstream since v0.43.0, toward agterm's names
 
 
 def _stream(fresh, vcli, name):
@@ -677,7 +670,7 @@ def _stream(fresh, vcli, name):
 def test_the_viewers_hello_lists_the_kinds_agterm_added_since_v0_42_3(viewer, vcli, fresh):
     _, build, _ = _stream(fresh, vcli, "kinds")
     kinds = fresh.received(build["id"])[0]["hello"]["kinds"]
-    assert set(NEW_KINDS) <= set(kinds), kinds
+    assert set(fake_agterm.KINDS_SINCE) <= set(kinds), kinds
 
 
 @pytest.mark.since("0.43.0")

@@ -1,41 +1,36 @@
 """A stand-in for upstream agterm on a Mac, run on a loopback machine (`agterm_mac.AgtermMac`): its `agtermctl` and its
-bundled `zmx`, answering what a viewer runs over ssh the way agterm v0.47.2 does. An outside service the suite may fake,
-built from upstream's own sources and fixtures, never from this build's code:
+bundled `zmx`, answering what a viewer runs over ssh the way agterm does at the release `APP` names, or at an older
+one in `state["release"]`, which lacks what came after it (the `*_SINCE` constants). An outside service the suite may
+fake, built from upstream's own sources and fixtures, never from this build's code:
 
 - `agtermctl zmx tree --json`: the ok `ControlResponse` whose `result.remote` is `RemoteTreeMerger.candidates`'
   `ControlRemoteTree` (`RemoteTree.swift`; the fixture shape of `ControlServerRemoteGroupTests.swift`): the live
   sessions, the app's own pages with no panes (a top-level page always, a page companion when its parent is listed)
   and, from an agterm-server (`state["headless"]`), `headless: true`;
 - `agtermctl zmx present SESSION`: the presentation stream (`PresentationFrames.swift`, `PresentationHub.swift`): the
-  viewer's hello first, answered by hello with the kinds both speak at the release the app answers as and the snapshot,
-  then pings, acks, the presenter grant (refused while `state["presenterHeld"]` says another viewer presents) and
-  whatever the test pushes. A viewer that negotiated `name` (v0.47.0, #1167) gets the session's manual name in the
-  snapshot. Its `rename` is refused unless it presents the session or leads one of its panes
-  (`PresentationHub.receive`), else applied and answered by `rename.result` and the `name` frame
-  (`AppStore.applyPresenterRename`), unless `state["mute"]` says that the app does not answer; stdout carries frames and
-  nothing else, a refused session exits 1 with its reason on stderr (`ZmxCommands.swift` `Present`); a status shape the
-  viewer's hello does not accept is cleared (`PresentationHub.acceptedShapes`);
-- `agtermctl session overlay page-attach --target PAGE [--accept-files]`: one attachment of a page
-  (`PageAttachmentBook.offer`; `--accept-files` since v0.46.0, #1144): the page as a `PresentationPage` of its HTML file
-  and a single-use token, under its parent; `session overlay page-serve TOKEN` claims the token once
-  (`PageAttachmentBook.claim`, `OverlayPageServe.swift`) and then serves the page's channel (`PageServeFrames.swift`): a
-  `resource` inside the file's folder answers `head`, `chunk` and `end`, anything else a `failure`, until the viewer
-  hangs up;
+  viewer's hello first, answered by hello with the kinds both speak and the snapshot, then pings, acks, the presenter
+  grant (refused while `state["presenterHeld"]` says another viewer presents), the answers to its renames (none while
+  `state["mute"]` says that the app does not answer) and whatever the test pushes; stdout carries frames and nothing
+  else, a refused session exits 1 with its reason on stderr (`ZmxCommands.swift` `Present`); a status shape the viewer's
+  hello does not accept is cleared (`PresentationHub.acceptedShapes`);
+- `agtermctl session overlay page-attach --target PAGE`: one attachment of a page (`PageAttachmentBook.offer`): the
+  page as a `PresentationPage` of its HTML file and a single-use token, under its parent; `session overlay page-serve
+  TOKEN` claims the token once (`PageAttachmentBook.claim`, `OverlayPageServe.swift`) and then serves the page's
+  channel (`PageServeFrames.swift`): a `resource` inside the file's folder answers `head`, `chunk` and `end`, anything
+  else a `failure`, until the viewer hangs up;
 - `agtermctl restore mode`, `session new|duplicate|close [--terminate]` and `session overlay run-job`, each `--json`
-  answered as a `ControlResponse`; `session new` takes `--attach-pending` (v0.44.1, #1083), which an agterm
-  `state["release"]` names as older refuses as swift-argument-parser does: exit 64, nothing on stdout;
+  answered as a `ControlResponse`; `session new` takes `--attach-pending` (v0.44.1, #1083), which an agterm `state["release"]` names
+  as older refuses as swift-argument-parser does: exit 64, nothing on stdout;
 - `agtermctl version --json`: the app's identity, and from an agterm-server `headless` and its `CatalogVersions`, from
   a Mac app since v0.43.0 the `macCatalog` it serves its windows as remote windows with (#1018,
-  `ControlServer+MacCatalog.swift`). Since v0.46.0 both say that they serve `statusSince`, and the Mac app that it
-  serves all its windows over one stream (the stand-in serves one window per stream alone, as no viewer here asks for
-  more);
+  `ControlServer+MacCatalog.swift`);
 - `agtermctl window list --json`: the Mac app's windows;
 - on an agterm-server, and on a Mac app since v0.43.0, `agtermctl catalog subscribe`: the catalog stream
   (`CatalogFrames.swift`, `CatalogHub.swift`): the viewer's hello first, answered by hello with the epoch and versions
-  and the snapshot of the live sessions, then pings, acks and the deltas the app makes. A Mac app serves the sessions of
-  the window that the hello names, and refuses a hello that names none or an unknown one
-  (`WindowLibrary+OriginCatalog.swift`). `session rename --target ID --op-id OP --epoch E -- NAME` renames the session,
-  sends its `session.changed` delta at the next revision and answers with the operation's receipt;
+  and the snapshot of the live sessions (a Mac app's, those of the one window that the hello names, as no viewer here
+  asks for all of them), then pings, acks and the deltas the app makes; `session rename --target ID --op-id OP --epoch E
+  -- NAME` renames the session, sends its `session.changed` delta at the next revision and answers with the operation's
+  receipt;
 - `zmx attach DAEMON COMMAND...`: attaches a live daemon, else creates it running COMMAND, as zmx does, under the
   explicit leadership of agterm's zmx (`scripts/zmx-patches/0001-explicit-leadership.patch`, `ZmxLead.swift`). The
   app's own window is attached to every daemon it lists and leads it, idle until it is used (`use_window`), so a
@@ -258,9 +253,8 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
             version["macCatalog"] = _versions(state)
         return _reply(version)
     if words == ["window", "list"] and not state.get("headless"):
-        windows = [state["window"], *state.get("otherWindows", [])]
         return _reply({"windows": [{"id": window["id"], "name": window["name"], "open": True, "active": at == 0}
-                                   for at, window in enumerate(windows)]})
+                                   for at, window in enumerate(_windows(state))]})
     if words[:2] == ["catalog", "subscribe"] and (state.get("headless") or _serves_windows(state)):
         return catalog_subscribe(machine)
     if words[:2] == ["session", "rename"] and "--op-id" in words and state.get("headless"):
@@ -410,14 +404,17 @@ def _live(state) -> bool:
     return state.get("restore", "live") == "live"
 
 
+def _windows(state) -> list[dict]:
+    return [state["window"], *state.get("otherWindows", [])]
+
+
 def _origin_window(state, host: str, named: str | None) -> tuple[str | None, str | None]:
     """`WindowLibrary.originCatalogStore`: the id of the Mac app's window that a hello names, or why none is served."""
     if not _live(state):
         return None, f"{host} does not run Live sessions, which a remote window needs"
     if named is None:
         return None, f"the request names no window on {host}"
-    windows = [state["window"], *state.get("otherWindows", [])]
-    found = next((window["id"] for window in windows if window["id"].upper() == named.upper()), None)
+    found = next((window["id"] for window in _windows(state) if window["id"].upper() == named.upper()), None)
     return found, None if found else f"{host} has no window {named}"
 
 
@@ -633,15 +630,26 @@ def name_session(session, name: str) -> None:
     session["name"] = manual_name(session) or automatic
 
 
-def _rename(machine: Machine, session_id: str, rename: dict) -> dict:
-    """`AppStore.applyPresenterRename`: the manual name the session ends up with, `""` for none."""
+def _rename(machine: Machine, session_id: str, rename: dict, permitted: bool) -> list[dict]:
+    """The frames that answer a viewer's rename (`PresentationHub.receive`, `AppStore.applyPresenterRename`): a changed
+    name, then the result; none from an app that does not answer."""
+
+    def result(**outcome) -> dict:
+        return {"kind": "rename.result", "rename": {"id": rename["id"], **outcome}}
+
     state = machine.state()
     session = next((s for s in state["sessions"] if s["id"] == session_id), None)
+    if not permitted:
+        return [result(error="another Mac presents this session")]
+    if state.get("mute"):
+        return []
     if session is None:
-        return {"id": rename["id"], "error": "the session is closing on its origin"}
+        return [result(error="the session is closing on its origin")]
+    before = manual_name(session)
     name_session(session, rename["name"])
     machine.save(state)
-    return {"id": rename["id"], "name": manual_name(session)}
+    name = manual_name(session)
+    return [*([{"kind": "name", "name": name}] if name != before else []), result(name=name)]
 
 
 def present(machine: Machine, state, session_id: str) -> int:
@@ -698,17 +706,9 @@ def present(machine: Machine, state, session_id: str) -> int:
                 send("presenter.granted" if presents else "presenter.refused")
             elif kind == "lead.report" and "lead.report" in kinds:
                 leaders = frame["lead"]["leaders"]
-            elif kind == "rename" and "name" in kinds and not (presents or leaders):
-                refused = {"id": frame["rename"]["id"], "error": "another Mac presents this session"}
-                send("rename.result", rename=refused)
-            elif kind == "rename" and "name" in kinds and not machine.state().get("mute"):
-                named = next((s for s in machine.state()["sessions"] if s["id"] == session_id), {})
-                before = manual_name(named)
-                result = _rename(machine, session_id, frame["rename"])
-                # the store publishes a changed name before the answer goes out
-                if result.get("name", before) != before:
-                    send("name", name=result["name"])
-                send("rename.result", rename=result)
+            elif kind == "rename" and "name" in kinds:
+                for answer in _rename(machine, session_id, frame["rename"], bool(presents or leaders)):
+                    send(**answer)
         stream.done.set()
 
     threading.Thread(target=reader, daemon=True).start()

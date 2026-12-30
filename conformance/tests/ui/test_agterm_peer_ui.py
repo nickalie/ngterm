@@ -2,7 +2,7 @@
 user does: File ▸ Attach Remote with the Mac in `remotes.conf`, the title bar of the attached row, and the remote row's
 menu, whose New Session, Duplicate Session and End Session go to the Mac's `agtermctl`, and a Ctrl-click on an
 `agterm://` session link one of its panes prints. The Mac is a loopback machine
-answering as agterm v0.47.2 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real
+answering as agterm does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real
 `sshd`."""
 
 import re
@@ -28,8 +28,7 @@ pytestmark = [
     ),
 ]
 
-# `peer::stream_limits_note(Agterm, …)`, the title bar badge's hover text over a stream that negotiated `companions` and
-# `name` (agterm v0.47.2)
+# `peer::stream_limits_note(Agterm, …)`, the title bar badge's hover text over a stream that negotiated all it asked for
 NOTE = "Attached from agterm: the agent chat view and Kitty clipboard paste are not available"
 # an agterm before v0.47.0 negotiates no `name`
 NOTE_WITHOUT_NAMES = (
@@ -138,7 +137,7 @@ def _assert_badge(adapter, viewer, ui_for, studio, note):
 def test_a_page_companion_agterm_opens_later_shows_under_the_row_with_the_badge_of_its_stream(
     adapter, viewer, ui_for, studio
 ):
-    """A page that agterm v0.47.2 opens later as a companion of an attached row shows under that row, loaded, and when
+    """A page that agterm opens later as a companion of an attached row shows under that row, loaded, and when
     the user selects it the title bar badges it `agterm` with the note of a stream that negotiated `companions`. A page
     row has no stream of its own and a missing stream also reads as that note, so the lookup of the group's stream is
     held by the core test
