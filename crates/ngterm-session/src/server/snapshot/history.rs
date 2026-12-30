@@ -4,20 +4,27 @@
 //! zmx writes each row as laid out, with a line break after it (`serializeTerminalState` in `src/terminal.zig` at
 //! `a35f00a`, whose formatter does not unwrap). Those breaks then stay at each other width.
 //!
-//! Joined rows are written only where a terminal of the session's width lays them out as the session does
-//! ([`super::replay`]). The history is examined in parts of [`PART`] rows, and a part that does not come back is
-//! halved, so that one bad line leaves the wraps of the others. That line is written as laid out.
+//! Joined rows are written only where they come back on the client. The server examines them on terminals that lay text
+//! out as a client can ([`Layout`]). The history is examined in parts of [`PART`] rows, and a part that does not come
+//! back is halved, so that one bad line leaves the wraps of the others. That line is written as laid out.
+//!
+//! - At the width of the session, the rows are the session's, also when each wrap scrolls the screen, as at the bottom of
+//!   a client's: the row that scrolls in takes the background of the pen.
+//! - At the width of the client, and with clusters, the rows can end elsewhere, but no character is lost: a step over
+//!   skipped cells (CUF) ends the wrap that is due at the right edge, and the next character then goes over the last one.
 //!
 //! A line that starts in the history and ends on the visible screen is written whole, on the blank screen after the
 //! history. Line feeds then move its first rows into the client's scrollback, and the visible rows (item 5) go over the
-//! rest of it. This counts the rows of the line, so only a client of the session's grid gets it. At another grid the
-//! line breaks at the border, and no row is lost.
+//! rest of it. This counts the rows of the line, so only a client of the session's grid gets it, and only a line that has
+//! the same rows with clusters and without. Each other line breaks at the border, and no row is lost.
 
 use std::ops::Range;
 
-use ngterm_ghostty_vt::{FormatExtras, Point, PointTag, Region, Terminal};
+use ngterm_ghostty_vt::{
+    Error, Format, FormatExtras, FormatOptions, Mode, Point, PointTag, Region, ScrollbackLimits, Terminal,
+};
 
-use super::{SnapshotError, format, replay};
+use super::{SnapshotError, failed, format, replay};
 use crate::protocol::GridSize;
 
 /// How many rows are examined at once, more when one line has more.
@@ -27,8 +34,8 @@ const PART: usize = 64;
 /// leaves the cursor home. The screen is then blank, but for the rows of a line that started in the scrollback.
 /// Nothing without a scrollback.
 pub(super) fn write(terminal: &mut Terminal, client: GridSize, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
-    let history = History::read(terminal)?;
-    let border = history.border(terminal, client)?;
+    let history = History::read(terminal, client)?;
+    let border = history.border(terminal)?;
     let above = border.as_ref().map_or(history.rows, |border| border.above);
     if above > 0 {
         history.lines(terminal, 0..above, out)?;
@@ -57,26 +64,52 @@ struct Border {
     line: Vec<u8>,
 }
 
+/// How a terminal lays text out.
+#[derive(Clone, Copy)]
+struct Layout {
+    cols: u16,
+    /// [`Mode::GRAPHEME_CLUSTER`], which the app's client has on and the server's terminals have off.
+    clusters: bool,
+}
+
+impl Layout {
+    /// A blank terminal of one row, so that each wrap scrolls.
+    fn terminal(self) -> Result<Terminal, Error> {
+        let mut terminal = Terminal::new(self.cols, 1)?;
+        terminal.set_scrollback_limits(ScrollbackLimits::default())?;
+        terminal.set_mode(Mode::GRAPHEME_CLUSTER, self.clusters)?;
+        Ok(terminal)
+    }
+
+    /// The characters that a terminal keeps of `text`, without the blanks.
+    fn characters(self, text: &[u8]) -> Result<Vec<u8>, SnapshotError> {
+        let mut terminal = self.terminal().map_err(failed)?;
+        terminal.vt_write(text);
+        characters(&mut terminal, Region::Screen)
+    }
+}
+
 struct History {
+    client: GridSize,
     rows: usize,
     /// Whether each row of the history, then of the visible screen, soft-wraps.
     wraps: Vec<bool>,
 }
 
 impl History {
-    fn read(terminal: &Terminal) -> Result<Self, SnapshotError> {
+    fn read(terminal: &Terminal, client: GridSize) -> Result<Self, SnapshotError> {
         let total = terminal.total_rows();
         let rows = total.saturating_sub(usize::from(terminal.rows()));
         let wraps = (0..if rows == 0 { 0 } else { total })
             .map(|row| terminal.row_wraps(Point::new(PointTag::Screen, 0, number(row))))
             .collect::<Result<_, _>>()
-            .map_err(|err| SnapshotError::Format(err.to_string()))?;
-        Ok(Self { rows, wraps })
+            .map_err(failed)?;
+        Ok(Self { client, rows, wraps })
     }
 
-    fn border(&self, terminal: &mut Terminal, client: GridSize) -> Result<Option<Border>, SnapshotError> {
+    fn border(&self, terminal: &mut Terminal) -> Result<Option<Border>, SnapshotError> {
         let grid = (terminal.cols(), terminal.rows());
-        if self.rows == 0 || !self.wraps[self.rows - 1] || (client.cols, client.rows) != grid {
+        if self.rows == 0 || !self.wraps[self.rows - 1] || (self.client.cols, self.client.rows) != grid {
             return Ok(None);
         }
         let above = self.line_start(self.rows - 1, 0);
@@ -85,13 +118,17 @@ impl History {
         let line = above..self.rows + visible;
         let joined = text(terminal, &line, true)?;
         // the line feeds count from its last row
-        Ok(
-            (last_row(terminal, &line, &joined)? == Some(line.len() - 1)).then(|| Border {
-                above,
-                visible: u16::try_from(visible).unwrap_or(client.rows),
-                line: joined,
-            }),
-        )
+        let last = Some(line.len() - 1);
+        let same = last_row(terminal, &line, &joined, false)? == last
+            && (joined.is_ascii() || last_row(terminal, &line, &joined, true)? == last);
+        if !same {
+            return Ok(None);
+        }
+        Ok(Some(Border {
+            above,
+            visible: u16::try_from(visible).unwrap_or(self.client.rows),
+            line: joined,
+        }))
     }
 
     /// `rows`, whole lines, joined where they come back, then the line feeds to the start of the row after them.
@@ -108,7 +145,9 @@ impl History {
     fn part(&self, terminal: &mut Terminal, rows: Range<usize>, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
         if self.wraps[rows.clone()].contains(&true) {
             let joined = text(terminal, &rows, true)?;
-            if let Some(last) = last_row(terminal, &rows, &joined)? {
+            if let Some(last) = last_row(terminal, &rows, &joined, false)?
+                && self.keeps(terminal, &rows, &joined)?
+            {
                 push(&joined, rows.len() - last, out);
                 return Ok(());
             }
@@ -123,6 +162,23 @@ impl History {
         let breaks = laid_out.windows(2).filter(|pair| pair == b"\r\n").count();
         push(&laid_out, rows.len() - breaks, out);
         Ok(())
+    }
+
+    /// Whether the client keeps each character of `joined`, which is `rows`.
+    fn keeps(&self, terminal: &mut Terminal, rows: &Range<usize>, joined: &[u8]) -> Result<bool, SnapshotError> {
+        let cols = self.client.cols;
+        let without_clusters = (cols != terminal.cols()).then_some(false);
+        let with_clusters = (!joined.is_ascii()).then_some(true);
+        if without_clusters.or(with_clusters).is_none() || !steps(joined) {
+            return Ok(true);
+        }
+        let expected = characters(terminal, region(terminal, rows))?;
+        for clusters in without_clusters.into_iter().chain(with_clusters) {
+            if (Layout { cols, clusters }).characters(joined)? != expected {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// The first row of the line that has `row`, at least `start`.
@@ -149,12 +205,37 @@ fn text(terminal: &mut Terminal, rows: &Range<usize>, joined: bool) -> Result<Ve
 }
 
 /// The row of `rows` that `joined` ends on, when it comes back as the session's.
-fn last_row(terminal: &mut Terminal, rows: &Range<usize>, joined: &[u8]) -> Result<Option<usize>, SnapshotError> {
-    let Ok(height) = u16::try_from(rows.len()) else {
-        return Ok(None);
+fn last_row(
+    terminal: &mut Terminal,
+    rows: &Range<usize>,
+    joined: &[u8],
+    clusters: bool,
+) -> Result<Option<usize>, SnapshotError> {
+    let cols = terminal.cols();
+    let blank = || Layout { cols, clusters }.terminal();
+    let replayed = replay(terminal, region(terminal, rows), joined, blank)?;
+    Ok(replayed
+        .map(|replayed| replayed.total_rows() - 1)
+        .filter(|last| *last < rows.len()))
+}
+
+/// Whether `text`, from the formatter, steps over cells (CUF).
+fn steps(text: &[u8]) -> bool {
+    text.split(|byte| *byte == 0x1b)
+        .filter_map(|sequence| sequence.strip_prefix(b"["))
+        .any(|sequence| sequence.iter().find(|byte| !byte.is_ascii_digit()) == Some(&b'C'))
+}
+
+fn characters(terminal: &mut Terminal, region: Region) -> Result<Vec<u8>, SnapshotError> {
+    let options = FormatOptions {
+        format: Format::Plain,
+        unwrap: true,
+        trim: true,
+        extras: FormatExtras::empty(),
     };
-    let replayed = replay(terminal, region(terminal, rows), height, joined)?;
-    Ok(replayed.map(|replayed| usize::from(replayed.cursor().1)))
+    let mut text = terminal.format(region, options).map_err(failed)?.unwrap_or_default();
+    text.retain(|byte| !matches!(byte, b' ' | b'\n'));
+    Ok(text)
 }
 
 fn region(terminal: &Terminal, rows: &Range<usize>) -> Region {
@@ -175,8 +256,6 @@ fn number(row: usize) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use ngterm_ghostty_vt::{Format, FormatOptions, ScrollbackLimits};
-
     use super::super::{Kind, active, capture, capture_for, mark_default_cursor, repaint};
     use super::*;
     use crate::server::pane::SCROLLBACK_LIMITS;
@@ -370,6 +449,86 @@ mod tests {
                     assert_eq!(visible(&mut taken, false), visible(&mut alone, false), "{case}");
                 }
             });
+        }
+    }
+
+    /// A client at the bottom of its screen scrolls at each wrap, which fills the new row with the background of the pen.
+    /// The session did not, when it wrapped the line above its bottom row or at a new width.
+    #[test]
+    fn a_background_ends_where_the_session_ends_it() {
+        let line = format!("\x1b[44m{}\x1b[0m", "abcdefghij".repeat(5));
+        for below in 0..=20 {
+            let above_the_bottom = format!("{}\x1b[H\x1b[J{line}\r\n{}$ ", numbered(20), numbered(below));
+            let mut unfilled = terminal(GRID, above_the_bottom.as_bytes());
+            let mut resized = terminal(GridSize { cols: 60, ..GRID }, b"");
+            resized.vt_write(format!("{}{line}\r\n{}$ ", numbered(20), numbered(below)).as_bytes());
+            resized.resize(GRID.cols, GRID.rows, 0, 0).unwrap();
+            for (session, case) in [(&mut unfilled, "above the bottom"), (&mut resized, "resized")] {
+                let mut taken = terminal(GRID, &capture(session, Kind::Attach).unwrap());
+                let [shown, expected] = [&mut taken, session].map(|terminal| read(terminal, Format::Vt, false));
+                assert_eq!(shown, expected, "{case}, {below} below");
+            }
+            let at_the_bottom = format!("{}{line}\r\n{}$ ", numbered(20), numbered(below));
+            let mut filled = terminal(GRID, at_the_bottom.as_bytes());
+            let mut taken = terminal(GRID, &capture(&mut filled, Kind::Attach).unwrap());
+            assert_same_at_each_width(&mut filled, &mut taken, &format!("at the bottom, {below} below"));
+        }
+    }
+
+    /// The app's client gives a cluster the cells of its width, the server those of its codepoints. The rows of such a
+    /// line can end elsewhere on the client.
+    #[test]
+    fn a_client_with_clusters_gets_each_character_once() {
+        let letters = "abcdefghij".repeat(12);
+        for cluster in [
+            "\u{26a0}\u{fe0f}",
+            "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            "\u{1f1fa}\u{1f1f8}",
+            "\u{1f44d}\u{1f3fd}",
+        ] {
+            for line in [
+                format!("{cluster}{}", &letters[..69]),
+                format!("{}{cluster}{}", &letters[..38], &letters[..50]),
+                format!("{}{}", cluster.repeat(2), &letters[..110]),
+            ] {
+                for below in 0..=9 {
+                    let output = format!("{}{line}\r\n{}$ ", numbered(8), numbered(below));
+                    let mut session = terminal(GRID, output.as_bytes());
+                    let mut taken = terminal(GRID, b"");
+                    taken.set_mode_default(Mode::GRAPHEME_CLUSTER, true).unwrap();
+                    taken.vt_write(&capture(&mut session, Kind::Attach).unwrap());
+                    let [shown, expected] = [&mut taken, &mut session]
+                        .map(|terminal| read(terminal, Format::Plain, true).replace([' ', '\n'], ""));
+                    assert_eq!(shown, expected, "{line:?}, {below} below");
+                }
+            }
+        }
+    }
+
+    /// A step over skipped cells (a tab, a background) ends the wrap that is due at the right edge.
+    #[test]
+    fn a_step_at_the_edge_of_a_client_overwrites_no_character() {
+        let text = |terminal: &mut Terminal| read(terminal, Format::Plain, true).replace([' ', '\n'], "");
+        let letters = "abcdefghij".repeat(5);
+        let wide = "\u{26a0}\u{fe0f}".repeat(2);
+        for (line, clusters) in [
+            (format!("{letters}\ty"), false),
+            (format!("{letters}\x1b[44m\x1b[K\x1b[0m"), false),
+            (format!("{wide}{0}{0}\x1b[Cy{letters}", &letters[..38]), true),
+        ] {
+            for cols in GRID.cols..=60 {
+                let grid = GridSize { cols, ..GRID };
+                let output = format!("{line}\r\n{}$ ", numbered(9));
+                let mut session = terminal(GRID, output.as_bytes());
+                let mut taken = terminal(grid, b"");
+                taken.set_mode_default(Mode::GRAPHEME_CLUSTER, clusters).unwrap();
+                taken.vt_write(&capture_for(&mut session, Kind::Attach, grid).unwrap());
+                assert_eq!(text(&mut taken), text(&mut session), "{line:?}, {cols} columns");
+                if cols == 60 && !clusters {
+                    assert!(wraps(&taken).iter().all(|wraps| !wraps));
+                    assert!(read(&mut taken, Format::Plain, false).contains(&letters), "{line:?}");
+                }
+            }
         }
     }
 
