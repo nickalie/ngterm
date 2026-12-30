@@ -5,8 +5,8 @@ import UIKit
 /// it again, so it stays while the user types.
 ///
 /// It blinks only while typing goes to its terminal (the first responder of the key window, drawn focused, with no
-/// cover over it, in the scene that has the input) and the terminal has it blink. Reduce Motion keeps it on, and so does
-/// a palette of the app's own.
+/// cover over it, in the scene that has the input) and the terminal has it blink. Reduce Motion keeps it on, and so
+/// does a palette of the app's own.
 @preconcurrency
 @MainActor
 internal final class CursorBlink {
