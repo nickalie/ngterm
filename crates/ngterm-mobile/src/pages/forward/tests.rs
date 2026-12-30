@@ -189,14 +189,14 @@ fn a_printed_forward_shows_no_secret() {
 }
 
 #[tokio::test]
-async fn a_localhost_page_is_reached_on_both_loopback_addresses() {
+async fn a_page_at_a_name_under_localhost_is_reached_on_both_loopback_addresses() {
+    if std::net::TcpListener::bind(("::1", 0)).is_err() {
+        return; // this computer has no IPv6 loopback
+    }
     LocalSet::new()
         .run_until(async {
-            let served = Served::start_at("localhost").await;
+            let served = Served::start_at("app.localhost").await;
             let port = served.forward.plan.local_port;
-            if TcpStream::connect(("::1", port)).await.is_err() {
-                return; // this computer has no IPv6 loopback
-            }
             let mut stream = TcpStream::connect(("::1", port)).await.unwrap();
             stream.write_all(served.own().as_bytes()).await.unwrap();
             let mut far = served.far().await;
