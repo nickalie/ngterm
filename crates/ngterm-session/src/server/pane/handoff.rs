@@ -1176,6 +1176,7 @@ mod tests {
             (false, "$ \x1b[?1049h\x1b[2 qfile\x1b[1;4"),
             (false, "$ \x1b[?1049h\x1b[5 q\x1b[2;5r\x1b[7mfile\x1b]2;ti"),
             (false, "$ \x1b[?47h\x1b[2;5Hfile"),
+            (false, "$ \x1b[?1049h\x1b[1;77H\x1b[1mfile"),
             (false, "\x1b[5 q$ \x1b[?1049h\x1b[2 qfile"),
             (true, "\x1b[6 q$ \x1b[?1049h\x1b[0 qfile"),
             (true, "\x1b[2 q$ \x1b[?1049h\x1b[0 qfile"),
