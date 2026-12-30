@@ -194,19 +194,42 @@ fn text_system_input_reports_other_and_empty_input_reports_nothing(cx: &mut Test
     assert_eq!(keys, [ngterm_core::model::StatusKeystroke::Other]);
 }
 
+/// What the program of a pane asks for to get the releases of keys, and how its pane sends them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Keys {
+    /// As behind Windows' console host.
+    Records,
+    Kitty,
+    /// It gets no releases.
+    Legacy,
+}
+
 /// A pane that takes the keys of a Windows keyboard as records, as behind Windows' console host.
 fn windows_pane<'a>(cx: &'a mut TestAppContext, extra: &str) -> Fixture<'a> {
-    Fixture::with_pane(
-        cx,
-        TerminalSpec::default(),
-        "stty raw -echo; printf '\\033[?9001hready\\r\\n'; exec cat -v",
-        extra,
-        |config| PaneConfig {
+    pane_with(cx, Keys::Records, "", extra)
+}
+
+/// A pane whose program asks for `keys` and the DEC private modes `modes`, and shows each byte that it reads.
+fn pane_with<'a>(cx: &'a mut TestAppContext, keys: Keys, modes: &str, extra: &str) -> Fixture<'a> {
+    let asks = match keys {
+        Keys::Records => "\\033[?9001h",
+        Keys::Kitty => "\\033[>11u",
+        Keys::Legacy => "",
+    };
+    let script = format!("stty raw -echo; printf '{asks}{modes}ready\\r\\n'; exec cat -v");
+    let adapt: fn(PaneConfig) -> PaneConfig = match keys {
+        Keys::Records => |config| PaneConfig {
             legacy_keys: true,
             win32_input: true,
             ..config
         },
-    )
+        Keys::Kitty | Keys::Legacy => |config| PaneConfig {
+            legacy_keys: false,
+            win32_input: false,
+            ..config
+        },
+    };
+    Fixture::with_pane(cx, TerminalSpec::default(), &script, extra, adapt)
 }
 
 /// The letter `key` of a Windows keyboard, with Ctrl held or not.
@@ -495,4 +518,191 @@ fn a_sequence_that_ends_in_a_question_sends_only_the_release_of_a_key_that_the_p
     drive(&mut f, &X);
     let sent = [X_DOWN, X_UP, CTRL_A_DOWN, CTRL_A_DOWN, A_UP, X_DOWN, X_UP];
     assert_got(&mut f, &sent.concat());
+}
+
+/// The view gets the keyboard of the active window.
+fn focus(f: &mut Fixture<'_>) {
+    let view = f.view.clone();
+    f.cx.update(|window, cx| {
+        window.activate_window();
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    f.cx.run_until_parked();
+}
+
+/// Another part of the window gets the keyboard.
+fn leave(f: &mut Fixture<'_>) {
+    f.cx.update(Window::blur);
+    f.cx.run_until_parked();
+}
+
+const A: [(char, bool, bool); 2] = [('a', false, true), ('a', false, false)];
+/// The release of Ctrl+A with Ctrl down.
+const CTRL_A_UP: &str = "^[[65;30;1;0;8;1_";
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_windows_key_goes_up_once_when_the_view_loses_the_keyboard(cx: &mut TestAppContext) {
+    let [a_down, a_up] = A;
+    let leaves: [fn(&mut Fixture<'_>); 2] = [leave, |f| f.cx.deactivate_window()];
+    for (leave, readonly) in leaves.into_iter().zip([false, true]) {
+        let mut f = windows_pane(cx, "");
+        focus(&mut f);
+        drive(&mut f, &[a_down]);
+        f.shared().set_readonly(readonly);
+        leave(&mut f);
+        assert_got(&mut f, &[A_DOWN, A_UP].concat());
+        f.shared().set_readonly(false);
+        focus(&mut f);
+        drive(&mut f, &[a_up]);
+        drive(&mut f, &X);
+        assert_got(&mut f, &[A_DOWN, A_UP, X_DOWN, X_UP].concat());
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_windows_key_that_is_still_down_when_the_keyboard_is_back_goes_down_and_up_again(cx: &mut TestAppContext) {
+    let [a_down, a_up] = A;
+    let mut f = windows_pane(cx, "");
+    focus(&mut f);
+    drive(&mut f, &[a_down]);
+    leave(&mut f);
+    focus(&mut f);
+    repeat(&mut f, 'a', false);
+    drive(&mut f, &[a_up]);
+    drive(&mut f, &X);
+    assert_got(&mut f, &[A_DOWN, A_UP, A_DOWN, A_UP, X_DOWN, X_UP].concat());
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_goes_up_before_the_report_that_the_focus_left(cx: &mut TestAppContext) {
+    let [x_down, x_up] = X;
+    for (keys, down, up) in [
+        (Keys::Records, X_DOWN, X_UP),
+        (Keys::Kitty, "^[[120u", "^[[120;1:3u"),
+        (Keys::Legacy, "x", ""),
+    ] {
+        let mut f = pane_with(cx, keys, "\\033[?1004h", "");
+        focus(&mut f);
+        drive(&mut f, &[x_down]);
+        leave(&mut f);
+        focus(&mut f);
+        drive(&mut f, &[x_up, x_down, x_up]);
+        assert_got(&mut f, &["^[[I", down, up, "^[[O^[[I", down, up].concat());
+    }
+}
+
+/// Windows gives the release of a key no character while Alt is down.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_windows_key_with_alt_goes_up_with_no_character_when_the_view_loses_the_keyboard(cx: &mut TestAppContext) {
+    let mut f = windows_pane(cx, "");
+    focus(&mut f);
+    let mut stroke = windows_letter('x', false, false);
+    stroke.mods |= Mods::ALT;
+    let view = f.view.clone();
+    f.cx.update(|window, cx| view.update(cx, |view, cx| view.key_down(&stroke, window, cx)));
+    leave(&mut f);
+    assert_got(&mut f, "^[[88;45;120;1;2;1_^[[88;45;0;0;2;1_");
+}
+
+/// A key that gave a question back with its autorepeat is still down for the program.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_that_gave_a_question_back_goes_up_once_when_the_view_loses_the_keyboard(cx: &mut TestAppContext) {
+    let [x_down, x_up] = X;
+    for (keys, down, up) in [(Keys::Records, X_DOWN, X_UP), (Keys::Kitty, "^[[120u", "^[[120;1:3u")] {
+        let mut f = pane_with(cx, keys, "", "");
+        let handed_back = Rc::default();
+        let hold = holder(&f.shared(), &handed_back);
+        focus(&mut f);
+        drive(&mut f, &[x_down]);
+        hold();
+        repeat(&mut f, 'x', false);
+        assert_eq!(handed_back.get(), 1);
+        leave(&mut f);
+        focus(&mut f);
+        repeat(&mut f, 'x', false);
+        drive(&mut f, &[x_up, x_down, x_up]);
+        assert_got(&mut f, &[down, up, down, up].concat());
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_leader_held_as_the_view_loses_the_keyboard_goes_up_for_each_time_that_it_went_down(cx: &mut TestAppContext) {
+    let mut f = windows_pane(cx, "keybind = ctrl+a>c=copy_to_clipboard\n");
+    let [leader_down, leader_up] = LEADER;
+    let ctrl_a = [CTRL_A_DOWN, CTRL_A_UP].concat();
+    let mut sent = String::new();
+    // the program does not have the press yet, and the real release comes here or goes elsewhere
+    for released in [&[leader_up][..], &[]] {
+        focus(&mut f);
+        drive(&mut f, &[leader_down]);
+        leave(&mut f);
+        focus(&mut f);
+        drive(&mut f, released);
+        assert_got(&mut f, &sent);
+        drive(&mut f, &X);
+        sent = [&sent, &ctrl_a, X_DOWN, X_UP].concat();
+        assert_got(&mut f, &sent);
+    }
+
+    // the first autorepeat gives the program the leader, and the second waits
+    drive(&mut f, &[leader_down]);
+    repeat(&mut f, 'a', true);
+    repeat(&mut f, 'a', true);
+    leave(&mut f);
+    sent = [&sent, CTRL_A_DOWN, &ctrl_a].concat();
+    assert_got(&mut f, &sent);
+    focus(&mut f);
+    drive(&mut f, &[leader_up]);
+    drive(&mut f, &X);
+    assert_got(&mut f, &[&sent, X_DOWN, X_UP].concat());
+}
+
+/// Read-only mode drops the release of a key that did not go as a record, also when the view loses the keyboard later.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_released_in_read_only_mode_sends_no_late_release(cx: &mut TestAppContext) {
+    let [a_down, _] = A;
+    let mut f = pane_with(cx, Keys::Kitty, "", "");
+    focus(&mut f);
+    drive(&mut f, &[a_down]);
+    f.shared().set_readonly(true);
+    leave(&mut f);
+    f.shared().set_readonly(false);
+    focus(&mut f);
+    leave(&mut f);
+    focus(&mut f);
+    drive(&mut f, &X);
+    assert_got(&mut f, "^[[97u^[[120u^[[120;1:3u");
+}
+
+/// The real release of the first press went elsewhere, so the next one is for the next press.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_leader_pressed_after_the_keyboard_is_back_has_its_own_release(cx: &mut TestAppContext) {
+    let mut f = windows_pane(cx, "keybind = ctrl+a>c=copy_to_clipboard\n");
+    let [a_down, _] = A;
+    focus(&mut f);
+    drive(&mut f, &[a_down]);
+    leave(&mut f);
+    focus(&mut f);
+    drive(&mut f, &[LEADER, X].concat());
+    assert_got(&mut f, &[A_DOWN, A_UP, CTRL_A_DOWN, A_UP, X_DOWN, X_UP].concat());
+}
+
+/// Presses or releases the letter `key` of a Windows keyboard in the terminal that has the keyboard of `window`.
+pub(crate) fn windows_key(key: char, down: bool, window: &mut Window, cx: &mut App) {
+    let stroke = windows_letter(key, false, !down);
+    if down {
+        assert!(key_down(&stroke, window, cx));
+        return;
+    }
+    let (view, _) = focused(window).expect("a terminal has the keyboard");
+    view.update(cx, |view, cx| view.release(&stroke, cx)).unwrap();
 }

@@ -10,8 +10,6 @@
 //! keymap and ghostty's binds first ([`KeyInput::binds_event`], `ngterm_core::ghostty_config::binds::Keyboard`), and
 //! hands it to [`Pane::key`] when the binds let it through.
 
-use std::collections::HashSet;
-
 use bitflags::bitflags;
 use ngterm_core::attach_bridge::keys::frames;
 use ngterm_core::attach_bridge::text::TextChannel;
@@ -52,6 +50,9 @@ pub struct KeyInput<'a> {
     pub text: &'a str,
     /// The character the key types with no modifier, under the layout (the Kitty protocol's key code).
     pub unshifted: Option<char>,
+    /// What the frontend names the key by, the same for its press and its release; `None` for input that no key made.
+    /// The pane holds no key without a [`KeyInput::position`] ([`Pane::held_keys`]).
+    pub identity: Option<u32>,
     /// The key as Windows reported it, which its win32-input-mode record carries ([`PaneConfig::win32_input`]); `None`
     /// off Windows, and there for input that no key made, which goes as bytes ([`PaneConfig::native_win32_keys`]).
     ///
@@ -80,15 +81,35 @@ impl<'a> KeyInput<'a> {
                 .next()
                 .filter(|_| text.chars().count() == 1)
                 .map(|c| c.to_lowercase().next().unwrap_or(c)),
+            identity: None,
             win32: None,
         }
     }
 
-    /// Which key of a Windows keyboard this is, the same for its press and its release whatever the modifiers do in
-    /// between; `None` for any other input.
+    /// Which key this is, the same for its press and its release whatever the modifiers do in between; `None` for input
+    /// that no key made.
     #[must_use]
-    pub fn windows_position(&self) -> Option<(PhysicalKey, u8, bool)> {
-        self.win32.map(|native| (self.key, native.scan_code, native.extended))
+    pub fn position(&self) -> Option<KeyPosition> {
+        match self.win32 {
+            Some(native) => Some(KeyPosition::Windows(self.key, native.scan_code, native.extended)),
+            None => self.identity.map(KeyPosition::Other),
+        }
+    }
+
+    fn without_text(&self) -> KeyInput<'static> {
+        KeyInput {
+            action: self.action,
+            key: self.key,
+            mods: self.mods,
+            sides: self.sides,
+            macos_option_as_alt: self.macos_option_as_alt,
+            consumed: self.consumed,
+            composing: self.composing,
+            text: "",
+            unshifted: self.unshifted,
+            identity: self.identity,
+            win32: self.win32,
+        }
     }
 
     /// The event ghostty's binds look at (`binds::Keyboard::handle`).
@@ -146,13 +167,41 @@ impl<'a> KeyInput<'a> {
     }
 }
 
+/// A key of the keyboard ([`KeyInput::position`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeyPosition {
+    /// A key of a Windows keyboard: its scan code, and if it is an extended key.
+    Windows(PhysicalKey, u8, bool),
+    /// [`KeyInput::identity`].
+    Other(u32),
+    /// A key that goes as an origin's record and has no [`KeyInput::identity`] (a phone's).
+    Named(PhysicalKey),
+}
+
+/// A key that the program saw go down and did not see go up, as its last press or repeat was ([`Pane::held_keys`]).
+#[derive(Debug, Clone)]
+pub struct HeldKey {
+    position: KeyPosition,
+    input: KeyInput<'static>,
+    text: String,
+    /// The program holds it by a win32-input-mode record: only then its release follows as one.
+    record: bool,
+}
+
+impl HeldKey {
+    #[must_use]
+    pub fn input(&self) -> KeyInput<'_> {
+        KeyInput {
+            text: &self.text,
+            ..self.input
+        }
+    }
+}
+
 /// win32-input-mode.
 const WIN32_INPUT: vt::Mode = vt::Mode::dec(9001);
 /// The focus reports.
 const FOCUS_REPORTS: vt::Mode = vt::Mode::dec(1004);
-
-/// Which key of the keyboard a record is of, the same for its press and its release.
-type KeyPosition = (PhysicalKey, u8, bool);
 
 /// The virtual key and the extended flag of `key`'s `record`: what Windows reported, else the record's own.
 fn windows_key(key: &KeyInput<'_>, record: &[u8]) -> Option<(u8, bool)> {
@@ -167,9 +216,23 @@ fn windows_key(key: &KeyInput<'_>, record: &[u8]) -> Option<(u8, bool)> {
     Some((virtual_key, state & EXTENDED != 0))
 }
 
-fn told_as_sent(bytes: Vec<u8>) -> (Vec<u8>, bool) {
-    let sent = !bytes.is_empty();
-    (bytes, sent)
+/// What a key sends.
+struct Encoded {
+    bytes: Vec<u8>,
+    /// What [`Pane::key`] says of the key.
+    typed: bool,
+    /// The bytes are a win32-input-mode record.
+    record: bool,
+}
+
+impl Encoded {
+    fn bytes(bytes: Vec<u8>) -> Self {
+        Self {
+            typed: !bytes.is_empty(),
+            bytes,
+            record: false,
+        }
+    }
 }
 
 /// Whether a program that reads virtual terminal input would lose `key` to its record: the console host turns the
@@ -396,8 +459,8 @@ pub(crate) struct InputState {
     /// Where the keys go as records to the origin's attach client, which asked for them
     /// ([`ngterm_core::attach_bridge::Message::KeyRecords`]).
     origin_records: Option<TextChannel>,
-    /// The keys the program holds down by a record ([`InputState::position`]): only their releases follow as one.
-    recorded: HashSet<KeyPosition>,
+    /// The one record of the pressed keys, for each keyboard mode, in the order of their last press or repeat.
+    held: Vec<HeldKey>,
     mouse: vt::MouseEncoder,
     /// The buttons held, one bit per [`MouseButton`] (wheel steps never count).
     pressed: u16,
@@ -416,7 +479,7 @@ impl InputState {
             win32_input: config.win32_input,
             native_win32_keys: config.native_win32_keys,
             origin_records: None,
-            recorded: HashSet::new(),
+            held: Vec::new(),
             mouse: vt::MouseEncoder::new()?,
             pressed: 0,
             padding: Padding::default(),
@@ -430,20 +493,23 @@ impl InputState {
         self.origin_records = channel;
     }
 
-    /// Which key's press and release `key` is, where they can go as records; `None` for input that no key made.
-    fn position(&self, key: &KeyInput<'_>) -> Option<KeyPosition> {
+    /// Whether `key` can go as a record: a key that Windows reported, or one that an origin's record is made of.
+    fn takes_record(&self, key: &KeyInput<'_>) -> bool {
         let derived = self.origin_records.is_some() && !self.native_win32_keys && key.key != PhysicalKey::UNIDENTIFIED;
-        key.windows_position()
-            .or_else(|| derived.then_some((key.key, 0, false)))
+        key.win32.is_some() || derived
     }
 
-    /// The bytes `key` sends, and what [`Pane::key`] says of them: a win32-input-mode record while the console host asks
-    /// for them (mode 9001), or a record of the origin's channel.
-    fn encode_key(&mut self, terminal: &mut vt::Terminal, key: &KeyInput<'_>) -> Result<(Vec<u8>, bool), vt::Error> {
-        let position = self.position(key);
-        // a press starts the key again, also when its last release never came here
-        let held = key.action != KeyAction::Repeat && position.is_some_and(|position| self.recorded.remove(&position));
-        let records = self.asks_for_records(terminal);
+    /// [`KeyInput::position`]. A key that goes as an origin's record has one also if the frontend does not name it.
+    fn position(&self, key: &KeyInput<'_>) -> Option<KeyPosition> {
+        key.position()
+            .or_else(|| self.takes_record(key).then_some(KeyPosition::Named(key.key)))
+    }
+
+    /// What `key` sends: a win32-input-mode record while the console host asks for them (mode 9001), or a record of the
+    /// origin's channel, or the bytes of the other keyboard modes.
+    fn encode_key(&mut self, terminal: &mut vt::Terminal, key: &KeyInput<'_>) -> Result<Encoded, vt::Error> {
+        let held = self.holds_record(key);
+        let (records, takes_record) = (self.asks_for_records(terminal), self.takes_record(key));
         let mut encode = |key: &KeyInput<'_>, win32_input| {
             let options = vt::KeyOptions {
                 // else the library's records take each Option of an Apple device for AltGr
@@ -452,8 +518,8 @@ impl InputState {
             };
             self.keys.encode_with_options(terminal, &key.engine(), options)
         };
-        if !records || position.is_none() {
-            return encode(key, false).map(told_as_sent);
+        if !records || !takes_record {
+            return encode(key, false).map(Encoded::bytes);
         }
         let reported = key.as_on_windows();
         if key.action == KeyAction::Release {
@@ -469,19 +535,58 @@ impl InputState {
         // without a record, no single key typed the text (a dead key's accent before it)
         let native = windows_key(key, &record).filter(|_| record.starts_with(b"\x1b["));
         if native.is_none_or(|native| stays_legacy(&typed, native, &legacy)) {
-            return Ok(told_as_sent(legacy));
+            return Ok(Encoded::bytes(legacy));
         }
-        self.recorded.extend(position);
         Ok(self.record(record, !legacy.is_empty()))
     }
 
     /// `record` in the form that its reader takes. A viewer is told what the legacy bytes, which its key `typed` or not,
     /// would tell it: a release and a key that types nothing (a lock key, Print Screen) are no input of its user.
-    fn record(&self, record: Vec<u8>, typed: bool) -> (Vec<u8>, bool) {
-        match &self.origin_records {
-            Some(channel) => (frames(channel, &record).unwrap_or(record), typed),
-            None => told_as_sent(record),
+    fn record(&self, record: Vec<u8>, typed: bool) -> Encoded {
+        let typed = if self.origin_records.is_some() {
+            typed
+        } else {
+            !record.is_empty()
+        };
+        let framed = self
+            .origin_records
+            .as_ref()
+            .and_then(|channel| frames(channel, &record));
+        Encoded {
+            bytes: framed.unwrap_or(record),
+            typed,
+            record: true,
         }
+    }
+
+    /// Whether the program holds the key of `key` down by a record.
+    fn holds_record(&self, key: &KeyInput<'_>) -> bool {
+        let position = self.position(key);
+        self.held
+            .iter()
+            .any(|held| held.record && Some(held.position) == position)
+    }
+
+    /// Keeps the record of the pressed keys: `key` went to the program, with input for it or not (`sent`), as a
+    /// win32-input-mode `record` or as bytes.
+    fn track(&mut self, key: &KeyInput<'_>, sent: bool, record: bool) {
+        let repeat = key.action == KeyAction::Repeat;
+        let Some(position) = self.position(key).filter(|_| sent || !repeat) else {
+            return;
+        };
+        let index = self.held.iter().position(|held| held.position == position);
+        // a press starts the key again, also when its last release never came here
+        let before = index.map(|index| self.held.remove(index));
+        if key.action == KeyAction::Release || !sent {
+            return;
+        }
+        self.held.push(HeldKey {
+            position,
+            input: key.without_text(),
+            text: key.text.to_owned(),
+            // an autorepeat that goes as bytes keeps the key down
+            record: record || repeat && before.is_some_and(|held| held.record),
+        });
     }
 
     /// Whether the console host asks for key records.
@@ -566,24 +671,24 @@ impl Pane {
         self.key_held(lock(&self.shared().vt), input)
     }
 
-    /// Whether the program holds the key of `input` down: its press went as a record, and no release did yet. Always
-    /// `false` where the keys go as bytes.
+    /// Whether the program holds the key of `input` down by a win32-input-mode record: its press went as one, and no
+    /// release did yet. Always `false` where the keys go as bytes.
     #[must_use]
     pub fn holds_key(&self, input: &KeyInput<'_>) -> bool {
-        let vt = lock(&self.shared().vt);
-        vt.input
-            .position(input)
-            .is_some_and(|position| vt.input.recorded.contains(&position))
+        lock(&self.shared().vt).input.holds_record(input)
     }
 
-    /// Whether `a` and `b` are events of one key that goes to the program as records, which gets both its press and its
-    /// release, or none of them.
+    /// The keys that the program saw go down and did not see go up, in each keyboard mode, in the order of their last
+    /// press or repeat. A frontend that loses the keyboard sends their releases, as the real ones go elsewhere, and
+    /// then calls [`Pane::forget_keys`].
     #[must_use]
-    pub fn records_same_key(&self, a: &KeyInput<'_>, b: &KeyInput<'_>) -> bool {
-        let vt = lock(&self.shared().vt);
-        vt.input
-            .position(a)
-            .is_some_and(|position| vt.input.position(b) == Some(position))
+    pub fn held_keys(&self) -> Vec<HeldKey> {
+        lock(&self.shared().vt).input.held.clone()
+    }
+
+    /// No key is down for the program any more ([`Pane::held_keys`]).
+    pub fn forget_keys(&self) {
+        lock(&self.shared().vt).input.held.clear();
     }
 
     /// [`Pane::key`], only while the program's screen is still the one read at `generation`
@@ -609,10 +714,11 @@ impl Pane {
         let Vt {
             terminal, input: state, ..
         } = &mut *vt;
-        let (bytes, sent) = state.encode_key(terminal, input).map_err(PaneError::terminal)?;
-        self.queue(&bytes)?;
-        self.after_typing(vt, sent && !input.key.is_modifier(), input.key.name() == "escape");
-        Ok(sent)
+        let Encoded { bytes, typed, record } = state.encode_key(terminal, input).map_err(PaneError::terminal)?;
+        let sent = self.queue(&bytes)?;
+        state.track(input, sent, record);
+        self.after_typing(vt, typed && !input.key.is_modifier(), input.key.name() == "escape");
+        Ok(typed)
     }
 
     /// Type `text` as one press of an unidentified key carrying it, as upstream's `session.type` does
@@ -744,14 +850,13 @@ impl Pane {
     }
 
     /// The pane gained or lost keyboard focus: a program in focus-reporting mode (1004) gets `CSI I` / `CSI O`.
-    /// Whether a report was sent. A key held at the change goes up elsewhere: its release sends nothing here.
+    /// Whether a report was sent. The keys that are down stay so ([`Pane::held_keys`]).
     ///
     /// # Errors
     ///
     /// [`PaneError::Backpressure`] or [`PaneError::Closed`] from the input queue.
     pub fn focus(&self, focused: bool) -> Result<bool, PaneError> {
-        let mut vt = lock(&self.shared().vt);
-        vt.input.recorded.clear();
+        let vt = lock(&self.shared().vt);
         if !vt.terminal.mode(FOCUS_REPORTS) {
             return Ok(false);
         }
