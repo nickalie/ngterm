@@ -3,7 +3,7 @@
 app shows (`add_session`, `add_page`), reads what the viewer ran there (`calls`) and drives the presentation stream
 (`push`, `received`). A machine may also have ngterm installed beside it (`install_ngtermctl`), answering for another
 instance of the build under test, or run agterm-server instead of the Mac app (`AgtermWorld.agterm_server`), which
-serves a remote window's catalog stream (`catalog_received`). The app answers as agterm v0.47.2, or as an older release
+serves a remote window's catalog stream (`catalog_received`). The app answers as `fake_agterm.APP`, or as an older one
 a test names (`release`). A machine reached through a proxy (`AgtermWorld.agterm_mac(severable=True)`) can lose every
 ssh link at once (`sever`), as on a lost network."""
 

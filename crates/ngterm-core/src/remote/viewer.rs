@@ -905,22 +905,17 @@ impl Core {
             .is_some_and(|client| client.origin_speaks(kind))
     }
 
-    /// What the streams of `session` and of its group's root left out of their hello answers; nothing with no stream
-    /// client or no answer yet. The root's stream carries the group's page companions. Each terminal row has its own
-    /// names, and the stream of a page root asks for none.
+    /// What the stream of `session` or of its group's root lacks; nothing with no stream client or no answer yet.
     pub(crate) fn group_stream_lacks(&self, session: Uuid) -> super::peer::StreamLacks {
         let root = self
             .library()
             .store_for_session(session)
             .map_or(session, |store| store.group_root(session));
-        let lacks = |row: Uuid| {
-            let client = self.remote.viewer.clients.get(&row);
-            client.map(PresentationClient::lacks).unwrap_or_default()
-        };
-        let group = lacks(root);
+        let clients = &self.remote.viewer.clients;
+        let streams = [root, session].map(|row| clients.get(&row).map(PresentationClient::lacks).unwrap_or_default());
         super::peer::StreamLacks {
-            names: group.names || lacks(session).names,
-            ..group
+            companions: streams.iter().any(|lacks| lacks.companions),
+            names: streams.iter().any(|lacks| lacks.names),
         }
     }
 
