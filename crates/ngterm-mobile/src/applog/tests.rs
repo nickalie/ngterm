@@ -16,6 +16,7 @@ use super::{
 use crate::api::{EventSink, MachineState, MobileEvent};
 use crate::chat::{ChatBody, ChatEvent, ChatState};
 use crate::note;
+use crate::pages::{PageCommand, PageCookie, PageEnd, PageLoad, PageScript, PageSessionState, PageSetup, RemotePage};
 use crate::pairing::PairingStep;
 use crate::pane::{ClipboardPart, PaneClipboard, PaneEnd, PaneRef, PaneRole};
 use crate::presentation::{
@@ -440,7 +441,71 @@ fn private_events() -> Vec<MobileEvent> {
     events.extend(pane_events());
     events.extend(pane_state_events());
     events.extend(phone_events());
+    events.extend(page_events());
     events
+}
+
+fn page_events() -> Vec<MobileEvent> {
+    let page = RemotePage {
+        id: "page-1".to_owned(),
+        machine_id: machine_id(),
+        session_id: session_id(),
+        pane_id: None,
+        is_session: false,
+        name: private(),
+        title: Some(private()),
+        navigation: true,
+        can_go_back: false,
+        can_go_forward: false,
+        load: PageLoad::Failed { reason: private() },
+        content_shown: false,
+        hidden: false,
+        wants_files: false,
+        searchable: false,
+        background: private(),
+    };
+    let cookie = PageCookie {
+        host: private(),
+        name: private(),
+        value: private(),
+    };
+    let script = PageScript {
+        source: private(),
+        world: None,
+        at_end: false,
+        all_frames: false,
+    };
+    let setup = PageSetup {
+        javascript: true,
+        scheme: "ngterm-page".to_owned(),
+        handlers: Vec::new(),
+        scripts: vec![script],
+        renderer_world: private(),
+        content_rules: Some(private()),
+        cookie: Some(cookie),
+    };
+    vec![
+        MobileEvent::PageOpened {
+            page: page.clone(),
+            setup,
+        },
+        MobileEvent::PageChanged { page },
+        MobileEvent::PageCommand {
+            page_id: "page-1".to_owned(),
+            command: PageCommand::Load { address: private() },
+        },
+        MobileEvent::PageClosed {
+            machine_id: machine_id(),
+            session_id: session_id(),
+            page_id: "page-1".to_owned(),
+            end: PageEnd::TakenBack,
+        },
+        MobileEvent::PageSession {
+            machine_id: machine_id(),
+            session_id: session_id(),
+            state: PageSessionState::Failed { reason: private() },
+        },
+    ]
 }
 
 fn phone_events() -> Vec<MobileEvent> {
@@ -732,6 +797,9 @@ fn every_event_reaches_the_app_and_the_log_keeps_its_kind_without_its_payload() 
         "I stream: ask dismissed session=S1",
         "I stream: pick opened session=S1",
         "I stream: pick dismissed session=S1",
+        "I page: page opened page=page-1 session=S1 javascript=true bridged=false forwarded=true",
+        "I page: page closed end=taken-back page=page-1 session=S1",
+        "I page: page session state=failed session=S1",
         "I pane: attached session=S1 pane=P1",
         "I pane: role role=none covered=false session=S1 pane=P1",
         "W pane: ended end=gone session=S1 pane=P1",
@@ -746,7 +814,7 @@ fn every_event_reaches_the_app_and_the_log_keeps_its_kind_without_its_payload() 
     }
     assert_eq!(
         lines(&text).len(),
-        31,
+        34,
         "a title, a name, a context and a progress write nothing:\n{text}"
     );
     captured.assert_clean();

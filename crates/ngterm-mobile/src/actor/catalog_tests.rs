@@ -19,13 +19,14 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use super::Command;
 use super::pane_tests::SIZE;
 use super::presentation_tests::{Actor, local, settle};
+use super::{Command, PageAsk};
 use crate::api::{MobileError, MobileEvent};
 use crate::catalog::CatalogState;
 use crate::catalog::operations::unknown_outcome;
 use crate::catalog::tests::{EPOCH, ended, id, page, scratched, snapshot, terminal, versions, workspace};
+use crate::pages::PageSessionState;
 use crate::presentation::RemoteLayout;
 use crate::sessions::RemoteSession;
 use crate::transport::fake::{Opened, Script};
@@ -1035,6 +1036,37 @@ fn a_page_row_and_an_ended_row_are_never_attached() {
             })
         );
         assert!(opened(&actor).await.is_empty());
+    });
+}
+
+#[test]
+fn a_page_session_the_catalog_drops_before_its_page_came_says_so() {
+    local(async {
+        let actor = Actor::start();
+        let peer = following(&actor).await;
+        actor.post(Command::Page(PageAsk::OpenSession {
+            machine_id: "m1".to_owned(),
+            session_id: uuid_string(id(4)),
+        }));
+        settle().await;
+        actor.sink.take();
+        let removed = CatalogFrame::Delta {
+            epoch: EPOCH.to_owned(),
+            rev: 5,
+            change: CatalogChange::SessionRemoved(id(4)),
+        };
+        send(&peer, &removed).await;
+        let events = actor.sink.take();
+        let failed = events.iter().find_map(|event| match event {
+            MobileEvent::PageSession {
+                session_id,
+                state: PageSessionState::Failed { reason },
+                ..
+            } => Some((session_id.clone(), reason.clone())),
+            _ => None,
+        });
+        let reason = "the machine does not have this page any more".to_owned();
+        assert_eq!(failed, Some((uuid_string(id(4)), reason)));
     });
 }
 

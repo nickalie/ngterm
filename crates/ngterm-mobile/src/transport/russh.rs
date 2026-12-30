@@ -63,7 +63,7 @@ use std::time::Duration;
 
 use ::russh::client::{self, AuthResult, Handle, Msg};
 use ::russh::keys::{HashAlg, PrivateKeyWithHashAlg};
-use ::russh::{ChannelMsg, Disconnect, Sig};
+use ::russh::{ChannelMsg, ChannelOpenFailure, Disconnect, Sig};
 
 use ngterm_core::remote::connect_timeout::{DEFAULT_SECONDS, MAX_SECONDS};
 use ngterm_term::GridSize;
@@ -930,9 +930,10 @@ async fn authenticate(
 /// kind its own line gives.
 fn failure_class(error: &TransportError) -> &'static str {
     let reason = match error {
-        TransportError::Unreachable(reason) | TransportError::Refused(reason) | TransportError::Rejected(reason) => {
-            reason
-        }
+        TransportError::Unreachable(reason)
+        | TransportError::Refused(reason)
+        | TransportError::Rejected(reason)
+        | TransportError::Prohibited(reason) => reason,
         TransportError::NoRoute(_) => return "no-route",
         TransportError::Closed => return "closed",
     };
@@ -960,6 +961,10 @@ const NAME_NOT_FOUND: &str = "the machine's name was not found";
 const CLOSED_BY_MACHINE: &str = "the machine closed the connection";
 const NO_COMMON_SECURITY: &str = "the machine's ssh server and this app have no security method in common";
 const FAILED: &str = "the connection to the machine failed";
+/// Why a forward did not open: the options of the phone's key, or the server's own, forbid it.
+const FORWARD_PROHIBITED: &str = "the machine does not let this phone open the page's address";
+/// Why a forward did not open: nothing answers at the page's address there.
+const FORWARD_REFUSED: &str = "nothing answers at the page's address on the machine";
 /// The reason of a channel that a live connection did not open.
 const NOT_TAKEN: &str = "the machine did not take the request";
 
@@ -1028,6 +1033,26 @@ pub struct RusshConnection {
     learned: std::cell::Cell<Learned>,
 }
 
+impl RusshConnection {
+    /// Joins an open channel to one that the core holds, starting with the messages of `early`.
+    fn bridge(&self, channel: ::russh::Channel<Msg>, early: VecDeque<ChannelMsg>) -> Channel {
+        let (core, peer) = Channel::pair();
+        let ChannelPeer {
+            output, input, backlog, ..
+        } = peer;
+        let (read, write) = channel.split();
+        let write = Rc::new(write);
+        let (closing, closed) = oneshot::channel();
+        let ending = Ending {
+            closed,
+            connection: Arc::clone(&self.closed),
+        };
+        tokio::task::spawn_local(copy_output(read, early, output.clone(), Rc::clone(&write), ending));
+        tokio::task::spawn_local(copy_input(write, input, backlog, output, closing));
+        core
+    }
+}
+
 impl Connection for RusshConnection {
     fn learned(&self) -> Learned {
         self.learned.get()
@@ -1056,20 +1081,16 @@ impl Connection for RusshConnection {
         channel.exec(true, command).await.map_err(|_| TransportError::Closed)?;
         replied(channel, &mut early, "the machine refused to run the command").await?;
         let channel = opening.0.take().ok_or(TransportError::Closed)?;
-        let (core, peer) = Channel::pair();
-        let ChannelPeer {
-            output, input, backlog, ..
-        } = peer;
-        let (read, write) = channel.split();
-        let write = Rc::new(write);
-        let (closing, closed) = oneshot::channel();
-        let ending = Ending {
-            closed,
-            connection: Arc::clone(&self.closed),
-        };
-        tokio::task::spawn_local(copy_output(read, early, output.clone(), Rc::clone(&write), ending));
-        tokio::task::spawn_local(copy_input(write, input, backlog, output, closing));
-        Ok(core)
+        Ok(self.bridge(channel, early))
+    }
+
+    async fn forward(&self, host: &str, port: u16) -> Result<Channel, TransportError> {
+        let handle = self.handle.borrow().clone().ok_or(TransportError::Closed)?;
+        let (opened, open) = oneshot::channel();
+        tokio::task::spawn_local(open_forward(handle, host.to_owned(), port, opened));
+        let mut opening = open.await.map_err(|_| TransportError::Closed)??;
+        let channel = opening.0.take().ok_or(TransportError::Closed)?;
+        Ok(self.bridge(channel, VecDeque::new()))
     }
 
     fn close(&self) {
@@ -1099,6 +1120,26 @@ async fn open_session(handle: Rc<Handle<Client>>, opened: oneshot::Sender<Result
         }
     });
     // A failed send drops the `Opening`, which closes the channel.
+    let _ = opened.send(result.map(|channel| Opening(Some(channel))));
+}
+
+/// [`open_session`] for a forward to `port` of `host`.
+async fn open_forward(
+    handle: Rc<Handle<Client>>,
+    host: String,
+    port: u16,
+    opened: oneshot::Sender<Result<Opening, TransportError>>,
+) {
+    let result = handle
+        .channel_open_direct_tcpip(host, port.into(), "127.0.0.1", 0)
+        .await
+        .map_err(|error| match error {
+            _ if handle.is_closed() => TransportError::Closed,
+            ::russh::Error::ChannelOpenFailure(ChannelOpenFailure::AdministrativelyProhibited) => {
+                TransportError::Prohibited(FORWARD_PROHIBITED.to_owned())
+            }
+            _ => TransportError::Rejected(FORWARD_REFUSED.to_owned()),
+        });
     let _ = opened.send(result.map(|channel| Opening(Some(channel))));
 }
 

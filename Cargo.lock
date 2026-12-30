@@ -5636,6 +5636,7 @@ dependencies = [
  "tracing",
  "unicode-segmentation",
  "uniffi",
+ "url",
  "uuid",
  "zeroize",
 ]

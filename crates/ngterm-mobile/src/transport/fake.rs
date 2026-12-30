@@ -90,6 +90,12 @@ struct State {
     closed: Vec<String>,
     execs: Vec<Exec>,
     opened: VecDeque<Opened>,
+    /// Where forwards were opened to, in order.
+    forwards: Vec<(String, u16)>,
+    /// What each forward to come answers in turn; one without an answer opens.
+    forward_answers: VecDeque<TransportError>,
+    /// The far ends of the forwards opened, oldest first.
+    forwarded: VecDeque<ChannelPeer>,
     /// Every connection made, by its number, until it is closed or lost.
     links: HashMap<u64, Link>,
     last_link: u64,
@@ -296,6 +302,23 @@ impl FakeTransport {
         self.lock().pins.clone()
     }
 
+    /// Fails the forwards to come with `failures` in turn; the ones after them open.
+    pub fn fail_forwards(&self, failures: impl IntoIterator<Item = TransportError>) {
+        self.lock().forward_answers.extend(failures);
+    }
+
+    /// Where the forwards so far went, refused ones included.
+    #[must_use]
+    pub fn forwards(&self) -> Vec<(String, u16)> {
+        self.lock().forwards.clone()
+    }
+
+    /// The far ends of the forwards opened since the last call, oldest first.
+    #[must_use]
+    pub fn take_forwarded(&self) -> Vec<ChannelPeer> {
+        self.lock().forwarded.drain(..).collect()
+    }
+
     /// The unscripted channels opened since the last call, oldest first.
     #[must_use]
     pub fn take_opened(&self) -> Vec<Opened> {
@@ -392,6 +415,28 @@ pub struct FakeConnection {
     learned: std::cell::Cell<Learned>,
 }
 
+impl FakeConnection {
+    fn forwarded(&self, host: &str, port: u16) -> Result<Channel, TransportError> {
+        let mut state = lock(&self.state);
+        if !state.links.contains_key(&self.id) {
+            return Err(TransportError::Closed);
+        }
+        state.forwards.push((host.to_owned(), port));
+        if let Some(failure) = state.forward_answers.pop_front() {
+            return Err(failure);
+        }
+        let (channel, peer) = Channel::pair();
+        if let Some(link) = state.links.get_mut(&self.id) {
+            link.channels.push(OpenChannel {
+                output: peer.output.downgrade(),
+                refused: Arc::clone(&peer.refused),
+            });
+        }
+        state.forwarded.push_back(peer);
+        Ok(channel)
+    }
+}
+
 impl Connection for FakeConnection {
     fn learned(&self) -> Learned {
         self.learned.get()
@@ -446,6 +491,10 @@ impl Connection for FakeConnection {
         }
         peer.end(script.end).await;
         Ok(channel)
+    }
+
+    fn forward(&self, host: &str, port: u16) -> impl Future<Output = Result<Channel, TransportError>> {
+        std::future::ready(self.forwarded(host, port))
     }
 
     fn close(&self) {

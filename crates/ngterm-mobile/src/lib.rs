@@ -56,6 +56,7 @@ pub mod applog;
 pub mod catalog;
 pub mod chat;
 pub mod keys;
+pub mod pages;
 pub mod pairing;
 pub mod pane;
 pub mod peer;
