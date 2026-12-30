@@ -113,7 +113,9 @@ a program sets (OSC 4/10/11/12) win, as on desktop.
 > Terminal turns this off, and a machine that sends none keeps the palette above.
 
 - They are defaults, set on each fresh terminal and at each change. What a program sets wins, and its reset goes back
-  to them. A change on the machine shows at once and keeps the screen.
+  to them. The one exception is Ghostty's: a blink set alone (DEC mode 12, with no DECSCUSR) lasts until the machine's
+  cursor changes. A change on the machine shows at once and keeps the screen. A pane that shows its chat gets the look
+  too, for its programs that ask.
 - A color that the machine leaves out is Ghostty's. A cursor with no color takes the color of the text under it.
 - The machine sends no selection color. It is the ground moved toward the text: a quarter of the way, or less (down
   to a tenth) until the text is 4.5:1 on it. The selection's handles take the cursor's color, moved until it is 3:1 on
