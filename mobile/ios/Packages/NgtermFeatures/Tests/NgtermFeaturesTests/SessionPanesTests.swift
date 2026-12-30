@@ -1,5 +1,7 @@
 import NgtermCore
 import NgtermCoreFakes
+import NgtermDesign
+import NgtermTerminal
 import Testing
 
 @testable import NgtermFeatures
@@ -29,6 +31,32 @@ internal struct SessionPanesTests {
         #expect(shows() == 1)
         #expect(world.core.shownPanes == [SessionWorld.pane("P1")])
         #expect(panes.failures.isEmpty)
+    }
+
+    @Test("a pane with no view on it has the look of its machine, and the app's own without one")
+    internal func looksWithNoView() async throws {
+        defer { world.remove() }
+        try await world.attach()
+        await world.stream(SessionWorld.split("vertical"))
+        panes.themed(.copper, isDark: true)
+        await world.show("P1")
+        let pane = try #require(panes.shown[SessionWorld.pane("P1")]?.client as? FakePane)
+        #expect(pane.colors == [TerminalPalette.copper.paneColors])
+        #expect(pane.colorSchemes == [.dark])
+
+        let light = FakeHostLook.light
+        await world.emit(.sessionLook(machineId: "m1", sessionId: "s1", look: light))
+        #expect(pane.colors.last == TerminalPalette.host(light).paneColors)
+        #expect(pane.cursors.last == FakePaneCursor(style: "bar", blinks: true))
+        #expect(pane.colorSchemes.last == .light)
+        panes.themed(.ghostty, isDark: true)
+        #expect(pane.colorSchemes.last == .light, "the side of the machine's ground, not the app's")
+
+        await world.emit(.sessionLook(machineId: "m1", sessionId: "s1", look: nil))
+        #expect(pane.colors.last == TerminalPalette.ghostty.paneColors)
+        #expect(pane.colorSchemes.last == .dark)
+        panes.themed(.ghostty, isDark: false)
+        #expect(pane.colorSchemes.last == .light, "a pinned palette, and the app turned")
     }
 
     @Test("a pane the last listing doesn't know (a split since) is shown after a fresh listing")
