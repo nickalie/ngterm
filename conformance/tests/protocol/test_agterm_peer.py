@@ -557,6 +557,25 @@ def test_a_remote_window_onto_an_agterm_server_mirrors_it_through_agtermctl_and_
     assert server.session(build["id"])["name"] == "renamed-here"
 
 
+def test_a_page_companion_in_a_remote_window_onto_an_agterm_server_loads_through_agtermctl(
+    viewer, server, remote_window
+):
+    server.remove_all()
+    build = server.add_session("site")
+    page = server.add_page("board", parent=build)
+    window = remote_window("agterm:server")
+
+    def loaded():
+        row = find_session(_window_tree(viewer, window), page["id"])
+        pages = [(shown.get("state"), shown.get("title")) for shown in row.get("htmlOverlays", [])]
+        assert pages == [("loaded", server.page_title("board"))], pages
+        return row
+
+    assert wait_until(loaded, timeout=CONNECT).get("parent") == build["id"]
+    attach = ["session", "overlay", "page-attach", "--target", page["id"]]
+    assert any(call["argv"][:5] == attach for call in server.calls("agtermctl")), server.calls("agtermctl")
+
+
 def test_a_remote_window_onto_an_agterm_mac_app_is_refused_in_upstreams_words(viewer, fresh, remote_window):
     fresh.release(AGTERM_VERSION)
     window = remote_window("agterm:studio")

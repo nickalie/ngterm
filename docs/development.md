@@ -2145,10 +2145,10 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   goes on that app's part as `restore` in `live tree HOST --json`; outside Live sessions mode the text form, the picker
   and the phone apps add a line saying why nothing is listed and what to change on that Mac.
 - A remote window reaches an agterm-server or the agterm app only through the pin (`window.remote.open agterm:HOST`,
-  `crates/ngterm-core/src/remote/catalog/`): its `version` probe, catalog stream and row actions run `agtermctl`, every
-  endpoint of its catalog is stamped `agterm`, so each pane attaches through its zmx and each row's stream reaches
-  `agtermctl zmx present`. `--origin-window` names the window of an app with more than one; an app that serves none
-  (before v0.43.0) is refused in upstream's own words. Toward an agterm origin a viewer that shows
+  `crates/ngterm-core/src/remote/catalog/`): its `version` probe, catalog stream, row actions and the commands of its
+  pages run `agtermctl`, every endpoint of its catalog is stamped `agterm`, so each pane attaches through its zmx and
+  each row's stream reaches `agtermctl zmx present`. `--origin-window` names the window of an app with more than one; an
+  app that serves none (before v0.43.0) is refused in upstream's own words. Toward an agterm origin a viewer that shows
   pages also lists `page.forward`, agterm's name for the loopback forward, and shows a `forwarded` page through
   `remote/page_tunnel.rs`.
 - ssh's `ConnectTimeout` (`crates/ngterm-core/src/remote/connect_timeout.rs`): 10 s, or what `remotes.conf` sets, which
@@ -2175,11 +2175,11 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   a check that runs, 5 s at most. `ngterm-headless` runs none, as it has no pickers and refuses `remote.list`.
 - What agterm lacks (`peer::Capabilities`): the agent chat view (the mobile core refuses its calls), the Kitty clipboard
   bridge (no `attachBridge`). The stream of an older agterm lacks more (`peer::StreamLacks`): the page companions opened
-  later before v0.44.0, and the renames (the `name` kind) before v0.47.0. The title bar
-  shows an `agterm`
-  badge beside the host, with that list as its tooltip; `live tree HOST` prints it as a header; the mobile core gives
-  each listed session its `peer` and `peer_capabilities` the apps' line. What only an older agterm lacks shows in the
-  tooltip alone, as a listing opens no stream.
+  later before v0.44.0, and the renames (the `name` kind) before v0.47.0. A remote window gets its page companions from
+  the catalog, so the note of its rows does not name them. The title bar shows an `agterm` badge beside the host, with
+  that list as its tooltip; `live tree HOST` prints it as a header; the mobile core gives each listed session its `peer`
+  and `peer_capabilities` the apps' line. What only an older agterm lacks shows in the tooltip alone, as a listing opens
+  no stream.
 - agterm sends the manual name of a session (`name`), empty for none, and only to a viewer that lists the kind. This
   build adds `automaticName` for a session with none, as a pane ignores a working directory that another host reports,
   and sends the name that it shows to a viewer that does not list the kind (an older ngterm, a phone). Thus the phones

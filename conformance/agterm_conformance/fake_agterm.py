@@ -27,10 +27,10 @@ fake, built from upstream's own sources and fixtures, never from this build's co
 - `agtermctl window list --json`: the Mac app's windows;
 - on an agterm-server, and on a Mac app since v0.43.0, `agtermctl catalog subscribe`: the catalog stream
   (`CatalogFrames.swift`, `CatalogHub.swift`): the viewer's hello first, answered by hello with the epoch and versions
-  and the snapshot of the live sessions (a Mac app's, those of the one window that the hello names, as no viewer here
-  asks for all of them), then pings, acks and the deltas the app makes; `session rename --target ID --op-id OP --epoch E
-  -- NAME` renames the session, sends its `session.changed` delta at the next revision and answers with the operation's
-  receipt;
+  and the snapshot of the live sessions, and of the pages for a hello with `pageRows` (a Mac app's, those of the one
+  window that the hello names, as no viewer here asks for all of them), then pings, acks and the deltas the app makes;
+  `session rename --target ID --op-id OP --epoch E -- NAME` renames the session, sends its `session.changed`
+  delta at the next revision and answers with the operation's receipt;
 - `zmx attach DAEMON COMMAND...`: attaches a live daemon, else creates it running COMMAND, as zmx does, under the
   explicit leadership of agterm's zmx (`scripts/zmx-patches/0001-explicit-leadership.patch`, `ZmxLead.swift`). The
   app's own window is attached to every daemon it lists and leads it, idle until it is used (`use_window`), so a
@@ -423,7 +423,8 @@ def _pane_identity(daemon: str) -> str:
 
 
 def _catalog_fields(session) -> dict:
-    """`CatalogSessionFields` of a live session: its resolved name, its manual one, its primary pane and its split."""
+    """`CatalogSessionFields` of a live session: its resolved name, its manual one, its parent, its primary pane and its
+    split."""
     layout = _layout(session)
     split = {key: layout[key] for key in ("primary", "shown", "axis") if key in layout}
     return {
@@ -431,9 +432,14 @@ def _catalog_fields(session) -> dict:
         "name": session["name"],
         "customName": manual_name(session),
         "cwd": session["cwd"],
+        **_parent(session),
         **split,
         "lifecycle": "live",
     }
+
+
+def _parent(row) -> dict:
+    return {"parent": row["parent"]} if "parent" in row else {}
 
 
 def _catalog_session(state, session) -> dict:
@@ -444,10 +450,35 @@ def _catalog_session(state, session) -> dict:
     return {**_catalog_fields(session), "panes": panes}
 
 
-def catalog_snapshot(state, window: str | None = None) -> dict:
+def _catalog_page(state, page) -> dict:
+    """A page's row (`CatalogProjection.session`): it has no pane, and its own id is its primary."""
+    return {
+        "id": page["id"],
+        "name": page["name"],
+        "customName": "",
+        "cwd": page["cwd"],
+        **_parent(page),
+        "primary": page["id"],
+        "shown": False,
+        "lifecycle": "live",
+        "page": {"kind": "file", "identity": Path(page["file"]).name, "endpoint": _endpoint(state)},
+        "panes": [],
+    }
+
+
+def catalog_snapshot(state, window: str | None = None, page_rows: bool = False) -> dict:
     """`CatalogSnapshot` of the live sessions, `window`'s when given (then its id is the catalog's, `OriginCatalog`), in
-    the app's one workspace; no page rows, which a viewer that asks for none is not sent."""
+    the app's one workspace. The pages follow only for a viewer with `page_rows`; for another one a companion of a page
+    is top-level (`CatalogHub.withoutPageRows`)."""
     sessions = [_catalog_session(state, s) for s in _live_sessions(state) if window in (None, s["windowID"])]
+    pages = [_catalog_page(state, p) for p in state.get("pages", []) if window in (None, p["windowID"])]
+    if page_rows:
+        sessions += pages
+    else:
+        hidden = {page["id"] for page in pages}
+        for session in sessions:
+            if session.get("parent") in hidden:
+                del session["parent"]
     workspace = {"id": state["workspace"]["id"], "name": state["workspace"]["name"], "sessions": sessions}
     return {
         "epoch": state["epoch"],
@@ -529,7 +560,8 @@ def catalog_subscribe(machine: Machine) -> int:
                         break
                 send({"kind": "hello", "hello": {"version": CATALOG_VERSION, "epoch": state["epoch"],
                                                  "versions": _versions(state)}})
-                send({"kind": "snapshot", "snapshot": catalog_snapshot(state, window)})
+                page_rows = frame["hello"].get("pageRows") is True
+                send({"kind": "snapshot", "snapshot": catalog_snapshot(state, window, page_rows)})
                 greeted.set()
             elif kind == "ping":
                 send({"kind": "ack"})

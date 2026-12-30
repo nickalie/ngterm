@@ -389,6 +389,28 @@ def test_the_catalog_gives_a_manual_name_only_to_a_session_that_a_person_named(t
         assert (delta["name"], delta["customName"]) == shown
 
 
+def test_the_catalog_gives_the_pages_only_to_a_viewer_that_asks_for_them(tmp_path):
+    directory, parent, page, file = _paged(tmp_path)
+    state = json.loads((directory / "state.json").read_text())
+    top = {**page, "id": str(uuid.uuid4()).upper()}
+    del top["parent"]
+    state["sessions"][0].update(windowID="W", parent=top["id"])
+    pages = [{**p, "windowID": window} for p, window in ((page, "W"), (top, "W"), (top, "V"))]
+    state.update(epoch="E", catalogID="C", pages=pages)
+    fake_agterm.save_state(directory, state)
+
+    def rows(**hello):
+        return _subscribed(directory, window="W", **hello)[1]["snapshot"]["workspaces"][0]["sessions"]
+
+    session, companion, root = rows(pageRows=True)
+    assert [row.get("parent") for row in (session, companion, root)] == [top["id"], parent["id"], None]
+    assert (companion["id"], companion["primary"], companion["panes"]) == (page["id"], page["id"], [])
+    assert companion["page"] == {"kind": "file", "identity": file.name, "endpoint": session["panes"][0]["endpoint"]}
+    # a companion of a page that the viewer is not sent shows top-level
+    (alone,) = rows()
+    assert (alone["id"], "parent" in alone) == (parent["id"], False)
+
+
 def test_a_mac_app_refuses_a_catalog_of_no_window_it_has_and_an_agterm_server_serves_its_one(tmp_path):
     directory = _machine(tmp_path, [], [])
     state = {**json.loads((directory / "state.json").read_text()), "epoch": "E", "catalogID": "C"}

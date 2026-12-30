@@ -18,7 +18,7 @@ use crate::error::ControlError;
 use crate::model::AppStore;
 use crate::pane_env::uuid_string;
 use crate::remote::frames;
-use crate::remote::peer::RemotePeer;
+use crate::remote::peer::window_peer;
 use crate::remote::ssh;
 use crate::remote::tree::tree_deadline;
 use crate::remote::viewer::{Answer, run_off_thread, take_answer};
@@ -198,7 +198,7 @@ impl Core {
         let unanswered = format!("{host} did not answer for page {id}");
         let Ok(argv) = ssh::control_command(
             host,
-            RemotePeer::Ngterm,
+            window_peer(host),
             &["session", "overlay", "result", "--page", &id],
         ) else {
             return Dispatched::done(Err(ControlError::rejected(format!("{host} cannot be addressed"))));
