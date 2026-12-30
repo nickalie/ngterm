@@ -442,7 +442,7 @@ fn run<T: Transport>(state: &Rc<State<T>>, id: Uuid, effect: Effect) {
             let state = Rc::clone(state);
             tokio::task::spawn_local(async move {
                 let built = off_actor(&state, id, move |read| {
-                    renderer::build_replica_page(&path, content, document_page::page, read)
+                    renderer::build_replica_page(&path, content, document_page(cfg!(target_os = "android")), read)
                 })
                 .await;
                 with_page(&state, id, |page| page.built(load, built));
@@ -1089,6 +1089,16 @@ fn wait_for_forward<T: Transport>(
         commands: Vec::new(),
         task: task.abort_handle(),
     });
+}
+
+/// What makes a file's bytes a page. Android's web view is a Chromium engine, whose link hints pass the page's policy
+/// and the app's own checks.
+pub(super) fn document_page(chromium: bool) -> fn(Vec<u8>) -> Option<String> {
+    if chromium {
+        document_page::chromium_page
+    } else {
+        document_page::page
+    }
 }
 
 /// Opens the forward to loopback page `address` of `machine_id`. A machine whose options for the phone's key forbid it
