@@ -14,6 +14,7 @@
 //! - [`live_reset`]: `live.reset`, its marker at quit and its consumption at the next launch.
 //! - [`listing`]: the listings that commands and timers wait for, off the main loop;
 //! - [`main_loop_host`]: the installed host, whose main-loop listings no stalled server holds past a restart's reply.
+//! - [`pin`]: the ids that a command which waits for a listing keeps for what it named;
 //! - [`scratch`]: the server's scratch as a live session of its own, its seed and its end.
 
 mod claims;
@@ -24,6 +25,7 @@ mod lead_saves;
 pub(crate) mod listing;
 mod live_reset;
 pub(crate) mod main_loop_host;
+pub(crate) mod pin;
 mod scratch;
 
 use std::cell::RefCell;

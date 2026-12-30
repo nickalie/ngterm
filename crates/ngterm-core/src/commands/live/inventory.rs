@@ -179,21 +179,48 @@ fn prune_report(outcomes: &[(&String, KillOutcome)]) -> String {
 
 /// `live.kill`: destroys one pane's daemon, then drives the transition the pane's own exit would have. Resolution runs
 /// against the inventory, so it reaches closed and unindexed claims no window shows; nothing about it falls back to
-/// what is in front of the user, so `active` is refused for both selectors. The listing runs off the main loop; the
-/// claims it is joined with are read right before the kill.
+/// what is in front of the user, so `active` is refused for both selectors. The listing runs off the main loop, and the
+/// claims it is joined with are read right before the kill. A pane that took the place of the named one in the wait is
+/// not killed.
 pub(crate) fn begin_kill(core: &mut Core, cmd: LiveCmd, request: &Request) -> Dispatched {
     if let Err(error) = kill_arguments(cmd, request.target.as_deref(), args_of(request)) {
         return Dispatched::done(Err(error));
     }
     let request = request.clone();
+    let named = named_pane(core, cmd, &request);
     after_listing(core, move |core, served| {
-        Dispatched::done(kill(core, cmd, &request, served))
+        Dispatched::done(kill(core, cmd, &request, named, served))
     })
 }
 
-fn kill(core: &mut Core, cmd: LiveCmd, request: &Request, served: Served) -> Outcome {
+/// The id of the pane that a kill names: the one it gives, else the one its session and role claim now.
+fn named_pane(core: &Core, cmd: LiveCmd, request: &Request) -> Result<String, ControlError> {
     let args = args_of(request);
     let (target, pane, pinned) = kill_arguments(cmd, request.target.as_deref(), args)?;
+    if let Some(pinned) = pinned {
+        return Ok(pinned.to_owned());
+    }
+    let walk = core.pane_claims();
+    let row = kill_row(
+        &join(&[], &walk.claims, walk.complete),
+        target,
+        args.window.as_deref(),
+        pane,
+    )?;
+    row.claim
+        .map(|claim| uuid_string(claim.pane_identity))
+        .ok_or_else(|| ControlError::rejected(INCOMPLETE_INVENTORY))
+}
+
+fn kill(
+    core: &mut Core,
+    cmd: LiveCmd,
+    request: &Request,
+    named: Result<String, ControlError>,
+    served: Served,
+) -> Outcome {
+    let args = args_of(request);
+    let (target, pane, _) = kill_arguments(cmd, request.target.as_deref(), args)?;
     let inventory = core.inventory()?;
     drop(served);
     if target == ACTIVE {
@@ -207,13 +234,13 @@ fn kill(core: &mut Core, cmd: LiveCmd, request: &Request, served: Served) -> Out
             "live.kill needs a window id; 'active' is not accepted",
         ));
     }
+    let named = named?;
     let row = kill_row(&inventory, target, window, pane)?;
     if let Some(refusal) = kill_refusal(&row) {
         return Err(ControlError::rejected(refusal));
     }
-    if let Some(pinned) = pinned
-        && let Some(claim) = &row.claim
-        && let Some(refusal) = pin_refusal(pinned, claim.pane_identity, pane)
+    if let Some(claim) = &row.claim
+        && let Some(refusal) = pin_refusal(&named, claim.pane_identity, pane)
     {
         return Err(ControlError::rejected(refusal));
     }
