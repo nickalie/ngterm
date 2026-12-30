@@ -71,8 +71,9 @@ class SystemPageEngineTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(placed)
         val cookies = SystemPageEngine.cookies("page-1")
-        assertTrue(checkNotNull(cookies("http://127.0.0.1:80")).startsWith("ngterm=s"))
-        assertEquals(null, cookies("http://127.0.0.2:80"))
+        // a device takes the loopback for secure, and this stand-in does not
+        assertTrue(checkNotNull(cookies("https://127.0.0.1:80")).startsWith("ngterm=s"))
+        assertEquals(null, cookies("https://127.0.0.2:80"))
     }
 
     @Test
@@ -100,9 +101,14 @@ class SystemPageEngineTest {
     fun aWipeRemovesTheDataOfThatStoreAndASweepTheStoreItself() {
         SystemPageEngine.wipe("page-1")
         assertEquals(listOf("getOrCreateProfile page-1", "deleteBrowsingData"), said)
-        assertEquals(listOf("Default", "page-1"), SystemProfiles.names())
-        SystemProfiles.delete("page-1")
+        val profiles = SystemProfiles(app)
+        ShadowWebView.setCurrentWebViewPackage(PackageInfo().apply { packageName = "web.view" })
+        assertEquals(listOf("Default", "page-1"), profiles.names())
+        profiles.delete("page-1")
         assertEquals("deleteProfile page-1", said.last())
+        // the library throws when the device has no web view
+        ShadowWebView.setCurrentWebViewPackage(null)
+        assertEquals(null, profiles.names())
     }
 
     private fun post(

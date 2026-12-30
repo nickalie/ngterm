@@ -25,13 +25,6 @@ internal object PageScripts {
 
     private const val ANYWHERE = "*"
 
-    private val MOTION =
-        """
-        for (const type of ['devicemotion', 'deviceorientation', 'deviceorientationabsolute']) {
-          window.addEventListener(type, (event) => event.stopImmediatePropagation(), true);
-        }
-        """.trimIndent()
-
     private val AT_END =
         """
         const atEnd = (run) => {
@@ -57,7 +50,7 @@ internal object PageScripts {
           if (!port) throw new Error('the page has no bridge here');
           const id = ++last;
           if (replies) waiting.set(id, {resolve, reject});
-          port.postMessage(JSON.stringify({name, id, body: JSON.stringify(body)}));
+          port.postMessage(name + '\n' + id + '\n' + JSON.stringify(body));
         })});
         """.trimIndent()
 
@@ -75,7 +68,6 @@ internal object PageScripts {
         val (framed, main) = scripts.partition { it.allFrames }
         return listOfNotNull(
             policy?.let { StartScript(limit(it), everywhere) },
-            StartScript(alone(MOTION), everywhere),
         ) +
             framed.map { StartScript(alone(placed(it)), everywhere) } +
             StartScript(inMainFrame(main, handlers), own?.let(::setOf) ?: everywhere)

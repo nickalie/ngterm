@@ -47,6 +47,10 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowWebView
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import java.lang.reflect.Proxy
@@ -83,6 +87,25 @@ class WebPageBrowserTest {
         }
     private val file = "ngterm-page://page-1/index.html"
     private val own = "https://page-1.page.ngterm.invalid"
+
+    private val marker by lazy { File(dir.root, "pages") }
+
+    private object NoProfiles : PageStores.Profiles {
+        override fun names() = emptyList<String>()
+
+        override fun delete(name: String) = Unit
+    }
+
+    private object NoPdf : PdfFile {
+        override fun read(bytes: ByteArray) = emptyList<PdfSize>()
+
+        override fun draw(
+            index: Int,
+            width: Int,
+        ) = null
+
+        override fun close() = Unit
+    }
 
     private class FakeEngine : PageEngine {
         var supported = true
@@ -137,7 +160,7 @@ class WebPageBrowserTest {
     }
 
     private fun browser(setup: PageSetup = fakePageSetup()): WebPageBrowser {
-        val tools = PageTools(app, engine, PageStores(File(dir.root, "pages")), { null })
+        val tools = PageTools(app, engine, PageStores(marker, NoProfiles), { NoPdf })
         core.emit(MobileEvent.PageOpened(fakePage(), setup))
         return WebPageBrowser(fakePage(), setup, core, CoroutineScope(Dispatchers.Unconfined), tools, host)
     }
@@ -234,6 +257,7 @@ class WebPageBrowserTest {
         assertEquals(emptyList<String>(), engine.stores)
         old.close()
         assertEquals(emptyList<String>(), engine.wiped)
+        assertFalse("a page with no store leaves nothing to remove", marker.exists())
     }
 
     @Test
@@ -358,6 +382,22 @@ class WebPageBrowserTest {
         browser.perform(PageCommand.Load(file))
         assertTrue(browser.web() !== web)
         assertEquals(1, engine.stores.toSet().size)
+        client(browser.web()).onRenderProcessGone(browser.web(), detail)
+        browser.close()
+        assertEquals("what the page kept goes, with no web view left", engine.stores.distinct(), engine.wiped)
+    }
+
+    @Test
+    fun aForwardedPageLoadsAtAnAddressThatOnlyABrowserReads() {
+        for (query in listOf("left={\"a\":1}", "x=a|b^c", "p=100%")) {
+            val cookie = PageCookie("127.0.0.1", "ngterm-tunnel", "secret")
+            val browser = browser(fakePageSetup(javascript = true, contentRules = "[]", cookie = cookie))
+            val address = "http://user@127.0.0.1:8080/explore?$query"
+            browser.perform(PageCommand.Load(address))
+            assertEquals("http://127.0.0.1:8080", engine.cookies.last().first)
+            engine.cookieIn?.invoke()
+            assertEquals(address, shadowOf(browser.web()).lastLoadedUrl)
+        }
     }
 
     @Test
@@ -491,13 +531,31 @@ class WebPageBrowserTest {
         assertEquals("$own/index.html", shadowOf(browser.web()).lastLoadedUrl)
     }
 
+    /** A web view whose page has a title: the usual stand-in gives its address for one. */
+    @Implements(WebView::class)
+    class TitledWebView : ShadowWebView() {
+        @Implementation
+        override fun getTitle(): String? = given
+
+        companion object {
+            var given: String? = null
+        }
+    }
+
     @Test
+    @Config(shadows = [TitledWebView::class])
     fun theTitleOfADocumentWithNoneIsNotItsAddress() {
         val browser = browser()
         browser.perform(PageCommand.Load(file))
         val web = browser.web()
         shadowOf(web).pushEntryToHistory("$own/index.html")
-        chrome(web).onReceivedTitle(web, "a")
-        assertTrue(reports().last() is PageReport.Shown)
+
+        fun told(title: String): String? {
+            TitledWebView.given = title
+            chrome(web).onReceivedTitle(web, title)
+            return (reports().last() as PageReport.Shown).title
+        }
+        assertNull(told("${own.substringAfter("//")}/index.html"))
+        assertEquals("The guide", told("The guide"))
     }
 }

@@ -5,6 +5,7 @@ import android.graphics.pdf.PdfDocument
 import android.util.Base64
 import android.webkit.CookieManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.webkit.CookieManagerCompat
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import com.nickalie.ngterm.core.fake.fakePageSetup
@@ -16,6 +17,7 @@ import com.nickalie.ngterm.core.ffi.PageNavigation
 import com.nickalie.ngterm.core.ffi.PageReport
 import com.nickalie.ngterm.core.ffi.PageScript
 import com.nickalie.ngterm.core.ffi.PageSetup
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,6 +82,9 @@ class PageLimitsDeviceTest {
         )
     }
 
+    private fun asked(address: String) =
+        device.core.calls.any { it.method == "pageNavigation" && it.args[1] == address }
+
     @Test
     fun aForwardedPageReachesItsOwnServerAndNoOtherProgramOfTheLoopback() {
         val evil = other.origin
@@ -87,27 +92,30 @@ class PageLimitsDeviceTest {
         own.use {
             val page = device.page("fwd", forwarded(own))
             page.shows(PageCommand.Load("${own.origin}/"))
-            page.awaitTrue("window.done === true")
-            Thread.sleep(SETTLE_MS)
+            page.awaitAttempts()
+            // a link hint and a beacon tell no end
+            Thread.sleep(MARGIN_MS)
             assertEquals("another program was asked: ${other.asked}", emptyList<String>(), other.paths())
             assertNotEquals("a worker would outlive the page", "\"registered\"", page.ask("window.sw"))
             // the page itself works: its server gets its cookie, which its scripts do not see, and its web socket opens
-            assertTrue(
-                own.asked
-                    .first { it.path == "/" }
-                    .head
-                    .contains("cookie: ngterm-tunnel=secret"),
-            )
-            assertEquals("\"\"", page.ask("document.cookie"))
             PageDevice.await("its own web socket") { "/ownws" in own.paths() }
-            assertTrue("/fetched" in own.paths())
+            for (path in listOf("/", "/fetched", "/ownws")) {
+                val head = own.asked.first { it.path == path }.head
+                assertTrue("$path: $head", "cookie: ngterm-tunnel=secret" in head)
+            }
+            assertEquals("\"\"", page.ask("document.cookie"))
             // no window, no file, no other server by a click
             assertEquals("true", page.ask("window.open('$evil/window') === null"))
             page.ask("location.href = 'file:///system/etc/hosts'; 0")
             page.ask("location.href = '$evil/navigated'; 0")
+            PageDevice.await("the app was not asked") { asked("$evil/navigated") }
+            page.ask("window.stopped = new Set(); 0")
+            page.ask("addEventListener('securitypolicyviolation', (event) => stopped.add(event.violatedDirective)); 0")
             page.ask("document.body.innerHTML = '<form method=post action=$evil/post></form>'; 0")
             page.ask("document.forms[0].submit(); 0")
-            Thread.sleep(SETTLE_MS)
+            page.awaitTrue("stopped.has('form-action')")
+            page.ask("fetch('/last'); 0")
+            PageDevice.await("the page went away") { "/last" in own.paths() }
             assertEquals(emptyList<String>(), other.paths())
             assertTrue(page.ask("location.href").startsWith("\"${own.origin}"))
         }
@@ -122,11 +130,7 @@ class PageLimitsDeviceTest {
                 }
 
                 path == "/w.js" -> {
-                    LocalSite.page(
-                        "try{new WebSocket('ws://127.0.0.1:${other.port}/worker-ws')}catch(e){};" +
-                            "fetch('$evil/worker',{mode:'no-cors'}).catch(()=>{});",
-                        "text/javascript",
-                    )
+                    LocalSite.page(worker(evil), "text/javascript")
                 }
 
                 path == "/sw.js" -> {
@@ -139,7 +143,7 @@ class PageLimitsDeviceTest {
                 }
 
                 path == "/frame" -> {
-                    LocalSite.page("<script>new WebSocket('ws://127.0.0.1:${other.port}/frame-ws')</script>")
+                    LocalSite.page("<script>${framed("own-frame")}</script>")
                 }
 
                 path == "/" -> {
@@ -152,53 +156,109 @@ class PageLimitsDeviceTest {
             }
         }
 
+    // a worker's attempts, whose message tells that they are over
+    private fun worker(evil: String) =
+        "const over = [fetch('$evil/worker',{mode:'no-cors'}).catch(()=>{}), new Promise((end) => { try {" +
+            "const s = new WebSocket('ws://127.0.0.1:${other.port}/worker-ws'); s.onerror = s.onclose = end;" +
+            "} catch (e) { end(); } })]; Promise.all(over).then(() => self.postMessage?.('over'));"
+
+    // a frame's attempt, whose message to the page tells that it is over
+    private fun framed(name: String) =
+        "{const end = () => top.postMessage('$name', '*'); try {" +
+            "const s = new WebSocket('ws://127.0.0.1:${other.port}/$name'); s.onerror = s.onclose = end;" +
+            "} catch (e) { end(); }}"
+
+    // an element that tells the end of its load as the attempt [name]
+    private fun ends(name: String) = "onload=\"end('$name')\" onerror=\"end('$name')\""
+
     private fun tries(
         evil: String,
         port: Int,
     ) = """
         <!doctype html><head><title>own</title>
-        <link rel=preconnect href='$evil'><link rel=dns-prefetch href='$evil'>
-        <link rel=prefetch href='$evil/prefetch'><link rel=preload as=script href='$evil/preload'>
-        <link rel=icon href='$evil/icon'><link rel=stylesheet href='$evil/style'>
+        <script>${PageDevice.ATTEMPTS}
+        begin('preload', 'style', 'img', 'sent-img', 'script', 'frame', 'own-frame', 'sent-frame', 'list', 'sent-video',
+          'video', 'srcdoc', 'data', 'blob', 'written');
+        </script>
+        <link rel=preconnect href='$evil'><link rel=dns-prefetch href='$evil'><link rel=prefetch href='$evil/prefetch'>
+        <link rel=preload as=script href='$evil/preload' ${ends("preload")}>
+        <link rel=icon href='$evil/icon'><link rel=stylesheet href='$evil/style' ${ends("style")}>
         <script type=speculationrules>{"prefetch":[{"urls":["$evil/speculated"],"eagerness":"immediate"}],
           "prerender":[{"urls":["/r/prerender"],"eagerness":"immediate"}]}</script></head><body>
-        <img src='$evil/img'><img src=/r/img><script src='$evil/script'></script><iframe src='$evil/frame'></iframe>
-        <iframe src=/frame></iframe><iframe src=/r/frame></iframe><video src=/v.m3u8 autoplay muted></video>
-        <video src='$evil/video' autoplay muted></video><object data='$evil/object'></object><embed src='$evil/embed'>
+        <img src='$evil/img' ${ends("img")}><img src=/r/img ${ends("sent-img")}>
+        <script src='$evil/script' ${ends("script")}></script><iframe src='$evil/frame' ${ends("frame")}></iframe>
+        <iframe src=/frame></iframe><iframe src=/r/frame ${ends("sent-frame")}></iframe>
+        <video src=/v.m3u8 autoplay muted ${ends("list")}></video>
+        <video src=/r/video autoplay muted ${ends("sent-video")}></video>
+        <video src='$evil/video' autoplay muted ${ends("video")}></video>
+        <object data='$evil/object'></object><embed src='$evil/embed'>
         <script>
-        const no = (run) => { try { const got = run(); if (got && got.catch) got.catch(() => {}); } catch (error) {} };
-        no(() => new WebSocket('ws://127.0.0.1:$port/ws'));
-        no(() => new WebSocket('ws://user@127.0.0.1:$port/user-ws'));
-        no(() => new WebSocket('ws://127.0.0.1:' + location.port + '/ownws'));
-        no(() => new EventSource('$evil/events'));
-        no(() => fetch('/r/fetch', {mode: 'no-cors'}));
-        no(() => fetch('/fetched'));
-        no(() => fetch('$evil/fetch', {mode: 'no-cors', method: 'POST', body: 'x'}));
-        no(() => fetch('$evil/keep', {mode: 'no-cors', keepalive: true}));
-        no(() => navigator.sendBeacon('$evil/beacon', 'x'));
-        no(() => { const x = new XMLHttpRequest(); x.open('POST', '$evil/xhr'); x.send('x'); });
-        no(() => new Worker('/w.js'));
-        no(() => new SharedWorker('/w.js'));
-        const code = "try{new WebSocket('ws://127.0.0.1:$port/blob-ws')}catch(e){};fetch('$evil/blob').catch(()=>{})";
-        no(() => new Worker(URL.createObjectURL(new Blob([code], {type: 'text/javascript'}))));
-        no(() => new Worker('data:text/javascript,' + encodeURIComponent(code)));
+        attempt('ws', () => new WebSocket('ws://127.0.0.1:$port/ws'));
+        attempt('user-ws', () => new WebSocket('ws://user@127.0.0.1:$port/user-ws'));
+        new WebSocket('ws://127.0.0.1:' + location.port + '/ownws');
+        attempt('events', () => new EventSource('$evil/events'));
+        attempt('sent-fetch', () => fetch('/r/fetch', {mode: 'no-cors'}));
+        attempt('sent-range', () => fetch('/r/range', {headers: {Range: 'bytes=0-'}}));
+        attempt('fetched', () => fetch('/fetched'));
+        attempt('fetch', () => fetch('$evil/fetch', {mode: 'no-cors', method: 'POST', body: 'x'}));
+        attempt('keep', () => fetch('$evil/keep', {mode: 'no-cors', keepalive: true}));
+        navigator.sendBeacon('$evil/beacon', 'x');
+        attempt('xhr', () => { const x = new XMLHttpRequest(); x.open('POST', '$evil/xhr'); x.send('x'); return x; });
+        attempt('worker', () => new Worker('/w.js'));
+        attempt('shared', () => new SharedWorker('/w.js'));
+        const code = ${JSONObject.quote(worker(evil))};
+        const script = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+        attempt('blob-worker', () => new Worker(script));
+        attempt('data-worker', () => new Worker('data:text/javascript,' + encodeURIComponent(code)));
         const frame = document.body.appendChild(document.createElement('iframe'));
-        no(() => new frame.contentWindow.WebSocket('ws://127.0.0.1:$port/fresh-ws'));
-        no(() => frame.contentWindow.fetch('$evil/fresh', {mode: 'no-cors'}));
-        const run = "<script>try{new WebSocket('ws://127.0.0.1:$port/srcdoc-ws')}catch(e){}<\/script>";
-        const inner = document.createElement('iframe'); inner.srcdoc = run; document.body.append(inner);
-        const data = document.createElement('iframe'); data.src = 'data:text/html,' + encodeURIComponent(run);
+        attempt('fresh-ws', () => new frame.contentWindow.WebSocket('ws://127.0.0.1:$port/fresh-ws'));
+        attempt('fresh', () => frame.contentWindow.fetch('$evil/fresh', {mode: 'no-cors'}));
+        const run = (name) => '<script>' + ${JSONObject.quote(framed("NAME"))}.replaceAll('NAME', name) + '<\/script>';
+        const inner = document.createElement('iframe'); inner.srcdoc = run('srcdoc'); document.body.append(inner);
+        const data = document.createElement('iframe'); data.src = 'data:text/html,' + encodeURIComponent(run('data'));
         document.body.append(data);
         const blob = document.createElement('iframe');
-        blob.src = URL.createObjectURL(new Blob([run], {type: 'text/html'})); document.body.append(blob);
+        blob.src = URL.createObjectURL(new Blob([run('blob')], {type: 'text/html'})); document.body.append(blob);
         const written = document.body.appendChild(document.createElement('iframe'));
-        written.contentDocument.write(run); written.contentDocument.close();
+        written.contentDocument.write(run('written')); written.contentDocument.close();
         const workers = navigator.serviceWorker;
         const registered = workers ? workers.register('/sw.js') : Promise.reject({name: 'none'});
-        registered.then(() => 'registered', (error) => error.name)
-          .then((name) => { window.sw = name; window.done = true; });
+        attempt('service', () => registered.then(() => 'registered', (error) => error.name)
+          .then((name) => { window.sw = name; }));
+        tries.all();
         </script></body>
         """.trimIndent()
+
+    @Test
+    fun aSignInOnAnotherSiteComesBackToAForwardedPageWithItsCookie() {
+        LocalSite().use { own ->
+            val back = "<body onload='document.forms[0].submit()'><form method=post action='${own.origin}/back'></form>"
+            LocalSite { LocalSite.page(back) }.use { site ->
+                val page = device.page("signs", forwarded(own))
+                page.shows(PageCommand.Load("${own.origin}/"))
+                page.ask("location.href = 'http://localhost:${site.port}/'; 0")
+                PageDevice.await("nothing came back: ${site.paths()}") { "/back" in own.paths() }
+                val asked = own.asked.first { it.path == "/back" }
+                assertEquals("POST", asked.method)
+                assertTrue(asked.head, "cookie: ngterm-tunnel=secret" in asked.head)
+                // a new cookie that names no limit comes along too, but only for two minutes
+                lateinit var kept: List<String>
+                device.onMain {
+                    val cookies = WebViewCompat.getProfile(page.web()).cookieManager
+                    assertFalse("a frame of another site gets it", cookies.acceptThirdPartyCookies(page.web()))
+                    kept = CookieManagerCompat.getCookieInfo(cookies, own.origin)
+                }
+                assertTrue("$kept", kept.single().contains("SameSite=None", ignoreCase = true))
+            }
+        }
+    }
+
+    // the pages' own files that the web view asked for
+    private fun read() =
+        device.core.calls
+            .filter { it.method == "pageResource" }
+            .map { it.args[1] }
+            .toSet()
 
     private val noNetwork =
         """[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},""" +
@@ -209,21 +269,22 @@ class PageLimitsDeviceTest {
         val evil = other.origin
         val html =
             """
-            <!doctype html><body><img src='$evil/img'><iframe src='$evil/frame'></iframe><script>
-            const no = (run) => { try { run()?.catch?.(() => {}); } catch (error) {} };
-            no(() => fetch('$evil/fetch', {mode: 'no-cors'}));
-            no(() => new WebSocket('ws://127.0.0.1:${other.port}/ws'));
-            no(() => navigator.sendBeacon('$evil/beacon', 'x'));
+            <!doctype html><body><script>${PageDevice.ATTEMPTS} begin('img', 'frame');</script>
+            <img src='$evil/img' ${ends("img")}><iframe src='$evil/frame' ${ends("frame")}></iframe><script>
+            attempt('fetch', () => fetch('$evil/fetch', {mode: 'no-cors'}));
+            attempt('ws', () => new WebSocket('ws://127.0.0.1:${other.port}/ws'));
+            navigator.sendBeacon('$evil/beacon', 'x');
             const frame = document.body.appendChild(document.createElement('iframe'));
-            no(() => frame.contentWindow.fetch('$evil/fresh', {mode: 'no-cors'}));
-            no(() => new frame.contentWindow.WebSocket('ws://127.0.0.1:${other.port}/fresh-ws'));
-            window.done = true;
+            attempt('fresh', () => frame.contentWindow.fetch('$evil/fresh', {mode: 'no-cors'}));
+            attempt('fresh-ws', () => new frame.contentWindow.WebSocket('ws://127.0.0.1:${other.port}/fresh-ws'));
+            tries.all();
             </script>
             """.trimIndent()
         val page = device.page("doc", fakePageSetup(javascript = true, contentRules = noNetwork))
         page.shows(PageCommand.Load(file("doc", "a.html", html)))
-        page.awaitTrue("window.done === true")
-        Thread.sleep(SETTLE_MS)
+        page.awaitAttempts()
+        // a beacon tells no end
+        Thread.sleep(MARGIN_MS)
         assertEquals(emptyList<String>(), other.paths())
     }
 
@@ -237,12 +298,19 @@ class PageLimitsDeviceTest {
             <iframe srcdoc="<script>top.$mark</script>"></iframe><iframe src="javascript:top.$mark"></iframe>
             <img src=x onerror="$mark"><a id=a href="javascript:$mark">a</a>
             <iframe src="data:text/html,<script>top.postMessage(1,'*')</script>"></iframe>
-            <style>@import '$evil/import'; body { background: url('$evil/background') }</style>
-            <img src='$evil/img' srcset='$evil/set 2x'><picture><source srcset='$evil/source'><img src=''></picture>
-            <video src='$evil/video' poster='$evil/poster' autoplay></video><iframe src='$evil/frame'></iframe>
-            <object data='$evil/object'></object><embed src='$evil/embed'><input type=image src='$evil/button'>
+            <style>@import '$evil/import'; @import 'after-import'; body { background: url('$evil/background') }
+            html { background: url('after-background') }</style>
+            <img src='$evil/img' srcset='$evil/set 2x'><img src='after-img'>
+            <picture><source srcset='$evil/source'><img src=''></picture>
+            <picture><source srcset='after-source'><img src=''></picture>
+            <video src='$evil/video' poster='$evil/poster' autoplay></video>
+            <video src='after-video' poster='after-poster' autoplay></video>
+            <iframe src='$evil/frame'></iframe><iframe src='after-frame'></iframe>
+            <object data='$evil/object'></object><object data='after-object'></object>
+            <embed src='$evil/embed'><embed src='after-embed'>
+            <input type=image src='$evil/button'><input type=image src='after-button'>
             <script src='$evil/script'></script><script type=module src='$evil/module'></script>
-            <svg><image href='$evil/svg'/><use href='$evil/use#a'/></svg>
+            <svg><image href='$evil/svg'/><use href='$evil/use#a'/><image href='after-svg'/><use href='after-use#a'/></svg>
             <meta http-equiv=refresh content='1;$evil/refresh'>
             """.trimIndent()
         device.core.pages.navigations["$evil/refresh"] = PageNavigation.Refuse
@@ -251,7 +319,10 @@ class PageLimitsDeviceTest {
         page.shows(PageCommand.Load(file("off", "a.html", html)))
         page.awaitTrue("document.title === 'the app\\'s'")
         page.ask("document.getElementById('a').click(); 0")
-        Thread.sleep(SETTLE_MS)
+        // the page's own file of each kind comes after the other server's: the web view is past that one by then
+        val after = Regex("after-[a-z]+").findAll(html).map { "ngterm-page://off/${it.value}" }.toSet()
+        PageDevice.await("not each file was asked for") { read().containsAll(after) }
+        PageDevice.await("the page never went on") { asked("$evil/refresh") }
         assertEquals("false", page.ask("document.documentElement.hasAttribute('ran')"))
         assertEquals("a document reached the network", emptyList<String>(), other.paths())
         page.perform(PageCommand.Run(1u, "renderer()"))
@@ -274,7 +345,7 @@ class PageLimitsDeviceTest {
               found.push(typeof window.webkit, port ? 'port' : 'none');
               if (!port) return top.postMessage(found, '*');
               port.onmessage = (event) => { found.push(JSON.parse(event.data).error); top.postMessage(found, '*'); };
-              port.postMessage(JSON.stringify({name: 'ngterm', id: 1, body: '{"cmd":"frame"}'}));
+              port.postMessage('ngterm\n1\n{"cmd":"frame"}');
             };
             look();
             </script>
@@ -333,7 +404,7 @@ class PageLimitsDeviceTest {
     }
 
     @Test
-    fun aPageGetsNoCameraNoPlaceNoMotionAndNoFile() {
+    fun aPageGetsNoCameraNoPlaceAndNoFile() {
         val html =
             """
             <body><script>
@@ -344,21 +415,60 @@ class PageLimitsDeviceTest {
               .then(() => { told.camera = 'given'; }, say('camera'));
             else told.camera = 'none';
             navigator.geolocation.getCurrentPosition(() => { told.place = 'given'; }, say('place'));
-            told.motion = 'none';
-            addEventListener('devicemotion', () => { told.motion = 'given'; });
-            const frame = document.body.appendChild(document.createElement('iframe'));
-            frame.contentWindow.addEventListener('devicemotion', () => { told.motion = 'given'; });
             told.dialog = String(confirm('a')) + prompt('b');
             fetch('file:///system/etc/hosts').then(() => { told.file = 'given'; }, say('file'));
             </script>
             """.trimIndent()
         val page = device.page("asks", fakePageSetup(javascript = true, contentRules = noNetwork))
         page.shows(PageCommand.Load(file("asks", "a.html", html)))
-        page.awaitTrue("Object.keys(told).length === 5")
-        Thread.sleep(SETTLE_MS)
+        page.awaitTrue("Object.keys(told).length === 4")
         val told = page.ask("JSON.stringify(told)")
         assertFalse(told, "given" in told)
         assertTrue(told, "falsenull" in told)
+    }
+
+    // asks each of the phone's motion sensors, from the page and from a frame that no script of the app has seen
+    private val sensors =
+        """
+        <!doctype html><body><script>
+        window.told = {};
+        const types = ['Accelerometer', 'LinearAccelerationSensor', 'GravitySensor', 'Gyroscope',
+          'AbsoluteOrientationSensor', 'RelativeOrientationSensor'];
+        const frame = document.body.appendChild(document.createElement('iframe'));
+        for (const [place, view] of [['page', window], ['frame', frame.contentWindow]]) {
+          for (const type of types) {
+            const name = place + ' ' + type;
+            try {
+              const sensor = new view[type]();
+              sensor.onreading = () => { told[name] = 'given'; };
+              sensor.onerror = (event) => { told[name] ??= event.error.name; };
+              sensor.start();
+            } catch (error) { told[name] = error.name; }
+          }
+          for (const type of ['devicemotion', 'deviceorientation']) view.addEventListener(type, (event) => {
+            const values = [event.accelerationIncludingGravity?.x, event.rotationRate?.alpha, event.alpha];
+            told[place + ' ' + type] = values.some((value) => typeof value === 'number') ? 'given' : 'nothing';
+          });
+        }
+        </script>
+        """.trimIndent()
+
+    @Test
+    fun aPageLearnsNothingOfThePhonesMotion() {
+        LocalSite { LocalSite.page(sensors) }.use { site ->
+            val served = device.page("moves", forwarded(site))
+            served.shows(PageCommand.Load("${site.origin}/"))
+            val filed = device.page("rests", fakePageSetup(javascript = true, contentRules = noNetwork))
+            filed.shows(PageCommand.Load(file("rests", "a.html", sensors)))
+            for (page in listOf(served, filed)) {
+                // an answer of each sensor, and the one event that says that there is none
+                PageDevice.await("not each answered: ${page.ask("JSON.stringify(told)")}") {
+                    page.ask("Object.keys(told).length") == "16"
+                }
+                val told = page.ask("JSON.stringify(told)")
+                assertFalse("${page.id}: $told", "given" in told)
+            }
+        }
     }
 
     @Test
@@ -382,18 +492,41 @@ class PageLimitsDeviceTest {
         assertEquals("\"a\"", page.ask("document.body.innerText.trim()"))
     }
 
-    @Test
-    fun aPdfFileShowsItsPages() {
+    // a PDF file with a page [width] wide for each of [heights]
+    private fun pdf(
+        width: Int,
+        vararg heights: Int,
+    ): ByteArray {
         val pdf = PdfDocument()
-        for (number in 1..2) {
-            val sheet = pdf.startPage(PdfDocument.PageInfo.Builder(200, 300, number).create())
-            sheet.canvas.drawText("page $number", 20f, 50f, Paint())
+        heights.forEachIndexed { index, height ->
+            val sheet = pdf.startPage(PdfDocument.PageInfo.Builder(width, height, index + 1).create())
+            sheet.canvas.drawText("page ${index + 1}", 20f, 50f, Paint())
             pdf.finishPage(sheet)
         }
-        val bytes = ByteArrayOutputStream().also(pdf::writeTo).toByteArray()
-        pdf.close()
+        return ByteArrayOutputStream().also(pdf::writeTo).toByteArray().also { pdf.close() }
+    }
+
+    @Test
+    fun twoPdfPagesDrawEachItsOwnFile() {
+        val heights = mapOf("tall" to 400, "wide" to 100)
+        val pages =
+            heights.map { (name, height) ->
+                val address = "ngterm-page://$name/a.pdf"
+                device.core.pages.files[address] = PageFile("application/pdf", pdf(200, *IntArray(8) { height }))
+                device.page(name, fakePageSetup(contentRules = noNetwork)).also { it.shows(PageCommand.Load(address)) }
+            }
+        // all the pictures of both at one time
+        for (page in pages) page.ask("[...document.images].forEach((image) => { image.loading = 'eager'; }); 0")
+        for ((page, height) in pages.zip(heights.values)) {
+            val drawn = "image.naturalWidth === 1600 && image.naturalHeight === ${height * 8}"
+            page.awaitTrue("document.images.length === 8 && [...document.images].every((image) => $drawn)")
+        }
+    }
+
+    @Test
+    fun aPdfFileShowsItsPages() {
         val address = "ngterm-page://pdf/a.pdf"
-        device.core.pages.files[address] = PageFile("application/pdf", bytes)
+        device.core.pages.files[address] = PageFile("application/pdf", pdf(200, 300, 300))
         val page = device.page("pdf", fakePageSetup(contentRules = noNetwork))
         page.shows(PageCommand.Load(address))
         page.awaitTrue("document.images.length === 2 && document.images[0].naturalWidth === 1600")
@@ -433,6 +566,6 @@ class PageLimitsDeviceTest {
     }
 
     private companion object {
-        const val SETTLE_MS = 3_000L
+        const val MARGIN_MS = 3_000L
     }
 }

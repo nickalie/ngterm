@@ -32,6 +32,7 @@ import com.nickalie.ngterm.android.page.IsolatedPdfReader
 import com.nickalie.ngterm.android.page.PageStores
 import com.nickalie.ngterm.android.page.PageTools
 import com.nickalie.ngterm.android.page.SystemPageEngine
+import com.nickalie.ngterm.android.page.SystemProfiles
 import com.nickalie.ngterm.android.page.WebPageBrowser
 import com.nickalie.ngterm.android.platform.AndroidClipboard
 import com.nickalie.ngterm.android.platform.AndroidKeystoreWrapper
@@ -65,11 +66,11 @@ import java.io.File
  * The app's process: it makes the [AppGraph] on first use (not in `onCreate`, so the JVM tests, which run this class
  * without the native library, never load the core), with what works beside the screens: the network's nudges, the
  * notifications ([Alerts]), the foreground service while sessions are attached or page sessions open ([LinkKeeper]),
- * and the core's connections closed while the app is in the background with nothing attached and no sign-in under
- * way ([IdleKeeper]). Its [updates] (the GitHub build's) stand apart from the graph, so the background check and the
- * installer's answers never start the core. The graph's first step opens the diagnostic log, so the core's own lines
- * reach it from its first connect, and from then on the app's start, its coming to the screen and leaving it, the
- * network and an uncaught exception are logged ([Diagnostics]).
+ * and the core's connections closed while the app is in the background with nothing attached, no page session open and
+ * no sign-in under way ([IdleKeeper]). Its [updates] (the GitHub build's) stand apart from the graph, so the background
+ * check and the installer's answers never start the core. The graph's first step opens the diagnostic log, so the
+ * core's own lines reach it from its first connect, and from then on the app's start, its coming to the screen and
+ * leaving it, the network and an uncaught exception are logged ([Diagnostics]).
  */
 class NgtermApplication :
     Application(),
@@ -87,6 +88,10 @@ class NgtermApplication :
         foreground = Foreground(this)
         CrashLogger.install()
     }
+
+    // the app uses no sensor, and a web view, which looks for them here, gives them to a page without a question
+    override fun getSystemService(name: String): Any? =
+        if (name == SENSOR_SERVICE) null else super.getSystemService(name)
 
     private fun makeGraph(): AppGraph {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -162,7 +167,7 @@ class NgtermApplication :
         scope: CoroutineScope,
         connections: Connections,
     ): Pages {
-        val stores = PageStores(File(noBackupFilesDir, "pages"))
+        val stores = PageStores(File(noBackupFilesDir, "pages"), SystemProfiles(this))
         val tools = PageTools(this, SystemPageEngine, stores, IsolatedPdfReader(this))
         val pages =
             Pages(scope, connections) { page, setup, host ->

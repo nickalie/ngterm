@@ -29,11 +29,15 @@ class PageAccessTest {
     private val addresses = PageAddresses("ngterm-page", "p")
     private val own = addresses.origin
     private val words = PageWords(ApplicationProvider.getApplicationContext<Context>())
-    private val pdf = PdfPages({ bytes -> if (bytes.isEmpty()) null else FakePdf }, words)
+    private val pdf = PdfPages({ FakePdf }, words)
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
+    // what the server got with each request
+    private val cookies = mutableListOf<String?>()
+
     private object FakePdf : PdfFile {
-        override val pages = listOf(PdfSize(200, 100), PdfSize(100, 200))
+        override fun read(bytes: ByteArray) =
+            if (bytes.isEmpty()) emptyList() else listOf(PdfSize(200, 100), PdfSize(100, 200))
 
         override fun draw(
             index: Int,
@@ -85,6 +89,10 @@ class PageAccessTest {
         val first = access.show("""<img src="ngterm-page://p/a.png">""")
         assertEquals("""<img src="$own/a.png">""", access.answer(FakeRequest(first, main = true)).text())
         assertEquals("about:blank", addresses.toCore(first))
+        assertEquals("about:blank", addresses.toCore("$first#part"))
+        // what a relative link in the document names is a file, which the core refuses or not
+        val beside = first.substringBeforeLast('/')
+        assertEquals("ngterm-page://p/.ngterm/document/b.html", addresses.toCore("$beside/b.html"))
         val second = access.show("two")
         assertTrue(first != second)
         assertEquals("two", access.answer(FakeRequest(second, main = true)).text())
@@ -116,7 +124,11 @@ class PageAccessTest {
             PageNavigation.Refuse,
             access.decide("https://example.com/", PageTarget.MAIN_FRAME, clicked = true),
         )
-        assertTrue(core.calls.none { it.method == "pageNavigation" })
+        // an address that the core offers loads in the browser, where the page's rules do not hold
+        val offer = PageNavigation.Offer("https://ask.example/")
+        core.pages.navigations["https://ask.example/"] = offer
+        assertEquals(offer, access.decide("https://ask.example/", PageTarget.MAIN_FRAME, clicked = true))
+        assertEquals(offer, access.decide("https://ask.example/", PageTarget.NEW_WINDOW, clicked = true))
         assertEquals(PageNavigation.Allow, access.decide("$own/b.html", PageTarget.MAIN_FRAME, clicked = true))
     }
 
@@ -145,40 +157,77 @@ class PageAccessTest {
         assertEquals(PageNavigation.Refuse, access().decide("https://a/", PageTarget.MAIN_FRAME, clicked = true))
     }
 
-    @Test
-    fun aPlaylistOfThePagesOwnServerIsRefused() {
-        val cookies = mutableListOf<String?>()
-        val bodies =
-            mapOf(
-                "/typed" to ("application/vnd.apple.mpegurl" to "x"),
-                "/marked" to ("text/plain" to "\uFEFF#EXTM3U\n"),
-                "/film" to ("video/mp4" to "film"),
-            )
+    // starts the page's own server, which sends the type and text of [files] and, for [moved], where else to go
+    private fun serves(
+        files: Map<String, Pair<String, String>>,
+        moved: Map<String, String> = emptyMap(),
+    ): String {
         server.createContext("/") { exchange ->
             cookies += exchange.requestHeaders.getFirst("Cookie")
-            val (type, body) = bodies[exchange.requestURI.path] ?: ("text/plain" to "")
-            val bytes = body.toByteArray()
+            val path = exchange.requestURI.path
+            val (type, text) = files[path] ?: ("text/plain" to "none")
+            // no more than it was asked for
+            val asked = exchange.requestHeaders.getFirst("Range").removePrefix("bytes=0-")
+            val bytes = text.toByteArray().take(asked.toInt() + 1).toByteArray()
             exchange.responseHeaders["Content-Type"] = type
-            exchange.sendResponseHeaders(if (exchange.requestURI.path in bodies) 206 else 404, bytes.size.toLong())
+            moved[path]?.let { exchange.responseHeaders["Location"] = it }
+            val found = if (path in files) 206 else 404
+            exchange.sendResponseHeaders(if (path in moved) 302 else found, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
         server.start()
-        val origin = "http://127.0.0.1:${server.address.port}"
-        val access = access(playlists = Playlists(origin) { "a=b" })
-        val range = mapOf("Range" to "bytes=0-", "User-Agent" to "test")
+        return "http://127.0.0.1:${server.address.port}"
+    }
 
-        fun answer(path: String) = access.answer(FakeRequest("$origin$path", headers = range))
-        assertEquals(NO_CONTENT, answer("/typed")?.statusCode)
-        assertEquals(NO_CONTENT, answer("/marked")?.statusCode)
-        assertNull(answer("/film"))
-        assertNull(answer("/none"))
+    // what a player asks for
+    private fun range(address: String) =
+        FakeRequest(address, headers = mapOf("Range" to "bytes=0-", "User-Agent" to "test"))
+
+    @Test
+    fun aPlaylistOfThePagesOwnServerIsRefused() {
+        val origin =
+            serves(
+                mapOf(
+                    "/typed" to ("application/vnd.apple.mpegurl" to "x"),
+                    "/marked" to ("text/plain" to "\uFEFF#EXTM3U\n"),
+                    "/film" to ("video/mp4" to "film"),
+                ),
+            )
+        val access = access(playlists = Playlists(origin) { "a=b" })
+        assertEquals(NO_CONTENT, access.answer(range("$origin/typed"))?.statusCode)
+        assertEquals(NO_CONTENT, access.answer(range("$origin/marked"))?.statusCode)
+        assertNull(access.answer(range("$origin/film")))
+        assertNull(access.answer(range("$origin/none")))
         assertEquals(List(4) { "a=b" }, cookies)
         // no player asks for these, so the server is not asked first
         assertNull(access.answer(FakeRequest("$origin/typed")))
-        assertNull(access.answer(FakeRequest("https://example.com/a.m3u8", headers = range)))
+        assertNull(access.answer(range("https://example.com/a.m3u8")))
         assertEquals(4, cookies.size)
         server.stop(0)
-        assertNull(answer("/typed"))
+        assertNull(access.answer(range("$origin/typed")))
+    }
+
+    @Test
+    fun aPlaylistThatIsElsewhereOnThePagesServerIsRefusedAndNoOtherServerIsAsked() {
+        val other = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        var asked = 0
+        other.createContext("/") { exchange ->
+            asked += 1
+            exchange.sendResponseHeaders(200, -1)
+        }
+        other.start()
+        val away = "http://127.0.0.1:${other.address.port}/"
+        val origin =
+            serves(
+                mapOf("/list" to ("audio/mpegurl" to "x")),
+                moved = mapOf("/moved" to "/list", "/away" to away, "/round" to "/round"),
+            )
+        val access = access(playlists = Playlists(origin) { "a=b" })
+        assertEquals(NO_CONTENT, access.answer(range("$origin/moved"))?.statusCode)
+        assertNull(access.answer(range("$origin/away")))
+        assertNull(access.answer(range("$origin/round")))
+        other.stop(0)
+        assertEquals("another server got the page's cookie", 0, asked)
     }
 
     @Test
