@@ -1,0 +1,124 @@
+"""The background jobs of a pane's shell go on after a restart and a close of the pane, as after the end of a terminal:
+only the shell and the foreground program end. A restart also ends a foreground program that ignores the hangup, before
+the new shell starts. The jobs are `nohup` and `disown`ed ones, because a shell can hang up its other jobs itself. The
+lines are valid in zsh, bash and fish. On Windows the pane's Job object ends every program of the pane."""
+
+import os
+import shlex
+import signal
+from pathlib import Path
+
+import pytest
+from agterm_conformance import process_tree
+from agterm_conformance.match import assert_ok, session_ids
+from agterm_conformance.wait import wait_until
+
+pytestmark = [
+    pytest.mark.requires("posix-command-line", reason="Windows has no background jobs that outlive their terminal"),
+    pytest.mark.requires(
+        "live-sessions",
+        "live-any-shell",
+        any=True,
+        reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
+    ),
+]
+NO_TERMINAL = "</dev/null >/dev/null 2>&1"
+
+
+class Program:
+    """A long `sleep` that wrote its pid first, known by its pid and start time."""
+
+    def __init__(self, directory: Path, name: str) -> None:
+        self.name = name
+        self.pid_file = directory / f"{name}.pid"
+        self.pid = 0
+        self.started = ""
+
+    def line(self, prelude: str = "") -> str:
+        written = shlex.quote(os.fspath(self.pid_file))
+        return f"sh -c {shlex.quote(f'{prelude}echo $$ >{written}; exec sleep 600')}"
+
+    def wait_started(self) -> None:
+        def pid() -> int:
+            return int(self.pid_file.read_text(encoding="utf-8")) if self.pid_file.exists() else 0
+
+        self.pid = wait_until(pid)
+        found = process_tree.identity(self.pid)
+        assert found, f"{self.name}: no process {self.pid}"
+        self.started = found[0]
+
+    def alive(self) -> bool:
+        found = process_tree.identity(self.pid) if self.started else None
+        return bool(found) and found[0] == self.started
+
+    def end(self) -> None:
+        if not self.started and self.pid_file.exists():
+            self.wait_started()
+        if self.alive():
+            os.kill(self.pid, signal.SIGKILL)
+
+
+@pytest.fixture
+def programs(tmp_path: Path):
+    """The `nohup` job, the `disown`ed job and the foreground program; each one that survived is killed at the end."""
+    made = [Program(tmp_path, name) for name in ("nohup", "disowned", "foreground")]
+    try:
+        yield made
+    finally:
+        for program in made:
+            program.end()
+
+
+def _started(launch, programs):
+    """A Live session whose shell has the two background jobs and the foreground program, which ignores the hangup."""
+    ctl = launch(settings={"restoreMode": "live"})
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(sid, "left")
+    nohup, disowned, foreground = programs
+    for line in (
+        f"nohup {nohup.line()} {NO_TERMINAL} &",
+        f"{disowned.line()} {NO_TERMINAL} & disown",
+        foreground.line("trap '' HUP; "),
+    ):
+        assert_ok(ctl.request("session.type", sid, text=f"{line}\n"))
+    for program in programs:
+        program.wait_started()
+    return ctl, sid
+
+
+@pytest.mark.covers("cli:session restart", "session.restart")
+def test_a_restart_ends_the_foreground_program_and_no_background_job(launch, cli, programs, tmp_path):
+    ctl, sid = _started(launch, programs)
+    nohup, disowned, foreground = programs
+    seen = tmp_path / "seen"
+    look = (
+        f"if kill -0 {foreground.pid} 2>/dev/null; then echo runs; else echo gone; fi >{shlex.quote(f'{seen}.part')}; "
+        f"mv {shlex.quote(f'{seen}.part')} {shlex.quote(os.fspath(seen))}"
+    )
+
+    restarted = cli.on(ctl.instance)(
+        "session", "restart", "--pane", "left", "--target", sid, "--command", f"sh -c {shlex.quote(look)}"
+    )
+
+    assert restarted.returncode == 0, restarted
+    wait_until(seen.exists)
+    assert seen.read_text(encoding="utf-8") == "gone\n", "the new shell met the old foreground program"
+    assert [program.name for program in (nohup, disowned) if not program.alive()] == []
+
+
+@pytest.mark.covers("session.close")
+def test_a_close_leaves_what_ignores_the_hangup_and_every_background_job(launch, programs):
+    ctl, sid = _started(launch, programs)
+    daemon_rows = ctl.vocabulary.command("live.list")
+
+    assert_ok(ctl.request("session.close", sid))
+
+    assert sid not in session_ids(ctl.tree())
+
+    def ended(response) -> bool:
+        rows = assert_ok(response)[ctl.vocabulary.result_key]["entries"]
+        assert all(row.get("sessionID") != sid for row in rows), rows
+        return True
+
+    ctl.wait_response(daemon_rows, None, ended)
+    assert [program.name for program in programs if not program.alive()] == []
