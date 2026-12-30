@@ -363,6 +363,24 @@ fn a_reload_shows_the_page_again() {
 }
 
 #[test]
+fn a_reload_after_a_failed_original_loads_what_is_shown() {
+    let mut page = page(&json!({"file": {"path": "/a.html"}}));
+    let own = |file: &str| format!("ngterm-page://{}{file}", page.id());
+    let (original, other) = (own("/a.html"), own("/b.html"));
+    page.load_original();
+    loads(&mut page, &other);
+    commands(&mut page);
+    page.reload(HtmlReloadTarget::Original);
+    page.report(PageReport::Started);
+    page.report(PageReport::Failed {
+        reason: "gone".to_owned(),
+    });
+    page.reload(HtmlReloadTarget::Current);
+    let load = PageCommand::Load { address: original };
+    assert_eq!(commands(&mut page), [load, PageCommand::Reload]);
+}
+
+#[test]
 fn only_a_bridged_page_asks_its_machine() {
     let submit = r#"{"cmd":"session.overlay.submit"}"#;
     let refused = Request::Done(Err(INVALID_REQUEST.to_owned()));
