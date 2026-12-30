@@ -139,7 +139,7 @@ internal struct ConnectionsTests {
         core.finishSignIn(machineId: "m1", signedIn: false)
         await first.value
         await settled()
-        #expect(connections.links["m1"] == .unreachable(reason: FakeMobileCore.signInUnfinished))
+        #expect(connections.links["m1"] == .unreachable(reason: "The sign-in was not completed in time."))
         let second = connections.connect(machine)
         await Wait.until { core.waitingForSignIn == ["m1"] }
         await settled()
@@ -185,7 +185,7 @@ internal struct ConnectionsTests {
         #expect(connections.links["m1"] == .reconnecting(retryAt: clock.now.addingTimeInterval(4)))
         core.emit(.machineState(machineId: "m1", state: .unreachable(reason: FakeMobileCore.hostKeyChanged)))
         await settled()
-        #expect(connections.links["m1"] == .unreachable(reason: FakeMobileCore.hostKeyChanged))
+        #expect(connections.links["m1"] == .unreachable(reason: "The host key changed."))
     }
 
     @Test("a failed listing is kept until one lands, and a machine not connected fails none")
