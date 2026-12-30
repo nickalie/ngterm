@@ -7,9 +7,6 @@ import Observation
 @MainActor
 @Observable
 public final class ComposeDrafts {
-    /// The most a draft holds, in UTF-16 units: as an ask's text field.
-    public static let maxLength = 65_536
-
     private var texts: [PaneRef: String] = [:]
 
     /// No drafts yet.
@@ -22,11 +19,9 @@ public final class ComposeDrafts {
         texts[pane] ?? ""
     }
 
-    /// Changes the draft of `pane`; a text past ``maxLength`` is refused whole.
+    /// Changes the draft of `pane`.
     public func write(_ text: String, for pane: PaneRef) {
-        if text.utf16.count <= Self.maxLength {
-            texts[pane] = text
-        }
+        texts[pane] = text
     }
 
     /// Lets the draft of `pane` go, sent or given up.

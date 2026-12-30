@@ -144,7 +144,7 @@ internal struct ComposeTests {
         #expect(world.graph.drafts.text(for: SessionWorld.pane("P1")).isEmpty)
     }
 
-    @Test("the text area takes what was typed as it is, and nothing past the most a draft holds")
+    @Test("the text area takes what was typed as it is, of any length")
     internal func editor() {
         let drafts = ComposeDrafts()
         let composer = Composer(pane: SessionWorld.pane("P1"), drafts: drafts)
@@ -162,11 +162,10 @@ internal struct ComposeTests {
         #expect(view.accessibilityLabel == "Your text")
         view.text = "ls \"--all\""
         coordinator.textViewDidChange(view)
-        let kept = composer.text
-        #expect(kept == "ls \"--all\"")
-        view.text = String(repeating: "x", count: ComposeDrafts.maxLength + 1)
+        #expect(composer.text == "ls \"--all\"")
+        let long = String(repeating: "x", count: 100_000)
+        view.text = long
         coordinator.textViewDidChange(view)
-        #expect(composer.text == kept)
-        #expect(view.text == kept)
+        #expect(composer.text == long)
     }
 }
