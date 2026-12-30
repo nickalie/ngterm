@@ -611,10 +611,13 @@ class Connections(
     }
 }
 
-/** The words for a failed core call, as the core gives them. */
+/** The words for a failed core call: the core's own reason, or what went wrong, with no id of the app's in it. */
 fun MobileException.reason(): String =
     when (this) {
         is MobileException.Unreachable -> reason
         is MobileException.Remote -> reason
-        else -> message ?: toString()
+        is MobileException.NotConnected -> "the machine is not connected"
+        is MobileException.NotListed -> "the session is not in the machine's last listing"
+        is MobileException.Cancelled -> "the call was cancelled"
+        is MobileException.Stopped -> "the core has stopped"
     }

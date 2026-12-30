@@ -260,7 +260,7 @@ private fun Frame(
     val groups = sessions.state.groups
     // the sessions showing a pane alone, kept through a trip to another destination
     val alone = rememberAloneSessions()
-    val drafts = rememberComposeDrafts()
+    val drafts = rememberComposeDrafts(graph.drafts)
     AdaptiveScaffold(
         destinations = AppDestinations,
         selected = selected,
