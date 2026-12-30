@@ -878,8 +878,11 @@ Compose text leads the open session's More menu while its selected pane shows a 
 session** for text that is easier to write whole than to type into a program.
 
 - **Content:** "Text for docs-site" (headlineSmall, a heading); an editing area of four to ten lines in mono with the
-  keyboard open on it; Insert, filled; Cancel, a text button. The keyboard offers all that it has (suggestions, voice,
-  gestures), but it corrects nothing by itself: a shell reads what was typed.
+  keyboard open on it; Insert, filled; Cancel, a text button. The buttons stay in view under what scrolls. The keyboard
+  offers all that it has (suggestions, voice, gestures), but it corrects nothing by itself: a shell reads what was
+  typed.
+- **A short window** (under 480dp high: a phone on its side, where the keyboard leaves about two rows): the text grows
+  from one line, with Cancel and Insert beside it at its foot, and the title is TalkBack's alone.
 - **Insert** pastes the text with no Enter after it and closes the sheet. Text that the program could run asks first, in
   the paste's own dialog.
 - **The draft belongs to its pane.** While the pane can't take text (its link dropped, another device has control) or
