@@ -30,6 +30,8 @@ pub(crate) struct Fixture<'a> {
     pub(crate) view: Entity<TerminalView>,
     pub(crate) events: Rc<RefCell<Vec<TerminalEvent>>>,
     pub(crate) cx: &'a mut VisualTestContext,
+    /// The keys come from a Windows keyboard.
+    pub(crate) windows_keys: bool,
     _dir: tempfile::TempDir,
 }
 
@@ -83,6 +85,7 @@ impl<'a> Fixture<'a> {
             view,
             events,
             cx,
+            windows_keys: true,
             _dir: dir,
         };
         fixture.wait("ready");

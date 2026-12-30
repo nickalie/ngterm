@@ -229,7 +229,9 @@ fn pane_with<'a>(cx: &'a mut TestAppContext, keys: Keys, modes: &str, extra: &st
             ..config
         },
     };
-    Fixture::with_pane(cx, TerminalSpec::default(), &script, extra, adapt)
+    let mut f = Fixture::with_pane(cx, TerminalSpec::default(), &script, extra, adapt);
+    f.windows_keys = keys == Keys::Records;
+    f
 }
 
 /// The letter `key` of a Windows keyboard, with Ctrl held or not.
@@ -266,17 +268,24 @@ fn windows_letter(key: char, ctrl: bool, release: bool) -> KeyStroke {
     KeyStroke::new(&keystroke, &Source::Native(native), release)
 }
 
+/// [`windows_letter`], or the same key of another system.
+fn letter(f: &Fixture<'_>, key: char, ctrl: bool, release: bool) -> KeyStroke {
+    let mut stroke = windows_letter(key, ctrl, release);
+    stroke.win32 = stroke.win32.filter(|_| f.windows_keys);
+    stroke
+}
+
 /// Presses (`true`) and releases each key, in order.
 fn drive(f: &mut Fixture<'_>, keys: &[(char, bool, bool)]) {
     let view = f.view.clone();
     for (key, ctrl, down) in keys {
-        let stroke = windows_letter(*key, *ctrl, !down);
+        let stroke = letter(f, *key, *ctrl, !down);
         f.cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 if *down {
                     assert!(view.key_down(&stroke, window, cx));
                 } else {
-                    view.release(&stroke, cx);
+                    view.release(&stroke);
                 }
             });
         });
@@ -290,11 +299,33 @@ fn assert_got(f: &mut Fixture<'_>, expected: &str) {
     assert_eq!(got(f), expected);
 }
 
+/// What the program reads of `strokes` where it asked for `keys`.
+fn read_as(keys: Keys, strokes: &[(char, bool, bool)]) -> String {
+    let read = |(key, ctrl, down): &(char, bool, bool)| match keys {
+        Keys::Records => {
+            let native = windows_letter(*key, *ctrl, !down).win32.unwrap();
+            let character = if *ctrl { u32::from(*key) & 0x1f } else { u32::from(*key) };
+            let (code, scan_code) = (native.virtual_key, native.scan_code);
+            let state = if *ctrl { 8 } else { 0 };
+            format!("^[[{code};{scan_code};{character};{};{state};1_", u8::from(*down))
+        }
+        Keys::Kitty => {
+            let modifiers = match (ctrl, down) {
+                (false, true) => "",
+                (false, false) => ";1:3",
+                (true, true) => ";5",
+                (true, false) => ";5:3",
+            };
+            format!("^[[{}{modifiers}u", u32::from(*key))
+        }
+        Keys::Legacy => unreachable!("the bytes of a key do not show its release"),
+    };
+    strokes.iter().map(read).collect()
+}
+
 const CTRL_A_DOWN: &str = "^[[65;30;1;1;8;1_";
 const A_DOWN: &str = "^[[65;30;97;1;0;1_";
 const A_UP: &str = "^[[65;30;97;0;0;1_";
-const C_DOWN: &str = "^[[67;46;99;1;0;1_";
-const C_UP: &str = "^[[67;46;99;0;0;1_";
 const X_DOWN: &str = "^[[88;45;120;1;0;1_";
 const X_UP: &str = "^[[88;45;120;0;0;1_";
 
@@ -306,33 +337,36 @@ const X: [(char, bool, bool); 2] = [('x', false, true), ('x', false, false)];
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_sequence_sends_the_keys_and_the_releases_only_when_it_breaks(cx: &mut TestAppContext) {
-    let mut f = windows_pane(cx, "keybind = ctrl+a>c=copy_to_clipboard\n");
-    let broken = [CTRL_A_DOWN, A_UP, X_DOWN, X_UP].concat();
-    drive(&mut f, &[LEADER, X].concat());
-    assert_got(&mut f, &broken);
-    f.pane()
-        .select(GridPoint::viewport(0, 0), GridPoint::viewport(4, 0), false)
-        .unwrap();
-    drive(&mut f, &[LEADER, C].concat());
-    assert_eq!(f.selection().as_deref(), Some("ready"));
-    drive(&mut f, &[LEADER, X].concat());
-    assert_got(&mut f, &broken.repeat(2));
+    for keys in [Keys::Records, Keys::Kitty] {
+        let mut f = pane_with(cx, keys, "", "keybind = ctrl+a>c=copy_to_clipboard\n");
+        let broken = [LEADER, X].concat();
+        drive(&mut f, &LEADER);
+        assert_got(&mut f, "");
+        drive(&mut f, &X);
+        assert_got(&mut f, &read_as(keys, &broken));
+        f.pane()
+            .select(GridPoint::viewport(0, 0), GridPoint::viewport(4, 0), false)
+            .unwrap();
+        drive(&mut f, &[LEADER, C].concat());
+        assert_eq!(f.selection().as_deref(), Some("ready"));
+        drive(&mut f, &broken);
+        assert_got(&mut f, &read_as(keys, &broken.repeat(2)));
+    }
 }
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_key_that_ended_a_sequence_goes_up_after_its_later_presses(cx: &mut TestAppContext) {
-    let mut f = windows_pane(
-        cx,
-        "keybind = ctrl+a>c=copy_to_clipboard\nkeybind = ctrl+a>ctrl+a=copy_to_clipboard\n",
-    );
-    drive(&mut f, &[LEADER, C, C].concat());
-    assert_got(&mut f, &[C_DOWN, C_UP].concat());
-    // Ctrl stays down here, so the release is the one that the binding would take
-    let ctrl_a = [('a', true, true), ('a', true, false)];
-    drive(&mut f, &[ctrl_a, ctrl_a, ctrl_a, X].concat());
-    let ctrl_a_up = CTRL_A_DOWN.replace(";1;1;8;", ";1;0;8;");
-    assert_got(&mut f, &[C_DOWN, C_UP, CTRL_A_DOWN, &ctrl_a_up, X_DOWN, X_UP].concat());
+    for keys in [Keys::Records, Keys::Kitty] {
+        let binds = "keybind = ctrl+a>c=copy_to_clipboard\nkeybind = ctrl+a>ctrl+a=copy_to_clipboard\n";
+        let mut f = pane_with(cx, keys, "", binds);
+        drive(&mut f, &[LEADER, C, C].concat());
+        assert_got(&mut f, &read_as(keys, &C));
+        // Ctrl stays down here, so the release is the one that the binding would take
+        let ctrl_a = [('a', true, true), ('a', true, false)];
+        drive(&mut f, &[ctrl_a, ctrl_a, ctrl_a, X].concat());
+        assert_got(&mut f, &read_as(keys, &[C, ctrl_a, X].concat()));
+    }
 }
 
 #[gpui_kit::test]
@@ -376,18 +410,26 @@ fn a_program_on_an_origin_gets_no_key_records(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_key_held_into_read_only_mode_still_goes_up_and_no_other_key_goes(cx: &mut TestAppContext) {
-    let mut f = windows_pane(cx, "");
-    drive(&mut f, &[('a', false, true)]);
-    f.shared().set_readonly(true);
-    drive(&mut f, &[('a', false, false), ('c', false, true), ('c', false, false)]);
-    f.shared().set_readonly(false);
-    drive(&mut f, &[('x', false, true)]);
-    assert_got(&mut f, &[A_DOWN, A_UP, X_DOWN].concat());
+    let [a_down, a_up] = A;
+    for keys in [Keys::Records, Keys::Kitty] {
+        let mut f = pane_with(cx, keys, "", "");
+        focus(&mut f);
+        drive(&mut f, &[a_down]);
+        f.shared().set_readonly(true);
+        drive(&mut f, &[&[a_up], C.as_slice()].concat());
+        assert_got(&mut f, &read_as(keys, &A));
+        f.shared().set_readonly(false);
+        // no late release of a key that is up
+        leave(&mut f);
+        focus(&mut f);
+        drive(&mut f, &X);
+        assert_got(&mut f, &read_as(keys, &[A, X].concat()));
+    }
 }
 
 /// An autorepeat of the letter `key`.
 fn repeat(f: &mut Fixture<'_>, key: char, ctrl: bool) {
-    let mut stroke = windows_letter(key, ctrl, false);
+    let mut stroke = letter(f, key, ctrl, false);
     stroke.action = KeyAction::Repeat;
     let view = f.view.clone();
     assert!(f.cx.update(|window, cx| view.update(cx, |view, cx| view.key_down(&stroke, window, cx))));
@@ -417,20 +459,23 @@ fn the_key_that_gives_a_question_back_sends_no_record_and_its_next_press_goes_up
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_key_held_from_before_a_question_goes_up_whichever_key_gives_the_question_back(cx: &mut TestAppContext) {
-    let mut f = windows_pane(cx, "");
-    let handed_back = Rc::default();
-    let hold = holder(&f.shared(), &handed_back);
-    drive(&mut f, &[('a', false, true)]);
-    hold();
-    drive(&mut f, &[('c', false, true), ('a', false, false), ('c', false, false)]);
-    assert_eq!(handed_back.get(), 1);
-    drive(&mut f, &[('a', false, true)]);
-    hold();
-    repeat(&mut f, 'a', false);
-    assert_eq!(handed_back.get(), 2, "its own autorepeat");
-    drive(&mut f, &[('a', false, false)]);
-    drive(&mut f, &X);
-    assert_got(&mut f, &[A_DOWN, A_UP, A_DOWN, A_UP, X_DOWN, X_UP].concat());
+    let ([a_down, a_up], [c_down, c_up]) = (A, C);
+    for keys in [Keys::Records, Keys::Kitty] {
+        let mut f = pane_with(cx, keys, "", "");
+        let handed_back = Rc::default();
+        let hold = holder(&f.shared(), &handed_back);
+        drive(&mut f, &[a_down]);
+        hold();
+        drive(&mut f, &[c_down, a_up, c_up]);
+        assert_eq!(handed_back.get(), 1);
+        drive(&mut f, &[a_down]);
+        hold();
+        repeat(&mut f, 'a', false);
+        assert_eq!(handed_back.get(), 2, "its own autorepeat");
+        drive(&mut f, &[a_up]);
+        drive(&mut f, &X);
+        assert_got(&mut f, &read_as(keys, &[A, A, X].concat()));
+    }
 }
 
 #[gpui_kit::test]
@@ -482,26 +527,32 @@ fn leave(f: &mut Fixture<'_>) {
 }
 
 const A: [(char, bool, bool); 2] = [('a', false, true), ('a', false, false)];
-/// The release of Ctrl+A with Ctrl down.
-const CTRL_A_UP: &str = "^[[65;30;1;0;8;1_";
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_windows_key_goes_up_once_when_the_view_loses_the_keyboard(cx: &mut TestAppContext) {
+fn a_key_goes_up_once_when_the_view_loses_the_keyboard(cx: &mut TestAppContext) {
     let [a_down, a_up] = A;
-    let leaves: [fn(&mut Fixture<'_>); 2] = [leave, |f| f.cx.deactivate_window()];
-    for (leave, readonly) in leaves.into_iter().zip([false, true]) {
-        let mut f = windows_pane(cx, "");
+    for (keys, readonly) in [
+        (Keys::Records, false),
+        (Keys::Records, true),
+        (Keys::Kitty, false),
+        (Keys::Kitty, true),
+    ] {
+        let mut f = pane_with(cx, keys, "", "");
         focus(&mut f);
         drive(&mut f, &[a_down]);
         f.shared().set_readonly(readonly);
-        leave(&mut f);
-        assert_got(&mut f, &[A_DOWN, A_UP].concat());
+        if readonly {
+            f.cx.deactivate_window();
+        } else {
+            leave(&mut f);
+        }
+        assert_got(&mut f, &read_as(keys, &A));
         f.shared().set_readonly(false);
         focus(&mut f);
         drive(&mut f, &[a_up]);
         drive(&mut f, &X);
-        assert_got(&mut f, &[A_DOWN, A_UP, X_DOWN, X_UP].concat());
+        assert_got(&mut f, &read_as(keys, &[A, X].concat()));
     }
 }
 
@@ -578,52 +629,36 @@ fn a_key_that_gave_a_question_back_goes_up_once_when_the_view_loses_the_keyboard
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_leader_held_as_the_view_loses_the_keyboard_goes_up_for_each_time_that_it_went_down(cx: &mut TestAppContext) {
-    let mut f = windows_pane(cx, "keybind = ctrl+a>c=copy_to_clipboard\n");
     let [leader_down, leader_up] = LEADER;
-    let ctrl_a = [CTRL_A_DOWN, CTRL_A_UP].concat();
-    let mut sent = String::new();
-    // the program does not have the press yet, and the real release comes here or goes elsewhere
-    for released in [&[leader_up][..], &[]] {
-        focus(&mut f);
+    let (x, ctrl_a_up) = (X, ('a', true, false));
+    for (keys, repeated) in [(Keys::Records, CTRL_A_DOWN), (Keys::Kitty, "^[[97;5:2u")] {
+        let mut f = pane_with(cx, keys, "", "keybind = ctrl+a>c=copy_to_clipboard\n");
+        let mut sent = String::new();
+        // the program does not have the press yet, and the real release comes here or goes elsewhere
+        for released in [&[leader_up][..], &[]] {
+            focus(&mut f);
+            drive(&mut f, &[leader_down]);
+            leave(&mut f);
+            focus(&mut f);
+            drive(&mut f, released);
+            assert_got(&mut f, &sent);
+            drive(&mut f, &x);
+            sent += &read_as(keys, &[leader_down, ctrl_a_up, x[0], x[1]]);
+            assert_got(&mut f, &sent);
+        }
+
+        // the first autorepeat gives the program the leader, and the second waits
         drive(&mut f, &[leader_down]);
+        repeat(&mut f, 'a', true);
+        repeat(&mut f, 'a', true);
         leave(&mut f);
+        sent += &[&read_as(keys, &[leader_down]), repeated, &read_as(keys, &[ctrl_a_up])].concat();
+        assert_got(&mut f, &sent);
         focus(&mut f);
-        drive(&mut f, released);
-        assert_got(&mut f, &sent);
-        drive(&mut f, &X);
-        sent = [&sent, &ctrl_a, X_DOWN, X_UP].concat();
-        assert_got(&mut f, &sent);
+        drive(&mut f, &[leader_up]);
+        drive(&mut f, &x);
+        assert_got(&mut f, &[sent, read_as(keys, &x)].concat());
     }
-
-    // the first autorepeat gives the program the leader, and the second waits
-    drive(&mut f, &[leader_down]);
-    repeat(&mut f, 'a', true);
-    repeat(&mut f, 'a', true);
-    leave(&mut f);
-    sent = [&sent, CTRL_A_DOWN, &ctrl_a].concat();
-    assert_got(&mut f, &sent);
-    focus(&mut f);
-    drive(&mut f, &[leader_up]);
-    drive(&mut f, &X);
-    assert_got(&mut f, &[&sent, X_DOWN, X_UP].concat());
-}
-
-/// Read-only mode drops the release of a key that did not go as a record, also when the view loses the keyboard later.
-#[gpui_kit::test]
-#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_key_released_in_read_only_mode_sends_no_late_release(cx: &mut TestAppContext) {
-    let [a_down, _] = A;
-    let mut f = pane_with(cx, Keys::Kitty, "", "");
-    focus(&mut f);
-    drive(&mut f, &[a_down]);
-    f.shared().set_readonly(true);
-    leave(&mut f);
-    f.shared().set_readonly(false);
-    focus(&mut f);
-    leave(&mut f);
-    focus(&mut f);
-    drive(&mut f, &X);
-    assert_got(&mut f, "^[[97u^[[120u^[[120;1:3u");
 }
 
 /// The real release of the first press went elsewhere, so the next one is for the next press.
@@ -648,5 +683,5 @@ pub(crate) fn windows_key(key: char, down: bool, window: &mut Window, cx: &mut A
         return;
     }
     let (view, _) = focused(window).expect("a terminal has the keyboard");
-    view.update(cx, |view, cx| view.release(&stroke, cx)).unwrap();
+    view.update(cx, |view, _| view.release(&stroke)).unwrap();
 }

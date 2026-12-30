@@ -56,7 +56,6 @@ mod kitty_tests;
 mod tests;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -73,8 +72,8 @@ use ngterm_core::keymap::SurfaceOwner;
 use ngterm_core::remote::frames::PresentationAppearance;
 use ngterm_core::split_focus::SplitPlace;
 use ngterm_term::{
-    ClipboardLocation, ColorScheme, CursorDefaults, FormatRegion, Frame, GridSize, KeyPosition, Pane, PaneConfig,
-    PaneError, PaneEvent, PasteSource, ScrollbackLimits, TextFormat, ThemeColors,
+    ClipboardLocation, ColorScheme, CursorDefaults, FormatRegion, Frame, GridSize, Pane, PaneConfig, PaneError,
+    PaneEvent, PasteSource, ScrollbackLimits, TextFormat, ThemeColors,
 };
 
 pub use clipboard::{ClipboardPrompts, REMEMBER, prompt_alert, prompt_text};
@@ -396,9 +395,6 @@ pub struct Shared {
     /// While set, a key press runs this instead of reaching the program (a lead cover, a held exit).
     key_hold: RefCell<Option<KeyHold>>,
     hand_back: RefCell<Option<HandBack>>,
-    /// The keys that went up for the program when a view lost the keyboard (`TerminalView::release_keys`), until they
-    /// go down again: their real release is not for it. The pane has the record of the keys that are down.
-    let_go: RefCell<HashSet<KeyPosition>>,
     /// The pane held a question for the phones at the last sync of its window.
     question_held: Cell<bool>,
     /// A paste's files or image are being copied: another paste is refused meanwhile.
@@ -1059,7 +1055,6 @@ impl Terminal {
             live: Cell::new(live),
             key_hold: RefCell::new(None),
             hand_back: RefCell::new(None),
-            let_go: RefCell::default(),
             question_held: Cell::new(false),
             paste_copying: Cell::new(false),
             paste_tickets: RefCell::new(paste::Tickets::default()),
