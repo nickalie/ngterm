@@ -528,12 +528,15 @@ def test_an_agterm_servers_listing_says_headless(vcli, server):
 
 def test_a_remote_window_onto_an_agterm_server_mirrors_it_through_agtermctl_and_zmx(viewer, server, remote_window):
     server.remove_all()
-    build = server.add_session("build")
+    build = server.add_session("sh", manual_name="build")
+    unnamed = server.add_session("title on agterm", cwd="/Users/me/notes")
     daemon = build["panes"][0]["daemon"]
     window = remote_window("agterm:server")
     wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=CONNECT)
     tree = wait_until(lambda: build["id"] in session_ids(_window_tree(viewer, window)) and _window_tree(viewer, window))
     assert find_session(tree, build["id"])["name"] == "build"
+    # agterm sends no manual name for a session that nobody named, so the row takes its name from its directory here
+    assert find_session(tree, unnamed["id"])["name"] == "notes"
     asked = [call["argv"] for call in server.calls("agtermctl")]
     assert ["version", "--json"] in asked and ["catalog", "subscribe"] in asked, asked
     # upstream RemoteCatalogClient.swift: a viewer's opening hello says it shows page rows
@@ -568,7 +571,7 @@ def test_a_remote_window_onto_an_agterm_mac_app_is_refused_in_upstreams_words(vi
 
 @pytest.mark.since("0.43.0")
 def test_a_remote_window_onto_an_agterm_mac_app_mirrors_its_window(viewer, fresh, remote_window):
-    build = fresh.add_session("on-the-mac")
+    build = fresh.add_session("sh", manual_name="on-the-mac")
     window = remote_window("agterm:studio")
     wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=CONNECT)
     tree = wait_until(lambda: build["id"] in session_ids(_window_tree(viewer, window)) and _window_tree(viewer, window))
@@ -652,8 +655,8 @@ def test_an_agterm_servers_loopback_page_loads_through_a_forward_of_the_viewers_
 
 # -- an agterm v0.47.2 origin: what the remote layer ported from v0.43.0 to v0.47.2, toward agterm's names
 
-# the kinds this build and agterm v0.45.0 both speak that v0.42.3 did not (`PresentationHub.supportedKinds`): v0.43.0's,
-# then v0.44.0's `companions`
+# the kinds this build and agterm v0.45.0 both speak that v0.42.3 did not (`PresentationHub.supportedKinds`);
+# `fake_agterm.KINDS_SINCE` has the first release of each
 NEW_KINDS = [
     "message", "mail", "link.snapshot", "page.files", "page.expand", "status.clear", "restart.respawn",
     "presenter.vacant", "lead.report", "offer.id", "ended", "companions",

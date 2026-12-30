@@ -378,6 +378,26 @@ def test_a_catalog_stream_gives_the_sessions_of_the_window_it_names(tmp_path):
         assert (snapshot["catalogID"], [s["name"] for s in snapshot["workspaces"][0]["sessions"]]) == ("V", ["V"])
 
 
+def test_the_catalog_gives_a_manual_name_only_to_a_session_that_a_person_named(tmp_path):
+    daemon = f"agterm-{uuid.uuid4().hex}"
+    session = {**_session("s", daemon), "windowID": "W"}
+    directory = _machine(tmp_path, [session], [daemon])
+    state = json.loads((directory / "state.json").read_text())
+    fake_agterm.save_state(directory, {**state, "epoch": "E", "catalogID": "C", "headless": True})
+
+    def names():
+        (row,) = _subscribed(directory)[1]["snapshot"]["workspaces"][0]["sessions"]
+        return row["name"], row["customName"]
+
+    assert names() == ("s", "")
+    rename = ["session", "rename", "--target", session["id"], "--op-id", "O", "--epoch", "E", "--"]
+    for given, shown in (("Fix Linux", ("Fix Linux", "Fix Linux")), (" ", ("s", ""))):
+        assert _run(directory, "agtermctl", *rename, given).returncode == 0
+        assert names() == shown
+        delta = json.loads((directory / "catalog.push.jsonl").read_text().splitlines()[-1])["session"]
+        assert (delta["name"], delta["customName"]) == shown
+
+
 def test_a_mac_app_refuses_a_catalog_of_no_window_it_has_and_an_agterm_server_serves_its_one(tmp_path):
     directory = _machine(tmp_path, [], [])
     state = {**json.loads((directory / "state.json").read_text()), "epoch": "E", "catalogID": "C"}
