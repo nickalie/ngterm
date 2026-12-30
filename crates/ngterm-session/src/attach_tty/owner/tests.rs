@@ -45,7 +45,7 @@ fn metadata_sent(fx: &Effects) -> Vec<&ReplyMetadata> {
     fx.outgoing
         .iter()
         .filter_map(|outgoing| match outgoing {
-            Outgoing::Metadata(metadata) => Some(metadata),
+            Outgoing::Metadata(metadata) | Outgoing::ConfigReload(metadata) => Some(metadata),
             _ => None,
         })
         .collect()
@@ -482,12 +482,25 @@ const WHITE: Rgb = Rgb {
     b: 0xff,
 };
 
-/// What `answers` send the server: whether each is a config reload, its appearance and its background.
-fn facts_sent(relay: &mut Relay, answers: Vec<Answer>) -> Vec<(bool, Option<ColorScheme>, Option<Rgb>)> {
+fn answered(relay: &mut Relay, answers: Vec<Answer>) -> Effects {
     let mut fx = Effects::default();
     for answer in answers {
         relay.answer(answer, Instant::now(), &mut fx);
     }
+    fx
+}
+
+fn asks_colours(fx: &Effects) -> bool {
+    String::from_utf8_lossy(&fx.stdout).contains("\x1b]11;?")
+}
+
+/// What `answers` send the server ([`facts`]).
+fn facts_sent(relay: &mut Relay, answers: Vec<Answer>) -> Vec<(bool, Option<ColorScheme>, Option<Rgb>)> {
+    facts(&answered(relay, answers))
+}
+
+/// Whether each message for the server is a config reload, its appearance and its background.
+fn facts(fx: &Effects) -> Vec<(bool, Option<ColorScheme>, Option<Rgb>)> {
     fx.outgoing
         .iter()
         .map(|outgoing| match outgoing {
@@ -542,6 +555,61 @@ fn the_colours_before_a_refresh_answer_until_its_fence() {
         facts_sent(&mut relay, vec![Answer::PrimaryAttributes]),
         [(true, dark, Some(WHITE))]
     );
+}
+
+#[test]
+fn an_appearance_change_during_a_refresh_asks_the_colours_again_at_its_fence() {
+    let (mut relay, _) = probed(None, vec![ground(BLACK), Answer::ColorScheme(ColorScheme::Dark)]);
+    let dark = Some(ColorScheme::Dark);
+    assert!(asks_colours(&answered(
+        &mut relay,
+        vec![Answer::ColorScheme(ColorScheme::Light)]
+    )));
+    let during = answered(&mut relay, vec![ground(WHITE), Answer::ColorScheme(ColorScheme::Dark)]);
+    assert_eq!(facts(&during), [(false, dark, Some(BLACK))]);
+    assert!(!asks_colours(&during), "one ask at a time");
+    let fence = answered(&mut relay, vec![Answer::PrimaryAttributes]);
+    assert_eq!(facts(&fence), [(true, dark, Some(WHITE))]);
+    assert!(asks_colours(&fence));
+    let last = answered(&mut relay, vec![ground(BLACK), Answer::PrimaryAttributes]);
+    assert_eq!(facts(&last), [(true, dark, Some(BLACK))]);
+    assert!(!asks_colours(&last));
+}
+
+#[test]
+fn an_appearance_change_during_the_probe_asks_the_colours_again_at_its_fence() {
+    let (_, unchanged) = probed(None, vec![Answer::ColorScheme(ColorScheme::Dark)]);
+    assert_eq!(
+        String::from_utf8_lossy(&unchanged.stdout).matches("\x1b]11;?").count(),
+        1
+    );
+    let answers = vec![
+        ground(BLACK),
+        Answer::ColorScheme(ColorScheme::Dark),
+        Answer::ColorScheme(ColorScheme::Light),
+    ];
+    let (mut relay, changed) = probed(None, answers);
+    assert_eq!(String::from_utf8_lossy(&changed.stdout).matches("\x1b]11;?").count(), 2);
+    assert_eq!(
+        facts_sent(&mut relay, vec![ground(WHITE), Answer::PrimaryAttributes]),
+        [(true, Some(ColorScheme::Light), Some(WHITE))]
+    );
+}
+
+#[test]
+fn a_probe_answered_after_the_attach_reports_only_new_colours() {
+    let light = Some(ColorScheme::Light);
+    let answers = || vec![Answer::ColorScheme(ColorScheme::Light), Answer::PrimaryAttributes];
+    for (early, late, sent) in [
+        (Vec::new(), vec![ground(WHITE)], (true, light, Some(WHITE))),
+        (vec![ground(WHITE)], Vec::new(), (false, light, Some(WHITE))),
+    ] {
+        let mut relay = Relay::new(None, GRID, None);
+        relay.start(true, Instant::now(), &mut Effects::default());
+        answered(&mut relay, early);
+        relay.attach_metadata();
+        assert_eq!(facts_sent(&mut relay, [late, answers()].concat()), [sent]);
+    }
 }
 
 #[test]
