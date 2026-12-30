@@ -743,6 +743,28 @@ fn a_keys_file_that_cannot_be_read_says_so_in_the_note(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn the_row_with_no_phone_says_what_the_last_read_found(cx: &mut TestAppContext) {
+    let row = |h: &Harness, cx: &VisualTestContext| super::phones(&shown(h, cx)).remove(0).title;
+    let host = Host::new();
+    cx.update(|cx| host.install(cx));
+    let (h, cx) = harness_with(cx, AppSettings::default(), host.desk.clone());
+    h.view.update(cx, |view, cx| view.select(Tab::Phones, cx));
+    assert_eq!(row(&h, cx), "Looking for phones…");
+    cx.run_until_parked();
+    assert_eq!(row(&h, cx), "No phones");
+
+    std::fs::create_dir_all(host.keys_file()).unwrap();
+    phones(&h, cx).update(cx, Phones::recheck);
+    cx.run_until_parked();
+    assert_eq!(row(&h, cx), "The phones could not be read");
+
+    std::fs::remove_dir(host.keys_file()).unwrap();
+    phones(&h, cx).update(cx, Phones::recheck);
+    cx.run_until_parked();
+    assert_eq!(row(&h, cx), "No phones");
+}
+
+#[gpui_kit::test]
 fn the_sharing_settings_open_by_their_link(cx: &mut TestAppContext) {
     let host = Host::new();
     let (h, cx) = host.page(cx, AppSettings::default());
