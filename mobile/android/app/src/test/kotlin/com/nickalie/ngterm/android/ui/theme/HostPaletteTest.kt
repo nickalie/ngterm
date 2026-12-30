@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import com.nickalie.ngterm.android.DarkHostLook
 import com.nickalie.ngterm.android.LightHostLook
+import com.nickalie.ngterm.android.ui.components.VEIL_ALPHA
 import com.nickalie.ngterm.android.ui.terminal.toPaneColors
 import com.nickalie.ngterm.core.ffi.HostLook
 import org.junit.Assert.assertEquals
@@ -86,7 +87,7 @@ class HostPaletteTest {
         val grounds = looks.mapValues { hostPalette(it.value).background } + ends
         for ((side, scheme) in sides) {
             for ((name, ground) in grounds) {
-                val veil = scheme.surface.copy(alpha = COVER_ALPHA).compositeOver(ground)
+                val veil = scheme.surface.copy(alpha = VEIL_ALPHA).compositeOver(ground)
                 assertContrast("$side, $name: a cover's title", scheme.onSurface, veil)
                 assertContrast("$side, $name: a cover's text", scheme.onSurfaceVariant, veil)
                 val bar = readableOn(scheme.primary, ground, GRAPHIC_CONTRAST)
@@ -95,6 +96,3 @@ class HostPaletteTest {
         }
     }
 }
-
-// Cover's veil
-private const val COVER_ALPHA = 0.9f
