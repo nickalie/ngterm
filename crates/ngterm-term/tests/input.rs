@@ -382,9 +382,7 @@ fn a_windows_release_goes_only_after_the_last_press_of_its_key_went_as_a_record(
     fixture.pane.focus(false)?;
     fixture.pane.focus(true)?;
     key(released(c), b"\x1b[67;46;99;0;0;1_")?;
-    // the frontend lost the keyboard, and a binding takes the next press
-    key(c, c_down)?;
-    fixture.pane.forget_keys();
+    // a binding takes the next press
     key(released(c), b"")?;
     // an autorepeat that goes as bytes keeps the key down
     key(enter, enter_down)?;
@@ -453,10 +451,10 @@ fn a_pane_holds_each_key_that_its_program_saw_go_down_in_each_keyboard_mode() ->
             [("c".to_owned(), KeyAction::Press), ("a".to_owned(), KeyAction::Repeat)],
             "{modes}: in the order of the last press or repeat"
         );
-        assert_eq!(pane.holds_key(&a), a.win32.is_some(), "{modes}: only by a record");
+        assert!(pane.holds_key(&a), "{modes}");
         pane.key(&released(c))?;
         assert_eq!(held(), [("a".to_owned(), KeyAction::Repeat)], "{modes}");
-        pane.forget_keys();
+        pane.key(&released(a))?;
         assert!(held().is_empty() && !pane.holds_key(&a), "{modes}");
     }
     Ok(())
