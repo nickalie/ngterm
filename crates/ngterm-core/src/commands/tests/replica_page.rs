@@ -9,11 +9,12 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
+use ngterm_proto::RemotePeer;
 use ngterm_proto::command::SessionCmd;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::viewer::{Viewer, viewer_built};
+use super::viewer::{Viewer, agterm_viewer_built, viewer_built};
 use super::{Fixture, args, failure, wire};
 use crate::dispatch::Dispatched;
 use crate::html::text_page::{TextChanges, TextFiles};
@@ -157,13 +158,17 @@ impl Replica {
     /// An attached row; `detaching` makes the origin's hello answer list the page kinds, and `page.detached` with them
     /// when true.
     fn attached(split: bool, detaching: Option<bool>) -> Self {
+        Self::attached_by(detaching, |setup| viewer_built(split, setup))
+    }
+
+    fn attached_by(detaching: Option<bool>, attach: impl FnOnce(Box<dyn FnOnce(&mut Fixture)>) -> Viewer) -> Self {
         let host = Host::default();
         let launcher = Rc::new(Launcher::default());
         let (installed, helpers) = (host.clone(), Rc::clone(&launcher));
-        let mut viewer = viewer_built(split, move |fixture: &mut Fixture| {
+        let mut viewer = attach(Box::new(move |fixture: &mut Fixture| {
             fixture.core.set_html_host(Box::new(installed));
             fixture.core.set_page_helper_launcher(helpers);
-        });
+        }));
         match detaching {
             None => viewer.connect(&json!({})),
             Some(detaching) => {
@@ -325,6 +330,20 @@ fn a_file_page_is_shown_session_wide_under_its_own_id() {
             == failure("no such page"),
         "no outcome is registered for a replica"
     );
+}
+
+/// The peer of the row decides, whatever the origin sends in the page.
+#[test]
+fn a_page_handed_over_has_the_names_of_the_app_its_origin_runs() {
+    let shown = |mut replica: Replica| {
+        let mut page = Replica::page(Replica::file(Some("/docs")));
+        page["app"] = json!("agterm");
+        replica.request(page);
+        replica.session().overlay.page().unwrap().app
+    };
+    assert_eq!(shown(Replica::new()), RemotePeer::Ngterm);
+    let agterm = Replica::attached_by(None, |setup| agterm_viewer_built(false, setup));
+    assert_eq!(shown(agterm), RemotePeer::Agterm);
 }
 
 /// Upstream's `aPageWithoutAGrantIsShownAsAReplicaOfItsFile`.

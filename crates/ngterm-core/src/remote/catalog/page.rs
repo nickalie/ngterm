@@ -193,10 +193,11 @@ impl Core {
             refuse_unusable_store(web, page)?;
         }
         let cannot_show = || "the page cannot be shown here".to_owned();
-        let (origin, overlay) = handed_over_overlay(page).ok_or_else(cannot_show)?;
+        let peer = window_peer(host);
+        let (origin, overlay) = handed_over_overlay(page, peer).ok_or_else(cannot_show)?;
         let local = overlay.id;
         let unreached = || format!("the page cannot be reached on {host}");
-        let serve = ssh::page_serve_command(host, window_peer(host), &page.token).map_err(|_| unreached())?;
+        let serve = ssh::page_serve_command(host, peer, &page.token).map_err(|_| unreached())?;
         self.library
             .store_mut(window)
             .ok_or_else(cannot_show)?
