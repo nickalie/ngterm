@@ -67,7 +67,7 @@ impl Endings {
                     let jobs = foreground_jobs(worker_host.as_ref(), &worker_names);
                     kill(worker_host.as_ref(), &worker_listings, &worker_names);
                     ending.killed();
-                    wait_for_jobs(worker_host.as_ref(), &jobs);
+                    wait_for_jobs(worker_host.as_ref(), jobs.as_deref());
                 });
             });
         if let Err(error) = started {
@@ -140,15 +140,15 @@ impl Drop for Ending {
 }
 
 /// The foreground jobs of the daemons `names`, read before their kill: a terminal names its job only while the shell
-/// runs.
-fn foreground_jobs(host: &dyn SessionHost, names: &[String]) -> Vec<ProcessRecord> {
-    host.list()
-        .unwrap_or_default()
-        .iter()
-        .filter(|record| names.contains(&record.name))
-        .filter_map(|record| host.foreground_job(record.leader_pid?))
-        .flatten()
-        .collect()
+/// runs. `None` when they cannot be read, which is not "no job".
+fn foreground_jobs(host: &dyn SessionHost, names: &[String]) -> Option<Vec<ProcessRecord>> {
+    let mut jobs = Vec::new();
+    for record in host.list().ok()? {
+        if let Some(shell) = record.leader_pid.filter(|_| names.contains(&record.name)) {
+            jobs.extend(host.foreground_job(shell)?);
+        }
+    }
+    Some(jobs)
 }
 
 fn kill(host: &dyn SessionHost, listings: &Listings, names: &[String]) {
@@ -163,10 +163,11 @@ fn kill(host: &dyn SessionHost, listings: &Listings, names: &[String]) {
     }
 }
 
-/// A program that ignores the hangup survives, so the wait has a limit.
-fn wait_for_jobs(host: &dyn SessionHost, jobs: &[ProcessRecord]) {
+/// A program that ignores the hangup survives, so the wait has a limit. Unknown jobs (`None`) take all of it.
+fn wait_for_jobs(host: &dyn SessionHost, jobs: Option<&[ProcessRecord]>) {
     let deadline = Instant::now() + HANGUP_GRACE;
-    while !jobs.is_empty() && Instant::now() < deadline && host.job_running(jobs) {
+    let running = || jobs.is_none_or(|jobs| !jobs.is_empty() && host.job_running(jobs));
+    while Instant::now() < deadline && running() {
         std::thread::sleep(POLL);
     }
 }
