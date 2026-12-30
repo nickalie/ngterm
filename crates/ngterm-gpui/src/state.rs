@@ -1324,10 +1324,15 @@ impl AppState {
         }
     }
 
-    /// One step of a waiting command; a panic in it answers `ok:false` as a handler's panic does.
+    /// One step of a waiting command; a panic in it answers `ok:false` as a handler's panic does. A step that only waits on
+    /// for a listing settles nothing.
     fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter) {
-        let step = panic::catch_unwind(AssertUnwindSafe(|| resume(&mut self.core)));
-        if ngterm_core::settles_after(cmd) {
+        let step = panic::catch_unwind(AssertUnwindSafe(|| self.core.resume(cmd, resume)));
+        let (step, settles) = match step {
+            Ok((step, settles)) => (Ok(step), settles),
+            Err(panic) => (Err(panic), ngterm_core::settles_after(cmd)),
+        };
+        if settles {
             self.settle();
         } else {
             self.landing = Landing::Skip;

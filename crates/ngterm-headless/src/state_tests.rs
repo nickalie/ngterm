@@ -324,7 +324,14 @@ impl Lines {
 /// the viewer's channel and stream serial, and the directory the live install lives in.
 #[cfg(unix)]
 fn presented() -> (HeadlessState, Arc<Loop>, Uuid, Lines, u64, tempfile::TempDir) {
-    use ngterm_host::fakes::{FakeSessionHost, FakeSurface};
+    presented_on(ngterm_host::fakes::FakeSessionHost::new().into())
+}
+
+#[cfg(unix)]
+fn presented_on(
+    host: Arc<ngterm_host::fakes::FakeSessionHost>,
+) -> (HeadlessState, Arc<Loop>, Uuid, Lines, u64, tempfile::TempDir) {
+    use ngterm_host::fakes::FakeSurface;
     let (mut state, main_loop, session) = fixture();
     let dir = tempfile::tempdir().unwrap();
     let integration = dir.path().join("shell-integration/zsh");
@@ -338,7 +345,7 @@ fn presented() -> (HeadlessState, Arc<Loop>, Uuid, Lines, u64, tempfile::TempDir
             None,
         ));
     state.core.install_live_sessions(ngterm_core::LiveInstall {
-        host: Arc::new(FakeSessionHost::new()),
+        host,
         endpoint: ngterm_proto::ControlLiveEndpoint {
             peer: None,
             attach_bridge: None,
@@ -1080,6 +1087,32 @@ fn a_followers_poll_that_waits_for_a_listing_leaves_the_terminals_to_the_next_ta
     }
     assert!(steps > 0, "the poll waits for a listing");
     assert!(!reply.settled().response.ok, "no live session runs for the pane");
+    state.teardown();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_step_that_only_waits_for_a_listing_leaves_the_terminals_alone() {
+    let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+    let (mut state, main_loop, _session, _lines, _serial, _dir) = presented_on(Arc::clone(&host));
+    state.land();
+    main_loop.tasks.lock().unwrap().clear();
+    let stalled = host.hold_lists();
+    let reply = state.handle_request(&Request::new(Command::Live(LiveCmd::List)));
+    let step = |state: &mut HeadlessState| {
+        state.unchanged = false;
+        let task = main_loop.tasks.lock().unwrap().pop_back().expect("the command waits");
+        task(state);
+        state.unchanged
+    };
+    assert!(step(&mut state), "a step that waits on settled");
+    drop(stalled);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while step(&mut state) {
+        assert!(Instant::now() < deadline, "no answer");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(reply.settled().response.ok);
     state.teardown();
 }
 

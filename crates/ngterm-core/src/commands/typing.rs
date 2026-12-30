@@ -7,13 +7,13 @@
 //! named pane into whichever slot holds it, so a swap cannot hand the keystrokes to another one. The server's scratch is
 //! waited for too, until its live session exists ([`type_into_scratch`]).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ngterm_proto::{ControlResult, Request, Response};
 use uuid::Uuid;
 
 use super::live::PaneSource;
-use super::live::listing::after_listing;
+use super::live::listing::{Panes, Place, after_listing};
 use super::surface::{POLL_INTERVAL, existing_pane, no_scratch, not_realized};
 use super::{Outcome, args_of, parse_surface_pane, session_store, unknown_pane_id, with_id};
 use crate::Core;
@@ -21,6 +21,7 @@ use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::keystrokes::{self, KeystrokeSegment};
 use crate::model::{PaneAddress, StatusPane, StatusReset};
+use crate::persist::parse_uuid_string;
 
 /// How many times the main pane is probed after the first miss (upstream's 12 × 0.03 s).
 pub(crate) const ATTEMPTS: u32 = 12;
@@ -35,8 +36,8 @@ struct TypeJob {
     pane: StatusPane,
     token: Option<String>,
     reset: StatusReset,
-    /// The end of the waits for a listing, of all the tries together.
-    due: Instant,
+    /// Its place in the waits for a listing, of all the tries together.
+    place: Place,
 }
 
 /// Starts `session.type`: answers at once unless the main pane has no terminal yet, or the server's scratch no live
@@ -63,13 +64,15 @@ fn start(core: &mut Core, request: &Request) -> Result<Dispatched, ControlError>
         PaneAddress::UnknownToken(token) => return Err(unknown_pane_id(&token)),
         PaneAddress::Pane(pane) => existing_pane(session, pane.unwrap_or(StatusPane::Left))?,
     };
+    let token = session.pane_id_of(pane);
+    let named = token.as_deref().and_then(parse_uuid_string).into_iter().collect();
     let job = TypeJob {
         session: id,
         text,
         pane,
-        token: session.pane_id_of(pane),
+        token,
         reset,
-        due: core.live.listing_wait.due(),
+        place: core.live.place(request.cmd, Panes::Named(named)),
     };
     let select = args.select == Some(true);
     Ok(match pane {
@@ -224,24 +227,29 @@ fn probe(core: &mut Core, job: TypeJob, tried: u32) -> Dispatched {
     })
 }
 
-/// Types, after a listing if only that tells where to; `missed` goes on when the pane has neither a terminal nor a live
-/// session.
+/// Types, after a listing if only that tells where to, or if an older command waits for the same pane; `missed` goes on
+/// when the pane has neither a terminal nor a live session.
 fn attempt(
     core: &mut Core,
     job: TypeJob,
     missed: impl FnOnce(&mut Core, TypeJob) -> Dispatched + Send + 'static,
 ) -> Dispatched {
-    let trial = core.live.listings.trial();
-    let typed = try_type(core, &job);
-    let asked = trial.asked();
-    match typed {
-        Some(outcome) => Dispatched::done(outcome),
-        None if asked => after_listing(core, job.due, move |core, _served| match try_type(core, &job) {
+    if !core.live.listings.holds(&job.place) {
+        let trial = core.live.listings.trial();
+        let typed = try_type(core, &job);
+        let asked = trial.asked();
+        match typed {
+            Some(outcome) => return Dispatched::done(outcome),
+            None if !asked => return missed(core, job),
+            None => {}
+        }
+    }
+    after_listing(core, job.place.clone(), move |core, _served| {
+        match try_type(core, &job) {
             Some(outcome) => Dispatched::done(outcome),
             None => missed(core, job),
-        }),
-        None => missed(core, job),
-    }
+        }
+    })
 }
 
 /// One probe: the outcome once the pane typed or its token went away, `None` to keep waiting (a session gone

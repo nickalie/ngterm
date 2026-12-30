@@ -7,7 +7,7 @@ use ngterm_proto::command::MsgCmd;
 use ngterm_proto::{Args, ControlResult, ControlTree, MessageRejection, MessageRejectionReason, Request};
 use uuid::Uuid;
 
-use super::live::listing::after_listing;
+use super::live::listing::{Panes, after_listing};
 use super::{Outcome, args_of};
 use crate::Core;
 use crate::dispatch::Dispatched;
@@ -52,6 +52,22 @@ impl Named {
             recipients: args.recipients.iter().flatten().map(recipient).collect(),
         }
     }
+
+    /// The mailboxes that `command` changes.
+    fn mailboxes(&self, command: MsgCmd, all: bool) -> Panes {
+        let id = |named: &NamedPane| match named.pane {
+            MessagePane::Id(id) => Some(id),
+            MessagePane::Role(_) => None,
+        };
+        if command != MsgCmd::Send {
+            return Panes::Named(self.identity.iter().flatten().filter_map(id).collect());
+        }
+        if all {
+            return Panes::All;
+        }
+        let recipients = self.recipients.iter().flatten();
+        Panes::Named(recipients.filter_map(|(_, named)| id(named.as_ref()?)).collect())
+    }
 }
 
 impl NamedPane {
@@ -86,15 +102,18 @@ pub(crate) fn dispatch(core: &mut Core, command: MsgCmd, request: &Request) -> O
     answer(core, command, args, &named)
 }
 
-/// Starts a command that must list the live sessions first; `None` for one that answers now.
+/// Starts a command that must list the live sessions first, or a send behind an older command for the same mailbox;
+/// `None` for one that answers now.
 pub(crate) fn begin(core: &mut Core, command: MsgCmd, request: &Request) -> Option<Dispatched> {
     let named = Named::find(core, args_of(request));
-    if !lists(core, &named, args_of(request).all == Some(true)) {
+    let all = args_of(request).all == Some(true);
+    let place = core.live.place(request.cmd, named.mailboxes(command, all));
+    let held = command == MsgCmd::Send && core.live.listings.holds(&place);
+    if !held && !lists(core, &named, all) {
         return None;
     }
     let request = request.clone();
-    let due = core.live.listing_wait.due();
-    Some(after_listing(core, due, move |core, _served| {
+    Some(after_listing(core, place, move |core, _served| {
         Dispatched::done(answer(core, command, args_of(&request), &named))
     }))
 }
