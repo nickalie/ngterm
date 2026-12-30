@@ -3,20 +3,19 @@
 //!
 //! `ok` means the keystrokes were queued to the pane's pty, not that its program read them. The main pane of a session
 //! created moments ago may not have its terminal yet: the command then optionally selects the session and probes
-//! again every [`POLL_INTERVAL`], [`ATTEMPTS`] times, before answering `session not realized`. A `--pane-id` the
-//! wait follows into whichever slot holds that terminal at each probe, so a swap cannot hand the keystrokes to
-//! another one. The server's scratch is waited for too, until its live session exists ([`type_into_scratch`]).
+//! again every [`POLL_INTERVAL`], [`ATTEMPTS`] times, before answering `session not realized`. Each wait follows the
+//! named pane into whichever slot holds it, so a swap cannot hand the keystrokes to another one. The server's scratch is
+//! waited for too, until its live session exists ([`type_into_scratch`]).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ngterm_proto::{ControlResult, Request, Response};
 use uuid::Uuid;
 
 use super::live::PaneSource;
-use super::live::listing::{Due, after_listing_by};
-use super::live::pin::pinned;
-use super::surface::{POLL_INTERVAL, missing_split, no_scratch, not_realized};
-use super::{Outcome, args_of, parse_surface_pane, session_store, session_store_ref, unknown_pane_id, with_id};
+use super::live::listing::after_listing;
+use super::surface::{POLL_INTERVAL, existing_pane, no_scratch, not_realized};
+use super::{Outcome, args_of, parse_surface_pane, session_store, unknown_pane_id, with_id};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
@@ -32,52 +31,22 @@ const SCRATCH_ATTACH_WAIT: Duration = Duration::from_secs(10);
 struct TypeJob {
     session: Uuid,
     text: String,
-    /// The pane id the pane was resolved from, followed at each probe; a scratch's always.
+    /// The pane that the command named when it came, and its id, which each probe follows.
+    pane: StatusPane,
     token: Option<String>,
     reset: StatusReset,
-    /// The end of the waits for a listing, of the start and of each probe together.
-    due: Due,
+    /// The end of the waits for a listing, of all the tries together.
+    due: Instant,
 }
 
 /// Starts `session.type`: answers at once unless the main pane has no terminal yet, or the server's scratch no live
-/// session yet. A pane with no terminal types through its live session when one runs, which a listing off the main loop
-/// tells. The text then goes to the pane that the command named before the wait, or nowhere.
+/// session yet, or a listing must tell if a pane with no terminal has a live session. The pane is found one time, before
+/// each of these waits.
 pub(crate) fn begin(core: &mut Core, request: &Request) -> Dispatched {
-    let due = Due::from_now();
-    if source_lists(core, request) {
-        let request = pinned(core, request);
-        return after_listing_by(core, due, move |core, _served| begin_listed(core, &request, due));
-    }
-    begin_listed(core, request, due)
+    start(core, request).unwrap_or_else(|error| Dispatched::Done(Response::from(error)))
 }
 
-/// Whether finding where `request` types reads the listing of the live sessions.
-fn source_lists(core: &Core, request: &Request) -> bool {
-    let args = args_of(request);
-    let (Ok(named), Ok((store, id))) = (
-        parse_surface_pane(args.pane.as_deref()),
-        session_store_ref(core, request.target.as_deref(), args.window.as_deref()),
-    ) else {
-        return false;
-    };
-    let Some(session) = store.session(id) else {
-        return false;
-    };
-    let pane = match session.pane_address(args.pane_id.as_deref(), named) {
-        PaneAddress::Pane(Some(StatusPane::Right)) if session.split_surface.is_present() => StatusPane::Right,
-        PaneAddress::Pane(None | Some(StatusPane::Left)) => StatusPane::Left,
-        _ => return false,
-    };
-    let trial = core.live.listings.trial();
-    let _ = source_of(core, id, pane);
-    trial.asked()
-}
-
-fn begin_listed(core: &mut Core, request: &Request, due: Due) -> Dispatched {
-    start(core, request, due).unwrap_or_else(|error| Dispatched::Done(Response::from(error)))
-}
-
-fn start(core: &mut Core, request: &Request, due: Due) -> Result<Dispatched, ControlError> {
+fn start(core: &mut Core, request: &Request) -> Result<Dispatched, ControlError> {
     let args = args_of(request);
     let text = args
         .text
@@ -92,57 +61,33 @@ fn start(core: &mut Core, request: &Request, due: Due) -> Result<Dispatched, Con
     let session = store.session(id).ok_or_else(not_realized)?;
     let pane = match session.pane_address(args.pane_id.as_deref(), pane) {
         PaneAddress::UnknownToken(token) => return Err(unknown_pane_id(&token)),
-        PaneAddress::Pane(pane) => pane,
+        PaneAddress::Pane(pane) => existing_pane(session, pane.unwrap_or(StatusPane::Left))?,
     };
-    // only a token that resolved is followed; one that fell back to `--pane` is not
-    let token = args
-        .pane_id
-        .clone()
-        .filter(|token| session.pane_role_for_pane_id(token).is_some());
-    match pane {
-        Some(StatusPane::Scratch) => {
-            let scratch = session.scratch_surface.get().ok_or_else(no_scratch)?;
-            let job = TypeJob {
-                session: id,
-                text,
-                token: Some(scratch.pane_token().to_owned()),
-                reset,
-                due,
-            };
-            Ok(type_into_scratch(core, job, 0))
-        }
-        Some(StatusPane::Right) => {
-            if !session.split_surface.is_present() {
-                return Err(missing_split(session));
+    let job = TypeJob {
+        session: id,
+        text,
+        pane,
+        token: session.pane_id_of(pane),
+        reset,
+        due: core.live.listing_wait.due(),
+    };
+    let select = args.select == Some(true);
+    Ok(match pane {
+        StatusPane::Scratch => type_into_scratch(core, job, 0),
+        // a dormant split spawns now; there being no poll for it, this call still fails fast on it
+        StatusPane::Right => attempt(core, job, |core, job| {
+            core.wake_session(job.session);
+            Dispatched::done(Err(not_realized()))
+        }),
+        StatusPane::Left => attempt(core, job, move |core, job| {
+            if select && let Some(store) = core.library_mut().store_for_session_mut(job.session) {
+                store.select_session(Some(job.session));
             }
-            if type_into(core, id, StatusPane::Right, &text, reset)? {
-                return Ok(Dispatched::done(Ok(answer(id, StatusPane::Right))));
-            }
-            // a dormant split spawns now; there being no poll for it, this call still fails fast on it
-            core.wake_session(id);
-            Ok(Dispatched::done(Err(not_realized())))
-        }
-        None | Some(StatusPane::Left) => {
-            if type_into(core, id, StatusPane::Left, &text, reset)? {
-                return Ok(Dispatched::done(Ok(answer(id, StatusPane::Left))));
-            }
-            if args.select == Some(true)
-                && let Some(store) = core.library_mut().store_for_session_mut(id)
-            {
-                store.select_session(Some(id));
-            }
-            let job = TypeJob {
-                session: id,
-                text,
-                token,
-                reset,
-                due,
-            };
             // a dormant pane spawns now, so the poll waits only for the terminal
-            core.wake_session(id);
-            Ok(wait(job, 0))
-        }
-    }
+            core.wake_session(job.session);
+            wait(job, 0)
+        }),
+    })
 }
 
 /// Types into the scratch terminal `job` was resolved to. The server's scratch takes typing through its live session
@@ -198,7 +143,20 @@ fn type_into(
     text: &str,
     reset: StatusReset,
 ) -> Result<bool, ControlError> {
-    let typed = match source_of(core, id, pane) {
+    let source = {
+        let core: &Core = core;
+        let session = core.library().store_for_session(id).and_then(|store| store.session(id));
+        let surface = session
+            .and_then(|session| session.pane_slot(pane).get())
+            .filter(|surface| surface.is_realized());
+        match surface {
+            Some(surface) => Some(core.pane_source(surface, false)),
+            None => session
+                .and_then(|session| core.unshown_daemon(session, pane))
+                .map(PaneSource::Daemon),
+        }
+    };
+    let typed = match source {
         Some(PaneSource::Refused(reason)) => return Err(ControlError::rejected(reason)),
         Some(PaneSource::Daemon(name)) => {
             type_through_daemon(core, &name, text)?;
@@ -215,18 +173,6 @@ fn type_into(
         store.note_typed_input(id, pane, text, reset);
     }
     Ok(typed)
-}
-
-/// Where text for pane `pane` of session `id` goes; `None` when the pane has neither a terminal nor a live session.
-fn source_of(core: &Core, id: Uuid, pane: StatusPane) -> Option<PaneSource> {
-    let session = core
-        .library()
-        .store_for_session(id)
-        .and_then(|store| store.session(id))?;
-    match session.pane_slot(pane).get().filter(|surface| surface.is_realized()) {
-        Some(surface) => Some(core.pane_source(surface, false)),
-        None => core.unshown_daemon(session, pane).map(PaneSource::Daemon),
-    }
 }
 
 /// Types `text` into daemon `name`: the head at once, the final Return of a submitted line after
@@ -268,23 +214,33 @@ fn wait(job: TypeJob, attempt: u32) -> Dispatched {
     }
 }
 
-fn probe(core: &mut Core, job: TypeJob, attempt: u32) -> Dispatched {
-    let trial = core.live.listings.trial();
-    let tried = try_type(core, &job);
-    if trial.asked() && tried.is_none() {
-        return after_listing_by(core, job.due, move |core, _served| {
-            let tried = try_type(core, &job);
-            settle_probe(tried, job, attempt)
-        });
-    }
-    settle_probe(tried, job, attempt)
+fn probe(core: &mut Core, job: TypeJob, tried: u32) -> Dispatched {
+    attempt(core, job, move |_, job| {
+        if tried + 1 < ATTEMPTS {
+            wait(job, tried + 1)
+        } else {
+            Dispatched::done(Err(not_realized()))
+        }
+    })
 }
 
-fn settle_probe(tried: Option<Outcome>, job: TypeJob, attempt: u32) -> Dispatched {
-    match tried {
+/// Types, after a listing if only that tells where to; `missed` goes on when the pane has neither a terminal nor a live
+/// session.
+fn attempt(
+    core: &mut Core,
+    job: TypeJob,
+    missed: impl FnOnce(&mut Core, TypeJob) -> Dispatched + Send + 'static,
+) -> Dispatched {
+    let trial = core.live.listings.trial();
+    let typed = try_type(core, &job);
+    let asked = trial.asked();
+    match typed {
         Some(outcome) => Dispatched::done(outcome),
-        None if attempt + 1 < ATTEMPTS => wait(job, attempt + 1),
-        None => Dispatched::done(Err(not_realized())),
+        None if asked => after_listing(core, job.due, move |core, _served| match try_type(core, &job) {
+            Some(outcome) => Dispatched::done(outcome),
+            None => missed(core, job),
+        }),
+        None => missed(core, job),
     }
 }
 
@@ -298,7 +254,7 @@ fn try_type(core: &mut Core, job: &TypeJob) -> Option<Outcome> {
             Some(pane) => pane,
             None => return Some(Err(unknown_pane_id(token))),
         },
-        None => StatusPane::Left,
+        None => job.pane,
     };
     match type_into(core, job.session, pane, &job.text, job.reset) {
         Ok(typed) => typed.then(|| Ok(answer(job.session, pane))),

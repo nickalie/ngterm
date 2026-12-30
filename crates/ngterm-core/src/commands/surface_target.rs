@@ -10,13 +10,12 @@ use ngterm_proto::command::SurfaceCmd;
 use ngterm_proto::{ControlCursor, ControlResult, Request};
 use uuid::Uuid;
 
-use super::live::pin::with_ids;
 use super::live::{DaemonRead, PaneSource};
 use super::quick::{self, QUICK};
 use super::{Outcome, ToggleMode, args_of, unknown_pane_id};
 use crate::Core;
 use crate::error::ControlError;
-use crate::model::AppStore;
+use crate::model::{AppStore, StatusPane};
 use crate::resolve::{Resolver, SessionTarget, trimmed};
 use crate::zoom::{SurfaceId, ZoomSurface, apply_mode};
 
@@ -131,24 +130,14 @@ fn cursor_target(
     })
 }
 
-/// A `surface.cursor` with ids for the surface it names ([`super::live::pin`]).
-pub(crate) fn pinned_cursor(core: &Core, request: &Request) -> Option<Request> {
+/// The session and the pane that a `surface.cursor` names; `None` for an overlay, which has no live session.
+pub(crate) fn cursor_pane(core: &Core, request: &Request) -> Option<(SessionTarget, StatusPane)> {
     let args = args_of(request);
     let target = trimmed(request.target.as_deref()).unwrap_or(ACTIVE);
     let pane_id = args.pane_id.as_deref().filter(|pane_id| !pane_id.is_empty());
     let (window, id) = cursor_target(core, target, args.window.as_deref(), pane_id).ok()?;
-    let session = core.library().store(window)?.session(id.session)?;
-    let pane_id = id.surface.pane().and_then(|pane| session.pane_id_of(pane));
-    let overlay = pane_id.is_none();
-    let target = SessionTarget {
-        window,
-        session: id.session,
-    };
-    let mut pinned = with_ids(request, target, pane_id);
-    if overlay {
-        pinned.target = Some(id.control_id());
-    }
-    Some(pinned)
+    let session = id.session;
+    Some((SessionTarget { window, session }, id.surface.pane()?))
 }
 
 /// The cursor of a valid surface id's terminal.

@@ -22,9 +22,6 @@ use crate::pane_env::uuid_string;
 
 /// How often the frontend runs [`Core::sweep_held_questions`] while a question is held.
 pub const SWEEP_INTERVAL: Duration = Duration::from_secs(2);
-/// How long a read of the live sessions may hold the main loop, in a core with no way back onto it. One that takes
-/// longer holds no question.
-const LISTING_TIMEOUT: Duration = Duration::from_secs(1);
 /// The refusal of a question that its agent must ask in its terminal.
 const NOT_PRESENTED: &str = "not presented";
 const ENDED: &str = "question ended";
@@ -119,7 +116,9 @@ impl Core {
         token: Option<&str>,
     ) -> Result<String, ControlError> {
         if let Some(reason) = self.refuses_hold(&asked, window, session, pane, token) {
-            tracing::info!(%session, %pane, reason, "a question stays in its terminal");
+            if !self.live.listings.refused() {
+                tracing::info!(%session, %pane, reason, "a question stays in its terminal");
+            }
             return Err(ControlError::rejected(NOT_PRESENTED));
         }
         let holding = self
@@ -218,7 +217,7 @@ impl Core {
         if !self.presenter_only() {
             return None;
         }
-        self.live.host()?.list_within(LISTING_TIMEOUT).ok()
+        self.live.host()?.list().ok()
     }
 
     /// When the frontend must run [`Core::sweep_held_questions`] next: at the next deadline of a held question, at most

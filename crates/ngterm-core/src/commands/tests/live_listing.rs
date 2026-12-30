@@ -17,6 +17,7 @@ use super::catalog_origin::{land, posting};
 use super::live::{Live, install, live};
 use super::{args, failure, wire};
 use crate::Core;
+use crate::commands::live::listing::ListingWait;
 use crate::dispatch::Dispatched;
 use crate::live::daemon_name;
 use crate::model::{NewSession, StatusPane};
@@ -26,6 +27,8 @@ type Listed = Result<Vec<LiveSessionRecord>, HostError>;
 
 /// Longer than any step here takes; a test that reaches it hangs.
 const HANG: Duration = Duration::from_secs(10);
+/// The limit of a command whose listing never lands.
+const SHORT_WAIT: Duration = Duration::from_millis(300);
 
 /// A session host whose listings off the main loop wait until the test gives their answer. One on the main loop fails
 /// at once and is counted, as a real one would hold the app.
@@ -158,11 +161,16 @@ fn list_request() -> Request {
 
 /// Runs the steps of `dispatched` with their pauses, as the frontends do. It counts the pauses that the steps ask for, not
 /// the time of the machine.
-pub(super) fn finish(core: &mut Core, mut dispatched: Dispatched) -> Response {
+pub(super) fn finish(core: &mut Core, dispatched: Dispatched) -> Response {
+    finish_with_pauses(core, dispatched).0
+}
+
+/// [`finish`], and the sum of the pauses.
+fn finish_with_pauses(core: &mut Core, mut dispatched: Dispatched) -> (Response, Duration) {
     let mut waited = Duration::ZERO;
     loop {
         match dispatched {
-            Dispatched::Done(response) => return response,
+            Dispatched::Done(response) => return (response, waited),
             Dispatched::Pending { after, resume } => {
                 waited += after;
                 assert!(waited < HANG, "no answer");
@@ -417,7 +425,15 @@ fn a_tree_that_waits_shows_the_window_that_was_in_front() {
         let mut live = live();
         let window = live.fixture.window;
         let stall = stall(&mut live);
+        let leader = daemon_name(live.left);
+        live.core()
+            .live
+            .leaders
+            .borrow_mut()
+            .accept(Some([(leader.clone(), 7)].into()));
         let waits = live.core().begin(&request(Command::Tree, None, |_| {}));
+        let kept = live.core().live.leaders.borrow().leader(&leader);
+        assert_eq!(kept, Some(7), "the wait dropped the known leaders");
         stall.started();
         live.core().library_mut().new_window(Some("in front now"));
         if closes {
@@ -521,15 +537,15 @@ fn a_kill_that_waits_spares_a_pane_that_took_the_place_of_the_named_one() {
     assert!(live.host.kills().is_empty());
 
     let mut live = super::live::live();
-    let stalled = stall(&mut live);
+    let _stalled = stall(&mut live);
     let request = kill(&live);
     let waits = live.core().begin(&request);
-    stalled.started();
-    let opened = live.split();
-    stalled.answer(Ok(vec![record(live.left, 1, 100), record(opened, 1, 200)]));
+    assert!(
+        matches!(waits, Dispatched::Done(_)),
+        "it waits for a pane that can open in the wait: {waits:?}"
+    );
     let none = format!("no right pane daemon for session {}", wire(live.session));
     assert_eq!(finish(live.core(), waits), failure(&none));
-    assert!(live.host.kills().is_empty());
 }
 
 /// The first listing finds no live session. The poll that follows lists again, off the main loop too.
@@ -552,31 +568,41 @@ fn typing_that_polls_for_a_live_session_holds_no_other_command() {
     assert_eq!(stall.held_the_loop(), 0);
 }
 
-/// The first listing takes some time, and no later one lands. The polls share one limit, so the text of a caller that went
-/// away reaches no pane long after its request.
+/// No listing after the first one lands. The polls share one limit, so the text of a caller that went away reaches no pane
+/// long after its request. A limit for each poll makes the pauses more than ten times as long.
 #[test]
 fn typing_that_polls_waits_no_longer_than_a_command_that_lists_once() {
     let mut live = live();
     live.probe.set_realized(false);
     live.host.insert(daemon_name(live.left), "");
+    live.core().live.listing_wait = ListingWait(SHORT_WAIT);
     let stall = stall(&mut live);
     let typing = request(Command::Session(SessionCmd::Type), Some(live.session), |a| {
         a.text = Some("x".to_owned());
     });
     let waits = live.core().begin(&typing);
-    stall.started();
     stall.answer(Ok(Vec::new()));
-    assert_eq!(finish(live.core(), waits), failure("session not realized"));
-    stall.started();
-    stall.answer(Ok(Vec::new()));
-    while live.core().live.listings.landed(2).is_none() {
-        thread::yield_now();
-    }
-    let core = live.core();
-    let next = core.live.listings.request(core.live.host().unwrap());
-    assert_eq!(next, 3, "a poll after the limit asked for a listing");
+    let (response, paused) = finish_with_pauses(live.core(), waits);
+    assert_eq!(response, failure("session not realized"));
+    let polls = crate::commands::surface::POLL_INTERVAL * crate::commands::typing::ATTEMPTS;
+    assert!(paused < SHORT_WAIT * 2 + polls, "{paused:?}");
     assert_eq!(live.host.session(&daemon_name(live.left)).unwrap().typed, b"");
     assert_eq!(stall.held_the_loop(), 0);
+    // ends the listing that runs, if one does
+    stall.answer(Ok(Vec::new()));
+}
+
+#[test]
+fn a_command_past_its_limit_starts_no_listing() {
+    let mut live = live();
+    live.core().live.listing_wait = ListingWait(Duration::ZERO);
+    let stall = stall(&mut live);
+    let waits = live.core().begin(&list_request());
+    let refused = failure("could not read the live session list");
+    assert_eq!(finish(live.core(), waits), refused);
+    let core = live.core();
+    assert_eq!(core.live.listings.request(core.live.host().unwrap()), 1);
+    stall.answer(Ok(Vec::new()));
 }
 
 /// A hook that reads mail stops after 5 s. Mail that a later answer removed would be lost.
@@ -590,6 +616,7 @@ fn a_read_of_mail_that_waits_too_long_fails_and_leaves_the_mail() {
         (a.body, a.recipients) = (Some("hello".to_owned()), Some(vec![mailbox.clone()]));
     }));
     assert!(sent.ok, "{sent:?}");
+    live.core().live.listing_wait = ListingWait(SHORT_WAIT);
     let stall = stall(&mut live);
     let waits = live.core().begin(&request(Command::Msg(MsgCmd::Read), None, |a| {
         (a.identity, a.ack) = (Some(mailbox), Some(true));
