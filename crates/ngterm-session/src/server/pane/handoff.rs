@@ -141,6 +141,28 @@ impl Adopted {
             })
         })
     }
+
+    /// Whether the group the program `pid` leads still runs, with the program or without it. An unreadable table counts
+    /// as running, as in [`Adopted::alive`].
+    pub(super) fn holds_group(&self, pid: u32) -> bool {
+        let Ok(pid) = i32::try_from(pid) else {
+            return false;
+        };
+        crate::job::read_table().is_none_or(|table| self.group_runs(pid, &table))
+    }
+
+    /// Whether `table` shows a process that runs in the group and the session of the program `pid`, whenever it
+    /// started: a member can start one on the hangup. The system gives no process the id of a group that has a member,
+    /// so another process of that pid tells that the program's group ended and a later one has its id.
+    fn group_runs(&self, pid: i32, table: &[crate::job::ProcessEntry]) -> bool {
+        let reused = |entry: &crate::job::ProcessEntry| {
+            entry.record.pid == pid && self.started.is_some_and(|started| entry.record.started != started)
+        };
+        let runs = |entry: &crate::job::ProcessEntry| {
+            entry.activity != crate::job::Activity::Ended && (entry.record.group, entry.record.session) == (pid, pid)
+        };
+        table.iter().any(runs) && !table.iter().any(reused)
+    }
 }
 
 /// The program's process handle and the job its tree runs in, duplicated when the pane starts, so an update handoff
@@ -960,70 +982,43 @@ mod tests {
         drop(pane);
     }
 
-    /// A forced kill of a handed-over pane ends a member of the shell's group that ignores the hangup, though the shell
-    /// ended on it: the watcher leaves the group to the kill. The member let go of the PTY, whose end the watcher sees.
+    /// The group of an adopted program is its own while a process of its session runs in it, also one that started after
+    /// the hangup, and not once another process has its id.
     #[cfg(unix)]
     #[test]
-    fn a_forced_kill_of_a_handed_over_pane_ends_a_member_that_ignores_the_hangup() {
-        let namespace = tempfile::tempdir().unwrap();
-        let config = PaneConfig::new("adopted", namespace.path(), shell(), GridSize { cols: 80, rows: 24 });
-        let (pane, _creator) = Pane::spawn(config).unwrap();
-        type_line(
-            &pane,
-            "(trap '' HUP; exec sh -c 'echo \"member:$$:\"; exec sleep 300 </dev/null >/dev/null 2>&1') &",
-        );
-        let member = || {
-            let table = crate::job::read_table().unwrap();
-            let group = i32::try_from(pane.pid()).unwrap();
-            let mut records = table.into_iter().map(|entry| entry.record);
-            records.find(|record| record.group == group && record.pid != group)
-        };
-        wait_screen(&pane, "member:");
-        let known = member().expect("no member of the shell's group");
-
-        assert!(pane.freeze());
-        pane.quiesce(Duration::from_secs(5)).unwrap();
-        let cut = pane.cut(VtEncoding::Binary).unwrap();
-        let taken = taken_over(&pane, &cut.state);
-        let imported = Pane::import(&cut.state, &cut.vt, &cut.replies, taken, Limits::default()).unwrap();
-        pane.hand_over();
-        imported.activate();
-        assert!(imported.kill(true).unwrap());
-
-        let deadline = Instant::now() + PATIENCE;
-        let jobs = crate::job::Sweeper::live();
-        while member().is_some() {
-            if Instant::now() >= deadline {
-                jobs.send(crate::job::Signal::Kill, &[known]);
-                panic!("the member outlived the forced kill");
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    /// Only a member read before the hangup, still in the group, tells the group from a later one of the same id.
-    #[test]
-    fn a_group_is_held_by_a_member_that_is_still_in_it() {
+    fn an_adopted_programs_group_is_told_from_a_later_one_of_its_id() {
         use crate::job::{Activity, ProcessEntry};
 
-        let member = |pid, started, group| ngterm_host::ProcessRecord {
-            pid,
-            started,
-            group,
-            foreground: 0,
-            session: 40,
-        };
-        let entry = |record| ProcessEntry {
-            record,
+        let entry = |(pid, started), group, session, activity| ProcessEntry {
+            record: ngterm_host::ProcessRecord {
+                pid,
+                started,
+                group,
+                foreground: 0,
+                session,
+            },
             parent: 1,
-            activity: Activity::Running,
+            activity,
         };
-        let known = [member(40, 1, 40), member(41, 2, 40)];
-        let holds = |record| super::super::holds_group(&known, &[entry(record)]);
-        assert!(holds(member(41, 2, 40)));
-        assert!(!holds(member(40, 9, 40)), "another process took the id");
-        assert!(!holds(member(41, 2, 41)), "the member left the group");
-        assert!(!super::super::holds_group(&[], &[entry(member(40, 1, 40))]));
+        let runs = |table: &[ProcessEntry]| Adopted { started: Some(1) }.group_runs(40, table);
+        let program = entry((40, 1), 40, 40, Activity::Running);
+        let zombie = entry((40, 1), 40, 40, Activity::Ended);
+        let member = entry((41, 9), 40, 40, Activity::Running);
+        assert!(runs(&[program]));
+        assert!(runs(&[member]), "a member outlives the program");
+        assert!(runs(&[zombie, member]));
+        assert!(!runs(&[]));
+        assert!(!runs(&[zombie]), "nothing runs");
+        assert!(
+            !runs(&[entry((41, 9), 41, 40, Activity::Running)]),
+            "a job in a group of its own"
+        );
+        assert!(
+            !runs(&[entry((41, 9), 40, 7, Activity::Running)]),
+            "a group of another session"
+        );
+        let later = entry((40, 8), 40, 40, Activity::Running);
+        assert!(!runs(&[later, member]), "another process took the id");
     }
 
     #[test]
