@@ -4513,12 +4513,22 @@ fn the_running_commands_autosave_writes_a_panes_program_and_arms_the_next_pass()
     assert!(main_loop.take().is_empty(), "a quit ends the passes");
 }
 
-/// A state over a live session whose kill waits, its loop and its host, with the reply to a close of that session.
+/// A state over a live session whose kill waits and whose program ignores the hangup, its loop and its host, with the
+/// reply to a close of that session.
 fn closing_state(dir: &std::path::Path) -> (AppState, Recorded, Arc<ngterm_host::fakes::FakeSessionHost>, Reply) {
     let (core, host) = crate::live_runtime::tests::live_core_and_host(dir);
     let session = core.library().active_store().unwrap().selected_session_id().unwrap();
     let mut state = AppState::new(core);
     let recorded = record(&mut state);
+    host.set_job(
+        100,
+        vec![ngterm_host::ProcessRecord {
+            pid: 101,
+            started: 1,
+            group: 101,
+            foreground: 101,
+        }],
+    );
     host.hold_kills(true);
     let reply = state.handle_request(&Request {
         cmd: Command::Session(SessionCmd::Close),
@@ -4550,16 +4560,20 @@ fn a_close_answers_its_client_only_after_the_program_ended() {
     assert_eq!(host.kills().len(), 1);
 }
 
-/// The close of the last window also quits the app, whose loop then runs no later task.
+/// The close of the last window also quits the app, whose loop then runs no later task and whose threads end with it:
+/// the answer, which waits a second for the program here, is sent when the quit goes on.
 #[test]
 fn a_quit_answers_a_close_that_waits() {
     let dir = short_tempdir();
     let (mut state, recorded, host, reply) = closing_state(dir.path());
+    let (sender, answered) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || sender.send(reply.settled().response));
     host.hold_kills(false);
     state.save_on_quit();
     drop(recorded);
-    let response = reply.settled().response;
-    assert!(response.ok, "{response:?}");
+    let response = answered.recv_timeout(Duration::from_millis(300));
+    assert!(response.as_ref().is_ok_and(|response| response.ok), "{response:?}");
+    client.join().unwrap().unwrap();
 }
 
 /// A later step answers for the pane that an earlier step removed.
