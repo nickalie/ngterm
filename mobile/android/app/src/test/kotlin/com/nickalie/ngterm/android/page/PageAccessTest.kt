@@ -202,13 +202,15 @@ class PageAccessTest {
         // no player asks for these, so the server is not asked first
         assertNull(access.answer(FakeRequest("$origin/typed")))
         assertNull(access.answer(range("https://example.com/a.m3u8")))
+        assertEquals(NO_CONTENT, access.answer(range("${origin.replace("//", "//a:b@")}/typed"))?.statusCode)
         assertEquals(4, cookies.size)
+        // nobody saw what a server that is gone would send
         server.stop(0)
-        assertNull(access.answer(range("$origin/typed")))
+        assertEquals(NO_CONTENT, access.answer(range("$origin/film"))?.statusCode)
     }
 
     @Test
-    fun aPlaylistThatIsElsewhereOnThePagesServerIsRefusedAndNoOtherServerIsAsked() {
+    fun aMediaFileThatItsServerSendsOnPlaysOnlyFromAPlaceThatIsSafe() {
         val other = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var asked = 0
         other.createContext("/") { exchange ->
@@ -216,20 +218,21 @@ class PageAccessTest {
             exchange.sendResponseHeaders(200, -1)
         }
         other.start()
-        val away = "http://127.0.0.1:${other.address.port}/"
-        // as many redirects as the web view follows
-        val hops = (1..20).associate { "/hop$it" to if (it == 20) "/list" else "/hop${it + 1}" }
-        val moved = (hops + mapOf("/moved" to "/list", "/away" to away, "/round" to "/round")).toMutableMap()
-        val list = "audio/mpegurl" to "x"
-        val origin = serves(mapOf("/list" to list, "/" to list), moved)
-        moved["/bare"] = "$origin?list"
+        val moved =
+            mutableMapOf(
+                "/to-film" to "/film",
+                "/to-tls" to "https://example.com/film",
+                "/to-list" to "/list",
+                "/to-other" to "http://127.0.0.1:${other.address.port}/",
+                "/round" to "/round",
+            )
+        val origin = serves(mapOf("/film" to ("video/mp4" to "film"), "/list" to ("audio/mpegurl" to "x")), moved)
+        // the web view reads this address as the server's own
+        moved["/to-short"] = "http://127.1:${server.address.port}/list"
         val access = access(playlists = Playlists(origin) { "a=b" })
-        assertEquals(NO_CONTENT, access.answer(range("$origin/moved"))?.statusCode)
-        assertEquals(NO_CONTENT, access.answer(range("$origin/hop1"))?.statusCode)
-        assertEquals(NO_CONTENT, access.answer(range("$origin/bare"))?.statusCode)
-        assertNull(access.answer(range("$origin/away")))
-        assertNull(access.answer(range("$origin/round")))
+        val permitted = moved.keys.filter { access.answer(range("$origin$it")) == null }
         other.stop(0)
+        assertEquals(listOf("/to-film", "/to-tls"), permitted)
         assertEquals("another server got the page's cookie", 0, asked)
     }
 
