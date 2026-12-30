@@ -54,8 +54,8 @@ data class SessionLine(
 )
 
 /**
- * Whether the session shows a terminal this app can attach: a page row does not, nor an ended session unless its
- * server scratch still runs, which it then shows.
+ * Whether a tap can open the session, as its terminal or as its page: an ended one cannot, unless its server scratch
+ * still runs, which it then shows.
  */
 val RemoteSession.attachable: Boolean get() = !ended || scratch != null
 
