@@ -510,7 +510,7 @@ fn the_views_theme_is_what_the_terminal_reports_and_more_than_256_colors_are_ref
         palette: vec![0xFF01_0203],
     };
     // given before any terminal: the next one put in place starts from it
-    assert_eq!(pane.set_colors(theme.clone()), Ok(()));
+    assert_eq!(pane.set_colors(theme.clone(), PaneColorScheme::Dark), Ok(()));
     let (terminal, feed, out) = terminal(SIZE.into());
     slot.install(Arc::new(terminal), SIZE.into());
     let shown = Shown { pane, feed, out, sized };
@@ -527,7 +527,7 @@ fn the_views_theme_is_what_the_terminal_reports_and_more_than_256_colors_are_ref
         ..theme
     };
     assert_eq!(
-        shown.pane.set_colors(wide),
+        shown.pane.set_colors(wide, PaneColorScheme::Light),
         Err(refused("a palette has at most 256 colors"))
     );
     assert_eq!(shown.sized.load(Ordering::SeqCst), 0);

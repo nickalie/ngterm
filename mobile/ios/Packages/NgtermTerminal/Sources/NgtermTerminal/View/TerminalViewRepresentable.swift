@@ -91,9 +91,16 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
 
     /// The terminal view, joined to the feed.
     public func makeUIView(context: Context) -> TerminalView {
-        let view = TerminalView(pane: pane, palette: palette, textSize: textSize, faces: faces, keyboard: keyboard)
+        let view = TerminalView(
+            pane: pane,
+            palette: palette,
+            scheme: scheme(context),
+            textSize: textSize,
+            faces: faces,
+            keyboard: keyboard
+        )
         view.comesOnInViewUpdates = true
-        take(into: view, dark: isDark(context))
+        take(into: view)
         return view
     }
 
@@ -104,29 +111,28 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
 
     /// Takes the palette, the font, the appearance and the focus as they are now, and a new text size.
     public func updateUIView(_ view: TerminalView, context: Context) {
-        view.palette = palette
+        view.setPalette(palette, scheme: scheme(context))
         if context.coordinator.textSize != textSize {
             context.coordinator.textSize = textSize
             view.textSize = textSize
             view.defaultTextSize = textSize
         }
         view.faces = faces
-        take(into: view, dark: isDark(context))
+        take(into: view)
     }
 
     // the side a program that asks is told: a machine's palette has its own, the app's follow the app
-    private func isDark(_ context: Context) -> Bool {
-        palette.host == nil ? context.environment.colorScheme == .dark : palette.isDark
+    private func scheme(_ context: Context) -> PaneColorScheme {
+        let isDark = palette.host == nil ? context.environment.colorScheme == .dark : palette.isDark
+        return isDark ? .dark : .light
     }
 
-    // what changes with every update: the hooks and the appearance (`dark`), then the focus; a terminal drawn
-    // focused takes the focus handed over once the update is over (TerminalKeyboard.duringViewUpdate), as one the
-    // update puts in a window does
-    private func take(into view: TerminalView, dark: Bool) {
+    // what changes with every update: the hooks, then the focus; a terminal drawn focused takes the focus handed over
+    // once the update is over (TerminalKeyboard.duringViewUpdate), as one the update puts in a window does
+    private func take(into view: TerminalView) {
         view.onSelect = select
         view.onSwipe = swipe
         view.onSessionLink = sessionLink
-        view.setAppearance(dark: dark)
         view.readsAloud = readsAloud
         view.takesInput = takesInput
         view.keyboard.duringViewUpdate {

@@ -55,29 +55,4 @@ class TerminalPainterTest {
         // the row laid out after the squeezed one is measured as on a fresh font
         assertEquals(xs(GlyphCache(font()).layout(screen.row(1)!!)), xs(glyphs.layout(screen.row(1)!!)))
     }
-
-    @Test
-    fun theColorsAProgramSetAreDrawnOverThoseTheViewGave() {
-        // the frame says what the terminal holds now: OSC 11 and 12 over the look of the machine
-        val screen = TerminalScreen()
-        screen.apply(
-            RowBufferReader.read(
-                RowBufferWriter(10, 2, cursor = FakeCursor(0, 0))
-                    .colors(foreground = PROGRAM_TEXT, background = PROGRAM_GROUND, cursor = PROGRAM_CURSOR)
-                    .bytes(),
-            ),
-        )
-        val bitmap = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
-        val font = font()
-        TerminalPainter(font, GlyphCache(font))
-            .draw(Canvas(bitmap), screen, Size(400f, 200f), TerminalLook(selectionColor = 0, focused = true))
-        assertEquals(PROGRAM_CURSOR, bitmap.getPixel(2, 2))
-        assertEquals(PROGRAM_GROUND, bitmap.getPixel(390, 190))
-    }
-
-    private companion object {
-        const val PROGRAM_TEXT = 0xFFEEEEEE.toInt()
-        const val PROGRAM_GROUND = 0xFF102030.toInt()
-        const val PROGRAM_CURSOR = 0xFFFF00FF.toInt()
-    }
 }

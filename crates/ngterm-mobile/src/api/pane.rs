@@ -12,7 +12,7 @@
 //! [`Pane::answer_question`]) are the exception: each takes the lead, waits for the screen to settle and checks it
 //! before any key goes, so it runs on the actor ([`crate::chat::input`]) and the call waits for its outcome.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::{mpsc, oneshot};
@@ -303,11 +303,9 @@ pub(crate) struct PaneSlot {
     terminal: Mutex<Option<Arc<ngterm_term::Pane>>>,
     size: Mutex<GridSize>,
     /// The theme the view gave ([`Pane::set_colors`]), which every terminal put in place starts from.
-    colors: Mutex<Option<ThemeColors>>,
+    theme: Mutex<Option<Theme>>,
     /// The cursor the view gave ([`Pane::set_cursor`]), which every terminal put in place starts from.
     cursor: Mutex<CursorDefaults>,
-    /// The app's appearance ([`Pane::set_color_scheme`]): dark when set. Every terminal put in place starts on it.
-    dark: AtomicBool,
     /// Tells the actor the view gave a grid while the slot held no terminal: a pane waiting for one attaches.
     sized: Wake,
     /// How the last input the view gave was delivered ([`Delivery`]), so the log says each change once.
@@ -357,9 +355,8 @@ impl std::fmt::Debug for PaneSlot {
             .debug_struct("PaneSlot")
             .field("terminal", &self.terminal)
             .field("size", &self.size)
-            .field("colors", &self.colors)
+            .field("theme", &self.theme)
             .field("cursor", &self.cursor)
-            .field("dark", &self.dark)
             .finish_non_exhaustive()
     }
 }
@@ -370,9 +367,8 @@ impl PaneSlot {
         Self {
             terminal: Mutex::new(None),
             size: Mutex::new(size),
-            colors: Mutex::new(None),
+            theme: Mutex::new(None),
             cursor: Mutex::new(CursorDefaults::default()),
-            dark: AtomicBool::new(false),
             sized,
             delivery: AtomicU8::new(0),
         }
@@ -413,36 +409,36 @@ impl PaneSlot {
             // the stored size passed the zero check, so the terminal takes it
             let _ = terminal.resize(size);
         }
-        if let Some(colors) = lock(&self.colors).as_ref() {
+        if let Some(theme) = lock(&self.theme).as_ref() {
             // the terminal keeps its built-in colors when the library refuses these, as it would refuse them again
-            let _ = terminal.set_colors(colors);
+            let _ = terminal.set_colors(&theme.colors);
+            terminal.set_color_scheme(theme.scheme);
         }
         let cursor = *lock(&self.cursor);
         // a fresh terminal has ghostty's own already; one more call would only wake the view
         if cursor != CursorDefaults::default() {
             let _ = terminal.set_cursor_defaults(cursor);
         }
-        terminal.set_color_scheme(self.color_scheme());
         *current = Some(terminal);
     }
 
     /// Stores the view's theme and gives it to the current terminal. Stored first, then applied under the terminal's
     /// lock, as [`Self::install`] reads it: a terminal put in place meanwhile ends with the latest theme either way.
-    fn set_colors(&self, colors: &ThemeColors) -> Result<(), PaneInputError> {
-        let changed = lock(&self.colors).replace(colors.clone()).as_ref() != Some(colors);
+    fn set_theme(&self, theme: &Theme) -> Result<(), PaneInputError> {
+        let changed = lock(&self.theme).replace(theme.clone()).as_ref() != Some(theme);
         let current = lock(&self.terminal);
         let Some(terminal) = current.as_ref() else {
             return Ok(());
         };
-        terminal.set_colors(colors)?;
+        terminal.set_colors(&theme.colors)?;
         if changed {
             // the machine's attach asks for the colors again only on this report, and answers the programs with them
-            terminal.config_reloaded(self.color_scheme());
+            terminal.config_reloaded(theme.scheme);
         }
         Ok(())
     }
 
-    /// Stores the view's cursor and gives it to the current terminal, in the order [`Self::set_colors`] keeps.
+    /// Stores the view's cursor and gives it to the current terminal, in the order [`Self::set_theme`] keeps.
     fn set_cursor(&self, cursor: CursorDefaults) -> Result<(), PaneInputError> {
         let current = lock(&self.terminal);
         // the terminal's setter selects the default again, which undoes a blink that a program set (DEC mode 12)
@@ -455,22 +451,11 @@ impl PaneSlot {
         }
     }
 
-    /// The app's appearance, which a terminal built for the pane starts on.
+    /// The side of the view's theme, which a terminal built for the pane starts on: light until the view gives one.
     pub(crate) fn color_scheme(&self) -> ColorScheme {
-        if self.dark.load(Ordering::Acquire) {
-            ColorScheme::Dark
-        } else {
-            ColorScheme::Light
-        }
-    }
-
-    /// Stores the app's appearance and gives it to the current terminal, in the order [`Self::set_colors`] keeps.
-    fn set_color_scheme(&self, scheme: ColorScheme) {
-        let current = lock(&self.terminal);
-        self.dark.store(scheme == ColorScheme::Dark, Ordering::Release);
-        if let Some(terminal) = current.as_ref() {
-            terminal.set_color_scheme(scheme);
-        }
+        lock(&self.theme)
+            .as_ref()
+            .map_or(ColorScheme::Light, |theme| theme.scheme)
     }
 
     /// The grid the view last gave the pane.
@@ -600,6 +585,13 @@ fn backgrounds_claude(terminal: &ngterm_term::Pane, input: &KeyInput<'_>) -> boo
             .is_some_and(|screen| left_arrow_backgrounds(&screen.frame))
 }
 
+/// What the view's theme gives a terminal: its colors, and the side it reports to programs that ask.
+#[derive(Debug, Clone, PartialEq)]
+struct Theme {
+    colors: ThemeColors,
+    scheme: ColorScheme,
+}
+
 /// The style a ghostty `cursor-style` name gives.
 fn cursor_style(name: Option<&str>) -> CursorStyle {
     match name {
@@ -645,8 +637,10 @@ impl Pane {
         Ok(())
     }
 
-    /// The view's theme: the colors the terminal starts from and a reset restores, kept for every later attach.
-    /// Colors a program set (OSC 4/10/11/12) stay as it set them.
+    /// The view's theme, kept for every later attach: the `colors` the terminal starts from and a reset restores, and
+    /// the side, light or dark, that it answers a program's color scheme query with. Colors a program set (OSC
+    /// 4/10/11/12) stay as it set them. A program that asked for reports (mode 2031) gets one for each change of
+    /// either.
     ///
     /// # Errors
     ///
@@ -655,13 +649,17 @@ impl Pane {
         clippy::needless_pass_by_value,
         reason = "UniFFI passes the foreign side's arguments owned"
     )]
-    pub fn set_colors(&self, colors: PaneColors) -> Result<(), PaneInputError> {
-        self.slot.set_colors(&ThemeColors::try_from(&colors)?)
+    pub fn set_colors(&self, colors: PaneColors, scheme: PaneColorScheme) -> Result<(), PaneInputError> {
+        self.slot.set_theme(&Theme {
+            colors: ThemeColors::try_from(&colors)?,
+            scheme: scheme.into(),
+        })
     }
 
     /// The cursor the terminal starts from and a reset restores, kept for every later attach, as [`crate::HostLook`]
     /// gives it: `style` is a ghostty `cursor-style` name. A `style` of `None`, or one not known, is a block, and a
-    /// `blink` of `None` blinks, as in ghostty. A cursor a program set (DECSCUSR) stays as it set it.
+    /// `blink` of `None` blinks, as in ghostty. A cursor a program set (DECSCUSR) stays as it set it. A blink a program set alone (DEC mode
+    /// 12) stays until this cursor changes, as in ghostty.
     ///
     /// # Errors
     ///
@@ -675,12 +673,6 @@ impl Pane {
             style: cursor_style(style.as_deref()),
             blink: blink.unwrap_or(true),
         })
-    }
-
-    /// The app's appearance, light or dark, kept for every later attach: the terminal answers a program's color scheme
-    /// query with it, and a program that asked for reports (mode 2031) gets one when it changes.
-    pub fn set_color_scheme(&self, scheme: PaneColorScheme) {
-        self.slot.set_color_scheme(scheme.into());
     }
 
     /// The listed session the session link at `at` names: an OSC 8 hyperlink of exactly `ngterm://session/<id>`, or

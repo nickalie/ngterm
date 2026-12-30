@@ -142,7 +142,7 @@ fn a_terminal_installed_after_a_resize_raced_its_build_takes_the_new_grid() {
 
 #[test]
 fn the_views_theme_reaches_the_terminal_in_place_and_every_later_one() {
-    use crate::api::{Pane, PaneColors, PaneInputError};
+    use crate::api::{Pane, PaneColorScheme, PaneColors, PaneInputError};
 
     let grid = GridSize {
         cols: 10,
@@ -159,7 +159,7 @@ fn the_views_theme_reaches_the_terminal_in_place_and_every_later_one() {
         palette: vec![0xff2a_343a, 0xffe5_675c],
     };
     // with no terminal yet the theme is kept for the first one
-    pane.set_colors(colors.clone()).unwrap();
+    pane.set_colors(colors.clone(), PaneColorScheme::Dark).unwrap();
     let (first, _feed, _out) = ngterm_term::Pane::stream(&config(grid, Arc::new(|| {}))).unwrap();
     slot.install(Arc::new(first), grid);
     // a frame taken while the terminal's IO thread holds its lock is the previous one, marked stale: wait for a
@@ -187,7 +187,7 @@ fn the_views_theme_reaches_the_terminal_in_place_and_every_later_one() {
         cursor: None,
         ..colors
     };
-    pane.set_colors(light).unwrap();
+    pane.set_colors(light, PaneColorScheme::Light).unwrap();
     assert_eq!(theme(&slot).background, ngterm_term::Rgb::new(0xf6, 0xf8, 0xf8));
     let (again, _feed, _out) = ngterm_term::Pane::stream(&config(grid, Arc::new(|| {}))).unwrap();
     slot.install(Arc::new(again), grid);
@@ -201,7 +201,10 @@ fn the_views_theme_reaches_the_terminal_in_place_and_every_later_one() {
         cursor: None,
         palette: vec![0; 257],
     };
-    assert!(matches!(pane.set_colors(too_many), Err(PaneInputError::Refused { .. })));
+    assert!(matches!(
+        pane.set_colors(too_many, PaneColorScheme::Light),
+        Err(PaneInputError::Refused { .. })
+    ));
 }
 
 #[test]

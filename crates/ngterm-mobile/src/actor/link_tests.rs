@@ -42,6 +42,16 @@ fn sessions_listing(sessions: &[(&str, &str)]) -> Script {
     Script::ok(&serde_json::json!({"ok": true, "result": {"remote": remote}}).to_string())
 }
 
+/// The colors of a view on `background`.
+fn colors(background: u32) -> PaneColors {
+    PaneColors {
+        foreground: 0xff_80_80_80,
+        background,
+        cursor: None,
+        palette: Vec::new(),
+    }
+}
+
 #[test]
 fn the_pane_answers_and_reports_the_apps_appearance_and_keeps_it_for_the_next_attach() {
     let mut fixture = Fixture::connected();
@@ -58,10 +68,15 @@ fn the_pane_answers_and_reports_the_apps_appearance_and_keeps_it_for_the_next_at
     send(&opened.peer, b"\x1b[?2031h\x1b[5n");
     let (bytes, _) = inputs_until(&mut opened.peer, |bytes, _| contains(bytes, b"\x1b[0n"));
     assert_eq!(bytes, b"\x1b[0n");
-    pane.set_color_scheme(PaneColorScheme::Dark);
+    pane.set_colors(colors(0xff_28_2a_36), PaneColorScheme::Dark).unwrap();
+    send(&opened.peer, b"\x1b[5n");
     let dark = b"\x1b[?997;1n";
-    let (bytes, _) = inputs_until(&mut opened.peer, |bytes, _| contains(bytes, dark));
-    assert_eq!(bytes, dark, "a program in mode 2031 gets the flip");
+    let (bytes, _) = inputs_until(&mut opened.peer, |bytes, _| contains(bytes, b"\x1b[0n"));
+    let once = [dark.as_slice(), b"\x1b[0n"].concat();
+    assert_eq!(
+        bytes, once,
+        "a program in mode 2031 gets the flip once, the new side alone"
+    );
 
     block_on(opened.peer.end(ChannelEnd::Lost("the channel was reset".to_owned())));
     let mut again = fixture.attach();
@@ -70,7 +85,7 @@ fn the_pane_answers_and_reports_the_apps_appearance_and_keeps_it_for_the_next_at
     let (bytes, _) = inputs_until(&mut again.peer, |bytes, _| contains(bytes, dark));
     assert_eq!(bytes, dark, "a fresh terminal starts on the kept appearance");
 
-    pane.set_color_scheme(PaneColorScheme::Light);
+    pane.set_colors(colors(0xff_fd_f6_e3), PaneColorScheme::Light).unwrap();
     send(&again.peer, b"\x1b[?996n");
     let (bytes, _) = inputs_until(&mut again.peer, |bytes, _| contains(bytes, light));
     assert_eq!(bytes, light, "and goes back to light");
@@ -85,14 +100,9 @@ fn each_change_of_the_colors_has_the_machines_attach_ask_for_them_again() {
     send(&opened.peer, b"\x1b[?2031h\x1b[5n");
     let _ = inputs_until(&mut opened.peer, |bytes, _| contains(bytes, b"\x1b[0n"));
 
-    let colors = PaneColors {
-        foreground: 0xff_07_36_42,
-        background: 0xff_fd_f6_e3,
-        cursor: None,
-        palette: Vec::new(),
-    };
+    let colors = colors(0xff_fd_f6_e3);
     let report = b"\x1b[?997;2n";
-    pane.set_colors(colors.clone()).unwrap();
+    pane.set_colors(colors.clone(), PaneColorScheme::Light).unwrap();
     let (bytes, _) = inputs_until(&mut opened.peer, |bytes, _| contains(bytes, report));
     assert_eq!(bytes, report, "the attach is told, the appearance as it was");
     send(&opened.peer, b"\x1b]11;?\x1b\\");
@@ -100,7 +110,7 @@ fn each_change_of_the_colors_has_the_machines_attach_ask_for_them_again() {
     let (bytes, _) = inputs_until(&mut opened.peer, |bytes, _| contains(bytes, ground));
     assert_eq!(bytes, ground, "and gets the new colors");
 
-    pane.set_colors(colors).unwrap();
+    pane.set_colors(colors, PaneColorScheme::Light).unwrap();
     send(&opened.peer, b"\x1b[5n");
     let (bytes, _) = inputs_until(&mut opened.peer, |bytes, _| contains(bytes, b"\x1b[0n"));
     assert_eq!(bytes, b"\x1b[0n", "the same colors again are no change");
