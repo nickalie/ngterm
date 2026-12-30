@@ -113,6 +113,36 @@ class SessionViewTest : SessionViewFixture() {
     }
 
     @Test
+    fun aPaneOffTheScreenFollowsTheLookOfItsMachineAndTheAppsWithoutOne() {
+        openSession()
+        waitFor { panes["P1"]?.colors?.isNotEmpty() == true }
+        val pane = panes.getValue("P1")
+        val own = pane.colors.last()
+        // nothing on the screen may change with the look, so each look at the pane lets the app run first
+        val look = {
+            compose.waitForIdle()
+            pane.colors.last()
+        }
+        // a phone composes the selected pane alone
+        compose.onNodeWithContentDescription("Pane 2 of 2").performClick()
+        waitFor { p2 in test.core.shownPanes }
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", LightHostLook))
+        waitFor { look().background == LightHostLook.background }
+        assertEquals(PaneColorScheme.LIGHT, pane.colorSchemes.last())
+
+        // and none once the user goes back to the list
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        assertTrue(described("Terminal").not())
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", DarkHostLook))
+        waitFor { look().background == DarkHostLook.background }
+        assertEquals("underline" to false, pane.cursors.last())
+        assertEquals(PaneColorScheme.DARK, pane.colorSchemes.last())
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", null))
+        waitFor { look() == own }
+    }
+
+    @Test
     fun anAgtermSessionsBarSaysSoAndItsMoreMenuOffersNoChatView() {
         openSession(peer = PeerKind.AGTERM)
         compose.onAllNodesWithContentDescription("agterm. $AGTERM_NOTE")[0].assertHasClickAction()
