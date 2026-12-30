@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A page may be on http: a web app on the loopback of its machine, whose way there is the ssh connection, or an
+     address that the machine opened. Android has one switch for the whole app, so what else the app reads over the
+     network, its updates from GitHub, keeps to https here and in update/UpdateHttp.kt. -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+  <base-config cleartextTrafficPermitted="true" tools:ignore="InsecureBaseConfiguration" />
+  <domain-config cleartextTrafficPermitted="false">
+    <domain includeSubdomains="true">github.com</domain>
+    <domain includeSubdomains="true">githubusercontent.com</domain>
+  </domain-config>
+</network-security-config>

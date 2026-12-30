@@ -107,6 +107,8 @@ kotlin {
 val rowsGolden = rootProject.file("../../crates/ngterm-mobile/tests/fixtures/rows-golden.bin")
 
 tasks.withType<Test>().configureEach {
+    // every test shares one JVM, and one of them reads a file of the upload limit
+    maxHeapSize = "1g"
     // Robolectric's SDK 36 sandbox reaches into java.base's FileDescriptor internals (its FileDescriptorInterceptor)
     jvmArgs("--add-opens=java.base/jdk.internal.access=ALL-UNNAMED")
     inputs.file(rowsGolden).withPropertyName("rowsGolden")
@@ -141,6 +143,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.compose)
     implementation(libs.zxing.core)
+    implementation(libs.androidx.webkit)
     "githubImplementation"(libs.androidx.work.runtime)
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
