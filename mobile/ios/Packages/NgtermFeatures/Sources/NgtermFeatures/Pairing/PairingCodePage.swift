@@ -16,7 +16,7 @@ internal struct PairingCodePage: View {
     private var openURL
 
     internal let model: PairingModel
-    internal let isRefused: Bool
+    internal let refusal: PairingRefusal?
     internal let onManual: @MainActor () -> Void
     @State private var typed: String
     @State private var isAsking = false
@@ -121,8 +121,8 @@ internal struct PairingCodePage: View {
     }
 
     @ViewBuilder private var problems: some View {
-        if isRefused {
-            PairingNotACode()
+        if let refusal {
+            PairingNotACode(refusal: refusal)
         }
         switch model.camera {
         case .absent, .off, .scanning:
@@ -184,10 +184,10 @@ internal struct PairingCodePage: View {
         }
     }
 
-    /// The page over `model`, whose last text was no code when `isRefused`; `onManual` opens the machine form.
-    internal init(model: PairingModel, isRefused: Bool, onManual: @escaping @MainActor () -> Void) {
+    /// The page over `model`, whose last text started no pairing for `refusal`; `onManual` opens the machine form.
+    internal init(model: PairingModel, refusal: PairingRefusal?, onManual: @escaping @MainActor () -> Void) {
         self.model = model
-        self.isRefused = isRefused
+        self.refusal = refusal
         self.onManual = onManual
         _typed = State(initialValue: model.name)
     }

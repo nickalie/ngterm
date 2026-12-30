@@ -67,11 +67,11 @@ internal struct PairingModelTests {
         await model.scan()
         #expect(model.camera == .scanning)
         model.take("https://example.com")
-        #expect(model.stage == .code(isRefused: true))
+        #expect(model.stage == .code(refusal: .notACode))
         #expect(model.camera == .scanning)
         test.clipboard.held = nil
         model.paste()
-        #expect(model.stage == .code(isRefused: true))
+        #expect(model.stage == .code(refusal: .notACode))
         #expect(!test.core.calls.contains { $0.method == "pair" })
     }
 
@@ -107,7 +107,7 @@ internal struct PairingModelTests {
         await model.scan()
         model.stopScanning()
         #expect(model.camera == .off)
-        #expect(model.stage == .code(isRefused: false))
+        #expect(model.stage == .code(refusal: nil))
         test.camera.canScan = false
         let without = PairingModel(graph: test.graph)
         #expect(without.camera == .absent)
@@ -128,7 +128,7 @@ internal struct PairingModelTests {
         #expect(!model.isReady)
         model.take(TestPairing.code)
         await model.scan()
-        #expect(model.stage == .code(isRefused: false))
+        #expect(model.stage == .code(refusal: nil))
         #expect(model.camera == .off)
     }
 
@@ -193,7 +193,7 @@ internal struct PairingModelTests {
         test.core.emit(request)
         await Wait.until { model.stage == running(.waitingForHost, question: question) }
         model.restart()
-        #expect(model.stage == .code(isRefused: false))
+        #expect(model.stage == .code(refusal: nil))
         #expect(test.core.calls.contains(FakeCall("cancelPairing", ["paired-1"])))
         gate.open()
         await Wait.until { test.connections.pairings.isEmpty }
@@ -237,9 +237,9 @@ internal struct PairingModelTests {
         model.retry()
         await Wait.until { model.stage == ended(.keyRefused) }
         model.restart()
-        #expect(model.stage == .code(isRefused: false))
+        #expect(model.stage == .code(refusal: nil))
         model.retry()
-        #expect(model.stage == .code(isRefused: false), "there is no pairing to try again")
+        #expect(model.stage == .code(refusal: nil), "there is no pairing to try again")
         model.take(TestPairing.code)
         await Wait.until { model.stage == ended(.notACode) }
         let ids = test.core.calls.filter { $0.method == "pair" }.compactMap { call in
@@ -256,11 +256,11 @@ internal struct PairingModelTests {
         model.take(TestPairing.code)
         await gate.reached()
         model.restart()
-        #expect(model.stage == .code(isRefused: false))
+        #expect(model.stage == .code(refusal: nil))
         #expect(test.core.calls.contains(FakeCall("cancelPairing", ["paired-1"])))
         gate.open()
         await Wait.until { test.connections.pairings.isEmpty }
-        #expect(model.stage == .code(isRefused: false))
+        #expect(model.stage == .code(refusal: nil))
     }
 
     @Test("a pairing the core cancels goes back to the code")
@@ -269,7 +269,7 @@ internal struct PairingModelTests {
         let (model, _) = try await ready()
         test.core.failNext("pair", with: .Cancelled)
         model.take(TestPairing.code)
-        await Wait.until { model.stage == .code(isRefused: false) }
+        await Wait.until { model.stage == .code(refusal: nil) }
         #expect(!model.isPairing)
     }
 

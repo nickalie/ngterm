@@ -47,4 +47,15 @@ internal struct SessionListTests {
     internal func noPairingCode() {
         #expect(readPairingCode("https://example.com") == nil)
     }
+
+    @Test("a pairing code of agterm gets the core's note, and no other text does")
+    internal func agtermPairingCode() {
+        let fields = "h=box.lan&u=me&fp=SHA256:\(String(repeating: "A", count: 43))"
+        let note = "This is a pairing code of agterm, not of ngterm. Add the machine by its address."
+        #expect(agtermCodeNote("agterm://host?\(fields)") == note)
+        #expect(readPairingCode("agterm://host?\(fields)") == nil)
+        for text in ["ngterm://host?\(fields)", "agterm://host?h=box.lan", "https://example.com", ""] {
+            #expect(agtermCodeNote(text) == nil)
+        }
+    }
 }
