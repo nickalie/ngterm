@@ -1026,7 +1026,7 @@ mod tests {
     }
 
     /// The terminal the replacement server makes of `bytes`, a cut of a session of `size` in the encoding `vt`.
-    fn imported(vt: VtEncoding, bytes: &[u8], size: GridSize) -> vt::Terminal {
+    fn imported(vt: VtEncoding, bytes: &[u8], size: GridSize) -> io::Result<vt::Terminal> {
         let (core, _creator) = super::super::tests::core(crate::protocol::ReplyMetadata::default());
         let mut state = core.lock();
         let manifest = PaneState {
@@ -1051,7 +1051,6 @@ mod tests {
             &core.outlet,
             &mut state.replies,
         )
-        .unwrap_or_else(|error| panic!("{vt:?}: {error}"))
     }
 
     /// A server up to v0.2.19 set no limit, so its terminals have the library's own of 10,000 bytes. Their history
@@ -1075,12 +1074,55 @@ mod tests {
             ),
         ];
         for (encoding, bytes) in cuts {
-            let mut taken = imported(encoding, &bytes, size);
+            let mut taken = imported(encoding, &bytes, size).unwrap();
             assert_eq!(taken.total_rows(), old.total_rows(), "{encoding:?}: rows that crossed");
             for line in 1..=6000 {
                 taken.vt_write(format!("line{line}\r\n").as_bytes());
             }
             assert!(taken.total_rows() > 6000, "{encoding:?}: {} rows", taken.total_rows());
+        }
+    }
+
+    /// The history of a new session and of one that crossed in either encoding stops at 10,000 lines, and on a wide
+    /// grid at the 50 MB that fewer lines fill.
+    #[test]
+    fn the_history_of_a_session_stops_at_its_limits() {
+        for (cols, kept) in [(80, 9_000..=10_030), (1000, 5_000..=7_000)] {
+            let size = GridSize { cols, rows: 30 };
+            let (core, _creator) = super::super::tests::core(crate::protocol::ReplyMetadata::default());
+            let state = core.lock();
+            let limit = Limits::default().continuation_limit;
+            let new = server_terminal(size, limit, &core.outlet, state.replies.facts(), None).unwrap();
+            let binary = imported(VtEncoding::Binary, &new.encode_snapshot().unwrap(), size).unwrap();
+            let formatter = imported(VtEncoding::Formatter, b"", size).unwrap();
+            for (from, mut terminal) in [("new", new), ("binary", binary), ("formatter", formatter)] {
+                terminal.vt_write("line\r\n".repeat(25_000).as_bytes());
+                let rows = terminal.total_rows();
+                assert!(kept.contains(&rows), "{from}, {cols} columns: {rows} rows");
+            }
+        }
+    }
+
+    /// Damage in the history is found only after the terminal is usable, and the session must not cross without it.
+    #[test]
+    fn a_snapshot_with_a_damaged_history_is_refused() {
+        let size = GridSize { cols: 120, rows: 30 };
+        let mut old = vt::Terminal::new(size.cols, size.rows).unwrap();
+        old.set_scrollback_limits(SCROLLBACK_LIMITS).unwrap();
+        old.vt_write("line\r\n".repeat(5000).as_bytes());
+        let whole = old.encode_snapshot().unwrap();
+        assert!(imported(VtEncoding::Binary, &whole, size).is_ok());
+        let mut changed = whole.clone();
+        changed[whole.len() - 40] ^= 0xff;
+        let damaged = [
+            ("cut in the history", whole[..whole.len() / 2].to_vec()),
+            ("cut in its last record", whole[..whole.len() - 1].to_vec()),
+            ("a changed byte", changed),
+        ];
+        for (damage, bytes) in damaged {
+            let usable = vt::Terminal::restore_snapshot(bytes.clone(), vt::SnapshotOptions::default());
+            assert!(usable.is_ok(), "{damage}: the damage is not in the history");
+            assert!(imported(VtEncoding::Binary, &bytes, size).is_err(), "{damage}");
         }
     }
 
@@ -1097,8 +1139,8 @@ mod tests {
                 pin.replace(' ', "-")
             );
             let bytes = std::fs::read(&file).unwrap_or_else(|error| panic!("{file}: {error}"));
-            let mut taken = imported(VtEncoding::Binary, &bytes, size);
-            let mut fresh = imported(VtEncoding::Formatter, &recorded_output(), size);
+            let mut taken = imported(VtEncoding::Binary, &bytes, size).unwrap_or_else(|error| panic!("{pin}: {error}"));
+            let mut fresh = imported(VtEncoding::Formatter, &recorded_output(), size).unwrap();
             assert!(taken.alternate_screen(), "{pin}");
             for leave in ["", "typed\x1b[<u\x1b[r\x1b[?1049l", "next\r\n"] {
                 for terminal in [&mut taken, &mut fresh] {
