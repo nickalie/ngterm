@@ -523,6 +523,9 @@ scrolling column at most 520 pt wide, with the words, the order and the ways on 
   ways (`InlineProblem`), with **Open settings** after a refusal. A device with no camera that scans shows no Scan.
 - **Scanning** is the system's scanner (VisionKit) in a square plate, with what to point it at, **Paste the code** and
   **Stop scanning**. A text that is no pairing code says so under the picture, and the scan goes on.
+- **A code of agterm**, scanned or pasted, shows the core's note in that message's place ("This is a pairing code of
+  agterm, not of ngterm. Add the machine by its address."). The scan then also offers **Enter the details by hand**.
+  VoiceOver says the note one time for each code, however often the camera reads it.
 - **Paste the code** reads the clipboard as the terminal's paste does, so iOS may ask to allow it. The system's
   `PasteButton` would not ask, but its one word can't say what it pastes.
 - **Under way:** "Pairing with build-01.lan", the mono address, a spinner with where the pairing is, and **Cancel**,

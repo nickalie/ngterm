@@ -21,7 +21,7 @@ internal final class PairingModel {
     }
 
     private enum Standing: Hashable {
-        case code(isRefused: Bool)
+        case code(refusal: PairingRefusal?)
         case ended(Attempt, PairingOutcome)
         case running(Attempt)
     }
@@ -30,15 +30,18 @@ internal final class PairingModel {
     internal private(set) var name: String
     /// How the page uses the camera.
     internal private(set) var camera: CameraUse
-    private var standing = Standing.code(isRefused: false)
+    private var standing = Standing.code(refusal: nil)
     private var picked: String?
+    // the last code of agterm, and how many there were: the camera can read one code again and again
+    @ObservationIgnored private var agtermCode: String?
+    @ObservationIgnored private var agtermCodes = 0
     @ObservationIgnored private let graph: AppGraph
 
     /// Where the page stands.
     internal var stage: PairingStage {
         switch standing {
-        case .code(let isRefused):
-            .code(isRefused: isRefused)
+        case .code(let refusal):
+            .code(refusal: refusal)
 
         case .ended(let attempt, let outcome):
             .ended(offer: attempt.offer, outcome: outcome)
@@ -109,7 +112,7 @@ internal final class PairingModel {
         guard case .code = standing else {
             return
         }
-        standing = .code(isRefused: false)
+        standing = .code(refusal: nil)
         camera = isAllowed ? .scanning : .refused
     }
 
@@ -132,14 +135,14 @@ internal final class PairingModel {
         take(graph.clipboard.text() ?? "")
     }
 
-    /// Takes `text`, scanned or pasted: a pairing code starts the pairing, any other text says so.
+    /// Takes `text`, scanned or pasted: a pairing code starts the pairing, any other text says what it is.
     internal func take(_ text: String) {
         guard case .code = standing, isReady else {
             return
         }
         let code = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let offer = graph.pairing.readCode(code) else {
-            standing = .code(isRefused: true)
+            standing = .code(refusal: refusal(of: code))
             return
         }
         stopScanning()
@@ -174,13 +177,24 @@ internal final class PairingModel {
     /// Drops the pairing under way or the one that ended, for another code.
     internal func restart() {
         cancel()
-        standing = .code(isRefused: false)
+        standing = .code(refusal: nil)
     }
 
     /// The page has gone: the scan stops and a pairing under way is cancelled.
     internal func close() {
         stopScanning()
         cancel()
+    }
+
+    private func refusal(of text: String) -> PairingRefusal {
+        guard let note = agtermCodeNote(text) else {
+            return .notACode
+        }
+        if text != agtermCode {
+            agtermCode = text
+            agtermCodes += 1
+        }
+        return PairingRefusal(note: note, number: agtermCodes)
     }
 
     private func cancel() {
@@ -231,7 +245,7 @@ internal final class PairingModel {
             }
             return .ended(attempt, outcome)
         } catch MobileError.Cancelled {
-            return .code(isRefused: false)
+            return .code(refusal: nil)
         } catch let error as MobileError {
             return .ended(attempt, .failed(reason: error.reason))
         } catch {
