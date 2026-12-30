@@ -718,32 +718,36 @@ fn close<T: Transport>(state: &Rc<State<T>>, page_id: &str) {
     }
 }
 
-/// Takes page `id` down: its calls fail, its channel, forward and connection close, its machine hears why it went
-/// (`None` when it was closed here), and the app hears `end`.
+/// Takes page `id` down, and its machine, whose stream stays, hears why (`departure`, `None` when it was closed here).
 fn take_down<T: Transport>(state: &State<T>, id: Uuid, departure: Option<Departure>, end: PageEnd) {
-    let Some(mut shown) = state.pages.borrow_mut().open.remove(&id) else {
+    let Some(mut page) = remove(state, id, end).filter(|page| !page.place.row) else {
         return;
     };
+    let place = page.place.clone();
+    let detaching = state
+        .presentations
+        .borrow()
+        .detaches_pages(&place.machine_id, &place.session_id);
+    for body in page.departed(departure, detaching) {
+        tell(state, &place, body);
+    }
+}
+
+/// Removes page `id`: its calls fail, its channel, forward and connection close, and the app hears `end`.
+fn remove<T: Transport>(state: &State<T>, id: Uuid, end: PageEnd) -> Option<Page> {
+    let mut shown = state.pages.borrow_mut().open.remove(&id)?;
     if let Some((_, mut link)) = shown.link.take() {
         // the page is gone already, so the end of its channel says nothing new
         let _ = link.close(PAGE_GONE).run();
     }
-    let place = shown.page.place.clone();
-    if !place.row {
-        let detaching = state
-            .presentations
-            .borrow()
-            .detaches_pages(&place.machine_id, &place.session_id);
-        for body in shown.page.departed(departure, detaching) {
-            tell(state, &place, body);
-        }
-    }
+    let place = &shown.page.place;
     state.emit(MobileEvent::PageClosed {
-        machine_id: place.machine_id,
-        session_id: place.session_id,
+        machine_id: place.machine_id.clone(),
+        session_id: place.session_id.clone(),
         page_id: uuid_string(id),
         end,
     });
+    Some(shown.page)
 }
 
 // MARK: - what the machines say
@@ -758,7 +762,7 @@ pub(super) fn heard<T: Transport>(state: &Rc<State<T>>) {
                 PageWord::Open(page) => handed_over(state, &key, *page, news.app),
                 PageWord::Close(close) => closed_there(state, &key, &close),
                 PageWord::Command(command) => asked(state, &key, command),
-                PageWord::Lost => leave(state, &key, Departure::Gone, PageEnd::Lost),
+                PageWord::Lost => leave(state, &key, PageEnd::Lost),
             }
         }
     }
@@ -914,7 +918,13 @@ fn follower<T: Transport>(state: &Rc<State<T>>, id: Uuid) -> Follower {
 /// The machine took its page back or closed it.
 fn closed_there<T: Transport>(state: &Rc<State<T>>, key: &SessionKey, close: &PresentationPageChange) {
     let departure = close.channel_lost().then_some(Departure::TakenBack);
-    stop_waiting(state, key, Some(&close.page), departure);
+    for change in stop_waiting(state, key, Some(&close.page)) {
+        let presentations = state.presentations.borrow();
+        let detaching = presentations.detaches_pages(&key.0, &key.1);
+        if let Some(body) = Departure::notice(departure, change, detaching) {
+            presentations.answer_page(&key.0, &key.1, body);
+        }
+    }
     if let Some(id) = shown_for(state, key, &close.page) {
         take_down(state, id, departure, PageEnd::TakenBack);
     }
@@ -955,19 +965,20 @@ fn asked<T: Transport>(state: &Rc<State<T>>, key: &SessionKey, command: Presenta
     }
 }
 
-/// Every page over `key` leaves, those that wait for their forward included.
-fn leave<T: Transport>(state: &State<T>, key: &SessionKey, departure: Departure, end: PageEnd) {
-    stop_waiting(state, key, None, Some(departure));
+/// Every page over `key` leaves with its stream, those that wait for their forward included. Their machine keeps them
+/// and hears it from the end of the stream alone: one without `page.detached` takes any notice for the user's close.
+fn leave<T: Transport>(state: &State<T>, key: &SessionKey, end: PageEnd) {
+    stop_waiting(state, key, None);
     let open = state.pages.borrow().over((&key.0, &key.1));
     for id in open {
-        take_down(state, id, Some(departure), end);
+        remove(state, id, end);
     }
 }
 
-/// The app leaves session `session_id`, whose stream still runs.
+/// The app leaves session `session_id`.
 pub(super) fn session_left<T: Transport>(state: &State<T>, machine_id: &str, session_id: &str) {
     let key = (machine_id.to_owned(), session_id.to_owned());
-    leave(state, &key, Departure::Gone, PageEnd::Closed);
+    leave(state, &key, PageEnd::Closed);
 }
 
 /// The sessions of `machine_id` with a page over them, or one that waits.
@@ -985,18 +996,18 @@ fn covered<T: Transport>(state: &State<T>, machine_id: &str) -> Vec<SessionKey> 
     keys
 }
 
-/// The app goes to the background: the pages over the sessions of `machine_id` leave, and the machine, which learns it
-/// from the end of the streams, hands them over again later. The page sessions wait for the machine.
+/// The app goes to the background: the pages over the sessions of `machine_id` leave, and the machine hands them over
+/// again later. The page sessions wait for the machine.
 pub(super) fn suspend_machine<T: Transport>(state: &State<T>, machine_id: &str) {
     for key in covered(state, machine_id) {
-        leave(state, &key, Departure::Gone, PageEnd::Lost);
+        leave(state, &key, PageEnd::Lost);
     }
 }
 
 /// The app disconnected `machine_id`: its pages and page sessions go.
 pub(super) fn forget_machine<T: Transport>(state: &State<T>, machine_id: &str) {
     for key in covered(state, machine_id) {
-        leave(state, &key, Departure::Gone, PageEnd::Closed);
+        leave(state, &key, PageEnd::Closed);
     }
     let rows: Vec<SessionKey> = {
         let pages = state.pages.borrow();
@@ -1023,8 +1034,8 @@ impl Waiting {
     }
 }
 
-/// Lets the pages over `key` that wait for their forward go, or the machine's page `origin` alone.
-fn stop_waiting<T: Transport>(state: &State<T>, key: &SessionKey, origin: Option<&str>, departure: Option<Departure>) {
+/// Lets the pages over `key` that wait for their forward go, or the machine's page `origin` alone, and names them.
+fn stop_waiting<T: Transport>(state: &State<T>, key: &SessionKey, origin: Option<&str>) -> Vec<PresentationPageChange> {
     let mut gone = Vec::new();
     state.pages.borrow_mut().waiting.retain_mut(|waiting| {
         let goes = waiting.is_over(key) && origin.is_none_or(|origin| waiting.request.page == origin);
@@ -1037,13 +1048,7 @@ fn stop_waiting<T: Transport>(state: &State<T>, key: &SessionKey, origin: Option
         }
         !goes
     });
-    let presentations = state.presentations.borrow();
-    let detaching = presentations.detaches_pages(&key.0, &key.1);
-    for change in gone {
-        if let Some(body) = page::notice(departure, change, detaching) {
-            presentations.answer_page(&key.0, &key.1, body);
-        }
-    }
+    gone
 }
 
 /// Opens the forward of the page `request`, on the loopback of its machine, then shows the page.
