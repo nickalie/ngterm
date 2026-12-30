@@ -2,12 +2,12 @@ package com.nickalie.ngterm.android.e2e
 
 import android.app.UiAutomation
 import android.view.KeyEvent
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -68,11 +68,12 @@ class ComposeDraftE2eTest {
             assertEquals(0, nodes(hasText(OTHER)))
             compose.onNode(hasSetTextAction()).performTextReplacement(LONG)
             turn(UiAutomation.ROTATION_FREEZE_90)
-            awaitText(text(R.string.compose_title, session))
+            awaitText(text(R.string.compose_insert))
+            compose.onNodeWithText(text(R.string.compose_insert)).assertIsDisplayed()
             turn(UiAutomation.ROTATION_FREEZE_0)
             awaitText(text(R.string.compose_title, session))
             screenshot("compose-turned")
-            compose.onNodeWithText(text(R.string.compose_insert)).performScrollTo().performClick()
+            compose.onNodeWithText(text(R.string.compose_insert)).performClick()
             awaitTerminal("$LONG_SUM ${LONG.length}")
 
             leaveTheSessionView()
