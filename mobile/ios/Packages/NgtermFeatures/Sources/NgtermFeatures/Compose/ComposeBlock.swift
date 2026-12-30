@@ -2,6 +2,8 @@
 internal enum ComposeBlock: Equatable {
     /// The program doesn't read its input.
     case busy
+    /// Its pane shows its chat in the terminal's place.
+    case chat
     /// The pane it was written for is over: it closed, its program exited, or its session ended.
     case closed
     /// Another pane is selected than the one it was written for.
@@ -14,6 +16,9 @@ internal enum ComposeBlock: Equatable {
         switch self {
         case .busy:
             String(localized: "The program doesn't read its input now. Try again.")
+
+        case .chat:
+            String(localized: "This pane shows its chat. Show its terminal to insert your text.")
 
         case .closed:
             String(localized: "This pane has closed. Copy your text to keep it.")

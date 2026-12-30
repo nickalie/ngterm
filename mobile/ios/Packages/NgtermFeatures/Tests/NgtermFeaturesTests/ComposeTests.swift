@@ -103,6 +103,31 @@ internal struct ComposeTests {
         #expect(model.composer == nil)
     }
 
+    @Test("a draft whose pane turned to its chat says so until its terminal shows again, or that the program is over")
+    internal func chat() async throws {
+        let world = ChatWorld()
+        defer { world.remove() }
+        try await world.open()
+        let model = SessionModel(graph: world.graph, key: SessionWorld.key)
+        #expect(!model.canCompose)
+        model.pick("P1", .terminal)
+        model.compose()
+        model.composer?.write("ls")
+        #expect(model.composeBlock == nil)
+        await world.announce("c2")
+        await Wait.until { model.view(of: "P1") == .chat }
+        #expect(model.composeBlock == .chat)
+        model.insertDraft(allowUnsafe: false)
+        #expect(Self.pastes(try Self.pane("P1", of: world.world)).isEmpty)
+        #expect(model.composer?.text == "ls")
+        await world.world.emit(.paneEnded(pane: ChatWorld.pane, end: .exited(code: 1, signal: nil)))
+        #expect(model.composeBlock == .closed)
+        await world.world.emit(.paneAttached(pane: ChatWorld.pane))
+        model.pick("P1", .terminal)
+        #expect(model.composeBlock == nil)
+        #expect(model.composer?.text == "ls")
+    }
+
     @Test("a draft whose pane closed says so, and keeps its text")
     internal func closed() async throws {
         let world = SessionWorld()
