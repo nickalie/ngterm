@@ -8,6 +8,7 @@ pub(super) use ngterm_core::html::renderer::{
     Built, FileStage, OriginRead, PICTURE_SEGMENT, STYLE, StagedFile, WORLD, build_replica_link, escape_report,
     pdf_file, renderer, serves_staged, text_style,
 };
+#[cfg(any(target_os = "linux", windows))]
 use ngterm_core::html::text_bridge::HANDLER;
 use ngterm_core::html::{HtmlSource, ReplicaContent, document_page, errors, markdown_page, pdf_page};
 
