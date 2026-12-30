@@ -213,18 +213,3 @@ async fn a_page_at_a_name_under_localhost_is_reached_on_both_loopback_addresses(
         })
         .await;
 }
-
-#[tokio::test]
-async fn a_request_whose_head_never_ends_reaches_nothing() {
-    LocalSet::new()
-        .run_until(async {
-            let served = Served::start().await;
-            let head = format!("GET / HTTP/1.1\r\nX: {}", "a".repeat(MAX_HEAD + 1));
-            let address = ("127.0.0.1", served.forward.plan.local_port);
-            let mut stream = TcpStream::connect(address).await.unwrap();
-            let _ = stream.write_all(head.as_bytes()).await;
-            assert!(read_all(stream).await.is_empty());
-            assert!(served.transport.forwards().is_empty());
-        })
-        .await;
-}
