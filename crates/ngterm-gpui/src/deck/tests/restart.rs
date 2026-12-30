@@ -37,6 +37,7 @@ fn restart(h: &mut Harness<'_>, host: &FakeSessionHost, session: Uuid, pane: Sta
             started: 7,
             group: 101,
             foreground: 101,
+            session: 100,
         }],
     );
     let request = Request {

@@ -277,22 +277,26 @@ fn await_program_end(core: &mut Core, job: Job, mut ending: Ending) -> Dispatche
     if !running {
         return rebuild(core, job, &ending);
     }
-    if Instant::now() < ending.deadline {
-        return later(move |core| await_program_end(core, job, ending));
-    }
-    if !ending.killed {
-        if let Some(host) = core.live.host() {
-            host.end_job(&ending.program);
+    let now = Instant::now();
+    if now >= ending.deadline {
+        if ending.killed {
+            close_ended_pane(core, &job);
+            return failure(format!(
+                "the old shell ended (pid {}) but its program is still running; nothing was started and the pane was \
+                 closed",
+                ending.old
+            ));
         }
         ending.killed = true;
-        ending.deadline = Instant::now() + KILL_GRACE;
-        return later(move |core| await_program_end(core, job, ending));
+        ending.deadline = now + KILL_GRACE;
     }
-    close_ended_pane(core, &job);
-    failure(format!(
-        "the old shell ended (pid {}) but its program is still running; nothing was started and the pane was closed",
-        ending.old
-    ))
+    if ending.killed
+        && let Some(host) = core.live.host()
+    {
+        // at each poll: a member can start a process between the read of the table and the signals
+        host.end_job(&ending.program);
+    }
+    later(move |core| await_program_end(core, job, ending))
 }
 
 fn rebuild(core: &mut Core, mut job: Job, ending: &Ending) -> Dispatched {

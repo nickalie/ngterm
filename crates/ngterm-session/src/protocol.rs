@@ -1012,6 +1012,8 @@ impl From<JobProcess> for ngterm_host::ProcessRecord {
             started: process.started,
             group: process.group,
             foreground: process.foreground,
+            // not on the wire: such a job is matched by its processes alone
+            session: 0,
         }
     }
 }
