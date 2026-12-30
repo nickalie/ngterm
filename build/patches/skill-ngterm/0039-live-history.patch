@@ -1,0 +1,31 @@
+The skill says how much of its history a reattached Live pane shows, and what `live screen --all` can read: the server
+of ngterm keeps about the last 10,000 lines of a session.
+Applied after 0038-restore-gaps.patch.
+
+diff --git a/SKILL.md b/SKILL.md
+index eab42b366..cd57f3ac9 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -184,6 +184,7 @@ background session that id can be another session's (see "Am I inside ngterm?").
+   zsh, fish, bash or PowerShell as the login shell, or as the absolute path in the ghostty `command` ngterm loads
+   (ghostty.conf, an inherited global config, or their includes), which then replaces the login shell in
+   Live panes. The scratch runs in a daemon of its own and comes back hidden; overlay and quick terminals stay temporary.
++  A reattached pane shows about the last 10,000 lines of its history.
+ 
+ Upgrading: a release build updates itself (Help ▸ Check for Updates…, the title bar's Install Update, or
+ `ngtermctl update check`) and restarts once the update is installed; with Live sessions already active, local
+diff --git a/reference.md b/reference.md
+index 3e7a1b9ec..4d9d7c8af 100644
+--- a/reference.md
++++ b/reference.md
+@@ -2683,8 +2683,8 @@ protocol (an update handoff that failed or was never asked for), carries `outdat
+ daemon name `live list` prints, not a session id, so it reaches a pane whose window is closed;
+ `session text` resolves only open-window sessions. The default is the daemon's current screen at the size its
+ last leader gave it; it has no scroll position of its own, so this is not the pane's viewport.
+-`--all` adds the scrollback the daemon retains and `--lines N`, N positive, keeps the last N lines of
+-that; pass one or the other. The read
++`--all` adds the scrollback the daemon retains (about the last 10,000 lines, whatever `scrollback-limit` says) and
++`--lines N`, N positive, keeps the last N lines of that; pass one or the other. The read
+ attaches nothing, opens no window and changes no pane's size. A name with no readable daemon is an error.
+ 
+ `ngtermctl live prune` — kill the daemons no pane claims and nothing is attached to. It refuses outright on
