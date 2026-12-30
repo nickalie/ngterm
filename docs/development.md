@@ -1882,7 +1882,7 @@ phone (v0.46). The apps show it with the machines ("Needs you") and in the list 
 `crates/ngterm-mobile`, which Kotlin reaches through UniFFI. It is remote-only: it runs no sessions of its own, and
 reaches machines running ngterm (`ngterm-headless` on a server, or a desktop instance) over ssh, as File ▸ Attach Remote
 does, and Macs running upstream agterm ([An agterm origin](#an-agterm-origin)): their machine card, sessions screen and
-session bar carry an "agterm" badge (on the sessions screen and the session bar a tap says what agterm lacks), and their sessions offer no chat view. It lists a machine's live sessions (an `ngterm-headless` machine's list follows its catalog live, its ended sessions and page rows marked and never attached (the iOS app opens a page row, see [Pages on a phone](#pages-on-a-phone)); the machine's list and the attached list search their sessions and collapse a session's companions, a choice kept across restarts), makes, duplicates, renames and ends them, and attaches them: their panes (one at a time on a
+session bar carry an "agterm" badge (on the sessions screen and the session bar a tap says what agterm lacks), and their sessions offer no chat view. It lists a machine's live sessions (an `ngterm-headless` machine's list follows its catalog live, its ended sessions marked and never attached, and its page rows open their pages ([Pages on a phone](#pages-on-a-phone)); the machine's list and the attached list search their sessions and collapse a session's companions, a choice kept across restarts), makes, duplicates, renames and ends them, and attaches them: their panes (one at a time on a
 phone, the origin's split on a tablet), status, context, HUD and notifications. Asks show as dialogs, or as
 notification actions while the app is in the background; a foreground service keeps attached sessions connected. A
 pick bound to a session (`pick --session`) shows as a sheet over that session, and one that a headless machine held
@@ -1959,15 +1959,15 @@ module, whose docs hold the format, the rotation and the privacy rules) and the 
 sheet) and Clear logs. The log lives in the app's no-backup files and holds no typed text, terminal output, chat
 messages, keys, passphrases or host key fingerprints.
 
-Not in v1: HTML pages and program overlays (refused, as a viewer that can't show them refuses them), Kitty images
+Not in v1: program overlays (refused, as a viewer that can't show them refuses them), Kitty images
 (the pane reports no support), passwords and jump hosts (public-key auth to the machine itself only), Nerd Font
 symbols, a GPU renderer (the terminal is drawn on a Compose canvas), editing the layout from the phone, and Play Store
 publishing. A Windows machine can't be reached, as from Attach Remote.
 
 ### Pages on a phone
 
-The core `ngterm-mobile` presents the pages of a machine as a desktop viewer does; the iOS app shows them, and the
-Android app does not yet. An app that does not call `show_pages` refuses each page, as before.
+The core `ngterm-mobile` presents the pages of a machine as a desktop viewer does, and both apps show them. An app that
+does not call `show_pages` refuses each page, as before.
 
 - The core has each rule of a page: `src/pages/` makes the setup of its web view (JavaScript, scripts, worlds,
   handlers, content rules), answers its file reads and its bridge requests over the page-serve channel, and decides
@@ -1979,6 +1979,37 @@ Android app does not yet. An app that does not call `show_pages` refuses each pa
   upgrade --key` on the origin and tries one time more. A page session on the loopback is refused, as on a desktop.
 - The web data of a page is in memory and goes with the page. The log gets no address, content or request of a page.
 - A phone gives a page no files (`--accept-files`), no camera or microphone, no new window and no download.
+
+Android's web view has no content rules, no script worlds and no scheme of its own for a page. The package `page/` of
+the app keeps each limit in another way, and `PageLimitsDeviceTest` proves them with a page that tries to pass them:
+
+- The files of a page have an `https` origin that no name server knows (`PageAddresses`), because the web view gives a
+  custom scheme no storage and no scripts.
+- The app reads the content rules of the core itself (`ContentRules`), and it refuses rules that it does not know. It
+  checks each request that the web view shows it. A Content-Security-Policy (`PagePolicy`) stops what the web view
+  does not show: redirects, web sockets, workers and beacons. The policy cannot name one host to leave out. Thus a
+  page behind a forward reaches its own server, and other servers over TLS only.
+- Two things pass both checks on a page whose own scripts run, as in the web views of iOS, macOS and Windows: a link hint
+  (`preconnect`) opens a connection and sends nothing on it, and a WebRTC connection sends its own packets. Neither
+  carries the cookie of a forward. A document cannot do either: its scripts are off, and the core removes its links.
+- The policy also stops the scripts of a page whose JavaScript is off, because the scripts of the app must run.
+- The bridge is a message listener for the origin of the page only, and the app takes a message from the main frame
+  only (`PageMessages`). The page can find that listener, but only a page with its JavaScript on can use it, and such a
+  page may call the bridge.
+- Each page has a profile of its own. The app removes its data when the page closes, and removes the profiles that an
+  ended process left at the next start (`PageStores`).
+- A web view without these functions shows no page, and the page says why.
+- The system's `PdfRenderer` draws the pages of a PDF file as pictures, in a process with no permissions
+  (`PdfService`). The PDF.js of the desktop is a part of WPE WebKit, so the core cannot serve it.
+- A page can be on `http`, so the app permits clear text (`network_security_config.xml`). The updater refuses an
+  address that is not `https`.
+
+The device tests of `page/` need no machine:
+
+```sh
+scripts/build-android.sh :app:connectedGithubDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.package=com.nickalie.ngterm.android.page
+```
 
 ### Agent chat view
 
