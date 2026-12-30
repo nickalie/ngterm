@@ -419,11 +419,15 @@ fn script_command(script: &str) -> PaneCommand {
 }
 
 /// Starts `command` whatever the launch asked.
-fn quiet_launcher(launches: Arc<Mutex<Vec<Launch>>>, command: PaneCommand) -> crate::pane::Launcher {
+fn quiet_launcher(
+    launches: Arc<Mutex<Vec<Launch>>>,
+    command: PaneCommand,
+    adapt: fn(PaneConfig) -> PaneConfig,
+) -> crate::pane::Launcher {
     Rc::new(move |launch: &Launch| -> Spawn {
         launches.lock().unwrap().push(launch.clone());
         let command = command.clone();
-        Box::new(move |config: PaneConfig| Pane::spawn(&command, &config))
+        Box::new(move |config: PaneConfig| Pane::spawn(&command, &adapt(config)))
     })
 }
 
@@ -449,6 +453,11 @@ fn harness_running<'a>(cx: &'a mut TestAppContext, script: &str) -> Harness<'a> 
 }
 
 fn harness_with(cx: &mut TestAppContext, command: PaneCommand) -> Harness<'_> {
+    harness_adapted(cx, command, |config| config)
+}
+
+/// [`harness_with`] with the pane's own configuration changed by `adapt`.
+fn harness_adapted(cx: &mut TestAppContext, command: PaneCommand, adapt: fn(PaneConfig) -> PaneConfig) -> Harness<'_> {
     // the pane's thread wakes its pump from outside the test scheduler
     cx.executor().allow_parking();
     let (library, _, _) = crate::pane::tests::three_sessions();
@@ -473,7 +482,7 @@ fn harness_with(cx: &mut TestAppContext, command: PaneCommand) -> Harness<'_> {
             socket: "/tmp/ngterm-test.sock".to_owned(),
             program_version: "1.2.3".to_owned(),
         },
-        quiet_launcher(Arc::clone(&launches), command),
+        quiet_launcher(Arc::clone(&launches), command, adapt),
         TerminalConfig::default(),
         Arc::downgrade(&main_loop),
         Watermarks {
@@ -848,6 +857,46 @@ fn a_key_held_as_the_panel_goes_is_released_once_for_its_program(cx: &mut TestAp
                 "{name}, {other_app}"
             );
         }
+    }
+}
+
+/// A hide reports first that the focus left. That report must not make the pane forget the key.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_windows_key_held_as_the_panel_goes_goes_up_once_for_its_program(cx: &mut TestAppContext) {
+    const X: &str = "^[[88;45;120;1;0;1_^[[88;45;120;0;0;1_";
+    const C: &str = "^[[67;46;99;1;0;1_^[[67;46;99;0;0;1_";
+    let script = "stty raw -echo; printf '\\033[?9001hready'; exec cat -v";
+    let key = |h: &mut Harness<'_>, key, down| {
+        h.visual()
+            .update(|window, cx| crate::terminal::windows_key(key, down, window, cx));
+    };
+    for (name, leave) in [HIDE, CLOSE] {
+        let mut h = harness_adapted(cx, script_command(script), |config| PaneConfig {
+            legacy_keys: true,
+            win32_input: true,
+            ..config
+        });
+        h.state.core.toggle_quick_terminal();
+        h.turn();
+        h.activate();
+        h.until("the console host to ask for records", |h| {
+            h.quick_text().is_some_and(|text| text.contains("ready"))
+        });
+        h.until("the view to take the keyboard", Harness::terminal_focused);
+        key(&mut h, 'x', true);
+        leave(&mut h);
+        h.until("the release", |h| h.reports().replace('\n', "") == X);
+
+        h.state.core.toggle_quick_terminal();
+        h.turn();
+        h.activate();
+        h.until("the new view to take the keyboard", Harness::terminal_focused);
+        key(&mut h, 'x', false);
+        key(&mut h, 'c', true);
+        key(&mut h, 'c', false);
+        h.until("the release of c", |h| h.reports().ends_with("67;46;99;0;0;1_"));
+        assert_eq!(h.reports().replace('\n', ""), [X, C].concat(), "{name}");
     }
 }
 

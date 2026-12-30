@@ -377,10 +377,14 @@ fn a_windows_release_goes_only_after_the_last_press_of_its_key_went_as_a_record(
     key(enter, enter_down)?;
     key(shift_enter, b"\x1b[27;2;13~")?;
     key(released(shift_enter), b"")?;
-    // the keyboard goes away with the key down, and a binding takes the next press
+    // the reports of the focus leave the key down
     key(c, c_down)?;
     fixture.pane.focus(false)?;
     fixture.pane.focus(true)?;
+    key(released(c), b"\x1b[67;46;99;0;0;1_")?;
+    // the frontend lost the keyboard, and a binding takes the next press
+    key(c, c_down)?;
+    fixture.pane.forget_keys();
     key(released(c), b"")?;
     // an autorepeat that goes as bytes keeps the key down
     key(enter, enter_down)?;
@@ -395,6 +399,66 @@ fn a_windows_release_goes_only_after_the_last_press_of_its_key_went_as_a_record(
     key(released(enter), b"")?;
     let got = received(&fixture, &expected);
     assert_eq!(String::from_utf8_lossy(&got), String::from_utf8_lossy(&expected));
+    Ok(())
+}
+
+#[test]
+fn a_pane_holds_each_key_that_its_program_saw_go_down_in_each_keyboard_mode() -> TestResult {
+    let named = |input: KeyInput<'static>, identity| KeyInput {
+        identity: Some(identity),
+        ..input
+    };
+    let bytes = |name: &str, text, identity| named(press(name, Mods::empty(), text), identity);
+    let native = [
+        windows_key(press("key_a", Mods::empty(), "a"), 65, 30, b'a'),
+        windows_key(press("key_c", Mods::empty(), "c"), 67, 46, b'c'),
+    ];
+    let plain = [bytes("key_a", "a", 38), bytes("key_c", "c", 54)];
+    for (modes, config, [a, c]) in [
+        ("", PaneConfig::new(SIZE), plain),
+        ("\\033[>11u", PaneConfig::new(SIZE), plain),
+        ("\\033[?9001h", win32_config(), native),
+    ] {
+        let fixture = recorder_with(modes, &config)?;
+        let pane = &fixture.pane;
+        let held = || -> Vec<(String, KeyAction)> {
+            let keys = pane.held_keys();
+            keys.iter()
+                .map(|key| (key.input().text.to_owned(), key.input().action))
+                .collect()
+        };
+        pane.key(&a)?;
+        pane.key(&c)?;
+        // input that no key made, and a key that has no input for the program
+        pane.type_text("typed")?;
+        pane.key(&press("enter", Mods::empty(), ""))?;
+        pane.key(&named(
+            KeyInput {
+                composing: true,
+                ..plain[0]
+            },
+            7,
+        ))?;
+        assert_eq!(
+            held(),
+            [("a".to_owned(), KeyAction::Press), ("c".to_owned(), KeyAction::Press)],
+            "{modes}"
+        );
+        pane.key(&KeyInput {
+            action: KeyAction::Repeat,
+            ..a
+        })?;
+        assert_eq!(
+            held(),
+            [("c".to_owned(), KeyAction::Press), ("a".to_owned(), KeyAction::Repeat)],
+            "{modes}: in the order of the last press or repeat"
+        );
+        assert_eq!(pane.holds_key(&a), a.win32.is_some(), "{modes}: only by a record");
+        pane.key(&released(c))?;
+        assert_eq!(held(), [("a".to_owned(), KeyAction::Repeat)], "{modes}");
+        pane.forget_keys();
+        assert!(held().is_empty() && !pane.holds_key(&a), "{modes}");
+    }
     Ok(())
 }
 

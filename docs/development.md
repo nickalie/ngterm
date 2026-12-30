@@ -1294,9 +1294,12 @@ to F12, the arrows also in the application cursor key mode.
 - Text without a key of its own stays plain text: `session type`, a paste, a `text:` or `esc:` binding, and the text of
   an input method.
 - The release of a key goes only after its last press went as a record (`Pane::holds_key`). A key that a binding took
-  sends nothing, so it keeps the selection and the scroll position. A key held while the pane loses the keyboard sends
-  no release. The release of a key that waits in a half-typed sequence waits behind its press. If the program already
-  has the press, the release goes at once, and an autorepeat of the key that waits is dropped.
+  sends nothing, so it keeps the selection and the scroll position. The release of a key that waits in a half-typed
+  sequence waits behind its press. If the program already has the press, the release goes at once, and an autorepeat of
+  the key that waits is dropped.
+- A key that is down when the pane loses the keyboard goes up for the program then, and its real release is kept back
+  (`TerminalView::release_keys`). The pane has the one record of the keys that its program saw go down, for each
+  keyboard mode (`Pane::held_keys`).
 - Ghostty's `reset` action keeps mode 9001 and the focus reports (mode 1004), because the console host does not see the
   reset and asks only at its start.
 - A key that the app takes ends a pending dead key. GPUI does not give such a key to `TranslateMessage`, which ends it
