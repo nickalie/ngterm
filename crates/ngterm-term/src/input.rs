@@ -508,7 +508,7 @@ impl InputState {
     /// What `key` sends: a win32-input-mode record while the console host asks for them (mode 9001), or a record of the
     /// origin's channel, or the bytes of the other keyboard modes.
     fn encode_key(&mut self, terminal: &mut vt::Terminal, key: &KeyInput<'_>) -> Result<Encoded, vt::Error> {
-        let held = self.holds_record(key);
+        let held = self.held(key).is_some_and(|held| held.record);
         let (records, takes_record) = (self.asks_for_records(terminal), self.takes_record(key));
         let mut encode = |key: &KeyInput<'_>, win32_input| {
             let options = vt::KeyOptions {
@@ -559,12 +559,10 @@ impl InputState {
         }
     }
 
-    /// Whether the program holds the key of `key` down by a record.
-    fn holds_record(&self, key: &KeyInput<'_>) -> bool {
-        let position = self.position(key);
-        self.held
-            .iter()
-            .any(|held| held.record && Some(held.position) == position)
+    /// The key of `key` as the program holds it down.
+    fn held(&self, key: &KeyInput<'_>) -> Option<&HeldKey> {
+        let position = self.position(key)?;
+        self.held.iter().find(|held| held.position == position)
     }
 
     /// Keeps the record of the pressed keys: `key` went to the program, with input for it or not (`sent`), as a
@@ -671,24 +669,17 @@ impl Pane {
         self.key_held(lock(&self.shared().vt), input)
     }
 
-    /// Whether the program holds the key of `input` down by a win32-input-mode record: its press went as one, and no
-    /// release did yet. Always `false` where the keys go as bytes.
+    /// Whether the key of `input` is one of [`Pane::held_keys`].
     #[must_use]
     pub fn holds_key(&self, input: &KeyInput<'_>) -> bool {
-        lock(&self.shared().vt).input.holds_record(input)
+        lock(&self.shared().vt).input.held(input).is_some()
     }
 
     /// The keys that the program saw go down and did not see go up, in each keyboard mode, in the order of their last
-    /// press or repeat. A frontend that loses the keyboard sends their releases, as the real ones go elsewhere, and
-    /// then calls [`Pane::forget_keys`].
+    /// press or repeat. A frontend that loses the keyboard sends their releases, as the real ones go elsewhere.
     #[must_use]
     pub fn held_keys(&self) -> Vec<HeldKey> {
         lock(&self.shared().vt).input.held.clone()
-    }
-
-    /// No key is down for the program any more ([`Pane::held_keys`]).
-    pub fn forget_keys(&self) {
-        lock(&self.shared().vt).input.held.clear();
     }
 
     /// [`Pane::key`], only while the program's screen is still the one read at `generation`
