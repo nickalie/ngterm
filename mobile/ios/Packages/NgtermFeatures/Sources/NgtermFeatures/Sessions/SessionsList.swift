@@ -1,3 +1,4 @@
+import NgtermDesign
 import SwiftUI
 
 /// A machine's sessions as a list: the banners (the device is offline, the last refresh failed), how far back the list
