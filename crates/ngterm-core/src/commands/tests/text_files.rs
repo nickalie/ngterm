@@ -248,6 +248,6 @@ fn a_presented_slot_is_jumped_where_it_is_shown() {
     let mut origin = Origin::build(false, &SUPPORTED_KINDS, false);
     assert_eq!(
         origin.overlay(SessionCmd::OverlayFiles, to("1")),
-        failure("remote page: step it on the Mac that shows it")
+        failure("remote page: step it on the machine that shows it")
     );
 }

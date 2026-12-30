@@ -609,7 +609,7 @@ fn only_a_page_companion_is_handed_out_and_a_loopback_page_is_not() {
         let response = fixture.session(SessionCmd::CompanionPageAttach, Some(&wire(loopback)), Args::default());
         assert_eq!(
             response,
-            failure("a page on this Mac's loopback cannot be shown on another Mac"),
+            failure("a page on this machine's loopback cannot be shown on another machine"),
             "{url}"
         );
     }
@@ -641,7 +641,7 @@ fn a_content_page_companion_is_not_handed_out() {
             HtmlSource::Unreadable {
                 reason: "unreadable".into(),
             },
-            "an unreadable saved page cannot be shown on another Mac",
+            "an unreadable saved page cannot be shown on another machine",
         ),
     ] {
         let row = fixture.store_mut().unwrap().session_mut(page).unwrap();
@@ -915,7 +915,7 @@ fn a_headless_origin_refuses_a_loopback_page_row() {
     );
     let companion = headless_page(&mut origin, |a| a.url = Some("http://127.0.0.1:8765/".to_owned()));
     let named = headless_page(&mut origin, |a| a.url = Some("http://app.localhost:3000/".to_owned()));
-    let refusal = "a page on ngterm-headless's loopback cannot be a page session: no Mac would reach it";
+    let refusal = "a page on ngterm-headless's loopback cannot be a page session: no other machine would reach it";
     assert_eq!(named.error.as_deref(), Some(refusal));
     assert_eq!(root.error.as_deref(), Some(refusal));
     assert_eq!(companion.error.as_deref(), Some(refusal));

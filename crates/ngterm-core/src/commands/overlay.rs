@@ -110,8 +110,8 @@ const PAGE_TOKEN_REQUIRED: &str = "session.overlay.page.serve requires a page to
 const INVALID_PAGE_TOKEN: &str = "invalid page token";
 const PAGE_NOT_CLAIMABLE: &str = "page not claimable";
 /// Upstream's `OverlayResultError` for an overlay a viewer presents.
-const SHOWN_ELSEWHERE: &str = "overlay is shown on another Mac";
-const TOO_LARGE: &str = "overlay command too large to show on another Mac";
+const SHOWN_ELSEWHERE: &str = "overlay is shown on another machine";
+const TOO_LARGE: &str = "overlay command too large to show on another machine";
 
 /// The `--size-percent` range error of `command` (`open` or `resize`).
 fn size_range(command: &str) -> ControlError {

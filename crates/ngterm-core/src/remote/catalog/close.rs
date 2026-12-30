@@ -110,15 +110,15 @@ impl RemoteWindowFacts {
         let host = &self.host;
         let terminate = if undoable {
             format!(
-                "Terminate ends it on {host} for every Mac showing it; Reopen Closed Item brings it back for a few seconds."
+                "Terminate ends it on {host} for every machine showing it; Reopen Closed Item brings it back for a few seconds."
             )
         } else {
-            format!("Terminate ends it on {host} for every Mac showing it, with no undo.")
+            format!("Terminate ends it on {host} for every machine showing it, with no undo.")
         };
         RemoteCloseQuestion {
             heading: format!("Close {name} on {host}?"),
             body: format!(
-                "Detach hides it on this Mac and leaves it running on {host}; File > Detached Sessions brings it back. {}",
+                "Detach hides it on this machine and leaves it running on {host}; File > Detached Sessions brings it back. {}",
                 blocked.unwrap_or(&terminate)
             ),
             terminate_blocked: blocked.is_some(),

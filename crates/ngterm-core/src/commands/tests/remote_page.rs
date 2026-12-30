@@ -21,9 +21,9 @@ use crate::remote::frames::MAX_FRAME_BYTES;
 use crate::remote::hub::SUPPORTED_KINDS;
 
 const PRESENTER: &str = "a viewer presents this session: an html overlay would open where nobody sees it";
-const LOOPBACK: &str = "a loopback url names this Mac, so the Mac presenting the session cannot load it";
-const TOO_LARGE: &str = "page too large to show on another Mac";
-const REMOTE_PAGE: &str = "page is shown on another Mac";
+const LOOPBACK: &str = "a loopback url names this machine, so the machine presenting the session cannot load it";
+const TOO_LARGE: &str = "page too large to show on another machine";
+const REMOTE_PAGE: &str = "page is shown on another machine";
 const VIEWER_GONE: &str = "the viewer showing this overlay is gone";
 const FILE: &str = "/tmp/docs/index.html";
 
@@ -1083,7 +1083,7 @@ fn a_remote_program_still_refuses_to_hide() {
     assert!(opened.ok);
     assert_eq!(
         origin.overlay(SessionCmd::OverlayHide, |_| {}),
-        failure("overlay is shown on another Mac")
+        failure("overlay is shown on another machine")
     );
 }
 

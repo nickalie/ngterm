@@ -43,7 +43,7 @@ POSIX_ORIGIN = pytest.mark.requires(
 CONNECT = 60.0
 # A page row's view: the claim's ssh, then the page channel's, then the page's load.
 VIEW = 60.0
-SERVER_LOOPBACK = "a page on ngterm-headless's loopback cannot be a page session: no Mac would reach it"
+SERVER_LOOPBACK = "a page on ngterm-headless's loopback cannot be a page session: no other machine would reach it"
 # What a page row shows while it has no view of its server's page (upstream's `claimCatalogPage` and `onClose`).
 NO_VIEW = {
     f"waiting for {ORIGIN_HOST}",

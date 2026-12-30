@@ -138,7 +138,7 @@ fn visibility_failures_map_to_their_messages() {
     for (failure, message) in [
         (OverlayVisibilityFailure::UnknownSession, "no such session"),
         (OverlayVisibilityFailure::NoOverlay, "no overlay"),
-        (OverlayVisibilityFailure::Remote, "overlay is shown on another Mac"),
+        (OverlayVisibilityFailure::Remote, "overlay is shown on another machine"),
     ] {
         assert_eq!(failure.message(), message);
     }
@@ -197,7 +197,7 @@ fn a_slot_reserved_for_a_viewer_is_shown_on_another_mac() {
     assert!(fixture.store_mut().unwrap().reserve_remote_overlay(id, slot));
     assert_eq!(
         overlay(&mut fixture, SessionCmd::OverlayToggle, id, |_| {}),
-        failure("overlay is shown on another Mac")
+        failure("overlay is shown on another machine")
     );
     assert_eq!(
         overlay(&mut fixture, SessionCmd::OverlayHide, id, on("left")),

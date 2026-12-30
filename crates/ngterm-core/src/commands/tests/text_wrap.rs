@@ -182,7 +182,7 @@ fn a_wrap_addresses_only_a_local_text_page() {
     assert_eq!(TextWrapFailure::NotText.message(), "no text page");
     assert_eq!(
         TextWrapFailure::Remote.message(),
-        "remote page: wrap it on the Mac that shows it"
+        "remote page: wrap it on the machine that shows it"
     );
 }
 
@@ -279,6 +279,6 @@ fn a_presented_slot_is_wrapped_where_it_is_shown() {
     let mut origin = Origin::build(false, &SUPPORTED_KINDS, false);
     assert_eq!(
         origin.overlay(SessionCmd::OverlayWrap, mode("on")),
-        failure("remote page: wrap it on the Mac that shows it")
+        failure("remote page: wrap it on the machine that shows it")
     );
 }

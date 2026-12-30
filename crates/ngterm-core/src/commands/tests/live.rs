@@ -1727,7 +1727,7 @@ fn a_follower_is_covered_and_taken_over_with_the_claim() {
     // a covered pane's own surface answers nothing
     assert_eq!(
         live.fixture.session(SessionCmd::Copy, Some(&sid), Args::default()),
-        failure("pane is covered while another Mac leads it; take the lead first (session lead)")
+        failure("pane is covered while another machine leads it; take the lead first (session lead)")
     );
     assert!(live.fixture.session(SessionCmd::Lead, Some(&sid), Args::default()).ok);
     let replacements = live.core().take_pane_replacements();
@@ -3116,7 +3116,7 @@ fn search_is_refused_on_a_covered_pane() {
             Some(&sid),
             args(|a| a.text = Some("foo".to_owned()))
         ),
-        failure("pane is covered while another Mac leads it; take the lead first (session lead)")
+        failure("pane is covered while another machine leads it; take the lead first (session lead)")
     );
     assert!(live.probe.actions().is_empty(), "the covered surface was searched");
     // closing stays available as cleanup
@@ -3595,7 +3595,7 @@ fn a_leading_pane_s_cursor_is_its_daemon_s() {
         .replace(Box::new(attached));
     assert_eq!(
         cursor(&mut live),
-        failure("pane is in use on the Mac it runs on; take the lead to drive it from here")
+        failure("pane is in use on the machine it runs on; take the lead to drive it from here")
     );
 }
 
@@ -3603,7 +3603,7 @@ fn a_leading_pane_s_cursor_is_its_daemon_s() {
 /// search opens, before the needle goes out, and before the count is answered.
 #[test]
 fn a_search_refuses_a_pane_covered_while_it_waits() {
-    const COVERED: &str = "pane is covered while another Mac leads it; take the lead first (session lead)";
+    const COVERED: &str = "pane is covered while another machine leads it; take the lead first (session lead)";
     // the pending step before which the cover lands, whether the terminal is up at the start, and what reached the
     // pane before the refusal: each later wait refuses too, so only these tell which wait held the cover back
     let cases: [(usize, bool, &[&str]); 3] = [

@@ -944,7 +944,7 @@ fn a_page_root_group_keeps_the_root_and_names_an_unavailable_member() {
 /// Upstream's `testAPageRootTheOriginRefusesLeavesNoRow`.
 #[test]
 fn a_page_root_the_origin_refuses_leaves_no_row() {
-    let refused = json!({"ok":false,"error":"a page on this Mac's loopback cannot be shown on another Mac"});
+    let refused = json!({"ok":false,"error":"a page on this machine's loopback cannot be shown on another machine"});
     let mut group = Group::new(vec![
         tree(&[page_root(&["c1"]), terminal("c1", Some("PR"))]),
         result(1, &refused),
@@ -954,7 +954,7 @@ fn a_page_root_the_origin_refuses_leaves_no_row() {
 
     assert_eq!(
         reply.error.as_deref(),
-        Some("a page on this Mac's loopback cannot be shown on another Mac")
+        Some("a page on this machine's loopback cannot be shown on another machine")
     );
     assert!(group.no_remote_rows());
 }

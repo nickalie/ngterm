@@ -59,7 +59,7 @@ fn an_origin_without_a_catalog_is_named_by_what_it_runs() {
     };
     assert_eq!(
         version_refusal("box", Some(&old), None).as_deref(),
-        Some("box speaks presentation 0, this Mac speaks presentation 1")
+        Some("box speaks presentation 0, this machine speaks presentation 1")
     );
     assert_eq!(version_refusal("box", Some(&versions()), None), None);
 }

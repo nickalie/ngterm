@@ -110,8 +110,12 @@ impl RemoteLinkRefusal {
     #[must_use]
     pub fn message(self, host: &str) -> String {
         match self {
-            Self::RevealIntent => format!("the file is on {host}; only a file on this Mac can be revealed in Finder"),
-            Self::NotPresenter => format!("another Mac presents this session, so {host} cannot show the file here"),
+            Self::RevealIntent => {
+                format!("the file is on {host}; only a file on this computer can be revealed in Finder")
+            }
+            Self::NotPresenter => {
+                format!("another computer presents this session, so {host} cannot show the file here")
+            }
             Self::OriginTooOld => format!("the ngterm on {host} is too old to open clicked files"),
             Self::PaneNotAttached => format!("this pane is not attached to {host}"),
             Self::Hidden => format!("the page from {host} would be hidden here"),

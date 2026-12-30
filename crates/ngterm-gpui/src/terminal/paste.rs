@@ -33,7 +33,7 @@ pub const STILL_COPYING: &str = "a paste is still copying";
 /// The refusal of a paste whose terminal is gone or replaced before its copy answered.
 pub const NOT_REALIZED: &str = "session not realized";
 /// The refusal of a paste into a pane another machine leads (upstream's `PaneLead.coveredRefusal`).
-pub const COVERED: &str = "pane is covered while another Mac leads it; take the lead first (session lead)";
+pub const COVERED: &str = "pane is covered while another machine leads it; take the lead first (session lead)";
 
 const URI_LIST: &str = "text/uri-list";
 const PNG_MIME: &str = "image/png";

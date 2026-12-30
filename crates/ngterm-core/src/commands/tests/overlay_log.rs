@@ -21,7 +21,7 @@ use crate::remote::hub::{PAGE_TEXT_KIND, SUPPORTED_KINDS};
 const TAIL_WITHOUT_TEXT: &str = "session.overlay.open: --tail and --follow-file require --text";
 const TAIL_WITH_LINE: &str = "session.overlay.open: --tail and --follow-file cannot be combined with --line";
 const TAIL_RANGE: &str = "session.overlay.open: --tail must be 1...100000";
-const LOG_REMOTE: &str = "session.overlay.open: the Mac presenting this session cannot show a log page";
+const LOG_REMOTE: &str = "session.overlay.open: the machine presenting this session cannot show a log page";
 
 /// What the host was asked to read: a whole text file or a log's tail.
 #[derive(Debug, Clone, PartialEq, Eq)]

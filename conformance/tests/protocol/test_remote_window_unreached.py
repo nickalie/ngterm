@@ -234,11 +234,11 @@ def test_an_app_with_windows_is_refused_for_good(viewer, stand_in, opened):
     ("versions", "reason"),
     [
         pytest.param(
-            {"catalog": 99}, f"old-host speaks catalog 99, this Mac speaks catalog {CATALOG_VERSION}", id="catalog"
+            {"catalog": 99}, f"old-host speaks catalog 99, this machine speaks catalog {CATALOG_VERSION}", id="catalog"
         ),
         pytest.param(
             {"protocol": 0},
-            f"old-host speaks presentation 0, this Mac speaks presentation {PRESENTATION_VERSION}",
+            f"old-host speaks presentation 0, this machine speaks presentation {PRESENTATION_VERSION}",
             id="presentation",
         ),
     ],

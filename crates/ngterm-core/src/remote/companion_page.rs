@@ -28,13 +28,15 @@ use crate::pane_env::uuid_string;
 /// Upstream's refusal of an attach of anything but a page companion.
 const NOT_A_PAGE_SESSION: &str = "not a page session";
 /// Upstream's refusal of a page on this machine's loopback, which the other machine would never reach.
-pub(super) const LOOPBACK_PAGE: &str = "a page on this Mac's loopback cannot be shown on another Mac";
+pub(super) const LOOPBACK_PAGE: &str = "a page on this machine's loopback cannot be shown on another machine";
 /// Upstream's refusal of a saved page this build could not read (`PageAttachmentBook.offer`).
-const UNREADABLE_PAGE: &str = "an unreadable saved page cannot be shown on another Mac";
+const UNREADABLE_PAGE: &str = "an unreadable saved page cannot be shown on another machine";
 /// Upstream's refusal of an accepting page to a viewer that did not say it shows one (`acceptRefusal`).
-const ACCEPT_PAGE: &str = "this page takes dropped files, which needs a newer ngterm on the Mac showing it";
+const ACCEPT_PAGE: &str = "this page takes dropped files, which needs a newer ngterm on the machine showing it";
 /// The refusal of a page row whose text or document the other machine would build from fetched bytes.
 pub(super) const CONTENT_PAGE: &str = "a text or document page cannot be shown on another machine";
+/// [`LOOPBACK_PAGE`] in the words of an agterm origin and of an older ngterm.
+pub(super) const LOOPBACK_PAGE_ELSEWHERE: &str = "a page on this Mac's loopback cannot be shown on another Mac";
 /// [`CONTENT_PAGE`] in the words of an agterm origin and of an older ngterm.
 pub(super) const CONTENT_PAGE_ELSEWHERE: [&str; 2] = [
     "a text or document page cannot be shown on another Mac",

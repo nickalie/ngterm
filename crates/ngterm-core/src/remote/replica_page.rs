@@ -144,7 +144,7 @@ pub(crate) fn refuse_origin_loopback(host: &str, page: &PresentationPage) -> Res
         PresentationPageSource::Url { address } | PresentationPageSource::Forwarded { address }
             if crate::html::names_loopback(address) =>
         {
-            Err(format!("a page on {host}'s loopback cannot be shown on this Mac"))
+            Err(format!("a page on {host}'s loopback cannot be shown on this machine"))
         }
         _ => Ok(()),
     }

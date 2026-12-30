@@ -145,7 +145,7 @@ fn the_close_question_says_terminate_can_be_undone_where_it_can() {
 
     assert!(
         question(&keeping).ends_with(
-            "Terminate ends it on box for every Mac showing it; Reopen Closed Item brings it back for a few seconds."
+            "Terminate ends it on box for every machine showing it; Reopen Closed Item brings it back for a few seconds."
         ),
         "{}",
         question(&keeping)

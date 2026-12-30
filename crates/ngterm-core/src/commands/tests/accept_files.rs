@@ -14,8 +14,8 @@ use crate::remote::hub::{PAGE_ACCEPT_KIND, SUPPORTED_KINDS};
 const REQUIRES_HTML: &str = "session.overlay.open: --accept-files requires --html";
 const REQUIRES_JS: &str = "session.overlay.open: --accept-files requires --js";
 const REMOTE: &str =
-    "session.overlay.open: the Mac showing this session cannot take dropped files on a page (update ngterm there)";
-const ATTACH: &str = "this page takes dropped files, which needs a newer ngterm on the Mac showing it";
+    "session.overlay.open: the machine showing this session cannot take dropped files on a page (update ngterm there)";
+const ATTACH: &str = "this page takes dropped files, which needs a newer ngterm on the machine showing it";
 
 /// Opens the page file `files` holds with scripts, and `accept` for the option.
 fn open_page(origin: &mut Origin, files: &Files, accept: bool) -> Response {

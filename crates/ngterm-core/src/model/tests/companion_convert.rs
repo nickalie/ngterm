@@ -147,7 +147,7 @@ fn convert_refusals_carry_their_message() {
     assert_eq!(ConvertRefusal::AlreadyCompanion.message(), "already a companion");
     assert_eq!(
         ConvertRefusal::RemoteSession.message(),
-        "convert it on the Mac it runs on"
+        "convert it on the machine it runs on"
     );
     assert_eq!(ConvertRefusal::NoSuchSession.message(), "no such session");
 }

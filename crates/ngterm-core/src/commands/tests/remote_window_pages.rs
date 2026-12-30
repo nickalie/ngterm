@@ -495,7 +495,7 @@ fn a_page_on_the_servers_loopback_is_shown_as_refused_however_it_comes() {
 
         assert_eq!(
             pages.failure().as_deref(),
-            Some("a page on box's loopback cannot be shown on this Mac"),
+            Some("a page on box's loopback cannot be shown on this machine"),
             "{source}"
         );
         assert!(pages.launches().is_empty(), "{source}");

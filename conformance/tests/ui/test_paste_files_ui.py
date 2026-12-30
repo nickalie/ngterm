@@ -39,7 +39,7 @@ HEADLESS = pytest.param(
     marks=pytest.mark.requires("live-any-shell", reason="ngterm-headless runs every session Live, in any login shell"),
 )
 STILL_COPYING = "a paste is still copying"
-COVERED = "pane is covered while another Mac leads it; take the lead first (session lead)"
+COVERED = "pane is covered while another machine leads it; take the lead first (session lead)"
 PANEL = "Paste: copying to {host}"
 # upstream's remoteAttachProgressSeconds, with room for a loaded host on each side
 PANEL_SECONDS = 30.0

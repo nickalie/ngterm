@@ -8,12 +8,12 @@ fn each_refusal_reads_back_and_names_the_host() {
         (
             RemoteLinkRefusal::RevealIntent,
             "revealIntent",
-            "the file is on box; only a file on this Mac can be revealed in Finder",
+            "the file is on box; only a file on this computer can be revealed in Finder",
         ),
         (
             RemoteLinkRefusal::NotPresenter,
             "notPresenter",
-            "another Mac presents this session, so box cannot show the file here",
+            "another computer presents this session, so box cannot show the file here",
         ),
         (
             RemoteLinkRefusal::OriginTooOld,

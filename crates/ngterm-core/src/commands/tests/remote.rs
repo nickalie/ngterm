@@ -938,7 +938,7 @@ fn an_overlay_on_a_presented_session_runs_as_a_job_the_presenter_shows() {
     );
     assert_eq!(
         overlay(&mut live.fixture, SessionCmd::OverlayText, session, |_| {}),
-        failure("overlay is shown on another Mac")
+        failure("overlay is shown on another machine")
     );
     assert!(
         overlay(&mut live.fixture, SessionCmd::OverlayResize, session, |a| a

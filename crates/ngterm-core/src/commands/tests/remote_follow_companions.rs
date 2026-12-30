@@ -314,7 +314,7 @@ fn a_page_member_with_no_answer_is_retried_on_the_backoff_and_a_final_refusal_ma
     settle(&mut viewer);
     assert_eq!(attaches(&viewer), 1, "a retry waits for its backoff");
 
-    let refusal = json!({"ok": false, "error": "a page on this Mac's loopback cannot be shown on another Mac"});
+    let refusal = json!({"ok": false, "error": "a page on this machine's loopback cannot be shown on another machine"});
     viewer.answer_page_attach(0, &refusal.to_string());
     settle_after(&mut viewer, std::time::Duration::from_secs(10));
     assert_eq!(attaches(&viewer), 2, "the due retry asks again");
@@ -328,10 +328,13 @@ fn a_page_member_with_no_answer_is_retried_on_the_backoff_and_a_final_refusal_ma
     assert!(rows_showing(&viewer, CHILD).is_empty());
 }
 
-/// The refusal of a text or document page is final in this build's words, in upstream's and in an older ngterm's.
+/// The refusal of a loopback, text or document page is final in this build's words, in upstream's and in an older
+/// ngterm's.
 #[test]
-fn a_page_member_refused_as_content_is_handled_in_each_wording() {
+fn a_page_member_refused_for_good_is_handled_in_each_wording() {
     for error in [
+        "a page on this machine's loopback cannot be shown on another machine",
+        "a page on this Mac's loopback cannot be shown on another Mac",
         "a text or document page cannot be shown on another machine",
         "a text or document page cannot be shown on another Mac",
         "a markdown, text or document page cannot be shown on another Mac",
@@ -350,7 +353,7 @@ fn a_page_member_refused_as_content_is_handled_in_each_wording() {
 fn a_page_member_refused_as_unreadable_waits_for_the_next_list() {
     let list = json!({"kind": "companions", "companions": {"members": [{"id": CHILD, "kind": "page"}]}});
     let mut viewer = following(&[]);
-    let refusal = json!({"ok": false, "error": "an unreadable saved page cannot be shown on another Mac"});
+    let refusal = json!({"ok": false, "error": "an unreadable saved page cannot be shown on another machine"});
     viewer.answer_page_attach(0, &refusal.to_string());
     viewer.frame(list.clone());
     settle(&mut viewer);

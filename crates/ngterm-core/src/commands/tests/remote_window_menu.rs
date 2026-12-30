@@ -338,7 +338,7 @@ fn picking_an_ended_row_with_a_running_scratch_asks_detach_or_terminate() {
             window,
             question: RemoteCloseQuestion {
                 heading: "Close “kept” on box?".to_owned(),
-                body: format!("{DETACH}Terminate ends it on box for every Mac showing it, with no undo."),
+                body: format!("{DETACH}Terminate ends it on box for every machine showing it, with no undo."),
                 terminate_blocked: false,
             },
             detach: SidebarAction::DetachSessions(vec![kept.id()]),
@@ -480,7 +480,7 @@ fn facts(connected: bool) -> RemoteWindowFacts {
 }
 
 const DETACH: &str =
-    "Detach hides it on this Mac and leaves it running on box; File > Detached Sessions brings it back. ";
+    "Detach hides it on this machine and leaves it running on box; File > Detached Sessions brings it back. ";
 
 #[test]
 fn an_inert_ended_close_goes_at_once_and_a_live_one_asks() {
@@ -493,7 +493,7 @@ fn an_inert_ended_close_goes_at_once_and_a_live_one_asks() {
         facts(true).session_close(&[live], true, Some("work"), false),
         RemoteClose::Ask(RemoteCloseQuestion {
             heading: "Close “work” on box?".to_owned(),
-            body: format!("{DETACH}Terminate ends it on box for every Mac showing it, with no undo."),
+            body: format!("{DETACH}Terminate ends it on box for every machine showing it, with no undo."),
             terminate_blocked: false,
         })
     );
@@ -526,7 +526,7 @@ fn a_workspace_close_asks_and_its_only_one_cannot_be_terminated() {
         facts(true).workspace_close(Some("w")),
         RemoteCloseQuestion {
             heading: "Close “w” on box?".to_owned(),
-            body: format!("{DETACH}Terminate ends it on box for every Mac showing it, with no undo."),
+            body: format!("{DETACH}Terminate ends it on box for every machine showing it, with no undo."),
             terminate_blocked: false,
         }
     );

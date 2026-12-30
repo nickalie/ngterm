@@ -61,7 +61,7 @@ impl OverlayVisibilityFailure {
         match self {
             Self::UnknownSession => "no such session",
             Self::NoOverlay => "no overlay",
-            Self::Remote => "overlay is shown on another Mac",
+            Self::Remote => "overlay is shown on another machine",
         }
     }
 }

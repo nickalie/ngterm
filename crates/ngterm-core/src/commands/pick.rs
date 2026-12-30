@@ -139,7 +139,7 @@ fn open_session_pick(
     let headless = core.presenter_only();
     // a request no frame can carry would wait for a presenter forever
     if headless && !PresentationPick::new(&pick, i64::MAX, follow).fits_frame() {
-        return Err(ControlError::rejected("pick is too large to send to a Mac"));
+        return Err(ControlError::rejected("pick is too large to send to another machine"));
     }
     match core.present_pick_remotely(&pick, resolved.session, Some(resolved.window), follow) {
         Some(true) => return Ok(()),

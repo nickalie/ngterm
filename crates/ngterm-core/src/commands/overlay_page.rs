@@ -56,10 +56,10 @@ const PANE_ALREADY_OPEN: &str = "pane overlay already open";
 /// Upstream's `OverlayHtmlError.presenter`.
 const PRESENTER: &str = "a viewer presents this session: an html overlay would open where nobody sees it";
 /// Upstream's `OverlayHtmlError.logRemote`.
-const LOG_REMOTE: &str = "session.overlay.open: the Mac presenting this session cannot show a log page";
+const LOG_REMOTE: &str = "session.overlay.open: the machine presenting this session cannot show a log page";
 /// Upstream's `OverlayHtmlError.acceptRemote`.
 const ACCEPT_REMOTE: &str =
-    "session.overlay.open: the Mac showing this session cannot take dropped files on a page (update ngterm there)";
+    "session.overlay.open: the machine showing this session cannot take dropped files on a page (update ngterm there)";
 /// The bridge's refusals of a page that left its slot (upstream's `handleBridgeRequest`).
 const PAGE_CLOSED: &str = "page closed";
 

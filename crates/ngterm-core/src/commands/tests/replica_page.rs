@@ -28,7 +28,7 @@ use crate::remote::page_serve::{self, PageServeFrame};
 use crate::remote::replica_page::{HelperKey, PageHelperLauncher, PageResource};
 
 const ORIGIN: &str = "BBBBBBBB-0000-0000-0000-000000000001";
-const REMOTE_FILE: &str = "the page's file is on another Mac";
+const REMOTE_FILE: &str = "the page's file is on another machine";
 
 // MARK: - fakes
 
@@ -1055,7 +1055,7 @@ fn a_socket_submit_on_a_replica_is_refused_and_leaves_it_open() {
     );
     replica.commit();
 
-    assert_eq!(response, failure("submit on the Mac that opened the page"));
+    assert_eq!(response, failure("submit on the machine that opened the page"));
     assert!(replica.session().html_overlay_active());
     assert_eq!(replica.closed_notices(), 0);
 }
@@ -2373,7 +2373,7 @@ fn follow_on_a_replica_answers_as_on_a_local_page_of_its_kind() {
     url.request(Replica::page(Replica::url("https://example.com/")));
     assert_eq!(
         follow(&mut url, "on"),
-        failure("submit on the Mac that opened the page")
+        failure("submit on the machine that opened the page")
     );
 }
 

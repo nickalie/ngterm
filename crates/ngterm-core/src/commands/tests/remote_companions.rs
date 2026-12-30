@@ -1146,7 +1146,7 @@ fn a_page_on_the_origins_loopback_is_not_shown_here_however_it_comes() {
         let response = remote.page_companion(page_file);
 
         assert!(
-            error(&response).contains("a page on buildbox's loopback cannot be shown on this Mac"),
+            error(&response).contains("a page on buildbox's loopback cannot be shown on this machine"),
             "{source}: {response:?}"
         );
         assert!(remote.companions().is_empty(), "{source}");

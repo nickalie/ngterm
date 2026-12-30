@@ -90,7 +90,7 @@ fn convert_refuses_a_companion_a_remote_row_and_an_unknown_target() {
     );
     assert_eq!(
         convert(&mut fixture, &wire(remote), Args::default()),
-        failure("convert it on the Mac it runs on")
+        failure("convert it on the machine it runs on")
     );
     assert_eq!(
         convert(&mut fixture, UNKNOWN, Args::default()),

@@ -985,7 +985,7 @@ impl Core {
         replica_page::refuse_origin_loopback(host, page)?;
         let web = self.html_host().filter(|web| web.web_views_unavailable().is_none());
         let Some(web) = web else {
-            return Err(super::client::PAGES_UNSUPPORTED.to_owned());
+            return Err("pages are not shown on this machine".to_owned());
         };
         replica_page::refuse_unusable_store(web, page)
     }

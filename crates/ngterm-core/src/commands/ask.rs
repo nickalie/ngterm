@@ -504,7 +504,7 @@ fn open_held(core: &mut Core, ask: PendingAsk, window: Uuid, session: Uuid, plac
         i64::MAX,
     );
     if !request.fits_frames() {
-        return Err(ControlError::rejected("ask is too large to send to a Mac"));
+        return Err(ControlError::rejected("ask is too large to send to another machine"));
     }
     if let Some(outcome) = present_remotely(core, &ask, window, session, placement) {
         return outcome;
