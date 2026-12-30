@@ -8,7 +8,8 @@ import UIKit
 @testable import NgTerm
 
 /// The sheet of a held question opened from a list, over a window of the app's scene on the fake world's `desk`: a
-/// swipe answers nothing and keeps what was typed, and the sheet goes once the machine took an answer.
+/// swipe answers nothing and keeps what was typed, and the sheet goes once the machine took an answer. Return and the
+/// buttons are the UI tests' (`QuestionTests`): SwiftUI's field takes no Return from code.
 @MainActor
 @Suite("the sheet of a question opened from a list")
 internal struct QuestionPromptTests {
@@ -68,22 +69,23 @@ internal struct QuestionPromptTests {
         #expect(try await AppWindow.field(in: again.view).text == "staging")
     }
 
-    @Test("Return answers with what was typed; the sheet stays without a reply, and goes once the answer is taken")
+    @Test("the answer has what was typed; the sheet stays without a reply, and goes once the answer is taken")
     internal func answered() async throws {
         let asked = try await Self.ask()
         defer { asked.window.isHidden = true }
         let sheet = try await AppWindow.sheet(over: asked.host)
-        let field = try await AppWindow.field(in: sheet.view)
-        AppWindow.enter("staging", in: field)
+        AppWindow.enter("staging", in: try await AppWindow.field(in: sheet.view))
         try await AppWindow.until("the draft") { asked.model.questions.open?.draft.text == "staging" }
+        let open = try #require(asked.model.questions.open)
+        let reply = open.draft.reply(to: open.held.ask, button: "deploy")
+        #expect(reply == AskReply(button: "deploy", text: "staging", selected: nil))
 
-        try AppWindow.pressReturn(in: field)
+        asked.model.questions.answer(reply)
         try await AppWindow.until("no reply") { asked.model.questions.open?.answering == .unsent(reason: nil) }
         #expect(AppWindow.showsSheet(asked.host), "it can be answered again")
 
-        try AppWindow.pressReturn(in: field)
+        asked.model.questions.answer(reply)
         try await AppWindow.until("the sheet goes") { asked.host.presentedViewController == nil }
-        let reply = AskReply(button: "deploy", text: "staging", selected: nil)
         let answer = FakeCall("answerQuestion", [FakeQuestionWorld.machineId, "P1", "stage", reply])
         #expect(asked.answers == [answer, answer])
         #expect(asked.model.questions.open == nil)
