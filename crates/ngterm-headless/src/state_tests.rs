@@ -1890,16 +1890,33 @@ fn a_close_answers_its_client_only_after_the_program_ended() {
     assert_eq!(host.kills().len(), 1);
 }
 
+/// The process takes its threads with it: the answer, which waits a second for the program here, is sent when the quit
+/// goes on.
 #[test]
 fn a_quit_answers_a_close_that_waits() {
     let (mut state, main_loop, session, host) = live_fixture();
+    let store = state.core.library().active_store().unwrap();
+    let pane = store.session(session).unwrap().pane_identity;
+    host.set_record(&ngterm_core::live::daemon_name(pane), Some(1), Some(100), None);
+    host.set_job(
+        100,
+        vec![ngterm_host::ProcessRecord {
+            pid: 101,
+            started: 1,
+            group: 101,
+            foreground: 101,
+        }],
+    );
     host.hold_kills(true);
     let reply = state.handle_request(&session_request(SessionCmd::Close, session, json!({})));
+    let (sender, answered) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || sender.send(reply.settled().response));
     host.hold_kills(false);
     state.save_on_quit();
     drop(main_loop);
-    let response = reply.settled().response;
-    assert!(response.ok, "{response:?}");
+    let response = answered.recv_timeout(Duration::from_millis(300));
+    assert!(response.as_ref().is_ok_and(|response| response.ok), "{response:?}");
+    client.join().unwrap().unwrap();
 }
 
 #[test]
