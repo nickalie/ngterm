@@ -116,6 +116,35 @@ def test_mail_that_waits_for_a_stopped_server_goes_to_the_session_that_was_activ
     assert [message["body"] for message in messages] == ["before", "in the stall"]
 
 
+@pytest.mark.requires("posix-command-line", reason="the case stops the server with SIGSTOP, a POSIX signal")
+@pytest.mark.requires("live-any-shell", reason="only the Rust build has one session server, and lists off its main loop")
+@pytest.mark.covers("msg.send", "msg.read", "session.type")
+def test_mail_and_text_that_wait_for_a_stopped_server_arrive_in_the_order_of_their_requests(launch):
+    ctl, sid, pane = _relaunched_unshown(launch)
+    address, marker = f"{sid}:{pane}", uuid.uuid4().hex[:12]
+    assert_ok(ctl.request("session.type", sid, text=marker))
+    rows = assert_ok(ctl.request(ctl.vocabulary.command("live.list")))[ctl.vocabulary.result_key]["entries"]
+    server = process_tree.parent(next(row["leaderPID"] for row in rows if row.get("sessionID") == sid))
+    waiting = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
+        os.kill(server, signal.SIGSTOP)
+        try:
+            for n in range(5):
+                waiting.append(pool.submit(ctl.request, "msg.send", body=str(n), recipients=[address]))
+                time.sleep(0.1)  # each request reaches the app before the next one
+                waiting.append(pool.submit(ctl.request, "session.type", sid, text=str(n)))
+                time.sleep(0.1)
+            assert not any(answer.done() for answer in waiting), "a command did not wait for the server"
+        finally:
+            os.kill(server, signal.SIGCONT)
+        for answer in waiting:
+            assert_ok(answer.result(timeout=20))
+    messages = assert_ok(ctl.request("msg.read", identity=address, ack=True))["messages"]
+    assert [message["body"] for message in messages] == list("01234")
+    assert ctl.wait_text(sid, rf"{marker}(\d{{5}})")[1] == "01234"
+    assert_ok(ctl.request("session.close", sid))
+
+
 @pytest.mark.covers(
     "session.type", "session.text", "surface.cursor", "behavior:restore.live-session-survives-relaunch"
 )
