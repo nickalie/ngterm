@@ -345,7 +345,7 @@ impl QuickPanel {
         let removed = shown.handle.update(cx, |view, window, cx| {
             let terminal = view.terminal();
             let reported = if hiding {
-                terminal.update(cx, |terminal, _| terminal.release_focus_reports())
+                terminal.update(cx, crate::terminal::TerminalView::release_focus_reports)
             } else {
                 None
             };

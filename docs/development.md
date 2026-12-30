@@ -527,8 +527,10 @@ and how this build does it where the OS matters:
   button calls `in_tab_order` and `focus_ring`. A new kind of control gets its focus in `sync_stops`
   (`settings/keyboard.rs`), or in `first_stops` (`settings.rs`) if its widget has a focus of its own.
 - A held key stays with what had the keyboard when it went down, where upstream gives its repeats to what has the
-  keyboard now. A key that closes a dialog or a menu does not reach the terminal behind it, and a Return, a Space or an
-  Escape held in a terminal answers no dialog that opens (`crates/ngterm-gpui/src/keymap_dispatch.rs`).
+  keyboard now. A key that closes a dialog, a menu or a page does not reach the terminal behind it, and a key held in a
+  terminal answers no dialog that opens, but a letter types into a field
+  (`crates/ngterm-gpui/src/keymap_dispatch.rs`). A terminal that loses the keyboard tells its program that the key went
+  up, as Ghostty does. On macOS and Windows, a page that gets the keyboard back also gets the repeats and the release.
 - `notify` banners get a notification slot of their own per session, replaced and cleared as upstream's
   (freedesktop `replaces_id` and `CloseNotification` on Linux, a toast's group and tag on Windows).
 - Live sessions: a fish login shell claims `live-sessions` as zsh does, with the shell integration's root merged into
