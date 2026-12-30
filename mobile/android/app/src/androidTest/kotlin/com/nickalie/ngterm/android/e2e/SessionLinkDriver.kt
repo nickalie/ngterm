@@ -31,9 +31,11 @@ import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.Socket
 import java.util.UUID
+import java.util.zip.GZIPOutputStream
 
 /**
  * What the session pane's end-to-end tests do as a person does on a phone, against a real ngterm machine: sign in
@@ -177,11 +179,16 @@ internal class SessionLinkDriver {
     }
 
     // runs [script] in the session's shell, typed as one short line any login shell runs: its text goes base64, and
-    // it runs from a file, so it reads the terminal and not its own text
+    // it runs from a file, so it reads the terminal and not its own text. A long one is packed: the whole line must
+    // stay on the screen over the soft keyboard, and each key takes its time
     fun run(script: String) {
-        val encoded = Base64.encodeToString(script.toByteArray(), Base64.NO_WRAP)
+        val plain = script.toByteArray()
+        val packed = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(plain) } }.toByteArray()
+        val pack = packed.size < plain.size
+        val encoded = Base64.encodeToString(if (pack) packed else plain, Base64.NO_WRAP)
+        val unpack = if (pack) "|gunzip" else ""
         // the line goes in short pieces, each once the shell echoed the one before, so a lost key fails at its piece
-        val pieces = listOf("echo ") + encoded.chunked(TYPED_PIECE) + "|base64 -d>qa-run.sh;sh qa-run.sh"
+        val pieces = listOf("echo ") + encoded.chunked(TYPED_PIECE) + "|base64 -d$unpack>qa-run.sh;sh qa-run.sh"
         var typed = ""
         pieces.forEach { piece ->
             instrumentation.typeKeys(piece)

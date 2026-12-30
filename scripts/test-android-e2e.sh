@@ -431,7 +431,7 @@ StrictModes no
 PermitUserRC no
 PermitUserEnvironment no
 PermitTTY yes
-AllowTcpForwarding no
+AllowTcpForwarding local
 AllowAgentForwarding no
 X11Forwarding no
 PrintMotd no
