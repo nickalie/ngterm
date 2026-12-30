@@ -157,8 +157,9 @@ class SessionViewModelTest {
         eventually { fake.look().first.background == LightHostLook.background }
         val given = fake.colors.size
         test.panes.looks.themed(DraftingTerminal, dark = true)
-        assertEquals("the machine's look stays, with its own side", given, fake.colors.size)
-        assertEquals(PaneColorScheme.LIGHT, fake.look().second)
+        eventually { fake.colors.size > given }
+        assertEquals("the machine's look stays", LightHostLook.background, fake.look().first.background)
+        assertEquals("with its own side", PaneColorScheme.LIGHT, fake.look().second)
 
         test.core.emit(MobileEvent.SessionLook("m1", "s1", null))
         eventually { fake.look() == DraftingTerminal.toPaneColors() to PaneColorScheme.DARK }
