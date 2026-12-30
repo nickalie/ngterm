@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use ngterm_core::bounded_file::FileStamp;
+use ngterm_core::html::log_follower::INTERVAL;
 use ngterm_core::remote::frames::{Body, PresentationPage, PresentationPageSource};
 use ngterm_core::remote::page_serve::PageServeFrame;
 use tokio::sync::oneshot;
@@ -218,9 +219,17 @@ async fn answers_log(peer: &mut ChannelPeer, text: Option<&str>) -> Option<FileS
     let PageServeFrame::LogTail { id, stamp } = asked else {
         panic!("{asked:?}")
     };
-    let Some(text) = text else {
-        serve(peer, &PageServeFrame::LogUnchanged { id }).await;
-        return stamp;
+    match text {
+        Some(text) => grows_log(peer, &asked, text).await,
+        None => serve(peer, &PageServeFrame::LogUnchanged { id }).await,
+    }
+    stamp
+}
+
+/// Answers the look `asked` at the log's file with `text`.
+async fn grows_log(peer: &mut ChannelPeer, asked: &PageServeFrame, text: &str) {
+    let &PageServeFrame::LogTail { id, .. } = asked else {
+        panic!("{asked:?}")
     };
     let grown = FileStamp {
         identity: (1, 1),
@@ -236,7 +245,13 @@ async fn answers_log(peer: &mut ChannelPeer, text: Option<&str>) -> Option<FileS
     let data = text.as_bytes().to_vec();
     serve(peer, &PageServeFrame::Chunk { id, data }).await;
     serve(peer, &PageServeFrame::End { id }).await;
-    stamp
+}
+
+/// Whether the renderer was given `text` since the last look.
+fn shows(origin: &Origin, text: &str) -> bool {
+    let commands = commands(&origin.actor.sink.take());
+    let given = |command: &PageCommand| matches!(command, PageCommand::Run { script, .. } if script.contains(text));
+    commands.iter().any(given)
 }
 
 #[tokio::test]
@@ -256,13 +271,37 @@ async fn a_log_page_follows_its_file_on_the_machine() {
         let seen = answers_log(&mut channel.peer, None).await;
         assert_eq!(seen.map(|stamp| stamp.size), Some(6), "it asks only for what is new");
         answers_log(&mut channel.peer, Some("first\nsecond\n")).await;
-        wait_for(|| {
-            let commands = commands(&origin.actor.sink.take());
-            let grown =
-                |command: &PageCommand| matches!(command, PageCommand::Run { script, .. } if script.contains("second"));
-            commands.iter().any(grown).then_some(())
-        })
-        .await;
+        wait_for(|| shows(&origin, "second").then_some(())).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_slow_machine_gets_one_look_at_its_log_at_a_time() {
+    paused(async {
+        let mut origin = Origin::start(true).await;
+        let request = PresentationPage {
+            text_log: serde_json::from_value(serde_json::json!({"tail": 50, "follow": true})).unwrap(),
+            ..page(1, text("/var/log/app.log"))
+        };
+        let (page, _) = origin.open(request).await;
+        let mut channel = origin.channel();
+        answers_log(&mut channel.peer, Some("first\n")).await;
+        document(&origin).await;
+        ready(&origin, &page).await;
+
+        let asked = wait_for(|| served(&mut channel.peer).pop()).await;
+        for hidden in [true, false, true, false] {
+            let page_id = page.id.clone();
+            origin.ask(PageAsk::Hide { page_id, hidden });
+            settle().await;
+        }
+        tokio::time::sleep(INTERVAL * 5 / 2).await;
+        assert_eq!(served(&mut channel.peer), [], "the look before has no answer yet");
+        grows_log(&mut channel.peer, &asked, "first\nsecond\n").await;
+        wait_for(|| shows(&origin, "second").then_some(())).await;
+        let seen = answers_log(&mut channel.peer, None).await;
+        assert_eq!(seen.map(|stamp| stamp.size), Some(13), "the slow answer counts");
     })
     .await;
 }

@@ -164,8 +164,9 @@ pub struct PageSetup {
     pub scripts: Vec<PageScript>,
     /// The world [`PageCommand::Run`] runs in.
     pub renderer_world: String,
-    /// The content rules (a `WebKit` content rule list) that keep the page off the network. A web view that cannot
-    /// take them must not load the page: it reports [`PageReport::Failed`].
+    /// The content rules (a `WebKit` content rule list) that limit what the page reaches: nothing of the network for a
+    /// document and a PDF, and no other port of its host for a page with a cookie. A web view that cannot take them
+    /// must not load the page: it reports [`PageReport::Failed`], and tries them again at the next load.
     pub content_rules: Option<String>,
     /// The cookie to put into the page's store before its first load.
     pub cookie: Option<PageCookie>,
