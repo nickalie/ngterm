@@ -636,8 +636,8 @@ pub struct HtmlOverlay {
     pub id: uuid::Uuid,
     /// The page's id on the machine that opened it, set only on a page shown here for it (upstream's `replicaOf`).
     pub replica_of: Option<uuid::Uuid>,
-    /// The app that opened the page, whose names its bridge has ([`bridge`]): ngterm but on a page shown here for an
-    /// agterm origin.
+    /// The app that opened the page, whose names its bridge ([`bridge`]) and its theme ([`Self::theme_script`]) have:
+    /// ngterm but on a page shown here for an agterm origin.
     pub app: ngterm_proto::RemotePeer,
     pub source: HtmlSource,
     pub flags: HtmlPageFlags,
@@ -796,6 +796,17 @@ impl HtmlOverlay {
             self.source.kind(),
             HtmlPageKind::Url | HtmlPageKind::Image | HtmlPageKind::Pdf
         )
+    }
+
+    /// The script that gives the page `theme`, at its first load and after each change. A Markdown or text page keeps
+    /// ngterm's variables whichever app has the file, as this build's own templates (`resources/markdown`) read them.
+    #[must_use]
+    pub fn theme_script(&self, theme: &HtmlOverlayTheme) -> String {
+        let app = match self.source.kind() {
+            HtmlPageKind::Markdown | HtmlPageKind::Text => ngterm_proto::RemotePeer::Ngterm,
+            _ => self.app,
+        };
+        theme.script(self.themed(), app)
     }
 
     /// Whether the source receives the control bridge: a file page, or a replica of one; document renderers never do,
@@ -1155,6 +1166,50 @@ pub mod errors {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page that agterm's user wrote reads agterm's variables; the templates of this build read ngterm's.
+    #[test]
+    fn the_theme_of_an_agterm_page_has_agterms_names_but_in_ngterms_own_templates() {
+        const TEMPLATES: [&str; 3] = [
+            include_str!("../../../../resources/markdown/page.css"),
+            include_str!("../../../../resources/markdown/text.css"),
+            include_str!("../../../../resources/markdown/text.js"),
+        ];
+        let theme = HtmlOverlayTheme::new("#102030", "#e0e0e0", true, &vec!["#30c030".to_owned(); 16]);
+        let replica = |content| HtmlSource::Replica {
+            path: "/docs/page".to_owned(),
+            content,
+        };
+        for (source, authored) in [
+            (HtmlSource::Url(Url::parse("https://example.com/").unwrap()), true),
+            (replica(ReplicaContent::Html), true),
+            (replica(ReplicaContent::Document), true),
+            (replica(ReplicaContent::Markdown), false),
+            (replica(ReplicaContent::Text { line: None }), false),
+        ] {
+            let mut page = HtmlOverlay::new(source, HtmlPageFlags::default());
+            let own = page.theme_script(&theme);
+            assert!(
+                own.contains("--ngterm-color-15: ") && !own.contains("agterm"),
+                "{:?}",
+                page.source
+            );
+            page.app = ngterm_proto::RemotePeer::Agterm;
+            let shown = page.theme_script(&theme);
+            if authored {
+                assert!(
+                    shown.contains("--agterm-color-15: ") && !shown.contains("ngterm"),
+                    "{:?}",
+                    page.source
+                );
+            } else {
+                assert_eq!(shown, own, "{:?}", page.source);
+                for template in TEMPLATES {
+                    assert!(template.contains("var(--ngterm-color-") && !template.contains("var(--agterm-"));
+                }
+            }
+        }
+    }
 
     fn home() -> String {
         os_path("/Users/me")

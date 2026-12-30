@@ -1049,20 +1049,19 @@ fn a_file_page_wears_the_terminal_theme_with_or_without_javascript(
 
     let dark = HtmlOverlayTheme::new("#102030", "#e0e0e0", true, &[]);
     let light = HtmlOverlayTheme::new("#fafafa", "#202020", false, &[]);
-    for javascript in [true, false] {
+    for (javascript, app) in [
+        (true, ngterm_proto::RemotePeer::Ngterm),
+        (false, ngterm_proto::RemotePeer::Ngterm),
+        (true, ngterm_proto::RemotePeer::Agterm),
+    ] {
+        let name = app.name();
         let reports = Rc::new(RefCell::new(Vec::new()));
-        let mut spec = spec(parent, &dir.join(format!("theme-{javascript}")), &reports);
+        let mut spec = spec(parent, &dir.join(format!("theme-{name}-{javascript}")), &reports);
         spec.store.environment = Some(environment.clone());
-        spec.store.profile = format!("theme-{javascript}");
+        spec.store.profile = format!("theme-{name}-{javascript}");
         spec.javascript = javascript;
-        spec.theme = Some(bridge::theme_script(&dark.script(true)));
-        spec.scripts = vec![bridge::page_script(
-            KEYS_NONCE,
-            ngterm_proto::RemotePeer::Ngterm,
-            false,
-            javascript,
-            false,
-        )];
+        spec.theme = Some(bridge::theme_script(&dark.script(true, app)));
+        spec.scripts = vec![bridge::page_script(KEYS_NONCE, app, false, javascript, false)];
         spec.trusted_document_script = None;
         spec.text_channel = false;
         spec.block_network = false;
@@ -1070,7 +1069,7 @@ fn a_file_page_wears_the_terminal_theme_with_or_without_javascript(
         let mut context = None;
         for theme in [&dark, &light] {
             if theme == &light {
-                native.set_theme(&bridge::theme_script(&light.script(true)));
+                native.set_theme(&bridge::theme_script(&light.script(true, app)));
                 take_report(&reports, |r| matches!(r, Report::ThemeInstalled));
             }
             spec.text
@@ -1082,9 +1081,11 @@ fn a_file_page_wears_the_terminal_theme_with_or_without_javascript(
             native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
             take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
             let mut read = serde_json::json!({
-                "expression": "(style => ['--ngterm-background', '--ngterm-foreground', 'color-scheme', 'color'] \
-                    .map(name => style.getPropertyValue(name).trim()).join(' '))\
-                    (getComputedStyle(document.documentElement))",
+                "expression": format!(
+                    "(style => ['--{name}-background', '--{name}-foreground', 'color-scheme', 'color'] \
+                     .map(name => style.getPropertyValue(name).trim()).join(' '))\
+                     (getComputedStyle(document.documentElement))"
+                ),
                 "returnByValue": true,
             });
             if let Some(input) = &native.input {

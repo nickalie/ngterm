@@ -440,6 +440,18 @@ fn link_page_case() -> SourceCheck {
     )
 }
 
+fn agterm_page_case() -> SourceCheck {
+    let mut page = url_overlay();
+    page.app = ngterm_proto::RemotePeer::Agterm;
+    (page, |spec: &Spec| {
+        let theme = spec.theme.as_ref().unwrap();
+        assert!(
+            theme.contains("--agterm-background: ") && !theme.contains("--ngterm-"),
+            "{theme}"
+        );
+    })
+}
+
 #[gpui_kit::test]
 fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
     let engine = pumped(cx);
@@ -449,8 +461,9 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
     let grant = directory.path().to_string_lossy().into_owned();
     let mut scripted = url_overlay();
     scripted.flags.javascript = true;
-    let cases: [SourceCheck; 9] = [
+    let cases: [SourceCheck; 10] = [
         (scripted, |spec: &Spec| assert!(spec.javascript && spec.theme.is_some())),
+        agterm_page_case(),
         (
             overlay(HtmlSource::Image {
                 path: "a.png".to_owned(),

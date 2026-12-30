@@ -1740,13 +1740,15 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   app that serves none (before v0.43.0) is refused in upstream's own words. Toward an agterm origin a viewer that shows
   pages also lists `page.forward`, agterm's name for the loopback forward, and shows a `forwarded` page through
   `remote/page_tunnel.rs`.
-- A page of an agterm origin gets the names that agterm gives its pages, and no ngterm name: `window.agterm.request` with
-  `--js`, the `data-agterm` attributes without it, and the `agterm:files` event with `--accept-files`. The peer that
-  serves the page decides (`HtmlOverlay.app` in `crates/ngterm-core/src/html/`), never the text of the page, in an
-  attached row and in a remote window. A local page and a page of an ngterm origin have only ngterm's names. The scripts
-  have one source for the two sets (`html/bridge.rs`), and the rules on what a page can send are the same. The theme
-  variables of a page stay `--ngterm-*`. As in agterm, the answer to `session.overlay.submit` does not reach a page of
-  an origin: the origin closes the channel of the page first, and the request ends with `page channel closed`.
+- A page of an agterm origin gets the names that agterm gives its pages, and no ngterm name: `window.agterm.request`
+  with `--js`, the `data-agterm` attributes without it, the `agterm:files` event with `--accept-files`, and the theme
+  variables `--agterm-*`, also after a change of the theme. The peer that serves the page decides (`HtmlOverlay.app` in
+  `crates/ngterm-core/src/html/`), never the text of the page, in an attached row and in a remote window. A local page
+  and a page of an ngterm origin have only ngterm's names. The scripts have one source for the two sets
+  (`html/bridge.rs`, `html/theme.rs`), and the rules on what a page can send are the same. A Markdown or text page of an
+  agterm origin keeps the variables `--ngterm-*`, because this machine builds it from ngterm's own templates
+  (`resources/markdown`). As in agterm, the answer to `session.overlay.submit` does not reach a page of an origin: the
+  origin closes the channel of the page first, and the request ends with `page channel closed`.
 - ssh's `ConnectTimeout` (`crates/ngterm-core/src/remote/connect_timeout.rs`): 10 s, or what `remotes.conf` sets, which
   upstream's file has not: `connect-timeout = SECONDS` for every machine, `connect-timeout DESTINATION = SECONDS` for one
   (keyed by the ssh destination, past a pin). A line that starts with the word `connect-timeout` is the setting, with or

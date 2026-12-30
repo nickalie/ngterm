@@ -3,11 +3,13 @@
 
 use std::fmt::Write;
 
+use ngterm_proto::RemotePeer;
+
 use crate::model::is_valid_color_hex;
 
 /// The terminal theme as a page sees it (upstream's `HtmlOverlayTheme`). Every page gets it as custom properties
-/// (`--ngterm-background`, `--ngterm-foreground`, `--ngterm-color-0` to `15`) that apply nothing until the page uses
-/// them; a themed page, one ngterm shows from a file, also gets the scheme and text color as its default look. All of
+/// (`--ngterm-background`, `--ngterm-foreground`, `--ngterm-color-0` to `15`, `--agterm-*` for a page written for
+/// agterm, [`super::HtmlOverlay::theme_script`]) that apply nothing until the page uses them; a themed page, one ngterm shows from a file, also gets the scheme and text color as its default look. All of
 /// it sits at zero specificity. A file page's background is painted behind its transparent web view instead of set in
 /// CSS, because a CSS background on `html` would stop an authored `body` background filling the canvas.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,9 +55,11 @@ impl HtmlOverlayTheme {
         }
     }
 
-    /// The stylesheet a page gets: the custom properties, and for a themed page the scheme and text color too.
+    /// The stylesheet a page gets: the custom properties under the name of `app`, and for a themed page the scheme and
+    /// text color too.
     #[must_use]
-    pub fn stylesheet(&self, themed: bool) -> String {
+    pub fn stylesheet(&self, themed: bool, app: RemotePeer) -> String {
+        let app = app.name();
         let look = if themed {
             format!(
                 "color-scheme: {}; color: {}; ",
@@ -67,22 +71,23 @@ impl HtmlOverlayTheme {
         };
         let mut slots = String::new();
         for (slot, color) in self.palette.iter().enumerate().filter(|(_, color)| !color.is_empty()) {
-            let _ = write!(slots, "--ngterm-color-{slot}: {color}; ");
+            let _ = write!(slots, "--{app}-color-{slot}: {color}; ");
         }
         format!(
-            ":where(html) {{ {look}--ngterm-background: {}; --ngterm-foreground: {}; {slots}}}",
+            ":where(html) {{ {look}--{app}-background: {}; --{app}-foreground: {}; {slots}}}",
             self.background, self.foreground
         )
     }
 
-    /// The script prepending the stylesheet as element `ngterm-theme`; it runs at document start, before the page's
+    /// The script prepending the stylesheet as element `ngterm-theme`, `agterm-theme` for agterm's names; it runs at document start, before the page's
     /// own styles.
     #[must_use]
-    pub fn script(&self, themed: bool) -> String {
+    pub fn script(&self, themed: bool, app: RemotePeer) -> String {
         format!(
-            "(() => {{\n  const style = document.createElement('style');\n  style.id = 'ngterm-theme';\n  \
+            "(() => {{\n  const style = document.createElement('style');\n  style.id = '{}-theme';\n  \
              style.textContent = '{}';\n  document.documentElement.prepend(style);\n}})();",
-            self.stylesheet(themed)
+            app.name(),
+            self.stylesheet(themed, app)
         )
     }
 }
@@ -111,41 +116,67 @@ mod tests {
     fn the_theme_stylesheet_yields_to_any_page_rule() {
         let theme = theme(&[]);
         assert_eq!(
-            theme.stylesheet(true),
+            theme.stylesheet(true, RemotePeer::Ngterm),
             ":where(html) { color-scheme: dark; color: #e0e0e0; --ngterm-background: #102030; \
              --ngterm-foreground: #e0e0e0; }"
         );
         assert_eq!(theme.background, "#102030");
-        assert!(theme.script(true).contains(&theme.stylesheet(true)));
-        assert!(theme.script(true).contains("ngterm-theme"));
+        assert!(
+            theme
+                .script(true, RemotePeer::Ngterm)
+                .contains(&theme.stylesheet(true, RemotePeer::Ngterm))
+        );
+        assert!(theme.script(true, RemotePeer::Ngterm).contains("ngterm-theme"));
     }
 
     #[test]
     fn the_script_prepends_the_stylesheet() {
         let theme = HtmlOverlayTheme::new("#ffffff", "#000000", false, &[]);
         assert_eq!(
-            theme.script(true),
+            theme.script(true, RemotePeer::Ngterm),
             "(() => {\n  const style = document.createElement('style');\n  style.id = 'ngterm-theme';\n  \
              style.textContent = ':where(html) { color-scheme: light; color: #000000; --ngterm-background: #ffffff; \
              --ngterm-foreground: #000000; }';\n  document.documentElement.prepend(style);\n})();"
         );
     }
 
+    /// Upstream's `HtmlOverlayTheme.stylesheet` and `script` name everything `agterm`.
+    #[test]
+    fn agterms_names_replace_ngterms_and_change_nothing_else() {
+        let theme = theme(&palette(16));
+        for themed in [true, false] {
+            let agterm = theme.script(themed, RemotePeer::Agterm);
+            for name in [
+                "background: #102030",
+                "foreground: #e0e0e0",
+                "color-0: #000000",
+                "color-15: #0f0000",
+            ] {
+                assert!(agterm.contains(&format!("--agterm-{name}; ")), "{name}: {agterm}");
+            }
+            assert!(!agterm.contains("ngterm"), "{agterm}");
+            assert_eq!(
+                agterm.replace("agterm", "ngterm"),
+                theme.script(themed, RemotePeer::Ngterm)
+            );
+        }
+    }
+
     #[test]
     fn a_url_page_gets_the_variables_without_the_look() {
         let theme = theme(&palette(16));
-        let css = theme.stylesheet(false);
+        let css = theme.stylesheet(false, RemotePeer::Ngterm);
         assert!(!css.contains("color-scheme"));
         assert!(!css.contains(" color:"));
         assert!(css.starts_with(
             ":where(html) { --ngterm-background: #102030; --ngterm-foreground: #e0e0e0; --ngterm-color-0: #000000;"
         ));
-        assert!(theme.script(false).contains(&css));
+        assert!(theme.script(false, RemotePeer::Ngterm).contains(&css));
     }
 
     #[test]
     fn the_palette_keeps_its_ansi_slots() {
-        let css = theme(&palette(16)).stylesheet(true);
+        let css = theme(&palette(16)).stylesheet(true, RemotePeer::Ngterm);
         assert!(css.contains("--ngterm-color-1: #010000; "));
         assert!(css.contains("--ngterm-color-15: #0f0000; }"));
     }
@@ -155,7 +186,7 @@ mod tests {
         let mut entries = palette(16);
         entries[3] = "red; } body { display: none".to_owned();
         let theme = theme(&entries);
-        let css = theme.stylesheet(true);
+        let css = theme.stylesheet(true, RemotePeer::Ngterm);
         assert!(!css.contains("--ngterm-color-3:"));
         assert!(!css.contains("display"));
         assert!(css.contains("--ngterm-color-4: #040000;"));
@@ -167,7 +198,10 @@ mod tests {
     fn a_palette_of_the_wrong_size_omits_every_slot() {
         for count in [0, 8, 17] {
             let theme = theme(&palette(count));
-            assert!(!theme.stylesheet(true).contains("--ngterm-color-"), "{count}");
+            assert!(
+                !theme.stylesheet(true, RemotePeer::Ngterm).contains("--ngterm-color-"),
+                "{count}"
+            );
             assert!(theme.palette.is_empty(), "{count}");
         }
     }
@@ -177,7 +211,7 @@ mod tests {
         let theme = HtmlOverlayTheme::new("red; } body { display: none", "#ffffff", false, &[]);
         assert_eq!(theme.background, "#ffffff");
         assert_eq!(theme.foreground, "#1e1e1e");
-        assert!(!theme.stylesheet(true).contains("display"));
+        assert!(!theme.stylesheet(true, RemotePeer::Ngterm).contains("display"));
         let dark = HtmlOverlayTheme::new("#000000", "white", true, &[]);
         assert_eq!(
             (dark.background.as_str(), dark.foreground.as_str()),
