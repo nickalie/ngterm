@@ -275,8 +275,12 @@ impl<C> Shown<C> {
     }
 
     /// Ends the current attach, if any: its threads stop, its pending retry is off, the clipboard reads still open are
-    /// denied and dismissed, and the writes still waiting refused.
-    fn leave(&mut self) -> Vec<MobileEvent> {
+    /// denied and dismissed, and the writes still waiting refused. What the program of a live one reported of its work
+    /// ends in `progress`: the next attach cannot tell whether it still holds.
+    fn leave(&mut self, progress: &mut Vec<(PaneRef, Option<PaneProgress>)>) -> Vec<MobileEvent> {
+        if self.phase == Phase::Live {
+            progress.push((self.reference.clone(), None));
+        }
         if let Some(retry) = self.retry.take() {
             retry.abort();
         }
@@ -504,8 +508,7 @@ impl<C: Connection> Panes<C> {
 
     fn remove(&mut self, index: usize) -> Vec<MobileEvent> {
         let mut shown = self.shown.remove(index);
-        let events = shown.leave();
-        self.progress.push((shown.reference.clone(), None));
+        let events = shown.leave(&mut self.progress);
         shown.slot.replace(None);
         let local = shown.local;
         self.book.prune(|kept, _| kept != local);
@@ -719,7 +722,7 @@ impl<C: Connection> Panes<C> {
         let key = self.last_key;
         let notes = self.notes.clone();
         let shown = &mut self.shown[index];
-        let mut events = shown.leave();
+        let mut events = shown.leave(&mut self.progress);
         if shown.notice == Some(PaneNotice::Ended) {
             events.extend(shown.set_notice(None));
         }
@@ -846,8 +849,7 @@ impl<C: Connection> Panes<C> {
             .attachment
             .as_ref()
             .and_then(|attachment| attachment.connection.clone());
-        let mut events = shown.leave();
-        self.progress.push((shown.reference.clone(), None));
+        let mut events = shown.leave(&mut self.progress);
         shown.phase = Phase::Waiting;
         let notice = PaneNotice::Reconnecting { reason: reason.clone() };
         events.push(shown.event(|pane| MobileEvent::PaneEnded {

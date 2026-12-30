@@ -1,6 +1,7 @@
 //! The pane's pure parts: its terminal's configuration and the gone guard's line at the end of a channel's output.
 //! The attach, its threads and how it ends run through the actor (`actor/pane_tests.rs`).
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread;
@@ -8,11 +9,14 @@ use std::thread;
 use ngterm_core::remote::ssh::SESSION_GONE;
 use std::time::{Duration, Instant};
 
-use ngterm_term::{ClipboardAnswer, GridSize, Outgoing, PaneEvent, StreamOut};
+use ngterm_term::{ClipboardAnswer, GridSize, Outgoing, PaneEvent, Progress, StreamOut};
+use tokio::sync::mpsc;
+use uuid::Uuid;
 
-use super::{Tail, config};
-use crate::api::PaneSlot;
-use crate::transport::{Channel, ChannelInput};
+use super::{Note, Panes, Phase, Tail, Target, config};
+use crate::api::{Machine, PaneSlot};
+use crate::transport::fake::{FakeConnection, FakeTransport};
+use crate::transport::{Channel, ChannelEnd, ChannelInput, Transport};
 
 #[test]
 fn a_shown_panes_terminal_has_kitty_images_off_and_wakes_its_owner() {
@@ -273,4 +277,74 @@ fn a_stopped_writer_closes_the_channel_after_its_longest_wait_with_a_clipboard_r
         Some(ChannelInput::Close),
         "the channel closes before the terminal's own deny, which comes after 30 s"
     );
+}
+
+/// A shown pane whose attach runs.
+async fn live() -> Panes<FakeConnection> {
+    let machine = Machine {
+        id: "m1".to_owned(),
+        label: "box".to_owned(),
+        host: "box".to_owned(),
+        port: 22,
+        user: "nick".to_owned(),
+        key_id: "key".to_owned(),
+        connect_timeout_secs: None,
+    };
+    let connection = Rc::new(FakeTransport::new().connect(&machine).await.unwrap());
+    let (notes, mut inbox) = mpsc::unbounded_channel();
+    let mut panes = Panes::new(notes);
+    let pane = Uuid::from_u128(7);
+    let target = Target {
+        machine_id: machine.id,
+        session_id: Uuid::from_u128(1).to_string(),
+        pane,
+        daemon: ngterm_core::live::daemon_name(pane),
+        endpoint: serde_json::from_str(r#"{"executable":"/ngterm-session","socketDirectory":"/tmp/ngterm-live-x"}"#)
+            .unwrap(),
+    };
+    let size = GridSize {
+        cols: 80,
+        rows: 24,
+        cell_width: 9,
+        cell_height: 18,
+    };
+    panes.show(target, connection, size).unwrap();
+    while panes.shown[0].phase != Phase::Live {
+        let note = inbox.recv().await.unwrap();
+        panes.note(note);
+    }
+    panes
+}
+
+#[test]
+fn a_report_read_after_the_attach_ended_does_not_bring_its_progress_back() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    tokio::task::LocalSet::new().block_on(&runtime, async {
+        let report = || vec![PaneEvent::Progress(Progress::Set(34))];
+        let told = |panes: &mut Panes<FakeConnection>| {
+            let reports = panes.take_progress().into_iter();
+            reports
+                .map(|(_, report)| report.map(|report| report.percent))
+                .collect::<Vec<_>>()
+        };
+        for end in [
+            ChannelEnd::Lost("gone".to_owned()),
+            ChannelEnd::Exit {
+                code: Some(0),
+                signal: None,
+            },
+        ] {
+            let mut panes = live().await;
+            panes.handle(0, report());
+            assert_eq!(told(&mut panes), [Some(Some(34))]);
+
+            let key = panes.shown[0].key;
+            panes.note(Note::Ended { key, end, gone: false });
+            panes.handle(0, report());
+            assert_eq!(told(&mut panes), [None], "only the end");
+        }
+    });
 }

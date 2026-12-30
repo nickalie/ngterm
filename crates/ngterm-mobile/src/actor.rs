@@ -550,7 +550,7 @@ impl<T: Transport> State<T> {
             let keys = self.panes.borrow().exited_panes(&machine_id, &session_id);
             for key in keys {
                 let events = self.panes.borrow_mut().end_checked(key, EndOutcome::Ended);
-                self.emit_all(events);
+                self.panes_reported(events);
             }
         }
         for (machine_id, session_id) in back {
@@ -566,8 +566,9 @@ impl<T: Transport> State<T> {
         self.report_leads();
     }
 
-    /// Hands what the shown panes' programs reported of their progress to their sessions' streams, and emits what shows.
-    fn programs_progress(&self) {
+    /// Reports `events` of the panes, then what shows of the progress that their programs reported.
+    fn panes_reported(&self, events: Vec<MobileEvent>) {
+        self.emit_all(events);
         let reports = self.panes.borrow_mut().take_progress();
         for (pane, report) in reports {
             let event = self
@@ -784,8 +785,7 @@ fn session_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
             catalogs::detached(state, &machine_id, &session_id);
             state.chats.borrow_mut().close_session(&machine_id, &session_id);
             let events = state.panes.borrow_mut().hide_session(&machine_id, &session_id);
-            state.programs_progress();
-            state.emit_all(events);
+            state.panes_reported(events);
         }
         _ => {}
     }
@@ -1001,7 +1001,7 @@ fn connected<T: Transport>(state: &Rc<State<T>>, machine: Machine, connection: T
         .machine_up(&id, &connection, sessions::now());
     state.presented(events);
     let events = state.panes.borrow_mut().machine_up(&id, &connection);
-    state.emit_all(events);
+    state.panes_reported(events);
     state.chats.borrow_mut().machine_up(&id, &connection);
     catalogs::start(state, &id);
 }
@@ -1022,7 +1022,7 @@ async fn watch<T: Transport>(state: Rc<State<T>>, machine_id: String, connection
         .insert(machine_id.clone(), (link.machine.clone(), link.connection.learned()));
     state.presentations.borrow_mut().machine_down(&machine_id);
     let events = state.panes.borrow_mut().machine_down(&machine_id);
-    state.emit_all(events);
+    state.panes_reported(events);
     let events = state.chats.borrow_mut().machine_down(&machine_id);
     state.emit_all(events);
     let lost = format!("the connection to {} was lost", shown_name(&link.machine));
@@ -1105,7 +1105,7 @@ async fn suspend<T: Transport>(state: &State<T>) {
     for (machine_id, machine) in set_aside {
         state.presentations.borrow_mut().suspend_machine(&machine_id);
         let events = state.panes.borrow_mut().machine_down(&machine_id);
-        state.emit_all(events);
+        state.panes_reported(events);
         state.chats.borrow_mut().suspend_machine(&machine_id);
         catalogs::stop(state, &machine_id, "the app is in the background");
         state.suspended.borrow_mut().insert(machine_id, machine);
@@ -1155,8 +1155,7 @@ fn close<T: Transport>(state: &State<T>, machine_id: &str) {
     state.presentations.borrow_mut().forget_machine(machine_id);
     state.chats.borrow_mut().forget_machine(machine_id);
     let events = state.panes.borrow_mut().forget_machine(machine_id);
-    state.programs_progress();
-    state.emit_all(events);
+    state.panes_reported(events);
     let link = state.connections.borrow_mut().remove(machine_id);
     if let Some(link) = link {
         link.connection.close();
@@ -1717,7 +1716,7 @@ fn retry_pane<T: Transport>(state: &Rc<State<T>>, pane: &PaneRef) {
         .panes
         .borrow_mut()
         .retry_now(&pane.machine_id, &pane.session_id, id);
-    state.emit_all(events);
+    state.panes_reported(events);
 }
 
 /// The pane commands.
@@ -1755,8 +1754,7 @@ fn pane_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
                 state.chats.borrow_mut().close(&key);
             }
             let events = state.panes.borrow_mut().hide(&pane.machine_id, &pane.session_id, id);
-            state.emit_all(events);
-            state.programs_progress();
+            state.panes_reported(events);
             state.report_leads();
         }
         Command::TakeLead(pane) => {
@@ -1772,7 +1770,7 @@ fn pane_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
                 .panes
                 .borrow_mut()
                 .take_lead(&pane.machine_id, &pane.session_id, id);
-            state.emit_all(events);
+            state.panes_reported(events);
         }
         Command::RetryPane(pane) => retry_pane(state, &pane),
         Command::AnswerClipboardRead { pane, read_id, reply } => {
@@ -1823,7 +1821,7 @@ fn show_pane<T: Transport>(state: &Rc<State<T>>, pane: &PaneRef, size: PaneSize)
         endpoint,
     };
     let (slot, events) = state.panes.borrow_mut().show(target, connection, size.into())?;
-    state.emit_all(events);
+    state.panes_reported(events);
     let handle = Pane::new(pane.pane_id.to_uppercase(), slot).acting(pane.clone(), state.wiring.commands.clone());
     Ok(Arc::new(handle))
 }
@@ -1833,8 +1831,7 @@ async fn pane_notes<T: Transport>(state: Weak<State<T>>, mut inbox: mpsc::Unboun
     while let Some(note) = inbox.recv().await {
         let Some(state) = state.upgrade() else { return };
         let handled = state.panes.borrow_mut().note(note);
-        state.emit_all(handled.events);
-        state.programs_progress();
+        state.panes_reported(handled.events);
         if let Some(check) = handled.check {
             ends::check(&state, check);
         }

@@ -1,5 +1,6 @@
 //! The origin's look, its panes' progress, and the phone that the hello names.
 
+use ngterm_core::model::progress::{PaneProgress, ProgressState};
 use ngterm_core::remote::frames::PresentationAppearance;
 
 use super::*;
@@ -157,6 +158,36 @@ fn a_panes_progress_shows_until_it_is_cleared_runs_out_or_the_stream_goes() {
             .await;
         progress(&harness);
         harness.end(ChannelEnd::Lost("gone".to_owned())).await;
+        assert_eq!(progress(&harness), [None]);
+    });
+}
+
+#[test]
+fn a_programs_own_progress_runs_out_after_15_seconds_with_no_new_report() {
+    local(async {
+        let mut harness = Harness::attached(Some(1)).await;
+        harness
+            .connect(PresentationMode::Mirror, PresentationSnapshot::default())
+            .await;
+        let pane = PaneRef {
+            machine_id: MACHINE.to_owned(),
+            session_id: SESSION.to_owned(),
+            pane_id: PANE.to_owned(),
+        };
+        let reported = PaneProgress {
+            state: ProgressState::Set,
+            percent: Some(40),
+        };
+        let event = harness
+            .presentations
+            .borrow_mut()
+            .program_progress(&pane, Some(reported), harness.now.get());
+        harness.events.borrow_mut().extend(event);
+        assert_eq!(progress(&harness), [Some(("set".to_owned(), Some(40)))]);
+
+        harness.tick_after(Duration::from_secs(10)).await;
+        assert!(progress(&harness).is_empty());
+        harness.tick_after(Duration::from_secs(6)).await;
         assert_eq!(progress(&harness), [None]);
     });
 }

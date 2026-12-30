@@ -6,7 +6,7 @@ use ngterm_core::remote::frames::{
 };
 use ngterm_core::remote::ssh::present_tail;
 
-use super::pane_tests::{Fixture, MACHINE, PANE, QUIET, SESSION, pane_uuid, send};
+use super::pane_tests::{Fixture, MACHINE, PANE, QUIET, SESSION, lead_of, pane_uuid, role_title, send};
 use crate::api::MobileEvent;
 use crate::transport::fake::Opened;
 use crate::transport::{ChannelEnd, ChannelPeer};
@@ -181,6 +181,36 @@ fn a_lost_link_ends_the_progress_and_the_attach_after_it_brings_none_back() {
     assert!(quiet(&fixture).is_empty());
     send(&again.peer, b"\x1b]9;4;1;50\x07");
     assert_eq!(next(&fixture), shown("set", Some(50)));
+}
+
+#[test]
+fn a_takeover_and_the_attach_after_the_leader_left_end_the_progress() {
+    let (mut fixture, _stream, first) = attached(vec![report(Some("set"), Some(80), 600.0)]);
+    assert_eq!(next(&fixture), shown("set", Some(80)));
+
+    fixture
+        .core
+        .take_lead(MACHINE.to_owned(), SESSION.to_owned(), PANE.to_owned())
+        .unwrap();
+    assert_eq!(next(&fixture), None, "the end of the work can be lost between the two");
+    // the old channel can already be closed
+    let _ = block_on(first.peer.data(b"\x1b]9;4;1;81\x07".to_vec()));
+    let second = fixture.attach();
+    assert!(quiet(&fixture).is_empty(), "the old attach says nothing more");
+
+    send(&second.peer, b"\x1b]9;4;1;90\x07");
+    assert_eq!(next(&fixture), shown("set", Some(90)));
+    let nonce = lead_of(&second.command).nonce;
+    send(&second.peer, &role_title(&nonce, "leader", 1));
+    send(&second.peer, &role_title(&nonce, "unowned", 2));
+    assert_eq!(next(&fixture), None);
+}
+
+#[test]
+fn the_first_attach_keeps_the_progress_that_the_snapshot_told() {
+    let (fixture, _stream, _pane) = attached(vec![report(Some("set"), Some(34), 15.0)]);
+    assert_eq!(next(&fixture), shown("set", Some(34)));
+    assert!(quiet(&fixture).is_empty());
 }
 
 #[test]
