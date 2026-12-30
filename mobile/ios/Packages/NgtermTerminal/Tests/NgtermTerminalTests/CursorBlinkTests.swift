@@ -41,6 +41,7 @@ internal struct CursorBlinkTests {
             )
             view.frame = frame
             view.blink.isStill = { false }
+            view.traitOverrides.activeAppearance = .active
             window.addSubview(view)
             window.makeKeyAndVisible()
             view.drawFrame()
@@ -111,6 +112,32 @@ internal struct CursorBlinkTests {
         #expect(view.blink.isBlinking)
         view.removeFromSuperview()
         #expect(!view.blink.isBlinking, "off the screen")
+    }
+
+    @Test("it stands still in the background, and blinks again in front")
+    internal func background() async throws {
+        let bench = try Self.bench()
+        defer { bench.window.isHidden = true }
+        let isInFront = Locked(false)
+        bench.view.blink.isInFront = { _ in isInFront.value }
+        bench.view.blink.flip()
+        NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: nil)
+        await Eventually.until { !bench.view.blink.isBlinking }
+        #expect(bench.view.blink.isOn)
+        isInFront.value = true
+        NotificationCenter.default.post(name: UIScene.didActivateNotification, object: nil)
+        await Eventually.until { bench.view.blink.isBlinking }
+    }
+
+    @Test("of two windows side by side, only the one with the input blinks")
+    internal func otherWindow() async throws {
+        let bench = try Self.bench()
+        defer { bench.window.isHidden = true }
+        bench.view.traitOverrides.activeAppearance = .inactive
+        await Eventually.until { !bench.view.blink.isBlinking }
+        #expect(bench.view.blink.isOn)
+        bench.view.traitOverrides.activeAppearance = .active
+        await Eventually.until { bench.view.blink.isBlinking }
     }
 
     @Test("Reduce Motion keeps the cursor on, from the moment it is set")
