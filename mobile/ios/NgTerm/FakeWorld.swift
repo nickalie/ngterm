@@ -156,7 +156,8 @@
             cue: @escaping @Sendable (FakeCues.Cue) async -> Void
         ) {
             if arguments.contains(CoreChoice.fakePairingArgument) {
-                FakePairingWorld.script(core, keyId: key.id, cue: cue)
+                let signsIn = arguments.contains(CoreChoice.fakePairingSignInArgument)
+                FakePairingWorld.script(core, keyId: key.id, signsIn: signsIn, cue: cue)
             }
             if arguments.contains(CoreChoice.fakeDuplicateSlowArgument) {
                 holdDuplicates(core, cue: cue)

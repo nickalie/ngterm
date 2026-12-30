@@ -8,8 +8,9 @@
     /// made-up code the launch's clipboard holds.
     ///
     /// The pairing asks about ``hostKey``, then shows ``digits`` until the test's cue
-    /// (``FakeCues/Cue/pairingConfirmed``) confirms them there; the machine then has one session, `api`. The camera is
-    /// one the user doesn't let the app use.
+    /// (``FakeCues/Cue/pairingConfirmed``) confirms them there; the machine then has one session, `api`. When asked,
+    /// its login waits for a sign-in in the digits' place, until the user cancels. The camera is one the user doesn't
+    /// let the app use.
     internal enum FakePairingWorld {
         /// A camera that the user refuses.
         private struct RefusedCamera: CameraAccess {
@@ -47,10 +48,13 @@
         }
 
         /// Scripts the first pairing of `core`, which signs in with `keyId`; the digits are confirmed at `cue`.
+        ///
+        /// With `signsIn`, the login asks for a sign-in that never lands.
         @MainActor
         internal static func script(
             _ core: FakeMobileCore,
             keyId: String,
+            signsIn: Bool,
             cue: @escaping @Sendable (FakeCues.Cue) async -> Void
         ) {
             core.sessions[machineId] = [fakeSession(id: "api", name: "api")]
@@ -70,6 +74,11 @@
                 core.emit(.hostKeyUnknown(machineId: machineId, fingerprint: hostKey))
                 while !core.calls.contains(where: { $0.method == "answerHostKey" }) {
                     try? await Task.sleep(for: poll)
+                }
+                if signsIn {
+                    let asked = FakeSignIn.tailscale
+                    core.emit(.signInRequested(machineId: machineId, message: asked.message, url: asked.url))
+                    return
                 }
                 core.emit(.pairing(machineId: machineId, step: .confirming(digits: digits)))
                 await cue(.pairingConfirmed)
