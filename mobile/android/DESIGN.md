@@ -124,6 +124,7 @@ a program sets (OSC 4/10/11/12) win, as on desktop.
   toolbars, the menus, the panels, and the strips under the system's bars. So a light machine in a dark app, and the
   opposite, reads everywhere. The two things of the app that stand on the machine's ground are checked against it: the
   bus bar is moved to 3:1 (`readableOn`), and a `Cover`'s veil keeps its text above 4.5:1 over black and over white.
+  The gutter of a covered pane is the app's surface, since the machine's ground there would frame the cover.
 
 ## Type
 
