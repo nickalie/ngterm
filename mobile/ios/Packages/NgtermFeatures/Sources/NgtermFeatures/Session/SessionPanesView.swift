@@ -19,6 +19,8 @@ internal struct SessionPanesView: View {
     internal let isForward: Bool
     /// Whether a pane tab set the split aside.
     internal var isAlone = false
+    /// Whether a page covers the whole session: no pane takes the keyboard then.
+    internal var isCovered = false
 
     internal var body: some View {
         let spots = actions.model.spots(of: session)
@@ -61,7 +63,7 @@ internal struct SessionPanesView: View {
     private func slot(_ spot: PaneSpot, swipes: Bool) -> some View {
         PaneSlot(
             spot: spot,
-            isFocused: spot.id == focused,
+            isFocused: spot.id == focused && !isCovered,
             actions: swipes ? actions : actions.withoutSwipe
         )
     }

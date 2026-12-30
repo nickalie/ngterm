@@ -68,6 +68,8 @@
         internal var olderPages: [PaneRef: [[ChatEvent]]] = [:]
         // each pane's agent commands
         internal var catalogs: [PaneRef: [AgentCommand]] = [:]
+        // the pages open, and what a test gives them
+        internal var pages = FakePageWorld()
         // each upload's name and size, in order
         internal var uploads: [FakeUpload] = []
         // each upload call's cancel token, in order

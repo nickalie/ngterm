@@ -8,7 +8,7 @@ import SwiftUI
 /// (agterm).
 ///
 /// Its selection is the session this window shows; selecting another attaches and opens it (`onOpen`), and a row that
-/// opens nothing here (a session that ended, a page row) can't be selected. A row that holds a question asks
+/// opens nothing here (a session that ended) can't be selected. A row that holds a question asks
 /// `onQuestion` for it instead. A row's Duplicate session asks
 /// `onDuplicate` for a copy of it, its Rename session `onRename` for the sheet, and its companions' control
 /// `onCollapse` to hide or show them.

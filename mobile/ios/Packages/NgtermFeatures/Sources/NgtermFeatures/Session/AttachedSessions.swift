@@ -9,13 +9,14 @@ import NgtermPlatform
 /// a machine's sessions list them), any it no longer lists after them; a machine with none is left out. A companion
 /// whose parent is attached too is nested under it. It reads the stores and the routers as they are now (all
 /// observable), and remembers the name each session was last shown with, for the gone state once its machine's listing
-/// has dropped it.
+/// has dropped it. An open page session is one of them: its stream's state is its page's.
 @preconcurrency
 @MainActor
 public final class AttachedSessions {
     private let machines: MachineStore
     private let connections: Connections
     private let live: LiveSessions
+    private let pages: Pages
     // the last state each session was shown with (main actor), so a session gone from its listing keeps its name
     private var seen: [SessionKey: AttachedSession] = [:]
 
@@ -29,11 +30,13 @@ public final class AttachedSessions {
         groups.flatMap(\.sessions)
     }
 
-    /// The attached sessions over the stored `machines`, their `connections` and their `live` streams.
-    public init(machines: MachineStore, connections: Connections, live: LiveSessions) {
+    /// The attached sessions over the stored `machines`, their `connections`, their `live` streams and the open
+    /// `pages`.
+    public init(machines: MachineStore, connections: Connections, live: LiveSessions, pages: Pages) {
         self.machines = machines
         self.connections = connections
         self.live = live
+        self.pages = pages
     }
 
     // the stream's word wins once it has said one, a clear included; the listing's stands in until then
@@ -60,9 +63,7 @@ public final class AttachedSessions {
 
     /// The attached session `key`, as the lists show it now; `nil` when it isn't attached or its machine is gone.
     public func session(_ key: SessionKey) -> AttachedSession? {
-        guard let machine = machines.machine(id: key.machineId),
-            connections.attached[key.machineId]?.contains(key.sessionId) == true
-        else {
+        guard let machine = machines.machine(id: key.machineId), ids(of: key.machineId).contains(key.sessionId) else {
             return nil
         }
         return attached(key, of: machine)
@@ -105,8 +106,21 @@ public final class AttachedSessions {
         sessions.map(\.key).cyclicNeighbor(of: key, forward: forward)
     }
 
+    // the attached sessions of `machineId` and its open page sessions, by id
+    private func ids(of machineId: String) -> Set<String> {
+        (connections.attached[machineId] ?? []).union(pages.held(of: machineId))
+    }
+
+    // what the stream of `key` has said; a page session has no stream, and its page's state stands in
+    private func stream(of key: SessionKey) -> LiveSession {
+        guard let life = pages.sessions[key] else {
+            return live.sessions[key] ?? LiveSession()
+        }
+        return LiveSession(connection: life == .live ? .connected : .connecting)
+    }
+
     private func group(_ machine: StoredMachine) -> AttachedGroup? {
-        let ids = connections.attached[machine.id] ?? []
+        let ids = ids(of: machine.id)
         guard !ids.isEmpty else {
             return nil
         }
@@ -137,7 +151,7 @@ public final class AttachedSessions {
         isNested: Bool = false
     ) -> AttachedSession {
         let listing = connections.trees[key.machineId]?.first { $0.id == key.sessionId }
-        let stream = live.sessions[key] ?? LiveSession()
+        let stream = stream(of: key)
         var made = AttachedSession(
             key: key,
             machine: machine.title,
