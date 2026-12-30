@@ -26,6 +26,9 @@ internal struct CoreChoice {
     /// With the fake core, the launch argument that saves a machine with a session of two panes
     /// (``FakeSessionWorld``).
     internal static let fakeSessionArgument = "-ngterm-fake-session"
+    /// With the fake session, the launch argument that has its origin open a page over it, and lists a page session
+    /// beside it (``FakePagesWorld``).
+    internal static let fakePagesArgument = "-ngterm-fake-pages"
     /// With the fake session, the launch argument that has its origin ask a question as it is attached.
     internal static let fakeAskArgument = "-ngterm-fake-ask"
     /// With the fake session, the launch argument that has Claude Code run in its first pane (``FakeChatWorld``).
