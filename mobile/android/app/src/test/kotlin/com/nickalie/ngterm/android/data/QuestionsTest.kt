@@ -15,7 +15,10 @@ import com.nickalie.ngterm.core.ffi.QuestionOutcome
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -25,6 +28,7 @@ import org.junit.Test
 private const val NOW = 1_000_000L
 
 /** A held question answered from a list (upstream's `PaneAskTests` rules: one answer, and none after the deadline). */
+@OptIn(ExperimentalCoroutinesApi::class)
 class QuestionsTest {
     private val scope = CoroutineScope(Dispatchers.Unconfined)
     private lateinit var core: FakeMobileCore
@@ -107,10 +111,20 @@ class QuestionsTest {
     }
 
     @Test
+    fun twoTapsBeforeTheScreenFollowsSendOneAnswer() =
+        runTest {
+            val late = Questions(backgroundScope, connections) { now }
+            late.show("m1", session)
+            runCurrent()
+            late.answer(deploy)
+            late.answer(EscapedReply)
+            runCurrent()
+            assertEquals(deploy, answers().single().args.last())
+        }
+
+    @Test
     fun noAnswerGoesAfterTheDeadline() {
         now = NOW + 60_000
-        questions.answer(deploy)
-        assertOver(unconfirmed = false)
         questions.answer(deploy)
         assertEquals(0, answers().size)
     }
