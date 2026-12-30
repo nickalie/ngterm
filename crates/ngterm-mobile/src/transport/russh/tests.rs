@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use ::russh::keys::{Algorithm, HashAlg, PrivateKey, PublicKey};
 use ::russh::server::{self, Auth, ChannelOpenHandle, Msg, Session, VerifiedPublicKey};
-use ::russh::{ChannelId, Sig};
+use ::russh::{ChannelId, ChannelOpenFailure, Sig};
 use futures_lite::future::zip;
 use ngterm_term::GridSize;
 use tokio::net::TcpListener;
@@ -31,6 +31,10 @@ use crate::transport::{
 
 const USER: &str = "nick";
 const KEY_ID: &str = "phone";
+/// A port that the server lets no key forward to.
+const FORBIDDEN_PORT: u32 = 1;
+/// A port that nothing answers at.
+const CLOSED_PORT: u32 = 2;
 
 // --- the server ---------------------------------------------------------------------------------------------------
 
@@ -262,6 +266,28 @@ impl server::Handler for Handler {
                 tokio::time::sleep(delay).await;
                 reply.accept().await;
             });
+        }
+        Ok(())
+    }
+
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: ::russh::Channel<Msg>,
+        host: &str,
+        port: u32,
+        _origin: &str,
+        _origin_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.record(format!("forward {host}:{port}"));
+        match port {
+            FORBIDDEN_PORT => reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await,
+            CLOSED_PORT => reply.reject(ChannelOpenFailure::ConnectFailed).await,
+            _ => {
+                self.commands.insert(channel.id(), "cat".to_owned());
+                reply.accept().await;
+            }
         }
         Ok(())
     }
@@ -1101,6 +1127,39 @@ fn exec_with_a_pty_sends_its_size_and_resizes() {
             server.log(),
             ["pty xterm-256color 80x24 800x480", "resize 100x30 1000x600"]
         );
+    });
+}
+
+#[test]
+fn a_forward_carries_bytes_to_the_named_port_and_back() {
+    run(async {
+        let fixture = fixture(quick());
+        let server = TestServer::start(&fixture.public).await;
+        let connection = connected(&fixture, &server).await;
+
+        let mut channel = connection.forward("localhost", 5173).await.unwrap();
+        assert!(channel.writer.write(b"GET / HTTP/1.1"));
+        assert!(channel.writer.eof());
+
+        assert_eq!(drain(&mut channel).await.0, b"GET / HTTP/1.1".to_vec());
+        assert_eq!(server.log(), ["forward localhost:5173"]);
+    });
+}
+
+#[test]
+fn a_forward_tells_a_key_that_forbids_it_from_a_port_that_nothing_answers() {
+    run(async {
+        let fixture = fixture(quick());
+        let server = TestServer::start(&fixture.public).await;
+        let connection = connected(&fixture, &server).await;
+
+        let forbidden = connection.forward("localhost", 1).await.unwrap_err();
+        assert!(matches!(forbidden, TransportError::Prohibited(_)), "{forbidden:?}");
+        let closed = connection.forward("localhost", 2).await.unwrap_err();
+        assert!(matches!(closed, TransportError::Rejected(_)), "{closed:?}");
+
+        let mut channel = connection.exec("echo still here", None).await.unwrap();
+        assert_eq!(drain(&mut channel).await.0, b"still here".to_vec());
     });
 }
 

@@ -86,11 +86,15 @@ fn answers(page: &mut Page) -> (Vec<PresentationPageResult>, Vec<(u64, String)>)
 
 /// A text page of `text` whose renderer runs.
 fn text_page(text: &str) -> Page {
-    let mut page = page(&json!({"text": {"path": "/src/a.txt"}}));
+    text_page_at("/src/a.txt", text)
+}
+
+fn text_page_at(source: &str, text: &str) -> Page {
+    let mut page = page(&json!({"text": {"path": source}}));
     page.load_original();
     let build = page.take_effects().into_iter().find_map(|effect| match effect {
         Effect::ReadText { build, path } => {
-            assert_eq!(path, "/src/a.txt");
+            assert_eq!(path, source);
             Some(build)
         }
         _ => None,
@@ -638,4 +642,108 @@ fn a_page_session_goes_on_only_with_the_same_page() {
     loads(&mut held, &address);
     held.go_on_as(&next);
     assert!(commands(&mut held).is_empty());
+}
+
+#[test]
+fn a_diff_page_steps_through_its_changes_and_files() {
+    let mut page = text_page_at("/src/a.diff", "+one");
+    page.report(posted(&json!({"ready": true})));
+    page.report(posted(&json!({"changes": {"count": 3, "current": 1}})));
+    page.report(posted(&json!({"files": {"count": 2, "current": 1, "path": "a.rs"}})));
+    let state = |page: &mut Page| {
+        let Some(Body::PageState(state)) = page.due_state() else {
+            panic!("no state")
+        };
+        serde_json::to_string(&state.text.unwrap()).unwrap()
+    };
+    assert!(state(&mut page).contains("a.rs"));
+
+    page.asked(command(1, "changes", json!({"step": "next"})));
+    page.asked(command(2, "files", json!({"file": "2"})));
+    let (results, calls) = answers(&mut page);
+    assert!(results.is_empty() && calls.len() == 1, "one step at a time: {calls:?}");
+    assert!(calls[0].1.contains("ngtermTextChangeStep"), "{calls:?}");
+    page.answered(calls[0].0, Some(r#"{"count":3,"current":2}"#));
+
+    let (results, calls) = answers(&mut page);
+    assert!(results[0].error.is_none(), "{results:?}");
+    assert!(calls[0].1.contains("ngtermTextFileGo"), "{calls:?}");
+    page.answered(calls[0].0, Some(r#"{"count":2,"current":2,"path":"b.rs"}"#));
+    assert!(answers(&mut page).0[0].error.is_none());
+    assert!(state(&mut page).contains("b.rs"));
+
+    page.asked(command(3, "files", json!({"file": "9"})));
+    let (_, calls) = answers(&mut page);
+    page.answered(calls[0].0, Some("{}"));
+    assert_eq!(answers(&mut page).0[0].error.as_deref(), Some("no file 9"));
+}
+
+#[test]
+fn a_page_whose_process_ended_answers_the_step_that_waits() {
+    let mut page = text_page("one one");
+    page.asked(command(1, "search", json!({"query": "one"})));
+    page.asked(command(2, "search", json!({"step": "next"})));
+    answers(&mut page);
+    page.report(PageReport::ProcessEnded);
+    assert_eq!(answers(&mut page).0[0].error.as_deref(), Some(NOT_LOADED));
+}
+
+#[test]
+fn the_machine_steps_reloads_and_offers_its_page() {
+    let mut page = url_page();
+    page.load_original();
+    loads(&mut page, "https://example.com/a");
+    page.report(shown("https://example.com/b", None, (true, true)));
+    commands(&mut page);
+    let mut runs = |seq, action| {
+        page.asked(command(seq, action, json!({})));
+        commands(&mut page)
+    };
+    assert_eq!(runs(1, "back"), [PageCommand::Back]);
+    assert_eq!(runs(2, "forward"), [PageCommand::Forward]);
+    assert_eq!(
+        runs(3, "browser"),
+        [PageCommand::Offer {
+            address: "https://example.com/b".to_owned()
+        }]
+    );
+    assert_eq!(
+        runs(4, "reloadOriginal"),
+        [PageCommand::Load {
+            address: "https://example.com/a".to_owned()
+        }]
+    );
+}
+
+#[test]
+fn a_log_page_that_the_user_scrolls_up_stops_to_follow() {
+    let mut request = request(&json!({"text": {"path": LOG}}));
+    request.text_log = serde_json::from_value(json!({"tail": 100, "follow": true})).unwrap();
+    let mut page = made(&request, false);
+    page.load_original();
+    let Some(Effect::ReadLog(read)) = page.take_effects().pop() else {
+        panic!("no read")
+    };
+    page.log_read(&read, Ok(Some(tail("one\n"))));
+    loads(&mut page, "about:blank");
+    page.report(posted(&json!({"ready": true, "load": 1})));
+    assert!(page.ticks().is_some());
+    page.report(posted(&json!({"following": false, "top": 12.0})));
+    assert!(page.ticks().is_none(), "the lines the user reads must stay");
+    page.report(posted(&json!({"following": true})));
+    assert!(page.ticks().is_some());
+}
+
+#[test]
+fn a_page_of_json_lines_is_built_again_when_the_user_expands_it() {
+    let mut page = text_page_at("/src/a.jsonl", "[1]");
+    page.report(posted(&json!({"expand": true})));
+    let (_, calls) = answers(&mut page);
+    assert!(calls[0].1.contains("ngtermTextNavigation"), "{calls:?}");
+    page.answered(calls[0].0, None);
+    let shown = commands(&mut page);
+    assert!(
+        matches!(shown.as_slice(), [PageCommand::Show { html }] if html.contains("data-expand")),
+        "{shown:?}"
+    );
 }
