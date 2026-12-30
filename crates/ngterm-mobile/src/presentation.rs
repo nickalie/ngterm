@@ -20,6 +20,8 @@
 //!     cleared when the stream leaves `connected`: the origin announces every pane again when it reconnects, and a
 //!     chat follows its own channel meanwhile; and the opt-in `overlay.none`, so an origin hands program overlays to a
 //!     desktop beside the phone rather than to it;
+//!   - toward agterm alone the hello lists `name`, as agterm sends the name of a session only to a viewer that lists it.
+//!     It sends the manual name, so a session that has none keeps the listed one;
 //!   - an ask for an attached session is always accepted (the app shows it as a dialog when the session is on screen,
 //!     otherwise as a notification) and its answer echoes the request's `owner`, kept here;
 //!   - the hello lists the progress kinds: each pane's progress is a [`MobileEvent::PaneProgress`], cleared by the origin,
@@ -425,6 +427,7 @@ impl<C: Connection> Presentations<C> {
         self.last_client += 1;
         let mut client = PresentationClient::new(session, self.last_client, vec![tail], version);
         client.set_shows_agents(true);
+        client.set_takes_names(links.origin_form().peer == RemotePeer::Agterm);
         client.set_refuses_overlays(true);
         client.set_shows_picks(true);
         client.set_takes_held(true);
@@ -747,6 +750,12 @@ impl<C> Attached<C> {
                 machine_id,
                 session_id,
                 name,
+            },
+            ClientEffect::OriginName(name) if name.name.is_empty() => return,
+            ClientEffect::OriginName(name) => MobileEvent::SessionName {
+                machine_id,
+                session_id,
+                name: name.name,
             },
             ClientEffect::Layout(layout) => MobileEvent::SessionLayout {
                 machine_id,

@@ -240,6 +240,8 @@ def test_a_mac_app_serves_its_window_as_a_remote_window_from_v0_43_0(tmp_path, r
     assert ("macCatalog" in version) == serves, version
     if serves:
         catalog = {"server": release or fake_agterm.APP["version"], "protocol": 1, "catalog": 1, "live": True}
+        if release is None:
+            catalog.update(statusSince=True, windows=True)
         assert version["macCatalog"] == catalog
         windows = json.loads(_run(directory, "agtermctl", "window", "list", "--json").stdout)["result"]["windows"]
         assert windows == [{"id": "W", "name": "Main", "open": True, "active": True}]
@@ -259,6 +261,68 @@ def test_the_stream_negotiates_companions_from_v0_44_0(tmp_path, release, compan
     result = _run(directory, "agtermctl", "zmx", "present", session["id"], input=hello)
     kinds = json.loads(result.stdout.splitlines()[0])["hello"]["kinds"]
     assert kinds == (["status", "companions"] if companions else ["status"]), kinds
+
+
+def _exchange(directory, session, kinds, *frames):
+    """What a stream whose viewer lists `kinds` answers to its hello and then to `frames`."""
+    hello = {"kind": "hello", "hello": {"version": 1, "kinds": kinds, "mode": "presenter"}}
+    lines = "".join(json.dumps({"gen": 1, "rev": rev, **frame}) + "\n" for rev, frame in enumerate([hello, *frames], 1))
+    result = _run(directory, "agtermctl", "zmx", "present", session["id"], input=lines)
+    return [json.loads(line) for line in result.stdout.splitlines()]
+
+
+@pytest.mark.parametrize(
+    ("release", "taken"),
+    [
+        (None, ["page.pdf", "page.accept", "progress", "view.report", "name"]),
+        ("0.46.1", ["page.pdf", "page.accept", "progress", "view.report"]),
+        ("0.45.0", []),
+    ],
+)
+def test_the_stream_speaks_the_kinds_of_its_release(tmp_path, release, taken):
+    daemon = f"agterm-{uuid.uuid4().hex}"
+    session = _session("s", daemon)
+    directory = _machine(tmp_path, [session], [daemon])
+    if release is not None:
+        _with_release(directory, release)
+    asked = ["page.pdf", "page.accept", "progress", "view.report", "name"]
+    hello, snapshot = _exchange(directory, session, asked)
+    assert hello["hello"]["kinds"] == taken
+    assert ("name" in snapshot["snapshot"]) == ("name" in taken), snapshot
+
+
+def test_a_viewers_rename_is_applied_sent_as_the_name_and_answered(tmp_path):
+    daemon = f"agterm-{uuid.uuid4().hex}"
+    session = _session("s", daemon)
+    directory = _machine(tmp_path, [session], [daemon])
+    rename = {"kind": "rename", "rename": {"id": 4, "name": " Fix Linux "}}
+    _, snapshot, *answers = _exchange(directory, session, ["name"], rename, rename)
+    assert snapshot["snapshot"]["name"] == ""
+    assert [(a["kind"], a.get("name"), a.get("rename")) for a in answers] == [
+        ("name", "Fix Linux", None),
+        ("rename.result", None, {"id": 4, "name": "Fix Linux"}),
+        ("rename.result", None, {"id": 4, "name": "Fix Linux"}),
+    ]
+    _, snapshot = _exchange(directory, session, ["name"])
+    assert snapshot["snapshot"]["name"] == "Fix Linux"
+    # a viewer that did not ask for the names cannot rename
+    assert [frame["kind"] for frame in _exchange(directory, session, ["status"], rename)] == ["hello", "snapshot"]
+
+
+def test_a_catalog_stream_gives_the_sessions_of_the_window_it_names(tmp_path):
+    daemons = [f"agterm-{uuid.uuid4().hex}" for _ in range(2)]
+    sessions = [{**_session(name, daemon), "windowID": name} for name, daemon in zip(("W", "V"), daemons)]
+    directory = _machine(tmp_path, sessions, daemons)
+    state = json.loads((directory / "state.json").read_text())
+    state.update(epoch="E", catalogID="C", otherWindows=[{"id": "V", "name": "notes"}])
+    fake_agterm.save_state(directory, state)
+    windows = json.loads(_run(directory, "agtermctl", "window", "list", "--json").stdout)["result"]["windows"]
+    assert [(window["id"], window["active"]) for window in windows] == [("W", True), ("V", False)]
+    hello = json.dumps({"kind": "hello", "hello": {"version": 1, "window": "V"}}) + "\n"
+    stream = _run(directory, "agtermctl", "catalog", "subscribe", input=hello).stdout
+    sent = [json.loads(line) for line in stream.splitlines()]
+    snapshot = sent[1]["snapshot"]
+    assert (snapshot["catalogID"], [s["name"] for s in snapshot["workspaces"][0]["sessions"]]) == ("V", ["V"])
 
 
 def test_a_refused_stream_exits_with_its_reason_on_stderr(tmp_path):
@@ -526,3 +590,19 @@ def test_page_attach_hands_over_the_page_with_a_token_one_page_serve_claims(tmp_
     assert frames[-1]["error"] == "file is outside the page's folder"
     again = _run(directory, "agtermctl", "session", "overlay", "page-serve", handed["token"], input="")
     assert (again.returncode, again.stdout, again.stderr) == (1, "", "error: page not claimable\n")
+
+
+def test_page_attach_takes_accept_files_from_v0_46_0_and_an_accepting_page_needs_it(tmp_path):
+    directory, _, page, _ = _paged(tmp_path)
+    state = json.loads((directory / "state.json").read_text())
+    state["pages"][0]["acceptFiles"] = True
+    fake_agterm.save_state(directory, state)
+    attach = ("agtermctl", "session", "overlay", "page-attach", "--target", page["id"], "--json")
+    assert json.loads(_run(directory, *attach).stdout) == {
+        "ok": False, "error": "this page takes dropped files, which needs a newer agterm on the Mac showing it"
+    }
+    handed = json.loads(_run(directory, *attach, "--accept-files").stdout)["result"]["companionPage"]
+    assert handed["acceptFiles"] is True
+    _with_release(directory, "0.45.0")
+    refused = _run(directory, *attach, "--accept-files")
+    assert (refused.returncode, refused.stdout, refused.stderr) == (64, "", "Error: Unknown option '--accept-files'\n")

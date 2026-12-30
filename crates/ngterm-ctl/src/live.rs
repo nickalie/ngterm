@@ -892,9 +892,9 @@ mod tests {
         .unwrap();
         assert_eq!(
             format_remote_tree(&tree),
-            "agterm on studio: the agent chat view, Kitty clipboard paste and renames made there are not \
-             available\n  main/work/build  [S1]  /repo",
-            "a listing reads no stream, so it cannot tell an agterm that hands later page companions over"
+            "agterm on studio: the agent chat view and Kitty clipboard paste are not available\n  \
+             main/work/build  [S1]  /repo",
+            "a listing reads no stream, so it does not name what only an older agterm lacks"
         );
         tree.endpoint.peer = None;
         assert_eq!(format_remote_tree(&tree), "  main/work/build  [S1]  /repo");
@@ -944,8 +944,8 @@ agterm on studio is not in Live sessions mode: set \
         .unwrap();
         assert_eq!(
             format_remote_tree(&tree),
-            "  main/work/build  [N1]  /repo\nagterm on studio: the agent chat view, Kitty clipboard paste and \
-             renames made there are not available\n  main/work/notes  [A1]  /repo"
+            "  main/work/build  [N1]  /repo\nagterm on studio: the agent chat view and Kitty clipboard paste are \
+             not available\n  main/work/notes  [A1]  /repo"
         );
         tree.sessions.clear();
         tree.beside.as_mut().unwrap().sessions.clear();

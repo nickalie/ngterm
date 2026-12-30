@@ -13,6 +13,8 @@ use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use super::invite::Seed;
 
 const SCHEME: &str = "ngterm";
+/// The scheme of upstream agterm's codes, which have the same fields. Their login runs `agtermctl phone redeem`.
+const AGTERM_SCHEME: &str = "agterm";
 const DEFAULT_PORT: u16 = 22;
 
 /// See the module docs.
@@ -54,9 +56,13 @@ impl PairingCode {
     /// fingerprint, each field once.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
+        Self::read(text, SCHEME)
+    }
+
+    fn read(text: &str, scheme: &str) -> Option<Self> {
         // a plus is itself here, never the space of a form
         let url = url::Url::parse(&text.trim().replace('+', "%2B")).ok()?;
-        if url.scheme() != SCHEME || url.host_str() != Some("host") {
+        if url.scheme() != scheme || url.host_str() != Some("host") {
             return None;
         }
         let mut items = HashMap::new();
@@ -93,6 +99,12 @@ impl PairingCode {
             confirm,
         })
     }
+}
+
+/// If `text` is a pairing code of upstream agterm, which [`PairingCode::parse`] refuses.
+#[must_use]
+pub fn is_agterm_code(text: &str) -> bool {
+    PairingCode::read(text, AGTERM_SCHEME).is_some()
 }
 
 /// If `address` is one IP address or one DNS name, the only things a code names and a probe dials.
@@ -205,6 +217,22 @@ mod tests {
             format!("ngterm://host?h=a&u=b&fp={FP1}&c=yes"),
         ] {
             assert_eq!(PairingCode::parse(&text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_code_of_agterm_is_known_and_never_read_as_ngterms() {
+        // what upstream's `PairingCode.url` writes
+        let theirs = format!("agterm://host?h=fd7a%3A%3A1&p=2222&u=me&fp={}&c=1", encoded(FP1));
+        assert!(is_agterm_code(&theirs));
+        assert_eq!(PairingCode::parse(&theirs), None);
+        for text in [
+            code("box", 22, "me", &[FP1], Some(1), true).url(),
+            "agterm://session/3B334BAA-791C-478B-94E2-9A11F8E2DF85".to_owned(),
+            "agterm://host?h=a&u=b".to_owned(),
+            String::new(),
+        ] {
+            assert!(!is_agterm_code(&text), "{text}");
         }
     }
 

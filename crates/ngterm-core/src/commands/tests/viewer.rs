@@ -772,29 +772,31 @@ fn an_agterm_session_attaches_through_its_own_zmx_and_mirrors_its_stream() {
     );
 }
 
-/// An agterm group's title bar names the page companions it misses only once its stream answered without
-/// `companions` (agterm v0.42.3; v0.45.0 hands them over), on the row and on a page companion under it.
+/// An agterm group's title bar names the page companions and the renames it misses only once its stream answered
+/// without their kinds (agterm v0.42.3 lacks both, v0.45.0 `name`, v0.47.0 none), on the row and on a page companion
+/// under it.
 #[test]
 fn an_agterm_groups_note_names_later_page_companions_only_once_its_stream_lacks_the_companions_kind() {
     const PAGES: &str = "page companions opened there later";
+    const RENAMES: &str = "renames made there";
     let note = |viewer: &Viewer| {
         let parts = viewer.fixture.core.titlebar_parts(viewer.fixture.window);
         crate::titlebar::compose(&parts, crate::persist::settings::ToolbarMode::Normal)
             .peer_note
             .unwrap()
     };
-    for (kinds, named) in [(&["status"][..], true), (&["status", "companions"][..], false)] {
+    let named = |viewer: &Viewer| [PAGES, RENAMES].map(|phrase| note(viewer).contains(phrase));
+    for (kinds, lacks) in [
+        (&["status"][..], [true, true]),
+        (&["status", "companions"][..], [false, true]),
+        (&["status", "companions", "name"][..], [false, false]),
+    ] {
         let mut viewer = viewer_answered("agterm-note.example", false, |_| {}, agterm_tree_answer);
-        assert!(!note(&viewer).contains(PAGES), "no hello read yet: {}", note(&viewer));
+        assert_eq!(named(&viewer), [false; 2], "no hello read yet: {}", note(&viewer));
         viewer.connect_listing(kinds, &json!({}));
-        assert_eq!(note(&viewer).contains(PAGES), named, "{kinds:?}: {}", note(&viewer));
+        assert_eq!(named(&viewer), lacks, "{kinds:?}: {}", note(&viewer));
         select_page_companion_of(&mut viewer);
-        assert_eq!(
-            note(&viewer).contains(PAGES),
-            named,
-            "{kinds:?}, page companion: {}",
-            note(&viewer)
-        );
+        assert_eq!(named(&viewer), lacks, "{kinds:?}, page companion: {}", note(&viewer));
     }
 }
 

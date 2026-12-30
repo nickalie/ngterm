@@ -19,7 +19,7 @@ pub mod sshd;
 mod wire;
 
 pub use authorized::{Addition, AuthorizedPhones, Confirmation, Failure, InviteState, Removal, Upgrade};
-pub use code::PairingCode;
+pub use code::{PairingCode, is_agterm_code};
 pub use desk::PhoneDesk;
 pub use host_identity::HostIdentity;
 pub use invite::{Invitation, PairingInvite, Redemption};

@@ -1032,10 +1032,12 @@ relay address. The iOS release is unsigned now, and an unsigned app cannot get a
 **ngterm's own:** the peer is the one place with agterm names.
 **Conformance:** the peer ui tests with the fake at v0.47.2.
 
-- [ ] Test ngterm against an agterm v0.47.2 origin and against an older one: name, rename, progress, page kinds, the
+- [x] Test ngterm against an agterm v0.47.2 origin and against an older one: name, rename, progress, page kinds, the
   window list.
-- [ ] An ngterm phone can read an agterm pairing code only if the formats agree. If not, it says so clearly.
-- [ ] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-mobile`; new tests for the new code, with the Swift
+- [x] An ngterm phone can read an agterm pairing code only if the formats agree. If not, it says so clearly.
+  The formats do not agree. `agterm_code_note` of the mobile core gives the sentence. The pairing screens of Tasks 36
+  and 37 must show it.
+- [x] Checks: `cargo test` and clippy for `ngterm-core`, `ngterm-mobile`; new tests for the new code, with the Swift
   cases named above; the conformance cases of the Conformance line.
 
 ### Task 42: The bundled skill
