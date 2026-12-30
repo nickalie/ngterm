@@ -587,6 +587,26 @@ fn mail_that_waits_does_not_go_to_a_session_that_was_selected_later() {
 }
 
 #[test]
+fn mail_that_waits_does_not_go_to_a_pane_that_opened_later() {
+    let mut live = live();
+    let (session, left) = (live.session, live.left);
+    live.probe.set_realized(false);
+    let stall = stall(&mut live);
+    let [right, shown] = ["right", "left"].map(|role| format!("{}:{role}", wire(session)));
+    let send = live.core().begin(&send_to(&[&right, &shown], "hello"));
+    stall.started();
+    let split = live.split();
+    stall.answer(Ok(vec![record(left, 0, 100), record(split, 1, 200)]));
+    let result = finish(live.core(), send).result.unwrap();
+    assert_eq!(result["rejected"][0]["address"], json!(right), "{result}");
+    assert_eq!(
+        result["delivered"],
+        json!([format!("{}:{}", wire(session), wire(left))])
+    );
+    assert_eq!(live.core().library.messages.pending(split), 0);
+}
+
+#[test]
 fn a_kill_that_waits_spares_a_pane_that_took_the_place_of_the_named_one() {
     let kill = |live: &Live| {
         request(Command::Live(LiveCmd::Kill), Some(live.session), |a| {
@@ -1162,6 +1182,29 @@ fn a_command_for_a_pane_that_shows_now_stays_behind_an_older_one() {
     assert_eq!(ended, [0, 1, 2, 3], "{answers:?}");
     assert!(answers.iter().all(|(_, response)| response.ok), "{answers:?}");
     assert_eq!(shown.typed(), ["a", "b"]);
+}
+
+/// The role beside the id has a pane, for which an older command waits.
+#[test]
+fn a_progress_behind_an_older_command_refuses_a_pane_that_is_gone() {
+    let mut live = live();
+    let session = live.session;
+    let (split, _, records) = waiting_split(&mut live);
+    let stall = stall(&mut live);
+    let gone = wire(Uuid::from_u128(1));
+    let progress = request(Command::Session(SessionCmd::Progress), Some(session), |a| {
+        (a.mode, a.pane) = (Some("error".to_owned()), Some("right".to_owned()));
+        a.pane_id = Some(gone.clone());
+    });
+    let waits = vec![
+        live.core().begin(&type_into(session, split, "a")),
+        live.core().begin(&progress),
+    ];
+    stall.answer(Ok(records.clone()));
+    stall.answer(Ok(records));
+    let answers = finish_all(live.core(), waits);
+    let refused = answers.into_iter().find(|(place, _)| *place == 1).unwrap().1;
+    assert_eq!(refused, failure(&format!("unknown pane id: {gone}")));
 }
 
 /// The older command goes on only when the main loop is free, and the loop runs the younger one to its end.
