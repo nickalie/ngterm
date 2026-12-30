@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, ThreadId};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ngterm_host::fakes::{FakeSessionHost, FakeSurface};
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, SessionHost};
@@ -156,14 +156,16 @@ fn list_request() -> Request {
     request(Command::Live(LiveCmd::List), None, |_| {})
 }
 
-/// Runs the steps of `dispatched` with their pauses, as the frontends do.
+/// Runs the steps of `dispatched` with their pauses, as the frontends do. It counts the pauses that the steps ask for, not
+/// the time of the machine.
 pub(super) fn finish(core: &mut Core, mut dispatched: Dispatched) -> Response {
-    let deadline = Instant::now() + HANG;
+    let mut waited = Duration::ZERO;
     loop {
         match dispatched {
             Dispatched::Done(response) => return response,
             Dispatched::Pending { after, resume } => {
-                assert!(Instant::now() < deadline, "no answer");
+                waited += after;
+                assert!(waited < HANG, "no answer");
                 thread::sleep(after);
                 dispatched = resume(core);
             }
@@ -304,12 +306,12 @@ fn a_command_that_needs_no_listing_answers_at_once_while_the_server_stalls() {
     assert_eq!(stall.held_the_loop(), 0);
 }
 
-/// The swap of the panes and the new selection come while the command waits. It named the right pane of the session that
-/// was selected then, which is the left one now.
+/// The swap of the panes, the new focus and the new selection come while the command waits. It named the right pane of the
+/// session that was selected then, or took it by default, and that pane is the left one now.
 #[test]
 fn a_command_that_waits_acts_on_the_pane_it_named_before_the_wait() {
     type Case = (Command, fn(&mut Args), &'static str, fn(&Live, Uuid) -> Value);
-    let cases: [Case; 4] = [
+    let cases: [Case; 5] = [
         (
             Command::Session(SessionCmd::Type),
             |a| (a.text, a.pane) = (Some("x".to_owned()), Some("right".to_owned())),
@@ -319,6 +321,12 @@ fn a_command_that_waits_acts_on_the_pane_it_named_before_the_wait() {
         (
             Command::Session(SessionCmd::Text),
             |a| a.pane = Some("right".to_owned()),
+            "",
+            |_, _| json!({"text": "of the split", "pane": "left"}),
+        ),
+        (
+            Command::Session(SessionCmd::Text),
+            |_| {},
             "",
             |_, _| json!({"text": "of the split", "pane": "left"}),
         ),
@@ -340,6 +348,7 @@ fn a_command_that_waits_acts_on_the_pane_it_named_before_the_wait() {
         let session = live.session;
         let split = unshown_split(&mut live);
         live.host.insert(daemon_name(split), "of the split");
+        focus(&mut live, "right");
         let mut waiter = request(cmd, None, edit);
         if !surface.is_empty() {
             waiter.target = Some(format!("surface:{}{surface}", wire(session)));
@@ -348,6 +357,7 @@ fn a_command_that_waits_acts_on_the_pane_it_named_before_the_wait() {
         let waits = live.core().begin(&waiter);
         stall.started();
         swap(&mut live);
+        focus(&mut live, "right");
         select_another_session(&mut live);
         stall.answer(Ok(vec![record(live.left, 1, 100), record(split, 0, 200)]));
         let response = finish(live.core(), waits);
@@ -364,9 +374,17 @@ fn a_command_that_waits_acts_on_the_pane_it_named_before_the_wait() {
     }
 }
 
-fn swap(live: &mut Live) {
-    let swapped = request(Command::Session(SessionCmd::Swap), Some(live.session), |_| {});
-    let answered = live.core().begin(&swapped);
+pub(super) fn swap(live: &mut Live) {
+    at_once(live, SessionCmd::Swap, |_| {});
+}
+
+fn focus(live: &mut Live, pane: &str) {
+    at_once(live, SessionCmd::Focus, |a| a.pane = Some(pane.to_owned()));
+}
+
+fn at_once(live: &mut Live, cmd: SessionCmd, edit: impl FnOnce(&mut Args)) {
+    let request = request(Command::Session(cmd), Some(live.session), edit);
+    let answered = live.core().begin(&request);
     assert!(
         matches!(&answered, Dispatched::Done(response) if response.ok),
         "{answered:?}"
@@ -391,6 +409,68 @@ fn a_read_of_the_active_agent_that_waits_answers_for_the_session_that_was_active
     let response = finish(live.core(), waits);
     assert!(response.ok, "{response:?}");
     assert_eq!(response.result.unwrap()["agent"]["agent"], json!("claude"));
+}
+
+#[test]
+fn a_tree_that_waits_shows_the_window_that_was_in_front() {
+    for closes in [false, true] {
+        let mut live = live();
+        let window = live.fixture.window;
+        let stall = stall(&mut live);
+        let waits = live.core().begin(&request(Command::Tree, None, |_| {}));
+        stall.started();
+        live.core().library_mut().new_window(Some("in front now"));
+        if closes {
+            live.core().library_mut().close_window(window);
+        }
+        stall.answer(Ok(vec![record(live.left, 1, 100)]));
+        let response = finish(live.core(), waits);
+        if closes {
+            assert_eq!(response, failure("window not open — window.select it first"));
+        } else {
+            let tree = &response.result.unwrap()["tree"];
+            assert_eq!(tree["workspaces"][0]["sessions"][0]["id"], json!(wire(live.session)));
+        }
+    }
+}
+
+/// `active` names the workspace of the selected session, for the recipients, and that session, for the reader.
+#[test]
+fn mail_that_waits_keeps_the_active_workspace_and_the_active_session() {
+    let mut live = live();
+    let split = unshown_split(&mut live);
+    let mailbox = format!("active:{}", wire(split));
+    let records = vec![record(live.left, 1, 100), record(split, 0, 200)];
+    let elsewhere = live.fixture.store_mut().unwrap().add_workspace("elsewhere");
+    let home = std::mem::replace(&mut live.fixture.workspace, elsewhere);
+    let (other, other_pane) = open_live_session(&mut live);
+    live.fixture.workspace = home;
+    let session = live.session;
+    let select = |live: &mut Live, id| live.fixture.store_mut().unwrap().select_session(Some(id));
+    let stall = stall(&mut live);
+
+    select(&mut live, session);
+    let send = live.core().begin(&request(Command::Msg(MsgCmd::Send), None, |a| {
+        (a.body, a.all, a.workspace) = (Some("hello".to_owned()), Some(true), Some("active".to_owned()));
+    }));
+    stall.started();
+    select(&mut live, other);
+    stall.answer(Ok(records.clone()));
+    assert!(finish(live.core(), send).ok);
+    assert_eq!(live.core().library.messages.pending(split), 1);
+    assert_eq!(live.core().library.messages.pending(other_pane), 0);
+
+    select(&mut live, session);
+    let read = live.core().begin(&request(Command::Msg(MsgCmd::Read), None, |a| {
+        a.identity = Some(mailbox);
+    }));
+    stall.started();
+    select(&mut live, other);
+    stall.answer(Ok(records));
+    let response = finish(live.core(), read);
+    assert!(response.ok, "{response:?}");
+    assert_eq!(response.result.unwrap()["messages"][0]["body"], json!("hello"));
+    assert_eq!(stall.held_the_loop(), 0);
 }
 
 #[test]
@@ -469,6 +549,33 @@ fn typing_that_polls_for_a_live_session_holds_no_other_command() {
     let response = finish(live.core(), waits);
     assert!(response.ok, "{response:?}");
     assert_eq!(live.host.session(&daemon_name(live.left)).unwrap().typed, b"x");
+    assert_eq!(stall.held_the_loop(), 0);
+}
+
+/// The first listing takes some time, and no later one lands. The polls share one limit, so the text of a caller that went
+/// away reaches no pane long after its request.
+#[test]
+fn typing_that_polls_waits_no_longer_than_a_command_that_lists_once() {
+    let mut live = live();
+    live.probe.set_realized(false);
+    live.host.insert(daemon_name(live.left), "");
+    let stall = stall(&mut live);
+    let typing = request(Command::Session(SessionCmd::Type), Some(live.session), |a| {
+        a.text = Some("x".to_owned());
+    });
+    let waits = live.core().begin(&typing);
+    stall.started();
+    stall.answer(Ok(Vec::new()));
+    assert_eq!(finish(live.core(), waits), failure("session not realized"));
+    stall.started();
+    stall.answer(Ok(Vec::new()));
+    while live.core().live.listings.landed(2).is_none() {
+        thread::yield_now();
+    }
+    let core = live.core();
+    let next = core.live.listings.request(core.live.host().unwrap());
+    assert_eq!(next, 3, "a poll after the limit asked for a listing");
+    assert_eq!(live.host.session(&daemon_name(live.left)).unwrap().typed, b"");
     assert_eq!(stall.held_the_loop(), 0);
 }
 

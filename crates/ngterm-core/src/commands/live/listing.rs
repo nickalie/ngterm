@@ -4,7 +4,8 @@
 //! - A command that reads the listing asks for one ([`after_listing`]) and goes on, on the main loop, when it landed. It
 //!   joins the listing with the state of the core at that time. Each listing it makes then gets the one that landed.
 //!   What the command acts on is fixed before the wait ([`super::pin`]).
-//! - A command waits [`LONGEST_WAIT`] at most, and then goes on as after a listing that failed.
+//! - A command waits [`LONGEST_WAIT`] at most for all its listings together ([`Due`]), and then goes on as after a
+//!   listing that failed.
 //! - One listing runs at a time, on one worker. A request made while one runs waits for the next one, because the
 //!   listing that runs can be older than what the request must see. All the requests that wait share that next one.
 //! - A live session that this app ended after the start of a listing is taken out of it. Its pane is gone from the core,
@@ -174,15 +175,10 @@ impl Listings {
         Trial(Answering(Arc::clone(self)))
     }
 
-    /// The listing `wanted`, once it landed, in place of each listing on the main loop until the guard goes; a failed one
-    /// when it is `overdue`.
-    fn serve(self: &Arc<Self>, wanted: u64, overdue: bool) -> Option<Served> {
-        let mut state = self.lock();
-        let landed = state.last.clone().filter(|_| state.landed >= wanted);
-        let late = || overdue.then(|| Err(HostError("the listing takes too long".to_owned())));
-        state.answer = Answer::Landed(landed.or_else(late)?);
-        drop(state);
-        Some(Served(Some(Answering(Arc::clone(self)))))
+    /// Gives `listed` in place of each listing on the main loop until the guard goes.
+    fn serve(self: &Arc<Self>, listed: Listed) -> Served {
+        self.lock().answer = Answer::Landed(listed);
+        Served(Some(Answering(Arc::clone(self))))
     }
 }
 
@@ -223,7 +219,7 @@ impl Trial {
 
 /// Starts a command whose answer reads the listing, when it reads it now; `None` for each other one. None of them ends,
 /// restarts or prunes a live session by it. A command of the last arm runs a second time after a run whose listings were
-/// refused, so such a run must change nothing.
+/// refused, so such a run must change nothing that makes the second answer different.
 pub(crate) fn begin(core: &mut Core, request: &Request) -> Option<Dispatched> {
     let lists = match request.cmd {
         Command::Live(LiveCmd::List) => true,
@@ -257,33 +253,65 @@ fn answer_after_listing(core: &mut Core, request: &Request) -> Dispatched {
     })
 }
 
-/// Runs `step` on the main loop once a listing that started after this call landed, or [`LONGEST_WAIT`] passed. `step`
-/// keeps the guard for as long as it reads that listing. Without a session host there is nothing to list, and `step`
-/// gives the refusal at once.
+/// When a command stops its waits for listings. A command that can wait more than once keeps the one it started with.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Due(Instant);
+
+impl Due {
+    pub(crate) fn from_now() -> Self {
+        Self(Instant::now() + LONGEST_WAIT)
+    }
+
+    /// The failure of a listing that did not land in time.
+    fn missed(self) -> Option<Listed> {
+        (Instant::now() >= self.0).then(|| Err(HostError("the listing takes too long".to_owned())))
+    }
+}
+
+/// [`after_listing_by`] for a command that waits once.
 pub(crate) fn after_listing(
     core: &mut Core,
+    step: impl FnOnce(&mut Core, Served) -> Dispatched + Send + 'static,
+) -> Dispatched {
+    after_listing_by(core, Due::from_now(), step)
+}
+
+/// Runs `step` on the main loop once a listing that started after this call landed, or `due` passed. `step` keeps the
+/// guard for as long as it reads that listing. Without a session host there is nothing to list, and `step` gives the
+/// refusal at once. After `due` no listing starts.
+pub(crate) fn after_listing_by(
+    core: &mut Core,
+    due: Due,
     step: impl FnOnce(&mut Core, Served) -> Dispatched + Send + 'static,
 ) -> Dispatched {
     let Some(host) = core.live.host() else {
         return step(core, Served(None));
     };
+    if let Some(missed) = due.missed() {
+        let served = core.live.listings.serve(missed);
+        return step(core, served);
+    }
     let wanted = core.live.listings.request(host);
-    wait(wanted, Instant::now() + LONGEST_WAIT, FIRST_PAUSE, step)
+    wait(wanted, due, FIRST_PAUSE, step)
 }
 
 fn wait(
     wanted: u64,
-    due: Instant,
+    due: Due,
     after: Duration,
     step: impl FnOnce(&mut Core, Served) -> Dispatched + Send + 'static,
 ) -> Dispatched {
     Dispatched::Pending {
         after,
-        resume: Box::new(
-            move |core: &mut Core| match core.live.listings.serve(wanted, Instant::now() >= due) {
-                Some(served) => step(core, served),
+        resume: Box::new(move |core: &mut Core| {
+            let listings = &core.live.listings;
+            match listings.landed(wanted).or_else(|| due.missed()) {
+                Some(listed) => {
+                    let served = listings.serve(listed);
+                    step(core, served)
+                }
                 None => wait(wanted, due, (after * 2).min(LONGEST_PAUSE), step),
-            },
-        ),
+            }
+        }),
     }
 }

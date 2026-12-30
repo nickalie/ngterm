@@ -8,6 +8,7 @@ use ngterm_proto::{Args, ControlResult, ControlTree, MessageRejection, MessageRe
 use uuid::Uuid;
 
 use super::live::listing::after_listing;
+use super::live::pin;
 use super::{Outcome, args_of};
 use crate::Core;
 use crate::dispatch::Dispatched;
@@ -31,10 +32,10 @@ pub(crate) fn begin(core: &mut Core, command: MsgCmd, request: &Request) -> Opti
     if !lists(core, request) {
         return None;
     }
-    let args = pinned(core, args_of(request));
+    let pinned = pin::pinned(core, request);
     let spelled = args_of(request).recipients.clone().unwrap_or_default();
     Some(after_listing(core, move |core, _served| {
-        Dispatched::done(answer(core, command, &args, &spelled))
+        Dispatched::done(answer(core, command, args_of(&pinned), &spelled))
     }))
 }
 
@@ -66,26 +67,34 @@ fn answer(core: &mut Core, command: MsgCmd, args: &Args, spelled: &[String]) -> 
     }
 }
 
-/// `args` with ids for the workspace and for the panes that the recipients name; one that does not resolve stays.
-fn pinned(core: &Core, args: &Args) -> Args {
-    let mut pinned = args.clone();
+/// `request` with ids for its workspace, its identity and the panes of its recipients; one that does not resolve stays.
+pub(super) fn pinned(core: &Core, request: &Request) -> Request {
+    let mut request = request.clone();
+    let pinned = request.args.get_or_insert_default();
     let resolver = Resolver::new(core.library());
-    if let Some(workspace) = &args.workspace
-        && let Ok(target) = resolver.workspace(Some(workspace), args.window.as_deref())
+    if let Some(workspace) = &pinned.workspace
+        && let Ok(target) = resolver.workspace(Some(workspace), pinned.window.as_deref())
     {
         pinned.workspace = Some(uuid_string(target.workspace));
         pinned.window = Some(uuid_string(target.window));
     }
+    if let Some(address) = pinned
+        .identity
+        .as_deref()
+        .and_then(|text| pinned_address(core, text, true))
+    {
+        pinned.identity = Some(address);
+    }
     for recipient in pinned.recipients.iter_mut().flatten() {
-        if let Some(address) = pinned_address(core, recipient) {
+        if let Some(address) = pinned_address(core, recipient, false) {
             *recipient = address;
         }
     }
-    pinned
+    request
 }
 
-fn pinned_address(core: &Core, text: &str) -> Option<String> {
-    let address = MessageAddress::parse(text, false).ok()?;
+fn pinned_address(core: &Core, text: &str, identity: bool) -> Option<String> {
+    let address = MessageAddress::parse(text, identity).ok()?;
     let target = Resolver::new(core.library())
         .session(Some(address.session), None)
         .ok()?;
