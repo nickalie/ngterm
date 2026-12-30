@@ -131,7 +131,8 @@ in `NgtermTerminal`, as Android's `hostPalette`): the foreground, the background
 style and blink. Settings > Colors turns this off, and a machine that sends none keeps the palette above.
 
 - They are defaults, set on each fresh terminal and at each change. What a program sets wins, and its reset goes back
-  to them. A change on the machine shows at once and keeps the screen.
+  to them. The one exception is Ghostty's: a blink set alone (DEC mode 12, with no DECSCUSR) lasts until the machine's
+  cursor changes. A change on the machine shows at once and keeps the screen.
 - A color that the machine leaves out is Ghostty's. A cursor with no color takes the color of the text under it.
 - The machine sends no selection color. It is the ground moved toward the text: a quarter of the way, or less (down
   to a tenth) until the text is 4.5:1 on it. The selection's handles and a composition's underline take the cursor's
@@ -141,7 +142,7 @@ style and blink. Settings > Colors turns this off, and a machine that sends none
   them (the toolbar's strip, the HUD, the strip at the screen's foot) stands on `systemBackground`, with the app's text
   on it, so a light machine in a dark app, and the opposite, reads everywhere (`TerminalLook.isApart`). A pinned palette
   on the other side than the app has the same around it.
-- Two things of the app stand on that ground. The focus bar is moved to 3:1 (`readable(on:minimum:)`). A cover's
+- Two things of the app stand on that ground. The focus bar is moved to 3:1 (`TerminalLook.bar`). A cover's
   material lets the ground through, so `systemBackground` at 85% goes under it: its text stays over 4.5:1 above white
   and above black (`HostLookTests`). A cover's pane has no gutter in the machine's ground, which would frame it.
 
@@ -199,7 +200,8 @@ Three things loop, because a program or a machine says so: a status its origin b
 sweeps along its track, and the cursor of a machine's look goes and comes, 600 ms each, with no fade, as Ghostty's
 (`CursorBlink`).
 It blinks only where typing goes: in the selected pane, with no cover over it, with the keyboard's focus, in the key
-window. Each new frame shows it again. With Reduce Motion on all three stand still, the cursor shown.
+window of the scene that has the input, and not in the background. Each new frame shows it again. With Reduce Motion on
+all three stand still, the cursor shown.
 
 **Reduce Transparency:** the app's translucent surfaces are system materials (`.regularMaterial`), which turn opaque
 by themselves.
