@@ -15,10 +15,13 @@ import com.nickalie.ngterm.core.ffi.MobileCoreInterface
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.NoHandle
+import com.nickalie.ngterm.core.ffi.PageCommand
+import com.nickalie.ngterm.core.ffi.PageEnd
 import com.nickalie.ngterm.core.ffi.PageException
 import com.nickalie.ngterm.core.ffi.PageFile
 import com.nickalie.ngterm.core.ffi.PageNavigation
 import com.nickalie.ngterm.core.ffi.PageReport
+import com.nickalie.ngterm.core.ffi.PageSessionState
 import com.nickalie.ngterm.core.ffi.PageTarget
 import com.nickalie.ngterm.core.ffi.PageTheme
 import com.nickalie.ngterm.core.ffi.PairingOutcome
@@ -32,6 +35,7 @@ import com.nickalie.ngterm.core.ffi.PeerKind
 import com.nickalie.ngterm.core.ffi.PhoneDevice
 import com.nickalie.ngterm.core.ffi.PickReply
 import com.nickalie.ngterm.core.ffi.QuestionOutcome
+import com.nickalie.ngterm.core.ffi.RemotePage
 import com.nickalie.ngterm.core.ffi.RemoteSession
 import com.nickalie.ngterm.core.ffi.UploadCancel
 import com.nickalie.ngterm.core.ffi.UploadProgress
@@ -98,7 +102,9 @@ data class FakeCall(
  * - [pair] reports the machine's [pairingSteps] and ends as its [pairingOutcomes] says ([PairingOutcome.NotACode] for
  *   one with none), and [cancelPairing] cancels one held at its gate; [answerQuestion] takes one answer to a question
  *   that a session of [sessions] holds, and answers [QuestionOutcome.Ended] for any other;
- * - it opens no page: a read or a request of one fails ([PAGE_NOT_SHOWN]) and each navigation is refused.
+ * - pages are what a test [emit]s: a report changes what the open page shows, a hide and a close tell of themselves, a
+ *   step and a reload command the web view, and a page session tells what [pages] holds for it; a detach and a
+ *   disconnect close the pages of what they leave.
  *
  * [showPane] returns what [paneFactory] makes; the default is a `Pane(NoHandle)`, a placeholder whose methods must not
  * be called (they would reach the native library): a test that drives a pane subclasses it.
@@ -202,6 +208,7 @@ class FakeMobileCore(
 
     /** Hands [event] to the sink, as the core's actor would. */
     fun emit(event: MobileEvent) {
+        pages.note(event)
         sink?.onEvent(event)
     }
 
@@ -371,6 +378,7 @@ class FakeMobileCore(
         records -= machineId
         listings -= machineId
         listedPanes -= machineId
+        closePages { it.machineId == machineId }
     }
 
     override fun disconnect(machineId: String) {
@@ -464,6 +472,7 @@ class FakeMobileCore(
         record("detachSession", machineId, sessionId)
         synchronized(shown) { shown.keys.removeAll { it.machineId == machineId && it.sessionId == sessionId } }
         synchronized(chats) { chats.removeAll { it.machineId == machineId && it.sessionId == sessionId } }
+        closePages { !it.isSession && it.machineId == machineId && it.sessionId == sessionId }
     }
 
     override suspend fun showPane(
@@ -638,43 +647,72 @@ class FakeMobileCore(
 
     override fun setPageTheme(theme: PageTheme) = record("setPageTheme", theme)
 
+    /** The pages open, and what a test gives them. */
+    val pages = FakePages()
+
     override fun openPageSession(
         machineId: String,
         sessionId: String,
-    ) = record("openPageSession", machineId, sessionId)
+    ) {
+        record("openPageSession", machineId, sessionId)
+        emit(MobileEvent.PageSession(machineId, sessionId, PageSessionState.Opening))
+        pages.sessionEvents[sessionId].orEmpty().forEach(::emit)
+    }
 
     override fun closePageSession(
         machineId: String,
         sessionId: String,
-    ) = record("closePageSession", machineId, sessionId)
+    ) {
+        record("closePageSession", machineId, sessionId)
+        closePages { it.isSession && it.machineId == machineId && it.sessionId == sessionId }
+    }
 
-    override fun closePage(pageId: String) = record("closePage", pageId)
+    override fun closePage(pageId: String) {
+        record("closePage", pageId)
+        closePages { it.id == pageId }
+    }
 
     override fun hidePage(
         pageId: String,
         hidden: Boolean,
-    ) = record("hidePage", pageId, hidden)
+    ) {
+        record("hidePage", pageId, hidden)
+        val page = pages.open[pageId]?.takeUnless { it.isSession } ?: return
+        emit(MobileEvent.PageChanged(page.copy(hidden = hidden)))
+    }
 
-    override fun reloadPage(pageId: String) = record("reloadPage", pageId)
+    override fun reloadPage(pageId: String) {
+        record("reloadPage", pageId)
+        if (pageId in pages.open) emit(MobileEvent.PageCommand(pageId, PageCommand.Reload))
+    }
 
     override fun navigatePage(
         pageId: String,
         forward: Boolean,
-    ) = record("navigatePage", pageId, forward)
+    ) {
+        record("navigatePage", pageId, forward)
+        val page = pages.open[pageId] ?: return
+        val can = if (forward) page.canGoForward else page.canGoBack
+        val step = if (forward) PageCommand.Forward else PageCommand.Back
+        if (can) emit(MobileEvent.PageCommand(pageId, step))
+    }
 
     override fun searchPage(pageId: String) = record("searchPage", pageId)
 
     override fun pageReport(
         pageId: String,
         report: PageReport,
-    ) = record("pageReport", pageId, report)
+    ) {
+        record("pageReport", pageId, report)
+        pages.reported(pageId, report)?.let { emit(MobileEvent.PageChanged(it)) }
+    }
 
     override suspend fun pageResource(
         pageId: String,
         address: String,
     ): PageFile {
         recordHeld("pageResource", pageId, address)
-        throw PageException.Refused(PAGE_NOT_SHOWN)
+        return pages.files[address] ?: throw PageException.Refused(NO_SUCH_FILE)
     }
 
     override suspend fun pageRequest(
@@ -682,7 +720,7 @@ class FakeMobileCore(
         body: String,
     ): String {
         recordHeld("pageRequest", pageId, body)
-        throw PageException.Refused(PAGE_NOT_SHOWN)
+        return pages.answer
     }
 
     override suspend fun pageNavigation(
@@ -692,7 +730,14 @@ class FakeMobileCore(
         clicked: Boolean,
     ): PageNavigation {
         recordHeld("pageNavigation", pageId, address, target, clicked)
-        return PageNavigation.Refuse
+        return pages.navigations[address] ?: PageNavigation.Allow
+    }
+
+    // closes each open page that [goes], as the app leaves what it covers
+    private fun closePages(goes: (RemotePage) -> Boolean) {
+        pages.open.values.filter(goes).sortedBy { it.id }.forEach {
+            emit(MobileEvent.PageClosed(it.machineId, it.sessionId, it.id, PageEnd.CLOSED))
+        }
     }
 }
 
@@ -701,9 +746,6 @@ const val DEFAULT_CONNECT_TIMEOUT_SECS: UInt = 10u
 
 /** The longest connect timeout the core takes, in seconds. */
 const val MAX_CONNECT_TIMEOUT_SECS: UInt = 300u
-
-/** The core's reason for a read or a request of a page that is not open (ngterm-core replica_page.rs's `NOT_SHOWN`). */
-const val PAGE_NOT_SHOWN = "page not shown"
 
 /** The core's reason for a connect refused over a changed host key (transport/russh.rs's `HOST_KEY_CHANGED`). */
 const val HOST_KEY_CHANGED = "the host key changed"

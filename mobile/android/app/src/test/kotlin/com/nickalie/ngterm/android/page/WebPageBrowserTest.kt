@@ -1,0 +1,503 @@
+package com.nickalie.ngterm.android.page
+
+import android.content.Context
+import android.graphics.Color
+import android.net.Uri
+import android.net.http.SslCertificate
+import android.net.http.SslError
+import android.os.Looper
+import android.os.Message
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.FakeRenderProcessGoneDetail
+import android.webkit.FakeWebResourceError
+import android.webkit.GeolocationPermissions
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.nickalie.ngterm.android.R
+import com.nickalie.ngterm.core.fake.FakeMobileCore
+import com.nickalie.ngterm.core.fake.fakePage
+import com.nickalie.ngterm.core.fake.fakePageSetup
+import com.nickalie.ngterm.core.ffi.MobileEvent
+import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.PageCommand
+import com.nickalie.ngterm.core.ffi.PageCookie
+import com.nickalie.ngterm.core.ffi.PageHandler
+import com.nickalie.ngterm.core.ffi.PageNavigation
+import com.nickalie.ngterm.core.ffi.PageReport
+import com.nickalie.ngterm.core.ffi.PageScript
+import com.nickalie.ngterm.core.ffi.PageSetup
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.util.ReflectionHelpers
+import java.io.File
+import java.lang.reflect.Proxy
+import java.util.Date
+
+/**
+ * A page's web view as its setup and the core's commands make it, over a web view that loads nothing: what it is told
+ * and what it tells. What a real one lets a page do is PageLimitsDeviceTest's.
+ */
+@RunWith(AndroidJUnit4::class)
+class WebPageBrowserTest {
+    @get:Rule
+    val dir = TemporaryFolder()
+
+    private val app = ApplicationProvider.getApplicationContext<Context>()
+    private val core = FakeMobileCore()
+    private val engine = FakeEngine()
+    private val offers = mutableListOf<String>()
+    private val broken = mutableListOf<Boolean>()
+    private var closes = 0
+    private val host =
+        object : PageHost {
+            override fun offer(address: String) {
+                offers += address
+            }
+
+            override fun close() {
+                closes += 1
+            }
+
+            override fun broken(broken: Boolean) {
+                this@WebPageBrowserTest.broken += broken
+            }
+        }
+    private val file = "ngterm-page://page-1/index.html"
+    private val own = "https://page-1.page.ngterm.invalid"
+
+    private class FakeEngine : PageEngine {
+        var supported = true
+        var cookieIn: (() -> Unit)? = null
+        val stores = mutableListOf<String>()
+        val wiped = mutableListOf<String>()
+        val cookies = mutableListOf<Pair<String, PageCookie>>()
+        val scripts = mutableListOf<StartScript>()
+        val listened = mutableListOf<String>()
+
+        override fun supported(context: Context) = supported
+
+        override fun open(
+            web: WebView,
+            store: String,
+        ) {
+            stores += store
+        }
+
+        override fun setCookie(
+            store: String,
+            address: String,
+            cookie: PageCookie,
+            done: () -> Unit,
+        ) {
+            cookies += address to cookie
+            cookieIn = done
+        }
+
+        override fun cookies(store: String): (String) -> String? = { null }
+
+        override fun listen(
+            web: WebView,
+            name: String,
+            origin: String,
+            take: (PagePost) -> Unit,
+        ) {
+            listened += origin
+        }
+
+        override fun addScript(
+            web: WebView,
+            script: StartScript,
+        ): () -> Unit {
+            scripts += script
+            return { scripts -= script }
+        }
+
+        override fun wipe(store: String) {
+            wiped += store
+        }
+    }
+
+    private fun browser(setup: PageSetup = fakePageSetup()): WebPageBrowser {
+        val tools = PageTools(app, engine, PageStores(File(dir.root, "pages")), { null })
+        core.emit(MobileEvent.PageOpened(fakePage(), setup))
+        return WebPageBrowser(fakePage(), setup, core, CoroutineScope(Dispatchers.Unconfined), tools, host)
+    }
+
+    private fun WebPageBrowser.frame() = attach(app) as FrameLayout
+
+    private fun WebPageBrowser.web() = frame().getChildAt(0) as WebView
+
+    private fun reports() = core.calls.filter { it.method == "pageReport" }.map { it.args.last() as PageReport }
+
+    private fun client(web: WebView): WebViewClient = checkNotNull(shadowOf(web).webViewClient)
+
+    private fun chrome(web: WebView): WebChromeClient = checkNotNull(shadowOf(web).webChromeClient)
+
+    // the web view's own calls for a load that comes in whole
+    private fun shows(
+        web: WebView,
+        address: String,
+    ) {
+        client(web).onPageStarted(web, address, null)
+        client(web).doUpdateVisitedHistory(web, address, false)
+        client(web).onPageFinished(web, address)
+    }
+
+    @Test
+    fun aPageHasNoWebViewUntilItLoadsAndThenOneWithNothingOpen() {
+        val browser = browser()
+        assertEquals(0, browser.frame().childCount)
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        assertEquals("$own/index.html", shadowOf(web).lastLoadedUrl)
+        assertEquals(1, engine.stores.size)
+        with(web.settings) {
+            assertFalse(allowFileAccess)
+            assertFalse(allowContentAccess)
+            assertFalse(allowFileAccessFromFileURLs)
+            assertFalse(allowUniversalAccessFromFileURLs)
+            assertFalse(javaScriptCanOpenWindowsAutomatically)
+            assertTrue(supportMultipleWindows())
+            assertTrue(mediaPlaybackRequiresUserGesture)
+        }
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, web.importantForAutofill)
+        assertTrue(engine.listened.isEmpty())
+        browser.perform(PageCommand.Load(file))
+        assertSame(web, browser.web())
+    }
+
+    @Test
+    fun aLoadTellsTheCoreWhatShows() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        shows(web, "$own/index.html")
+        val reports = reports()
+        assertEquals(PageReport.Started, reports.first())
+        assertEquals(PageReport.Finished, reports.last())
+        assertTrue(PageReport.Committed in reports)
+        assertTrue(reports.filterIsInstance<PageReport.Shown>().all { it.address == file && it.title == null })
+    }
+
+    @Test
+    fun aCookieIsInPlaceBeforeThePageLoads() {
+        val cookie = PageCookie("127.0.0.1", "ngterm-tunnel", "secret")
+        val browser = browser(fakePageSetup(javascript = true, contentRules = "[]", cookie = cookie))
+        browser.perform(PageCommand.Load("http://127.0.0.1:8080/app"))
+        browser.perform(PageCommand.Offer("https://example.com/"))
+        val web = browser.web()
+        assertEquals(listOf("http://127.0.0.1:8080" to cookie), engine.cookies)
+        assertNull(shadowOf(web).lastLoadedUrl)
+        assertEquals(emptyList<String>(), offers)
+        engine.cookieIn?.invoke()
+        assertEquals("http://127.0.0.1:8080/app", shadowOf(web).lastLoadedUrl)
+        assertEquals(listOf("https://example.com/"), offers)
+        assertTrue(engine.scripts.any { "ws:\\/\\/127.0.0.1:8080" in it.source })
+    }
+
+    @Test
+    fun aWebViewThatCannotKeepThePagesLimitsShowsNothing() {
+        engine.supported = false
+        val old = browser()
+        old.perform(PageCommand.Load(file))
+        assertEquals(0, old.frame().childCount)
+        engine.supported = true
+        val rules = browser(fakePageSetup(contentRules = "no rules"))
+        rules.perform(PageCommand.Show("<p>a"))
+        assertEquals(0, rules.frame().childCount)
+        assertEquals(
+            listOf<PageReport>(
+                PageReport.Failed(app.getString(R.string.page_unsupported)),
+                PageReport.Failed("this device cannot limit what the page may reach"),
+            ),
+            reports(),
+        )
+        assertEquals(emptyList<String>(), engine.stores)
+        old.close()
+        assertEquals(emptyList<String>(), engine.wiped)
+    }
+
+    @Test
+    fun theScriptsAreReplacedAndABridgeListensAtThePagesOriginAlone() {
+        val script = PageScript("first()", null, false, false)
+        val browser =
+            browser(fakePageSetup(handlers = listOf(PageHandler("ngterm", "app", true)), scripts = listOf(script)))
+        browser.perform(PageCommand.Install(listOf(script)))
+        browser.perform(PageCommand.Load(file))
+        assertEquals(listOf(own), engine.listened)
+        assertTrue(engine.scripts.any { "first()" in it.source && it.origins == setOf(own) })
+        browser.perform(PageCommand.Install(listOf(script.copy(source = "second()"))))
+        assertTrue(engine.scripts.none { "first()" in it.source })
+        assertEquals(1, engine.scripts.count { "second()" in it.source })
+    }
+
+    @Test
+    fun aRunAnswersWithItsTextOrNothing() {
+        val browser = browser()
+        browser.perform(PageCommand.Run(1u, "a"))
+        browser.perform(PageCommand.Load(file))
+        val shadow = shadowOf(browser.web())
+        browser.perform(PageCommand.Run(2u, "text()"))
+        assertEquals("text()", shadow.lastEvaluatedJavascript)
+        shadow.lastEvaluatedJavascriptCallback.onReceiveValue("\"a \\\"b\\\"\"")
+        browser.perform(PageCommand.Run(3u, "nothing()"))
+        shadow.lastEvaluatedJavascriptCallback.onReceiveValue("null")
+        browser.perform(PageCommand.Run(4u, "bad()"))
+        shadow.lastEvaluatedJavascriptCallback.onReceiveValue("\"")
+        val answers = reports().filterIsInstance<PageReport.Answer>()
+        assertEquals(listOf(null, "a \"b\"", null, null), answers.map { it.value })
+    }
+
+    @Test
+    fun theHistoryGoesWhereTheCoreSays() {
+        val browser = browser()
+        listOf(PageCommand.Back, PageCommand.Forward, PageCommand.Reload).forEach(browser::perform)
+        browser.perform(PageCommand.Load(file))
+        val shadow = shadowOf(browser.web())
+        listOf("one", "two").forEach { shadow.pushEntryToHistory("$own/$it.html") }
+        listOf(PageCommand.Back, PageCommand.Forward, PageCommand.Reload).forEach(browser::perform)
+        assertEquals(1, shadow.goBackInvocations)
+        assertEquals(1, shadow.goForwardInvocations)
+        assertEquals(1, shadow.reloadInvocations)
+    }
+
+    @Test
+    fun aNavigationTheCoreRefusesLoadsNothingAndOneItOffersGoesToTheUser() {
+        core.pages.navigations["https://no.example/"] = PageNavigation.Refuse
+        core.pages.navigations["https://ask.example/"] = PageNavigation.Offer("https://ask.example/")
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        val client = client(web)
+
+        fun stops(
+            address: String,
+            redirect: Boolean = false,
+            main: Boolean = true,
+        ) = client.shouldOverrideUrlLoading(web, FakeRequest(address, main, gesture = true, redirect = redirect))
+        assertTrue(stops("https://no.example/"))
+        assertTrue(stops("https://ask.example/", main = false))
+        assertEquals(listOf("https://ask.example/"), offers)
+        assertFalse(stops("https://yes.example/", main = false))
+        assertFalse(stops("https://yes.example/"))
+        assertFalse(stops("https://yes.example/2", redirect = true))
+        assertTrue(stops("https://no.example/", redirect = true))
+        assertTrue(reports().last() is PageReport.Interrupted)
+        val asked = core.calls.filter { it.method == "pageNavigation" }.map { it.args[1] to it.args.last() }
+        assertTrue("https://no.example/" to true in asked)
+        // where a server sends a load is no click
+        assertTrue("https://yes.example/2" to false in asked)
+        assertNull(client.shouldInterceptRequest(web, FakeRequest("https://yes.example/a.png")))
+    }
+
+    @Test
+    fun aFailedLoadSaysWhyAndShowsNoneOfTheWebViewsErrorPage() {
+        val browser = browser()
+        browser.perform(PageCommand.Load("https://a.example/"))
+        val web = browser.web()
+        val error = FakeWebResourceError(WebViewClient.ERROR_HOST_LOOKUP)
+        client(web).onReceivedError(web, FakeRequest("https://a.example/a.png"), error)
+        assertEquals(emptyList<Boolean>(), broken)
+        client(web).onReceivedError(web, FakeRequest("https://a.example/", main = true), error)
+        client(web).onPageFinished(web, "https://a.example/")
+        assertEquals(PageReport.Failed("the page's server was not found"), reports().last())
+        assertEquals(listOf(true), broken)
+        browser.perform(PageCommand.Load("https://a.example/"))
+        val handler = ReflectionHelpers.callConstructor(SslErrorHandler::class.java)
+        client(web).onReceivedSslError(web, handler, untrusted("https://a.example/a.png"))
+        assertEquals(PageReport.Started, reports().last())
+        client(web).onReceivedSslError(web, handler, untrusted("https://a.example/"))
+        assertEquals(PageReport.Failed("the page's connection is not secure"), reports().last())
+        assertTrue(shadowOf(handler).wasCancelCalled())
+    }
+
+    @Suppress("DEPRECATION")
+    private fun untrusted(address: String) =
+        SslError(SslError.SSL_UNTRUSTED, SslCertificate("a", "b", Date(0), Date(0)), address)
+
+    @Test
+    fun aDownloadIsNoPage() {
+        val browser = browser()
+        browser.perform(PageCommand.Load("https://a.example/zip"))
+        val web = browser.web()
+        shadowOf(web).downloadListener.onDownloadStart("https://a.example/zip", "", "", "application/zip", 1)
+        assertEquals(PageReport.Responded(shows = false), reports().last())
+    }
+
+    @Test
+    fun anEndedProcessLeavesTheAppAndTheNextLoadHasANewWebView() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        val detail = FakeRenderProcessGoneDetail()
+        assertTrue(client(web).onRenderProcessGone(web, detail))
+        assertEquals(PageReport.ProcessEnded, reports().last())
+        assertEquals(listOf(true), broken)
+        assertEquals(0, browser.frame().childCount)
+        assertTrue(shadowOf(web).wasDestroyCalled())
+        browser.perform(PageCommand.Reload)
+        browser.perform(PageCommand.Load(file))
+        assertTrue(browser.web() !== web)
+        assertEquals(1, engine.stores.toSet().size)
+    }
+
+    @Test
+    fun aClosedPageLeavesNothingAndDoesNothing() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        val place = FrameLayout(app).apply { addView(browser.frame()) }
+        val told = reports().size
+        browser.close()
+        browser.close()
+        assertEquals(0, place.childCount)
+        assertEquals(engine.stores, engine.wiped)
+        assertTrue(shadowOf(web).wasDestroyCalled())
+        browser.perform(PageCommand.Load(file))
+        client(web).onPageFinished(web, "$own/index.html")
+        assertEquals(told, reports().size)
+    }
+
+    @Test
+    fun theViewMovesFromOneScreenToTheNextWithItsPage() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        val first = FrameLayout(app).apply { addView(browser.attach(app)) }
+        val second = FrameLayout(app).apply { addView(browser.attach(app)) }
+        assertEquals(0, first.childCount)
+        assertSame(web, (second.getChildAt(0) as ViewGroup).getChildAt(0))
+        browser.detach()
+        assertEquals(0, second.childCount)
+        assertEquals(1, core.calls.count { it.args.last() == PageReport.Started })
+    }
+
+    @Test
+    fun aPageOnALightGroundIsToldSo() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        val theme = intArrayOf(android.R.attr.isLightTheme)
+        val light = { web.context.obtainStyledAttributes(theme).use { it.getBoolean(0, false) } }
+        assertFalse(light())
+        browser.wear(Color.WHITE)
+        assertTrue(light())
+        browser.detach()
+        assertTrue(light())
+    }
+
+    @Test
+    fun whatAPageMayAskForIsRefused() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        val chrome = chrome(web)
+        var denied = 0
+        val permission =
+            object : PermissionRequest() {
+                override fun getOrigin(): Uri = Uri.parse(own)
+
+                override fun getResources() = arrayOf(RESOURCE_VIDEO_CAPTURE)
+
+                override fun grant(resources: Array<String>) = error("granted")
+
+                override fun deny() {
+                    denied += 1
+                }
+            }
+        chrome.onPermissionRequest(permission)
+        assertEquals(1, denied)
+        var place: Boolean? = null
+        chrome.onGeolocationPermissionsShowPrompt(own, GeolocationPermissions.Callback { _, allow, _ -> place = allow })
+        assertEquals(false, place)
+        var files: Array<Uri>? = arrayOf()
+        assertTrue(chrome.onShowFileChooser(web, { files = it }, null))
+        assertNull(files)
+        closes = 0
+        chrome.onCloseWindow(web)
+        assertEquals(1, closes)
+    }
+
+    @Test
+    fun aPagesDialogsAnswerThemselves() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        val chrome = chrome(web)
+        var confirmed = 0
+        // the SDK hides what a dialog's answer goes to
+        val type = Class.forName("android.webkit.JsResult\$ResultReceiver")
+        val receiver = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, _, _ -> confirmed += 1 }
+
+        fun result(): JsPromptResult = JsPromptResult::class.java.getDeclaredConstructor(type).newInstance(receiver)
+        assertTrue(chrome.onJsAlert(web, own, "a", result()))
+        assertTrue(chrome.onJsBeforeUnload(web, own, "a", result()))
+        assertEquals(2, confirmed)
+        val asked = listOf(result(), result())
+        assertTrue(chrome.onJsConfirm(web, own, "a", asked[0]))
+        assertTrue(chrome.onJsPrompt(web, own, "a", "b", asked[1]))
+        assertTrue(asked.all { shadowOf(it as JsResult).wasCancelled() })
+    }
+
+    @Test
+    fun aLinkToANewWindowIsDecidedAndNoWindowOpens() {
+        core.pages.navigations["https://ask.example/"] = PageNavigation.Offer("https://ask.example/")
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val link = LinkedWebView(app, "https://ask.example/")
+        assertFalse(chrome(browser.web()).onCreateWindow(link, false, true, Message()))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("https://ask.example/"), offers)
+        assertFalse(chrome(browser.web()).onCreateWindow(LinkedWebView(app, null), false, true, Message()))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, offers.size)
+    }
+
+    // the web view that names the link in focus
+    private class LinkedWebView(
+        context: Context,
+        private val address: String?,
+    ) : WebView(context) {
+        override fun requestFocusNodeHref(hrefMsg: Message?) {
+            hrefMsg?.data?.putString("url", address)
+            hrefMsg?.sendToTarget()
+        }
+    }
+
+    @Test
+    fun aCoreThatStoppedIsNoFailure() {
+        val browser = browser()
+        core.failNext("pageReport", MobileException.Stopped())
+        browser.perform(PageCommand.Load(file))
+        assertEquals("$own/index.html", shadowOf(browser.web()).lastLoadedUrl)
+    }
+
+    @Test
+    fun theTitleOfADocumentWithNoneIsNotItsAddress() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        shadowOf(web).pushEntryToHistory("$own/index.html")
+        chrome(web).onReceivedTitle(web, "a")
+        assertTrue(reports().last() is PageReport.Shown)
+    }
+}
