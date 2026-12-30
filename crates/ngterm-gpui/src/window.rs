@@ -29,9 +29,7 @@
 //! The window's own keys come first ([`intercept_key`], which the key monitor runs ahead of the keymap, any field's
 //! bindings and the terminal): Ctrl+Tab and a walk's Escape are the switcher's, and the picker's, the palette's and
 //! the search bar's fields hand their navigation keys to their panel (upstream's `onKeyPress` handlers, the GTK
-//! build's capture-phase controllers). Control going up ends a walk (the root's modifier listener). A Return or a Space
-//! still down when a control of the Settings popup gets the keyboard is the window's until it goes up: it answered what
-//! had the keyboard before, and must not press the control too.
+//! build's capture-phase controllers). Control going up ends a walk (the root's modifier listener).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -40,9 +38,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext as _, Context, DismissEvent, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, KeyUpEvent, ModifiersChangedEvent, MouseButton, ParentElement as _, Render, Styled as _, Subscription,
-    WeakFocusHandle, Window, div, px, size,
+    Window, div, px, size,
 };
-use ngterm_core::ghostty_config::binds::KeyAction;
 use ngterm_core::model::{AppStore, Session, WindowLibrary};
 use ngterm_core::title_throttle::{TITLE_WRITE_INTERVAL, TitleStep, TitleThrottle};
 use ngterm_core::titlebar::UNTITLED;
@@ -230,8 +227,6 @@ pub struct WindowView {
     /// The Settings popup while it is up, with the subscriptions that take it down when it asks and give it the
     /// keyboard back when what held it went away.
     settings: Option<(Entity<SettingsView>, [Subscription; 2])>,
-    /// What had the keyboard when the last key went down.
-    pressed_on: Option<WeakFocusHandle>,
     search: Entity<SearchBar>,
     /// What a remote window's connection strip says ([`crate::remote_strip`]).
     strip: ngterm_core::remote::catalog::RemoteWindowStrip,
@@ -373,7 +368,6 @@ impl WindowView {
             picker: None,
             palette: None,
             settings: None,
-            pressed_on: None,
             search,
             strip: ngterm_core::remote::catalog::RemoteWindowStrip::default(),
             search_field,
@@ -697,22 +691,11 @@ impl WindowView {
         &self.switcher
     }
 
-    /// Whether `stroke` repeats a Return or a Space that went down before the keyboard came to what has it now.
-    fn handed_on(&mut self, stroke: &KeyStroke, window: &Window, cx: &App) -> bool {
-        let focused = window.focused(cx).map(|focus| focus.downgrade());
-        if stroke.action != KeyAction::Repeat {
-            self.pressed_on = focused;
-            return false;
-        }
-        matches!(stroke.key.name(), "enter" | "numpad_enter" | "space") && self.pressed_on != focused
-    }
-
     /// The window's own key handling (module docs); whether it took the press.
     fn key_down(&mut self, stroke: &KeyStroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let handed_on = self.handed_on(stroke, window, cx);
         if self.settings_holds_keyboard(window, cx) {
-            // the popup keeps every other key, Ctrl+Tab's too
-            return handed_on;
+            // the popup keeps every key, Ctrl+Tab's too
+            return false;
         }
         if let Some(key) = crate::session_switcher::switch_key(stroke)
             && self.switcher.update(cx, |switcher, cx| switcher.press(key, cx))
