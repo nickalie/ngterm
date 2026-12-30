@@ -5,10 +5,12 @@ import android.util.Base64
 import android.util.Log
 import android.view.KeyEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -230,6 +232,20 @@ internal class SessionLinkDriver {
     fun awaitTerminal(needle: String) {
         val shown = runCatching { compose.waitUntil(CONNECT_WAIT_MS) { needle in terminalText() } }.isSuccess
         assertTrue("the terminal never showed $needle:\n${terminalText()}", shown)
+    }
+
+    /** Waits for the terminal to show [color] as its ground: the pixel in its last corner, where no text comes. */
+    fun awaitGround(color: Int) {
+        var shown = 0
+        val reached =
+            runCatching {
+                compose.waitUntil(CONNECT_WAIT_MS) {
+                    val picture = compose.onNode(terminal()).captureToImage().asAndroidBitmap()
+                    shown = picture.getPixel(picture.width - 2, picture.height - 2)
+                    shown == color
+                }
+            }.isSuccess
+        assertTrue("the ground was %08x, not %08x".format(shown, color), reached)
     }
 
     fun awaitText(text: String) = compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasText(text)) > 0 }
