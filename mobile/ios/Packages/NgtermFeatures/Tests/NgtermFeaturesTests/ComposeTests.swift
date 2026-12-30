@@ -70,6 +70,12 @@ internal struct ComposeTests {
         #expect(!composer.isConfirming)
         #expect(composer.text == "make\nmake install")
         model.insertDraft(allowUnsafe: false)
+        model.select("P2")
+        model.insertDraft(allowUnsafe: true)
+        #expect(!composer.isConfirming, "the pane changed while the user was asked")
+        #expect(composer.text == "make\nmake install")
+        #expect(!Self.pastes(try Self.pane("P1", of: world)).contains(.paste(text: composer.text, allowUnsafe: true)))
+        model.select("P1")
         model.insertDraft(allowUnsafe: true)
         let last = Self.pastes(try Self.pane("P1", of: world)).last
         #expect(last == .paste(text: "make\nmake install", allowUnsafe: true))

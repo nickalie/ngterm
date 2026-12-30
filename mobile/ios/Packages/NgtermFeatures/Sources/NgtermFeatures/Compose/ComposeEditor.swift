@@ -18,10 +18,6 @@ internal struct ComposeEditor: UIViewRepresentable {
 
         internal func textViewDidChange(_ view: UITextView) {
             text.wrappedValue = view.text
-            // an edit the draft refused as too long goes from the view too
-            if text.wrappedValue != view.text {
-                view.text = text.wrappedValue
-            }
         }
 
         deinit {
