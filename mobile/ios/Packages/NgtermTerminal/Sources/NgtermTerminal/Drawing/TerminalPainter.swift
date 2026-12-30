@@ -54,7 +54,7 @@ public final class TerminalPainter {
                 decorations.lines(of: run, colors: RunColors(of: run, under: header), in: context)
             }
         }
-        if header.cursor.shown, header.cursor.row == index {
+        if look.isCursorOn, header.cursor.shown, header.cursor.row == index {
             cursor(on: row, under: header, focused: look.focused, in: context)
         }
     }

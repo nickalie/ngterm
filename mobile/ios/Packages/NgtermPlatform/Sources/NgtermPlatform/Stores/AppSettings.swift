@@ -7,6 +7,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         case connectTimeout
         case extraKeys
         case font
+        case hostLook
         case keepScreenOn
         case palette
         case phoneName
@@ -30,6 +31,10 @@ public struct AppSettings: Codable, Hashable, Sendable {
     public var font: FontChoice
     /// The terminal's palette.
     public var palette: PaletteChoice
+    /// Whether an attached session shows in the colors and the cursor of its machine, when the machine sends them.
+    ///
+    /// On by default, but off at first for a user who pinned a palette before the app had this.
+    public var hostLook: Bool
     /// Light or dark.
     public var theme: ThemeChoice
     /// The extra-keys bar.
@@ -50,6 +55,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         textSize: Int = Self.defaultTextSize,
         font: FontChoice = .jetBrainsMono,
         palette: PaletteChoice = .theme,
+        hostLook: Bool = true,
         theme: ThemeChoice = .system,
         extraKeys: ExtraKeysChoice = .fit,
         keepScreenOn: Bool = false,
@@ -60,6 +66,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         self.textSize = Self.clamped(textSize)
         self.font = font
         self.palette = palette
+        self.hostLook = hostLook
         self.theme = theme
         self.extraKeys = extraKeys
         self.keepScreenOn = keepScreenOn
@@ -70,12 +77,15 @@ public struct AppSettings: Codable, Hashable, Sendable {
 
     /// The settings as stored: a value missing, or one this build doesn't know, reads as its default, and the text
     /// size and the connect timeout are held within their ranges.
+    ///
+    /// A file with no word on ``hostLook`` is from before it, and a palette pinned there stays the one shown.
     public init(from decoder: any Decoder) throws {
         let defaults = Self()
         let values = try decoder.container(keyedBy: CodingKeys.self)
         textSize = Self.clamped((try? values.decodeIfPresent(Int.self, forKey: .textSize)) ?? defaults.textSize)
         font = .stored(try? values.decodeIfPresent(String.self, forKey: .font)) ?? defaults.font
         palette = .stored(try? values.decodeIfPresent(String.self, forKey: .palette)) ?? defaults.palette
+        hostLook = (try? values.decodeIfPresent(Bool.self, forKey: .hostLook)) ?? (palette == .theme)
         theme = .stored(try? values.decodeIfPresent(String.self, forKey: .theme)) ?? defaults.theme
         extraKeys = .stored(try? values.decodeIfPresent(String.self, forKey: .extraKeys)) ?? defaults.extraKeys
         keepScreenOn = (try? values.decodeIfPresent(Bool.self, forKey: .keepScreenOn)) ?? defaults.keepScreenOn
@@ -102,6 +112,7 @@ public struct AppSettings: Codable, Hashable, Sendable {
         try values.encode(textSize, forKey: .textSize)
         try values.encode(font.storedName, forKey: .font)
         try values.encode(palette.storedName, forKey: .palette)
+        try values.encode(hostLook, forKey: .hostLook)
         try values.encode(theme.storedName, forKey: .theme)
         try values.encode(extraKeys.storedName, forKey: .extraKeys)
         try values.encode(keepScreenOn, forKey: .keepScreenOn)

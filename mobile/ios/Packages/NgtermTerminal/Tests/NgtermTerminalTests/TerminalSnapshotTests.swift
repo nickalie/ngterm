@@ -114,6 +114,18 @@ internal struct TerminalSnapshotTests {
         scene(TerminalScenes.wide, named: "wide", palette: palette)
     }
 
+    @Test("the colors of a session's machine, light and dark, and its selection")
+    internal func host() {
+        scene(TerminalScenes.colors, named: "light", palette: .host(FakeHostLook.light))
+        scene(TerminalScenes.colors, named: "dark", palette: .host(FakeHostLook.dark))
+        scene(
+            TerminalScenes.selection,
+            named: "light-selection",
+            palette: .host(FakeHostLook.light),
+            height: Self.shortHeight
+        )
+    }
+
     @Test("the selection", arguments: themed)
     internal func selection(palette: TerminalPalette) {
         scene(TerminalScenes.selection, named: "selection", palette: palette, height: Self.shortHeight)

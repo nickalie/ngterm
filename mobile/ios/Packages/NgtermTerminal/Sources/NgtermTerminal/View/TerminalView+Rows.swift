@@ -49,6 +49,15 @@ extension TerminalView {
         }
     }
 
+    /// Draws the rows marked for drawing now, as the next screen update would.
+    public func displayNow() {
+        layoutIfNeeded()
+        for row in rowLayers {
+            row.displayIfNeeded()
+        }
+        textInput.layer.displayIfNeeded()
+    }
+
     /// Marks `rows` for drawing.
     internal func redraw(rows: some Sequence<Int>) {
         for index in rows where rowLayers.indices.contains(index) {
@@ -85,9 +94,10 @@ extension TerminalView {
         presenter?.present(alert, animated: true)
     }
 
-    /// Gives the pane the palette's colors.
+    /// Gives the pane the palette's colors, and its machine's cursor or Ghostty's.
     internal func sendColors() {
-        // a pane with no terminal gives its next one the colors anyway
+        // a pane with no terminal gives its next one these anyway
         try? pane.setColors(colors: palette.paneColors)
+        try? pane.setCursor(style: palette.host?.style, blink: palette.host?.blinks)
     }
 }
