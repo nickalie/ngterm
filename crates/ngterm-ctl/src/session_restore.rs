@@ -161,8 +161,8 @@ impl RequestCommand for Restore {
                   \n\
                   The new shell starts only after the old foreground program ended: a program that ignores the hangup \
                   is killed after one second. On macOS and Linux a background, nohup or disowned job of the old shell \
-                  is not ended. A shell can hang up its own jobs when it exits, as interactive bash and zsh do; nohup \
-                  or disown keeps a job from that. On Windows every program of the old shell ends with it.\n\
+                  gets no signal. The shell can hang up its own jobs when it exits, as interactive bash and zsh do; \
+                  nohup or disown keeps a job from that. On Windows every program of the old shell ends with it.\n\
                   \n\
                   COMMAND is one shell line of at most 4096 bytes."
 )]

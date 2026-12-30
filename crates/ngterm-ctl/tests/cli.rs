@@ -2983,8 +2983,8 @@ OPTIONS:
 
 SUBCOMMANDS:
   visibility (default)    Show or hide a session split (on|off|toggle).
-  close                   Close the split pane (destroys it, ending its shell
-                          and foreground program); ok when there is none.
+  close                   Close the split pane (destroys it, as a closed
+                          terminal does); ok when there is none.
 
   See 'ngtermctl help session split <subcommand>' for detailed help.
 ";
