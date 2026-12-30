@@ -330,9 +330,9 @@ reading, not a poster), the mark on top of the welcome.
   when editing, the pinned host key. A field shows its problem once it has been left, or when Save is tried; the problem
   replaces its hint and says how to fix it ("Put the user in User, not in the host").
 - **First connect:** a bottom sheet over whichever destination is shown, raised by the core's question: the attention
-  diamond, "Trust build-01?", the fingerprint on a plate, the command that prints it on the machine, Trust and
-  connect (filled) and Don't connect. Swiping the sheet away or back is Don't connect, which leaves the machine not
-  connected rather than failed.
+  diamond, "Trust build-01?", the fingerprint on a plate, the command that prints it on the machine (with the port when
+  it is not 22), Trust and connect (filled) and Don't connect. Swiping the sheet away or back is Don't connect, which
+  leaves the machine not connected rather than failed.
 - **Sign-in:** a machine may ask you to sign in elsewhere before it lets the app in (Tailscale SSH's `check`: an ssh
   banner with a link, then authentication held until you have signed in in a browser). While its connect waits, a
   bottom sheet over whichever destination is shown, with the first-connect sheet's shape: the attention diamond,
