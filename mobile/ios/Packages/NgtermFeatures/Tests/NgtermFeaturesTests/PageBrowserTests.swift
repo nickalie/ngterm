@@ -32,10 +32,10 @@ internal struct PageBrowserTests {
     private static func call(in world: String?) -> PageScript {
         let source = """
             (async () => {
-              const port = window.webkit?.messageHandlers?.bridge;
-              if (!port) { document.title = 'no bridge'; return; }
-              const answer = await port.postMessage({command: 'tree'});
-              document.title = 'answer ' + answer.count;
+                const port = window.webkit?.messageHandlers?.bridge;
+                if (!port) { document.title = 'no bridge'; return; }
+                const answer = await port.postMessage({command: 'tree'});
+                document.title = 'answer ' + answer.count;
             })();
             """
         return PageScript(source: source, world: world, atEnd: true, allFrames: false)
@@ -120,8 +120,8 @@ internal struct PageBrowserTests {
         let handler = PageHandler(name: "bridge", world: Self.world, replies: true)
         let source = """
             if (window !== top) {
-              window.webkit.messageHandlers.bridge.postMessage({command: 'tree'})
-                .then(() => top.document.title = 'answered', () => top.document.title = 'refused');
+                window.webkit.messageHandlers.bridge.postMessage({command: 'tree'})
+                    .then(() => top.document.title = 'answered', () => top.document.title = 'refused');
             }
             """
         let script = PageScript(source: source, world: Self.world, atEnd: true, allFrames: true)
