@@ -8,9 +8,10 @@
     /// It mirrors mobile/android's `FakePane`. ``frame(sinceSeq:)`` answers with what ``frames`` packs (a
     /// ``RowBufferWriter``'s bytes) for the seq asked, and throws ``PaneInputError/Closed`` while it is `nil`;
     /// ``resize(size:)`` and ``setColors(colors:)`` are kept in ``sizes`` and ``colors``,
-    /// ``setColorScheme(scheme:)`` in ``colorSchemes``, and each seq asked in ``asked``; ``sessionLink(at:)`` answers
-    /// the session ``links`` holds for the cell. As the real terminal wakes (and the core reports a dirty pane) after a
-    /// resize, new colors or a selection change, those call ``onWake``. Every method may be called from any thread.
+    /// ``setCursor(style:blink:)`` in ``cursors``, ``setColorScheme(scheme:)`` in ``colorSchemes``, and each seq asked
+    /// in ``asked``; ``sessionLink(at:)`` answers the session ``links`` holds for the cell. As the real terminal wakes
+    /// (and the core reports a dirty pane) after a resize, new colors, a new cursor or a selection change, those call
+    /// ``onWake``. Every method may be called from any thread.
     ///
     /// Input is kept in ``inputs``, in order, then goes to ``onInput``, and answered as the real terminal would:
     /// ``mouse(mouse:)`` reports only while ``tracking`` (the program asked for the mouse); ``wheel(wheel:)`` answers
@@ -38,6 +39,7 @@
             var selection: String?
             var sizes: [PaneSize] = []
             var colors: [PaneColors] = []
+            var cursors: [FakePaneCursor] = []
             var colorSchemes: [PaneColorScheme] = []
             var links: [CellPoint: RemoteSession] = [:]
             var asked: [UInt64] = []
@@ -110,6 +112,11 @@
         /// The colors it was given, in order.
         public var colors: [PaneColors] {
             state.withLock { $0.colors }
+        }
+
+        /// The cursors it was given, in order.
+        public var cursors: [FakePaneCursor] {
+            state.withLock { $0.cursors }
         }
 
         /// The appearances it was given, in order.
@@ -195,6 +202,14 @@
             state.withLock { $0.colors.append(colors) }
             wake()
         }
+
+        // swiftlint:disable discouraged_optional_boolean - PaneClient's
+        /// Keeps the cursor, and wakes the view; as the terminal does, it takes no `blink` as Ghostty's: it blinks.
+        public func setCursor(style: String?, blink: Bool?) {
+            state.withLock { $0.cursors.append(FakePaneCursor(style: style, blinks: blink ?? true)) }
+            wake()
+        }
+        // swiftlint:enable discouraged_optional_boolean
 
         /// Keeps `scheme`.
         public func setColorScheme(scheme: PaneColorScheme) {

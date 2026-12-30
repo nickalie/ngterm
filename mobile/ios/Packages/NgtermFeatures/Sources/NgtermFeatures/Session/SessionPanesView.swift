@@ -26,7 +26,13 @@ internal struct SessionPanesView: View {
             if isCompact {
                 onePane(spots)
             } else {
-                SplitLayout(spots: spots, layout: layout, focused: focused, isSplit: !isAlone) { spot in
+                SplitLayout(
+                    spots: spots,
+                    layout: layout,
+                    focused: focused,
+                    look: actions.look,
+                    isSplit: !isAlone
+                ) { spot in
                     slot(spot, swipes: false)
                 }
             }
@@ -52,6 +58,7 @@ internal struct SessionPanesView: View {
         return ZStack {
             slot(shown, swipes: spots.count > 1)
                 .padding(.horizontal, Spacing.xSmall)
+                .background(actions.look.ground(of: shown), ignoresSafeAreaEdges: [])
                 .id(shown.id)
                 .transition(reduceMotion ? .identity : .push(from: edge))
         }

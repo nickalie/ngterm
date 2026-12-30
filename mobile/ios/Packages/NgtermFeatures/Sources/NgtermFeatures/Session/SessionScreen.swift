@@ -54,7 +54,7 @@ public struct SessionScreen: View {
                 session: session,
                 focused: focused,
                 isCompact: sizeClass != .regular,
-                look: TerminalLook(graph.settings.settings, isDark: colorScheme == .dark),
+                look: TerminalLook(graph.settings.settings, isDark: colorScheme == .dark, host: session.live.look),
                 actions: actions
             )
 

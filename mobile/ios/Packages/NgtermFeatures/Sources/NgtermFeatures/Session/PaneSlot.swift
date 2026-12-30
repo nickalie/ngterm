@@ -54,7 +54,7 @@ internal struct PaneSlot: View {
         GeometryReader { geometry in
             let size = geometry.size
             ZStack {
-                Color(uiColor: actions.look.palette.background.uiColor)
+                actions.look.ground
                     .accessibilityHidden(true)
                 if let shown = spot.shown {
                     // one terminal in both views, so the chat view's coming finds the keyboard handed over to it
@@ -66,7 +66,7 @@ internal struct PaneSlot: View {
                         .accessibilityHidden(isChat || cover != nil)
                         .overlay {
                             if let cover {
-                                cover
+                                grounded(cover)
                             }
                         }
                     if isChat {
@@ -75,14 +75,12 @@ internal struct PaneSlot: View {
                     }
                 }
                 if spot.shown == nil, let veil = veil(size: size) {
-                    veil
+                    grounded(veil)
                 } else if spot.shown == nil, spot.isChatView {
                     ChatLoading(machine: actions.machine)
                         .background(ChatGrounds.chat)
                 }
-                if let notice {
-                    PaneNoticePanel(kind: notice, onRetry: retryNow, onClose: actions.model.detach)
-                }
+                noticePanel
             }
             .task(id: showKey(size: size)) {
                 if spot.shown == nil, spot.failure == nil, let grid = grid(fitting: size) {
@@ -112,6 +110,17 @@ internal struct PaneSlot: View {
                 select(paneId)
             }
         )
+    }
+
+    @ViewBuilder private var noticePanel: some View {
+        if let notice {
+            PaneNoticePanel(
+                kind: notice,
+                ground: actions.look.ground,
+                onRetry: retryNow,
+                onClose: actions.model.detach
+            )
+        }
     }
 
     // the panel along the pane's bottom: reconnecting with its reason, or its session ended
@@ -168,11 +177,23 @@ internal struct PaneSlot: View {
         .onSwipe(isChat ? nil : actions.swipe)
         .onSessionLink(opensLink)
         .readsAloud(!isChat && isFocused && spot.cover?.veils != true)
+        .takesInput(!isChat && spot.cover == nil)
         .id(spot.ref)
     }
 
     private func retryNow() {
         actions.model.retryNow(spot)
+    }
+
+    // a veil over the terminal, the app's ground under it where the terminal's is no ground for the veil's text
+    private func grounded(_ veil: Cover) -> some View {
+        veil.background {
+            if actions.look.isApart {
+                Color(uiColor: .systemBackground)
+                    .opacity(PaneCovers.apartGround)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private func veil(size: CGSize) -> Cover? {
