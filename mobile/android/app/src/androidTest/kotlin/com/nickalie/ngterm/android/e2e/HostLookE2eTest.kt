@@ -28,18 +28,23 @@ class HostLookE2eTest {
         with(driver) {
             openANewSession(session)
             // no look yet: the app's own, in the light appearance
-            run(ASKS + "ground own $APP_GROUND\nscheme side\n")
+            run(ASKS + "ground own $APP_GROUND\nscheme side '$LIGHT'\n")
             awaitTerminal("own=]11;rgb:$APP_GROUND")
             awaitTerminal("side=$LIGHT")
 
-            run(ASKS + "echo written before\ne2e-look dark\nground host $DARK_GROUND\nscheme hosts\n")
+            run(ASKS + "echo written before\ne2e-look dark\nground host $DARK_GROUND\nscheme hosts '$DARK'\n")
             awaitTerminal("host=]11;rgb:$DARK_GROUND")
             awaitTerminal("hosts=$DARK")
             // the change keeps the screen
             awaitTerminal("written before")
             screenshot("host-look-dark")
 
-            run(ASKS + "printf '\\033]11;#102030\\033\\\\'\ne2e-look light\nsleep 3\nground program $PROGRAM_GROUND\n")
+            // the program's own ground hides the light look's, so its side says that it is there
+            run(
+                ASKS + "printf '\\033]11;#102030\\033\\\\'\ne2e-look light\n" +
+                    "scheme now '$LIGHT'\nground program $PROGRAM_GROUND\n",
+            )
+            awaitTerminal("now=$LIGHT")
             awaitTerminal("program=]11;rgb:$PROGRAM_GROUND")
             awaitGround(PROGRAM_PIXEL)
             run("printf '\\033]111\\033\\\\'\n")
@@ -64,7 +69,7 @@ class HostLookE2eTest {
 
         /**
          * Shell functions: `ground NAME COLOR` prints the terminal's ground as NAME once it is COLOR, or as it is after
-         * ten seconds, and `scheme NAME` prints its light or dark.
+         * ten seconds, and `scheme NAME REPORT` its light or dark in the same way.
          */
         val ASKS =
             """
@@ -74,18 +79,16 @@ class HostLookE2eTest {
               r=@(dd bs=1 count="@2" 2>/dev/null | tr -d '\033\\')
               stty sane
             }
-            ground() {
+            await() {
               for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-                ask '\033]11;?\033\\' 25
-                [ "@r" = "]11;rgb:@2" ] && break
+                ask "@3" "@4"
+                [ "@r" = "@2" ] && break
                 sleep 0.5
               done
               printf '%s=%s\n' "@1" "@r"
             }
-            scheme() {
-              ask '\033[?996n' 9
-              printf '%s=%s\n' "@1" "@r"
-            }
+            ground() { await "@1" "]11;rgb:@2" '\033]11;?\033\\' 25; }
+            scheme() { await "@1" "@2" '\033[?996n' 9; }
 
             """.trimIndent().replace('@', '$')
     }
