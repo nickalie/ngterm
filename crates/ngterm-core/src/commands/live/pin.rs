@@ -2,11 +2,11 @@
 //! frontmost window can change in the wait, so `active`, a role and a prefix become ids before it. Here are the commands
 //! that run again after the wait; `session.type`, `live.kill` and `msg.*` find their panes themselves.
 
-use ngterm_proto::command::{SessionCmd, SurfaceCmd};
+use ngterm_proto::command::{AgentCmd, SessionCmd, SurfaceCmd};
 use ngterm_proto::{Command, Request};
 
 use crate::Core;
-use crate::commands::{args_of, parse_surface_pane, surface_target};
+use crate::commands::{agent, args_of, parse_surface_pane, surface_target};
 use crate::model::{PaneAddress, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::resolve::{Resolver, SessionTarget};
@@ -28,28 +28,30 @@ pub(super) fn pinned(core: &Core, request: &Request) -> Request {
     pinned
 }
 
-/// The session and the pane id that `request` names, or those its command takes by default.
+/// The session and the pane id that `request` names, or those its command takes by default, by the rule of that command.
 fn named_pane(core: &Core, request: &Request) -> Option<(SessionTarget, String)> {
-    let args = args_of(request);
-    let (target, role) = if request.cmd == Command::Surface(SurfaceCmd::Cursor) {
-        let (target, pane) = surface_target::cursor_pane(core, request)?;
-        (target, Some(pane))
-    } else {
-        let resolver = Resolver::new(core.library());
-        let target = resolver.session(request.target.as_deref(), args.window.as_deref());
-        (target.ok()?, parse_surface_pane(args.pane.as_deref()).ok()?)
+    let session_of = |target: SessionTarget| core.library().store(target.window)?.session(target.session);
+    let (target, pane) = match request.cmd {
+        Command::Agent(AgentCmd::Get) => return agent::named_pane(core, request),
+        Command::Surface(SurfaceCmd::Cursor) => surface_target::cursor_pane(core, request)?,
+        _ => {
+            let args = args_of(request);
+            let resolver = Resolver::new(core.library());
+            let target = resolver
+                .session(request.target.as_deref(), args.window.as_deref())
+                .ok()?;
+            let session = session_of(target)?;
+            let role = parse_surface_pane(args.pane.as_deref()).ok()?;
+            let pane = match session.pane_address(args.pane_id.as_deref(), role) {
+                PaneAddress::Pane(Some(pane)) => pane,
+                PaneAddress::Pane(None) if request.cmd == Command::Session(SessionCmd::Text) => {
+                    session.on_screen_pane()
+                }
+                PaneAddress::Pane(None) => StatusPane::Left,
+                PaneAddress::UnknownToken(_) => return None,
+            };
+            (target, pane)
+        }
     };
-    let session = core.library().store(target.window)?.session(target.session)?;
-    let pane_id = args.pane_id.as_deref();
-    let pane = match session.pane_address(pane_id, role) {
-        PaneAddress::Pane(Some(pane)) => pane,
-        PaneAddress::Pane(None) if request.cmd == Command::Session(SessionCmd::Text) => session.on_screen_pane(),
-        PaneAddress::Pane(None) => StatusPane::Left,
-        PaneAddress::UnknownToken(_) => return None,
-    };
-    // `agent.get` takes a right pane with no split for the main pane
-    let pane = session
-        .pane_id_of(pane)
-        .or_else(|| session.pane_id_of(StatusPane::Left));
-    Some((target, pane?))
+    Some((target, session_of(target)?.pane_id_of(pane)?))
 }

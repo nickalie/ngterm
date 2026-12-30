@@ -39,6 +39,8 @@ pub(super) struct HeldListHost {
     entered: mpsc::Sender<()>,
     answers: Mutex<mpsc::Receiver<Listed>>,
     listing: AtomicBool,
+    /// The next listing off the main loop panics.
+    panics: AtomicBool,
 }
 
 impl SessionHost for HeldListHost {
@@ -53,6 +55,10 @@ impl SessionHost for HeldListHost {
         }
         assert!(!self.listing.swap(true, Ordering::Relaxed), "two listings at a time");
         self.entered.send(()).unwrap();
+        if self.panics.swap(false, Ordering::Relaxed) {
+            self.listing.store(false, Ordering::Relaxed);
+            panic!("the test asked for this panic");
+        }
         let answer = self.answers.lock().unwrap().recv_timeout(HANG).unwrap();
         self.listing.store(false, Ordering::Relaxed);
         answer
@@ -126,6 +132,7 @@ pub(super) fn stall(live: &mut Live) -> Stall {
         entered,
         answers: Mutex::new(answered),
         listing: AtomicBool::new(false),
+        panics: AtomicBool::new(false),
     });
     let resources = live.resources.path().to_owned();
     install(live.core(), &host, &resources, RestoreMode::Live);
@@ -419,6 +426,38 @@ fn a_read_of_the_active_agent_that_waits_answers_for_the_session_that_was_active
     assert_eq!(response.result.unwrap()["agent"]["agent"], json!("claude"));
 }
 
+/// The rule of `agent.get` for a pane: an identity in any case, and the role beside an id that no record can have.
+#[test]
+fn a_read_of_an_agent_that_waits_finds_its_pane_as_one_that_does_not_wait() {
+    let mut live = super::remote_agent::live_agent();
+    let (session, split) = (live.session, live.split());
+    super::remote_agent::report(
+        &mut live,
+        split,
+        "right",
+        "SessionStart",
+        "codex",
+        (super::remote_agent::CODEX_C, "cccc"),
+    );
+    let scratch = Uuid::from_u128(7);
+    let found = live.fixture.store_mut().unwrap().session_mut(session).unwrap();
+    found.live_scratch_identity = Some(scratch);
+    let stall = stall(&mut live);
+    for (pane_id, pane) in [(wire(scratch), "right"), (wire(split).to_lowercase(), "left")] {
+        live.core().live.leaders = std::cell::RefCell::default();
+        let get = request(Command::Agent(AgentCmd::Get), Some(session), |a| {
+            (a.pane_id, a.pane) = (Some(pane_id.clone()), Some(pane.to_owned()));
+        });
+        let waits = live.core().begin(&get);
+        stall.started();
+        stall.answer(Ok(vec![record(split, 1, 200)]));
+        let response = finish(live.core(), waits);
+        assert!(response.ok, "{pane_id}: {response:?}");
+        assert_eq!(response.result.unwrap()["agent"]["agent"], json!("codex"), "{pane_id}");
+    }
+    assert_eq!(stall.held_the_loop(), 0);
+}
+
 #[test]
 fn a_tree_that_waits_shows_the_window_that_was_in_front() {
     for closes in [false, true] {
@@ -514,6 +553,35 @@ fn mail_that_waits_goes_to_the_pane_it_named_and_a_rejection_keeps_the_address()
         assert_eq!(live.core().library.messages.pending(split), usize::from(runs));
         let left = live.left;
         assert_eq!(live.core().library.messages.pending(left), 0);
+    }
+}
+
+/// `active:right` names no pane when it comes: the selected session has no split, or no session is selected. The session
+/// that is selected in the wait has a right pane.
+#[test]
+fn mail_that_waits_does_not_go_to_a_session_that_was_selected_later() {
+    for selected in [true, false] {
+        let mut live = live();
+        let (session, left) = (live.session, live.left);
+        live.probe.set_realized(false);
+        let (other, _) = open_live_session(&mut live);
+        live.session = other;
+        let elsewhere = live.split();
+        let store = live.fixture.store_mut().unwrap();
+        store.select_session(selected.then_some(session));
+        assert_eq!(store.selected_session_id(), selected.then_some(session));
+        let stall = stall(&mut live);
+        let send = live.core().begin(&request(Command::Msg(MsgCmd::Send), None, |a| {
+            a.body = Some("hello".to_owned());
+            a.recipients = Some(vec!["active:right".to_owned(), format!("{}:left", wire(session))]);
+        }));
+        stall.started();
+        live.fixture.store_mut().unwrap().select_session(Some(other));
+        stall.answer(Ok(vec![record(left, 0, 100), record(elsewhere, 1, 200)]));
+        let result = finish(live.core(), send).result.unwrap();
+        assert_eq!(result["rejected"][0]["address"], json!("active:right"), "{result}");
+        let pending = |live: &mut Live, pane| live.core().library.messages.pending(pane);
+        assert_eq!((pending(&mut live, left), pending(&mut live, elsewhere)), (1, 0));
     }
 }
 
@@ -754,6 +822,22 @@ fn a_listing_that_times_out_gives_each_command_its_own_error() {
     assert_eq!(node["id"], json!(wire(session)));
     assert!(node.get("liveAttribution").is_none(), "{node}");
     assert_eq!(stall.held_the_loop(), 0);
+}
+
+/// A listing that panics ends as one that failed, and the next request starts a new one.
+#[test]
+fn a_listing_that_panics_does_not_stop_the_next_one() {
+    let mut live = live();
+    let stall = stall(&mut live);
+    stall.host.panics.store(true, Ordering::Relaxed);
+    let waits = live.core().begin(&list_request());
+    stall.started();
+    let refused = failure("could not read the live session list");
+    assert_eq!(finish(live.core(), waits), refused);
+    let waits = live.core().begin(&list_request());
+    stall.started();
+    stall.answer(Ok(vec![record(live.left, 1, 100)]));
+    assert!(row_of(&finish(live.core(), waits), live.left).is_some());
 }
 
 /// The listing off the main loop only finds the candidates: the prune lists again directly before it kills.
