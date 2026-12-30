@@ -789,7 +789,8 @@ impl AttachWriter {
         self.send(&AttachClientMessage::Metadata(metadata))
     }
 
-    /// The client applied its config: replace its reply facts and request the mode 2031 report as reply owner.
+    /// The client applied its config, or its outer terminal has new colours: replace its reply facts and request the
+    /// mode 2031 report as reply owner.
     ///
     /// # Errors
     ///
