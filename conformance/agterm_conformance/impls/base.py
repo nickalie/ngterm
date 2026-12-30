@@ -258,6 +258,8 @@ CAPABILITIES: Mapping[str, str] = {
     "sidebar-min-width": "`sidebar.width` narrows the sidebar down to the 160-point floor and reads that back",
     "settings-tabs-fit": "each Settings tab fits its window, so the wheel scrolls none (upstream's settings rules)",
     "settings-help-on-label": "the hover help of a setting can be on its label alone, not on its control",
+    "tab-reaches-every-control": "Tab moves the keyboard through every control of the Settings popup; macOS lets it "
+    "reach the text fields alone until the user turns on \"Keyboard navigation\" in System Settings",
     "open-menu-takes-the-click": "an open menu is modal: a click beside it only closes it, so a test closes it "
     "before the next click or menu command",
     "hidden-split-holds-focus": "`session.focus` on a hidden split reads back as `splitFocused`; upstream's shown "

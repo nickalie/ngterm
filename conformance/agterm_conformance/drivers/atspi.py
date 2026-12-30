@@ -536,6 +536,9 @@ class AtspiDriver(Driver):
         if not self._read(element.handle.grab_focus):
             raise DriverError(f'atspi cannot focus {element}')
 
+    def _has_focus(self, element):
+        return self._read(lambda: element.handle.get_state_set().contains(self.atspi.StateType.FOCUSED))
+
     def _hover(self, element):
         self.move(element)
 
