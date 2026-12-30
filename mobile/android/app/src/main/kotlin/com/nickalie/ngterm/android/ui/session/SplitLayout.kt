@@ -174,7 +174,7 @@ fun PaneSlot(
                 Box(Modifier.fillMaxSize().paneKeys(actions.keyboard, focusRequester))
             }
         }
-        SlotCover(spot, cover, grid, actions)
+        SlotCover(spot, focused, cover, grid, actions)
     }
 }
 
@@ -182,13 +182,14 @@ fun PaneSlot(
 @Composable
 private fun SlotCover(
     spot: PaneSpot,
+    focused: Boolean,
     cover: PaneCover?,
     grid: PaneSize?,
     actions: PaneActions,
 ) {
     val pane = spot.ref
     if (spot.page != null) {
-        PageCover(spot.page, actions.pages)
+        PageCover(spot.page, actions.pages, selected = focused)
         return
     }
     if (cover == null) return
