@@ -427,8 +427,6 @@ struct PhonesPart {
     before_dialog: Option<FocusHandle>,
     /// The scroll position of the dialog's content.
     dialog_scroll: ScrollHandle,
-    /// Return went down on the dialog itself, whose release closes it.
-    return_down: Rc<Cell<bool>>,
 }
 
 impl SettingsView {
@@ -554,7 +552,6 @@ impl SettingsView {
             dialog_shown: false,
             before_dialog: None,
             dialog_scroll: ScrollHandle::new(),
-            return_down: Rc::default(),
         }
     }
 

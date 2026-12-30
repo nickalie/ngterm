@@ -2,7 +2,6 @@ use gpui_kit::TestAppContext;
 use ngterm_core::persist::AppSettings;
 
 use super::*;
-use crate::settings::keyboard::tests::press;
 use crate::settings::phones::tests::{Host, pass, phones};
 use crate::settings::tests::{bounds, click};
 
@@ -102,12 +101,12 @@ fn return_closes_the_dialog_once_the_phone_is_added(cx: &mut TestAppContext) {
     let (h, cx) = host.page(cx, AppSettings::default());
     click(cx, "settings-phones-add");
     cx.run_until_parked();
-    press(cx, "enter");
+    cx.simulate_keystrokes("enter");
     assert!(phones(&h, cx).read_with(cx, |phones, _| phones.adding().is_some()));
 
     host.scan("A phone with a very long name that takes more than one line of the dialog");
     pass(cx, std::time::Duration::from_secs(1));
     bounds(cx, "settings-phones-added");
-    press(cx, "enter");
+    cx.simulate_keystrokes("enter");
     assert!(phones(&h, cx).read_with(cx, |phones, _| phones.adding().is_none()));
 }

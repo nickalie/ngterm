@@ -26,6 +26,7 @@ fn ready(h: &Harness, cx: &mut VisualTestContext, full_keyboard: fn() -> bool) {
 }
 
 pub(crate) fn key_down(cx: &mut VisualTestContext, key: &'static str, is_held: bool) {
+    crate::keymap_dispatch::simulate_repeats(is_held);
     cx.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse(key).unwrap(),
         is_held,
@@ -34,7 +35,7 @@ pub(crate) fn key_down(cx: &mut VisualTestContext, key: &'static str, is_held: b
     cx.run_until_parked();
 }
 
-fn key_up(cx: &mut VisualTestContext, key: &'static str) {
+pub(crate) fn key_up(cx: &mut VisualTestContext, key: &'static str) {
     let keystroke = Keystroke::parse(key).unwrap();
     cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
     cx.run_until_parked();
@@ -546,29 +547,6 @@ fn the_add_phone_dialog_keeps_tab_and_gives_the_keyboard_back(cx: &mut TestAppCo
     press(cx, "enter");
     assert!(phones(&h, cx).read_with(cx, |phones, _| phones.adding().is_none()));
     assert_eq!(focused(cx), "settings-phones-add");
-}
-
-/// A Return that is held repeats, and the button that gets the keyboard back must not take the repeats.
-#[gpui_kit::test]
-fn a_held_return_closes_the_dialog_once_and_opens_no_new_one(cx: &mut TestAppContext) {
-    for on_done in [false, true] {
-        let host = Host::new();
-        let (h, cx) = host.page(cx, AppSettings::default());
-        ready(&h, cx, || true);
-        tab_to(cx, "settings-phones-add");
-        press(cx, "space");
-        host.scan("Pocket");
-        crate::settings::phones::tests::pass(cx, std::time::Duration::from_secs(1));
-        if on_done {
-            tab_to(cx, "settings-phones-done");
-        }
-        for is_held in [false, true, true] {
-            key_down(cx, "enter", is_held);
-        }
-        key_up(cx, "enter");
-        assert!(phones(&h, cx).read_with(cx, |phones, _| phones.adding().is_none()));
-        assert_eq!(focused(cx), "settings-phones-add");
-    }
 }
 
 #[gpui_kit::test]

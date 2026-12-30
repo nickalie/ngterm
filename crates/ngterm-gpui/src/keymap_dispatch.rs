@@ -115,6 +115,9 @@ struct Router {
     /// What fired, in order, for the unit tests.
     #[cfg(test)]
     fired: Vec<Fired>,
+    /// The next presses are autorepeats: a simulated key has no native record that says so.
+    #[cfg(test)]
+    repeating: bool,
     /// The key the monitor is handling, under the identity it holds that key by: what a key dispatched for a web view
     /// lets go of ([`release_dispatched`]).
     pressed: Option<u32>,
@@ -499,6 +502,20 @@ pub(crate) fn take_fired() -> Vec<Fired> {
     ROUTER.with_borrow_mut(|router| std::mem::take(&mut router.fired))
 }
 
+/// Whether the keys simulated from now on are autorepeats (tests).
+#[cfg(test)]
+pub(crate) fn simulate_repeats(repeating: bool) {
+    ROUTER.with_borrow_mut(|router| router.repeating = repeating);
+}
+
+#[cfg(test)]
+fn simulated_repeat(mut stroke: KeyStroke) -> KeyStroke {
+    if ROUTER.with_borrow(|router| router.repeating) {
+        stroke.action = KeyAction::Repeat;
+    }
+    stroke
+}
+
 /// Loads a keymap into the router directly, with no core and no poster (tests).
 #[cfg(test)]
 pub(crate) fn load_keymap(keymap: &ngterm_core::keymap::Keymap) {
@@ -598,6 +615,8 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     }
     let source = input::current_source(&event.keystroke);
     let stroke = KeyStroke::new(&event.keystroke, &source, false);
+    #[cfg(test)]
+    let stroke = simulated_repeat(stroke);
     #[cfg(all(feature = "html", any(windows, target_os = "macos")))]
     let stroke = ROUTER.with_borrow_mut(|router| router.dispatched_stroke(stroke));
     // a stopped key the keymap took ([`dispatch_stopped_key`]) went down while the page had the keyboard, also a
@@ -618,7 +637,7 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         return;
     }
     if !replay && keeps_keys(event) {
-        ROUTER.with_borrow_mut(Router::reset_if_live);
+        ROUTER.with_borrow_mut(|router| router.leave(&stroke));
         return;
     }
     let file_list_key = !replay && file_list_takes(&stroke, window, cx);
@@ -1167,6 +1186,16 @@ impl Router {
             .get(chord)
             .copied()
             .or_else(|| input::shifted_symbol_chord(stroke, chord).and_then(|symbol| self.menu.get(&symbol).copied()))
+    }
+
+    /// A press that a field, a dialog or the Settings popup keeps. A fresh one ends the ownership that an earlier press
+    /// of its key left: its release is for what keeps it, which can act on it.
+    fn leave(&mut self, stroke: &KeyStroke) {
+        if stroke.action != KeyAction::Repeat {
+            self.consumed.remove(&stroke.identity);
+            self.released.remove(&stroke.identity);
+        }
+        self.reset_if_live();
     }
 
     /// A press taken outside the keymap (the window's own keys): its autorepeats and release stay off the terminal.
