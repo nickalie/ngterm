@@ -18,11 +18,13 @@ import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The compose sheet (src/test/screenshots/terminal): two lines ready to insert, light and dark and at font scale 2, and
- * a draft that waits for its paused pane. Robolectric's default window: under a phone's qualifiers its layout of a text
+ * a draft that waits for its paused pane, and a phone on its side. The window is
+ * Robolectric's own but tall enough for the whole sheet: under a phone's qualifiers its layout of a text
  * field in a dialog never settles.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "h500dp")
 class ComposeScreenshotTest {
     @get:Rule
     val compose = createComposeRule()
@@ -49,7 +51,7 @@ class ComposeScreenshotTest {
     fun composeLight() = capture("compose_light")
 
     @Test
-    @Config(qualifiers = "night")
+    @Config(qualifiers = "+night")
     fun composeDark() = capture("compose_dark")
 
     @Test
@@ -57,6 +59,14 @@ class ComposeScreenshotTest {
         RuntimeEnvironment.setFontScale(2f)
         capture("compose_font2")
     }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
+    fun composeLandscape() = capture("compose_landscape")
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land-night")
+    fun composeLandscapeDark() = capture("compose_landscape_dark")
 
     @Test
     fun composePaused() = capture("compose_paused", paused = true)

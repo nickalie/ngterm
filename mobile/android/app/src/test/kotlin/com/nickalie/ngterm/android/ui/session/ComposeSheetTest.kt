@@ -24,9 +24,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Compose text over an open session, to the pane it was written for. */
 @RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "h500dp")
 class ComposeSheetTest : SessionViewFixture() {
     private val pastes get() = panes.getValue("P1").inputs.filterIsInstance<FakeInput.Paste>()
     private val keys get() = panes.getValue("P1").inputs.filterIsInstance<FakeInput.Key>()

@@ -2,6 +2,7 @@ package com.nickalie.ngterm.android.ui.terminal
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -16,11 +17,13 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -28,8 +31,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.window.core.layout.WindowSizeClass
 import com.nickalie.ngterm.android.R
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.core.ffi.PaneRef
@@ -77,44 +82,105 @@ private fun ComposeForm(
     val sending = remember(drafts, pane) { ComposeInsert(drafts, pane) }
     val block = ComposeBlock.of(pane, shown, takes = terminal != null)
     val insert = { allowUnsafe: Boolean -> if (sending.insert(terminal, block, allowUnsafe)) onInsert() }
-    Column(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.xl)
-                .padding(bottom = spacing.lg),
-        verticalArrangement = Arrangement.spacedBy(spacing.lg),
-    ) {
-        Text(
-            text = stringResource(R.string.compose_title, session),
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.semantics { heading() },
-        )
-        Editor(
+    val content =
+        ComposeContent(
+            title = stringResource(R.string.compose_title, session),
             text = text,
             onText = sending::write,
-        )
-        (block ?: sending.refusal)?.let {
-            Text(
-                text = stringResource(it.words),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        }
-        Choices(
+            note = (block ?: sending.refusal)?.let { stringResource(it.words) },
             ready = text.isNotEmpty() && block == null,
             onInsert = { insert(false) },
             onCancel = { drafts.drop(pane) },
         )
-    }
+    val room =
+        modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = spacing.xl)
+            .padding(bottom = spacing.lg)
+    // by the window, not by the room over the keyboard: another layout while it opens would take its focus
+    if (isShortWindow()) ShortForm(content, room) else TallForm(content, room)
     if (sending.confirming) {
         PasteConfirmDialog(text = text, onPaste = { insert(true) }, onDismiss = sending::refuse)
     }
+}
+
+private class ComposeContent(
+    val title: String,
+    val text: String,
+    val onText: (String) -> Unit,
+    val note: String?,
+    val ready: Boolean,
+    val onInsert: () -> Unit,
+    val onCancel: () -> Unit,
+)
+
+@Composable
+private fun isShortWindow(): Boolean =
+    !currentWindowAdaptiveInfoV2()
+        .windowSizeClass
+        .isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
+
+// the buttons stay under what scrolls, so a large font or a keyboard hides neither
+@Composable
+private fun TallForm(
+    content: ComposeContent,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = NgtermTheme.spacing
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(spacing.lg)) {
+        Column(
+            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(spacing.lg),
+        ) {
+            Text(
+                text = content.title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+            Editor(content.text, content.onText, minLines = EDITOR_MIN_LINES)
+            content.note?.let { Note(it) }
+        }
+        Choices(ready = content.ready, onInsert = content.onInsert, onCancel = content.onCancel)
+    }
+}
+
+// a phone on its side: the keyboard leaves about two rows, so the buttons stand beside the text and the title goes
+@Composable
+private fun ShortForm(
+    content: ComposeContent,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = NgtermTheme.spacing
+    Column(
+        modifier = modifier.semantics { paneTitle = content.title },
+        verticalArrangement = Arrangement.spacedBy(spacing.sm),
+    ) {
+        Row(
+            modifier = Modifier.weight(1f, fill = false),
+            horizontalArrangement = Arrangement.spacedBy(spacing.sm),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Editor(content.text, content.onText, minLines = 1, modifier = Modifier.weight(1f))
+            TextButton(onClick = content.onCancel) { Text(stringResource(R.string.action_cancel)) }
+            Button(onClick = content.onInsert, enabled = content.ready) {
+                Text(stringResource(R.string.compose_insert))
+            }
+        }
+        content.note?.let { Note(it) }
+    }
+}
+
+@Composable
+private fun Note(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 @Composable
@@ -139,6 +205,8 @@ private fun Choices(
 private fun Editor(
     text: String,
     onText: (String) -> Unit,
+    minLines: Int,
+    modifier: Modifier = Modifier,
 ) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) {
@@ -152,9 +220,9 @@ private fun Editor(
         textStyle = NgtermTheme.mono.medium,
         keyboardOptions =
             KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
-        minLines = EDITOR_MIN_LINES,
+        minLines = minLines,
         maxLines = EDITOR_MAX_LINES,
-        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        modifier = modifier.fillMaxWidth().focusRequester(focus),
     )
 }
 
