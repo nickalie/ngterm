@@ -1020,6 +1020,7 @@ fn connected<T: Transport>(state: &Rc<State<T>>, machine: Machine, connection: T
     let events = state.panes.borrow_mut().machine_up(&id, &connection);
     state.panes_reported(events);
     state.chats.borrow_mut().machine_up(&id, &connection);
+    pages::machine_up(state, &id);
     catalogs::start(state, &id);
 }
 

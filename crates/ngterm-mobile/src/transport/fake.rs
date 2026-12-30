@@ -280,6 +280,15 @@ impl FakeTransport {
         }
     }
 
+    /// Loses the newest connection of `machine_id` alone, as [`FakeTransport::drop_connections`] loses them all.
+    pub fn drop_newest_connection(&self, machine_id: &str) {
+        let mut state = self.lock();
+        let own = state.links.iter().filter(|(_, link)| link.machine_id == machine_id);
+        if let Some(newest) = own.map(|(id, _)| *id).max() {
+            state.end_link(newest, CONNECTION_LOST);
+        }
+    }
+
     /// Answers the pairing logins to come with `answers` in turn: the host key verified, or why the login fails.
     pub fn answer_logins(&self, answers: impl IntoIterator<Item = Result<String, LoginError>>) {
         self.lock().login_answers.extend(answers);
