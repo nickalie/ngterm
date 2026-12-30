@@ -147,6 +147,15 @@ impl Origin {
         }
     }
 
+    /// Hands over `page`, whose forward the phone's key does not permit; the renewal of the key that this starts.
+    async fn renews_for(&mut self, page: PresentationPage) -> Opened {
+        self.actor.transport.hold_key("key", &key_line());
+        let prohibited = TransportError::Prohibited("no".to_owned());
+        self.actor.transport.fail_forwards([prohibited]);
+        self.say(Body::PageRequest(page)).await;
+        wait_for(|| self.actor.transport.take_opened().pop()).await
+    }
+
     pub(super) fn ask(&self, ask: PageAsk) {
         self.actor.post(Command::Page(ask));
     }
@@ -578,15 +587,11 @@ async fn the_app_that_leaves_a_session_leaves_its_pages_open_on_the_machine() {
         for kinds in ORIGINS {
             let mut origin = Origin::speaking(true, kinds).await;
             origin.open(page(1, url("https://example.com/"))).await;
-            origin.actor.transport.hold_key("key", &key_line());
-            let prohibited = TransportError::Prohibited("no".to_owned());
-            origin.actor.transport.fail_forwards([prohibited]);
             let waits = PresentationPage {
                 pane: Some(PresentationPane::Identity(Uuid::from_u128(PANE))),
                 ..page(2, url("http://localhost:5177/"))
             };
-            origin.say(Body::PageRequest(waits)).await;
-            let upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
+            let upgrade = origin.renews_for(waits).await;
             origin.actor.post(Command::DetachSession {
                 machine_id: "m1".to_owned(),
                 session_id: SESSION.to_owned(),
@@ -758,14 +763,9 @@ async fn a_key_that_forbids_the_forward_is_renewed_once() {
 async fn a_page_goes_with_the_connection_made_for_its_forward() {
     paused(async {
         let mut origin = Origin::start(true).await;
-        origin.actor.transport.hold_key("key", &key_line());
-        let prohibited = TransportError::Prohibited("no".to_owned());
+        let upgrade = origin.renews_for(page(1, url("http://localhost:5178/"))).await;
         let no_server = TransportError::Rejected("no server there yet".to_owned());
-        origin.actor.transport.fail_forwards([prohibited, no_server]);
-        origin
-            .say(Body::PageRequest(page(1, url("http://localhost:5178/"))))
-            .await;
-        let upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
+        origin.actor.transport.fail_forwards([no_server]);
         origin.say(asks(1, PageAction::Hide)).await;
         exit(upgrade.peer, Some(0)).await;
         let (_, _, commands) = wait_for(|| opened_page(&origin)).await;
@@ -790,13 +790,7 @@ async fn a_page_goes_with_the_connection_made_for_its_forward() {
 async fn a_machine_that_does_not_renew_the_key_gets_its_page_back_with_the_reason() {
     paused(async {
         let mut origin = Origin::start(true).await;
-        origin.actor.transport.hold_key("key", &key_line());
-        let prohibited = TransportError::Prohibited("no".to_owned());
-        origin.actor.transport.fail_forwards([prohibited]);
-        origin
-            .say(Body::PageRequest(page(1, url("http://localhost:5175/"))))
-            .await;
-        let upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
+        let upgrade = origin.renews_for(page(1, url("http://localhost:5175/"))).await;
         let said = b"Error: this key is not a paired phone's\n".to_vec();
         assert!(upgrade.peer.stderr(said).await);
         exit(upgrade.peer, Some(1)).await;
@@ -818,15 +812,7 @@ async fn a_machine_that_does_not_renew_the_key_gets_its_page_back_with_the_reaso
 async fn a_page_taken_back_before_its_forward_is_up_never_opens() {
     paused(async {
         let mut origin = Origin::start(true).await;
-        origin.actor.transport.hold_key("key", &key_line());
-        origin
-            .actor
-            .transport
-            .fail_forwards([TransportError::Prohibited("no".to_owned())]);
-        origin
-            .say(Body::PageRequest(page(1, url("http://localhost:5176/"))))
-            .await;
-        let _upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
+        let _upgrade = origin.renews_for(page(1, url("http://localhost:5176/"))).await;
         origin
             .say(Body::PageClose(PresentationPageChange::page(page_id(1))))
             .await;
