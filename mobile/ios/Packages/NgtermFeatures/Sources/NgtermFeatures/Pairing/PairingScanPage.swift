@@ -3,10 +3,12 @@ import SwiftUI
 
 /// The camera's picture while it looks for a pairing code, with what is wrong with the last one it found under it.
 ///
-/// It scans on after a code that isn't ngterm's.
+/// It scans on after a code that isn't ngterm's. After one of agterm it also offers the machine form, as the core's
+/// note says to add the machine by its address.
 internal struct PairingScanPage<Picture: View>: View {
     internal let model: PairingModel
-    internal let isRefused: Bool
+    internal let refusal: PairingRefusal?
+    internal let onManual: @MainActor () -> Void
     @ViewBuilder internal let picture: () -> Picture
 
     internal var body: some View {
@@ -25,14 +27,18 @@ internal struct PairingScanPage<Picture: View>: View {
                 .accessibilityLabel(String(localized: "Camera picture"))
                 .accessibilityAddTraits(.isImage)
                 .accessibilityIdentifier("pairing-picture")
-            if isRefused {
-                PairingNotACode()
+            if let refusal {
+                PairingNotACode(refusal: refusal)
             }
             VStack(spacing: Spacing.small) {
                 WideButton(String(localized: "Paste the code")) {
                     model.paste()
                 }
                 .accessibilityIdentifier("pairing-paste")
+                if refusal?.note != nil {
+                    WideButton(String(localized: "Enter the details by hand"), action: onManual)
+                        .accessibilityIdentifier("pairing-by-hand")
+                }
                 WideButton(String(localized: "Stop scanning")) {
                     model.stopScanning()
                 }

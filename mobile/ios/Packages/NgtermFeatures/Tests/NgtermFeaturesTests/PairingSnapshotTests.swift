@@ -23,6 +23,15 @@ internal struct PairingSnapshotTests {
         .environment(\.isSceneCaptured, captured)
     }
 
+    // the scan's page with an icon in place of the camera's picture
+    private func scanPage(_ model: PairingModel, refusal: PairingRefusal) -> some View {
+        PairingScanPage(model: model, refusal: refusal, onManual: ScreenSnapshot.ignore) {
+            Image(systemName: "qrcode")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     private func ready() async throws -> PairingModel {
         _ = try await test.seedKey()
         return PairingModel(graph: test.graph)
@@ -78,12 +87,15 @@ internal struct PairingSnapshotTests {
     @Test("the camera's picture, after a code that isn't ngterm's", arguments: ScreenVariant.allCases)
     internal func scan(variant: ScreenVariant) async throws {
         defer { test.remove() }
-        let page = PairingScanPage(model: try await ready(), isRefused: true) {
-            Image(systemName: "qrcode")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
-        }
+        let page = scanPage(try await ready(), refusal: .notACode)
         ScreenSnapshot.check(NavigationStack { page }, named: "pairing-scan", variant: variant)
+    }
+
+    @Test("the camera's picture, after a code of agterm, with the machine form offered")
+    internal func scanOfAgterm() async throws {
+        defer { test.remove() }
+        let page = scanPage(try await ready(), refusal: PairingRefusal(note: TestPairing.agtermNote, number: 1))
+        ScreenSnapshot.check(NavigationStack { page }, named: "pairing-scan-agterm", variant: .light)
     }
 
     @Test("waiting for the machine")

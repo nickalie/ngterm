@@ -32,8 +32,8 @@ internal struct PairingView: View {
 
     @ViewBuilder private var page: some View {
         switch model.stage {
-        case .code(let isRefused) where model.camera == .scanning:
-            PairingScanPage(model: model, isRefused: isRefused) {
+        case .code(let refusal) where model.camera == .scanning:
+            PairingScanPage(model: model, refusal: refusal, onManual: onManual) {
                 CodeScanner { text in
                     model.take(text)
                 } onFailure: {
@@ -42,8 +42,8 @@ internal struct PairingView: View {
             }
             .modifier(cover)
 
-        case .code(let isRefused):
-            PairingCodePage(model: model, isRefused: isRefused, onManual: onManual)
+        case .code(let refusal):
+            PairingCodePage(model: model, refusal: refusal, onManual: onManual)
 
         case .running(_, _, .some(.hostKey(let machine, let fingerprint))):
             HostKeyPage(machine: machine, fingerprint: fingerprint, isListed: true) { trust in
