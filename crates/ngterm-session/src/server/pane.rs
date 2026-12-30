@@ -1730,12 +1730,13 @@ fn server_terminal(
 ) -> io::Result<vt::Terminal> {
     let mut terminal = vt::Terminal::bounded(size.cols, size.rows, KITTY_STORAGE_LIMIT).map_err(vt_error)?;
     terminal.set_continuation_limit(continuation_limit).map_err(vt_error)?;
+    snapshot::mark_default_cursor(&mut terminal).map_err(vt_error)?;
     configure(&mut terminal, size, outlet, facts, term)?;
     Ok(terminal)
 }
 
-/// The server's settings of a session's terminal of `size` ([`server_terminal`]) but its continuation tracking, on a
-/// new terminal or one an update handoff decoded.
+/// The server's settings of a session's terminal of `size` ([`server_terminal`]) but its continuation tracking and its
+/// default cursor, on a new terminal or one an update handoff decoded.
 fn configure(
     terminal: &mut vt::Terminal,
     size: GridSize,
@@ -1748,7 +1749,6 @@ fn configure(
         .set_kitty_image_storage_limit(KITTY_STORAGE_LIMIT)
         .map_err(vt_error)?;
     terminal.set_kitty_image_media(false, None, false).map_err(vt_error)?;
-    snapshot::mark_default_cursor(terminal).map_err(vt_error)?;
     if let Err(err) = terminal.set_terminfo_name(term.filter(|term| !term.is_empty())) {
         tracing::debug!(%err, ?term, "the session's TERM is no terminfo name; XTGETTCAP TN goes unanswered");
     }
