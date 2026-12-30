@@ -15,6 +15,12 @@ import com.nickalie.ngterm.core.ffi.MobileCoreInterface
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.NoHandle
+import com.nickalie.ngterm.core.ffi.PageException
+import com.nickalie.ngterm.core.ffi.PageFile
+import com.nickalie.ngterm.core.ffi.PageNavigation
+import com.nickalie.ngterm.core.ffi.PageReport
+import com.nickalie.ngterm.core.ffi.PageTarget
+import com.nickalie.ngterm.core.ffi.PageTheme
 import com.nickalie.ngterm.core.ffi.PairingOutcome
 import com.nickalie.ngterm.core.ffi.PairingRequest
 import com.nickalie.ngterm.core.ffi.PairingStep
@@ -91,7 +97,8 @@ data class FakeCall(
  *
  * - [pair] reports the machine's [pairingSteps] and ends as its [pairingOutcomes] says ([PairingOutcome.NotACode] for
  *   one with none), and [cancelPairing] cancels one held at its gate; [answerQuestion] takes one answer to a question
- *   that a session of [sessions] holds, and answers [QuestionOutcome.Ended] for any other.
+ *   that a session of [sessions] holds, and answers [QuestionOutcome.Ended] for any other;
+ * - it opens no page: a read or a request of one fails ([PAGE_NOT_SHOWN]) and each navigation is refused.
  *
  * [showPane] returns what [paneFactory] makes; the default is a `Pane(NoHandle)`, a placeholder whose methods must not
  * be called (they would reach the native library): a test that drives a pane subclasses it.
@@ -626,6 +633,67 @@ class FakeMobileCore(
     override fun suspend() = record("suspend")
 
     override fun resume() = record("resume")
+
+    override fun showPages(shows: Boolean) = record("showPages", shows)
+
+    override fun setPageTheme(theme: PageTheme) = record("setPageTheme", theme)
+
+    override fun openPageSession(
+        machineId: String,
+        sessionId: String,
+    ) = record("openPageSession", machineId, sessionId)
+
+    override fun closePageSession(
+        machineId: String,
+        sessionId: String,
+    ) = record("closePageSession", machineId, sessionId)
+
+    override fun closePage(pageId: String) = record("closePage", pageId)
+
+    override fun hidePage(
+        pageId: String,
+        hidden: Boolean,
+    ) = record("hidePage", pageId, hidden)
+
+    override fun reloadPage(pageId: String) = record("reloadPage", pageId)
+
+    override fun navigatePage(
+        pageId: String,
+        forward: Boolean,
+    ) = record("navigatePage", pageId, forward)
+
+    override fun searchPage(pageId: String) = record("searchPage", pageId)
+
+    override fun pageReport(
+        pageId: String,
+        report: PageReport,
+    ) = record("pageReport", pageId, report)
+
+    override suspend fun pageResource(
+        pageId: String,
+        address: String,
+    ): PageFile {
+        recordHeld("pageResource", pageId, address)
+        throw PageException.Refused(PAGE_NOT_SHOWN)
+    }
+
+    override suspend fun pageRequest(
+        pageId: String,
+        body: String,
+    ): String {
+        recordHeld("pageRequest", pageId, body)
+        throw PageException.Refused(PAGE_NOT_SHOWN)
+    }
+
+    override suspend fun pageNavigation(
+        pageId: String,
+        address: String,
+        target: PageTarget,
+        clicked: Boolean,
+    ): PageNavigation {
+        recordHeld("pageNavigation", pageId, address, target, clicked)
+        return PageNavigation.Refuse
+    }
 }
 
 /** The core's app-wide connect timeout until the app sets one, in seconds. */
@@ -633,6 +701,9 @@ const val DEFAULT_CONNECT_TIMEOUT_SECS: UInt = 10u
 
 /** The longest connect timeout the core takes, in seconds. */
 const val MAX_CONNECT_TIMEOUT_SECS: UInt = 300u
+
+/** The core's reason for a read or a request of a page that is not open (ngterm-core replica_page.rs's `NOT_SHOWN`). */
+const val PAGE_NOT_SHOWN = "page not shown"
 
 /** The core's reason for a connect refused over a changed host key (transport/russh.rs's `HOST_KEY_CHANGED`). */
 const val HOST_KEY_CHANGED = "the host key changed"

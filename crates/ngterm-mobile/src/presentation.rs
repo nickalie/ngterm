@@ -14,9 +14,9 @@
 //!   desktop's viewer applies them (`viewer.rs::apply_client_effect`), re-derived for a phone:
 //!   - a snapshot's status is no change on the origin ([`MobileEvent::SessionStatus`]'s `changed` is false), so the
 //!     app notifies nothing for it;
-//!   - the hello lists `viewer_kinds(false)`: no page kinds, as the app shows no handed-over pages; `status.shapes` and
-//!     `status.checkmark`, as both apps draw every shape they name (their `StatusShape`); the opt-in
-//!     `agent` kind, whose frames become [`MobileEvent::PaneAgent`] for the chat view ([`crate::chat`]). They are not
+//!   - the hello lists the page kinds of a viewer without rows ([`ViewerPages::InPlace`]) once the app shows pages
+//!     (`Presentations::show_pages`), and none before; `status.shapes` and `status.checkmark`, as both apps draw every
+//!     shape they name (their `StatusShape`); the opt-in `agent` kind, whose frames become [`MobileEvent::PaneAgent`] for the chat view ([`crate::chat`]). They are not
 //!     cleared when the stream leaves `connected`: the origin announces every pane again when it reconnects, and a
 //!     chat follows its own channel meanwhile; and the opt-in `overlay.none`, so an origin hands program overlays to a
 //!     desktop beside the phone rather than to it;
@@ -43,7 +43,9 @@
 //!     a notice. A pane whose attach printed the gone guard's line first asks an origin that sends `ended` with a ping
 //!     (`Presentations::ask_ended`) on a connected stream: an `ended` queued ahead of the answer ends it unseen, the
 //!     answer, a lost link or a stopped stream leaves it to the listing;
-//!   - an overlay is refused with `overlay.rejected`, and a page with `page.rejected` ([`PAGES_UNSUPPORTED`]);
+//!   - an overlay is refused with `overlay.rejected`, and a page with `page.rejected` ([`PAGES_UNSUPPORTED`]) by an app
+//!     that shows none. What the origin says of a page otherwise goes to [`crate::pages`]
+//!     (`Presentations::take_pages`);
 //!   - when the stream leaves `connected`, what it showed goes with it: context, status and HUD clear, and the asks
 //!     and picks still open are dismissed (the origin takes them back), as desktop's row does;
 //!   - each key the user typed into a shown pane goes to an origin that speaks `pane.input`, which clears the session's
@@ -75,12 +77,13 @@ use std::time::{Duration, Instant};
 use ngterm_core::model::progress::{LIFETIME, PaneProgress, ProgressState, ProgressTracker};
 use ngterm_core::model::{RemoteConnection, StatusKeystroke};
 use ngterm_core::pane_env::uuid_string;
-use ngterm_core::remote::client::{ClientEffect, PAGES_UNSUPPORTED, PresentationClient};
+use ngterm_core::remote::client::{ClientEffect, PAGES_UNSUPPORTED, PresentationClient, ViewerPages};
 use ngterm_core::remote::frames::{
     Body, MAX_FRAME_BYTES, PresentationAgent, PresentationAppearance, PresentationAskAnswer, PresentationOverlayChange,
-    PresentationPageChange, PresentationPane, PresentationPickAnswer, PresentationProgress, PresentationRespawns,
+    PresentationPage, PresentationPageChange, PresentationPageCommand, PresentationPane, PresentationPickAnswer,
+    PresentationProgress, PresentationRespawns,
 };
-use ngterm_core::remote::hub::ENDED_KIND;
+use ngterm_core::remote::hub::{ENDED_KIND, PAGE_DETACHED_KIND};
 use ngterm_core::remote::origin::OriginForm;
 use ngterm_core::remote::peer::RemotePeer;
 use ngterm_core::remote::ssh::present_tail;
@@ -334,6 +337,7 @@ fn end_reason(end: ChannelEnd) -> String {
 }
 
 /// One attached session's stream and what it keeps beside it.
+#[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own")]
 struct Attached<C> {
     machine_id: String,
     session_id: String,
@@ -360,6 +364,28 @@ struct Attached<C> {
     look: Option<HostLook>,
     /// See [`Presentations::use_look`].
     uses_look: bool,
+    /// See [`Presentations::show_pages`].
+    shows_pages: bool,
+    layout: Option<RemoteLayout>,
+    /// What the origin said of its pages and [`Presentations::take_pages`] has not taken.
+    pages: Vec<PageWord>,
+}
+
+/// What an attached session's origin says of its pages.
+pub(crate) enum PageWord {
+    Open(Box<PresentationPage>),
+    Close(PresentationPageChange),
+    Command(PresentationPageCommand),
+    /// The stream left `connected`: the origin hands its pages to the next presenter.
+    Lost,
+}
+
+/// Page words of the attached session `session_id`, which `app` runs.
+pub(crate) struct PageNews {
+    pub(crate) machine_id: String,
+    pub(crate) session_id: String,
+    pub(crate) app: RemotePeer,
+    pub(crate) words: Vec<PageWord>,
 }
 
 /// What an answer about one hand-over echoes: the `owner` of the request and, under `offer.id`, its `offer`.
@@ -386,6 +412,7 @@ pub(crate) struct Presentations<C> {
     last_client: u64,
     device: Option<PhoneDevice>,
     uses_look: bool,
+    shows_pages: bool,
 }
 
 impl<C> Default for Presentations<C> {
@@ -395,6 +422,7 @@ impl<C> Default for Presentations<C> {
             last_client: 0,
             device: None,
             uses_look: false,
+            shows_pages: false,
         }
     }
 }
@@ -432,6 +460,8 @@ impl<C: Connection> Presentations<C> {
         client.set_shows_progress(true);
         client.set_takes_look(true);
         client.set_device(self.device.map(Into::into));
+        client.set_pages(viewer_pages(self.shows_pages));
+        client.set_peer(links.origin_form().peer);
         let mut attached = Attached {
             machine_id: machine_id.to_owned(),
             session_id: session_id.to_owned(),
@@ -447,6 +477,9 @@ impl<C: Connection> Presentations<C> {
             progress: HashMap::new(),
             look: None,
             uses_look: self.uses_look,
+            shows_pages: self.shows_pages,
+            layout: None,
+            pages: Vec::new(),
         };
         let effects = attached.client.start(&attached.links, now);
         let events = attached.apply_all(effects);
@@ -460,6 +493,52 @@ impl<C: Connection> Presentations<C> {
         for attached in &mut self.attached {
             attached.client.set_device(Some(device.into()));
         }
+    }
+
+    /// Whether the app shows pages: the hello of each stream opened from now on says so.
+    pub(crate) fn show_pages(&mut self, shows: bool) {
+        self.shows_pages = shows;
+        for attached in &mut self.attached {
+            attached.shows_pages = shows;
+            attached.client.set_pages(viewer_pages(shows));
+        }
+    }
+
+    /// What the origins said of their pages since the last call.
+    pub(crate) fn take_pages(&mut self) -> Vec<PageNews> {
+        self.attached
+            .iter_mut()
+            .filter(|attached| !attached.pages.is_empty())
+            .map(|attached| PageNews {
+                machine_id: attached.machine_id.clone(),
+                session_id: attached.session_id.clone(),
+                app: attached.links.origin_form().peer,
+                words: std::mem::take(&mut attached.pages),
+            })
+            .collect()
+    }
+
+    /// Tells the origin of `session_id` about one of its pages.
+    pub(crate) fn answer_page(&self, machine_id: &str, session_id: &str, body: Body) {
+        if let Some(index) = self.find(machine_id, session_id) {
+            self.attached[index].client.answer(body);
+        }
+    }
+
+    /// Whether the origin of `session_id` tells a page that left its viewer from one that was closed.
+    pub(crate) fn detaches_pages(&self, machine_id: &str, session_id: &str) -> bool {
+        self.find(machine_id, session_id)
+            .is_some_and(|index| self.attached[index].client.origin_speaks(PAGE_DETACHED_KIND))
+    }
+
+    /// Whether `pane` of `session_id` shows there, as its last layout says.
+    pub(crate) fn shows_pane(&self, machine_id: &str, session_id: &str, pane: Uuid) -> bool {
+        let pane = uuid_string(pane);
+        self.find(machine_id, session_id)
+            .and_then(|index| self.attached[index].layout.as_ref())
+            .is_some_and(|layout| {
+                layout.panes.contains(&pane) && (layout.panes.len() < 2 || layout.shown || layout.primary == pane)
+            })
     }
 
     /// Whether the app takes the look of the origins (its own setting): the looks to show from now on.
@@ -705,6 +784,10 @@ impl<C: Connection> Presentations<C> {
     }
 }
 
+fn viewer_pages(shows: bool) -> ViewerPages {
+    if shows { ViewerPages::InPlace } else { ViewerPages::None }
+}
+
 impl<C> Attached<C> {
     fn apply_all(&mut self, effects: Vec<ClientEffect>) -> Vec<MobileEvent> {
         let mut events = Vec::new();
@@ -748,11 +831,15 @@ impl<C> Attached<C> {
                 session_id,
                 name,
             },
-            ClientEffect::Layout(layout) => MobileEvent::SessionLayout {
-                machine_id,
-                session_id,
-                layout: layout.into(),
-            },
+            ClientEffect::Layout(layout) => {
+                let layout = RemoteLayout::from(layout);
+                self.layout = Some(layout.clone());
+                MobileEvent::SessionLayout {
+                    machine_id,
+                    session_id,
+                    layout,
+                }
+            }
             ClientEffect::Mode(mode) => MobileEvent::SessionMode {
                 machine_id,
                 session_id,
@@ -781,7 +868,7 @@ impl<C> Attached<C> {
             ClientEffect::Agent(agent) => return events.extend(self.agent(agent)),
             ClientEffect::Progress(report) => return events.extend(self.progress(report)),
             ClientEffect::Look(look) => return events.extend(self.looked(look)),
-            other => return self.refuse(other),
+            other => return self.page_word(other),
         };
         events.push(event);
     }
@@ -931,10 +1018,13 @@ impl<C> Attached<C> {
         })
     }
 
-    /// What the app never shows: an overlay or a page is refused, so the origin takes it back at once; their closes
-    /// and commands and the warnings change nothing here.
-    fn refuse(&self, effect: ClientEffect) {
+    /// What the origin says of a page, kept for [`Presentations::take_pages`]. An overlay is refused, as a page is by an
+    /// app that shows none, so the origin takes it back at once; the warnings change nothing here.
+    fn page_word(&mut self, effect: ClientEffect) {
         match effect {
+            ClientEffect::PageRequest(page) if self.shows_pages => self.pages.push(PageWord::Open(Box::new(page))),
+            ClientEffect::PageClose(close) => self.pages.push(PageWord::Close(close)),
+            ClientEffect::PageCommand(command) => self.pages.push(PageWord::Command(command)),
             ClientEffect::OverlayRequest(overlay) => self
                 .client
                 .answer(Body::OverlayRejected(PresentationOverlayChange::job(overlay.job))),
@@ -978,6 +1068,7 @@ impl<C> Attached<C> {
         if !left {
             return;
         }
+        self.pages.push(PageWord::Lost);
         self.end_progress(events);
         let mut asks: Vec<String> = self.asks.drain().map(|(id, _)| id).collect();
         asks.sort();
