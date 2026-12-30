@@ -71,6 +71,7 @@ mod page_serve_log;
 mod page_sessions;
 mod palette;
 mod palette_editors;
+mod pane_ends;
 mod pane_focus;
 mod panes;
 mod paste_hud;

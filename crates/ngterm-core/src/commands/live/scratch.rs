@@ -52,6 +52,7 @@ impl Core {
     pub fn scratch_seed(&self, identity: Uuid, command: Option<&str>, hold: bool) -> Option<LaunchSeed> {
         let mut configuration = self.wrap_configuration(identity, None)?;
         configuration.daemon_name = scratch_daemon_name(identity);
+        self.live.endings.wait_for(&configuration.daemon_name);
         Some(scratch_attach_seed(&configuration, command, hold))
     }
 
@@ -86,18 +87,10 @@ impl Core {
     }
 
     /// Ends the live session of the server scratch `identity`, which its session's close or a replacement dropped.
-    /// Whether the session host ended it; a failed kill is logged, and the next server start ends the daemon.
-    pub fn end_scratch(&self, identity: Uuid) -> bool {
-        let Some(host) = self.live.host() else {
-            return false;
-        };
-        let name = scratch_daemon_name(identity);
-        // the batch, as for a closed pane: the scratch is gone also when its attach did not create the session yet
-        let ended = host.kill_batch(std::slice::from_ref(&name));
-        if !ended {
-            tracing::warn!(name, "could not end the scratch's live session");
-        }
-        ended
+    /// As for a closed pane, nothing waits for the end; a failed kill is logged, and the next server start ends the
+    /// daemon.
+    pub fn end_scratch(&self, identity: Uuid) {
+        self.end_daemons(&[scratch_daemon_name(identity)]);
     }
 
     /// Ends every listed scratch daemon (upstream's `endUnownedScratches` at a start): a scratch never outlives the

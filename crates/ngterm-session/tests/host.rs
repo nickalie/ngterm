@@ -946,6 +946,51 @@ fn a_real_shells_foreground_job_is_read_waited_for_and_ended() -> TestResult {
     Ok(())
 }
 
+/// An app that quits right after a close leaves its kill to the server, also when that ends the server's last session.
+#[cfg(unix)]
+#[test]
+fn a_kill_of_the_last_session_is_done_when_its_client_leaves_before_the_answer() -> TestResult {
+    use ngterm_session::endpoint::Endpoint;
+    use ngterm_session::protocol::{ApiCall, Hello, Role, write_message};
+    use ngterm_session::server::spawn::connect_existing;
+
+    let server = Server::start()?;
+    let host = host(server.directory())?;
+    create_detached(
+        &server,
+        "ngterm-last",
+        support::script("trap '' HUP; echo ready; while :; do sleep 1; done"),
+    )?;
+    let program = u32::try_from(listed(&host, "ngterm-last")?.leader_pid.ok_or("no program")?)?;
+    let deadline = Instant::now() + PATIENCE;
+    while !host.screen("ngterm-last", false)?.text.contains("ready") {
+        assert!(Instant::now() < deadline, "the program did not start");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let hello = Hello {
+        role: Role::Api,
+        build: "client-test".to_owned(),
+        capabilities: Vec::new(),
+    };
+    let mut stream = connect_existing(&Endpoint::new(server.directory()), &hello, PATIENCE)?
+        .ok_or("no server")?
+        .stream;
+    write_message(
+        &mut stream,
+        &ApiCall {
+            id: 1,
+            request: ApiRequest::Kill {
+                names: vec!["ngterm-last".to_owned()],
+                force: true,
+            },
+        },
+    )?;
+    drop((stream, host));
+    support::wait_for_exit(program, "the program of the killed session");
+    assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
 /// A foreground program that starts another one on the hangup and exits: the restart waits for that one too, and ends
 /// it, though it was not there when the job was read.
 #[cfg(unix)]
