@@ -996,6 +996,7 @@ impl AppState {
     /// connection's thread waits for the deferred reply. A follower's poll settles nothing and leaves the windows
     /// alone ([`ngterm_core::settles_after`]).
     pub fn handle_request(&mut self, request: &Request) -> Reply {
+        let ends = self.core.pane_ends_started();
         let dispatched = self.core.begin(request);
         let reply = match dispatched {
             Dispatched::Done(response) if !ngterm_core::settles_after(request.cmd) => {
@@ -1022,12 +1023,19 @@ impl AppState {
                 self.page_serve_stream(response)
             }
             other => {
-                self.settle();
-                return self.reply(request, other);
+                let step = self.settle_step(ends, other);
+                return self.reply(request, step);
             }
         };
         self.settle();
         reply
+    }
+
+    /// Settles what a step of a request changed. Its answer waits for the ends of the panes that the step removed, as
+    /// counted since `ends`.
+    fn settle_step(&mut self, ends: u64, step: Dispatched) -> Dispatched {
+        self.settle();
+        self.core.answer_after_pane_ends(ends, step)
     }
 
     /// The reply of a dispatched request: its answer, or a deferred one its next step sends.
@@ -1052,13 +1060,14 @@ impl AppState {
     /// unwinding into the main loop.
     fn run_page_request(&mut self, request: &Request, page: Waiter) {
         let cmd = request.cmd;
+        let ends = self.core.pane_ends_started();
         let dispatched = panic::catch_unwind(AssertUnwindSafe(|| self.core.begin(request)));
         let undelivered = self.mail_undo();
-        self.settle();
-        match dispatched {
+        match dispatched.map(|step| self.settle_step(ends, step)) {
             Ok(Dispatched::Done(response)) => page.send(response, undelivered),
             Ok(Dispatched::Pending { after, resume }) => self.schedule(cmd, after, resume, page),
             Err(_) => {
+                self.settle();
                 tracing::error!(%cmd, "control handler panicked on a page's request");
                 page.send(ControlError::HandlerPanicked(cmd).into(), Undelivered::default());
             }
@@ -1384,21 +1393,22 @@ impl AppState {
             sender.send(ControlError::ClientGone.into(), Undelivered::default());
             return;
         }
+        let ends = self.core.pane_ends_started();
         let step = panic::catch_unwind(AssertUnwindSafe(|| self.core.resume(cmd, resume)));
         let undelivered = self.mail_undo();
-        let (step, settles) = match step {
-            Ok((step, settles)) => (Ok(step), settles),
-            Err(panic) => (Err(panic), ngterm_core::settles_after(cmd)),
-        };
-        if settles {
-            self.settle();
-        } else {
-            self.landing = Landing::Skip;
-        }
+        let step = step.map(|(step, settles)| {
+            if settles {
+                self.settle_step(ends, step)
+            } else {
+                self.landing = Landing::Skip;
+                step
+            }
+        });
         match step {
             Ok(Dispatched::Done(response)) => sender.send(response, undelivered),
             Ok(Dispatched::Pending { after, resume }) => self.schedule(cmd, after, resume, sender),
             Err(_) => {
+                self.settle();
                 tracing::error!(%cmd, "control handler panicked in a deferred step");
                 sender.send(ControlError::HandlerPanicked(cmd).into(), Undelivered::default());
             }
