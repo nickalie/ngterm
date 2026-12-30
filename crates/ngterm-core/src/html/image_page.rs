@@ -1,5 +1,5 @@
 //! Raster image documents and sizing (upstream `ImagePage.swift`). File reads and header probes live in
-//! `ngterm-app`; this module only builds inert documents and computes display points.
+//! [`super::documents`]; this module only builds inert documents and computes display points.
 
 use base64::Engine as _;
 

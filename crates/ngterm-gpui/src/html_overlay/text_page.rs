@@ -11,7 +11,7 @@
 //! generation (`data-load`).
 //!
 //! The renderer (`text.js`) posts `{ready}` once a new document can take updates, and its wrapper
-//! (`documents::text_script`) then `{ready, load}` naming the build the document came from, which releases the pushes
+//! (`renderer::text_script`) then `{ready, load}` naming the build the document came from, which releases the pushes
 //! held during that build: the search, the wrap, and a log page's follow state. `text.js` posts `{following, top}`
 //! after a user scroll of a log page, `{search}` for a query typed into its field, `{report}` for the matches it
 //! counted, `{wrap}` when its own toggle changed the wrap, which goes to the model, and, on a diff page, `{changes}`
