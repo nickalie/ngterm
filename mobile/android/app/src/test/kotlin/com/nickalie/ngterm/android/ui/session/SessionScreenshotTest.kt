@@ -19,10 +19,13 @@ import com.nickalie.ngterm.android.ui.AppDestinations
 import com.nickalie.ngterm.android.ui.NavLayout
 import com.nickalie.ngterm.android.ui.SampleAgtermPeer
 import com.nickalie.ngterm.android.ui.Window
+import com.nickalie.ngterm.android.ui.terminal.HasLook
 import com.nickalie.ngterm.android.ui.terminal.SelectingPane
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
+import com.nickalie.ngterm.android.ui.theme.terminalPalette
 import com.nickalie.ngterm.core.fake.FakeCursor
+import com.nickalie.ngterm.core.ffi.HostLook
 import com.nickalie.ngterm.core.ffi.PaneEnd
 import com.nickalie.ngterm.core.ffi.PaneNotice
 import com.nickalie.ngterm.core.ffi.PaneRef
@@ -107,7 +110,7 @@ class SessionScreenshotTest(
             SessionScreen(
                 session = session,
                 focused = layout.primary,
-                panes = rememberStates(layout.panes),
+                panes = rememberStates(layout.panes, session.live.look),
                 failures = emptyMap(),
                 compact = navLayout == NavLayout.Bar,
                 actions = actions(navLayout == NavLayout.Bar),
@@ -170,7 +173,10 @@ class SessionScreenshotTest(
 
     // a pane per id, drawing a few lines of its own, woken as the view sizes it
     @Composable
-    private fun rememberStates(ids: List<String>): Map<PaneRef, TerminalState> {
+    private fun rememberStates(
+        ids: List<String>,
+        look: HostLook?,
+    ): Map<PaneRef, TerminalState> {
         val made =
             remember(ids) {
                 ids.associate { id ->
@@ -182,6 +188,8 @@ class SessionScreenshotTest(
             made.values.forEach { (pane, state) -> pane.onWake = state::dirty }
             onDispose { made.values.forEach { (pane, _) -> pane.onWake = null } }
         }
+        val palette = terminalPalette(look)
+        for ((_, state) in made.values) HasLook(state, palette)
         return made.mapValues { it.value.second }
     }
 

@@ -7,17 +7,22 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.nickalie.ngterm.android.LightHostLook
 import com.nickalie.ngterm.android.TestGraph
 import com.nickalie.ngterm.android.data.Create
 import com.nickalie.ngterm.android.data.FontChoice
 import com.nickalie.ngterm.android.data.Link
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.testMachine
+import com.nickalie.ngterm.android.ui.terminal.toPaneColors
+import com.nickalie.ngterm.android.ui.theme.CopperTerminal
+import com.nickalie.ngterm.android.ui.theme.DraftingTerminal
 import com.nickalie.ngterm.core.fake.FakePane
 import com.nickalie.ngterm.core.fake.fakeSession
 import com.nickalie.ngterm.core.ffi.MachineState
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.PaneColorScheme
 import com.nickalie.ngterm.core.ffi.PaneEnd
 import com.nickalie.ngterm.core.ffi.PaneNotice
 import com.nickalie.ngterm.core.ffi.PaneRef
@@ -131,6 +136,35 @@ class SessionViewModelTest {
                 .status,
         )
     }
+
+    @Test
+    fun aShownPaneFollowsTheThemeOfTheAppOnlyWithNoLookOfItsMachine() {
+        attached("s1")
+        val pane = PaneRef("m1", "s1", "P1")
+        test.panes.looks.themed(CopperTerminal, dark = true)
+        test.panes.show(pane, size)
+        eventually { pane in test.panes.shown.value }
+        val fake =
+            test.panes.shown.value
+                .getValue(pane)
+                .pane as FakePane
+        assertEquals(CopperTerminal.toPaneColors() to PaneColorScheme.DARK, fake.look())
+        // a pinned palette stays as the side of the app turns
+        test.panes.looks.themed(CopperTerminal, dark = false)
+        eventually { fake.look() == CopperTerminal.toPaneColors() to PaneColorScheme.LIGHT }
+
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", LightHostLook))
+        eventually { fake.look().first.background == LightHostLook.background }
+        val given = fake.colors.size
+        test.panes.looks.themed(DraftingTerminal, dark = true)
+        assertEquals("the machine's look stays, with its own side", given, fake.colors.size)
+        assertEquals(PaneColorScheme.LIGHT, fake.look().second)
+
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", null))
+        eventually { fake.look() == DraftingTerminal.toPaneColors() to PaneColorScheme.DARK }
+    }
+
+    private fun FakePane.look() = colors.last() to colorSchemes.last()
 
     @Test
     fun anAttachedSessionIsEndedOnceItsListingSaysItEnded() {

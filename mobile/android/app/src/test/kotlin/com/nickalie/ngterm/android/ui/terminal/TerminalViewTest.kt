@@ -38,7 +38,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The view against a fake pane: the grid it gives as its size changes (a phone turned on its side), the frames it
- * asks for (whole after an attach, the changes since the frame it holds otherwise), and the colors it gives.
+ * asks for (whole after an attach, the changes since the frame it holds otherwise), and the look its pane is given.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -178,15 +178,22 @@ class TerminalViewTest {
         compose.waitUntil(STALE_WAIT_MS) { state.screen.text(0) == "new" }
     }
 
+    private fun look(
+        now: TerminalPalette,
+        dark: Boolean,
+    ) {
+        palette = now
+        compose.runOnIdle { state.look(now, dark) }
+        compose.waitForIdle()
+    }
+
     @Test
-    fun theViewGivesThePaneItsPalette() {
+    fun aLookGivesThePaneThePaletteAsItsColors() {
         val pane = numberedPane()
         show(pane)
-        assertEquals(listOf(CopperTerminal.toPaneColors()), pane.colors)
-        palette = DraftingTerminal
-        compose.waitForIdle()
-        assertEquals(DraftingTerminal.toPaneColors(), pane.colors.last())
-        val colors = pane.colors.last()
+        look(DraftingTerminal, dark = false)
+        val colors = pane.colors.single()
+        assertEquals(DraftingTerminal.toPaneColors(), colors)
         assertEquals(TerminalPalette.ANSI_COLORS, colors.palette.size)
         assertEquals(0xFFF6F8F8u, colors.background)
         assertEquals(0xFF984A19u, colors.cursor)
@@ -196,43 +203,38 @@ class TerminalViewTest {
     fun aMachinesLookGivesThePaneItsColorsItsCursorAndItsSideInPlace() {
         val pane = numberedPane()
         show(pane)
+        look(CopperTerminal, dark = true)
         assertEquals("the app's own cursor is Ghostty's block", null to null, pane.cursors.last())
-        val screen = state.screen
         val attaches = pane.asked.count { it == 0uL }
 
-        palette = hostPalette(LightHostLook)
-        compose.waitForIdle()
+        look(hostPalette(LightHostLook), dark = false)
         assertEquals(LightHostLook.background, pane.colors.last().background)
         assertEquals("bar" to null, pane.cursors.last())
         assertEquals(PaneColorScheme.LIGHT, pane.colorSchemes.last())
 
-        palette = hostPalette(DarkHostLook)
-        compose.waitForIdle()
+        look(hostPalette(DarkHostLook), dark = true)
         assertEquals(DarkHostLook.background, pane.colors.last().background)
         assertEquals("underline" to false, pane.cursors.last())
         assertEquals(PaneColorScheme.DARK, pane.colorSchemes.last())
         assertEquals("the same screen, not a fresh one", attaches, pane.asked.count { it == 0uL })
-        assertEquals("row 0 of ${pane.sizes.last().rows}", screen.text(0))
+        assertEquals("row 0 of ${pane.sizes.last().rows}", state.screen.text(0))
 
-        palette = CopperTerminal
-        compose.waitForIdle()
+        look(CopperTerminal, dark = true)
         assertEquals(CopperTerminal.toPaneColors(), pane.colors.last())
         assertEquals(null to null, pane.cursors.last())
     }
 
     @Test
-    fun aChangeOfTheLookIsOneChangeOfThePane() {
+    fun eachChangeOfTheLookIsOneChangeOfThePaneAndTheSameOneNone() {
         val pane = numberedPane()
         show(pane)
-        palette = hostPalette(DarkHostLook)
-        compose.waitForIdle()
-        palette = hostPalette(LightHostLook)
-        compose.waitForIdle()
-        assertEquals(
-            listOf(DarkHostLook.background to PaneColorScheme.DARK, LightHostLook.background to PaneColorScheme.LIGHT),
-            (pane.colors.map { it.background } zip pane.colorSchemes).drop(1),
-        )
-        assertEquals("no side goes on its own", pane.colors.size, pane.colorSchemes.size)
+        look(CopperTerminal, dark = true)
+        look(CopperTerminal, dark = true)
+        look(CopperTerminal, dark = false)
+        val copper = CopperTerminal.toPaneColors()
+        assertEquals(listOf(copper, copper), pane.colors)
+        assertEquals(listOf(PaneColorScheme.DARK, PaneColorScheme.LIGHT), pane.colorSchemes)
+        assertEquals(2, pane.cursors.size)
     }
 
     @Test

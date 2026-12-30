@@ -44,7 +44,6 @@ import com.nickalie.ngterm.android.ui.chat.ChatPane
 import com.nickalie.ngterm.android.ui.chat.ChatViewModel
 import com.nickalie.ngterm.android.ui.components.BusBar
 import com.nickalie.ngterm.android.ui.components.underCover
-import com.nickalie.ngterm.android.ui.terminal.GiveLook
 import com.nickalie.ngterm.android.ui.terminal.TerminalKeyboard
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
 import com.nickalie.ngterm.android.ui.terminal.TerminalTextSize
@@ -226,11 +225,11 @@ private fun FocusRequester.requestIfShown() {
 private fun PaneSpot.cover(): PaneCover? =
     PaneCover.of(live, state != null, failure, taking)?.takeIf { !chatView || it is PaneCover.Failed }
 
-// a pane in chat view: its chat once open (the backlog's wait until then), and its terminal, not drawn, still given its
-// look, which its programs ask for, and the grid the slot would draw it at, so a chat action that takes control lays
-// the program out for this device. A grid that holds for a frame (the extra keys stepping aside: the room they leave is
-// counted before the slot has grown into it) is not given. The slot takes the input focus through [focusRequester] as
-// the terminal would; Back closes the chat's `/` menu only in the [focused] (selected) pane
+// a pane in chat view: its chat once open (the backlog's wait until then), and its terminal, not drawn, still given the
+// grid the slot would draw it at, so a chat action that takes control lays the program out for this device. A grid that
+// holds for a frame (the extra keys stepping aside: the room they leave is counted before the slot has grown into it)
+// is not given. The slot takes the input focus through [focusRequester] as the terminal would; Back closes the chat's
+// `/` menu only in the [focused] (selected) pane
 @Composable
 private fun ChatSlot(
     spot: PaneSpot,
@@ -241,7 +240,6 @@ private fun ChatSlot(
     modifier: Modifier = Modifier,
 ) {
     val state = spot.state
-    if (state != null) GiveLook(state)
     LaunchedEffect(state, grid) {
         if (state == null || grid == null) return@LaunchedEffect
         withFrameNanos { }

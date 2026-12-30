@@ -2,10 +2,7 @@ package com.nickalie.ngterm.android.ui.terminal
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.click
@@ -19,7 +16,6 @@ import com.nickalie.ngterm.core.fake.FakeRun
 import com.nickalie.ngterm.core.fake.RowBufferWriter
 import com.nickalie.ngterm.core.fake.fakeSession
 import com.nickalie.ngterm.core.ffi.CellPoint
-import com.nickalie.ngterm.core.ffi.PaneColorScheme
 import com.nickalie.ngterm.core.ffi.PaneMouseAction
 import com.nickalie.ngterm.core.ffi.PaneSize
 import com.nickalie.ngterm.core.ffi.RemoteSession
@@ -34,7 +30,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * A tap on a session link opens the session it names in place of the tap's own work, and any other tap does that
- * work; the terminal reports the theme's light or dark side to programs, and each flip of it.
+ * work.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -61,13 +57,12 @@ class TerminalSessionLinkTest {
 
     private lateinit var state: TerminalState
     private val opened = mutableListOf<RemoteSession>()
-    private var dark by mutableStateOf(true)
 
     private val terminal get() = compose.onNodeWithContentDescription("Terminal")
 
     private fun show(links: Boolean = true) {
         compose.setContent {
-            NgtermTheme(darkTheme = dark) {
+            NgtermTheme(darkTheme = true) {
                 val state = remember { TerminalState(pane, EmptyCoroutineContext) }
                 this.state = state
                 DisposableEffect(Unit) {
@@ -119,15 +114,6 @@ class TerminalSessionLinkTest {
         show(links = false)
         tap(2, 0)
         assertEquals(listOf(PaneMouseAction.PRESS, PaneMouseAction.RELEASE), clicks())
-    }
-
-    @Test
-    fun theTerminalReportsTheThemesSideAndEachFlip() {
-        show()
-        assertEquals(listOf(PaneColorScheme.DARK), pane.colorSchemes)
-        dark = false
-        compose.waitForIdle()
-        assertEquals(listOf(PaneColorScheme.DARK, PaneColorScheme.LIGHT), pane.colorSchemes)
     }
 
     private companion object {

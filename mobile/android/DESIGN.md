@@ -104,9 +104,9 @@ Defined in `ui/theme/Color.kt`. `ContrastTest` checks every promise below, light
   built-in 16 colors.
 
 The theme picks Copper or Drafting with the light or dark side, unless Settings pins one (`NgtermTheme(terminal =)`).
-Every palette's text is 4.5:1 on its ground and on its selection, and its cursor 3:1. `TerminalView` hands the palette
-to the pane (`Pane.set_colors`), so the terminal resolves ANSI colors with it and every reattach starts from it; colors
-a program sets (OSC 4/10/11/12) win, as on desktop.
+Every palette's text is 4.5:1 on its ground and on its selection, and its cursor 3:1. `SessionPanes` hands the palette
+to each shown pane (`Pane.set_colors`), so the terminal resolves ANSI colors with it and every reattach starts from it;
+colors a program sets (OSC 4/10/11/12) win, as on desktop.
 
 **The machine's look.** When its machine sends one, an attached session shows that look instead (`hostPalette` in
 `ui/theme/HostPalette.kt`): the foreground, the background, the 16 colors, the cursor's color, style and blink. Settings
@@ -114,8 +114,9 @@ a program sets (OSC 4/10/11/12) win, as on desktop.
 
 - They are defaults, set on each fresh terminal and at each change. What a program sets wins, and its reset goes back
   to them. The one exception is Ghostty's: a blink set alone (DEC mode 12, with no DECSCUSR) lasts until the machine's
-  cursor changes. A change on the machine shows at once and keeps the screen. A pane that shows its chat gets the look
-  too, for its programs that ask.
+  cursor changes. A blink that a program turned off alone also ends when the phone attaches again.
+- A change on the machine shows at once and keeps the screen. A pane that is not on the screen (behind its chat, beside
+  the selected one, or with its session closed) gets the look too, for its programs that ask.
 - A color that the machine leaves out is Ghostty's. A cursor with no color takes the color of the text under it.
 - The machine sends no selection color. It is the ground moved toward the text: a quarter of the way, or less (down
   to a tenth) until the text is 4.5:1 on it. The selection's handles take the cursor's color, moved until it is 3:1 on
