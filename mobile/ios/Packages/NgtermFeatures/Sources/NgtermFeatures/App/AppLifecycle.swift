@@ -2,7 +2,8 @@ import NgtermPlatform
 
 /// The app's ``Lifecycle`` over its graph, and its background refresh's place in it.
 ///
-/// What the app holds is its attached sessions, a pairing under way, and a machine waiting for the user to sign in.
+/// What the app holds is its attached sessions and its open page sessions, a pairing under way, and a machine waiting
+/// for the user to sign in.
 ///
 /// Letting go is the graph's ``AppGraph/suspend()`` (clipboard reads denied, asks taken back with their notifications,
 /// then the core's suspend); coming back is the graph's ``AppGraph/resume()`` (asks open again, then the core's resume,
@@ -23,11 +24,12 @@ public final class AppLifecycle {
         self.graph = graph
         self.scheduler = scheduler
         let connections = graph.connections
+        let pages = graph.pages
         lifecycle = Lifecycle(grace: grace) {
             if connections.isSigningIn {
                 return .signIn
             }
-            if connections.attached.values.contains(where: { !$0.isEmpty }) {
+            if pages.isHolding || connections.attached.values.contains(where: { !$0.isEmpty }) {
                 return .sessions
             }
             return connections.pairings.isEmpty ? .nothing : .pairing
@@ -43,6 +45,9 @@ public final class AppLifecycle {
         }
         connections.watchAttached { [weak self] attached in
             self?.attachedChanged(attached)
+        }
+        pages.watchSessions { [weak self] in
+            self?.lifecycle.holdsChanged()
         }
         // a sign-in is the one hold with no grace to end it; a pairing's end waits for its grace to run out
         connections.watchSignIns { [weak self] in

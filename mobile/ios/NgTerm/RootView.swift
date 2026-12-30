@@ -112,6 +112,11 @@ internal struct RootView: View {
             open(key, pane: target.paneId)
             return
         }
+        if graph.connections.trees[target.machineId]?.first(where: { $0.id == sessionId })?.page != nil {
+            graph.pages.open(key)
+            open(key)
+            return
+        }
         // the connects start with the graph, which may not have started yet
         graph.start()
         tapAttach = Task {

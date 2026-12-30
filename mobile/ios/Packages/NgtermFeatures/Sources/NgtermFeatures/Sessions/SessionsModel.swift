@@ -308,7 +308,8 @@ public final class SessionsModel {
         }
     }
 
-    /// Attaches the session `sessionId`, then runs `onAttached`, which opens it and says where.
+    /// Attaches the session `sessionId`, then runs `onAttached`, which opens it and says where; a page session opens at
+    /// once, and its view tells how that goes.
     @discardableResult
     @preconcurrency
     public func attach(
@@ -317,7 +318,11 @@ public final class SessionsModel {
     ) -> Task<Void, Never> {
         Task {
             do {
-                try await graph.connections.attach(machineId: machineId, sessionId: sessionId)
+                if isPage(sessionId) {
+                    graph.pages.open(SessionKey(machineId: machineId, sessionId: sessionId))
+                } else {
+                    try await graph.connections.attach(machineId: machineId, sessionId: sessionId)
+                }
                 if onAttached() != .ownWindow {
                     // now, not at the view's next update: a create resuming before it would take its place
                     windowShows(sessionId)
@@ -343,9 +348,17 @@ public final class SessionsModel {
         }
     }
 
-    /// Detaches the session `sessionId`: it goes on running there.
+    /// Detaches the session `sessionId`: it goes on running there. A page session is left, its page staying there.
     public func detach(sessionId: String) {
-        graph.connections.detach(machineId: machineId, sessionId: sessionId)
+        if isPage(sessionId) {
+            graph.pages.leave(SessionKey(machineId: machineId, sessionId: sessionId))
+        } else {
+            graph.connections.detach(machineId: machineId, sessionId: sessionId)
+        }
+    }
+
+    private func isPage(_ sessionId: String) -> Bool {
+        graph.connections.trees[machineId]?.first { $0.id == sessionId }?.page != nil
     }
 
     /// The ``notice`` has been read.

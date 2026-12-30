@@ -28,12 +28,14 @@ internal struct AppAppearance: UIViewRepresentable {
 }
 
 extension View {
-    /// Draws this view's window in the appearance chosen in the settings of `graph`.
+    /// Draws this view's window in the appearance chosen in the settings of `graph`, and the pages in its terminals'
+    /// colors.
     public func appAppearance(_ graph: AppGraph) -> some View {
         background {
             AppAppearance(theme: graph.settings.settings.theme)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
+        .modifier(PageColors(graph: graph))
     }
 }
