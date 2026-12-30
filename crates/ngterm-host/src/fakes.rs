@@ -449,6 +449,8 @@ pub struct FakeSessionHost {
     available: bool,
     sessions: Mutex<BTreeMap<String, FakeLiveSession>>,
     list_error: Mutex<Option<String>>,
+    /// Held while the listings must not answer.
+    list_gate: Mutex<()>,
     /// The error a screen read of a name gives while the daemon stays listed.
     screen_errors: Mutex<BTreeMap<String, String>>,
     /// The timeout of every [`SessionHost::list_within`], in order.
@@ -479,6 +481,7 @@ impl FakeSessionHost {
             available: true,
             sessions: Mutex::default(),
             list_error: Mutex::default(),
+            list_gate: Mutex::default(),
             screen_errors: Mutex::default(),
             bounded_listings: Mutex::default(),
             kills: Mutex::default(),
@@ -487,6 +490,11 @@ impl FakeSessionHost {
             running: Mutex::default(),
             ended: Mutex::default(),
         }
+    }
+
+    /// Holds each listing off this thread until the guard goes, as a stopped session server does.
+    pub fn hold_lists(&self) -> MutexGuard<'_, ()> {
+        lock(&self.list_gate)
     }
 
     /// A host whose binary is not staged: nothing can be listed or run.
@@ -651,6 +659,7 @@ impl SessionHost for FakeSessionHost {
 
     fn list(&self) -> Result<Vec<LiveSessionRecord>, HostError> {
         self.require_available()?;
+        drop(lock(&self.list_gate));
         if let Some(message) = lock(&self.list_error).clone() {
             return Err(HostError(message));
         }

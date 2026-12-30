@@ -11,8 +11,7 @@ use crate::model::{PaneAddress, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::resolve::{Resolver, SessionTarget};
 
-/// `request` with ids for the window, the session and the pane it names; as it is when it names none. Its run got as far
-/// as the listing, so what it names resolves.
+/// `request` with ids for the window, the session and the pane it names; as it is when it names none.
 pub(super) fn pinned(core: &Core, request: &Request) -> Request {
     let mut pinned = request.clone();
     let args = pinned.args.get_or_insert_default();

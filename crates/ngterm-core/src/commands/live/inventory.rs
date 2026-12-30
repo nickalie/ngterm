@@ -8,7 +8,7 @@ use ngterm_host::KillOutcome;
 use ngterm_proto::command::LiveCmd;
 use ngterm_proto::{Args, Command, ControlLiveEntry, ControlLiveInventory, ControlResult, Request};
 
-use super::listing::{Served, after_listing};
+use super::listing::{Panes, Served, after_listing};
 use super::{UNAVAILABLE, live_reset, not_yet, readback};
 use crate::Core;
 use crate::commands::surface::buffer_extent;
@@ -102,8 +102,8 @@ fn entry(row: &InventoryRow, outdated_before: Option<u64>) -> ControlLiveEntry {
 /// that gained a client in between. A daemon a Recent Closed entry reopens is kept ([`Core::recent_closed_daemons`]).
 /// The first listing runs off the main loop, the one before the kill on it, so no pane changes between it and the kill.
 pub(crate) fn begin_prune(core: &mut Core) -> Dispatched {
-    let due = core.live.listing_wait.due();
-    after_listing(core, due, |core, served| Dispatched::done(prune(core, served)))
+    let place = core.live.place(Command::Live(LiveCmd::Prune), Panes::Named(Vec::new()));
+    after_listing(core, place, |core, served| Dispatched::done(prune(core, served)))
 }
 
 fn prune(core: &mut Core, served: Served) -> Outcome {
@@ -188,8 +188,8 @@ pub(crate) fn begin_kill(core: &mut Core, cmd: LiveCmd, request: &Request) -> Di
         Err(error) => return Dispatched::done(Err(error)),
     };
     let request = request.clone();
-    let due = core.live.listing_wait.due();
-    after_listing(core, due, move |core, served| {
+    let place = core.live.place(request.cmd, Panes::Named(Vec::new()));
+    after_listing(core, place, move |core, served| {
         Dispatched::done(kill(core, cmd, &request, &named, served))
     })
 }
