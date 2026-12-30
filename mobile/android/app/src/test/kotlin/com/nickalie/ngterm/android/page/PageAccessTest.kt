@@ -21,6 +21,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 
 /** What a page may read, and where it may go: each request and each navigation as the web view asks for it. */
 @RunWith(AndroidJUnit4::class)
@@ -34,6 +38,7 @@ class PageAccessTest {
 
     // what the server got with each request
     private val cookies = mutableListOf<String?>()
+    private val hosts = mutableListOf<String?>()
 
     private object FakePdf : PdfFile {
         override fun read(bytes: ByteArray) =
@@ -164,6 +169,7 @@ class PageAccessTest {
     ): String {
         server.createContext("/") { exchange ->
             cookies += exchange.requestHeaders.getFirst("Cookie")
+            hosts += exchange.requestHeaders.getFirst("Host")
             val path = exchange.requestURI.path
             val (type, text) = files[path] ?: ("text/plain" to "none")
             // no more than it was asked for
@@ -202,11 +208,56 @@ class PageAccessTest {
         // no player asks for these, so the server is not asked first
         assertNull(access.answer(FakeRequest("$origin/typed")))
         assertNull(access.answer(range("https://example.com/a.m3u8")))
-        assertEquals(NO_CONTENT, access.answer(range("${origin.replace("//", "//a:b@")}/typed"))?.statusCode)
+        // a page that went to another site plays that site's files
+        assertNull(access.answer(range("http://wiki.example/film")))
         assertEquals(4, cookies.size)
+        assertEquals(NO_CONTENT, access.answer(range("${origin.replace("//", "//a:b@")}/typed"))?.statusCode)
         // nobody saw what a server that is gone would send
         server.stop(0)
         assertEquals(NO_CONTENT, access.answer(range("$origin/film"))?.statusCode)
+    }
+
+    // a network that sends each request through the proxy at [address], also one to the phone itself
+    private class Proxied(
+        private val address: InetSocketAddress,
+    ) : ProxySelector() {
+        override fun select(uri: URI) = listOf(Proxy(Proxy.Type.HTTP, address))
+
+        override fun connectFailed(
+            uri: URI,
+            address: SocketAddress,
+            error: IOException,
+        ) = Unit
+    }
+
+    @Test
+    fun theAppAsksThePagesServerWithNoNameServerAndNoProxyBetween() {
+        val files = mapOf("/film" to ("video/mp4" to "film"), "/list" to ("audio/mpegurl" to "x"))
+        val port = serves(files).substringAfterLast(':')
+        var proxied = 0
+        val proxy = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        proxy.createContext("/") { exchange ->
+            proxied += 1
+            exchange.sendResponseHeaders(502, -1)
+        }
+        proxy.start()
+        val before = ProxySelector.getDefault()
+        ProxySelector.setDefault(Proxied(proxy.address))
+        try {
+            // no name server knows the second one
+            for (host in listOf("app.localhost", "page.invalid", "127.0.0.1")) {
+                val origin = "http://$host:$port"
+                val access = access(playlists = Playlists(origin) { "a=b" })
+                assertNull(host, access.answer(range("$origin/film")))
+                assertEquals(host, NO_CONTENT, access.answer(range("$origin/list"))?.statusCode)
+                assertEquals(List(2) { "$host:$port" }, hosts.takeLast(2))
+            }
+        } finally {
+            ProxySelector.setDefault(before)
+            proxy.stop(0)
+        }
+        assertEquals("the proxy got the page's cookie", 0, proxied)
+        assertEquals(List(6) { "a=b" }, cookies)
     }
 
     @Test
