@@ -555,6 +555,10 @@ class UiaDriver(Driver):
         except self._com_error as error:
             raise DriverError(f"uia cannot focus {element}: {error}") from error
 
+    def _has_focus(self, element: Element) -> bool:
+        node: Node = element.handle
+        return bool(node.element.CurrentHasKeyboardFocus)
+
     def _hover(self, element: Element) -> None:
         self.move(element)
 

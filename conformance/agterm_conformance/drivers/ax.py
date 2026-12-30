@@ -349,6 +349,9 @@ class AxDriver(Driver):
         if error != AX_SUCCESS:
             raise DriverError(f"focusing {element} failed: AXError {error}")
 
+    def _has_focus(self, element: Element) -> bool:
+        return bool(self.attribute(element.handle, "AXFocused"))
+
     def _hover(self, element: Element) -> None:
         """A real pointer move through the HID tap, to the element's center: tracking areas ignore events posted to
         a pid. The app is made frontmost first, since hover tracking runs only in the key window."""
