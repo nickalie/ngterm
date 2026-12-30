@@ -59,11 +59,6 @@ internal struct SplitLayout<Pane: View>: View {
     }
 
     private func bar(of spot: PaneSpot) -> RGB {
-        let tint = Palette.tint.resolved(in: Appearance(colorScheme: colorScheme, contrast: contrast))
-        // the app's own ground, where the tint shows as it is
-        guard !spot.isChatView else {
-            return tint
-        }
-        return tint.readable(on: [look.palette.background], minimum: Contrast.graphic)
+        look.bar(Palette.tint.resolved(in: Appearance(colorScheme: colorScheme, contrast: contrast)), of: spot)
     }
 }
