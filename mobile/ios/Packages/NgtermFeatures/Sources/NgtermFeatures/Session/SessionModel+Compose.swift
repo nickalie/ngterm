@@ -59,8 +59,13 @@ extension SessionModel {
 
     /// The sheet's Insert: the draft goes into its terminal with no Enter after it, and the sheet closes.
     ///
-    /// A sticky modifier armed once lets go, as after any paste.
+    /// A sticky modifier armed once lets go, as after any paste. While something blocks the draft, which may start as
+    /// the user is asked about it, the draft stays.
     internal func insertDraft(allowUnsafe: Bool) {
+        guard composeBlock == nil else {
+            composer?.refuse()
+            return
+        }
         guard let composer, composer.insert(into: composedTerminal, allowUnsafe: allowUnsafe) else {
             return
         }
