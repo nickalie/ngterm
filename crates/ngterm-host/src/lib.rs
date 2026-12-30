@@ -12,7 +12,9 @@
 
 use std::fmt;
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 pub mod command_line;
@@ -57,7 +59,7 @@ pub trait MainLoop<S>: Send + Sync {
 }
 
 /// The last command line of a terminal, as its shell reports it (OSC 133).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CommandLine {
     /// `None` for one that started before the first report.
     pub started: Option<Instant>,
@@ -65,13 +67,26 @@ pub struct CommandLine {
     pub end: Option<CommandEnd>,
     /// The shell reported [`HANGUP_REPORT`], and no start and no exit code came after it.
     pub hung_up: bool,
+    /// A line before it got a prompt and no exit code, as a shell in the program of that line causes. Thus this line can
+    /// be one of that shell.
+    pub in_program: bool,
+    /// The shell reported the start two times, as fish does.
+    pub started_twice: bool,
+    pub first_end: FirstEnd,
 }
+
+/// [`CommandLine::end`] as each copy of the line gets it, also one from before that end, and after later lines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FirstEnd(Arc<OnceLock<CommandEnd>>);
 
 /// The code that zsh reports before a hangup ends it (Ghostty patch 0007): 65536 + [`HANGUP_CODE`]. No program has it.
 pub const HANGUP_REPORT: i32 = 65_536 + HANGUP_CODE;
 
 /// 128 and the number of SIGHUP.
 const HANGUP_CODE: i32 = 129;
+
+/// 128 and the numbers of the signals that stop a program and let it go on, on Linux and on macOS. None of them ends one.
+const STOP_CODES: RangeInclusive<i32> = 145..=150;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandEnd {
@@ -83,12 +98,16 @@ pub struct CommandEnd {
 impl CommandLine {
     /// The shell reports a start. fish does that two times for one command line.
     pub fn start(&mut self, at: Instant) {
-        if self.started.is_none() || self.end.is_some() {
-            *self = Self {
-                started: Some(at),
-                ..Self::default()
-            };
+        if self.started.is_some() && self.end.is_none() {
+            self.started_twice = true;
+            return;
         }
+        let left_open = self.started.is_some() && self.end.is_some_and(|end| end.code.is_none());
+        *self = Self {
+            started: Some(at),
+            in_program: self.in_program || left_open,
+            ..Self::default()
+        };
     }
 
     /// The shell reports an end or draws a prompt. Only the first report has the exit code of the command line.
@@ -102,7 +121,19 @@ impl CommandLine {
             // a zsh that exits can draw its prompt again
             None => {}
         }
-        self.end.get_or_insert(end);
+        let end = *self.end.get_or_insert(end);
+        let _ = self.first_end.0.set(end);
+    }
+
+    /// The end of the program that ran when this copy was made, if the marks prove one. `None` if that program can still
+    /// run: the mark can come from a shell in it, or, when a later line `followed`, that line can be the `fg` of a program
+    /// that Ctrl-Z stopped. fish reports the code 0 for such a stop.
+    #[must_use]
+    pub fn program_end(&self, followed: bool) -> Option<CommandEnd> {
+        let end = *self.first_end.0.get()?;
+        let code = end.code?;
+        let runs_again = followed && (STOP_CODES.contains(&code) || (self.started_twice && code == 0));
+        (self.started.is_some() && !self.in_program && !runs_again).then_some(end)
     }
 }
 

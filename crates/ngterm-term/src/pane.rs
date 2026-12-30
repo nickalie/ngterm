@@ -743,7 +743,7 @@ impl Pane {
     /// The last command line, as the shell of the pane reports it.
     #[must_use]
     pub fn command_line(&self) -> CommandLine {
-        *lock(&self.shared.command_line)
+        lock(&self.shared.command_line).clone()
     }
 
     /// Whether the program on the PTY is reading a password: canonical input with echo off, the heuristic Ghostty's
@@ -2337,18 +2337,26 @@ mod tests {
         let shared = shared(&PaneConfig::new(SIZE), events, mailbox()).unwrap();
         let after = |marks: &[u8]| {
             lock(&shared.vt).terminal.vt_write(marks);
-            *lock(&shared.command_line)
+            lock(&shared.command_line).clone()
         };
         assert_eq!(after(b""), CommandLine::default());
         let prompt = after(b"\x1b]133;A\x07");
         assert_eq!((prompt.started, prompt.end.unwrap().code), (None, None));
         let first = after(b"\x1b]133;C\x07");
         assert!(first.started.is_some() && first.end.is_none());
-        assert_eq!(after(b"\x1b]133;C\x07"), first, "fish sends a mark of its own too");
+        assert_eq!(
+            after(b"\x1b]133;C\x07"),
+            CommandLine {
+                started_twice: true,
+                ..first.clone()
+            },
+            "fish sends a mark of its own too"
+        );
         let ended = after(b"\x1b]133;D;143\x07\x1b]133;D\x07\x1b]133;A\x07");
         assert_eq!((ended.started, ended.end.unwrap().code), (first.started, Some(143)));
         let next = after(b"\x1b]133;C\x07");
         assert!(next.started > first.started && next.end.is_none());
+        assert_eq!(first.program_end(true), ended.end, "a copy from before the end");
     }
 
     #[test]

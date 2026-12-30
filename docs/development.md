@@ -145,6 +145,20 @@ Linux build unless it names another OS.
   can be one that ended after the last save. But if its shell reported the end 5 seconds (`SHUTDOWN_LIMIT`) or more
   before, the command goes, also from a row that stays in the file. That end counts only if it came after the autosave
   that saw the program: a program from a key binding has no command line of its own.
+  Commands after that end do not change this: the autosave keeps its command line, which gets its own end
+  (`CommandLine::program_end`). A lost program costs more than one that comes back. Thus the command stays if its program
+  can still run, and in these cases a program that the user ended can come back:
+  - A shell in the program (ssh, `nix develop`) sends its marks to the same pane. Its first prompt tells no exit code.
+    After such a prompt, no end counts until the pane gets a new shell, also when the user left the inner shell.
+  - A code of a stop signal (Ctrl-Z) with a later command does not count, because that command can be `fg`. fish reports
+    the code 0 for Ctrl-Z. Thus a program that ended with 0 in fish 4 stays too if a later command started.
+  - The app did not see the start of the command line, because it started while the live session ran the program.
+
+  In these cases a program that still runs is forgotten if the pane does not answer:
+  - The shell in the program reports a code at its first prompt (iTerm2's integration for bash), or the app started while
+    the shell in the program ran.
+  - fish before 4 sends only the marks of its integration, thus ngterm does not know it as fish. There, the code 0 of
+    Ctrl-Z counts as an end.
 - The quit capture also keeps the last autosaved command of a pane if a shutdown ended that program. Upstream forgets it.
   Only the shell knows how a program ended: its integration reports the exit code of each command line (OSC 133,
   `Surface::command_line`). The command stays if the shell reported the code 129, 137 or 143 less than 5 seconds

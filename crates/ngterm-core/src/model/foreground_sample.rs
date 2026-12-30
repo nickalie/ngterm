@@ -3,6 +3,8 @@
 
 use std::time::Instant;
 
+use ngterm_host::Surface;
+
 use super::shutdown_rows::{SHUTDOWN_LIMIT, is_shutdown_code};
 use super::{CommandEnd, CommandLine, Session, StatusPane};
 
@@ -65,7 +67,7 @@ impl Session {
     /// binding or a shell in the program ran it, and nothing reports its end.
     pub(crate) fn sample_line(&self, pane: StatusPane) -> Option<CommandLine> {
         let line = self.pane_slot(pane).get()?.command_line();
-        let sampled = self.pane_restore(pane)?.sampled_line;
+        let sampled = &self.pane_restore(pane)?.sampled_line;
         (sampled.started == line.started && sampled.end.is_none()).then_some(line)
     }
 
@@ -80,13 +82,21 @@ impl Session {
     }
 
     /// Whether the program of pane `pane`'s sample ended [`SHUTDOWN_LIMIT`] or more before `now`, so no shutdown at
-    /// `now` ended it.
+    /// `now` ended it. Later command lines do not change that.
     pub(crate) fn sample_ended_before(&self, pane: StatusPane, now: Instant) -> bool {
         self.has_foreground_sample(pane)
             && self
-                .sample_line(pane)
-                .and_then(|line| line.end)
-                .is_some_and(|end| end.code.is_some() && now.saturating_duration_since(end.at) >= SHUTDOWN_LIMIT)
+                .sampled_program_end(pane)
+                .is_some_and(|end| now.saturating_duration_since(end.at) >= SHUTDOWN_LIMIT)
+    }
+
+    /// [`CommandLine::program_end`] of the command line that pane `pane`'s sample found its program in. `None` too if that
+    /// line had ended before the sample.
+    fn sampled_program_end(&self, pane: StatusPane) -> Option<CommandEnd> {
+        let sampled = &self.pane_restore(pane)?.sampled_line;
+        let last = self.pane_slot(pane).get().map(Surface::command_line);
+        let followed = last.is_none_or(|last| last.started != sampled.started);
+        sampled.program_end(followed).filter(|_| sampled.end.is_none())
     }
 
     /// Clears the samples of the programs that ended too long before `now` for a shutdown.

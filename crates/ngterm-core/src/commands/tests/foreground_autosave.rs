@@ -1,7 +1,7 @@
 //! The running commands' autosave (upstream's `AppDelegateCaptureTests` over `ForegroundAutosave`, #1223), and what a
 //! launch after a crash finds.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -562,31 +562,35 @@ fn a_replaced_program_leaves_no_command_behind() {
 struct Reports {
     app: App,
     terminal: FakeSurfaceProbe,
-    line: Rc<Cell<CommandLine>>,
+    line: Rc<RefCell<CommandLine>>,
     /// The time of the last report.
     at: Instant,
 }
 
-/// `make deploy` typed in a shell, and saved by a pass.
-fn typed() -> Reports {
+/// A shell that reported nothing yet.
+fn reporting() -> Reports {
     let mut app = app(RestoreMode::Rerun);
     let at = (app.core.restore.exit_clock.0)();
     let surface = FakeSurface::new(crate::pane_env::uuid_string(app.model().pane_identity));
     let terminal = surface.probe();
     terminal.set_realized(true);
     app.model().surface.replace(Box::new(surface));
-    let line = Rc::new(Cell::new(CommandLine::default()));
-    let mut pane = Reports {
+    let line = Rc::new(RefCell::new(CommandLine::default()));
+    let read = Rc::clone(&line);
+    terminal.set_command_line(move || read.borrow().clone());
+    Reports {
         app,
         terminal,
-        line: Rc::clone(&line),
+        line,
         at,
-    };
-    pane.terminal.set_command_line(move || line.get());
+    }
+}
+
+/// `make deploy` typed in a shell, and saved by a pass.
+fn typed() -> Reports {
+    let mut pane = reporting();
     pane.starts();
-    pane.foreground(JOB);
-    pane.app.pass();
-    assert_eq!(pane.app.saved().foreground_command, kept(true));
+    pane.sampled();
     pane
 }
 
@@ -598,9 +602,31 @@ fn kept(stays: bool) -> Option<Vec<String>> {
 impl Reports {
     fn report(&mut self, change: impl FnOnce(&mut CommandLine, Instant)) {
         self.at += Duration::from_millis(1);
-        let mut line = self.line.get();
-        change(&mut line, self.at);
-        self.line.set(line);
+        change(&mut self.line.borrow_mut(), self.at);
+    }
+
+    /// The marks of a shell: `C` starts a command line, `D0` ends it with the code 0, `D` and `A` tell no code.
+    fn marks(&mut self, marks: &str) {
+        for mark in marks.split_whitespace() {
+            match mark {
+                "C" => self.starts(),
+                "A" => self.ends(None),
+                end => self.ends(end.strip_prefix('D').unwrap().parse().ok()),
+            }
+        }
+    }
+
+    /// A pass finds `make deploy` in the foreground.
+    fn sampled(&mut self) {
+        self.foreground(JOB);
+        self.app.pass();
+        assert_eq!(self.app.saved().foreground_command, kept(true));
+    }
+
+    /// What the file has after a quit `later` than the last report that the pane does not answer.
+    fn hangs_up(&mut self, later: Duration) -> Option<Vec<String>> {
+        self.terminal.set_foreground_pid(None);
+        self.quits(later)
     }
 
     fn starts(&mut self) {
@@ -695,6 +721,90 @@ fn a_command_that_ended_long_before_an_unanswered_quit_does_not_stay_saved() {
     assert_eq!(remote.quits(SHUTDOWN_LIMIT), kept(true), "the prompt of a shell in it");
 }
 
+/// What a hangup long after the last report keeps, for the marks of a shell before the pass that saw the program and
+/// after it. Marks that a program which still runs can send too keep it.
+#[test]
+fn the_marks_of_a_shell_tell_if_its_program_ended_before_a_hangup() {
+    let mut wrong = Vec::new();
+    for (case, before, after, stays) in [
+        ("one more command", "A C", "D130 A C D0 A", false),
+        ("the next command runs", "A C", "D0 A C", false),
+        ("more commands", "A C D0 A C", "D0 A C D1 A C D143 A", false),
+        ("a signal, then one more command", "A C", "D143 A C D0 A", false),
+        ("zsh draws its prompt again", "A C", "D0 A D A A C D0 A", false),
+        ("zsh hangs up with its program", "A C", "D65665 A", false),
+        ("ssh to a shell", "A C", "A C D0 A C D1 A", true),
+        ("ssh to fish", "A C", "D A A C C D0 D0 D A A", true),
+        ("ssh, seen at its prompt", "A C A C D0 A", "C D0 A", true),
+        ("ssh, seen while a command runs in it", "A C A C", "D0 A", true),
+        (
+            "ssh, seen in a command, then one more",
+            "A C A C D0 A C",
+            "D0 A C D0 A",
+            true,
+        ),
+        (
+            "the user left ssh, then ran one more",
+            "A C",
+            "A C D0 A C D0 A C D0 A",
+            true,
+        ),
+        ("ended after an earlier ssh", "A C A C D0 A C", "D0 A C D0 A", true),
+        ("Ctrl-Z, then fg", "A C", "D148 A C", true),
+        ("Ctrl-Z on macOS, then fg", "A C", "D146 A C", true),
+        ("Ctrl-Z", "A C", "D148 A", false),
+        (
+            "fish, Ctrl-C, then one more",
+            "D A A C C",
+            "D130 D130 D A A C C D0 D0 D A A",
+            false,
+        ),
+        (
+            "fish, the code 0 or Ctrl-Z, then one more",
+            "D A A C C",
+            "D0 D0 D A A C C",
+            true,
+        ),
+        ("fish, the code 0", "D A A C C", "D0 D0 D A A", false),
+        ("no marks", "", "", true),
+        ("started before the app", "", "D0 A", true),
+        ("started before the app, then one more", "", "D0 A C D0 A", true),
+    ] {
+        let mut pane = reporting();
+        pane.marks(before);
+        pane.sampled();
+        pane.marks(after);
+        if pane.hangs_up(SHUTDOWN_LIMIT) != kept(stays) {
+            wrong.push(case);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// The time that counts is that of the end of the program, not that of the last command.
+#[test]
+fn the_time_of_the_end_of_a_program_counts_after_later_commands() {
+    for (code, ago, stays) in [(0, SHUTDOWN_LIMIT, false), (143, Duration::from_secs(4), true)] {
+        let mut pane = typed();
+        pane.ends(Some(code));
+        pane.at += ago;
+        pane.starts();
+        assert_eq!(pane.hangs_up(Duration::ZERO), kept(stays), "{code}");
+    }
+}
+
+/// A pass that gets no answer keeps the program, and what the shell reports on it.
+#[test]
+fn a_pass_without_an_answer_loses_no_end_of_a_program() {
+    let mut pane = typed();
+    pane.marks("D0 A C");
+    pane.terminal.set_foreground_pid(None);
+    pane.app.pass();
+    assert_eq!(pane.app.saved().foreground_command, kept(true));
+    pane.marks("D0 A C");
+    assert_eq!(pane.hangs_up(SHUTDOWN_LIMIT), None);
+}
+
 /// A key binding, or a shell in the program that sends its own reports: the last command line ended before the pass that
 /// saw the program, so its end says nothing about the program.
 #[test]
@@ -729,7 +839,7 @@ fn a_command_that_ends_with_the_app_stays_saved() {
     for code in [Some(143), Some(0), None] {
         let mut pane = typed();
         pane.foreground(SHELL);
-        let running = pane.line.get();
+        let running = pane.line.borrow().clone();
         let end = code.map(|_| CommandEnd {
             at: pane.at + Duration::from_millis(1),
             code,
@@ -738,12 +848,12 @@ fn a_command_that_ends_with_the_app_stays_saved() {
         pane.terminal.set_command_line(move || {
             reads.set(reads.get() + 1);
             if reads.get() < 3 {
-                return running;
+                return running.clone();
             }
             if end.is_none() {
                 terminal.set_foreground_pid(None);
             }
-            CommandLine { end, ..running }
+            CommandLine { end, ..running.clone() }
         });
         assert_eq!(pane.quits(Duration::ZERO), kept(true), "{code:?}");
     }
@@ -762,7 +872,7 @@ fn a_command_whose_end_no_shell_reports_does_not_stay_saved() {
 #[test]
 fn a_shell_that_reports_nothing_proves_no_shutdown_when_it_ends() {
     let mut pane = typed();
-    pane.line.set(CommandLine::default());
+    pane.line.replace(CommandLine::default());
     pane.app.pass();
     pane.foreground(SHELL);
     let (terminal, reads) = (pane.terminal.clone(), Cell::new(0));
@@ -781,14 +891,14 @@ fn a_pass_in_a_live_pane_keeps_a_command_that_a_shutdown_ended() {
     for (code, stays) in [(143, true), (130, false)] {
         let (mut app, _host, _resources) = live_app();
         let started = (app.core.restore.exit_clock.0)();
-        let line = Rc::new(Cell::new(CommandLine {
+        let line = Rc::new(RefCell::new(CommandLine {
             started: Some(started),
             ..CommandLine::default()
         }));
         let pane = crate::pane_env::uuid_string(app.model().pane_identity);
         let surface = FakeSurface::new(pane).with_live_session(true);
         let reported = Rc::clone(&line);
-        surface.probe().set_command_line(move || reported.get());
+        surface.probe().set_command_line(move || reported.borrow().clone());
         app.model().surface.replace(Box::new(surface));
         app.pass();
         assert_eq!(app.saved().foreground_command, kept(true));
@@ -797,10 +907,7 @@ fn a_pass_in_a_live_pane_keeps_a_command_that_a_shutdown_ended() {
             at: started,
             code: Some(code),
         };
-        line.set(CommandLine {
-            end: Some(end),
-            ..line.get()
-        });
+        line.borrow_mut().end = Some(end);
         app.table.set_terminal_foreground(SHELL, SHELL);
         app.pass();
         assert_eq!(app.saved().foreground_command, kept(stays), "{code}");
@@ -822,4 +929,14 @@ fn a_report_overtakes_the_pass_that_reads() {
         pane.foreground(SHELL);
         assert_eq!(pane.quits(Duration::ZERO), kept(!starts), "{code}");
     }
+}
+
+/// The end of the program and the next command come while a pass reads.
+#[test]
+fn an_end_during_a_pass_counts() {
+    let mut pane = typed();
+    let reading = pane.app.core.foreground_sample_job().unwrap().read(&pane.app.table);
+    pane.marks("D0 A C");
+    pane.app.core.record_foreground_samples(reading);
+    assert_eq!(pane.hangs_up(SHUTDOWN_LIMIT), None);
 }
