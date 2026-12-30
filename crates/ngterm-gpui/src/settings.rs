@@ -12,7 +12,7 @@
 //! and the keyboard goes back to the window's terminal. There is one at a time in the app, as there is one Settings
 //! window upstream: asking for it again while it is up brings its window to the front with the popup holding the
 //! keyboard; a new one opens over the window whose app menu asked (the frontmost one when that window is no longer
-//! on screen). It goes with its window.
+//! on screen). It goes with its window. Tab reaches its controls ([`keyboard`]).
 //!
 //! The core owns every setting: a control's edit is one [`SettingsChange`] (or a core call, the two Reloads) posted to
 //! the main loop through [`Edits`], which the core validates, writes to `settings.json` and applies. The windows' sync
@@ -32,6 +32,7 @@ pub mod form;
 mod general;
 mod interface;
 mod key_mapping;
+mod keyboard;
 mod notifications;
 mod phone_dialog;
 pub mod phones;
@@ -66,6 +67,9 @@ pub const PANEL_MARGIN: f32 = 16.0;
 pub const TITLE: &str = "Settings";
 /// The key context the popup holds the keyboard in, which the key monitor leaves alone.
 pub const KEY_CONTEXT: &str = "NgtermSettings";
+
+/// The element id of the Phones page's port field.
+const PORT_FIELD: &str = "settings-phones-sshd-port";
 
 /// The popup's size in a window whose content is `viewport`: upstream's window size, shrunk to leave the margin on
 /// every side of a smaller window.
@@ -395,6 +399,14 @@ pub struct SettingsView {
     /// their rows' ids.
     selectables: std::collections::HashMap<String, crate::selectable::Selectable>,
     scroll: ScrollHandle,
+    /// The focus of each control that is no button, by element id.
+    stops: std::collections::HashMap<String, FocusHandle>,
+    /// The keyboard moved the focus last, not the pointer: the control that has it shows its ring.
+    keyboard: bool,
+    /// The control the keyboard moved to is to be brought into view at the next layout.
+    reveal: Rc<Cell<bool>>,
+    /// Whether Tab reaches every control now ([`keyboard::full_keyboard_access`]).
+    full_keyboard: fn() -> bool,
     phones: Option<PhonesPart>,
     _subscriptions: Vec<Subscription>,
 }
@@ -408,6 +420,8 @@ struct PhonesPart {
     /// Holds the keyboard while the Add Phone dialog is up.
     dialog: FocusHandle,
     dialog_shown: bool,
+    /// What had the keyboard as the dialog opened, and gets it back.
+    before_dialog: Option<FocusHandle>,
 }
 
 impl SettingsView {
@@ -444,7 +458,7 @@ impl SettingsView {
                 (key, state)
             })
             .collect();
-        let wells = GLYPH_STATUSES
+        let wells: Vec<_> = GLYPH_STATUSES
             .into_iter()
             .map(|status| {
                 let rgb = agent_status::glyph_rgb(&snapshot.settings, status);
@@ -460,6 +474,7 @@ impl SettingsView {
                 (status, state)
             })
             .collect();
+        let stops = Self::first_stops(&wells, phones.as_ref(), cx);
         Self {
             focus: cx.focus_handle(),
             edits,
@@ -470,9 +485,27 @@ impl SettingsView {
             wells,
             selectables: std::collections::HashMap::new(),
             scroll: ScrollHandle::new(),
+            stops,
+            keyboard: false,
+            reveal: Rc::default(),
+            full_keyboard: keyboard::full_keyboard_access,
             phones,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The focus of every tab, and of the controls that come with one of their own.
+    fn first_stops(
+        wells: &[(AgentStatus, Entity<ColorPickerState>)],
+        phones: Option<&PhonesPart>,
+        cx: &mut App,
+    ) -> std::collections::HashMap<String, FocusHandle> {
+        let tabs = Tab::ALL.map(|tab| (keyboard::tab_id(tab), cx.focus_handle()));
+        let wells = wells
+            .iter()
+            .map(|(status, state)| (agent_status::well_id(*status), state.focus_handle(cx)));
+        let port = phones.map(|phones| (PORT_FIELD.to_owned(), phones.port.focus_handle(cx)));
+        tabs.into_iter().chain(wells).chain(port).collect()
     }
 
     fn phones_part(
@@ -510,16 +543,20 @@ impl SettingsView {
             sent_port: None,
             dialog: cx.focus_handle(),
             dialog_shown: false,
+            before_dialog: None,
         }
     }
 
-    /// Gives the keyboard to the Add Phone dialog as it opens, and back to the popup as it closes.
+    /// Gives the keyboard to the Add Phone dialog as it opens, and back to the control that had it as it closes.
     fn focus_dialog(&mut self, shown: bool, window: &mut Window, cx: &mut App) {
+        let held = window.focused(cx).filter(|held| self.focus.contains(held, window));
         if let Some(phones) = &mut self.phones
             && phones.dialog_shown != shown
         {
             phones.dialog_shown = shown;
-            window.focus(&self.focus_handle(cx), cx);
+            let before = std::mem::replace(&mut phones.before_dialog, held.filter(|_| shown));
+            let focus = before.unwrap_or_else(|| self.focus_handle(cx));
+            window.focus(&focus, cx);
         }
     }
 
@@ -734,6 +771,7 @@ impl Focusable for SettingsView {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_selectables(window, cx);
+        self.sync_stops(cx);
         draw::panel(self, window, cx)
     }
 }

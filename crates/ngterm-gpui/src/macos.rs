@@ -6,6 +6,7 @@ use std::sync::{Mutex, OnceLock};
 unsafe extern "C" {
     pub fn ngterm_reduce_transparency() -> bool;
     pub fn ngterm_reduce_motion() -> bool;
+    fn ngterm_full_keyboard_access() -> bool;
     fn ngterm_activity(asleep: *mut bool, locked: *mut bool, idle: *mut f64);
     pub fn ngterm_minimized(view: *mut c_void) -> bool;
     pub fn ngterm_maximized(view: *mut c_void) -> bool;
@@ -271,6 +272,13 @@ pub fn watch(poster: Poster, cx: &mut gpui_kit::App) {
         }
     })
     .detach();
+}
+
+/// "Keyboard navigation" in System Settings ▸ Keyboard: whether Tab reaches every control, or text fields alone.
+#[must_use]
+pub fn full_keyboard_access() -> bool {
+    // SAFETY: reads the application's state on the main thread.
+    unsafe { ngterm_full_keyboard_access() }
 }
 
 /// Whether ngterm is the active application (`NSApp.isActive`), or its key window is a nonactivating panel (the quick

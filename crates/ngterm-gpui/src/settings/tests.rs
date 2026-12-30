@@ -1068,7 +1068,7 @@ pub(super) struct Harness {
     dir: tempfile::TempDir,
 }
 
-fn harness(cx: &mut TestAppContext, settings: AppSettings) -> (Harness, &mut VisualTestContext) {
+pub(super) fn harness(cx: &mut TestAppContext, settings: AppSettings) -> (Harness, &mut VisualTestContext) {
     let nobody = ngterm_core::phones::HostIdentity::new("me", "/nonexistent", "/nonexistent").running(|_| None);
     harness_with(cx, settings, PhoneDesk::new(nobody, Err("no ngtermctl".to_owned())))
 }
@@ -1118,6 +1118,17 @@ impl Harness {
                 return;
             }
         }
+    }
+
+    /// Makes `change` in the core, as another window does.
+    pub(super) fn change(&mut self, cx: &mut VisualTestContext, change: SettingsChange) {
+        self.state.core.change_settings(change);
+        self.settle(cx);
+    }
+
+    /// How many tasks the popup posted since the last [`Self::settle`].
+    pub(super) fn posts(&self) -> usize {
+        self.posted.0.lock().unwrap().len()
     }
 
     pub(super) fn settings(&self) -> &AppSettings {
@@ -1341,7 +1352,7 @@ fn a_picked_menu_row_writes_through_the_core(cx: &mut TestAppContext) {
 }
 
 /// An accessibility tree's nodes by id.
-type A11yNodes<'a> = std::collections::HashMap<gpui_kit::accesskit::NodeId, &'a gpui_kit::accesskit::Node>;
+pub(super) type A11yNodes<'a> = std::collections::HashMap<gpui_kit::accesskit::NodeId, &'a gpui_kit::accesskit::Node>;
 
 /// The names of the menu items in `tree`, in tree order, as AccessKit gives them to a screen reader: the item's own
 /// label, else the values of the labels below it.
