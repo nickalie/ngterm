@@ -469,8 +469,29 @@ def test_a_report_without_durations_gives_no_weights(tmp_path: Path) -> None:
     assert done.returncode == 2 and "no test record with a duration" in done.stderr
 
 
-@pytest.mark.parametrize("platform", ["linux", "windows"])
-def test_the_checked_in_weights_parse_and_name_test_files(platform: str) -> None:
-    path = TOOLS.parent / f"shard-weights-{platform}.txt"
-    weights = shards.parse_weights(path.read_text(encoding="utf-8"), str(path))
-    assert weights and all(file.startswith("tests/") and file.endswith(".py") for file in weights)
+# the layers that each table splits, and the CI run whose joined reports give its weights
+WEIGHED = {
+    "linux": (("protocol", "cli", "behaviors", "ui"), "linux.yml", "rust-linux*-conformance"),
+    "windows": (("protocol", "cli", "behaviors", "ui"), "cross-platform.yml", "rust-windows*-conformance"),
+    "macos": (("protocol", "cli", "behaviors"), "reference-macos.yml", "reference-macos-*.[0-9]"),
+}
+# new files can wait for a weight until they are this share of all files
+MAX_UNWEIGHED = 0.1
+
+
+@pytest.mark.parametrize("platform", WEIGHED)
+def test_the_checked_in_weights_name_most_test_files(platform: str) -> None:
+    layers, workflow, artifacts = WEIGHED[platform]
+    conformance = TOOLS.parent
+    table = conformance / f"shard-weights-{platform}.txt"
+    weights = shards.parse_weights(table.read_text(encoding="utf-8"), str(table))
+    files = {path.relative_to(conformance).as_posix()
+             for layer in layers for path in (conformance / "tests" / layer).rglob("test_*.py")}
+    unweighed = sorted(files - weights.keys())
+    assert files and len(unweighed) <= MAX_UNWEIGHED * len(files), (
+        f"{len(unweighed)} of {len(files)} test files have no weight in {table.name}, so the CI shards drift apart. "
+        f"Measure again from RUN, the newest full run of {workflow}, with DIR a new directory:\n"
+        f"  gh run download RUN -p '{artifacts}' -D DIR\n"
+        f"  conformance/tools/shard_durations.py DIR/*/nodeids.jsonl --write conformance/{table.name}\n"
+        f"No weight: {', '.join(unweighed)}"
+    )
