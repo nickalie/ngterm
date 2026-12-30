@@ -699,17 +699,38 @@ fn a_page_session_without_its_channel_reloads_on_the_next_one() {
 #[test]
 fn a_page_session_that_owes_its_original_loads_that() {
     let source = json!({"file": {"path": "/a.html"}});
-    let mut held = made(&request(&source), true);
-    let own = |file: &str| format!("ngterm-page://{}{file}", held.id());
-    let (original, other) = (own("/a.html"), own("/b.html"));
-    held.load_original();
-    loads(&mut held, &other);
-    held.channel_lost();
-    held.reload(HtmlReloadTarget::Original);
-    held.reload(HtmlReloadTarget::Current);
-    commands(&mut held);
-    held.go_on_as(&made(&request(&source), true));
-    assert_eq!(commands(&mut held), [PageCommand::Load { address: original }]);
+    let asks: [fn(&mut Page); 2] = [
+        |page| {
+            page.channel_lost();
+            page.reload(HtmlReloadTarget::Original);
+            page.reload(HtmlReloadTarget::Current);
+        },
+        |page| {
+            page.reload(HtmlReloadTarget::Original);
+            page.channel_lost();
+        },
+    ];
+    for ask in asks {
+        let mut held = made(&request(&source), true);
+        let own = |file: &str| format!("ngterm-page://{}{file}", held.id());
+        let (original, other) = (own("/a.html"), own("/b.html"));
+        held.load_original();
+        loads(&mut held, &other);
+        ask(&mut held);
+        commands(&mut held);
+        held.go_on_as(&made(&request(&source), true));
+        assert_eq!(commands(&mut held), [PageCommand::Load { address: original }]);
+
+        held.report(PageReport::Started);
+        held.report(PageReport::Committed);
+        held.channel_lost();
+        held.go_on_as(&made(&request(&source), true));
+        assert_eq!(
+            commands(&mut held),
+            [PageCommand::Reload],
+            "the original is what it shows"
+        );
+    }
 }
 
 #[test]
