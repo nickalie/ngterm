@@ -13,7 +13,8 @@
 //!   binds, a held question and read-only mode say, and any other release is not for the program. The encoder reports a
 //!   release only under the Kitty protocol's event reporting and win32-input-mode. A key that is down when the view
 //!   loses the keyboard, or goes with its window, is released for the program then ([`TerminalView::release_keys`]), as
-//!   its real release can go elsewhere.
+//!   its real release can go elsewhere. A new press of a key in the record shows that its release never came here (macOS
+//!   sends none while Command is down), so the key goes up before that press.
 //! - The input method: the owner view is GPUI's input handler while focused. A composition is the terminal's preedit
 //!   (drawn at the cursor, never sent); a commit is typed, never pasted: one press of a key with no position that
 //!   carries the text ([`Pane::type_text`]), as upstream's `insertText` and Ghostty's committed text do. Windows
@@ -158,7 +159,7 @@ pub(super) struct KeyState {
     ime_bounds: Option<Bounds<Pixels>>,
     /// The dead key waiting for the next key (macOS).
     dead_keys: DeadKeys,
-    /// The key that handed a held question back, until its release: its repeats and its release stay off the program.
+    /// The key that handed a held question back, until its release: its repeats stay off the program.
     handed_back: Option<u32>,
     subscriptions: Vec<Subscription>,
 }
@@ -351,6 +352,9 @@ impl TerminalView {
         if !stroke.text.is_empty() && self.shared.preedit().is_some() {
             self.shared.set_preedit(None);
         }
+        if stroke.action == KeyAction::Press {
+            self.end_last_press(&pane, stroke);
+        }
         let config = self.shared.config();
         set_typing(&self.shared, &pane);
         let surface = TerminalSurface::new(Rc::clone(&self.shared));
@@ -450,6 +454,18 @@ impl TerminalView {
         self.send_release(&stroke);
     }
 
+    /// The program gets the release of the last press of the key `press`, if that release never came here.
+    fn end_last_press(&mut self, pane: &Pane, press: &KeyStroke) {
+        let position = press.input().position();
+        let held = pane
+            .held_keys()
+            .into_iter()
+            .find(|held| held.input().position() == position);
+        if let Some(held) = held {
+            self.send_release(&KeyStroke::release_of(&held));
+        }
+    }
+
     /// The program gets the release `stroke` only for a key that it saw go down, whatever the binds, a held question
     /// and read-only mode say.
     fn send_release(&mut self, stroke: &KeyStroke) {
@@ -457,7 +473,7 @@ impl TerminalView {
             return;
         };
         if pane.holds_key(&stroke.input()) {
-            // an autorepeat that waits would press the key again
+            // only its autorepeats wait (`end_last_press`), and one would press the key again
             let position = stroke.input().position();
             self.keys.queued.retain(|key| key.input().position() != position);
             encode(&pane, stroke);

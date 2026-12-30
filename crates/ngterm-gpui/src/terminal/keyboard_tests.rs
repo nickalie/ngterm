@@ -362,7 +362,7 @@ fn a_key_that_ended_a_sequence_goes_up_after_its_later_presses(cx: &mut TestAppC
         let mut f = pane_with(cx, keys, "", binds);
         drive(&mut f, &[LEADER, C, C].concat());
         assert_got(&mut f, &read_as(keys, &C));
-        // Ctrl stays down here, so the release is the one that the binding would take
+        // Ctrl stays down here, so each release has the chord of its press
         let ctrl_a = [('a', true, true), ('a', true, false)];
         drive(&mut f, &[ctrl_a, ctrl_a, ctrl_a, X].concat());
         assert_got(&mut f, &read_as(keys, &[C, ctrl_a, X].concat()));
@@ -373,14 +373,21 @@ fn a_key_that_ended_a_sequence_goes_up_after_its_later_presses(cx: &mut TestAppC
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_leader_held_into_its_autorepeat_goes_up_at_its_release(cx: &mut TestAppContext) {
     let mut f = windows_pane(cx, "keybind = ctrl+a>c=copy_to_clipboard\n");
+    let [leader_down, leader_up] = LEADER;
     // the first autorepeat breaks the sequence, and the second starts it again
-    let held = [[('a', true, true); 3].as_slice(), &[('a', false, false)]].concat();
+    let hold_leader = |f: &mut Fixture<'_>| {
+        drive(f, &[leader_down]);
+        repeat(f, 'a', true);
+        repeat(f, 'a', true);
+        drive(f, &[leader_up]);
+    };
     let sent = [CTRL_A_DOWN, CTRL_A_DOWN, A_UP].concat();
-    drive(&mut f, &held);
+    hold_leader(&mut f);
     assert_got(&mut f, &sent);
     drive(&mut f, &C);
     assert_got(&mut f, &sent);
-    drive(&mut f, &[held.as_slice(), &X].concat());
+    hold_leader(&mut f);
+    drive(&mut f, &X);
     assert_got(&mut f, &[&sent, &sent, X_DOWN, X_UP].concat());
 }
 
@@ -729,6 +736,28 @@ fn a_leader_pressed_after_the_keyboard_is_back_has_its_own_release(cx: &mut Test
     focus(&mut f);
     drive(&mut f, &[LEADER, X].concat());
     assert_got(&mut f, &[A_DOWN, A_UP, CTRL_A_DOWN, A_UP, X_DOWN, X_UP].concat());
+}
+
+/// macOS sends no release of a key while Command is down.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_whose_release_never_came_goes_up_before_its_next_press(cx: &mut TestAppContext) {
+    let [a_down, a_up] = A;
+    for keys in [Keys::Records, Keys::Kitty, Keys::Legacy] {
+        let mut f = pane_with(cx, keys, "", "keybind = ctrl+a>c=copy_to_clipboard\n");
+        let read = |strokes: &[_], legacy: &str| match keys {
+            Keys::Legacy => legacy.to_owned(),
+            _ => read_as(keys, strokes),
+        };
+        drive(&mut f, &[&[a_down], LEADER.as_slice()].concat());
+        assert_got(&mut f, &read(&A, "a"));
+        drive(&mut f, &X);
+        let mut sent = read(&[A, LEADER, X].concat(), "a^Ax");
+        assert_got(&mut f, &sent);
+        drive(&mut f, &[a_down, a_down, a_up]);
+        sent += &read(&[A, A].concat(), "aa");
+        assert_got(&mut f, &sent);
+    }
 }
 
 /// Presses or releases the letter `key` of a Windows keyboard in the terminal that has the keyboard of `window`.
