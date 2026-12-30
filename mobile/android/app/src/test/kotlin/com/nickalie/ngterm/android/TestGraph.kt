@@ -301,7 +301,7 @@ class TestGraph(
     /** The diagnostic log, in memory: the app's own lines go to it too while this graph is the newest. */
     val logs = FakeAppLog().also { Diagnostics.log = it }
 
-    /** The texts that read as pairing codes, with what each offers; ill-formed text throws, as in the bindings. */
+    /** The texts that read as pairing codes, with what each offers. */
     val codes: MutableMap<String, PairingOffer> = mutableMapOf()
     val graph =
         AppGraph(
@@ -322,7 +322,7 @@ class TestGraph(
             logs = logs,
             sessionList = sessionList,
             updates = updates,
-            readCode = { codes[it.encodeToByteArray(throwOnInvalidSequence = true).decodeToString()] },
+            readCode = codes::get,
             phoneName = "Pixel-9",
         )
 

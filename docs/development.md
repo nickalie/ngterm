@@ -1909,7 +1909,8 @@ scripts/test-android-e2e.sh [TEST...]  # the app on the device adb sees, against
 ```
 
 `build-android.sh` builds `libngterm_mobile.so` for arm64-v8a and x86_64 through cargo-ndk, generates the Kotlin
-bindings from it and runs Gradle; everything it generates stays under `mobile/android/core/build/`. The debug APK is
+bindings from it (corrected so that half of a surrogate pair goes to the core as U+FFFD, where UniFFI's own converter
+throws) and runs Gradle; everything it generates stays under `mobile/android/core/build/`. The debug APK is
 `mobile/android/app/build/outputs/apk/github/debug/app-github-debug.apk`.
 
 The app comes in two distributions (product flavors): `github`, the APK GitHub releases carry and the one every debug

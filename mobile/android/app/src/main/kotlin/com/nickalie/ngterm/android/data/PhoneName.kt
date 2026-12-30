@@ -13,7 +13,6 @@ object PhoneName {
     fun clean(typed: String): String {
         val kept =
             typed
-                .wellFormed()
                 .codePoints()
                 .filter { !dropped(it) }
                 .limit(LIMIT)
