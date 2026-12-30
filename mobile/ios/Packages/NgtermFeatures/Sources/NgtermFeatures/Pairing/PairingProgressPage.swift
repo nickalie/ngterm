@@ -7,6 +7,7 @@ import SwiftUI
 internal struct PairingProgressPage: View {
     internal let offer: PairingOffer
     internal let step: PairingStep
+    internal let screen: ScreenAwake
     internal let onCancel: @MainActor () -> Void
 
     internal var body: some View {
@@ -25,7 +26,7 @@ internal struct PairingProgressPage: View {
             }
             switch step {
             case .confirming(let digits):
-                PairingDigits(digits: digits)
+                PairingDigits(digits: digits, screen: screen)
                 Text("Check that \(offer.host) shows the same digits, and confirm there.")
                     .fixedSize(horizontal: false, vertical: true)
 

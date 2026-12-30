@@ -27,9 +27,6 @@ internal struct PairingView: View {
                 }
         }
         .interactiveDismissDisabled(model.isPairing)
-        .onChange(of: model.showsDigits, initial: true) { _, showsDigits in
-            model.keepScreenOn(showsDigits)
-        }
         .onDisappear {
             model.close()
         }
@@ -64,7 +61,7 @@ internal struct PairingView: View {
             .modifier(cover)
 
         case .running(let offer, let step, nil):
-            PairingProgressPage(offer: offer, step: step) {
+            PairingProgressPage(offer: offer, step: step, screen: model.screen) {
                 model.restart()
             }
             .modifier(cover)

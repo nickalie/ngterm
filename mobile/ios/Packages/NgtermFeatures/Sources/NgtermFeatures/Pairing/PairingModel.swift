@@ -33,7 +33,6 @@ internal final class PairingModel {
     private var standing = Standing.code(isRefused: false)
     private var picked: String?
     @ObservationIgnored private let graph: AppGraph
-    @ObservationIgnored private let screenHolder = UUID()
 
     /// Where the page stands.
     internal var stage: PairingStage {
@@ -77,12 +76,9 @@ internal final class PairingModel {
         return true
     }
 
-    /// Whether the user has digits to compare with the machine's.
-    internal var showsDigits: Bool {
-        guard case .running(_, .confirming, nil) = stage else {
-            return false
-        }
-        return true
+    /// What keeps the screen on.
+    internal var screen: ScreenAwake {
+        graph.screenAwake
     }
 
     /// The pairing over `graph`, under the name the last one used, or the device's own.
@@ -181,14 +177,8 @@ internal final class PairingModel {
         standing = .code(isRefused: false)
     }
 
-    /// Keeps the screen on while `wanted`: a device that locks stops the pairing, and its code is used by then.
-    internal func keepScreenOn(_ wanted: Bool) {
-        graph.screenAwake.hold(screenHolder, wanted: wanted)
-    }
-
     /// The page has gone: the scan stops and a pairing under way is cancelled.
     internal func close() {
-        keepScreenOn(false)
         stopScanning()
         cancel()
     }

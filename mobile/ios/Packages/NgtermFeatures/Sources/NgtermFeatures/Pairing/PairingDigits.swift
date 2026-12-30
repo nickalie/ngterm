@@ -2,10 +2,14 @@ import NgtermDesign
 import SwiftUI
 
 /// The digits as the machine groups them, large; VoiceOver says each one, not a number of six digits.
+///
+/// They keep the screen on while they show: a device that locks stops the pairing, and its code is used by then.
 internal struct PairingDigits: View {
     nonisolated private static let group = 3
 
     internal let digits: String
+    internal let screen: ScreenAwake
+    @State private var holder = UUID()
 
     internal var body: some View {
         Text(verbatim: Self.grouped(digits))
@@ -15,6 +19,10 @@ internal struct PairingDigits: View {
             .accessibilityIdentifier("pairing-digits")
             .onAppear {
                 AccessibilityNotification.Announcement(Self.spoken(digits)).post()
+                screen.hold(holder, wanted: true)
+            }
+            .onDisappear {
+                screen.hold(holder, wanted: false)
             }
     }
 
