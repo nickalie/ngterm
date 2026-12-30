@@ -1525,11 +1525,12 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   which can be more than 10,000 lines until the next attach or resync.
 - A snapshot writes the lines of the history and of the screen with their soft wraps joined, so a client wraps them again
   at each new width, also a line that is partly above the screen. The server examines the result: rows that would not
-  come back as the session has them (a wrapped line whose end was erased) are written as laid out and keep their breaks.
-  In the history that is the one line, on the screen all of its rows. A client that follows another one keeps its own
-  grid. It gets each row of the history, but a line that is partly above the screen has a break there. zmx writes each
-  row of the history with a break. A client of an older version shows the wraps too, because its own terminal makes
-  them.
+  come back as the session has them are written as laid out and keep their breaks. Examples are a wrapped line whose end
+  was erased, and a background that would fill the row after a wrap. In the history that is the one line, on the screen
+  all of its rows. A client that follows another one keeps its own grid. It gets each row of the history, but a line that
+  is partly above the screen has a break there. So has such a line for each client, if an emoji in it has another width
+  with grapheme clusters (mode 2027), which the app has on and the server has off. zmx writes each row of the
+  history with a break. A client of an older version shows the wraps too, because its own terminal makes them.
 - A snapshot under a full-screen program holds the screen of the shell too, with its scrollback, so the end of the
   program shows it on each client. The server writes that screen first, in synchronized output (DECSET 2026). A terminal
   that knows this mode paints only the program. The pane ends such a hold after one second, or when its grid changes.
