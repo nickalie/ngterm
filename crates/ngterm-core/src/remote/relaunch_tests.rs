@@ -233,9 +233,9 @@ fn each_apps_saved_rows_are_listed_from_that_app_alone() {
 
     core.reattach_saved_remotes();
 
-    let deadline = Instant::now() + std::time::Duration::from_secs(10);
-    while runner.0.lock().unwrap().len() < 2 && Instant::now() < deadline {
-        std::thread::yield_now();
+    let mut polls = crate::polls::Polls::new("the two listings were never asked for");
+    while runner.0.lock().unwrap().len() < 2 {
+        polls.again();
     }
     let mut lines: Vec<Vec<String>> = runner.0.lock().unwrap().clone();
     lines.sort_by_key(|argv| argv.last().unwrap().contains("agtermctl"));

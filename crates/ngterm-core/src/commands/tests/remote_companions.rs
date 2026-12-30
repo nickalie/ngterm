@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ngterm_proto::command::{LiveCmd, SessionCmd};
@@ -12,12 +12,14 @@ use ngterm_proto::{Args, Command, ControlHtmlPageOutcomeState, Request, Response
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::ssh_calls::SshCalls;
 use super::{Fixture, args, wire};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::html::{HtmlHost, HtmlNavigation};
 use crate::live::daemon_name;
 use crate::model::{NewSession, RemoteBinding, RemoteOrigin, SessionContent, SidebarTint, TintColor};
+use crate::polls;
 use crate::remote::page_channel::{ChannelLink, Permits};
 use crate::remote::replica_page::{HelperKey, PageHelperLauncher};
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
@@ -62,15 +64,6 @@ impl RemoteCommandRunner for Scripted {
             .unwrap()
             .pop_front()
             .unwrap_or_else(|| result(255, "", "unscripted call"))
-    }
-}
-
-/// The runner the core holds; each ssh thread holds it too until its answer is stored.
-struct Ssh(Arc<Scripted>);
-
-impl RemoteCommandRunner for Ssh {
-    fn run(&self, argv: &[String], deadline: Duration) -> RemoteCommandResult {
-        self.0.run(argv, deadline)
     }
 }
 
@@ -172,7 +165,7 @@ fn submitted() -> RemoteCommandResult {
 struct Remote {
     fixture: Fixture,
     runner: Arc<Scripted>,
-    ssh: Weak<Ssh>,
+    ssh: SshCalls,
     row: Uuid,
     host: Host,
     launcher: Rc<Launcher>,
@@ -182,8 +175,7 @@ impl Remote {
     fn new(results: Vec<RemoteCommandResult>) -> Self {
         let mut fixture = Fixture::new(0);
         let runner = Scripted::new(results);
-        let ssh = Arc::new(Ssh(runner.clone()));
-        fixture.core.set_remote_runner(ssh.clone());
+        let ssh = SshCalls::of(&mut fixture.core, runner.clone());
         let host = Host::default();
         fixture.core.set_html_host(Box::new(host.clone()));
         let launcher = Rc::new(Launcher::default());
@@ -200,7 +192,7 @@ impl Remote {
         Self {
             fixture,
             runner,
-            ssh: Arc::downgrade(&ssh),
+            ssh,
             row,
             host,
             launcher,
@@ -238,22 +230,9 @@ impl Remote {
             .collect()
     }
 
-    /// Waits until every ssh call that runs has stored its answer.
-    #[track_caller]
-    fn calls_end(&self) {
-        // counts polls, not time: a stop of the whole process must not end the wait
-        for _ in 0..60_000 {
-            if self.ssh.strong_count() == 1 {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        panic!("an ssh call never ended");
-    }
-
     #[track_caller]
     fn tick(&mut self, now: Instant) {
-        self.calls_end();
+        self.ssh.end();
         self.fixture.core.remote_tick(now);
         self.fixture.core.commit();
     }
@@ -266,12 +245,12 @@ impl Remote {
         }
     }
 
-    /// Runs the remote tick on a clock of its own until `done`, for a minute of that clock at most.
+    /// Runs the remote tick on a clock of its own until `done`.
     #[track_caller]
     fn tick_until(&mut self, done: impl Fn(&Self) -> bool) {
         let mut now = Instant::now() + Duration::from_secs(60);
-        for _ in 0..600 {
-            self.calls_end();
+        for _ in 0..polls::LIMIT {
+            self.ssh.end();
             if done(self) {
                 return;
             }
@@ -1392,7 +1371,7 @@ fn a_held_companion_a_terminate_closes_waits_for_its_reply_and_is_counted() {
         ..Request::new(Command::Session(SessionCmd::Terminate))
     });
     drop(gate);
-    remote.calls_end();
+    remote.ssh.end();
 
     remote.hold_primary(companion);
     remote.ticks(5);

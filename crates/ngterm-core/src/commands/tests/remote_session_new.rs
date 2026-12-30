@@ -12,6 +12,7 @@ use ngterm_proto::{Args, Command, ControlPickOutcome, ControlPickResult, Request
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::ssh_calls::SshCalls;
 use super::{Fixture, args, wire};
 use crate::app_actions::ActionOrigin;
 use crate::dispatch::Dispatched;
@@ -137,6 +138,7 @@ fn tree(sessions: &[Value]) -> RemoteCommandResult {
 struct Viewer {
     fixture: Fixture,
     runner: Arc<Scripted>,
+    ssh: SshCalls,
     _config: tempfile::TempDir,
 }
 
@@ -157,12 +159,22 @@ impl Viewer {
         let mut fixture = Fixture::with_settings(0, settings);
         fixture.core.set_hud_body_dir(config.path().join("bodies"));
         let runner = Scripted::new(results);
-        fixture.core.set_remote_runner(runner.clone());
+        let ssh = SshCalls::of(&mut fixture.core, runner.clone());
         Self {
             fixture,
             runner,
+            ssh,
             _config: config,
         }
+    }
+
+    /// From now on the core finds a second gone at every look at the clock, but none while an ssh call runs.
+    fn step_clock(&mut self) {
+        let (start, seconds, ssh) = (Instant::now(), AtomicU32::new(0), self.ssh.clone());
+        self.fixture.core.remote.clock = Box::new(move || {
+            let step = u32::from(!ssh.running());
+            start + Duration::from_secs(1) * seconds.fetch_add(step, Ordering::Relaxed)
+        });
     }
 
     fn send(&mut self, edit: impl FnOnce(&mut Args)) -> Response {
@@ -256,6 +268,7 @@ fn a_desktop_with_one_window_creates_in_the_same_named_workspace_there_and_the_r
         tree(&[session(CREATED)]),
     ]);
     viewer.rename_workspace("dev");
+    viewer.step_clock();
 
     let response = viewer.send(new_remote("mac"));
 
@@ -518,11 +531,7 @@ fn a_session_that_never_becomes_attachable_is_named_with_its_recovery() {
     let mut replies = vec![server(), reply(CREATED)];
     replies.extend((0..50).map(|_| tree(&[])));
     let mut viewer = Viewer::new(replies);
-    let start = Instant::now();
-    let reads = AtomicU32::new(0);
-    // every look at the clock finds a second gone
-    viewer.fixture.core.remote.clock =
-        Box::new(move || start + Duration::from_secs(1) * reads.fetch_add(1, Ordering::Relaxed));
+    viewer.step_clock();
 
     let response = viewer.send(new_remote("srv"));
 
@@ -539,6 +548,7 @@ fn a_session_that_never_becomes_attachable_is_named_with_its_recovery() {
 #[test]
 fn a_workspace_deleted_during_the_wait_is_never_retargeted() {
     let mut viewer = Viewer::new(vec![server(), reply(CREATED), tree(&[]), tree(&[session(CREATED)])]);
+    viewer.step_clock();
     let captured = viewer.fixture.workspace;
     let (other, _) = viewer.fixture.add_workspace("other", 1);
     viewer.fixture.store_mut().unwrap().select_workspace(captured);
@@ -847,7 +857,7 @@ fn an_action_during_the_check_waits_for_it_and_lands_in_the_workspace_it_started
     let (finish, finished) = std::sync::mpsc::channel::<()>();
     let finished = Mutex::new(finished);
     viewer.fixture.core.set_self_check(Arc::new(move |_| {
-        finished.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+        crate::polls::recv(&finished.lock().unwrap(), "the test never ended the check");
         std::collections::HashSet::from(["umbp".to_owned()])
     }));
     viewer.perform(viewer.fixture.window);

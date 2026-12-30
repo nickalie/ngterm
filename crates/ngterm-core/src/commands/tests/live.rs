@@ -25,6 +25,7 @@ use crate::live::support::Inputs;
 use crate::model::{CompanionOptions, NewSession, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::persist::RestoreMode;
+use crate::polls::{self, Polls};
 use crate::remote::hub::SUPPORTED_KINDS;
 use crate::restore::mode::RestoreLaunchDecision;
 use crate::{Core, LiveInstall, PaneReplacement};
@@ -79,6 +80,8 @@ fn live_over(mut fixture: Fixture, mode: RestoreMode) -> Live {
     let host = Arc::new(FakeSessionHost::new());
     let resources = resources();
     install(&mut fixture.core, &host, resources.path(), mode);
+    // longer than any stop of the test process: a test of a shell that never comes sets its own
+    fixture.core.live.restart_waits.shell = std::time::Duration::from_secs(3600);
     let session = fixture.sessions[0];
     let left = fixture.store().session(session).unwrap().pane_identity;
     let surface = FakeSurface::new(uuid_string(left)).with_live_session(true);
@@ -1975,17 +1978,20 @@ fn assert_reads_before_the_held_report(live: &mut Live, sid: &str, from_own_term
 // MARK: - session.restart
 
 /// Runs `dispatched` step by step, calling `between` before each pending step.
+#[track_caller]
 pub(super) fn drive(
     core: &mut Core,
     mut dispatched: Dispatched,
     mut between: impl FnMut(&mut Core, usize),
 ) -> Response {
     let mut step = 0;
+    let mut polls = Polls::new("the command never settled");
     loop {
         match dispatched {
             Dispatched::Done(response) => return response,
             Dispatched::Pending { resume, .. } => {
                 between(core, step);
+                polls.again();
                 step += 1;
                 dispatched = resume(core);
             }
@@ -2271,11 +2277,7 @@ impl SessionHost for BlockedKillHost {
 
     fn kill(&self, name: &str, force: bool) -> KillOutcome {
         self.entered.send(()).unwrap();
-        self.release
-            .lock()
-            .unwrap()
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
+        polls::recv(&self.release.lock().unwrap(), "the test never released the kill");
         self.inner.kill(name, force)
     }
 
@@ -2442,7 +2444,7 @@ fn a_restart_serves_shutdown_mail_while_the_session_host_kill_is_waiting() {
     let nonce = spawn_live(&mut live);
     assert!(report(&mut live, &token, &nonce, "leader", 1));
     let dispatched = begin_restart(&mut live);
-    wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    polls::recv(&wait, "the kill never started");
     assert!(live.core().live.claimed_exits.contains(&token));
     assert!(
         !live.core().pane_exited(session, &token),
@@ -2463,14 +2465,11 @@ fn a_restart_serves_shutdown_mail_while_the_session_host_kill_is_waiting() {
     release.send(()).unwrap();
     let host = Arc::clone(&live.host);
     let daemon = daemon_name(live.left);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let response = drive(live.core(), dispatched, |core, _| {
-        assert!(std::time::Instant::now() < deadline, "restart did not settle");
         if !core.take_pane_replacements().is_empty() {
             assert_eq!(core.library.messages.pending(pane), 0);
             host.set_record(&daemon, Some(1), Some(200), None);
         }
-        std::thread::yield_now();
     });
     assert!(response.ok, "{response:?}");
     assert_eq!(live.core().library.messages.pending(pane), 0);
@@ -2486,7 +2485,7 @@ fn overlapping_restarts_wait_for_the_previous_kill_and_replacement() {
     let nonce = spawn_live(&mut live);
     assert!(report(&mut live, &token, &nonce, "leader", 1));
     let first = begin_restart(&mut live);
-    wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    polls::recv(&wait, "the kill never started");
     let request = Request {
         cmd: Command::Session(SessionCmd::Restart),
         target: Some(wire(live.session)),
@@ -2507,7 +2506,7 @@ fn overlapping_restarts_wait_for_the_previous_kill_and_replacement() {
     assert_eq!(result(&first)["restart"]["oldPid"], 100);
     assert_eq!(result(&first)["restart"]["newPid"], 200);
     let second = resume_restart(live.core(), second);
-    wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    polls::recv(&wait, "the kill never started");
     assert!(live.core().live.claimed_exits.contains(&token));
     let session = live.session;
     assert!(!live.core().pane_exited(session, &token));
@@ -2550,9 +2549,8 @@ fn assert_restart_idle(core: &Core) {
 
 /// Stop just after the frontend installs a replacement, before the restart's first new-shell observation.
 fn install_restart_as(live: &mut Live, mut dispatched: Dispatched, leader: i32) -> Dispatched {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut polls = Polls::new("restart did not rebuild");
     loop {
-        assert!(std::time::Instant::now() < deadline, "restart did not rebuild");
         let Dispatched::Pending { resume, .. } = dispatched else {
             panic!("restart ended before rebuilding")
         };
@@ -2565,7 +2563,7 @@ fn install_restart_as(live: &mut Live, mut dispatched: Dispatched, leader: i32) 
                 .set_record(&daemon_name(live.left), Some(1), Some(leader), None);
             return dispatched;
         }
-        std::thread::yield_now();
+        polls.again();
     }
 }
 
@@ -2667,7 +2665,7 @@ fn quirky_live(quirks: Quirks) -> Live {
 }
 
 /// Runs a restart of the main pane with `exit` to its answer, `between` before each pending step.
-fn run_restart(live: &mut Live, mut between: impl FnMut(&mut Core, usize)) -> Response {
+fn run_restart(live: &mut Live, between: impl FnMut(&mut Core, usize)) -> Response {
     let request = Request {
         cmd: Command::Session(SessionCmd::Restart),
         target: Some(wire(live.session)),
@@ -2676,12 +2674,7 @@ fn run_restart(live: &mut Live, mut between: impl FnMut(&mut Core, usize)) -> Re
         })),
     };
     let dispatched = live.core().begin(&request);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    drive(live.core(), dispatched, |core, step| {
-        assert!(std::time::Instant::now() < deadline, "restart did not settle");
-        between(core, step);
-        std::thread::yield_now();
-    })
+    drive(live.core(), dispatched, between)
 }
 
 /// Upstream's restart refuses a pane whose live wrap cannot be built before it touches anything.
@@ -2794,14 +2787,10 @@ fn a_pane_that_cannot_be_rebuilt_after_the_kill_is_closed() {
     // the kill is held until the wrap breaks, so the rebuild always runs after it whichever thread is faster
     let (wait, release) = block_kills(&mut live);
     let dispatched = begin_restart(&mut live);
-    wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    polls::recv(&wait, "the kill never started");
     std::fs::remove_file(live.resources.path().join("shell-integration/zsh/.zshenv")).unwrap();
     release.send(()).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let response = drive(live.core(), dispatched, |_, _| {
-        assert!(std::time::Instant::now() < deadline, "restart did not settle");
-        std::thread::yield_now();
-    });
+    let response = drive(live.core(), dispatched, |_, _| {});
     assert_eq!(
         response,
         failure("the old shell ended (pid 100) and the pane could not be rebuilt; it was closed")
@@ -2819,13 +2808,10 @@ fn a_pane_that_cannot_be_rebuilt_after_the_kill_is_closed() {
 pub(super) fn finish_restart_as(live: &mut Live, dispatched: Dispatched, leader: i32) -> Response {
     let host = Arc::clone(&live.host);
     let daemon = daemon_name(live.left);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     drive(live.core(), dispatched, |core, _| {
-        assert!(std::time::Instant::now() < deadline, "restart did not settle");
         if !core.take_pane_replacements().is_empty() {
             host.set_record(&daemon, Some(1), Some(leader), None);
         }
-        std::thread::yield_now();
     })
 }
 
@@ -2835,7 +2821,7 @@ fn a_pane_soft_closed_while_the_restart_kill_waits_is_not_rebuilt_or_undoable() 
     let (wait, release) = block_kills(&mut live);
     let session = live.session;
     let dispatched = begin_restart(&mut live);
-    wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    polls::recv(&wait, "the kill never started");
     assert!(live.fixture.store_mut().unwrap().soft_close_session(session));
     release.send(()).unwrap();
     let response = dispatched.finish_now(live.core());
@@ -2857,7 +2843,7 @@ fn an_exit_observed_during_a_failed_restart_kill_is_processed_after_the_failure(
         let token = wire(live.left);
         live.host.set_kill_outcome(&daemon_name(live.left), Some(outcome));
         let dispatched = begin_restart(&mut live);
-        wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        polls::recv(&wait, "the kill never started");
         let exited_at = std::time::Instant::now();
         assert!(!live.core().pane_exited_at(session, &token, exited_at));
         assert_eq!(live.core().live.pending_kill_exits[&token], Some((session, exited_at)));
@@ -2885,7 +2871,7 @@ fn a_failed_restart_kill_replays_a_swapped_panes_exit_at_its_current_location() 
         let token = wire(live.left);
         live.host.set_kill_outcome(&daemon_name(live.left), Some(outcome));
         let dispatched = begin_restart(&mut live);
-        wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        polls::recv(&wait, "the kill never started");
         assert!(!live.core().pane_exited(session, &token));
         assert!(
             live.fixture
@@ -2915,7 +2901,7 @@ fn a_failed_restart_kill_restores_the_lead_after_a_swap_or_soft_close() {
         live.host
             .set_kill_outcome(&daemon_name(live.left), Some(KillOutcome::StaleSocket));
         let dispatched = begin_restart(&mut live);
-        wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        polls::recv(&wait, "the kill never started");
         if soft_close {
             assert!(live.fixture.store_mut().unwrap().soft_close_session(session));
             assert!(!live.core().pane_exited(session, &token));
@@ -2999,7 +2985,6 @@ fn a_replacement_whose_attach_exits_closes_the_pane_and_ends_the_restart() {
     let session = live.session;
     let dispatched = begin_restart(&mut live);
     let mut rebuilt_at = None;
-    let started = std::time::Instant::now();
     let response = drive(live.core(), dispatched, |core, step| {
         if !core.take_pane_replacements().is_empty() {
             rebuilt_at = Some(step);
@@ -3015,10 +3000,6 @@ fn a_replacement_whose_attach_exits_closes_the_pane_and_ends_the_restart() {
         }
     });
     assert_eq!(response, failure(UNVERIFIED));
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(5),
-        "waited out the restart"
-    );
     assert!(live.fixture.store().session(session).is_none());
 }
 

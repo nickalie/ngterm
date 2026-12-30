@@ -3,6 +3,7 @@ use std::thread;
 
 use super::*;
 use crate::paths::MapEnv;
+use crate::polls::{self, Polls};
 
 const ED25519: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMHCtnLre6AZ/zDNVPpJEoGvjh0pksTSeh0RvKT546El";
 const P256: &str = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBB0YWn5nI3/jcOIN+av2gXa399urzWd1fBZRbanwNs2n2UVPMidCTr3W5gIQZZTSQXcqNM7FLTukswiL2udTvGI=";
@@ -379,10 +380,10 @@ fn codes_that_wait_for_a_silent_address_share_its_scan() {
     let scans = Arc::clone(&identity.scans);
     let identity = identity.running(move |argv| {
         let last = Arc::clone(&scans.lock().unwrap()[&("box.local".to_owned(), 22)]);
-        let started = Instant::now();
+        let mut polls = Polls::new("the codes never shared the scan");
         // the map, this probe and each code hold it
-        while Arc::strong_count(&last) < CODES + 2 && started.elapsed() < Duration::from_secs(5) {
-            thread::sleep(Duration::from_millis(1));
+        while Arc::strong_count(&last) < CODES + 2 {
+            polls.again();
         }
         (silent.run)(argv)
     });
@@ -408,11 +409,10 @@ fn a_code_does_not_wait_for_the_scan_of_another_address() {
     let (slow, slow_started) = mpsc::channel();
     let (quick, quick_started) = mpsc::channel();
     let quick_started = Mutex::new(quick_started);
-    let limit = Duration::from_secs(5);
     let identity = host.identity().running(move |argv| {
         if argv.last()? == "slow.local" {
             slow.send(()).ok()?;
-            quick_started.lock().unwrap().recv_timeout(limit).ok()?;
+            polls::recv(&quick_started.lock().unwrap(), "the other scan never started");
         } else {
             quick.send(()).ok()?;
         }
@@ -421,7 +421,7 @@ fn a_code_does_not_wait_for_the_scan_of_another_address() {
     let coded = |address| matches!(identity.pairing(address, 22, None), Pairing::Code(_));
     thread::scope(|scope| {
         let waiting = scope.spawn(|| coded("slow.local"));
-        slow_started.recv_timeout(limit).unwrap();
+        polls::recv(&slow_started, "the slow scan never started");
         assert!(coded("quick.local"));
         assert!(waiting.join().unwrap(), "the other address had to wait");
     });

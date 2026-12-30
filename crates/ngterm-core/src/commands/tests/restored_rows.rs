@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::remote_follow_companions::{Launcher, PageHost};
+use super::ssh_calls::SshCalls;
 use super::viewer::{Transport, attach, inventory};
 use super::{Fixture, answered_id, args, wire};
 use crate::dispatch::Dispatched;
@@ -23,6 +24,7 @@ use crate::model::{AppStore, RemoteConnection, Session, SessionContent, SplitAxi
 use crate::persist::{
     AppSettings, RecentClosedState, RemotePaneSnapshot, RemoteSessionSnapshot, SessionSnapshot, Snapshot,
 };
+use crate::polls;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 
 const UNREACHABLE: &str = "ssh: connect to host studio port 22: Network is unreachable";
@@ -86,9 +88,11 @@ impl RemoteCommandRunner for Studio {
             &self.held
         };
         self.lines.lock().unwrap().push(line);
-        let limit = Instant::now() + Duration::from_secs(10);
-        while held.load(Ordering::Relaxed) && Instant::now() < limit {
-            std::thread::sleep(Duration::from_millis(2));
+        for _ in 0..polls::LIMIT {
+            if !held.load(Ordering::Relaxed) {
+                break;
+            }
+            std::thread::sleep(polls::EACH);
         }
         answer
     }
@@ -203,6 +207,7 @@ fn under(mut saved: RemoteSessionSnapshot, parent: u128) -> RemoteSessionSnapsho
 struct Launch {
     fixture: Fixture,
     studio: Arc<Studio>,
+    ssh: SshCalls,
     transport: Rc<Transport>,
     /// The time the ticks run at.
     now: Instant,
@@ -244,7 +249,7 @@ impl Launch {
             page: Mutex::new(unreachable()),
             lines: Mutex::default(),
         });
-        fixture.core.set_remote_runner(studio.clone());
+        let ssh = SshCalls::of(&mut fixture.core, studio.clone());
         fixture.store_mut().unwrap().restore(snapshot, true);
         fixture.core.arm_restored_leads();
         fixture.core.reattach_saved_remotes();
@@ -258,6 +263,7 @@ impl Launch {
         Self {
             fixture,
             studio,
+            ssh,
             transport,
             now: Instant::now(),
             _config: config,
@@ -422,18 +428,18 @@ impl Launch {
     }
 
     /// Ticks until the machine was asked what each pane that ended means.
+    #[track_caller]
     fn ends_settled(&mut self) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !self.fixture.core.remote.viewer.ended_rows.is_empty() {
-            assert!(
-                Instant::now() < deadline,
-                "the machine's live sessions were never read to the end"
-            );
+        for _ in 0..polls::LIMIT {
+            if self.fixture.core.remote.viewer.ended_rows.is_empty() {
+                return;
+            }
+            self.ssh.end();
             self.now += Duration::from_secs(1);
             self.fixture.core.remote_tick(self.now);
             self.fixture.core.commit();
-            std::thread::sleep(Duration::from_millis(5));
         }
+        panic!("the machine's live sessions were never read to the end");
     }
 
     /// The attach of each pane asked to attach again since the last call.

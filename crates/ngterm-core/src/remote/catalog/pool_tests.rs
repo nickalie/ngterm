@@ -7,6 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use super::{CHANNELS_PER_CONNECTION, SshConnectionPool, hash};
+use crate::polls::Polls;
 use crate::remote::ssh::{exit_command, start_command};
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 
@@ -52,12 +53,11 @@ impl Fake {
 
     /// Waits until a held check or start waits.
     fn until_held(&self) {
-        let masters = self.masters();
-        let (masters, timeout) = self
-            .changed
-            .wait_timeout_while(masters, Duration::from_secs(10), |masters| !masters.held)
-            .unwrap();
-        assert!(!timeout.timed_out() && masters.held, "nothing was held");
+        let mut polls = Polls::new("nothing was held");
+        let mut masters = self.masters();
+        while !masters.held {
+            masters = polls.wait(&self.changed, masters);
+        }
     }
 
     fn open_gate(&self) {
@@ -109,14 +109,9 @@ impl RemoteCommandRunner for Fake {
 
 /// Waits until `count` callers wait on starts in progress.
 fn until_waiting(pool: &SshConnectionPool, count: usize) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut polls = Polls::new("too few callers wait");
     while pool.waiting() < count {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{} of {count} callers wait",
-            pool.waiting()
-        );
-        std::thread::yield_now();
+        polls.again();
     }
 }
 

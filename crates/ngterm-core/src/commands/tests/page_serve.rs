@@ -17,6 +17,7 @@ use super::remote_leads::claimant;
 use super::remote_page::Origin;
 use super::{args, failure, wire};
 use crate::html::HtmlSource;
+use crate::polls::Polls;
 use crate::remote::PAGE_CLAIM_WINDOW;
 use crate::remote::hub::SUPPORTED_KINDS;
 use crate::remote::page_serve::{
@@ -24,8 +25,6 @@ use crate::remote::page_serve::{
     RESOURCE_LIMIT, ServedPage, decode, encode,
 };
 
-/// How long a test waits for the file or reply thread before it fails.
-const PATIENCE: Duration = Duration::from_secs(10);
 /// Bytes of the file a transfer cannot finish before the test reads it.
 const HUGE: usize = 8 * 1024 * 1024;
 
@@ -59,18 +58,17 @@ impl FakeChannel {
 
     /// The next frame, waiting for one; `None` once the channel is closed with nothing left to read.
     pub(super) fn frame(&self) -> Option<PageServeFrame> {
-        let deadline = Instant::now() + PATIENCE;
+        let mut polls = Polls::new("no frame came");
         let mut queue = self.lock();
         loop {
             if let Some(line) = queue.lines.pop_front() {
                 self.changed.notify_all();
                 return Some(decode(&line).unwrap());
             }
-            assert!(Instant::now() < deadline, "no frame in time");
             if queue.closed {
                 return None;
             }
-            queue = self.changed.wait_timeout(queue, PATIENCE).unwrap().0;
+            queue = polls.wait(&self.changed, queue);
         }
     }
 
@@ -91,11 +89,10 @@ impl FakeChannel {
 
     /// Waits until the writer queue holds `count` lines.
     pub(super) fn wait_queued(&self, count: usize) {
-        let deadline = Instant::now() + PATIENCE;
+        let mut polls = Polls::new("the queue never filled");
         let mut queue = self.lock();
         while queue.lines.len() < count {
-            assert!(Instant::now() < deadline, "the queue never filled");
-            queue = self.changed.wait_timeout(queue, PATIENCE).unwrap().0;
+            queue = polls.wait(&self.changed, queue);
         }
     }
 
@@ -573,10 +570,9 @@ fn shutting_down_with_pipelined_requests_closes_the_channel() {
     assert_eq!(busy, RESOURCE_LIMIT * 2);
     channel.stream.shutdown();
     served.close(&channel);
-    let deadline = Instant::now() + PATIENCE;
+    let mut polls = Polls::new("the channel's threads never finished");
     while Arc::strong_count(&channel.stream) > 1 {
-        assert!(Instant::now() < deadline, "the channel's threads never finished");
-        std::thread::sleep(Duration::from_millis(10));
+        polls.again();
     }
     assert!(!served.origin.fixture().core.page_serve_adopted(page_id(&page)));
     assert_eq!(served.origin.slot_jobs(), [page]);

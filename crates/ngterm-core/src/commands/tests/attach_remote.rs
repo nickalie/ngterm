@@ -18,6 +18,7 @@ use crate::hud::{HudSpec, HudSpinner};
 use crate::modal::PendingPick;
 use crate::palette_catalog::{PaletteCommand, PaletteFacts};
 use crate::persist::AppSettings;
+use crate::polls;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::settings_model::SettingsChange;
 use crate::sidebar_actions::SidebarAction;
@@ -57,20 +58,16 @@ impl RemoteCommandRunner for GatedRunner {
         let call = gate.hosts.len();
         gate.hosts.push(host);
         gate.lines.push(argv.last().cloned().unwrap_or_default());
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
+        for _ in 0..polls::LIMIT {
             if let Some(answer) = gate.answers.get_mut(call).and_then(Option::take) {
                 return answer;
             }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return RemoteCommandResult {
-                    status: -1,
-                    stdout: String::new(),
-                    stderr: "unanswered".to_owned(),
-                };
-            }
-            gate = self.answered.wait_timeout(gate, left).unwrap().0;
+            gate = self.answered.wait_timeout(gate, polls::EACH).unwrap().0;
+        }
+        RemoteCommandResult {
+            status: -1,
+            stdout: String::new(),
+            stderr: "unanswered".to_owned(),
         }
     }
 }
@@ -409,14 +406,14 @@ impl GatedCheck {
         let given = Mutex::new(given);
         core.set_self_check(Arc::new(move |destinations| {
             ask.send(destinations.to_vec()).unwrap();
-            let found = given.lock().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+            let found = polls::recv(&given.lock().unwrap(), "the check was never answered");
             found.into_iter().map(str::to_owned).collect()
         }));
         Self { asked, answers }
     }
 
     fn asked(&self) -> Vec<String> {
-        self.asked.recv_timeout(Duration::from_secs(10)).unwrap()
+        polls::recv(&self.asked, "the check was never asked")
     }
 
     fn answer(&self, this_machine: &[&'static str]) {
@@ -1768,12 +1765,19 @@ fn new_session_on_a_machine_outside_live_sessions_creates_nothing_and_says_why()
 #[test]
 fn a_created_session_not_listed_yet_is_listed_again_and_never_created_twice() {
     let mut attach = Attach::new(Some("studio\n"));
+    let start = Instant::now();
+    let elapsed = Arc::new(Mutex::new(Duration::ZERO));
+    let reading = Arc::clone(&elapsed);
+    attach.core().remote.clock = Box::new(move || start + *reading.lock().unwrap());
     let picker = attach.open_session_picker(0, &[]);
     attach.pick_new_session_on_live(1, &picker);
     attach.runner.answer(2, created_receipt());
     attach.wait_for_runs(4);
     attach.runner.answer(3, listing(&[]));
-    attach.wait_for_runs(5);
+    attach.drive("the origin is listed again", |attach| {
+        *elapsed.lock().unwrap() += Duration::from_millis(10);
+        attach.runner.hosts().len() == 5
+    });
     assert!(attach.remote_rows().is_empty());
     assert!(attach.runner.lines()[4].contains("tree"), "the second call only lists");
     attach.runner.answer(4, listing(&[created_session()]));

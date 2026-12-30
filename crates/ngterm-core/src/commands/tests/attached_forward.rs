@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ngterm_proto::command::{LiveCmd, SessionCmd};
 use ngterm_proto::{Args, Command, Response};
@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::viewer::{Viewer, headless_viewer_built, viewer_with};
 use super::{args, failure, wire};
 use crate::pane_env::uuid_string;
+use crate::polls::Polls;
 use crate::remote::attached_route::RESTART_RESPAWN_KIND;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::viewer_run::readable;
@@ -236,10 +237,9 @@ pub(super) fn begun(
 ) -> crate::dispatch::Dispatched {
     script.replies.lock().unwrap().push_back(reply);
     let step = viewer.fixture.core.begin(request);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut polls = Polls::new("the origin was not asked");
     while !script.replies.lock().unwrap().is_empty() {
-        assert!(Instant::now() < deadline, "the origin was not asked");
-        std::thread::sleep(Duration::from_millis(1));
+        polls.again();
     }
     step
 }
@@ -751,10 +751,9 @@ fn end_session_terminates_on_an_origin_that_serves_it() {
             viewer.fixture.core.commit();
         }
         assert!(viewer.fixture.core.begin_end_remote_session(window, row));
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut polls = Polls::new("the row stayed open");
         while viewer.fixture.store().session(row).is_some() {
-            assert!(std::time::Instant::now() < deadline, "the row stayed open");
-            std::thread::sleep(Duration::from_millis(5));
+            polls.again();
             viewer.fixture.core.advance_end_flows();
         }
         let lines = script.lines();
@@ -788,10 +787,9 @@ fn end_session_closes_the_rows_the_origin_reports_closed() {
     store.bind_remote(binding, twin);
     let local = viewer.fixture.add_session(workspace);
     assert!(viewer.fixture.core.begin_end_remote_session(window, row));
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut polls = Polls::new("the row stayed open");
     while viewer.fixture.store().session(row).is_some() {
-        assert!(std::time::Instant::now() < deadline, "the row stayed open");
-        std::thread::sleep(Duration::from_millis(5));
+        polls.again();
         viewer.fixture.core.advance_end_flows();
     }
     assert!(
@@ -816,10 +814,9 @@ fn end_session_records_the_entry_of_a_row_whose_ended_came_before_its_reply() {
         "the row waits for the reply"
     );
     drop(held);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut polls = Polls::new("the row stayed open");
     while viewer.fixture.store().session(row).is_some() {
-        assert!(std::time::Instant::now() < deadline, "the row stayed open");
-        std::thread::sleep(Duration::from_millis(5));
+        polls.again();
         viewer.fixture.core.advance_end_flows();
     }
     let items = viewer.fixture.core.library().remote_recent_closed_items();
@@ -849,13 +846,9 @@ fn a_failed_end_session_ends_the_row_whose_ended_frame_it_held() {
     };
     assert!(!origin_ended(&viewer), "the row waits for the answer");
     drop(held);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut polls = Polls::new("the held ended never ended the row");
     while !origin_ended(&viewer) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the held ended never ended the row"
-        );
-        std::thread::sleep(Duration::from_millis(5));
+        polls.again();
         viewer.fixture.core.advance_end_flows();
     }
     assert!(viewer.fixture.core.library().remote_recent_closed_items().is_empty());
@@ -1572,10 +1565,9 @@ fn the_gui_hides_an_origin_scratch_on_the_origin() {
         .fixture
         .core
         .perform_builtin(origin, crate::keymap::BuiltinAction::ToggleSplit);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut polls = Polls::new("nothing reached the origin");
     while script.lines().is_empty() {
-        assert!(std::time::Instant::now() < deadline, "nothing reached the origin");
-        std::thread::sleep(Duration::from_millis(5));
+        polls.again();
     }
     let lines = script.lines();
     assert!(

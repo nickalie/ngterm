@@ -161,7 +161,6 @@ fn a_trailing_comment_is_not_part_of_a_frontmatter_value() {
 fn a_commands_walk_ends_on_link_cycles_and_skips_special_files() {
     use std::os::unix::fs::symlink;
     use std::sync::mpsc;
-    use std::time::Duration;
 
     let tree = tree();
     let user = tree.config.join("commands");
@@ -192,9 +191,7 @@ fn a_commands_walk_ends_on_link_cycles_and_skips_special_files() {
     let config = tree.config.clone();
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || sender.send(claude(&config, None)).unwrap());
-    let found = receiver
-        .recv_timeout(Duration::from_secs(20))
-        .expect("the catalog never returned");
+    let found = crate::polls::recv(&receiver, "the catalog never returned");
     assert_eq!(names(&found), ["alias", "sub:y", "x"]);
 }
 
