@@ -1222,6 +1222,33 @@ mod tests {
         }
     }
 
+    /// What the program did to the cursor crosses, and a cursor that it left alone stays the default of each viewer.
+    #[test]
+    fn a_session_crosses_with_the_cursor_that_its_program_set() {
+        let size = GridSize { cols: 80, rows: 24 };
+        for output in [
+            "$ ",
+            "$ \x1b[6 q",
+            "$ \x1b[3 q",
+            "$ \x1b[?12l",
+            "\x1b[6 q$ vim\x1b[?1049h\x1b[2 qfile",
+        ] {
+            let mut old = imported(VtEncoding::Formatter, output.as_bytes(), size).unwrap();
+            let expected = snapshot::capture(&mut old, snapshot::Kind::Attach).unwrap();
+            for (encoding, bytes) in [
+                (VtEncoding::Binary, old.encode_snapshot().unwrap()),
+                (VtEncoding::Formatter, expected.clone()),
+            ] {
+                let mut taken = imported(encoding, &bytes, size).unwrap();
+                assert_eq!(
+                    String::from_utf8_lossy(&snapshot::capture(&mut taken, snapshot::Kind::Attach).unwrap()),
+                    String::from_utf8_lossy(&expected),
+                    "{output:?}, {encoding:?}"
+                );
+            }
+        }
+    }
+
     /// The history of a new session and of one that crossed in either encoding stops at 10,000 lines, and on a wide
     /// grid at the 50 MB that fewer lines fill.
     #[test]

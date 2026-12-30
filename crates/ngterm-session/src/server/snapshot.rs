@@ -21,8 +21,9 @@
 //!    one's state, its scrollback and the colours a program set included, so whatever that output left on and the
 //!    session has since turned off (the alternate screen, mouse tracking, a hidden cursor, a colour) goes;
 //! 2. on the alternate screen, the primary screen the program returns to: its scrollback and rows (as items 4 and 5),
-//!    its cursor with what that holds, and the switch to the alternate screen. Synchronized output (DECSET 2026) is on
-//!    from here to the end of item 6, so a client's terminal that knows it does not paint the primary screen;
+//!    its cursor with what that holds and its shape, and the switch to the alternate screen. Synchronized output (DECSET
+//!    2026) is on from here to the end of item 6, so a client's terminal that knows it does not paint the primary
+//!    screen;
 //! 3. the program's colours (OSC 4 for the palette, OSC 10, 11, 12), where they differ from the terminal's defaults;
 //! 4. the scrollback, when there is any: its cells in VT, styles included, with no terminal state around them, then
 //!    the pen reset and a line feed for each of its rows still on the client's screen and each visible row, so every
@@ -37,8 +38,10 @@
 //!    the cells), the program's synchronized output (DECSET 2026) left out: replayed, it would hold off a new
 //!    client's rendering until its own timeout; the mode that item 2 switched with left out too, as xterm saves the
 //!    cursor and clears the screen at each DECSET 1049; on the primary screen each mode of the alternate screen left
-//!    out, as a program that set two of them and left by one has the other still set; then, when the program turned autowrap off, DECRST 7 after the
-//!    restored cursor, so the rows ahead of it still wrap on the client;
+//!    out, as a program that set two of them and left by one has the other still set; then, when the program turned
+//!    autowrap off, DECRST 7 after the restored cursor, so the rows ahead of it still wrap on the client; then the
+//!    cursor's shape and blink as the program set them (DECSCUSR), or `CSI 0 SP q` when it set none, so the client
+//!    shows the `cursor-style` of its own user (`cursor`);
 //! 6. the program's wish for the mouse with Shift held (XTSHIFTESCAPE, when it said one), the working directory
 //!    (OSC 7) and the title (OSC 2), which the formatter does not write; after the reset the title is written even
 //!    when empty;
@@ -60,6 +63,10 @@ use ngterm_ghostty_vt::{
     Continuation, Format, FormatExtras, FormatOptions, KITTY_DELETE_ALL, Mode, Point, PointTag, Region, Rgb,
     ScrollbackLimits, SnapshotOptions, Terminal,
 };
+
+mod cursor;
+
+pub use cursor::mark_default as mark_default_cursor;
 
 /// The longest unfinished sequence the session's terminal keeps for a snapshot: the largest default buffer of the
 /// library's APC protocols (`apc.Protocol.maxDefaultBytes`, 65 MiB for a Kitty image), the limit the library's own
@@ -115,7 +122,8 @@ pub fn cut_available(terminal: &Terminal) -> bool {
         || matches!(terminal.continuation(), Ok(Continuation::Bytes(_)))
 }
 
-/// The snapshot of `terminal` (module docs) of the `kind` given. The terminal is left as it was.
+/// The snapshot of `terminal` (module docs) of the `kind` given. The terminal is left as it was. Its default cursor is
+/// the one of [`mark_default_cursor`]: any other counts as the program's choice.
 ///
 /// # Errors
 ///
@@ -138,7 +146,7 @@ pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotE
         primary_screen(terminal, mode, &mut out)?;
     }
     color_overrides(terminal, &mut out);
-    let mut left_out = vec![Mode::SYNC_OUTPUT];
+    let mut left_out = vec![Mode::SYNC_OUTPUT, cursor::BLINK];
     match switch {
         Some(mode) => left_out.push(Mode::dec(mode)),
         None if terminal.alternate_screen() => {}
@@ -151,6 +159,7 @@ pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotE
         out.extend_from_slice(&visible(terminal, None)?);
         Ok(())
     })?;
+    cursor::write(terminal, &mut out)?;
     if let Some(asked) = terminal.mouse_shift_capture() {
         out.extend_from_slice(if asked { b"\x1b[>1s" } else { b"\x1b[>0s" });
     }
@@ -224,6 +233,7 @@ fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(
         let (column, row) = primary.cursor();
         out.extend_from_slice(format!("\x1b[?6h\x1b[{};{}H", row + 1, column + 1).as_bytes());
     }
+    cursor::write(&mut primary, out)?;
     out.extend_from_slice(format!("\x1b7\x1b[?{mode}h").as_bytes());
     out.extend_from_slice(FRESH_PEN);
     if designates_charsets(&mut primary)? {
@@ -262,9 +272,9 @@ const RESET: &[u8] = b"\x18\x1bc\x1b[3J";
 ///
 /// The client got the session's output, so it has the session's modes, pen and colours. Its rows and cursor can be
 /// anywhere: it may have drawn that output at a grid of its own, or have started from a snapshot, which carries no
-/// prompt marks. Thus nothing here counts on them. There is no reset, which would lose what no snapshot restores (the
-/// cursor's shape, the saved cursor). Of the modes only those that [`BLANK`] changes are written: a mode that is set
-/// again can act again (1047 shows the alternate screen, 1048 saves the cursor, 2048 reports the size).
+/// prompt marks. Thus nothing here counts on them. There is no reset, which would lose the saved cursor, as no snapshot
+/// restores it. The shape of the cursor stays too. Of the modes only those that [`BLANK`] changes are written: a mode
+/// that is set again can act again (1047 shows the alternate screen, 1048 saves the cursor, 2048 reports the size).
 ///
 /// # Errors
 ///
@@ -490,15 +500,22 @@ mod tests {
     const COLS: u16 = 40;
     const ROWS: u16 = 6;
 
+    /// A session's or a client's: both have one default cursor, so that their states compare (`cursor` has the rest).
+    fn terminal(cols: u16, rows: u16) -> Terminal {
+        let mut terminal = Terminal::new(cols, rows).unwrap();
+        mark_default_cursor(&mut terminal).unwrap();
+        terminal
+    }
+
     fn tracked() -> Terminal {
-        let mut terminal = Terminal::new(COLS, ROWS).unwrap();
+        let mut terminal = terminal(COLS, ROWS);
         terminal.set_continuation_limit(CONTINUATION_LIMIT).unwrap();
         terminal
     }
 
     /// A fresh client terminal of the session's size fed `bytes`.
     fn client(bytes: &[u8]) -> Terminal {
-        let mut terminal = Terminal::new(COLS, ROWS).unwrap();
+        let mut terminal = terminal(COLS, ROWS);
         terminal.vt_write(bytes);
         terminal
     }
@@ -552,7 +569,7 @@ mod tests {
         ];
         for (output, (cols, height)) in cases {
             let mut session = tracked();
-            let mut client = Terminal::new(cols, height).unwrap();
+            let mut client = terminal(cols, height);
             for terminal in [&mut session, &mut client] {
                 terminal.vt_write(&rows);
                 terminal.vt_write(output);
@@ -621,7 +638,7 @@ mod tests {
             let mut session = tracked();
             session.vt_write(&written);
             let from_a_snapshot = client(&snapshot(&mut session));
-            let mut taller = Terminal::new(COLS, 30).unwrap();
+            let mut taller = terminal(COLS, 30);
             taller.vt_write(&written);
 
             let bytes = reset(&mut session).unwrap();
@@ -861,7 +878,7 @@ mod tests {
             );
         }
         let attached = |session: &mut Terminal| {
-            let mut client = Terminal::new(COLS, ROWS).unwrap();
+            let mut client = terminal(COLS, ROWS);
             client.set_scrollback_limits(ScrollbackLimits::default()).unwrap();
             client.vt_write(&snapshot(session));
             client
@@ -962,7 +979,7 @@ mod tests {
     /// With no cut, a session's last snapshot still shows the screen the session ended on.
     #[test]
     fn a_last_snapshot_without_a_cut_shows_the_alternate_screen() {
-        let mut session = Terminal::new(COLS, ROWS).unwrap();
+        let mut session = terminal(COLS, ROWS);
         session.vt_write(b"$ vim\x1b[?1049h\x1b[Hfile\x1b]2;ti");
         assert!(!cut_available(&session));
         let mut client = client(&capture(&mut session, Kind::Last).unwrap());
@@ -1277,7 +1294,7 @@ mod tests {
 
     #[test]
     fn an_overlong_sequence_leaves_no_cut_until_it_ends() {
-        let mut session = Terminal::new(COLS, ROWS).unwrap();
+        let mut session = terminal(COLS, ROWS);
         session.set_continuation_limit(16).unwrap();
         session.vt_write(b"\x1b]2;");
         session.vt_write(&[b'x'; 64]);
@@ -1287,7 +1304,7 @@ mod tests {
         assert!(cut_available(&session));
         assert!(capture(&mut session, Kind::Attach).is_ok());
         // a terminal that tracks nothing has no cut either
-        let mut untracked = Terminal::new(COLS, ROWS).unwrap();
+        let mut untracked = terminal(COLS, ROWS);
         assert!(!cut_available(&untracked));
         assert_eq!(capture(&mut untracked, Kind::Attach), Err(SnapshotError::Unavailable));
     }
@@ -1470,7 +1487,7 @@ mod tests {
 
     #[test]
     fn a_sessions_last_snapshot_needs_no_cut() {
-        let mut session = Terminal::new(COLS, ROWS).unwrap();
+        let mut session = terminal(COLS, ROWS);
         session.set_continuation_limit(16).unwrap();
         session.vt_write(b"done\x1b]2;");
         session.vt_write(&[b'x'; 64]);
