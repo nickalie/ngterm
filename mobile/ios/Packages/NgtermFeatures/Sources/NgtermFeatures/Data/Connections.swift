@@ -20,7 +20,16 @@ public final class Connections {
     private static let millisecondsPerSecond: Double = 1_000
 
     /// Each machine's link, by id; a machine missing from it is ``Link/offline``.
-    public private(set) var links: [String: Link] = [:]
+    public private(set) var links: [String: Link] = [:] {
+        didSet {
+            if isSigningIn != oldValue.values.contains(where: \.isSignIn) {
+                for watcher in signInWatchers {
+                    watcher()
+                }
+            }
+        }
+    }
+
     /// Each connected machine's sessions as it last listed them, by id, its attached sessions under the names their
     /// streams last said.
     public internal(set) var trees: [String: [RemoteSession]] = [:]
@@ -83,18 +92,13 @@ public final class Connections {
     // the app's other parts that take the core's events (the live sessions), and those that follow the attached set
     @ObservationIgnored private var listeners: [@MainActor (MobileEvent) -> Void] = []
     @ObservationIgnored private var attachedWatchers: [@MainActor ([String: Set<String>]) -> Void] = []
-    @ObservationIgnored internal var failedPairingWatchers: [@MainActor () -> Void] = []
+    @ObservationIgnored private var signInWatchers: [@MainActor () -> Void] = []
     /// How many of the core's events have been taken so far (for the tests, which wait for the stream to drain).
     @ObservationIgnored internal private(set) var handledEvents = 0
 
     /// Whether any machine's connect waits for the user to sign in (``Link/signIn(message:url:isReconnecting:)``).
     public var isSigningIn: Bool {
-        links.values.contains { link in
-            if case .signIn = link {
-                return true
-            }
-            return false
-        }
+        links.values.contains(where: \.isSignIn)
     }
 
     /// The connections over `core`, whose events it takes from now on; a reconnect counts down by `clock`.
@@ -162,6 +166,11 @@ public final class Connections {
     @preconcurrency
     public func watchAttached(_ watcher: @escaping @MainActor ([String: Set<String>]) -> Void) {
         attachedWatchers.append(watcher)
+    }
+
+    /// Calls `watcher` each time ``isSigningIn`` changes from now on, however the sign-in ended.
+    internal func watchSignIns(_ watcher: @escaping @MainActor () -> Void) {
+        signInWatchers.append(watcher)
     }
 
     /// Connects `machine` (or retries it at once), then lists its sessions for ``trees``.
@@ -425,9 +434,10 @@ public final class Connections {
 
     /// Forgets the pairing that made `machineId`, and the question its login asked.
     internal func endPairing(_ machineId: String) {
-        pairings[machineId] = nil
         declined.remove(machineId)
+        // before the pairing goes: a sign-in that ends in the background leaves the grace to the new machine's connect
         links[machineId] = nil
+        pairings[machineId] = nil
     }
 
     private func bump(_ machineId: String) {

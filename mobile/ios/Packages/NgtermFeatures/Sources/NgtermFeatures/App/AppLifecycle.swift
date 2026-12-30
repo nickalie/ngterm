@@ -44,19 +44,8 @@ public final class AppLifecycle {
         connections.watchAttached { [weak self] attached in
             self?.attachedChanged(attached)
         }
-        connections.listen { [weak self] event in
-            // a sign-in asked for, or ended (the machine's state or the pairing's step changed), changes what the app
-            // holds
-            switch event {
-            case .machineState, .pairing, .signInRequested:
-                self?.lifecycle.holdsChanged()
-
-            default:
-                break
-            }
-        }
-        // a pairing that ends with a machine isn't told: its connect follows, and a suspend would come before it
-        connections.watchFailedPairings { [weak self] in
+        // a sign-in is the one hold with no grace to end it; a pairing's end waits for its grace to run out
+        connections.watchSignIns { [weak self] in
             self?.lifecycle.holdsChanged()
         }
     }

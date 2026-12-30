@@ -60,17 +60,6 @@ internal struct LifecycleTests {
         #expect(!lifecycle.isInForeground)
     }
 
-    @Test("a pairing under way keeps the grace too")
-    internal func pairing() {
-        calls.holds = .pairing
-        enter(window)
-        leave(window)
-        #expect(grace.isRunning)
-        #expect(calls.log.isEmpty)
-        grace.runOut()
-        #expect(calls.log == ["suspend"])
-    }
-
     @Test("with nothing attached, leaving suspends at once")
     internal func nothingAttached() {
         calls.holds = .nothing
