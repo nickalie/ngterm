@@ -26,7 +26,7 @@ import com.nickalie.ngterm.core.ffi.RemoteProgress
 /**
  * [peer] is the app the session is one of when its machine's own is another (`PeerBadge`, a plain label here: the
  * row's tap attaches, and the session bar gives the app's note).
- * [enabled] false makes a row that takes no tap and reads dimmed (an ended session, a page): its menu still works.
+ * [enabled] false makes a row that takes no tap and reads dimmed (an ended session): its menu still works.
  * [nested] is separate from [companionOf] because Sessions indents a companion only under its attached parent, so one
  * whose parent isn't attached never reads as another session's; a machine's list indents every companion.
  * [onCollapse] gives a row with [companions] under it the [CompanionsToggle] before its menu; while they are
