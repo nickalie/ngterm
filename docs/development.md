@@ -1734,15 +1734,16 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   outside the GUI login (over ssh) does not remove those of the GUI domain.
 - Stopped by itself: never while a session lives, and a few seconds after it holds no session and no client.
   Sessions end with their programs, or through `ngtermctl live kill` and `live reset`.
-- What the end of a session ends (`Pane::kill` in `crates/ngterm-session/src/server/pane.rs`), as upstream: on macOS
-  and Linux the process group of the shell gets SIGHUP, and SIGKILL after a grace of 250 ms. The foreground job of the
+- What the end of a session ends (`Pane::kill` in `crates/ngterm-session/src/server/pane.rs`), as upstream: on macOS and
+  Linux the process group of the shell gets SIGHUP, and SIGKILL after a grace of 250 ms. The foreground job of the
   terminal gets SIGHUP only, and SIGCONT after the shell ended if it is stopped. Thus a foreground program that ignores
   the hangup survives a close. `session restart` replaces the program, so it waits one second and ends what is left of
-  that job with SIGKILL before the new shell starts (`ngterm-core`'s `restart_live`). Background, `nohup` and
-  `disown`ed jobs in groups of their own get no signal. A shell that hangs up its own jobs at its exit still does so. A
-  job that holds the PTY does not hold up the end: the server closes its side of the PTY. On Windows the job object of
-  the pane ends every program in it. A pane with no live session does the same, but with no SIGKILL: it sends the
-  hangup and closes its PTY.
+  that job with SIGKILL before the new shell starts (`ngterm-core`'s `restart_live`), also what a member started after
+  the hangup in the same process group. Background, `nohup` and `disown`ed jobs in groups of their own get no signal. A
+  shell that hangs up its own jobs at its exit still does so. A job that holds the PTY delays the end for a short time
+  only: for the grace, or for up to one second after the exit of a shell whose exit was not seen in the grace. Then the
+  server closes its side of the PTY. On Windows the job object of the pane ends every program in it. A pane with no live
+  session does the same, but with no SIGKILL: it sends the hangup and closes its PTY.
 - The app's live panes attach in process through the server's client library: the session's snapshot, then its raw
   output, into the pane's own libghostty-vt terminal. `ngterm-session attach` is the attach contract's terminal
   client (the `NGTERM_LIVE_*` variables), which the remote path and a terminal outside the app run;
