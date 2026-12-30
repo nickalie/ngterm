@@ -19,7 +19,7 @@ internal enum TerminalScenes {
         0xFF66_6666, 0xFFD5_4E53, 0xFFB9_CA4A, 0xFFE7_C547, 0xFF7A_A6DA, 0xFFC3_97D8, 0xFF70_C0B1, 0xFFEA_EAEA,
     ]
 
-    /// A fake pane drawing `scene` at whatever grid and colors the view gives it.
+    /// A fake pane drawing `scene` at whatever grid and colors it was given.
     internal static func pane(_ scene: @escaping Scene) -> FakePane {
         let pane = FakePane()
         pane.frames = { [weak pane] _ in
