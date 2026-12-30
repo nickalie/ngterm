@@ -15,6 +15,7 @@ internal struct SettingsStoreTests {
         #expect(settings.textSize == AppSettings.defaultTextSize)
         #expect(settings.font == .jetBrainsMono)
         #expect(settings.palette == .theme)
+        #expect(settings.hostLook)
         #expect(settings.theme == .system)
         #expect(settings.extraKeys == .fit)
         #expect(!settings.keepScreenOn)
@@ -31,6 +32,7 @@ internal struct SettingsStoreTests {
             textSize: 17,
             font: .systemMono,
             palette: .ghostty,
+            hostLook: false,
             theme: .dark,
             extraKeys: .twoLines,
             keepScreenOn: true,
@@ -47,9 +49,32 @@ internal struct SettingsStoreTests {
         #expect(fields["font"] as? String == "systemMono")
         #expect(fields["extraKeys"] as? String == "twoLines")
         #expect(fields["textSize"] as? Int == 17)
+        #expect(fields["hostLook"] as? Bool == false)
         #expect(fields["agentChat"] as? Bool == false)
         #expect(fields["connectTimeout"] as? Int == 45)
         #expect(fields["phoneName"] as? String == "pocket")
+    }
+
+    @Test(
+        "the machine's look is on at first, but not over a palette pinned before the app had it; a turn of it stays",
+        arguments: [
+            (#"{"textSize":15}"#, true),
+            (#"{"palette":"theme"}"#, true),
+            (#"{"palette":"copper"}"#, false),
+            (#"{"palette":"ghostty"}"#, false),
+            (#"{"palette":"ghostty","hostLook":true}"#, true),
+            (#"{"palette":"theme","hostLook":false}"#, false),
+        ]
+    )
+    internal func hostLook(stored: String, isOn: Bool) throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        try Data(stored.utf8).write(to: directory.file(SettingsStore.fileName))
+        let store = SettingsStore(directory: directory.url)
+        #expect(store.settings.hostLook == isOn)
+        // any change writes it down, so a palette picked later leaves it as it is
+        try store.update { $0.palette = .drafting }
+        #expect(SettingsStore(directory: directory.url).settings.hostLook == isOn)
     }
 
     @Test("the connect timeout stays within 3 to 60 seconds, whether set or stored")
@@ -88,7 +113,7 @@ internal struct SettingsStoreTests {
         let json = #"{"font":"comicMono","palette":"drafting","theme":7,"keepScreenOn":true}"#
         try Data(json.utf8).write(to: directory.file(SettingsStore.fileName))
         let settings = SettingsStore(directory: directory.url).settings
-        #expect(settings == AppSettings(palette: .drafting, keepScreenOn: true))
+        #expect(settings == AppSettings(palette: .drafting, hostLook: false, keepScreenOn: true))
         #expect(try directory.names() == [SettingsStore.fileName])
     }
 

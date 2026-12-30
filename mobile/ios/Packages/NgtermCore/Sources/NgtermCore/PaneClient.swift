@@ -57,6 +57,12 @@ public protocol PaneClient: AnyObject, Sendable {
     /// The view's theme: the colors the terminal starts from and a reset restores.
     func setColors(colors: PaneColors) throws
 
+    // swiftlint:disable discouraged_optional_boolean - the generated pane takes it so
+    /// The view's cursor: the `style` (a name of Ghostty's `cursor-style`) and `blink` the terminal starts from and a
+    /// reset restores; `nil` is Ghostty's default.
+    func setCursor(style: String?, blink: Bool?) throws
+    // swiftlint:enable discouraged_optional_boolean
+
     /// Gives the terminal the app's appearance, light or dark.
     ///
     /// The terminal answers a program's color scheme query with it, and reports each change to a program that asked.

@@ -62,8 +62,26 @@ public struct TerminalPalette: Hashable, Sendable, Identifiable {
     public let selectionBackground: RGB
     /// The 16 ANSI colors.
     public let ansi: [RGB]
+    /// The cursor of the session's machine whose palette this is; `nil` for the app's own.
+    ///
+    /// ``cursor`` is then the color of the selection's handles and of a composition's underline alone.
+    public let host: HostCursor?
 
-    private init(id: String, background: RGB, foreground: RGB, cursor: RGB, selectionBackground: RGB, ansi: [RGB]) {
+    /// Whether white reads better than black on the ground: the side a program that asks is told.
+    public var isDark: Bool {
+        Contrast.ratio(.white, background) >= Contrast.ratio(.black, background)
+    }
+
+    /// The palette `id` of these colors, the machine's whose cursor is `host` when there is one.
+    public init(
+        id: String,
+        background: RGB,
+        foreground: RGB,
+        cursor: RGB,
+        selectionBackground: RGB,
+        ansi: [RGB],
+        host: HostCursor? = nil
+    ) {
         precondition(ansi.count == Self.ansiCount, "a palette has \(Self.ansiCount) ANSI colors, not \(ansi.count)")
         self.id = id
         self.background = background
@@ -71,6 +89,7 @@ public struct TerminalPalette: Hashable, Sendable, Identifiable {
         self.cursor = cursor
         self.selectionBackground = selectionBackground
         self.ansi = ansi
+        self.host = host
     }
 
     /// The palette the theme picks when settings pin none: Copper on the dark side, Drafting on the light.

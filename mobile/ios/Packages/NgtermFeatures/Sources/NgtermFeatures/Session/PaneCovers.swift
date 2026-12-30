@@ -6,6 +6,10 @@ import NgtermDesign
 /// pane that could not be shown; a tap anywhere on it does its ``PaneCover/tap``. The panels (reconnecting, ended) are
 /// no veils: they are the ``PaneNoticePanel``.
 internal enum PaneCovers {
+    /// How much of the app's own ground goes under a veil over a ground that is apart (``TerminalLook/isApart``): the
+    /// veil's material alone would let a light terminal through to the light text of a dark app.
+    internal static let apartGround = 0.85
+
     /// The veil for `cover` over a pane on `machine`; `nil` for the panels, which veil nothing. `onRetryNow` tries a
     /// waiting pane again at once.
     @MainActor
