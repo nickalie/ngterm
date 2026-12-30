@@ -95,6 +95,7 @@ public final class Connections {
     @ObservationIgnored private var listeners: [@MainActor (MobileEvent) -> Void] = []
     @ObservationIgnored private var attachedWatchers: [@MainActor ([String: Set<String>]) -> Void] = []
     @ObservationIgnored private var signInWatchers: [@MainActor () -> Void] = []
+    @ObservationIgnored private var disconnectWatchers: [@MainActor (String) -> Void] = []
     /// How many of the core's events have been taken so far (for the tests, which wait for the stream to drain).
     @ObservationIgnored internal private(set) var handledEvents = 0
 
@@ -127,23 +128,6 @@ public final class Connections {
         return renamed == after
     }
 
-    // the machine an event about a connection is about: its state, its questions, its listing
-    private static func machineId(of event: MobileEvent) -> String? {
-        switch event {
-        case .machineState(let machineId, _),
-            .hostKeyUnknown(let machineId, _),
-            .hostKeyChanged(let machineId, _, _),
-            .signInRequested(let machineId, _, _),
-            .tree(let machineId, _, _),
-            .catalog(let machineId, _),
-            .pairing(let machineId, _):
-            machineId
-
-        default:
-            nil
-        }
-    }
-
     /// The link of `machineId`.
     public func link(of machineId: String) -> Link {
         links[machineId] ?? .offline
@@ -165,6 +149,11 @@ public final class Connections {
     /// Calls `watcher` each time ``isSigningIn`` changes from now on, however the sign-in ended.
     internal func watchSignIns(_ watcher: @escaping @MainActor () -> Void) {
         signInWatchers.append(watcher)
+    }
+
+    /// Calls `watcher` with a machine's id each time its connection is closed here, or replaced after an edit.
+    internal func watchDisconnects(_ watcher: @escaping @MainActor (String) -> Void) {
+        disconnectWatchers.append(watcher)
     }
 
     /// Connects `machine` (or retries it at once), then lists its sessions for ``trees``.
@@ -248,6 +237,7 @@ public final class Connections {
         attached[machineId] = nil
         forgetPeers(machineId)
         streamNames = streamNames.filter { $0.key.machineId != machineId }
+        tellDisconnected(machineId)
     }
 
     /// `machineId` signs in with the key `keyId` from its next connection attempt, a reconnect included; its
@@ -423,6 +413,13 @@ public final class Connections {
         holdCatalog(machineId)
         for sessionId in (attached[machineId] ?? []).sorted() {
             detach(machineId: machineId, sessionId: sessionId)
+        }
+        tellDisconnected(machineId)
+    }
+
+    private func tellDisconnected(_ machineId: String) {
+        for watcher in disconnectWatchers {
+            watcher(machineId)
         }
     }
 

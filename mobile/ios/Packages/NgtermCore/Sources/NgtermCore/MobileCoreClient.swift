@@ -11,7 +11,7 @@ import Foundation
 /// the core before its caller waits, so whatever the caller does next (a ``disconnect(machineId:)`` after a cancelled
 /// connect, say) reaches the core after it. A synchronous call hands its command to the core and returns; it throws
 /// only ``MobileError/Stopped``.
-public protocol MobileCoreClient: AnyObject, Sendable {
+public protocol MobileCoreClient: PageCoreClient {
     /// What the core tells the app on its own, in the order it told it: one stream for the core's life, for one
     /// consumer, which never waits on the core to take an event. It ends once the core is gone.
     var events: AsyncStream<MobileEvent> { get }
