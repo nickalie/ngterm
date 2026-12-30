@@ -3,7 +3,6 @@ package com.nickalie.ngterm.android.data
 import com.nickalie.ngterm.core.fake.AGTERM_NOTE
 import com.nickalie.ngterm.core.fake.FakeMobileCore
 import com.nickalie.ngterm.core.fake.HOST_KEY_CHANGED
-import com.nickalie.ngterm.core.fake.SIGN_IN_UNFINISHED
 import com.nickalie.ngterm.core.fake.TailscaleSignIn
 import com.nickalie.ngterm.core.fake.fakePeerCapabilities
 import com.nickalie.ngterm.core.fake.fakeSession
@@ -272,10 +271,10 @@ class ConnectionsTest {
     fun aFailedConnectIsUnreachableWithTheCoresReason() =
         runTest {
             val connections = connections()
-            core.failNext("connect", MobileException.Unreachable("build-01.lan:22: connection refused"))
+            core.failNext("connect", MobileException.Unreachable("the machine refused the connection"))
             connections.connect(machine)
             advanceUntilIdle()
-            assertEquals(Link.Unreachable("build-01.lan:22: connection refused"), connections.links.value["m1"])
+            assertEquals(Link.Unreachable("The machine refused the connection."), connections.links.value["m1"])
         }
 
     @Test
@@ -335,7 +334,7 @@ class ConnectionsTest {
             advanceUntilIdle()
             core.finishSignIn("m1", signedIn = false)
             advanceUntilIdle()
-            assertEquals(Link.Unreachable(SIGN_IN_UNFINISHED), connections.links.value["m1"])
+            assertEquals(Link.Unreachable("The sign-in was not completed in time."), connections.links.value["m1"])
             connections.connect(machine)
             advanceUntilIdle()
             assertEquals(Link.SignIn(TailscaleSignIn.message, TailscaleSignIn.url), connections.links.value["m1"])
@@ -381,7 +380,7 @@ class ConnectionsTest {
             core.emit(MobileEvent.MachineState("m1", MachineState.Reconnecting(4_000u)))
             assertEquals(Link.Reconnecting(9_000L), connections.links.value["m1"])
             core.emit(MobileEvent.MachineState("m1", MachineState.Unreachable(HOST_KEY_CHANGED)))
-            assertEquals(Link.Unreachable(HOST_KEY_CHANGED), connections.links.value["m1"])
+            assertEquals(Link.Unreachable("The host key changed."), connections.links.value["m1"])
         }
 
     @Test
@@ -392,7 +391,7 @@ class ConnectionsTest {
             connections.connect(machine)
             advanceUntilIdle()
             assertEquals(Link.Connected, connections.links.value["m1"])
-            assertEquals("/bin/sh: 1: ngtermctl: not found", connections.treeFailures.value["m1"])
+            assertEquals("/bin/sh: 1: ngtermctl: not found.", connections.treeFailures.value["m1"])
             assertEquals(null, connections.trees.value["m1"])
             connections.listSessions("m1")
             assertEquals(null, connections.treeFailures.value["m1"])
@@ -616,12 +615,17 @@ class ConnectionsTest {
     fun aFailedCallIsSaidInWordsWithNoIdOfTheApp() {
         val said =
             mapOf(
-                MobileException.Unreachable("connection refused") to "connection refused",
-                MobileException.Remote("no live sessions") to "no live sessions",
-                MobileException.NotConnected("m1") to "the machine is not connected",
-                MobileException.NotListed("s1") to "the session is not in the machine's last listing",
-                MobileException.Cancelled() to "the call was cancelled",
-                MobileException.Stopped() to "the core has stopped",
+                MobileException.Unreachable("the machine refused the connection") to
+                    "The machine refused the connection.",
+                MobileException.Remote("disk full (os error 28)") to "Disk full.",
+                MobileException.Remote("nick@box did not accept the key") to "nick@box did not accept the key.",
+                MobileException.Remote("sh: 1: ngtermctl: not found") to "sh: 1: ngtermctl: not found.",
+                MobileException.Remote("Try again?") to "Try again?",
+                MobileException.Remote("") to "",
+                MobileException.NotConnected("m1") to "The machine is not connected.",
+                MobileException.NotListed("s1") to "The session is no longer in the machine's list.",
+                MobileException.Cancelled() to "This was cancelled.",
+                MobileException.Stopped() to "The app must restart to do this.",
             )
         said.forEach { (error, words) -> assertEquals(words, error.reason()) }
     }

@@ -4,6 +4,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.nickalie.ngterm.android.data.Diagnostics
 import com.nickalie.ngterm.android.data.LogTag
 import com.nickalie.ngterm.android.data.reason
+import com.nickalie.ngterm.android.data.sentence
 import com.nickalie.ngterm.core.ffi.AgentCommand
 import com.nickalie.ngterm.core.ffi.AgentInputOutcome
 import com.nickalie.ngterm.core.ffi.ChatApproval
@@ -678,5 +679,5 @@ private fun problem(error: PaneInputException): ChatProblem =
     when (error) {
         is PaneInputException.Closed -> ChatProblem.Closed
         is PaneInputException.Backpressure -> ChatProblem.NotReading
-        is PaneInputException.Refused -> ChatProblem.Refused(error.reason)
+        is PaneInputException.Refused -> ChatProblem.Refused(sentence(error.reason))
     }

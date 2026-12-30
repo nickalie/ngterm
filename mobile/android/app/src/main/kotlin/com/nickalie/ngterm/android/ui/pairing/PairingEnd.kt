@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.nickalie.ngterm.android.R
+import com.nickalie.ngterm.android.data.sentence
 import com.nickalie.ngterm.android.ui.components.KeyPlate
 import com.nickalie.ngterm.android.ui.components.StatusGlyph
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
@@ -161,11 +162,11 @@ private fun ending(stage: PairingStage.Ended): Ending {
         }
 
         is PairingOutcome.Unreachable -> {
-            failure(stringResource(R.string.pair_unreachable_body, host, outcome.reason), WayOn.Retry)
+            failure(stringResource(R.string.pair_unreachable_body, host, sentence(outcome.reason)), WayOn.Retry)
         }
 
         is PairingOutcome.Failed -> {
-            failure(stringResource(R.string.pair_failed_body, outcome.reason), WayOn.Retry)
+            failure(stringResource(R.string.pair_failed_body, sentence(outcome.reason)), WayOn.Retry)
         }
     }
 }

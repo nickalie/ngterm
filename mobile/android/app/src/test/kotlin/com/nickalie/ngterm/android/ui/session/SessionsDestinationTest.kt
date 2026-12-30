@@ -225,9 +225,9 @@ class SessionsDestinationTest : SessionViewFixture() {
         menu()
         compose.onNodeWithText("End session").performClick()
         endConfirmed()
-        compose.awaitText("session is protected")
+        compose.awaitText("Session is protected.")
         compose.onNodeWithContentDescription("Dismiss").performClick()
-        waitFor { !shows("session is protected") }
+        waitFor { !shows("Session is protected.") }
         panes.getValue("P1").inputs.clear()
         compose.onNodeWithContentDescription("Escape").performClick()
         waitFor { pressed("P1") == listOf("escape") }
@@ -371,7 +371,7 @@ class SessionsDestinationTest : SessionViewFixture() {
         openSession()
         test.core.failNext("showPane", MobileException.Remote("pane not available"))
         compose.onNodeWithContentDescription("Pane 2 of 2").performClick()
-        compose.awaitText("pane not available")
+        compose.awaitText("Pane not available.")
         test.core.emit(MobileEvent.PaneAgent("m1", "s1", "P2", "claude", "c2"))
         compose.waitForIdle()
         compose.onNodeWithText("Can't show this pane").assertExists()

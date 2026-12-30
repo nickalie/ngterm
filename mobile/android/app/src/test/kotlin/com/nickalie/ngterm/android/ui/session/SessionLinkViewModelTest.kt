@@ -105,7 +105,7 @@ class SessionLinkViewModelTest {
         test.core.failNext("attachSession", MobileException.Remote("the session has ended on m1"))
         model.openLinked(SessionKey("m1", "s2"))
         eventually { model.notice.value != null }
-        assertEquals("the session has ended on m1", model.notice.value)
+        assertEquals("The session has ended on m1.", model.notice.value)
         assertEquals(setOf("s1"), test.connections.attached.value["m1"])
         assertEquals(
             key,
@@ -158,7 +158,7 @@ class SessionLinkViewModelTest {
         test.core.failNext("attachSession", MobileException.Remote("the session is gone"))
         model.openLinked(SessionKey("m1", "s2"))
         eventually { model.notice.value != null }
-        assertEquals("the session is gone", model.notice.value)
+        assertEquals("The session is gone.", model.notice.value)
         assertEquals(
             key,
             model.state.value.open

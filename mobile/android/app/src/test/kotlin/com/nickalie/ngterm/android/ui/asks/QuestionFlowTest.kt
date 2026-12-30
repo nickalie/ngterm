@@ -97,7 +97,7 @@ class QuestionFlowTest {
         test.core.failNext("answerQuestion", MobileException.Remote("busy"))
         val button = InputAsk.buttons.first { it.id == InputAsk.defaultId }.label
         tap(button)
-        compose.awaitText("Your answer wasn't taken: busy. Try again.")
+        compose.awaitText("Your answer wasn't taken. Busy. Try again.")
         tap(button)
         compose.awaitStore { answers().size == 2 }
         assertEquals(answers().first().args, answers().last().args)

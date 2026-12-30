@@ -131,14 +131,14 @@ class ComposerAttachTest {
         val upload = mutableStateOf<ChatUpload>(ChatUpload.Failed("gone.txt", UploadProblem.Unreadable))
         var dismissed = 0
         compose.setContent { NgtermTheme { UploadLine(upload.value, {}, { dismissed++ }) } }
-        compose.onNodeWithText("Couldn't attach gone.txt: the phone couldn't read it").assertIsDisplayed().assert(
+        compose.onNodeWithText("Couldn't attach gone.txt. The phone couldn't read it.").assertIsDisplayed().assert(
             SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
         )
         compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertDoesNotExist()
         compose.onNodeWithContentDescription("Dismiss").performClick()
         assertEquals(1, dismissed)
-        upload.value = ChatUpload.Failed("gone.txt", UploadProblem.Refused("disk full"))
-        compose.onNodeWithText("Couldn't attach gone.txt: disk full").assertIsDisplayed()
+        upload.value = ChatUpload.Failed("gone.txt", UploadProblem.Refused("Disk full."))
+        compose.onNodeWithText("Couldn't attach gone.txt. Disk full.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Dismiss").performClick()
         assertEquals(2, dismissed)
     }

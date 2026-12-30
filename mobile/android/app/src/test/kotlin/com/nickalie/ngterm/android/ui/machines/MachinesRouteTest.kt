@@ -245,7 +245,7 @@ class MachinesRouteTest {
         test.seedMachine(testMachine(keyId = "removed-key"))
         test.core.failNext("connect", MobileException.Unreachable("key no longer available"))
         route()
-        compose.awaitText("key no longer available")
+        compose.awaitText("Key no longer available.")
         edit()
         compose.onNodeWithText("Show public key").performScrollTo().performClick()
         compose.awaitText("Edit machine")

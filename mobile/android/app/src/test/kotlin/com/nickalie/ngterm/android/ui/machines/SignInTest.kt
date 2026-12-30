@@ -20,7 +20,6 @@ import com.nickalie.ngterm.android.testMachine
 import com.nickalie.ngterm.android.ui.NavLayout
 import com.nickalie.ngterm.android.ui.NgtermApp
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
-import com.nickalie.ngterm.core.fake.SIGN_IN_UNFINISHED
 import com.nickalie.ngterm.core.fake.TailscaleSignIn
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -110,7 +109,7 @@ class SignInTest {
     fun aSignInNotCompletedInTimeSaysWhy() {
         app()
         test.core.finishSignIn("m1", signedIn = false)
-        compose.awaitText(SIGN_IN_UNFINISHED)
+        compose.awaitText("The sign-in was not completed in time.")
         compose.onNodeWithText("build-01 asks you to sign in").assertDoesNotExist()
     }
 }
