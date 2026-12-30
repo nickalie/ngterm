@@ -399,6 +399,37 @@ def test_companions_made_on_the_server_attach_under_the_row(server, origin, pinn
     _wait_page(viewer, follower(page), "Server Notes")
 
 
+# A page as people write it for agterm: `window.agterm` is the bridge, and no `window.ngterm` is there.
+SUBMITS = """<!doctype html><title>Asks</title><script>
+addEventListener("load", () => {
+  agterm.request("session.overlay.submit", {args: {value: `ngterm is ${typeof window.ngterm}`}});
+});
+</script>"""
+SUBMITTED = {"outcome": "submitted", "value": "ngterm is undefined"}
+
+
+def _submits(server, name):
+    file = server.instance.home / f"{name}.html"
+    file.write_text(SUBMITS)
+    return str(file)
+
+
+def _wait_submitted(origin, page):
+    origin.wait_response(
+        "session.overlay.result", None,
+        lambda reply: assert_ok(reply)["pageOutcome"] == {"pageID": page, **SUBMITTED}, timeout=OVER_SSH, page=page,
+    )
+
+
+@pytest.mark.covers("session.overlay.submit", "field:result.pageOutcome")
+@pytest.mark.parametrize("opened", ["session.overlay.open", "session.companion.page"])
+def test_a_script_page_of_an_attached_row_submits_through_agterms_bridge(server, origin, pinned, viewer, opened):
+    sid = _served(origin, "asks")
+    _wait_presenter(viewer, _attach(viewer, pinned, sid))
+    page = assert_ok(origin.request(opened, sid, html=_submits(server, "attached"), javascript=True))["pageID"]
+    _wait_submitted(origin, page)
+
+
 # -- making a session there, and a window onto the server
 
 
@@ -472,3 +503,11 @@ def test_a_page_made_from_a_remote_window_loads_there_and_the_server_keeps_its_o
     assert_ok(ssh_bound_request(viewer, "session.overlay.close", row, window=window))
     wait_until(lambda: row not in session_ids(origin.tree()), timeout=OVER_SSH)
     assert outcome(page) == {"pageID": page, "outcome": "dismissed"}
+
+
+@pytest.mark.covers("session.overlay.submit", "field:result.pageOutcome")
+def test_a_script_page_in_a_remote_window_submits_through_agterms_bridge(server, origin, viewer, window):
+    sid = _served(origin, "asks")
+    wait_until(lambda: sid in session_ids(assert_ok(viewer.request("tree", window=window))), timeout=OVER_SSH)
+    page = assert_ok(origin.request("session.page", sid, html=_submits(server, "window"), javascript=True))["pageID"]
+    _wait_submitted(origin, page)

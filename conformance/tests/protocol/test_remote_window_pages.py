@@ -117,6 +117,19 @@ def test_the_servers_page_session_shows_in_the_windows_row(remote_origin, remote
     wait_until(lambda: row not in session_ids(_tree(viewer, opened)), timeout=CONNECT)
 
 
+@pytest.mark.covers("session.page")
+def test_a_script_page_of_the_server_finds_the_ngterm_bridge_and_no_agterm_one(remote_origin, remote_viewer, window):
+    origin, viewer = Ctl(remote_origin.instance), remote_viewer
+    opened, anchor = window
+    page = _page_file(origin, "bridge-names")
+    page.write_text("<!doctype html><script>document.title = `${typeof ngterm} ${typeof window.agterm}`</script>")
+    row = assert_ok(origin.request("session.page", anchor, html=str(page), javascript=True))["id"]
+    try:
+        wait_until(lambda: _loaded(viewer, opened, row, "object undefined"), timeout=VIEW)
+    finally:
+        assert_ok(origin.request("session.close", row))
+
+
 @pytest.mark.covers("session.page", "session.companion.page")
 def test_the_server_refuses_a_page_row_of_its_own_loopback(remote_origin, window):
     origin = Ctl(remote_origin.instance)
