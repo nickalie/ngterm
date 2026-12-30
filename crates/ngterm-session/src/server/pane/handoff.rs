@@ -505,6 +505,8 @@ fn start_watcher(
             core.child_exited(&actor);
             actor.child_exited();
             core.wait_for(super::EXIT_GRACE, |state| state.pty != super::Pty::Open);
+            // a kill under way still ends the members of the group that outlived the program
+            core.begin_reap();
             killer.retire();
             actor.shutdown();
             tracing::debug!(pid, "a handed-over live session's program ended");
@@ -956,6 +958,72 @@ mod tests {
         assert!(screen.contains(PRINTED), "the printed text did not last: {screen}");
         assert!(imported.kill(true).unwrap());
         drop(pane);
+    }
+
+    /// A forced kill of a handed-over pane ends a member of the shell's group that ignores the hangup, though the shell
+    /// ended on it: the watcher leaves the group to the kill. The member let go of the PTY, whose end the watcher sees.
+    #[cfg(unix)]
+    #[test]
+    fn a_forced_kill_of_a_handed_over_pane_ends_a_member_that_ignores_the_hangup() {
+        let namespace = tempfile::tempdir().unwrap();
+        let config = PaneConfig::new("adopted", namespace.path(), shell(), GridSize { cols: 80, rows: 24 });
+        let (pane, _creator) = Pane::spawn(config).unwrap();
+        type_line(
+            &pane,
+            "(trap '' HUP; exec sh -c 'echo \"member:$$:\"; exec sleep 300 </dev/null >/dev/null 2>&1') &",
+        );
+        let member = || {
+            let table = crate::job::read_table().unwrap();
+            let group = i32::try_from(pane.pid()).unwrap();
+            let mut records = table.into_iter().map(|entry| entry.record);
+            records.find(|record| record.group == group && record.pid != group)
+        };
+        wait_screen(&pane, "member:");
+        let known = member().expect("no member of the shell's group");
+
+        assert!(pane.freeze());
+        pane.quiesce(Duration::from_secs(5)).unwrap();
+        let cut = pane.cut(VtEncoding::Binary).unwrap();
+        let taken = taken_over(&pane, &cut.state);
+        let imported = Pane::import(&cut.state, &cut.vt, &cut.replies, taken, Limits::default()).unwrap();
+        pane.hand_over();
+        imported.activate();
+        assert!(imported.kill(true).unwrap());
+
+        let deadline = Instant::now() + PATIENCE;
+        let jobs = crate::job::Sweeper::live();
+        while member().is_some() {
+            if Instant::now() >= deadline {
+                jobs.send(crate::job::Signal::Kill, &[known]);
+                panic!("the member outlived the forced kill");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Only a member read before the hangup, still in the group, tells the group from a later one of the same id.
+    #[test]
+    fn a_group_is_held_by_a_member_that_is_still_in_it() {
+        use crate::job::{Activity, ProcessEntry};
+
+        let member = |pid, started, group| ngterm_host::ProcessRecord {
+            pid,
+            started,
+            group,
+            foreground: 0,
+            session: 40,
+        };
+        let entry = |record| ProcessEntry {
+            record,
+            parent: 1,
+            activity: Activity::Running,
+        };
+        let known = [member(40, 1, 40), member(41, 2, 40)];
+        let holds = |record| super::super::holds_group(&known, &[entry(record)]);
+        assert!(holds(member(41, 2, 40)));
+        assert!(!holds(member(40, 9, 40)), "another process took the id");
+        assert!(!holds(member(41, 2, 41)), "the member left the group");
+        assert!(!super::super::holds_group(&[], &[entry(member(40, 1, 40))]));
     }
 
     #[test]

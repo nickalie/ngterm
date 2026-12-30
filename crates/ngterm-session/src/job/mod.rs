@@ -13,7 +13,8 @@
 //!   Windows a hangup and a kill both terminate the process, since a console that goes away ends what it ran as well,
 //!   and only once the handle opened to end it names the process the record was taken of (its creation time).
 //! - [`Sweeper`] puts them together for the session hosts: the job captured before a kill, signalled after it, and
-//!   matched on pid AND start time, so a recycled pid is never signalled.
+//!   matched on pid AND start time, so a recycled pid is never signalled. A process that joined the job's process group
+//!   after that read, as a child that a member started, is of the job too ([`still_running`]).
 //! - A stopped process that catches `SIGHUP` keeps it pending until it is continued, so once the shell ended, the
 //!   job's members still stopped are continued (upstream's `ProcessResume`). Not before: a job continued while its
 //!   terminal still lives can be stopped by it again. Windows has no job-control stop, so nothing is continued there.
@@ -123,8 +124,7 @@ pub fn hangup(shell: i32, table: &[ProcessEntry]) -> Option<Hangup> {
     (!job.is_empty()).then_some(Hangup { shell: record, job })
 }
 
-/// The members of `hangup`'s job that `table` shows stopped, matched on pid and start time; `None` while its shell
-/// still runs.
+/// The members of `hangup`'s job that `table` shows stopped ([`still_running`]); `None` while its shell still runs.
 #[must_use]
 pub fn stopped_survivors(hangup: &Hangup, table: &[ProcessEntry]) -> Option<Vec<ProcessRecord>> {
     let with = |wanted: fn(Activity) -> bool| -> Vec<ProcessEntry> {
@@ -134,7 +134,31 @@ pub fn stopped_survivors(hangup: &Hangup, table: &[ProcessEntry]) -> Option<Vec<
     if !survivors(&[hangup.shell], &alive).is_empty() {
         return None;
     }
-    Some(survivors(&hangup.job, &with(|activity| activity == Activity::Stopped)))
+    Some(still_running(
+        &hangup.job,
+        &with(|activity| activity == Activity::Stopped),
+    ))
+}
+
+/// What of `job` runs in `table`: its members, matched on pid and start time, and each other process of their process
+/// group, which joined it after `job` was read. A group is matched with its session, so a later group that got the id
+/// is not taken for it; a job with no session (on Windows) has its members only.
+#[must_use]
+pub fn still_running(job: &[ProcessRecord], table: &[ProcessEntry]) -> Vec<ProcessRecord> {
+    let mut left = survivors(job, table);
+    let known: HashSet<i32> = left.iter().map(|record| record.pid).collect();
+    let groups: HashSet<(i32, i32)> = job
+        .iter()
+        .filter(|record| record.session > 1)
+        .map(|record| (record.session, record.group))
+        .collect();
+    let joined = table.iter().filter(|entry| {
+        entry.activity != Activity::Ended
+            && groups.contains(&(entry.record.session, entry.record.group))
+            && !known.contains(&entry.record.pid)
+    });
+    left.extend(joined.map(|entry| entry.record));
+    left
 }
 
 /// The Unix rule: the members of the terminal's foreground process group when `shell` is not in it, the job the
@@ -257,18 +281,18 @@ impl Sweeper {
         }
     }
 
-    /// Whether any process of `job` still runs; an unreadable table counts as running.
+    /// Whether any process of `job` is [`still_running`]; an unreadable table counts as running.
     #[must_use]
     pub fn is_running(&self, job: &[ProcessRecord]) -> bool {
-        (self.table)().map_or(!job.is_empty(), |table| !survivors(job, &table).is_empty())
+        (self.table)().map_or(!job.is_empty(), |table| !still_running(job, &table).is_empty())
     }
 
-    /// Sends `signal` to every process of `job` still running; nothing when the table cannot be read.
+    /// Sends `signal` to every process of `job` [`still_running`]; nothing when the table cannot be read.
     pub fn send(&self, signal: Signal, job: &[ProcessRecord]) {
         let Some(table) = (self.table)() else {
             return;
         };
-        for record in survivors(job, &table) {
+        for record in still_running(job, &table) {
             (self.signal)(signal, &record);
         }
     }

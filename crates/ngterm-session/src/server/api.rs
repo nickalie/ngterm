@@ -494,6 +494,7 @@ mod tests {
                 started: 100,
                 group,
                 foreground,
+                session: 0,
             },
             parent,
             activity: Activity::Running,
