@@ -34,15 +34,15 @@ const HIDDEN_PANE: u128 = 0xb2;
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
 /// The public line of a new key, whose name has two words.
-fn key_line() -> String {
+pub(super) fn key_line() -> String {
     crate::keys::generate("a phone").unwrap().authorized_key
 }
 
-fn page_id(n: u128) -> String {
+pub(super) fn page_id(n: u128) -> String {
     Uuid::from_u128(n).to_string().to_uppercase()
 }
 
-fn page(n: u128, source: PresentationPageSource) -> PresentationPage {
+pub(super) fn page(n: u128, source: PresentationPageSource) -> PresentationPage {
     let mut page: PresentationPage = serde_json::from_value(serde_json::json!({
         "page": page_id(n), "token": TOKEN, "source": {"url": {"_0": "https://example.com/"}},
         "identity": "report", "chromeless": false, "javascript": true, "navigation": true, "browse": false,
@@ -53,7 +53,7 @@ fn page(n: u128, source: PresentationPageSource) -> PresentationPage {
     page
 }
 
-fn url(address: &str) -> PresentationPageSource {
+pub(super) fn url(address: &str) -> PresentationPageSource {
     PresentationPageSource::Url {
         address: address.to_owned(),
     }
@@ -67,14 +67,14 @@ fn file() -> PresentationPageSource {
 }
 
 /// An attached session whose origin hands pages over.
-struct Origin {
-    actor: Actor,
+pub(super) struct Origin {
+    pub(super) actor: Actor,
     peer: ChannelPeer,
     rev: i64,
 }
 
 impl Origin {
-    async fn start(shows: bool) -> Self {
+    pub(super) async fn start(shows: bool) -> Self {
         let actor = Actor::start();
         actor.post(Command::Page(PageAsk::Show(shows)));
         actor.transport.script(&tree_tail(OriginShell::Posix), listing(Some(1)));
@@ -109,7 +109,7 @@ impl Origin {
         origin
     }
 
-    async fn say(&mut self, body: Body) {
+    pub(super) async fn say(&mut self, body: Body) {
         self.rev += 1;
         let line = encode(&PresentationFrame {
             generation: 1,
@@ -121,12 +121,12 @@ impl Origin {
         settle().await;
     }
 
-    async fn heard(&mut self) -> Vec<Body> {
+    pub(super) async fn heard(&mut self) -> Vec<Body> {
         received(&mut self.peer).await.0
     }
 
     /// Hands `page` over; the page as the app then has it.
-    async fn open(&mut self, page: PresentationPage) -> (RemotePage, PageSetup) {
+    pub(super) async fn open(&mut self, page: PresentationPage) -> (RemotePage, PageSetup) {
         self.say(Body::PageRequest(page)).await;
         let opened = self.actor.sink.take().into_iter().find_map(|event| match event {
             MobileEvent::PageOpened { page, setup } => Some((page, setup)),
@@ -138,18 +138,18 @@ impl Origin {
         }
     }
 
-    fn ask(&self, ask: PageAsk) {
+    pub(super) fn ask(&self, ask: PageAsk) {
         self.actor.post(Command::Page(ask));
     }
 
-    async fn report(&self, page: &RemotePage, report: PageReport) {
+    pub(super) async fn report(&self, page: &RemotePage, report: PageReport) {
         let page_id = page.id.clone();
         self.ask(PageAsk::Report { page_id, report });
         settle().await;
     }
 
     /// Loads `page` at `address` as a web view does.
-    async fn loads(&self, page: &RemotePage, address: &str) {
+    pub(super) async fn loads(&self, page: &RemotePage, address: &str) {
         let shown = PageReport::Shown {
             address: Some(address.to_owned()),
             title: Some("Report".to_owned()),
@@ -161,14 +161,14 @@ impl Origin {
         }
     }
 
-    fn channel(&self) -> Opened {
+    pub(super) fn channel(&self) -> Opened {
         let mut opened = self.actor.transport.take_opened();
         assert_eq!(opened.len(), 1, "one channel opened");
         opened.remove(0)
     }
 }
 
-fn commands(events: &[MobileEvent]) -> Vec<PageCommand> {
+pub(super) fn commands(events: &[MobileEvent]) -> Vec<PageCommand> {
     let commands = events.iter().filter_map(|event| match event {
         MobileEvent::PageCommand { command, .. } => Some(command.clone()),
         _ => None,
@@ -184,7 +184,7 @@ fn ends(events: &[MobileEvent]) -> Vec<PageEnd> {
     ends.collect()
 }
 
-fn served(peer: &mut ChannelPeer) -> Vec<PageServeFrame> {
+pub(super) fn served(peer: &mut ChannelPeer) -> Vec<PageServeFrame> {
     let mut frames = Vec::new();
     while let Some(input) = peer.try_input() {
         if let ChannelInput::Data(line) = input {
@@ -194,7 +194,7 @@ fn served(peer: &mut ChannelPeer) -> Vec<PageServeFrame> {
     frames
 }
 
-async fn serve(peer: &ChannelPeer, frame: &PageServeFrame) {
+pub(super) async fn serve(peer: &ChannelPeer, frame: &PageServeFrame) {
     let line = page_serve::encode(frame).unwrap();
     assert!(peer.data(line).await);
     settle().await;
@@ -204,7 +204,7 @@ async fn exit(peer: ChannelPeer, code: Option<u32>) {
     peer.end(ChannelEnd::Exit { code, signal: None }).await;
 }
 
-async fn paused<F: Future<Output = ()>>(test: F) {
+pub(super) async fn paused<F: Future<Output = ()>>(test: F) {
     LocalSet::new().run_until(test).await;
 }
 
@@ -565,7 +565,7 @@ async fn fetched(port: u16, cookie: Option<&str>) -> (tokio::net::TcpStream, Vec
     (stream, request.into_bytes())
 }
 
-async fn wait_for<R>(mut found: impl FnMut() -> Option<R>) -> R {
+pub(super) async fn wait_for<R>(mut found: impl FnMut() -> Option<R>) -> R {
     for _ in 0..500 {
         if let Some(found) = found() {
             return found;
@@ -646,7 +646,7 @@ async fn a_key_that_forbids_the_forward_is_renewed_once() {
         let prohibited = || TransportError::Prohibited("no".to_owned());
         origin.actor.transport.fail_forwards([prohibited()]);
         origin
-            .say(Body::PageRequest(page(1, url("http://localhost:5173/"))))
+            .say(Body::PageRequest(page(1, url("http://localhost:5174/"))))
             .await;
         let upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
         let sent = key.strip_suffix(" a phone").unwrap();
@@ -666,7 +666,7 @@ async fn a_key_that_forbids_the_forward_is_renewed_once() {
         origin.heard().await;
         origin.actor.transport.fail_forwards([prohibited(), prohibited()]);
         origin
-            .say(Body::PageRequest(page(2, url("http://localhost:5173/"))))
+            .say(Body::PageRequest(page(2, url("http://localhost:5174/"))))
             .await;
         let upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
         assert!(upgrade.peer.data(b"current\n".to_vec()).await);
@@ -687,7 +687,7 @@ async fn a_machine_that_does_not_renew_the_key_gets_its_page_back_with_the_reaso
         let prohibited = TransportError::Prohibited("no".to_owned());
         origin.actor.transport.fail_forwards([prohibited]);
         origin
-            .say(Body::PageRequest(page(1, url("http://localhost:5173/"))))
+            .say(Body::PageRequest(page(1, url("http://localhost:5175/"))))
             .await;
         let upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
         let said = b"Error: this key is not a paired phone's\n".to_vec();
@@ -717,7 +717,7 @@ async fn a_page_taken_back_before_its_forward_is_up_never_opens() {
             .transport
             .fail_forwards([TransportError::Prohibited("no".to_owned())]);
         origin
-            .say(Body::PageRequest(page(1, url("http://localhost:5173/"))))
+            .say(Body::PageRequest(page(1, url("http://localhost:5176/"))))
             .await;
         let _upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
         origin
