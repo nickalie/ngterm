@@ -1,6 +1,8 @@
 package com.nickalie.ngterm.android.ui.page
 
 import android.content.Intent
+import android.content.res.Configuration
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -11,15 +13,20 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nickalie.ngterm.android.FakeBrowser
 import com.nickalie.ngterm.android.awaitText
 import com.nickalie.ngterm.android.ui.NavLayout
 import com.nickalie.ngterm.android.ui.session.SessionViewFixture
+import com.nickalie.ngterm.core.fake.FakeInput
 import com.nickalie.ngterm.core.fake.fakePage
 import com.nickalie.ngterm.core.fake.fakePageSetup
 import com.nickalie.ngterm.core.fake.fakeSession
@@ -28,6 +35,7 @@ import com.nickalie.ngterm.core.ffi.PageCommand
 import com.nickalie.ngterm.core.ffi.PageEnd
 import com.nickalie.ngterm.core.ffi.PageLoad
 import com.nickalie.ngterm.core.ffi.PageSessionState
+import com.nickalie.ngterm.core.ffi.PaneKeyAction
 import com.nickalie.ngterm.core.ffi.RemotePage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -130,19 +138,60 @@ class PageViewTest : SessionViewFixture() {
         assertNotNull(view?.parent)
     }
 
-    @Test
-    @Config(qualifiers = "w900dp-h700dp")
-    fun aPageOverOnePaneLeavesTheOtherAndTypingGoesToNoCoveredPane() {
+    // the split's panes side by side, with the input focus in the first
+    private fun openSplit() {
         openSession()
         layout.value = NavLayout.Sidebar
+        waitFor { panes["P1"] != null && panes["P2"] != null }
         compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Terminal")[0].performClick()
+        compose.waitForIdle()
+    }
+
+    private fun types() {
+        panes.values.forEach { it.inputs.clear() }
+        compose.onRoot().performKeyInput { pressKey(Key.A) }
+        compose.waitForIdle()
+    }
+
+    private fun reached(pane: String) =
+        panes
+            .getValue(pane)
+            .inputs
+            .filterIsInstance<FakeInput.Key>()
+            .filter { it.key.action != PaneKeyAction.RELEASE }
+            .map { it.key.key }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp-mdpi-qwerty")
+    fun aPageOverOnePaneLeavesTheTypingToTheOther() {
+        // a hardware keyboard attached and open, which Robolectric has no qualifier for
+        compose.activity.resources.configuration.hardKeyboardHidden = Configuration.HARDKEYBOARDHIDDEN_NO
+        openSplit()
+        types()
+        val typed = reached("P1")
+        assertEquals(1, typed.size)
         open(loaded.copy(paneId = "P2"))
         compose.onNodeWithTag("page-guide.html").assertExists()
-        assertTrue(readable().isNotEmpty())
-        change(loaded.copy(paneId = "P1"))
+        assertEquals("the terminal beside the page", 1, readable().size)
+        types()
+        assertEquals(typed, reached("P1"))
+        assertEquals(emptyList<String>(), reached("P2"))
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp-mdpi")
+    fun nothingTypedReachesThePaneUnderAPage() {
+        openSplit()
+        open(loaded.copy(paneId = "P1"))
         compose.onNodeWithTag("page-guide.html").assertExists()
+        types()
+        press("Escape")
+        assertEquals(emptyList<String>(), reached("P1") + reached("P2"))
         press("Close page")
         compose.onNodeWithTag("page-guide.html").assertDoesNotExist()
+        press("Escape")
+        assertEquals(listOf("escape"), reached("P1"))
     }
 
     @Test
