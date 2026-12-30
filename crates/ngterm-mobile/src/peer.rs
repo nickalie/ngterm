@@ -52,8 +52,7 @@ pub struct PeerCapabilities {
 }
 
 /// What `peer` offers; `None` reads as ngterm. The note is per machine and reads no presentation stream, so it never
-/// names the page companions limit, as desktop's note before a hello answer ([`peer::stream_limits_note`]); the phone
-/// shows no handed-over pages from any peer.
+/// names what only an older agterm lacks, as desktop's note before a hello answer ([`peer::stream_limits_note`]).
 #[uniffi::export]
 #[must_use]
 pub fn peer_capabilities(peer: Option<PeerKind>) -> PeerCapabilities {
@@ -68,19 +67,47 @@ pub fn peer_capabilities(peer: Option<PeerKind>) -> PeerCapabilities {
     }
 }
 
+/// Why no phone pairs by a code that agterm shows.
+pub const AGTERM_CODE: &str = "This is a pairing code of agterm, not of ngterm. Add the machine by its address.";
+
+/// What an app says about a scanned `text` that is a pairing code of agterm; `None` for any other text.
+#[uniffi::export]
+#[must_use]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "UniFFI passes the foreign side's arguments owned"
+)]
+pub fn agterm_code_note(text: String) -> Option<String> {
+    ngterm_core::phones::is_agterm_code(&text).then(|| AGTERM_CODE.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn an_agterm_machine_offers_page_companions_but_no_chat_and_says_what_it_lacks() {
+    fn a_pairing_code_of_agterm_is_named_and_no_other_text_is() {
+        let fields = "h=box&u=me&fp=SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        assert_eq!(
+            agterm_code_note(format!("agterm://host?{fields}")).as_deref(),
+            Some(AGTERM_CODE)
+        );
+        for text in [
+            format!("ngterm://host?{fields}"),
+            "agterm://host?h=box".to_owned(),
+            "hello".to_owned(),
+        ] {
+            assert_eq!(agterm_code_note(text), None);
+        }
+    }
+
+    #[test]
+    fn an_agterm_machine_offers_renames_and_page_companions_but_no_chat_and_says_what_it_lacks() {
         let agterm = peer_capabilities(Some(PeerKind::Agterm));
-        assert!(!agterm.agent_chat && !agterm.clipboard_bridge && !agterm.follows_renames && agterm.page_companions);
+        assert!(!agterm.agent_chat && !agterm.clipboard_bridge && agterm.follows_renames && agterm.page_companions);
         assert_eq!(
             agterm.note.as_deref(),
-            Some(
-                "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
-            )
+            Some("Attached from agterm: the agent chat view and Kitty clipboard paste are not available")
         );
         let ngterm = peer_capabilities(Some(PeerKind::Ngterm));
         assert!(ngterm.agent_chat && ngterm.note.is_none());

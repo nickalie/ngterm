@@ -9,6 +9,7 @@ use super::*;
 use crate::clusters::tests::CLUSTERS;
 use crate::model::{NewSession, StatusPane, WindowLibrary};
 use crate::persist::AppSettings;
+use crate::remote::peer::StreamLacks;
 use crate::{CoreConfig, CoreState, WindowRequest};
 
 fn parts() -> TitlebarParts {
@@ -20,7 +21,7 @@ fn parts() -> TitlebarParts {
         detail: "~/src/api".into(),
         remote_host: None,
         remote_peer: None,
-        remote_lacks_companions: false,
+        remote_lacks: StreamLacks::default(),
     }
 }
 
@@ -43,11 +44,11 @@ fn an_agterm_host_shows_its_destination_beside_the_app_and_what_it_lacks() {
                 .starts_with("Attached from agterm: the agent chat view")
         );
     }
-    // agterm v0.42.3 answers without `companions`; v0.45.0 hands its later page companions over
-    let note = |remote_lacks_companions| {
+    // agterm v0.42.3 answers without `companions` and `name`, v0.47.0 with both
+    let note = |companions, names| {
         compose(
             &TitlebarParts {
-                remote_lacks_companions,
+                remote_lacks: StreamLacks { companions, names },
                 ..agterm.clone()
             },
             ToolbarMode::Normal,
@@ -55,12 +56,13 @@ fn an_agterm_host_shows_its_destination_beside_the_app_and_what_it_lacks() {
         .peer_note
         .unwrap()
     };
+    let old = note(true, true);
     assert!(
-        note(true).contains("page companions opened there later"),
-        "{}",
-        note(true)
+        old.contains("renames made there and page companions opened there later"),
+        "{old}"
     );
-    assert!(!note(false).contains("page companions"), "{}", note(false));
+    let new = note(false, false);
+    assert!(!new.contains("page companions") && !new.contains("renames"), "{new}");
     let hidden_host = TitlebarParts {
         remote_host: None,
         ..agterm.clone()

@@ -57,6 +57,8 @@ pub(crate) struct Seen {
     pub(crate) statuses: Vec<Option<String>>,
     /// The pane of each of [`Seen::statuses`], in the same order.
     pub(crate) status_panes: Vec<Option<String>>,
+    /// Every name an attached session's stream gave, in order, with its session.
+    pub(crate) names: Vec<(String, String)>,
     /// Every listing's hint, in order ([`MobileEvent::Tree`]).
     pub(crate) hints: Vec<Option<String>>,
     /// Every listing's rows, in order ([`MobileEvent::Tree`]).
@@ -104,6 +106,7 @@ impl std::fmt::Debug for Seen {
             .field("chat_events", &self.chat.len())
             .field("chat_recent", &recent)
             .field("chat_states", &self.chat_states)
+            .field("names", &self.names)
             .field("statuses", &self.statuses)
             .field("status_panes", &self.status_panes)
             .field("hints", &self.hints)
@@ -164,6 +167,7 @@ impl Seen {
             } => self.agents.push((pane_id, agent, conversation_id)),
             MobileEvent::Chat { events, .. } => self.chat.extend(events),
             MobileEvent::ChatState { state, .. } => self.chat_states.push(state),
+            MobileEvent::SessionName { session_id, name, .. } => self.names.push((session_id, name)),
             MobileEvent::SessionStatus { status, .. } => {
                 self.status_panes
                     .push(status.as_ref().and_then(|status| status.pane.clone()));

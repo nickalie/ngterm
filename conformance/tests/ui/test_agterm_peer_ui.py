@@ -2,7 +2,7 @@
 user does: File ▸ Attach Remote with the Mac in `remotes.conf`, the title bar of the attached row, and the remote row's
 menu, whose New Session, Duplicate Session and End Session go to the Mac's `agtermctl`, and a Ctrl-click on an
 `agterm://` session link one of its panes prints. The Mac is a loopback machine
-answering as agterm v0.45.0 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real
+answering as agterm v0.47.2 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real
 `sshd`."""
 
 import re
@@ -28,10 +28,14 @@ pytestmark = [
     ),
 ]
 
-# `peer::stream_limits_note(Agterm, true)`, the title bar badge's hover text over a stream that negotiated `companions`
-# (agterm v0.45.0), which hands later page companions over
-NOTE = "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
-# `peer::stream_limits_note(Agterm, false)`: an agterm before v0.44.0 negotiates no `companions`
+# `peer::stream_limits_note(Agterm, …)`, the title bar badge's hover text over a stream that negotiated `companions` and
+# `name` (agterm v0.47.2)
+NOTE = "Attached from agterm: the agent chat view and Kitty clipboard paste are not available"
+# an agterm before v0.47.0 negotiates no `name`
+NOTE_WITHOUT_NAMES = (
+    "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
+)
+# an agterm before v0.44.0 negotiates no `companions` either
 NOTE_WITHOUT_COMPANIONS = (
     "Attached from agterm: the agent chat view, Kitty clipboard paste, renames made there and page companions opened "
     "there later are not available"
@@ -106,6 +110,10 @@ def test_the_badge_of_an_agterm_before_v0_44_0_also_names_later_page_companions(
     studio.release("0.43.0")
     _assert_badge(adapter, viewer, ui_for, studio, NOTE_WITHOUT_COMPANIONS)
 
+def test_the_badge_of_an_agterm_before_v0_47_0_also_names_renames(adapter, viewer, ui_for, studio):
+    studio.release("0.46.1")
+    _assert_badge(adapter, viewer, ui_for, studio, NOTE_WITHOUT_NAMES)
+
 def _assert_badge(adapter, viewer, ui_for, studio, note):
     build = studio.add_session("build")
     ui = ui_for(viewer)
@@ -130,7 +138,7 @@ def _assert_badge(adapter, viewer, ui_for, studio, note):
 def test_a_page_companion_agterm_opens_later_shows_under_the_row_with_the_badge_of_its_stream(
     adapter, viewer, ui_for, studio
 ):
-    """A page that agterm v0.45.0 opens later as a companion of an attached row shows under that row, loaded, and when
+    """A page that agterm v0.47.2 opens later as a companion of an attached row shows under that row, loaded, and when
     the user selects it the title bar badges it `agterm` with the note of a stream that negotiated `companions`. A page
     row has no stream of its own and a missing stream also reads as that note, so the lookup of the group's stream is
     held by the core test
