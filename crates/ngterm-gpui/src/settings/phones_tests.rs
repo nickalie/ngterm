@@ -301,6 +301,26 @@ fn the_phones_show_before_the_ssh_server_is_asked(cx: &mut TestAppContext) {
     assert_eq!((early.phones.unwrap().len(), early.unanswered), (1, None));
 }
 
+#[gpui_kit::test(iterations = 5)]
+fn the_controls_below_the_list_keep_their_place_when_the_first_read_ends(cx: &mut TestAppContext) {
+    let host = Host::new();
+    cx.update(|cx| host.install(cx));
+    let (h, cx) = harness_with(cx, other_sshd(&host, ""), host.desk.clone());
+    // the read ends only when the executor runs
+    h.view.update(cx, |view, cx| view.select(Tab::Phones, cx));
+    assert_eq!(shown(&h, cx).phones, None);
+    let port = bounds(cx, "settings-phones-sshd-port");
+    assert!(cx.debug_bounds("settings-phones-none").is_none(), "nothing is read yet");
+
+    while shown(&h, cx).phones.is_none() {
+        assert_eq!(bounds(cx, "settings-phones-sshd-port"), port);
+        assert!(cx.executor().tick());
+    }
+    pass(cx, SETTLE);
+    bounds(cx, "settings-phones-none");
+    assert_eq!(bounds(cx, "settings-phones-sshd-port"), port);
+}
+
 #[gpui_kit::test]
 fn only_the_last_of_quick_edits_is_probed(cx: &mut TestAppContext) {
     let host = Host::new();
@@ -715,6 +735,30 @@ fn a_keys_file_that_cannot_be_read_says_so_in_the_note(cx: &mut TestAppContext) 
     let note = notes(&h, cx).expect("a note");
     assert!(note.starts_with("Cannot read ") && note.ends_with('.'), "{note}");
     bounds(cx, "settings-phones-note");
+    bounds(cx, "settings-phones-unread");
+    assert!(cx.debug_bounds("settings-phones-none").is_none());
+}
+
+#[gpui_kit::test]
+fn the_row_with_no_phone_says_what_the_last_read_found(cx: &mut TestAppContext) {
+    let row = |h: &Harness, cx: &VisualTestContext| super::phones(&shown(h, cx)).remove(0).title;
+    let host = Host::new();
+    cx.update(|cx| host.install(cx));
+    let (h, cx) = harness_with(cx, AppSettings::default(), host.desk.clone());
+    h.view.update(cx, |view, cx| view.select(Tab::Phones, cx));
+    assert_eq!(row(&h, cx), "Looking for phones…");
+    cx.run_until_parked();
+    assert_eq!(row(&h, cx), "No phones");
+
+    std::fs::create_dir_all(host.keys_file()).unwrap();
+    phones(&h, cx).update(cx, Phones::recheck);
+    cx.run_until_parked();
+    assert_eq!(row(&h, cx), "The phones could not be read");
+
+    std::fs::remove_dir(host.keys_file()).unwrap();
+    phones(&h, cx).update(cx, Phones::recheck);
+    cx.run_until_parked();
+    assert_eq!(row(&h, cx), "No phones");
 }
 
 #[gpui_kit::test]

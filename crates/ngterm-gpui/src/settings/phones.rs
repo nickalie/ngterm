@@ -50,7 +50,7 @@ pub fn close(cx: &App) {
 /// What the page shows beside the settings.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
-    /// `None` until the keys file is read.
+    /// `None` until the keys file is read, and when a read failed with no phone listed.
     pub phones: Option<Vec<AuthorizedPhone>>,
     /// Why the picked ssh server cannot be used; Add Phone stays off.
     pub problem: Option<String>,
@@ -207,7 +207,11 @@ impl Phones {
                 self.shown.phones = Some(listed);
                 None
             }
-            Err(failure) => Some(failure),
+            Err(failure) => {
+                // "No phones" is no longer known; listed phones stay, so that Remove keeps its rows
+                self.shown.phones.take_if(|phones| phones.is_empty());
+                Some(failure)
+            }
         };
         let trouble = [unread, unremoved].into_iter().flatten();
         self.shown.trouble = trouble.map(|failure| sentence(&failure)).collect();
@@ -573,12 +577,14 @@ fn phones(shown: &Shown) -> Vec<Item> {
             )
         })
         .collect();
-    if shown.phones.as_ref().is_some_and(Vec::is_empty) {
-        items.push(Item::new(
-            "settings-phones-none",
-            "No phones",
-            Control::Notice { button: None },
-        ));
+    if items.is_empty() {
+        // from the first frame on, as a row that comes later moves the controls below it under the pointer
+        let (id, text) = match &shown.phones {
+            Some(_) => ("settings-phones-none", "No phones"),
+            None if shown.trouble.is_empty() => ("settings-phones-unread", "Looking for phones…"),
+            None => ("settings-phones-unread", "The phones could not be read"),
+        };
+        items.push(Item::new(id, text, Control::Notice { button: None }));
     }
     items.push(
         Item::new(
