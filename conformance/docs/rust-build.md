@@ -738,8 +738,7 @@ Recorded divergences:
   `info-attribute-in-a-link-label-is-not-read`, `a-plain-shells-exit-runs-the-held-exit`,
   `failed-page-panel-takes-the-press`, `attach-into-a-workspace-is-refused`,
   `layout-of-an-unrealized-pane-is-dropped`, `reopen-of-a-parent-loop-ends-the-app`,
-  `closed-pane-leaves-its-stopped-job-stopped`, `live-close-leaves-a-job-that-ignores-the-hangup` and
-  `live-pty-without-pixels`.
+  `closed-pane-leaves-its-stopped-job-stopped` and `live-pty-without-pixels`.
 
 ## Pane messaging identity
 
