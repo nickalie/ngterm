@@ -479,8 +479,9 @@ fn check_driven(actor: &ActorHandle, size: GridSize) -> io::Result<()> {
 }
 
 /// The watcher of a program an update handoff brought over on Unix, which this server cannot wait for: once the PTY
-/// ended or its pid no longer names it, the end is published (after the PTY's end, within [`EXIT_GRACE`]) with an
-/// unknown status, and its group is never signalled again.
+/// ended or its pid no longer names it, the end is published with an unknown status, as [`super::start_waiter`] does:
+/// after the PTY's end (within [`EXIT_GRACE`](super::EXIT_GRACE), or a forced kill's grace) and once no kill holds it.
+/// A kill that holds it can still signal the group; after that nothing does.
 #[cfg(unix)]
 fn start_watcher(
     id: u64,
