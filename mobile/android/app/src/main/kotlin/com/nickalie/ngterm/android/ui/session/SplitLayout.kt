@@ -330,10 +330,15 @@ private fun SplitHalf(
     }
 }
 
-// what a pane's slot and its gutter stand on: the terminal's ground, which its machine may choose, or a chat's
+// what a pane's slot and its gutter stand on: the terminal's ground, which its machine may choose, the app's while a
+// cover veils that terminal (its ground would frame the veil), or a chat's
 @Composable
 internal fun paneGround(spot: PaneSpot): Color =
-    if (spot.chatView) MaterialTheme.colorScheme.background else NgtermTheme.terminal.background
+    when {
+        spot.chatView -> MaterialTheme.colorScheme.background
+        NgtermTheme.terminal.host != null && spot.cover().veils -> MaterialTheme.colorScheme.surface
+        else -> NgtermTheme.terminal.background
+    }
 
 /** The origin's axis of two panes side by side: the divider runs vertically. */
 private const val SIDE_BY_SIDE = "vertical"
