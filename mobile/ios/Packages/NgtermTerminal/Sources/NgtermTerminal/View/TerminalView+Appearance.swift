@@ -24,8 +24,6 @@ extension TerminalView {
 
     /// Gives the pane the palette's colors with the side it reports, and its machine's cursor or Ghostty's.
     internal func sendLook() {
-        // a pane with no terminal gives its next one these anyway
-        try? pane.setColors(colors: palette.paneColors, scheme: scheme)
-        try? pane.setCursor(style: palette.host?.style, blink: palette.host?.blinks)
+        pane.setLook(palette, scheme: scheme)
     }
 }

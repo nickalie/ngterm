@@ -121,10 +121,8 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
         take(into: view)
     }
 
-    // the side a program that asks is told: a machine's palette has its own, the app's follow the app
     private func scheme(_ context: Context) -> PaneColorScheme {
-        let isDark = palette.host == nil ? context.environment.colorScheme == .dark : palette.isDark
-        return isDark ? .dark : .light
+        palette.side(inDark: context.environment.colorScheme == .dark)
     }
 
     // what changes with every update: the hooks, then the focus; a terminal drawn focused takes the focus handed over
