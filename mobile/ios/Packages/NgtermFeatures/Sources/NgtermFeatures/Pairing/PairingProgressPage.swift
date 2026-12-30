@@ -15,13 +15,14 @@ internal struct PairingProgressPage: View {
             VStack(alignment: .leading, spacing: Spacing.small) {
                 Text("Pairing with \(offer.host)")
                     .font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Text(verbatim: machine.address)
                     .font(Typography.address)
                     .foregroundStyle(Palette.secondaryText.color)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(machine.spokenAddress)
             }
-            .fixedSize(horizontal: false, vertical: true)
             switch step {
             case .confirming(let digits):
                 PairingDigits(digits: digits)

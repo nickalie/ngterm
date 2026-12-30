@@ -50,6 +50,7 @@ internal struct PairingCodePage: View {
                 .textInputAutocapitalization(.never)
                 .submitLabel(.done)
                 .padding(.horizontal, Spacing.medium)
+                .padding(.vertical, Spacing.small)
                 .frame(minHeight: Spacing.hitTarget)
                 .background(
                     Color(uiColor: .secondarySystemGroupedBackground),
