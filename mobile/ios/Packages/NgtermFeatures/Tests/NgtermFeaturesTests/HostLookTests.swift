@@ -29,7 +29,7 @@ internal struct HostLookTests {
         // a test presses nothing
     }
 
-    // the session view of `world` in a window, in the light appearance
+    // the session view of `world` in a window, in the light appearance, the panes in the app's theme as its root has it
     private func open() throws -> UIWindow {
         let screen = NavigationStack {
             SessionScreen(
@@ -40,6 +40,7 @@ internal struct HostLookTests {
             )
         }
         .ngtermTheme()
+        .modifier(PanesTheme(graph: world.graph))
         .environment(\.horizontalSizeClass, .compact)
         let made = (UIWindow.self as UIView.Type).init(frame: CGRect(origin: .zero, size: ScreenVariant.size))
         let window = try #require(made as? UIWindow)
@@ -82,6 +83,11 @@ internal struct HostLookTests {
         await Wait.until { terminal.palette == .drafting }
         #expect(pane.colors.last == TerminalPalette.drafting.paneColors)
         #expect(pane.cursors.last == FakePaneCursor(style: nil, blinks: true), "Ghostty's own cursor again")
+
+        window.traitOverrides.userInterfaceStyle = .dark
+        await Wait.until { pane.colors.last == TerminalPalette.copper.paneColors }
+        #expect(pane.colorSchemes.last == .dark, "the app's side, with the app's own palette")
+        await Wait.until { terminal.palette == .copper }
         #expect(Self.terminals(in: window).first === terminal, "the same terminal all along")
     }
 

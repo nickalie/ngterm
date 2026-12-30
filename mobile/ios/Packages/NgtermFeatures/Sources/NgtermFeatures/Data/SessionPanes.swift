@@ -149,7 +149,7 @@ public final class SessionPanes {
         guard let palette = host.map(TerminalPalette.host) ?? theme?.palette else {
             return
         }
-        shown[pane]?.client.setLook(palette, scheme: palette.side(inDark: theme?.isDark ?? false))
+        shown[pane]?.client.setLook(palette, inDark: theme?.isDark ?? false)
     }
 
     private func show(_ pane: PaneRef, size: PaneSize, listFirst: Bool) {
