@@ -15,6 +15,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use ngterm_ghostty_vt::{CursorStyle, RenderState};
 use ngterm_ghostty_vt::{Format, FormatExtras, FormatOptions, Region, Terminal};
 use ngterm_session::protocol::{ClipboardStatus, DelegatedReply, DelegatedRequest, LeadRole, Managed};
 use ngterm_session::server::clients::{ClientEvent, RecvError, ResyncBudget};
@@ -127,6 +129,47 @@ fn a_reattach_shows_thousands_of_lines_of_scrollback() -> TestResult {
     assert_eq!(kept, LINES, "the lines of the history a new client gets");
     type_line(&pane, "")?;
     later.finish();
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reattach_shows_the_cursor_that_the_program_set() -> TestResult {
+    // each client is of a user whose `cursor-style` is an underline that blinks
+    let configured = |mut client: Client| -> TestResult<Client> {
+        let mut terminal = Terminal::new(SIZE.cols, SIZE.rows)?;
+        terminal.set_default_cursor(CursorStyle::Underline, true)?;
+        client.terminal = Some(terminal);
+        Ok(client)
+    };
+    let cursor = |client: &mut Client| -> TestResult<(CursorStyle, bool)> {
+        let mut render = RenderState::new()?;
+        render.update(client.terminal.as_mut().ok_or("no client terminal")?)?;
+        let cursor = render.cursor().ok_or("no cursor")?;
+        Ok((cursor.style, cursor.blinking))
+    };
+    for (index, (set, expected)) in [
+        ("", (CursorStyle::Underline, true)),
+        ("\\033[6 q", (CursorStyle::Bar, false)),
+        ("\\033[1 q", (CursorStyle::Block, true)),
+        ("\\033[?12l", (CursorStyle::Underline, false)),
+        ("\\033[6 q\\033[0 q", (CursorStyle::Underline, true)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = tempfile::tempdir()?;
+        let program = script(&format!("printf '{set}prompt> '; read x"));
+        let (pane, creator) = Pane::spawn(config(&format!("cursor-{index}"), dir.path(), program))?;
+        let mut stayed = configured(Client::new(creator))?;
+        stayed.expect("prompt>");
+        let mut later = configured(Client::attach(&pane)?)?;
+        later.receive(PATIENCE);
+        assert_eq!(cursor(&mut stayed)?, expected, "{set:?} in the client that stayed");
+        assert_eq!(cursor(&mut later)?, expected, "{set:?} in the client that came later");
+        type_line(&pane, "")?;
+        later.finish();
+    }
     Ok(())
 }
 
