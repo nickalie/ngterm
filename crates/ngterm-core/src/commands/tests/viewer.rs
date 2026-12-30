@@ -20,7 +20,7 @@ use crate::Core;
 use crate::live::daemon_name;
 use crate::model::StatusPane;
 use crate::model::progress::{PaneProgress, ProgressState};
-use crate::polls::{self, Polls};
+use crate::polls::{self, Polls, Ticks};
 use crate::remote::reconnect::RemoteLinkNotice;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::{LinkKey, PresentationLink, PresentationTransport};
@@ -3003,40 +3003,43 @@ impl Viewer {
         );
     }
 
-    /// Runs the remote tick until one `live list` read more is applied, on a clock of its own.
+    /// Runs the remote tick until one `live list` read more is applied. The read must be due now: the reach covers the
+    /// pause before the one after it, and no backoff of minutes.
     #[track_caller]
     fn read_once(&mut self) {
         let reads = self.lists();
-        let mut now = Instant::now();
-        for _ in 0..polls::LIMIT {
+        let mut ticks = Ticks::new(
+            Instant::now(),
+            Duration::from_secs(5),
+            "the origin's listing was never read",
+        );
+        loop {
             self.ssh.end();
             // the second read starts only once the first one is applied
             if self.lists() >= reads + 2 {
                 return;
             }
-            self.fixture.core.remote_tick(now);
+            self.fixture.core.remote_tick(ticks.next());
             self.fixture.core.commit();
-            now += Duration::from_millis(100);
         }
-        panic!("the origin's listing was never read");
     }
 
     /// Runs the remote tick from `now` until no ended-row check is left but one whose origin gave no answer, letting each
     /// `live list` read finish and the pause after a read pass; the clock the last tick ran at.
     #[track_caller]
     fn settle_checks(&mut self, now: Instant) -> Instant {
-        let mut at = now;
+        let mut ticks = Ticks::new(
+            now,
+            Duration::from_secs(60),
+            "the origin's listing was never read to the end",
+        );
         let active = crate::remote::ended_rows::EndedCheck::active;
-        for _ in 0..polls::LIMIT {
-            if !self.fixture.core.remote.viewer.ended_rows.iter().any(active) {
-                return at;
-            }
+        while self.fixture.core.remote.viewer.ended_rows.iter().any(active) {
             self.ssh.end();
-            at += Duration::from_millis(100);
-            self.fixture.core.remote_tick(at);
+            self.fixture.core.remote_tick(ticks.next());
             self.fixture.core.commit();
         }
-        panic!("the origin's listing was never read to the end");
+        ticks.at()
     }
 }
 

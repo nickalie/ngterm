@@ -19,7 +19,7 @@ use crate::dispatch::Dispatched;
 use crate::html::{HtmlHost, HtmlNavigation};
 use crate::live::daemon_name;
 use crate::model::{NewSession, RemoteBinding, RemoteOrigin, SessionContent, SidebarTint, TintColor};
-use crate::polls;
+use crate::polls::Ticks;
 use crate::remote::page_channel::{ChannelLink, Permits};
 use crate::remote::replica_page::{HelperKey, PageHelperLauncher};
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
@@ -245,19 +245,18 @@ impl Remote {
         }
     }
 
-    /// Runs the remote tick on a clock of its own until `done`.
+    /// Runs the remote tick on a clock of its own until `done`, for a minute of that clock at most.
     #[track_caller]
     fn tick_until(&mut self, done: impl Fn(&Self) -> bool) {
-        let mut now = Instant::now() + Duration::from_secs(60);
-        for _ in 0..polls::LIMIT {
+        let minute = Duration::from_secs(60);
+        let mut ticks = Ticks::new(Instant::now() + minute, minute, "the remote tick never got there");
+        loop {
             self.ssh.end();
             if done(self) {
                 return;
             }
-            now += Duration::from_millis(100);
-            self.tick(now);
+            self.tick(ticks.next());
         }
-        panic!("the remote tick never got there");
     }
 }
 

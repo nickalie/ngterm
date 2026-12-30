@@ -24,7 +24,7 @@ use crate::model::{AppStore, RemoteConnection, Session, SessionContent, SplitAxi
 use crate::persist::{
     AppSettings, RecentClosedState, RemotePaneSnapshot, RemoteSessionSnapshot, SessionSnapshot, Snapshot,
 };
-use crate::polls;
+use crate::polls::{self, Ticks};
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 
 const UNREACHABLE: &str = "ssh: connect to host studio port 22: Network is unreachable";
@@ -430,16 +430,17 @@ impl Launch {
     /// Ticks until the machine was asked what each pane that ended means.
     #[track_caller]
     fn ends_settled(&mut self) {
-        for _ in 0..polls::LIMIT {
-            if self.fixture.core.remote.viewer.ended_rows.is_empty() {
-                return;
-            }
+        let mut ticks = Ticks::new(
+            self.now,
+            Duration::from_secs(60),
+            "the machine's live sessions were never read to the end",
+        );
+        while !self.fixture.core.remote.viewer.ended_rows.is_empty() {
             self.ssh.end();
-            self.now += Duration::from_secs(1);
+            self.now = ticks.next();
             self.fixture.core.remote_tick(self.now);
             self.fixture.core.commit();
         }
-        panic!("the machine's live sessions were never read to the end");
     }
 
     /// The attach of each pane asked to attach again since the last call.

@@ -2502,7 +2502,7 @@ fn overlapping_restarts_wait_for_the_previous_kill_and_replacement() {
     // A installed its replacement, but has not polled for its new shell yet. B must still wait here.
     let second = resume_restart(live.core(), second);
     assert!(matches!(wait.try_recv(), Err(mpsc::TryRecvError::Empty)));
-    let first = first.finish_now(live.core());
+    let first = drive(live.core(), first, |_, _| {});
     assert_eq!(result(&first)["restart"]["oldPid"], 100);
     assert_eq!(result(&first)["restart"]["newPid"], 200);
     let second = resume_restart(live.core(), second);
@@ -2824,7 +2824,7 @@ fn a_pane_soft_closed_while_the_restart_kill_waits_is_not_rebuilt_or_undoable() 
     polls::recv(&wait, "the kill never started");
     assert!(live.fixture.store_mut().unwrap().soft_close_session(session));
     release.send(()).unwrap();
-    let response = dispatched.finish_now(live.core());
+    let response = drive(live.core(), dispatched, |_, _| {});
     assert_eq!(
         response,
         failure("the old shell ended (pid 100) and the pane changed during the restart; nothing was started")
@@ -2849,7 +2849,7 @@ fn an_exit_observed_during_a_failed_restart_kill_is_processed_after_the_failure(
         assert_eq!(live.core().live.pending_kill_exits[&token], Some((session, exited_at)));
         assert!(live.fixture.store().session(session).is_some());
         release.send(()).unwrap();
-        let response = dispatched.finish_now(live.core());
+        let response = drive(live.core(), dispatched, |_, _| {});
         assert!(!response.ok, "{response:?}");
         assert!(
             live.fixture.store().session(session).is_none(),
@@ -2879,7 +2879,7 @@ fn a_failed_restart_kill_replays_a_swapped_panes_exit_at_its_current_location() 
                 .ok
         );
         release.send(()).unwrap();
-        assert!(!dispatched.finish_now(live.core()).ok);
+        assert!(!drive(live.core(), dispatched, |_, _| {}).ok);
         let found = live.fixture.store().session(session).unwrap();
         assert_eq!(found.pane_identity, survivor);
         assert!(!found.split.exists);
@@ -2913,7 +2913,7 @@ fn a_failed_restart_kill_restores_the_lead_after_a_swap_or_soft_close() {
             );
         }
         release.send(()).unwrap();
-        assert!(!dispatched.finish_now(live.core()).ok);
+        assert!(!drive(live.core(), dispatched, |_, _| {}).ok);
         let identity = live.left;
         assert!(live.core().live.leads.snapshot(identity).is_some());
         if soft_close {
@@ -2946,7 +2946,7 @@ fn a_failed_restart_kill_releases_its_exit_claim_and_keeps_the_pane() {
         let nonce = spawn_live(&mut live);
         assert!(report(&mut live, &token, &nonce, "leader", 1));
         let dispatched = begin_restart(&mut live);
-        let response = dispatched.finish_now(live.core());
+        let response = drive(live.core(), dispatched, |_, _| {});
         let error = if outcome == KillOutcome::StaleSocket {
             format!("{daemon} {error}")
         } else {
