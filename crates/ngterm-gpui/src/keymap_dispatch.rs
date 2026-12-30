@@ -19,9 +19,13 @@
 //! holds the keyboard keeps Ctrl-N and Ctrl-P for the list (`html_overlay::file_list_holds_keyboard`), though the app
 //! keymap binds Ctrl-P to the session palette. The exception is a key that a
 //! Windows page's script stopped and the keymap took ([`dispatch_stopped_key`]): it goes to the keymap alone, not to
-//! the window's own keys, a field or a dialog. A key stays with what had the keyboard when it went down: held on while
-//! the keyboard moves, a Return, a Space or an Escape acts on no control of the popup and does not close it, and a key
-//! that a field, a dialog or the popup kept reaches no terminal, also not with its release.
+//! the window's own keys, a field or a dialog.
+//!
+//! A key stays with what had the keyboard when it went down. Held on while the keyboard moves, a key of the app itself
+//! (a field, a dialog, a menu, a popover, the dashboard: [`app_has_keyboard`]) reaches no terminal and no page, also not
+//! with its release, and a Return, a Space or an Escape does nothing in the part of the app that gets the keyboard
+//! ([`is_answer_key`]). Whether the keymap gets a key is a separate question ([`keeps_from_keymap`]): its chords
+//! operate over an ask, a menu, a popover and the dashboard, and a chord held there stays the keymap's.
 //!
 //! A chord is the key's physical identity resolved per layout (`terminal::input::chord`). A consumed key's next press
 //! reads as its autorepeat until its release, which reaches [`key_up`] from the window's (and the terminal's) key-up
@@ -96,8 +100,8 @@ pub enum Fired {
 struct Down {
     /// What had the keyboard.
     on: Option<WeakFocusHandle>,
-    /// Whether that keeps its keys ([`keeps_keys`]).
-    kept: bool,
+    /// Whether that is a part of the app itself ([`app_has_keyboard`]).
+    in_app: bool,
 }
 
 /// The matcher state shared by every window (one keyboard).
@@ -267,13 +271,12 @@ pub fn window_of(origin: KeyOrigin) -> Option<AnyWindowHandle> {
 }
 
 /// A key went up in an ngterm window: its consumed press and an open repeat window let go. Whether the keymap took
-/// the press, or a field, a dialog or the Settings popup that no longer has the keyboard did: the terminal must not
-/// report the release.
-pub fn key_up(event: &KeyUpEvent, window: &mut Window, _cx: &mut App) -> bool {
+/// the press, or a part of the app that no longer has the keyboard did: the terminal must not report the release.
+pub fn key_up(event: &KeyUpEvent, window: &mut Window, cx: &mut App) -> bool {
     let stroke = KeyStroke::new(&event.keystroke, &input::current_source(&event.keystroke), true);
-    let keeps = keeps_keys(&window.context_stack());
+    let in_app = app_has_keyboard(window, cx);
     ROUTER.with_borrow_mut(|router| {
-        let strays = router.down.remove(&stroke.identity).is_some_and(|down| down.kept) && !keeps;
+        let strays = router.down.remove(&stroke.identity).is_some_and(|down| down.in_app) && !in_app;
         router.release(stroke.identity, Instant::now()) || strays
     })
 }
@@ -645,12 +648,13 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let replay = ROUTER.with_borrow(|router| router.dispatching_stopped);
     #[cfg(not(all(feature = "html", windows)))]
     let replay = false;
-    let kept = !replay && keeps_keys(&event.context_stack);
+    let in_app = !replay && app_has_keyboard(window, cx);
     let focused = window.focused(cx).map(|focus| focus.downgrade());
-    let strays = ROUTER.with_borrow_mut(|router| router.strays(&stroke, focused, kept));
+    let strays = ROUTER.with_borrow_mut(|router| router.strays(&stroke, focused, in_app));
+    let held_back = strays && (!in_app || is_answer_key(&event.keystroke));
     // the window's own keys first: Ctrl+Tab's switcher, the picker's, palette's and search bar's fields; their release
     // is theirs too (the switcher's walk leaves the terminal the keyboard, so its key-up listener must not report it)
-    if !replay
+    if !(replay || held_back && in_app)
         && (crate::window::intercept_key(&stroke, window, cx)
             || crate::ask_dialog::intercept_key(&event.keystroke, &stroke, window, cx))
     {
@@ -658,14 +662,11 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         cx.stop_propagation();
         return;
     }
-    if kept {
+    if !replay && keeps_from_keymap(&event.context_stack) {
         ROUTER.with_borrow_mut(|router| router.leave(&stroke));
-    }
-    if strays && (!kept || acts_in_settings(event)) {
-        cx.stop_propagation();
-        return;
-    }
-    if kept {
+        if held_back {
+            cx.stop_propagation();
+        }
         return;
     }
     let file_list_key = !replay && file_list_takes(&stroke, window, cx);
@@ -695,6 +696,10 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
                 return;
             }
         }
+    }
+    if held_back {
+        cx.stop_propagation();
+        return;
     }
     // then the terminal holding the keyboard, else the HTML page holding it (`crate::html_overlay`)
     if crate::terminal::key_down(&stroke, window, cx)
@@ -733,9 +738,9 @@ fn is_modifier_release(keystroke: &gpui_kit::Keystroke) -> bool {
         )
 }
 
-/// Whether the focused element keeps every key: a text field (an `Input` key context), a prompt, an alert or the
-/// Settings popup, but nothing in an HTML page.
-fn keeps_keys(contexts: &[KeyContext]) -> bool {
+/// Whether the focused element keeps every key from the keymap: a text field (an `Input` key context), a prompt, an
+/// alert or the Settings popup, but nothing in an HTML page.
+fn keeps_from_keymap(contexts: &[KeyContext]) -> bool {
     let within = |names: &[&str]| {
         contexts
             .iter()
@@ -751,14 +756,17 @@ fn keeps_keys(contexts: &[KeyContext]) -> bool {
         ])
 }
 
-/// Whether the press is a Return, a Space or an Escape in the Settings popup.
-fn acts_in_settings(event: &KeystrokeEvent) -> bool {
-    let mut contexts = event.context_stack.iter();
-    contexts.any(|context| context.contains(crate::settings::KEY_CONTEXT))
-        && matches!(
-            crate::modal::nav_key(&event.keystroke),
-            Some(crate::modal::NavKey::Activate | crate::modal::NavKey::Space | crate::modal::NavKey::Cancel)
-        )
+/// Whether a part of the app itself has `window`'s keyboard: anything but a terminal, an HTML page or nothing at all.
+fn app_has_keyboard(window: &Window, cx: &App) -> bool {
+    window.focused(cx).is_some()
+        && !crate::terminal::has_keyboard(window)
+        && !crate::html_overlay::page_holds_keyboard(window, cx)
+}
+
+/// Whether `keystroke` is a key that presses, picks or closes something in a dialog: Return, Space or Escape, with any
+/// modifiers (Ctrl+Return submits an ask's editor).
+fn is_answer_key(keystroke: &gpui_kit::Keystroke) -> bool {
+    matches!(keystroke.key.as_str(), "enter" | "kp_enter" | "space" | "escape")
 }
 
 /// Posts what fired; a custom command carries the terminal typed in, read now.
@@ -1228,17 +1236,17 @@ impl Router {
     }
 
     /// Whether `stroke`, which goes to `focused`, repeats a key that belongs to something else: to what had the keyboard
-    /// before, if `focused` keeps its keys (`kept`), else to a field, a dialog or the Settings popup.
-    fn strays(&mut self, stroke: &KeyStroke, focused: Option<WeakFocusHandle>, kept: bool) -> bool {
+    /// before, if `focused` is a part of the app (`in_app`), else to a part of the app.
+    fn strays(&mut self, stroke: &KeyStroke, focused: Option<WeakFocusHandle>, in_app: bool) -> bool {
         if stroke.action != KeyAction::Repeat {
-            self.down.insert(stroke.identity, Down { on: focused, kept });
+            self.down.insert(stroke.identity, Down { on: focused, in_app });
             return false;
         }
         let down = self.down.get(&stroke.identity);
-        if kept {
+        if in_app {
             down.is_none_or(|down| down.on != focused)
         } else {
-            down.is_some_and(|down| down.kept)
+            down.is_some_and(|down| down.in_app)
         }
     }
 

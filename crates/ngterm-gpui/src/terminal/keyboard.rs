@@ -106,6 +106,12 @@ fn focused(window: &Window) -> Option<(WeakEntity<TerminalView>, Rc<Shared>)> {
     })
 }
 
+/// Whether a terminal holds `window`'s keyboard, also one whose program is gone.
+#[must_use]
+pub fn has_keyboard(window: &Window) -> bool {
+    OWNERS.with_borrow(|owners| owners.iter().any(|owner| owner.focus.is_focused(window)))
+}
+
 /// A key press for the terminal holding `window`'s keyboard; whether the terminal took it.
 pub fn key_down(stroke: &KeyStroke, window: &mut Window, cx: &mut App) -> bool {
     let Some((view, _)) = focused(window) else {
