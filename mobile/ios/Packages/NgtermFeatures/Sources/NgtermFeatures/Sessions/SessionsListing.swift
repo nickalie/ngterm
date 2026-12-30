@@ -16,8 +16,8 @@ internal struct SessionsListing {
         case empty(failure: String?)
         /// The first listing failed (`.listFailed` or `.missingCli`); Retry lists again.
         case problem(SessionsBody)
-        /// The search for `query` finds no session.
-        case noMatch(query: String)
+        /// The search for `query` finds no session among those of `recent`.
+        case noMatch(query: String, recent: RecentSpan)
         /// No session is busy, waits or changed within `recent`; `failure` is why the last refresh failed, if it did.
         case noneRecent(recent: RecentSpan, isTimed: Bool, failure: String?)
     }
@@ -46,8 +46,9 @@ internal struct SessionsListing {
             let shown: Panel = isCreating ? .creating : .empty(failure: failure)
             self.init(attached: [], topLevel: [], others: [], failure: nil, panel: shown)
 
-        case .noMatch(let query, let failure):
-            self.init(attached: [], topLevel: [], others: [], failure: failure, panel: .noMatch(query: query))
+        case .noMatch(let query, let recent, let failure):
+            let shown = Panel.noMatch(query: query, recent: recent)
+            self.init(attached: [], topLevel: [], others: [], failure: failure, panel: shown)
 
         case .noneRecent(let recent, let isTimed, let failure):
             let shown = Panel.noneRecent(recent: recent, isTimed: isTimed, failure: failure)

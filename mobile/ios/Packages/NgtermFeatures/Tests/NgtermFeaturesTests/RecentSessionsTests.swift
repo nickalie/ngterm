@@ -78,7 +78,7 @@ internal struct RecentSessionsTests {
         #expect(SessionsModel(graph: test.graph, machineId: "m2", windows: SessionWindows()).recent == .hour)
     }
 
-    @Test("with none left the body says so, and a search says that it finds none")
+    @Test("with none left the body says so, and a search says that it covered only the recent ones")
     internal func noneRecent() async throws {
         defer { test.remove() }
         let model = try await model([changed("old", minutesAgo: 20)])
@@ -90,7 +90,11 @@ internal struct RecentSessionsTests {
                 == .noneRecent(recent: .fiveMinutes, isTimed: true, failure: nil)
         )
         model.query = "old"
-        #expect(model.state.map(SessionsBody.init) == .noMatch(query: "old", failure: nil))
+        let missed = SessionsBody.noMatch(query: "old", recent: .fiveMinutes, failure: nil)
+        #expect(model.state.map(SessionsBody.init) == missed)
+        #expect(SessionsListing(missed, isCreating: false)?.panel == .noMatch(query: "old", recent: .fiveMinutes))
+        model.recent = .all
+        #expect(try shown(model) == ["old"], "the search goes on over every session")
     }
 
     @Test("only a machine that told so is said to give no change times, whatever its catalog's state")
