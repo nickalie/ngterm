@@ -102,9 +102,7 @@ impl SplitVisibility {
 
 /// `ngtermctl session split close` (wire `session.split.close`).
 #[derive(Debug, clap::Args)]
-#[command(
-    about = "Close the split pane (destroys it, ending its shell and foreground program); ok when there is none."
-)]
+#[command(about = "Close the split pane (destroys it, as a closed terminal does); ok when there is none.")]
 pub struct SplitClose {
     #[command(flatten)]
     target: TargetOptions,
