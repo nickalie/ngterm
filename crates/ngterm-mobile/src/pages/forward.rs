@@ -5,9 +5,10 @@
 //! Every app on the phone can connect to the phone's loopback, and so can another page. The listener therefore takes a
 //! connection only when its first request carries the page's own secret, a cookie the app puts into the page's store
 //! before the first load. Any other connection gets `403` and reaches nothing: no channel opens for it. After that
-//! first request the bytes pass as they are. A cookie holds for every port of its host, so the page's content rules
-//! (`setup`) block the other ports, where another app could listen for it. A page on `https` is refused, as its
-//! requests cannot be read here.
+//! first request the bytes pass as they are. The cookie has no `SameSite` limit, so a page that comes back from
+//! another site still loads. A cookie holds for every port of its host, so the page's content rules (`setup`) block the
+//! other ports, where another app could listen for it. A page on `https` is refused, as its requests cannot be read
+//! here.
 
 use std::cell::Cell;
 use std::io;
