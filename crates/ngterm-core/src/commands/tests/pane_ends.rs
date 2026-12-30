@@ -10,10 +10,11 @@ use ngterm_host::KillOutcome;
 use ngterm_proto::command::{LiveCmd, RecentCmd, SessionCmd};
 use ngterm_proto::{Args, Command, Response};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::live::{Live, block_kills, live};
 use super::{args, logged, wire};
-use crate::live::daemon_name;
+use crate::live::{daemon_name, scratch_daemon_name};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -109,6 +110,22 @@ fn a_reopened_pane_starts_only_after_the_older_kill_of_its_name() {
             .any(|row| row["daemon"] == json!(daemon) && row["leaderPID"] == json!(200)),
         "{entries:?}"
     );
+}
+
+#[test]
+fn a_scratch_starts_only_after_the_older_kill_of_its_name() {
+    let mut live = live();
+    let scratch = Uuid::new_v4();
+    let (entered, release) = block_kills(&mut live);
+    live.core().end_scratch(scratch);
+    entered.recv_timeout(PATIENCE).unwrap();
+    let released = release_later(release);
+    assert!(live.core().scratch_seed(scratch, None, false).is_some());
+    assert!(
+        released.load(Ordering::SeqCst),
+        "the scratch started while the kill of its name ran"
+    );
+    assert_eq!(live.host.kills(), [(scratch_daemon_name(scratch), true)]);
 }
 
 #[test]
