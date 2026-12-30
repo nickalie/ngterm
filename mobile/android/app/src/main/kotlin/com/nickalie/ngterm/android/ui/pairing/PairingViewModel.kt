@@ -1,5 +1,8 @@
 package com.nickalie.ngterm.android.ui.pairing
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nickalie.ngterm.android.AppGraph
@@ -9,7 +12,6 @@ import com.nickalie.ngterm.android.data.Link
 import com.nickalie.ngterm.android.data.PhoneName
 import com.nickalie.ngterm.android.data.StoredMachine
 import com.nickalie.ngterm.android.data.reason
-import com.nickalie.ngterm.android.data.wellFormed
 import com.nickalie.ngterm.android.ui.onboarding.describe
 import com.nickalie.ngterm.core.ffi.Machine
 import com.nickalie.ngterm.core.ffi.MobileException
@@ -99,6 +101,12 @@ class PairingViewModel(
     private val name = MutableStateFlow<String?>(null)
     private val picked = MutableStateFlow<String?>(null)
 
+    /**
+     * How the page uses the camera. It lives as long as the page's [state]: a new process has neither a pairing nor a
+     * scan, whose permission the system may have taken back.
+     */
+    var camera by mutableStateOf(CameraUse.Off)
+
     /** The page's state. */
     val state: StateFlow<PairingUiState> =
         combine(
@@ -146,9 +154,6 @@ class PairingViewModel(
             }
         }
 
-    /** Whether a code was taken and its pairing has not ended. */
-    val pairing: Boolean get() = stage.value is Stage.Running
-
     /** The user names this device [text], as the machines will list it. */
     fun rename(text: String) {
         name.value = PhoneName.clean(text)
@@ -163,7 +168,7 @@ class PairingViewModel(
     fun take(text: String) {
         val now = state.value
         if (stage.value !is Stage.Code || !now.ready) return
-        val code = text.trim().wellFormed()
+        val code = text.trim()
         val offer = graph.readCode(code)
         if (offer == null) {
             stage.value = Stage.Code(refused = true)
@@ -206,6 +211,8 @@ class PairingViewModel(
     private fun pair(attempt: Attempt) {
         val running = Stage.Running(attempt)
         stage.value = running
+        // another code later starts from the page, not from a camera that is already open
+        camera = CameraUse.Off
         viewModelScope.launch {
             val end =
                 try {
