@@ -29,16 +29,17 @@ impl From<PhoneDevice> for PresentationDevice {
     }
 }
 
-/// The origin's terminal look. Colors are `0xAARRGGBB`, as [`crate::PaneColors`] takes them; the app keeps its own value
-/// for each `None`.
+/// The origin's terminal look. Colors are `0xAARRGGBB`, as [`crate::PaneColors`] takes them; a `None` is ghostty's
+/// default, which the origin's own terminal shows.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct HostLook {
     pub foreground: Option<u32>,
     pub background: Option<u32>,
+    /// `None` is a cursor in the color of its text.
     pub cursor: Option<u32>,
     /// The first 16 palette colors.
     pub palette: Vec<Option<u32>>,
-    /// A ghostty `cursor-style` name.
+    /// A ghostty `cursor-style` name, as [`crate::Pane::set_cursor`] takes it.
     pub cursor_style: Option<String>,
     /// `None` is ghostty's default: the cursor blinks, and a program can change that.
     pub cursor_blink: Option<bool>,
