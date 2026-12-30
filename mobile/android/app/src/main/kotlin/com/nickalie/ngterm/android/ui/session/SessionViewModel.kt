@@ -120,8 +120,8 @@ sealed interface OpenSession {
 
 /**
  * What the Sessions destination shows: the attached sessions by machine, the one [open], if any, the search that
- * its list shows ([query]), and the groups its list shows ([listed]: the rows the search and the collapsed sessions leave, a
- * machine with none left out).
+ * its list shows ([query]), and the groups its list shows ([listed]: the rows the search and the collapsed sessions
+ * leave, a machine with none left out).
  */
 data class AttachedUiState(
     val groups: List<AttachedGroup> = emptyList(),

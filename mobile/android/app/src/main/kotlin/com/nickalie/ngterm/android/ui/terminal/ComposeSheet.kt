@@ -88,8 +88,7 @@ private fun ComposeForm(
             text = text,
             onText = sending::write,
             note = (block ?: sending.refusal)?.let { stringResource(it.words) },
-            ready = text.isNotEmpty() && block == null,
-            onInsert = { insert(false) },
+            onInsert = { insert(false) }.takeIf { text.isNotEmpty() && block == null },
             onCancel = { drafts.drop(pane) },
         )
     val room =
@@ -111,8 +110,8 @@ private class ComposeContent(
     val text: String,
     val onText: (String) -> Unit,
     val note: String?,
-    val ready: Boolean,
-    val onInsert: () -> Unit,
+    // null while the text can't go in
+    val onInsert: (() -> Unit)?,
     val onCancel: () -> Unit,
 )
 
@@ -143,7 +142,7 @@ private fun TallForm(
             Editor(content.text, content.onText, minLines = EDITOR_MIN_LINES)
             content.note?.let { Note(it) }
         }
-        Choices(ready = content.ready, onInsert = content.onInsert, onCancel = content.onCancel)
+        Choices(onInsert = content.onInsert, onCancel = content.onCancel)
     }
 }
 
@@ -165,9 +164,7 @@ private fun ShortForm(
         ) {
             Editor(content.text, content.onText, minLines = 1, modifier = Modifier.weight(1f))
             TextButton(onClick = content.onCancel) { Text(stringResource(R.string.action_cancel)) }
-            Button(onClick = content.onInsert, enabled = content.ready) {
-                Text(stringResource(R.string.compose_insert))
-            }
+            InsertButton(content.onInsert)
         }
         content.note?.let { Note(it) }
     }
@@ -184,16 +181,23 @@ private fun Note(text: String) {
 }
 
 @Composable
+private fun InsertButton(
+    onInsert: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Button(onClick = onInsert ?: {}, enabled = onInsert != null, modifier = modifier) {
+        Text(stringResource(R.string.compose_insert))
+    }
+}
+
+@Composable
 private fun Choices(
-    ready: Boolean,
-    onInsert: () -> Unit,
+    onInsert: (() -> Unit)?,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(NgtermTheme.spacing.sm)) {
-        Button(onClick = onInsert, enabled = ready, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.compose_insert))
-        }
+        InsertButton(onInsert, Modifier.fillMaxWidth())
         TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.action_cancel))
         }
