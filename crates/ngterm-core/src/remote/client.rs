@@ -32,8 +32,8 @@ use super::hub::{
     URL_OPEN_KIND, URL_OPEN_NAMES_KIND, VIEW_REPORT_KIND,
 };
 use super::origin_rename::{NOT_CONNECTED, NOT_PRESENTER, OriginRename, PendingRenames, TOO_LONG};
-use super::peer::RemotePeer;
 use super::peer::agterm::PAGE_FORWARD_KIND;
+use super::peer::{RemotePeer, StreamLacks};
 use super::reconnect::retry_delay;
 use crate::model::naming::{sanitized, trimmed_or_none};
 use crate::model::{RemoteConnection, StatusKeystroke};
@@ -394,7 +394,7 @@ impl PresentationClient {
     }
 
     /// Whether this viewer takes the origin's manual name and renames the session there, which the next hello says
-    /// ([`NAME_KIND`]). Off by default, so a viewer gets the name the origin shows.
+    /// ([`NAME_KIND`]). Off by default: ngterm then sends the name that it shows, and agterm sends none.
     pub fn set_takes_names(&mut self, takes_names: bool) {
         self.renames = takes_names.then(PendingRenames::default);
     }
@@ -447,6 +447,17 @@ impl PresentationClient {
     #[must_use]
     pub fn origin_lacks(&self, kind: &str) -> bool {
         self.origin_kinds.is_some() && !self.origin_speaks(kind)
+    }
+
+    /// The kinds that this viewer's hello asked for and the origin's last answer left out.
+    #[must_use]
+    pub fn lacks(&self) -> StreamLacks {
+        let asked = self.hello_kinds();
+        let lacks = |kind: &str| asked.iter().any(|asked| asked == kind) && self.origin_lacks(kind);
+        StreamLacks {
+            companions: lacks(super::hub::COMPANIONS_KIND),
+            names: lacks(NAME_KIND),
+        }
     }
 
     /// [`Self::origin_speaks`] on a link that is up now (upstream's `originSupports`): a frame sent with none is
@@ -1853,6 +1864,26 @@ mod tests {
             OBSERVER_KINDS,
             [super::super::hub::COMPANIONS_KIND, ENDED_KIND, VIEW_REPORT_KIND]
         );
+    }
+
+    #[test]
+    fn an_answer_lacks_the_names_only_for_a_viewer_that_asked_for_them() {
+        for (observes, takes_names) in [(true, true), (false, false), (false, true)] {
+            let mut harness = Harness::new(Some(1));
+            harness.client.set_observer(observes);
+            harness.client.set_takes_names(takes_names);
+            harness.start();
+            assert_eq!(harness.client.lacks(), StreamLacks::default(), "before the answer");
+            harness.deliver(&observer_hello(&[super::super::hub::COMPANIONS_KIND]));
+            let names = takes_names && !observes;
+            assert_eq!(
+                harness.client.lacks(),
+                StreamLacks {
+                    companions: false,
+                    names
+                }
+            );
+        }
     }
 
     /// Upstream's `anObserverTakesOnlyTheMembershipAndAnswersNothingButPings`.

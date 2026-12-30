@@ -487,8 +487,7 @@ class ConnectionsTest {
             // renamed on its machine: the stream says so before any listing does
             core.emit(MobileEvent.SessionName("m1", "s1", "Session Labels"))
             assertEquals(listOf("Session Labels", "docs"), connections.names())
-            // a blank name says nothing, and a session not attached here keeps its listing's
-            core.emit(MobileEvent.SessionName("m1", "s1", " "))
+            // a session not attached here keeps its listing's
             core.emit(MobileEvent.SessionName("m1", "s2", "Docs Site"))
             assertEquals(listOf("Session Labels", "docs"), connections.names())
             // a listing read before the rename doesn't bring the old name back
@@ -504,6 +503,30 @@ class ConnectionsTest {
             // an attach again starts from the listing's name, until its own stream says one
             connections.attach("m1", "s1")
             assertEquals(listOf("ngterm", "docs"), connections.names())
+        }
+
+    @Test
+    fun aNameTakenBackOnTheMachineGivesWayToTheOneItListsNow() =
+        runTest {
+            val connections = connections()
+            core.sessions["m1"] = mutableListOf(fakeSession("s1", name = "Fix Linux"))
+            connections.connect(machine)
+            advanceUntilIdle()
+            connections.attach("m1", "s1")
+            val listings = { core.calls.count { it.method == "listSessions" } }
+            val before = listings()
+            // the stream of a session with no name of its own: the listing's stands
+            core.emit(MobileEvent.SessionName("m1", "s1", ""))
+            advanceUntilIdle()
+            assertEquals(listOf("Fix Linux"), connections.names())
+            assertEquals(before, listings())
+            core.emit(MobileEvent.SessionName("m1", "s1", "Session Labels"))
+            assertEquals(listOf("Session Labels"), connections.names())
+            // cleared there: neither the stream's name nor the one of the listing read before stays
+            core.sessions["m1"] = mutableListOf(fakeSession("s1", name = "ngterm"))
+            core.emit(MobileEvent.SessionName("m1", "s1", ""))
+            advanceUntilIdle()
+            assertEquals(listOf("ngterm"), connections.names())
         }
 
     @Test

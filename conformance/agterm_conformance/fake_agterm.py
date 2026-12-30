@@ -1,6 +1,7 @@
 """A stand-in for upstream agterm on a Mac, run on a loopback machine (`agterm_mac.AgtermMac`): its `agtermctl` and its
-bundled `zmx`, answering what a viewer runs over ssh the way agterm v0.45.0 does. An outside service the suite may fake,
-built from upstream's own sources and fixtures, never from this build's code:
+bundled `zmx`, answering what a viewer runs over ssh the way agterm does at the release `APP` names, or at an older
+one in `state["release"]`, which lacks what came after it (the `*_SINCE` constants). An outside service the suite may
+fake, built from upstream's own sources and fixtures, never from this build's code:
 
 - `agtermctl zmx tree --json`: the ok `ControlResponse` whose `result.remote` is `RemoteTreeMerger.candidates`'
   `ControlRemoteTree` (`RemoteTree.swift`; the fixture shape of `ControlServerRemoteGroupTests.swift`): the live
@@ -8,9 +9,10 @@ built from upstream's own sources and fixtures, never from this build's code:
   and, from an agterm-server (`state["headless"]`), `headless: true`;
 - `agtermctl zmx present SESSION`: the presentation stream (`PresentationFrames.swift`, `PresentationHub.swift`): the
   viewer's hello first, answered by hello with the kinds both speak and the snapshot, then pings, acks, the presenter
-  grant (refused while `state["presenterHeld"]` says another viewer presents) and whatever the test pushes; stdout
-  carries frames and nothing else, a refused session exits 1 with its reason on stderr (`ZmxCommands.swift`
-  `Present`); a status shape the viewer's hello does not accept is cleared (`PresentationHub.acceptedShapes`);
+  grant (refused while `state["presenterHeld"]` says another viewer presents), the answers to its renames (none while
+  `state["mute"]` says that the app does not answer) and whatever the test pushes; stdout carries frames and nothing
+  else, a refused session exits 1 with its reason on stderr (`ZmxCommands.swift` `Present`); a status shape the viewer's
+  hello does not accept is cleared (`PresentationHub.acceptedShapes`);
 - `agtermctl session overlay page-attach --target PAGE`: one attachment of a page (`PageAttachmentBook.offer`): the
   page as a `PresentationPage` of its HTML file and a single-use token, under its parent; `session overlay page-serve
   TOKEN` claims the token once (`PageAttachmentBook.claim`, `OverlayPageServe.swift`) and then serves the page's
@@ -22,12 +24,13 @@ built from upstream's own sources and fixtures, never from this build's code:
 - `agtermctl version --json`: the app's identity, and from an agterm-server `headless` and its `CatalogVersions`, from
   a Mac app since v0.43.0 the `macCatalog` it serves its windows as remote windows with (#1018,
   `ControlServer+MacCatalog.swift`);
-- `agtermctl window list --json`: the Mac app's one window;
+- `agtermctl window list --json`: the Mac app's windows;
 - on an agterm-server, and on a Mac app since v0.43.0, `agtermctl catalog subscribe`: the catalog stream
   (`CatalogFrames.swift`, `CatalogHub.swift`): the viewer's hello first, answered by hello with the epoch and versions
-  and the snapshot of the live sessions, then pings, acks and the deltas the app makes; `session rename --target ID
-  --op-id OP --epoch E -- NAME` renames the session, sends its `session.changed` delta at the next revision and
-  answers with the operation's receipt;
+  and the snapshot of the live sessions, and of the pages for a hello with `pageRows` (a Mac app's, those of the one
+  window that the hello names, as no viewer here asks for all of them), then pings, acks and the deltas the app makes;
+  `session rename --target ID --op-id OP --epoch E -- NAME` renames the session, sends its `session.changed`
+  delta at the next revision and answers with the operation's receipt;
 - `zmx attach DAEMON COMMAND...`: attaches a live daemon, else creates it running COMMAND, as zmx does, under the
   explicit leadership of agterm's zmx (`scripts/zmx-patches/0001-explicit-leadership.patch`, `ZmxLead.swift`). The
   app's own window is attached to every daemon it lists and leads it, idle until it is used (`use_window`), so a
@@ -65,22 +68,39 @@ from pathlib import Path
 PRESENTATION_VERSION = 1
 CATALOG_VERSION = 1
 # what the stand-in reports on `version`, the release it answers as
-APP = {"version": "0.45.0", "commit": "da326f5a"}
+APP = {"version": "0.47.2", "commit": "5ae6af0e"}
 # the first release whose `session new` takes `--attach-pending` (#1083)
 ATTACH_PENDING_SINCE = (0, 44, 1)
 # the first release whose Mac app serves its windows as remote windows (#1018)
 MAC_CATALOG_SINCE = (0, 43, 0)
-# the first release whose stream hands over the page companions it opens later (#1044)
-COMPANIONS_SINCE = (0, 44, 0)
+# the first release whose `page-attach` takes `--accept-files` (#1144)
+ACCEPT_FILES_SINCE = (0, 46, 0)
+# the first release whose `CatalogVersions` say `statusSince`, and from a Mac app `windows`
+CATALOG_WINDOWS_SINCE = (0, 46, 0)
 # `PresentationHub.supportedKinds`
 SUPPORTED_KINDS = [
     "status", "hud", "notify", "message", "mail", "context", "info", "layout", "sound", "ask.form", "ask.other",
-    "overlay.points", "page.content", "page.document", "page.links", "status.shapes", "status.checkmark", "link.click",
-    "link.snapshot", "pending.snapshot", "job.token", "page.forward", "page.text", "page.files", "page.expand",
-    "status.clear", "restart.respawn", "presenter.vacant", "lead.report", "offer.id", "ended", "companions",
-    "page.request", "page.rejected", "page.close", "page.closed", "page.command", "page.state",
+    "overlay.points", "page.content", "page.document", "page.pdf", "page.links", "status.shapes",
+    "status.checkmark", "link.click", "link.snapshot", "pending.snapshot", "job.token", "page.forward", "page.text",
+    "page.files", "page.expand", "page.accept", "status.clear", "restart.respawn", "presenter.vacant", "lead.report",
+    "offer.id", "ended", "companions", "progress", "job.progress", "lead.device", "view.report", "question.held",
+    "name", "page.request", "page.rejected", "page.close", "page.closed", "page.command", "page.state",
     "pick.request", "pick.resolve", "pick.rejected", "pick.dismiss",
 ]
+# the first release of a kind that v0.42.3 lacks; `companions` hands over the pages opened later (#1044)
+KINDS_SINCE = {
+    **dict.fromkeys(
+        ("message", "mail", "page.files", "page.expand", "status.clear", "restart.respawn", "presenter.vacant",
+         "lead.report", "offer.id", "ended"),
+        (0, 43, 0),
+    ),
+    **dict.fromkeys(("link.snapshot", "companions"), (0, 44, 0)),
+    **dict.fromkeys(
+        ("page.pdf", "page.accept", "progress", "job.progress", "lead.device", "view.report", "question.held"),
+        (0, 46, 0),
+    ),
+    "name": (0, 47, 0),
+}
 # `StatusShape.original` and `.expanded`; `checkmark` needs `status.checkmark` (`PresentationHub.acceptedShapes`)
 ORIGINAL_SHAPES = {"circle", "square", "triangle", "diamond", "capsule", "star"}
 EXPANDED_SHAPES = ORIGINAL_SHAPES | {"triangle-down", "play", "seal", "bolt", "bell"}
@@ -175,8 +195,8 @@ def listing(state) -> dict:
     (`RemoteTreeMerger.candidates`). A row's companions are every session and page it heads, listed or not
     (`RemoteTree.members`); the stand-in keeps its sessions before its pages, where agterm keeps the workspace's
     order."""
-    private = {"duplicateOf", "snapshot", "customName"}
-    handed = {"file", "overlay"}
+    private = {"duplicateOf", "snapshot", "customName", "automaticName"}
+    handed = {"file", "overlay", "acceptFiles"}
     pages = state.get("pages", [])
     live = _live_sessions(state)
 
@@ -230,11 +250,11 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
         if state.get("headless"):
             version.update(headless=True, versions=_versions(state))
         elif _serves_windows(state):
-            version["macCatalog"] = {**_versions(state), "live": state.get("restore", "live") == "live"}
+            version["macCatalog"] = _versions(state)
         return _reply(version)
     if words == ["window", "list"] and not state.get("headless"):
-        window = state["window"]
-        return _reply({"windows": [{"id": window["id"], "name": window["name"], "open": True, "active": True}]})
+        return _reply({"windows": [{"id": window["id"], "name": window["name"], "open": True, "active": at == 0}
+                                   for at, window in enumerate(_windows(state))]})
     if words[:2] == ["catalog", "subscribe"] and (state.get("headless") or _serves_windows(state)):
         return catalog_subscribe(machine)
     if words[:2] == ["session", "rename"] and "--op-id" in words and state.get("headless"):
@@ -268,8 +288,14 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
         state["sessions"].remove(source)
         end_daemons(machine.directory, state, {pane["daemon"] for pane in source["panes"]}, machine.save)
         return _reply({"id": source["id"]})
-    if words[:4] == ["session", "overlay", "page-attach", "--target"] and len(words) == 5:
-        return _page_attach(machine, state, words[4])
+    if words[:3] == ["session", "overlay", "page-attach"]:
+        accepts = "--accept-files" in words
+        if accepts and _release(state) < ACCEPT_FILES_SINCE:
+            print("Error: Unknown option '--accept-files'", file=sys.stderr)
+            return 64
+        plain = [word for word in words if word != "--accept-files"]
+        if plain[3:4] == ["--target"] and len(plain) == 5:
+            return _page_attach(machine, state, plain[4], accepts)
     if words[:3] == ["session", "overlay", "page-serve"] and len(words) == 4:
         return _page_serve(machine, words[3])
     if words[:3] == ["session", "overlay", "run-job"] and len(words) == 4:
@@ -280,13 +306,16 @@ def agtermctl(machine: Machine, argv: list[str]) -> int:
     return 64
 
 
-def _page_attach(machine: Machine, state, target: str) -> int:
+def _page_attach(machine: Machine, state, target: str, accepts: bool) -> int:
     """`PageAttachmentBook.offer`: the page of an HTML file, as a Mac page opened with `session companion page`
-    gives it, and a token for one `page-serve` claim."""
+    gives it, and a token for one `page-serve` claim. A page that takes dropped files goes only to a viewer that says it
+    shows one (`acceptRefusal`)."""
     page = next((p for p in state.get("pages", []) if p["id"] == target), None)
     if page is None:
         known = any(s["id"] == target for s in state["sessions"])
         return _reply(error="not a page session" if known else "no such session")
+    if page.get("acceptFiles") and not accepts:
+        return _reply(error="this page takes dropped files, which needs a newer agterm on the Mac showing it")
     token = str(uuid.uuid4()).upper()
     state.setdefault("pageOffers", {})[token] = page["id"]
     machine.save(state)
@@ -295,6 +324,8 @@ def _page_attach(machine: Machine, state, target: str) -> int:
         "identity": Path(page["file"]).name, "chromeless": False, "javascript": True, "navigation": True,
         "browse": False, "persistent": False, "follow": False,
     }
+    if page.get("acceptFiles"):
+        handed["acceptFiles"] = True
     result = {"id": page["id"], "companionPage": handed}
     if "parent" in page:
         result["parent"] = page["parent"]
@@ -346,10 +377,8 @@ def _release(state) -> tuple[int, ...]:
 
 def _supported_kinds(state) -> list[str]:
     """The stream kinds of the release the app answers as."""
-    kinds = [*SUPPORTED_KINDS, *state.get("laterKinds", [])]
-    if _release(state) >= COMPANIONS_SINCE:
-        return kinds
-    return [kind for kind in kinds if kind != "companions"]
+    release = _release(state)
+    return [kind for kind in SUPPORTED_KINDS if release >= KINDS_SINCE.get(kind, (0,))]
 
 
 def _serves_windows(state) -> bool:
@@ -358,9 +387,35 @@ def _serves_windows(state) -> bool:
 
 
 def _versions(state) -> dict:
-    # `CatalogVersions`; `server` is the release the app answers as (`ControlServer+MacCatalog.swift`)
+    # `CatalogVersions` (`ServerCatalog.swift`, `macCatalogVersions`); `server` is the release the app answers as
     server = state.get("release", APP["version"])
-    return {"server": server, "protocol": PRESENTATION_VERSION, "catalog": CATALOG_VERSION}
+    versions = {"server": server, "protocol": PRESENTATION_VERSION, "catalog": CATALOG_VERSION}
+    current = _release(state) >= CATALOG_WINDOWS_SINCE
+    if current:
+        versions["statusSince"] = True
+    if _serves_windows(state):
+        versions["live"] = _live(state)
+        if current:
+            versions["windows"] = True
+    return versions
+
+
+def _live(state) -> bool:
+    return state.get("restore", "live") == "live"
+
+
+def _windows(state) -> list[dict]:
+    return [state["window"], *state.get("otherWindows", [])]
+
+
+def _origin_window(state, host: str, named: str | None) -> tuple[str | None, str | None]:
+    """`WindowLibrary.originCatalogStore`: the id of the Mac app's window that a hello names, or why none is served."""
+    if not _live(state):
+        return None, f"{host} does not run Live sessions, which a remote window needs"
+    if named is None:
+        return None, f"the request names no window on {host}"
+    found = next((window["id"] for window in _windows(state) if window["id"].upper() == named.upper()), None)
+    return found, None if found else f"{host} has no window {named}"
 
 
 def _pane_identity(daemon: str) -> str:
@@ -368,17 +423,23 @@ def _pane_identity(daemon: str) -> str:
 
 
 def _catalog_fields(session) -> dict:
-    """`CatalogSessionFields` of a live session: its resolved name, its manual one, its primary pane and its split."""
+    """`CatalogSessionFields` of a live session: its resolved name, its manual one, its parent, its primary pane and its
+    split."""
     layout = _layout(session)
     split = {key: layout[key] for key in ("primary", "shown", "axis") if key in layout}
     return {
         "id": session["id"],
         "name": session["name"],
-        "customName": session.get("customName", session["name"]),
+        "customName": manual_name(session),
         "cwd": session["cwd"],
+        **_parent(session),
         **split,
         "lifecycle": "live",
     }
+
+
+def _parent(row) -> dict:
+    return {"parent": row["parent"]} if "parent" in row else {}
 
 
 def _catalog_session(state, session) -> dict:
@@ -389,15 +450,40 @@ def _catalog_session(state, session) -> dict:
     return {**_catalog_fields(session), "panes": panes}
 
 
-def catalog_snapshot(state) -> dict:
-    """`CatalogSnapshot` of the live sessions, in the app's one workspace; no page rows, which a viewer that asks for
-    none is not sent."""
-    sessions = [_catalog_session(state, s) for s in _live_sessions(state)]
+def _catalog_page(state, page) -> dict:
+    """A page's row (`CatalogProjection.session`): it has no pane, and its own id is its primary."""
+    return {
+        "id": page["id"],
+        "name": page["name"],
+        "customName": "",
+        "cwd": page["cwd"],
+        **_parent(page),
+        "primary": page["id"],
+        "shown": False,
+        "lifecycle": "live",
+        "page": {"kind": "file", "identity": Path(page["file"]).name, "endpoint": _endpoint(state)},
+        "panes": [],
+    }
+
+
+def catalog_snapshot(state, window: str | None = None, page_rows: bool = False) -> dict:
+    """`CatalogSnapshot` of the live sessions, `window`'s when given (then its id is the catalog's, `OriginCatalog`), in
+    the app's one workspace. The pages follow only for a viewer with `page_rows`; for another one a companion of a page
+    is top-level (`CatalogHub.withoutPageRows`)."""
+    sessions = [_catalog_session(state, s) for s in _live_sessions(state) if window in (None, s["windowID"])]
+    pages = [_catalog_page(state, p) for p in state.get("pages", []) if window in (None, p["windowID"])]
+    if page_rows:
+        sessions += pages
+    else:
+        hidden = {page["id"] for page in pages}
+        for session in sessions:
+            if session.get("parent") in hidden:
+                del session["parent"]
     workspace = {"id": state["workspace"]["id"], "name": state["workspace"]["name"], "sessions": sessions}
     return {
         "epoch": state["epoch"],
         "rev": state.get("catalogRev", 0),
-        "catalogID": state["catalogID"],
+        "catalogID": window or state["catalogID"],
         "versions": _versions(state),
         "workspaces": [workspace],
     }
@@ -424,7 +510,7 @@ def _rename_operation(machine: Machine, state, words: list[str]) -> int:
     receipt = {"opID": flags["--op-id"], "epoch": flags.get("--epoch", "")}
     if receipt["epoch"] != state["epoch"]:
         return _reply({"id": session["id"], "receipt": {**receipt, "outcome": "fenced"}})
-    session["name"] = session["customName"] = operands[0]
+    name_session(session, operands[0])
     state["catalogRev"] = state.get("catalogRev", 0) + 1
     delta = {"kind": "session.changed", "epoch": state["epoch"], "rev": state["catalogRev"],
              "session": _catalog_fields(session)}
@@ -460,14 +546,22 @@ def catalog_subscribe(machine: Machine) -> int:
                 continue
             with open(received, "a", encoding="utf-8") as log:
                 log.write(line + "\n")
-            kind = json.loads(line).get("kind")
+            frame = json.loads(line)
+            kind = frame.get("kind")
             if not greeted.is_set():
                 if kind != "hello":
                     break
                 state = machine.state()
+                window = None
+                if _serves_windows(state):
+                    window, refusal = _origin_window(state, machine.directory.name, frame["hello"].get("window"))
+                    if refusal is not None:
+                        send({"kind": "refused", "reason": refusal, "final": True})
+                        break
                 send({"kind": "hello", "hello": {"version": CATALOG_VERSION, "epoch": state["epoch"],
                                                  "versions": _versions(state)}})
-                send({"kind": "snapshot", "snapshot": catalog_snapshot(state)})
+                page_rows = frame["hello"].get("pageRows") is True
+                send({"kind": "snapshot", "snapshot": catalog_snapshot(state, window, page_rows)})
                 greeted.set()
             elif kind == "ping":
                 send({"kind": "ack"})
@@ -556,6 +650,40 @@ class PresentationOut:
                 self.done.set()
 
 
+def manual_name(session) -> str:
+    """The name that a person gave the session, `""` for none, as the two streams send it."""
+    return session.get("customName", "")
+
+
+def name_session(session, name: str) -> None:
+    """Gives the session a manual name. A blank one clears it, and the automatic name shows again."""
+    automatic = session.setdefault("automaticName", session["name"])
+    session["customName"] = name.strip()
+    session["name"] = manual_name(session) or automatic
+
+
+def _rename(machine: Machine, session_id: str, rename: dict, permitted: bool) -> list[dict]:
+    """The frames that answer a viewer's rename (`PresentationHub.receive`, `AppStore.applyPresenterRename`): a changed
+    name, then the result; none from an app that does not answer."""
+
+    def result(**outcome) -> dict:
+        return {"kind": "rename.result", "rename": {"id": rename["id"], **outcome}}
+
+    state = machine.state()
+    session = next((s for s in state["sessions"] if s["id"] == session_id), None)
+    if not permitted:
+        return [result(error="another Mac presents this session")]
+    if state.get("mute"):
+        return []
+    if session is None:
+        return [result(error="the session is closing on its origin")]
+    before = manual_name(session)
+    name_session(session, rename["name"])
+    machine.save(state)
+    name = manual_name(session)
+    return [*([{"kind": "name", "name": name}] if name != before else []), result(name=name)]
+
+
 def present(machine: Machine, state, session_id: str) -> int:
     session = next((s for s in state["sessions"] if s["id"] == session_id), None)
     if session is None:
@@ -576,6 +704,9 @@ def present(machine: Machine, state, session_id: str) -> int:
     greeted = threading.Event()
 
     def reader() -> None:
+        kinds: list[str] = []
+        presents = False
+        leaders: list[str] = []
         for line in sys.stdin:
             line = line.strip()
             if not line:
@@ -595,13 +726,21 @@ def present(machine: Machine, state, session_id: str) -> int:
                 current = next((s for s in machine.state()["sessions"] if s["id"] == session_id), session)
                 snapshot = dict(current.get("snapshot", {}))
                 snapshot.setdefault("layout", _layout(current))
+                if "name" in kinds:
+                    snapshot.setdefault("name", manual_name(current))
                 send("snapshot", snapshot=snapshot)
                 greeted.set()
             elif kind == "ping":
                 send("ack")
             elif kind == "presenter.acquire":
                 # another viewer presents while the state says so (`PresentationHub.acquire`)
-                send("presenter.refused" if machine.state().get("presenterHeld") else "presenter.granted")
+                presents = presents or not machine.state().get("presenterHeld")
+                send("presenter.granted" if presents else "presenter.refused")
+            elif kind == "lead.report" and "lead.report" in kinds:
+                leaders = frame["lead"]["leaders"]
+            elif kind == "rename" and "name" in kinds:
+                for answer in _rename(machine, session_id, frame["rename"], bool(presents or leaders)):
+                    send(**answer)
         stream.done.set()
 
     threading.Thread(target=reader, daemon=True).start()

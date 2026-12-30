@@ -16,7 +16,7 @@ use crate::pane_env::uuid_string;
 use crate::remote::frames::PresentationPage;
 use crate::remote::origin_line::OriginLine;
 use crate::remote::origin_replies::{COMPANION_DEADLINE, reply_of};
-use crate::remote::peer::RemotePeer;
+use crate::remote::peer::window_peer;
 use crate::remote::replica_page::{handed_over_overlay, refuse_origin_loopback, refuse_unusable_store};
 use crate::remote::ssh;
 use crate::remote::viewer::{Answer, take_answer};
@@ -97,7 +97,7 @@ impl Core {
             return PageClaim::Paused(now + CLAIM_PAUSE);
         }
         let target = uuid_string(row);
-        let Ok(line) = OriginLine::page_attach(&host, RemotePeer::Ngterm, &target) else {
+        let Ok(line) = OriginLine::page_attach(&host, window_peer(&host), &target) else {
             self.show_page_refusal(window, row, &format!("{host} cannot be addressed"));
             return PageClaim::Settled;
         };
@@ -196,7 +196,7 @@ impl Core {
         let (origin, overlay) = handed_over_overlay(page).ok_or_else(cannot_show)?;
         let local = overlay.id;
         let unreached = || format!("the page cannot be reached on {host}");
-        let serve = ssh::page_serve_command(host, RemotePeer::Ngterm, &page.token).map_err(|_| unreached())?;
+        let serve = ssh::page_serve_command(host, window_peer(host), &page.token).map_err(|_| unreached())?;
         self.library
             .store_mut(window)
             .ok_or_else(cannot_show)?

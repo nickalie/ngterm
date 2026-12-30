@@ -1,10 +1,11 @@
 //! A Mac running upstream agterm, as the phone reaches it over ssh: the conformance suite's stand-in for agterm
-//! v0.45.0 (`conformance/agterm_conformance/fake_agterm.py`: its `agtermctl` and its bundled `zmx`, whose window leads
+//! (`conformance/agterm_conformance/fake_agterm.py`: its `agtermctl` and its bundled `zmx`, whose window leads
 //! every pane it lists; [`StandIn`]) behind an unprivileged `sshd` of its own, seeded with one live session. Its logins
 //! get a home and a `PATH` holding only agterm's CLI: nothing of this build's runs there, and no live agterm is
 //! involved. The stand-in alone is also the agterm of a machine that runs both apps (`both.rs`).
 
 use std::fs;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -126,6 +127,14 @@ impl StandIn {
         fs::write(&path, state.to_string()).expect("write the stand-in's state");
     }
 
+    /// A person at the Mac names `session`, which agterm sends on each stream that asked for the names.
+    pub(crate) fn name(&self, session: &str, name: &str) {
+        let push = self.directory.join("present").join(format!("{session}.push.jsonl"));
+        let frame = serde_json::json!({"kind": "name", "name": name});
+        let mut pushed = fs::OpenOptions::new().append(true).open(push).expect("an open stream");
+        writeln!(pushed, "{frame}").expect("push the name");
+    }
+
     /// agterm's restore mode now.
     pub(crate) fn restore(&self) -> String {
         let state: serde_json::Value =
@@ -186,6 +195,11 @@ impl AgtermMac {
             host_fingerprint: host.fingerprint,
             stand_in,
         }
+    }
+
+    /// [`StandIn::name`].
+    pub(crate) fn name(&self, session: &str, name: &str) {
+        self.stand_in.name(session, name);
     }
 
     /// Every `zmx` call a viewer made there so far ([`StandIn::zmx_calls`]).

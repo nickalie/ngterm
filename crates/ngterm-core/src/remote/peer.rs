@@ -361,22 +361,21 @@ pub struct Capabilities {
     pub agent_chat: bool,
     /// The Kitty clipboard's paste bridge on a pane's attach (the endpoint's `attachBridge`).
     pub clipboard_bridge: bool,
-    /// Renames made on the origin follow onto the attached row (the stream's `name` frame).
+    /// Renames made on the origin follow onto the attached row (the stream's [`super::hub::NAME_KIND`]).
     pub follows_renames: bool,
     /// A page the origin opens later as a companion is handed to the viewer, on a stream that negotiated `companions`.
     pub page_companions: bool,
 }
 
 impl Capabilities {
-    /// What `peer` offers at the release ngterm targets. An agterm before v0.44.0 also hands over no page
-    /// companions: only its stream tells, so only [`stream_limits_note`] names that.
+    /// What `peer` offers at the release ngterm targets; only a stream tells what an older one lacks ([`StreamLacks`]).
     #[must_use]
     pub fn of(peer: RemotePeer) -> Self {
         let own = peer == RemotePeer::Ngterm;
         Self {
             agent_chat: own,
             clipboard_bridge: own,
-            follows_renames: own,
+            follows_renames: true,
             page_companions: true,
         }
     }
@@ -418,15 +417,27 @@ pub fn limits_note(peer: RemotePeer) -> Option<String> {
     note(peer, Capabilities::of(peer))
 }
 
-/// [`limits_note`] for a row whose stream negotiated the [`super::hub::COMPANIONS_KIND`] kind or did not: an agterm
-/// stream without it hands over no page companions. ngterm's own always negotiates it.
+/// What a row's stream asked for and its origin left out; nothing before the hello answer, as for a listing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StreamLacks {
+    /// [`super::hub::COMPANIONS_KIND`], in agterm since v0.44.0: the page companions that the origin opens later.
+    pub companions: bool,
+    /// [`super::hub::NAME_KIND`], in agterm since v0.47.0: the renames made on the origin.
+    pub names: bool,
+}
+
+/// [`limits_note`] for a row whose stream lacks `lacks`, which an older agterm does. ngterm has no note.
 #[must_use]
-pub fn stream_limits_note(peer: RemotePeer, companions: bool) -> Option<String> {
+pub fn stream_limits_note(peer: RemotePeer, lacks: StreamLacks) -> Option<String> {
+    if peer == RemotePeer::Ngterm {
+        return None;
+    }
     let offered = Capabilities::of(peer);
     note(
         peer,
         Capabilities {
-            page_companions: companions || peer == RemotePeer::Ngterm,
+            follows_renames: offered.follows_renames && !lacks.names,
+            page_companions: offered.page_companions && !lacks.companions,
             ..offered
         },
     )
@@ -656,36 +667,45 @@ mod tests {
             }
         );
         let agterm = Capabilities::of(RemotePeer::Agterm);
-        assert!(!agterm.agent_chat && !agterm.clipboard_bridge && !agterm.follows_renames && agterm.page_companions);
+        assert!(!agterm.agent_chat && !agterm.clipboard_bridge && agterm.follows_renames && agterm.page_companions);
         assert_eq!(limits_note(RemotePeer::Ngterm), None);
         assert_eq!(
             limits_note(RemotePeer::Agterm).as_deref(),
-            Some(
-                "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
-            )
+            Some("Attached from agterm: the agent chat view and Kitty clipboard paste are not available")
         );
     }
 
     #[test]
-    fn the_page_phrase_goes_only_to_a_stream_without_companions() {
-        // agterm v0.42.3 negotiates no `companions`; v0.45.0 does
-        assert_eq!(
-            stream_limits_note(RemotePeer::Agterm, false).as_deref(),
-            Some(
-                "Attached from agterm: the agent chat view, Kitty clipboard paste, renames made there and page \
-                 companions opened there later are not available"
-            )
-        );
-        assert_eq!(
-            stream_limits_note(RemotePeer::Agterm, true).as_deref(),
-            Some(
-                "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
-            )
-        );
-        assert_eq!(stream_limits_note(RemotePeer::Ngterm, false), None);
+    fn the_note_names_what_the_stream_of_an_older_agterm_lacks() {
+        // agterm v0.42.3 negotiates neither kind, v0.45.0 only `companions`, v0.47.0 both
+        let old = StreamLacks {
+            companions: true,
+            names: true,
+        };
+        let without_names = StreamLacks {
+            names: true,
+            ..StreamLacks::default()
+        };
+        for (lacks, missing) in [
+            (
+                old,
+                "the agent chat view, Kitty clipboard paste, renames made there and page companions opened there later",
+            ),
+            (
+                without_names,
+                "the agent chat view, Kitty clipboard paste and renames made there",
+            ),
+            (StreamLacks::default(), "the agent chat view and Kitty clipboard paste"),
+        ] {
+            assert_eq!(
+                stream_limits_note(RemotePeer::Agterm, lacks),
+                Some(format!("Attached from agterm: {missing} are not available"))
+            );
+        }
+        assert_eq!(stream_limits_note(RemotePeer::Ngterm, old), None);
         assert_eq!(
             missing_phrase(RemotePeer::Agterm).as_deref(),
-            Some("the agent chat view, Kitty clipboard paste and renames made there")
+            Some("the agent chat view and Kitty clipboard paste")
         );
         assert_eq!(missing_phrase(RemotePeer::Ngterm), None);
     }

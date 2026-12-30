@@ -254,15 +254,19 @@ class Connections(
         sessionPeerState.update { known -> known.filterKeys { it.machineId != machineId } }
     }
 
-    // a stream's word on its session's name (a blank one says nothing); it reaches the listing once the session is
-    // attached, as one may land before its attach is recorded
+    // a blank name is a session with no name of its own, and the last listing can still hold the old one
     private fun named(
         machineId: String,
         sessionId: String,
         name: String,
     ) {
-        if (name.isBlank()) return
-        streamNames[SessionKey(machineId, sessionId)] = name
+        val key = SessionKey(machineId, sessionId)
+        if (name.isBlank()) {
+            if (streamNames.remove(key) == null) return
+            scope.launch { listSessions(machineId) }
+        } else {
+            streamNames[key] = name
+        }
         if (sessionId in attachedState.value[machineId].orEmpty()) renamed(machineId)
     }
 

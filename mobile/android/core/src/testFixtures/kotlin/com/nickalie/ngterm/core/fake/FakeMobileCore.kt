@@ -696,18 +696,18 @@ fun fakeSession(
 
 /** The note the core gives about an agterm machine (`ngterm_core::remote::peer::limits_note`). */
 const val AGTERM_NOTE =
-    "Attached from agterm: the agent chat view, Kitty clipboard paste and renames made there are not available"
+    "Attached from agterm: the agent chat view and Kitty clipboard paste are not available"
 
 /**
  * What the core's `peer_capabilities` answers for [kind], for the app's tests, which run without the native library:
- * ngterm offers everything, agterm only page companions beyond the protocol both speak, with [AGTERM_NOTE].
+ * ngterm offers everything, agterm only renames and page companions, with [AGTERM_NOTE].
  */
 fun fakePeerCapabilities(kind: PeerKind?): PeerCapabilities {
     val own = kind != PeerKind.AGTERM
     return PeerCapabilities(
         agentChat = own,
         clipboardBridge = own,
-        followsRenames = own,
+        followsRenames = true,
         pageCompanions = true,
         note = if (own) null else AGTERM_NOTE,
     )

@@ -137,6 +137,10 @@ impl Pages {
 
     /// [`Pages::new`], with `setup` run on the viewer before the window opens.
     fn built(setup: impl FnOnce(&mut Remote)) -> Self {
+        Self::onto("box", setup)
+    }
+
+    fn onto(host: &str, setup: impl FnOnce(&mut Remote)) -> Self {
         let mut remote = Remote::new(&server_version());
         let clock = Rc::new(Cell::new(Instant::now()));
         let reading = Rc::clone(&clock);
@@ -145,7 +149,7 @@ impl Pages {
         setup(&mut remote);
         let launcher = Rc::new(Launcher::default());
         remote.fixture.core.set_page_helper_launcher(launcher.clone());
-        remote.window = answered_id(&remote.open("box")).unwrap();
+        remote.window = answered_id(&remote.open(host)).unwrap();
         remote.settle();
         Self {
             remote,
@@ -293,6 +297,34 @@ fn a_page_row_shows_the_view_it_claimed_from_its_server() {
     assert_eq!(pages.attaches().count(), 1);
     assert!(pages.launches()[0].contains("t1"), "{:?}", pages.launches());
     assert!(pages.launches()[0].contains("page-serve"));
+}
+
+#[test]
+fn the_page_commands_of_a_window_onto_agterm_run_agtermctl() {
+    let mut pages = Pages::onto("agterm:studio", |_| {});
+    pages.attaches().script(&[handed("t1")]);
+    pages.feed(0, vec![page_row()]);
+    pages.until("the view", |pages| pages.viewing(1));
+    let made = pages.command(Command::Session(SessionCmd::Page), Some(&wire(ROW)), |a| {
+        a.url = Some("https://example.com/".to_owned());
+    });
+    assert!(made.ok, "{made:?}");
+    let outcome = pages.command(Command::Session(SessionCmd::OverlayResult), None, |a| {
+        a.page = Some(wire(PAGE));
+    });
+    assert!(outcome.ok, "{outcome:?}");
+
+    let mut lines = pages.remote.runner.lines();
+    lines.extend(pages.launches().iter().map(|line| line.replace(['\'', '\\'], "")));
+    lines.retain(|line| line.contains("session overlay "));
+    for words in ["page-attach", "page-serve", "open --page", "result --page"] {
+        assert!(
+            lines.iter().any(|line| line.contains(&format!("overlay {words}"))),
+            "no {words}: {lines:#?}"
+        );
+    }
+    lines.retain(|line| !line.contains("agtermctl session overlay "));
+    assert!(lines.is_empty(), "{lines:#?}");
 }
 
 #[test]

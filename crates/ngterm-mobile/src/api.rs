@@ -155,7 +155,9 @@ pub enum MobileEvent {
         context: Option<String>,
     },
     /// An attached session's name as its origin shows it: with every snapshot (from an origin that sends one) and on
-    /// each rename. It outlasts the stream's connection, as a session keeps its name while its link is down.
+    /// each rename. It outlasts the stream's connection, as a session keeps its name while its link is down. An agterm
+    /// origin sends the manual name alone: an empty one says that the session has none (any more), so the name of a new
+    /// listing stands.
     SessionName {
         machine_id: String,
         session_id: String,

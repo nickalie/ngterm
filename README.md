@@ -182,17 +182,18 @@ set a different one.
 A Mac running [agterm](https://github.com/umputun/agterm) in Live sessions mode works too, from every desktop and the
 phone app. ngterm detects which app answers, and the desktop marks those sessions **agterm** in the title bar.
 
-These sessions lack what only ngterm has: the agent chat view (the phone app says so when you open one), Kitty
-clipboard paste and renames made on that Mac. An agterm before v0.44.0 also does not hand over the page companions it
-opens later; the desktop's title bar says so for such a session.
+These sessions lack what only ngterm has: the agent chat view (the phone app says so when you open one) and Kitty
+clipboard paste. An agterm before v0.47.0 also does not send the renames made there, and one before v0.44.0 does not
+hand over the page companions it opens later; the desktop's title bar says so for such a session.
 
 When a Mac runs both apps, you see the sessions of both, with agterm's marked. To list only one app, write
 `agterm:HOST` or `ngterm:HOST` in `remotes.conf`. A session stays with the app it was attached from, even after a
 relaunch.
 
 agterm lists only sessions started in its Live sessions mode. When it is in another mode, the session picker,
-`ngtermctl live tree` and the phone apps say so and tell you what to change on that Mac. A remote window opens on an
-agterm-server too: `ngtermctl window remote open agterm:HOST`.
+`ngtermctl live tree` and the phone apps say so and tell you what to change on that Mac. A remote window opens on
+such a Mac too, from agterm v0.43.0 on, and on an agterm-server: `ngtermctl window remote open agterm:HOST`. If the Mac
+has more than one window open, name one with `--origin-window W`.
 
 ### A server without a display
 

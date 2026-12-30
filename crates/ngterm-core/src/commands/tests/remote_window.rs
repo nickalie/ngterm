@@ -214,8 +214,13 @@ impl Remote {
 
     /// A viewer whose `window.remote.open box` was answered and whose probe settled.
     fn opened(version: &Value) -> Self {
+        Self::opened_onto("box", version)
+    }
+
+    /// [`Remote::opened`] onto `host`.
+    fn opened_onto(host: &str, version: &Value) -> Self {
         let mut remote = Self::new(version);
-        let response = remote.open("box");
+        let response = remote.open(host);
         remote.window = answered_id(&response).unwrap_or_else(|| panic!("{response:?}"));
         remote.settle();
         remote

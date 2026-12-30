@@ -12,15 +12,16 @@ use ngterm_core::model::{AgentStatus, AskAlignment, AskStyle};
 use ngterm_core::remote::client::{PAGES_UNSUPPORTED, STALE_AFTER, viewer_kinds};
 use ngterm_core::remote::frames::{
     self, Body, PresentationAsk, PresentationAskRef, PresentationFrame, PresentationHello, PresentationHud,
-    PresentationLayout, PresentationMode, PresentationNotify, PresentationOverlay, PresentationOverlayChange,
-    PresentationPage, PresentationPageChange, PresentationPageSource, PresentationRespawns, PresentationSnapshot,
-    PresentationSound, PresentationStatus,
+    PresentationLayout, PresentationMode, PresentationName, PresentationNotify, PresentationOverlay,
+    PresentationOverlayChange, PresentationPage, PresentationPageChange, PresentationPageSource, PresentationRespawns,
+    PresentationSnapshot, PresentationSound, PresentationStatus,
 };
 use ngterm_core::remote::frames::{PresentationInput, PresentationPane};
 use ngterm_core::remote::hub::{
     AGENT_KIND, APPEARANCE_KIND, HELD_KINDS, NAME_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND, PANE_INPUT_KIND, PICK_KINDS,
     PROGRESS_KINDS, STATUS_CHECKMARK_KIND,
 };
+use ngterm_core::remote::peer::RemotePeer;
 use ngterm_core::remote::ssh::present_tail;
 use ngterm_proto::request::AskButton;
 use uuid::Uuid;
@@ -125,7 +126,13 @@ impl Harness {
 
     /// Attaches the session and takes the stream's channel.
     async fn attached(version: Option<i64>) -> Self {
+        Self::attached_to(RemotePeer::Ngterm, version).await
+    }
+
+    /// [`Self::attached`] on a machine whose sessions `peer` lists.
+    async fn attached_to(peer: RemotePeer, version: Option<i64>) -> Self {
         let mut harness = Self::new().await;
+        harness.connection.set_origin_peer(peer);
         harness.attach(version).unwrap();
         harness.open().await;
         harness
@@ -139,7 +146,7 @@ impl Harness {
         let opened = opened.remove(0);
         assert_eq!(
             opened.command,
-            present_tail(ngterm_core::remote::origin::OriginShell::Posix, SESSION).unwrap()
+            present_tail(self.connection.origin_form(), SESSION).unwrap()
         );
         assert_eq!(opened.pty, None);
         self.peer = Some(opened.peer);
@@ -365,6 +372,50 @@ fn attaching_opens_the_stream_with_a_hello_listing_no_page_kinds_and_the_pick_he
         settle().await;
         assert!(harness.fake.take_opened().is_empty());
         assert!(harness.take_events().is_empty());
+    });
+}
+
+/// agterm sends a session's name only to a viewer that lists `name`, and it sends the manual one: an empty one tells the
+/// app that the name of the listing stands, also after a person there cleared the manual name.
+#[test]
+fn an_agterm_origins_manual_name_reaches_the_app_and_so_does_its_removal() {
+    local(async {
+        let mut harness = Harness::attached_to(RemotePeer::Agterm, Some(1)).await;
+        let hello = harness.received().await.bodies.remove(0);
+        assert!(matches!(&hello, Body::Hello(hello) if hello.kinds.iter().any(|kind| kind == NAME_KIND)));
+        harness
+            .deliver(Body::Hello(PresentationHello {
+                version: frames::VERSION,
+                kinds: vec![NAME_KIND.to_owned()],
+                mode: PresentationMode::Mirror,
+                device: None,
+            }))
+            .await;
+        let unnamed = PresentationSnapshot {
+            name: Some(String::new()),
+            ..PresentationSnapshot::default()
+        };
+        harness.deliver(Body::Snapshot(unnamed)).await;
+        let name = |name: &str| {
+            Body::Name(PresentationName {
+                name: name.to_owned(),
+                automatic: None,
+            })
+        };
+        harness.deliver(name("Fix Linux")).await;
+        harness.deliver(name("")).await;
+
+        let names: Vec<_> = harness
+            .take_events()
+            .into_iter()
+            .filter(|event| matches!(event, MobileEvent::SessionName { .. }))
+            .collect();
+        let said = ["", "Fix Linux", ""].map(|name| MobileEvent::SessionName {
+            machine_id: MACHINE.to_owned(),
+            session_id: SESSION.to_owned(),
+            name: name.to_owned(),
+        });
+        assert_eq!(names, said);
     });
 }
 

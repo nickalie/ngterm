@@ -1,9 +1,9 @@
 """Attaching a Mac that runs upstream agterm, not ngterm (`agterm-peer`, a Rust-only extension): `ngtermctl live tree
 HOST`, `live attach HOST ID` and what an attached session then shows, a remote window onto an agterm-server or a Mac
 app (`window.remote.open agterm:HOST`) and a page on its loopback, against loopback machines whose far side answers as
-agterm v0.45.0 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real `sshd`
-(`agterm_conformance.loopback_ssh`). The last section holds what the remote layer took from v0.43.0 to v0.45.0, each
-toward agterm's names: the new stream kinds, `--attach-pending` and the lead a reconnect takes back.
+agterm does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real `sshd`
+(`agterm_conformance.loopback_ssh`). The last section holds what the remote layer took from upstream since
+v0.43.0, each toward agterm's names.
 
 The module's viewer runs with the machines' ssh client first on its PATH. `studio` runs agterm alone; `both` runs agterm
 and an ngterm (another instance of the build, Live on), so a listing of both apps shows; `server` runs agterm-server;
@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlsplit
 
 import pytest
+from agterm_conformance import fake_agterm
 from agterm_conformance.agterm_mac import LISTING_HEADER, AgtermMac, AgtermWorld
 from agterm_conformance.loopback import serve
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids, sessions
@@ -40,7 +41,7 @@ pytestmark = [
 ]
 
 # `peer::missing_phrase(Agterm)`, the header of an agterm listing: what agterm lacks at every release
-MISSING = "the agent chat view, Kitty clipboard paste and renames made there are not available"
+MISSING = "the agent chat view and Kitty clipboard paste are not available"
 GONE = "ngterm: remote session is gone"
 # an agterm before v0.43.0, whose Mac app serves no remote window
 AGTERM_VERSION = "0.42.3"
@@ -133,10 +134,11 @@ def test_live_tree_lists_an_agterm_macs_sessions_under_a_header_naming_what_it_l
     assert fresh.calls("agtermctl")[-1]["argv"] == ["zmx", "tree", "--json"]
 
 
-@pytest.mark.parametrize("release", ["0.45.0", "0.43.0", AGTERM_VERSION])
+@pytest.mark.parametrize("release", ["0.47.2", "0.45.0", "0.43.0", AGTERM_VERSION])
 def test_live_tree_names_the_same_limits_for_every_agterm_release(vcli, fresh, release):
     """A listing reads no stream, so its header names only what agterm lacks at every release: never the page
-    companions that only an agterm before v0.44.0 does not hand over."""
+    companions that only an agterm before v0.44.0 does not hand over, nor the renames that only one before v0.47.0 does
+    not send."""
     fresh.release(release)
     build = fresh.add_session("build", cwd="/Users/me/repo")
     page = fresh.add_page("board", parent=build)
@@ -507,8 +509,8 @@ def remote_window(viewer):
     """Opens remote windows and closes them after the test."""
     opened = []
 
-    def open_window(host):
-        window = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=host))["id"]
+    def open_window(host, **args):
+        window = assert_ok(ssh_bound_request(viewer, "window.remote.open", host=host, **args))["id"]
         opened.append(window)
         return window
 
@@ -526,12 +528,15 @@ def test_an_agterm_servers_listing_says_headless(vcli, server):
 
 def test_a_remote_window_onto_an_agterm_server_mirrors_it_through_agtermctl_and_zmx(viewer, server, remote_window):
     server.remove_all()
-    build = server.add_session("build")
+    build = server.add_session("sh", manual_name="build")
+    unnamed = server.add_session("title on agterm", cwd="/Users/me/notes")
     daemon = build["panes"][0]["daemon"]
     window = remote_window("agterm:server")
     wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=CONNECT)
     tree = wait_until(lambda: build["id"] in session_ids(_window_tree(viewer, window)) and _window_tree(viewer, window))
     assert find_session(tree, build["id"])["name"] == "build"
+    # agterm sends no manual name for a session that nobody named, so the row takes its name from its directory here
+    assert find_session(tree, unnamed["id"])["name"] == "notes"
     asked = [call["argv"] for call in server.calls("agtermctl")]
     assert ["version", "--json"] in asked and ["catalog", "subscribe"] in asked, asked
     # upstream RemoteCatalogClient.swift: a viewer's opening hello says it shows page rows
@@ -552,6 +557,25 @@ def test_a_remote_window_onto_an_agterm_server_mirrors_it_through_agtermctl_and_
     assert server.session(build["id"])["name"] == "renamed-here"
 
 
+def test_a_page_companion_in_a_remote_window_onto_an_agterm_server_loads_through_agtermctl(
+    viewer, server, remote_window
+):
+    server.remove_all()
+    build = server.add_session("site")
+    page = server.add_page("board", parent=build)
+    window = remote_window("agterm:server")
+
+    def loaded():
+        row = find_session(_window_tree(viewer, window), page["id"])
+        pages = [(shown.get("state"), shown.get("title")) for shown in row.get("htmlOverlays", [])]
+        assert pages == [("loaded", server.page_title("board"))], pages
+        return row
+
+    assert wait_until(loaded, timeout=CONNECT).get("parent") == build["id"]
+    attach = ["session", "overlay", "page-attach", "--target", page["id"]]
+    assert any(call["argv"][:5] == attach for call in server.calls("agtermctl")), server.calls("agtermctl")
+
+
 def test_a_remote_window_onto_an_agterm_mac_app_is_refused_in_upstreams_words(viewer, fresh, remote_window):
     fresh.release(AGTERM_VERSION)
     window = remote_window("agterm:studio")
@@ -566,7 +590,7 @@ def test_a_remote_window_onto_an_agterm_mac_app_is_refused_in_upstreams_words(vi
 
 @pytest.mark.since("0.43.0")
 def test_a_remote_window_onto_an_agterm_mac_app_mirrors_its_window(viewer, fresh, remote_window):
-    build = fresh.add_session("on-the-mac")
+    build = fresh.add_session("sh", manual_name="on-the-mac")
     window = remote_window("agterm:studio")
     wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=CONNECT)
     tree = wait_until(lambda: build["id"] in session_ids(_window_tree(viewer, window)) and _window_tree(viewer, window))
@@ -648,14 +672,7 @@ def test_an_agterm_servers_loopback_page_loads_through_a_forward_of_the_viewers_
         server.remove_all()
 
 
-# -- an agterm v0.45.0 origin: what the remote layer ported from v0.43.0 to v0.45.0, toward agterm's names
-
-# the kinds this build and agterm v0.45.0 both speak that v0.42.3 did not (`PresentationHub.supportedKinds`): v0.43.0's,
-# then v0.44.0's `companions`
-NEW_KINDS = [
-    "message", "mail", "link.snapshot", "page.files", "page.expand", "status.clear", "restart.respawn",
-    "presenter.vacant", "lead.report", "offer.id", "ended", "companions",
-]
+# -- what the remote layer ported from upstream since v0.43.0, toward agterm's names
 
 
 def _stream(fresh, vcli, name):
@@ -672,7 +689,7 @@ def _stream(fresh, vcli, name):
 def test_the_viewers_hello_lists_the_kinds_agterm_added_since_v0_42_3(viewer, vcli, fresh):
     _, build, _ = _stream(fresh, vcli, "kinds")
     kinds = fresh.received(build["id"])[0]["hello"]["kinds"]
-    assert set(NEW_KINDS) <= set(kinds), kinds
+    assert set(fake_agterm.KINDS_SINCE) <= set(kinds), kinds
 
 
 @pytest.mark.since("0.43.0")
@@ -686,20 +703,12 @@ def test_the_viewer_reports_the_agterm_pane_it_leads(viewer, vcli, fresh):
     )
 
 
-@pytest.fixture
-def view_taker(fresh):
-    """The Mac on a release that takes what its viewers show."""
-    fresh.update(lambda state: state.update(laterKinds=["view.report"]))
-    yield fresh
-    fresh.update(lambda state: state.pop("laterKinds"))
-
-
 @pytest.mark.since("0.46.1")
-def test_the_viewer_reports_that_its_machine_is_in_use(viewer, vcli, view_taker):
-    _, build, pane = _stream(view_taker, vcli, "used")
+def test_the_viewer_reports_that_its_machine_is_in_use(viewer, vcli, fresh):
+    _, build, pane = _stream(fresh, vcli, "used")
 
     def views():
-        return [f["view"] for f in view_taker.received(build["id"]) if f["kind"] == "view.report"]
+        return [f["view"] for f in fresh.received(build["id"]) if f["kind"] == "view.report"]
 
     # a headless Linux instance has no system bus, thus no logind that tells of a lock or an idle time, and the machine
     # reads as in use; the report repeats while it is
@@ -750,8 +759,34 @@ def test_a_page_companion_agterm_opens_later_attaches_under_the_row_and_loads(vi
     """`companions` (#1044) with a page member: the row asks agterm for one attachment of the page (`session overlay
     page-attach`, `ControlServer+FollowCompanions.swift` `followPage`), shows it under itself and loads its file over
     the `page-serve` channel the handover's token claims."""
+    fresh.release("0.45.0")
     local, build, _ = _stream(fresh, vcli, "paged")
     page = fresh.add_page("board", parent=build)
+    row, asked = _page_member(viewer, fresh, build, page)
+    assert (row.get("parent"), row["remoteHost"]) == (local, "studio"), row
+    # an agterm before v0.46.0 refuses `--accept-files`, and the same line runs once more without it (#1144)
+    plain = ["session", "overlay", "page-attach", "--target", page["id"], "--json"]
+    assert [sorted(argv) for argv in asked] == [sorted([*plain, "--accept-files"]), sorted(plain)], asked
+
+
+@pytest.mark.since("0.46.0")
+def test_a_page_companion_that_takes_dropped_files_attaches_from_an_agterm_that_hands_it_over(viewer, vcli, fresh):
+    """Upstream's #1144: the viewer says that it shows a page that takes dropped files, and agterm hands one over."""
+    local, build, _ = _stream(fresh, vcli, "dropped-files")
+    page = fresh.add_page("drop", parent=build, accept_files=True)
+    row, asked = _page_member(viewer, fresh, build, page)
+    assert (row.get("parent"), row["htmlOverlays"][0].get("acceptFiles")) == (local, True), row
+    assert len(asked) == 1 and "--accept-files" in asked[0], asked
+
+
+test_a_page_companion_that_takes_dropped_files_attaches_below_the_level = ported_ahead(
+    test_a_page_companion_that_takes_dropped_files_attaches_from_an_agterm_that_hands_it_over
+)
+
+
+def _page_member(viewer, fresh, build, page):
+    """The row of `page` once agterm says that it is a member of `build` and its file loaded, and the attach lines."""
+    before = len(fresh.calls("agtermctl"))
     fresh.push(build["id"], "companions", companions={"members": [{"id": page["id"], "kind": "page"}]})
 
     def loaded(tree):
@@ -760,19 +795,15 @@ def test_a_page_companion_agterm_opens_later_attaches_under_the_row_and_loads(vi
         # WebKit can report the end of the load before the title
         return row if shown and shown[0].get("state") == "loaded" and shown[0].get("title") else None
 
-    loaded.__qualname__ = f"the page companion {page['id']} loaded with a title under {local}"
+    loaded.__qualname__ = f"the page companion {page['id']} loaded with a title"
     row = loaded(viewer.wait_tree(loaded, timeout=CONNECT))
-    assert (row.get("parent"), row["remoteHost"]) == (local, "studio"), row
     (shown,) = row["htmlOverlays"]
-    assert shown.get("title") == fresh.page_title("board"), shown
+    assert shown.get("title") == fresh.page_title(page["name"]), shown
     assert shown.get("replica") is True, shown
-    asked = [call["argv"] for call in fresh.calls("agtermctl") if call["argv"][1:3] == ["overlay", "page-attach"]]
-    # an agterm before v0.46.0 refuses `--accept-files`, and the same line runs once more without it (#1144)
-    plain = ["session", "overlay", "page-attach", "--target", page["id"], "--json"]
-    assert [sorted(argv) for argv in asked] == [sorted([*plain, "--accept-files"]), sorted(plain)], asked
-    served = [call["argv"] for call in fresh.calls("agtermctl") if call["argv"][1:3] == ["overlay", "page-serve"]]
-    assert len(served) == 1, served
+    ran = [call["argv"] for call in fresh.calls("agtermctl")[before:]]
+    assert len([argv for argv in ran if argv[1:3] == ["overlay", "page-serve"]]) == 1, ran
     assert fresh.state()["pageOffers"] == {}, "the viewer claimed the token it was handed"
+    return row, [argv for argv in ran if argv[1:3] == ["overlay", "page-attach"]]
 
 
 @pytest.mark.since("0.44.1")
@@ -833,21 +864,100 @@ def test_a_reconnect_takes_back_the_agterm_lead_it_lost_with_its_link(viewer, vc
 @pytest.mark.since("0.47.0")
 @pytest.mark.covers("session.rename")
 def test_a_rename_agterm_does_not_answer_is_not_confirmed_and_changes_nothing(viewer, vcli, fresh):
-    fresh.update(lambda state: state.update(laterKinds=["name"]))
-    try:
-        local, build, _ = _stream(fresh, vcli, "unanswered")
-        viewer.wait_tree(lambda tree: find_session(tree, local)["presentation"]["mode"] == "presenter", timeout=30)
-        refused = ssh_bound_request(viewer, "session.rename", local, name="asked")
-        assert_error(refused, "the origin did not confirm the rename")
-        assert fresh.wait_received(build["id"], "rename")["rename"]["name"] == "asked"
-        assert find_session(viewer.tree(), local)["name"] == "unanswered"
+    fresh.mute()
+    local, build, _ = _stream(fresh, vcli, "unanswered")
+    _wait_presenter(viewer, local)
+    refused = ssh_bound_request(viewer, "session.rename", local, name="asked")
+    assert_error(refused, "the origin did not confirm the rename")
+    assert fresh.wait_received(build["id"], "rename")["rename"]["name"] == "asked"
+    assert find_session(viewer.tree(), local)["name"] == "unanswered"
 
-        fresh.push(build["id"], "name", name="named on agterm")
-        viewer.wait_tree(lambda tree: find_session(tree, local)["name"] == "named on agterm")
-    finally:
-        fresh.update(lambda state: state.pop("laterKinds"))
+    fresh.push(build["id"], "name", name="named on agterm")
+    viewer.wait_tree(lambda tree: find_session(tree, local)["name"] == "named on agterm")
 
 
 test_a_rename_agterm_does_not_answer_is_not_confirmed_below_the_level = ported_ahead(
     test_a_rename_agterm_does_not_answer_is_not_confirmed_and_changes_nothing
 )
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("session.rename")
+def test_a_rename_of_an_agterm_row_renames_the_session_there_and_a_rename_there_shows_here(viewer, vcli, fresh):
+    """Upstream's #1167: a rename goes to the origin, which confirms it, and a name set there reaches the row."""
+    local, build, _ = _stream(fresh, vcli, "renamed")
+    _wait_presenter(viewer, local)
+    assert_ok(ssh_bound_request(viewer, "session.rename", local, name="named here"))
+    assert fresh.session(build["id"])["customName"] == "named here"
+    assert find_session(viewer.tree(), local)["name"] == "named here"
+
+    fresh.push(build["id"], "name", name="named there")
+    viewer.wait_tree(lambda tree: find_session(tree, local)["name"] == "named there")
+
+
+test_a_rename_of_an_agterm_row_renames_the_session_there_below_the_level = ported_ahead(
+    test_a_rename_of_an_agterm_row_renames_the_session_there_and_a_rename_there_shows_here
+)
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("session.rename")
+def test_a_rename_of_a_row_of_an_agterm_before_v0_47_0_stays_here(viewer, vcli, fresh):
+    fresh.release("0.46.1")
+    local, build, _ = _stream(fresh, vcli, "older")
+    _wait_presenter(viewer, local)
+    assert_ok(viewer.request("session.rename", local, name="named here"))
+    assert find_session(viewer.tree(), local)["name"] == "named here"
+    assert "rename" not in [frame["kind"] for frame in fresh.received(build["id"])]
+    assert "customName" not in fresh.session(build["id"])
+
+
+test_a_rename_of_a_row_of_an_agterm_before_v0_47_0_stays_here_below_the_level = ported_ahead(
+    test_a_rename_of_a_row_of_an_agterm_before_v0_47_0_stays_here
+)
+
+
+@pytest.mark.since("0.46.0")
+def test_the_progress_of_an_agterm_pane_shows_on_its_row(viewer, vcli, fresh):
+    """`progress` (`PresentationProgress`): the row shows the bar that agterm says its pane shows, until its end."""
+    local, build, pane = _stream(fresh, vcli, "progressing")
+    fresh.push(build["id"], "progress", progress={"pane": pane, "state": "set", "percent": 42, "remaining": 60})
+    shown = [{"pane": "left", "state": "set", "percent": 42}]
+    viewer.wait_tree(lambda tree: find_session(tree, local).get("progress") == shown)
+    fresh.push(build["id"], "progress", progress={"pane": pane, "remaining": 0})
+    viewer.wait_tree(lambda tree: "progress" not in find_session(tree, local))
+
+
+test_the_progress_of_an_agterm_pane_shows_on_its_row_below_the_level = ported_ahead(
+    test_the_progress_of_an_agterm_pane_shows_on_its_row
+)
+
+
+def _wait_presenter(viewer, local):
+    viewer.wait_tree(lambda tree: find_session(tree, local)["presentation"]["mode"] == "presenter", timeout=30)
+
+
+@pytest.mark.since("0.43.0")
+@pytest.mark.covers("window.remote.open")
+@pytest.mark.parametrize("release", ["0.47.2", "0.43.0"])
+def test_an_agterm_mac_with_several_windows_lists_them_and_the_one_named_opens(viewer, fresh, remote_window, release):
+    """Upstream's #1018 toward an agterm app: the refusal names each window that its `window list` gives, and
+    `originWindow` then shows the sessions of the window it names alone."""
+    fresh.release(release)
+    first = fresh.state()["window"]
+    notes = fresh.add_window("notes")
+    elsewhere, shown = fresh.add_session("elsewhere"), fresh.add_session("shown", window=notes)
+    refused = ssh_bound_request(viewer, "window.remote.open", host="agterm:studio")
+    assert_error(
+        refused,
+        f"agterm:studio has 2 open windows; name one with --origin-window: "
+        f"{first['id'][:8].lower()} {first['name']}, {notes['id'][:8].lower()} notes",
+    )
+    window = remote_window("agterm:studio", originWindow=notes["id"][:8].lower())
+    wait_until(lambda: _remote(viewer, window).get("state") == "connected", timeout=CONNECT)
+
+    def listed():
+        return session_ids(_window_tree(viewer, window))
+
+    wait_until(lambda: shown["id"] in listed(), timeout=CONNECT)
+    assert elsewhere["id"] not in listed()
