@@ -3,8 +3,10 @@ import NgtermCoreBindings
 /// The rows of `sessions` (a list on `machineId`, each parent before its companions) that show for `query` with the
 /// `collapsed` sessions closed, in the list's order (crates/ngterm-mobile, session_list.rs's `shown_sessions`): every
 /// word of the query in a session's name, directory, context or status, a match keeping its parents; a collapsed
-/// session hides its companions unless a match among them holds it open. With `recentSinceMs`, only the sessions that
-/// are busy, wait for the user or changed their status since that time (milliseconds since the epoch) match.
+/// session hides its companions unless a match among them holds it open.
+///
+/// With `recentSinceMs`, only the sessions that are busy, wait for the user or changed their status since that time
+/// (milliseconds since the epoch) match.
 public func shownSessions(
     machineId: String,
     sessions: [ListedSession],
