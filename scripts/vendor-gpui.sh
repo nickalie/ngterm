@@ -13,7 +13,7 @@
 #                  drop after a key press reaches its target (0009); the families of a `FontFallbacks` that the app
 #                  adds itself, so that the text system knows the ones of the user (0010); the fallback fonts that come
 #                  before the primary one, and whether a font has a character itself, for a first family without
-#                  letters (0012)
+#                  letters (0012); the painted shadows of a frame, for tests (0014)
 #   gpui-pre-wgpu  the renderer's side of external surfaces (dmabufs imported through wgpu-hal Vulkan, acquired from
 #                  the foreign queue family and copied on the GPU into a texture of its own; CPU pixels uploaded by
 #                  damaged rectangles) and the Vulkan device opened with VK_EXT_image_drm_format_modifier and
