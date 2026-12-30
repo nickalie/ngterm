@@ -1228,9 +1228,7 @@ fn listed<T: Transport>(
 ) -> Vec<RemoteSession> {
     let mut tree = with_skipped_app(state, machine_id, tree);
     let current = state.is_current(machine_id, &link.connection);
-    let answer = |tree: &ControlRemoteTree| {
-        catalogs::rows(state, machine_id, Some(tree)).unwrap_or_else(|| sessions::listed_sessions(tree))
-    };
+    let answer = |tree: &ControlRemoteTree| catalogs::rows(state, machine_id, Some(tree)).unwrap_or_default();
     {
         let mut listings = state.listings.borrow_mut();
         let ended = listings

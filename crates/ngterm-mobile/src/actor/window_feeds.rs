@@ -1,10 +1,10 @@
 //! The desktops' all-windows catalog streams on the actor ([`crate::catalog::windows`]), followed only while the app asks
-//! for it. A desktop that serves no windows keeps its plain listing, and the app hears nothing of it.
+//! for it. A desktop that serves no windows keeps its plain listing, and the app hears only that it times no status.
 //!
-//! The user can update, downgrade or restart the desktop under a live connection. Thus each stream asks `version` first,
-//! and its answer replaces [`Follow::served`], the only thing kept of the desktop. A refusal empties it and ends the
-//! task. The next listing or connection asks again (upstream's `HostSessions.loadServed`), also a stream that waits for
-//! its next try.
+//! The user can update, downgrade or restart the desktop under a live connection. Thus each stream asks `version`
+//! first, and its answer replaces [`Follow::feed`] and [`Follow::holds_questions`], the only things kept of the
+//! desktop. A refusal empties the feed and ends the task. The next listing or connection asks again (upstream's
+//! `HostSessions.loadServed`), also a stream that waits for its next try.
 
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -36,16 +36,13 @@ pub(super) struct Feeds {
 #[derive(Default)]
 struct Follow {
     /// `None` leaves the machine to its plain listing.
-    served: Option<Served>,
+    feed: Option<WindowFeed>,
+    /// Whether the desktop holds its agents' questions for the phones and times its statuses; `None` before it answers
+    /// `version`.
+    holds_questions: Option<bool>,
     task: Option<AbortHandle>,
     /// Ends the task's wait for its next try.
     hurry: Rc<Notify>,
-}
-
-/// What a desktop that serves its windows gives.
-struct Served {
-    feed: WindowFeed,
-    holds_questions: bool,
 }
 
 impl Follow {
@@ -149,11 +146,13 @@ pub(super) fn clear<T: Transport>(state: &State<T>) {
 
 /// Whether the desktop `machine_id` holds questions for the phones.
 pub(super) fn holds_questions<T: Transport>(state: &State<T>, machine_id: &str) -> bool {
-    let feeds = state.windows.borrow();
-    let follow = feeds.follows.get(machine_id);
-    follow
-        .and_then(|follow| follow.served.as_ref())
-        .is_some_and(|served| served.holds_questions)
+    times_statuses(state, machine_id) == Some(true)
+}
+
+/// Whether the desktop `machine_id` says when its statuses changed, which came with the held questions; `None` while the
+/// app does not know.
+pub(super) fn times_statuses<T: Transport>(state: &State<T>, machine_id: &str) -> Option<bool> {
+    state.windows.borrow().follows.get(machine_id)?.holds_questions
 }
 
 /// What `read` finds in the feed of `machine_id`.
@@ -162,15 +161,15 @@ pub(super) fn read<T: Transport, R>(
     machine_id: &str,
     read: impl FnOnce(&WindowFeed) -> Option<R>,
 ) -> Option<R> {
-    read(&state.windows.borrow().follows.get(machine_id)?.served.as_ref()?.feed)
+    read(state.windows.borrow().follows.get(machine_id)?.feed.as_ref()?)
 }
 
 /// Applies a plain command's own change to the feed of `machine_id`; the stream brings the same change later.
 pub(super) fn change<T: Transport>(state: &State<T>, machine_id: &str, change: impl FnOnce(&mut WindowFeed)) {
     if let Some(follow) = state.windows.borrow_mut().follows.get_mut(machine_id)
-        && let Some(served) = &mut follow.served
+        && let Some(feed) = &mut follow.feed
     {
-        change(&mut served.feed);
+        change(feed);
     }
 }
 
@@ -193,8 +192,7 @@ pub(super) fn rows<T: Transport>(
     tree: Option<&ControlRemoteTree>,
 ) -> Option<Vec<RemoteSession>> {
     let feeds = state.windows.borrow();
-    let served = feeds.follows.get(machine_id)?.served.as_ref()?;
-    let feed = &served.feed;
+    let feed = feeds.follows.get(machine_id)?.feed.as_ref()?;
     if feed.windows().is_empty() && *feed.state() != CatalogState::Connected {
         return None;
     }
@@ -221,7 +219,6 @@ pub(super) fn rows<T: Transport>(
             window_id: Some(id.clone()),
             window_name: window.name.clone(),
             stale: !connected,
-            status_timed: served.holds_questions,
             ..row
         }));
     }
@@ -256,7 +253,7 @@ fn with_feed<T: Transport>(state: &State<T>, machine_id: &str, act: impl FnOnce(
     let changed = {
         let mut feeds = state.windows.borrow_mut();
         let follow = feeds.follows.get_mut(machine_id);
-        let Some(Served { feed, .. }) = follow.and_then(|follow| follow.served.as_mut()) else {
+        let Some(feed) = follow.and_then(|follow| follow.feed.as_mut()) else {
             return false;
         };
         let before = feed.state().clone();
@@ -278,18 +275,21 @@ fn with_feed<T: Transport>(state: &State<T>, machine_id: &str, act: impl FnOnce(
 
 /// The desktop does not serve this app: the plain listing takes the place of what it served.
 fn refuse<T: Transport>(state: &State<T>, machine_id: &str, reason: String) {
-    let served = {
+    let (served, untimed) = {
         let mut feeds = state.windows.borrow_mut();
-        feeds
-            .follows
-            .get_mut(machine_id)
-            .and_then(|follow| follow.served.take())
+        let Some(follow) = feeds.follows.get_mut(machine_id) else {
+            return;
+        };
+        let told = follow.holds_questions.replace(false);
+        (follow.feed.take().is_some(), told != Some(false))
     };
-    if served.is_some() {
+    if served {
         state.emit(MobileEvent::Catalog {
             machine_id: machine_id.to_owned(),
             state: CatalogState::Refused { reason },
         });
+    }
+    if served || untimed {
         catalogs::report(state, machine_id);
     }
 }
@@ -364,11 +364,8 @@ async fn serves<T: Transport>(
         return Ok(false);
     }
     if let Some(follow) = state.windows.borrow_mut().follows.get_mut(machine_id) {
-        let served = follow.served.get_or_insert_with(|| Served {
-            feed: WindowFeed::new(host),
-            holds_questions: false,
-        });
-        served.holds_questions = versions.is_some_and(|versions| versions.status_since == Some(true));
+        follow.feed.get_or_insert_with(|| WindowFeed::new(host));
+        follow.holds_questions = Some(versions.is_some_and(|versions| versions.status_since == Some(true)));
     }
     Ok(true)
 }

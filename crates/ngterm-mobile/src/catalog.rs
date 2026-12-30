@@ -502,7 +502,7 @@ fn row(session: &CatalogSession, workspace: &CatalogWorkspace, tree: Option<&Con
         window_id: listed.map(|listed| listed.window_id.clone()),
         status_blink: None,
         status_since_ms: None,
-        status_timed: false,
+        status_timed: None,
         question: None,
         stale: false,
     }

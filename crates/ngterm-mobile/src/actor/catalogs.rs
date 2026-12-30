@@ -44,8 +44,9 @@ pub(super) struct Follow {
     pub(super) moved: Rc<Notify>,
     /// The layouts of the attached sessions, by session id ([`shown_layout`]).
     layouts: HashMap<String, Layouts>,
-    /// Whether the machine holds its agents' questions for the phones.
-    holds_questions: bool,
+    /// Whether the machine holds its agents' questions for the phones and times its statuses; `None` before it answers
+    /// `version`.
+    holds_questions: Option<bool>,
 }
 
 /// An attached session's layout as its stream reported it, and as the app was told it.
@@ -80,7 +81,7 @@ pub(super) fn listed<T: Transport>(state: &Rc<State<T>>, machine_id: &str, host:
             task: None,
             moved: Rc::default(),
             layouts: HashMap::new(),
-            holds_questions: false,
+            holds_questions: None,
         },
     );
     emit_state(state, machine_id);
@@ -140,10 +141,33 @@ pub(super) fn forget<T: Transport>(state: &State<T>, machine_id: &str) {
     }
 }
 
+/// The sessions of `machine_id` as the app shows them: its catalog's rows, or without a catalog to list from, those of
+/// `tree` as they are; `None` when it has neither.
+pub(super) fn rows<T: Transport>(
+    state: &State<T>,
+    machine_id: &str,
+    tree: Option<&ControlRemoteTree>,
+) -> Option<Vec<RemoteSession>> {
+    let mut rows = catalog_rows(state, machine_id, tree).or_else(|| tree.map(sessions::listed_sessions))?;
+    let served = state
+        .catalogs
+        .borrow()
+        .get(machine_id)
+        .map(|follow| follow.holds_questions);
+    let timed = served.unwrap_or_else(|| window_feeds::times_statuses(state, machine_id));
+    let own = rows
+        .iter_mut()
+        .filter(|row| row.peer == Some(RemotePeer::Ngterm.into()));
+    for row in own {
+        row.status_timed = timed;
+    }
+    Some(rows)
+}
+
 /// The rows of `machine_id`'s catalog, with what `tree` adds, then the sessions `tree` lists that a plain command made
 /// there and the catalog does not hold yet, then the sessions `tree` lists of the machine's other app; `None` while it
 /// has no catalog to list from.
-pub(super) fn rows<T: Transport>(
+fn catalog_rows<T: Transport>(
     state: &State<T>,
     machine_id: &str,
     tree: Option<&ControlRemoteTree>,
@@ -159,7 +183,6 @@ pub(super) fn rows<T: Transport>(
     let connected = *mirror.state() == CatalogState::Connected;
     for row in &mut rows {
         row.stale = !connected;
-        row.status_timed = follow.holds_questions;
     }
     let (own, other): (Vec<_>, Vec<_>) = tree
         .map(sessions::listed_sessions)
@@ -185,9 +208,7 @@ pub(super) fn report<T: Transport>(state: &State<T>, machine_id: &str) {
         let listings = state.listings.borrow();
         let tree = listings.get(machine_id).and_then(|kept| kept.tree.as_ref());
         let hint = tree.and_then(not_live::hint);
-        rows(state, machine_id, tree)
-            .or_else(|| tree.map(sessions::listed_sessions))
-            .map(|rows| (rows, hint))
+        rows(state, machine_id, tree).map(|rows| (rows, hint))
     };
     if let Some((sessions, hint)) = listed {
         state.emit(MobileEvent::Tree {
@@ -325,7 +346,7 @@ async fn probe<T: Transport>(
         && let Some(follow) = state.catalogs.borrow_mut().get_mut(machine_id)
     {
         follow.holds_questions =
-            refusal.is_none() && versions.is_some_and(|versions| versions.status_since == Some(true));
+            Some(refusal.is_none() && versions.is_some_and(|versions| versions.status_since == Some(true)));
     }
     Ok(refusal)
 }
@@ -502,7 +523,9 @@ pub(super) fn position<T: Transport>(state: &State<T>, machine_id: &str) -> Opti
 /// Whether `machine_id`, a headless machine, holds its agents' questions for the phones.
 pub(super) fn holds_questions<T: Transport>(state: &State<T>, machine_id: &str) -> bool {
     let catalogs = state.catalogs.borrow();
-    catalogs.get(machine_id).is_some_and(|follow| follow.holds_questions)
+    catalogs
+        .get(machine_id)
+        .is_some_and(|follow| follow.holds_questions == Some(true))
 }
 
 /// The question `id` that `pane_id` holds, in `machine_id`'s catalog.

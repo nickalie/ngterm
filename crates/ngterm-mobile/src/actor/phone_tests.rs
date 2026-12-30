@@ -219,13 +219,16 @@ fn the_rows_say_whether_the_machine_times_its_statuses_also_when_no_session_had_
                 let rows = reported(actor).0;
                 rows.iter().map(|row| row.status_timed).collect::<Vec<_>>()
             };
-            assert_eq!(timed(&actor), [false], "a plain listing has no times");
+            assert_eq!(timed(&actor), [None], "nobody asked the machine yet");
 
             actor.post(Command::FollowWindows(true));
             let peer = stream(&actor).await;
-            serve(&peer, vec![(TWO, Vec::new()), (ONE, vec![terminal(1, "main", None)])]).await;
-
-            assert_eq!(timed(&actor), [says == Some(true)]);
+            serve(&peer, vec![(TWO, Vec::new())]).await;
+            assert_eq!(timed(&actor), [Some(says == Some(true))], "a window still to come too");
+            windowed(&peer, ONE, hello()).await;
+            let one = snapshot(1, vec![workspace(9, "work", vec![terminal(1, "main", None)])]);
+            windowed(&peer, ONE, CatalogFrame::Snapshot(one)).await;
+            assert_eq!(timed(&actor), [Some(says == Some(true))]);
         });
         local(async {
             let actor = machine(
@@ -240,14 +243,29 @@ fn the_rows_say_whether_the_machine_times_its_statuses_also_when_no_session_had_
             let rows = reported(&actor).0;
             assert_eq!(
                 rows.iter().map(|row| row.status_timed).collect::<Vec<_>>(),
-                [says == Some(true)]
+                [Some(says == Some(true))]
             );
         });
     }
 }
 
 #[test]
-fn a_desktop_that_serves_no_windows_keeps_its_listing_and_the_app_hears_nothing() {
+fn a_machine_that_does_not_answer_is_not_said_to_keep_no_times() {
+    for headless in [true, false] {
+        local(async {
+            let silent = Script::failing(1, "not running");
+            let actor = machine(listing(headless, &[listed(1, "main", ONE)]), silent).await;
+            actor.post(Command::FollowWindows(true));
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            actor.list().await;
+            let rows = reported(&actor).0;
+            assert_eq!(rows.iter().map(|row| row.status_timed).collect::<Vec<_>>(), [None]);
+        });
+    }
+}
+
+#[test]
+fn a_desktop_that_serves_no_windows_keeps_its_listing_and_the_app_hears_only_that_it_keeps_no_times() {
     for windows in [None, Some(false)] {
         local(async {
             let sessions = [listed(1, "main", ONE)];
@@ -256,7 +274,10 @@ fn a_desktop_that_serves_no_windows_keeps_its_listing_and_the_app_hears_nothing(
             actor.post(Command::FollowWindows(true));
             assert!(opened(&actor).await.is_empty());
             tokio::time::sleep(Duration::from_secs(120)).await;
-            assert_eq!(reported(&actor), (Vec::new(), Vec::new()));
+            let (rows, states) = reported(&actor);
+            assert_eq!(places(&rows), [("main", "listed", false)]);
+            assert_eq!(rows[0].status_timed, Some(false));
+            assert!(states.is_empty(), "{states:?}");
             actor.list().await;
             assert_eq!(places(&reported(&actor).0), [("main", "listed", false)]);
         });
