@@ -36,7 +36,7 @@
 # it with the conformance suite's headless origins and checks the floor on both together (linux.yml's
 # conformance-report-cov). Every test runs even when one fails. Needs cargo-llvm-cov, the
 # toolchain's llvm-tools and Python 3.11+ ($PYTHON when set, else the first of python3, python, python3.13,
-# python3.12, python3.11 that can import tomllib; checked before the build).
+# python3.12, python3.11 that can import tomllib), all checked before the build.
 #
 # Usage: scripts/test-mobile-e2e.sh [--profile debug|release] [--coverage DIR]   (default: debug)
 #   The scratch directory holds the private control sockets, so its path must leave them inside the 103 bytes every
@@ -44,11 +44,14 @@
 #   /tmp. MOBILE_E2E_WORK_ROOT overrides where it is made; one too long is refused before the build.
 # Exit 0: passed (or skipped); 1: a test failed (with --coverage, its report is still written) or bad arguments; 2 with
 # --coverage: no report could be made (no profile, a stage that is not the instrumented build, a process of the run
-# that would not end) or the instrumented build failed; any other: a plain run's build or stage failed, with that command's status.
+# that would not end), a tool is missing or the instrumented build failed; any other: a plain run's build or stage
+# failed, with that command's status.
 set -euo pipefail
 
 # shellcheck source=lib/native.sh
 source "$(dirname "$0")/lib/native.sh"
+# shellcheck source=lib/llvm-cov-env.sh
+source "$(dirname "$0")/lib/llvm-cov-env.sh"
 
 usage() { die "usage: scripts/test-mobile-e2e.sh [--profile debug|release] [--coverage DIR]"; }
 
@@ -116,12 +119,13 @@ PROFILES=""
 # -C instrument-coverage and cfg(coverage); the report finds the toolchain's llvm-tools through it)
 instrumented() (
   export CARGO_TARGET_DIR="$COV_TARGET"
-  eval "$(cargo llvm-cov show-env --sh)"
+  eval "$coverage_env"
   "$@"
 )
 if [[ -n "$COVERAGE" ]]; then
   BUILT="$COV_TARGET/$PROFILE"
   PROFILES="$COV_TARGET/headless-e2e"
+  coverage_env="$(CARGO_TARGET_DIR="$COV_TARGET" llvm_cov_env "mobile e2e")"
   if ! instrumented cargo build "${release[@]}" -p ngterm-headless -p ngterm-ctl -p ngterm-session; then
     echo "mobile e2e: the instrumented build failed" >&2
     exit 2

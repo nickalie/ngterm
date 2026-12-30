@@ -2463,7 +2463,9 @@ the `LIBGHOSTTY_VT_*` pins or their patches, `scripts/gen-ghostty-vt-bindings.sh
   only the cases its name matches, so their code reads as uncovered.
   The report needs Python 3.11+ (for `tomllib`): `$PYTHON` when set, else the first of `python3`, `python`,
   `python3.13`, `python3.12` and `python3.11` that can import it; the script checks this before the build and exits 2
-  when `$PYTHON` cannot import it or no candidate can.
+  when `$PYTHON` cannot import it or no candidate can. It also exits 2 before the build when cargo-llvm-cov
+  (`cargo install cargo-llvm-cov`) or the toolchain's `llvm-tools` component (`rustup component add llvm-tools`) is
+  missing.
   `check_coverage.py` holds the summary against `scripts/unit-coverage-floor-linux.txt` (`crate lines functions
   regions`, the same 0.5 pt tolerance; floors only rise, toward 90 per crate). The gate is CI's job (linux.yml's
   `unit-coverage`, about an hour); locally, run it to see what a crate's tests leave uncovered while writing them, or

@@ -1,6 +1,7 @@
 """scripts/unit-coverage.sh, the unit-test coverage gate's runner: its crate selection per host, the Python it picks,
-where its test arguments go and its exit codes. Each case runs the real script over a copy of the scripts and pins,
-with stand-in cargo, uname and Python on PATH; nothing is built and no coverage profile is read."""
+the coverage tools it needs, where its test arguments go and its exit codes. Each case runs the real script over a copy
+of the scripts and pins, with stand-in cargo, rustc, uname and Python on PATH; nothing is built and no coverage profile
+is read."""
 
 import json
 import os
@@ -17,10 +18,19 @@ SCRIPT = "scripts/unit-coverage.sh"
 CARGO = '''
 import json, os, sys
 args = sys.argv[1:]
+HAS_LLVM_COV = os.path.exists(os.path.join(os.path.dirname(sys.argv[0]), "cargo-llvm-cov"))
 with open(os.environ["TOOL_LOG"], "a") as log:
     log.write(json.dumps(["cargo", *args]) + "\\n")
-if args[0] == "metadata":
+if args == ["--list"]:
+    print("Installed Commands:\\n    build")
+    if HAS_LLVM_COV:
+        print("    llvm-cov")
+elif args[0] == "metadata":
     print(json.dumps({"target_directory": os.environ["TEST_TARGET"]}))
+elif args[:2] == ["llvm-cov", "show-env"] and not HAS_LLVM_COV:
+    sys.exit("error: no such command: `llvm-cov`")
+elif args[:2] == ["llvm-cov", "show-env"] and "SHOW_ENV_ERROR" in os.environ:
+    sys.exit(os.environ["SHOW_ENV_ERROR"])
 elif args[:2] == ["llvm-cov", "show-env"]:
     pass
 elif "--no-run" in args:
@@ -48,7 +58,7 @@ class Checkout:
 
     def __init__(self, root: Path) -> None:
         self.root = root
-        for name in (SCRIPT, "scripts/lib/native.sh", "build/pins.env"):
+        for name in (SCRIPT, "scripts/lib/native.sh", "scripts/lib/llvm-cov-env.sh", "build/pins.env"):
             destination = root / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / name, destination)
@@ -60,7 +70,7 @@ class Checkout:
         self.env = {
             key: value
             for key, value in os.environ.items()
-            if not key.startswith(("NGTERM_", "AGTERM_")) and key != "PYTHON"
+            if not key.startswith(("NGTERM_", "AGTERM_")) and key not in ("PYTHON", "LLVM_COV", "LLVM_PROFDATA")
         }
         self.env.update(
             PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
@@ -70,6 +80,13 @@ class Checkout:
         )
         self.tool("uname", 'printf "%s\\n" "$TEST_OS"\n', shell=True)
         self.tool("cargo", CARGO)
+        self.tool("cargo-llvm-cov", "exit 1\n", shell=True)
+        toolchain = root / "toolchain/lib/rustlib/host"
+        self.llvm_tools = toolchain / "bin"
+        self.llvm_tools.mkdir(parents=True)
+        for name in ("llvm-cov", "llvm-profdata"):
+            self.tool(name, "exit 1\n", shell=True).rename(self.llvm_tools / name)
+        self.tool("rustc", f'printf "%s\\n" "{toolchain}/lib"\n', shell=True)
         for name in ("python3", "python", "python3.13", "python3.12", "python3.11"):
             self.tool(name, PYTHON)
 
@@ -169,6 +186,48 @@ def test_no_python_with_tomllib_fails_before_cargo(checkout: Checkout) -> None:
     assert result.stdout == ""
     assert result.stderr == "unit-coverage: Python 3.11+ with tomllib is required (set PYTHON)\n"
     assert checkout.calls("cargo") == []
+
+
+def assert_stopped_before_the_build(checkout: Checkout, *args: str, **env: str) -> str:
+    """Runs the script over an earlier run's profile, which must stay, and returns its stderr."""
+    profile = checkout.root / "target/llvm-cov-target/earlier.profraw"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("an earlier run's")
+    result = checkout.run(*args, **env)
+    assert result.returncode == 2, result.stderr
+    assert result.stdout == ""
+    assert not any(call[0] == "test" for call in checkout.calls("cargo"))
+    assert profile.exists()
+    return result.stderr
+
+
+def test_without_cargo_llvm_cov_the_script_stops_before_the_build(checkout: Checkout) -> None:
+    (checkout.bin / "cargo-llvm-cov").unlink()
+    assert assert_stopped_before_the_build(checkout) == (
+        "unit-coverage: cargo-llvm-cov is missing (cargo install cargo-llvm-cov)\n"
+    )
+
+
+@pytest.mark.parametrize("tool", ["llvm-cov", "llvm-profdata"])
+def test_without_the_llvm_tools_component_the_script_stops_before_the_build(checkout: Checkout, tool: str) -> None:
+    (checkout.llvm_tools / tool).unlink()
+    assert assert_stopped_before_the_build(checkout) == (
+        "unit-coverage: the toolchain's llvm-tools component is missing (rustup component add llvm-tools)\n"
+    )
+
+
+def test_a_failed_show_env_stops_the_script_with_its_error(checkout: Checkout) -> None:
+    assert assert_stopped_before_the_build(checkout, SHOW_ENV_ERROR="error: no workspace") == (
+        "error: no workspace\nunit-coverage: cargo llvm-cov show-env failed\n"
+    )
+
+
+def test_llvm_tools_named_by_the_environment_replace_the_component(checkout: Checkout) -> None:
+    named = {}
+    for variable, name in (("LLVM_COV", "llvm-cov"), ("LLVM_PROFDATA", "llvm-profdata")):
+        named[variable] = str((checkout.llvm_tools / name).rename(checkout.root / name))
+    result = checkout.run(**named)
+    assert (result.returncode, result.stderr) == (0, "")
 
 
 def test_harness_arguments_go_only_to_the_test_run(checkout: Checkout) -> None:

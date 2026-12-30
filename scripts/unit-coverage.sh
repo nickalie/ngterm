@@ -25,16 +25,18 @@
 # On Linux the default features need WPE WebKit (docs/development.md > WPE WebKit) and the app's tests a display and a
 # session bus: run it as docs/development.md > Test runs `cargo test` (under xvfb-run and dbus-run-session). Needs
 # cargo-llvm-cov and the toolchain's `llvm-tools` component, Python 3.11+ for the report ($PYTHON when set, else the
-# first of python3, python, python3.13, python3.12, python3.11 that can import tomllib; checked before the build, which
-# an incapable $PYTHON stops).
+# first of python3, python, python3.13, python3.12, python3.11 that can import tomllib). All are checked before the
+# build: a missing one, or an incapable $PYTHON, stops the script.
 #
 # Usage: scripts/unit-coverage.sh OUT_DIR [-p CRATE]... [-- TEST_ARGS...]
-# Exit 0: tests passed and the report is written; 1: a test failed (the report is still written); 2: usage, a failed
-# build, or no report could be made.
+# Exit 0: tests passed and the report is written; 1: a test failed (the report is still written); 2: usage, a missing
+# tool, a failed `cargo llvm-cov show-env`, a failed build, or no report could be made.
 set -euo pipefail
 
 # shellcheck source=lib/native.sh
 source "$(dirname "$0")/lib/native.sh"
+# shellcheck source=lib/llvm-cov-env.sh
+source "$(dirname "$0")/lib/llvm-cov-env.sh"
 
 usage() {
   echo "usage: scripts/unit-coverage.sh OUT_DIR [-p CRATE]... [-- TEST_ARGS...]" >&2
@@ -107,7 +109,8 @@ fi
 target="$(cargo metadata --format-version 1 --no-deps |
   "$python" -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
 export CARGO_TARGET_DIR="$target/llvm-cov-target"
-eval "$(cargo llvm-cov show-env --sh)"
+coverage_env="$(llvm_cov_env unit-coverage)"
+eval "$coverage_env"
 mkdir -p "$CARGO_TARGET_DIR"
 find "$CARGO_TARGET_DIR" -maxdepth 1 -name '*.profraw' -delete
 

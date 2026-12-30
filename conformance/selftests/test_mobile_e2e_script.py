@@ -32,6 +32,7 @@ CARGO = f'''
 import json, os, subprocess, sys
 LEFTOVER = {LEFTOVER!r}
 args = sys.argv[1:]
+HAS_LLVM_COV = os.path.exists(os.path.join(os.path.dirname(sys.argv[0]), "cargo-llvm-cov"))
 keys = ("RUSTC_WRAPPER", "CARGO_TARGET_DIR", "LLVM_PROFILE_FILE", "E2E_BIN_DIR", "MOBILE_E2E_STAGE",
         "NGTERM_CALLER")
 env = {{key: os.environ[key] for key in keys if key in os.environ}}
@@ -40,7 +41,15 @@ if pool:
     env["pool"] = sorted(os.listdir(os.path.dirname(pool)))
 with open(os.environ["TOOL_LOG"], "a") as log:
     log.write(json.dumps(["cargo", args, env]) + "\\n")
-if args[:2] == ["llvm-cov", "show-env"]:
+if args == ["--list"]:
+    print("Installed Commands:\\n    build")
+    if HAS_LLVM_COV:
+        print("    llvm-cov")
+elif args[:2] == ["llvm-cov", "show-env"] and not HAS_LLVM_COV:
+    sys.exit("error: no such command: `llvm-cov`")
+elif args[:2] == ["llvm-cov", "show-env"] and "SHOW_ENV_ERROR" in os.environ:
+    sys.exit(os.environ["SHOW_ENV_ERROR"])
+elif args[:2] == ["llvm-cov", "show-env"]:
     print("export RUSTC_WRAPPER={WRAPPER}")
 elif args[0] == "build" and "RUSTC_WRAPPER" in os.environ:
     sys.exit(int(os.environ.get("BUILD_STATUS", "0")))
@@ -94,7 +103,7 @@ class Checkout:
     def __init__(self, root: Path, short: Path) -> None:
         self.root = root
         self.short = short
-        for name in (SCRIPT, "scripts/lib/native.sh", "build/pins.env"):
+        for name in (SCRIPT, "scripts/lib/native.sh", "scripts/lib/llvm-cov-env.sh", "build/pins.env"):
             destination = root / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / name, destination)
@@ -124,6 +133,13 @@ class Checkout:
         )
         self.tool("uname", 'echo Linux\n', shell=True)
         self.tool("cargo", CARGO)
+        self.tool("cargo-llvm-cov", "exit 1\n", shell=True)
+        toolchain = root / "toolchain/lib/rustlib/host"
+        self.llvm_tools = toolchain / "bin"
+        self.llvm_tools.mkdir(parents=True)
+        for name in ("llvm-cov", "llvm-profdata"):
+            self.tool(name, "exit 1\n", shell=True).rename(self.llvm_tools / name)
+        self.tool("rustc", f'printf "%s\\n" "{toolchain}/lib"\n', shell=True)
         for name in ("python3", "python", "python3.13", "python3.12", "python3.11"):
             self.tool(name, PYTHON)
 
@@ -307,6 +323,29 @@ def test_a_coverage_run_measures_the_instrumented_stage_under_every_headless_e2e
     assert report_env["RUSTC_WRAPPER"] == WRAPPER
     assert report_env["PYTHONPATH"] == str(checkout.root / "conformance")
     assert result.stderr.endswith(f"→ headless e2e coverage: {checkout.root / 'report'}/summary.md\n")
+
+
+def test_a_coverage_run_without_cargo_llvm_cov_stops_before_the_build(checkout: Checkout) -> None:
+    (checkout.bin / "cargo-llvm-cov").unlink()
+    result = checkout.run("--coverage", "report")
+    assert (result.returncode, result.stderr) == (
+        2, "mobile e2e: cargo-llvm-cov is missing (cargo install cargo-llvm-cov)\n"
+    )
+    assert checkout.cargo("build") == checkout.cargo("test") == []
+
+
+def test_a_coverage_run_with_a_failed_show_env_stops_before_the_build(checkout: Checkout) -> None:
+    result = checkout.run("--coverage", "report", SHOW_ENV_ERROR="error: no workspace")
+    assert (result.returncode, result.stderr) == (
+        2, "error: no workspace\nmobile e2e: cargo llvm-cov show-env failed\n"
+    )
+    assert checkout.cargo("build") == checkout.cargo("test") == []
+
+
+def test_a_plain_run_needs_no_coverage_tool(checkout: Checkout) -> None:
+    (checkout.bin / "cargo-llvm-cov").unlink()
+    result = checkout.run()
+    assert result.returncode == 0, result.stderr
 
 
 def test_a_release_coverage_run_builds_tests_and_reads_the_release_build(checkout: Checkout) -> None:
