@@ -13,6 +13,7 @@ import com.nickalie.ngterm.android.FAKE_FINGERPRINT
 import com.nickalie.ngterm.android.R
 import com.nickalie.ngterm.android.ui.pairing.CameraUse
 import com.nickalie.ngterm.android.ui.pairing.PairingActions
+import com.nickalie.ngterm.android.ui.pairing.PairingRefusal
 import com.nickalie.ngterm.android.ui.pairing.PairingScreen
 import com.nickalie.ngterm.android.ui.pairing.PairingStage
 import com.nickalie.ngterm.android.ui.pairing.PairingUiState
@@ -77,7 +78,7 @@ class PairingScreenshotTest(
     fun cameraRefused() = capture("pair_camera_refused", PairingStage.Code(), CameraUse.Refused)
 
     @Test
-    fun scan() = capture("pair_scan", PairingStage.Code(refused = true), CameraUse.Scanning)
+    fun scan() = capture("pair_scan", PairingStage.Code(PairingRefusal()), CameraUse.Scanning)
 
     @Test
     fun digits() = capture("pair_digits", PairingStage.Running(Offer, PairingStep.Confirming("042917")))

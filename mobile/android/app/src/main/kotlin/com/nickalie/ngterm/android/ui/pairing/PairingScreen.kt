@@ -89,9 +89,9 @@ fun PairingScreen(
         when (val stage = state.stage) {
             is PairingStage.Code -> {
                 if (camera == CameraUse.Scanning) {
-                    Scan(stage.refused, actions, scanner)
+                    Scan(stage.refusal, actions, scanner)
                 } else {
-                    TakeCode(state, name, stage.refused, camera, actions)
+                    TakeCode(state, name, stage.refusal, camera, actions)
                 }
             }
 
@@ -110,7 +110,7 @@ fun PairingScreen(
 private fun TakeCode(
     state: PairingUiState,
     name: String,
-    refused: Boolean,
+    refusal: PairingRefusal?,
     camera: CameraUse,
     actions: PairingActions,
     modifier: Modifier = Modifier,
@@ -131,7 +131,7 @@ private fun TakeCode(
         if (state.keys.size > 1) {
             KeyChoice(keys = state.keys, selected = state.keyId, problem = null, onSelect = actions.onKey)
         }
-        if (refused) Problem(stringResource(R.string.pair_not_a_code))
+        refusal?.let { Refused(it) }
         CameraProblem(camera, actions.onPermit)
         Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
             if (camera != CameraUse.Absent) {
@@ -143,10 +143,18 @@ private fun TakeCode(
             OutlinedButton(onClick = actions.onPaste, enabled = state.ready, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.pair_paste))
             }
-            TextButton(onClick = actions.onManual, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.pair_manual))
-            }
+            ByHand(actions.onManual)
         }
+    }
+}
+
+@Composable
+private fun ByHand(
+    onManual: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    TextButton(onClick = onManual, modifier = modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.pair_manual))
     }
 }
 
@@ -172,43 +180,8 @@ private fun NameField(
 }
 
 @Composable
-private fun CameraProblem(
-    camera: CameraUse,
-    onPermit: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    when (camera) {
-        CameraUse.Refused -> {
-            Column(modifier = modifier) {
-                Problem(stringResource(R.string.pair_camera_refused))
-                TextButton(onClick = onPermit) { Text(stringResource(R.string.pair_camera_settings)) }
-            }
-        }
-
-        CameraUse.Failed -> {
-            Problem(stringResource(R.string.pair_camera_failed), modifier)
-        }
-
-        CameraUse.Off, CameraUse.Scanning, CameraUse.Absent -> {}
-    }
-}
-
-@Composable
-private fun Problem(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.error,
-        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
-    )
-}
-
-@Composable
 private fun Scan(
-    refused: Boolean,
+    refusal: PairingRefusal?,
     actions: PairingActions,
     scanner: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
@@ -234,11 +207,12 @@ private fun Scan(
         ) {
             scanner(Modifier.fillMaxSize())
         }
-        if (refused) Problem(stringResource(R.string.pair_not_a_code))
+        refusal?.let { Refused(it) }
         Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
             OutlinedButton(onClick = actions.onPaste, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.pair_paste))
             }
+            if (refusal?.note != null) ByHand(actions.onManual)
             TextButton(onClick = actions.onStopScan, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.pair_scan_stop))
             }

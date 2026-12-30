@@ -342,6 +342,9 @@ reading, not a poster), the mark on top of the welcome.
   with no camera shows no Scan. The code itself never shows, and the scan keeps the window out of screenshots.
   - *Scan:* the camera's picture in a square plate, what to point it at, Paste the code and Stop scanning. Back stops
     the scan. A text that is no pairing code says so under the picture, and the scan goes on.
+  - *A code of agterm*, scanned or pasted, shows the core's note in that message's place ("This is a pairing code of
+    agterm, not of ngterm. Add the machine by its address."). The scan then also offers Enter the details by hand.
+    TalkBack says the note one time for each code, however often the camera reads it.
   - *Under way:* "Pairing with build-01.lan", the mono address, a 20dp spinner with where it is, and Cancel. When the
     machine confirms each phone, its six digits stand in the display size of the mono face, in two groups of three,
     with "Check that build-01.lan shows the same digits, and confirm there." TalkBack reads digit by digit. The host
