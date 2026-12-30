@@ -34,7 +34,7 @@ fn an_unstarted_view_refuses_keys_and_has_no_candidate_rectangle(cx: &mut TestAp
             assert_eq!(view.character_index_for_point(point(px(1.), px(1.)), window, cx), None);
             assert_eq!(view.bounds_for_range(0..0, Fixture::bounds(), window, cx), None);
             view.replace_text_in_range(None, "lost", window, cx);
-            assert_eq!(view.release_focus_reports(cx), None);
+            assert_eq!(view.release_focus_reports(), None);
         });
     });
     assert_eq!(view.read_with(cx, |view, _| view.shared.preedit()), None);

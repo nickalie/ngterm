@@ -10,7 +10,8 @@
 //!   apprt callbacks left them in the GTK build.
 //! - Releases come through the view's key-up listener: the binds consume the release of a press they consumed, the
 //!   encoder reports the rest only under the Kitty protocol's event reporting. A key that is down when the view loses
-//!   the keyboard is released for the program then ([`SentKeys`]), as its real release goes elsewhere.
+//!   the keyboard, or goes with its window, is released for the program then ([`SentKeys`]), as its real release can go
+//!   elsewhere.
 //! - The input method: the owner view is GPUI's input handler while focused. A composition is the terminal's preedit
 //!   (drawn at the cursor, never sent); a commit is typed, never pasted: one press of a key with no position that
 //!   carries the text ([`Pane::type_text`]), as upstream's `insertText` and Ghostty's committed text do. Windows
@@ -37,6 +38,8 @@ use super::{Shared, TerminalSurface, TerminalView};
 
 /// A terminal owner view the interceptor can hand keys to.
 struct Owner {
+    /// The terminal's [`Shared::key`].
+    key: u64,
     focus: FocusHandle,
     view: WeakEntity<TerminalView>,
     shared: Weak<Shared>,
@@ -53,6 +56,7 @@ pub(super) fn register(focus: &FocusHandle, view: WeakEntity<TerminalView>, shar
     OWNERS.with_borrow_mut(|owners| {
         owners.retain(|owner| owner.shared.strong_count() > 0 && owner.view.upgrade().is_some());
         owners.push(Owner {
+            key: shared.key(),
             focus: focus.clone(),
             view,
             shared: Rc::downgrade(shared),
@@ -108,10 +112,13 @@ fn focused(window: &Window) -> Option<(WeakEntity<TerminalView>, Rc<Shared>)> {
     })
 }
 
-/// Whether a terminal holds `window`'s keyboard, also one whose program is gone.
+/// The [`Shared::key`] of the terminal that holds `window`'s keyboard, also of one whose program is gone.
 #[must_use]
-pub fn has_keyboard(window: &Window) -> bool {
-    OWNERS.with_borrow(|owners| owners.iter().any(|owner| owner.focus.is_focused(window)))
+pub fn with_keyboard(window: &Window) -> Option<u64> {
+    OWNERS.with_borrow(|owners| {
+        let owner = owners.iter().find(|owner| owner.focus.is_focused(window))?;
+        Some(owner.key)
+    })
 }
 
 /// A key press for the terminal holding `window`'s keyboard; whether the terminal took it.
@@ -141,7 +148,6 @@ pub(super) struct KeyState {
     pub(super) keyboard: Keyboard,
     /// The keys a half-typed sequence held back, in order.
     queued: Vec<KeyStroke>,
-    sent: SentKeys,
     /// The focus last reported to the program; `None` before the first report.
     reported: Option<bool>,
     /// Whether the view held its active window's keyboard when last seen: a change drops a pending dead key and
@@ -156,9 +162,9 @@ pub(super) struct KeyState {
     subscriptions: Vec<Subscription>,
 }
 
-/// The keys that the program saw go down.
+/// The keys that a terminal's program saw go down. They are the terminal's ([`Shared`]): the program outlives a view.
 #[derive(Default)]
-struct SentKeys {
+pub(super) struct SentKeys {
     /// Each one whose release the program did not get, as its last press or repeat was.
     down: Vec<KeyStroke>,
     /// The keys released for the program when the view lost the keyboard ([`TerminalView::release_keys`]), until they
@@ -186,7 +192,6 @@ struct KeyPerformer<'a> {
     pane: &'a Pane,
     stroke: &'a KeyStroke,
     queued: &'a mut Vec<KeyStroke>,
-    sent: &'a mut SentKeys,
     app: &'a mut App,
     /// Whether the pane's question went back, once this key asked the core.
     handed_back: Option<bool>,
@@ -210,7 +215,7 @@ impl KeyPerformer<'_> {
 
     fn encode(&mut self) {
         if !self.hands_back(can_hand_back(self.stroke)) {
-            send(self.surface.shared(), self.pane, self.sent, [self.stroke.clone()]);
+            send(self.surface.shared(), self.pane, [self.stroke.clone()]);
         }
     }
 }
@@ -270,12 +275,12 @@ impl Performer for KeyPerformer<'_> {
         if self.hands_back(self.queued.iter().any(can_hand_back)) {
             self.queued.clear();
         }
-        send(self.surface.shared(), self.pane, self.sent, self.queued.drain(..));
+        send(self.surface.shared(), self.pane, self.queued.drain(..));
     }
 }
 
 /// Encodes keys to the pane, in order; dropped in read-only mode (`toggle_readonly`).
-fn send(shared: &Shared, pane: &Pane, sent: &mut SentKeys, keys: impl IntoIterator<Item = KeyStroke>) {
+fn send(shared: &Shared, pane: &Pane, keys: impl IntoIterator<Item = KeyStroke>) {
     if shared.is_readonly() {
         return;
     }
@@ -284,7 +289,7 @@ fn send(shared: &Shared, pane: &Pane, sent: &mut SentKeys, keys: impl IntoIterat
             tracing::warn!(target: "ngterm::surface", %err, "a key did not reach the terminal");
             false
         });
-        sent.record(key, encoded);
+        shared.sent_keys.borrow_mut().record(key, encoded);
     }
 }
 
@@ -359,15 +364,12 @@ impl TerminalView {
         let config = self.shared.config();
         set_typing(&self.shared, &pane);
         let surface = TerminalSurface::new(Rc::clone(&self.shared));
-        let KeyState {
-            keyboard, queued, sent, ..
-        } = &mut self.keys;
+        let KeyState { keyboard, queued, .. } = &mut self.keys;
         let mut performer = KeyPerformer {
             surface: &surface,
             pane: &pane,
             stroke,
             queued,
-            sent,
             app: cx,
             handed_back: None,
         };
@@ -436,7 +438,7 @@ impl TerminalView {
             if self.keys.queued.iter().any(can_hand_back) && self.shared.hand_back_question(cx) {
                 self.keys.queued.clear();
             }
-            send(&self.shared, &pane, &mut self.keys.sent, self.keys.queued.drain(..));
+            send(&self.shared, &pane, self.keys.queued.drain(..));
         }
         cx.notify();
     }
@@ -449,7 +451,7 @@ impl TerminalView {
         }
         let stroke = KeyStroke::new(&event.keystroke, &super::input::current_source(&event.keystroke), true);
         if self.keys.handed_back.take_if(|key| *key == stroke.identity).is_some()
-            || self.keys.sent.let_go.remove(&stroke.identity)
+            || self.shared.sent_keys.borrow_mut().let_go.remove(&stroke.identity)
         {
             return;
         }
@@ -464,15 +466,12 @@ impl TerminalView {
         };
         let config = self.shared.config();
         let surface = TerminalSurface::new(Rc::clone(&self.shared));
-        let KeyState {
-            keyboard, queued, sent, ..
-        } = &mut self.keys;
+        let KeyState { keyboard, queued, .. } = &mut self.keys;
         let mut performer = KeyPerformer {
             surface: &surface,
             pane: &pane,
             stroke,
             queued,
-            sent,
             app: cx,
             handed_back: None,
         };
@@ -482,13 +481,14 @@ impl TerminalView {
         }
     }
 
-    /// The view loses the keyboard: the program gets the release of each key that it saw go down (Ghostty's
-    /// `Surface.focusCallback`).
-    fn release_keys(&mut self, cx: &mut Context<Self>) {
-        for mut stroke in std::mem::take(&mut self.keys.sent.down) {
+    /// The view loses the keyboard, or goes with its window: the program gets the release of each key that it saw go
+    /// down (Ghostty's `Surface.focusCallback`).
+    pub(crate) fn release_keys(&mut self, cx: &mut Context<Self>) {
+        let down = std::mem::take(&mut self.shared.sent_keys.borrow_mut().down);
+        for mut stroke in down {
             stroke.action = KeyAction::Release;
             self.release(&stroke, cx);
-            self.keys.sent.let_go.insert(stroke.identity);
+            self.shared.sent_keys.borrow_mut().let_go.insert(stroke.identity);
         }
     }
 
@@ -560,10 +560,9 @@ impl TerminalView {
 
     /// The view's window is going with the view still holding the focus the program was told of, while the terminal
     /// lives on (the quick terminal's hide: a removed window reports no blur or deactivation): the program is told the
-    /// focus left and its keys went up, as a deactivation would. What the program was told last, for the view that
-    /// takes over ([`Self::continue_focus_reports`]).
-    pub(crate) fn release_focus_reports(&mut self, cx: &mut Context<Self>) -> Option<bool> {
-        self.release_keys(cx);
+    /// focus left, as a deactivation would. What the program was told last, for the view that takes over
+    /// ([`Self::continue_focus_reports`]).
+    pub(crate) fn release_focus_reports(&mut self) -> Option<bool> {
         if self.keys.reported == Some(true) {
             self.report_focus(false);
         }

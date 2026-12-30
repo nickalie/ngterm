@@ -80,7 +80,7 @@ pub use clipboard::{ClipboardPrompts, REMEMBER, prompt_alert, prompt_text};
 pub use colors::{CellPaint, Mark, Palette, Pick};
 pub use element::{Layer as PaintLayer, PlacedGlyph, ShapedRow, TerminalElement};
 pub use font::{DEFAULT_FAMILIES, DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY, register_embedded as register_embedded_fonts};
-pub use keyboard::{has_keyboard, key_down, typing_surface};
+pub use keyboard::{key_down, typing_surface, with_keyboard};
 pub use links::{Link, LinkKind, follow_link, link_open_mode, sync_link_open_mode};
 pub use metrics::{CellMetrics, DEFAULT_DPI, FaceMetrics, Geometry, Padding, cell_metrics, points_to_px};
 pub use mouse::{cursor_style, scroll_multiplier};
@@ -393,6 +393,7 @@ pub struct Shared {
     /// While set, a key press runs this instead of reaching the program (a lead cover, a held exit).
     key_hold: RefCell<Option<KeyHold>>,
     hand_back: RefCell<Option<HandBack>>,
+    sent_keys: RefCell<keyboard::SentKeys>,
     /// The pane held a question for the phones at the last sync of its window.
     question_held: Cell<bool>,
     /// A paste's files or image are being copied: another paste is refused meanwhile.
@@ -1046,6 +1047,7 @@ impl Terminal {
             live: Cell::new(live),
             key_hold: RefCell::new(None),
             hand_back: RefCell::new(None),
+            sent_keys: RefCell::default(),
             question_held: Cell::new(false),
             paste_copying: Cell::new(false),
             paste_tickets: RefCell::new(paste::Tickets::default()),
