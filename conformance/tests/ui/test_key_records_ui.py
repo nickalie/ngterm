@@ -139,10 +139,12 @@ def test_a_key_held_while_another_pane_takes_the_keyboard_leaves_no_half_there(c
     with keyboard.held("a"):
         records.wait_records(1)
         focus("right")
+        records.wait_records(2)
+        keyboard.repeat("a", 3)
     assert other.records_before_key(keyboard) == before
     focus("left")
     keyboard.tap("a")
-    assert events(records.records_before_key(keyboard)) == ["+41", "+41", "-41"]
+    assert events(records.records_before_key(keyboard)) == pressed(0x41, 0x41)
 
 
 @pytest.mark.covers("behavior:pane.typing", "session.select")
@@ -155,10 +157,10 @@ def test_a_key_held_while_another_session_takes_the_keyboard_leaves_no_half_ther
     with keyboard.held("a"):
         records.wait_records(3)
         assert_ok(ctl.request("session.select", second))
-        # the autorepeat goes on in the pane that has the keyboard now
-        wait_until(lambda: keyboard.repeat("a") or other.records())
-    found = events(other.records_before_key(keyboard))
-    assert set(found[:-1]) == {"+41"} and found[-1] == "-41", found
+        records.wait_records(4)
+        keyboard.repeat("a", 3)
+    assert other.records_before_key(keyboard) == []
+    assert events(records.records()) == pressed(0x42, 0x41)
 
 
 @pytest.mark.covers("behavior:pane.typing")
@@ -173,9 +175,10 @@ def test_a_key_held_while_another_window_takes_the_keyboard_is_whole_at_its_next
             records.wait_records(1)
             other.take_keyboard()
             wait_until(other.has_keyboard)
+            records.wait_records(2)
     ui._activate(ui._key_window())
     keyboard.tap("a")
-    assert events(records.records_before_key(keyboard)) == ["+41", "+41", "-41"]
+    assert events(records.records_before_key(keyboard)) == pressed(0x41, 0x41)
 
 
 @pytest.mark.covers("behavior:pane.binding-actions", "config.reload")
