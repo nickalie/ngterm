@@ -112,9 +112,6 @@ class TerminalState(
     var grid by mutableStateOf<PaneSize?>(null)
         private set
 
-    // the palette and the side the pane has
-    private var given: Pair<TerminalPalette, Boolean>? = null
-
     private val wakes = Channel<Unit>(Channel.CONFLATED)
     private val restart = AtomicBoolean(true)
 
@@ -201,14 +198,12 @@ class TerminalState(
 
     /**
      * Gives the pane [palette] as the colors and the cursor its terminal starts from, and the side, [dark] or light,
-     * that it reports to programs that ask. The same ones again send nothing.
+     * that it reports to programs that ask. The same ones again change nothing there.
      */
     internal fun look(
         palette: TerminalPalette,
         dark: Boolean,
     ) {
-        if (given == palette to dark) return
-        given = palette to dark
         try {
             pane.setColors(palette.toPaneColors(), if (dark) PaneColorScheme.DARK else PaneColorScheme.LIGHT)
             pane.setCursor(palette.host?.style, palette.host?.blink)
