@@ -19,9 +19,12 @@ const ASK_SCHEME: &str = r#"stty raw -echo; printf '\033[?996n'; r=$(timeout --f
 printf '%s:%s|\n' asked "$r" | tr -d '\033'
 "#;
 
-/// A program that turns on mode 2031, says it is ready, and prints the first report it reads.
-const AWAIT_FLIP: &str = r#"stty raw -echo; printf '\033[?2031h%s%s\r\n' arm ed; r=$(dd bs=1 count=9 2>/dev/null)
-printf '\033[?2031l'; stty sane; printf '%s%s:%s\n' flip ped "$r" | tr -d '\033'
+/// A program that turns on mode 2031, says it is ready, and asks for the ground (OSC 11) after each report alone, until
+/// the ground is `GROUND`. It prints the first report and that ground.
+const AWAIT_FLIP: &str = r#"stty raw -echo; printf '\033[?2031harmed-GROUND\r\n'; first=
+while :; do r=$(dd bs=1 count=9 2>/dev/null | tr -d '\033'); first=${first:-$r}; printf '\033]11;?\033\\'
+g=$(dd bs=1 count=25 2>/dev/null | tr -d '\033\\'); [ "$g" = "]11;rgb:GROUND" ] && break; done
+printf '\033[?2031l'; stty sane; printf '%s%s:%s%s\n' flip ped "$first" "$g"
 "#;
 
 /// A program that asks for the ground (OSC 11) until it is `GROUND` and prints what it was told last, for ten seconds at
@@ -55,7 +58,8 @@ pub(crate) fn the_program_gets_the_apps_colors(client: &mut Client) {
 }
 
 /// The phone's appearance reaches the program in its pane: a query sent right after a change gets the app's new light
-/// or dark, and with mode 2031 on, a flip of the appearance is reported.
+/// or dark, and with mode 2031 on, a change of the appearance or of the colors alone is reported when the program can
+/// read the new colors.
 pub(crate) fn the_program_gets_the_apps_appearance(client: &mut Client) {
     let pane = client.terminal.clone().expect("a shown pane");
     give(&pane, 0xff_28_2a_36, PaneColorScheme::Dark);
@@ -66,10 +70,12 @@ pub(crate) fn the_program_gets_the_apps_appearance(client: &mut Client) {
     run(client, ASK_SCHEME);
     client.wait_screen(&format!("asked:{LIGHT_REPORT}|"));
 
-    run(client, AWAIT_FLIP);
-    client.wait_screen("armed");
-    give(&pane, 0xff_28_2a_36, PaneColorScheme::Dark);
-    client.wait_screen(&format!("flipped:{DARK_REPORT}"));
+    for (background, ground) in [(0xff_28_2a_36, "2828/2a2a/3636"), (0xff_1d_1f_21, "1d1d/1f1f/2121")] {
+        run(client, &AWAIT_FLIP.replace("GROUND", ground));
+        client.wait_screen(&format!("armed-{ground}"));
+        give(&pane, background, PaneColorScheme::Dark);
+        client.wait_screen(&format!("flipped:{DARK_REPORT}]11;rgb:{ground}"));
+    }
 }
 
 /// A key the phone types into the session's main pane clears the badge a notification raised on the origin.
