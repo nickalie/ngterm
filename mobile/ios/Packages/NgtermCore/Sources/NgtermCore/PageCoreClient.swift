@@ -9,6 +9,7 @@ import Foundation
 /// to the core and returns; it throws only ``MobileError/Stopped``.
 public protocol PageCoreClient: AnyObject, Sendable {
     /// Whether the app shows the pages of its machines; off at first, and then a machine keeps its pages to itself.
+    ///
     /// The app says so once, before it attaches a session.
     func showPages(_ shows: Bool) throws
 
@@ -28,7 +29,9 @@ public protocol PageCoreClient: AnyObject, Sendable {
     /// Closes a page, on its machine too; a page session is only left.
     func closePage(pageId: String) throws
 
-    /// Hides a page, which stays loaded, or shows it again. A page session never hides.
+    /// Hides a page, which stays loaded, or shows it again.
+    ///
+    /// A page session never hides.
     func hidePage(pageId: String, hidden: Bool) throws
 
     /// Loads again what a page shows.
@@ -48,11 +51,15 @@ public protocol PageCoreClient: AnyObject, Sendable {
     nonisolated(nonsending) func pageResource(pageId: String, address: String) async throws -> PageFile
 
     /// The answer, as JSON, to the request `body`, the JSON that the page's main frame posted to the handler that
-    /// replies. A request of another frame never comes here.
+    /// replies.
+    ///
+    /// A request of another frame never comes here.
     nonisolated(nonsending) func pageRequest(pageId: String, body: String) async throws -> String
 
     /// What the web view of a page must do with a navigation to `address`, before it loads anything; `clicked` when
-    /// the user followed a link. A page that is gone refuses each one.
+    /// the user followed a link.
+    ///
+    /// A page that is gone refuses each one.
     nonisolated(nonsending) func pageNavigation(
         pageId: String,
         address: String,
