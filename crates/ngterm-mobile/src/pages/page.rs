@@ -127,8 +127,10 @@ pub(crate) struct Page {
     waiting: Option<u64>,
     calls: HashMap<u64, Call>,
     last_call: u64,
-    /// The channel ended during a load, which the web view still reports as finished, without the files it missed.
-    cut_short: bool,
+    /// The channel ended, and the next one is not here: a load now would get no file.
+    away: bool,
+    /// The reload that the next channel starts: of a load that the channel's end cut, or one asked for since.
+    owed: Option<HtmlReloadTarget>,
     effects: Vec<Effect>,
 }
 
@@ -189,7 +191,8 @@ impl Page {
             waiting: None,
             calls: HashMap::new(),
             last_call: 0,
-            cut_short: false,
+            away: false,
+            owed: None,
             effects: Vec::new(),
             overlay,
         };
@@ -413,8 +416,12 @@ impl Page {
         self.overlay.current = Some(viewer::page_info(&url, title, self.history.0, self.history.1));
     }
 
-    /// Loads again what the page shows, or its source when it shows nothing.
+    /// Loads again what the page shows, or its source when it shows nothing. A page whose channel is away keeps what it
+    /// shows and does this on its next channel.
     pub(crate) fn reload(&mut self, target: HtmlReloadTarget) {
+        if self.away {
+            return self.owe(target);
+        }
         self.overlay.reload(target);
         let in_place = target == HtmlReloadTarget::Current && self.tracker.committed() && !self.overlay.text_loaded();
         if !in_place {
@@ -422,6 +429,13 @@ impl Page {
         }
         self.tracker.begin();
         self.command(PageCommand::Reload);
+    }
+
+    fn owe(&mut self, target: HtmlReloadTarget) {
+        // the original stays owed: a reload of what is shown would not bring it
+        if self.owed != Some(HtmlReloadTarget::Original) {
+            self.owed = Some(target);
+        }
     }
 
     fn step(&mut self, navigation: HtmlNavigation) -> Result<(), String> {
@@ -463,11 +477,7 @@ impl Page {
                 let wants = text.load_document(&mut self.overlay, false, true);
                 self.want(wants);
             }
-            None if self.overlay.text_loaded() => self.load_original(),
-            None => {
-                self.tracker.begin();
-                self.command(PageCommand::Reload);
-            }
+            None => self.reload(HtmlReloadTarget::Current),
         }
     }
 
@@ -858,7 +868,11 @@ impl Page {
 
     /// The page's channel ended, and the page waits for its next one.
     pub(crate) fn channel_lost(&mut self) {
-        self.cut_short |= self.overlay.load_state != HtmlLoadState::Loaded;
+        self.away = true;
+        // the web view still reports the load as finished, without the files it missed
+        if self.overlay.load_state != HtmlLoadState::Loaded {
+            self.owe(HtmlReloadTarget::Current);
+        }
     }
 
     /// Loads again what a failed page shows, when no channel comes back to do it.
@@ -868,19 +882,23 @@ impl Page {
         }
     }
 
-    /// Goes on as the view `next` of the same page; it loads again when its last load did not get all of its files.
+    /// Goes on as the view `next` of the same page, on its new channel; it loads again when it owes a reload or its last
+    /// load failed.
     pub(crate) fn go_on_as(&mut self, next: &Self) {
         self.origin = next.origin;
         self.offer = next.offer;
         self.name.clone_from(&next.name);
-        if std::mem::take(&mut self.cut_short) || self.overlay.load_state != HtmlLoadState::Loaded {
-            self.reload(HtmlReloadTarget::Current);
+        self.away = false;
+        let failed = self.overlay.load_state != HtmlLoadState::Loaded;
+        let owed = self.owed.take().or(failed.then_some(HtmlReloadTarget::Current));
+        if let Some(target) = owed {
+            self.reload(target);
         }
     }
 }
 
-/// What a page's machine hears of the page `change` names, which goes. A page that goes with its stream says nothing:
-/// the end of the stream tells it, and an origin without `page.detached` takes a close for the user's.
+/// The notice that the page `change` names went, for its machine. A page that goes with its stream sends none, to any
+/// origin: the end of the stream tells it, and an origin without `page.detached` takes a close for the user's.
 pub(crate) fn notice(departure: Option<Departure>, change: PresentationPageChange, detaching: bool) -> Option<Body> {
     if departure == Some(Departure::Gone) {
         return None;
