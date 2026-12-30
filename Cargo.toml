@@ -310,5 +310,5 @@ accesskit_atspi_common = { path = "vendor/accesskit_atspi_common" }
 accesskit_windows = { path = "vendor/accesskit_windows" }
 # gpui-kit's widgets (`gpui_kit::component`): vendor/gpui-component is the verified crates.io source plus
 # build/patches/gpui-component (scripts/vendor-gpui-component.sh): a disabled menu item reports its disabled state
-# to assistive technology.
+# to assistive technology, and a color swatch shows that it has the keyboard.
 gpui-component = { path = "vendor/gpui-component" }
