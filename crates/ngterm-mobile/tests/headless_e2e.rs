@@ -213,6 +213,7 @@ fn the_mobile_core_drives_a_real_headless_machine_over_ssh() {
     links::typing_clears_the_origins_badge(&world, &mut first, &session);
     links::typing_in_the_split_pane_clears_the_origins_badge(&world, &mut first, &session);
     links::the_program_gets_the_apps_appearance(&mut first);
+    links::the_program_gets_the_apps_colors(&mut first);
     links::a_session_link_names_its_session(&world, &mut first);
     links::an_address_a_program_opens_is_refused_for_a_phone(&mut first);
     // the steps below look for the line's output, which the links pushed off the screen

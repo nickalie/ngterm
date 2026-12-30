@@ -11,7 +11,7 @@ use ngterm_core::remote::ssh::{present_tail, tree_tail};
 use ngterm_core::remote::status_clear::STATUS_CLEAR_KIND;
 
 use super::pane_tests::{Fixture, MACHINE, PANE, SESSION, contains, inputs_until, listing, send};
-use crate::api::{CellPoint, PaneColorScheme};
+use crate::api::{CellPoint, PaneColorScheme, PaneColors};
 use crate::api::{PaneKey, PaneKeyAction};
 use crate::transport::ChannelEnd;
 use crate::transport::fake::Script;
@@ -74,6 +74,36 @@ fn the_pane_answers_and_reports_the_apps_appearance_and_keeps_it_for_the_next_at
     send(&again.peer, b"\x1b[?996n");
     let (bytes, _) = inputs_until(&mut again.peer, |bytes, _| contains(bytes, light));
     assert_eq!(bytes, light, "and goes back to light");
+}
+
+#[test]
+fn each_change_of_the_colors_has_the_machines_attach_ask_for_them_again() {
+    let mut fixture = Fixture::connected();
+    let pane = fixture.show();
+    let mut opened = fixture.attach();
+    fixture.attached();
+    send(&opened.peer, b"\x1b[?2031h\x1b[5n");
+    let _ = inputs_until(&mut opened.peer, |bytes, _| contains(bytes, b"\x1b[0n"));
+
+    let colors = PaneColors {
+        foreground: 0xff_07_36_42,
+        background: 0xff_fd_f6_e3,
+        cursor: None,
+        palette: Vec::new(),
+    };
+    let report = b"\x1b[?997;2n";
+    pane.set_colors(colors.clone()).unwrap();
+    let (bytes, _) = inputs_until(&mut opened.peer, |bytes, _| contains(bytes, report));
+    assert_eq!(bytes, report, "the attach is told, the appearance as it was");
+    send(&opened.peer, b"\x1b]11;?\x1b\\");
+    let ground = b"\x1b]11;rgb:fdfd/f6f6/e3e3\x1b\\";
+    let (bytes, _) = inputs_until(&mut opened.peer, |bytes, _| contains(bytes, ground));
+    assert_eq!(bytes, ground, "and gets the new colors");
+
+    pane.set_colors(colors).unwrap();
+    send(&opened.peer, b"\x1b[5n");
+    let (bytes, _) = inputs_until(&mut opened.peer, |bytes, _| contains(bytes, b"\x1b[0n"));
+    assert_eq!(bytes, b"\x1b[0n", "the same colors again are no change");
 }
 
 #[test]

@@ -429,11 +429,17 @@ impl PaneSlot {
     /// Stores the view's theme and gives it to the current terminal. Stored first, then applied under the terminal's
     /// lock, as [`Self::install`] reads it: a terminal put in place meanwhile ends with the latest theme either way.
     fn set_colors(&self, colors: &ThemeColors) -> Result<(), PaneInputError> {
-        *lock(&self.colors) = Some(colors.clone());
-        match lock(&self.terminal).as_ref() {
-            Some(terminal) => Ok(terminal.set_colors(colors)?),
-            None => Ok(()),
+        let changed = lock(&self.colors).replace(colors.clone()).as_ref() != Some(colors);
+        let current = lock(&self.terminal);
+        let Some(terminal) = current.as_ref() else {
+            return Ok(());
+        };
+        terminal.set_colors(colors)?;
+        if changed {
+            // the machine's attach asks for the colors again only on this report, and answers the programs with them
+            terminal.config_reloaded(self.color_scheme());
         }
+        Ok(())
     }
 
     /// Stores the view's cursor and gives it to the current terminal, in the order [`Self::set_colors`] keeps.
