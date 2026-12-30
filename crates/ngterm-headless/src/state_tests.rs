@@ -185,6 +185,7 @@ fn a_deferred_reply_can_wait_again_and_a_panicking_step_answers_the_wire() {
     let request = Request::new(Command::Tree);
     let reply = state.reply(
         &request,
+        0,
         Dispatched::Pending {
             after: Duration::ZERO,
             resume: Box::new(|_| Dispatched::Pending {
@@ -201,6 +202,7 @@ fn a_deferred_reply_can_wait_again_and_a_panicking_step_answers_the_wire() {
         Command::Tree,
         Box::new(|_| panic!("test handler")),
         Waiter::Socket(sender),
+        None,
     );
     let response = reply.settled().response;
     assert!(!response.ok);
@@ -215,6 +217,7 @@ fn posts_and_deferred_replies_are_dropped_when_the_loop_is_gone_or_closed() {
     assert!(!state.after(Duration::ZERO, "test", HeadlessState::request_quit));
     let reply = state.reply(
         &Request::new(Command::Tree),
+        0,
         Dispatched::Pending {
             after: Duration::ZERO,
             resume: Box::new(|_| panic!("must never run")),
@@ -1882,26 +1885,30 @@ fn a_close_answers_its_client_only_after_the_program_ended() {
         "the close answered while its program ran"
     );
     host.hold_kills(false);
-    state.core.finish_pane_ends();
-    main_loop.drain(&mut state);
     assert!(answered.recv_timeout(Duration::from_secs(5)).unwrap().ok);
     client.join().unwrap();
     assert_eq!(host.kills().len(), 1);
 }
 
 #[test]
-fn a_client_that_leaves_during_the_wait_of_a_close_leaves_nothing_open() {
+fn a_quit_answers_a_close_that_waits() {
     let (mut state, main_loop, session, host) = live_fixture();
     host.hold_kills(true);
+    let reply = state.handle_request(&session_request(SessionCmd::Close, session, json!({})));
+    host.hold_kills(false);
+    state.save_on_quit();
+    drop(main_loop);
+    let response = reply.settled().response;
+    assert!(response.ok, "{response:?}");
+}
+
+#[test]
+fn a_client_that_leaves_during_the_wait_of_a_close_harms_nothing() {
+    let (mut state, _main_loop, session, host) = live_fixture();
+    host.hold_kills(true);
     drop(state.handle_request(&session_request(SessionCmd::Close, session, json!({}))));
-    main_loop.drain(&mut state);
-    assert!(!main_loop.tasks.lock().unwrap().is_empty(), "the answer still waits");
     host.hold_kills(false);
     state.core.finish_pane_ends();
-    for _ in 0..5 {
-        main_loop.drain(&mut state);
-    }
-    assert!(main_loop.tasks.lock().unwrap().is_empty());
     assert_eq!(host.kills().len(), 1);
     assert!(state.handle_request(&Request::new(Command::Tree)).response.ok);
 }
