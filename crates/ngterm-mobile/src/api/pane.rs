@@ -422,26 +422,25 @@ impl PaneSlot {
         *current = Some(terminal);
     }
 
-    /// Stores the view's theme and gives it to the current terminal. Stored first, then applied under the terminal's
-    /// lock, as [`Self::install`] reads it: a terminal put in place meanwhile ends with the latest theme either way.
+    /// Stores the view's theme and gives it to the current terminal; the same one again changes nothing. Both under the
+    /// terminal's lock, as [`Self::install`] reads it: a terminal put in place meanwhile has the latest theme too.
     fn set_theme(&self, theme: &Theme) -> Result<(), PaneInputError> {
-        let changed = lock(&self.theme).replace(theme.clone()).as_ref() != Some(theme);
         let current = lock(&self.terminal);
-        let Some(terminal) = current.as_ref() else {
+        if lock(&self.theme).replace(theme.clone()).as_ref() == Some(theme) {
             return Ok(());
-        };
-        terminal.set_colors(&theme.colors)?;
-        if changed {
+        }
+        if let Some(terminal) = current.as_ref() {
+            terminal.set_colors(&theme.colors)?;
             // the machine's attach asks for the colors again only on this report, and answers the programs with them
             terminal.config_reloaded(theme.scheme);
         }
         Ok(())
     }
 
-    /// Stores the view's cursor and gives it to the current terminal, in the order [`Self::set_theme`] keeps.
+    /// Stores the view's cursor and gives it to the current terminal, as [`Self::set_theme`].
     fn set_cursor(&self, cursor: CursorDefaults) -> Result<(), PaneInputError> {
         let current = lock(&self.terminal);
-        // the terminal's setter selects the default again, which undoes a blink that a program set (DEC mode 12)
+        // given again, it would undo a blink that a program set (DEC mode 12)
         if std::mem::replace(&mut *lock(&self.cursor), cursor) == cursor {
             return Ok(());
         }
@@ -658,9 +657,8 @@ impl Pane {
 
     /// The cursor the terminal starts from and a reset restores, kept for every later attach, as [`crate::HostLook`]
     /// gives it: `style` is a ghostty `cursor-style` name. A `style` of `None`, or one not known, is a block, and a
-    /// `blink` of `None` blinks, as in ghostty. A cursor a program set (DECSCUSR) stays as it set it. A blink a program set alone (DEC mode
-    /// 12) stays until this cursor changes, as in ghostty; one it turned off alone also ends at the next attach, as the
-    /// machine cannot tell it from its own steady default.
+    /// `blink` of `None` blinks, as in ghostty. A cursor a program set (DECSCUSR) stays as it set it; a blink it set
+    /// alone (DEC mode 12) can end when this cursor changes, as in ghostty, or at an attach.
     ///
     /// # Errors
     ///
