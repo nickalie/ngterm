@@ -3,15 +3,17 @@ The skill says what the end of a pane ends: the shell and its foreground program
 Applied after 0038-restore-gaps.patch.
 
 diff --git a/SKILL.md b/SKILL.md
-index eab42b366..c07cffbad 100644
+index eab42b366..d13f5215c 100644
 --- a/SKILL.md
 +++ b/SKILL.md
-@@ -471,7 +471,7 @@ omitted when expanded).
+@@ -470,8 +470,8 @@ omitted when expanded).
+ - `session split [on|off|toggle] [--axis vertical|horizontal]` · `session split close` - second shell, left/right by
    default or top/bottom with `--axis horizontal`. Omitting `--axis` preserves the current axis and the
    legacy left/right behavior. The GUI actions are ⌘D for vertical and ⌘⇧D for horizontal; either
-   transposes a shown split of the other orientation. Hide keeps it alive; `close` destroys the pane and
+-  transposes a shown split of the other orientation. Hide keeps it alive; `close` destroys the pane and
 -  whatever runs in it.
-+  ends its shell and foreground program.
++  transposes a shown split of the other orientation. Hide keeps it alive; `close` destroys the pane, as a
++  closed terminal does.
  - `session lead [--pane left|right|scratch]`: for a session shared with another Mac, take the lead of a pane here
    (what a key press or click on its "in use" cover does). `tree`'s `surfaces[].lead` reads `leader`/`follower`/
    `unowned`. On the Mac the session runs on, a covered pane still takes `session type`/`text`.
@@ -27,7 +29,7 @@ index eab42b366..c07cffbad 100644
    them. Focus follows the terminal; axis and divider ratio stay fixed. Works on shown or hidden splits and
    under zoom/dashboard; errors when there is no split or either surface is not ready. Read the new primary
 diff --git a/reference.md b/reference.md
-index 3e7a1b9ec..854a230d1 100644
+index 3e7a1b9ec..346cbfc66 100644
 --- a/reference.md
 +++ b/reference.md
 @@ -837,9 +837,9 @@ error keeps those names for compatibility.
@@ -37,13 +39,13 @@ index 3e7a1b9ec..854a230d1 100644
 -- `session split close [--target] [--window W]` — tear the split pane down: the surface dies, whatever it
 -  runs dies with it, and `hasSplit`/`splitRatio`/`splitFocused` drop out of `tree`. Reaches a HIDDEN pane
 -  too, which is what `session type --pane right $'exit\n'` cannot do once the pane is past a prompt
-+- `session split close [--target] [--window W]` — tear the split pane down: the surface dies, its shell and
-+  foreground program end as in "What the end of a pane ends" below, and `hasSplit`/`splitRatio`/`splitFocused`
++- `session split close [--target] [--window W]` — tear the split pane down: the surface dies, its programs
++  end as "What the end of a pane ends" below says, and `hasSplit`/`splitRatio`/`splitFocused`
 +  drop out of `tree`. Reaches a HIDDEN pane too, which is what `session type --pane right $'exit\n'` cannot do once the pane is past a prompt
    (nested shell, ssh, an agent). Answers ok on a session with no split.
  - `session restart [--command LINE] (--pane-id ID | --pane left|right) [--target] [--window W]`: replace one
    pane's shell. Ends the shell and its foreground program, then starts a new login shell in the same pane
-@@ -861,13 +861,20 @@ error keeps those names for compatibility.
+@@ -861,13 +861,21 @@ error keeps those names for compatibility.
    4096 bytes. Clears that pane's status, ask, HUD and pane overlay; keeps its restore pin,
    which runs instead of LINE when the pane needs a new live session, as after a reboot ("restore modes"). When LINE
    replaces an agent, drop the agent's pin with `session restore --clear` for that pane, unless LINE starts an agent
@@ -51,30 +53,30 @@ index 3e7a1b9ec..854a230d1 100644
 -  background or disowned job of the old shell is not ended. An error naming the old shell's pid means its
 -  daemon kill was confirmed. If the old foreground job survives SIGKILL or the pane cannot be rebuilt, the
 +  that pins its own conversation. The new shell starts only after the old foreground program ended: one that
-+  ignores the hangup is killed after a second. Background jobs of the old shell are not ended ("What the end of a
-+  pane ends" below). An error naming the old shell's pid means its daemon kill was confirmed. If the old foreground job survives SIGKILL or the pane cannot be rebuilt, the
++  ignores the hangup is killed after a second. For the background jobs of the old shell, see "What the end of a
++  pane ends" below. An error naming the old shell's pid means its daemon kill was confirmed. If the old foreground job survives SIGKILL or the pane cannot be rebuilt, the
    pane closes and the error says so. A new shell not confirmed within 10 s is an error ("could not be verified in
    time"), though the line may already run, so read `tree` before retrying. Attached Macs still follow a
    shell that comes up within a minute.
    Does not need the display awake.
 +- What the end of a pane ends (`session close`, `session split close`, `session restart`, `live kill`, `live prune`,
 +  `live reset`): on macOS and Linux the pane's shell ends and its foreground program gets a hangup (SIGHUP), as when
-+  a terminal closes. A shell that ignores the hangup is killed, except by `live prune`, which leaves it running and
-+  reports it as not killed. A foreground program that ignores the hangup survives; only `session restart` kills it. A
-+  background, `nohup` or `disown`ed job in a process group of its own gets no signal from ngterm. The shell can hang up
-+  its own jobs when it exits, as interactive bash and zsh do by default; `nohup` or `disown` keeps a job from that. A
-+  job that survives loses its terminal, so redirect its output. On Windows every program of the pane ends with it.
++  a terminal closes. In a live session a shell that ignores the hangup is killed, except by `live prune`, which leaves
++  it running and reports it as not killed; with no live session it gets only the hangup. A foreground program that
++  ignores the hangup survives; only `session restart` kills it. A background, `nohup` or `disown`ed job in a process
++  group of its own gets no signal from ngterm. The shell can hang up its own jobs when it exits, as interactive bash
++  and zsh do by default; `nohup` or `disown` keeps a job from that. A job that survives loses its terminal, so
++  redirect its output. On Windows every program of the pane ends with it.
  - `session swap [--target] [--window W]`: exchange both terminals' physical positions and primary/split
    roles without restarting either process. Focus follows its terminal; split axis and ratio stay fixed.
    Works when the split is shown or hidden and under zoom/dashboard. Errors when there is no split or a
-@@ -2695,8 +2702,9 @@ Recent Closed can reopen, and says how many it kept. It reports each daemon sepa
+@@ -2695,8 +2703,8 @@ Recent Closed can reopen, and says how many it kept. It reports each daemon sepa
  not reach, and that daemon may still be running.
  
  `ngtermctl live kill --target ID --pane left|right --force` — destroy one pane's daemon and the process in
 -it. All three are required: this kills a backend process, reaches a pane no window is showing, and takes
 -down every client attached to that daemon, so there is no sensible default for who is affected. Killing a
-+it. On macOS and Linux the shell's background jobs, and a foreground program that ignores the hangup, go on running
-+("What the end of a pane ends" under `session restart`). All three are required: this kills a backend process,
++it, as "What the end of a pane ends" under `session restart` says. All three are required: this kills a backend process,
 +reaches a pane no window is showing, and takes down every client attached to that daemon, so there is no sensible default for who is affected. Killing a
  shown split closes that split; killing a primary promotes its split survivor, or closes the session when
  there is none; a pane whose window is closed simply comes back as a fresh shell. None of these gets the

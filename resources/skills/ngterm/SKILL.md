@@ -470,8 +470,8 @@ omitted when expanded).
 - `session split [on|off|toggle] [--axis vertical|horizontal]` · `session split close` - second shell, left/right by
   default or top/bottom with `--axis horizontal`. Omitting `--axis` preserves the current axis and the
   legacy left/right behavior. The GUI actions are ⌘D for vertical and ⌘⇧D for horizontal; either
-  transposes a shown split of the other orientation. Hide keeps it alive; `close` destroys the pane and
-  ends its shell and foreground program.
+  transposes a shown split of the other orientation. Hide keeps it alive; `close` destroys the pane, as a
+  closed terminal does.
 - `session lead [--pane left|right|scratch]`: for a session shared with another Mac, take the lead of a pane here
   (what a key press or click on its "in use" cover does). `tree`'s `surfaces[].lead` reads `leader`/`follower`/
   `unowned`. On the Mac the session runs on, a covered pane still takes `session type`/`text`.
