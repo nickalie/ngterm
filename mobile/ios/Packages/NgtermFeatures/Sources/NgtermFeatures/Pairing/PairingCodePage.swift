@@ -86,14 +86,16 @@ internal struct PairingCodePage: View {
             FormHint(String(localized: "Key"), .header)
             Menu {
                 ForEach(model.keys) { key in
-                    Button {
-                        model.pickKey(key.id)
-                    } label: {
+                    // a toggle: the menu draws its checkmark, and VoiceOver reads the picked key as selected
+                    Toggle(
+                        isOn: Binding {
+                            key.id == model.keyId
+                        } set: { _ in
+                            model.pickKey(key.id)
+                        }
+                    ) {
                         Text(key.origin)
                         Text(verbatim: key.fingerprint)
-                        if key.id == model.keyId {
-                            Image(systemName: "checkmark")
-                        }
                     }
                 }
             } label: {
