@@ -1,0 +1,160 @@
+//! The ends of removed panes' daemons off the main loop (`commands::live::endings`), over a host whose kill waits for
+//! the test to release it.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use ngterm_host::KillOutcome;
+use ngterm_proto::command::{LiveCmd, RecentCmd, SessionCmd};
+use ngterm_proto::{Args, Command, Response};
+use serde_json::{Value, json};
+
+use super::live::{Live, block_kills, live};
+use super::{args, logged, wire};
+use crate::live::daemon_name;
+
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// A live pane that is closed for good, its kill under way, with what releases the kill.
+fn closing() -> (Live, mpsc::SyncSender<()>) {
+    let mut live = live();
+    live.host.set_record(&daemon_name(live.left), Some(1), Some(100), None);
+    let (entered, release) = block_kills(&mut live);
+    close(&mut live);
+    entered.recv_timeout(PATIENCE).unwrap();
+    (live, release)
+}
+
+fn close(live: &mut Live) {
+    let session = wire(live.session);
+    let closed = live.fixture.session(SessionCmd::Close, Some(&session), Args::default());
+    assert!(closed.ok, "{closed:?}");
+    live.core().commit();
+}
+
+fn send(live: &mut Live, cmd: LiveCmd) -> Value {
+    let response = live.fixture.send(Command::Live(cmd), None, Args::default());
+    assert!(response.ok, "{response:?}");
+    response.result.unwrap_or(Value::Null)
+}
+
+/// Releases the kill from another thread after a moment, and tells when it did.
+fn release_later(release: mpsc::SyncSender<()>) -> Arc<AtomicBool> {
+    let released = Arc::new(AtomicBool::new(false));
+    let tell = Arc::clone(&released);
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        tell.store(true, Ordering::SeqCst);
+        release.send(()).unwrap();
+    });
+    released
+}
+
+#[test]
+fn the_core_answers_while_a_close_waits_and_shows_no_removed_pane() {
+    let (mut live, release) = closing();
+    let daemon = daemon_name(live.left);
+
+    let listed = send(&mut live, LiveCmd::List);
+    let entries = listed["live"]["entries"].as_array().unwrap();
+    assert!(entries.iter().all(|row| row["daemon"] != json!(daemon)), "{entries:?}");
+    assert_eq!(
+        send(&mut live, LiveCmd::Prune),
+        json!({"text": "no orphan daemons", "affected": 0})
+    );
+    assert!(live.host.session(&daemon).is_some(), "the kill still waits");
+
+    release.send(()).unwrap();
+    assert_eq!(live.kills(), [(daemon, true)]);
+}
+
+#[test]
+fn a_quit_waits_for_the_kill_of_a_closed_pane() {
+    let (mut live, release) = closing();
+    let released = release_later(release);
+    live.core().save_all();
+    assert!(released.load(Ordering::SeqCst));
+    // read from the host itself: the quit alone made sure of the kill
+    assert_eq!(live.host.kills(), [(daemon_name(live.left), true)]);
+}
+
+/// Recent Closed opens a closed pane again under its own identity, thus under the name that the older kill ends.
+#[test]
+fn a_reopened_pane_starts_only_after_the_older_kill_of_its_name() {
+    let (mut live, release) = closing();
+    let released = release_later(release);
+    let left = live.left;
+    let daemon = daemon_name(left);
+    let reopened: Response = live
+        .fixture
+        .send(Command::Recent(RecentCmd::Open), None, Args::default());
+    assert!(reopened.ok, "{reopened:?}");
+    assert!(live.core().wrap_configuration(left, None).is_some());
+    assert!(
+        released.load(Ordering::SeqCst),
+        "the pane started while the kill of its name ran"
+    );
+    assert_eq!(live.host.kills(), [(daemon.clone(), true)]);
+
+    live.host.set_record(&daemon, Some(1), Some(200), None);
+    live.core().commit();
+    assert_eq!(live.kills().len(), 1, "no later kill reaches the new session");
+    let listed = send(&mut live, LiveCmd::List);
+    let entries = listed["live"]["entries"].as_array().unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|row| row["daemon"] == json!(daemon) && row["leaderPID"] == json!(200)),
+        "{entries:?}"
+    );
+}
+
+#[test]
+fn a_kill_of_a_live_pane_answers_after_its_end() {
+    for cmd in [LiveCmd::Kill, LiveCmd::KillPane] {
+        let mut live = live();
+        let daemon = daemon_name(live.left);
+        live.host.set_record(&daemon, Some(1), Some(100), None);
+        let (_entered, release) = block_kills(&mut live);
+        let released = release_later(release);
+        let (session, pane) = (wire(live.session), wire(live.left));
+        let killed = live.fixture.send(
+            Command::Live(cmd),
+            Some(&session),
+            args(|a| {
+                a.pane = Some("left".to_owned());
+                a.force = Some(true);
+                a.pane_id = (cmd == LiveCmd::KillPane).then_some(pane);
+            }),
+        );
+        assert!(released.load(Ordering::SeqCst), "{cmd:?} answered before the end");
+        assert_eq!(
+            killed.result.unwrap(),
+            json!({"id": session, "text": format!("killed {daemon}"), "pane": "left"})
+        );
+        live.core().commit();
+        assert_eq!(live.kills(), [(daemon, true)], "{cmd:?}");
+    }
+}
+
+#[test]
+fn a_failed_kill_of_a_closed_pane_is_logged_and_its_daemon_is_listed_again() {
+    let mut live = live();
+    let daemon = daemon_name(live.left);
+    live.host.set_record(&daemon, Some(0), Some(100), None);
+    live.host
+        .set_kill_outcome(&daemon, Some(KillOutcome::Failed("busy".to_owned())));
+    let log = logged(|| {
+        close(&mut live);
+        live.core().finish_pane_ends();
+    });
+    assert!(
+        log.contains("the removed panes' daemons could not all be ended") && log.contains(&daemon),
+        "{log}"
+    );
+    let listed = send(&mut live, LiveCmd::List);
+    let entries = listed["live"]["entries"].as_array().unwrap();
+    assert!(entries.iter().any(|row| row["daemon"] == json!(daemon)), "{entries:?}");
+}

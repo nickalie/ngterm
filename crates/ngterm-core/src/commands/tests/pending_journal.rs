@@ -83,7 +83,7 @@ fn a_close_the_journal_cannot_record_is_final_and_leaves_other_pending_closes_al
     );
     let _ = live.fixture.core.commit();
     assert!(
-        live.host.kills().contains(&(daemon_name(live.left), true)),
+        live.kills().contains(&(daemon_name(live.left), true)),
         "made final at once"
     );
 }
@@ -121,7 +121,7 @@ fn the_next_start_finishes_the_closes_a_crash_left_pending() {
         recent_before,
         "no second Open Recent entry"
     );
-    let killed = live.host.kills();
+    let killed = live.kills();
     assert!(killed.contains(&(daemon_name(live.left), true)), "{killed:?}");
     assert!(killed.contains(&(daemon_name(gone_pane), true)), "{killed:?}");
     assert_eq!(journal(dir.path()), json!([]));

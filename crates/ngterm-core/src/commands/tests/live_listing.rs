@@ -32,7 +32,8 @@ const HANG: Duration = Duration::from_secs(10);
 const SHORT_WAIT: Duration = Duration::from_millis(300);
 
 /// A session host whose listings off the main loop wait until the test gives their answer. One on the main loop fails
-/// at once and is counted, as a real one would hold the app.
+/// at once and is counted, as a real one would hold the app. The thread that ends a closed pane lists for itself and gets
+/// its answer at once.
 pub(super) struct HeldListHost {
     inner: Arc<FakeSessionHost>,
     main_loop: ThreadId,
@@ -53,6 +54,9 @@ impl SessionHost for HeldListHost {
         if thread::current().id() == self.main_loop {
             self.held_the_loop.fetch_add(1, Ordering::Relaxed);
             return Err(HostError("listed on the main loop".to_owned()));
+        }
+        if thread::current().name() == Some("ngterm.pane-end") {
+            return self.inner.list();
         }
         assert!(!self.listing.swap(true, Ordering::Relaxed), "two listings at a time");
         self.entered.send(()).unwrap();
@@ -796,7 +800,7 @@ fn a_pane_that_closes_for_good_while_a_listing_runs_leaves_no_orphan() {
         }
         live.fixture.store_mut().unwrap().close_session(session);
         live.core().commit();
-        assert_eq!(live.host.kills(), [(daemon_name(pane), true)]);
+        assert_eq!(live.kills(), [(daemon_name(pane), true)]);
         if !answered_first {
             stall.answer(listed);
         }

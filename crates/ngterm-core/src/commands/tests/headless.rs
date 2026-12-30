@@ -464,5 +464,5 @@ fn live_list_screen_and_prune_cover_the_origin_s_sessions_on_a_headless_origin()
         result(&pruned),
         &json!({"text": format!("killed {orphan}"), "affected": 1})
     );
-    assert_eq!(live.host.kills().last(), Some(&(orphan, false)));
+    assert_eq!(live.kills().last(), Some(&(orphan, false)));
 }

@@ -4,15 +4,17 @@
 //! (a screen, typed input, a kill), on the main loop too.
 //!
 //! A command that waited for a listing off the main loop ([`super::listing`]) gets that one here, and a kill tells the
-//! listing that runs which live sessions ended.
+//! listing that runs which live sessions ended. No listing shows a daemon whose removed pane's kill still runs
+//! ([`super::endings`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, SessionHost};
 
+use super::endings::Endings;
 use super::listing::{Listed, Listings};
 
 /// The longest one main-loop listing holds a restart's reply: the session client's own call timeout.
@@ -25,16 +27,23 @@ pub(super) struct MainLoopHost {
     inner: Arc<dyn SessionHost>,
     restarting: Restarting,
     listings: Arc<Listings>,
+    endings: Endings,
     main_loop: ThreadId,
 }
 
 impl MainLoopHost {
     /// Wraps `inner` for the core on the calling thread, the main loop.
-    pub(super) fn new(inner: Arc<dyn SessionHost>, restarting: Restarting, listings: Arc<Listings>) -> Self {
+    pub(super) fn new(
+        inner: Arc<dyn SessionHost>,
+        restarting: Restarting,
+        listings: Arc<Listings>,
+        endings: Endings,
+    ) -> Self {
         Self {
             inner,
             restarting,
             listings,
+            endings,
             main_loop: thread::current().id(),
         }
     }
@@ -60,15 +69,25 @@ impl MainLoopHost {
         (thread::current().id() == self.main_loop)
             .then(|| self.listings.answer(bounded))
             .flatten()
+            .map(|listed| listed.map(|records| without(records, &self.endings.names())))
     }
 
     fn list_bounded(&self, timeout: Option<Duration>) -> Result<Vec<LiveSessionRecord>, HostError> {
-        match timeout {
+        // read before and after: a kill can end, or start, during the listing
+        let mut ending = self.endings.names();
+        let records = match timeout {
             None => self.inner.list(),
             Some(timeout) if timeout.is_zero() => Err(HostError("a restart's reply is due".to_owned())),
             Some(timeout) => self.inner.list_within(timeout),
-        }
+        }?;
+        ending.extend(self.endings.names());
+        Ok(without(records, &ending))
     }
+}
+
+fn without(mut records: Vec<LiveSessionRecord>, ending: &HashSet<String>) -> Vec<LiveSessionRecord> {
+    records.retain(|record| !ending.contains(&record.name));
+    records
 }
 
 impl SessionHost for MainLoopHost {
@@ -133,7 +152,12 @@ mod tests {
         inner.set_record("one", Some(1), Some(100), None);
         let restarting = Restarting::default();
         restarting.lock().unwrap().insert("pane".to_owned(), due);
-        let host = MainLoopHost::new(Arc::clone(&inner) as Arc<dyn SessionHost>, restarting, Arc::default());
+        let host = MainLoopHost::new(
+            Arc::clone(&inner) as Arc<dyn SessionHost>,
+            restarting,
+            Arc::default(),
+            Endings::default(),
+        );
         (inner, host)
     }
 
