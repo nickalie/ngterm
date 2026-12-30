@@ -85,6 +85,12 @@ fn glyph_row(settings: &AppSettings, status: AgentStatus) -> Item {
     })
 }
 
+/// The element id of `status`'s color well.
+#[must_use]
+pub fn well_id(status: AgentStatus) -> String {
+    format!("settings-status-{}", status.wire_name())
+}
+
 /// A name with its first letter upper-cased: `Active`, `Diamond`.
 #[must_use]
 pub fn title_case(name: &str) -> String {
