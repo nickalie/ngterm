@@ -409,7 +409,7 @@ fn short_id(id: &str) -> &str {
 /// `ngtermctl live tree [HOST]`.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "List the sessions that can be attached to, here or on another Mac.",
+    about = "List the sessions that can be attached to, here or on another machine.",
     long_about = "With a HOST, runs over ssh against a machine that is also running ngterm and reports what it offers, \
                   across every one of its open windows. Feed the result to a picker and hand what the user chooses to \
                   `live attach`.\n\
@@ -455,7 +455,7 @@ impl RequestCommand for Tree {
 /// `ngtermctl live attach HOST SESSION [--window] [--workspace | --workspace-name [--create-workspace]]`.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "Attach to a session on another Mac, as a session here.",
+    about = "Attach to a session on another machine, as a session here.",
     long_about = "Takes a host and the id of one of the sessions `live tree` listed, and opens it in the chosen window \
                   marked as remote. Defaults to the frontmost window after discovery. A remote session with a split \
                   arrives with the same split.\n\
@@ -630,13 +630,13 @@ fn remote_group_note(host: &str) -> String {
 #[derive(Debug, clap::Args)]
 #[command(
     about = "Carry a presentation stream for one session between stdin/stdout and this app.",
-    long_about = "Run by the ngterm on another Mac, over ssh, after it attached one of this app's sessions: it is \
-                  how that Mac shows this session's status, context, notifications and HUD. Stdout carries \
+    long_about = "Run by the ngterm on another machine, over ssh, after it attached one of this app's sessions: it is \
+                  how that machine shows this session's status, context, notifications and HUD. Stdout carries \
                   newline-delimited JSON frames and nothing else, and stdin takes the other side's frames. It is not \
                   meant to be run by hand. A refused session exits nonzero with the reason on stderr."
 )]
 pub struct Present {
-    #[arg(help = "The session id the other Mac attached.")]
+    #[arg(help = "The session id the other machine attached.")]
     session: String,
 
     #[command(flatten)]

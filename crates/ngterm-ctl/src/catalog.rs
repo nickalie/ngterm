@@ -195,9 +195,9 @@ impl RequestCommand for Operation {
 #[derive(Debug, clap::Args)]
 #[command(
     about = "Carry the catalog stream between stdin/stdout and the catalog's host.",
-    long_about = "Run by a Mac's remote window over ssh. Stdout carries newline-delimited JSON frames and nothing \
-                  else: the snapshot, then every change as a numbered delta. Stdin takes the other side's frames. It \
-                  is not meant to be run by hand. A refusal exits nonzero with the reason on stderr."
+    long_about = "Run by another machine's remote window over ssh. Stdout carries newline-delimited JSON frames \
+                  and nothing else: the snapshot, then every change as a numbered delta. Stdin takes the other side's frames. \
+                  It is not meant to be run by hand. A refusal exits nonzero with the reason on stderr."
 )]
 pub struct Subscribe {
     #[command(flatten)]

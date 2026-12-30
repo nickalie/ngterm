@@ -33,7 +33,7 @@ impl DetachedTargetOptions {
 #[derive(Debug, clap::Args)]
 #[command(
     name = "detach",
-    about = "Hide a remote window's sessions on this Mac and leave them running on the server.",
+    about = "Hide a remote window's sessions on this machine and leave them running on the server.",
     long_about = "A parent takes its companions with it. Reattach brings a session back; session close ends it."
 )]
 pub struct SessionDetach {
@@ -101,7 +101,7 @@ fn workspace_request(cmd: WorkspaceCmd, target: &str, options: &ClientOptions) -
 #[derive(Debug, clap::Args)]
 #[command(
     name = "detach",
-    about = "Hide a remote window's workspace and its sessions on this Mac, leaving them running on the server."
+    about = "Hide a remote window's workspace and its sessions on this machine, leaving them running on the server."
 )]
 pub struct WorkspaceDetach {
     #[command(flatten)]
