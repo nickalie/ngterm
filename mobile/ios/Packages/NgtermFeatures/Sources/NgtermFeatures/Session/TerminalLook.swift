@@ -53,7 +53,24 @@ internal struct TerminalLook: Equatable {
 
     /// What the pane `spot` and its gutter stand on: the terminal's ground, but what stands around the panes under a
     /// chat, and under a veil, which the terminal's ground would frame.
+    @MainActor
     internal func ground(of spot: PaneSpot) -> Color {
-        spot.isChatView || spot.cover?.veils == true ? surround : ground
+        isOnSurround(spot) ? surround : ground
+    }
+
+    /// The focus bar in the gutter of the pane `spot`: `tint`, moved until it shows on the terminals' ground.
+    ///
+    /// Where the gutter stands on the app's own ground, the tint shows as it is.
+    @MainActor
+    internal func bar(_ tint: RGB, of spot: PaneSpot) -> RGB {
+        guard !isApart || !isOnSurround(spot) else {
+            return tint
+        }
+        return tint.readable(on: [palette.background], minimum: Contrast.graphic)
+    }
+
+    @MainActor
+    private func isOnSurround(_ spot: PaneSpot) -> Bool {
+        spot.isChatView || spot.cover?.veils == true
     }
 }
