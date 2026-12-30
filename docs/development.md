@@ -1977,7 +1977,8 @@ does not call `show_pages` refuses each page, as before.
   of the page and ends with it. The docs of `src/pages/forward.rs` say what keeps another page and another app out of
   it, and which pages it refuses. When the phone's key does not permit the forward, the core runs `ngtermctl phone
   upgrade --key` on the origin and tries one time more. A page session on the loopback is refused, as on a desktop.
-- The web data of a page is in memory and goes with the page. The log gets no address, content or request of a page.
+- The web data of a page goes with the page: iOS keeps it in memory, and Android keeps it on the disk while the page is
+  open. The log gets no address, content or request of a page.
 - A phone gives a page no files (`--accept-files`), no camera or microphone, no new window and no download.
 
 Android's web view has no content rules, no script worlds and no scheme of its own for a page. The package `page/` of
@@ -1996,11 +1997,17 @@ the app keeps each limit in another way, and `PageLimitsDeviceTest` proves them 
 - The bridge is a message listener for the origin of the page only, and the app takes a message from the main frame
   only (`PageMessages`). The page can find that listener, but only a page with its JavaScript on can use it, and such a
   page may call the bridge.
-- Each page has a profile of its own. The app removes its data when the page closes, and removes the profiles that an
-  ended process left at the next start (`PageStores`).
+- Each page has a profile of its own, on the disk, because a web view has none in memory. The app removes its data when
+  the page closes. The data of a page whose app process ended stays until the next start of the app, which removes the
+  profiles that are left (`PageStores`).
+- The cookie of a forward is `SameSite=None`, because a web view else sends it with no POST from another site, and a
+  sign-in that ends with one gets the 403 of the forward.
+- A web view asks no one before it gives a page the motion sensors. The app itself uses none, so
+  `NgtermApplication.getSystemService` gives out no sensor service, and the web view finds no sensors.
 - A web view without these functions shows no page, and the page says why.
 - The system's `PdfRenderer` draws the pages of a PDF file as pictures, in a process with no permissions
-  (`PdfService`). The PDF.js of the desktop is a part of WPE WebKit, so the core cannot serve it.
+  (`PdfService`). Each file has a process of its own. Before Android 10 the open files share one, and a
+  page still draws its own file only. The PDF.js of the desktop is a part of WPE WebKit, so the core cannot serve it.
 - A page can be on `http`, so the app permits clear text (`network_security_config.xml`). The updater refuses an
   address that is not `https`.
 

@@ -823,9 +823,10 @@ Markdown file, an image, a text file, a log or a PDF file. The words are those o
 | A sheet over the terminal | a sheet says "answer me", and a drag in the page would close it | the page in the place of what it covers, down to one pane of a split |
 | Dark and light grounds of our own under each page | a page flashes when its own ground comes | the ground that the machine gives with the page, from the first frame |
 
-- **A page** (`PageCover`) covers its pane, or all panes of the session, under the session bar. The terminal gives up
-  its keyboard, TalkBack finds nothing under the page, and the extra keys step aside while no pane on screen is a
-  terminal. TalkBack hears the page as a place of its own ("Page guide.html").
+- **A page** (`PageCover`) covers its pane, or all panes of the session, under the session bar. The terminal under
+  it gives up its keyboard, and a terminal beside it keeps its own. TalkBack finds nothing under the page, and the
+  extra keys step aside while no pane on screen is a terminal. TalkBack hears the page as a place of its own
+  ("Page guide.html").
 - **Its bar** (`PageBar`, `surfaceContainer` over a 1dp `outlineVariant` rule): **Close page** (the Close glyph); the
   page's name (`titleSmall`) over its title (`bodySmall`, left out when it only repeats the name); **Go back in the
   page** and **Go forward in the page** (a page with navigation; off where there is no step); **Find in page** (a text
