@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.ui.chat.PaneView
+import com.nickalie.ngterm.android.ui.page.ShownPages
 import com.nickalie.ngterm.android.ui.terminal.TerminalKeyboard
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSize
@@ -42,21 +43,25 @@ internal fun rememberPaneActions(
     keyboard: TerminalKeyboard,
     session: AttachedSession,
     actions: SessionViewActions,
+    pages: ShownPages,
 ): PaneActions {
     val key = session.key
-    return remember(keyboard, session.machine, session.name, actions, key) {
+    val hidden = pages.state.over(key) != null
+    return remember(keyboard, session.machine, session.name, actions, key, pages.actions, hidden) {
         PaneActions(
             keyboard = keyboard,
             machine = session.machine,
             session = session.name,
             onShow = actions.onShow,
             onRetry = actions.onRetry,
-            onFocus = { actions.onFocus(key, it) },
+            // the Tab key still finds a hidden pane, which must not select it unseen
+            onFocus = { if (!hidden) actions.onFocus(key, it) },
             onTakeLead = actions.onTakeLead,
             onDetach = { actions.onDetach(key) },
             onShowTerminal = { actions.onView(it, PaneView.Terminal) },
             onSessionLink = { actions.onSessionLink(SessionKey(key.machineId, it)) },
             onRetryNow = actions.onRetryNow,
+            pages = pages.actions,
         )
     }
 }
