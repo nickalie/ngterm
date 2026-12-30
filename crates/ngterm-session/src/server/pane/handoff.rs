@@ -492,7 +492,7 @@ fn start_watcher(
     std::thread::Builder::new()
         .name(format!("live-{id}-watch"))
         .spawn(move || {
-            while !core.wait_for(WATCH_POLL, |state| state.pty_ended) {
+            while !core.wait_for(WATCH_POLL, |state| state.pty == super::Pty::Ended) {
                 if !adopted.alive(pid) {
                     break;
                 }
@@ -500,7 +500,7 @@ fn start_watcher(
             core.hold_for_handoff();
             core.child_exited(&actor);
             actor.child_exited();
-            core.wait_for(super::EXIT_GRACE, |state| state.pty_ended);
+            core.wait_for(super::EXIT_GRACE, |state| state.pty != super::Pty::Open);
             killer.retire();
             actor.shutdown();
             tracing::debug!(pid, "a handed-over live session's program ended");

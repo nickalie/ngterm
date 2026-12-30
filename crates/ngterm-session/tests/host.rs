@@ -1146,7 +1146,7 @@ fn a_kill_continues_the_stopped_job_its_shell_left() -> TestResult {
     kill_with_a_stopped_job(false)
 }
 
-/// The same within the grace before a forced kill ends the whole session.
+/// The same for a forced kill, which hangs the job up with the shell.
 #[cfg(unix)]
 #[test]
 fn a_forced_kill_lets_a_stopped_job_act_on_the_hangup() -> TestResult {
