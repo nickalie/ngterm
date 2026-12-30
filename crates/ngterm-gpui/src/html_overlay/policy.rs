@@ -1,9 +1,7 @@
 //! The page's `WebKit` specifics as pure functions, carried over from the GTK build's `html_overlay/policy.rs` (WPE
 //! `WebKit` asks the same questions as `WebKitGTK`): how a policy decision maps onto the shared navigation policy, how
-//! a load's events settle into the state the model reads (upstream's `loadPending`/`committed` in `HtmlOverlayPage`),
-//! what the page reports as shown (upstream's `pageURL`, `browserURL`, `urlChanged`), the grant's own URI scheme, the
-//! strip's buttons (upstream's `HtmlOverlayView.strip`), and how a page follows a changed theme (upstream's
-//! `applyTheme`).
+//! its load errors read as the tracker's events, and the grant's own URI scheme. What every viewer of a page shares is
+//! `ngterm_core::html::viewer`'s.
 //!
 //! `WebKit`'s `GLib` ports differ from `WKWebView` in two ways that shape this: a navigation
 //! action names no target frame, so the main frame's origin is checked again on its response, which does say whether
@@ -12,9 +10,11 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "linux", windows))]
+use ngterm_core::html::HtmlPageKind;
 #[cfg(target_os = "linux")]
 use ngterm_core::html::{HtmlNavigationAction, HtmlNavigationTarget, REPLICA_SCHEME};
-use ngterm_core::html::{HtmlOverlay, HtmlPageKind, markdown_link_path, replica_url_of, strictly_inside, volume};
+use ngterm_core::html::{HtmlOverlay, markdown_link_path, replica_url_of, strictly_inside, volume};
 #[cfg(target_os = "linux")]
 use ngterm_wpe_client::TEXT_SCHEME;
 use url::Url;
@@ -316,12 +316,14 @@ mod tests {
 
     use super::*;
     use ngterm_core::html::HtmlSource;
+    #[cfg(target_os = "linux")]
     use ngterm_core::html::navigation::file_path;
 
     fn url(text: &str) -> Url {
         Url::parse(text).unwrap()
     }
 
+    #[cfg(target_os = "linux")]
     fn file_page(grant: Option<&str>, flags: HtmlPageFlags) -> HtmlOverlay {
         HtmlOverlay::new(
             HtmlSource::File {
@@ -332,6 +334,7 @@ mod tests {
         )
     }
 
+    #[cfg(target_os = "linux")]
     fn url_page(flags: HtmlPageFlags) -> HtmlOverlay {
         HtmlOverlay::new(HtmlSource::Url(url("https://example.com/start")), flags)
     }
