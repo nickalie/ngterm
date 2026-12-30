@@ -2,10 +2,15 @@
 while its live session runs. Upstream starts every restored pane at launch; this build starts a pane only when its
 session is first shown, and its live session answers for the pane until then."""
 
+import concurrent.futures
+import os
+import signal
+import time
 import uuid
 
 import pytest
-from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance import clock, process_tree
+from agterm_conformance.match import assert_absent, assert_ok, find_session, sessions
 
 pytestmark = [
     pytest.mark.since("0.40.0"),
@@ -71,6 +76,44 @@ def test_an_unshown_session_after_a_relaunch_takes_mail(launch):
     assert len(assert_ok(ctl.request("msg.read", identity=address))["messages"]) == 2
     assert _realized(ctl, sid) == realized, "the mail did not show the session"
     assert_ok(ctl.request("session.close", sid))
+
+
+# upstream has one daemon for each session in place of one session server
+@pytest.mark.requires("posix-command-line", reason="the case stops the server with SIGSTOP, a POSIX signal")
+@pytest.mark.requires("live-any-shell", reason="only the Rust build has one session server, and lists off its main loop")
+@pytest.mark.covers("msg.send", "session.select", "field:result.rejected")
+def test_mail_that_waits_for_a_stopped_server_goes_to_the_session_that_was_active(launch):
+    ctl, sid, pane = _relaunched_unshown(launch)
+    (other,) = (node["id"] for node in sessions(ctl.tree()) if node.get("active"))
+    assert_ok(ctl.request("session.split", other, mode="on"))
+    ctl.wait_mounted(other, "right")
+    address = f"{sid}:{pane}"
+    # mail to a pane with no terminal records its live session, which each later mail to the pane checks in a listing
+    assert_ok(ctl.request("msg.send", body="before", recipients=[address]))
+    assert_ok(ctl.request("session.select", sid))
+    ctl.wait_mounted(sid, "left")
+    rows = assert_ok(ctl.request(ctl.vocabulary.command("live.list")))[ctl.vocabulary.result_key]["entries"]
+    server = process_tree.parent(next(row["leaderPID"] for row in rows if row.get("sessionID") == sid))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        os.kill(server, signal.SIGSTOP)
+        try:
+            # only the session that is selected later has a right pane
+            sent = pool.submit(ctl.request, "msg.send", body="in the stall", recipients=["active:left", "active:right"])
+            time.sleep(0.5)  # the time in which the request reaches the app
+            start = clock.monotonic()
+            assert_ok(ctl.request("session.select", other))
+            took = clock.monotonic() - start
+            assert took < 1, f"a select took {took:.2f} s while the mail waited"
+            assert not sent.done(), "the mail did not wait for the server"
+        finally:
+            os.kill(server, signal.SIGCONT)
+        receipt = assert_ok(sent.result(timeout=20))
+    assert receipt["delivered"] == [address]
+    assert receipt["rejected"] == [{"address": "active:right", "reason": "unknown pane"}]
+    for surface in find_session(ctl.tree(), other)["surfaces"]:
+        assert_absent(surface, "pendingMessages")
+    messages = assert_ok(ctl.request("msg.read", identity=address, ack=True))["messages"]
+    assert [message["body"] for message in messages] == ["before", "in the stall"]
 
 
 @pytest.mark.covers(
