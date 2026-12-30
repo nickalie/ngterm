@@ -4,10 +4,13 @@ repeats it, and a dead key, which the display's US layout does not have."""
 from __future__ import annotations
 
 import contextlib
+import time
 from collections.abc import Iterator
 from typing import Any
 
 DEAD_KEY_AT = "F9"
+# GPUI drops a release that is at most 20 ms before a press of the same key, as X11 sends an autorepeat that way.
+NO_AUTOREPEAT = 0.03
 
 
 @contextlib.contextmanager
@@ -27,6 +30,7 @@ def held_down(ui: Any, key: str) -> Iterator[None]:
     finally:
         xtest.fake_input(keyboard, X.KeyRelease, code)
         keyboard.sync()
+        time.sleep(NO_AUTOREPEAT)
         keyboard.close()
 
 
