@@ -99,6 +99,8 @@ pub struct PaneReplacement {
 #[derive(Default)]
 pub(crate) struct LiveRuntime {
     host: Option<Arc<dyn SessionHost>>,
+    /// The installed host itself, for [`endings`]: `host` hides the daemons whose kill runs.
+    daemons: Option<Arc<dyn SessionHost>>,
     endpoint: Option<ControlLiveEndpoint>,
     wrap: Option<Inputs>,
     markers: Option<MarkerStore>,
@@ -179,6 +181,7 @@ impl Core {
     /// Installs the live-session host and the wrap inputs, before the first terminal (upstream's `restoredRuntime`).
     pub fn install_live_sessions(&mut self, install: LiveInstall) {
         self.live.markers = Some(MarkerStore::new(&install.state_dir));
+        self.live.daemons = Some(Arc::clone(&install.host));
         self.live.host = Some(Arc::new(main_loop_host::MainLoopHost::new(
             install.host,
             Arc::clone(&self.live.restarting),

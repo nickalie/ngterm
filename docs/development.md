@@ -1530,10 +1530,12 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   closes its side of the PTY. On Windows the job object of the pane ends every program in it. A pane with no live
   session does the same, but with no SIGKILL: it sends the hangup and closes its PTY.
 - The main loop does not wait for that end: the kill of a closed pane has a thread of its own (`ngterm-core`'s
-  `commands::live::endings`). The answer of a control request waits for the kills that the request started, so a script
-  can use the port of a closed server at once; other requests get their answers in that time. A close from the UI, and
-  the end of an undo time, wait for nothing. While the kill runs, no listing shows the pane. A quit waits for it, and
-  so does a pane that starts again under the same name.
+  `commands::live::endings`). The answer of a control request waits for the kills that the request started, and
+  then up to one second for the foreground programs of the closed panes, which a kill only hangs up. Thus a script can
+  use the port of a closed server after the answer. Only a program that ignores the hangup, or needs longer to end, can
+  still hold its port. Other requests get their answers in that time. A close from the UI, and the end of an undo time,
+  wait for nothing. While the kill runs, no listing shows the pane. A quit waits for it and for each answer that waits,
+  and a pane that starts again under the same name waits for the kill.
 - The app's live panes attach in process through the server's client library: the session's snapshot, then its raw
   output, into the pane's own libghostty-vt terminal. `ngterm-session attach` is the attach contract's terminal
   client (the `NGTERM_LIVE_*` variables), which the remote path and a terminal outside the app run;

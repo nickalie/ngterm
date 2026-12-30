@@ -2,31 +2,44 @@
 //! second, which the main loop must not wait for. While a kill runs, the listings leave its daemons out
 //! ([`super::main_loop_host`]), a pane that starts under one of their names waits for it
 //! ([`Core::wrap_configuration`]), and so does the quit ([`Core::finish_pane_ends`]). The answer of a request waits for
-//! the kills that the request started, off the main loop too ([`Core::answer_after_pane_ends`]).
+//! the ends that the request started, off the main loop too ([`Core::after_pane_ends`]): for the kills, then up to
+//! [`HANGUP_GRACE`] for the foreground jobs, which a kill only hangs up. The last end sends it.
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use ngterm_host::SessionHost;
+use ngterm_host::{ProcessRecord, SessionHost};
 
 use crate::Core;
-use crate::dispatch::Dispatched;
+use crate::commands::restart_live::HANGUP_GRACE;
 
-/// The first pause of an answer that waits for a kill; each later one is twice as long, up to [`LONGEST_PAUSE`].
-const FIRST_PAUSE: Duration = Duration::from_millis(5);
-const LONGEST_PAUSE: Duration = Duration::from_millis(100);
+/// The pause between two looks at a job that ends.
+const POLL: Duration = Duration::from_millis(20);
 
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub(crate) struct Endings(Arc<(Mutex<Kills>, Condvar)>);
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Kills {
     /// How many kills started so far, which numbers the next one.
     started: u64,
-    /// The names of each kill that runs, by its number.
+    /// The names that each kill ends, by its number: none while only a foreground job still ends.
     running: BTreeMap<u64, Vec<String>>,
+    answers: Vec<HeldAnswer>,
+}
+
+struct HeldAnswer {
+    /// The kills that it waits for.
+    kills: Range<u64>,
+    send: Box<dyn FnOnce() + Send>,
+}
+
+impl Kills {
+    fn any_runs(&self, kills: &Range<u64>) -> bool {
+        self.running.range(kills.clone()).next().is_some()
+    }
 }
 
 /// One kill under way; its drop, also in a panic, ends the waits for it.
@@ -47,12 +60,16 @@ impl Endings {
         let started = std::thread::Builder::new()
             .name("ngterm.pane-end".to_owned())
             .spawn(move || {
-                let _ending = ending;
-                tracing::dispatcher::with_default(&log, || end(worker_host.as_ref(), &worker_names));
+                tracing::dispatcher::with_default(&log, || {
+                    let jobs = foreground_jobs(worker_host.as_ref(), &worker_names);
+                    kill(worker_host.as_ref(), &worker_names);
+                    ending.killed();
+                    wait_for_jobs(worker_host.as_ref(), &jobs);
+                });
             });
         if let Err(error) = started {
             tracing::warn!(%error, "no thread to end the removed panes' daemons; the main loop waits for them");
-            end(host.as_ref(), names);
+            kill(host.as_ref(), names);
         }
     }
 
@@ -78,10 +95,6 @@ impl Endings {
         self.wait_while(|kills| kills.running.values().flatten().any(|running| running == name));
     }
 
-    fn any_runs(&self, kills: &Range<u64>) -> bool {
-        self.kills().running.range(kills.clone()).next().is_some()
-    }
-
     fn wait_while(&self, waits: impl Fn(&Kills) -> bool) {
         let kills = self.kills();
         drop(
@@ -97,14 +110,45 @@ impl Endings {
     }
 }
 
-impl Drop for Ending {
-    fn drop(&mut self) {
-        self.endings.kills().running.remove(&self.kill);
+impl Ending {
+    /// The daemons are gone: from here on only an answer waits, for the foreground jobs.
+    fn killed(&self) {
+        self.endings.kills().running.insert(self.kill, Vec::new());
         self.endings.0.1.notify_all();
     }
 }
 
-fn end(host: &dyn SessionHost, names: &[String]) {
+impl Drop for Ending {
+    fn drop(&mut self) {
+        let mut guard = self.endings.kills();
+        let kills = &mut *guard;
+        kills.running.remove(&self.kill);
+        let (waiting, ready) = std::mem::take(&mut kills.answers)
+            .into_iter()
+            .partition(|answer: &HeldAnswer| kills.any_runs(&answer.kills));
+        kills.answers = waiting;
+        // sent under the lock: a quit that sees no answer left must find each one sent
+        for answer in ready {
+            (answer.send)();
+        }
+        drop(guard);
+        self.endings.0.1.notify_all();
+    }
+}
+
+/// The foreground jobs of the daemons `names`, read before their kill: a terminal names its job only while the shell
+/// runs.
+fn foreground_jobs(host: &dyn SessionHost, names: &[String]) -> Vec<ProcessRecord> {
+    host.list()
+        .unwrap_or_default()
+        .iter()
+        .filter(|record| names.contains(&record.name))
+        .filter_map(|record| host.foreground_job(record.leader_pid?))
+        .flatten()
+        .collect()
+}
+
+fn kill(host: &dyn SessionHost, names: &[String]) {
     if !host.kill_batch(names) {
         tracing::warn!(
             names = names.join(","),
@@ -113,54 +157,57 @@ fn end(host: &dyn SessionHost, names: &[String]) {
     }
 }
 
+/// A program that ignores the hangup survives, so the wait has a limit.
+fn wait_for_jobs(host: &dyn SessionHost, jobs: &[ProcessRecord]) {
+    let deadline = Instant::now() + HANGUP_GRACE;
+    while !jobs.is_empty() && Instant::now() < deadline && host.job_running(jobs) {
+        std::thread::sleep(POLL);
+    }
+}
+
 impl Core {
     /// Ends the daemons `names` of removed panes with no wait for them; nothing without a session host.
     pub(super) fn end_daemons(&self, names: &[String]) {
-        if let Some(host) = self.live.host() {
+        if let Some(host) = &self.live.daemons {
             self.live.endings.start(host, names);
         }
     }
 
-    /// Waits until each removed pane's daemon ended or its kill failed. The quit calls it: the process takes its
-    /// threads with it, also one whose kill the session server does not have yet.
+    /// Waits until each removed pane's daemon ended or its kill failed, and each answer that waits for an end is sent.
+    /// The quit calls it: the process takes its threads with it, also one whose kill the session server does not have
+    /// yet.
     pub fn finish_pane_ends(&self) {
-        self.live.endings.wait_while(|kills| !kills.running.is_empty());
+        self.live
+            .endings
+            .wait_while(|kills| !kills.answers.is_empty() || kills.running.values().any(|names| !names.is_empty()));
     }
 
     /// How many kills of removed panes started so far. A frontend reads it before each step of a request, for
-    /// [`Core::answer_after_pane_ends`].
+    /// [`Core::after_pane_ends`].
     #[must_use]
     pub fn pane_ends_started(&self) -> u64 {
         self.live.endings.kills().started
     }
 
-    /// The result of a request's step whose changes are committed: its answer waits, with the main loop free, until the
-    /// kills that started after `mark` ended, so a script can use what the closed pane held. A failed kill changes no
-    /// answer. The host bounds each kill.
+    /// Whether an end that started after `mark` still runs, which the answer of its request must wait for.
     #[must_use]
-    pub fn answer_after_pane_ends(&self, mark: u64, step: Dispatched) -> Dispatched {
-        hold_answer(self, mark..self.pane_ends_started(), step, FIRST_PAUSE)
+    pub fn pane_ends_run(&self, mark: u64) -> bool {
+        let kills = self.live.endings.kills();
+        kills.any_runs(&(mark..kills.started))
     }
-}
 
-fn hold_answer(core: &Core, kills: Range<u64>, step: Dispatched, pause: Duration) -> Dispatched {
-    if !core.live.endings.any_runs(&kills) {
-        return step;
-    }
-    match step {
-        Dispatched::Done(response) => Dispatched::Pending {
-            after: pause,
-            resume: Box::new(move |core| {
-                let next = (pause * 2).min(LONGEST_PAUSE);
-                hold_answer(core, kills, Dispatched::Done(response), next)
-            }),
-        },
-        Dispatched::Pending { after, resume } => Dispatched::Pending {
-            after,
-            resume: Box::new(move |core| {
-                let next = resume(core);
-                hold_answer(core, kills, next, pause)
-            }),
-        },
+    /// Sends a request's answer with `send`, once its changes are committed and the ends that started after `mark` are
+    /// over, so a script can use what the closed pane held: at once, or on the thread of the last end. A failed kill
+    /// changes no answer. The host bounds each kill, and [`HANGUP_GRACE`] the wait for a foreground job.
+    pub fn after_pane_ends(&self, mark: u64, send: impl FnOnce() + Send + 'static) {
+        let mut state = self.live.endings.kills();
+        let kills = mark..state.started;
+        if state.any_runs(&kills) {
+            let send = Box::new(send);
+            state.answers.push(HeldAnswer { kills, send });
+        } else {
+            drop(state);
+            send();
+        }
     }
 }

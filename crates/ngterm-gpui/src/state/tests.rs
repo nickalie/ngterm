@@ -1611,6 +1611,7 @@ fn a_deferred_step_can_wait_again_and_panics_answer_the_socket() {
             }),
         }),
         Waiter::Socket(sender),
+        None,
     );
     for (delay, task) in main_loop.take() {
         if delay == Some(Duration::from_millis(9)) {
@@ -1626,6 +1627,7 @@ fn a_deferred_step_can_wait_again_and_panics_answer_the_socket() {
         Command::Tree,
         Box::new(|_| panic!("host boundary failed")),
         Waiter::Socket(sender),
+        None,
     );
     let response = reply.settled().response;
     assert!(!response.ok);
@@ -1648,6 +1650,7 @@ fn a_detached_loop_drops_tasks_and_deferred_replies_answer_shutting_down() {
         Duration::ZERO,
         Box::new(|_| panic!("must not run")),
         Waiter::Socket(sender),
+        None,
     );
     assert_eq!(
         reply.settled().response,
@@ -2003,6 +2006,7 @@ fn a_closed_loop_releases_deferred_replies_and_inbound_stream_capacity() {
         Duration::ZERO,
         Box::new(|_| panic!("closed")),
         Waiter::Socket(sender),
+        None,
     );
     assert_eq!(
         reply.settled().response,
@@ -4249,28 +4253,31 @@ fn the_running_commands_autosave_writes_a_panes_program_and_arms_the_next_pass()
     assert!(main_loop.take().is_empty(), "a quit ends the passes");
 }
 
-#[test]
-fn a_close_answers_its_client_only_after_the_program_ended() {
-    let dir = short_tempdir();
-    let (core, host) = crate::live_runtime::tests::live_core_and_host(dir.path());
+/// A state over a live session whose kill waits, its loop and its host, with the reply to a close of that session.
+fn closing_state(dir: &std::path::Path) -> (AppState, Recorded, Arc<ngterm_host::fakes::FakeSessionHost>, Reply) {
+    let (core, host) = crate::live_runtime::tests::live_core_and_host(dir);
     let session = core.library().active_store().unwrap().selected_session_id().unwrap();
     let mut state = AppState::new(core);
-    let (main_loop, _held) = record(&mut state);
-    let run = |state: &mut AppState| {
-        for (_, task) in main_loop.take() {
-            task(state);
-        }
-    };
+    let recorded = record(&mut state);
     host.hold_kills(true);
     let reply = state.handle_request(&Request {
         cmd: Command::Session(SessionCmd::Close),
         target: Some(session.to_string()),
         args: None,
     });
+    (state, recorded, host, reply)
+}
+
+#[test]
+fn a_close_answers_its_client_only_after_the_program_ended() {
+    let dir = short_tempdir();
+    let (mut state, (main_loop, _held), host, reply) = closing_state(dir.path());
     let (sender, answered) = std::sync::mpsc::channel();
     let client = std::thread::spawn(move || sender.send(reply.settled().response).unwrap());
     for _ in 0..3 {
-        run(&mut state);
+        for (_, task) in main_loop.take() {
+            task(&mut state);
+        }
         assert!(state.handle_request(&Request::new(Command::Tree)).response.ok);
     }
     assert!(
@@ -4278,9 +4285,42 @@ fn a_close_answers_its_client_only_after_the_program_ended() {
         "the close answered while its program ran"
     );
     host.hold_kills(false);
-    state.core.finish_pane_ends();
-    run(&mut state);
     assert!(answered.recv_timeout(Duration::from_secs(5)).unwrap().ok);
     client.join().unwrap();
     assert_eq!(host.kills().len(), 1);
+}
+
+/// The close of the last window also quits the app, whose loop then runs no later task.
+#[test]
+fn a_quit_answers_a_close_that_waits() {
+    let dir = short_tempdir();
+    let (mut state, recorded, host, reply) = closing_state(dir.path());
+    host.hold_kills(false);
+    state.save_on_quit();
+    drop(recorded);
+    let response = reply.settled().response;
+    assert!(response.ok, "{response:?}");
+}
+
+/// A later step answers for the pane that an earlier step removed.
+#[test]
+fn an_answer_of_a_later_step_waits_for_the_end_of_an_earlier_one() {
+    let dir = short_tempdir();
+    let (mut state, (main_loop, _held), host, _) = closing_state(dir.path());
+    let later = Dispatched::Pending {
+        after: Duration::from_millis(9),
+        resume: Box::new(|_| Dispatched::Done(ngterm_proto::Response::success())),
+    };
+    let reply = state.reply(&Request::new(Command::Tree), 0, later);
+    for (delay, task) in main_loop.take() {
+        if delay == Some(Duration::from_millis(9)) {
+            task(&mut state);
+        }
+    }
+    let (sender, answered) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || sender.send(reply.settled().response).unwrap());
+    assert!(answered.recv_timeout(Duration::from_millis(100)).is_err());
+    host.hold_kills(false);
+    assert!(answered.recv_timeout(Duration::from_secs(5)).unwrap().ok);
+    client.join().unwrap();
 }

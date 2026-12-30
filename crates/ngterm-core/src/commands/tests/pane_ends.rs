@@ -8,14 +8,12 @@ use std::time::Duration;
 
 use ngterm_host::KillOutcome;
 use ngterm_proto::command::{LiveCmd, RecentCmd, SessionCmd};
-use ngterm_proto::{Args, Command, Request, Response};
+use ngterm_proto::{Args, Command, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::live::{Live, block_kills, live};
 use super::{args, logged, wire};
-use crate::Core;
-use crate::dispatch::Dispatched;
 use crate::live::{daemon_name, scratch_daemon_name};
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -178,74 +176,130 @@ fn a_failed_kill_of_a_closed_pane_is_logged_and_its_daemon_is_listed_again() {
     assert!(entries.iter().any(|row| row["daemon"] == json!(daemon)), "{entries:?}");
 }
 
-/// One step of a request as a frontend runs it: the step, the commit, then the wait for the kills.
-fn step(live: &mut Live, run: impl FnOnce(&mut Core) -> Dispatched) -> Dispatched {
+/// Runs `cmd` on the session and commits it as a frontend does; what comes when its answer is sent.
+fn answered(live: &mut Live, cmd: SessionCmd, edit: impl FnOnce(&mut Args)) -> mpsc::Receiver<()> {
     let ends = live.core().pane_ends_started();
-    let step = run(live.core());
+    let session = wire(live.session);
+    let response = live.fixture.session(cmd, Some(&session), args(edit));
+    assert!(response.ok, "{response:?}");
     live.core().commit();
-    live.core().answer_after_pane_ends(ends, step)
+    answer_after(live, ends)
 }
 
-fn request(live: &mut Live, cmd: SessionCmd, edit: impl FnOnce(&mut Args)) -> Dispatched {
-    let request = Request {
-        cmd: Command::Session(cmd),
-        target: Some(wire(live.session)),
-        args: Some(args(edit)),
-    };
-    step(live, |core| core.begin(&request))
+fn answer_after(live: &mut Live, ends: u64) -> mpsc::Receiver<()> {
+    let (sender, answer) = mpsc::channel();
+    live.core().after_pane_ends(ends, move || {
+        let _ = sender.send(());
+    });
+    answer
+}
+
+fn waits(answer: &mpsc::Receiver<()>) -> bool {
+    answer.recv_timeout(Duration::from_millis(100)).is_err()
 }
 
 #[test]
 fn a_close_answers_after_the_end_and_other_requests_answer_at_once() {
-    for cmd in [SessionCmd::Close, SessionCmd::SplitClose] {
+    for (cmd, kills) in [(SessionCmd::Close, 2), (SessionCmd::SplitClose, 1)] {
         let mut live = live();
         live.split();
         let (entered, release) = block_kills(&mut live);
-        let mut answer = request(&mut live, cmd, |_| {});
-        entered.recv_timeout(PATIENCE).unwrap();
-        for _ in 0..3 {
-            let Dispatched::Pending { resume, .. } = answer else {
-                panic!("{cmd:?} answered before the end: {answer:?}")
-            };
-            answer = step(&mut live, resume);
-            let tree = step(&mut live, |core| core.begin(&Request::new(Command::Tree)));
-            assert!(matches!(tree, Dispatched::Done(response) if response.ok), "{cmd:?}");
-        }
-        let kills = if cmd == SessionCmd::Close { 2 } else { 1 };
+        let answer = answered(&mut live, cmd, |_| {});
         for _ in 0..kills {
+            entered.recv_timeout(PATIENCE).unwrap();
+            assert!(waits(&answer), "{cmd:?} answered before the end");
+            let ends = live.core().pane_ends_started();
+            let tree = live.fixture.send(Command::Tree, None, Args::default());
+            assert!(tree.ok, "{tree:?}");
+            assert!(answer_after(&mut live, ends).try_recv().is_ok(), "{cmd:?}");
             release.send(()).unwrap();
-            if kills == 2 {
-                let _ = entered.recv_timeout(Duration::from_millis(200));
-            }
         }
-        live.core().finish_pane_ends();
-        let answer = answer.finish_now(live.core());
-        assert!(answer.ok, "a failed kill changes no answer: {answer:?}");
+        answer.recv_timeout(PATIENCE).unwrap();
     }
+}
+
+/// The kill only hangs up a foreground program, which can need longer than the kill to end and to free its port.
+#[test]
+fn a_close_answers_after_the_end_of_a_slow_foreground_program() {
+    let mut live = live();
+    set_job(&live);
+    let answer = answered(&mut live, SessionCmd::Close, |_| {});
+    let asked = std::time::Instant::now();
+    while live.host.kills().is_empty() {
+        assert!(asked.elapsed() < PATIENCE, "no kill");
+        thread::yield_now();
+    }
+    assert!(waits(&answer), "the close answered while the program ran");
+    live.host.finish_job_process(JOB);
+    answer.recv_timeout(Duration::from_millis(500)).unwrap();
+    assert!(live.host.ended().is_empty(), "a close kills no foreground program");
+}
+
+#[test]
+fn a_close_answers_although_its_foreground_program_ignores_the_hangup() {
+    let mut live = live();
+    set_job(&live);
+    let answer = answered(&mut live, SessionCmd::Close, |_| {});
+    answer.recv_timeout(PATIENCE).unwrap();
+    assert!(live.host.ended().is_empty());
+}
+
+/// Neither a quit nor a pane of the same name waits for a program that no answer waits for.
+#[test]
+fn only_an_answer_waits_for_a_foreground_program() {
+    let mut live = live();
+    set_job(&live);
+    close(&mut live);
+    let started = std::time::Instant::now();
+    live.core().finish_pane_ends();
+    let left = live.left;
+    assert!(live.core().wrap_configuration(left, None).is_some());
+    assert!(
+        started.elapsed() < Duration::from_millis(700),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(live.host.kills().len(), 1);
+}
+
+#[test]
+fn a_quit_sends_each_answer_that_waits() {
+    for slow_program in [false, true] {
+        let mut live = live();
+        if slow_program {
+            set_job(&live);
+        }
+        live.host.hold_kills(true);
+        let answer = answered(&mut live, SessionCmd::Close, |_| {});
+        assert!(answer.try_recv().is_err());
+        live.host.hold_kills(false);
+        live.core().save_all();
+        assert!(answer.try_recv().is_ok(), "the quit went on with no answer sent");
+    }
+}
+
+const SHELL: i32 = 100;
+const JOB: i32 = 101;
+
+/// The closed pane's shell runs a program in the foreground.
+fn set_job(live: &Live) {
+    live.host
+        .set_record(&daemon_name(live.left), Some(1), Some(SHELL), None);
+    live.host.set_job(
+        SHELL,
+        vec![ngterm_host::ProcessRecord {
+            pid: JOB,
+            started: 1,
+            group: JOB,
+            foreground: JOB,
+        }],
+    );
 }
 
 #[test]
 fn a_close_that_can_be_undone_answers_at_once() {
     let mut live = live();
-    let answer = request(&mut live, SessionCmd::Close, |a| a.undoable = Some(true));
-    assert!(matches!(answer, Dispatched::Done(response) if response.ok));
+    let answer = answered(&mut live, SessionCmd::Close, |a| a.undoable = Some(true));
+    assert!(answer.try_recv().is_ok());
     assert!(live.kills().is_empty());
-}
-
-/// A step that pends and removed a pane before keeps its answer for the end of that pane too.
-#[test]
-fn an_answer_of_a_later_step_waits_for_the_kill_of_an_earlier_one() {
-    let (mut live, release) = closing();
-    let later = Dispatched::Pending {
-        after: Duration::ZERO,
-        resume: Box::new(|_| Dispatched::Done(Response::success())),
-    };
-    let Dispatched::Pending { resume, .. } = live.core().answer_after_pane_ends(0, later) else {
-        panic!("the step pends")
-    };
-    let answer = resume(live.core());
-    assert!(matches!(answer, Dispatched::Pending { .. }), "{answer:?}");
-    release.send(()).unwrap();
-    live.core().finish_pane_ends();
-    assert!(answer.finish_now(live.core()).ok);
 }
