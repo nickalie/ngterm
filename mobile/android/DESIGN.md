@@ -382,7 +382,8 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
   match “api”", what the search reads, and Clear search, under the banners.
 - **Recent:** a `RecentChoice` under the search narrows the list to the sessions that are busy, wait for the user or
   changed in the last 5, 15 or 60 minutes. One choice serves every machine until the app's process ends. With none left:
-  the `EmptyState` "Nothing recent" with All sessions; it says so when the machine gives no change times.
+  the `EmptyState` "Nothing recent" with All sessions. Only a machine that cannot time its statuses (agterm, an
+  ngterm that predates them) is said to give no change times, never one whose sessions had no status yet.
 - **Collapse:** a session with companions starts open; its `CompanionsToggle` hides them, at every depth, and the row
   says how many. The choice is kept on the device across restarts, for the session on that machine, and holds on the
   Sessions destination too (one choice per session, whichever list made it).
