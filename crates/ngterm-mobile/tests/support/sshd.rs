@@ -89,7 +89,11 @@ impl Sshd {
             let text = config_text(&setup, port, host_key, keys);
             let kept = text.lines().filter(|line| !line.starts_with("ForceCommand "));
             let kept: Vec<&str> = kept.collect();
-            format!("{}\nSetEnv {}\n", kept.join("\n"), words.join(" "))
+            // a phone's key line decides what it forwards
+            let kept = kept
+                .join("\n")
+                .replace("AllowTcpForwarding no", "AllowTcpForwarding local");
+            format!("{kept}\nSetEnv {}\n", words.join(" "))
         })
     }
 

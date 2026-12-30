@@ -26,7 +26,7 @@ use tokio::sync::Notify;
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
-use super::{State, window_feeds};
+use super::{State, pages, window_feeds};
 use crate::api::MobileEvent;
 use crate::applog::tag;
 use crate::catalog::operations::Position;
@@ -211,12 +211,25 @@ pub(super) fn report<T: Transport>(state: &State<T>, machine_id: &str) {
         rows(state, machine_id, tree).map(|rows| (rows, hint))
     };
     if let Some((sessions, hint)) = listed {
+        if lists_pages(state, machine_id) {
+            pages::listed(state, machine_id, &sessions);
+        }
         state.emit(MobileEvent::Tree {
             machine_id: machine_id.to_owned(),
             sessions,
             hint,
         });
     }
+}
+
+/// Whether `machine_id`'s rows come from a catalog, which lists its page sessions too.
+fn lists_pages<T: Transport>(state: &State<T>, machine_id: &str) -> bool {
+    window_feeds::read(state, machine_id, |feed| Some(feed.sessions().next().is_some())).unwrap_or(false)
+        || state
+            .catalogs
+            .borrow()
+            .get(machine_id)
+            .is_some_and(|follow| follow.mirror.catalog().is_some())
 }
 
 fn emit_state<T: Transport>(state: &State<T>, machine_id: &str) {

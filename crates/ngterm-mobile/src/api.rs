@@ -11,6 +11,7 @@ mod pane;
 
 use std::sync::Arc;
 
+use ngterm_core::remote::replica_page::NOT_SHOWN;
 use tokio::sync::oneshot;
 
 pub(crate) use self::pane::PaneSlot;
@@ -19,11 +20,15 @@ pub use self::pane::{
     PaneMouseButton, PaneSendOutcome, PaneSize, PaneWheel, PaneWheelOutcome,
 };
 
-use crate::actor::{Actor, Command};
+use crate::actor::{Actor, Command, PageAsk};
 use crate::applog::LoggedSink;
 use crate::chat::input::InputTiming;
 use crate::chat::{AgentCommand, ChatEvent, ChatState, UploadCancel};
 use crate::keys::{self, ExportProtection, KeyError, KeyPair};
+use crate::pages::{
+    PageCommand, PageEnd, PageError, PageFile, PageNavigation, PageReport, PageSessionState, PageSetup, PageTarget,
+    PageTheme, RemotePage,
+};
 use crate::pairing::{PairingOutcome, PairingRequest, PairingStep};
 use crate::pane::{
     ClipboardPart, ClipboardReply, ClipboardWriteStatus, PaneClipboard, PaneEnd, PaneNotice, PaneRef, PaneRole,
@@ -302,6 +307,26 @@ pub enum MobileEvent {
     /// Whether the machine keeps the questions of a shown pane in its terminal. Until it does, an agent there may still
     /// ask on the session's row ([`RemoteSession::question`]).
     QuestionPresence { pane: PaneRef, kept: bool },
+    /// A page opened ([`crate::pages`]): make a web view with `setup` alone, then do the page's
+    /// [`MobileEvent::PageCommand`]s in order. Only an app that called [`MobileCore::show_pages`] gets pages.
+    PageOpened { page: RemotePage, setup: PageSetup },
+    /// What an open page shows changed.
+    PageChanged { page: RemotePage },
+    /// A page went: its web view and its browser store go with it.
+    PageClosed {
+        machine_id: String,
+        session_id: String,
+        page_id: String,
+        end: PageEnd,
+    },
+    /// The web view of a page must do this.
+    PageCommand { page_id: String, command: PageCommand },
+    /// A page session the app opened ([`MobileCore::open_page_session`]) changed state.
+    PageSession {
+        machine_id: String,
+        session_id: String,
+        state: PageSessionState,
+    },
     /// Events of a pane's open chat ([`MobileCore::open_chat`]), in order: the backlog, `live`, then each new one.
     /// A later event with an id already shown updates that item; a `reset` drops everything shown.
     Chat { pane: PaneRef, events: Vec<ChatEvent> },
@@ -474,6 +499,22 @@ impl MobileCore {
     }
 }
 
+impl MobileCore {
+    fn page(&self, ask: PageAsk) -> Result<(), MobileError> {
+        self.actor.post(Command::Page(ask))
+    }
+
+    async fn ask_page<R>(
+        &self,
+        ask: impl FnOnce(oneshot::Sender<Result<R, PageError>>) -> PageAsk,
+    ) -> Result<R, PageError> {
+        let (reply, answer) = oneshot::channel();
+        let gone = || PageError::from(NOT_SHOWN.to_owned());
+        self.page(ask(reply)).map_err(|_| gone())?;
+        answer.await.unwrap_or_else(|_| Err(gone()))
+    }
+}
+
 #[uniffi::export]
 impl MobileCore {
     /// Connects `machine`, answered once it is connected (at once when it already is; a connect of the same machine in
@@ -610,6 +651,147 @@ impl MobileCore {
     /// [`MobileError::Stopped`] when the core has stopped.
     pub fn show_images(&self, shows: bool) -> Result<(), MobileError> {
         self.actor.post(Command::ShowImages(shows))
+    }
+
+    /// Whether the app shows the pages of its machines ([`crate::pages`]); off at first, and then a machine keeps its
+    /// pages to itself. The app says so once, before it attaches a session.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn show_pages(&self, shows: bool) -> Result<(), MobileError> {
+        self.page(PageAsk::Show(shows))
+    }
+
+    /// The colors the pages are drawn in, those open now included.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn set_page_theme(&self, theme: PageTheme) -> Result<(), MobileError> {
+        self.page(PageAsk::Theme(theme))
+    }
+
+    /// Shows the page session `session_id` of `machine_id` ([`RemoteSession::page`]) until
+    /// [`MobileCore::close_page_session`]. Its state arrives as [`MobileEvent::PageSession`] and its page as
+    /// [`MobileEvent::PageOpened`]. A lost connection comes back by itself; a session that failed is opened again.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn open_page_session(&self, machine_id: String, session_id: String) -> Result<(), MobileError> {
+        self.page(PageAsk::OpenSession { machine_id, session_id })
+    }
+
+    /// Leaves a page session. The session stays on its machine.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn close_page_session(&self, machine_id: String, session_id: String) -> Result<(), MobileError> {
+        self.page(PageAsk::CloseSession { machine_id, session_id })
+    }
+
+    /// Closes a page, on its machine too; a page session is only left.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn close_page(&self, page_id: String) -> Result<(), MobileError> {
+        self.page(PageAsk::Close { page_id })
+    }
+
+    /// Hides a page, which stays loaded, or shows it again. A page session never hides.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn hide_page(&self, page_id: String, hidden: bool) -> Result<(), MobileError> {
+        self.page(PageAsk::Hide { page_id, hidden })
+    }
+
+    /// Loads again what a page shows.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn reload_page(&self, page_id: String) -> Result<(), MobileError> {
+        self.page(PageAsk::Reload { page_id })
+    }
+
+    /// Goes a step back in a page, or `forward`. Nothing happens on a page that shows no
+    /// [`RemotePage::navigation`], or with no such step.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn navigate_page(&self, page_id: String, forward: bool) -> Result<(), MobileError> {
+        self.page(PageAsk::Navigate { page_id, forward })
+    }
+
+    /// Opens the search field of a page that shows a text file or a log. Nothing happens on any other page.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn search_page(&self, page_id: String) -> Result<(), MobileError> {
+        self.page(PageAsk::Search { page_id })
+    }
+
+    /// What the web view of a page did.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn page_report(&self, page_id: String, report: PageReport) -> Result<(), MobileError> {
+        self.page(PageAsk::Report { page_id, report })
+    }
+
+    /// The file at `address`, which has the page's own scheme ([`PageSetup::scheme`]).
+    ///
+    /// # Errors
+    ///
+    /// Why the page does not get it.
+    pub async fn page_resource(&self, page_id: String, address: String) -> Result<PageFile, PageError> {
+        self.ask_page(|reply| PageAsk::Resource {
+            page_id,
+            address,
+            reply,
+        })
+        .await
+    }
+
+    /// The answer, as JSON, to the request `body`, the JSON the page's main frame posted to the handler that replies
+    /// ([`crate::pages::PageHandler::replies`]). Never pass a request of another frame.
+    ///
+    /// # Errors
+    ///
+    /// Why it was refused, for the page.
+    pub async fn page_request(&self, page_id: String, body: String) -> Result<String, PageError> {
+        self.ask_page(|reply| PageAsk::Request { page_id, body, reply }).await
+    }
+
+    /// What the web view of a page must do with a navigation to `address`, before it loads anything; `clicked` when the
+    /// user followed a link. A page that is gone refuses each one.
+    pub async fn page_navigation(
+        &self,
+        page_id: String,
+        address: String,
+        target: PageTarget,
+        clicked: bool,
+    ) -> PageNavigation {
+        let (reply, answer) = oneshot::channel();
+        let ask = PageAsk::Navigation {
+            page_id,
+            address,
+            target,
+            clicked,
+            reply,
+        };
+        match self.page(ask) {
+            Ok(()) => answer.await.unwrap_or(PageNavigation::Refuse),
+            Err(_) => PageNavigation::Refuse,
+        }
     }
 
     /// Answers the question `question_id` that `machine_id` holds for the phones on `pane_id`

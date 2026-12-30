@@ -14,6 +14,7 @@ use ngterm_mobile::{
 };
 
 use crate::machine::{World, account};
+use crate::pages::SeenPages;
 
 /// How long any one step may take.
 pub(crate) const WAIT: Duration = Duration::from_secs(45);
@@ -85,6 +86,7 @@ pub(crate) struct Seen {
     pub(crate) session_connections: Vec<(String, StreamState)>,
     /// Each word of the machine on whether a shown pane keeps its questions ([`MobileEvent::QuestionPresence`]).
     pub(crate) presence: Vec<bool>,
+    pub(crate) pages: SeenPages,
 }
 
 impl std::fmt::Debug for Seen {
@@ -123,6 +125,7 @@ impl std::fmt::Debug for Seen {
             .field("ended", &self.ended)
             .field("session_connections", &self.session_connections)
             .field("presence", &self.presence)
+            .field("pages", &self.pages)
             .finish()
     }
 }
@@ -185,6 +188,11 @@ impl Seen {
             MobileEvent::PickDismiss {
                 session_id, pick_id, ..
             } => self.pick_dismissals.push((session_id, pick_id)),
+            MobileEvent::PageOpened { page, setup } => self.pages.opened.push((page, setup)),
+            MobileEvent::PageChanged { page } => self.pages.changed.push(page),
+            MobileEvent::PageClosed { page_id, end, .. } => self.pages.closed.push((page_id, end)),
+            MobileEvent::PageCommand { page_id, command } => self.pages.commands.push((page_id, command)),
+            MobileEvent::PageSession { state, .. } => self.pages.sessions.push(state),
             _ => {}
         }
     }

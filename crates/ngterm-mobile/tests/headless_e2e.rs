@@ -77,6 +77,11 @@
 //! other phone. The list shows an agent status with its time and a question that the machine holds, which takes one
 //! answer from the phone. A pane that the phone shows keeps a new question in the terminal.
 //!
+//! The test of [`pages`] opens pages on the machine for a phone whose key line is an older one: each kind of page loads
+//! from the machine's files, the machine reads back, hides and takes back what the phone shows, and a page on the
+//! machine's loopback loads through a forward after the phone renewed its key line. A page session comes back after a
+//! dropped link.
+//!
 //! Without `sshd` a test skips with a reason, unless `CI` is set: there it fails.
 //!
 //! Linux only, as the script is: the support code is Unix (file modes, an unprivileged `sshd`), and the other hosts'
@@ -110,6 +115,9 @@ mod machine;
 #[cfg(test)]
 #[path = "support/notices.rs"]
 mod notices;
+#[cfg(test)]
+#[path = "support/pages.rs"]
+mod pages;
 #[cfg(test)]
 #[path = "support/pairing.rs"]
 mod pairing;
@@ -488,4 +496,17 @@ fn a_new_phone_pairs_with_a_machine_and_answers_the_question_it_holds() {
     pairing::the_list_shows_what_the_agents_do(&world, &mut phone);
     pairing::a_held_question_takes_one_answer(&world, &mut phone);
     pairing::a_shown_pane_keeps_its_questions_in_the_terminal(&world, &mut phone);
+}
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_phone_shows_the_pages_of_its_machine() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let world = World::start_with(&binary, catalog::seed_pages);
+    let mut phone = pages::PagePhone::start(&world, &binary);
+    pages::pages_on_the_phone(&world, &mut phone);
+    pages::a_page_session_comes_back_after_a_dropped_link(&world);
 }

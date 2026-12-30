@@ -217,6 +217,14 @@ pub(crate) struct Attempt<'a, T> {
     pub(crate) verified: &'a dyn Fn(&str),
 }
 
+/// The key of `line` as `ngtermctl phone` takes it: with no comment, which is a name with spaces.
+pub(crate) fn key_sent(line: &str) -> Result<String, String> {
+    let key: Vec<&str> = line.split_whitespace().take(2).collect();
+    PhoneKey::parse(&key.join(" "))
+        .map(|key| key.line())
+        .map_err(|refusal| refusal.to_string())
+}
+
 impl<T: Transport> Attempt<'_, T> {
     /// Pairs, `known` being the host key that an earlier attempt verified or the app pinned: the host key to pin.
     pub(crate) async fn run(&self, known: Option<String>) -> Result<String, Box<PairingOutcome>> {
@@ -265,10 +273,7 @@ impl<T: Transport> Attempt<'_, T> {
     fn own_key(&self) -> Result<String, Box<PairingOutcome>> {
         let failed = |reason| Box::new(PairingOutcome::Failed { reason });
         let line = self.transport.authorized_key(&self.request.key_id).map_err(failed)?;
-        let key: Vec<&str> = line.split_whitespace().take(2).collect();
-        PhoneKey::parse(&key.join(" "))
-            .map(|key| key.line())
-            .map_err(|refusal| failed(refusal.to_string()))
+        key_sent(&line).map_err(failed)
     }
 
     fn login(&self, key: LoginKey, known: Option<String>) -> Login {
