@@ -172,9 +172,9 @@ fn ending_a_scratch_kills_its_live_session_by_the_scratch_name() {
     let identity = Uuid::new_v4();
     live.host.insert(scratch_daemon_name(identity), "");
 
-    assert!(live.fixture.core.end_scratch(identity));
+    live.fixture.core.end_scratch(identity);
 
-    assert_eq!(live.host.kills(), [(scratch_daemon_name(identity), true)]);
+    assert_eq!(live.kills(), [(scratch_daemon_name(identity), true)]);
     assert!(live.host.session(&scratch_daemon_name(identity)).is_none());
 }
 
@@ -182,10 +182,15 @@ fn ending_a_scratch_kills_its_live_session_by_the_scratch_name() {
 fn a_failed_scratch_kill_is_reported() {
     let live = live();
     let identity = Uuid::new_v4();
+    let name = scratch_daemon_name(identity);
     live.host
-        .set_kill_outcome(&scratch_daemon_name(identity), Some(KillOutcome::Failed("busy".into())));
+        .set_kill_outcome(&name, Some(KillOutcome::Failed("busy".into())));
 
-    assert!(!live.fixture.core.end_scratch(identity));
+    let log = super::logged(|| {
+        live.fixture.core.end_scratch(identity);
+        live.fixture.core.finish_pane_ends();
+    });
+    assert!(log.contains("could not all be ended") && log.contains(&name), "{log}");
 }
 
 /// Upstream's `unownedScratchDaemonsAreEndedAndTheRestKept`, at a start, where no scratch is this run's.
@@ -221,7 +226,7 @@ fn a_scratch_whose_kill_failed_is_not_reported_ended() {
         .set_kill_outcome(&leftover, Some(KillOutcome::Failed("busy".into())));
 
     assert!(live.fixture.core.end_previous_scratches().is_empty());
-    assert_eq!(live.host.kills(), [(leftover, true)]);
+    assert_eq!(live.kills(), [(leftover, true)]);
     assert!(Fixture::new(0).core.end_previous_scratches().is_empty());
 }
 

@@ -2,7 +2,8 @@
 //! build, or the one `E2E_BIN_DIR` names), each run in its own home, state, control socket and live-session namespace:
 //!
 //! - upstream #1025: closing a session hangs up the program its `--command` runs in a process group of its own, which
-//!   a hangup of the shell's own group does not reach;
+//!   a hangup of the shell's own group does not reach. A program that ignores the hangup survives a close, and only a
+//!   restart ends it; the background jobs of the shell survive both;
 //! - upstream #1043 and #1101: with another session's shell and program stopped (SIGSTOP), the tree's foreground,
 //!   Duplicate as Companion, a restart, a close's hangup and the quit capture still read a session's program, since
 //!   the session server keeps each pane's child itself and no listing waits on a stopped one;
@@ -373,14 +374,86 @@ fn closing_a_session_hangs_up_the_command_program_in_its_own_group() -> TestResu
     Ok(())
 }
 
-/// An ngterm extension: a close also ends a program that ignores the hangup, as it does the rest of the shell's session.
+/// The rule of a closed terminal, as upstream: a close only hangs the program up.
 #[test]
-fn closing_a_session_ends_a_command_program_that_ignores_the_hangup() -> TestResult {
+fn closing_a_session_leaves_a_command_program_that_ignores_the_hangup() -> TestResult {
     let fixture = Fixture::start()?;
     let (id, job) = fixture.job_session_with("ignoring", 6102, "trap '' HUP")?;
+    let job = Survivor(job);
+    let (api, name) = live_session(&fixture, &pane_token(&fixture, &id)?)?;
     fixture.ok(&json!({"cmd": "session.close", "target": id}))?;
-    ended(job);
+    unlisted(api, &name);
+    job.assert_lives_on();
     Ok(())
+}
+
+/// A restart replaces the program: what ignores the hangup is killed, and only then the new shell starts, which looks
+/// for the old program first. The background job of the old shell gets no signal.
+#[test]
+fn a_restart_ends_the_program_before_the_new_shell_starts_and_keeps_a_background_job() -> TestResult {
+    let fixture = Fixture::start()?;
+    let background = fixture.root.path().join("background.pid");
+    let prelude = format!(
+        "set -m\nnohup sh -c 'echo $$ > \"$0\"; exec sleep 6112' '{}' </dev/null >/dev/null 2>&1 &\ntrap '' HUP",
+        background.display()
+    );
+    let (id, program) = fixture.job_session_with("restarted", 6111, &prelude)?;
+    let program = Survivor(program);
+    let job = Survivor(eventually("the background job's pid", || {
+        std::fs::read_to_string(&background).ok()?.trim().parse().ok()
+    }));
+    assert_ne!(
+        group_of(job.0),
+        group_of(program.0),
+        "the job runs in a group of its own"
+    );
+    let seen = fixture.root.path().join("seen");
+    // the login shell of the host runs the line, which is not always a POSIX one
+    let line = format!(
+        "sh -c 'if kill -0 {} 2>/dev/null; then echo runs; else echo gone; fi >\"{}\"'",
+        program.0,
+        seen.display()
+    );
+
+    fixture.ok(&json!({"cmd": "session.restart", "target": id, "args": {"pane": "left", "command": line}}))?;
+
+    let state = eventually("what the new shell saw", || {
+        std::fs::read_to_string(&seen).ok().filter(|text| text.ends_with('\n'))
+    });
+    assert_eq!(state, "gone\n", "the new shell met the old program");
+    job.assert_lives_on();
+    Ok(())
+}
+
+/// A process of a test that a pane's end leaves, ended when the test ends, however it ends.
+struct Survivor(i32);
+
+impl Survivor {
+    /// It runs, and goes on to run for a while: a signal sent before this call has ended its process by then.
+    fn assert_lives_on(&self) {
+        let until = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < until {
+            assert!(runs(self.0), "{} was ended", self.0);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Survivor {
+    fn drop(&mut self) {
+        if runs(self.0) {
+            // SAFETY: the signal targets only a process this test started, which still runs.
+            unsafe { libc::kill(self.0, libc::SIGKILL) };
+        }
+    }
+}
+
+/// Waits until the server of `api` lists no session `name`: its end is recorded.
+fn unlisted(mut api: ngterm_session::client::Api, name: &str) {
+    eventually(&format!("the end of the live session {name}"), || {
+        let records = api.list().ok()?;
+        records.iter().all(|record| record.name != name).then_some(())
+    });
 }
 
 #[test]

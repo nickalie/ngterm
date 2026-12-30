@@ -36,6 +36,11 @@ fn seeded_core() -> Core {
 /// A core launched and configured Live over a fake host whose one daemon, the shown session's live pane, is outdated
 /// (created before the launch's cutoff), so a reset selects it; the reset marker goes under `state_dir`.
 pub(crate) fn live_core(state_dir: &Path) -> Core {
+    live_core_and_host(state_dir).0
+}
+
+/// [`live_core`] with its host.
+pub(crate) fn live_core_and_host(state_dir: &Path) -> (Core, Arc<FakeSessionHost>) {
     let mut core = seeded_core();
     core.set_restore_launch(RestoreLaunchDecision::new(RestoreMode::Live, None));
     assert!(core.save_restore_mode(RestoreMode::Live));
@@ -71,7 +76,7 @@ pub(crate) fn live_core(state_dir: &Path) -> Core {
         FakeSurface::new(ngterm_core::pane_env::uuid_string(identity)).with_live_session(true),
     ));
     host.set_record(&ngterm_core::live::daemon_name(identity), Some(1), Some(100), Some(50));
-    core
+    (core, host)
 }
 
 #[test]

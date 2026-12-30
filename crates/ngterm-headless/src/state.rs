@@ -371,6 +371,7 @@ impl HeadlessState {
     /// Answers one control request and settles what it changed (the GPUI frontend's `handle_request`); a follower's
     /// poll settles nothing ([`ngterm_core::settles_after`]).
     pub fn handle_request(&mut self, request: &Request) -> Reply {
+        let ends = self.core.pane_ends_started();
         let dispatched = self.core.begin(request);
         let reply = match dispatched {
             Dispatched::Done(response) if !ngterm_core::settles_after(request.cmd) => {
@@ -392,21 +393,41 @@ impl HeadlessState {
                 self.page_serve_stream(response)
             }
             other => {
-                self.settle();
-                return self.reply(request, other);
+                self.settle_step();
+                return self.reply(request, ends, other);
             }
         };
         self.settle();
         reply
     }
 
-    fn reply(&self, request: &Request, dispatched: Dispatched) -> Reply {
-        match dispatched {
-            Dispatched::Done(response) => response.into(),
-            Dispatched::Pending { after, resume } => {
+    /// Settles what a step of a request changed, and ends the server scratches that it dropped.
+    fn settle_step(&mut self) {
+        self.settle();
+        self.panes.borrow_mut().end_dropped_scratches(&self.core);
+    }
+
+    /// The reply of a request's settled step: its answer, or a deferred one that a later step or the end of a removed
+    /// pane sends.
+    fn reply(&self, request: &Request, ends: u64, step: Dispatched) -> Reply {
+        match step {
+            Dispatched::Done(response) if !self.core.pane_ends_run(ends) => response.into(),
+            step => {
                 let (reply, sender) = Reply::deferred();
-                self.schedule(request.cmd, after, resume, Waiter::Socket(sender));
+                self.answer(request.cmd, ends, step, Waiter::Socket(sender));
                 reply
+            }
+        }
+    }
+
+    /// Answers `waiter` with a request's settled step, or schedules the next one. An answer waits for the ends of the
+    /// panes that the step removed, as counted since `ends`, a server scratch included.
+    fn answer(&self, cmd: Command, ends: u64, step: Dispatched, waiter: Waiter) {
+        match step {
+            Dispatched::Done(response) => self.core.after_pane_ends(ends, move || waiter.send(response)),
+            Dispatched::Pending { after, resume } => {
+                let held = self.core.pane_ends_run(ends).then_some(ends);
+                self.schedule(cmd, after, resume, waiter, held);
             }
         }
     }
@@ -552,18 +573,14 @@ impl HeadlessState {
             return;
         };
         let cmd = call.request.cmd;
+        let ends = self.core.pane_ends_started();
         let dispatched = panic::catch_unwind(AssertUnwindSafe(|| self.core.begin(&call.request)));
-        self.settle();
-        match dispatched {
-            Ok(Dispatched::Done(response)) => call.reply.answer(&response),
-            Ok(Dispatched::Pending { after, resume }) => {
-                self.schedule(cmd, after, resume, Waiter::PageServe(call.reply));
-            }
-            Err(_) => {
-                tracing::error!(%cmd, "control handler panicked on a page channel's request");
-                call.reply.answer(&ControlError::HandlerPanicked(cmd).into());
-            }
-        }
+        self.settle_step();
+        let step = dispatched.unwrap_or_else(|_| {
+            tracing::error!(%cmd, "control handler panicked on a page channel's request");
+            Dispatched::Done(ControlError::HandlerPanicked(cmd).into())
+        });
+        self.answer(cmd, ends, step, Waiter::PageServe(call.reply));
     }
 
     /// Posts `task` after `delay`, logging a closed loop under `what`.
@@ -701,22 +718,23 @@ impl HeadlessState {
         });
     }
 
-    fn schedule(&self, cmd: Command, after: Duration, resume: Resume, sender: Waiter) {
-        self.after(after, "deferred reply", move |state| state.resume(cmd, resume, sender));
+    fn schedule(&self, cmd: Command, after: Duration, resume: Resume, sender: Waiter, held: Option<u64>) {
+        self.after(after, "deferred reply", move |state| {
+            state.resume(cmd, resume, sender, held);
+        });
     }
 
-    /// One step of a waiting command; a panic in it answers `ok:false` as a handler's panic does.
-    fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter) {
+    /// One step of a waiting command; a panic in it answers `ok:false` as a handler's panic does. `held` counts the
+    /// ends from an earlier step that removed a pane whose end the answer still waits for.
+    fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter, held: Option<u64>) {
+        let ends = held.unwrap_or_else(|| self.core.pane_ends_started());
         let step = panic::catch_unwind(AssertUnwindSafe(|| resume(&mut self.core)));
-        self.settle();
-        match step {
-            Ok(Dispatched::Done(response)) => sender.send(response),
-            Ok(Dispatched::Pending { after, resume }) => self.schedule(cmd, after, resume, sender),
-            Err(_) => {
-                tracing::error!(%cmd, "control handler panicked in a deferred step");
-                sender.send(Response::from(ControlError::HandlerPanicked(cmd)));
-            }
-        }
+        self.settle_step();
+        let step = step.unwrap_or_else(|_| {
+            tracing::error!(%cmd, "control handler panicked in a deferred step");
+            Dispatched::Done(ControlError::HandlerPanicked(cmd).into())
+        });
+        self.answer(cmd, ends, step, sender);
     }
 
     /// Quits a moment after a command asked for it (`live.reset`), so its reply is written first; the run then arms

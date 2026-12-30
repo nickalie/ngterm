@@ -723,6 +723,7 @@ fn an_ended_sessions_scratch_starts_once_in_its_directory_and_a_hide_keeps_it() 
     assert!(surface.is_realized());
     panes.teardown_all();
     assert!(panes.is_empty());
+    core.finish_pane_ends();
     assert!(host.kills().is_empty());
 }
 
@@ -797,6 +798,7 @@ fn a_dropped_live_scratch_ends_its_live_session() {
     assert_ne!(second, first);
     scratch_surface(&panes, session, &second).0.live.set(true);
     let name = |token: &str| ngterm_core::live::scratch_daemon_name(Uuid::parse_str(token).unwrap());
+    core.finish_pane_ends();
     assert_eq!(host.kills(), [(name(&first), true)]);
 
     core.library_mut()
@@ -805,7 +807,46 @@ fn a_dropped_live_scratch_ends_its_live_session() {
         .close_session(session);
     panes.sync(&mut core);
     assert!(panes.is_empty());
+    core.finish_pane_ends();
     assert_eq!(host.kills(), [(name(&first), true), (name(&second), true)]);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_answer_of_a_replaced_live_scratch_waits_for_its_end() {
+    let (mut core, session, host) = scratch_core();
+    session_mut(&mut core, session).ended = true;
+    let mut panes = Panes::new(shell_environment(), Arc::new(|_, _| {}));
+    show_scratch(&mut core, session, "exec cat");
+    panes.sync(&mut core);
+    let first = scratch_token(&core, session).unwrap();
+    scratch_surface(&panes, session, &first).0.live.set(true);
+    let closed = std::sync::Weak::<crate::main_loop::ThreadMainLoop<crate::state::HeadlessState>>::new();
+    let mut state = crate::state::HeadlessState::new(core, closed, panes);
+    let request = ngterm_proto::Request {
+        cmd: ngterm_proto::Command::Session(ngterm_proto::command::SessionCmd::Scratch),
+        target: Some(session.to_string()),
+        args: Some(ngterm_proto::Args {
+            mode: Some("on".to_owned()),
+            command: Some("exec cat".to_owned()),
+            ..ngterm_proto::Args::default()
+        }),
+    };
+    host.hold_kills(true);
+    let reply = state.handle_request(&request);
+    let (sender, answered) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || sender.send(reply.settled().response).unwrap());
+    let patience = std::time::Duration::from_millis(100);
+    assert!(
+        answered.recv_timeout(patience).is_err(),
+        "the answer came before the end"
+    );
+    host.hold_kills(false);
+    assert!(answered.recv_timeout(patience * 50).unwrap().ok);
+    client.join().unwrap();
+    let name = ngterm_core::live::scratch_daemon_name(Uuid::parse_str(&first).unwrap());
+    assert_eq!(host.kills(), [(name, true)]);
+    state.teardown();
 }
 
 /// A scratch whose program exited closes, and its live session, gone with it, is not ended again.
@@ -838,6 +879,7 @@ fn an_exited_scratch_closes_without_a_kill() {
 
     assert!(panes.is_empty());
     assert!(!session_mut(&mut core, session).scratch_active);
+    core.finish_pane_ends();
     assert!(host.kills().is_empty());
 }
 
@@ -860,12 +902,14 @@ fn a_pending_close_keeps_the_live_scratch_until_the_close_is_final() {
     panes.sync(&mut core);
 
     assert_eq!(panes.len(), 1);
+    core.finish_pane_ends();
     assert!(host.kills().is_empty());
     let store = core.library_mut().store_mut(window).unwrap();
     assert!(store.finalize_pending_close_of_session(session));
     panes.sync(&mut core);
     assert!(panes.is_empty());
     let name = ngterm_core::live::scratch_daemon_name(Uuid::parse_str(&token).unwrap());
+    core.finish_pane_ends();
     assert_eq!(host.kills(), [(name, true)]);
 }
 
@@ -899,6 +943,7 @@ fn a_live_scratch_that_does_not_start_closes_without_a_kill() {
     let found = session_mut(&mut core, session);
     assert!(!found.scratch_active);
     assert!(!found.scratch_surface.is_present());
+    core.finish_pane_ends();
     assert!(host.kills().is_empty());
 }
 

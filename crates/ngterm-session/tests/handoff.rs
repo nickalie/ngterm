@@ -25,8 +25,14 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use ngterm_host::ProcessRecord;
 use ngterm_session::build_id;
 use ngterm_session::endpoint::{self, Endpoint, Stream};
+#[cfg(unix)]
+use ngterm_session::job::{Signal, Sweeper};
+#[cfg(unix)]
+use ngterm_session::protocol::KillOutcome;
 use ngterm_session::protocol::{
     ApiCall, ApiReply, ApiRequest, ApiResponse, AttachClientMessage, AttachRequest, AttachServerMessage,
     CAPABILITY_HANDOFF_REQUEST, Control, ErrorCode, GridSize, HandoffRequest, HandoffResult, Hello, PROTOCOL_VERSION,
@@ -388,6 +394,71 @@ fn a_handoff_keeps_the_shell_its_screen_and_its_scrollback() -> TestResult {
     again.resize(size)?;
     namespace.type_line("kept", &support::size_line())?;
     namespace.wait_screen("kept", &format!("SIZE={}x{}", size.rows, size.cols))?;
+    Ok(())
+}
+
+/// A member of the shell's group, ended when the test ends, however it ends.
+#[cfg(unix)]
+struct Member(ProcessRecord);
+
+#[cfg(unix)]
+impl Drop for Member {
+    fn drop(&mut self) {
+        Sweeper::live().send(Signal::Kill, &[self.0]);
+    }
+}
+
+/// A forced kill after a handoff ends a member of the shell's group that ignores the hangup, though the shell, which the
+/// new server cannot hold, is gone by then.
+#[cfg(unix)]
+#[test]
+fn a_forced_kill_after_a_handoff_ends_a_member_that_ignores_the_hangup() -> TestResult {
+    let files = tempfile::tempdir()?;
+    let (script, ready) = (files.path().join("member.sh"), files.path().join("ready"));
+    // named once it ignores the hangup and let go of the PTY, whose end then does not wait for it
+    std::fs::write(
+        &script,
+        format!(
+            "trap '' HUP\nexec </dev/null >/dev/null 2>&1\necho $$ >'{ready}.part'\nmv '{ready}.part' '{ready}'\n\
+             exec sleep 300\n",
+            ready = ready.display()
+        ),
+    )?;
+    let namespace = Namespace::new()?;
+    let _client = Client::attach(&namespace, &StartOptions::new(exe()), "group", Some(shell()))?;
+    namespace.type_line("group", &format!("sh '{}' &", script.display()))?;
+    support::wait_for("the member", || ready.exists(), |named| *named);
+    let pid: i32 = std::fs::read_to_string(&ready)?.trim().parse()?;
+    let read = || {
+        let table = ngterm_session::job::read_table()?;
+        table.iter().map(|entry| entry.record).find(|record| record.pid == pid)
+    };
+    let member = Member(support::wait_for("the member's record", read, Option::is_some).ok_or("no member")?);
+
+    let (_, old) = namespace.sessions()?;
+    assert_eq!(namespace.hand_over(Path::new(exe()), build_id::built())?, Ok(()));
+    support::wait_for_exit(old, "the old server's exit");
+    let (sessions, _) = namespace.sessions()?;
+    assert_eq!(sessions, [("group".to_owned(), Some(member.0.group))]);
+    assert_eq!(
+        read().map(|record| record.started),
+        Some(member.0.started),
+        "the handoff ended the member"
+    );
+
+    let kill = ApiRequest::Kill {
+        names: vec!["group".to_owned()],
+        force: true,
+    };
+    let (killed, _) = namespace.api(&looking(), kill)?;
+    let ApiResponse::Killed(results) = killed else {
+        return Err(format!("a kill answered {killed:?}").into());
+    };
+    assert!(
+        matches!(&results[..], [result] if result.outcome == KillOutcome::Killed),
+        "{results:?}"
+    );
+    support::wait_for_exit(pid.unsigned_abs(), "the member's end");
     Ok(())
 }
 

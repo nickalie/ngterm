@@ -168,6 +168,7 @@ fn a_deferred_reply_can_wait_again_and_a_panicking_step_answers_the_wire() {
     let request = Request::new(Command::Tree);
     let reply = state.reply(
         &request,
+        0,
         Dispatched::Pending {
             after: Duration::ZERO,
             resume: Box::new(|_| Dispatched::Pending {
@@ -184,6 +185,7 @@ fn a_deferred_reply_can_wait_again_and_a_panicking_step_answers_the_wire() {
         Command::Tree,
         Box::new(|_| panic!("test handler")),
         Waiter::Socket(sender),
+        None,
     );
     let response = reply.settled().response;
     assert!(!response.ok);
@@ -198,6 +200,7 @@ fn posts_and_deferred_replies_are_dropped_when_the_loop_is_gone_or_closed() {
     assert!(!state.after(Duration::ZERO, "test", HeadlessState::request_quit));
     let reply = state.reply(
         &Request::new(Command::Tree),
+        0,
         Dispatched::Pending {
             after: Duration::ZERO,
             resume: Box::new(|_| panic!("must never run")),
@@ -1381,4 +1384,84 @@ fn a_subscribed_catalog_starts_each_terminal_before_it_lists_it() {
     assert_eq!(state.terminals(), 2, "and the new one's");
     state.teardown();
     assert_eq!(state.terminals(), 0);
+}
+
+/// A state whose session is a live one over a fake host, with its loop, its session and the host.
+fn live_fixture() -> (HeadlessState, Arc<Loop>, Uuid, Arc<ngterm_host::fakes::FakeSessionHost>) {
+    let (mut state, main_loop, session) = fixture();
+    let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+    state.core.install_live_sessions(ngterm_core::LiveInstall {
+        host: Arc::clone(&host) as Arc<dyn ngterm_host::SessionHost>,
+        endpoint: ngterm_proto::ControlLiveEndpoint {
+            peer: None,
+            attach_bridge: None,
+            executable: String::new(),
+            socket_directory: String::new(),
+        },
+        wrap: ngterm_core::live::support::Inputs::default(),
+        state_dir: std::path::PathBuf::new(),
+        outdated_before: None,
+    });
+    (state, main_loop, session, host)
+}
+
+#[test]
+fn a_close_answers_its_client_only_after_the_program_ended() {
+    let (mut state, main_loop, session, host) = live_fixture();
+    host.hold_kills(true);
+    let reply = state.handle_request(&session_request(SessionCmd::Close, session, json!({})));
+    let (sender, answered) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || sender.send(reply.settled().response).unwrap());
+    for _ in 0..3 {
+        main_loop.drain(&mut state);
+        assert!(state.handle_request(&Request::new(Command::Tree)).response.ok);
+    }
+    assert!(
+        answered.recv_timeout(Duration::from_millis(100)).is_err(),
+        "the close answered while its program ran"
+    );
+    host.hold_kills(false);
+    assert!(answered.recv_timeout(Duration::from_secs(5)).unwrap().ok);
+    client.join().unwrap();
+    assert_eq!(host.kills().len(), 1);
+}
+
+/// The process takes its threads with it: the answer, which waits a second for the program here, is sent when the quit
+/// goes on.
+#[test]
+fn a_quit_answers_a_close_that_waits() {
+    let (mut state, main_loop, session, host) = live_fixture();
+    let store = state.core.library().active_store().unwrap();
+    let pane = store.session(session).unwrap().pane_identity;
+    host.set_record(&ngterm_core::live::daemon_name(pane), Some(1), Some(100), None);
+    host.set_job(
+        100,
+        vec![ngterm_host::ProcessRecord {
+            pid: 101,
+            started: 1,
+            group: 101,
+            foreground: 101,
+        }],
+    );
+    host.hold_kills(true);
+    let reply = state.handle_request(&session_request(SessionCmd::Close, session, json!({})));
+    let (sender, answered) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || sender.send(reply.settled().response));
+    host.hold_kills(false);
+    state.save_on_quit();
+    drop(main_loop);
+    let response = answered.recv_timeout(Duration::from_millis(300));
+    assert!(response.as_ref().is_ok_and(|response| response.ok), "{response:?}");
+    client.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_client_that_leaves_during_the_wait_of_a_close_harms_nothing() {
+    let (mut state, _main_loop, session, host) = live_fixture();
+    host.hold_kills(true);
+    drop(state.handle_request(&session_request(SessionCmd::Close, session, json!({}))));
+    host.hold_kills(false);
+    state.core.finish_pane_ends();
+    assert_eq!(host.kills().len(), 1);
+    assert!(state.handle_request(&Request::new(Command::Tree)).response.ok);
 }

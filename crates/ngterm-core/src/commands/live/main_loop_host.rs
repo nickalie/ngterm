@@ -1,13 +1,15 @@
 //! The installed session host as the core keeps it: a listing on the main loop, while a restart waits to reply, takes
 //! no longer than that reply has left, so a listing that a stalled session server does not answer cannot hold the reply
 //! past its wait. A listing on another thread holds no reply and keeps the host's own timeout. So does each other call
-//! (a screen, typed input, a kill), on the main loop too.
+//! (a screen, typed input, a kill), on the main loop too. No listing shows a daemon whose removed pane's kill still
+//! runs ([`super::endings`]).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
+use super::endings::Endings;
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, SessionHost};
 
 /// The longest one main-loop listing holds a restart's reply: the session client's own call timeout.
@@ -19,15 +21,17 @@ pub(crate) type Restarting = Arc<Mutex<HashMap<String, Option<Instant>>>>;
 pub(super) struct MainLoopHost {
     inner: Arc<dyn SessionHost>,
     restarting: Restarting,
+    endings: Endings,
     main_loop: ThreadId,
 }
 
 impl MainLoopHost {
     /// Wraps `inner` for the core on the calling thread, the main loop.
-    pub(super) fn new(inner: Arc<dyn SessionHost>, restarting: Restarting) -> Self {
+    pub(super) fn new(inner: Arc<dyn SessionHost>, restarting: Restarting, endings: Endings) -> Self {
         Self {
             inner,
             restarting,
+            endings,
             main_loop: thread::current().id(),
         }
     }
@@ -49,11 +53,16 @@ impl MainLoopHost {
     }
 
     fn list_bounded(&self, timeout: Option<Duration>) -> Result<Vec<LiveSessionRecord>, HostError> {
-        match timeout {
+        // read before and after: a kill can end, or start, during the listing
+        let mut ending = self.endings.names();
+        let mut records = match timeout {
             None => self.inner.list(),
             Some(timeout) if timeout.is_zero() => Err(HostError("a restart's reply is due".to_owned())),
             Some(timeout) => self.inner.list_within(timeout),
-        }
+        }?;
+        ending.extend(self.endings.names());
+        records.retain(|record| !ending.contains(&record.name));
+        Ok(records)
     }
 }
 
@@ -110,7 +119,11 @@ mod tests {
         inner.set_record("one", Some(1), Some(100), None);
         let restarting = Restarting::default();
         restarting.lock().unwrap().insert("pane".to_owned(), due);
-        let host = MainLoopHost::new(Arc::clone(&inner) as Arc<dyn SessionHost>, restarting);
+        let host = MainLoopHost::new(
+            Arc::clone(&inner) as Arc<dyn SessionHost>,
+            restarting,
+            Endings::default(),
+        );
         (inner, host)
     }
 
