@@ -188,7 +188,9 @@ pub fn files_relay_script() -> String {
     )
 }
 
-/// The guard every frame of every page runs (module docs). It takes every function it calls before the page's
+/// The guard every frame of every page runs: it keeps a page from file choosers and from files pasted onto it, where
+/// the engine cannot refuse them itself. It is defence in depth, not a boundary: the module docs of `ngterm-gpui`'s
+/// `html_overlay/webview2/bridge.rs` name its known escapes. It takes every function it calls before the page's
 /// scripts run, each bound to `call` so that no later property read reaches the page's replacements: a page replacing
 /// `Event.prototype.preventDefault`, `composedPath`, `Array.prototype.some`, an input's `type` or
 /// `HTMLInputElement[Symbol.hasInstance]` afterwards changes nothing. An input is a file input by its own `type`

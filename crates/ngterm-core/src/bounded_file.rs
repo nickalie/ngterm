@@ -4,7 +4,7 @@
 //! never comes stalls nothing. Files open with the platform's default sharing (on Windows read, write and delete), so a
 //! log's writer can still append to it, rename it away or replace it while a page reads.
 //!
-//! The app's page probes read through it (`ngterm-app`'s `documents`), and so does an origin serving a content page's
+//! The app's page probes read through it (`crate::html::documents`), and so does an origin serving a content page's
 //! files to the presenting machine (`crate::remote::page_serve`).
 
 use std::fs::{File, Metadata, OpenOptions};
