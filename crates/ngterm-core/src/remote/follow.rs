@@ -792,7 +792,7 @@ impl Core {
 
     /// The origin session row `row` shows, for a top-level row attached from another host into a normal window; a
     /// remote window's rows follow its catalog.
-    fn follow_target(&self, row: Uuid) -> Option<OriginKey> {
+    pub(super) fn follow_target(&self, row: Uuid) -> Option<OriginKey> {
         let found = self.library().store_for_session(row)?.session(row)?;
         if found.parent_id().is_some() {
             return None;
