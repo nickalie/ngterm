@@ -26,7 +26,7 @@ class UrlConnectionHttpTest {
     val dir = TemporaryFolder()
 
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    private val http = UrlConnectionHttp("ngterm-android/0.2.3")
+    private val http = UrlConnectionHttp("ngterm-android/0.2.3", clearText = true)
     private val headers = mutableMapOf<String, String?>()
     private val big = ByteArray(200 * 1024) { (it % 251).toByte() }
 
@@ -63,6 +63,15 @@ class UrlConnectionHttpTest {
         assertThrows(IOException::class.java) { runBlocking { http.fetch(url("/big"), big.size - 1L) } }
         val missing = assertThrows(IOException::class.java) { runBlocking { http.fetch(url("/nope"), 10) } }
         assertEquals("GitHub answered 404", missing.message)
+    }
+
+    @Test
+    fun anAddressThatIsNotSecureIsNeverAsked() {
+        val secure = UrlConnectionHttp("ngterm-android/0.2.3")
+        val refused =
+            assertThrows(IOException::class.java) { runBlocking { secure.fetch(url("/list"), METADATA_LIMIT) } }
+        assertEquals("the address is not secure", refused.message)
+        assertEquals(emptyMap<String, String?>(), headers)
     }
 
     @Test

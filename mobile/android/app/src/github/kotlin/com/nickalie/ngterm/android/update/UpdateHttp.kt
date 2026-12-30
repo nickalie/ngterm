@@ -29,9 +29,11 @@ interface UpdateHttp {
 /**
  * [UpdateHttp] over the platform's [HttpURLConnection], as desktop's updater asks GitHub (its headers, a bounded
  * read). Call it off the main thread; a cancelled coroutine stops a read between chunks.
+ * An address that is not https is refused, unless [clearText] lets a test's own server in.
  */
 class UrlConnectionHttp(
     private val userAgent: String,
+    private val clearText: Boolean = false,
 ) : UpdateHttp {
     override suspend fun fetch(
         url: String,
@@ -75,6 +77,8 @@ class UrlConnectionHttp(
     }
 
     private fun open(url: String): InputStream {
+        // the app allows http for the pages of a machine alone; a redirect never leaves the protocol it began in
+        if (!clearText && !url.startsWith("https://")) throw IOException("the address is not secure")
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
