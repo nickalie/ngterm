@@ -111,18 +111,19 @@ class RecentFilterTest {
     }
 
     @Test
-    fun aCatalogOnItsWayIsNotSaidToKeepNoTimes() {
-        open(fakeSession("s1", name = "quiet"))
-        test.core.emit(MobileEvent.Catalog("m1", CatalogState.Connecting))
+    fun aMachineThatHasNotToldIsNotSaidToKeepNoTimes() {
+        val quiet = fakeSession("s1", name = "quiet")
+        open(quiet)
+        test.core.emit(MobileEvent.Catalog("m1", CatalogState.Disconnected("the machine did not answer in time")))
         choose("All sessions", "Last hour")
         compose.awaitText("No session is busy, waits for you or changed in this time: Last hour.")
-        test.core.emit(MobileEvent.Catalog("m1", CatalogState.Refused("too old")))
+        test.core.emit(MobileEvent.Tree("m1", listOf(quiet.copy(statusTimed = false)), null))
         compose.awaitText("This machine doesn't say when its sessions changed.", substring = true)
     }
 
     @Test
     fun aMachineWithNoChangeTimesSaysSo() {
-        open(fakeSession("s1", name = "quiet"))
+        open(fakeSession("s1", name = "quiet").copy(statusTimed = false))
         choose("All sessions", "Last hour")
         compose.awaitText("This machine doesn't say when its sessions changed.", substring = true)
     }

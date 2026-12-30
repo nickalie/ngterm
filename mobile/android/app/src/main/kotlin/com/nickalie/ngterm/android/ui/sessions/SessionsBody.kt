@@ -7,7 +7,6 @@ import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.data.badge
 import com.nickalie.ngterm.android.data.families
 import com.nickalie.ngterm.android.data.offersChat
-import com.nickalie.ngterm.core.ffi.CatalogState
 import com.nickalie.ngterm.core.ffi.RemoteProgress
 import com.nickalie.ngterm.core.ffi.RemoteSession
 
@@ -108,8 +107,8 @@ sealed interface SessionsBody {
     ) : SessionsBody
 
     /**
-     * No session is busy, waits or changed within [recent]. Not [timed]: the machine doesn't say when its sessions
-     * changed. [failure] is why the last refresh failed, if it did.
+     * No session is busy, waits or changed within [recent]. Not [timed]: the machine told that it doesn't say when
+     * its sessions changed. [failure] is why the last refresh failed, if it did.
      */
     data class NoneRecent(
         val recent: RecentSpan,
@@ -193,8 +192,8 @@ private fun MachineSessions.lines(listed: List<RemoteSession>): SessionsBody {
     val (keptMine, keptTop, keptRest) = Triple(kept(mine), kept(top), kept(rest))
     if (keptMine.isEmpty() && keptTop.isEmpty() && keptRest.isEmpty()) {
         return if (query.isBlank() && recent != RecentSpan.All) {
-            // a catalog on its way has not said yet what the machine tells
-            val timed = catalog == CatalogState.Connecting || listed.any { it.statusTimed }
+            // null: the machine has not told yet
+            val timed = listed.any { it.statusTimed != false }
             SessionsBody.NoneRecent(recent, timed, failure)
         } else {
             SessionsBody.NoMatch(query, failure)
