@@ -69,6 +69,27 @@ internal struct LiveMobileCoreCallsTests {
         }
     }
 
+    @Test("a pairing without a code ends at once, and a question of a machine that isn't connected is refused")
+    internal func pairingAndQuestionCalls() async throws {
+        let core = try LiveMobileCore(vault: StubVault(), hosts: MemoryHostKeys())
+        let request = PairingRequest(
+            machineId: "m1",
+            code: "no code",
+            keyId: "k1",
+            deviceName: "phone",
+            machines: []
+        )
+        #expect(try await core.pair(request: request) == .notACode)
+        await #expect(throws: MobileError.NotConnected(machineId: "m1")) {
+            _ = try await core.answerQuestion(
+                machineId: "m1",
+                paneId: Self.paneId,
+                questionId: "q1",
+                answer: Self.cancel
+            )
+        }
+    }
+
     @Test("an upload to a machine that isn't connected is refused before a byte goes")
     internal func uploadNeedsTheMachine() async throws {
         let core = try LiveMobileCore(vault: StubVault(), hosts: MemoryHostKeys())
@@ -93,6 +114,10 @@ internal struct LiveMobileCoreCallsTests {
         try core.detachSession(machineId: "m1", sessionId: "s1")
         try core.networkChanged()
         core.setConnectTimeoutSecs(30)
+        try core.cancelPairing(machineId: "m1")
+        try core.followWindows(true)
+        try core.setDevice(.iphone)
+        try core.useHostLook(true)
         try core.answerAsk(machineId: "m1", sessionId: "s1", askId: "a1", reply: Self.cancel)
         try core.answerPick(machineId: "m1", sessionId: "s1", pickId: "p1", reply: .cancelled)
         try core.hidePane(machineId: "m1", sessionId: "s1", paneId: Self.paneId)

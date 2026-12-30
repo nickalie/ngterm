@@ -9,7 +9,8 @@ import androidx.compose.runtime.Immutable
 private val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 
 /**
- * Motion answers an action and shows what changed; nothing moves on its own. The durations are short because the
+ * Motion answers an action and shows what changed; nothing moves on its own but what a program asks to: a status its
+ * origin blinks, a machine's cursor, and work with no known end. The durations are short because the
  * terminal is what the user came for. Compose scales every animation by the system's animator duration scale, so
  * "Remove animations" turns all of these into cuts with no code of ours.
  */
@@ -23,6 +24,10 @@ data class Motion(
     val emphasizedMillis: Int = 320,
     /** Material's emphasized-decelerate: fast out of the touch, settling into place. */
     val easing: Easing = EmphasizedDecelerate,
+    /** Half of a status glyph's blink, as long as the desktop's. */
+    val blinkMillis: Int = 500,
+    /** Half of the cursor's blink, as long as Ghostty's. */
+    val cursorBlinkMillis: Int = 600,
 ) {
     /** The tween for a [quickMillis] change. */
     fun <T> quick(): FiniteAnimationSpec<T> = tween(quickMillis, easing = easing)

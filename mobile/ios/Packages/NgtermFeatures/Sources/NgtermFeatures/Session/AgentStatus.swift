@@ -6,11 +6,14 @@ public struct AgentStatus: Hashable, Sendable {
     public let color: String?
     /// The shape its origin set, if any.
     public let shape: String?
+    /// Whether its origin's glyph blinks.
+    public let blinks: Bool
 
-    /// The status `text`, in `color` and `shape` when its origin set them.
-    public init(text: String, color: String? = nil, shape: String? = nil) {
+    /// The status `text`, in `color` and `shape` when its origin set them, blinking or not.
+    public init(text: String, color: String? = nil, shape: String? = nil, blinks: Bool = false) {
         self.text = text
         self.color = color
         self.shape = shape
+        self.blinks = blinks
     }
 }

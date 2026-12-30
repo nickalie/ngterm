@@ -145,7 +145,7 @@ class SoftKeyboardSwitchE2eTest {
         awaitText(text(R.string.key_done))
         compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
         awaitText(text(R.string.machines_add))
-        compose.onAllNodesWithText(text(R.string.machines_add))[0].performClick()
+        compose.openMachineForm()
         compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
         compose.onNodeWithText(text(R.string.form_host)).performTextInput(host)
         compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
@@ -154,7 +154,7 @@ class SoftKeyboardSwitchE2eTest {
         awaitText(text(R.string.hostkey_trust))
         compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
         awaitText(MACHINE)
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         awaitText(text(R.string.machine_sessions_new))
         // a long press names it, so the test finds it again in the list
         compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }

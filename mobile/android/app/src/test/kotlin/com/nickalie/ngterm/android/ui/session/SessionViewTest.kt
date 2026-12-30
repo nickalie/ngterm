@@ -29,6 +29,8 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.withKeysDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.nickalie.ngterm.android.DarkHostLook
+import com.nickalie.ngterm.android.LightHostLook
 import com.nickalie.ngterm.android.data.key
 import com.nickalie.ngterm.android.data.part
 import com.nickalie.ngterm.android.ui.NavLayout
@@ -38,6 +40,7 @@ import com.nickalie.ngterm.core.ffi.ChatBody
 import com.nickalie.ngterm.core.ffi.ChatEvent
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.PaneColorScheme
 import com.nickalie.ngterm.core.ffi.PaneEnd
 import com.nickalie.ngterm.core.ffi.PaneKeyAction
 import com.nickalie.ngterm.core.ffi.PaneRole
@@ -87,6 +90,59 @@ class SessionViewTest : SessionViewFixture() {
     }
 
     @Test
+    fun aSessionsPanesFollowTheLookOfItsOwnMachineAndTheAppsWithoutOne() {
+        openSession()
+        waitFor { panes["P1"]?.colors?.isNotEmpty() == true }
+        val pane = panes.getValue("P1")
+        val own = pane.colors.last()
+        val ground = {
+            compose.waitForIdle()
+            pane.colors.last().background
+        }
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", LightHostLook))
+        waitFor { ground() == LightHostLook.background }
+        // a session of another machine has a look of its own
+        test.core.emit(MobileEvent.SessionLook("m2", "s1", DarkHostLook))
+        assertEquals(LightHostLook.background, ground())
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", DarkHostLook))
+        waitFor { ground() == DarkHostLook.background }
+        // the machine stops sharing it, or the setting goes off
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", null))
+        waitFor { ground() == own.background }
+        assertEquals(own, pane.colors.last())
+    }
+
+    @Test
+    fun aPaneOffTheScreenFollowsTheLookOfItsMachineAndTheAppsWithoutOne() {
+        openSession()
+        waitFor { panes["P1"]?.colors?.isNotEmpty() == true }
+        val pane = panes.getValue("P1")
+        val own = pane.colors.last()
+        // nothing on the screen may change with the look, so each look at the pane lets the app run first
+        val look = {
+            compose.waitForIdle()
+            pane.colors.last()
+        }
+        // a phone composes the selected pane alone
+        compose.onNodeWithContentDescription("Pane 2 of 2").performClick()
+        waitFor { p2 in test.core.shownPanes }
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", LightHostLook))
+        waitFor { look().background == LightHostLook.background }
+        assertEquals(PaneColorScheme.LIGHT, pane.colorSchemes.last())
+
+        // and none once the user goes back to the list
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.waitForIdle()
+        assertTrue(described("Terminal").not())
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", DarkHostLook))
+        waitFor { look().background == DarkHostLook.background }
+        assertEquals("underline" to false, pane.cursors.last())
+        assertEquals(PaneColorScheme.DARK, pane.colorSchemes.last())
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", null))
+        waitFor { look() == own }
+    }
+
+    @Test
     fun anAgtermSessionsBarSaysSoAndItsMoreMenuOffersNoChatView() {
         openSession(peer = PeerKind.AGTERM)
         compose.onAllNodesWithContentDescription("agterm. $AGTERM_NOTE")[0].assertHasClickAction()
@@ -113,7 +169,7 @@ class SessionViewTest : SessionViewFixture() {
         panes.getValue("P1").inputs.clear()
         test.core.failNext("showPane", MobileException.Remote("no pane P2"))
         compose.onNodeWithContentDescription("Pane 2 of 2").performClick()
-        waitFor { shows("no pane P2") }
+        waitFor { shows("No pane P2.") }
         compose.onNodeWithContentDescription("Escape").performClick()
         compose.waitForIdle()
         assertTrue(panes.getValue("P1").inputs.none { it is FakeInput.Key })
@@ -284,7 +340,7 @@ class SessionViewTest : SessionViewFixture() {
         waitFor { panes["P1"] != null }
         test.core.failNext("showPane", MobileException.Remote("no pane P2"))
         layout.value = NavLayout.Sidebar
-        waitFor { shows("no pane P2") }
+        waitFor { shows("No pane P2.") }
         terminal(0).performClick()
         compose.waitForIdle()
         // the failed pane's tab shows it alone: its terminal-less slot takes the focus, and the chords move on
@@ -354,7 +410,7 @@ class SessionViewTest : SessionViewFixture() {
         waitFor { panes["P1"] != null }
         test.core.failNext("showPane", MobileException.Remote("no pane P2"))
         layout.value = NavLayout.Sidebar
-        waitFor { shows("no pane P2") }
+        waitFor { shows("No pane P2.") }
         terminal(0).performClick()
         compose.waitForIdle()
         chord(Key.DirectionRight)
@@ -475,6 +531,22 @@ class SessionViewTest : SessionViewFixture() {
         waitFor { described("Terminal") && described("Escape") }
         // switching the view never resized the pane: its terminal kept its grid behind the chat
         assertEquals(sized, panes.getValue("P1").sizes.toList())
+    }
+
+    @Test
+    fun aPaneInChatViewTakesTheLookOfItsMachineForItsPrograms() {
+        openSession()
+        test.core.emit(MobileEvent.PaneAgent("m1", "s1", "P1", "claude", "c1"))
+        waitFor { described("Chat with The agent") }
+        val pane = panes.getValue("P1")
+        for ((look, side) in listOf(DarkHostLook to PaneColorScheme.DARK, LightHostLook to PaneColorScheme.LIGHT)) {
+            test.core.emit(MobileEvent.SessionLook("m1", "s1", look))
+            compose.waitForIdle()
+            waitFor { pane.colors.last().background == look.background }
+            assertEquals(side, pane.colorSchemes.last())
+            assertEquals(look.cursorStyle to look.cursorBlink, pane.cursors.last())
+        }
+        assertTrue("its terminal was never drawn", described("Terminal").not())
     }
 
     @Test

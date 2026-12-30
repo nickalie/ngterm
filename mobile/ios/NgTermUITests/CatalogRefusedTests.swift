@@ -27,7 +27,7 @@ internal final class CatalogRefusedTests: XCTestCase {
         FakeApp.expect(banner, "the refused banner")
         let said = banner.label
         XCTAssertTrue(said.contains(Self.refusal), "the banner does not give the reason as the core says it: \(said)")
-        XCTAssertFalse(said.contains("Retrying"), "a refused list says it retries: \(said)")
+        XCTAssertFalse(said.contains("Trying again"), "a refused list says it tries again: \(said)")
         FakeApp.expect(app.descendants(matching: .any)["session-build"].firstMatch, "the plain listing's row")
         FakeApp.attachScreen("catalog-refused")
         try FakeApp.audit(app)

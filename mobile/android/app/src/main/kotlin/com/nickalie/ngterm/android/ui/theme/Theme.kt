@@ -71,6 +71,18 @@ fun NgtermTheme(
     }
 }
 
+/** [content] with [palette] as the terminal's: the panes of a session drawn in the look of its machine. */
+@Composable
+fun TerminalTheme(
+    palette: TerminalPalette,
+    content: @Composable () -> Unit,
+) {
+    CompositionLocalProvider(
+        LocalNgtermTokens provides LocalNgtermTokens.current.copy(terminal = palette),
+        content = content,
+    )
+}
+
 /** The app's own tokens, as [NgtermTheme] provides them; Material's are `MaterialTheme`'s. */
 object NgtermTheme {
     /** The status colors. */
@@ -83,7 +95,10 @@ object NgtermTheme {
         @Composable @ReadOnlyComposable
         get() = LocalNgtermTokens.current.mono
 
-    /** The terminal's palette: the one Settings pinned, or the default for the theme's light or dark side. */
+    /**
+     * The terminal's palette: the one Settings pinned, or the default for the theme's light or dark side; within
+     * [TerminalTheme], the machine's.
+     */
     val terminal: TerminalPalette
         @Composable @ReadOnlyComposable
         get() = LocalNgtermTokens.current.terminal

@@ -307,7 +307,7 @@ async fn lead<T: Transport>(state: &Rc<State<T>>, on: &On, timing: InputTiming) 
             .panes
             .borrow_mut()
             .take_lead(&key.machine_id, &key.session_id, key.pane);
-        state.emit_all(events);
+        state.panes_reported(events);
     }
     let claim = standing(state, on).ok_or(PaneInputError::Closed)?;
     if !claim.claiming {
@@ -336,7 +336,7 @@ fn drain<T: Transport>(state: &State<T>, key: &ChatKey) {
         .panes
         .borrow_mut()
         .drain(&key.machine_id, &key.session_id, key.pane);
-    state.emit_all(events);
+    state.panes_reported(events);
 }
 
 /// What a settle compares: the bytes the terminal took, its frame and the view's grid.

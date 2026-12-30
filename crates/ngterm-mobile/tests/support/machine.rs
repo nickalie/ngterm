@@ -130,6 +130,8 @@ impl Private {
             .env_clear()
             .env("NGTERM_STATE_DIR", &self.state)
             .env("HOME", &self.home)
+            // the phones' keys file is the private home's, never the account's
+            .env("NGTERM_SSH_FIXTURE", &self.home)
             .env("PATH", self.path())
             .env("SHELL", "/bin/bash")
             .env("USER", &self.user)

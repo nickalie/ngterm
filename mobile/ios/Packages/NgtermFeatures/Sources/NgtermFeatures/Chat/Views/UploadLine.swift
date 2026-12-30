@@ -45,15 +45,15 @@ internal struct UploadLine: View {
             let why: String =
                 switch problem {
                 case .tooLarge:
-                    String(localized: "it's over the 32 MB an upload takes")
+                    String(localized: "It's over the 32 MB an upload takes.")
 
                 case .unreadable:
-                    String(localized: "the device couldn't read it")
+                    String(localized: "The device couldn't read it.")
 
                 case .refused(let reason):
                     reason
                 }
-            let words = String(localized: "Couldn't attach \(name): \(why)")
+            let words = String(localized: "Couldn't attach \(name). \(why)")
             Text(words)
                 .font(.footnote)
                 .foregroundStyle(Palette.failed.color)

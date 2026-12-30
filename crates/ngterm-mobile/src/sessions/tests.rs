@@ -511,7 +511,7 @@ async fn a_lost_link_reads_as_its_reason_and_a_closed_connection_as_the_transpor
     connection.close();
     assert_eq!(
         list(&connection, HOST).await,
-        Err("the connection is closed".to_owned())
+        Err("the connection to the machine is closed".to_owned())
     );
 }
 

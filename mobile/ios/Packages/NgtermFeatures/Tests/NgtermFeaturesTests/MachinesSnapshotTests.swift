@@ -52,7 +52,7 @@ internal struct MachinesSnapshotTests {
         // the countdown is told from the test's clock (screen(_:)): a retry 5 s off
         connections.receive(.machineState(machineId: "reconnecting", state: .reconnecting(nextInMs: 5_000)))
         connections.receive(
-            .machineState(machineId: "unreachable", state: .unreachable(reason: "pi.local:22: connection refused"))
+            .machineState(machineId: "unreachable", state: .unreachable(reason: "the machine refused the connection"))
         )
         connections.receive(.hostKeyChanged(machineId: "changed", pinned: "SHA256:old", offered: "SHA256:new"))
         return MachinesModel(graph: test.graph)
@@ -89,6 +89,32 @@ internal struct MachinesSnapshotTests {
         }
         connections.receive(.tree(machineId: "agterm", sessions: agterm, hint: nil))
         ScreenSnapshot.check(screen(MachinesModel(graph: test.graph)), named: "machines-agterm", variant: variant)
+    }
+
+    @Test("the sessions that need the user, above the machines", arguments: ScreenVariant.allCases)
+    internal func needsYou(variant: ScreenVariant) throws {
+        defer { test.remove() }
+        let build = machine("connected", "build-01", host: "build-01.lan")
+        try test.seed(build)
+        test.connections.connect(build.core).cancel()
+        test.connections.receive(.machineState(machineId: build.id, state: .connected))
+        var asking = TestQuestions.plain(expiresMs: nil)
+        asking.windowName = "Work"
+        var blocked = fakeSession(id: "s2", name: "release", parent: "s1")
+        blocked.status = "blocked"
+        test.connections.receive(
+            .tree(machineId: build.id, sessions: [asking, blocked, fakeSession(id: "s3", name: "shell")], hint: nil)
+        )
+        let list = NavigationStack {
+            MachinesView(model: MachinesModel(graph: test.graph), selection: nil) { _ in
+                // a golden opens nothing
+            }
+            .needsYou { _ in
+                // nor reaches a session
+            }
+            .navigationTitle("Machines")
+        }
+        ScreenSnapshot.check(list, named: "machines-needs-you", variant: variant)
     }
 
     @Test("no machines yet", arguments: ScreenVariant.allCases)

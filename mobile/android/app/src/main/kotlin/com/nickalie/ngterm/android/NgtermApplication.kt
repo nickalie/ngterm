@@ -14,15 +14,19 @@ import com.nickalie.ngterm.android.data.Connections
 import com.nickalie.ngterm.android.data.CrashLogger
 import com.nickalie.ngterm.android.data.Diagnostics
 import com.nickalie.ngterm.android.data.LiveSessions
+import com.nickalie.ngterm.android.data.LockedKeys
 import com.nickalie.ngterm.android.data.LogTag
 import com.nickalie.ngterm.android.data.MachineStore
 import com.nickalie.ngterm.android.data.NativeKeyMaker
 import com.nickalie.ngterm.android.data.NotificationPrefs
 import com.nickalie.ngterm.android.data.OpenRequests
+import com.nickalie.ngterm.android.data.PhoneName
 import com.nickalie.ngterm.android.data.Picks
+import com.nickalie.ngterm.android.data.Questions
 import com.nickalie.ngterm.android.data.SessionChatViews
 import com.nickalie.ngterm.android.data.SessionList
 import com.nickalie.ngterm.android.data.SettingsStore
+import com.nickalie.ngterm.android.data.retryLockedKeys
 import com.nickalie.ngterm.android.platform.AndroidClipboard
 import com.nickalie.ngterm.android.platform.AndroidKeystoreWrapper
 import com.nickalie.ngterm.android.platform.Foreground
@@ -83,14 +87,18 @@ class NgtermApplication :
         val logs = openLog()
         val vault = KeystoreKeyVault(File(noBackupFilesDir, "keys"), AndroidKeystoreWrapper())
         val pins = PinnedHostKeys(store("host_keys"))
+        val lockedKeys = LockedKeys(vault)
         val connections =
-            Connections(scope, SystemClock::elapsedRealtime) { sink -> MobileCore(sink, vault, pins) }
+            Connections(scope, SystemClock::elapsedRealtime) { sink -> MobileCore(sink, lockedKeys, pins) }
+        retryLockedKeys(scope, foreground.visible, lockedKeys, connections)
         val network = NetworkMonitor(this, connections::networkChanged).also { it.start() }
         scope.logStates(network)
         val clipboard = AndroidClipboard(this)
         val live = LiveSessions(scope, connections, clipboard)
         val settings = SettingsStore(store("settings"))
+        connections.showWindows()
         connections.followConnectTimeout(settings.settings.map { it.connectTimeout })
+        connections.followHostLook(settings.settings.map { it.hostLook })
         val machines = MachineStore(store("machines"))
         val asks = Asks(scope, connections)
         val chatViews = SessionChatViews(store("session_chat_views"), settings.settings)
@@ -108,13 +116,7 @@ class NgtermApplication :
         )
         return AppGraph(
             machines = machines,
-            keys =
-                AppKeys(
-                    store = store("keys"),
-                    vault = vault,
-                    maker = NativeKeyMaker,
-                    comment = keyComment(),
-                ),
+            keys = AppKeys(store("keys"), vault, NativeKeyMaker, comment = "ngterm@${PhoneName.ofModel(Build.MODEL)}"),
             pins = pins,
             connections = connections,
             clipboardReads =
@@ -127,6 +129,7 @@ class NgtermApplication :
             panes = panes,
             chats = PaneChats(scope, connections, live, panes.shown, chatViews),
             asks = asks,
+            questions = Questions(scope, connections),
             picks = Picks(scope, connections),
             sessionList = SessionList(store("collapsed_sessions"), { shownStatusWord(it, ::getString) }),
             notificationPrefs = prefs,
@@ -135,6 +138,7 @@ class NgtermApplication :
             online = network.online,
             logs = logs,
             updates = updates,
+            phoneName = PhoneName.ofModel(Build.MODEL),
         )
     }
 
@@ -167,15 +171,4 @@ class NgtermApplication :
     }
 
     private fun store(name: String) = PreferenceDataStoreFactory.create { preferencesDataStoreFile(name) }
-
-    // the public key's comment, which shows in a machine's authorized_keys: whose key it is
-    private fun keyComment(): String {
-        val device =
-            Build.MODEL
-                .orEmpty()
-                .replace(Regex("[^A-Za-z0-9._-]+"), "-")
-                .trim('-')
-                .ifEmpty { "android" }
-        return "ngterm@$device"
-    }
 }

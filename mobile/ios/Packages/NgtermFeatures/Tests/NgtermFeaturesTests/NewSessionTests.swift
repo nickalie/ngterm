@@ -108,7 +108,7 @@ internal struct NewSessionTests {
         await model.createAndOpen { opened.append($0) }?.value
         #expect(opened.isEmpty)
         #expect(!model.isCreating)
-        #expect(model.notice == "build-01 does not run live sessions")
+        #expect(model.notice == "build-01 does not run live sessions.")
         #expect(claims.isEmpty)
     }
 
@@ -122,7 +122,7 @@ internal struct NewSessionTests {
         await model.createAndOpen { opened.append($0) }?.value
         await test.settled()
         #expect(opened.isEmpty)
-        #expect(model.notice == "the session is gone")
+        #expect(model.notice == "The session is gone.")
         #expect(ids(model) == ["fake-1"])
         #expect(model.state?.attached.isEmpty == true)
         #expect(claims.isEmpty)
@@ -187,7 +187,7 @@ internal struct NewSessionTests {
         await model.create(name: "api") { _ in opened = true }?.value
         #expect(!opened)
         #expect(model.newSession == nil)
-        #expect(model.notice == "the session is gone")
+        #expect(model.notice == "The session is gone.")
     }
 
     @Test("a failed create stays in the sheet it began in")
@@ -200,7 +200,7 @@ internal struct NewSessionTests {
         await model.create(name: "api") { _ in
             // opens nothing
         }?.value
-        #expect(model.newSession == NewSessionState(failure: "build-01 does not run live sessions"))
+        #expect(model.newSession == NewSessionState(failure: "build-01 does not run live sessions."))
         #expect(model.notice == nil)
         model.closeNewSession()
         #expect(model.newSession == nil)
@@ -222,7 +222,7 @@ internal struct NewSessionTests {
         model.openNewSession()
         gate.open()
         await creating?.value
-        #expect(model.notice == "build-01 does not run live sessions")
+        #expect(model.notice == "build-01 does not run live sessions.")
         // the sheet opened since is not the failed create's
         #expect(model.newSession == NewSessionState())
     }

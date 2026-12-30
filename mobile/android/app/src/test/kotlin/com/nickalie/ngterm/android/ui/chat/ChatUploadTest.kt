@@ -124,7 +124,7 @@ class ChatUploadTest {
         bed.test.core.failNext("uploadFile", MobileException.Remote("disk full"))
         chat.attach("a.txt", 1) { byteArrayOf(1) }
         eventually { upload() is ChatUpload.Failed }
-        assertEquals(ChatUpload.Failed("a.txt", UploadProblem.Refused("disk full")), upload())
+        assertEquals(ChatUpload.Failed("a.txt", UploadProblem.Refused("Disk full.")), upload())
         chat.uploadShown()
         assertNull(upload())
 

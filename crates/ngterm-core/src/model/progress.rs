@@ -42,7 +42,9 @@ impl ProgressState {
         }
     }
 
-    fn from_wire(name: &str) -> Option<Self> {
+    /// Parses the wire spelling; `None` for anything else.
+    #[must_use]
+    pub fn from_wire(name: &str) -> Option<Self> {
         [Self::Set, Self::Error, Self::Indeterminate, Self::Pause]
             .into_iter()
             .find(|state| state.wire_name() == name)

@@ -66,10 +66,9 @@ pub struct Position {
 /// What became of an action.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Settled {
-    /// The origin ran it; its changes reach the catalog at `(epoch, rev)` when the receipt names a revision. `reply` is
-    /// the command's own answer, `None` when only a lookup told.
+    /// The origin ran it; its changes reach the catalog when the receipt names a revision. `reply` is the command's own
+    /// answer, `None` when only a lookup told.
     Applied {
-        epoch: String,
         rev: Option<i64>,
         reply: Option<Box<Response<ControlResult>>>,
     },
@@ -173,7 +172,6 @@ async fn look_up<C: Connection>(
 pub fn settle(host: &str, label: &str, receipt: &CatalogReceipt, reply: Option<Response<ControlResult>>) -> Settled {
     match receipt.outcome.as_str() {
         "applied" => Settled::Applied {
-            epoch: receipt.epoch.clone(),
             rev: receipt.rev,
             reply: reply.map(Box::new),
         },

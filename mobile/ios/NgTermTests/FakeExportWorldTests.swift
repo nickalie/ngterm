@@ -39,6 +39,12 @@ internal struct FakeExportWorldTests {
         #expect(other.lastPathComponent == KeyExportFiles.defaultName)
     }
 
+    @Test("the app says why it asks for the camera")
+    internal func cameraUsage() throws {
+        let usage = try #require(Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String)
+        #expect(usage.contains("scan the pairing code"))
+    }
+
     @Test("the app says why it asks for Face ID")
     internal func faceIDUsage() throws {
         let usage = try #require(Bundle.main.object(forInfoDictionaryKey: "NSFaceIDUsageDescription") as? String)

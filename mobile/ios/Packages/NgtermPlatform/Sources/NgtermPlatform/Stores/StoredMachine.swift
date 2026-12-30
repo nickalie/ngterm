@@ -89,6 +89,19 @@ public struct StoredMachine: Codable, Hashable, Sendable, Identifiable {
         connectTimeout = Self.ownTimeout(try? values.decodeIfPresent(Int.self, forKey: .connectTimeout))
     }
 
+    /// The machine the core paired with, as the app keeps it.
+    public init(_ paired: Machine) {
+        self.init(
+            id: paired.id,
+            label: paired.label,
+            host: paired.host,
+            port: paired.port,
+            user: paired.user,
+            keyId: paired.keyId,
+            connectTimeout: paired.connectTimeoutSecs.map(Int.init)
+        )
+    }
+
     // a machine's own connect timeout, if it is one the app can set
     private static func ownTimeout(_ seconds: Int?) -> Int? {
         seconds.flatMap { AppSettings.connectTimeouts.contains($0) ? $0 : nil }

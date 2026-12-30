@@ -200,7 +200,7 @@ class DuplicateSessionFlowTest : SessionViewFixture() {
         openMachine()
         test.core.failNext("duplicateSession", MobileException.Remote("build-01 does not run live sessions"))
         duplicate()
-        compose.awaitText("build-01 does not run live sessions")
+        compose.awaitText("build-01 does not run live sessions.")
         compose.onNodeWithText("docs-site").assertExists()
         assertTrue(
             test.connections.attached.value["m1"]

@@ -107,7 +107,7 @@ use super::recovery::Recovery;
 use super::replies::{
     Answer, DELEGATION_WAIT, Facts, KITTY_STORAGE_LIMIT, KITTY_WAIT, Outlet, PARK_LOW, Replies, ServerEffects,
 };
-use super::snapshot::{self, Kind, SnapshotError};
+use super::snapshot::{self, CURSOR_BLINKING, Kind, SnapshotError, UNCHOSEN_CURSOR};
 use crate::protocol::{DelegatedReply, ExitStatus, GridSize, LeadRole, Managed, ReplyMetadata, SessionSpec};
 
 /// The variable naming a session in its program's environment.
@@ -1651,7 +1651,7 @@ fn prune_on_drop(core: &Arc<Core>, subscription: &mut Subscription) {
 /// The server's terminal for a session of `size`: its replies into `outlet` ([`ServerEffects`]), answering with
 /// `facts` and as the terminfo entry `term` (the program's `TERM`, XTGETTCAP's `TN`); Kitty images placed but not
 /// loaded from files, temporary files or shared memory, in at most [`KITTY_STORAGE_LIMIT`]; the continuation its
-/// snapshots need tracked up to `continuation_limit` bytes.
+/// snapshots need tracked up to `continuation_limit` bytes; [`UNCHOSEN_CURSOR`] where no program chose a cursor.
 fn server_terminal(
     size: GridSize,
     continuation_limit: usize,
@@ -1678,6 +1678,10 @@ fn configure(
         .set_kitty_image_storage_limit(KITTY_STORAGE_LIMIT)
         .map_err(vt_error)?;
     terminal.set_kitty_image_media(false, None, false).map_err(vt_error)?;
+    let blinking = terminal.mode(CURSOR_BLINKING);
+    terminal.set_default_cursor(UNCHOSEN_CURSOR, false).map_err(vt_error)?;
+    // a new default takes back a blink that a program set alone
+    terminal.set_mode(CURSOR_BLINKING, blinking).map_err(vt_error)?;
     if let Err(err) = terminal.set_terminfo_name(term.filter(|term| !term.is_empty())) {
         tracing::debug!(%err, ?term, "the session's TERM is no terminfo name; XTGETTCAP TN goes unanswered");
     }

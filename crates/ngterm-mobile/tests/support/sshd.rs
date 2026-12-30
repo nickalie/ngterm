@@ -59,6 +59,40 @@ pub struct Sshd {
 }
 
 impl Sshd {
+    /// Starts the `sshd` that phones pair with, its config and log in `directory`: each key line of `keys` decides what
+    /// its login runs, in an environment with `variables`.
+    ///
+    /// # Errors
+    ///
+    /// Why it could not start, with its log.
+    pub fn start_for_phones(
+        binary: &Path,
+        directory: &Path,
+        user: &str,
+        host_key: &Path,
+        keys: &Path,
+        variables: &[(&str, &Path)],
+    ) -> Result<Self, String> {
+        let setup = SshdSetup {
+            binary,
+            directory,
+            user,
+            host_key: &[],
+            authorized_key: "",
+            force_command: Path::new(""),
+        };
+        let words: Vec<String> = variables
+            .iter()
+            .map(|(name, value)| config_word(Path::new(&format!("{name}={}", value.display()))))
+            .collect();
+        Self::start_with(&setup, |port| {
+            let text = config_text(&setup, port, host_key, keys);
+            let kept = text.lines().filter(|line| !line.starts_with("ForceCommand "));
+            let kept: Vec<&str> = kept.collect();
+            format!("{}\nSetEnv {}\n", kept.join("\n"), words.join(" "))
+        })
+    }
+
     /// Starts `sshd` on a free port of 127.0.0.1 and waits for its banner.
     ///
     /// # Errors
@@ -69,13 +103,17 @@ impl Sshd {
         write_private(&host_key, setup.host_key)?;
         let authorized = setup.directory.join("authorized_keys");
         write_private(&authorized, format!("{}\n", setup.authorized_key).as_bytes())?;
+        Self::start_with(setup, |port| config_text(setup, port, &host_key, &authorized))
+    }
+
+    fn start_with(setup: &SshdSetup<'_>, config_of: impl Fn(u16) -> String) -> Result<Self, String> {
         let penalties = penalties_option(setup.binary);
         let mut last = String::new();
         // a free port is taken back from the kernel before sshd binds it, so another process may win it
         for _ in 0..3 {
             let port = free_port().map_err(|error| format!("no free port: {error}"))?;
             let config = setup.directory.join("sshd_config");
-            let text = config_text(setup, port, &host_key, &authorized) + penalties;
+            let text = config_of(port) + penalties;
             fs::write(&config, text).map_err(|error| format!("writing {}: {error}", config.display()))?;
             match Self::spawn(setup, &config, port) {
                 Ok(sshd) => return Ok(sshd),

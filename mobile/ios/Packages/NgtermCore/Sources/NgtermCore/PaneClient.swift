@@ -54,13 +54,17 @@ public protocol PaneClient: AnyObject, Sendable {
     /// The selection's text as a copy takes it; `nil` with none.
     func selectionText() -> String?
 
-    /// The view's theme: the colors the terminal starts from and a reset restores.
-    func setColors(colors: PaneColors) throws
-
-    /// Gives the terminal the app's appearance, light or dark.
+    /// The view's theme: the `colors` the terminal starts from and a reset restores, and the side, light or dark, it
+    /// answers a program's color scheme query with.
     ///
-    /// The terminal answers a program's color scheme query with it, and reports each change to a program that asked.
-    func setColorScheme(scheme: PaneColorScheme)
+    /// A program that asked for reports gets one for each change of either.
+    func setColors(colors: PaneColors, scheme: PaneColorScheme) throws
+
+    // swiftlint:disable discouraged_optional_boolean - the generated pane takes it so
+    /// The view's cursor: the `style` (a name of Ghostty's `cursor-style`) and `blink` the terminal starts from and a
+    /// reset restores; `nil` is Ghostty's default.
+    func setCursor(style: String?, blink: Bool?) throws
+    // swiftlint:enable discouraged_optional_boolean
 
     /// The listed session that the session link at `point` names, which a tap on it opens.
     ///

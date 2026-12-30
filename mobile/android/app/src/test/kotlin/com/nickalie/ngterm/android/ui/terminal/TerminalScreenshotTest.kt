@@ -13,9 +13,12 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.nickalie.ngterm.android.DarkHostLook
+import com.nickalie.ngterm.android.LightHostLook
 import com.nickalie.ngterm.android.ui.theme.GhosttyTerminal
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.android.ui.theme.TerminalPalette
+import com.nickalie.ngterm.android.ui.theme.hostPalette
 import com.nickalie.ngterm.core.fake.FakePane
 import com.nickalie.ngterm.core.fake.RowBufferWriter
 import org.junit.Rule
@@ -29,7 +32,8 @@ import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The terminal drawing known buffers (TerminalScenes) on a phone: colors, attributes, wide characters, the cursor
- * shapes and the selection, in the theme's palettes (Copper dark, Drafting light) and Ghostty's, and at font scale 2.
+ * shapes and the selection, in the theme's palettes (Copper dark, Drafting light), Ghostty's and those of a light and
+ * a dark machine, and at font scale 2.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -65,6 +69,24 @@ class TerminalScreenshotTest {
     @Test
     fun colorsGhostty() =
         scene("colors_ghostty", dark = true, palette = GhosttyTerminal, scene = TerminalScenes::colors)
+
+    @Test
+    fun hostLight() =
+        scene("host_light", dark = true, palette = hostPalette(LightHostLook), scene = TerminalScenes::colors)
+
+    @Test
+    fun hostDark() =
+        scene("host_dark", dark = false, palette = hostPalette(DarkHostLook), scene = TerminalScenes::colors)
+
+    @Test
+    fun hostSelection() =
+        scene(
+            "host_selection",
+            dark = true,
+            palette = hostPalette(LightHostLook),
+            height = SHORT_HEIGHT,
+            scene = TerminalScenes::selection,
+        )
 
     @Test
     fun attributesDark() = scene("attributes_dark", dark = true, scene = TerminalScenes::attributes)
@@ -125,6 +147,7 @@ class TerminalScreenshotTest {
             pane.onWake = state::dirty
             onDispose { pane.onWake = null }
         }
+        HasLook(state, palette)
         TerminalView(state, modifier.fillMaxWidth(), palette = palette, focused = focused)
     }
 

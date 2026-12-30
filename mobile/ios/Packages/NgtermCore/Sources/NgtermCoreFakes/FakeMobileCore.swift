@@ -59,7 +59,12 @@
     ///   answers). ``uploadFile(machineId:name:bytes:progress:cancel:)`` tells half the bytes sent, waits at the
     ///   test's gate (``MobileError/Cancelled`` once its token is cancelled there), tells all, waits at the
     ///   `uploadFile.saving` gate when a test set one, and answers `/state/uploads/1/<name>`, keeping the upload in
-    ///   ``uploads``. Chat events themselves are what a test ``emit(_:)``s.
+    ///   ``uploads``. Chat events themselves are what a test ``emit(_:)``s;
+    /// - ``pair(request:)`` reports the machine's ``pairingSteps`` and ends as its ``pairingOutcomes`` says
+    ///   (``PairingOutcome/notACode`` for one with none); ``cancelPairing(machineId:)`` cancels one held at its gate;
+    /// - ``answerQuestion(machineId:paneId:questionId:answer:)`` takes one answer to a question that a session of the
+    ///   machine holds, tells the listing without it, and answers ``QuestionOutcome/ended`` for any other; an outcome
+    ///   queued in ``questionOutcomes`` comes first, and changes nothing.
     public final class FakeMobileCore: MobileCoreClient {
         /// What a show of a pane not shown yet hands back: given the machine, session and pane ids and the size.
         public typealias PaneFactory = @Sendable (String, String, String, PaneSize) -> any PaneClient
@@ -117,6 +122,24 @@
         public var hints: [String: String] {
             get { state.withLock { $0.hints } }
             set { state.withLock { $0.hints = newValue } }
+        }
+
+        /// The steps that a pairing reports, by machine id.
+        public var pairingSteps: [String: [PairingStep]] {
+            get { state.withLock { $0.pairingSteps } }
+            set { state.withLock { $0.pairingSteps = newValue } }
+        }
+
+        /// How a pairing ends, by machine id.
+        public var pairingOutcomes: [String: PairingOutcome] {
+            get { state.withLock { $0.pairingOutcomes } }
+            set { state.withLock { $0.pairingOutcomes = newValue } }
+        }
+
+        /// What the next answers to a held question get instead of what the question's session says, in order.
+        public var questionOutcomes: [QuestionOutcome] {
+            get { state.withLock { $0.questionOutcomes } }
+            set { state.withLock { $0.questionOutcomes = newValue } }
         }
 
         /// Each session's panes, by session id, for the sessions a test gives them (see the type's rules).

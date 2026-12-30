@@ -2,10 +2,12 @@ package com.nickalie.ngterm.android.ui.sessions
 
 import com.nickalie.ngterm.android.data.ChatViews
 import com.nickalie.ngterm.android.data.Link
+import com.nickalie.ngterm.android.data.RecentSpan
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.data.badge
 import com.nickalie.ngterm.android.data.families
 import com.nickalie.ngterm.android.data.offersChat
+import com.nickalie.ngterm.core.ffi.RemoteProgress
 import com.nickalie.ngterm.core.ffi.RemoteSession
 
 /** Where the far side's setup is explained: the README's section on running ngterm on a server. */
@@ -31,7 +33,8 @@ fun isMissingCli(reason: String): Boolean {
  * the app without a chat view it is a session of ([noChatOn], its badge word; `null` when its app has one), that app's
  * badge word when the machine's own app is another ([peer]: an agterm session beside ngterm's on a machine that runs
  * both), how many sessions the list holds under it ([companions]), whether they are hidden ([collapsed]) and whether
- * its row offers to hide or show them ([collapsible]: not while a search match among them holds them open).
+ * its row offers to hide or show them ([collapsible]: not while a search match among them holds them open), and what
+ * its program shows of its work while it is attached ([progress]).
  */
 data class SessionLine(
     val session: RemoteSession,
@@ -47,6 +50,7 @@ data class SessionLine(
     val companions: Int = 0,
     val collapsed: Boolean = false,
     val collapsible: Boolean = false,
+    val progress: RemoteProgress? = null,
 )
 
 /**
@@ -99,6 +103,16 @@ sealed interface SessionsBody {
     /** The search for [query] finds no session. [failure] is why the last refresh failed, if it did. */
     data class NoMatch(
         val query: String,
+        val failure: String?,
+    ) : SessionsBody
+
+    /**
+     * No session is busy, waits or changed within [recent]. Not [timed]: the machine told that it doesn't say when
+     * its sessions changed. [failure] is why the last refresh failed, if it did.
+     */
+    data class NoneRecent(
+        val recent: RecentSpan,
+        val timed: Boolean,
         val failure: String?,
     ) : SessionsBody
 
@@ -166,6 +180,7 @@ private fun MachineSessions.lines(listed: List<RemoteSession>): SessionsBody {
             companions = row?.companions?.toInt() ?: 0,
             collapsed = row?.collapsed == true,
             collapsible = row?.collapsible == true,
+            progress = progress[session.id],
         )
     }
     // a hidden companion still puts its family under Attached; the search keeps a match's parents
@@ -175,7 +190,15 @@ private fun MachineSessions.lines(listed: List<RemoteSession>): SessionsBody {
     }
     val (top, rest) = others.partition { it.first().workspaceRoot }
     val (keptMine, keptTop, keptRest) = Triple(kept(mine), kept(top), kept(rest))
-    if (keptMine.isEmpty() && keptTop.isEmpty() && keptRest.isEmpty()) return SessionsBody.NoMatch(query, failure)
+    if (keptMine.isEmpty() && keptTop.isEmpty() && keptRest.isEmpty()) {
+        return if (query.isBlank() && recent != RecentSpan.All) {
+            // null: the machine has not told yet
+            val timed = listed.any { it.statusTimed != false }
+            SessionsBody.NoneRecent(recent, timed, failure)
+        } else {
+            SessionsBody.NoMatch(query, failure)
+        }
+    }
     return SessionsBody.Sessions(attached = keptMine, topLevel = keptTop, others = keptRest, failure = failure)
 }
 
@@ -196,4 +219,6 @@ data class SessionActions(
     val onRename: (String) -> Unit = {},
     val onSearch: (String) -> Unit = {},
     val onCollapse: (String, Boolean) -> Unit = { _, _ -> },
+    val onRecent: (RecentSpan) -> Unit = {},
+    val onQuestion: (String) -> Unit = {},
 )

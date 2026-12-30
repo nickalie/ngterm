@@ -231,7 +231,7 @@ internal final class LogsOnAMachineTests: XCTestCase {
     @MainActor
     private func addMachine(_ machine: Machine, in app: XCUIApplication) {
         FakeApp.showMachines(in: app)
-        app.buttons["add-machine"].tap()
+        FakeApp.openMachineForm(in: app)
         Self.fill("machine-label", with: Self.label, in: app)
         Self.fill("machine-host", with: machine.host, in: app)
         Self.fill("machine-port", with: machine.port, in: app)

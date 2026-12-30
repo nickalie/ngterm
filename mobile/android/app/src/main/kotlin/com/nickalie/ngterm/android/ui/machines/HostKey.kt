@@ -36,13 +36,19 @@ import com.nickalie.ngterm.android.ui.components.StatusGlyph
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.android.ui.theme.StatusShape
 
-/** What prints a machine's host key fingerprints, whatever kinds of key it has. */
-const val FINGERPRINT_COMMAND = "ssh-keyscan localhost 2>/dev/null | ssh-keygen -lf -"
+private const val SSH_PORT = "22"
+
+/** What prints on a machine reached at [address] (`user@host:port`) its host key fingerprints, of every kind it has. */
+fun fingerprintCommand(address: String): String {
+    val port = address.substringAfterLast(':', SSH_PORT)
+    val option = if (port == SSH_PORT) "" else "-p $port "
+    return "ssh-keyscan ${option}localhost 2>/dev/null | ssh-keygen -lf -"
+}
 
 /**
  * The first connection to [machine], reached at [address] (`user@host:port`, which tells apart machines that share a
  * name): it offered [fingerprint] and waits for the user. Trust pins it and connects; Don't connect, swiping the sheet
- * away or back refuses it.
+ * away or back refuses it. [listed] when it pairs by a code that names this key.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,6 +58,7 @@ fun HostKeySheet(
     fingerprint: String,
     onAnswer: (trust: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    listed: Boolean = false,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -61,7 +68,7 @@ fun HostKeySheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = MaterialTheme.shapes.large,
     ) {
-        HostKeyQuestion(machine, address, fingerprint, onAnswer)
+        HostKeyQuestion(machine, address, fingerprint, onAnswer, listed = listed)
     }
 }
 
@@ -73,6 +80,7 @@ internal fun HostKeyQuestion(
     fingerprint: String,
     onAnswer: (trust: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    listed: Boolean = false,
 ) {
     val spacing = NgtermTheme.spacing
     Column(
@@ -103,11 +111,19 @@ internal fun HostKeyQuestion(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         KeyPlate(text = fingerprint, label = stringResource(R.string.hostkey_fingerprint))
+        if (listed) {
+            Text(
+                text = stringResource(R.string.hostkey_listed),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        val command = fingerprintCommand(address)
         KeyPlate(
-            text = FINGERPRINT_COMMAND,
+            text = command,
             label = stringResource(R.string.hostkey_check),
             style = NgtermTheme.mono.small,
-        ) { CopyButton(FINGERPRINT_COMMAND) }
+        ) { CopyButton(command) }
         Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
             Button(onClick = { onAnswer(true) }, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.hostkey_trust))

@@ -34,6 +34,10 @@ mod catalogs;
 mod chats;
 mod ends;
 mod inputs;
+mod pairings;
+mod phones;
+mod presence;
+mod window_feeds;
 
 #[cfg(test)]
 mod both_apps_tests;
@@ -54,9 +58,15 @@ mod link_tests;
 #[cfg(test)]
 mod log_tests;
 #[cfg(test)]
+mod pairing_tests;
+#[cfg(test)]
 mod pane_tests;
 #[cfg(test)]
+mod phone_tests;
+#[cfg(test)]
 mod presentation_tests;
+#[cfg(test)]
+mod progress_tests;
 #[cfg(test)]
 mod reconnect_tests;
 #[cfg(test)]
@@ -91,8 +101,12 @@ use crate::catalog::operations::{self, Operation, Settled};
 use crate::chat::input::{Action, AgentInputOutcome, InputTiming};
 use crate::chat::{AgentCommand, ChatEvent, ChatKey, Chats, UploadCancel};
 use crate::note;
+use crate::pairing::PairingRequest;
 use crate::pane::{self, ClipboardReply, ClipboardWriteStatus, EndOutcome, Note, PaneRef, Panes, Target};
-use crate::presentation::{self, AskReply, ChannelLinks, LinkEvent, PickReply, Presentations, Reporter, StreamState};
+use crate::presentation::{
+    self, AskReply, ChannelLinks, LinkEvent, PhoneDevice, PickReply, Presentations, Reporter, StreamState,
+};
+use crate::questions::QuestionOutcome;
 use crate::reconnect::Retry;
 use crate::sessions::{self, RemoteSession};
 use crate::transport::{Connection, Learned, Transport, TransportError};
@@ -231,6 +245,25 @@ pub(crate) enum Command {
         raw: String,
         reply: oneshot::Sender<Result<Option<RemoteSession>, PaneInputError>>,
     },
+    /// Pairs with the machine of a pairing code ([`crate::pairing`]).
+    Pair {
+        request: PairingRequest,
+        reply: pairings::Reply,
+    },
+    CancelPairing {
+        machine_id: String,
+    },
+    /// Follow the windows of the desktops ([`window_feeds`]), or no longer.
+    FollowWindows(bool),
+    AnswerQuestion {
+        machine_id: String,
+        pane_id: String,
+        question_id: String,
+        answer: AskReply,
+        reply: oneshot::Sender<Result<QuestionOutcome, MobileError>>,
+    },
+    SetDevice(PhoneDevice),
+    UseHostLook(bool),
     NetworkChanged,
     Suspend,
     Resume,
@@ -349,6 +382,9 @@ struct State<T: Transport> {
     suspended: RefCell<HashMap<String, SetAside>>,
     /// The catalogs of the headless machines ([`catalogs`]).
     catalogs: RefCell<HashMap<String, catalogs::Follow>>,
+    pairings: RefCell<pairings::Pairings>,
+    windows: RefCell<window_feeds::Feeds>,
+    marks: RefCell<presence::Marks<T::Connection>>,
 }
 
 /// What the actor knows of a connected machine's sessions.
@@ -432,6 +468,9 @@ impl<T: Transport> State<T> {
             chats: RefCell::new(Chats::default()),
             suspended: RefCell::new(HashMap::new()),
             catalogs: RefCell::new(HashMap::new()),
+            pairings: RefCell::default(),
+            windows: RefCell::default(),
+            marks: RefCell::default(),
         }
     }
 
@@ -459,6 +498,7 @@ impl<T: Transport> State<T> {
             crate::catalog::session(catalog, session_id)?;
             tree.apps().find(|app| app.headless == Some(true))
         })
+        .or_else(|| window_feeds::app_of(self, machine_id, session_id, tree))
         .map(read)
     }
 
@@ -510,7 +550,7 @@ impl<T: Transport> State<T> {
             let keys = self.panes.borrow().exited_panes(&machine_id, &session_id);
             for key in keys {
                 let events = self.panes.borrow_mut().end_checked(key, EndOutcome::Ended);
-                self.emit_all(events);
+                self.panes_reported(events);
             }
         }
         for (machine_id, session_id) in back {
@@ -524,6 +564,19 @@ impl<T: Transport> State<T> {
             ends::ask(self, check);
         }
         self.report_leads();
+    }
+
+    /// Reports `events` of the panes, then what shows of the progress that their programs reported.
+    fn panes_reported(&self, events: Vec<MobileEvent>) {
+        self.emit_all(events);
+        let reports = self.panes.borrow_mut().take_progress();
+        for (pane, report) in reports {
+            let event = self
+                .presentations
+                .borrow_mut()
+                .program_progress(&pane, report, sessions::now());
+            self.emit_all(event.into_iter().collect());
+        }
     }
 
     /// Reports to each stream's origin the panes this app leads now.
@@ -629,14 +682,19 @@ async fn run<T: Transport>(
             Command::NetworkChanged => network_changed(&state),
             Command::Suspend => suspend(&state).await,
             Command::Resume => resume(&state),
+            command if phones::handles(&command) => phones::command(&state, command),
             command if chats::handles(&command) => chats::command(&state, command),
             command @ (Command::PaneInput { .. } | Command::ApprovalLabels { .. }) => inputs::command(&state, command),
             command => pane_command(&state, command),
         }
+        presence::sync(&state);
     }
     ticker.abort();
     pane_notes.abort();
     state.catalogs.borrow_mut().clear();
+    *state.pairings.borrow_mut() = pairings::Pairings::default();
+    window_feeds::clear(&state);
+    *state.marks.borrow_mut() = presence::Marks::default();
     *state.presentations.borrow_mut() = Presentations::default();
     state.chats.borrow_mut().clear();
     // Nobody is left to tell: the panes' threads stop and their channels close.
@@ -727,7 +785,7 @@ fn session_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
             catalogs::detached(state, &machine_id, &session_id);
             state.chats.borrow_mut().close_session(&machine_id, &session_id);
             let events = state.panes.borrow_mut().hide_session(&machine_id, &session_id);
-            state.emit_all(events);
+            state.panes_reported(events);
         }
         _ => {}
     }
@@ -943,7 +1001,7 @@ fn connected<T: Transport>(state: &Rc<State<T>>, machine: Machine, connection: T
         .machine_up(&id, &connection, sessions::now());
     state.presented(events);
     let events = state.panes.borrow_mut().machine_up(&id, &connection);
-    state.emit_all(events);
+    state.panes_reported(events);
     state.chats.borrow_mut().machine_up(&id, &connection);
     catalogs::start(state, &id);
 }
@@ -964,7 +1022,7 @@ async fn watch<T: Transport>(state: Rc<State<T>>, machine_id: String, connection
         .insert(machine_id.clone(), (link.machine.clone(), link.connection.learned()));
     state.presentations.borrow_mut().machine_down(&machine_id);
     let events = state.panes.borrow_mut().machine_down(&machine_id);
-    state.emit_all(events);
+    state.panes_reported(events);
     let events = state.chats.borrow_mut().machine_down(&machine_id);
     state.emit_all(events);
     let lost = format!("the connection to {} was lost", shown_name(&link.machine));
@@ -1005,6 +1063,8 @@ fn network_changed<T: Transport>(state: &Rc<State<T>>) {
 ///
 /// [`FLUSH_LIMIT`]: crate::presentation::FLUSH_LIMIT
 async fn suspend<T: Transport>(state: &State<T>) {
+    pairings::suspend(state);
+    presence::suspend(state).await;
     let mut connected: Vec<String> = state.connections.borrow().keys().cloned().collect();
     connected.sort();
     note!(INFO, tag::LINK, "suspend", connected = connected.len());
@@ -1045,16 +1105,18 @@ async fn suspend<T: Transport>(state: &State<T>) {
     for (machine_id, machine) in set_aside {
         state.presentations.borrow_mut().suspend_machine(&machine_id);
         let events = state.panes.borrow_mut().machine_down(&machine_id);
-        state.emit_all(events);
+        state.panes_reported(events);
         state.chats.borrow_mut().suspend_machine(&machine_id);
         catalogs::stop(state, &machine_id, "the app is in the background");
         state.suspended.borrow_mut().insert(machine_id, machine);
     }
+    presence::suspended(state);
 }
 
 /// The app is back: each machine [`suspend`] set aside is connected again at once, one that had been connected as a
 /// reconnect (on the reconnect schedule), one never connected as the connect the app asked for.
 fn resume<T: Transport>(state: &Rc<State<T>>) {
+    pairings::resume(state);
     let mut machines: Vec<SetAside> = std::mem::take(&mut *state.suspended.borrow_mut())
         .into_values()
         .collect();
@@ -1093,7 +1155,7 @@ fn close<T: Transport>(state: &State<T>, machine_id: &str) {
     state.presentations.borrow_mut().forget_machine(machine_id);
     state.chats.borrow_mut().forget_machine(machine_id);
     let events = state.panes.borrow_mut().forget_machine(machine_id);
-    state.emit_all(events);
+    state.panes_reported(events);
     let link = state.connections.borrow_mut().remove(machine_id);
     if let Some(link) = link {
         link.connection.close();
@@ -1166,9 +1228,7 @@ fn listed<T: Transport>(
 ) -> Vec<RemoteSession> {
     let mut tree = with_skipped_app(state, machine_id, tree);
     let current = state.is_current(machine_id, &link.connection);
-    let answer = |tree: &ControlRemoteTree| {
-        catalogs::rows(state, machine_id, Some(tree)).unwrap_or_else(|| sessions::listed_sessions(tree))
-    };
+    let answer = |tree: &ControlRemoteTree| catalogs::rows(state, machine_id, Some(tree)).unwrap_or_default();
     {
         let mut listings = state.listings.borrow_mut();
         let ended = listings
@@ -1393,13 +1453,13 @@ async fn catalog_action<T: Transport>(
     Some(match settled {
         Settled::Failed(reason) => Err(remote(reason)),
         Settled::NoChange => Ok(None),
-        Settled::Applied { epoch, rev, reply } => {
+        Settled::Applied { rev, reply } => {
             // New Session's caller waits for its row instead
             let waits = !matches!(operation, Operation::NewSession { .. });
-            if let Some(rev) = rev.filter(|_| waits) {
+            if rev.is_some() && waits {
                 // the answer waits for the rows to show the change; a catalog that never gets there still answers
                 let _ = catalogs::wait_for(state, machine_id, READY_BUDGET, |mirror| {
-                    mirror.reaches(&epoch, rev).then_some(())
+                    mirror.shows(operation).then_some(())
                 })
                 .await;
             }
@@ -1579,6 +1639,7 @@ async fn tick<T: Transport>(state: Weak<State<T>>) {
         let events = state.presentations.borrow_mut().tick(sessions::now());
         state.presented(events);
         state.chats.borrow_mut().tick(sessions::now());
+        presence::sync(&state);
     }
 }
 
@@ -1653,7 +1714,7 @@ fn retry_pane<T: Transport>(state: &Rc<State<T>>, pane: &PaneRef) {
         .panes
         .borrow_mut()
         .retry_now(&pane.machine_id, &pane.session_id, id);
-    state.emit_all(events);
+    state.panes_reported(events);
 }
 
 /// The pane commands.
@@ -1691,7 +1752,7 @@ fn pane_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
                 state.chats.borrow_mut().close(&key);
             }
             let events = state.panes.borrow_mut().hide(&pane.machine_id, &pane.session_id, id);
-            state.emit_all(events);
+            state.panes_reported(events);
             state.report_leads();
         }
         Command::TakeLead(pane) => {
@@ -1707,7 +1768,7 @@ fn pane_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
                 .panes
                 .borrow_mut()
                 .take_lead(&pane.machine_id, &pane.session_id, id);
-            state.emit_all(events);
+            state.panes_reported(events);
         }
         Command::RetryPane(pane) => retry_pane(state, &pane),
         Command::AnswerClipboardRead { pane, read_id, reply } => {
@@ -1758,7 +1819,7 @@ fn show_pane<T: Transport>(state: &Rc<State<T>>, pane: &PaneRef, size: PaneSize)
         endpoint,
     };
     let (slot, events) = state.panes.borrow_mut().show(target, connection, size.into())?;
-    state.emit_all(events);
+    state.panes_reported(events);
     let handle = Pane::new(pane.pane_id.to_uppercase(), slot).acting(pane.clone(), state.wiring.commands.clone());
     Ok(Arc::new(handle))
 }
@@ -1768,7 +1829,7 @@ async fn pane_notes<T: Transport>(state: Weak<State<T>>, mut inbox: mpsc::Unboun
     while let Some(note) = inbox.recv().await {
         let Some(state) = state.upgrade() else { return };
         let handled = state.panes.borrow_mut().note(note);
-        state.emit_all(handled.events);
+        state.panes_reported(handled.events);
         if let Some(check) = handled.check {
             ends::check(&state, check);
         }

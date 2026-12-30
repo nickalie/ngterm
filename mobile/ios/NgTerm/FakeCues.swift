@@ -18,6 +18,8 @@
     internal final class FakeCues: Sendable {
         /// The cues, by the Darwin notification's name.
         internal enum Cue: String, CaseIterable, Sendable {
+            /// The session's origin asks whether to deploy.
+            case askComes = "com.nickalie.ngterm.fake-cue.ask-comes"
             /// The chat's link drops.
             case chatDrop = "com.nickalie.ngterm.fake-cue.chat-drop"
             /// The chat's link comes back.
@@ -30,6 +32,8 @@
             case listingLands = "com.nickalie.ngterm.fake-cue.listing-lands"
             /// The link of the session's first pane drops.
             case paneDrop = "com.nickalie.ngterm.fake-cue.pane-drop"
+            /// The machine's user confirms the digits of a pairing.
+            case pairingConfirmed = "com.nickalie.ngterm.fake-cue.pairing-confirmed"
             /// The session is closed on its origin: its stream ends it for good.
             case sessionEnd = "com.nickalie.ngterm.fake-cue.session-end"
         }

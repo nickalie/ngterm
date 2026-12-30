@@ -9,15 +9,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import com.nickalie.ngterm.android.DarkHostLook
+import com.nickalie.ngterm.android.LightHostLook
 import com.nickalie.ngterm.android.ui.theme.CopperTerminal
 import com.nickalie.ngterm.android.ui.theme.DraftingTerminal
 import com.nickalie.ngterm.android.ui.theme.TerminalPalette
+import com.nickalie.ngterm.android.ui.theme.hostPalette
+import com.nickalie.ngterm.core.fake.FakeCursor
 import com.nickalie.ngterm.core.fake.FakePane
 import com.nickalie.ngterm.core.fake.RowBufferWriter
+import com.nickalie.ngterm.core.ffi.PaneColorScheme
 import com.nickalie.ngterm.core.ffi.PaneInputException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,7 +38,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The view against a fake pane: the grid it gives as its size changes (a phone turned on its side), the frames it
- * asks for (whole after an attach, the changes since the frame it holds otherwise), and the colors it gives.
+ * asks for (whole after an attach, the changes since the frame it holds otherwise), and the look its pane is given.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -171,21 +178,83 @@ class TerminalViewTest {
         compose.waitUntil(STALE_WAIT_MS) { state.screen.text(0) == "new" }
     }
 
+    private fun look(
+        now: TerminalPalette,
+        dark: Boolean,
+    ) {
+        palette = now
+        compose.runOnIdle { state.look(now, dark) }
+        compose.waitForIdle()
+    }
+
     @Test
-    fun theViewGivesThePaneItsPalette() {
+    fun aLookGivesThePaneThePaletteAsItsColors() {
         val pane = numberedPane()
         show(pane)
-        assertEquals(listOf(CopperTerminal.toPaneColors()), pane.colors)
-        palette = DraftingTerminal
-        compose.waitForIdle()
-        assertEquals(DraftingTerminal.toPaneColors(), pane.colors.last())
-        val colors = pane.colors.last()
+        look(DraftingTerminal, dark = false)
+        val colors = pane.colors.single()
+        assertEquals(DraftingTerminal.toPaneColors(), colors)
         assertEquals(TerminalPalette.ANSI_COLORS, colors.palette.size)
         assertEquals(0xFFF6F8F8u, colors.background)
         assertEquals(0xFF984A19u, colors.cursor)
     }
 
+    @Test
+    fun aMachinesLookGivesThePaneItsColorsItsCursorAndItsSideInPlace() {
+        val pane = numberedPane()
+        show(pane)
+        look(CopperTerminal, dark = true)
+        assertEquals("the app's own cursor is Ghostty's block", null to null, pane.cursors.last())
+        val attaches = pane.asked.count { it == 0uL }
+
+        look(hostPalette(LightHostLook), dark = false)
+        assertEquals(LightHostLook.background, pane.colors.last().background)
+        assertEquals("bar" to null, pane.cursors.last())
+        assertEquals(PaneColorScheme.LIGHT, pane.colorSchemes.last())
+
+        look(hostPalette(DarkHostLook), dark = true)
+        assertEquals(DarkHostLook.background, pane.colors.last().background)
+        assertEquals("underline" to false, pane.cursors.last())
+        assertEquals(PaneColorScheme.DARK, pane.colorSchemes.last())
+        assertEquals("the same screen, not a fresh one", attaches, pane.asked.count { it == 0uL })
+        assertEquals("row 0 of ${pane.sizes.last().rows}", state.screen.text(0))
+
+        look(CopperTerminal, dark = true)
+        assertEquals(CopperTerminal.toPaneColors(), pane.colors.last())
+        assertEquals(null to null, pane.cursors.last())
+    }
+
+    @Test
+    fun theColorsAProgramSetAreDrawnOverTheMachines() {
+        // OSC 11 and 12 over the look, and then their reset: the frame says what the terminal holds now
+        val look = LightHostLook
+        val given = requireNotNull(look.background).toInt() to requireNotNull(look.cursor).toInt()
+        var held = PROGRAM_GROUND to PROGRAM_CURSOR
+        val pane = FakePane()
+        var seq = 0L
+        pane.frames = { _ ->
+            seq++
+            RowBufferWriter(10, 2, seq = seq, cursor = FakeCursor(0, 0))
+                .colors(foreground = PROGRAM_TEXT, background = held.first, cursor = held.second)
+                .bytes()
+        }
+        palette = hostPalette(look)
+        show(pane)
+        val drawn = {
+            val picture = compose.onNodeWithContentDescription("Terminal").captureToImage().asAndroidBitmap()
+            picture.getPixel(picture.width - 2, picture.height - 2) to picture.getPixel(2, 2)
+        }
+        assertEquals(held, drawn())
+        held = given
+        state.dirty()
+        compose.waitForIdle()
+        assertEquals(given, drawn())
+    }
+
     private companion object {
+        const val PROGRAM_TEXT = 0xFFEEEEEE.toInt()
+        const val PROGRAM_GROUND = 0xFF102030.toInt()
+        const val PROGRAM_CURSOR = 0xFFFF00FF.toInt()
         val PORTRAIT = DpSize(411.dp, 891.dp)
         const val STALE_WAIT_MS = 2_000L
     }

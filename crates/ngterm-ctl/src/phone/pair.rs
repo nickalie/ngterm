@@ -182,7 +182,7 @@ impl Pair {
             output(url);
         }
         output(format!(
-            "Scan this with the ngterm app on your phone. It needs an app version after {}.",
+            "Scan this with the ngterm app on your phone. It needs version {} or later of the app.",
             env!("CARGO_PKG_VERSION")
         ));
         output(format!(

@@ -115,12 +115,32 @@ public typealias ListedSession = NgtermCoreBindings.ListedSession
 public typealias ShownSession = NgtermCoreBindings.ShownSession
 /// A session collapsed on one machine.
 public typealias CollapsedSession = NgtermCoreBindings.CollapsedSession
+/// A machine's sessions, as ``waitingSessions(_:)`` takes them.
+public typealias MachineSessions = NgtermCoreBindings.MachineSessions
+/// A session that waits for the user, listed apart from its machine's list.
+public typealias WaitingSession = NgtermCoreBindings.WaitingSession
 /// The user's answer to a pick: an item, the search text, or none.
 public typealias PickReply = NgtermCoreBindings.PickReply
 /// One row a pick shows: an item, or the search text as the answer.
 public typealias PickRow = NgtermCoreBindings.PickRow
+/// What a pairing code says about its machine, without its credential.
+public typealias PairingOffer = NgtermCoreBindings.PairingOffer
+/// How a pairing ended.
+public typealias PairingOutcome = NgtermCoreBindings.PairingOutcome
+/// A pairing that the app asks for.
+public typealias PairingRequest = NgtermCoreBindings.PairingRequest
+/// Where a pairing is.
+public typealias PairingStep = NgtermCoreBindings.PairingStep
+/// The kind of phone that the app runs on.
+public typealias PhoneDevice = NgtermCoreBindings.PhoneDevice
 /// This app's role on an attached session.
 public typealias PresentationRole = NgtermCoreBindings.PresentationRole
+/// A question that a machine holds for the phones.
+public typealias HeldQuestion = NgtermCoreBindings.HeldQuestion
+/// The terminal look of an attached session's machine: its colors and cursor.
+public typealias HostLook = NgtermCoreBindings.HostLook
+/// What became of the answer to a held question.
+public typealias QuestionOutcome = NgtermCoreBindings.QuestionOutcome
 /// One question's answer: the option labels picked, and the text typed into its free-form option.
 public typealias QuestionAnswer = NgtermCoreBindings.QuestionAnswer
 /// An ask from an attached session.
@@ -143,6 +163,8 @@ public typealias RemoteHud = NgtermCoreBindings.RemoteHud
 public typealias RemoteLayout = NgtermCoreBindings.RemoteLayout
 /// A notification from an attached session.
 public typealias RemoteNotice = NgtermCoreBindings.RemoteNotice
+/// The progress that the program of a pane reports.
+public typealias RemoteProgress = NgtermCoreBindings.RemoteProgress
 /// A session as a machine's tree lists it.
 public typealias RemoteSession = NgtermCoreBindings.RemoteSession
 /// An attached session's agent status.

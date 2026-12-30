@@ -36,6 +36,14 @@ public enum Link: Hashable, Sendable {
         }
     }
 
+    /// Whether it waits for the user to sign in.
+    internal var isSignIn: Bool {
+        if case .signIn = self {
+            return true
+        }
+        return false
+    }
+
     // a reconnect, or a sign-in its reconnect waits on: Connected afterwards lists the machine afresh
     internal var isReconnect: Bool {
         switch self {

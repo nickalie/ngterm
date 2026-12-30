@@ -127,6 +127,7 @@ async fn stream(actor: &Actor) -> ChannelPeer {
         [CatalogFrame::Hello(CatalogHello {
             version: 1,
             page_rows: Some(true),
+            activity: Some(true),
             ..CatalogHello::default()
         })]
     );
@@ -168,6 +169,19 @@ fn trees(events: &[MobileEvent]) -> Vec<Vec<Row>> {
             ),
             _ => None,
         })
+        .collect()
+}
+
+/// Whether each row of the reported trees is stale.
+fn stale(events: &[MobileEvent]) -> Vec<bool> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            MobileEvent::Tree { sessions, .. } => Some(sessions),
+            _ => None,
+        })
+        .flatten()
+        .map(|row| row.stale)
         .collect()
 }
 
@@ -430,7 +444,8 @@ fn a_lost_stream_keeps_the_rows_and_retries_from_a_fresh_snapshot() {
                 reason: "the catalog stream from box ended: no catalog here".to_owned()
             }]
         );
-        assert!(trees(&events).is_empty(), "the rows stay");
+        assert_eq!(trees(&events), [first_rows()], "the rows stay");
+        assert!(stale(&events).iter().all(|stale| *stale));
 
         tokio::time::sleep(Duration::from_millis(900)).await;
         assert!(opened(&actor).await.is_empty(), "the first retry waits a second");
@@ -441,6 +456,7 @@ fn a_lost_stream_keeps_the_rows_and_retries_from_a_fresh_snapshot() {
         let events = actor.sink.take();
         assert_eq!(states(&events), [CatalogState::Connecting, CatalogState::Connected]);
         assert_eq!(trees(&events), [first_rows()]);
+        assert!(stale(&events).iter().all(|stale| !stale));
     });
 }
 
@@ -477,6 +493,8 @@ fn a_lost_connection_shows_disconnected_and_its_reconnect_follows_again() {
                 reason: "the connection to box was lost".to_owned()
             }]
         );
+        assert_eq!(trees(&events), [first_rows()]);
+        assert!(stale(&events).iter().all(|stale| *stale));
         tokio::time::sleep(Duration::from_secs(2)).await;
         let fresh = stream(&actor).await;
         send(&fresh, &hello()).await;

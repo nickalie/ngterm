@@ -676,7 +676,7 @@ fn a_disconnect_ends_a_session_command_running_on_the_connection() {
     assert_eq!(
         block_on(listing),
         Err(MobileError::Remote {
-            reason: "the connection is closed".to_owned()
+            reason: "the connection to the machine is closed".to_owned()
         })
     );
     drop(opened);

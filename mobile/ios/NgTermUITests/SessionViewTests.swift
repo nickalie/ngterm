@@ -247,7 +247,7 @@ internal final class SessionViewTests: XCTestCase {
         let panel = app.descendants(matching: .any)["remote-pane-notice"].firstMatch
         FakeApp.expect(panel, "the reconnecting panel")
         FakeApp.expect(FakeApp.element(containing: "Connection to split lost", in: app), "the panel's title")
-        FakeApp.expect(FakeApp.element(containing: "ssh: Connection reset by peer", in: app), "ssh's reason")
+        FakeApp.expect(FakeApp.element(containing: "ssh: the machine closed the connection", in: app), "ssh's reason")
         panel.tap()
         FakeApp.expectGone(panel, "the panel, once the pane attached again")
         FakeApp.expect(Self.screen(showing: "P1 ready", in: app), "the first pane's screen")

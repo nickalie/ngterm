@@ -227,7 +227,7 @@ class SessionsViewModelTest {
         test.core.failNext("duplicateSession", MobileException.Remote("no session matches"))
         model.duplicate("s1")
         eventually { model.notice.value != null }
-        assertEquals("no session matches", model.notice.value)
+        assertEquals("No session matches.", model.notice.value)
         assertNull(model.landing.value)
         assertNull(model.ready { it.duplicating == null && !it.creating }.duplicating)
         assertNull(test.connections.attached.value["m1"])
@@ -240,12 +240,12 @@ class SessionsViewModelTest {
         test.core.failNext("createSession", MobileException.Remote("build-01 does not run live sessions"))
         model.newSession()
         eventually { model.notice.value != null }
-        assertEquals("build-01 does not run live sessions", model.notice.value)
+        assertEquals("build-01 does not run live sessions.", model.notice.value)
         assertNull(model.landing.value)
         assertEquals(false, model.busy.value)
         test.core.failNext("attachSession", MobileException.Remote("no such session"))
         model.newSession()
-        eventually { model.notice.value == "no such session" }
+        eventually { model.notice.value == "No such session." }
         assertNull(model.landing.value)
         assertEquals(listOf("session 1"), model.ready().sessions?.map { it.name })
         assertNull(test.connections.attached.value["m1"])
@@ -259,7 +259,7 @@ class SessionsViewModelTest {
         test.core.failNext("attachSession", MobileException.Remote("no such session"))
         model.create("api")
         eventually { model.notice.value != null }
-        assertEquals("no such session", model.notice.value)
+        assertEquals("No such session.", model.notice.value)
         assertNull(model.creating.value)
         assertNull(model.landing.value)
     }
@@ -273,7 +273,7 @@ class SessionsViewModelTest {
         model.create("api")
         eventually { model.creating.value?.failed != null }
         assertEquals(
-            NewSessionState(running = false, failed = "build-01 does not run live sessions"),
+            NewSessionState(running = false, failed = "build-01 does not run live sessions."),
             model.creating.value,
         )
         assertNull(model.notice.value)
@@ -294,7 +294,7 @@ class SessionsViewModelTest {
         model.openNamedSession()
         gate.complete(Unit)
         eventually { model.notice.value != null }
-        assertEquals("build-01 does not run live sessions", model.notice.value)
+        assertEquals("build-01 does not run live sessions.", model.notice.value)
         // the dialog opened since is not the failed create's
         assertEquals(NewSessionState(), model.creating.value)
     }
@@ -326,7 +326,7 @@ class SessionsViewModelTest {
         test.core.failNext("endSession", MobileException.Remote("no session with that id"))
         model.end("s2")
         eventually { model.notice.value != null }
-        assertEquals("no session with that id", model.notice.value)
+        assertEquals("No session with that id.", model.notice.value)
         assertEquals(listOf("s2"), model.ids())
         model.noticeShown()
         assertNull(model.notice.value)
@@ -358,7 +358,7 @@ class SessionsViewModelTest {
         val model = model()
         model.connect()
         val missing = model.ready { it.failure != null }
-        assertEquals(SessionsBody.MissingCli(MISSING_CLI), missing.body())
+        assertEquals(SessionsBody.MissingCli("$MISSING_CLI."), missing.body())
         // installed now: Retry lists it
         model.refresh()
         val listed = model.ready { it.sessions != null }
@@ -366,7 +366,7 @@ class SessionsViewModelTest {
         assertEquals(SessionsBody.Empty(null), listed.body())
         test.core.failNext("listSessions", MobileException.Remote("build-01 gave no answer"))
         model.refresh()
-        assertEquals(SessionsBody.Empty("build-01 gave no answer"), model.ready { it.failure != null }.body())
+        assertEquals(SessionsBody.Empty("build-01 gave no answer."), model.ready { it.failure != null }.body())
     }
 
     @Test
@@ -393,7 +393,7 @@ class SessionsViewModelTest {
         model.closeRename()
         held.complete(Unit)
         eventually { model.notice.value != null }
-        assertEquals("no such session", model.notice.value)
+        assertEquals("No such session.", model.notice.value)
         assertNull(model.renaming.value)
     }
 

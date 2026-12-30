@@ -7,10 +7,11 @@
     ///
     /// It mirrors mobile/android's `FakePane`. ``frame(sinceSeq:)`` answers with what ``frames`` packs (a
     /// ``RowBufferWriter``'s bytes) for the seq asked, and throws ``PaneInputError/Closed`` while it is `nil`;
-    /// ``resize(size:)`` and ``setColors(colors:)`` are kept in ``sizes`` and ``colors``,
-    /// ``setColorScheme(scheme:)`` in ``colorSchemes``, and each seq asked in ``asked``; ``sessionLink(at:)`` answers
-    /// the session ``links`` holds for the cell. As the real terminal wakes (and the core reports a dirty pane) after a
-    /// resize, new colors or a selection change, those call ``onWake``. Every method may be called from any thread.
+    /// ``resize(size:)`` and ``setColors(colors:scheme:)`` are kept in ``sizes``, and in ``colors`` and
+    /// ``colorSchemes``, ``setCursor(style:blink:)`` in ``cursors``, and each seq asked in ``asked``;
+    /// ``sessionLink(at:)`` answers the session ``links`` holds for the cell. As the real terminal wakes (and the core
+    /// reports a dirty pane) after a resize, new colors, a new cursor or a selection change, those call ``onWake``.
+    /// Every method may be called from any thread.
     ///
     /// Input is kept in ``inputs``, in order, then goes to ``onInput``, and answered as the real terminal would:
     /// ``mouse(mouse:)`` reports only while ``tracking`` (the program asked for the mouse); ``wheel(wheel:)`` answers
@@ -38,10 +39,12 @@
             var selection: String?
             var sizes: [PaneSize] = []
             var colors: [PaneColors] = []
+            var cursors: [FakePaneCursor] = []
             var colorSchemes: [PaneColorScheme] = []
             var links: [CellPoint: RemoteSession] = [:]
             var asked: [UInt64] = []
             var inputs: [FakeInput] = []
+            var inputError: PaneInputError?
             var outcome = AgentInputOutcome.sent
             var actionError: PaneInputError?
             var labels: [String] = []
@@ -69,6 +72,12 @@
         public var onInput: (@Sendable (FakeInput) -> Void)? {
             get { state.withLock { $0.onInput } }
             set { state.withLock { $0.onInput = newValue } }
+        }
+
+        /// What every input is refused with, while set: the program doesn't read its input, say.
+        public var inputError: PaneInputError? {
+            get { state.withLock { $0.inputError } }
+            set { state.withLock { $0.inputError = newValue } }
         }
 
         /// Whether the program takes pointer events.
@@ -105,7 +114,12 @@
             state.withLock { $0.colors }
         }
 
-        /// The appearances it was given, in order.
+        /// The cursors it was given, in order.
+        public var cursors: [FakePaneCursor] {
+            state.withLock { $0.cursors }
+        }
+
+        /// The sides it was given, in order, one with each of ``colors``.
         public var colorSchemes: [PaneColorScheme] {
             state.withLock { $0.colorSchemes }
         }
@@ -184,15 +198,21 @@
         }
 
         /// Keeps `colors`, and wakes the view.
-        public func setColors(colors: PaneColors) {
-            state.withLock { $0.colors.append(colors) }
+        public func setColors(colors: PaneColors, scheme: PaneColorScheme) {
+            state.withLock { state in
+                state.colors.append(colors)
+                state.colorSchemes.append(scheme)
+            }
             wake()
         }
 
-        /// Keeps `scheme`.
-        public func setColorScheme(scheme: PaneColorScheme) {
-            state.withLock { $0.colorSchemes.append(scheme) }
+        // swiftlint:disable discouraged_optional_boolean - PaneClient's
+        /// Keeps the cursor, and wakes the view; as the terminal does, it takes no `blink` as Ghostty's: it blinks.
+        public func setCursor(style: String?, blink: Bool?) {
+            state.withLock { $0.cursors.append(FakePaneCursor(style: style, blinks: blink ?? true)) }
+            wake()
         }
+        // swiftlint:enable discouraged_optional_boolean
 
         /// The session ``links`` holds for `point`.
         public func sessionLink(at point: CellPoint) throws -> RemoteSession? {
@@ -352,6 +372,9 @@
         }
 
         private func take(_ input: FakeInput) throws(PaneInputError) {
+            if let inputError {
+                throw inputError
+            }
             let (open, listener): (Bool, (@Sendable (FakeInput) -> Void)?) = state.withLock { state in
                 guard state.frames != nil else {
                     return (false, nil)

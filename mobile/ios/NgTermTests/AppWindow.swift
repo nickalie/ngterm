@@ -101,4 +101,72 @@ internal enum AppWindow {
             (bar.items ?? []).compactMap(\.title)
         }
     }
+
+    /// Whether `host` shows a sheet that has come up and isn't going (one question's sheet gives way to the next's).
+    internal static func showsSheet(_ host: UIViewController) -> Bool {
+        guard let sheet = host.presentedViewController else {
+            return false
+        }
+        return !sheet.isBeingPresented && !sheet.isBeingDismissed
+    }
+
+    /// The sheet over `host`, once it has come up.
+    internal static func sheet(over host: UIViewController) async throws -> UIViewController {
+        try await until("no sheet came up") { showsSheet(host) }
+        return try #require(host.presentedViewController)
+    }
+
+    /// The system's alert over `host`, or over the sheet that `host` shows, once it is there.
+    internal static func alert(over host: UIViewController) async throws -> UIAlertController {
+        var found: UIAlertController?
+        try await until("no alert came up") {
+            var top = host.presentedViewController
+            while let next = top?.presentedViewController {
+                top = next
+            }
+            found = top as? UIAlertController
+            return found != nil
+        }
+        return try #require(found)
+    }
+
+    /// Whether a swipe down closes the sheet that `host` shows.
+    internal static func takesSwipe(_ host: UIViewController) throws -> Bool {
+        let sheet = try #require(host.presentedViewController)
+        let presentation = try #require(sheet.presentationController)
+        let allows = presentation.delegate?.presentationControllerShouldDismiss?(presentation) ?? true
+        return allows && !sheet.isModalInPresentation
+    }
+
+    /// Swipes the sheet that `host` shows away, as the user's swipe down ends it.
+    internal static func swipeAway(_ host: UIViewController) throws {
+        let isAllowed = try takesSwipe(host)
+        #expect(isAllowed, "the sheet can be swiped away")
+        let sheet = try #require(host.presentedViewController)
+        let presentation = try #require(sheet.presentationController)
+        let delegate = presentation.delegate
+        delegate?.presentationControllerWillDismiss?(presentation)
+        sheet.dismiss(animated: false)
+        delegate?.presentationControllerDidDismiss?(presentation)
+    }
+
+    /// The first line field under `view`, once there is one.
+    internal static func field(in view: UIView) async throws -> UITextField {
+        var found: UITextField?
+        try await until("no field came up") {
+            found = views(UITextField.self, in: view).first
+            return found != nil
+        }
+        return try #require(found)
+    }
+
+    /// Types `text` at the end of `field`, as the keyboard does.
+    internal static func enter(_ text: String, in field: any UIView & UITextInput) {
+        _ = field.becomeFirstResponder()
+        let end = field.endOfDocument
+        field.selectedTextRange = field.textRange(from: end, to: end)
+        field.insertText(text)
+        // text inserted in code may not reach the field's targets
+        (field as? UITextField)?.sendActions(for: .editingChanged)
+    }
 }

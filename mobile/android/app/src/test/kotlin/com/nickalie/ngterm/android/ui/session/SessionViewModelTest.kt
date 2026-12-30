@@ -7,17 +7,22 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.nickalie.ngterm.android.LightHostLook
 import com.nickalie.ngterm.android.TestGraph
 import com.nickalie.ngterm.android.data.Create
 import com.nickalie.ngterm.android.data.FontChoice
 import com.nickalie.ngterm.android.data.Link
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.testMachine
+import com.nickalie.ngterm.android.ui.terminal.toPaneColors
+import com.nickalie.ngterm.android.ui.theme.CopperTerminal
+import com.nickalie.ngterm.android.ui.theme.DraftingTerminal
 import com.nickalie.ngterm.core.fake.FakePane
 import com.nickalie.ngterm.core.fake.fakeSession
 import com.nickalie.ngterm.core.ffi.MachineState
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.PaneColorScheme
 import com.nickalie.ngterm.core.ffi.PaneEnd
 import com.nickalie.ngterm.core.ffi.PaneNotice
 import com.nickalie.ngterm.core.ffi.PaneRef
@@ -131,6 +136,36 @@ class SessionViewModelTest {
                 .status,
         )
     }
+
+    @Test
+    fun aShownPaneFollowsTheThemeOfTheAppOnlyWithNoLookOfItsMachine() {
+        attached("s1")
+        val pane = PaneRef("m1", "s1", "P1")
+        test.panes.looks.themed(CopperTerminal, dark = true)
+        test.panes.show(pane, size)
+        eventually { pane in test.panes.shown.value }
+        val fake =
+            test.panes.shown.value
+                .getValue(pane)
+                .pane as FakePane
+        assertEquals(CopperTerminal.toPaneColors() to PaneColorScheme.DARK, fake.look())
+        // a pinned palette stays as the side of the app turns
+        test.panes.looks.themed(CopperTerminal, dark = false)
+        eventually { fake.look() == CopperTerminal.toPaneColors() to PaneColorScheme.LIGHT }
+
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", LightHostLook))
+        eventually { fake.look().first.background == LightHostLook.background }
+        val given = fake.colors.size
+        test.panes.looks.themed(DraftingTerminal, dark = true)
+        eventually { fake.colors.size > given }
+        assertEquals("the machine's look stays", LightHostLook.background, fake.look().first.background)
+        assertEquals("with its own side", PaneColorScheme.LIGHT, fake.look().second)
+
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", null))
+        eventually { fake.look() == DraftingTerminal.toPaneColors() to PaneColorScheme.DARK }
+    }
+
+    private fun FakePane.look() = colors.last() to colorSchemes.last()
 
     @Test
     fun anAttachedSessionIsEndedOnceItsListingSaysItEnded() {
@@ -375,7 +410,7 @@ class SessionViewModelTest {
         val p1 = PaneRef("m1", "s1", "P1")
         test.core.failNext("showPane", MobileException.Remote("no pane P1"))
         model.show(p1, size)
-        eventually { model.paneFailures.value[p1] == "no pane P1" }
+        eventually { model.paneFailures.value[p1] == "No pane P1." }
         model.show(p1, size)
         eventually { p1 in model.panes.value && p1 !in model.paneFailures.value }
         model.takeLead(p1)
@@ -410,7 +445,7 @@ class SessionViewModelTest {
         val p1 = PaneRef("m1", "s1", "P1")
         test.core.failNext("showPane", MobileException.Remote("no pane P1"))
         model.show(p1, size)
-        eventually { model.paneFailures.value[p1] == "no pane P1" }
+        eventually { model.paneFailures.value[p1] == "No pane P1." }
         val before = test.core.calls.size
         model.retry(p1, size)
         eventually { p1 in model.panes.value }
@@ -530,15 +565,12 @@ class SessionViewModelTest {
                 test.connections.attached.value["m1"]
                     .orEmpty()
         }
+        // the state follows the end of the duplicate later, and may still show what came before it
+        eventually { test.graph.creates.underWay.value == null }
         eventually {
-            model.state.value.sessions
-                .none { it.duplicating }
-        }
-        assertEquals(
-            SessionKey("m1", "s2"),
             model.state.value.open
-                ?.key,
-        )
+                ?.key == SessionKey("m1", "s2")
+        }
         assertEquals(emptySet<SessionKey>(), test.graph.panes.claims.held.value)
     }
 
@@ -605,7 +637,7 @@ class SessionViewModelTest {
         test.core.failNext("duplicateSession", MobileException.Remote("build-01 does not run live sessions"))
         model.duplicate(key)
         eventually { model.notice.value != null }
-        assertEquals("build-01 does not run live sessions", model.notice.value)
+        assertEquals("build-01 does not run live sessions.", model.notice.value)
         assertEquals(
             key,
             model.state.value.open
@@ -622,7 +654,7 @@ class SessionViewModelTest {
         test.core.failNext("endSession", MobileException.Remote("refused"))
         model.open(SessionKey("m1", "s2"))
         model.end(SessionKey("m1", "s2"))
-        eventually { model.notice.value == "refused" }
+        eventually { model.notice.value == "Refused." }
         model.end(SessionKey("m1", "s2"))
         eventually { model.state.value.open == null }
         assertEquals(
@@ -639,7 +671,7 @@ class SessionViewModelTest {
         val p1 = PaneRef("m1", "s1", "P1")
         test.core.failNext("showPane", MobileException.Remote("no pane P1"))
         model.show(p1, size)
-        eventually { model.paneFailures.value[p1] == "no pane P1" }
+        eventually { model.paneFailures.value[p1] == "No pane P1." }
         model.detach(key)
         eventually { model.paneFailures.value.isEmpty() }
         runBlocking { test.connections.attach("m1", "s1") }

@@ -7,8 +7,12 @@ import com.nickalie.ngterm.core.ffi.MachineState
 import com.nickalie.ngterm.core.ffi.MobileCoreInterface
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.PairingOutcome
+import com.nickalie.ngterm.core.ffi.PairingRequest
+import com.nickalie.ngterm.core.ffi.PairingStep
 import com.nickalie.ngterm.core.ffi.PeerCapabilities
 import com.nickalie.ngterm.core.ffi.PeerKind
+import com.nickalie.ngterm.core.ffi.PhoneDevice
 import com.nickalie.ngterm.core.ffi.RemoteSession
 import com.nickalie.ngterm.core.ffi.peerCapabilities
 import kotlinx.coroutines.CoroutineScope
@@ -97,6 +101,7 @@ class Connections(
     private val peerState = MutableStateFlow<Map<String, MachinePeer>>(emptyMap())
     private val sessionPeerState = MutableStateFlow<Map<SessionKey, MachinePeer>>(emptyMap())
     private val catalogState = MutableStateFlow<Map<String, CatalogState>>(emptyMap())
+    private val pairingState = MutableStateFlow<Map<String, PairingStep>>(emptyMap())
 
     // the record each machine was last connected with (main thread): a connect with another replaces the connection
     private val records = mutableMapOf<String, Machine>()
@@ -164,6 +169,9 @@ class Connections(
      */
     val catalogs: StateFlow<Map<String, CatalogState>> = catalogState.asStateFlow()
 
+    /** Where each pairing under way ([pair]) is, by the id its machine gets; its host key's question is in [links]. */
+    val pairings: StateFlow<Map<String, PairingStep>> = pairingState.asStateFlow()
+
     // the app's other parts that take the core's events (clipboard reads, panes), called on the core's thread
     private val listeners = CopyOnWriteArrayList<(MobileEvent) -> Unit>()
 
@@ -178,6 +186,7 @@ class Connections(
             is MobileEvent.SignInRequested -> signInRequested(event.machineId, event.message, event.url)
             is MobileEvent.Tree -> listed(event.machineId, event.sessions, event.hint)
             is MobileEvent.SessionName -> named(event.machineId, event.sessionId, event.name)
+            is MobileEvent.Pairing -> pairingState.update { it + (event.machineId to event.step) }
             is MobileEvent.Catalog -> catalogState.update { it + (event.machineId to event.state) }
             else -> Unit
         }
@@ -287,7 +296,7 @@ class Connections(
         when (state) {
             MachineState.Connected -> reconnected(machineId)
             is MachineState.Reconnecting -> set(machineId, Link.Reconnecting(clock() + state.nextInMs.toLong()))
-            is MachineState.Unreachable -> failed(machineId, state.reason)
+            is MachineState.Unreachable -> failed(machineId, sentence(state.reason))
         }
     }
 
@@ -372,6 +381,12 @@ class Connections(
             listSessions(id)
         }
     }
+
+    /** Connects again the unreachable machines that log in with one of the keys [ids]. */
+    fun retryKeys(ids: Set<String>) =
+        records.values
+            .filter { it.keyId in ids && linkState.value[it.id] is Link.Unreachable }
+            .forEach(::connect)
 
     // the machine's connection is replaced by one with another record: its attached sessions' streams went with the old
     // one, and a listing call on it no longer counts
@@ -482,6 +497,36 @@ class Connections(
         guarded { core.detachSession(machineId, sessionId) }
     }
 
+    /**
+     * Follows the sessions of a desktop's windows as they change, with the questions they hold, and tells each machine
+     * that an Android device answers them.
+     */
+    fun showWindows() =
+        guarded {
+            core.setDevice(PhoneDevice.ANDROID)
+            core.followWindows(true)
+        }
+
+    /**
+     * Pairs with the machine of [request]'s code: its steps show in [pairings] and its host key's question in [links],
+     * until this returns. The app saves the machine of a [PairingOutcome.Paired].
+     *
+     * @throws MobileException when it was cancelled ([cancelPairing]) or the core stopped.
+     */
+    suspend fun pair(request: PairingRequest): PairingOutcome {
+        val id = request.machineId
+        try {
+            return core.pair(request)
+        } finally {
+            pairingState.update { it - id }
+            declined.update { it - id }
+            linkState.update { it - id }
+        }
+    }
+
+    /** Cancels the pairing that makes [machineId], if it is under way. */
+    fun cancelPairing(machineId: String) = guarded { core.cancelPairing(machineId) }
+
     /** The user's answer about the unknown host key [fingerprint] of [machineId]. */
     fun answerHostKey(
         machineId: String,
@@ -544,6 +589,19 @@ class Connections(
         }
     }
 
+    /**
+     * Tells the core whether to take the look of the machines ([uses], Settings'): the looks then come as
+     * [MobileEvent.SessionLook]. When [uses] fails (unreadable settings), the core keeps the last value it got.
+     */
+    fun followHostLook(uses: Flow<Boolean>) {
+        scope.launch {
+            uses
+                .distinctUntilChanged()
+                .catch { }
+                .collect { guarded { core.useHostLook(it) } }
+        }
+    }
+
     /** The network came back or changed: a machine waiting to reconnect tries at once. */
     fun networkChanged() = guarded { core.networkChanged() }
 
@@ -566,10 +624,27 @@ class Connections(
     }
 }
 
-/** The words for a failed core call, as the core gives them. */
+/** The words for a failed core call, as one sentence: the core's own reason, or what went wrong, with no id in it. */
 fun MobileException.reason(): String =
     when (this) {
-        is MobileException.Unreachable -> reason
-        is MobileException.Remote -> reason
-        else -> message ?: toString()
+        is MobileException.Unreachable -> sentence(reason)
+        is MobileException.Remote -> sentence(reason)
+        is MobileException.NotConnected -> "The machine is not connected."
+        is MobileException.NotListed -> "The session is no longer in the machine's list."
+        is MobileException.Cancelled -> "This was cancelled."
+        is MobileException.Stopped -> "The app must restart to do this."
     }
+
+private val ERROR_NUMBER = Regex("""\s*\(os error \d+\)""")
+private val PLAIN_WORD = Regex("""\p{Ll}+(?=[\s,.]|$)""")
+
+/**
+ * [reason] of the core as the sentence that a screen shows, also beside others: a capital first (a name such as
+ * `nick@box` or `ngtermctl:` stays as it is), a stop at its end, and no number of the system's.
+ */
+fun sentence(reason: String): String {
+    val words = reason.replace(ERROR_NUMBER, "").trim()
+    if (words.isEmpty()) return words
+    val opened = if (PLAIN_WORD.matchesAt(words, 0)) words.replaceFirstChar(Char::uppercase) else words
+    return if (opened.last() in ".!?…") opened else "$opened."
+}

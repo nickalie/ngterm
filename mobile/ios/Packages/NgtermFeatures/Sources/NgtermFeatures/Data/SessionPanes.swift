@@ -1,4 +1,6 @@
 import NgtermCore
+import NgtermDesign
+import NgtermTerminal
 import Observation
 
 /// The panes this app shows, and the pane each attached session has selected (mobile/android's `SessionPanes`, with
@@ -11,6 +13,9 @@ import Observation
 /// link after it came back is tried again at once. The core finds a pane through its machine's last listing, so a pane
 /// added since (a split) is shown after a fresh listing, and ``retry(_:size:)`` always lists first. Its frames reach
 /// its ``ShownPane/feed`` through the live sessions' routing.
+///
+/// A shown pane has the look of its session's machine, or the app's own (``themed(_:isDark:)``) when the machine sends
+/// none, with no view on it too: its programs ask for it there.
 ///
 /// The selection (``focus``) is kept per session, so a trip elsewhere and back, a new window size or another size
 /// class finds the same pane; it goes with its session's detach. So is whether a session shows its selected pane
@@ -39,6 +44,8 @@ public final class SessionPanes {
     private var taking: [SessionKey: String] = [:]
     @ObservationIgnored private let connections: Connections
     @ObservationIgnored private let live: LiveSessions
+    // the app's own look: its terminal palette, and whether the app is dark
+    @ObservationIgnored private var theme: (palette: TerminalPalette, isDark: Bool)?
     @ObservationIgnored private var showing: Set<PaneRef> = []
     // each machine's link as last seen, and how many times it came back: a show begun before the last return is stale
     @ObservationIgnored private var links: [String: Link] = [:]
@@ -129,6 +136,22 @@ public final class SessionPanes {
         }
     }
 
+    /// Has the shown panes whose machine sends no look take `palette`, in the dark appearance when `isDark`.
+    public func themed(_ palette: TerminalPalette, isDark: Bool) {
+        theme = (palette, isDark)
+        for pane in shown.keys {
+            giveLook(to: pane)
+        }
+    }
+
+    private func giveLook(to pane: PaneRef) {
+        let host = live.sessions[SessionKey(pane)]?.look
+        guard let palette = host.map(TerminalPalette.host) ?? theme?.palette else {
+            return
+        }
+        shown[pane]?.client.setLook(palette, inDark: theme?.isDark ?? false)
+    }
+
     private func show(_ pane: PaneRef, size: PaneSize, listFirst: Bool) {
         guard shown[pane] == nil, showing.insert(pane).inserted else {
             return
@@ -141,6 +164,7 @@ public final class SessionPanes {
                 let made = ShownPane(client: try await open(pane, size: size, listFirst: listFirst))
                 live.route(pane, to: made.feed)
                 shown[pane] = made
+                giveLook(to: pane)
                 // detached while it was on its way: the core opened it for a session it no longer streams
                 if !isAttached(pane) {
                     hide(pane)
@@ -202,6 +226,12 @@ public final class SessionPanes {
             let session = SessionKey(machineId: machineId, sessionId: sessionId)
             if let pane = taking[session], !layout.panes.contains(pane) {
                 taking[session] = nil
+            }
+
+        case .sessionLook(let machineId, let sessionId, _):
+            // the live sessions hear of it first
+            for pane in shown.keys where pane.machineId == machineId && pane.sessionId == sessionId {
+                giveLook(to: pane)
             }
 
         case .paneLead(let pane, let role, _):

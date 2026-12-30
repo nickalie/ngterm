@@ -104,9 +104,30 @@ Defined in `ui/theme/Color.kt`. `ContrastTest` checks every promise below, light
   built-in 16 colors.
 
 The theme picks Copper or Drafting with the light or dark side, unless Settings pins one (`NgtermTheme(terminal =)`).
-Every palette's text is 4.5:1 on its ground and on its selection, and its cursor 3:1. `TerminalView` hands the palette
-to the pane (`Pane.set_colors`), so the terminal resolves ANSI colors with it and every reattach starts from it; colors
-a program sets (OSC 4/10/11/12) win, as on desktop.
+Every palette's text is 4.5:1 on its ground and on its selection, and its cursor 3:1. `SessionPanes` hands the palette
+to each shown pane (`Pane.set_colors`), so the terminal resolves ANSI colors with it and every reattach starts from it;
+colors a program sets (OSC 4/10/11/12) win, as on desktop.
+
+**The machine's look.** When its machine sends one, an attached session shows that look instead (`hostPalette` in
+`ui/theme/HostPalette.kt`): the foreground, the background, the 16 colors, the cursor's color, style and blink. Settings
+> Terminal turns this off, and a machine that sends none keeps the palette above.
+
+- They are defaults, set on each fresh terminal and at each change. The colors (OSC) and the cursor (DECSCUSR) that a
+  program sets win, and their reset goes back to them. A blink set alone (DEC mode 12) can end when the machine's
+  cursor changes, as in Ghostty, or at an attach.
+- A change on the machine shows at once and keeps the screen. A pane that is not on the screen (behind its chat, beside
+  the selected one, or with its session closed) gets the look too, for its programs that ask.
+- A color that the machine leaves out is Ghostty's. A cursor with no color takes the color of the text under it.
+- The machine sends no selection color. It is the ground moved toward the text: a quarter of the way, or less (down
+  to a tenth) until the text is 4.5:1 on it. The selection's handles take the cursor's color, moved until it is 3:1 on
+  the ground.
+- A program that asks for light or dark gets the side of the ground, not the app's.
+- The look stays inside the panes (`TerminalTheme`): their ground, the gutters beside them and the scrim over them.
+  Everything else keeps the app's surfaces, with the app's text on them: the bar, the HUD, the extra keys, the
+  toolbars, the menus, the panels, and the strips under the system's bars. So a light machine in a dark app, and the
+  opposite, reads everywhere. The two things of the app that stand on the machine's ground are checked against it: the
+  bus bar is moved to 3:1 (`readableOn`), and a `Cover`'s veil keeps its text above 4.5:1 over black and over white.
+  The gutter of a covered pane is the app's surface, since the machine's ground there would frame the cover.
 
 ## Type
 
@@ -150,10 +171,17 @@ above headings.
 
 ## Motion
 
-`ui/theme/Motion.kt`. Motion answers an action and shows what changed; nothing moves on its own, and nothing loops.
+`ui/theme/Motion.kt`. Motion answers an action and shows what changed; nothing moves on its own but
+what a program or a machine asks to move: a status that its origin blinks, the cursor of a machine's look, and the
+progress line of work with no known end.
 
 - Durations: 120ms quick (a selection, a tint), 220ms standard (the rail opening, a destination fading in), 320ms
   emphasized (a layout swap, a cover). Easing: Material's emphasized decelerate.
+- A blinking status fades its glyph to 20% and back, 500ms each way, as the desktop does; its word stands still, and with
+  animations off the glyph does too.
+- The cursor of a machine's look goes and comes, 600ms each, as Ghostty's, with no fade. It blinks only where typing
+  goes: in the selected pane, with no cover over it, in the window that has the input. Each new frame shows it again.
+  With animations off it stays.
 - Every tap gets the ripple at once, well inside 100ms.
 - The bus bar grows from its middle when its item is selected.
 - Reduced motion: Compose scales every animation by the system's animator duration scale, so "Remove animations"
@@ -163,7 +191,8 @@ above headings.
 
 Line icons drawn for the app in `res/drawable/ic_*.xml`: 24dp, 2dp strokes, round ends, tinted by `Icon`. Machines
 (two racked servers), Sessions (a terminal window), Settings (sliders), Menu and Menu open, Add, Retry, Alert, Offline
-(a struck signal), Close, Search (a magnifier, `ic_search`), Chevron (pointing down, turned for a closed group, `ic_chevron`), Lock, Back (mirrored right to left), More (an item's menu), Send (the return key's arrow,
+(a struck signal), Close, Search (a magnifier, `ic_search`), Chevron (pointing down, turned for a closed group, `ic_chevron`), Scan (a
+viewfinder's corners round a code, `ic_scan`), Lock, Back (mirrored right to left), More (an item's menu), Send (the return key's arrow,
 mirrored right to left, `ic_send`), Attach (a paperclip, `ic_attach`), Chat (a speech bubble with two
 lines, `ic_chat`) and the extra keys' arrow
 (`ic_key_arrow`, turned for each direction). The chat's lines have a glyph per tool kind (`ic_tool_*`): shell (a `>_`
@@ -184,9 +213,11 @@ white on nothing, as Android masks it. The status glyphs are 16dp filled or stro
 | `MachineCard` | a machine: name, mono address (with its app's `PeerBadge` beside it, moving under it when both don't fit), connection badge, and a summary slot for its sessions' status |
 | `OutlineTag` | a fact about a thing as a word: `labelMedium`, on-surface-variant ink, inside a 1dp `outline` hairline at the badges' 6dp radius; no fill and no status color. `PeerBadge` is one; a page row's kind ("File page", "Web page") is another |
 | `PeerBadge` | the app a machine runs when it isn't ngterm ("agterm"): the word in `labelMedium`, on-surface-variant ink, inside a 1dp `outline` hairline at the badges' 6dp radius; no fill and no status color, since it is a fact about the machine, not a state or a place. With the app's note it takes a tap (48dp target) or a long press and shows the note in a rich tooltip under it, titled with the word; TalkBack reads "agterm. Attached from agterm: …" with the action "Show what it lacks". Without one it is a plain label |
-| `SessionRow` | a session: name, context or companion line, a `CompanionsToggle` when it has companions to hide or show (a machine's list indents every companion; Sessions only one under its attached parent), status slot, its app's `PeerBadge` as a plain label when the machine's own app is another, Attached mark, the bus bar when on screen, and an optional menu at the end (Attach or Detach, Duplicate session, Chat view, Rename session, End session). A row that is not `enabled` (an ended session with no running scratch, a page) takes no tap and draws its name in on-surface-variant ink; its menu still works |
+| `SessionRow` | a session: name, context or companion line, a `CompanionsToggle` when it has companions to hide or show (a machine's list indents every companion; Sessions only one under its attached parent), status slot, its app's `PeerBadge` as a plain label when the machine's own app is another, Attached mark, the bus bar when on screen, and an optional menu at the end (Attach or Detach, Duplicate session, Chat view, Rename session, End session). Under the status, the title of a question it holds (`bodyMedium` in the attention color, two lines at most) and a `ProgressLine`. A row that is not `enabled` (an ended session with no running scratch, a page) takes no tap and draws its name in on-surface-variant ink; its menu still works |
+| `ProgressLine` | a program's progress (OSC 9;4): a 3dp line in copper, as far as its percentage or moving when it has none; the error color once it failed, on-surface-variant while paused. TalkBack reads "40% done", "Working", "Stopped with an error" or "Paused" |
+| `RecentChoice` | how far back a list goes: a filter chip with the choice and the Chevron, on while it hides anything, opening a menu of All sessions, Last 5 minutes, Last 15 minutes and Last hour |
 | `SectionHeader` | a group's heading with an optional count and one text action |
-| `SessionSearchField` | the session lists' search: Material's docked search bar (`surfaceContainerHigh`, fully round), never expanded, as the list under it is the results; the Search glyph leads, "Search sessions" holds its place, Clear search (the Close glyph, 48dp) ends it once there is text. The list follows each letter; the keyboard's search key only closes the keyboard |
+| `SessionSearchField` | the session lists' search: Material's docked search bar (`surfaceContainerHigh`, fully round), never expanded, as the list under it is the results; the Search glyph leads, "Search sessions" holds its place, Clear search (the Close glyph, 48dp) ends it once there is text. The field shows each letter at once, and the list follows; the keyboard's search key only closes the keyboard |
 | `CompanionsToggle` | a session row's control over its companions, before its menu: the Chevron in on-surface-variant ink, 48dp, pointing down while they show and along the line (mirrored right to left) while they are collapsed, turning between the two in the quick duration. TalkBack reads what a tap does ("Hide the companions of api", "Show the 3 companions of api") and the state it leaves (Expanded, Collapsed). While collapsed the row says "3 companions" under its status, `labelMedium` in on-surface-variant ink |
 | `MessagePanel` with `EmptyState`, `ErrorState`, `OfflineState` | what a screen shows instead of content: icon, title, what to do, and the one action that does it (busy while it runs: a small spinner, no taps); at most one quieter text-button action under it, for a retry after the fix the main one points to. The action is left out only while the same one shows right beside the panel (a banner's). Compact, for a window its host knows to be short: no icon, the title in `titleLarge`, 8dp between the parts; it scrolls itself when even that does not fit |
 | `Banner` | a strip about the whole screen while it stays usable, with an optional action and dismiss; announced politely |
@@ -271,7 +302,8 @@ reading, not a poster), the mark on top of the welcome.
   never in saved state. The key and passphrase fields, and the export's passphrases, are not autofillable
   (`notAutofilled`), so no autofill service fills them or offers to save them as a password.
 - **Public key:** the three steps, numbered because they are a sequence; the `authorized_keys` line on a `KeyPlate`
-  with Copy and Share; its fingerprint; the one command that appends it, with Copy; Done. The machine form opens the
+  with Copy and Share; its fingerprint; the one command that appends it, with Copy; on the first run a line that a
+  pairing code does all of this; Done. The machine form opens the
   same screen with Back.
 - **States:** nothing while the keys are read; "Your keys couldn't be read", the store's reason and Retry when they
   can't be. No key is made or imported until a retry reads the store successfully.
@@ -286,6 +318,10 @@ reading, not a poster), the mark on top of the welcome.
   status the origin reports with how many have it ("2 working"), then "1 idle", then "1 ended" (the Offline glyph); a
   page row is no terminal session and is not counted. Tapping a card opens the machine's
   sessions; its More menu holds Connect or Disconnect, Edit and Remove (in the error color).
+- **Needs you:** above the cards, while any connected machine has them, the sessions that wait for the user (blocked, or
+  holding a question), under one heading with their count: a `SessionRow` each, its line the machine, the window when the
+  machine has several, and the parent. A tap opens the question ([below](#a-question-from-a-list-uiasksquestionsheetkt-dataquestionskt)),
+  or the session when there is none. With nothing waiting there is no heading.
 - **States:** a spinner while the list is read; an error with Retry when it can't be; the empty state with Add
   machine; an offline banner over the list while the device has no network.
 - **Another app:** a machine whose listing came from agterm (upstream's app on a Mac, reached as ngterm reaches its
@@ -296,15 +332,32 @@ reading, not a poster), the mark on top of the welcome.
   While its ngterm lists no session, every listed session is agterm's, so it reads as agterm's and shows the badge.
 - **Remove** asks nothing: the machine goes at once and a snackbar offers Undo, which puts it back where it was, with
   its pinned key.
+- **Pairing** (`ui/pairing/`): Add machine opens it, titled "Add machine" with Close. The page says where the code is
+  ("On the machine, open ngterm's Settings, choose Phones, then Add Phone."), shows `ngtermctl phone pair` on a plate
+  for a machine with no desktop app, and holds this device's name on the machine (mono; spaces and quotes go as they
+  are typed, as the machine drops them) and the key when there is more than one. Then three ways, one under the other:
+  **Scan the code** (filled, `ic_scan`), **Paste the code** (outlined), **Enter the details by hand** (text), which
+  puts the form in this page's place. The app asks for the camera only on the tap on Scan. A refused camera, or one
+  that can't be opened, says so in the error color above the buttons, with Open settings after a refusal; a device
+  with no camera shows no Scan. The code itself never shows, and the scan keeps the window out of screenshots.
+  - *Scan:* the camera's picture in a square plate, what to point it at, Paste the code and Stop scanning. Back stops
+    the scan. A text that is no pairing code says so under the picture, and the scan goes on.
+  - *Under way:* "Pairing with build-01.lan", the mono address, a 20dp spinner with where it is, and Cancel. When the
+    machine confirms each phone, its six digits stand in the display size of the mono face, in two groups of three,
+    with "Check that build-01.lan shows the same digits, and confirm there." TalkBack reads digit by digit. The host
+    key's question is the first-connect sheet below, with "The pairing code names this key."
+  - *Ended:* a 28dp glyph (the copper check, or the error triangle), what happened and what to do, and the way on as
+    the filled button: Show its sessions, Retry when the same code may still work, Use another code when it can't,
+    Done for a machine already in the list. A host key that the code doesn't name shows on a plate and has no way past.
 - **Add and Edit machine:** a `ScreenFrame` with Close and Save. Name, Host, Port and User (mono for what is compared
   character by character), the key (a radio choice only when there is more than one), Show public key, Connection
   timeout (mono, digits only, optional: its hint names Settings' value, which an empty field takes; 3 to 60 s), and
   when editing, the pinned host key. A field shows its problem once it has been left, or when Save is tried; the problem
   replaces its hint and says how to fix it ("Put the user in User, not in the host").
 - **First connect:** a bottom sheet over whichever destination is shown, raised by the core's question: the attention
-  diamond, "Trust build-01?", the fingerprint on a plate, the command that prints it on the machine, Trust and
-  connect (filled) and Don't connect. Swiping the sheet away or back is Don't connect, which leaves the machine not
-  connected rather than failed.
+  diamond, "Trust build-01?", the fingerprint on a plate, the command that prints it on the machine (with the port when
+  it is not 22), Trust and connect (filled) and Don't connect. Swiping the sheet away or back is Don't connect, which
+  leaves the machine not connected rather than failed.
 - **Sign-in:** a machine may ask you to sign in elsewhere before it lets the app in (Tailscale SSH's `check`: an ssh
   banner with a link, then authentication held until you have signed in in a browser). While its connect waits, a
   bottom sheet over whichever destination is shown, with the first-connect sheet's shape: the attention diamond,
@@ -352,6 +405,11 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
   collapsed family with a match inside opens while the search holds (its toggle steps aside meanwhile). The headings'
   counts are of the rows shown. A search that finds none shows the `EmptyState` with the Search glyph, "No sessions
   match “api”", what the search reads, and Clear search, under the banners.
+- **Recent:** a `RecentChoice` under the search narrows the list to the sessions that are busy, wait for the user or
+  changed in the last 5, 15 or 60 minutes. One choice serves every machine until the app's process ends. With none left:
+  the `EmptyState` "Nothing recent" with All sessions. Only a machine that cannot time its statuses (agterm, an
+  ngterm that predates them) is said to give no change times, never one whose sessions had no status yet or one that
+  has not told the app.
 - **Collapse:** a session with companions starts open; its `CompanionsToggle` hides them, at every depth, and the row
   says how many. The choice is kept on the device across restarts, for the session on that machine, and holds on the
   Sessions destination too (one choice per session, whichever list made it).
@@ -363,7 +421,7 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
   session, Chat view (off on an agterm session, below) and End session (in the error color). On a machine that runs
   both apps, ngterm's sessions come first and each agterm session has the `PeerBadge` "agterm" at the row's end, before
   its menu, as a plain label: the top row has no badge then, the row's tap attaches, and the session bar gives the note. Companions sit indented under their parent with "Companion
-  of …" as their line. Tapping a row attaches it (the session view opens from there). A row being ended says "Ending",
+  of …" as their line. Tapping a row attaches it (the session view opens from there); a row that holds a question opens the question instead, and Attach in its menu still attaches. A row being ended says "Ending",
   one being duplicated "Duplicating", with a small spinner in place of its status. Pull to refresh lists again; on a machine not connected it connects.
 - **New session** takes one tap: the machine creates a session it names, the app attaches it and the session view
   opens on it, in control. Its pane takes the lead when its first attach reports that another device has it (Take
@@ -392,9 +450,9 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
   outcome included), and the text stays for another try. Once renamed the dialog closes and the row takes the name the
   list brings. A rename whose dialog was closed meanwhile reports its failure in a snackbar.
 - **A headless machine's catalog:** the list of an `ngterm-headless` machine follows its catalog live, with no
-  refresh. While the catalog is not live, a `Banner` over the list says so in upstream's words, with no action, as
-  the core retries by itself: "Connecting to build-01…" in the Connecting tone, "Disconnected: REASON. Retrying." in
-  the Offline tone (the rows shown are the last ones), and a refusal's reason in the Error tone (the machine keeps its
+  refresh. While the catalog is not live, a `Banner` over the list says so, with no action, as the core retries by
+  itself: "Connecting to build-01…" in the Connecting tone, "Live updates stopped. REASON Trying again." in the
+  Offline tone (the rows shown are the last ones), and a refusal's reason in the Error tone (the machine keeps its
   plain listing). It sits under the offline and failed-refresh banners and over the agterm hint.
 - **Ended and page rows:** an ended session stays listed until it is closed. Its row is not `enabled` and shows "Ended
   on build-01" with the Offline glyph in place of its status. A page row (a file or a URL the machine shows in a
@@ -446,8 +504,8 @@ terminal's ground, which is the chrome's ground in Copper and Drafting, so the t
   the underline color when the program set one. Blinking text holds still.
 - **Cursor:** a block in the palette's cursor color (copper in Copper, rust in Drafting) with the character under it
   in the ground's color; a bar, an underline, or a hollow block as the program asks. A terminal without focus shows a
-  hollow block. It never blinks: nothing on screen moves on its own (Motion). On a wide character it covers both
-  columns.
+  hollow block. In the app's own palettes it never blinks. In a machine's look it has that machine's color, style and
+  blink (Motion). On a wide character it covers both columns.
 - **Selection:** a tonal fill in the palette's selection color under the text, which keeps its own colors (not
   Ghostty's inverse: an inverted block of copper text on a phone reads as an error).
 - **Before the first frame** and while the pane has no terminal (hidden, between attaches) the view keeps what it
@@ -718,12 +776,13 @@ compact                            medium (rail open)               expanded
   - *Attaching* (no screen yet): a spinner, "Attaching", "Reading this pane from build-01." A tap on it tries again
     at once ("Retry now" for TalkBack). While this device takes the pane's lead the title is "Taking control", and a
     tap does nothing.
-  - *Reconnecting* (the link dropped, or the machine does not tell if the pane still runs): not a veil. A 40% scrim
-    that takes the touches and a panel along the pane's bottom (`surfaceContainerHigh`, the small shape, 560dp at most, announced politely): the Offline glyph,
-    "Connection to build-01 lost" in bodyMedium semibold, "Reconnecting… · tap to retry now", and the core's reason (the
-    words of ssh, of the machine or of the core) after a fixed "ssh: ", as in "ssh: Connection refused", in the small
-    mono role, one line, cut at its end. A tap on the panel or the scrim tries again at once (`retry_pane`: the pane attaches now, and its machine reconnects now if it waits); the panel is a
-    button "Retry now" for TalkBack. The screen stays readable; nothing is typed into it.
+  - *Reconnecting* (the link dropped, or the machine does not tell if the pane still runs): not a veil. A 40% scrim that
+    takes the touches and a panel along the pane's bottom (`surfaceContainerHigh`, the small shape, 560dp at most,
+    announced politely): the Offline glyph, "Connection to build-01 lost" in bodyMedium semibold, "Reconnecting… · tap
+    to retry now", and the core's reason (the words of ssh, of the machine or of the core) after a fixed "ssh: ", as in
+    "ssh: the machine refused the connection", in the small mono role, one line, cut at its end. A tap on the panel or
+    the scrim tries again at once (`retry_pane`: the pane attaches now, and its machine reconnects now if it waits); the
+    panel is a button "Retry now" for TalkBack. The screen stays readable; nothing is typed into it.
   - *Ended* (the session is gone from its machine, or has no live session there, while its origin did not end it for
     this app): not a veil either. It goes when the pane attaches again. The same scrim and panel: the Close glyph, "docs-site on build-01 ended", and **Close** (a text button at the
     panel's end) that detaches the session and closes the view. A session the machine ended for this app (its stream's
@@ -822,6 +881,41 @@ The plan, reviewed against the brief:
   elsewhere, ended there, its stream gone) closes its sheet; one answered here goes once.
 - **Not here:** the origin's style (terminal or GUI), button alignment, width and hotkeys are desktop's; the sheet is
   the app's one look, and its buttons stack at every width.
+
+#### A question from a list (`ui/asks/QuestionSheet.kt`, `data/Questions.kt`)
+
+A desktop holds an agent's question for its phones when nobody is at it. The question is on its session in the machine's
+listing, so it is answered from Needs you or the session's row, with no pane attached: the ask's sheet, over the list.
+
+- **Added to the ask's sheet:** "From docs-site" (labelLarge) and the terminal's text around the question (bodySmall on a
+  `surfaceContainerLow` plate, ten lines at most) over the title; over the buttons, one line on where it stands; Open
+  session as a text button after them.
+- **The line over the buttons** counts down to the question's return ("Goes back to the terminal in 4 min", then
+  seconds), says "Sending your answer" while the buttons rest, or, in the error color, that the answer wasn't taken.
+  What was typed stays, and a button sends it again.
+- **Over:** a question answered elsewhere, handed back or out of time gives way to one sentence with Open session and
+  Close. After an answer with no reply it says that the machine did not confirm it. The user's own answer, opened again
+  before the machine's next listing, reads as taken.
+- **Closing** the sheet answers nothing: only a button does, so a swipe can't answer an agent by accident. A question
+  opened again shows where its answer stands: on its way, taken, or why it failed.
+
+#### Text for the terminal (`ui/terminal/ComposeSheet.kt`)
+
+Compose text leads the open session's More menu while its selected pane shows a terminal. It is a **sheet over the
+session** for text that is easier to write whole than to type into a program.
+
+- **Content:** "Text for docs-site" (headlineSmall, a heading); an editing area of four to ten lines in mono with the
+  keyboard open on it; Insert, filled; Cancel, a text button. The buttons stay in view under what scrolls. The keyboard
+  offers all that it has (suggestions, voice, gestures), but it corrects nothing by itself: a shell reads what was
+  typed.
+- **A short window** (under 480dp high: a phone on its side, where the keyboard leaves about two rows): the text grows
+  from one line, with Cancel and Insert beside it at its foot, and the title is TalkBack's alone.
+- **Insert** pastes the text with no Enter after it and closes the sheet. Text that the program could run asks first, in
+  the paste's own dialog.
+- **The draft belongs to its pane.** While the pane can't take text (its link dropped, another device has control) or
+  another pane is selected, one line over the buttons says why and Insert rests; the text stays.
+- **Closing** the sheet (a swipe, Back) keeps the draft for the next Compose text on that pane, through a rotation and (up
+  to 100,000 characters) the process's death too. Cancel and Insert let it go.
 
 #### An agent picks (`ui/asks/PickSheet.kt`, `data/Picks.kt`)
 
@@ -1168,6 +1262,8 @@ The plan, reviewed against the brief:
 | Text size                     14 sp  |
 | ===========o-----------------------  |
 | Font   (o) JetBrains Mono            |
+| Use the machine's colors and    [on] |
+| cursor                               |
 | Colors (o) Match the theme  [######] |
 | Keep the screen on              [on] |
 | Appearance  Extra keys  Connections  |
@@ -1180,7 +1276,8 @@ The plan, reviewed against the brief:
 - **Terminal:** the sample (`TerminalPreview`: a prompt, a listing, `git status` with a line selected, the cursor)
   in the chosen palette, font and size, cut at the plate's edge as a terminal's lines are; TalkBack reads "A sample of
   the terminal in Copper at 14 sp". Text size is a slider of whole sp (8-32) that sets every pane. Font: JetBrains
-  Mono or the device's monospace. Colors: Match the theme (Copper when dark, Drafting when light), Copper, Drafting
+  Mono or the device's monospace. Use the machine's colors and cursor, a switch over the colors it takes the place of
+  (`hostLook`): on by default, but off at first for a person who pinned a palette before the app had it. Colors: Match the theme (Copper when dark, Drafting when light), Copper, Drafting
   or Ghostty, each with its strip (`PaletteSwatch`). Keep the screen on, while an attached session is open
   (`KeepScreenOn`, off by default).
 - **Appearance:** Match the system, Light or Dark; Wallpaper colors on Android 12 and later. The system bars' icons
@@ -1291,3 +1388,8 @@ The plan, reviewed against the brief:
 Plain verbs, sentence case, no filler. Name things by what the user sees: "Machines", "Add machine", "End session",
 "Take control", not transports or channels. Errors say what happened and the fix ("ngtermctl isn't on build-01:
 install ngterm there and make sure ngtermctl is on the PATH of ssh logins"). Numbers carry units ("in 4 s").
+
+A reason of the core shows as a full sentence (`sentence` in `data/Connections.kt`, the one place that makes it), alone
+or after another sentence, never after a colon: "build-01 couldn't be reached. The machine refused the connection." It
+has no error number, and it names no address that the screen already shows. The one exception is the reconnecting
+panel's "ssh: " line.

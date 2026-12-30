@@ -1,9 +1,9 @@
 import NgtermDesign
 import SwiftUI
 
-/// An attached session under its machine in the sidebar (mobile/android's `SidebarSessions`): its name and its status
-/// (the session's own view says its context), indented under the machine, the one this window shows marked with a
-/// checkmark in the tint; a tap opens it.
+/// An attached session under its machine in the sidebar (mobile/android's `SidebarSessions`): its name, its status and
+/// its program's progress (the session's own view says its context), indented under the machine, the one this window
+/// shows marked with a checkmark in the tint; a tap opens it.
 ///
 /// A companion says "Companion of …" and sits one indent further under its parent when that is attached and shown
 /// above it; one whose parent isn't keeps the line at the sessions' own indent, so it never reads as another's. One
@@ -39,9 +39,19 @@ internal struct SidebarSessionRow: View {
 
     private var label: some View {
         HStack(spacing: Spacing.small) {
-            SessionRow(name: session.name, line: companionLine, isCompanion: true) {
+            SessionRow(
+                name: session.name,
+                line: companionLine,
+                isCompanion: true,
+                progress: session.live.progress?.work
+            ) {
                 if let status = session.status {
-                    AgentStatusBadge(status: status.text, colorHex: status.color, shape: status.shape)
+                    AgentStatusBadge(
+                        status: status.text,
+                        colorHex: status.color,
+                        shape: status.shape,
+                        blinks: status.blinks
+                    )
                 }
                 if session.isCollapsed {
                     CompanionsCount(session.companions)

@@ -88,10 +88,10 @@ sealed interface FakeAction {
 /**
  * A [Pane] with no native library behind it, for the views' tests: [frame] answers with what [frames] packs (a
  * [RowBufferWriter]'s bytes) for the seq asked, and throws [PaneInputException.Closed] while it is `null`; [resize]
- * and [setColors] are recorded in [sizes] and [colors], [setColorScheme] in [colorSchemes], and each seq asked in
- * [asked]. [sessionLink] answers the session [links] holds for the cell. As the real terminal wakes
- * (and the core reports `PaneDirty`) after a resize, new colors or a selection change, those call [onWake]. Every
- * method may be called from any thread.
+ * and [setColors] are recorded in [sizes], and in [colors] and [colorSchemes], [setCursor] in [cursors], and each seq
+ * asked in [asked]. [sessionLink] answers the session [links] holds for the cell. As the real terminal
+ * wakes (and the core reports `PaneDirty`) after a resize, new colors, a new cursor or a selection change, those call
+ * [onWake]. Every method may be called from any thread.
  *
  * Input is recorded in [inputs], in order, and answered as the real terminal would: [mouse] reports only while
  * [tracking] (the program asked for the mouse); [wheel] answers [wheelOutcome]; [paste] refuses text with a line
@@ -128,7 +128,10 @@ open class FakePane(
     /** The colors [setColors] was given, in order. */
     val colors: MutableList<PaneColors> = Collections.synchronizedList(mutableListOf())
 
-    /** The appearances [setColorScheme] was given, in order. */
+    /** The cursors [setCursor] was given, in order: a style's name and whether it blinks. */
+    val cursors: MutableList<Pair<String?, Boolean?>> = Collections.synchronizedList(mutableListOf())
+
+    /** The sides [setColors] was given, one with each of [colors]. */
     val colorSchemes: MutableList<PaneColorScheme> = Collections.synchronizedList(mutableListOf())
 
     /** The session each cell's session link names, for [sessionLink]. */
@@ -152,6 +155,9 @@ open class FakePane(
     /** A gate the next chat action waits at once taken, until the test completes it (an action on its way). */
     @Volatile var gate: CompletableDeferred<Unit>? = null
 
+    /** What a paste throws instead, when set (a program that doesn't read its input, say). */
+    @Volatile var pasteError: PaneInputException? = null
+
     /** The chat actions taken, in order. */
     val actions: MutableList<FakeAction> = Collections.synchronizedList(mutableListOf())
 
@@ -164,13 +170,21 @@ open class FakePane(
         onWake?.invoke()
     }
 
-    override fun setColors(colors: PaneColors) {
+    override fun setColors(
+        colors: PaneColors,
+        scheme: PaneColorScheme,
+    ) {
         this.colors += colors
+        colorSchemes += scheme
         onWake?.invoke()
     }
 
-    override fun setColorScheme(scheme: PaneColorScheme) {
-        colorSchemes += scheme
+    override fun setCursor(
+        style: String?,
+        blink: Boolean?,
+    ) {
+        cursors += style to blink
+        onWake?.invoke()
     }
 
     override suspend fun sessionLink(at: CellPoint): RemoteSession? {
@@ -222,6 +236,7 @@ open class FakePane(
         text: String,
         allowUnsafe: Boolean,
     ): PaneSendOutcome {
+        pasteError?.let { throw it }
         take(FakeInput.Paste(text, allowUnsafe))
         return when {
             text.isEmpty() -> PaneSendOutcome.EMPTY

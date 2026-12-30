@@ -30,6 +30,7 @@ internal struct TerminalSnapshotTests {
         textSize: CGFloat = textSize,
         focused: Bool = true
     ) -> TerminalView {
+        pane.setLook(palette, inDark: palette.isDark)
         let view = TerminalView(pane: pane, palette: palette, textSize: textSize)
         view.drawsFocused = focused
         view.traitOverrides.displayScale = scale
@@ -112,6 +113,18 @@ internal struct TerminalSnapshotTests {
     @Test("wide characters, clusters and emoji", arguments: themed)
     internal func wide(palette: TerminalPalette) {
         scene(TerminalScenes.wide, named: "wide", palette: palette)
+    }
+
+    @Test("the colors of a session's machine, light and dark, and its selection")
+    internal func host() {
+        scene(TerminalScenes.colors, named: "light", palette: .host(FakeHostLook.light))
+        scene(TerminalScenes.colors, named: "dark", palette: .host(FakeHostLook.dark))
+        scene(
+            TerminalScenes.selection,
+            named: "light-selection",
+            palette: .host(FakeHostLook.light),
+            height: Self.shortHeight
+        )
     }
 
     @Test("the selection", arguments: themed)

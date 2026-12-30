@@ -5,18 +5,22 @@ import SwiftUI
 /// A machine's sessions: the machine's name and address as the title, New session in the toolbar while it is
 /// connected, the search over the sessions (`.searchable`), and the sessions this app has attached, then the others,
 /// companions under their parents (a collapsed parent hides them, with their count), with pull to refresh; a search
-/// that finds none says so.
+/// that finds none says so, and so does a choice of recent sessions that leaves none.
 ///
 /// A machine running another app than ngterm (agterm) has its badge in the title and what it lacks under the list.
 ///
 /// Instead of the list, or over it while connected (``SessionsListing``), it shows what the machine's link or listing
 /// calls for (``SessionsBody``), always with the one action that moves on. End session confirms; a failure the list
 /// can't show is a banner at its end. A tap on a session attaches it, then `onOpen` opens it; a session's Duplicate
-/// opens its copy the same way, in control. While a create is under way, from any screen, New session and Duplicate
+/// opens its copy the same way, in control. A session that holds a question for the user opens the question instead
+/// (``Questions``), over the list. While a create is under way, from any screen, New session and Duplicate
 /// take no tap. When the machine is removed meanwhile, `onGone` lets the screen go.
 public struct SessionsView: View {
     // where the far side's setup is explained: the README's section on running ngterm on a server
     private static let serverSetup = URL(string: "https://github.com/nickalie/ngterm#a-server-without-a-display")
+
+    // how often the recent list drops what is no longer recent
+    private static let recentCheckSeconds = 30
 
     private let model: SessionsModel
     private let machines: MachinesModel
@@ -112,6 +116,14 @@ public struct SessionsView: View {
         }
     }
 
+    private var recent: Binding<RecentSpan> {
+        Binding {
+            model.recent
+        } set: { span in
+            model.recent = span
+        }
+    }
+
     private var problemActions: SessionsProblem.Actions {
         SessionsProblem.Actions(
             connect: model.connect,
@@ -171,6 +183,12 @@ public struct SessionsView: View {
             }
             .task {
                 model.opened()
+            }
+            .task(id: model.recent) {
+                while model.recent != .all, !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(Self.recentCheckSeconds))
+                    model.checkRecent()
+                }
             }
             .onAppear {
                 model.setShowing(true)
@@ -251,7 +269,9 @@ public struct SessionsView: View {
                 : SessionsBanners(isOffline: false, failure: nil, hint: nil, onRetry: refresh),
             note: state.peerNote,
             selection: selection,
+            recent: recent,
             onOpen: open,
+            onQuestion: ask,
             onDetach: model.detach,
             onDuplicate: duplicate,
             chatView: model.chatView(sessionId:),
@@ -268,52 +288,22 @@ public struct SessionsView: View {
         .searchable(text: query, prompt: String(localized: "Search sessions"))
     }
 
-    // over the list: on the screen's own ground, as the panel showed in the list's place
-    @ViewBuilder
     private func panel(_ panel: SessionsListing.Panel, _ state: MachineSessions) -> some View {
-        let name = state.machine.title
-        switch panel {
-        case .reading:
-            StatePanel.loading(String(localized: "Reading the sessions on \(name)"))
-                .background(Color(uiColor: .systemBackground))
-
-        case .creating:
-            StatePanel.loading(String(localized: "Creating a session on \(name)"))
-                .background(Color(uiColor: .systemBackground))
-
-        case .empty(let failure):
-            empty(state, failure: failure)
-
-        case .problem(let problem):
-            SessionsProblem(machine: name, problem: problem, actions: problemActions)
-                .background(Color(uiColor: .systemBackground))
-
-        case .noMatch(let query):
-            ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespaces))
-                .background(Color(uiColor: .systemGroupedBackground))
-                .accessibilityIdentifier("sessions-no-match")
-        }
-    }
-
-    // no sessions: the invitation to start one, under what the banners say
-    private func empty(_ state: MachineSessions, failure: String?) -> some View {
-        let name = state.machine.title
-        return StatePanel.empty(
-            systemImage: "terminal",
-            title: String(localized: "No sessions on \(name)"),
-            message: String(localized: "Start one here. It runs on \(name) and keeps running when you leave."),
-            action: RowAction(String(localized: "New session"), isEnabled: !model.isCreateUnderWay) {
+        SessionsPanel(
+            panel: panel,
+            machine: state.machine.title,
+            isCreateUnderWay: model.isCreateUnderWay,
+            actions: problemActions,
+            onCreate: {
                 model.createAndOpen(then: openCreated)
+            },
+            onShowAll: {
+                model.recent = .all
+            },
+            banners: { failure in
+                banners(state, failure: failure)
             }
         )
-        .background(Color(uiColor: .systemGroupedBackground))
-        .safeAreaInset(edge: .top) {
-            let banners = banners(state, failure: failure)
-            if banners.isShown {
-                banners
-                    .padding(.horizontal, Spacing.large)
-            }
-        }
     }
 
     private func banners(_ state: MachineSessions, failure: String?) -> SessionsBanners {
@@ -335,6 +325,13 @@ public struct SessionsView: View {
     private func open(_ sessionId: String) {
         model.attach(sessionId: sessionId) {
             onOpen(sessionId)
+        }
+    }
+
+    // the question the session holds, answered over the list
+    private func ask(_ sessionId: String) {
+        if let session = model.asking(sessionId) {
+            machines.questions.show(machineId: model.machineId, session: session)
         }
     }
 

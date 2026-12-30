@@ -49,6 +49,15 @@ extension TerminalView {
         }
     }
 
+    /// Draws the rows marked for drawing now, as the next screen update would.
+    public func displayNow() {
+        layoutIfNeeded()
+        for row in rowLayers {
+            row.displayIfNeeded()
+        }
+        textInput.layer.displayIfNeeded()
+    }
+
     /// Marks `rows` for drawing.
     internal func redraw(rows: some Sequence<Int>) {
         for index in rows where rowLayers.indices.contains(index) {
@@ -61,10 +70,20 @@ extension TerminalView {
         redraw(rows: rowLayers.indices)
     }
 
+    /// Pastes the clipboard's text, asking first when it could run a command.
+    internal func pasteClipboard() {
+        if selection.pasteClipboard(), let text = selection.unsafePaste {
+            confirmPaste(text)
+        } else {
+            keyboard.pasted()
+        }
+    }
+
     // asks before pasting `text`, which could run a command, in an alert over whatever the window shows
     internal func confirmPaste(_ text: String) {
         let alert = PasteConfirmation.alert(for: text) { [weak self] in
             self?.selection.confirmPaste()
+            self?.keyboard.pasted()
         } onCancel: { [weak self] in
             self?.selection.cancelPaste()
         }
@@ -73,11 +92,5 @@ extension TerminalView {
             presenter = shown
         }
         presenter?.present(alert, animated: true)
-    }
-
-    /// Gives the pane the palette's colors.
-    internal func sendColors() {
-        // a pane with no terminal gives its next one the colors anyway
-        try? pane.setColors(colors: palette.paneColors)
     }
 }

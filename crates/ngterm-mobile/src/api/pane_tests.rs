@@ -510,7 +510,7 @@ fn the_views_theme_is_what_the_terminal_reports_and_more_than_256_colors_are_ref
         palette: vec![0xFF01_0203],
     };
     // given before any terminal: the next one put in place starts from it
-    assert_eq!(pane.set_colors(theme.clone()), Ok(()));
+    assert_eq!(pane.set_colors(theme.clone(), PaneColorScheme::Dark), Ok(()));
     let (terminal, feed, out) = terminal(SIZE.into());
     slot.install(Arc::new(terminal), SIZE.into());
     let shown = Shown { pane, feed, out, sized };
@@ -527,10 +527,85 @@ fn the_views_theme_is_what_the_terminal_reports_and_more_than_256_colors_are_ref
         ..theme
     };
     assert_eq!(
-        shown.pane.set_colors(wide),
+        shown.pane.set_colors(wide, PaneColorScheme::Light),
         Err(refused("a palette has at most 256 colors"))
     );
     assert_eq!(shown.sized.load(Ordering::SeqCst), 0);
+}
+
+/// The cursor `shown`'s screen draws: its style and whether it blinks, from a fresh frame.
+fn drawn_cursor(shown: &Shown) -> (CursorStyle, bool) {
+    let deadline = Instant::now() + DEADLINE;
+    loop {
+        let snapshot = shown.pane.slot.terminal().unwrap().frame();
+        if !snapshot.stale {
+            let cursor = snapshot.frame.cursor;
+            return (cursor.style, cursor.blinking);
+        }
+        assert!(Instant::now() < deadline, "no fresh frame");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_ghostty_cursor_style_name_gives_the_cursor_and_no_name_gives_ghosttys_default() {
+    let shown = Shown::new();
+    for (name, blink, drawn) in [
+        (Some("bar"), Some(false), (CursorStyle::Bar, false)),
+        (Some("underline"), Some(true), (CursorStyle::Underline, true)),
+        (Some("block_hollow"), None, (CursorStyle::BlockHollow, true)),
+        (Some("block"), Some(false), (CursorStyle::Block, false)),
+        (None, None, (CursorStyle::Block, true)),
+        (Some("beam"), Some(false), (CursorStyle::Block, false)),
+    ] {
+        assert_eq!(shown.pane.set_cursor(name.map(str::to_owned), blink), Ok(()));
+        assert_eq!(drawn_cursor(&shown), drawn, "{name:?} {blink:?}");
+    }
+}
+
+#[test]
+fn a_programs_cursor_wins_over_the_views_and_a_reset_goes_back_to_it() {
+    let shown = Shown::new();
+    let bar = || shown.pane.set_cursor(Some("bar".to_owned()), Some(false));
+    assert_eq!(bar(), Ok(()));
+    shown.feed(b"\x1b[3 q");
+    assert_eq!(drawn_cursor(&shown), (CursorStyle::Underline, true));
+    // the view gives the same cursor again, and then another
+    assert_eq!(bar(), Ok(()));
+    assert_eq!(drawn_cursor(&shown), (CursorStyle::Underline, true));
+    assert_eq!(
+        shown.pane.set_cursor(Some("block_hollow".to_owned()), Some(false)),
+        Ok(())
+    );
+    assert_eq!(drawn_cursor(&shown).0, CursorStyle::Underline);
+    shown.feed(b"\x1b[0 q");
+    assert_eq!(drawn_cursor(&shown), (CursorStyle::BlockHollow, false));
+
+    // a program that only sets the blink keeps it too while the view's cursor does not change
+    shown.feed(b"\x1b[?12h");
+    assert_eq!(drawn_cursor(&shown), (CursorStyle::BlockHollow, true));
+    assert_eq!(
+        shown.pane.set_cursor(Some("block_hollow".to_owned()), Some(false)),
+        Ok(())
+    );
+    assert_eq!(drawn_cursor(&shown), (CursorStyle::BlockHollow, true));
+}
+
+#[test]
+fn every_later_terminal_starts_from_the_views_cursor() {
+    let (pane, slot, sized) = empty();
+    assert_eq!(pane.set_cursor(Some("underline".to_owned()), Some(false)), Ok(()));
+    for _ in 0..2 {
+        let (terminal, feed, out) = terminal(SIZE.into());
+        slot.install(Arc::new(terminal), SIZE.into());
+        let shown = Shown {
+            pane: Pane::new("B1".to_owned(), Arc::clone(&slot)),
+            feed,
+            out,
+            sized: Arc::clone(&sized),
+        };
+        assert_eq!(drawn_cursor(&shown), (CursorStyle::Underline, false));
+    }
 }
 
 #[test]

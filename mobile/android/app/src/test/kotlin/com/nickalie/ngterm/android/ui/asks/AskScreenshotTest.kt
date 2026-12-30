@@ -4,11 +4,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import com.nickalie.ngterm.android.data.Answering
+import com.nickalie.ngterm.android.data.OpenQuestion
+import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.rankPicks
 import com.nickalie.ngterm.android.ui.SampleSessions
 import com.nickalie.ngterm.android.ui.SessionsSample
 import com.nickalie.ngterm.android.ui.Window
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
+import com.nickalie.ngterm.core.ffi.HeldQuestion
 import com.nickalie.ngterm.core.ffi.RemoteAsk
 import com.nickalie.ngterm.core.ffi.RemoteAskButton
 import com.nickalie.ngterm.core.ffi.RemoteAskChoice
@@ -51,6 +55,8 @@ val ButtonAsk =
         input = null,
         choices = null,
     )
+
+private const val QUESTION_CONTEXT = "All 212 tests pass.\nThe staging site has run this build since yesterday."
 
 /** A radio list with subtitles and its free-form row. */
 val ChoiceAsk =
@@ -106,9 +112,9 @@ private class AskWindowRule(
 }
 
 /**
- * The sheets with no text field (src/test/screenshots/asks): a button ask and the notification permission's
- * question, over a machine's sessions, on a phone (light, dark, font scale 2.0), an unfolded foldable and a landscape
- * tablet (light, dark).
+ * The sheets with no text field (src/test/screenshots/asks): a button ask, a held question from a list and the
+ * notification permission's question, over a machine's sessions, on a phone (light, dark, font scale 2.0), an unfolded
+ * foldable and a landscape tablet (light, dark).
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -137,6 +143,29 @@ class AskScreenshotTest(
 
     @Test
     fun buttonAsk() = capture("ask_buttons") { AskSheet(ButtonAsk, onAnswer = {}) }
+
+    private fun question(
+        name: String,
+        answering: Answering,
+    ) = capture(name) {
+        val held = HeldQuestion(ButtonAsk, "P1", 240_000, QUESTION_CONTEXT)
+        QuestionSheet(
+            question = OpenQuestion(SessionKey("m1", "s3"), "docs-site", held, answering),
+            now = { 0L },
+            onAnswer = {},
+            onOpenSession = {},
+            onClose = {},
+        )
+    }
+
+    @Test
+    fun heldQuestion() = question("question", Answering.Open)
+
+    @Test
+    fun heldQuestionUnanswered() = question("question_unanswered", Answering.Unsent(null))
+
+    @Test
+    fun heldQuestionOver() = question("question_over", Answering.Over)
 
     @Test
     fun notificationPermission() =

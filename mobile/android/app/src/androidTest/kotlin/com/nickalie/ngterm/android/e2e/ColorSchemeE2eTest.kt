@@ -34,13 +34,14 @@ class ColorSchemeE2eTest {
             awaitTerminal("asked:$LIGHT")
             screenshot("scheme-light")
 
+            // one report for the side and one for its colors: both are read, so none is left for the shell
             run(
-                "stty raw -echo; printf '\\033[?2031h%s%s\\r\\n' arm ed; r=\$(dd bs=1 count=9 2>/dev/null)\n" +
+                "stty raw -echo; printf '\\033[?2031h%s%s\\r\\n' arm ed; r=\$(dd bs=1 count=18 2>/dev/null)\n" +
                     "printf '\\033[?2031l'; stty sane; printf '%s%s:%s\\n' flip ped \"\$r\" | tr -d '\\033'\n",
             )
             awaitTerminal("armed")
             appearance(night = true)
-            awaitTerminal("flipped:$DARK")
+            awaitTerminal("flipped:$DARK$DARK")
             screenshot("scheme-flipped")
 
             // the flip's configuration change closes the soft keyboard: a tap gives the terminal the focus again

@@ -2,12 +2,14 @@ import NgtermPlatform
 
 /// The app's ``Lifecycle`` over its graph, and its background refresh's place in it.
 ///
-/// What the app holds is its attached sessions, and a machine waiting for the user to sign in. Letting go is the
-/// graph's ``AppGraph/suspend()`` (clipboard reads denied, asks taken back with their notifications, then the core's
-/// suspend); coming back is the graph's ``AppGraph/resume()`` (asks open again, then the core's resume, whose
-/// reconnects reattach). A refresh is asked for while sessions are
-/// attached, and runs only while the core is suspended or not yet started: in the foreground or the grace, the streams
-/// tell the statuses themselves. The app coming to the foreground and leaving it are lines of the diagnostic log.
+/// What the app holds is its attached sessions, a pairing under way, and a machine waiting for the user to sign in.
+///
+/// Letting go is the graph's ``AppGraph/suspend()`` (clipboard reads denied, asks taken back with their notifications,
+/// then the core's suspend); coming back is the graph's ``AppGraph/resume()`` (asks open again, then the core's resume,
+/// whose reconnects reattach). A refresh is asked for while sessions are attached, and runs only while the core is
+/// suspended or not yet started: in the foreground or the grace, the streams tell the statuses themselves. The app
+/// coming to the foreground and leaving it are lines of the diagnostic log; as it comes, the machines whose key the
+/// locked device refused connect again.
 @preconcurrency
 @MainActor
 public final class AppLifecycle {
@@ -25,26 +27,26 @@ public final class AppLifecycle {
             if connections.isSigningIn {
                 return .signIn
             }
-            return connections.attached.values.contains { !$0.isEmpty } ? .sessions : .nothing
+            if connections.attached.values.contains(where: { !$0.isEmpty }) {
+                return .sessions
+            }
+            return connections.pairings.isEmpty ? .nothing : .pairing
         } suspend: {
             graph.suspend()
         } resume: {
             graph.resume()
         } foregroundChanged: { isInForeground in
             graph.diagnostics.info(.app, isInForeground ? "in the foreground" : "in the background")
+            if isInForeground {
+                graph.retryLockedKeys()
+            }
         }
         connections.watchAttached { [weak self] attached in
             self?.attachedChanged(attached)
         }
-        connections.listen { [weak self] event in
-            // a sign-in asked for, or ended (the machine's state changed), changes what the app holds
-            switch event {
-            case .signInRequested, .machineState:
-                self?.lifecycle.holdsChanged()
-
-            default:
-                break
-            }
+        // a sign-in is the one hold with no grace to end it; a pairing's end waits for its grace to run out
+        connections.watchSignIns { [weak self] in
+            self?.lifecycle.holdsChanged()
         }
     }
 

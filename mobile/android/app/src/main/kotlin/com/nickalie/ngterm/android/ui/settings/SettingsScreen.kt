@@ -139,6 +139,7 @@ private fun TerminalSection(
             selected = settings.font,
             onSelect = { font -> onChange { it.copy(font = font) } },
         )
+        HostLookSwitch(settings.hostLook) { on -> onChange { it.copy(hostLook = on) } }
         Text(
             text = stringResource(R.string.settings_palette),
             style = MaterialTheme.typography.titleSmall,
@@ -154,6 +155,17 @@ private fun TerminalSection(
         )
     }
 }
+
+@Composable
+private fun HostLookSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) = SwitchRow(
+    label = stringResource(R.string.settings_host_look),
+    note = stringResource(R.string.settings_host_look_note),
+    checked = checked,
+    onCheckedChange = onCheckedChange,
+)
 
 @Composable
 private fun PaletteChoices(

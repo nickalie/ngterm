@@ -48,6 +48,7 @@ import com.nickalie.ngterm.core.fake.FakeInput
 import com.nickalie.ngterm.core.ffi.PaneKey
 import com.nickalie.ngterm.core.ffi.PaneKeyAction
 import com.nickalie.ngterm.core.ffi.PaneWheelOutcome
+import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -250,6 +251,39 @@ class TerminalKeyboardTest {
         key("Alt").performClick()
         compose.waitForIdle()
         assertEquals(Sticky.Off, keyboard.alt)
+    }
+
+    @Test
+    fun stickyCtrlGoesWithTheNextKeyOfAnyKind() {
+        show()
+        focus()
+        val rowKeys = listOf("Escape" to "escape", "Tab" to "tab", "Up arrow" to "arrow_up", "Home" to "home")
+        for ((label, name) in rowKeys) {
+            key("Control").performClick()
+            key(label).performClick()
+            compose.waitForIdle()
+            assertEquals(press(name, KeyMapping.CTRL), presses().last())
+            assertEquals("$label takes it", Sticky.Off, keyboard.ctrl)
+        }
+        key("Control").performClick()
+        compose.waitForIdle()
+        connect().sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        compose.waitForIdle()
+        assertEquals(press("enter", KeyMapping.CTRL), presses().last())
+        assertEquals(Sticky.Off, keyboard.ctrl)
+    }
+
+    @Test
+    fun aPasteLetsAOnceHeldCtrlGoAndKeepsALockedOne() {
+        val held = hardware(TestLayout.German)
+        val selection = TerminalSelection(state)
+        held.endsCompositionsFor(state, TerminalInput(state, CoroutineScope(EmptyCoroutineContext)), selection)
+        held.toggle(StickyModifier.Ctrl)
+        held.toggle(StickyModifier.Alt)
+        held.toggle(StickyModifier.Alt)
+        selection.paste("pasted")
+        assertEquals(Sticky.Off, held.ctrl)
+        assertEquals(Sticky.Locked, held.alt)
     }
 
     @Test

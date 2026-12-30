@@ -8,7 +8,9 @@ import com.nickalie.ngterm.android.data.DEFAULT_CONNECT_TIMEOUT
 import com.nickalie.ngterm.android.data.Link
 import com.nickalie.ngterm.android.data.MachinePeer
 import com.nickalie.ngterm.android.data.StoredMachine
+import com.nickalie.ngterm.core.ffi.MachineSessions
 import com.nickalie.ngterm.core.ffi.RemoteSession
+import com.nickalie.ngterm.core.ffi.WaitingSession
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -45,10 +47,11 @@ sealed interface MachinesUiState {
         val reason: String,
     ) : MachinesUiState
 
-    /** The machines, and whether the device is [offline]. */
+    /** The machines, whether the device is [offline], and the sessions on all machines that wait for the user. */
     data class Ready(
         val items: List<MachineItem>,
         val offline: Boolean,
+        val waiting: List<WaitingSession> = emptyList(),
     ) : MachinesUiState
 }
 
@@ -84,7 +87,8 @@ class MachinesViewModel(
                 ) { machines, links, trees, peers, online ->
                     val items =
                         machines.map { MachineItem(it, links[it.id] ?: Link.Offline, trees[it.id], peers[it.id]) }
-                    MachinesUiState.Ready(items, offline = !online) as MachinesUiState
+                    val waiting = graph.sessionList.waiting(listings(items))
+                    MachinesUiState.Ready(items, offline = !online, waiting) as MachinesUiState
                 }.catch { emit(MachinesUiState.Failed(it.message ?: it.javaClass.simpleName)) }
             }.stateIn(viewModelScope, SharingStarted.Eagerly, MachinesUiState.Loading)
 
@@ -212,3 +216,9 @@ fun MachinesUiState.signIns(): List<Pair<StoredMachine, Link.SignIn>> =
         ?.items
         ?.mapNotNull { item -> (item.link as? Link.SignIn)?.let { item.machine to it } }
         .orEmpty()
+
+// a machine out of reach may have had its questions answered since
+private fun listings(items: List<MachineItem>): List<MachineSessions> =
+    items
+        .filter { it.link == Link.Connected }
+        .map { MachineSessions(it.machine.id, it.machine.title, it.sessions.orEmpty()) }

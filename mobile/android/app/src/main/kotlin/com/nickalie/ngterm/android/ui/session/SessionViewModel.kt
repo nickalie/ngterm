@@ -1,5 +1,8 @@
 package com.nickalie.ngterm.android.ui.session
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nickalie.ngterm.android.AppGraph
@@ -33,11 +36,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** An agent's status as the origin sets it: its words, its `#rrggbb` color and its shape's wire name. */
+/** An agent's status as the origin sets it: its words, `#rrggbb` color, its shape's wire name, whether it blinks. */
 data class AgentStatus(
     val text: String,
     val color: String?,
     val shape: String?,
+    val blinks: Boolean = false,
 )
 
 /**
@@ -115,9 +119,9 @@ sealed interface OpenSession {
 }
 
 /**
- * What the Sessions destination shows: the attached sessions by machine, the one [open], if any, what the search field
- * holds ([query]), and the groups its list shows ([listed]: the rows the search and the collapsed sessions leave, a
- * machine with none left out).
+ * What the Sessions destination shows: the attached sessions by machine, the one [open], if any, the search that
+ * its list shows ([query]), and the groups its list shows ([listed]: the rows the search and the collapsed sessions
+ * leave, a machine with none left out).
  */
 data class AttachedUiState(
     val groups: List<AttachedGroup> = emptyList(),
@@ -142,7 +146,7 @@ class SessionViewModel(
     private val openKey = MutableStateFlow<SessionKey?>(null)
     private val focus = MutableStateFlow<Map<SessionKey, String>>(emptyMap())
     private val notices = MutableStateFlow<String?>(null)
-    private val query = MutableStateFlow("")
+    private val searched = MutableStateFlow("")
     private val connections = graph.connections
     private val creates = graph.creates
 
@@ -166,6 +170,10 @@ class SessionViewModel(
     // an open session must not wait on the store's first read
     private val collapsedOrNoneYet = graph.sessionList.collapsed.onStart { emit(emptyList()) }
 
+    /** What the search field holds: the field gets it back at once, and the list follows. */
+    var query by mutableStateOf("")
+        private set
+
     /** The destination's state. */
     val state: StateFlow<AttachedUiState> =
         combine(
@@ -181,7 +189,7 @@ class SessionViewModel(
                     creates.underWay,
                     ::Marks,
                 ),
-                query,
+                searched,
                 collapsedOrNoneYet,
                 ::Triple,
             ),
@@ -366,7 +374,8 @@ class SessionViewModel(
 
     /** Narrows the list to the sessions [text] finds (a blank text shows them all). */
     fun search(text: String) {
-        query.value = text
+        query = text
+        searched.value = text
     }
 
     /** Hides [key]'s companions ([collapsed]) or shows them again, on this list and its machine's. */
@@ -473,10 +482,10 @@ private fun attached(
     // the stream's word wins once it has said one, a clear included; the listing's stands in until then
     val status =
         if (stream.statusSaid) {
-            stream.status?.let { AgentStatus(it.status, it.color, it.shape) }
+            stream.status?.let { AgentStatus(it.status, it.color, it.shape, it.blink) }
         } else {
             listing?.status?.takeIf { it.isNotBlank() }?.let {
-                AgentStatus(it, listing.statusColor, listing.statusShape)
+                AgentStatus(it, listing.statusColor, listing.statusShape, listing.statusBlink == true)
             }
         }
     return AttachedSession(

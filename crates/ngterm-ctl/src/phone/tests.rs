@@ -281,7 +281,7 @@ fn a_phone_is_added_only_once_the_host_agrees() {
     assert_eq!(result, Ok(()));
     assert!(lines[0].starts_with("\u{1b}[30;47m"));
     assert!(lines.contains(&"It connects to box.ts.net port 2222 as me.".to_owned()));
-    let needs = format!("It needs an app version after {}.", env!("CARGO_PKG_VERSION"));
+    let needs = format!("It needs version {} or later of the app.", env!("CARGO_PKG_VERSION"));
     assert!(lines[1].ends_with(&needs), "{}", lines[1]);
     assert!(!lines.iter().any(|line| line.contains("ngterm://")));
     assert!(lines.contains(&"Pocket asks to pair. Check that the phone shows 482 913.".to_owned()));

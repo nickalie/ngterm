@@ -704,7 +704,9 @@ and how this build does it where the OS matters:
   `scratchCwd`.
 - The color scheme report (v0.42): the color scheme query (`CSI ? 996 n`) and mode 2031 follow the system appearance
   with any theme, also with one theme for both appearances or with theme sync off. A program in mode 2031 gets one
-  report for each change. The Android and iOS apps report the app's appearance.
+  report for each change. Through an attach (a phone, another machine, `ngterm-session attach`) it gets one for the new
+  side at once, and one when the server has the new colors. The Android and iOS apps report the app's appearance, or
+  the side of the ground (light or dark) in a session that shows the look of its machine.
 - Text and log pages (v0.42) show a log's terminal color codes as colors and remove the other escape sequences.
 - Markdown pages (v0.42) follow relative links to adjacent `.md` and `.markdown` files, with back and forward to the
   previous file at its scroll position (`session overlay open --markdown FILE --navigation`). Links stay inside the
@@ -1578,9 +1580,10 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   build asks an older server for the handoff.
 - Terminals across a pin change: the handoff sends libghostty-vt's binary snapshot when the new server reads the pin of
   the old one (`READS` in `crates/ngterm-session/src/server/handoff/mod.rs`), else the formatter's VT replay. The replay
-  has the two screens, the modes and the cursor. It does not have the images, a cursor that the program saved with
-  `ESC 7`, or the cursor shape. The snapshot format has no guarantee across pins. For each other pin in `READS`, a
-  snapshot from a server of that pin is in `crates/ngterm-session/testdata/handoff`, and a test reads it.
+  has the two screens, the modes and the cursor, with the shape that a program selected on each screen. It does not have
+  the images or a cursor that the program saved with `ESC 7`. The snapshot format has no guarantee across pins. For each
+  other pin in `READS`, a snapshot from a server of that pin is in `crates/ngterm-session/testdata/handoff`, and a test
+  reads it.
 - An update from v0.2.4 to v0.2.18: the code of these servers cannot change. They send a binary snapshot only to a
   server that reports their own pin, and they refuse the replay of a full-screen program. All of them have one pin, and
   this build reads their snapshots. Thus a new server reports that pin to them (`RELEASED_PIN`), and all sessions cross.
@@ -1778,9 +1781,10 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
 ### Phones
 
 `ngtermctl phone` gives a phone an ssh login to this host. It is local: it edits the `authorized_keys` file of the user
-and opens no control socket. The code is in `crates/ngterm-core/src/phones/` and `crates/ngterm-ctl/src/phone/`. No
-released phone app reads the code yet, and `phone pair` says so. Until an app does, add the key that the app shows to
-`authorized_keys` by hand.
+and opens no control socket. The code is in `crates/ngterm-core/src/phones/` and `crates/ngterm-ctl/src/phone/`. The
+Android app (`mobile/android`, `ui/pairing`) and the iOS app (`mobile/ios`, `Pairing/`) read the code. An older app does
+not: then add the key that the app shows to `authorized_keys` by hand. `phone pair` prints the app version that it
+needs.
 
 - `phone pair` makes a new key and adds a line for it to `authorized_keys`. The line lets that key run only
   `ngtermctl phone redeem ID`, and sshd refuses it after five minutes. The QR code holds the key, the address, the port,
@@ -1816,8 +1820,13 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
 - `NGTERM_SSH_FIXTURE=DIR` gives the commands and the Settings page `DIR` in place of the home and of sshd's directory. A
   relative `DIR` is under the working directory. It is for tests:
   `conformance/tests/cli/test_phone_cli.py` pairs a phone with a private sshd there.
-- Settings > Phones shows only with `NGTERM_PHONES_PAGE=1` in the environment of the app, until a phone app that reads
-  the code is released. The page lists and removes phones. Add Phone shows a code that adds one phone in one scan: unlike
+- The phone's side is `crates/ngterm-mobile/src/pairing.rs` (`MobileCore::pair`). It logs in with the key of the code,
+  sends its own key, reports the digits, and then logs in with its own key. Only after that login does it pin the host
+  key. The code can only make the check of the host key stronger: a key that the code does not list stops the pairing,
+  and a key that it lists still waits for the user, as at each first connection. The code is a credential, so no log and
+  no error text has it. The Android app scans it with CameraX and ZXing, which use no Google Play services, or takes it
+  from the clipboard.
+- Settings > Phones lists and removes phones. Add Phone shows a code that adds one phone in one scan: unlike
   `phone pair`, it asks for no digits, as upstream. The page is `crates/ngterm-gpui/src/settings/phones.rs`. What it does
   on the host is `PhoneDesk` in `crates/ngterm-core/src/phones/desk.rs`.
 - The dialog removes its code when it closes. If that fails, the app tries again each second until the code expires, also
@@ -1831,7 +1840,8 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
 ### Held questions
 
 When nobody can answer a question of Claude Code in its terminal, the host holds the question for the list of a paired
-phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-core/src/commands/question.rs`.
+phone (v0.46). The apps show it with the machines ("Needs you") and in the list of the machine. The rules are in
+`crates/ngterm-core/src/commands/question.rs`.
 
 - The installer adds a `PreToolUse` hook for `AskUserQuestion` with a time limit of 3600 s. The hook runs
   `ngterm-claude-question.sh`, or on Windows `ngterm-claude-question.ps1`
@@ -1861,6 +1871,12 @@ phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-
   phone answered first, the key goes to the agent. A viewer decides from the last list of the origin, as upstream.
 - A phone gets the question in the `question` field of the `activity` catalog, and answers with `question answer`. It
   sends `question presence` while it shows the pane, because each ssh command of a phone is a new connection.
+- The core of the apps (`crates/ngterm-mobile/src/questions.rs` and `actor/presence.rs`) reads the field and answers
+  through `MobileCore::answer_question`. It marks each shown pane, also one whose chat is open, and renews the mark each
+  10 s: the host drops a mark after 30 s. It clears the mark when the pane is hidden and before the app suspends.
+- The list of the phone follows the `activity` catalog of a headless machine. `MobileCore::follow_windows` also follows
+  the catalogs of all windows of a desktop that serves them. The apps turn it on when they start, and a desktop that
+  does not serve them keeps its plain listing.
 - A subagent, a worker agent and a background job of Claude Code always ask in the terminal.
 
 ## Android
@@ -1892,11 +1908,12 @@ scripts/build-android.sh :koverHtmlReportDebugJvm :koverXmlReportDebugJvm   # bo
 scripts/build-android.sh installGithubDebug    # onto the device or emulator adb sees
 scripts/test-mobile-e2e.sh            # the mobile core against a real ngterm-headless behind a private sshd, typing into a session of conformance's stand-in agterm Mac, and one machine that runs both, which a second ngterm-headless lists and attaches (Linux; python3 runs its fake agent and the stand-in)
 scripts/test-mobile-e2e.sh --coverage DIR   # the headless app's e2e line coverage into DIR, as CI's headless-e2e job (cargo-llvm-cov)
-scripts/test-android-e2e.sh [TEST...]  # the app on the device adb sees, against a real ngterm-headless behind a private sshd (with the mobile e2e's stand-in Claude Code on its PATH), conformance's stand-in agterm Mac on a second port, on a third one host that runs both, and on a fourth a Mac whose agterm is not in Live sessions mode (Linux); it puts the phone AVD in a phone's shape first (no hardware keyboard, the display's own density)
+scripts/test-android-e2e.sh [TEST...]  # the app on the device adb sees, against a real ngterm-headless behind a private sshd (with the mobile e2e's stand-in Claude Code on its PATH), conformance's stand-in agterm Mac on a second port, on a third one host that runs both, on a fourth a Mac whose agterm is not in Live sessions mode, and beside them a machine that pairs phones by a code (scripts/lib/pairing_desk.py) (Linux); `e2e-look light|dark|none` in a session's shell gives the machine a look to send (scripts/lib/look_relay.py); it puts the phone AVD in a phone's shape first (no hardware keyboard, the display's own density)
 ```
 
 `build-android.sh` builds `libngterm_mobile.so` for arm64-v8a and x86_64 through cargo-ndk, generates the Kotlin
-bindings from it and runs Gradle; everything it generates stays under `mobile/android/core/build/`. The debug APK is
+bindings from it (corrected so that half of a surrogate pair goes to the core as U+FFFD, where UniFFI's own converter
+throws) and runs Gradle; everything it generates stays under `mobile/android/core/build/`. The debug APK is
 `mobile/android/app/build/outputs/apk/github/debug/app-github-debug.apk`.
 
 The app comes in two distributions (product flavors): `github`, the APK GitHub releases carry and the one every debug
@@ -2005,6 +2022,9 @@ as before, with no error. A Windows origin can't be reached at all yet, as above
 26 and later) over the same Rust core, which Swift reaches through UniFFI. It does what the Android app does (see
 [Android](#android) for the machines, the key and what isn't in v1), with these differences:
 
+- Add machine scans a [pairing code](#phones) with VisionKit's scanner, or takes it from the clipboard
+  (`Pairing/` in its features package). A simulator has no camera, so there the page has no Scan; the UI tests pair on
+  the fake core (`FakePairingWorld`).
 - Its [agent chat view](#agent-chat-view) is the same, in the session's toolbar (Show terminal / Show chat) and its More
   menu (Chat view); the paperclip offers the photo picker and the document picker, and a hardware keyboard sends with
   ⌘Return.

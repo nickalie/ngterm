@@ -3,7 +3,8 @@ import NgtermTerminal
 import SwiftUI
 
 /// An attached session, live (mobile/android's `SessionScreen`): its toolbar (name, state and context, the pane
-/// switcher, More: Detach, Duplicate session, Open in New Window, End session), the origin's HUD, and its panes.
+/// switcher, More: Compose text, Detach, Duplicate session, Open in New Window, End session), the origin's HUD, and its
+/// panes.
 ///
 /// Its Duplicate opens the copy in control through ``SessionActions/open``: in its place in the main window, in a
 /// window of its own from a session's window.
@@ -11,7 +12,8 @@ import SwiftUI
 /// width shows the origin's split, or the selected pane alone once a pane tab asked for it (``PaneAlone``). One
 /// keyboard serves every pane, and its chords move between the panes and the sessions. The selected pane is the only
 /// one anything typed reaches: a tab, a swipe, a chord and a touch on a pane select it, and the keyboard's focus
-/// follows the selection (``TerminalKeyboard/handOver()``).
+/// follows the selection (``TerminalKeyboard/handOver()``). The panes take the look of the session's machine when it
+/// sends one; everything around them keeps the app's.
 internal struct SessionLiveView: View {
     // whether the pane moves and the session moves have somewhere to go (each goes both ways or neither)
     private struct Moves: Equatable {
@@ -52,7 +54,7 @@ internal struct SessionLiveView: View {
                 )
             }
         }
-        .background(Color(uiColor: look.palette.background.uiColor))
+        .background(look.surround)
         .navigationTitle(session.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -116,6 +118,7 @@ internal struct SessionLiveView: View {
             SessionMenu(
                 name: session.name,
                 items: model.menu(hasWindows: actions.openInNewWindow != nil),
+                onCompose: model.compose,
                 onDetach: model.detach,
                 canDuplicate: model.canDuplicate,
                 onDuplicate: duplicate,

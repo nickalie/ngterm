@@ -20,6 +20,7 @@ import com.nickalie.ngterm.android.data.NotificationPrefs
 import com.nickalie.ngterm.android.data.OpenRequests
 import com.nickalie.ngterm.android.data.PassphraseRule
 import com.nickalie.ngterm.android.data.Picks
+import com.nickalie.ngterm.android.data.Questions
 import com.nickalie.ngterm.android.data.SessionChatViews
 import com.nickalie.ngterm.android.data.SessionList
 import com.nickalie.ngterm.android.data.SettingsStore
@@ -41,6 +42,7 @@ import com.nickalie.ngterm.core.ffi.ExportProtection
 import com.nickalie.ngterm.core.ffi.HostKeyStore
 import com.nickalie.ngterm.core.ffi.KeyException
 import com.nickalie.ngterm.core.ffi.KeyPair
+import com.nickalie.ngterm.core.ffi.PairingOffer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -269,6 +271,10 @@ class TestGraph(
             rankCommands(query, items)
         }
     val asks = Asks(scope, connections)
+
+    /** The device's clock, in epoch milliseconds: what a question's deadline and the recent sessions count by. */
+    var wallClock = 1_800_000_000_000L
+    val questions = Questions(scope, connections) { wallClock }
     val picks = Picks(scope, connections, ::rankPicks)
 
     // the notification permission counts as asked unless the test is about its question
@@ -288,10 +294,15 @@ class TestGraph(
             { status -> shownStatusWord(status, ApplicationProvider.getApplicationContext<Context>()::getString) },
             ::showSessions,
             ::keepSessionsCollapsed,
+            ::waitingOn,
+            { wallClock },
         )
 
     /** The diagnostic log, in memory: the app's own lines go to it too while this graph is the newest. */
     val logs = FakeAppLog().also { Diagnostics.log = it }
+
+    /** The texts that read as pairing codes, with what each offers. */
+    val codes: MutableMap<String, PairingOffer> = mutableMapOf()
     val graph =
         AppGraph(
             machines = MachineStore(testStore(dir, "machines")),
@@ -302,6 +313,7 @@ class TestGraph(
             panes = panes,
             chats = chats,
             asks = asks,
+            questions = questions,
             picks = picks,
             notificationPrefs = notificationPrefs,
             settings = settings,
@@ -310,6 +322,8 @@ class TestGraph(
             logs = logs,
             sessionList = sessionList,
             updates = updates,
+            readCode = codes::get,
+            phoneName = "Pixel-9",
         )
 
     /** Makes the app's first key, as the first run would. */

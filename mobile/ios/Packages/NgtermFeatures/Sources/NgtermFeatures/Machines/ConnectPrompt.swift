@@ -1,6 +1,6 @@
 import NgtermPlatform
 
-/// A question a machine's connect waits on, which the app asks in a sheet: a host key to trust, or a sign-in.
+/// A question a machine's login waits on, a connect's or a pairing's: a host key to trust, or a sign-in.
 public enum ConnectPrompt: Hashable, Sendable, Identifiable {
     /// `machine` offered `fingerprint` and has no pin: trust it or not.
     case hostKey(machine: StoredMachine, fingerprint: String)

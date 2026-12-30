@@ -77,6 +77,7 @@
   <string name="key_step_copy">Copy the public key below.</string>
   <string name="key_step_append">On each machine, add it as a line of ~/.ssh/authorized_keys for the user you sign in as.</string>
   <string name="key_step_add">Add the machine here.</string>
+  <string name="key_pair_note">A pairing code does all of this for you: choose Done, then Add machine, and scan it.</string>
   <string name="key_line_label">Public key</string>
   <string name="key_fingerprint">Fingerprint %1$s</string>
   <string name="key_command_label">Or run this on the machine</string>
@@ -105,6 +106,7 @@
   <string name="machines_failed_title">Your machines couldn\'t be read</string>
   <string name="machines_failed_body">The app\'s storage answered: %1$s. Try again; if it keeps failing, restart the app.</string>
   <string name="machines_offline">You\'re offline. Connected machines reconnect when the network is back.</string>
+  <string name="machines_waiting">Needs you</string>
   <string name="machines_removed">Removed %1$s</string>
   <string name="machine_connect">Connect</string>
   <string name="machine_disconnect">Disconnect</string>
@@ -132,6 +134,82 @@
     <item quantity="one">%1$d ended</item>
     <item quantity="other">%1$d ended</item>
   </plurals>
+
+  <!-- how far back a machine's list goes -->
+  <string name="recent_all">All sessions</string>
+  <string name="recent_5">Last 5 minutes</string>
+  <string name="recent_15">Last 15 minutes</string>
+  <string name="recent_60">Last hour</string>
+  <string name="recent_none_title">Nothing recent</string>
+  <string name="recent_none_body">No session is busy, waits for you or changed in this time: %1$s.</string>
+  <string name="recent_none_untimed">No session is busy or waits for you. This machine doesn\'t say when its sessions changed.</string>
+
+  <!-- what a session's program shows of its work, for TalkBack -->
+  <string name="progress">Working</string>
+  <string name="progress_percent">%1$d%% done</string>
+  <string name="progress_failed">Stopped with an error</string>
+  <string name="progress_paused">Paused</string>
+
+  <!-- text written for a terminal (ui/terminal/ComposeSheet.kt) -->
+  <string name="session_compose">Compose text</string>
+  <string name="compose_title">Text for %1$s</string>
+  <string name="compose_text">Your text</string>
+  <string name="compose_insert">Insert</string>
+  <string name="compose_other_pane">Written for another pane. Go back to that pane to insert it.</string>
+  <string name="compose_paused">Typing is paused on this pane. Your text stays here.</string>
+  <string name="compose_busy">The program doesn\'t read its input now. Try again.</string>
+
+  <!-- a question an agent holds for the user, answered from a list (ui/asks/QuestionSheet.kt) -->
+  <string name="session_question">Asks: %1$s</string>
+  <string name="question_from">From %1$s</string>
+  <string name="question_open_session">Open session</string>
+  <string name="question_sending">Sending your answer</string>
+  <string name="question_unanswered">The machine didn\'t answer. Check the connection and try again.</string>
+  <string name="question_failed">Your answer wasn\'t taken. %1$s Try again.</string>
+  <string name="question_minutes_left">Goes back to the terminal in %1$d min</string>
+  <string name="question_seconds_left">Goes back to the terminal in %1$d s</string>
+  <string name="question_accepted">The machine took your answer.</string>
+  <string name="question_over">This question no longer waits here. It was answered in the terminal, it went back there, or its time ran out.</string>
+  <string name="question_over_unconfirmed">This question no longer waits. The machine didn\'t confirm your answer, so open the session to see if it was taken.</string>
+
+  <!-- pairing with a machine by its code (ui/pairing) -->
+  <string name="pair_title">Add machine</string>
+  <string name="pair_body">On the machine, open ngterm\'s Settings, choose Phones, then Add Phone. Scan the code that it shows.</string>
+  <string name="pair_command_label">With no desktop app there, run</string>
+  <string name="pair_name">This device\'s name</string>
+  <string name="pair_name_hint">The machine lists it. No spaces or quotes.</string>
+  <string name="pair_name_missing">Enter a name for the machine\'s list.</string>
+  <string name="pair_scan">Scan the code</string>
+  <string name="pair_scan_body">Point the camera at the code on the machine\'s screen.</string>
+  <string name="pair_scan_picture">Camera picture</string>
+  <string name="pair_scan_stop">Stop scanning</string>
+  <string name="pair_paste">Paste the code</string>
+  <string name="pair_manual">Enter the details by hand</string>
+  <string name="pair_not_a_code">That is not an ngterm pairing code. Use the code from Add Phone on the machine.</string>
+  <string name="pair_camera_refused">ngterm may not use the camera. Allow it in the device\'s settings, or paste the code.</string>
+  <string name="pair_camera_settings">Open settings</string>
+  <string name="pair_camera_failed">The camera couldn\'t be opened. Paste the code instead.</string>
+  <string name="pair_with">Pairing with %1$s</string>
+  <string name="pair_step_connecting">Connecting</string>
+  <string name="pair_step_network">Waiting for a network that reaches the machine</string>
+  <string name="pair_step_host">Waiting for the machine</string>
+  <string name="pair_digits">Digits %1$s</string>
+  <string name="pair_compare">Check that %1$s shows the same digits, and confirm there.</string>
+  <string name="pair_open">Show its sessions</string>
+  <string name="pair_another">Use another code</string>
+  <string name="pair_done_title">Paired with %1$s</string>
+  <string name="pair_done_body">The machine accepts this device\'s key. To remove the device later, open Settings, then Phones, on the machine.</string>
+  <string name="pair_duplicate_title">You already have %1$s</string>
+  <string name="pair_duplicate_body">The code is for a machine in your list, so nothing changed.</string>
+  <string name="pair_failed_title">Not paired</string>
+  <string name="pair_refused_body">%1$s doesn\'t take this code. It was used, it expired or it was cancelled. Make a new one there.</string>
+  <string name="pair_not_confirmed_body">This device wasn\'t confirmed on %1$s. Make a new code there.</string>
+  <string name="pair_key_refused_body">%1$s took the code, but doesn\'t accept this device\'s key. Try again; if it keeps failing, check its ssh server.</string>
+  <string name="pair_foreign_key_body">%1$s offered a host key that the code doesn\'t name. Something else may have answered at its address, so ngterm stopped. Make a new code there on a network that you trust.</string>
+  <string name="pair_changed_key_body">%1$s offered a different host key from the one it offered before, so ngterm stopped. Make a new code there on a network that you trust.</string>
+  <string name="pair_not_trusted_body">You didn\'t trust the host key of %1$s, so nothing was added.</string>
+  <string name="pair_unreachable_body">%1$s couldn\'t be reached. %2$s Check that both are on the same network.</string>
+  <string name="pair_failed_body">The pairing stopped. %1$s</string>
 
   <!-- the machine form -->
   <string name="form_add_title">Add machine</string>
@@ -166,6 +244,7 @@
   <!-- the host key: first connect and a changed key -->
   <string name="hostkey_title">Trust %1$s?</string>
   <string name="hostkey_body">This is the first connection to %1$s. Compare its host key\'s fingerprint with the one the machine shows before you trust it.</string>
+  <string name="hostkey_listed">The pairing code names this key.</string>
   <string name="hostkey_fingerprint">Fingerprint</string>
   <string name="hostkey_check">On the machine, run</string>
   <string name="hostkey_trust">Trust and connect</string>
@@ -215,7 +294,7 @@
   <string name="machine_sessions_key_changed_title">%1$s\'s host key changed</string>
   <string name="machine_sessions_key_changed_body">Nothing connects to it until you review the change.</string>
   <string name="machine_sessions_failed_title">Can\'t list the sessions on %1$s</string>
-  <string name="machine_sessions_failed_banner">The list may be out of date: %1$s</string>
+  <string name="machine_sessions_failed_banner">The list may be out of date. %1$s</string>
   <string name="machine_sessions_missing_cli_title">ngtermctl isn\'t on %1$s</string>
   <string name="machine_sessions_missing_cli_body">Install ngterm there and make sure ngtermctl is on the PATH of ssh logins (~/.local/bin or /usr/local/bin). The README\'s “A server without a display” shows how.</string>
   <string name="machine_sessions_open_readme">Open the README</string>
@@ -232,7 +311,7 @@
   <string name="machine_sessions_page_url">Web page</string>
   <string name="machine_sessions_page_note">Open it in ngterm on a desktop</string>
   <string name="machine_sessions_catalog_connecting">Connecting to %1$s…</string>
-  <string name="machine_sessions_catalog_disconnected">Disconnected: %1$s. Retrying.</string>
+  <string name="machine_sessions_catalog_disconnected">Live updates stopped. %1$s Trying again.</string>
   <string name="rename_session_title">Rename %1$s</string>
   <string name="rename_session_name">Name</string>
   <string name="rename_session_save">Rename</string>
@@ -368,6 +447,8 @@
   <string name="settings_font_jetbrains_note">The face desktop ngterm and Ghostty draw with</string>
   <string name="settings_font_system">Device monospace</string>
   <string name="settings_font_system_note">Your device\'s own fixed-width font</string>
+  <string name="settings_host_look">Use the machine\'s colors and cursor</string>
+  <string name="settings_host_look_note">A session looks as it does on its machine. If the machine sends no colors, the terminal uses the colors you choose here.</string>
   <string name="settings_palette">Colors</string>
   <string name="settings_palette_theme">Match the theme</string>
   <string name="settings_palette_theme_note">Copper when dark, Drafting when light</string>
@@ -525,7 +606,7 @@
   <string name="chat_account_resets_spoken">%1$s, resets %2$s.</string>
   <string name="chat_older_loading">Loading earlier messages</string>
   <string name="chat_older_start">Start of the conversation</string>
-  <string name="chat_older_failed">Couldn\'t load earlier messages: %1$s</string>
+  <string name="chat_older_failed">Couldn\'t load earlier messages. %1$s</string>
   <string name="chat_new_conversation">New conversation</string>
   <string name="chat_you_said">You: %1$s</string>
   <plurals name="chat_images">
@@ -602,7 +683,7 @@
   <string name="chat_problem_unconfirmed">The keys went, but the pane didn\'t show what they should have done. Check the terminal.</string>
   <string name="chat_problem_not_reading">The program isn\'t reading its input. Nothing was sent; try again in a moment.</string>
   <string name="chat_problem_closed">This pane isn\'t on screen any more, so nothing was sent.</string>
-  <string name="chat_problem_refused">Not sent: %1$s</string>
+  <string name="chat_problem_refused">Not sent. %1$s</string>
   <string name="chat_prompt_hint">Prompt, or / for commands</string>
   <string name="chat_send">Send</string>
   <string name="chat_stop">Stop</string>
@@ -614,9 +695,9 @@
   <string name="chat_upload_saving">Saving %1$s</string>
   <string name="chat_upload_percent">%1$d%%</string>
   <string name="chat_upload_cancel">Cancel upload</string>
-  <string name="chat_upload_failed">Couldn\'t attach %1$s: %2$s</string>
-  <string name="chat_upload_too_large">it\'s over the 32 MB an upload takes</string>
-  <string name="chat_upload_unreadable">the phone couldn\'t read it</string>
+  <string name="chat_upload_failed">Couldn\'t attach %1$s. %2$s</string>
+  <string name="chat_upload_too_large">It\'s over the 32 MB an upload takes.</string>
+  <string name="chat_upload_unreadable">The phone couldn\'t read it.</string>
   <string name="chat_composer_held">Answer the card above first: a prompt now would go to its dialog.</string>
   <string name="chat_command_insert">Insert</string>
   <string name="chat_command_builtin">Built-in</string>

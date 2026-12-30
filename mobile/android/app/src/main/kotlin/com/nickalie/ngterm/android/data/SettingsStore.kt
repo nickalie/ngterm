@@ -43,6 +43,11 @@ data class AppSettings(
     val textSize: Int = DEFAULT_TEXT_SIZE,
     val font: FontChoice = FontChoice.JetBrainsMono,
     val palette: PaletteChoice = PaletteChoice.Theme,
+    /**
+     * Draws an attached session in the colors and the cursor of its machine, when the machine sends them. A stored
+     * [palette] of the user's own from before this setting starts it off.
+     */
+    val hostLook: Boolean = true,
     val theme: ThemeChoice = ThemeChoice.System,
     /** The wallpaper's colors for the chrome (Android 12 and later); the status colors and the terminal stay ours. */
     val wallpaperColors: Boolean = false,
@@ -56,6 +61,8 @@ data class AppSettings(
     val agentChat: Boolean = true,
     /** The seconds a connect may take, for every machine that sets none of its own ([ConnectTimeoutRange]). */
     val connectTimeout: Int = DEFAULT_CONNECT_TIMEOUT,
+    /** The name the machines this device pairs with list it under; empty is the device's own ([PhoneName]). */
+    val phoneName: String = "",
 )
 
 /**
@@ -75,12 +82,14 @@ class SettingsStore(
             prefs[TEXT_SIZE] = now.textSize.coerceIn(TerminalTextSizeRange)
             prefs[FONT] = now.font.name
             prefs[PALETTE] = now.palette.name
+            prefs[HOST_LOOK] = now.hostLook
             prefs[THEME] = now.theme.name
             prefs[WALLPAPER] = now.wallpaperColors
             prefs[EXTRA_KEYS] = now.extraKeys.name
             prefs[SCREEN_ON] = now.keepScreenOn
             prefs[AGENT_CHAT] = now.agentChat
             prefs[CONNECT_TIMEOUT] = now.connectTimeout.coerceIn(ConnectTimeoutRange)
+            prefs[PHONE_NAME] = now.phoneName
         }
     }
 
@@ -88,25 +97,30 @@ class SettingsStore(
         val TEXT_SIZE = intPreferencesKey("text_size")
         val FONT = stringPreferencesKey("font")
         val PALETTE = stringPreferencesKey("palette")
+        val HOST_LOOK = booleanPreferencesKey("host_look")
         val THEME = stringPreferencesKey("theme")
         val WALLPAPER = booleanPreferencesKey("wallpaper_colors")
         val EXTRA_KEYS = stringPreferencesKey("extra_keys")
         val SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val AGENT_CHAT = booleanPreferencesKey("agent_chat")
         val CONNECT_TIMEOUT = intPreferencesKey("connect_timeout")
+        val PHONE_NAME = stringPreferencesKey("phone_name")
 
         fun decode(prefs: Preferences): AppSettings {
             val defaults = AppSettings()
+            val palette = prefs[PALETTE].toEnum(defaults.palette)
             return AppSettings(
                 textSize = prefs[TEXT_SIZE]?.coerceIn(TerminalTextSizeRange) ?: defaults.textSize,
                 font = prefs[FONT].toEnum(defaults.font),
-                palette = prefs[PALETTE].toEnum(defaults.palette),
+                palette = palette,
+                hostLook = prefs[HOST_LOOK] ?: (palette == PaletteChoice.Theme),
                 theme = prefs[THEME].toEnum(defaults.theme),
                 wallpaperColors = prefs[WALLPAPER] ?: defaults.wallpaperColors,
                 extraKeys = prefs[EXTRA_KEYS].toEnum(defaults.extraKeys),
                 keepScreenOn = prefs[SCREEN_ON] ?: defaults.keepScreenOn,
                 agentChat = prefs[AGENT_CHAT] ?: defaults.agentChat,
                 connectTimeout = prefs[CONNECT_TIMEOUT]?.coerceIn(ConnectTimeoutRange) ?: defaults.connectTimeout,
+                phoneName = prefs[PHONE_NAME] ?: defaults.phoneName,
             )
         }
 

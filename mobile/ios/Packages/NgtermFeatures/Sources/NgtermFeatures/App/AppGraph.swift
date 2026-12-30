@@ -7,7 +7,8 @@ import Observation
 /// What the app's screens work with, made once per process: the machines, the settings, the keys, the pinned host
 /// keys, the connections over the mobile core, the session create under way, the attached sessions' live state, their
 /// shown panes and the agents' chats, the programs' clipboard reads, the asks and the notifications, the status
-/// baseline and the background refresh, whether the device is online, and the sessions collapsed on the session lists.
+/// baseline and the background refresh, whether the device is online, and the sessions collapsed on the session lists
+/// with how far back those go, and the text written for the terminals.
 ///
 /// The app makes it over the linked core, the Keychain, Application Support and the system's notifications, or over
 /// the fake core and memory for its UI tests; the tests make one over fakes. ``start()`` starts what runs on its own.
@@ -35,10 +36,18 @@ public final class AppGraph {
     public let panes: SessionPanes
     /// Which panes running an agent show as a chat, and their chats.
     public let chats: PaneChats
-    /// Keeps the screen awake while a session shows, when Settings asks for it.
-    public let screenAwake = ScreenAwake()
+    /// Keeps the screen awake while a session shows, when Settings asks for it, and while a pairing's digits show.
+    public let screenAwake: ScreenAwake
     /// What exporting a key needs of the platform.
     public let exports: KeyExportServices
+    /// What pairing with a machine needs beside the core.
+    public let pairing: PairingServices
+    /// The text written for the terminals' panes and not sent yet.
+    public let drafts = ComposeDrafts()
+    /// Where the user's answers to the held questions stand.
+    public let answers = QuestionAnswers()
+    /// How far back the machines' session lists go.
+    public let recents = RecentSessions()
     /// The device's clipboard, which programs write and read.
     public let clipboard: any TerminalClipboard
     /// The programs' clipboard reads waiting for the user.
@@ -75,6 +84,9 @@ public final class AppGraph {
     private let clipboardTrust: ClipboardTrustStore
     private let sessionChatViews: SessionChatViewsStore
     private var followingTimeout: Task<Void, Never>?
+    private var followingLook: Task<Void, Never>?
+    private let lockedKeys: LockedKeys?
+    private var isSuspended = false
 
     /// The graph over its parts: `core` connects, `stores` keep the small state, and `notices` (the system's unless a
     /// test gives its own) takes the notifications; `pathSource` (the system's unless a test gives its own) tells the
@@ -82,7 +94,9 @@ public final class AppGraph {
     /// runs on a core `refreshCore` makes (none: it refreshes nothing); a key is exported through `exports` (the
     /// system's unless a test gives its own); a reconnect counts down by `clock`; and the app's own lines go to the
     /// diagnostic `log` (none: nowhere), whose shared files are written under `logExports`; the sessions' keyboards
-    /// follow the hardware keyboard `hardwareKeyboard` makes (the system's unless a test gives its own).
+    /// follow the hardware keyboard `hardwareKeyboard` makes (the system's unless a test gives its own); `core` reads
+    /// its keys through `lockedKeys`, if it does; and `screenAwake` keeps the screen on (the system's idle timer unless
+    /// a test gives its own).
     @preconcurrency
     public init(
         machines: MachineStore,
@@ -96,11 +110,16 @@ public final class AppGraph {
         clipboard: (any TerminalClipboard)? = nil,
         refreshCore: (@MainActor () throws -> any MobileCoreClient)? = nil,
         exports: KeyExportServices? = nil,
+        pairing: PairingServices? = nil,
         clock: @escaping @Sendable () -> Date = { Date() },
         log: (any AppLogProtocol)? = nil,
         logExports: URL = FileManager.default.temporaryDirectory.appending(path: "logs-export"),
-        hardwareKeyboard: @escaping @MainActor () -> HardwareKeyboard = { HardwareKeyboard() }
+        hardwareKeyboard: @escaping @MainActor () -> HardwareKeyboard = { HardwareKeyboard() },
+        lockedKeys: LockedKeys? = nil,
+        screenAwake: ScreenAwake? = nil
     ) {
+        self.lockedKeys = lockedKeys
+        self.screenAwake = screenAwake ?? ScreenAwake()
         self.hardwareKeyboard = hardwareKeyboard
         let lines = Diagnostics(log: log)
         diagnostics = lines
@@ -110,6 +129,7 @@ public final class AppGraph {
         self.keys = keys
         self.pins = pins
         self.exports = exports ?? KeyExportServices()
+        self.pairing = pairing ?? PairingServices()
         // a key an earlier run staged for the file screen stays there if that run ended before the screen did
         self.exports.files.discardAll()
         let made = Connections(core: core, clock: clock)
@@ -173,6 +193,7 @@ public final class AppGraph {
             lines.info(.app, isOnline ? "network online" : "network offline")
         }
         followConnectTimeout()
+        followHostLook()
     }
 
     /// Reads again every file of the user's that the process couldn't read as it started.
@@ -205,6 +226,7 @@ public final class AppGraph {
         isStarted = true
         readUnreadStores()
         network.start()
+        connections.showWindows()
         for machine in machines.machines {
             connections.connect(machine.core)
         }
@@ -218,6 +240,7 @@ public final class AppGraph {
         asks.takeBack()
         picks.takeBack()
         connections.suspend()
+        isSuspended = true
     }
 
     /// The app is back: asks and picks open again, and the core connects again what ``suspend()`` closed (its
@@ -226,6 +249,16 @@ public final class AppGraph {
         asks.resume()
         picks.resume()
         connections.resume()
+        isSuspended = false
+        retryLockedKeys()
+    }
+
+    /// The app came to the front: the machines whose connect failed on a key the device would not open connect again,
+    /// as the device is unlocked by then.
+    internal func retryLockedKeys() {
+        if !isSuspended, let lockedKeys {
+            connections.retryKeys(lockedKeys.take())
+        }
     }
 
     // hands the core Settings' connect timeout now and after each change of the settings
@@ -242,7 +275,22 @@ public final class AppGraph {
         }
     }
 
+    // tells the core now and after each change of the settings whether the sessions take their machines' looks
+    private func followHostLook() {
+        connections.useHostLook(settings.settings.hostLook)
+        followingLook = Task { [weak self] in
+            let uses = Observations { @MainActor [weak self] in self?.settings.settings.hostLook }
+            for await now in uses {
+                guard let self, let now else {
+                    return
+                }
+                connections.useHostLook(now)
+            }
+        }
+    }
+
     isolated deinit {
         followingTimeout?.cancel()
+        followingLook?.cancel()
     }
 }

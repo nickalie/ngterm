@@ -132,7 +132,7 @@ class ComposerScreenTest {
         state.value = state.value.copy(upload = ChatUpload.Failed("shot.png", UploadProblem.TooLarge))
         compose.waitForIdle()
         compose
-            .onNodeWithText("Couldn't attach shot.png: it's over the 32 MB an upload takes")
+            .onNodeWithText("Couldn't attach shot.png. It's over the 32 MB an upload takes.")
             .assertIsDisplayed()
         compose.onNodeWithContentDescription("Attach a file").assertIsEnabled()
         compose.onNodeWithContentDescription("Dismiss").performClick()

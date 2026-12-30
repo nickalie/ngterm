@@ -44,6 +44,13 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
     public let isCollapsed: Bool
     /// Whether its row offers to hide or show its companions.
     public let isCollapsible: Bool
+    /// What its program shows of its work, while the session is attached.
+    public let progress: RemoteProgress?
+
+    /// The title of the question it holds for the user: a tap opens the question, not the session.
+    public var question: String? {
+        session.question?.ask.title
+    }
 
     /// Whether a tap attaches and opens it: a page row has no terminal, and a session that ended has nothing to show
     /// unless its server scratch still runs.
@@ -89,7 +96,8 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
 
     /// `session` as a companion of `companionOf` (or not), attached or not, being ended or duplicated or not, whether
     /// it `canDuplicate`, its app when its machine's own is another (`peer`), the machine it is on (`host`), and its
-    /// `companions`, hidden or not (`isCollapsed`), behind a control or not (`isCollapsible`).
+    /// `companions`, hidden or not (`isCollapsed`), behind a control or not (`isCollapsible`), and its program's
+    /// `progress`.
     public init(
         session: RemoteSession,
         companionOf: String?,
@@ -101,7 +109,8 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
         host: String = "",
         companions: Int = 0,
         isCollapsed: Bool = false,
-        isCollapsible: Bool = false
+        isCollapsible: Bool = false,
+        progress: RemoteProgress? = nil
     ) {
         self.session = session
         self.companionOf = companionOf
@@ -114,6 +123,7 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
         self.companions = companions
         self.isCollapsed = isCollapsed
         self.isCollapsible = isCollapsible
+        self.progress = progress
     }
 
     // a page row has no terminal, and a session that ended shows only its server scratch, while that runs

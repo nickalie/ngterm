@@ -20,7 +20,7 @@ internal struct FakePaneTests {
         #expect(pane.id() == "P1")
     }
 
-    @Test("a resize, new colors and a selection change wake the view, and are kept")
+    @Test("a resize, new colors, a new cursor and a selection change wake the view, and are kept")
     internal func changesWakeTheView() throws {
         let woken = Counter()
         let pane = FakePane { _ in Data() }
@@ -30,12 +30,15 @@ internal struct FakePaneTests {
         pane.resize(size: size)
         #expect(pane.size() == size)
         let colors = PaneColors(foreground: 0xFF_FFFFFF, background: 0xFF_000000, cursor: nil, palette: [])
-        pane.setColors(colors: colors)
+        pane.setColors(colors: colors, scheme: .dark)
         #expect(pane.colors == [colors])
+        #expect(pane.colorSchemes == [.dark])
+        pane.setCursor(style: "bar", blink: nil)
+        #expect(pane.cursors == [FakePaneCursor(style: "bar", blinks: true)])
         try pane.select(start: Self.point, end: Self.point, rectangle: false)
         #expect(try pane.selectWord(at: Self.point))
         try pane.clearSelection()
-        #expect(woken.count == 5)
+        #expect(woken.count == 6)
         #expect(
             pane.inputs == [
                 .select(start: Self.point, end: Self.point, rectangle: false),
@@ -45,11 +48,9 @@ internal struct FakePaneTests {
         )
     }
 
-    @Test("the appearances it is given are kept, and a cell's session link names the session it holds")
-    internal func appearanceAndLinks() throws {
+    @Test("a cell's session link names the session it holds")
+    internal func links() throws {
         let pane = FakePane()
-        pane.setColorScheme(scheme: .dark)
-        #expect(pane.colorSchemes == [.dark])
         #expect(throws: PaneInputError.Closed) {
             try pane.sessionLink(at: Self.point)
         }

@@ -16,9 +16,10 @@ use super::{
 use crate::api::{EventSink, MachineState, MobileEvent};
 use crate::chat::{ChatBody, ChatEvent, ChatState};
 use crate::note;
+use crate::pairing::PairingStep;
 use crate::pane::{ClipboardPart, PaneClipboard, PaneEnd, PaneRef, PaneRole};
 use crate::presentation::{
-    PresentationRole, RemoteAsk, RemoteLayout, RemoteNotice, RemotePick, RemotePickItem, StreamState,
+    HostLook, PresentationRole, RemoteAsk, RemoteLayout, RemoteNotice, RemotePick, RemotePickItem, StreamState,
 };
 use crate::sessions::RemoteSession;
 
@@ -393,6 +394,12 @@ fn session(private: &str) -> RemoteSession {
         page: Some(private.to_owned()),
         scratch: None,
         workspace_root: false,
+        window_id: None,
+        status_blink: None,
+        status_since_ms: None,
+        status_timed: None,
+        question: None,
+        stale: false,
     }
 }
 
@@ -432,7 +439,43 @@ fn private_events() -> Vec<MobileEvent> {
     events.extend(session_events());
     events.extend(pane_events());
     events.extend(pane_state_events());
+    events.extend(phone_events());
     events
+}
+
+fn phone_events() -> Vec<MobileEvent> {
+    vec![
+        MobileEvent::Pairing {
+            machine_id: machine_id(),
+            step: PairingStep::Confirming { digits: private() },
+        },
+        MobileEvent::PaneProgress {
+            machine_id: machine_id(),
+            session_id: session_id(),
+            pane_id: "P1".to_owned(),
+            progress: None,
+        },
+        MobileEvent::SessionLook {
+            machine_id: machine_id(),
+            session_id: session_id(),
+            look: Some(HostLook {
+                foreground: None,
+                background: None,
+                cursor: None,
+                palette: Vec::new(),
+                cursor_style: Some(private()),
+                cursor_blink: None,
+            }),
+        },
+        MobileEvent::QuestionPresence {
+            pane: PaneRef {
+                machine_id: machine_id(),
+                session_id: session_id(),
+                pane_id: "P1".to_owned(),
+            },
+            kept: true,
+        },
+    ]
 }
 
 fn machine_events() -> Vec<MobileEvent> {
@@ -695,13 +738,16 @@ fn every_event_reaches_the_app_and_the_log_keeps_its_kind_without_its_payload() 
         "I pane: clipboard read asked granted=true pane=P1",
         "I pane: clipboard read dismissed pane=P1",
         "I chat: chat state state=reconnecting session=S1 pane=P1",
+        "I link: pairing step machine=m1 step=confirming",
+        "I stream: session look shared=true session=S1",
+        "I pane: question presence kept=true session=S1 pane=P1",
     ] {
         assert!(text.contains(wanted), "no line {wanted:?} in:\n{text}");
     }
     assert_eq!(
         lines(&text).len(),
-        28,
-        "a title, a name and a context write nothing:\n{text}"
+        31,
+        "a title, a name, a context and a progress write nothing:\n{text}"
     );
     captured.assert_clean();
 }

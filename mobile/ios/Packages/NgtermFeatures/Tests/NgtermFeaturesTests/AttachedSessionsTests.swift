@@ -92,6 +92,7 @@ internal struct AttachedSessionsTests {
         var listed = fakeSession(id: "s1", name: "api")
         listed.status = "blocked"
         listed.statusColor = "#d08770"
+        listed.statusBlink = true
         listed.context = "Fix the parser"
         try world.test.seed(TestGraph.machine(keyId: "k1"))
         world.core.sessions["m1"] = [listed]
@@ -99,7 +100,7 @@ internal struct AttachedSessionsTests {
         await world.test.settled()
         try await world.test.connections.attach(machineId: "m1", sessionId: "s1")
         var session = try #require(attached.session(SessionWorld.key))
-        #expect(session.status == AgentStatus(text: "blocked", color: "#d08770"))
+        #expect(session.status == AgentStatus(text: "blocked", color: "#d08770", blinks: true))
         #expect(session.context == "Fix the parser")
 
         await world.emit(

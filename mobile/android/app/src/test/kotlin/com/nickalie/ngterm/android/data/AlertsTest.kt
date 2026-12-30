@@ -253,7 +253,7 @@ class AlertsTest {
                     .kind,
             )
             assertEquals(
-                LostReason.Unreachable("refused"),
+                LostReason.Unreachable("Refused."),
                 sink.posted
                     .filterIsInstance<Alert.Lost>()
                     .single()
@@ -453,7 +453,7 @@ class AlertsTest {
             assertTrue(lostTag("m1") in sink.cancelled)
             core.emit(MobileEvent.MachineState("m1", MachineState.Unreachable("connection refused")))
             assertEquals(
-                Alert.Lost("m1", "build-01", LostReason.Unreachable("connection refused")),
+                Alert.Lost("m1", "build-01", LostReason.Unreachable("Connection refused.")),
                 sink.posted.last(),
             )
             // a machine with nothing attached is lost quietly

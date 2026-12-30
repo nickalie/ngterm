@@ -662,6 +662,71 @@ mod tests {
         assert!(placements.iter().any(|p| p.image_id == 1 && p.placement_id == 2));
     }
 
+    /// The cursor, and whether it blinks, that a viewer with a steady bar of its own draws at the attach to a session
+    /// that crossed as `encoding` after its program wrote `written`, from a server older than the mark if `old`.
+    fn viewers_cursor_after_crossing(encoding: VtEncoding, old: bool, written: &[u8]) -> (vt::CursorStyle, bool) {
+        use crate::protocol::ReplyMetadata;
+        let size = GridSize { cols: 80, rows: 24 };
+        let (core, _creator) = super::super::tests::core(ReplyMetadata::default());
+        let mut state = core.lock();
+        if old {
+            state.terminal = vt::Terminal::new(size.cols, size.rows).unwrap();
+        }
+        state.terminal.vt_write(written);
+        let bytes = match encoding {
+            VtEncoding::Binary => state.terminal.encode_snapshot().unwrap(),
+            VtEncoding::Formatter => snapshot::capture(&mut state.terminal, snapshot::Kind::Attach).unwrap(),
+        };
+        let manifest = PaneState {
+            clipboard_alias_key: None,
+            name: "cursor".to_owned(),
+            pid: 0,
+            created_at: 0,
+            tracked_env: Vec::new(),
+            term: None,
+            size,
+            offset: 0,
+            revision: 0,
+            vt: encoding,
+            vt_len: bytes.len() as u64,
+            replies_len: 0,
+        };
+        let limits = Limits::default();
+        let mut imported =
+            imported_terminal(&manifest, &bytes, size, limits, &core.outlet, &mut state.replies).unwrap();
+        let mut viewer = vt::Terminal::new(size.cols, size.rows).unwrap();
+        viewer.set_default_cursor(vt::CursorStyle::Bar, false).unwrap();
+        viewer.vt_write(&snapshot::capture(&mut imported, snapshot::Kind::Attach).unwrap());
+        let mut drawn = vt::RenderState::new().unwrap();
+        drawn.update(&mut viewer).unwrap();
+        (drawn.cursor().unwrap().style, viewer.mode(snapshot::CURSOR_BLINKING))
+    }
+
+    #[test]
+    fn a_session_crosses_with_the_cursor_a_program_chose_and_with_none() {
+        use vt::CursorStyle::{Bar, Block, Underline};
+        for (encoding, old) in [
+            (VtEncoding::Binary, false),
+            (VtEncoding::Formatter, false),
+            (VtEncoding::Binary, true),
+        ] {
+            for (written, drawn) in [
+                ("$ ", (Bar, false)),
+                ("\x1b[?12h$ ", (Bar, true)),
+                ("\x1b[4 q$ ", (Underline, false)),
+                ("\x1b[2 q$ ", (Block, false)),
+                ("\x1b[?1049h", (Bar, false)),
+            ] {
+                let crossed = viewers_cursor_after_crossing(encoding, old, written.as_bytes());
+                assert_eq!(crossed, drawn, "{encoding:?}, old: {old}, {written:?}");
+            }
+            if !old {
+                let left_behind = b"$ \x1b[?1049h\x1b[4 q\x1b[?1049l";
+                assert_eq!(viewers_cursor_after_crossing(encoding, old, left_behind).0, Bar);
+            }
+        }
+    }
+
     /// A shell that runs each line it reads (as the integration tests' `support::shell`).
     fn shell() -> SessionSpec {
         let argv: &[&str] = if cfg!(windows) {

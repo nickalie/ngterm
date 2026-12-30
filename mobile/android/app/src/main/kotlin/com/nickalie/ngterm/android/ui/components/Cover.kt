@@ -180,5 +180,5 @@ internal suspend fun PointerInputScope.swallowEveryPointer(onTap: (() -> Unit)? 
 }
 
 // opaque enough that the cover's text reads over any pane, clear enough that the pane's layout shows through
-private const val VEIL_ALPHA = 0.9f
+internal const val VEIL_ALPHA = 0.9f
 private const val BODY_WIDTH = 360

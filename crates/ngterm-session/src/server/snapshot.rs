@@ -23,7 +23,8 @@
 //! 2. on the alternate screen, the primary screen the program returns to: its scrollback and rows (as items 4 and 5),
 //!    its cursor with what that holds, and the switch to the alternate screen. Synchronized output (DECSET 2026) is on
 //!    from here to the end of item 6, so a client's terminal that knows it does not paint the primary screen;
-//! 3. the program's colours (OSC 4 for the palette, OSC 10, 11, 12), where they differ from the terminal's defaults;
+//! 3. the program's colours (OSC 4 for the palette, OSC 10, 11, 12), where they differ from the terminal's defaults,
+//!    and the cursor it chose (DECSCUSR), so the client's own default cursor does not take its place;
 //! 4. the scrollback, when there is any: its cells in VT, styles included, with no terminal state around them, then
 //!    the pen reset and a line feed for each of its rows still on the client's screen and each visible row, so every
 //!    scrollback row scrolls into the client's scrollback and the visible rows start from a blank, homed screen (zmx's
@@ -56,8 +57,8 @@
 //! can be taken now, and the pane waits for one within a deadline.
 
 use ngterm_ghostty_vt::{
-    Continuation, Format, FormatExtras, FormatOptions, Mode, Point, PointTag, Region, Rgb, ScrollbackLimits,
-    SnapshotOptions, Terminal,
+    Continuation, CursorStyle, Format, FormatExtras, FormatOptions, Mode, Point, PointTag, Region, RenderState, Rgb,
+    ScrollbackLimits, SnapshotOptions, Terminal,
 };
 
 /// The longest unfinished sequence the session's terminal keeps for a snapshot: the largest default buffer of the
@@ -114,7 +115,8 @@ pub fn cut_available(terminal: &Terminal) -> bool {
         || matches!(terminal.continuation(), Ok(Continuation::Bytes(_)))
 }
 
-/// The snapshot of `terminal` (module docs) of the `kind` given. The terminal is left as it was.
+/// The snapshot of `terminal` (module docs), whose default cursor is [`UNCHOSEN_CURSOR`], of the `kind` given. The
+/// terminal is left as it was.
 ///
 /// # Errors
 ///
@@ -137,6 +139,14 @@ pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotE
         primary_screen(terminal, mode, &mut out)?;
     }
     color_overrides(terminal, &mut out);
+    // ahead of the modes in item 5, which carry a blink a program turned on alone; one turned off alone is lost, as
+    // steady is the default of the session's terminal
+    match chosen_cursor(terminal)? {
+        Some(chosen) => out.extend_from_slice(&chosen),
+        // the switch to the alternate screen brought the primary screen's along
+        None if switch.is_some() => out.extend_from_slice(b"\x1b[0 q"),
+        None => {}
+    }
     with_mode(terminal, Mode::SYNC_OUTPUT, false, |terminal| match switch {
         Some(mode) => with_mode(terminal, Mode::dec(mode), false, |terminal| visible(terminal, &mut out)),
         None => scrollback(terminal, &mut out).and_then(|()| visible(terminal, &mut out)),
@@ -214,6 +224,7 @@ fn primary_screen(terminal: &Terminal, mode: u16, out: &mut Vec<u8>) -> Result<(
         let (column, row) = primary.cursor();
         out.extend_from_slice(format!("\x1b[?6h\x1b[{};{}H", row + 1, column + 1).as_bytes());
     }
+    out.extend_from_slice(&chosen_cursor(&mut primary)?.unwrap_or_default());
     out.extend_from_slice(format!("\x1b7\x1b[?{mode}h").as_bytes());
     out.extend_from_slice(FRESH_PEN);
     if designates_charsets(&mut primary)? {
@@ -266,6 +277,38 @@ fn with_mode<T>(
     let result = read(terminal);
     set_mode(terminal, mode, own)?;
     result
+}
+
+/// The mode the cursor blinks by, which DECSCUSR sets too.
+pub const CURSOR_BLINKING: Mode = Mode::dec(12);
+
+/// The default cursor of a session's terminal, steady: no program can choose this style, so a screen whose cursor has it
+/// has no choice of a program, and each viewer shows its own there. The library keeps the style for each screen, but
+/// whether it is a choice for the whole terminal alone.
+pub const UNCHOSEN_CURSOR: CursorStyle = CursorStyle::BlockHollow;
+
+/// The style of `terminal`'s cursor on the screen it shows.
+fn cursor_style(terminal: &mut Terminal) -> Result<CursorStyle, SnapshotError> {
+    let failed = |err: ngterm_ghostty_vt::Error| SnapshotError::Format(err.to_string());
+    let mut state = RenderState::new().map_err(failed)?;
+    state.update(terminal).map_err(failed)?;
+    Ok(state.cursor().unwrap_or_default().style)
+}
+
+/// What chooses the cursor a program chose on the screen `terminal` shows, if one did.
+fn chosen_cursor(terminal: &mut Terminal) -> Result<Option<Vec<u8>>, SnapshotError> {
+    let style = cursor_style(terminal)?;
+    Ok((style != UNCHOSEN_CURSOR).then(|| decscusr(style, terminal.mode(CURSOR_BLINKING))))
+}
+
+/// The DECSCUSR that chooses `style`, blinking or steady.
+fn decscusr(style: CursorStyle, blinking: bool) -> Vec<u8> {
+    let steady = match style {
+        CursorStyle::Block | CursorStyle::BlockHollow => 2,
+        CursorStyle::Underline => 4,
+        CursorStyle::Bar => 6,
+    };
+    format!("\x1b[{} q", steady - u8::from(blinking)).into_bytes()
 }
 
 /// The palette entries (OSC 4) and the foreground, background and cursor colours (OSC 10, 11, 12) the program set,
@@ -408,6 +451,7 @@ mod tests {
     fn tracked() -> Terminal {
         let mut terminal = Terminal::new(COLS, ROWS).unwrap();
         terminal.set_continuation_limit(CONTINUATION_LIMIT).unwrap();
+        terminal.set_default_cursor(UNCHOSEN_CURSOR, false).unwrap();
         terminal
     }
 
@@ -1164,6 +1208,107 @@ mod tests {
             "{text:?}"
         );
         assert_eq!(full(&mut client(&snapshot(&mut session))), full(&mut session));
+    }
+
+    /// The style and the blink the cursor of `terminal` is drawn with.
+    fn drawn_cursor(terminal: &mut Terminal) -> (CursorStyle, bool) {
+        (cursor_style(terminal).unwrap(), terminal.mode(CURSOR_BLINKING))
+    }
+
+    /// A client whose own default cursor is a blinking underline, sent `before`, then a snapshot of `session`.
+    fn themed_client(session: &mut Terminal, kind: Kind, before: &[u8]) -> Terminal {
+        let mut client = Terminal::new(COLS, ROWS).unwrap();
+        client.set_default_cursor(CursorStyle::Underline, true).unwrap();
+        client.vt_write(before);
+        client.vt_write(&capture(session, kind).unwrap());
+        client
+    }
+
+    #[test]
+    fn a_programs_cursor_wins_over_the_clients_default_and_no_choice_leaves_it() {
+        let own = (CursorStyle::Underline, true);
+        for (chosen, drawn) in [
+            (b"".as_slice(), own),
+            (b"\x1b[1 q", (CursorStyle::Block, true)),
+            (b"\x1b[2 q", (CursorStyle::Block, false)),
+            (b"\x1b[4 q", (CursorStyle::Underline, false)),
+            (b"\x1b[5 q", (CursorStyle::Bar, true)),
+            (b"\x1b[6 q", (CursorStyle::Bar, false)),
+            (b"\x1b[6 q\x1b[?12h", (CursorStyle::Bar, true)),
+            (b"\x1b[6 q\x1b[0 q", own),
+        ] {
+            for (kind, before) in [(Kind::Attach, b"".as_slice()), (Kind::Resync, b"\x1b[3 q")] {
+                let mut session = tracked();
+                session.vt_write(b"$ ");
+                session.vt_write(chosen);
+                let shown = drawn_cursor(&mut session);
+                let mut client = themed_client(&mut session, kind, before);
+                assert_eq!(drawn_cursor(&mut client), drawn, "{kind:?} {chosen:?}");
+                assert_eq!(drawn_cursor(&mut session), shown, "the session's own stays: {chosen:?}");
+                client.vt_write(b"\x1b[0 q");
+                assert_eq!(drawn_cursor(&mut client), own, "a reset goes back to the client's");
+            }
+        }
+    }
+
+    #[test]
+    fn a_blink_a_program_set_alone_comes_along_and_stays_in_the_session() {
+        let mut session = tracked();
+        session.vt_write(b"\x1b[?12h");
+        let bytes = snapshot(&mut session);
+        assert_eq!(drawn_cursor(&mut session), (UNCHOSEN_CURSOR, true));
+        let mut client = Terminal::new(COLS, ROWS).unwrap();
+        client.set_default_cursor(CursorStyle::Underline, false).unwrap();
+        client.vt_write(&bytes);
+        assert_eq!(drawn_cursor(&mut client), (CursorStyle::Underline, true));
+    }
+
+    #[test]
+    fn each_screen_keeps_the_cursor_chosen_on_it() {
+        let own = (CursorStyle::Underline, true);
+        for (written, alternate, primary) in [
+            (
+                b"\x1b[6 q\x1b[?1049h\x1b[2 q".as_slice(),
+                (CursorStyle::Block, false),
+                CursorStyle::Bar,
+            ),
+            (b"\x1b[6 q\x1b[?1049h\x1b[0 q", own, CursorStyle::Bar),
+            (
+                b"\x1b[2 q\x1b[?1049h\x1b[6 q",
+                (CursorStyle::Bar, false),
+                CursorStyle::Block,
+            ),
+            (b"\x1b[2 q\x1b[?1049h\x1b[0 q", own, CursorStyle::Block),
+            (b"\x1b[?1049h\x1b[6 q", (CursorStyle::Bar, false), own.0),
+            (b"\x1b[?1049h\x1b[2 q", (CursorStyle::Block, false), own.0),
+            (b"\x1b[?1049h", own, own.0),
+        ] {
+            let mut session = tracked();
+            session.vt_write(written);
+            let mut client = themed_client(&mut session, Kind::Attach, b"");
+            assert_eq!(drawn_cursor(&mut client), alternate, "{written:?}");
+            client.vt_write(b"\x1b[?1049l");
+            assert_eq!(drawn_cursor(&mut client).0, primary, "{written:?}");
+        }
+    }
+
+    #[test]
+    fn a_cursor_chosen_on_the_alternate_screen_is_no_choice_on_the_primary_one() {
+        let own = (CursorStyle::Underline, true);
+        for chosen in ["\x1b[6 q", "\x1b[2 q", "\x1b[6 q\x1b[2 q"] {
+            for (kind, before) in [(Kind::Attach, b"".as_slice()), (Kind::Resync, b"\x1b[3 q")] {
+                let mut session = tracked();
+                session.vt_write(format!("$ \x1b[?1049h{chosen}\x1b[?1049l").as_bytes());
+                let mut client = themed_client(&mut session, kind, before);
+                assert_eq!(drawn_cursor(&mut client), own, "{kind:?} {chosen:?}");
+                client.set_default_cursor(CursorStyle::Bar, false).unwrap();
+                assert_eq!(
+                    drawn_cursor(&mut client),
+                    (CursorStyle::Bar, false),
+                    "it follows the client's next default"
+                );
+            }
+        }
     }
 
     #[test]

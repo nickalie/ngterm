@@ -66,6 +66,28 @@ internal final class SessionWorld {
         layout(panes, axis: axis, shown: true)
     }
 
+    /// The panes made from now on draw their line in the colors they were given, as the real terminal does.
+    internal func drawInGivenColors() {
+        core.paneFactory = { _, _, paneId, _ in
+            let pane = FakePane(paneId: paneId)
+            pane.frames = { [weak pane] since in
+                let colors = pane?.colors.last
+                let writer = RowBufferWriter(columns: Self.columns, rows: Self.rows, seq: since + 1)
+                    .text(0, "\(paneId) $ make test")
+                    .text(1, "ok  \(paneId == "P1" ? "parser" : "lexer")  0.42s")
+                    .text(Self.promptRow, "$ ")
+                guard let colors else {
+                    return writer.bytes()
+                }
+                return
+                    writer
+                    .colors(foreground: colors.foreground, background: colors.background, cursor: colors.cursor ?? 0)
+                    .bytes()
+            }
+            return pane
+        }
+    }
+
     /// build-01 connected with its sessions `sessions` listed (`s1` is "api"), and `attach` of them attached.
     internal func attach(_ attach: [String], of sessions: [String]) async throws {
         try await self.attach(attach, of: sessions, peer: nil)
