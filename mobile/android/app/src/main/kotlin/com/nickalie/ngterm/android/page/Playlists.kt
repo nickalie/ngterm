@@ -7,47 +7,54 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Finds the HLS playlists of a page's own server at [origin]. The system plays such a list outside the page, where
- * neither the app nor the page's policy sees what it asks for: a part of the list on another port of the phone would
- * get the page's cookie ([cookie], of an address). So a page gets no such list from its own server. It is known by
- * what the server sends, as its address can be any. The app's own request is outside the page's policy too, so it
- * goes to that server alone, also when it is sent on. A server that gives the app another answer than the player
- * still brings its list to the player.
+ * Keeps the HLS playlists of a page's own server at [origin] from the player. The system plays such a list outside the
+ * page, where neither the app nor the page's policy sees what it asks for: a part of the list on another port of the
+ * phone would get the page's cookie ([cookie], of an address). A list is known by what the server sends, as its address
+ * can be any, so the app asks first, and only what it saw to be no list goes to the player. The app's own request is
+ * outside the page's policy too, so it goes to that server alone.
  */
 internal class Playlists(
     private val origin: String,
     private val cookie: (String) -> String?,
 ) {
-    /** Whether [request], of a video or a sound, brings a playlist. */
-    fun isPlaylist(request: WebResourceRequest): Boolean {
+    /** Whether [request] may go on to the server: it is of no video or sound, or it brings no playlist. */
+    fun permit(request: WebResourceRequest): Boolean {
         // only a player asks for a range of a file, and it always does
         val plays = request.method == "GET" && request.requestHeaders.keys.any { it.equals("Range", ignoreCase = true) }
-        if (!plays) return false
+        if (!plays || request.url.scheme != "http") return true
         return try {
-            isPlaylist(request.url.toString(), request.requestHeaders["User-Agent"], MAX_REDIRECTS)
+            bringsNoList(URL(request.url.toString()), request.requestHeaders["User-Agent"], MAX_REDIRECTS)
         } catch (_: IOException) {
-            // the player gets no further than this did
             false
         }
     }
 
-    // whether [address] brings a playlist, itself or where its server sends the request on to, [left] times at most
-    private fun isPlaylist(
-        address: String,
+    // whether the app saw that [address] brings no playlist, there or where its server sends the request on to
+    private fun bringsNoList(
+        address: URL,
         agent: String?,
         left: Int,
-    ): Boolean {
-        val from = URL(address)
-        // elsewhere the page's policy decides, and the web view goes there itself
-        if (left < 0 || "${from.protocol}://${from.authority}" != origin) return false
-        val connection = from.openConnection() as HttpURLConnection
-        return try {
-            val to = connection.ask(cookie(address), agent)
-            if (to == null) connection.bringsPlaylist() else isPlaylist(URL(from, to).toString(), agent, left - 1)
-        } finally {
-            connection.disconnect()
+    ): Boolean =
+        when {
+            // the page's policy lets a request leave for TLS alone, and the player sends that server's own cookies
+            "${address.protocol}://${address.authority}" != origin -> {
+                address.protocol == "https"
+            }
+
+            left == 0 -> {
+                false
+            }
+
+            else -> {
+                val connection = address.openConnection() as HttpURLConnection
+                try {
+                    val to = connection.ask(cookie(address.toString()), agent)
+                    if (to == null) !connection.bringsPlaylist() else bringsNoList(URL(address, to), agent, left - 1)
+                } finally {
+                    connection.disconnect()
+                }
+            }
         }
-    }
 
     // where the server sends the request on to, if it does
     private fun HttpURLConnection.ask(
@@ -83,13 +90,13 @@ internal class Playlists(
     }
 
     private companion object {
-        const val WAIT_MS = 10_000
+        // a server can make a film as it is asked for
+        const val WAIT_MS = 30_000
         const val HEAD = "#EXTM3U"
 
         // with the three bytes of a byte order mark
         const val HEAD_BYTES = HEAD.length + 3
 
-        // as many as the web view follows
         const val MAX_REDIRECTS = 20
         val REDIRECTS = 300..399
     }
