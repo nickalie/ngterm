@@ -66,6 +66,8 @@ mod phone_tests;
 #[cfg(test)]
 mod presentation_tests;
 #[cfg(test)]
+mod progress_tests;
+#[cfg(test)]
 mod reconnect_tests;
 #[cfg(test)]
 mod tests;
@@ -564,6 +566,18 @@ impl<T: Transport> State<T> {
         self.report_leads();
     }
 
+    /// Hands what the shown panes' programs reported of their progress to their sessions' streams, and emits what shows.
+    fn programs_progress(&self) {
+        let reports = self.panes.borrow_mut().take_progress();
+        for (pane, report) in reports {
+            let event = self
+                .presentations
+                .borrow_mut()
+                .program_progress(&pane, report, sessions::now());
+            self.emit_all(event.into_iter().collect());
+        }
+    }
+
     /// Reports to each stream's origin the panes this app leads now.
     fn report_leads(&self) {
         let panes = self.panes.borrow();
@@ -770,6 +784,7 @@ fn session_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
             catalogs::detached(state, &machine_id, &session_id);
             state.chats.borrow_mut().close_session(&machine_id, &session_id);
             let events = state.panes.borrow_mut().hide_session(&machine_id, &session_id);
+            state.programs_progress();
             state.emit_all(events);
         }
         _ => {}
@@ -1140,6 +1155,7 @@ fn close<T: Transport>(state: &State<T>, machine_id: &str) {
     state.presentations.borrow_mut().forget_machine(machine_id);
     state.chats.borrow_mut().forget_machine(machine_id);
     let events = state.panes.borrow_mut().forget_machine(machine_id);
+    state.programs_progress();
     state.emit_all(events);
     let link = state.connections.borrow_mut().remove(machine_id);
     if let Some(link) = link {
@@ -1740,6 +1756,7 @@ fn pane_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
             }
             let events = state.panes.borrow_mut().hide(&pane.machine_id, &pane.session_id, id);
             state.emit_all(events);
+            state.programs_progress();
             state.report_leads();
         }
         Command::TakeLead(pane) => {
@@ -1817,6 +1834,7 @@ async fn pane_notes<T: Transport>(state: Weak<State<T>>, mut inbox: mpsc::Unboun
         let Some(state) = state.upgrade() else { return };
         let handled = state.panes.borrow_mut().note(note);
         state.emit_all(handled.events);
+        state.programs_progress();
         if let Some(check) = handled.check {
             ends::check(&state, check);
         }

@@ -129,6 +129,7 @@ impl<C: Connection> Panes<C> {
     pub(super) fn exited(&mut self, index: usize, exit: Exit) -> Handled {
         let shown = &mut self.shown[index];
         let events = shown.leave();
+        self.progress.push((shown.reference.clone(), None));
         shown.phase = Phase::Checking;
         shown.exited_lead = shown.lead.take().and_then(|lead| lead.reclaim_after_drop());
         shown.exit = exit;

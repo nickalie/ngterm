@@ -31,6 +31,9 @@
 //!   [`crate::MobileCore::complete_clipboard_write`] (`clipboard.rs` has their MIME contract). Hiding the pane, losing
 //!   its link or its program's exit deny any read still open and dismiss it ([`MobileEvent::ClipboardReadDismiss`]),
 //!   and refuse the writes still waiting.
+//! - **Progress** that a program reports (OSC 9;4) is handed to the session's stream (`Panes::take_progress`), which
+//!   holds it beside the origin's own. Its end follows once the attach ends or the pane is hidden, and nothing an ended
+//!   attach still had to say about it counts.
 //! - **A pane shown with no grid** (0 columns or rows) waits without a terminal and attaches once the view gives it
 //!   one ([`crate::api::Pane::resize`]).
 //! - **Kitty images** are off (`kitty_image_limit` 0): the attach client's probe reports no support.
@@ -50,6 +53,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ngterm_core::live::lead::{LeadAttachment, LeadNotice, LeadRole, LeadState};
+use ngterm_core::model::progress::PaneProgress;
 use ngterm_core::pane_env::uuid_string;
 use ngterm_core::remote::frames::PresentationRespawns;
 use ngterm_core::remote::reconnect::retry_delay;
@@ -318,6 +322,8 @@ pub(crate) struct Panes<C> {
     /// shown: a pane shown later takes its baseline from them.
     counts: HashMap<(String, String), PresentationRespawns>,
     notes: Notes,
+    /// What the shown panes' programs reported since the last take, oldest first; `None` is the end of it.
+    progress: Vec<(PaneRef, Option<PaneProgress>)>,
     /// The last attach key, and the last shown pane's id, taken from one counter.
     last_key: u64,
     /// The last clipboard read's or write's id.
@@ -331,6 +337,7 @@ impl<C: Connection> Panes<C> {
             book: RemoteRespawnBook::default(),
             counts: HashMap::new(),
             notes,
+            progress: Vec::new(),
             last_key: 0,
             last_clipboard: 0,
         }
@@ -413,6 +420,11 @@ impl<C: Connection> Panes<C> {
         self.book.observe(mark, local, session, true);
     }
 
+    /// What the shown panes' programs reported since the last call (OSC 9;4), oldest first; `None` once it is over.
+    pub(crate) fn take_progress(&mut self) -> Vec<(PaneRef, Option<PaneProgress>)> {
+        std::mem::take(&mut self.progress)
+    }
+
     /// The shown panes.
     pub(crate) fn references(&self) -> impl Iterator<Item = &PaneRef> {
         self.shown.iter().map(|shown| &shown.reference)
@@ -493,6 +505,7 @@ impl<C: Connection> Panes<C> {
     fn remove(&mut self, index: usize) -> Vec<MobileEvent> {
         let mut shown = self.shown.remove(index);
         let events = shown.leave();
+        self.progress.push((shown.reference.clone(), None));
         shown.slot.replace(None);
         let local = shown.local;
         self.book.prune(|kept, _| kept != local);
@@ -834,6 +847,7 @@ impl<C: Connection> Panes<C> {
             .as_ref()
             .and_then(|attachment| attachment.connection.clone());
         let mut events = shown.leave();
+        self.progress.push((shown.reference.clone(), None));
         shown.phase = Phase::Waiting;
         let notice = PaneNotice::Reconnecting { reason: reason.clone() };
         events.push(shown.event(|pane| MobileEvent::PaneEnded {
@@ -922,6 +936,10 @@ impl<C: Connection> Panes<C> {
                 return Some(notice.role == LeadRole::Unowned);
             }
             PaneEvent::Title(title) => events.push(shown.event(|pane| MobileEvent::PaneTitle { pane, title })),
+            // an ended attach's terminal can still have bytes to read
+            PaneEvent::Progress(progress) if shown.phase == Phase::Live => {
+                self.progress.push((shown.reference.clone(), progress.reported()));
+            }
             PaneEvent::Bell => events.push(shown.event(|pane| MobileEvent::Bell { pane })),
             PaneEvent::ClipboardWrite(write) => {
                 self.last_clipboard += 1;
