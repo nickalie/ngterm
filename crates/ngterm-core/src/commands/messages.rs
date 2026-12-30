@@ -29,7 +29,7 @@ struct Named {
     recipients: Result<Vec<(String, Option<NamedPane>)>, ControlError>,
 }
 
-/// A pane of a session; a role that no pane has stays a role of that session.
+/// A pane of a session. It stays a role if no pane has that role when the request comes, and mail then reaches no pane.
 struct NamedPane {
     session: Uuid,
     pane: MessagePane,
@@ -89,9 +89,13 @@ impl NamedPane {
 
     /// The mailbox of this pane, if mail reaches it now.
     fn reach(&self, core: &Core, probes: &DaemonProbes) -> Result<MessageRecipient, MessagePaneError> {
-        match core.library().store_for_session(self.session) {
-            Some(store) => store.message_pane(self.session, self.pane, probes),
-            None => Err(MessagePaneError::not_live(self.session, self.pane)),
+        let not_live = || MessagePaneError::not_live(self.session, self.pane);
+        let store = core.library().store_for_session(self.session).ok_or_else(not_live)?;
+        let recipient = store.message_pane(self.session, self.pane, probes)?;
+        match self.pane {
+            MessagePane::Id(_) => Ok(recipient),
+            // its pane opened after the request
+            MessagePane::Role(_) => Err(not_live()),
         }
     }
 }

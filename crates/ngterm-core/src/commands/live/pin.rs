@@ -6,7 +6,7 @@ use ngterm_proto::command::{AgentCmd, SessionCmd, SurfaceCmd};
 use ngterm_proto::{Command, Request};
 
 use crate::Core;
-use crate::commands::{agent, args_of, parse_surface_pane, surface_target};
+use crate::commands::{agent, args_of, parse_surface_pane, progress, surface_target};
 use crate::model::{PaneAddress, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::resolve::{Resolver, SessionTarget};
@@ -33,6 +33,7 @@ fn named_pane(core: &Core, request: &Request) -> Option<(SessionTarget, String)>
     let (target, pane) = match request.cmd {
         Command::Agent(AgentCmd::Get) => return agent::named_pane(core, request),
         Command::Surface(SurfaceCmd::Cursor) => surface_target::cursor_pane(core, request)?,
+        Command::Session(SessionCmd::Progress) => progress::named_pane(core, request)?,
         _ => {
             let args = args_of(request);
             let resolver = Resolver::new(core.library());

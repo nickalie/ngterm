@@ -14,7 +14,8 @@ use crate::Core;
 use crate::error::ControlError;
 use crate::live::probe::DaemonProbe;
 use crate::model::progress::{LIFETIME, PaneProgress, ProgressClearReason, ProgressState};
-use crate::model::{AppStore, OverlayPane, Session};
+use crate::model::{AppStore, OverlayPane, Session, StatusPane};
+use crate::resolve::{Resolver, SessionTarget};
 use crate::zoom::ZoomSurface;
 
 /// What the core keeps about progress beside the slots' own reports.
@@ -43,6 +44,19 @@ struct ProgressWrite<'a> {
     pane_id: Option<&'a str>,
 }
 
+impl ProgressWrite<'_> {
+    /// The terminal of `session` that this write names.
+    fn surface_in(&self, session: &Session) -> Result<ZoomSurface, ControlError> {
+        let Some(pane_id) = self.pane_id else {
+            return Ok(self.surface);
+        };
+        session
+            .pane_role_for_pane_id(pane_id)
+            .map(ZoomSurface::of_pane)
+            .ok_or_else(|| ControlError::rejected(format!("unknown pane id: {pane_id}")))
+    }
+}
+
 /// `session.progress`.
 pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Result<ControlResult, ControlError> {
     let args = args_of(request);
@@ -57,6 +71,17 @@ pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Result<ControlResu
         pane: Some(surface.wire_name().to_owned()),
         ..with_id(session)
     })
+}
+
+/// The session and the pane that a `session.progress` writes to; `None` for an overlay, and for a request that is refused.
+pub(crate) fn named_pane(core: &Core, request: &Request) -> Option<(SessionTarget, StatusPane)> {
+    let args = args_of(request);
+    let write = parse(args).ok()?;
+    let target = Resolver::new(core.library())
+        .session(request.target.as_deref(), args.window.as_deref())
+        .ok()?;
+    let session = core.library().store(target.window)?.session(target.session)?;
+    Some((target, write.surface_in(session).ok()?.pane()?))
 }
 
 /// A percent out of range is refused, not clamped as OSC 9;4's is.
@@ -108,13 +133,7 @@ impl Core {
             .store_for_session(id)
             .and_then(|store| store.session(id))
             .ok_or_else(no_session)?;
-        let surface = match write.pane_id {
-            Some(pane_id) => session
-                .pane_role_for_pane_id(pane_id)
-                .map(ZoomSurface::of_pane)
-                .ok_or_else(|| ControlError::rejected(format!("unknown pane id: {pane_id}")))?,
-            None => write.surface,
-        };
+        let surface = write.surface_in(session)?;
         if let Some(reserved) = remote_overlay(session, surface).cloned() {
             self.send_job_progress(write.report, &reserved, surface)?;
             return Ok(surface);
