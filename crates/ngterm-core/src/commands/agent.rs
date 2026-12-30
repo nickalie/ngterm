@@ -68,7 +68,7 @@ use crate::live::shell_integration::is_powershell;
 use crate::model::{AgentIndicator, AgentStatus, AppStore, Session, StatusPane, WindowLibrary};
 use crate::pane_env::uuid_string;
 use crate::projection::epoch_seconds;
-use crate::resolve::{ACTIVE, Resolver};
+use crate::resolve::{ACTIVE, Resolver, SessionTarget};
 
 /// Every pane's agent record, by pane identity.
 #[derive(Debug, Default)]
@@ -269,6 +269,14 @@ fn addressed(core: &Core, request: &Request) -> Result<Addressed, ControlError> 
         identity,
         role,
     })
+}
+
+/// The session and the pane id that `request` addresses; `None` for a refusal.
+pub(crate) fn named_pane(core: &Core, request: &Request) -> Option<(SessionTarget, String)> {
+    let pane = addressed(core, request).ok()?;
+    let window = core.library().window_id_for_session(pane.session)?;
+    let session = pane.session;
+    Some((SessionTarget { window, session }, uuid_string(pane.identity)))
 }
 
 /// Answers an `agent.*` command.

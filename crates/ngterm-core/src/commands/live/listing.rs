@@ -1,9 +1,12 @@
 //! The listing of the live sessions off the main loop: a stopped or stalled session server answers no listing before the
 //! client's timeout, and the windows and the control socket must not wait for it.
 //!
-//! - A command that reads the listing first runs with each listing refused ([`Listings::trial`]). If it asked for one, it
-//!   waits for it ([`after_listing`]) and goes on, on the main loop, when it landed. It joins the listing with the state of
-//!   the core at that time. Each listing it makes then gets the one that landed.
+//! - A command waits for a listing ([`after_listing`]) and goes on, on the main loop, when it landed. It joins the listing
+//!   with the state of the core at that time. Each listing it makes while it holds [`Served`] gets the one that landed.
+//! - The commands of [`begin`] can need no listing. They first run, or only look for their panes (`msg.*`), with each
+//!   listing refused ([`Listings::trial`]), and wait if they asked for one. `live.prune`, `live.kill` and the local
+//!   `live.tree` always read the listing, so they make no trial. `live.prune` lets [`Served`] go and lists again on the
+//!   main loop before it kills.
 //! - What the command acts on is fixed before the wait ([`super::pin`]), and so is the end of all its waits together
 //!   ([`ListingWait`]). After that time it goes on as after a listing that failed.
 //! - One listing runs at a time, on one worker. A request made while one runs waits for the next one, because the
