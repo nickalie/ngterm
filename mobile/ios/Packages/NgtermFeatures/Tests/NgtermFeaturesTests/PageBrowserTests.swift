@@ -165,9 +165,20 @@ internal struct PageBrowserTests {
         for image in [blocked, kept] {
             core.pageFiles[image] = PageFile(mimeType: "image/png", bytes: Data())
         }
-        let rules = #"[{"trigger":{"url-filter":"/blocked\\.png$"},"action":{"type":"block"}}]"#
+        // the first three are those the core makes for a page with a forward: WebKit must take their filters
+        let host = #"([^/?#]*@)?127\\.0\\.0\\.1"#
+        let filters = [
+            (#"^[^:]+://\#(host)[:/]"#, "block"),
+            (#"^http://\#(host):41000/"#, "ignore-previous-rules"),
+            (#"^ws://\#(host):41000/"#, "ignore-previous-rules"),
+            (#"/blocked\\.png$"#, "block"),
+        ]
+        let rules = filters.map { filter, action in
+            #"{"trigger":{"url-filter":"\#(filter)"},"action":{"type":"\#(action)"}}"#
+        }
+        let setup = fakePageSetup(contentRules: "[" + rules.joined(separator: ",") + "]")
         let html = "<title>Guide</title><img src='blocked.png'><img src='kept.png'>"
-        let browser = await loaded(html, fakePageSetup(contentRules: rules))
+        let browser = await loaded(html, setup)
         defer { browser.close() }
         await Wait.until { reads("pageResource").contains(kept) }
         #expect(!reads("pageResource").contains(blocked))

@@ -25,8 +25,7 @@ fn own_port_alone(plan: &TunnelPlan) -> String {
     let user = "([^/?#]*@)?";
     let rule = |filter: String, action| json!({"trigger": {"url-filter": filter}, "action": {"type": action}});
     json!([
-        rule(format!("^https?://{user}{host}[:/]"), "block"),
-        rule(format!("^wss?://{user}{host}[:/]"), "block"),
+        rule(format!("^[^:]+://{user}{host}[:/]"), "block"),
         rule(format!("^http://{user}{own}/"), "ignore-previous-rules"),
         rule(format!("^ws://{user}{own}/"), "ignore-previous-rules"),
     ])
@@ -276,13 +275,7 @@ mod tests {
         };
         let (blocked, open) = filters("http://127.0.0.1:3000/a", 41000);
         // each filter also takes an address with user info before its host
-        assert_eq!(
-            blocked,
-            [
-                r"^https?://([^/?#]*@)?127\.0\.0\.1[:/]",
-                r"^wss?://([^/?#]*@)?127\.0\.0\.1[:/]"
-            ]
-        );
+        assert_eq!(blocked, [r"^[^:]+://([^/?#]*@)?127\.0\.0\.1[:/]"]);
         assert_eq!(
             open,
             [
