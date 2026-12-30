@@ -34,14 +34,15 @@ internal struct MachinesModelTests {
         #expect(test.path.isStarted)
     }
 
-    @Test("the graph tells the core the device, that it draws images, and to follow the windows before it connects")
+    @Test("the graph tells the core the device, the windows to follow, the images and the pages before it connects")
     internal func followsWindows() async throws {
         defer { test.remove() }
         try test.seed(TestGraph.machine(keyId: "k1"))
         test.graph.start()
         await Wait.until { test.connects() == 1 }
-        let told = test.core.calls.filter { $0.method != "setConnectTimeoutSecs" }.prefix(5)
-        #expect(told.map(\.method) == ["useHostLook", "setDevice", "followWindows", "showImages", "connect"])
+        let told = test.core.calls.filter { $0.method != "setConnectTimeoutSecs" }.prefix(6)
+        let expected = ["useHostLook", "setDevice", "followWindows", "showImages", "showPages", "connect"]
+        #expect(told.map(\.method) == expected)
         #expect(told.dropFirst().first == FakeCall("setDevice", [PhoneDevice.iphone]))
         #expect(told.contains(FakeCall("showImages", [true])))
     }

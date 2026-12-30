@@ -96,10 +96,11 @@ internal struct PageSnapshotTests {
         checkSession("page-session-opening", variant)
         let page = fakePage(id: "docs", sessionId: "s3", isSession: true, name: "docs", load: .loaded)
         await world.emit(.pageOpened(page: page, setup: fakePageSetup()))
-        for (name, state) in [
-            ("page-session", PageSessionState.live),
+        let states: [(String, PageSessionState)] = [
+            ("page-session", .live),
             ("page-session-reconnecting", .reconnecting),
-        ] {
+        ]
+        for (name, state) in states {
             await world.emit(.pageSession(machineId: "m1", sessionId: "s3", state: state))
             checkSession(name, variant)
         }
