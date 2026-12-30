@@ -774,20 +774,26 @@ impl Session {
         if let Some(role) = self.pane_role_for_token(token) {
             return Some(role);
         }
-        let names = |identity: Option<Uuid>| identity.is_some_and(|identity| uuid_string(identity) == token);
-        let scratch = self
-            .origin_scratch_client
-            .or(self.live_scratch_identity)
-            .or(self.scratch_identity);
-        if !self.surface.is_present() && names(Some(self.pane_identity)) {
-            Some(StatusPane::Left)
-        } else if !self.split_surface.is_present() && names(self.split_pane_identity) {
-            Some(StatusPane::Right)
-        } else if !self.scratch_surface.is_present() && names(scratch) {
-            Some(StatusPane::Scratch)
-        } else {
-            None
+        [StatusPane::Left, StatusPane::Right, StatusPane::Scratch]
+            .into_iter()
+            .find(|pane| !self.pane_slot(*pane).is_present() && self.pane_id_of(*pane).as_deref() == Some(token))
+    }
+
+    /// The `--pane-id` that names `pane` now, as [`Session::pane_role_for_pane_id`] reads it.
+    #[must_use]
+    pub fn pane_id_of(&self, pane: StatusPane) -> Option<String> {
+        if let Some(surface) = self.pane_slot(pane).get() {
+            return Some(surface.pane_token().to_owned()).filter(|token| !token.is_empty());
         }
+        match pane {
+            StatusPane::Left => Some(self.pane_identity),
+            StatusPane::Right => self.split_pane_identity,
+            StatusPane::Scratch => self
+                .origin_scratch_client
+                .or(self.live_scratch_identity)
+                .or(self.scratch_identity),
+        }
+        .map(uuid_string)
     }
 
     /// Resolves a `--pane-id`/`--pane` pair (upstream's `paneAddress(token:pane:)`): a live token wins over the role

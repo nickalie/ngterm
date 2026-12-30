@@ -7,11 +7,13 @@ use ngterm_proto::command::MsgCmd;
 use ngterm_proto::{Args, ControlResult, ControlTree, MessageRejection, MessageRejectionReason, Request};
 use uuid::Uuid;
 
+use super::live::listing::after_listing;
 use super::{Outcome, args_of};
 use crate::Core;
+use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::live::probe::DaemonProbes;
-use crate::messages::{MAX_BATCH, MessageAddress, MessagePaneError, MessageRecipient, validate_body};
+use crate::messages::{MAX_BATCH, MessageAddress, MessagePane, MessagePaneError, MessageRecipient, validate_body};
 use crate::model::AppStore;
 use crate::pane_env::uuid_string;
 use crate::persist::parse_uuid_string;
@@ -20,8 +22,26 @@ use crate::resolve::Resolver;
 
 pub(crate) fn dispatch(core: &mut Core, command: MsgCmd, request: &Request) -> Outcome {
     let args = args_of(request);
+    answer(core, command, args, args.recipients.as_deref().unwrap_or_default())
+}
+
+/// Starts a command that must list the live sessions first; `None` for one that answers now. It then reaches the panes
+/// that it named before the wait.
+pub(crate) fn begin(core: &mut Core, command: MsgCmd, request: &Request) -> Option<Dispatched> {
+    if !lists(core, request) {
+        return None;
+    }
+    let args = pinned(core, args_of(request));
+    let spelled = args_of(request).recipients.clone().unwrap_or_default();
+    Some(after_listing(core, move |core, _served| {
+        Dispatched::done(answer(core, command, &args, &spelled))
+    }))
+}
+
+/// `spelled` has the recipients of `args` as the caller wrote them, for the rejections.
+fn answer(core: &mut Core, command: MsgCmd, args: &Args, spelled: &[String]) -> Outcome {
     match command {
-        MsgCmd::Send => send(core, args),
+        MsgCmd::Send => send(core, args, spelled),
         MsgCmd::Read => {
             let reader = require_identity(core, args, "msg.read")?;
             let except = message_ids(args.ids.as_deref().unwrap_or_default())?;
@@ -46,14 +66,47 @@ pub(crate) fn dispatch(core: &mut Core, command: MsgCmd, request: &Request) -> O
     }
 }
 
-/// Whether `request` reads the listing of the live sessions, for a pane it names that has no terminal here.
-pub(crate) fn lists(core: &Core, request: &Request) -> bool {
+/// `args` with ids for the workspace and for the panes that the recipients name; one that does not resolve stays.
+fn pinned(core: &Core, args: &Args) -> Args {
+    let mut pinned = args.clone();
+    let resolver = Resolver::new(core.library());
+    if let Some(workspace) = &args.workspace
+        && let Ok(target) = resolver.workspace(Some(workspace), args.window.as_deref())
+    {
+        pinned.workspace = Some(uuid_string(target.workspace));
+        pinned.window = Some(uuid_string(target.window));
+    }
+    for recipient in pinned.recipients.iter_mut().flatten() {
+        if let Some(address) = pinned_address(core, recipient) {
+            *recipient = address;
+        }
+    }
+    pinned
+}
+
+fn pinned_address(core: &Core, text: &str) -> Option<String> {
+    let address = MessageAddress::parse(text, false).ok()?;
+    let target = Resolver::new(core.library())
+        .session(Some(address.session), None)
+        .ok()?;
+    let session = core.library().store(target.window)?.session(target.session)?;
+    let pane = match address.pane {
+        MessagePane::Id(pane) => uuid_string(pane),
+        MessagePane::Role(role) => session.pane_id_of(role)?,
+    };
+    Some(format!("{}:{pane}", uuid_string(target.session)))
+}
+
+/// Whether `request` reads the listing of the live sessions: for a pane it names that has no terminal here, or whose
+/// mailbox has the leader of its live session on record.
+fn lists(core: &Core, request: &Request) -> bool {
     let args = args_of(request);
     let probes = core.daemon_probes().dry();
     if let Some(identity) = args.identity.as_deref() {
         let _ = resolve(core, identity, true, &probes);
     }
-    let _ = recipients(core, args, args.all == Some(true), &probes);
+    let named = args.recipients.as_deref().unwrap_or_default();
+    let _ = recipients(core, args, named, args.all == Some(true), &probes);
     probes.asked()
 }
 
@@ -88,7 +141,7 @@ fn require_identity(core: &Core, args: &Args, command: &str) -> Result<MessageRe
     resolve(core, text, true, &core.daemon_probes())
 }
 
-fn send(core: &mut Core, args: &Args) -> Outcome {
+fn send(core: &mut Core, args: &Args, spelled: &[String]) -> Outcome {
     let body = args
         .body
         .as_deref()
@@ -111,7 +164,7 @@ fn send(core: &mut Core, args: &Args) -> Outcome {
         .as_deref()
         .map(|identity| resolve(core, identity, true, &probes))
         .transpose()?;
-    let (mut targets, mut rejected) = recipients(core, args, all, &probes)?;
+    let (mut targets, mut rejected) = recipients(core, args, spelled, all, &probes)?;
     let mut seen = HashSet::new();
     targets.retain(|target| {
         (!all || sender.as_ref().is_none_or(|sender| target.pane != sender.pane)) && seen.insert(target.pane)
@@ -139,6 +192,7 @@ fn send(core: &mut Core, args: &Args) -> Outcome {
 fn recipients(
     core: &Core,
     args: &Args,
+    spelled: &[String],
     all: bool,
     probes: &DaemonProbes,
 ) -> Result<(Vec<MessageRecipient>, Vec<MessageRejection>), ControlError> {
@@ -161,12 +215,12 @@ fn recipients(
     }
     let mut targets = Vec::new();
     let mut rejected = Vec::new();
-    for text in args.recipients.as_deref().unwrap_or_default() {
+    for (text, spelled) in args.recipients.iter().flatten().zip(spelled) {
         let address = MessageAddress::parse(text, false)?;
         match resolve_pane(core, &address, probes) {
             Ok(recipient) => targets.push(recipient),
             Err(error) => rejected.push(MessageRejection {
-                address: text.clone(),
+                address: spelled.clone(),
                 reason: MessageRejectionReason::UnknownPane,
                 detail: error.detail,
             }),
