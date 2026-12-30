@@ -67,8 +67,8 @@ pub struct CommandLine {
     pub end: Option<CommandEnd>,
     /// The shell reported [`HANGUP_REPORT`], and no start and no exit code came after it.
     pub hung_up: bool,
-    /// The start of the last line that came after a prompt with no exit code. A shell in a program causes that, and so
-    /// does a program with prompt marks of its own. Thus this line can be one from that program.
+    /// The start of the last line that got a prompt with no exit code. A shell in a program causes that, and so does a
+    /// program with prompt marks of its own. Thus the later lines can be from that program.
     pub in_program: Option<Instant>,
     /// The start came with the text of the line, or two times, as from fish 4. fish reports the code 0 for Ctrl-Z.
     pub zero_can_be_stop: bool,
@@ -96,17 +96,16 @@ pub struct CommandEnd {
 }
 
 impl CommandLine {
-    /// The shell reports a start, `with_text` if it told the text of the line. fish with an integration reports a start
-    /// two times for one command line.
+    /// The shell reports a start, `with_text` if it told the text of the line. fish 4 with an integration reports
+    /// a start two times for one command line.
     pub fn start(&mut self, at: Instant, with_text: bool) {
         if self.started.is_some() && self.end.is_none() {
             self.zero_can_be_stop = true;
             return;
         }
-        let left_open = self.started.is_some() && self.end.is_some_and(|end| end.code.is_none());
         *self = Self {
             started: Some(at),
-            in_program: if left_open { Some(at) } else { self.in_program },
+            in_program: self.in_program,
             zero_can_be_stop: with_text,
             ..Self::default()
         };
@@ -122,6 +121,9 @@ impl CommandLine {
             Some(_) => self.hung_up = false,
             // a zsh that exits can draw its prompt again
             None => {}
+        }
+        if self.end.is_none() && end.code.is_none() && self.started.is_some() {
+            self.in_program = self.started;
         }
         let end = *self.end.get_or_insert(end);
         let _ = self.first_end.0.set(end);

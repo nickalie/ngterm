@@ -156,6 +156,8 @@ impl AppStore {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
     use crate::model::{NewSession, SaveRequest};
 
@@ -271,7 +273,9 @@ mod tests {
                 "cd ~/claude-projects && nix develop",
                 "make deploy",
             );
-            let saved = store.session(id).unwrap().pane_restore(pane).unwrap().clone();
+            let restore = store.session_mut(id).unwrap().pane_restore_mut(pane).unwrap();
+            restore.left_program = Some(Instant::now());
+            let saved = restore.clone();
             assert!(store.end_pane_agent(Some("claude"), pane, id));
             let kept = PaneRestore {
                 command: None,
