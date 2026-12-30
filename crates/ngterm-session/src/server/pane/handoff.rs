@@ -445,6 +445,7 @@ fn imported_terminal(
                 terminal.resize(size.cols, size.rows, 0, 0).map_err(vt_error)?;
             }
             configure(&mut terminal, size, outlet, replies.facts(), term)?;
+            outlet.adopt_reported(&terminal);
             // Seed consent lookahead and Kitty payload classification from the retained continuation.
             // The decoded terminal already stands there: never feed it these bytes a second time.
             if let Ok(vt::Continuation::Bytes(continuation)) = terminal.continuation() {
@@ -521,6 +522,50 @@ mod tests {
 
     const RESTORED_APC: &[u8] = b"\x1b_Ga=t,i=7,s=1,v=1,t=d,f=24;AAAA";
 
+    /// The terminal a replacement makes of the cut `vt`.
+    fn taken(encoding: VtEncoding, vt: &[u8], outlet: &Arc<Outlet>, replies: &mut Replies) -> vt::Terminal {
+        let manifest = PaneState {
+            clipboard_alias_key: None,
+            name: "unit".to_owned(),
+            pid: 0,
+            created_at: 0,
+            tracked_env: Vec::new(),
+            term: None,
+            size: GridSize { cols: 80, rows: 24 },
+            offset: 0,
+            revision: 0,
+            vt: encoding,
+            vt_len: vt.len() as u64,
+            replies_len: 0,
+        };
+        imported_terminal(&manifest, vt, manifest.size, Limits::default(), outlet, replies).unwrap()
+    }
+
+    #[test]
+    fn the_title_and_the_directory_before_a_reset_cross_and_outlast_the_next_reset() {
+        use crate::protocol::ReplyMetadata;
+        let reported = |terminal: &vt::Terminal| (terminal.title(), terminal.pwd());
+        let kept = ("kept".to_owned(), "file://h/kept".to_owned());
+        for encoding in [VtEncoding::Binary, VtEncoding::Formatter] {
+            let (old, _creator) = super::super::tests::core(ReplyMetadata::default());
+            old.read(b"\x1b]2;kept\x07\x1b]7;file://h/kept\x07");
+            let mut state = old.lock();
+            state.clear(crate::protocol::Clear::Terminal);
+            let bytes = match encoding {
+                VtEncoding::Binary => state.terminal.encode_snapshot().unwrap(),
+                VtEncoding::Formatter => snapshot::capture(&mut state.terminal, snapshot::Kind::Attach).unwrap(),
+            };
+
+            let (new, _creator) = super::super::tests::core(ReplyMetadata::default());
+            let mut state = new.lock();
+            state.terminal = taken(encoding, &bytes, &new.outlet, &mut state.replies);
+            assert_eq!(reported(&state.terminal), kept, "{encoding:?}");
+            drop(state);
+            new.read(b"\x1bc");
+            assert_eq!(reported(&new.lock().terminal), kept, "{encoding:?}");
+        }
+    }
+
     fn restored_apc(encoding: VtEncoding, split: usize) {
         use crate::protocol::ReplyMetadata;
         use crate::server::clients::ClientEvent;
@@ -536,29 +581,7 @@ mod tests {
             VtEncoding::Binary => state.terminal.encode_snapshot().unwrap(),
             VtEncoding::Formatter => snapshot::capture(&mut state.terminal, snapshot::Kind::Attach).unwrap(),
         };
-        let manifest = PaneState {
-            clipboard_alias_key: None,
-            name: "unit".to_owned(),
-            pid: 0,
-            created_at: 0,
-            tracked_env: Vec::new(),
-            term: None,
-            size: GridSize { cols: 80, rows: 24 },
-            offset: 0,
-            revision: 0,
-            vt: encoding,
-            vt_len: bytes.len() as u64,
-            replies_len: 0,
-        };
-        state.terminal = imported_terminal(
-            &manifest,
-            &bytes,
-            manifest.size,
-            Limits::default(),
-            &core.outlet,
-            &mut state.replies,
-        )
-        .unwrap();
+        state.terminal = taken(encoding, &bytes, &core.outlet, &mut state.replies);
         assert_eq!(state.terminal.continuation().unwrap(), continuation);
         drop(state);
         core.read(&[&query[split..], b"\x1b\\\x1b[c"].concat());
@@ -852,6 +875,34 @@ mod tests {
     #[test]
     fn a_pane_crosses_by_the_formatter() {
         crosses(VtEncoding::Formatter);
+    }
+
+    #[test]
+    fn the_rows_before_a_reset_do_not_cross() {
+        for encoding in [VtEncoding::Binary, VtEncoding::Formatter] {
+            let namespace = tempfile::tempdir().unwrap();
+            let config = PaneConfig::new("reset", namespace.path(), shell(), GridSize { cols: 80, rows: 24 });
+            let (pane, creator) = Pane::spawn(config).unwrap();
+            type_line(&pane, &tagged("before"));
+            wait_screen(&pane, "got:before");
+            wait_prompt(&pane);
+            pane.print(b"\x1b[?1049hfull").unwrap();
+            assert!(pane.clear(creator.subscription.id(), crate::protocol::Clear::Terminal));
+
+            assert!(pane.freeze());
+            pane.quiesce(Duration::from_secs(5)).unwrap();
+            let cut = pane.cut(encoding).unwrap();
+            let taken = taken_over(&pane, &cut.state);
+            let imported = Pane::import(&cut.state, &cut.vt, &cut.replies, taken, Limits::default()).unwrap();
+            pane.hand_over();
+            imported.activate();
+            type_line(&imported, &tagged("after"));
+            let screen = wait_screen(&imported, "got:after");
+            assert!(!screen.contains("got:before") && !screen.contains("full"), "{screen}");
+            assert!(!imported.with_terminal(|terminal| terminal.alternate_screen()));
+            assert!(imported.kill(true).unwrap());
+            drop(pane);
+        }
     }
 
     /// A pane rebuilt in a replacement that never commits, dropped there, and its cut rolled back: the import touched

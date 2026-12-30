@@ -70,11 +70,16 @@
 //!
 //! The api ([`super::api`]) reads and writes a session without attaching to it. [`Pane::observe`] reads its terminal
 //! together with its revision ([`Pane::revision`]), which counts the changes of the terminal's screen: every read of
-//! the PTY, every resize and every [`Pane::print`] moves it (zmx's `screen_revision`), nothing else does, so two reads
-//! with the same revision saw the same screen. [`Pane::write`] queues typing that bypasses the lead, and
+//! the PTY, every resize, every [`Pane::print`] and every clear moves it (zmx's `screen_revision`), nothing else does,
+//! so two reads with the same revision saw the same screen. [`Pane::write`] queues typing that bypasses the lead, and
 //! [`Pane::print`] writes bytes into the session's output as if its program had printed them (zmx's injected output,
 //! for `ngtermctl clipboard set`'s OSC 52 write): the terminal and every client take them at the next offset, once the
-//! program's output stands outside a sequence they could split.
+//! program's output stands outside a sequence they could split. A client's clear of the screen
+//! ([`Pane::clear`]) waits for such a point too. It clears the server's terminal alone; at the next offset every
+//! client gets what that terminal still shows ([`super::snapshot::repaint`]), whatever its own showed. A client's reset
+//! is done inside a sequence too: what the clients get ([`super::snapshot::reset`]) starts that sequence again. Only a
+//! sequence longer than [`super::snapshot::CONTINUATION_LIMIT`] makes it wait for the end. After a reset, also one by
+//! the program (RIS), the terminal gets the title and the directory that the program last reported back.
 //!
 //! # The end
 //!
@@ -108,7 +113,7 @@ use super::replies::{
     Answer, DELEGATION_WAIT, Facts, KITTY_STORAGE_LIMIT, KITTY_WAIT, Outlet, PARK_LOW, Replies, ServerEffects,
 };
 use super::snapshot::{self, Kind, SnapshotError};
-use crate::protocol::{DelegatedReply, ExitStatus, GridSize, LeadRole, Managed, ReplyMetadata, SessionSpec};
+use crate::protocol::{Clear, DelegatedReply, ExitStatus, GridSize, LeadRole, Managed, ReplyMetadata, SessionSpec};
 
 /// The variable naming a session in its program's environment.
 pub const SESSION_VARIABLE: &str = "NGTERM_LIVE_SESSION";
@@ -333,7 +338,7 @@ pub(super) struct State {
     pub(super) replies: Replies,
     /// The session's output bytes so far: the offset of the next read.
     pub(super) offset: u64,
-    /// Counts the changes of the terminal's screen: reads, resizes and prints ([`Pane::revision`]).
+    /// Counts the changes of the terminal's screen: reads, resizes, prints and clears ([`Pane::revision`]).
     pub(super) revision: u64,
     pub(super) size: GridSize,
     /// The PTY actor stopped.
@@ -895,6 +900,30 @@ impl Pane {
         Ok(true)
     }
 
+    /// The client `id` cleared the session's terminal; at that offset of the output every client gets what brings its own
+    /// to the same state. Whether the client may: it leads, or takes the lead by it as by typing.
+    ///
+    /// - [`Clear::Screen`] ([`vt::Terminal::clear_screen`]): at a prompt the program is asked to repaint it. While the
+    ///   program's output stands inside a sequence, the clear waits for its end. Nothing on the alternate screen.
+    /// - [`Clear::Terminal`] ([`vt::Terminal::reset`]): on either screen, and the program is told nothing. At once,
+    ///   also inside a sequence, but it waits for the end of one longer than [`snapshot::CONTINUATION_LIMIT`]. The
+    ///   title and the directory stay in the session's terminal alone ([`snapshot::reset`]).
+    #[must_use]
+    pub fn clear(&self, id: ClientId, clear: Clear) -> bool {
+        let mut state = self.core.lock();
+        if state.exit.is_some() {
+            return false;
+        }
+        state.prune();
+        let input = state.lead.cleared(id);
+        self.apply_locked(&mut state, &input.change);
+        if input.forward {
+            state.clear(clear);
+        }
+        self.release(state);
+        input.forward
+    }
+
     /// Queue a client's `data` for the program after every reply made ready before it: behind the replies that wait
     /// for a Kitty barrier, else after the helper wrote those ready, through the PTY's admission rules. Lets go of
     /// the pane's lock.
@@ -1174,8 +1203,8 @@ impl Pane {
         Some(read(&mut state.terminal, revision))
     }
 
-    /// Counts the changes of the session's screen: it moves with every read of the PTY, every resize and every
-    /// [`Pane::print`], and with nothing else (it starts at zero and wraps).
+    /// Counts the changes of the session's screen: it moves with every read of the PTY, every resize, every
+    /// [`Pane::print`] and every clear, and with nothing else (it starts at zero and wraps).
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.core.lock().revision
@@ -2006,6 +2035,73 @@ mod tests {
         let mut config = PaneConfig::new("unit", "unit", spec, GridSize { cols: 80, rows: 24 });
         config.metadata = metadata;
         new_core(&config, config.size, None).unwrap()
+    }
+
+    /// The titles a client's terminal reports to its frontend.
+    #[derive(Debug, Clone, Default)]
+    struct Titles(Arc<Mutex<Vec<String>>>);
+
+    impl vt::Effects for Titles {
+        fn title_changed(&mut self, title: &str) {
+            self.0.lock().unwrap().push(title.to_owned());
+        }
+    }
+
+    #[test]
+    fn a_client_after_a_reset_gets_the_title_and_the_directory_that_the_program_last_reported() {
+        const REPORT: &str = "\x1b]2;one\x07\x1b]7;file://h/a\x07";
+        const EMPTY: &str = "\x1b]2;\x07";
+        const ROLE: &str = "\x1b]2;ngterm-live-role;n1:leader:1\x1b\\";
+        let link = format!(
+            "\x1b]2;{}\x07",
+            ngterm_core::remote::reconnect::RemoteLinkNotice::title("n1")
+        );
+        // what the program writes before the reset and after it, and the title then
+        let cases = [
+            (REPORT.to_owned(), String::new(), "one"),
+            (REPORT.to_owned(), "\x1b]2;two\x07".to_owned(), "two"),
+            (REPORT.to_owned(), EMPTY.to_owned(), ""),
+            (format!("{REPORT}{EMPTY}"), String::new(), ""),
+            (format!("{REPORT}{ROLE}"), String::new(), "one"),
+            (REPORT.to_owned(), ROLE.to_owned(), "one"),
+            (REPORT.to_owned(), link, "one"),
+        ];
+        for ((before, after, title), by_the_program) in cases
+            .iter()
+            .flat_map(|case| [true, false].map(|by_the_program| (case, by_the_program)))
+        {
+            let case = format!("{before:?} {after:?} {by_the_program}");
+            let (core, creator) = core(ReplyMetadata::default());
+            if by_the_program {
+                core.read(format!("{before}\x1bc{after}").as_bytes());
+            } else {
+                core.read(before.as_bytes());
+                core.lock().clear(Clear::Terminal);
+                core.read(after.as_bytes());
+            }
+
+            let titles = Titles::default();
+            let mut attached = vt::Terminal::new(80, 24).unwrap();
+            attached.set_effects(Box::new(titles.clone())).unwrap();
+            while let Ok(event) = creator.subscription.recv_timeout(Duration::ZERO) {
+                if let ClientEvent::Output { data, .. } = event {
+                    attached.vt_write(&data);
+                }
+            }
+            let written = format!("{before}{after}").matches("\x1b]2;").count();
+            assert_eq!(
+                titles.0.lock().unwrap().len(),
+                written,
+                "the reset reports no title: {case}"
+            );
+
+            for kind in [Kind::Attach, Kind::Resync, Kind::Last] {
+                let mut later = vt::Terminal::new(80, 24).unwrap();
+                later.vt_write(&capture(&mut core.lock(), kind).unwrap());
+                assert_eq!(later.title(), *title, "{kind:?} {case}");
+                assert_eq!(later.pwd(), "file://h/a", "{kind:?} {case}");
+            }
+        }
     }
 
     const HELD_PATIENCE: Duration = Duration::from_secs(60);

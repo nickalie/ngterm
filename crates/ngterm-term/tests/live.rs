@@ -40,7 +40,9 @@ use ngterm_core::restore::mode::LiveRejection;
 use ngterm_core::restore::spawn_plan::LaunchSeed;
 use ngterm_host::{KillOutcome, SessionHost};
 use ngterm_session::host::ServerHost;
-use ngterm_term::{ExitStatus, Frame, GridSize, Host, Launch, Pane, PaneConfig, PaneEvent, TextRegion};
+use ngterm_term::{
+    ExitStatus, FormatRegion, Frame, GridSize, Host, Launch, Pane, PaneConfig, PaneEvent, TextFormat, TextRegion,
+};
 use session_bin::session_executable;
 use support::{SIZE, TestResult};
 use uuid::Uuid;
@@ -424,6 +426,77 @@ fn a_dropped_live_pane_leaves_its_session_and_a_reattach_paints_its_snapshot() -
     wait_text(&again, "kept-here");
     again.write(&typed("echo still-\"\"there", "echo ('still-' + 'there')"))?;
     wait_text(&again, "still-there");
+    Ok(())
+}
+
+/// The screen and scrollback of the one session of `live`, as its server holds them.
+fn server_text(live: &Live) -> TestResult<String> {
+    let host = live.session_host();
+    let name = host.list()?.first().ok_or("no session")?.name.clone();
+    Ok(host.screen(&name, true)?.text)
+}
+
+/// Prints rows into `pane`, clears it and types on: the rows are gone from the session's server too.
+fn clear_reaches_the_server(live: &Live, pane: &Pane) -> TestResult {
+    pane.write(&typed("echo old-\"\"row", "echo ('old-' + 'row')"))?;
+    wait_text(pane, "old-row");
+    assert!(server_text(live)?.contains("old-row"));
+    assert!(pane.clear_screen());
+    wait_frame(pane, |frame| !frame.lines().join("\n").contains("old-row"));
+    pane.write(&typed("echo new-\"\"row", "echo ('new-' + 'row')"))?;
+    wait_text(pane, "new-row");
+    let held = server_text(live)?;
+    assert!(held.contains("new-row") && !held.contains("old-row"), "{held}");
+    Ok(())
+}
+
+#[test]
+fn a_cleared_row_does_not_come_back_at_a_reattach() -> TestResult {
+    let live = Live::new()?;
+    let configuration = live.configuration()?;
+    let pane = live.pane(&configuration)?;
+    wait_frame(&pane, prompt_painted);
+    clear_reaches_the_server(&live, &pane)?;
+    drop(pane);
+    wait_detached(&live, &configuration.daemon_name)?;
+    let again = live.pane(&configuration)?;
+    let lines = wait_text(&again, "new-row").lines().join("\n");
+    assert!(!lines.contains("old-row"), "{lines}");
+    Ok(())
+}
+
+/// Fills the history of `pane`, shows the alternate screen and resets the pane: the session's server has neither.
+fn reset_reaches_the_server(live: &Live, pane: &Pane) -> TestResult {
+    pane.write(&typed(
+        "i=0; while [ $i -lt 100 ]; do echo old-\"\"row-$i; i=$((i+1)); done; printf '\\033[?1049hfull-%s' screen",
+        "0..99 | % { 'old-' + 'row-' + $_ }; [Console]::Write([char]27 + '[?1049hfull-' + 'screen')",
+    ))?;
+    wait_text(pane, "full-screen");
+    pane.reset();
+    wait_frame(pane, |frame| !frame.lines().join("\n").contains("full-screen"));
+    pane.write(&typed("echo new-\"\"row", "echo ('new-' + 'row')"))?;
+    wait_text(pane, "new-row");
+    let held = server_text(live)?;
+    assert!(held.contains("new-row"), "{held}");
+    assert!(!held.contains("old-row") && !held.contains("full-screen"), "{held}");
+    Ok(())
+}
+
+#[test]
+fn the_rows_before_a_reset_do_not_come_back_at_a_reattach() -> TestResult {
+    let live = Live::new()?;
+    let configuration = live.configuration()?;
+    let pane = live.pane(&configuration)?;
+    wait_frame(&pane, prompt_painted);
+    reset_reaches_the_server(&live, &pane)?;
+    drop(pane);
+    wait_detached(&live, &configuration.daemon_name)?;
+    let again = live.pane(&configuration)?;
+    wait_text(&again, "new-row");
+    let rows = again
+        .format(FormatRegion::Screen, TextFormat::Plain, true)
+        .unwrap_or_default();
+    assert!(rows.contains("new-row") && !rows.contains("old-row"), "{rows}");
     Ok(())
 }
 
@@ -1143,6 +1216,34 @@ fn paste_reaches_the_origins_program(osc_input: bool) -> TestResult {
 fn a_paste_into_a_viewer_pane_reaches_the_origins_program() -> TestResult {
     for osc_input in osc_inputs() {
         paste_reaches_the_origins_program(osc_input)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_clear_in_a_viewer_pane_clears_the_origins_session() -> TestResult {
+    for osc_input in osc_inputs() {
+        let live = Live::new()?;
+        let (executable, older) = origin_executable(&live);
+        if older {
+            return Ok(());
+        }
+        let pane = viewer(&live, &executable, osc_input)?;
+        clear_reaches_the_server(&live, &pane)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_reset_in_a_viewer_pane_resets_the_origins_session() -> TestResult {
+    for osc_input in osc_inputs() {
+        let live = Live::new()?;
+        let (executable, older) = origin_executable(&live);
+        if older {
+            return Ok(());
+        }
+        let pane = viewer(&live, &executable, osc_input)?;
+        reset_reaches_the_server(&live, &pane)?;
     }
     Ok(())
 }

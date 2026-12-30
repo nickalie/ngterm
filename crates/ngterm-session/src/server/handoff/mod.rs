@@ -69,8 +69,9 @@
 //!
 //! Lost in a handoff, by design: the attached clients' streams (they reattach, from a snapshot) and their reply
 //! ownership; a clipboard read waiting for an answer (denied); the Kitty answers a barrier waited for (it ends
-//! empty). Binary snapshots retain Kitty graphics. The formatter loses images, placements and a cursor the program
-//! saved (but not the cursor an alternate screen returns to); neither encoding carries glyph glossary registrations.
+//! empty); a clear that still waits for the end of a sequence (the user clears again). Binary snapshots retain Kitty
+//! graphics. The formatter loses images, placements and a cursor the program saved (but not the cursor an alternate
+//! screen returns to); neither encoding carries glyph glossary registrations.
 //! Reattaching clients also use formatter snapshots; see `pane/handoff.rs`.
 //!
 //! # A server of a release up to v0.2.18
