@@ -1,4 +1,3 @@
-import NgtermCore
 import NgtermCoreFakes
 import NgtermTerminal
 import SwiftUI

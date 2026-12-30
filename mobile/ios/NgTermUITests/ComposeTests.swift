@@ -70,8 +70,9 @@ internal final class ComposeTests: XCTestCase {
         area.typeText("make")
         // to the screen's foot: a swipe over the bar's height alone leaves an iPad's sheet where it is over a keyboard
         let foot = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
-        app.navigationBars["Text for work"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: foot, withVelocity: .fast, thenHoldForDuration: 0)
+        let middle = CGVector(dx: 0.5, dy: 0.5)
+        let bar = app.navigationBars["Text for work"].coordinate(withNormalizedOffset: middle)
+        bar.press(forDuration: 0.05, thenDragTo: foot, withVelocity: .fast, thenHoldForDuration: 0)
         FakeApp.expectGone(area, "the compose sheet")
         XCTAssertEqual(Self.compose(in: app).value as? String, "make", "a swiped sheet's text is a draft")
     }

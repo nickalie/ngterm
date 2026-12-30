@@ -1,4 +1,3 @@
-import NgtermPlatform
 import SwiftUI
 
 /// Add machine: by a pairing code, or by hand through the machine form in the same sheet.

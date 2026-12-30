@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 import VisionKit
 
 /// The system's scanner (VisionKit) looking for QR codes in the camera's picture.

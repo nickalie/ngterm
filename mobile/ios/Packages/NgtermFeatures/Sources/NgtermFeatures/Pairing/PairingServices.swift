@@ -29,6 +29,7 @@ public struct PairingServices {
     }
 
     /// The services given (a test's, the fake world's).
+    @preconcurrency
     public init(
         camera: any CameraAccess,
         readCode: @escaping @MainActor (String) -> PairingOffer?,
