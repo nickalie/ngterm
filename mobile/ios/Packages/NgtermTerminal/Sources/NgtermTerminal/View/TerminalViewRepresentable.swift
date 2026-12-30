@@ -91,14 +91,7 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
 
     /// The terminal view, joined to the feed.
     public func makeUIView(context: Context) -> TerminalView {
-        let view = TerminalView(
-            pane: pane,
-            palette: palette,
-            scheme: scheme(context),
-            textSize: textSize,
-            faces: faces,
-            keyboard: keyboard
-        )
+        let view = TerminalView(pane: pane, palette: palette, textSize: textSize, faces: faces, keyboard: keyboard)
         view.comesOnInViewUpdates = true
         take(into: view)
         return view
@@ -109,9 +102,9 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
         TextSizeGiven(textSize)
     }
 
-    /// Takes the palette, the font, the appearance and the focus as they are now, and a new text size.
+    /// Takes the palette, the font and the focus as they are now, and a new text size.
     public func updateUIView(_ view: TerminalView, context: Context) {
-        view.setPalette(palette, scheme: scheme(context))
+        view.palette = palette
         if context.coordinator.textSize != textSize {
             context.coordinator.textSize = textSize
             view.textSize = textSize
@@ -121,10 +114,6 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
         take(into: view)
     }
 
-    private func scheme(_ context: Context) -> PaneColorScheme {
-        palette.side(inDark: context.environment.colorScheme == .dark)
-    }
-
     // what changes with every update: the hooks, then the focus; a terminal drawn focused takes the focus handed over
     // once the update is over (TerminalKeyboard.duringViewUpdate), as one the update puts in a window does
     private func take(into view: TerminalView) {
@@ -132,7 +121,7 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
         view.onSwipe = swipe
         view.onSessionLink = sessionLink
         view.readsAloud = readsAloud
-        view.takesInput = takesInput
+        view.blink.takesInput = takesInput
         view.keyboard.duringViewUpdate {
             view.drawsFocused = focused
         }
