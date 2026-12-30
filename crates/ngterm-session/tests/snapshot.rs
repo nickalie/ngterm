@@ -151,6 +151,43 @@ fn a_reattach_shows_thousands_of_lines_of_scrollback() -> TestResult {
     Ok(())
 }
 
+/// The rows of a client's terminal, at each of `sizes` in turn.
+#[cfg(unix)]
+fn rows_at(client: &mut Client, sizes: &[(u16, u16)]) -> TestResult<Vec<String>> {
+    let terminal = client.terminal.as_mut().ok_or("no client terminal")?;
+    sizes
+        .iter()
+        .map(|&(cols, rows)| {
+            terminal.resize(cols, rows, 0, 0)?;
+            Ok(view(terminal).rows)
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_history_of_a_reattach_wraps_again_at_a_new_width() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let long = "words of a line that is longer than the window ".repeat(7);
+    let program = script(&format!(
+        "i=1; while [ $i -le 60 ]; do echo \"line-$i {long}\"; i=$((i+1)); done; printf 'prompt> '; read x"
+    ));
+    let (pane, creator) = Pane::spawn(config("wraps", dir.path(), program))?;
+    let mut stayed = Client::new(creator);
+    stayed.expect("prompt>");
+    let mut later = Client::attach(&pane)?;
+    assert_converged(&pane, &mut stayed)?;
+    assert_converged(&pane, &mut later)?;
+    let sizes = [(200, 30), (61, 30), (120, 30)];
+    let expected = rows_at(&mut stayed, &sizes)?;
+    for ((shown, expected), size) in rows_at(&mut later, &sizes)?.iter().zip(&expected).zip(sizes) {
+        assert_eq!(shown, expected, "at {size:?}");
+    }
+    type_line(&pane, "")?;
+    later.finish();
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn a_reattach_shows_the_cursor_that_the_program_set() -> TestResult {

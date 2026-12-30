@@ -55,6 +55,15 @@ impl Terminal {
         }
         Ok(row)
     }
+
+    /// Whether the row of `point` soft-wraps: its text continues on the next row.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidValue`] for a point outside its space.
+    pub fn row_wraps(&self, point: Point) -> Result<bool, Error> {
+        wrapped(&self.grid_ref(point)?)
+    }
 }
 
 /// Whether the row of `grid_ref` (just resolved, the terminal still borrowed) soft-wraps.
@@ -141,6 +150,18 @@ mod tests {
             .collect::<String>()
             .trim_end()
             .to_owned()
+    }
+
+    #[test]
+    fn a_row_wraps_when_its_text_continues_on_the_next_row() {
+        let mut terminal = Terminal::new(4, 2).unwrap();
+        terminal.vt_write(b"abcdefghi\r\nfull\r\nend");
+        let wraps = |row| terminal.row_wraps(Point::new(PointTag::Screen, 0, row));
+        assert_eq!(
+            (0..5).map(|row| wraps(row).unwrap()).collect::<Vec<_>>(),
+            [true, true, false, false, false]
+        );
+        assert!(wraps(5).is_err());
     }
 
     #[test]
