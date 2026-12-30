@@ -303,6 +303,10 @@ fn answered_affected(response: &Response) -> Option<i64> {
 
 /// The INFO and higher lines that `log_events` logs on this thread, without times, colors or targets.
 fn logged(log_events: impl FnOnce()) -> String {
+    // with one dispatcher alive, tracing turns off for good an event that a thread without it reaches first
+    static SECOND: std::sync::LazyLock<tracing::Dispatch> =
+        std::sync::LazyLock::new(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
+    std::sync::LazyLock::force(&SECOND);
     let log = tempfile::NamedTempFile::new().unwrap();
     let subscriber = tracing_subscriber::fmt()
         .without_time()
