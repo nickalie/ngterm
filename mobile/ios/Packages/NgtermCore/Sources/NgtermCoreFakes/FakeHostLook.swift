@@ -3,6 +3,7 @@
 
     /// The looks machines send, for the tests of the views that take them (mobile/android's `HostLooks`).
     public enum FakeHostLook {
+        // swiftlint:disable no_magic_numbers - each number is a color of the machine
         /// A machine with a light terminal (Solarized Light's colors): a thin cursor of its own that blinks.
         public static let light = HostLook(
             foreground: 0xFF65_7B83,
@@ -28,5 +29,6 @@
             cursorStyle: "underline",
             cursorBlink: false
         )
+        // swiftlint:enable no_magic_numbers
     }
 #endif
