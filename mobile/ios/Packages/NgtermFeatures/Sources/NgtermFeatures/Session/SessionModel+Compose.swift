@@ -38,16 +38,11 @@ extension SessionModel {
             return .closed
 
         case .live(_, .some(let focused)):
-            guard let spot = composedSpot, spot.terminalCover?.isOver != true else {
+            guard let spot = composedSpot else {
                 return .closed
             }
-            guard focused == composer.pane.paneId else {
-                return .otherPane
-            }
-            guard !spot.isChatView else {
-                return .chat
-            }
-            return spot.terminalCover == nil ? nil : .paused
+            let block = spot.composeBlock
+            return block == .closed || focused == composer.pane.paneId ? block : .otherPane
 
         case .live, nil:
             return .paused

@@ -128,6 +128,27 @@ internal struct ComposeTests {
         #expect(model.composer?.text == "ls")
     }
 
+    @Test("a draft whose pane couldn't be shown doesn't say that its chat shows, until the pane is shown")
+    internal func failedShow() async throws {
+        let world = ChatWorld()
+        defer { world.remove() }
+        try await world.world.attach()
+        await world.world.stream(SessionWorld.split("vertical"))
+        world.core.failNext("showPane", with: .Remote(reason: "the pane is busy"))
+        world.graph.panes.show(ChatWorld.pane, size: SessionWorld.size)
+        await Wait.until { world.graph.panes.failures[ChatWorld.pane] != nil }
+        let model = SessionModel(graph: world.graph, key: SessionWorld.key)
+        model.compose()
+        model.composer?.write("ls")
+        #expect(model.composeBlock == .paused)
+        await world.announce("c1")
+        await Wait.until { model.view(of: "P1") == .chat }
+        #expect(model.composeBlock == .paused, "the failed show covers the chat")
+        await world.world.show("P1")
+        #expect(model.composeBlock == .chat)
+        #expect(model.composer?.text == "ls")
+    }
+
     @Test("a draft whose pane closed says so, and keeps its text")
     internal func closed() async throws {
         let world = SessionWorld()
