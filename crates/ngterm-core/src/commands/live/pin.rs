@@ -5,22 +5,33 @@ use ngterm_proto::command::{AgentCmd, AskCmd, SessionCmd, SurfaceCmd};
 use ngterm_proto::{Command, Request};
 
 use crate::Core;
-use crate::commands::{agent, args_of, parse_surface_pane, surface_target};
+use crate::commands::{agent, args_of, messages, parse_surface_pane, surface_target};
 use crate::model::{OverlayPane, PaneAddress, Session, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::resolve::{Resolver, SessionTarget};
 
-/// `request` with ids for the window, the session and the pane it names; as it is when it names none, or nothing that
-/// resolves.
+/// `request` with ids for the window, the workspace, the sessions and the panes it names; as it is when it names none, or
+/// nothing that resolves.
 pub(crate) fn pinned(core: &Core, request: &Request) -> Request {
     match request.cmd {
         Command::Session(SessionCmd::Type | SessionCmd::Text | SessionCmd::Progress)
         | Command::Agent(AgentCmd::Get)
         | Command::Ask(AskCmd::Agent) => pinned_pane(core, request),
         Command::Surface(SurfaceCmd::Cursor) => surface_target::pinned_cursor(core, request),
+        Command::Msg(_) => Some(messages::pinned(core, request)),
+        Command::Tree => pinned_window(core, request),
         _ => None,
     }
     .unwrap_or_else(|| request.clone())
+}
+
+fn pinned_window(core: &Core, request: &Request) -> Option<Request> {
+    let window = Resolver::new(core.library())
+        .placement_window(args_of(request).window.as_deref())
+        .ok()??;
+    let mut pinned = request.clone();
+    pinned.args.get_or_insert_default().window = Some(uuid_string(window));
+    Some(pinned)
 }
 
 fn pinned_pane(core: &Core, request: &Request) -> Option<Request> {

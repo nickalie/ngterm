@@ -13,7 +13,7 @@ use ngterm_proto::{ControlResult, Request, Response};
 use uuid::Uuid;
 
 use super::live::PaneSource;
-use super::live::listing::after_listing;
+use super::live::listing::{Due, after_listing_by};
 use super::live::pin::pinned;
 use super::surface::{POLL_INTERVAL, missing_split, no_scratch, not_realized};
 use super::{Outcome, args_of, parse_surface_pane, session_store, session_store_ref, unknown_pane_id, with_id};
@@ -35,17 +35,20 @@ struct TypeJob {
     /// The pane id the pane was resolved from, followed at each probe; a scratch's always.
     token: Option<String>,
     reset: StatusReset,
+    /// The end of the waits for a listing, of the start and of each probe together.
+    due: Due,
 }
 
 /// Starts `session.type`: answers at once unless the main pane has no terminal yet, or the server's scratch no live
 /// session yet. A pane with no terminal types through its live session when one runs, which a listing off the main loop
 /// tells. The text then goes to the pane that the command named before the wait, or nowhere.
 pub(crate) fn begin(core: &mut Core, request: &Request) -> Dispatched {
+    let due = Due::from_now();
     if source_lists(core, request) {
         let request = pinned(core, request);
-        return after_listing(core, move |core, _served| begin_listed(core, &request));
+        return after_listing_by(core, due, move |core, _served| begin_listed(core, &request, due));
     }
-    begin_listed(core, request)
+    begin_listed(core, request, due)
 }
 
 /// Whether finding where `request` types reads the listing of the live sessions.
@@ -70,11 +73,11 @@ fn source_lists(core: &Core, request: &Request) -> bool {
     trial.asked()
 }
 
-fn begin_listed(core: &mut Core, request: &Request) -> Dispatched {
-    start(core, request).unwrap_or_else(|error| Dispatched::Done(Response::from(error)))
+fn begin_listed(core: &mut Core, request: &Request, due: Due) -> Dispatched {
+    start(core, request, due).unwrap_or_else(|error| Dispatched::Done(Response::from(error)))
 }
 
-fn start(core: &mut Core, request: &Request) -> Result<Dispatched, ControlError> {
+fn start(core: &mut Core, request: &Request, due: Due) -> Result<Dispatched, ControlError> {
     let args = args_of(request);
     let text = args
         .text
@@ -104,6 +107,7 @@ fn start(core: &mut Core, request: &Request) -> Result<Dispatched, ControlError>
                 text,
                 token: Some(scratch.pane_token().to_owned()),
                 reset,
+                due,
             };
             Ok(type_into_scratch(core, job, 0))
         }
@@ -132,6 +136,7 @@ fn start(core: &mut Core, request: &Request) -> Result<Dispatched, ControlError>
                 text,
                 token,
                 reset,
+                due,
             };
             // a dormant pane spawns now, so the poll waits only for the terminal
             core.wake_session(id);
@@ -267,7 +272,7 @@ fn probe(core: &mut Core, job: TypeJob, attempt: u32) -> Dispatched {
     let trial = core.live.listings.trial();
     let tried = try_type(core, &job);
     if trial.asked() && tried.is_none() {
-        return after_listing(core, move |core, _served| {
+        return after_listing_by(core, job.due, move |core, _served| {
             let tried = try_type(core, &job);
             settle_probe(tried, job, attempt)
         });
