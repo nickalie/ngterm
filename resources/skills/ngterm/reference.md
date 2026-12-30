@@ -2694,8 +2694,8 @@ protocol (an update handoff that failed or was never asked for), carries `outdat
 daemon name `live list` prints, not a session id, so it reaches a pane whose window is closed;
 `session text` resolves only open-window sessions. The default is the daemon's current screen at the size its
 last leader gave it; it has no scroll position of its own, so this is not the pane's viewport.
-`--all` adds the scrollback the daemon retains and `--lines N`, N positive, keeps the last N lines of
-that; pass one or the other. The read
+`--all` adds the scrollback the daemon retains (about the last 10,000 lines, whatever `scrollback-limit` says) and
+`--lines N`, N positive, keeps the last N lines of that; pass one or the other. The read
 attaches nothing, opens no window and changes no pane's size. A name with no readable daemon is an error.
 
 `ngtermctl live prune` — kill the daemons no pane claims and nothing is attached to. It refuses outright on
