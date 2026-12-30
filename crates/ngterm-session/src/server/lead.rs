@@ -176,6 +176,12 @@ impl Lead {
         self.member(id).map(|member| self.role_of(member.id))
     }
 
+    /// The grid that the client `id` reported last.
+    #[must_use]
+    pub fn size(&self, id: ClientId) -> Option<GridSize> {
+        self.member(id).map(|member| member.size)
+    }
+
     /// The client `id` attaches with the grid `size`: it leads when no client does, when it is managed and claims, or
     /// when it takes back a lead its reclaim names (module docs). `managed` with a nonce that [`is_nonce`] refuses
     /// counts as unmanaged, and a reclaim it refuses as none.

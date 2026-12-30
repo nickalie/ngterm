@@ -1161,6 +1161,40 @@ mod tests {
         }
     }
 
+    /// A line in the history, one over its border and one on the screen wrap again after a handoff in either encoding.
+    #[test]
+    fn a_session_crosses_with_lines_that_wrap_again_at_a_new_width() {
+        let size = GridSize { cols: 80, rows: 24 };
+        let shown = |terminal: &mut vt::Terminal| {
+            let bytes = terminal.format(vt::Region::Screen, vt::FormatOptions::default());
+            String::from_utf8(bytes.unwrap().unwrap()).unwrap()
+        };
+        for full_screen in ["", "\x1b[?1049hfile"] {
+            let line = "abcdefghij".repeat(100);
+            let output = format!("{}$ {full_screen}", format!("{line}\r\n").repeat(5));
+            for encoding in [VtEncoding::Binary, VtEncoding::Formatter] {
+                let mut old = imported(VtEncoding::Formatter, output.as_bytes(), size).unwrap();
+                let bytes = match encoding {
+                    VtEncoding::Binary => old.encode_snapshot().unwrap(),
+                    VtEncoding::Formatter => snapshot::capture(&mut old, snapshot::Kind::Attach).unwrap(),
+                };
+                let mut taken = imported(encoding, &bytes, size).unwrap();
+                for terminal in [&mut old, &mut taken] {
+                    terminal.vt_write(b"\x1b[?1049l");
+                }
+                for cols in [80, 200, 33] {
+                    old.resize(cols, size.rows, 0, 0).unwrap();
+                    taken.resize(cols, size.rows, 0, 0).unwrap();
+                    assert_eq!(
+                        shown(&mut taken),
+                        shown(&mut old),
+                        "{encoding:?}, {full_screen:?}, {cols} columns"
+                    );
+                }
+            }
+        }
+    }
+
     /// The history of a new session and of one that crossed in either encoding stops at 10,000 lines, and on a wide
     /// grid at the 50 MB that fewer lines fill.
     #[test]

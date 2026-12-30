@@ -1523,6 +1523,13 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   bound the time and the size of a snapshot when each cell has a style of its own. The server prunes in blocks, so some
   hundred lines can be missing. `scrollback-limit` does not reach the server: it limits only what the app's pane shows,
   which can be more than 10,000 lines until the next attach or resync.
+- A snapshot writes the lines of the history and of the screen with their soft wraps joined, so a client wraps them again
+  at each new width, also a line that is partly above the screen. The server examines the result: rows that would not
+  come back as the session has them (a wrapped line whose end was erased) are written as laid out and keep their breaks.
+  In the history that is the one line, on the screen all of its rows. A client that follows another one keeps its own
+  grid. It gets each row of the history, but a line that is partly above the screen has a break there. zmx writes each
+  row of the history with a break. A client of an older version shows the wraps too, because its own terminal makes
+  them.
 - A snapshot under a full-screen program holds the screen of the shell too, with its scrollback, so the end of the
   program shows it on each client. The server writes that screen first, in synchronized output (DECSET 2026). A terminal
   that knows this mode paints only the program. The pane ends such a hold after one second, or when its grid changes.
@@ -1603,8 +1610,8 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   build asks an older server for the handoff.
 - Terminals across a pin change: the handoff sends libghostty-vt's binary snapshot when the new server reads the pin of
   the old one (`READS` in `crates/ngterm-session/src/server/handoff/mod.rs`), else the formatter's VT replay. The replay
-  has the two screens, the modes, and the cursor with its shape. It does not have the images or a cursor that the
-  program saved with `ESC 7`. The snapshot format has no guarantee across pins. For each other pin in `READS`, a
+  has the two screens with their wraps, the modes, and the cursor with its shape. It does not have the images or a
+  cursor that the program saved with `ESC 7`. The snapshot format has no guarantee across pins. For each other pin in `READS`, a
   snapshot from a server of that pin is in `crates/ngterm-session/testdata/handoff`, and a test reads it.
 - An update from v0.2.4 to v0.2.18: the code of these servers cannot change. They send a binary snapshot only to a
   server that reports their own pin, and they refuse the replay of a full-screen program. All of them have one pin, and

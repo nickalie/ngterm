@@ -763,7 +763,7 @@ impl Pane {
         if let Some(size) = change.resize {
             self.resize_locked(&mut state, size);
         }
-        let data = match capture(&mut state, Kind::Attach) {
+        let data = match capture(&mut state, Kind::Attach, id) {
             Ok(data) => data,
             Err(err) => {
                 let undo = state.lead.detach(id);
@@ -826,7 +826,7 @@ impl Pane {
         if state.clients.overflowed(id).is_none() {
             return Err(ResyncError::Detached);
         }
-        match capture(&mut state, Kind::Resync) {
+        match capture(&mut state, Kind::Resync, id) {
             Ok(mut data) => {
                 recover(&state, id, &mut data);
                 let (offset, size) = (state.offset, state.size);
@@ -1632,13 +1632,14 @@ fn assemble(parts: Parts, timer: Arc<Condvar>, outlet: Arc<Outlet>) -> Arc<Core>
     })
 }
 
-/// The snapshot of the session `state` holds ([`snapshot::capture`]) of the `kind` given; empty while the session has
-/// no output, which its client's terminal already shows.
-fn capture(state: &mut State, kind: Kind) -> Result<Vec<u8>, SnapshotError> {
+/// The snapshot of the session `state` holds ([`snapshot::capture_for`]) of the `kind` given, for the client `id`; empty
+/// while the session has no output, which its client's terminal already shows.
+fn capture(state: &mut State, kind: Kind, id: ClientId) -> Result<Vec<u8>, SnapshotError> {
     if state.offset == 0 {
         return Ok(Vec::new());
     }
-    snapshot::capture(&mut state.terminal, kind)
+    let client = state.lead.size(id).unwrap_or(state.size);
+    snapshot::capture_for(&mut state.terminal, kind, client)
 }
 
 /// Queue the session's last snapshot ([`Kind::Last`]) for each client whose queue overflowed and that was not resynced
@@ -1646,21 +1647,16 @@ fn capture(state: &mut State, kind: Kind) -> Result<Vec<u8>, SnapshotError> {
 /// fell behind (a resync of an ended session is none). It needs no cut and is not counted against the client's resync
 /// budget.
 fn last_snapshots(state: &mut State) {
-    let behind = state.clients.overflowed_clients();
-    if behind.is_empty() {
-        return;
-    }
-    match capture(state, Kind::Last) {
-        Ok(data) => {
-            let (offset, size) = (state.offset, state.size);
-            for id in behind {
-                let mut data = data.clone();
+    for id in state.clients.overflowed_clients() {
+        match capture(state, Kind::Last, id) {
+            Ok(mut data) => {
+                let (offset, size) = (state.offset, state.size);
                 recover(state, id, &mut data);
                 state.clients.snapshot(id, offset, size, data);
             }
-        }
-        Err(err) => {
-            tracing::warn!(%err, "a live session's clients that fell behind end without its last snapshot");
+            Err(err) => {
+                tracing::warn!(%err, "a live session's client that fell behind ends without its last snapshot");
+            }
         }
     }
 }
@@ -2106,9 +2102,37 @@ mod tests {
 
             for kind in [Kind::Attach, Kind::Resync, Kind::Last] {
                 let mut later = vt::Terminal::new(80, 24).unwrap();
-                later.vt_write(&capture(&mut core.lock(), kind).unwrap());
+                let client = creator.subscription.id();
+                later.vt_write(&capture(&mut core.lock(), kind, client).unwrap());
                 assert_eq!(later.title(), *title, "{kind:?} {case}");
                 assert_eq!(later.pwd(), "file://h/a", "{kind:?} {case}");
+            }
+        }
+    }
+
+    /// Each client gets the snapshot of its own grid, not of the grid of the one that leads.
+    #[test]
+    fn a_client_that_follows_gets_the_whole_history_at_its_own_grid() {
+        let (core, creator) = core(ReplyMetadata::default());
+        let line = "abcdefghij".repeat(30);
+        core.read(format!("{line}{}{line}\r\n$ ", "\r\nrow".repeat(20) + "\r\n").as_bytes());
+        let mut state = core.lock();
+        let grid = GridSize { cols: 50, rows: 40 };
+        let (leader, follower) = (creator.subscription.id(), u64::MAX);
+        assert_eq!(state.lead.attach(follower, grid, None).resize, None);
+        for kind in [Kind::Attach, Kind::Resync, Kind::Last] {
+            for (id, GridSize { cols, rows }) in [(leader, state.size), (follower, grid)] {
+                let mut client = vt::Terminal::new(cols, rows).unwrap();
+                client.set_scrollback_limits(SCROLLBACK_LIMITS).unwrap();
+                client.vt_write(&capture(&mut state, kind, id).unwrap());
+                let options = vt::FormatOptions {
+                    unwrap: true,
+                    trim: true,
+                    ..vt::FormatOptions::default()
+                };
+                let text = client.format(vt::Region::Screen, options).unwrap().unwrap();
+                let text = String::from_utf8(text).unwrap();
+                assert_eq!(text.matches(&line).count(), 2, "{kind:?}, {cols} columns: {text:?}");
             }
         }
     }
