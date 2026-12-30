@@ -51,7 +51,7 @@ internal final class SessionWorld {
         }
     }
 
-    /// The panes made from now on draw their line in the colors the view gave them, as the real terminal does.
+    /// The panes made from now on draw their line in the colors they were given, as the real terminal does.
     internal func drawInGivenColors() {
         core.paneFactory = { _, _, paneId, _ in
             let pane = FakePane(paneId: paneId)

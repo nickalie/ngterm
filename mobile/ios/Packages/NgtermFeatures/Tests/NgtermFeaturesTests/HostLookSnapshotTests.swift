@@ -18,7 +18,7 @@ internal struct HostLookSnapshotTests {
 
     private let world = SessionWorld()
 
-    // the session streaming `layout`, its panes shown and drawing in the colors the view gives them
+    // the session streaming `layout`, its panes shown and drawing in the colors they are given
     private func live(_ layout: RemoteLayout) async throws {
         world.drawInGivenColors()
         try await world.attach()
