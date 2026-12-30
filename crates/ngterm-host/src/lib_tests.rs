@@ -76,13 +76,13 @@ fn a_surface_reads_the_command_line_that_its_shell_reported() {
     assert_eq!(surface.command_line(), CommandLine::default());
     let (at, code) = (Instant::now(), Some(143));
     let mut line = CommandLine::default();
-    line.start(at);
+    line.start(at, false);
     line.finish(CommandEnd { at, code });
     line.finish(CommandEnd { at, code: None });
     let ended = line.clone();
     surface.probe().set_command_line(move || ended.clone());
     assert_eq!(surface.command_line().end, Some(CommandEnd { at, code }));
-    line.start(at);
+    line.start(at, false);
     assert_eq!(line.end, None, "the next command line");
 }
 
@@ -100,7 +100,7 @@ fn a_shell_hung_up_only_if_no_command_line_started_or_ended_after_that_report() 
     assert!(report(None), "a zsh that exits draws its prompt again");
     assert!(!report(Some(1)), "it was a shell in the shell");
     assert!(report(Some(HANGUP_REPORT)));
-    line.start(at);
+    line.start(at, false);
     assert!(!line.hung_up);
     line.finish(CommandEnd {
         at,
@@ -113,15 +113,15 @@ fn a_shell_hung_up_only_if_no_command_line_started_or_ended_after_that_report() 
     );
 }
 
-/// The marks that reach a copy of a command line, and those before it: `C` starts a line, `D0` ends it with the code 0,
-/// `D` and `A` tell no code.
+/// The marks that reach a copy of a command line, and those before it: `C` starts a line, `Ct` tells its text too, `D0`
+/// ends it with the code 0, `D` and `A` tell no code.
 #[test]
 fn a_copy_of_a_command_line_gets_the_end_of_its_program_and_no_end_of_a_shell_in_it() {
     let at = Instant::now();
     let send = |line: &mut CommandLine, marks: &str| {
         for mark in marks.split_whitespace() {
             match mark {
-                "C" => line.start(at),
+                "C" | "Ct" => line.start(at, mark == "Ct"),
                 "A" => line.finish(CommandEnd { at, code: None }),
                 end => line.finish(CommandEnd {
                     at,
@@ -146,6 +146,10 @@ fn a_copy_of_a_command_line_gets_the_end_of_its_program_and_no_end_of_a_shell_in
         ("A C C", "D0 D0 D A", Some(0)),
         ("A C C", "D0 D0 D A C C", None),
         ("A C C", "D130 D130 D A C C", Some(130)),
+        ("A Ct", "D0 A Ct", None),
+        ("A Ct", "D0 A", Some(0)),
+        ("A Ct", "D130 A Ct", Some(130)),
+        ("A Ct D0 A C", "D0 A C", Some(0)),
         ("", "D0 A", None),
     ] {
         let mut line = CommandLine::default();

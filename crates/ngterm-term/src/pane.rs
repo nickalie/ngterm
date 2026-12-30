@@ -2285,15 +2285,19 @@ mod tests {
         assert_eq!(
             after(b"\x1b]133;C\x07"),
             CommandLine {
-                started_twice: true,
+                zero_can_be_stop: true,
                 ..first.clone()
             },
             "fish sends a mark of its own too"
         );
         let ended = after(b"\x1b]133;D;143\x07\x1b]133;D\x07\x1b]133;A\x07");
         assert_eq!((ended.started, ended.end.unwrap().code), (first.started, Some(143)));
-        let next = after(b"\x1b]133;C\x07");
+        let next = after(b"\x1b]133;C;cmdline_url=ls\x07");
         assert!(next.started > first.started && next.end.is_none());
+        assert!(
+            next.zero_can_be_stop,
+            "fish 4 with no integration tells the text of the line"
+        );
         assert_eq!(first.program_end(true), ended.end, "a copy from before the end");
     }
 

@@ -551,7 +551,7 @@ impl vt::Effects for PaneEffects {
         let at = Instant::now();
         let mut line = self.command_line.lock().unwrap_or_else(PoisonError::into_inner);
         match mark {
-            vt::CommandMark::Started => line.start(at),
+            vt::CommandMark::Started { with_text } => line.start(at, with_text),
             vt::CommandMark::Prompt => line.finish(CommandEnd { at, code: None }),
             vt::CommandMark::Ended(code) => line.finish(CommandEnd { at, code }),
         }

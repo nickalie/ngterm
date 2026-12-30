@@ -5,6 +5,7 @@
 //! module holds the state they act on and the bounds they share.
 
 use std::fmt;
+use std::time::Instant;
 
 use ngterm_host::{CommandLine, Surface};
 
@@ -123,6 +124,8 @@ pub struct PaneRestore {
     pub(crate) sampled_in: Option<String>,
     /// The last command line that the shell had reported when a sample found `foreground`.
     pub(crate) sampled_line: CommandLine,
+    /// The [`CommandLine::in_program`] that the user left: after it, an autosave found a shell in the foreground.
+    pub(crate) left_program: Option<Instant>,
     /// The override an app-bootstrap restore armed.
     pub pending_command: Option<String>,
     /// The captured argv an app-bootstrap restore armed, or what the waiting pane's live session answered since.

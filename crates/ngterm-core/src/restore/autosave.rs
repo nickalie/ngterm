@@ -93,6 +93,8 @@ pub(crate) struct PaneSample {
     pub(crate) pane: Uuid,
     pub(crate) directory: String,
     pub(crate) reading: Reading,
+    /// A shell holds the terminal, so no program that started before still does.
+    pub(crate) at_shell: bool,
     pub(crate) line: CommandLine,
 }
 
@@ -121,22 +123,26 @@ impl SampleJob {
                      source,
                      line,
                  }| {
-                    let reading = match source {
-                        SampleSource::Group(group) => Reading::Terminal(reader.command_running_in(group, &directory)),
+                    let group = match &source {
+                        SampleSource::Group(group) => Some(*group),
                         SampleSource::Daemon(name) => leaders
-                            .get(&name)
+                            .get(name)
                             .and_then(|leader| table.terminal_foreground(*leader))
-                            .filter(|group| *group > 0)
-                            .map_or(Reading::Failed, |group| {
-                                Reading::Live(reader.command_running_in(group, &directory))
-                            }),
-                        SampleSource::Hidden => Reading::Terminal(None),
-                        SampleSource::Unread => Reading::Failed,
+                            .filter(|group| *group > 0),
+                        SampleSource::Hidden | SampleSource::Unread => None,
+                    };
+                    let argv = group.and_then(|group| reader.command_running_in(group, &directory));
+                    let at_shell = argv.is_none() && group.is_some_and(|group| reader.is_shell(group));
+                    let reading = match source {
+                        SampleSource::Group(_) | SampleSource::Hidden => Reading::Terminal(argv),
+                        SampleSource::Daemon(_) if group.is_some() => Reading::Live(argv),
+                        SampleSource::Daemon(_) | SampleSource::Unread => Reading::Failed,
                     };
                     PaneSample {
                         pane,
                         directory,
                         reading,
+                        at_shell,
                         line,
                     }
                 },

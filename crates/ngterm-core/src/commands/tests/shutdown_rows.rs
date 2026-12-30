@@ -181,7 +181,7 @@ fn runs_shell(run: &mut Run, id: Uuid, line: CommandLine) {
 
 fn reported(code: Option<i32>, at: Instant) -> CommandLine {
     let mut line = CommandLine::default();
-    line.start(at);
+    line.start(at, false);
     line.finish(CommandEnd { at, code });
     line
 }
@@ -225,7 +225,7 @@ fn a_kept_row_has_no_typed_program_that_ended_long_before() {
         let line = reported(Some(0), ended);
         let mut last = line.clone();
         if one_more {
-            last.start(now);
+            last.start(now, false);
         }
         runs_shell(&mut run, id, last.clone());
         run.split(id, "R1");

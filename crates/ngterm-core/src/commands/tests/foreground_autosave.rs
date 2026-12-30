@@ -26,6 +26,7 @@ use crate::restore::mode::RestoreLaunchDecision;
 
 const SHELL: i32 = 100;
 const JOB: i32 = 101;
+const OTHER: i32 = 102;
 
 struct App {
     dir: tempfile::TempDir,
@@ -569,9 +570,13 @@ struct Reports {
 
 /// A shell that reported nothing yet.
 fn reporting() -> Reports {
-    let mut app = app(RestoreMode::Rerun);
+    reporting_in(app(RestoreMode::Rerun), false)
+}
+
+fn reporting_in(mut app: App, in_session: bool) -> Reports {
     let at = (app.core.restore.exit_clock.0)();
-    let surface = FakeSurface::new(crate::pane_env::uuid_string(app.model().pane_identity));
+    let pane = crate::pane_env::uuid_string(app.model().pane_identity);
+    let surface = FakeSurface::new(pane).with_live_session(in_session);
     let terminal = surface.probe();
     terminal.set_realized(true);
     app.model().surface.replace(Box::new(surface));
@@ -605,11 +610,13 @@ impl Reports {
         change(&mut self.line.borrow_mut(), self.at);
     }
 
-    /// The marks of a shell: `C` starts a command line, `D0` ends it with the code 0, `D` and `A` tell no code.
+    /// The marks of a shell: `C` starts a command line, `Ct` tells its text too, `D0` ends it with the code 0, `D` and
+    /// `A` tell no code.
     fn marks(&mut self, marks: &str) {
         for mark in marks.split_whitespace() {
             match mark {
                 "C" => self.starts(),
+                "Ct" => self.report(|line, at| line.start(at, true)),
                 "A" => self.ends(None),
                 end => self.ends(end.strip_prefix('D').unwrap().parse().ok()),
             }
@@ -630,7 +637,7 @@ impl Reports {
     }
 
     fn starts(&mut self) {
-        self.report(CommandLine::start);
+        self.report(|line, at| line.start(at, false));
     }
 
     fn ends(&mut self, code: Option<i32>) {
@@ -766,11 +773,45 @@ fn the_marks_of_a_shell_tell_if_its_program_ended_before_a_hangup() {
             true,
         ),
         ("fish, the code 0", "D A A C C", "D0 D0 D A A", false),
+        ("fish with no integration, Ctrl-Z, then fg", "A Ct", "D0 A Ct", true),
+        ("fish with no integration, Ctrl-C", "A Ct", "D130 A Ct", false),
         ("no marks", "", "", true),
         ("started before the app", "", "D0 A", true),
         ("started before the app, then one more", "", "D0 A C D0 A", true),
     ] {
         let mut pane = reporting();
+        pane.marks(before);
+        pane.sampled();
+        pane.marks(after);
+        if pane.hangs_up(SHUTDOWN_LIMIT) != kept(stays) {
+            wrong.push(case);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// A program that drew prompt marks of its own (ssh to a shell, an agent) makes the later command lines doubtful only
+/// until a pass finds a shell in the foreground.
+#[test]
+fn a_shell_in_the_foreground_shows_that_the_user_left_a_program_with_marks() {
+    let mut wrong = Vec::new();
+    for (case, passes_at, before, after, stays) in [
+        ("left, then one program", SHELL, "C", "D0 A", false),
+        ("left, then one more command", SHELL, "C", "D0 A C D0 A", false),
+        ("left, then ssh again", SHELL, "C A C", "D0 A", true),
+        ("another program in the foreground", OTHER, "C", "D0 A", true),
+    ] {
+        let mut pane = reporting();
+        pane.app
+            .table
+            .insert(stat(OTHER, SHELL, OTHER, SHELL), Some(&["ssh", "host"]));
+        pane.app.table.set_working_directory(OTHER, "/elsewhere");
+        pane.marks("A C A C D0");
+        pane.sampled();
+        pane.marks("D0 A");
+        pane.foreground(passes_at);
+        pane.app.pass();
+        assert_eq!(pane.app.saved().foreground_command, None, "{case}");
         pane.marks(before);
         pane.sampled();
         pane.marks(after);
@@ -939,4 +980,25 @@ fn an_end_during_a_pass_counts() {
     pane.marks("D0 A C");
     pane.app.core.record_foreground_samples(reading);
     assert_eq!(pane.hangs_up(SHUTDOWN_LIMIT), None);
+}
+
+/// A live session answers after the pass listed the command lines. The program that it names can be the one of a line that
+/// started since then, so the end of the line before is not its end.
+#[test]
+fn a_program_that_starts_during_a_pass_in_a_live_pane_has_its_own_end() {
+    for (after, stays) in [("", true), ("D0 A C", false)] {
+        let (app, host, _resources) = live_app();
+        let mut pane = reporting_in(app, true);
+        let _ = pane.app.model().take_pending_foreground(StatusPane::Left);
+        pane.marks("A C");
+        let job = pane.app.core.foreground_sample_job().unwrap();
+        pane.marks("D0 A C");
+        let samples = job.read(&pane.app.table);
+        pane.app.core.record_foreground_samples(samples);
+        assert_eq!(pane.app.saved().foreground_command, kept(true));
+        pane.marks(after);
+        let name = daemon_name(pane.app.model().pane_identity);
+        host.set_record(&name, Some(1), None, None);
+        assert_eq!(pane.quits(SHUTDOWN_LIMIT), kept(stays), "{after}");
+    }
 }

@@ -212,8 +212,8 @@ pub struct ProgramStatus {
 pub enum CommandMark {
     /// The shell draws a prompt.
     Prompt,
-    /// The command line starts.
-    Started,
+    /// The command line starts. `with_text` if the shell told its text, as fish 4 does.
+    Started { with_text: bool },
     /// The command line ended, with its exit code when the shell sent one.
     Ended(Option<i32>),
 }
@@ -591,7 +591,9 @@ unsafe extern "C" fn semantic_prompt(
     };
     let mark = match event.kind {
         ffi::GHOSTTY_SEMANTIC_PROMPT_PROMPT_START => CommandMark::Prompt,
-        ffi::GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START => CommandMark::Started,
+        ffi::GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START => CommandMark::Started {
+            with_text: event.command.len > 0,
+        },
         ffi::GHOSTTY_SEMANTIC_PROMPT_COMMAND_END => CommandMark::Ended(event.has_exit_code.then_some(event.exit_code)),
         _ => return,
     };
