@@ -29,7 +29,7 @@ const PROBE: &str = "document.addEventListener('securitypolicyviolation', e => {
   document.documentElement.dataset.blocked = (document.documentElement.dataset.blocked || '') + e.blockedURI + ' ';
 });";
 
-/// The renderer the app injects for a text page (`documents::text_script`), with ngterm's `text-split.js`,
+/// The renderer the app injects for a text page (`renderer::text_script`), with ngterm's `text-split.js`,
 /// `text-repaint.js` and `text-file-list.js` before `text.js`, and `text-late-press.js` and `text-caret.js` after it.
 fn script() -> String {
     [

@@ -529,7 +529,7 @@ the address. `url.open.names` names no frame: a desktop lists it when it also fo
 
 Upstream's `link.click` (#923), a path clicked in an attached pane forwarded to the origin, is listed only by a viewer
 that shows handed-over pages (`viewer_kinds` in `remote/client.rs`), as only a page answers it. The Android and iOS
-apps show no pages, so they never list it and send no click; the origin then never receives one from them.
+apps send no such click, so they do not list the kind; the origin then never receives one from them.
 
 Upstream's `status.clear` and `status.seen` (#999), a clear or a seen made on the presenter and applied by the origin
 under its own reset rules, are what a desktop presenter sends (`remote/status_clear.rs`). The phones keep this build's
