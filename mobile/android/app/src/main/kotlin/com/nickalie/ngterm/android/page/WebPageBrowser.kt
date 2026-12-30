@@ -1,0 +1,274 @@
+package com.nickalie.ngterm.android.page
+
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.view.ContextThemeWrapper
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.FrameLayout
+import com.nickalie.ngterm.core.ffi.MobileCoreInterface
+import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.PageCommand
+import com.nickalie.ngterm.core.ffi.PageNavigation
+import com.nickalie.ngterm.core.ffi.PageReport
+import com.nickalie.ngterm.core.ffi.PageScript
+import com.nickalie.ngterm.core.ffi.PageSetup
+import com.nickalie.ngterm.core.ffi.PageTarget
+import com.nickalie.ngterm.core.ffi.RemotePage
+import kotlinx.coroutines.CoroutineScope
+import org.json.JSONException
+import org.json.JSONTokener
+import java.net.URI
+
+/** What a [WebPageBrowser] works with beside its page: the [app], its web view, the pages' stores and a PDF reader. */
+internal class PageTools(
+    val app: Context,
+    val engine: PageEngine,
+    val stores: PageStores,
+    val pdf: PdfReader,
+)
+
+/**
+ * A page's web view, made with the core's [setup] alone. The core decides each navigation and gives each file
+ * ([PageAccess]), and what else the page may ask for is refused ([PageRefusals]). Its browser store is new and its
+ * own, so no page finds what another left, and it goes with the page.
+ *
+ * The view stays the same through a rotation: it lives in a frame that moves from one activity to the next. A device
+ * whose web view cannot keep a page's limits shows none of it, and says so. Nothing here writes to the log. Use it on
+ * the main thread; [scope] runs there too.
+ */
+internal class WebPageBrowser(
+    page: RemotePage,
+    private val setup: PageSetup,
+    private val core: MobileCoreInterface,
+    private val scope: CoroutineScope,
+    private val tools: PageTools,
+    private val host: PageHost,
+) : PageBrowser {
+    private val page = page.id
+    private val app = tools.app
+    private val words = PageWords(app)
+    private val addresses = PageAddresses(setup.scheme, page.id)
+    private val rules = setup.contentRules?.let(ContentRules::of)
+    private val pdf = PdfPages(tools.pdf, words)
+    private val loads = PageLoads(::report, host::broken)
+    private val messages = PageMessages(page.id, setup.handlers, addresses.origin, core, scope, ::report)
+    private val store = tools.stores.next()
+
+    private var background = groundOf(page)
+    private val context = MutableContextWrapper(app.onGround(background))
+    private val frame = FrameLayout(context)
+
+    // the web view, once a load needs it, and what it was made with
+    private var shown: Shown? = null
+    private var scripts = setup.scripts
+
+    // the commands that came while the page's cookie was on its way into the store
+    private var waiting: MutableList<PageCommand>? = null
+    private var closed = false
+
+    private class Shown(
+        val web: WebView,
+        val access: PageAccess,
+        val policy: String?,
+        val removals: MutableList<() -> Unit> = mutableListOf(),
+    )
+
+    init {
+        frame.setBackgroundColor(background)
+    }
+
+    override fun perform(command: PageCommand) {
+        if (closed) return
+        waiting?.let {
+            it += command
+            return
+        }
+        when (command) {
+            is PageCommand.Load -> load(command, command.address) { addresses.toWeb(command.address) }
+            is PageCommand.Show -> load(command, null) { it.show(command.html) }
+            is PageCommand.Install -> install(command.scripts)
+            is PageCommand.Offer -> host.offer(command.address)
+            is PageCommand.Run -> run(command)
+            PageCommand.Reload -> shown?.web?.reload()
+            PageCommand.Back -> shown?.web?.goBack()
+            PageCommand.Forward -> shown?.web?.goForward()
+        }
+    }
+
+    // does [command], whose document is at [address]; [first] is where a web view made for it goes first
+    private fun load(
+        command: PageCommand,
+        first: String?,
+        address: (PageAccess) -> String,
+    ) {
+        val reason =
+            when {
+                !tools.engine.supported(app) -> words.unsupported
+
+                // without its rules the page could reach what it must not
+                setup.contentRules != null && rules == null -> words.unlimited
+
+                else -> null
+            }
+        if (reason != null) return report(PageReport.Failed(reason))
+        val now = shown ?: make(first).also { shown = it }
+        val held = waiting
+        if (held != null) {
+            held += command
+        } else {
+            val to = address(now.access)
+            loads.begin(to)
+            now.web.loadUrl(to)
+        }
+    }
+
+    // the web view of this page, whose first address is [first]: where the forward of a page with a cookie is
+    private fun make(first: String?): Shown {
+        val web = WebView(context)
+        // the store comes first: a web view that did anything has one already
+        tools.engine.open(web, store)
+        web.settings.limit()
+        // the device offers to keep nothing that is typed into a page
+        web.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        val forward = first?.takeIf { setup.cookie != null }?.let(::originOf)
+        val policy = PagePolicy.of(setup, addresses.origin, forward)
+        val playlists = forward?.let { Playlists(it, tools.engine.cookies(store)) }
+        val access = PageAccess(page, core, addresses, PageLimits(rules, policy, playlists), pdf)
+        web.webViewClient =
+            PageClient(access, loads, words, offer = host::offer, onShown = ::tellShown, onGone = ::processEnded)
+        web.webChromeClient =
+            PageRefusals(
+                onWindow = { address, clicked -> window(access, address, clicked) },
+                onClose = host::close,
+                onTitle = ::tellShown,
+            )
+        web.setDownloadListener { address, _, _, _, _ -> loads.download(address) }
+        web.setBackgroundColor(background)
+        if (setup.handlers.isNotEmpty()) {
+            tools.engine.listen(web, PageScripts.PORT, addresses.origin, messages::take)
+        }
+        frame.addView(
+            web,
+            ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        val made = Shown(web, access, policy)
+        addScripts(made)
+        val cookie = setup.cookie
+        if (cookie != null && forward != null) {
+            waiting = mutableListOf()
+            tools.engine.setCookie(store, forward, cookie) {
+                // the cookie is in place: what waited goes on
+                val waited = waiting.orEmpty()
+                waiting = null
+                waited.forEach(::perform)
+            }
+        }
+        return made
+    }
+
+    private fun addScripts(to: Shown) {
+        val served = setup.handlers.isNotEmpty()
+        PageScripts
+            .atStart(scripts, setup.handlers, to.policy, addresses.origin.takeIf { served })
+            .mapTo(to.removals) { tools.engine.addScript(to.web, it) }
+    }
+
+    private fun install(next: List<PageScript>) {
+        scripts = next
+        val now = shown ?: return
+        now.removals.forEach { it() }
+        now.removals.clear()
+        addScripts(now)
+    }
+
+    private fun run(command: PageCommand.Run) {
+        val web = shown?.web ?: return report(PageReport.Answer(command.call, null))
+        web.evaluateJavascript(command.script) { value -> report(PageReport.Answer(command.call, textOf(value))) }
+    }
+
+    private fun window(
+        access: PageAccess,
+        address: String,
+        clicked: Boolean,
+    ) {
+        val answer = access.decide(address, PageTarget.NEW_WINDOW, clicked)
+        if (answer is PageNavigation.Offer) host.offer(answer.address)
+    }
+
+    // an error page is the web view's own: the core hears of nothing it shows
+    private fun tellShown() {
+        val now = shown ?: return
+        val address = now.web.url
+        if (loads.broken || address == null) return
+        // a document with no title has its address for one
+        val title = now.web.title?.takeUnless { it.isBlank() || address.endsWith(it) }
+        report(PageReport.Shown(addresses.toCore(address), title, now.web.canGoBack(), now.web.canGoForward()))
+    }
+
+    private fun processEnded() {
+        drop()
+        loads.processEnded()
+    }
+
+    private fun drop() {
+        val web = shown?.web ?: return
+        shown = null
+        waiting = null
+        frame.removeView(web)
+        web.destroy()
+        pdf.close()
+    }
+
+    override fun wear(background: Int) {
+        this.background = background
+        frame.setBackgroundColor(background)
+        val web = shown?.web
+        web?.setBackgroundColor(background)
+        context.baseContext = (context.baseContext as ContextThemeWrapper).baseContext.onGround(background)
+        web?.dispatchConfigurationChanged(context.resources.configuration)
+    }
+
+    override fun attach(context: Context): View {
+        detach()
+        this.context.baseContext = context.onGround(background)
+        return frame
+    }
+
+    override fun detach() {
+        (frame.parent as? ViewGroup)?.removeView(frame)
+        context.baseContext = app.onGround(background)
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        val used = shown != null
+        detach()
+        drop()
+        if (used) tools.engine.wipe(store)
+    }
+
+    private fun report(report: PageReport) {
+        if (closed) return
+        try {
+            core.pageReport(page, report)
+        } catch (_: MobileException) {
+            // a core that has stopped hears nothing
+        }
+    }
+
+    private companion object {
+        fun originOf(address: String): String =
+            URI(address).let { "${it.scheme}://${it.rawAuthority.substringAfter('@')}" }
+
+        // the string that a script gave, which the web view hands over as JSON
+        fun textOf(value: String?): String? =
+            try {
+                value?.let { JSONTokener(it).nextValue() as? String }
+            } catch (_: JSONException) {
+                null
+            }
+    }
+}

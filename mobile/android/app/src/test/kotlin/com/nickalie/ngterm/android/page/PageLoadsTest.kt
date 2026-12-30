@@ -1,0 +1,116 @@
+package com.nickalie.ngterm.android.page
+
+import com.nickalie.ngterm.core.ffi.PageReport
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** How the main frame's loads read to the core, from the order in which Android's web view tells them. */
+class PageLoadsTest {
+    private val reports = mutableListOf<PageReport>()
+    private val broken = mutableListOf<Boolean>()
+    private val loads = PageLoads(reports::add, broken::add)
+
+    private fun load(address: String) {
+        loads.begin(address)
+        loads.arrived(address)
+        loads.visited()
+        loads.finished(address)
+    }
+
+    private val whole = listOf(PageReport.Started, PageReport.Committed, PageReport.Finished)
+
+    @Test
+    fun aLoadStartsCommitsAndFinishesOnce() {
+        load("https://a/")
+        // a step in the document and its second end are no load
+        loads.visited()
+        loads.finished("https://a/#b")
+        assertEquals(whole, reports)
+        assertEquals(emptyList<Boolean>(), broken)
+    }
+
+    @Test
+    fun aLoadThatTheWebViewBeganItselfIsTold() {
+        // a step back asks nobody first
+        loads.arrived("https://a/")
+        loads.visited()
+        loads.finished("https://a/")
+        assertEquals(whole, reports)
+    }
+
+    @Test
+    fun aFailedLoadLeavesTheErrorPageUntold() {
+        load("https://a/")
+        reports.clear()
+        loads.begin("https://b/")
+        loads.arrived("https://b/")
+        assertTrue(loads.isLoading("https://b/"))
+        loads.failed("no answer")
+        loads.finished("https://b/")
+        loads.visited()
+        loads.failed("again")
+        assertEquals(listOf(PageReport.Started, PageReport.Failed("no answer")), reports)
+        assertTrue(loads.broken)
+        load("https://b/")
+        assertFalse(loads.broken)
+        assertEquals(listOf(true, false), broken)
+    }
+
+    @Test
+    fun aRedirectKeepsTheLoadAndARefusedOneEndsIt() {
+        loads.begin("http://a/")
+        loads.redirected("https://a/")
+        loads.arrived("https://a/")
+        loads.visited()
+        loads.finished("https://a/")
+        assertEquals(whole, reports)
+        reports.clear()
+        loads.begin("https://a/out")
+        loads.stopped()
+        loads.finished("https://a/out")
+        assertEquals(listOf(PageReport.Started, INTERRUPTED), reports)
+        reports.clear()
+        // a redirect of a load that nobody told of (a form's POST)
+        loads.redirected("https://a/in")
+        assertEquals(listOf<PageReport>(PageReport.Started), reports)
+    }
+
+    @Test
+    fun anAnswerWithNothingInItEndsTheLoad() {
+        loads.begin("https://a/empty")
+        // the end of a load that this one replaced
+        loads.finished("https://a/")
+        assertEquals(listOf<PageReport>(PageReport.Started), reports)
+        loads.finished("https://a/empty")
+        assertEquals(listOf(PageReport.Started, INTERRUPTED), reports)
+    }
+
+    @Test
+    fun aFileToDownloadIsNoPage() {
+        loads.begin("https://a/zip")
+        loads.download("https://a/zip")
+        loads.finished("https://a/zip")
+        assertEquals(listOf(PageReport.Started, PageReport.Responded(shows = false)), reports)
+        reports.clear()
+        // a download of a page that shows goes nowhere, and the page stays
+        load("https://a/")
+        loads.download("https://a/zip")
+        assertEquals(whole, reports)
+    }
+
+    @Test
+    fun anEndedProcessTakesWhatShowed() {
+        load("https://a/")
+        loads.processEnded()
+        assertEquals(PageReport.ProcessEnded, reports.last())
+        assertTrue(loads.broken)
+        load("https://a/")
+        assertFalse(loads.broken)
+    }
+
+    private companion object {
+        val INTERRUPTED = PageReport.Interrupted("the page sent nothing to show")
+    }
+}
