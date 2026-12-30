@@ -1,9 +1,6 @@
 package com.nickalie.ngterm.android
 
 import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
-import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
 import com.nickalie.ngterm.android.data.AppKey
 import com.nickalie.ngterm.android.data.AppKeys
@@ -170,12 +167,6 @@ class SoftwareWrapper : KeyWrapper {
         return cipher.doFinal(sealed, 12, sealed.size - 12)
     }
 }
-
-/** A Preferences DataStore in [dir]/[name]. */
-fun testStore(
-    dir: File,
-    name: String,
-): DataStore<Preferences> = PreferenceDataStoreFactory.create { File(dir, "$name.preferences_pb") }
 
 /**
  * [hosts] as the real core uses them, on a thread of its own: a call on the thread that made this (a UI test's main
