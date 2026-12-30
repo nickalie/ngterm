@@ -93,11 +93,4 @@ extension TerminalView {
         }
         presenter?.present(alert, animated: true)
     }
-
-    /// Gives the pane the palette's colors, and its machine's cursor or Ghostty's.
-    internal func sendColors() {
-        // a pane with no terminal gives its next one these anyway
-        try? pane.setColors(colors: palette.paneColors)
-        try? pane.setCursor(style: palette.host?.style, blink: palette.host?.blinks)
-    }
 }

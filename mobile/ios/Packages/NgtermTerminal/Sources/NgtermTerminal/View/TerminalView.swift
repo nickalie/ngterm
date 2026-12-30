@@ -65,18 +65,23 @@ public final class TerminalView: UIView {
     @objc public var writingToolsBehavior = UIWritingToolsBehavior.none
 
     /// The colors and the cursor the terminal starts from, and the selection's color.
+    ///
+    /// ``setPalette(_:scheme:)`` changes it with the side the terminal reports.
     public var palette: TerminalPalette {
         didSet {
             guard palette != oldValue else {
                 return
             }
-            sendColors()
+            sendLook()
             blink.restart()
             redrawAll()
             refreshHandles()
             placeComposition()
         }
     }
+
+    /// The side, light or dark, that its terminal reports to programs that ask.
+    internal var scheme: PaneColorScheme
 
     /// The text size Settings gives, which ⌘0 goes back to.
     public var defaultTextSize: CGFloat
@@ -232,11 +237,13 @@ public final class TerminalView: UIView {
 
     /// A terminal showing `pane` in `palette`, at `textSize` points in `faces` (the bundled JetBrains Mono by default).
     ///
+    /// It reports the side `scheme` to programs that ask, the palette's own by default.
     /// Copies and pastes go through `clipboard`, the system's by default, and keys come through `keyboard`, its own by
     /// default.
     public init(
         pane: any PaneClient,
         palette: TerminalPalette,
+        scheme: PaneColorScheme? = nil,
         textSize: CGFloat,
         faces: TerminalFaces? = Fonts.terminalFaces,
         clipboard: (any TerminalClipboard)? = nil,
@@ -246,6 +253,7 @@ public final class TerminalView: UIView {
         self.clipboard = clipboard ?? SystemClipboard()
         self.keyboard = keyboard ?? TerminalKeyboard()
         self.palette = palette
+        self.scheme = scheme ?? (palette.isDark ? .dark : .light)
         self.textSize = textSize
         defaultTextSize = textSize
         self.faces = faces
@@ -270,7 +278,7 @@ public final class TerminalView: UIView {
         handles.zPosition = 1
         layer.addSublayer(handles)
         _ = (gestures, pointerGestures, editMenu)
-        sendColors()
+        sendLook()
         self.keyboard.serve(self)
     }
 

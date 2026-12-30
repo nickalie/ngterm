@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.DpSize
@@ -19,6 +21,7 @@ import com.nickalie.ngterm.android.ui.theme.CopperTerminal
 import com.nickalie.ngterm.android.ui.theme.DraftingTerminal
 import com.nickalie.ngterm.android.ui.theme.TerminalPalette
 import com.nickalie.ngterm.android.ui.theme.hostPalette
+import com.nickalie.ngterm.core.fake.FakeCursor
 import com.nickalie.ngterm.core.fake.FakePane
 import com.nickalie.ngterm.core.fake.RowBufferWriter
 import com.nickalie.ngterm.core.ffi.PaneColorScheme
@@ -217,7 +220,52 @@ class TerminalViewTest {
         assertEquals(null to null, pane.cursors.last())
     }
 
+    @Test
+    fun aChangeOfTheLookIsOneChangeOfThePane() {
+        val pane = numberedPane()
+        show(pane)
+        palette = hostPalette(DarkHostLook)
+        compose.waitForIdle()
+        palette = hostPalette(LightHostLook)
+        compose.waitForIdle()
+        assertEquals(
+            listOf(DarkHostLook.background to PaneColorScheme.DARK, LightHostLook.background to PaneColorScheme.LIGHT),
+            (pane.colors.map { it.background } zip pane.colorSchemes).drop(1),
+        )
+        assertEquals("no side goes on its own", pane.colors.size, pane.colorSchemes.size)
+    }
+
+    @Test
+    fun theColorsAProgramSetAreDrawnOverTheMachines() {
+        // OSC 11 and 12 over the look, and then their reset: the frame says what the terminal holds now
+        val look = LightHostLook
+        val given = requireNotNull(look.background).toInt() to requireNotNull(look.cursor).toInt()
+        var held = PROGRAM_GROUND to PROGRAM_CURSOR
+        val pane = FakePane()
+        var seq = 0L
+        pane.frames = { _ ->
+            seq++
+            RowBufferWriter(10, 2, seq = seq, cursor = FakeCursor(0, 0))
+                .colors(foreground = PROGRAM_TEXT, background = held.first, cursor = held.second)
+                .bytes()
+        }
+        palette = hostPalette(look)
+        show(pane)
+        val drawn = {
+            val picture = compose.onNodeWithContentDescription("Terminal").captureToImage().asAndroidBitmap()
+            picture.getPixel(picture.width - 2, picture.height - 2) to picture.getPixel(2, 2)
+        }
+        assertEquals(held, drawn())
+        held = given
+        state.dirty()
+        compose.waitForIdle()
+        assertEquals(given, drawn())
+    }
+
     private companion object {
+        const val PROGRAM_TEXT = 0xFFEEEEEE.toInt()
+        const val PROGRAM_GROUND = 0xFF102030.toInt()
+        const val PROGRAM_CURSOR = 0xFFFF00FF.toInt()
         val PORTRAIT = DpSize(411.dp, 891.dp)
         const val STALE_WAIT_MS = 2_000L
     }
