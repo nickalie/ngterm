@@ -18,6 +18,8 @@
 //! A shown pane's chat ([`crate::chat`]) runs on the same connection too, learning each session's layout and its panes'
 //! agents from what the streams report; hiding the pane or detaching its session closes it.
 //!
+//! The pages of the attached sessions and the page sessions ([`crate::pages`]) are run by [`pages`].
+//!
 //! A headless machine's catalog ([`catalogs`]) is followed on its connection once a listing says the machine is
 //! headless: its rows take the place of the listing's own-app rows, with the other app's sessions and the listing's hint
 //! beside them, and New Session, Rename Session and End Session go to it under an operation id while its stream is up;
@@ -34,6 +36,7 @@ mod catalogs;
 mod chats;
 mod ends;
 mod inputs;
+mod pages;
 mod pairings;
 mod phones;
 mod presence;
@@ -57,6 +60,8 @@ mod lead_tests;
 mod link_tests;
 #[cfg(test)]
 mod log_tests;
+#[cfg(test)]
+mod page_tests;
 #[cfg(test)]
 mod pairing_tests;
 #[cfg(test)]
@@ -91,6 +96,8 @@ use uuid::Uuid;
 use tokio::runtime::Builder;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, LocalSet};
+
+pub(crate) use self::pages::PageAsk;
 
 use crate::api::PaneInputError;
 use crate::api::{
@@ -263,6 +270,7 @@ pub(crate) enum Command {
         reply: oneshot::Sender<Result<QuestionOutcome, MobileError>>,
     },
     SetDevice(PhoneDevice),
+    Page(PageAsk),
     UseHostLook(bool),
     NetworkChanged,
     Suspend,
@@ -385,6 +393,7 @@ struct State<T: Transport> {
     pairings: RefCell<pairings::Pairings>,
     windows: RefCell<window_feeds::Feeds>,
     marks: RefCell<presence::Marks<T::Connection>>,
+    pages: RefCell<pages::Pages<T::Connection>>,
 }
 
 /// What the actor knows of a connected machine's sessions.
@@ -471,6 +480,7 @@ impl<T: Transport> State<T> {
             pairings: RefCell::default(),
             windows: RefCell::default(),
             marks: RefCell::default(),
+            pages: RefCell::default(),
         }
     }
 
@@ -564,6 +574,7 @@ impl<T: Transport> State<T> {
             ends::ask(self, check);
         }
         self.report_leads();
+        pages::heard(self);
     }
 
     /// Reports `events` of the panes, then what shows of the progress that their programs reported.
@@ -682,6 +693,7 @@ async fn run<T: Transport>(
             Command::NetworkChanged => network_changed(&state),
             Command::Suspend => suspend(&state).await,
             Command::Resume => resume(&state),
+            Command::Page(ask) => pages::command(&state, ask),
             command if phones::handles(&command) => phones::command(&state, command),
             command if chats::handles(&command) => chats::command(&state, command),
             command @ (Command::PaneInput { .. } | Command::ApprovalLabels { .. }) => inputs::command(&state, command),
@@ -694,6 +706,7 @@ async fn run<T: Transport>(
     state.catalogs.borrow_mut().clear();
     *state.pairings.borrow_mut() = pairings::Pairings::default();
     window_feeds::clear(&state);
+    pages::clear(&state);
     *state.marks.borrow_mut() = presence::Marks::default();
     *state.presentations.borrow_mut() = Presentations::default();
     state.chats.borrow_mut().clear();
@@ -781,6 +794,7 @@ fn session_command<T: Transport>(state: &Rc<State<T>>, command: Command) {
                 machine = machine_id.as_str(),
                 session = session_id.as_str()
             );
+            pages::session_left(state, &machine_id, &session_id);
             state.presentations.borrow_mut().detach(&machine_id, &session_id);
             catalogs::detached(state, &machine_id, &session_id);
             state.chats.borrow_mut().close_session(&machine_id, &session_id);
@@ -1070,6 +1084,7 @@ async fn suspend<T: Transport>(state: &State<T>) {
     note!(INFO, tag::LINK, "suspend", connected = connected.len());
     let mut tasks = Vec::new();
     for machine_id in connected {
+        pages::suspend_machine(state, &machine_id);
         tasks.extend(state.presentations.borrow_mut().stop_machine(&machine_id));
     }
     for task in tasks {
@@ -1152,6 +1167,7 @@ fn close<T: Transport>(state: &State<T>, machine_id: &str) {
     state.origin_forms.borrow_mut().remove(machine_id);
     state.listings.borrow_mut().remove(machine_id);
     catalogs::forget(state, machine_id);
+    pages::forget_machine(state, machine_id);
     state.presentations.borrow_mut().forget_machine(machine_id);
     state.chats.borrow_mut().forget_machine(machine_id);
     let events = state.panes.borrow_mut().forget_machine(machine_id);

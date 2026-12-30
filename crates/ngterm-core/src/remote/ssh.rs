@@ -723,13 +723,20 @@ pub fn control_tail_with_operands<S: AsRef<str>, O: AsRef<str>>(
     arguments: &[S],
     operands: &[O],
 ) -> String {
-    let form = form.into();
-    let mut words = peer::cli_words(form.peer, arguments);
+    let mut words: Vec<String> = arguments.iter().map(|word| word.as_ref().to_owned()).collect();
     words.push("--json".to_owned());
     if !operands.is_empty() {
         words.push("--".to_owned());
         words.extend(operands.iter().map(|operand| operand.as_ref().to_owned()));
     }
+    cli_tail(form, &words)
+}
+
+/// [`control_tail`] with no `--json`: for a command that answers in words of its own.
+#[must_use]
+pub fn cli_tail<S: AsRef<str>>(form: impl Into<OriginForm>, arguments: &[S]) -> String {
+    let form = form.into();
+    let words = peer::cli_words(form.peer, arguments);
     if form.shell == OriginShell::Windows && !form.is_agterm() {
         return windows_cli_tail(&words);
     }
