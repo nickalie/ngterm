@@ -1788,6 +1788,11 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   that knows this mode paints only the program. The pane ends such a hold after one second, or when its grid changes.
   Thus the screen of the shell can show briefly on a link that needs longer for the snapshot, or if the pane is resized
   while the snapshot arrives. Upstream sends the screen of the program alone.
+- The shape of the cursor and its blink come back too, when the program set them (DECSCUSR, `CSI ?12l`). If it set none,
+  each client shows the `cursor-style` of its own user. The server has no config of its viewers, so the default cursor
+  of its terminals is a hollow block that blinks, which no program can ask for. A snapshot writes each other shape as
+  the choice of the program. A program that asks for the shape (DECRQSS) and has set none gets a block that blinks,
+  Ghostty's default.
 - A clear of the screen (`clear_screen`) in a pane of a live session is done by the session server: it clears its own
   terminal and puts a repaint of the rows that stay into the output of the session. Thus each window and each viewer
   clears at the same point of the output, whatever its grid, and no cleared row comes back at a reattach. A pane asks a
@@ -1858,8 +1863,8 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   build asks an older server for the handoff.
 - Terminals across a pin change: the handoff sends libghostty-vt's binary snapshot when the new server reads the pin of
   the old one (`READS` in `crates/ngterm-session/src/server/handoff/mod.rs`), else the formatter's VT replay. The replay
-  has the two screens, the modes and the cursor. It does not have the images, a cursor that the program saved with
-  `ESC 7`, or the cursor shape. The snapshot format has no guarantee across pins. For each other pin in `READS`, a
+  has the two screens, the modes, and the cursor with its shape. It does not have the images or a cursor that the
+  program saved with `ESC 7`. The snapshot format has no guarantee across pins. For each other pin in `READS`, a
   snapshot from a server of that pin is in `crates/ngterm-session/testdata/handoff`, and a test reads it.
 - An update from v0.2.4 to v0.2.18: the code of these servers cannot change. They send a binary snapshot only to a
   server that reports their own pin, and they refuse the replay of a full-screen program. All of them have one pin, and
