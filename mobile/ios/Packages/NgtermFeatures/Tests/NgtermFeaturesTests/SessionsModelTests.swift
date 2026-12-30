@@ -170,7 +170,7 @@ internal struct SessionsModelTests {
         let model = model()
         model.connect()
         await Wait.until { model.state?.failure != nil }
-        #expect(SessionsBody(try #require(model.state)) == .missingCli(reason: Self.missingCli))
+        #expect(SessionsBody(try #require(model.state)) == .missingCli(reason: "\(Self.missingCli)."))
         // installed now: Retry lists it
         await model.refresh()
         await test.settled()

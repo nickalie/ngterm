@@ -231,7 +231,7 @@ internal struct CatalogRowsTests {
         test.core.failNext("renameSession", with: .Remote(reason: unknown))
         model.openRename(sessionId: "s1", name: "api")
         await model.rename(to: "web")?.value
-        #expect(model.renaming == RenameState(sessionId: "s1", name: "api", failure: unknown))
+        #expect(model.renaming == RenameState(sessionId: "s1", name: "api", failure: "\(unknown)."))
         #expect(model.notice == nil)
         test.core.failNext("renameSession", with: .Remote(reason: "no session s1"))
         let gate = test.core.hold("renameSession")
