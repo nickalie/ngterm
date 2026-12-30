@@ -34,6 +34,8 @@ import com.nickalie.ngterm.android.ui.chat.ChatViewModel
 import com.nickalie.ngterm.android.ui.components.EmptyState
 import com.nickalie.ngterm.android.ui.components.PanelAction
 import com.nickalie.ngterm.android.ui.components.SessionSearchField
+import com.nickalie.ngterm.android.ui.page.PageSessionView
+import com.nickalie.ngterm.android.ui.page.ShownPages
 import com.nickalie.ngterm.android.ui.terminal.ComposeDrafts
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
 import com.nickalie.ngterm.android.ui.terminal.rememberComposeDrafts
@@ -42,15 +44,16 @@ import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSize
 
 /**
- * The Sessions destination: the open session's view ([SessionScreen]), the gone state of one that ended while open,
+ * The Sessions destination: the open session's view ([SessionScreen]), a page session's page
+ * ([PageSessionView]), the gone state of one that ended while open,
  * or with none open the search and the attached sessions by machine ([AttachedList]; a search that finds none says so),
  * or the empty state pointing to Machines. Back
  * closes an open session. [compact] (a phone) shows one pane at a time and a Back of its own; [notice] is a failure
  * to show once in a snackbar; [extraKeys] lays out the open session's extra keys; [chats] are the open chats of the
  * panes shown in chat view, by pane; [alone] are the sessions showing their selected pane alone
  * ([rememberAloneSessions]) and [drafts] the text written for the terminals ([rememberComposeDrafts]), both held by the
- * caller so a trip to another destination keeps them. [query] is what the search field holds; the list may still
- * show an earlier search.
+ * caller so a trip to another destination keeps them. [pages] are the pages that the machines opened. [query] is
+ * what the search field holds; the list may still show an earlier search.
  */
 @Composable
 fun SessionsDestination(
@@ -66,6 +69,7 @@ fun SessionsDestination(
     alone: SnapshotStateList<String> = rememberAloneSessions(),
     drafts: ComposeDrafts = rememberComposeDrafts(),
     query: String = state.query,
+    pages: ShownPages = ShownPages(),
 ) {
     val open = state.open
     BackHandler(enabled = open != null) { actions.onClose() }
@@ -80,7 +84,11 @@ fun SessionsDestination(
     Box(modifier.fillMaxSize()) {
         when (open) {
             is OpenSession.Live -> {
-                LiveSession(state, open, panes, failures, compact, actions, extraKeys, chats, alone, drafts)
+                LiveSession(state, open, panes, failures, compact, actions, extraKeys, chats, alone, drafts, pages)
+            }
+
+            is OpenSession.Page -> {
+                PageSessionView(open, pages)
             }
 
             is OpenSession.Gone -> {
@@ -125,6 +133,7 @@ private fun LiveSession(
     chats: Map<PaneRef, ChatViewModel>,
     alone: SnapshotStateList<String>,
     drafts: ComposeDrafts,
+    pages: ShownPages,
 ) {
     val sessions by rememberUpdatedState(state.sessions.map { it.key })
     val key = open.key
@@ -165,6 +174,7 @@ private fun LiveSession(
         chats = chats,
         alone = key.saved in alone,
         drafts = drafts,
+        pages = pages,
     )
 }
 

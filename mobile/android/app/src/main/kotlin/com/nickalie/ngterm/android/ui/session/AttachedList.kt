@@ -38,12 +38,14 @@ import com.nickalie.ngterm.android.R
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.ui.components.AgentStatusBadge
 import com.nickalie.ngterm.android.ui.components.BusBar
+import com.nickalie.ngterm.android.ui.components.OutlineTag
 import com.nickalie.ngterm.android.ui.components.SectionHeader
 import com.nickalie.ngterm.android.ui.components.SessionRow
 import com.nickalie.ngterm.android.ui.components.StatusGlyph
 import com.nickalie.ngterm.android.ui.components.agentStatusLook
 import com.nickalie.ngterm.android.ui.components.agentStatusWord
 import com.nickalie.ngterm.android.ui.sessions.UnderWay
+import com.nickalie.ngterm.android.ui.sessions.pageKind
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 
 /**
@@ -95,7 +97,7 @@ fun AttachedList(
                             canDuplicate = session.canDuplicate,
                             onDuplicate = { onDuplicate(session.key) },
                             noChatOn = session.noChatOn,
-                            ended = session.ended,
+                            terminal = !session.ended && session.page == null,
                             chatViewItem = session.chatViewItem,
                         )
                     },
@@ -217,6 +219,7 @@ private fun Status(
         UnderWay(stringResource(R.string.machine_sessions_duplicating), modifier)
     } else {
         session.status?.let { AgentStatusBadge(it.text, it.color, it.shape, modifier, blinks = it.blinks) }
+            ?: session.page?.let { OutlineTag(pageKind(it), modifier) }
     }
 }
 

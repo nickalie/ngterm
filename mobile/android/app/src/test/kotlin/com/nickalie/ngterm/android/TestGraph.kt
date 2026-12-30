@@ -15,6 +15,7 @@ import com.nickalie.ngterm.android.data.MachineStore
 import com.nickalie.ngterm.android.data.MemoryClipboard
 import com.nickalie.ngterm.android.data.NotificationPrefs
 import com.nickalie.ngterm.android.data.OpenRequests
+import com.nickalie.ngterm.android.data.Pages
 import com.nickalie.ngterm.android.data.PassphraseRule
 import com.nickalie.ngterm.android.data.Picks
 import com.nickalie.ngterm.android.data.Questions
@@ -269,6 +270,10 @@ class TestGraph(
     val questions = Questions(scope, connections) { wallClock }
     val picks = Picks(scope, connections, ::rankPicks)
 
+    /** What draws the pages, by page id: a [FakeBrowser] for each. */
+    val browsers = FakeBrowsers()
+    val pages = Pages(scope, connections, browsers).also { it.showPages() }
+
     // the notification permission counts as asked unless the test is about its question
     val notificationPrefs =
         NotificationPrefs(testStore(dir, "notifications")).also {
@@ -303,6 +308,7 @@ class TestGraph(
             connections = connections,
             clipboardReads = clipboardReads,
             panes = panes,
+            pages = pages,
             chats = chats,
             asks = asks,
             questions = questions,

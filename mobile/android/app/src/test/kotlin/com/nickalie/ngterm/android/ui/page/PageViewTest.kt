@@ -1,0 +1,287 @@
+package com.nickalie.ngterm.android.ui.page
+
+import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.nickalie.ngterm.android.FakeBrowser
+import com.nickalie.ngterm.android.awaitText
+import com.nickalie.ngterm.android.ui.NavLayout
+import com.nickalie.ngterm.android.ui.session.SessionViewFixture
+import com.nickalie.ngterm.core.fake.fakePage
+import com.nickalie.ngterm.core.fake.fakePageSetup
+import com.nickalie.ngterm.core.fake.fakeSession
+import com.nickalie.ngterm.core.ffi.MobileEvent
+import com.nickalie.ngterm.core.ffi.PageCommand
+import com.nickalie.ngterm.core.ffi.PageEnd
+import com.nickalie.ngterm.core.ffi.PageLoad
+import com.nickalie.ngterm.core.ffi.PageSessionState
+import com.nickalie.ngterm.core.ffi.RemotePage
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** The pages in the app: over a session, over a pane, hidden, failed, and as a session of their own. */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PageViewTest : SessionViewFixture() {
+    private val loaded = fakePage(load = PageLoad.Loaded)
+
+    private fun emit(event: MobileEvent) {
+        test.core.emit(event)
+        compose.waitForIdle()
+    }
+
+    private fun open(page: RemotePage = loaded) = emit(MobileEvent.PageOpened(page, fakePageSetup()))
+
+    private fun change(page: RemotePage) = emit(MobileEvent.PageChanged(page))
+
+    private fun press(description: String) {
+        compose.onNodeWithContentDescription(description).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun browser(id: String = "page-1"): FakeBrowser =
+        test.browsers.made
+            .getValue(id)
+
+    private fun back() {
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+    }
+
+    // what TalkBack finds of the terminals
+    private fun readable() =
+        compose
+            .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.SetText) or hasText("line 0", substring = true))
+            .fetchSemanticsNodes()
+
+    @Test
+    fun aPageCoversItsSessionAndTheBarDoesWhatItSays() {
+        openSession()
+        open(loaded.copy(navigation = true, canGoBack = true, searchable = true, title = "The guide"))
+        compose.onNodeWithTag("page-guide.html").assertExists()
+        compose.onNodeWithText("The guide").assertExists()
+        assertTrue(readable().isEmpty())
+        assertNotNull(browser().view?.parent)
+        press("Go back in the page")
+        compose.onNodeWithContentDescription("Go back in the page").assertIsEnabled()
+        compose.onNodeWithContentDescription("Go forward in the page").assertIsNotEnabled()
+        press("Reload page")
+        press("Find in page")
+        assertEquals(listOf(PageCommand.Back, PageCommand.Reload), browser().commands)
+        assertEquals(1, test.core.calls.count { it.method == "searchPage" })
+        press("Close page")
+        compose.onNodeWithTag("page-guide.html").assertDoesNotExist()
+        assertTrue(browser().closed)
+        assertFalse(shows("Nothing attached"))
+    }
+
+    @Test
+    fun aPageWithNoNavigationAndNoSearchHasNoButtonsForThem() {
+        openSession()
+        open(loaded.copy(title = "guide.html"))
+        for (absent in listOf("Go back in the page", "Go forward in the page", "Find in page")) {
+            assertFalse(described(absent))
+        }
+        // a title that only repeats the name is not said twice
+        assertEquals(
+            1,
+            compose
+                .onAllNodes(
+                    hasText("guide.html") and hasAnyAncestor(hasTestTag("page-bar")),
+                ).fetchSemanticsNodes()
+                .size,
+        )
+    }
+
+    @Test
+    fun aHiddenPageLeavesAStripThatShowsItAgain() {
+        openSession()
+        open()
+        val view = browser().view
+        press("Hide page")
+        compose.onNodeWithText("guide.html is hidden").assertExists()
+        compose.onNodeWithTag("page-guide.html").assertDoesNotExist()
+        assertFalse(browser().closed)
+        press("Show guide.html")
+        compose.onNodeWithTag("page-guide.html").assertExists()
+        assertSame(view, browser().view)
+        assertNotNull(view?.parent)
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h700dp")
+    fun aPageOverOnePaneLeavesTheOtherAndTypingGoesToNoCoveredPane() {
+        openSession()
+        layout.value = NavLayout.Sidebar
+        compose.waitForIdle()
+        open(loaded.copy(paneId = "P2"))
+        compose.onNodeWithTag("page-guide.html").assertExists()
+        assertTrue(readable().isNotEmpty())
+        change(loaded.copy(paneId = "P1"))
+        compose.onNodeWithTag("page-guide.html").assertExists()
+        press("Close page")
+        compose.onNodeWithTag("page-guide.html").assertDoesNotExist()
+    }
+
+    @Test
+    fun backStepsBackInThePageBeforeItLeavesTheSession() {
+        openSession()
+        open(loaded.copy(navigation = true, canGoBack = true))
+        back()
+        assertEquals(listOf<PageCommand>(PageCommand.Back), browser().commands)
+        change(loaded.copy(navigation = true))
+        back()
+        compose.awaitText("docs-site")
+        compose.onNodeWithTag("page-guide.html").assertDoesNotExist()
+        // the page stays loaded for when the session is opened again
+        assertFalse(browser().closed)
+        assertNull(browser().view?.parent)
+    }
+
+    @Test
+    fun aPageThatDoesNotLoadSaysWhyAndRetries() {
+        openSession()
+        open(fakePage())
+        compose.onNodeWithText("Loading guide.html").assertExists()
+        change(fakePage(load = PageLoad.Failed("no such file")))
+        compose.onNodeWithText("guide.html couldn't be loaded").assertExists()
+        compose.onNodeWithText("No such file.").assertExists()
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf<PageCommand>(PageCommand.Reload), browser().commands)
+        // a load that failed over content that is still there leaves it
+        change(loaded.copy(load = PageLoad.Failed("no such file")))
+        compose.onNodeWithText("The page couldn't be loaded").assertExists()
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitForIdle()
+        assertEquals(2, browser().commands.size)
+        compose.runOnUiThread { browser().host.broken(true) }
+        compose.onNodeWithText("guide.html couldn't be loaded").assertExists()
+    }
+
+    @Test
+    fun anOfferedAddressOpensOnlyWhenTheUserSaysSo() {
+        openSession()
+        open()
+        val opened = shadowOf(compose.activity)
+        generateSequence { opened.nextStartedActivity }.count()
+        compose.runOnUiThread { browser().host.offer("https://example.com/") }
+        compose.onNodeWithText("https://example.com/").assertExists()
+        assertNull(opened.nextStartedActivity)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        assertFalse(shows("Open in the browser?"))
+        assertNull(opened.nextStartedActivity)
+        compose.runOnUiThread { browser().host.offer("https://example.com/") }
+        compose.onNodeWithText("Open").performClick()
+        compose.waitForIdle()
+        val sent = checkNotNull(opened.nextStartedActivity)
+        assertEquals("https://example.com/", sent.dataString)
+        assertTrue(Intent.CATEGORY_APP_BROWSER in checkNotNull(sent.selector).categories)
+        assertFalse(shows("Open in the browser?"))
+    }
+
+    @Test
+    fun aPageThatAsksForFilesSaysThatItGetsNone() {
+        openSession()
+        open(loaded.copy(wantsFiles = true))
+        compose.onNodeWithText("This page asks for files").assertExists()
+        press("Dismiss")
+        assertFalse(shows("This page asks for files"))
+        change(loaded.copy(wantsFiles = true, title = "b"))
+        assertFalse(shows("This page asks for files"))
+    }
+
+    @Test
+    fun aPageSessionOpensReconnectsAndIsLeft() {
+        openSession()
+        val rows = listOf(fakeSession("s1", name = "docs-site"), fakeSession("s3", name = "docs").copy(page = "url"))
+        test.core.sessions["m1"] = rows.toMutableList()
+        emit(MobileEvent.Tree("m1", rows, null))
+        back()
+        compose.onNodeWithText("Machines").performClick()
+        compose.awaitText("build-01")
+        compose.onNodeWithText("build-01").performClick()
+        compose.awaitText("docs")
+        compose.onNodeWithText("docs").performClick()
+        compose.awaitText("Opening docs")
+        compose.onNodeWithText("Reading this page from build-01.").assertExists()
+        val page = fakePage("docs", sessionId = "s3", isSession = true, name = "docs", load = PageLoad.Loaded)
+        open(page)
+        emit(MobileEvent.PageSession("m1", "s3", PageSessionState.Live))
+        compose.onNodeWithTag("page-docs").assertExists()
+        assertFalse(described("Hide page"))
+        emit(MobileEvent.PageSession("m1", "s3", PageSessionState.Reconnecting))
+        compose.onNodeWithText("Connection to build-01 lost").assertExists()
+        compose.onNodeWithTag("page-docs").assertExists()
+        emit(MobileEvent.PageSession("m1", "s3", PageSessionState.Live))
+        assertFalse(shows("Connection to build-01 lost"))
+        press("Close page")
+        compose.onNodeWithTag("page-docs").assertDoesNotExist()
+        assertEquals(1, test.core.calls.count { it.method == "closePageSession" })
+        // the session that was attached is still in the list
+        compose.awaitText("docs-site")
+    }
+
+    @Test
+    fun aPageSessionThatIsRefusedOrGoneSaysSo() {
+        openSession()
+        val rows = listOf(fakeSession("s1", name = "docs-site"), fakeSession("s3", name = "docs").copy(page = "url"))
+        test.core.sessions["m1"] = rows.toMutableList()
+        emit(MobileEvent.Tree("m1", rows, null))
+        back()
+        compose.onNodeWithText("Machines").performClick()
+        compose.awaitText("build-01")
+        compose.onNodeWithText("build-01").performClick()
+        compose.awaitText("docs")
+        compose.onNodeWithText("docs").performClick()
+        compose.awaitText("Opening docs")
+        emit(MobileEvent.PageSession("m1", "s3", PageSessionState.Failed("the machine did not answer in time")))
+        compose.onNodeWithText("docs couldn't be opened").assertExists()
+        compose.onNodeWithText("Retry").performClick()
+        compose.awaitText("Opening docs")
+        assertEquals(2, test.core.calls.count { it.method == "openPageSession" })
+        open(fakePage("docs", sessionId = "s3", isSession = true, name = "docs"))
+        emit(MobileEvent.PageClosed("m1", "s3", "docs", PageEnd.TAKEN_BACK))
+        compose.onNodeWithText("docs is gone").assertExists()
+        compose.onNodeWithText("Close").performClick()
+        compose.awaitText("docs-site")
+        assertFalse(shows("docs is gone"))
+    }
+
+    @Test
+    fun aScreenReaderHearsThePageAsAPlaceOfItsOwn() {
+        openSession()
+        open()
+        val pane =
+            compose
+                .onNodeWithTag("page-guide.html")
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.PaneTitle)
+        assertEquals("Page guide.html", pane)
+        assertTrue(compose.onAllNodes(hasContentDescription("Hide page")).fetchSemanticsNodes().size == 1)
+    }
+}
