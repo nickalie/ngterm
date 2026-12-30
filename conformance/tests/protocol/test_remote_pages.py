@@ -489,6 +489,28 @@ def test_a_diff_page_on_the_presenting_machine_jumps_between_its_files_for_the_o
         _origin_text(origin, sid, {"files": {"count": 2, "current": 2, "path": "b.go"}})
 
 
+@BOTH_ORIGINS
+@POSIX_SSHD
+@pytest.mark.requires("live-sessions", reason="the origin's session must be Live to attach from another machine")
+@pytest.mark.requires(
+    "agterm-peer", reason="only a build that shows agterm's pages too gives a page the names of its origin's app"
+)
+@pytest.mark.covers("session.overlay.open", "live.attach", "field:tree.session.htmlOverlays")
+def test_a_script_page_of_an_ngterm_origin_finds_the_ngterm_bridge_and_no_agterm_one(remote_origin, remote_viewer):
+    origin = Ctl(remote_origin.instance)
+    with _presented(origin, remote_viewer, remote_origin.host) as (sid, rows):
+        page = origin.instance.root / "bridge-names.html"
+        page.write_text("<!doctype html><script>document.title = `${typeof ngterm} ${typeof window.agterm}`</script>")
+        assert_ok(origin.request("session.overlay.open", sid, html=str(page), javascript=True))
+
+        def named(tree):
+            shown = [page.get("title") for page in find_session(tree, rows[0]).get("htmlOverlays", [])]
+            assert shown == ["object undefined"], shown
+            return True
+
+        remote_viewer.wait_tree(named)
+
+
 RECORDS = '{"a":1,"b":[1,2]}\nnot json\n{"c":{}}\n'
 
 
