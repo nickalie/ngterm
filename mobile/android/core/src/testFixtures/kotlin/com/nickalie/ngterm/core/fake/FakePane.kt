@@ -88,8 +88,8 @@ sealed interface FakeAction {
 /**
  * A [Pane] with no native library behind it, for the views' tests: [frame] answers with what [frames] packs (a
  * [RowBufferWriter]'s bytes) for the seq asked, and throws [PaneInputException.Closed] while it is `null`; [resize]
- * and [setColors] are recorded in [sizes] and [colors], [setCursor] in [cursors], [setColorScheme] in [colorSchemes],
- * and each seq asked in [asked]. [sessionLink] answers the session [links] holds for the cell. As the real terminal
+ * and [setColors] are recorded in [sizes], and in [colors] and [colorSchemes], [setCursor] in [cursors], and each seq
+ * asked in [asked]. [sessionLink] answers the session [links] holds for the cell. As the real terminal
  * wakes (and the core reports `PaneDirty`) after a resize, new colors, a new cursor or a selection change, those call
  * [onWake]. Every method may be called from any thread.
  *
@@ -131,7 +131,7 @@ open class FakePane(
     /** The cursors [setCursor] was given, in order: a style's name and whether it blinks. */
     val cursors: MutableList<Pair<String?, Boolean?>> = Collections.synchronizedList(mutableListOf())
 
-    /** The appearances [setColorScheme] was given, in order. */
+    /** The sides [setColors] was given, one with each of [colors]. */
     val colorSchemes: MutableList<PaneColorScheme> = Collections.synchronizedList(mutableListOf())
 
     /** The session each cell's session link names, for [sessionLink]. */
@@ -170,8 +170,12 @@ open class FakePane(
         onWake?.invoke()
     }
 
-    override fun setColors(colors: PaneColors) {
+    override fun setColors(
+        colors: PaneColors,
+        scheme: PaneColorScheme,
+    ) {
         this.colors += colors
+        colorSchemes += scheme
         onWake?.invoke()
     }
 
@@ -181,10 +185,6 @@ open class FakePane(
     ) {
         cursors += style to blink
         onWake?.invoke()
-    }
-
-    override fun setColorScheme(scheme: PaneColorScheme) {
-        colorSchemes += scheme
     }
 
     override suspend fun sessionLink(at: CellPoint): RemoteSession? {

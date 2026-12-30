@@ -7,11 +7,11 @@
     ///
     /// It mirrors mobile/android's `FakePane`. ``frame(sinceSeq:)`` answers with what ``frames`` packs (a
     /// ``RowBufferWriter``'s bytes) for the seq asked, and throws ``PaneInputError/Closed`` while it is `nil`;
-    /// ``resize(size:)`` and ``setColors(colors:)`` are kept in ``sizes`` and ``colors``,
-    /// ``setCursor(style:blink:)`` in ``cursors``, ``setColorScheme(scheme:)`` in ``colorSchemes``, and each seq asked
-    /// in ``asked``; ``sessionLink(at:)`` answers the session ``links`` holds for the cell. As the real terminal wakes
-    /// (and the core reports a dirty pane) after a resize, new colors, a new cursor or a selection change, those call
-    /// ``onWake``. Every method may be called from any thread.
+    /// ``resize(size:)`` and ``setColors(colors:scheme:)`` are kept in ``sizes``, and in ``colors`` and
+    /// ``colorSchemes``, ``setCursor(style:blink:)`` in ``cursors``, and each seq asked in ``asked``;
+    /// ``sessionLink(at:)`` answers the session ``links`` holds for the cell. As the real terminal wakes (and the core
+    /// reports a dirty pane) after a resize, new colors, a new cursor or a selection change, those call ``onWake``.
+    /// Every method may be called from any thread.
     ///
     /// Input is kept in ``inputs``, in order, then goes to ``onInput``, and answered as the real terminal would:
     /// ``mouse(mouse:)`` reports only while ``tracking`` (the program asked for the mouse); ``wheel(wheel:)`` answers
@@ -119,7 +119,7 @@
             state.withLock { $0.cursors }
         }
 
-        /// The appearances it was given, in order.
+        /// The sides it was given, in order, one with each of ``colors``.
         public var colorSchemes: [PaneColorScheme] {
             state.withLock { $0.colorSchemes }
         }
@@ -198,8 +198,11 @@
         }
 
         /// Keeps `colors`, and wakes the view.
-        public func setColors(colors: PaneColors) {
-            state.withLock { $0.colors.append(colors) }
+        public func setColors(colors: PaneColors, scheme: PaneColorScheme) {
+            state.withLock {
+                $0.colors.append(colors)
+                $0.colorSchemes.append(scheme)
+            }
             wake()
         }
 
@@ -210,11 +213,6 @@
             wake()
         }
         // swiftlint:enable discouraged_optional_boolean
-
-        /// Keeps `scheme`.
-        public func setColorScheme(scheme: PaneColorScheme) {
-            state.withLock { $0.colorSchemes.append(scheme) }
-        }
 
         /// The session ``links`` holds for `point`.
         public func sessionLink(at point: CellPoint) throws -> RemoteSession? {

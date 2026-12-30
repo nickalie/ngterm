@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -186,11 +187,6 @@ class TerminalState(
         }
     }
 
-    /** Gives the pane the app's appearance: [dark] or light, which its terminal reports to programs that ask. */
-    internal fun colorScheme(dark: Boolean) {
-        pane.setColorScheme(if (dark) PaneColorScheme.DARK else PaneColorScheme.LIGHT)
-    }
-
     /**
      * The session the session link at [at] names, among the sessions its machine lists; `null` for any other cell, or
      * a pane with no terminal now.
@@ -202,10 +198,16 @@ class TerminalState(
             null
         }
 
-    /** Gives the pane [palette] as the colors and the cursor its terminal starts from. */
-    internal fun colors(palette: TerminalPalette) {
+    /**
+     * Gives the pane [palette] as the colors and the cursor its terminal starts from, and the side, [dark] or light,
+     * that it reports to programs that ask.
+     */
+    internal fun look(
+        palette: TerminalPalette,
+        dark: Boolean,
+    ) {
         try {
-            pane.setColors(palette.toPaneColors())
+            pane.setColors(palette.toPaneColors(), if (dark) PaneColorScheme.DARK else PaneColorScheme.LIGHT)
             pane.setCursor(palette.host?.style, palette.host?.blink)
         } catch (_: PaneInputException) {
             // the terminal keeps the look it has
@@ -217,6 +219,22 @@ class TerminalState(
         const val STALE_RETRY_MS = 16L
     }
 }
+
+/** The side its terminal reports to programs that ask: a machine's palette has its own, the app's follow the app. */
+private val TerminalPalette.reportsDark: Boolean
+    @Composable @ReadOnlyComposable
+    get() = if (host != null) dark else NgtermTheme.dark
+
+/**
+ * Gives [state]'s pane [palette] and its side, now and at each change: from its view, or from the chat in its view's
+ * place, since its programs still ask for them there.
+ */
+@Composable
+internal fun GiveLook(
+    state: TerminalState,
+    palette: TerminalPalette = NgtermTheme.terminal,
+    dark: Boolean = palette.reportsDark,
+) = LaunchedEffect(state, palette, dark) { state.look(palette, dark) }
 
 /** A [TerminalState] for [pane], kept while the pane is the same handle. */
 @Composable
@@ -251,7 +269,7 @@ fun TerminalView(
     readAloud: Boolean = false,
     onSwipe: ((forward: Boolean) -> Unit)? = null,
     onSessionLink: ((RemoteSession) -> Unit)? = null,
-    dark: Boolean = if (palette.host != null) palette.dark else NgtermTheme.dark,
+    dark: Boolean = palette.reportsDark,
     takesInput: Boolean = focused,
 ) {
     val density = LocalDensity.current
@@ -272,8 +290,7 @@ fun TerminalView(
     }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     LaunchedEffect(state) { state.run() }
-    LaunchedEffect(state, palette) { state.colors(palette) }
-    LaunchedEffect(state, dark) { state.colorScheme(dark) }
+    GiveLook(state, palette, dark)
     LaunchedEffect(state, viewSize, font) { gridFor(viewSize, font)?.let(state::resize) }
     val description = stringResource(R.string.terminal_description)
     val spoken = if (readAloud) rememberSpokenText(state) else null
