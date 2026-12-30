@@ -67,8 +67,15 @@ impl SettingsView {
         self.stops.get(id)
     }
 
-    /// Gives the shown page's toggles and sliders the focus that their frames take.
+    /// Gives the shown page's toggles and sliders the focus that their frames take, and makes the shown tab the one
+    /// stop of the row of tabs.
     pub(super) fn sync_stops(&mut self, cx: &mut Context<Self>) {
+        for tab in Tab::ALL {
+            let shown = tab == self.tab;
+            self.stops
+                .entry(tab_id(tab))
+                .and_modify(|stop| *stop = stop.clone().tab_stop(shown));
+        }
         for item in self.sections().into_iter().flat_map(Section::into_rows) {
             if matches!(item.control, Control::Toggle { .. } | Control::Slider { .. }) {
                 self.stops.entry(item.id).or_insert_with(|| cx.focus_handle());
