@@ -67,11 +67,11 @@ pub struct CommandLine {
     pub end: Option<CommandEnd>,
     /// The shell reported [`HANGUP_REPORT`], and no start and no exit code came after it.
     pub hung_up: bool,
-    /// A line before it got a prompt and no exit code, as a shell in the program of that line causes. Thus this line can
-    /// be one of that shell.
-    pub in_program: bool,
-    /// The shell reported the start two times, as fish does.
-    pub started_twice: bool,
+    /// The start of the last line that came after a prompt with no exit code. A shell in a program causes that, and so
+    /// does a program with prompt marks of its own. Thus this line can be one from that program.
+    pub in_program: Option<Instant>,
+    /// The start came with the text of the line, or two times, as from fish 4. fish reports the code 0 for Ctrl-Z.
+    pub zero_can_be_stop: bool,
     pub first_end: FirstEnd,
 }
 
@@ -96,16 +96,18 @@ pub struct CommandEnd {
 }
 
 impl CommandLine {
-    /// The shell reports a start. fish does that two times for one command line.
-    pub fn start(&mut self, at: Instant) {
+    /// The shell reports a start, `with_text` if it told the text of the line. fish with an integration reports a start
+    /// two times for one command line.
+    pub fn start(&mut self, at: Instant, with_text: bool) {
         if self.started.is_some() && self.end.is_none() {
-            self.started_twice = true;
+            self.zero_can_be_stop = true;
             return;
         }
         let left_open = self.started.is_some() && self.end.is_some_and(|end| end.code.is_none());
         *self = Self {
             started: Some(at),
-            in_program: self.in_program || left_open,
+            in_program: if left_open { Some(at) } else { self.in_program },
+            zero_can_be_stop: with_text,
             ..Self::default()
         };
     }
@@ -127,13 +129,13 @@ impl CommandLine {
 
     /// The end of the program that ran when this copy was made, if the marks prove one. `None` if that program can still
     /// run: the mark can come from a shell in it, or, when a later line `followed`, that line can be the `fg` of a program
-    /// that Ctrl-Z stopped. fish reports the code 0 for such a stop.
+    /// that Ctrl-Z stopped.
     #[must_use]
     pub fn program_end(&self, followed: bool) -> Option<CommandEnd> {
         let end = *self.first_end.0.get()?;
         let code = end.code?;
-        let runs_again = followed && (STOP_CODES.contains(&code) || (self.started_twice && code == 0));
-        (self.started.is_some() && !self.in_program && !runs_again).then_some(end)
+        let runs_again = followed && (STOP_CODES.contains(&code) || (self.zero_can_be_stop && code == 0));
+        (self.started.is_some() && self.in_program.is_none() && !runs_again).then_some(end)
     }
 }
 

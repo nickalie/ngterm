@@ -130,6 +130,7 @@ impl AppStore {
         let ended = PaneRestore {
             sampled_in: restore.sampled_in.clone().filter(|_| foreground.is_some()),
             sampled_line: restore.sampled_line.clone(),
+            left_program: restore.left_program,
             foreground,
             pending_foreground: restore.pending_foreground.clone().filter(another),
             started: restore.started,

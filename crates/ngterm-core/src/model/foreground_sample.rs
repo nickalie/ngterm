@@ -62,6 +62,18 @@ impl Session {
         self.record_foreground_sample(argv, directory, pane)
     }
 
+    /// Stores the command line in which a pass found the program of pane `pane`. `listed` is the last one from the start of
+    /// the pass. A live session answers later, so a line that started since then can be the one of the program.
+    pub(crate) fn record_sampled_line(&mut self, listed: CommandLine, answered_later: bool, pane: StatusPane) {
+        let last = self.pane_slot(pane).get().map(Surface::command_line);
+        let later = last.filter(|last| answered_later && last.started != listed.started);
+        if let Some(restore) = self.pane_restore_mut(pane) {
+            let mut line = later.unwrap_or(listed);
+            line.in_program = line.in_program.filter(|_| line.in_program != restore.left_program);
+            restore.sampled_line = line;
+        }
+    }
+
     /// The command line that pane `pane`'s sample found its program in (an extension beyond upstream, with
     /// [`Session::sample_was_stopped`]). `None` if a later one started, or if that one had ended before the sample: a key
     /// binding or a shell in the program ran it, and nothing reports its end.
@@ -82,7 +94,8 @@ impl Session {
     }
 
     /// Whether the program of pane `pane`'s sample ended [`SHUTDOWN_LIMIT`] or more before `now`, so no shutdown at
-    /// `now` ended it. Later command lines do not change that.
+    /// `now` ended it. A later command line changes that only for an end that can be a Ctrl-Z
+    /// ([`CommandLine::program_end`]).
     pub(crate) fn sample_ended_before(&self, pane: StatusPane, now: Instant) -> bool {
         self.has_foreground_sample(pane)
             && self

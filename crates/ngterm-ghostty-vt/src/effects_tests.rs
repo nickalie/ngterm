@@ -136,15 +136,16 @@ fn clipboard_selection_location_reaches_the_handler() {
 fn command_marks_reach_the_handler_with_the_exit_code() {
     let (mut terminal, seen) = recording(ClipboardWriteResult::Denied, ClipboardReadReply::Denied);
     terminal.vt_write(b"\x1b]133;A;cl=line\x07$ \x1b]133;B\x07ls\x1b]133;C\x07\r\n\x1b]133;D;143;aid=7\x07");
-    terminal.vt_write(b"\x1b]133;P;k=i\x07\x1b]133;D\x07");
+    terminal.vt_write(b"\x1b]133;P;k=i\x07\x1b]133;D\x07\x1b]133;C;cmdline_url=ls%20-l\x07");
     assert_eq!(
         seen.lock().unwrap().marks,
         [
             CommandMark::Prompt,
-            CommandMark::Started,
+            CommandMark::Started { with_text: false },
             CommandMark::Ended(Some(143)),
             CommandMark::Prompt,
             CommandMark::Ended(None),
+            CommandMark::Started { with_text: true },
         ]
     );
 }
