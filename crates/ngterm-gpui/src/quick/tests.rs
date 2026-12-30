@@ -17,6 +17,7 @@ use ngterm_term::{Launch, Pane, PaneCommand, PaneConfig};
 
 use super::*;
 use crate::deck::Watermarks;
+use crate::settings::keyboard::tests::{key_down, key_up, press};
 use crate::terminal::{Spawn, TerminalConfig};
 
 const DEADLINE: Duration = Duration::from_secs(20);
@@ -779,6 +780,105 @@ fn a_hide_reports_the_focus_leaving_and_the_next_show_its_return(cx: &mut TestAp
     h.activate();
     h.until("the focus-in report", |h| h.reports().ends_with("^[[O^[[I"));
     assert_eq!(h.reports().matches("^[[O").count(), 1, "{}", h.reports());
+}
+
+/// How a panel's window goes while a key is down in it.
+type Leave = (&'static str, fn(&mut Harness<'_>));
+
+/// The panel hides itself.
+const HIDE: Leave = ("a hide", |h| {
+    h.state.core.toggle_quick_terminal();
+    h.turn();
+});
+
+/// The compositor closes the panel with its output.
+const CLOSE: Leave = ("a close by the compositor", |h| {
+    let closed = h.window();
+    h.cx.update(|cx| closed.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    h.turn();
+});
+
+/// The panel on screen with the keyboard, its program one that shows each press, repeat and release that it gets.
+fn recording_panel(cx: &mut TestAppContext, host: QuickHost) -> Harness<'_> {
+    let mut h = harness_running(cx, "stty raw -echo; printf '\\033[>11uready'; exec cat -v");
+    h.panel.host = Some(host);
+    h.state.core.toggle_quick_terminal();
+    h.turn();
+    h.activate();
+    h.until("the program to ask for the events of a key", |h| {
+        h.quick_text().is_some_and(|text| text.contains("ready"))
+    });
+    h.until("the view to take the keyboard", Harness::terminal_focused);
+    h
+}
+
+/// Presses and releases `y` in the panel; what the program got up to its release.
+fn typed_with_y(h: &mut Harness<'_>) -> String {
+    press(&mut h.visual(), "y");
+    h.until("the release of y", |h| h.reports().ends_with("^[[121;1:3u"));
+    h.reports()
+}
+
+const Y: &str = "^[[121u^[[121;1:3u";
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_held_as_the_panel_goes_is_released_once_for_its_program(cx: &mut TestAppContext) {
+    for (name, leave) in [HIDE, CLOSE] {
+        for other_app in [false, true] {
+            let mut h = recording_panel(cx, QuickHost::Window);
+            key_down(&mut h.visual(), "x", false);
+            leave(&mut h);
+            assert!(h.panel.window().is_none(), "{name}");
+            h.until("the release", |h| h.reports() == "^[[120u^[[120;1:3u");
+            if other_app {
+                h.pass_leave_check();
+            }
+
+            // the key goes up in the next window of the panel
+            h.state.core.toggle_quick_terminal();
+            h.turn();
+            h.activate();
+            h.until("the new view to take the keyboard", Harness::terminal_focused);
+            key_up(&mut h.visual(), "x");
+            assert_eq!(
+                typed_with_y(&mut h),
+                format!("^[[120u^[[120;1:3u{Y}"),
+                "{name}, {other_app}"
+            );
+        }
+    }
+}
+
+/// The test platform accepts layer options but never asks a real compositor for a surface.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_key_held_as_a_layer_panel_opens_again_for_its_zoom_goes_on_in_the_new_window(cx: &mut TestAppContext) {
+    for (repeats, more) in [(false, ""), (true, "^[[120;1:2u^[[120;1:3u")] {
+        let mut h = recording_panel(cx, QuickHost::LayerShell);
+        let first = h.window();
+        key_down(&mut h.visual(), "x", false);
+        let zoomed = h.state.handle_request(&ngterm_proto::Request {
+            cmd: ngterm_proto::Command::Surface(ngterm_proto::command::SurfaceCmd::Zoom),
+            target: Some("quick".to_owned()),
+            args: Some(ngterm_proto::Args {
+                mode: Some("show".to_owned()),
+                ..ngterm_proto::Args::default()
+            }),
+        });
+        drop(zoomed);
+        h.state.settle();
+        h.turn();
+        assert_ne!(h.window(), first, "the zoom opens a new window");
+        h.activate();
+        h.until("the new view to take the keyboard", Harness::terminal_focused);
+        if repeats {
+            key_down(&mut h.visual(), "x", true);
+        }
+        key_up(&mut h.visual(), "x");
+        assert_eq!(typed_with_y(&mut h), format!("^[[120u^[[120;1:3u{more}{Y}"));
+    }
 }
 
 #[gpui_kit::test]
