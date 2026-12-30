@@ -8,8 +8,10 @@ A test sets each mode with `show`, which waits until the window draws what comes
 on a path of its own, and can come before a mode that the program only wrote."""
 
 import sys
+import time
 
 import pytest
+from agterm_conformance.held_key import held_down
 from agterm_conformance.match import assert_ok
 from agterm_conformance.recording_program import RecordingProgram
 
@@ -116,6 +118,35 @@ def test_a_program_reads_the_kitty_events_that_it_asked_for(program, case):
     program.ui.press(*chords, "escape")
     program.wait_received(rb"\x1b\[27u")
     assert program.received().partition(b"\x1b[27u")[0] == expected
+
+
+# What Escape closes: the menu item that opens it, and an element of it.
+CLOSED_BY_ESCAPE = {
+    "settings": (("ngterm", "Settings…"), "settings-right-click-paste"),
+    "rename": (("File", "Rename Session"), "edit-field"),
+}
+# The time that a key stays down after it closed one of them: its repeats start after about half a second.
+REPEATS = 1.5
+
+
+@pytest.mark.covers("session.new", "behavior:pane.typing", "ui:settings-right-click-paste", "ui:edit-field")
+@pytest.mark.parametrize("closed", CLOSED_BY_ESCAPE)
+def test_an_escape_that_closes_a_popup_and_stays_down_does_not_reach_the_program(program, closed):
+    """Not its repeats, and not its release. The next press of the same key does."""
+    ui = program.ui
+    if ui.name != "atspi":
+        pytest.skip("a key held down on the instance's own X server")
+    item, shown = CLOSED_BY_ESCAPE[closed]
+    program.show("\x1b[>11u")
+    ui.menu(*item)
+    ui.find(shown)
+    before = len(program.received())
+    with held_down(ui, "Escape"):
+        ui.absent(shown)
+        time.sleep(REPEATS)
+    ui.press("escape")
+    program.wait_received(rb"\x1b\[27u\x1b\[27;1:3u")
+    assert program.received()[before:] == b"\x1b[27u\x1b[27;1:3u"
 
 
 @KITTY
