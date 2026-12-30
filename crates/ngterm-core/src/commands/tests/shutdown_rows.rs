@@ -175,7 +175,7 @@ fn runs_shell(run: &mut Run, id: Uuid, line: CommandLine) {
     let session = store.session_mut(id).unwrap();
     session.launch.command = None;
     let terminal = FakeSurface::new("L1");
-    terminal.probe().set_command_line(move || line);
+    terminal.probe().set_command_line(move || line.clone());
     session.surface.replace(Box::new(terminal));
 }
 
@@ -196,19 +196,19 @@ fn a_zsh_that_exits_with_1_keeps_its_row_only_after_the_report_of_a_hangup() {
     let hung_up = reported(Some(HANGUP_REPORT), now);
     let program_hung_up = reported(Some(129), now);
     for (line, code, kept) in [
-        (hung_up, 1, true),
+        (hung_up.clone(), 1, true),
         (then(reported(Some(0), now), Some(HANGUP_REPORT)), 1, true),
-        (then(hung_up, None), 1, true),
+        (then(hung_up.clone(), None), 1, true),
         (CommandLine::default(), 1, false),
         (reported(Some(1), now), 1, false),
-        (program_hung_up, 1, false),
+        (program_hung_up.clone(), 1, false),
         (then(program_hung_up, None), 1, false),
-        (then(hung_up, Some(1)), 1, false),
+        (then(hung_up.clone(), Some(1)), 1, false),
         (hung_up, 0, false),
     ] {
         let mut run = Run::new();
         let id = run.agents[0];
-        runs_shell(&mut run, id, line);
+        runs_shell(&mut run, id, line.clone());
         run.end(id, "L1", ProgramEnd::Exited(code));
         assert_eq!(run.next().rows().contains(&id), kept, "{line:?} {code}");
     }
@@ -217,31 +217,39 @@ fn a_zsh_that_exits_with_1_keeps_its_row_only_after_the_report_of_a_hangup() {
 #[test]
 fn a_kept_row_has_no_typed_program_that_ended_long_before() {
     let now = Instant::now();
+    let long_ago = now.checked_sub(SHUTDOWN_LIMIT).unwrap();
     let make = vec!["make".to_owned()];
-    for (ended, kept) in [(now, true), (now.checked_sub(SHUTDOWN_LIMIT).unwrap(), false)] {
+    for (ended, one_more, kept) in [(now, false, true), (long_ago, false, false), (long_ago, true, false)] {
         let mut run = Run::new();
         let id = run.agents[0];
         let line = reported(Some(0), ended);
-        runs_shell(&mut run, id, line);
+        let mut last = line.clone();
+        if one_more {
+            last.start(now);
+        }
+        runs_shell(&mut run, id, last.clone());
         run.split(id, "R1");
         run.core.restore.exit_clock = ExitClock(Rc::new(move || now));
         let store = run.core.library_mut().store_mut(run.window).unwrap();
         let session = store.session_mut(id).unwrap();
         let right = FakeSurface::new("R1");
-        right.probe().set_command_line(move || line);
+        right.probe().set_command_line(move || last.clone());
         session.split_surface.replace(Box::new(right));
         for pane in [StatusPane::Left, StatusPane::Right] {
             let directory = session.cwd_for(pane).to_owned();
             assert!(session.record_foreground_sample(Some(make.clone()), &directory, pane));
-            session.pane_restore_mut(pane).unwrap().sampled_line = CommandLine { end: None, ..line };
+            session.pane_restore_mut(pane).unwrap().sampled_line = CommandLine {
+                end: None,
+                ..line.clone()
+            };
         }
         run.end(id, "R1", ProgramEnd::Stopped);
         run.end(id, "L1", ProgramEnd::Stopped);
         let saved = kept.then(|| make.clone());
         let next = run.next();
         let row = next.row(id);
-        assert_eq!(row.restore.pending_foreground, saved, "{kept}");
-        assert_eq!(row.split_restore.pending_foreground, saved, "{kept}");
+        assert_eq!(row.restore.pending_foreground, saved, "{kept} {one_more}");
+        assert_eq!(row.split_restore.pending_foreground, saved, "{kept} {one_more}");
     }
 }
 

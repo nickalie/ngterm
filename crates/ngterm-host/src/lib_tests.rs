@@ -79,7 +79,8 @@ fn a_surface_reads_the_command_line_that_its_shell_reported() {
     line.start(at);
     line.finish(CommandEnd { at, code });
     line.finish(CommandEnd { at, code: None });
-    surface.probe().set_command_line(move || line);
+    let ended = line.clone();
+    surface.probe().set_command_line(move || ended.clone());
     assert_eq!(surface.command_line().end, Some(CommandEnd { at, code }));
     line.start(at);
     assert_eq!(line.end, None, "the next command line");
@@ -110,4 +111,48 @@ fn a_shell_hung_up_only_if_no_command_line_started_or_ended_after_that_report() 
         Some(129),
         "the hangup ended the program too"
     );
+}
+
+/// The marks that reach a copy of a command line, and those before it: `C` starts a line, `D0` ends it with the code 0,
+/// `D` and `A` tell no code.
+#[test]
+fn a_copy_of_a_command_line_gets_the_end_of_its_program_and_no_end_of_a_shell_in_it() {
+    let at = Instant::now();
+    let send = |line: &mut CommandLine, marks: &str| {
+        for mark in marks.split_whitespace() {
+            match mark {
+                "C" => line.start(at),
+                "A" => line.finish(CommandEnd { at, code: None }),
+                end => line.finish(CommandEnd {
+                    at,
+                    code: end.strip_prefix('D').unwrap().parse().ok(),
+                }),
+            }
+        }
+    };
+    for (before, after, code) in [
+        ("A C", "", None),
+        ("A C", "D0 A", Some(0)),
+        ("A C", "D0 A C D1 A C", Some(0)),
+        ("A C", "D143 A C", Some(143)),
+        ("A C", "D65665 A", Some(129)),
+        ("A C", "D148 A", Some(148)),
+        ("A C", "D148 A C", None),
+        ("A C", "D146 A C", None),
+        ("A C", "A C D0 A", None),
+        ("A C", "D A A C D0 A", None),
+        ("A C A C", "D0 A", None),
+        ("A C A C D0 A C", "D0 A C", None),
+        ("A C C", "D0 D0 D A", Some(0)),
+        ("A C C", "D0 D0 D A C C", None),
+        ("A C C", "D130 D130 D A C C", Some(130)),
+        ("", "D0 A", None),
+    ] {
+        let mut line = CommandLine::default();
+        send(&mut line, before);
+        let copy = line.clone();
+        send(&mut line, after);
+        let end = copy.program_end(after.contains('C'));
+        assert_eq!(end.and_then(|end| end.code), code, "{before} | {after}");
+    }
 }
