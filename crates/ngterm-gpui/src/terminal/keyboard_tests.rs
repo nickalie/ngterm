@@ -5,6 +5,7 @@ use gpui_kit::{AppContext as _, Keystroke, TestAppContext};
 use super::super::input::{KeyStroke, NativeKey, Source, win32_key, xkb_keycode};
 use super::super::input_tests::holder;
 use super::super::surface::tests::{ECHO, Fixture, config};
+use super::super::tests::run_queued;
 use super::super::{Terminal, TerminalConfig, TerminalSpec, ViewRole};
 use super::*;
 use ngterm_term::{GridPoint, GridSize, PaneConfig};
@@ -757,6 +758,51 @@ fn a_key_whose_release_never_came_goes_up_before_its_next_press(cx: &mut TestApp
         drive(&mut f, &[a_down, a_down, a_up]);
         sent += &read(&[A, A].concat(), "aa");
         assert_got(&mut f, &sent);
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_leader_whose_release_never_came_goes_up_before_its_next_press(cx: &mut TestAppContext) {
+    let ([leader_down, leader_up], ctrl_a_up) = (LEADER, ('a', true, false));
+    for keys in [Keys::Records, Keys::Kitty] {
+        let mut f = pane_with(cx, keys, "", "keybind = ctrl+a>c=copy_to_clipboard\n");
+        drive(&mut f, &[leader_down]);
+        assert_got(&mut f, "");
+        // the second press breaks the sequence
+        drive(&mut f, &[leader_down, leader_up]);
+        drive(&mut f, &X);
+        let sent = [&[leader_down, ctrl_a_up], LEADER.as_slice(), &X].concat();
+        assert_got(&mut f, &read_as(keys, &sent));
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_release_that_never_came_keeps_the_selection(cx: &mut TestAppContext) {
+    let [c_down, c_up] = C;
+    let select = |f: &Fixture<'_>| {
+        f.pane()
+            .select(GridPoint::viewport(0, 0), GridPoint::viewport(4, 0), false)
+            .unwrap();
+    };
+    for keys in [Keys::Records, Keys::Kitty] {
+        let mut f = pane_with(cx, keys, "", "keybind = ctrl+c=copy_to_clipboard\n");
+        focus(&mut f);
+        f.cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("old".into()));
+        drive(&mut f, &[c_down]);
+        select(&f);
+        drive(&mut f, &[('c', true, true)]);
+        run_queued(&f.terminal, f.cx);
+        let copied = f.cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("ready"), "{keys:?}");
+        assert_got(&mut f, &read_as(keys, &C));
+
+        drive(&mut f, &[c_up, c_down]);
+        select(&f);
+        leave(&mut f);
+        assert_got(&mut f, &read_as(keys, &[C, C].concat()));
+        assert_eq!(f.selection().as_deref(), Some("ready"), "{keys:?}");
     }
 }
 
