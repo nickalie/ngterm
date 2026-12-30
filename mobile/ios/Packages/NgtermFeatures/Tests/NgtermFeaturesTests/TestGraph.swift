@@ -4,12 +4,14 @@ import NgtermPlatform
 
 @testable import NgtermFeatures
 
-/// The app's graph over fakes, as mobile/android's `TestGraph`: the core a ``FakeMobileCore`` pinning in memory, the
-/// stores real ones in a directory of the test's own, the keys made by a ``FakeKeyMaker`` and kept in memory, the
-/// network a ``TestPathSource``, the clock a ``TestClock``, the clipboard a ``MemoryClipboard``, the notifications a
-/// ``RecordingNotices``, the diagnostic log a ``MemoryAppLog`` (``log``), the device's owner a ``FakeDeviceAuth``, an
-/// exported key's clipboard a ``MemoryKeyClipboard``, the camera a ``FakeCamera`` with ``TestPairing``'s codes, and the
-/// background refresh's core another ``FakeMobileCore`` (``refreshCore``), with the same sessions.
+/// The app's graph over fakes, with stores in a directory of the test's own.
+///
+/// As mobile/android's `TestGraph`: the core is a ``FakeMobileCore`` pinning in memory, the keys are made by a
+/// ``FakeKeyMaker`` and kept in memory, the network is a ``TestPathSource``, the clock a ``TestClock``, the clipboard a
+/// ``MemoryClipboard``, the notifications a ``RecordingNotices``, the diagnostic log a ``MemoryAppLog`` (``log``), the
+/// device's owner a ``FakeDeviceAuth``, an exported key's clipboard a ``MemoryKeyClipboard``, the camera a
+/// ``FakeCamera`` with ``TestPairing``'s codes, and the background refresh's core another ``FakeMobileCore``
+/// (``refreshCore``) with the same sessions.
 ///
 /// The keys the core would read come from a ``LockedVault``. ``remove()`` deletes the directory.
 ///
