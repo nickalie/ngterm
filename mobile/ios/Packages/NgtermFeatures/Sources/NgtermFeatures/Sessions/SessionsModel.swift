@@ -348,7 +348,9 @@ public final class SessionsModel {
         }
     }
 
-    /// Detaches the session `sessionId`: it goes on running there. A page session is left, its page staying there.
+    /// Detaches the session `sessionId`: it goes on running there.
+    ///
+    /// A page session is left, its page staying there.
     public func detach(sessionId: String) {
         if isPage(sessionId) {
             graph.pages.leave(SessionKey(machineId: machineId, sessionId: sessionId))
