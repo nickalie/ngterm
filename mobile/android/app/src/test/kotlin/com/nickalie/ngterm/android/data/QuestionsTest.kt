@@ -147,7 +147,7 @@ class QuestionsTest {
         core.failNext("answerQuestion", MobileException.NotConnected("m1"))
         questions.answer(deploy)
         assertEquals(2, answers().size)
-        assertEquals(Answering.Unsent("the machine is not connected"), questions.open.value?.answering)
+        assertEquals(Answering.Unsent("The machine is not connected."), questions.open.value?.answering)
     }
 
     @Test

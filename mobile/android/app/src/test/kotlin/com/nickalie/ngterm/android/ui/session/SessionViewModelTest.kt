@@ -375,7 +375,7 @@ class SessionViewModelTest {
         val p1 = PaneRef("m1", "s1", "P1")
         test.core.failNext("showPane", MobileException.Remote("no pane P1"))
         model.show(p1, size)
-        eventually { model.paneFailures.value[p1] == "no pane P1" }
+        eventually { model.paneFailures.value[p1] == "No pane P1." }
         model.show(p1, size)
         eventually { p1 in model.panes.value && p1 !in model.paneFailures.value }
         model.takeLead(p1)
@@ -410,7 +410,7 @@ class SessionViewModelTest {
         val p1 = PaneRef("m1", "s1", "P1")
         test.core.failNext("showPane", MobileException.Remote("no pane P1"))
         model.show(p1, size)
-        eventually { model.paneFailures.value[p1] == "no pane P1" }
+        eventually { model.paneFailures.value[p1] == "No pane P1." }
         val before = test.core.calls.size
         model.retry(p1, size)
         eventually { p1 in model.panes.value }
@@ -605,7 +605,7 @@ class SessionViewModelTest {
         test.core.failNext("duplicateSession", MobileException.Remote("build-01 does not run live sessions"))
         model.duplicate(key)
         eventually { model.notice.value != null }
-        assertEquals("build-01 does not run live sessions", model.notice.value)
+        assertEquals("build-01 does not run live sessions.", model.notice.value)
         assertEquals(
             key,
             model.state.value.open
@@ -622,7 +622,7 @@ class SessionViewModelTest {
         test.core.failNext("endSession", MobileException.Remote("refused"))
         model.open(SessionKey("m1", "s2"))
         model.end(SessionKey("m1", "s2"))
-        eventually { model.notice.value == "refused" }
+        eventually { model.notice.value == "Refused." }
         model.end(SessionKey("m1", "s2"))
         eventually { model.state.value.open == null }
         assertEquals(
@@ -639,7 +639,7 @@ class SessionViewModelTest {
         val p1 = PaneRef("m1", "s1", "P1")
         test.core.failNext("showPane", MobileException.Remote("no pane P1"))
         model.show(p1, size)
-        eventually { model.paneFailures.value[p1] == "no pane P1" }
+        eventually { model.paneFailures.value[p1] == "No pane P1." }
         model.detach(key)
         eventually { model.paneFailures.value.isEmpty() }
         runBlocking { test.connections.attach("m1", "s1") }

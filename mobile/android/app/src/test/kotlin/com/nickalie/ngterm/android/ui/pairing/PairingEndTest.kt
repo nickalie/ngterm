@@ -56,13 +56,17 @@ class PairingEndTest(
                 arrayOf(PairingOutcome.Duplicate("build-01"), "You already have build-01", CLOSE),
                 arrayOf(PairingOutcome.NotACode, "That is not an ngterm pairing code", NEW_CODE),
                 arrayOf(PairingOutcome.CodeRefused, "build-01.lan doesn't take this code", NEW_CODE),
-                arrayOf(PairingOutcome.NotConfirmed, "Nobody confirmed this device on build-01.lan", NEW_CODE),
+                arrayOf(
+                    PairingOutcome.NotConfirmed,
+                    "This device wasn't confirmed on build-01.lan. Make a new code there.",
+                    NEW_CODE,
+                ),
                 arrayOf(PairingOutcome.KeyRefused, "doesn't accept this device's key", RETRY),
                 arrayOf(PairingOutcome.HostKeyNotInCode(OFFERED), "a host key that the code doesn't name", NEW_CODE),
                 arrayOf(PairingOutcome.HostKeyChanged(OFFERED), "a different host key", NEW_CODE),
                 arrayOf(PairingOutcome.HostKeyNotTrusted, "You didn't trust the host key", RETRY),
-                arrayOf(PairingOutcome.Unreachable("no route"), "couldn't be reached: no route", RETRY),
-                arrayOf(PairingOutcome.Failed("out of disk"), "The pairing stopped: out of disk", RETRY),
+                arrayOf(PairingOutcome.Unreachable("no route"), "couldn't be reached. No route. Check", RETRY),
+                arrayOf(PairingOutcome.Failed("out of disk"), "The pairing stopped. Out of disk.", RETRY),
             )
     }
 }

@@ -25,7 +25,7 @@ class LockedKeysTest {
             object : KeyVault {
                 override fun load(keyId: String): ByteArray {
                     if (keyId == "gone") throw VaultException.Missing(keyId)
-                    if (locked) throw VaultException.Unavailable("the key could not be unlocked")
+                    if (locked) throw VaultException.Unavailable("The key could not be unlocked.")
                     return byteArrayOf(1)
                 }
             },

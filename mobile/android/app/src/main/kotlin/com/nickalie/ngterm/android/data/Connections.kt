@@ -296,7 +296,7 @@ class Connections(
         when (state) {
             MachineState.Connected -> reconnected(machineId)
             is MachineState.Reconnecting -> set(machineId, Link.Reconnecting(clock() + state.nextInMs.toLong()))
-            is MachineState.Unreachable -> failed(machineId, state.reason)
+            is MachineState.Unreachable -> failed(machineId, sentence(state.reason))
         }
     }
 
@@ -611,13 +611,27 @@ class Connections(
     }
 }
 
-/** The words for a failed core call: the core's own reason, or what went wrong, with no id of the app's in it. */
+/** The words for a failed core call, as one sentence: the core's own reason, or what went wrong, with no id in it. */
 fun MobileException.reason(): String =
     when (this) {
-        is MobileException.Unreachable -> reason
-        is MobileException.Remote -> reason
-        is MobileException.NotConnected -> "the machine is not connected"
-        is MobileException.NotListed -> "the session is not in the machine's last listing"
-        is MobileException.Cancelled -> "the call was cancelled"
-        is MobileException.Stopped -> "the core has stopped"
+        is MobileException.Unreachable -> sentence(reason)
+        is MobileException.Remote -> sentence(reason)
+        is MobileException.NotConnected -> "The machine is not connected."
+        is MobileException.NotListed -> "The session is no longer in the machine's list."
+        is MobileException.Cancelled -> "This was cancelled."
+        is MobileException.Stopped -> "The app must restart to do this."
     }
+
+private val ERROR_NUMBER = Regex("""\s*\(os error \d+\)""")
+private val PLAIN_WORD = Regex("""\p{Ll}+(?=[\s,.]|$)""")
+
+/**
+ * [reason] of the core as the sentence that a screen shows, also beside others: a capital first (a name such as
+ * `nick@box` or `ngtermctl:` stays as it is), a stop at its end, and no number of the system's.
+ */
+fun sentence(reason: String): String {
+    val words = reason.replace(ERROR_NUMBER, "").trim()
+    if (words.isEmpty()) return words
+    val opened = if (PLAIN_WORD.matchesAt(words, 0)) words.replaceFirstChar(Char::uppercase) else words
+    return if (opened.last() in ".!?…") opened else "$opened."
+}

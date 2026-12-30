@@ -82,7 +82,7 @@ val SampleMachines =
         MachineItem(testMachine(id = "m4", label = "pi", host = "pi.lan"), Link.HostKeyUnknown("SHA256:x"), null),
         MachineItem(
             testMachine(id = "m5", label = "lab-gpu", host = "lab-gpu.lan"),
-            Link.Unreachable("lab-gpu.lan:22: connection refused"),
+            Link.Unreachable("The machine refused the connection."),
             null,
         ),
         MachineItem(testMachine(id = "m6", label = "", host = "scratch.lan"), Link.Offline, null),

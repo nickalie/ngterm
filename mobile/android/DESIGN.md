@@ -424,9 +424,9 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
   outcome included), and the text stays for another try. Once renamed the dialog closes and the row takes the name the
   list brings. A rename whose dialog was closed meanwhile reports its failure in a snackbar.
 - **A headless machine's catalog:** the list of an `ngterm-headless` machine follows its catalog live, with no
-  refresh. While the catalog is not live, a `Banner` over the list says so in upstream's words, with no action, as
-  the core retries by itself: "Connecting to build-01…" in the Connecting tone, "Disconnected: REASON. Retrying." in
-  the Offline tone (the rows shown are the last ones), and a refusal's reason in the Error tone (the machine keeps its
+  refresh. While the catalog is not live, a `Banner` over the list says so, with no action, as the core retries by
+  itself: "Connecting to build-01…" in the Connecting tone, "Live updates stopped. REASON Trying again." in the
+  Offline tone (the rows shown are the last ones), and a refusal's reason in the Error tone (the machine keeps its
   plain listing). It sits under the offline and failed-refresh banners and over the agterm hint.
 - **Ended and page rows:** an ended session stays listed until it is closed. Its row is not `enabled` and shows "Ended
   on build-01" with the Offline glyph in place of its status. A page row (a file or a URL the machine shows in a
@@ -750,12 +750,13 @@ compact                            medium (rail open)               expanded
   - *Attaching* (no screen yet): a spinner, "Attaching", "Reading this pane from build-01." A tap on it tries again
     at once ("Retry now" for TalkBack). While this device takes the pane's lead the title is "Taking control", and a
     tap does nothing.
-  - *Reconnecting* (the link dropped, or the machine does not tell if the pane still runs): not a veil. A 40% scrim
-    that takes the touches and a panel along the pane's bottom (`surfaceContainerHigh`, the small shape, 560dp at most, announced politely): the Offline glyph,
-    "Connection to build-01 lost" in bodyMedium semibold, "Reconnecting… · tap to retry now", and the core's reason (the
-    words of ssh, of the machine or of the core) after a fixed "ssh: ", as in "ssh: Connection refused", in the small
-    mono role, one line, cut at its end. A tap on the panel or the scrim tries again at once (`retry_pane`: the pane attaches now, and its machine reconnects now if it waits); the panel is a
-    button "Retry now" for TalkBack. The screen stays readable; nothing is typed into it.
+  - *Reconnecting* (the link dropped, or the machine does not tell if the pane still runs): not a veil. A 40% scrim that
+    takes the touches and a panel along the pane's bottom (`surfaceContainerHigh`, the small shape, 560dp at most,
+    announced politely): the Offline glyph, "Connection to build-01 lost" in bodyMedium semibold, "Reconnecting… · tap
+    to retry now", and the core's reason (the words of ssh, of the machine or of the core) after a fixed "ssh: ", as in
+    "ssh: the machine refused the connection", in the small mono role, one line, cut at its end. A tap on the panel or
+    the scrim tries again at once (`retry_pane`: the pane attaches now, and its machine reconnects now if it waits); the
+    panel is a button "Retry now" for TalkBack. The screen stays readable; nothing is typed into it.
   - *Ended* (the session is gone from its machine, or has no live session there, while its origin did not end it for
     this app): not a veil either. It goes when the pane attaches again. The same scrim and panel: the Close glyph, "docs-site on build-01 ended", and **Close** (a text button at the
     panel's end) that detaches the session and closes the view. A session the machine ended for this app (its stream's
@@ -1358,3 +1359,8 @@ The plan, reviewed against the brief:
 Plain verbs, sentence case, no filler. Name things by what the user sees: "Machines", "Add machine", "End session",
 "Take control", not transports or channels. Errors say what happened and the fix ("ngtermctl isn't on build-01:
 install ngterm there and make sure ngtermctl is on the PATH of ssh logins"). Numbers carry units ("in 4 s").
+
+A reason of the core shows as a full sentence (`sentence` in `data/Connections.kt`, the one place that makes it), alone
+or after another sentence, never after a colon: "build-01 couldn't be reached. The machine refused the connection." It
+has no error number, and it names no address that the screen already shows. The one exception is the reconnecting
+panel's "ssh: " line.

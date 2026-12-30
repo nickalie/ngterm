@@ -246,7 +246,7 @@ class PairingRouteTest {
         val first = held()
         release(first, PairingOutcome.Unreachable("no route to host"))
         compose.awaitText(
-            "build-01.lan couldn't be reached: no route to host. Check that both are on the same network.",
+            "build-01.lan couldn't be reached. No route to host. Check that both are on the same network.",
         )
         tap("Retry")
         compose.awaitStore { requests().size == 2 }
@@ -290,7 +290,7 @@ class PairingRouteTest {
         page()
         test.core.failNext("pair", MobileException.Remote("the key is gone"))
         paste()
-        compose.awaitText("The pairing stopped: the key is gone.")
+        compose.awaitText("The pairing stopped. The key is gone.")
     }
 
     @Test
@@ -464,7 +464,7 @@ class PairingRouteTest {
         try {
             val request = held()
             release(request, request.paired())
-            compose.awaitText("The pairing stopped:", substring = true)
+            compose.awaitText("The pairing stopped.", substring = true)
         } finally {
             dir.root.setWritable(true)
         }

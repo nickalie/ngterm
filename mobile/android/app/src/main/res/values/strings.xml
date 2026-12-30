@@ -165,7 +165,7 @@
   <string name="question_open_session">Open session</string>
   <string name="question_sending">Sending your answer</string>
   <string name="question_unanswered">The machine didn\'t answer. Check the connection and try again.</string>
-  <string name="question_failed">Your answer wasn\'t taken: %1$s. Try again.</string>
+  <string name="question_failed">Your answer wasn\'t taken. %1$s Try again.</string>
   <string name="question_minutes_left">Goes back to the terminal in %1$d min</string>
   <string name="question_seconds_left">Goes back to the terminal in %1$d s</string>
   <string name="question_accepted">The machine took your answer.</string>
@@ -203,13 +203,13 @@
   <string name="pair_duplicate_body">The code is for a machine in your list, so nothing changed.</string>
   <string name="pair_failed_title">Not paired</string>
   <string name="pair_refused_body">%1$s doesn\'t take this code. It was used, it expired or it was cancelled. Make a new one there.</string>
-  <string name="pair_not_confirmed_body">Nobody confirmed this device on %1$s in time. Make a new code there.</string>
+  <string name="pair_not_confirmed_body">This device wasn\'t confirmed on %1$s. Make a new code there.</string>
   <string name="pair_key_refused_body">%1$s took the code, but doesn\'t accept this device\'s key. Try again; if it keeps failing, check its ssh server.</string>
   <string name="pair_foreign_key_body">%1$s offered a host key that the code doesn\'t name. Something else may have answered at its address, so ngterm stopped. Make a new code there on a network that you trust.</string>
   <string name="pair_changed_key_body">%1$s offered a different host key from the one it offered before, so ngterm stopped. Make a new code there on a network that you trust.</string>
   <string name="pair_not_trusted_body">You didn\'t trust the host key of %1$s, so nothing was added.</string>
-  <string name="pair_unreachable_body">%1$s couldn\'t be reached: %2$s. Check that both are on the same network.</string>
-  <string name="pair_failed_body">The pairing stopped: %1$s.</string>
+  <string name="pair_unreachable_body">%1$s couldn\'t be reached. %2$s Check that both are on the same network.</string>
+  <string name="pair_failed_body">The pairing stopped. %1$s</string>
 
   <!-- the machine form -->
   <string name="form_add_title">Add machine</string>
@@ -294,7 +294,7 @@
   <string name="machine_sessions_key_changed_title">%1$s\'s host key changed</string>
   <string name="machine_sessions_key_changed_body">Nothing connects to it until you review the change.</string>
   <string name="machine_sessions_failed_title">Can\'t list the sessions on %1$s</string>
-  <string name="machine_sessions_failed_banner">The list may be out of date: %1$s</string>
+  <string name="machine_sessions_failed_banner">The list may be out of date. %1$s</string>
   <string name="machine_sessions_missing_cli_title">ngtermctl isn\'t on %1$s</string>
   <string name="machine_sessions_missing_cli_body">Install ngterm there and make sure ngtermctl is on the PATH of ssh logins (~/.local/bin or /usr/local/bin). The README\'s “A server without a display” shows how.</string>
   <string name="machine_sessions_open_readme">Open the README</string>
@@ -311,7 +311,7 @@
   <string name="machine_sessions_page_url">Web page</string>
   <string name="machine_sessions_page_note">Open it in ngterm on a desktop</string>
   <string name="machine_sessions_catalog_connecting">Connecting to %1$s…</string>
-  <string name="machine_sessions_catalog_disconnected">Disconnected: %1$s. Retrying.</string>
+  <string name="machine_sessions_catalog_disconnected">Live updates stopped. %1$s Trying again.</string>
   <string name="rename_session_title">Rename %1$s</string>
   <string name="rename_session_name">Name</string>
   <string name="rename_session_save">Rename</string>
@@ -604,7 +604,7 @@
   <string name="chat_account_resets_spoken">%1$s, resets %2$s.</string>
   <string name="chat_older_loading">Loading earlier messages</string>
   <string name="chat_older_start">Start of the conversation</string>
-  <string name="chat_older_failed">Couldn\'t load earlier messages: %1$s</string>
+  <string name="chat_older_failed">Couldn\'t load earlier messages. %1$s</string>
   <string name="chat_new_conversation">New conversation</string>
   <string name="chat_you_said">You: %1$s</string>
   <plurals name="chat_images">
@@ -681,7 +681,7 @@
   <string name="chat_problem_unconfirmed">The keys went, but the pane didn\'t show what they should have done. Check the terminal.</string>
   <string name="chat_problem_not_reading">The program isn\'t reading its input. Nothing was sent; try again in a moment.</string>
   <string name="chat_problem_closed">This pane isn\'t on screen any more, so nothing was sent.</string>
-  <string name="chat_problem_refused">Not sent: %1$s</string>
+  <string name="chat_problem_refused">Not sent. %1$s</string>
   <string name="chat_prompt_hint">Prompt, or / for commands</string>
   <string name="chat_send">Send</string>
   <string name="chat_stop">Stop</string>
@@ -693,9 +693,9 @@
   <string name="chat_upload_saving">Saving %1$s</string>
   <string name="chat_upload_percent">%1$d%%</string>
   <string name="chat_upload_cancel">Cancel upload</string>
-  <string name="chat_upload_failed">Couldn\'t attach %1$s: %2$s</string>
-  <string name="chat_upload_too_large">it\'s over the 32 MB an upload takes</string>
-  <string name="chat_upload_unreadable">the phone couldn\'t read it</string>
+  <string name="chat_upload_failed">Couldn\'t attach %1$s. %2$s</string>
+  <string name="chat_upload_too_large">It\'s over the 32 MB an upload takes.</string>
+  <string name="chat_upload_unreadable">The phone couldn\'t read it.</string>
   <string name="chat_composer_held">Answer the card above first: a prompt now would go to its dialog.</string>
   <string name="chat_command_insert">Insert</string>
   <string name="chat_command_builtin">Built-in</string>
