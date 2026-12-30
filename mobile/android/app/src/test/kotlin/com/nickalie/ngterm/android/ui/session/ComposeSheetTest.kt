@@ -29,6 +29,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class ComposeSheetTest : SessionViewFixture() {
     private val pastes get() = panes.getValue("P1").inputs.filterIsInstance<FakeInput.Paste>()
+    private val keys get() = panes.getValue("P1").inputs.filterIsInstance<FakeInput.Key>()
     private val insert get() = compose.onNode(hasText("Insert"))
     private val editor get() = compose.onNode(hasSetTextAction() and hasText("Your text"))
 
@@ -129,9 +130,8 @@ class ComposeSheetTest : SessionViewFixture() {
         insert.performClick()
         waitFor { !shows("Text for docs-site") }
         compose.onNodeWithContentDescription("Escape").performClick()
-        val keys = { panes.getValue("P1").inputs.filterIsInstance<FakeInput.Key>().map { it.key } }
-        waitFor { keys().isNotEmpty() }
-        assertEquals(KeyMapping.named("escape", 0), keys().first { it.action != PaneKeyAction.RELEASE })
+        waitFor { keys.isNotEmpty() }
+        assertEquals(KeyMapping.named("escape", 0), keys.first { it.key.action != PaneKeyAction.RELEASE }.key)
     }
 
     @Test
