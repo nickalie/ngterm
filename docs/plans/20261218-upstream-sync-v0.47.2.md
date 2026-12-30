@@ -992,9 +992,9 @@ bindings and `ui/session/`.
 **ngterm's own:** the Android WebView shows no PDF: use PDF.js from Task 21 or the `PdfRenderer` of the system.
 **Conformance:** Android unit and e2e tests.
 
-- [ ] The same pages and rules as Task 38. Give the bridge only to the main frame of the page that the app opened, and
+- [x] The same pages and rules as Task 38. Give the bridge only to the main frame of the page that the app opened, and
   clear the WebView data when the page closes.
-- [ ] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
+- [x] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
   line; the Android unit tests, and the emulator for the screens.
 
 ### Task 40: Alerts on the phones
