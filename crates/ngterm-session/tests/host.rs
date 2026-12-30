@@ -1126,9 +1126,8 @@ fn orphaned_job_helper_leads_a_terminal() {
     }
     // SAFETY: `tcsetpgrp` takes no memory; the group is this session's, held by the job.
     assert_eq!(unsafe { libc::tcsetpgrp(0, group) }, 0);
-    loop {
-        thread::sleep(PATIENCE);
-    }
+    // longer than the test, which ends this process; without that it ends by itself, also if it ignores the hangup
+    thread::sleep(PATIENCE * 4);
 }
 
 /// Ends the job when the test does, however it ends.
