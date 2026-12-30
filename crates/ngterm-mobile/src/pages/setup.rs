@@ -3,7 +3,9 @@
 
 use ngterm_core::html::bridge::{GUARD_SCRIPT, HANDLER_NAME, RELAY_SCRIPT, WORLD, adapter_script, helper_script};
 use ngterm_core::html::{HtmlOverlay, HtmlOverlayTheme, HtmlPageKind, REPLICA_SCHEME, renderer, text_bridge};
+use ngterm_core::remote::page_tunnel::TunnelPlan;
 use ngterm_core::remote::peer::RemotePeer;
+use serde_json::json;
 
 use super::records::{PageCookie, PageHandler, PageScript, PageSetup};
 
@@ -11,6 +13,23 @@ const THEME_WORLD: &str = "ngterm-theme";
 
 /// The rules of a page that must not reach the network, as the desktop's `WebKit` blocks it.
 const NO_NETWORK: &str = r#"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftps?://"},"action":{"type":"block"}}]"#;
+
+/// The rules of a page that loads through its forward at `plan`: it reaches no other port of that host. A cookie knows
+/// no port, so whatever listens there would get the page's secret.
+fn own_port_alone(plan: &TunnelPlan) -> String {
+    let literal = |text: &str| text.replace('.', r"\.");
+    let host = literal(plan.local_url.host_str().unwrap_or_default());
+    let own = literal(&plan.local_url.origin().ascii_serialization());
+    let own = own.trim_start_matches("http");
+    let rule = |filter: String, action| json!({"trigger": {"url-filter": filter}, "action": {"type": action}});
+    json!([
+        rule(format!("^https?://{host}[:/]"), "block"),
+        rule(format!("^wss?://{host}[:/]"), "block"),
+        rule(format!("^http{own}/"), "ignore-previous-rules"),
+        rule(format!("^ws{own}/"), "ignore-previous-rules"),
+    ])
+    .to_string()
+}
 
 /// Keeps files that the user drags over a page out of it. A canceled dragover would accept the drop, so the page is
 /// only kept from the event.
@@ -99,12 +118,13 @@ pub(super) fn scripts(overlay: &HtmlOverlay, app: RemotePeer, theme: &HtmlOverla
     scripts
 }
 
-/// What the web view of page `overlay`, which `app` opened, is made with.
+/// What the web view of page `overlay`, which `app` opened, is made with; `forward` is the way of a page on the
+/// loopback of its machine.
 pub(super) fn setup(
     overlay: &HtmlOverlay,
     app: RemotePeer,
     theme: &HtmlOverlayTheme,
-    cookie: Option<PageCookie>,
+    forward: Option<(&TunnelPlan, PageCookie)>,
 ) -> PageSetup {
     let mut handlers = Vec::new();
     if overlay.bridged() {
@@ -121,13 +141,15 @@ pub(super) fn setup(
             replies: false,
         });
     }
+    let (plan, cookie) = forward.unzip();
+    let off_network = overlay.blocks_network().then(|| NO_NETWORK.to_owned());
     PageSetup {
         javascript: overlay.flags.javascript,
         scheme: REPLICA_SCHEME.to_owned(),
         handlers,
         scripts: scripts(overlay, app, theme),
         renderer_world: renderer::WORLD.to_owned(),
-        content_rules: overlay.blocks_network().then(|| NO_NETWORK.to_owned()),
+        content_rules: off_network.or_else(|| plan.map(own_port_alone)),
         cookie,
     }
 }
@@ -235,6 +257,34 @@ mod tests {
                 assert_eq!(script.world.is_none(), javascript);
             }
         }
+    }
+
+    #[test]
+    fn a_forwarded_page_reaches_no_other_port_of_its_host() {
+        let filters = |address, local| {
+            let plan = TunnelPlan::new(address, local).unwrap();
+            let cookie = PageCookie {
+                host: "h".to_owned(),
+                name: "n".to_owned(),
+                value: "v".to_owned(),
+            };
+            let theme = HtmlOverlayTheme::new("#000000", "#ffffff", true, &[]);
+            let overlay = page(HtmlSource::Url(plan.local_url.clone()), true);
+            let made = setup(&overlay, RemotePeer::Ngterm, &theme, Some((&plan, cookie)));
+            let rules: Vec<serde_json::Value> = serde_json::from_str(&made.content_rules.unwrap()).unwrap();
+            let of = |action: &str| -> Vec<String> {
+                let own = rules.iter().filter(|rule| rule["action"]["type"] == action);
+                own.map(|rule| rule["trigger"]["url-filter"].as_str().unwrap().to_owned())
+                    .collect()
+            };
+            assert_eq!(rules[0]["action"]["type"], "block", "a later rule lifts an earlier one");
+            (of("block"), of("ignore-previous-rules"))
+        };
+        let (blocked, open) = filters("http://127.0.0.1:3000/a", 41000);
+        assert_eq!(blocked, [r"^https?://127\.0\.0\.1[:/]", r"^wss?://127\.0\.0\.1[:/]"]);
+        assert_eq!(open, [r"^http://127\.0\.0\.1:41000/", r"^ws://127\.0\.0\.1:41000/"]);
+        let (_, open) = filters("http://app.localhost/", 80);
+        assert_eq!(open, [r"^http://app\.localhost/", r"^ws://app\.localhost/"]);
     }
 
     #[test]

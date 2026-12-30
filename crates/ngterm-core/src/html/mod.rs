@@ -1128,6 +1128,8 @@ pub mod errors {
     /// The page has not been shown yet, so there is no web view to drive.
     pub const NOT_REALIZED: &str = "html overlay not realized";
     pub const NO_BROWSER: &str = "no default web browser to open the page in";
+    /// A step that names no direction, or one that is none (upstream's `navigation`).
+    pub const NAVIGATION: &str = "session.overlay.navigate requires back, forward, browser or finder";
     /// A saved page this build could not read has no file or address to hand a browser (upstream's `unreadablePage`).
     pub const UNREADABLE_PAGE: &str = "the saved page could not be read";
     pub const MARKDOWN_IN_OVERLAY: &str = "a markdown page opens only in its overlay";
