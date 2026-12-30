@@ -972,11 +972,11 @@ cards, top-level sessions first, the lead card.
 not declare that it shows pages.
 **Conformance:** crate tests against `ngterm-headless`; iOS unit and UI tests.
 
-- [ ] Show HTML pages with their bridge, URL pages, markdown, image, text, log and PDF pages, and page sessions. The
+- [x] Show HTML pages with their bridge, URL pages, markdown, image, text, log and PDF pages, and page sessions. The
   page covers the pane below a bar with close, the name, navigation and hide.
-- [ ] A page on the loopback of the origin goes through a local port on the ssh connection of the app. When the key
+- [x] A page on the loopback of the origin goes through a local port on the ssh connection of the app. When the key
   does not permit it, run `phone upgrade --key` and try one time more.
-- [ ] The bridge rules are those of the desktop: a page gets no more access on a phone. A page with `--accept-files`
+- [x] The bridge rules are those of the desktop: a page gets no more access on a phone. A page with `--accept-files`
   shows with no way to add files.
 - [ ] Checks: `cargo test` and clippy for `ngterm-mobile`; new tests for the new code, with the Swift cases named
   above; the conformance cases of the Conformance line; the iOS tests on a CI runner.
