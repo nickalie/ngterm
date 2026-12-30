@@ -542,7 +542,9 @@ session** is the toolbar's `+` while the machine is connected.
 - **Recent** (`RecentChoice`): over the groups, in the tint, how far back the list goes, with a menu of All sessions,
   Last 5 minutes, Last 15 minutes and Last hour: the sessions that are busy, wait for the user or changed in that time.
   One choice serves every machine until the app's process ends, and the list is looked at again every 30 s. With none
-  left: "Nothing recent" with **All sessions**; it says so when the machine doesn't tell when its sessions changed.
+  left: "Nothing recent" with **All sessions**. Only a machine that cannot time its statuses (agterm, an ngterm that
+  predates them) is said to give no change times, never one whose sessions had no status yet or one that has not told
+  the app.
 - **Collapse:** a session with companions starts open; its `CompanionsToggle` hides them, at every depth, and its row
   says how many (`CompanionsCount`). The choice is kept on the device across restarts (`CollapsedSessionsStore`), for
   the session on that machine, and holds in the machines' column too.

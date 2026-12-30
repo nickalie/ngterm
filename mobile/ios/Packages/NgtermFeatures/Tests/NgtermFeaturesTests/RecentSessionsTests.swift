@@ -78,7 +78,7 @@ internal struct RecentSessionsTests {
         #expect(SessionsModel(graph: test.graph, machineId: "m2", windows: SessionWindows()).recent == .hour)
     }
 
-    @Test("with none left the body says so, and whether the machine tells when its sessions changed")
+    @Test("with none left the body says so, and a search says that it finds none")
     internal func noneRecent() async throws {
         defer { test.remove() }
         let model = try await model([changed("old", minutesAgo: 20)])
@@ -91,10 +91,22 @@ internal struct RecentSessionsTests {
         )
         model.query = "old"
         #expect(model.state.map(SessionsBody.init) == .noMatch(query: "old", failure: nil))
-        model.query = ""
-        test.core.sessions["m1"] = [fakeSession(id: "s1")]
-        await model.refresh()
-        await test.settled()
+    }
+
+    @Test("only a machine that told so is said to give no change times, whatever its catalog's state")
+    internal func timed() async throws {
+        defer { test.remove() }
+        var quiet = fakeSession(id: "s1")
+        let model = try await model([quiet])
+        model.recent = .fiveMinutes
+        test.connections.receive(.catalog(machineId: "m1", state: .disconnected(reason: "the stream closed")))
+        let timed = SessionsBody.noneRecent(recent: .fiveMinutes, isTimed: true, failure: nil)
+        #expect(model.state.map(SessionsBody.init) == timed, "the machine has not told yet")
+        quiet.statusTimed = true
+        test.connections.receive(.tree(machineId: "m1", sessions: [quiet], hint: nil))
+        #expect(model.state.map(SessionsBody.init) == timed, "no session had a status yet")
+        quiet.statusTimed = false
+        test.connections.receive(.tree(machineId: "m1", sessions: [quiet], hint: nil))
         let untimed = SessionsBody.noneRecent(recent: .fiveMinutes, isTimed: false, failure: nil)
         #expect(model.state.map(SessionsBody.init) == untimed)
     }
