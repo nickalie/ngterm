@@ -117,7 +117,7 @@ class SessionList(
         show(
             machineId,
             sessions.map { it.copy(status = it.status?.let(word)) },
-            query.wellFormed(),
+            query,
             collapsed,
             recent.since(now()),
         )

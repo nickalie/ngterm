@@ -70,18 +70,6 @@ class SessionListTest {
         }
 
     @Test
-    fun aSearchCutInsideAnEmojiReachesTheCoreWellFormed() {
-        val queries = mutableListOf<String>()
-        val list =
-            SessionList(testStore(dir.root, "search"), ::word, { _, _, query, _, _ ->
-                queries += query
-                emptyList()
-            })
-        list.shown("m1", emptyList(), "docs \uD83D", emptyList())
-        assertEquals(listOf("docs \uFFFD"), queries)
-    }
-
-    @Test
     fun anUnreadableValueReadsAsNoneCollapsed() =
         runBlocking {
             val prefs = testStore(dir.root, "broken")

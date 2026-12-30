@@ -1,6 +1,5 @@
 package com.nickalie.ngterm.android.ui.asks
 
-import com.nickalie.ngterm.android.data.wellFormed
 import com.nickalie.ngterm.core.ffi.AskReply
 import com.nickalie.ngterm.core.ffi.RemoteAsk
 import java.text.BreakIterator
@@ -132,13 +131,10 @@ fun askReply(
 ): AskReply =
     when {
         ask.cancelId == buttonId -> EscapedReply
-        ask.input != null -> AskReply(button = buttonId, text = sendable(draft.text), selected = null)
-        ask.choices != null -> AskReply(buttonId, draft.otherText?.let(::sendable), draft.selected)
+        ask.input != null -> AskReply(button = buttonId, text = draft.text, selected = null)
+        ask.choices != null -> AskReply(button = buttonId, text = draft.otherText, selected = draft.selected)
         else -> AskReply(button = buttonId, text = null, selected = null)
     }
-
-// the core takes well-formed text only; a replaced half is longer, so the cap comes after
-private fun sendable(text: String): String = clampAskText(text.wellFormed())
 
 /** Whether [text] has no non-whitespace character. */
 fun isBlank(text: String): Boolean = text.all { it.isWhitespace() }
@@ -170,7 +166,7 @@ fun fitAskText(
         } else {
             text
         }
-    return sendable(fitted)
+    return clampAskText(fitted)
 }
 
 /** [text] cut to [ASK_TEXT_MAX_BYTES] UTF-8 bytes at the end of the last whole character that fits. */

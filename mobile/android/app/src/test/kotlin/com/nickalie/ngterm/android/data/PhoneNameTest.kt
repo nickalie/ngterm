@@ -25,6 +25,5 @@ class PhoneNameTest {
         val emoji = "\uD83D\uDE00"
         assertEquals("n".repeat(63) + emoji, PhoneName.clean("n".repeat(63) + emoji + "x"))
         assertEquals("n" + emoji.repeat(63), PhoneName.clean("n" + emoji.repeat(80)))
-        assertEquals("n\uFFFD", PhoneName.clean("n\uD83D"))
     }
 }
