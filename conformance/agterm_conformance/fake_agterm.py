@@ -7,12 +7,13 @@ fake, built from upstream's own sources and fixtures, never from this build's co
   `ControlRemoteTree` (`RemoteTree.swift`; the fixture shape of `ControlServerRemoteGroupTests.swift`): the live
   sessions, the app's own pages with no panes (a top-level page always, a page companion when its parent is listed)
   and, from an agterm-server (`state["headless"]`), `headless: true`;
-- `agtermctl zmx present SESSION`: the presentation stream (`PresentationFrames.swift`, `PresentationHub.swift`): the
-  viewer's hello first, answered by hello with the kinds both speak and the snapshot, then pings, acks, the presenter
-  grant (refused while `state["presenterHeld"]` says another viewer presents), the answers to its renames (none while
-  `state["mute"]` says that the app does not answer) and whatever the test pushes; stdout carries frames and nothing
-  else, a refused session exits 1 with its reason on stderr (`ZmxCommands.swift` `Present`); a status shape the viewer's
-  hello does not accept is cleared (`PresentationHub.acceptedShapes`);
+- `agtermctl zmx present SESSION`: the presentation stream (`PresentationFrames.swift`, `PresentationHub.swift`) of a
+  session, or of a page, whose snapshot has no layout: the viewer's hello first, answered by hello with the kinds both
+  speak and the snapshot, then pings, acks, the presenter grant (refused while `state["presenterHeld"]` says another
+  viewer presents), the answers to its renames (none while `state["mute"]` says that the app does not answer) and
+  whatever the test pushes; stdout carries frames and nothing else, a refused session exits 1 with its reason on stderr
+  (`ZmxCommands.swift` `Present`); a status shape the viewer's hello does not accept is cleared
+  (`PresentationHub.acceptedShapes`);
 - `agtermctl session overlay page-attach --target PAGE`: one attachment of a page (`PageAttachmentBook.offer`): the
   page as a `PresentationPage` of its HTML file and a single-use token, under its parent; `session overlay page-serve
   TOKEN` claims the token once (`PageAttachmentBook.claim`, `OverlayPageServe.swift`) and then serves the page's
@@ -455,7 +456,7 @@ def _catalog_page(state, page) -> dict:
     return {
         "id": page["id"],
         "name": page["name"],
-        "customName": "",
+        "customName": manual_name(page),
         "cwd": page["cwd"],
         **_parent(page),
         "primary": page["id"],
@@ -662,6 +663,11 @@ def name_session(session, name: str) -> None:
     session["name"] = manual_name(session) or automatic
 
 
+def _presented(state, session_id: str) -> dict | None:
+    """The session or the page of this id: agterm keeps both as sessions, and each has a presentation stream."""
+    return next((s for s in [*state["sessions"], *state.get("pages", [])] if s["id"] == session_id), None)
+
+
 def _rename(machine: Machine, session_id: str, rename: dict, permitted: bool) -> list[dict]:
     """The frames that answer a viewer's rename (`PresentationHub.receive`, `AppStore.applyPresenterRename`): a changed
     name, then the result; none from an app that does not answer."""
@@ -670,7 +676,7 @@ def _rename(machine: Machine, session_id: str, rename: dict, permitted: bool) ->
         return {"kind": "rename.result", "rename": {"id": rename["id"], **outcome}}
 
     state = machine.state()
-    session = next((s for s in state["sessions"] if s["id"] == session_id), None)
+    session = _presented(state, session_id)
     if not permitted:
         return [result(error="another Mac presents this session")]
     if state.get("mute"):
@@ -685,9 +691,9 @@ def _rename(machine: Machine, session_id: str, rename: dict, permitted: bool) ->
 
 
 def present(machine: Machine, state, session_id: str) -> int:
-    session = next((s for s in state["sessions"] if s["id"] == session_id), None)
+    session = _presented(state, session_id)
     if session is None:
-        print("Error: no such session", file=sys.stderr)
+        print(f"Error: no such session: {session_id}", file=sys.stderr)
         return 1
     machine.present.mkdir(exist_ok=True)
     received = machine.present / f"{session_id}.received.jsonl"
@@ -723,9 +729,10 @@ def present(machine: Machine, state, session_id: str) -> int:
                 stream.accepted = _accepted_shapes(kinds)
                 version = min(PRESENTATION_VERSION, int(hello["version"]))
                 send("hello", hello={"version": version, "kinds": kinds, "mode": hello["mode"]})
-                current = next((s for s in machine.state()["sessions"] if s["id"] == session_id), session)
+                current = _presented(machine.state(), session_id) or session
                 snapshot = dict(current.get("snapshot", {}))
-                snapshot.setdefault("layout", _layout(current))
+                if "panes" in current:
+                    snapshot.setdefault("layout", _layout(current))
                 if "name" in kinds:
                     snapshot.setdefault("name", manual_name(current))
                 send("snapshot", snapshot=snapshot)
