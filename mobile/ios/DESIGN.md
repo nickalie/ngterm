@@ -477,8 +477,8 @@ scrolling column at most 520 pt wide, with the words, the order and the ways on 
 
 - **The code's page** says where the code is ("On the machine, open ngterm's Settings, choose Phones, then Add
   Phone."), shows `ngtermctl phone pair` on a plate for a machine with no desktop app, and holds this device's name on
-  the machine (mono; spaces and quotes go as they are typed, as the machine drops them) and the key when there is more
-  than one (a menu). Then three ways, one under the other: **Scan the code** (prominent), **Paste the code**, **Enter
+  the machine (mono, wrapping at large text sizes; spaces and quotes go as they are typed, as the machine drops them)
+  and the key when there is more than one (a menu). Then three ways, one under the other: **Scan the code** (prominent), **Paste the code**, **Enter
   the details by hand** (both quiet), which puts the form in this page's place in the same sheet. Scan and Paste wait
   for a name and a key.
 - **The camera** is asked for only on the tap on Scan. A refused camera, or one that can't be opened, says so over the
