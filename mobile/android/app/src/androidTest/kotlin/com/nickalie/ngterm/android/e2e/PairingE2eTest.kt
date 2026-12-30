@@ -1,17 +1,10 @@
 package com.nickalie.ngterm.android.e2e
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.hardware.camera2.CameraManager
 import android.os.Handler
 import android.os.Looper
-import android.os.PersistableBundle
 import android.view.KeyEvent
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -27,7 +20,6 @@ import com.nickalie.ngterm.android.e2e.PickDriving.awaitGone
 import com.nickalie.ngterm.android.e2e.PickDriving.leaveTheSessionView
 import com.nickalie.ngterm.android.e2e.PickDriving.openFromSessions
 import com.nickalie.ngterm.android.e2e.PickDriving.runWithHelpers
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -53,7 +45,10 @@ class PairingE2eTest {
     fun aPhonePairsByACodeAndAnswersAnAgentFromTheList() =
         with(driver) {
             makeAKey()
-            pair()
+            openThePairing()
+            screenshot("pair")
+            lookThroughTheCamera()
+            pairAtTheDesk()
             startASession(session)
             composeTwoLines()
 
@@ -71,34 +66,6 @@ class PairingE2eTest {
             openFromSessions(session)
             awaitTerminal("question-answered")
         }
-
-    private fun SessionLinkDriver.pair() {
-        compose.onAllNodesWithText(text(R.string.machines_add))[0].performClick()
-        awaitText(text(R.string.pair_paste))
-        screenshot("pair")
-        lookThroughTheCamera()
-        callTheDesk().use { desk ->
-            val said = desk.getInputStream().bufferedReader()
-            copy(said.readLine())
-            compose.onNodeWithText(text(R.string.pair_paste)).performScrollTo().performClick()
-            awaitText(text(R.string.hostkey_trust))
-            compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-            compose.waitUntil(SessionLinkDriver.CONNECT_WAIT_MS) { nodes(digits()) > 0 }
-            val shown =
-                compose
-                    .onNode(digits())
-                    .fetchSemanticsNode()
-                    .config[SemanticsProperties.ContentDescription]
-                    .first()
-                    .filter { it.isDigit() }
-            desk.getOutputStream().write("$shown\n".toByteArray())
-            val answer = said.readLine()
-            assertTrue("the machine said: $answer", answer.startsWith("added "))
-        }
-        awaitText(text(R.string.pair_open))
-        screenshot("paired")
-        compose.onNodeWithText(text(R.string.pair_open)).performClick()
-    }
 
     // the camera opens and closes again, with no code in front of it; a device with none offers no scan
     private fun SessionLinkDriver.lookThroughTheCamera() {
@@ -135,16 +102,6 @@ class PairingE2eTest {
             ids -= cameraId
         }
     }
-
-    private fun SessionLinkDriver.copy(code: String) =
-        compose.runOnUiThread {
-            val clip = ClipData.newPlainText("", code)
-            clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-            compose.activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-        }
-
-    private fun SessionLinkDriver.digits(): SemanticsMatcher =
-        hasContentDescription(text(R.string.pair_digits, "").trim(), substring = true)
 
     private fun SessionLinkDriver.composeTwoLines() {
         compose.onAllNodes(more(session))[0].performClick()
