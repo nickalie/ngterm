@@ -132,7 +132,9 @@ style and blink. Settings > Colors turns this off, and a machine that sends none
 
 - They are defaults, set on each fresh terminal and at each change. What a program sets wins, and its reset goes back
   to them. The one exception is Ghostty's: a blink set alone (DEC mode 12, with no DECSCUSR) lasts until the machine's
-  cursor changes. A change on the machine shows at once and keeps the screen.
+  cursor changes. A blink that a program turned off alone also ends when the phone attaches again.
+- A change on the machine shows at once and keeps the screen. A pane that is not on the screen gets the look too
+  (`SessionPanes`), for its programs that ask.
 - A color that the machine leaves out is Ghostty's. A cursor with no color takes the color of the text under it.
 - The machine sends no selection color. It is the ground moved toward the text: a quarter of the way, or less (down
   to a tenth) until the text is 4.5:1 on it. The selection's handles and a composition's underline take the cursor's
