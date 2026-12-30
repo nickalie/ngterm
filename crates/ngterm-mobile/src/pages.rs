@@ -22,8 +22,8 @@
 //!   machine's loopback is refused, as a desktop refuses it.
 //! - **How a page goes.** The app closes it, the machine takes it back or closes it, or its channel or forward ends:
 //!   the page's machine hears which. A page that goes with its whole stream says nothing, and its machine keeps it. A
-//!   page session keeps its page while its connection is down and goes on with it on the next one, which brings each load
-//!   that the page did not get whole.
+//!   page session keeps its page while its connection is down and goes on with it on the next one, which brings each
+//!   load that the page did not get whole.
 //!
 //! No page's content, address or request goes into the log ([`crate::applog`]).
 
