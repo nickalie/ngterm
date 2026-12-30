@@ -56,6 +56,10 @@ pub const ATTACH_FROM_LIST: &str = "attach it from the session list once it show
 
 /// A session a machine offers, as the app lists it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is an independent fact of the record the apps read"
+)]
 pub struct RemoteSession {
     /// The far side's session id (an upper-case UUID): what End Session and attaching name.
     pub id: String,
@@ -106,6 +110,10 @@ pub struct RemoteSession {
     /// When the status took its value, in milliseconds since the epoch; `None` when the machine does not know.
     #[uniffi(default = None)]
     pub status_since_ms: Option<i64>,
+    /// Whether the machine says when its sessions' statuses changed: an ngterm that serves it, once its catalog is read.
+    /// Such a machine still has no time for a session that never had a status.
+    #[uniffi(default = false)]
+    pub status_timed: bool,
     /// The question that its agent asked and the machine holds for the phones.
     #[uniffi(default = None)]
     pub question: Option<HeldQuestion>,
@@ -139,6 +147,7 @@ impl RemoteSession {
             window_id: Some(session.window_id.clone()).filter(|id| !id.is_empty()),
             status_blink: None,
             status_since_ms: None,
+            status_timed: false,
             question: None,
             stale: false,
         }

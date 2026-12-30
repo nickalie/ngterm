@@ -255,6 +255,7 @@ fn row(id: &str, window: &str, status: Option<&str>) -> RemoteSession {
         window_id: Some(window.to_owned()),
         status_blink: None,
         status_since_ms: None,
+        status_timed: false,
         question: None,
         stale: false,
     }

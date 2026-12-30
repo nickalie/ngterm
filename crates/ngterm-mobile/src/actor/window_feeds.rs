@@ -193,7 +193,8 @@ pub(super) fn rows<T: Transport>(
     tree: Option<&ControlRemoteTree>,
 ) -> Option<Vec<RemoteSession>> {
     let feeds = state.windows.borrow();
-    let feed = &feeds.follows.get(machine_id)?.served.as_ref()?.feed;
+    let served = feeds.follows.get(machine_id)?.served.as_ref()?;
+    let feed = &served.feed;
     if feed.windows().is_empty() && *feed.state() != CatalogState::Connected {
         return None;
     }
@@ -220,6 +221,7 @@ pub(super) fn rows<T: Transport>(
             window_id: Some(id.clone()),
             window_name: window.name.clone(),
             stale: !connected,
+            status_timed: served.holds_questions,
             ..row
         }));
     }

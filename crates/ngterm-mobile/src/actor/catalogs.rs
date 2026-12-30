@@ -152,12 +152,14 @@ pub(super) fn rows<T: Transport>(
         return Some(rows);
     }
     let catalogs = state.catalogs.borrow();
-    let mirror = &catalogs.get(machine_id)?.mirror;
+    let follow = catalogs.get(machine_id)?;
+    let mirror = &follow.mirror;
     let catalog = mirror.catalog()?;
     let mut rows = catalog::rows(catalog, tree);
     let connected = *mirror.state() == CatalogState::Connected;
     for row in &mut rows {
         row.stale = !connected;
+        row.status_timed = follow.holds_questions;
     }
     let (own, other): (Vec<_>, Vec<_>) = tree
         .map(sessions::listed_sessions)
