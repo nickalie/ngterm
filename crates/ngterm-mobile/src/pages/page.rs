@@ -25,6 +25,8 @@ use ngterm_core::remote::remote_text::{self, TextPageAction};
 use ngterm_core::remote::replica_page::{
     Departure, INVALID_PAGE, INVALID_TEXT_ACTION, NOT_SHOWN, page_state, replica_navigation_refusal, shown_overlay,
 };
+use ngterm_proto::Command;
+use ngterm_proto::command::SessionCmd;
 use serde_json::Value;
 use url::Url;
 use uuid::Uuid;
@@ -125,6 +127,8 @@ pub(crate) struct Page {
     waiting: Option<u64>,
     calls: HashMap<u64, Call>,
     last_call: u64,
+    /// The channel ended during a load, which the web view still reports as finished, without the files it missed.
+    cut_short: bool,
     effects: Vec<Effect>,
 }
 
@@ -185,6 +189,7 @@ impl Page {
             waiting: None,
             calls: HashMap::new(),
             last_call: 0,
+            cut_short: false,
             effects: Vec::new(),
             overlay,
         };
@@ -225,7 +230,8 @@ impl Page {
     }
 
     pub(crate) fn setup(&self) -> PageSetup {
-        setup::setup(&self.overlay, self.app, &self.colors, self.cookie.clone())
+        let forward = self.plan.as_ref().zip(self.cookie.clone());
+        setup::setup(&self.overlay, self.app, &self.colors, forward)
     }
 
     pub(crate) fn record(&self) -> RemotePage {
@@ -285,7 +291,7 @@ impl Page {
             _ => None,
         });
         let refused: Vec<PresentationPageCommand> = running.chain(self.actions.drain(..)).collect();
-        Departure::notice(departure, change, detaching)
+        notice(departure, change, detaching)
             .into_iter()
             .chain(refused.iter().map(|command| refusal(command, NOT_SHOWN)))
             .collect()
@@ -595,10 +601,9 @@ impl Page {
     fn own_request(&mut self, body: &str) -> Result<(), String> {
         let request = ngterm_core::decode_request(body.as_bytes()).map_err(|error| error.to_string())?;
         let args = request.args.unwrap_or_default();
-        if let Some(to) = args.to.as_deref() {
-            let navigation =
-                HtmlNavigation::from_wire(to).ok_or_else(|| format!("invalid overlay navigation: {to}"))?;
-            return self.navigate(navigation);
+        if request.cmd == Command::Session(SessionCmd::OverlayNavigate) {
+            let to = args.to.as_deref().and_then(HtmlNavigation::from_wire);
+            return self.navigate(to.ok_or(errors::NAVIGATION)?);
         }
         // a page that asks for its reload means what it shows, unless it says otherwise
         let target = if args.current.unwrap_or(true) {
@@ -822,11 +827,14 @@ impl Page {
         self.text.as_ref().and_then(TextPage::ticks)
     }
 
-    pub(crate) fn tick(&mut self) {
-        if let Some(page) = &mut self.text {
-            let wants = page.tick(&mut self.overlay);
-            self.want(wants);
-        }
+    /// One look at a log page's file, for [`Page::log_read`]; `None` while its document is built.
+    pub(crate) fn tick(&mut self) -> Option<LogRead> {
+        self.text.as_mut().and_then(TextPage::tick)
+    }
+
+    /// Whether the page shows a log.
+    pub(crate) fn is_log(&self) -> bool {
+        self.overlay.text_log.is_some()
     }
 
     /// Opens the search field of a text page.
@@ -848,15 +856,36 @@ impl Page {
             && self.app == next.app
     }
 
-    /// Goes on as the view `next` of the same page; it loads again when its first load did not end.
+    /// The page's channel ended, and the page waits for its next one.
+    pub(crate) fn channel_lost(&mut self) {
+        self.cut_short |= self.overlay.load_state != HtmlLoadState::Loaded;
+    }
+
+    /// Loads again what a failed page shows, when no channel comes back to do it.
+    pub(crate) fn machine_back(&mut self) {
+        if !self.is_served() && self.overlay.load_state == HtmlLoadState::Failed {
+            self.reload(HtmlReloadTarget::Current);
+        }
+    }
+
+    /// Goes on as the view `next` of the same page; it loads again when its last load did not get all of its files.
     pub(crate) fn go_on_as(&mut self, next: &Self) {
         self.origin = next.origin;
         self.offer = next.offer;
         self.name.clone_from(&next.name);
-        if self.overlay.load_state != HtmlLoadState::Loaded {
-            self.reload(HtmlReloadTarget::Original);
+        if std::mem::take(&mut self.cut_short) || self.overlay.load_state != HtmlLoadState::Loaded {
+            self.reload(HtmlReloadTarget::Current);
         }
     }
+}
+
+/// What a page's machine hears of the page `change` names, which goes. A page that goes with its stream says nothing:
+/// the end of the stream tells it, and an origin without `page.detached` takes a close for the user's.
+pub(crate) fn notice(departure: Option<Departure>, change: PresentationPageChange, detaching: bool) -> Option<Body> {
+    if departure == Some(Departure::Gone) {
+        return None;
+    }
+    Departure::notice(departure, change, detaching)
 }
 
 /// The refusal of a text action.

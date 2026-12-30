@@ -8,6 +8,7 @@ use std::sync::mpsc as sync;
 use std::time::Duration;
 
 use ngterm_core::bounded_file::{FileStamp, TailRead};
+use ngterm_core::html::log_follower::LogRead;
 use ngterm_core::html::{HtmlNavigation, HtmlReloadTarget, document_page, documents, names_loopback, renderer};
 use ngterm_core::pane_env::uuid_string;
 use ngterm_core::remote::catalog::CLAIM_PAUSE;
@@ -161,7 +162,23 @@ struct Shown<C: Connection> {
     _forward: Option<Forward>,
     /// The connection that carries the forward alone, when the machine's own cannot.
     _own: Option<OwnConnection<C>>,
-    ticking: bool,
+    /// The follower of a log page.
+    log: Option<Follower>,
+}
+
+/// The one task that looks at the file of a log page, for as long as the page is open.
+struct Follower {
+    task: AbortHandle,
+    /// Whether the page wants looks now, as last seen.
+    looks: bool,
+    /// Told when the page wants looks again.
+    resumed: Rc<Notify>,
+}
+
+impl Drop for Follower {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 /// A connection for one page's forward, closed with the page.
@@ -324,9 +341,9 @@ fn answer_calls<T: Transport>(state: &Rc<State<T>>, id: Uuid, settled: Settled) 
     }
 }
 
-/// Tells the app and the page's machine what changed of page `id`, and starts the ticks of a log page.
+/// Tells the app and the page's machine what changed of page `id`, and wakes the follower of a log page.
 fn report<T: Transport>(state: &Rc<State<T>>, id: Uuid) {
-    let (changed, due, ticks) = {
+    let (changed, due) = {
         let mut pages = state.pages.borrow_mut();
         let Some(shown) = pages.open.get_mut(&id) else {
             return;
@@ -339,23 +356,20 @@ fn report<T: Transport>(state: &Rc<State<T>>, id: Uuid) {
         // a page session has no stream to report on
         let due = (!shown.page.place.row).then(|| shown.page.due_state()).flatten();
         let due = due.map(|body| (shown.page.place.clone(), body));
-        let ticks = shown
-            .page
-            .ticks()
-            .filter(|_| !std::mem::replace(&mut shown.ticking, true));
-        if shown.page.ticks().is_none() {
-            shown.ticking = false;
+        let looks = shown.page.ticks().is_some();
+        if let Some(log) = &mut shown.log
+            && !std::mem::replace(&mut log.looks, looks)
+            && looks
+        {
+            log.resumed.notify_one();
         }
-        (changed, due, ticks)
+        (changed, due)
     };
     if let Some(page) = changed {
         state.emit(MobileEvent::PageChanged { page });
     }
     if let Some((place, body)) = due {
         tell(state, &place, body);
-    }
-    if ticks.is_some() {
-        tokio::task::spawn_local(tick(Rc::downgrade(state), id));
     }
 }
 
@@ -366,23 +380,41 @@ fn tell<T: Transport>(state: &State<T>, place: &Place, body: Body) {
         .answer_page(&place.machine_id, &place.session_id, body);
 }
 
-async fn tick<T: Transport>(state: Weak<State<T>>, id: Uuid) {
+/// Looks at the file of log page `id` while the page wants it: a look at a time, as a newer one drops the answer of
+/// the one before it.
+async fn follow_log<T: Transport>(state: Weak<State<T>>, id: Uuid, resumed: Rc<Notify>) {
     loop {
-        let interval = {
+        let look = {
             let Some(state) = state.upgrade() else { return };
             let mut pages = state.pages.borrow_mut();
             let Some(shown) = pages.open.get_mut(&id) else {
                 return;
             };
-            let Some(interval) = shown.page.ticks() else {
-                shown.ticking = false;
-                return;
-            };
-            interval
+            let page = &mut shown.page;
+            page.ticks().map(|interval| (interval, page.tick()))
         };
-        tokio::time::sleep(interval).await;
-        let Some(state) = state.upgrade() else { return };
-        with_page(&state, id, Page::tick);
+        let Some((interval, read)) = look else {
+            resumed.notified().await;
+            continue;
+        };
+        if let Some(read) = read {
+            read_log(state.clone(), id, read).await;
+        }
+        tokio::select! {
+            () = tokio::time::sleep(interval) => {}
+            () = resumed.notified() => {}
+        }
+    }
+}
+
+/// Runs `read` on a worker and gives page `id` its result.
+async fn read_log<T: Transport>(state: Weak<State<T>>, id: Uuid, read: LogRead) {
+    let run = read.clone();
+    let Ok(result) = tokio::task::spawn_blocking(move || run.run()).await else {
+        return;
+    };
+    if let Some(state) = state.upgrade() {
+        with_page(&state, id, |page| page.log_read(&read, result));
     }
 }
 
@@ -431,16 +463,7 @@ fn run<T: Transport>(state: &Rc<State<T>>, id: Uuid, effect: Effect) {
                 link.read(&path, revision, (limit, failures), answer)
             });
         }
-        Effect::ReadLog(read) => {
-            let state = Rc::clone(state);
-            tokio::task::spawn_local(async move {
-                let run = read.clone();
-                let Ok(result) = tokio::task::spawn_blocking(move || run.run()).await else {
-                    return;
-                };
-                with_page(&state, id, |page| page.log_read(&read, result));
-            });
-        }
+        Effect::ReadLog(read) => drop(tokio::task::spawn_local(read_log(Rc::downgrade(state), id, read))),
     }
 }
 
@@ -559,14 +582,13 @@ fn open_channel<T: Transport>(
     id: Uuid,
     machine_id: &str,
     (token, app): (&str, RemotePeer),
-) -> Result<(), String> {
-    let unreachable = || ORIGIN_UNREACHABLE.to_owned();
-    let connection = connection_of(state, machine_id).map_err(|_| unreachable())?;
+) -> Result<(), Missed> {
+    let connection = connection_of(state, machine_id).map_err(|_| Missed::Unreached)?;
     let form = OriginForm {
         peer: app,
         ..connection.origin_form()
     };
-    let tail = page_serve_tail(form, token).map_err(|_| unreachable())?;
+    let tail = page_serve_tail(form, token).map_err(|_| ORIGIN_UNREACHABLE.to_owned())?;
     let number = state.pages.borrow_mut().number();
     let permits = ReplicaChannel::permits();
     let key = LinkKey {
@@ -615,6 +637,7 @@ fn channel_ended<T: Transport>(state: &Rc<State<T>>, id: Uuid) {
             return;
         };
         shown.link = None;
+        shown.page.channel_lost();
         shown.page.place.clone()
     };
     if !place.row {
@@ -766,8 +789,8 @@ fn handed_over<T: Transport>(state: &Rc<State<T>>, key: &SessionKey, request: Pr
             wait_for_forward(state, place, request, (address, app));
         }
         None => {
-            if let Err(reason) = show(state, place.clone(), &request, app, None) {
-                refuse(state, &place, &request, reason);
+            if let Err(missed) = show(state, place.clone(), &request, app, None) {
+                refuse(state, &place, &request, missed.reason());
             }
         }
     }
@@ -795,6 +818,28 @@ fn refuse<T: Transport>(state: &State<T>, place: &Place, page: &PresentationPage
     );
 }
 
+/// Why a page does not show.
+enum Missed {
+    /// Its machine cannot be reached now: a page session tries again.
+    Unreached,
+    Refused(String),
+}
+
+impl Missed {
+    fn reason(self) -> String {
+        match self {
+            Self::Unreached => ORIGIN_UNREACHABLE.to_owned(),
+            Self::Refused(reason) => reason,
+        }
+    }
+}
+
+impl From<String> for Missed {
+    fn from(reason: String) -> Self {
+        Self::Refused(reason)
+    }
+}
+
 /// A forward that is up, with the connection made for it alone, if any.
 type Reached<C> = (Forward, Option<OwnConnection<C>>);
 
@@ -805,7 +850,7 @@ fn show<T: Transport>(
     request: &PresentationPage,
     app: RemotePeer,
     reached: Option<Reached<T::Connection>>,
-) -> Result<Uuid, String> {
+) -> Result<Uuid, Missed> {
     let machine_id = place.machine_id.clone();
     let way = reached.as_ref().map(|(forward, _)| Way {
         plan: forward.plan.clone(),
@@ -814,7 +859,7 @@ fn show<T: Transport>(
     let (id, served) = {
         let mut pages = state.pages.borrow_mut();
         if pages.at(&place).is_some() {
-            return Err(already_open(place.pane_id.is_some()).to_owned());
+            return Err(already_open(place.pane_id.is_some()).to_owned().into());
         }
         let page = Page::new(request, place, app, &pages.theme, way)?;
         let id = page.id();
@@ -830,14 +875,14 @@ fn show<T: Transport>(
             link: None,
             _forward: forward,
             _own: own,
-            ticking: false,
+            log: None,
         };
         pages.open.insert(id, shown);
         (id, served)
     };
-    if served && let Err(reason) = open_channel(state, id, &machine_id, (&request.token, app)) {
+    if served && let Err(missed) = open_channel(state, id, &machine_id, (&request.token, app)) {
         state.pages.borrow_mut().open.remove(&id);
-        return Err(reason);
+        return Err(missed);
     }
     let (asks, queue) = mpsc::unbounded_channel();
     tokio::task::spawn_local(serve_log(Rc::downgrade(state), id, queue));
@@ -845,6 +890,7 @@ fn show<T: Transport>(
         let mut pages = state.pages.borrow_mut();
         pages.open.get_mut(&id).map(|shown| {
             shown.page.read_logs_with(log_reader(asks));
+            shown.log = shown.page.is_log().then(|| follower(state, id));
             (shown.page.record(), shown.page.setup())
         })
     };
@@ -853,6 +899,16 @@ fn show<T: Transport>(
     }
     with_page(state, id, Page::load_original);
     Ok(id)
+}
+
+fn follower<T: Transport>(state: &Rc<State<T>>, id: Uuid) -> Follower {
+    let resumed = Rc::new(Notify::new());
+    let following = follow_log(Rc::downgrade(state), id, Rc::clone(&resumed));
+    Follower {
+        task: tokio::task::spawn_local(following).abort_handle(),
+        looks: false,
+        resumed,
+    }
 }
 
 /// The machine took its page back or closed it.
@@ -929,8 +985,8 @@ fn covered<T: Transport>(state: &State<T>, machine_id: &str) -> Vec<SessionKey> 
     keys
 }
 
-/// The app goes to the background: the pages over the sessions of `machine_id` leave while the streams still run, and
-/// the machine hands them over again later. The page sessions wait for the machine.
+/// The app goes to the background: the pages over the sessions of `machine_id` leave, and the machine, which learns it
+/// from the end of the streams, hands them over again later. The page sessions wait for the machine.
 pub(super) fn suspend_machine<T: Transport>(state: &State<T>, machine_id: &str) {
     for key in covered(state, machine_id) {
         leave(state, &key, Departure::Gone, PageEnd::Lost);
@@ -984,7 +1040,7 @@ fn stop_waiting<T: Transport>(state: &State<T>, key: &SessionKey, origin: Option
     let presentations = state.presentations.borrow();
     let detaching = presentations.detaches_pages(&key.0, &key.1);
     for change in gone {
-        if let Some(body) = Departure::notice(departure, change, detaching) {
+        if let Some(body) = page::notice(departure, change, detaching) {
             presentations.answer_page(&key.0, &key.1, body);
         }
     }
@@ -1009,15 +1065,16 @@ fn wait_for_forward<T: Transport>(
             at.map(|at| pages.waiting.remove(at))
         };
         let Some(waiting) = waiting else { return };
-        let shown =
-            reached.and_then(|reached| show(&owner, waiting.place.clone(), &waiting.request, app, Some(reached)));
+        let shown = reached
+            .map_err(Missed::from)
+            .and_then(|reached| show(&owner, waiting.place.clone(), &waiting.request, app, Some(reached)));
         match shown {
             Ok(id) => {
                 for command in waiting.commands {
                     with_page(&owner, id, |page| page.asked(command));
                 }
             }
-            Err(reason) => refuse(&owner, &waiting.place, &waiting.request, reason),
+            Err(missed) => refuse(&owner, &waiting.place, &waiting.request, missed.reason()),
         }
     });
     pages.waiting.push(Waiting {
@@ -1211,53 +1268,59 @@ fn set_session<T: Transport>(state: &State<T>, key: &SessionKey, now: PageSessio
     }
 }
 
-/// What one try to get the page of a page session led to.
-enum Claim {
-    Page(Box<PresentationPage>),
-    /// The machine did not answer: try again.
-    Unreached,
-    Refused(String),
+/// `machine_id` is connected again. A page session with no channel gets no new one that would load it again.
+pub(super) fn machine_up<T: Transport>(state: &Rc<State<T>>, machine_id: &str) {
+    let held: Vec<Uuid> = {
+        let pages = state.pages.borrow();
+        let rows = pages.open.iter().filter(|(_, shown)| {
+            let place = &shown.page.place;
+            place.row && place.machine_id == machine_id
+        });
+        rows.map(|(id, _)| *id).collect()
+    };
+    for id in held {
+        with_page(state, id, Page::machine_back);
+    }
 }
 
 /// Holds page session `key`: gets its page, and gets it again each time its channel ends. A refusal ends it.
 async fn hold<T: Transport>(state: Rc<State<T>>, key: SessionKey, ended: Rc<Notify>) {
     loop {
         let began = tokio::time::Instant::now();
-        let refused = match claim(&state, &key).await {
-            Claim::Page(page) => match show_session(&state, &key, &page) {
-                Ok(()) => {
-                    set_session(&state, &key, PageSessionState::Live);
-                    ended.notified().await;
-                    None
-                }
-                Err(reason) => Some(reason),
-            },
-            Claim::Unreached => None,
-            Claim::Refused(reason) => Some(reason),
-        };
-        if let Some(reason) = refused {
-            if let Some(id) = row_page(&state, &key) {
-                take_down(&state, id, None, PageEnd::TakenBack);
+        let shown = claim(&state, &key)
+            .await
+            .and_then(|page| show_session(&state, &key, &page));
+        match shown {
+            Ok(()) => {
+                set_session(&state, &key, PageSessionState::Live);
+                ended.notified().await;
             }
-            return set_session(&state, &key, PageSessionState::Failed { reason });
+            Err(Missed::Unreached) => {}
+            Err(Missed::Refused(reason)) => {
+                if let Some(id) = row_page(&state, &key) {
+                    take_down(&state, id, None, PageEnd::TakenBack);
+                }
+                return set_session(&state, &key, PageSessionState::Failed { reason });
+            }
         }
-        if row_page(&state, &key).is_some() {
-            set_session(&state, &key, PageSessionState::Reconnecting);
-        }
+        let waits = match row_page(&state, &key) {
+            Some(_) => PageSessionState::Reconnecting,
+            None => PageSessionState::Opening,
+        };
+        set_session(&state, &key, waits);
         // a view that held for a while is claimed again at once
         tokio::time::sleep_until(began + CLAIM_PAUSE).await;
     }
 }
 
-async fn claim<T: Transport>(state: &Rc<State<T>>, key: &SessionKey) -> Claim {
+/// The page of page session `key`, asked of its machine once.
+async fn claim<T: Transport>(state: &Rc<State<T>>, key: &SessionKey) -> Result<PresentationPage, Missed> {
     let link = {
         let connections = state.connections.borrow();
         let link = connections.get(&key.0);
         link.map(|link| (Rc::clone(&link.connection), shown_name(&link.machine)))
     };
-    let Some((connection, host)) = link else {
-        return Claim::Unreached;
-    };
+    let (connection, host) = link.ok_or(Missed::Unreached)?;
     let form = OriginForm {
         peer: RemotePeer::Ngterm,
         ..connection.origin_form()
@@ -1279,9 +1342,7 @@ async fn claim<T: Transport>(state: &Rc<State<T>>, key: &SessionKey) -> Claim {
         }
         first => first,
     };
-    let Some(reply) = answered.ok().as_ref().and_then(reply_of) else {
-        return Claim::Unreached;
-    };
+    let reply = answered.ok().as_ref().and_then(reply_of).ok_or(Missed::Unreached)?;
     let page = reply
         .result
         .as_ref()
@@ -1289,14 +1350,13 @@ async fn claim<T: Transport>(state: &Rc<State<T>>, key: &SessionKey) -> Claim {
         .and_then(|page| serde_json::from_value::<PresentationPage>(page).ok());
     match page.filter(|_| reply.ok) {
         Some(page) if loopback(&page).is_some() => {
-            Claim::Refused(format!("a page on {host}'s loopback cannot be shown on this device"))
+            Err(format!("a page on {host}'s loopback cannot be shown on this device").into())
         }
-        Some(page) => Claim::Page(Box::new(page)),
-        None => Claim::Refused(
-            reply
-                .error
-                .unwrap_or_else(|| format!("{host} did not hand the page over")),
-        ),
+        Some(page) => Ok(page),
+        None => Err(reply
+            .error
+            .unwrap_or_else(|| format!("{host} did not hand the page over"))
+            .into()),
     }
 }
 
@@ -1305,7 +1365,7 @@ fn show_session<T: Transport>(
     state: &Rc<State<T>>,
     key: &SessionKey,
     request: &PresentationPage,
-) -> Result<(), String> {
+) -> Result<(), Missed> {
     let place = row_place(key);
     let app = RemotePeer::Ngterm;
     if let Some(id) = row_page(state, key) {

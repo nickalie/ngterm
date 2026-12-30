@@ -75,6 +75,11 @@ pub(super) struct Origin {
 
 impl Origin {
     pub(super) async fn start(shows: bool) -> Self {
+        Self::speaking(shows, &[PAGE_DETACHED_KIND]).await
+    }
+
+    /// The same, of an origin that lists `kinds`; one of agterm lists no `page.detached`.
+    async fn speaking(shows: bool, kinds: &[&str]) -> Self {
         let actor = Actor::start();
         actor.post(Command::Page(PageAsk::Show(shows)));
         actor.transport.script(&tree_tail(OriginShell::Posix), listing(Some(1)));
@@ -83,30 +88,34 @@ impl Origin {
         actor.attach().await.unwrap();
         let peer = actor.stream().await;
         let mut origin = Self { actor, peer, rev: 0 };
+        origin.greet(kinds).await;
         origin
-            .say(Body::Hello(PresentationHello {
-                version: ngterm_core::remote::frames::VERSION,
-                kinds: vec![PAGE_DETACHED_KIND.to_owned()],
-                mode: PresentationMode::Presenter,
-                device: None,
-            }))
-            .await;
-        origin
-            .say(Body::Snapshot(PresentationSnapshot {
-                layout: Some(PresentationLayout {
-                    panes: vec![Uuid::from_u128(PANE), Uuid::from_u128(HIDDEN_PANE)],
-                    primary: Uuid::from_u128(PANE),
-                    axis: Some("vertical".to_owned()),
-                    shown: false,
-                    scratch: None,
-                    scratch_shown: None,
-                }),
-                ..PresentationSnapshot::default()
-            }))
-            .await;
-        received(&mut origin.peer).await;
-        origin.actor.sink.take();
-        origin
+    }
+
+    /// Begins the stream on its present channel.
+    async fn greet(&mut self, kinds: &[&str]) {
+        self.rev = 0;
+        self.say(Body::Hello(PresentationHello {
+            version: ngterm_core::remote::frames::VERSION,
+            kinds: kinds.iter().map(|&kind| kind.to_owned()).collect(),
+            mode: PresentationMode::Presenter,
+            device: None,
+        }))
+        .await;
+        self.say(Body::Snapshot(PresentationSnapshot {
+            layout: Some(PresentationLayout {
+                panes: vec![Uuid::from_u128(PANE), Uuid::from_u128(HIDDEN_PANE)],
+                primary: Uuid::from_u128(PANE),
+                axis: Some("vertical".to_owned()),
+                shown: false,
+                scratch: None,
+                scratch_shown: None,
+            }),
+            ..PresentationSnapshot::default()
+        }))
+        .await;
+        received(&mut self.peer).await;
+        self.actor.sink.take();
     }
 
     pub(super) async fn say(&mut self, body: Body) {
@@ -538,18 +547,55 @@ async fn a_new_theme_reaches_each_open_page() {
     .await;
 }
 
+/// The kinds an origin lists: this build's, and agterm's, which takes any close of a page for the user's.
+const ORIGINS: [&[&str]; 2] = [&[PAGE_DETACHED_KIND], &[]];
+
 #[tokio::test(start_paused = true)]
-async fn the_app_that_leaves_a_session_leaves_its_pages() {
+async fn the_app_that_leaves_a_session_leaves_its_pages_open_on_the_machine() {
     paused(async {
-        let mut origin = Origin::start(true).await;
-        origin.open(page(1, url("https://example.com/"))).await;
-        origin.actor.post(Command::DetachSession {
-            machine_id: "m1".to_owned(),
-            session_id: SESSION.to_owned(),
-        });
-        settle().await;
-        assert_eq!(ends(&origin.actor.sink.take()), [PageEnd::Closed]);
-        assert_eq!(origin.actor.transport.connects().len(), 1);
+        for kinds in ORIGINS {
+            let mut origin = Origin::speaking(true, kinds).await;
+            origin.open(page(1, url("https://example.com/"))).await;
+            origin.actor.transport.hold_key("key", &key_line());
+            let prohibited = TransportError::Prohibited("no".to_owned());
+            origin.actor.transport.fail_forwards([prohibited]);
+            let waits = PresentationPage {
+                pane: Some(PresentationPane::Identity(Uuid::from_u128(PANE))),
+                ..page(2, url("http://localhost:5177/"))
+            };
+            origin.say(Body::PageRequest(waits)).await;
+            let _upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
+            origin.actor.post(Command::DetachSession {
+                machine_id: "m1".to_owned(),
+                session_id: SESSION.to_owned(),
+            });
+            settle().await;
+            assert_eq!(ends(&origin.actor.sink.take()), [PageEnd::Closed]);
+            assert_eq!(origin.heard().await, [], "the end of the stream says it");
+            assert_eq!(origin.actor.transport.connects().len(), 1);
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_leaves_an_app_in_the_background_and_comes_back_with_it() {
+    paused(async {
+        for kinds in ORIGINS {
+            let mut origin = Origin::speaking(true, kinds).await;
+            origin.open(page(1, url("https://example.com/"))).await;
+            origin.actor.post(Command::Suspend);
+            settle().await;
+            assert_eq!(ends(&origin.actor.sink.take()), [PageEnd::Lost]);
+            assert_eq!(origin.heard().await, [], "the machine keeps the page");
+            settle().await;
+
+            origin.actor.post(Command::Resume);
+            origin.peer = origin.actor.stream().await;
+            origin.greet(kinds).await;
+            let (back, _) = origin.open(page(1, url("https://example.com/"))).await;
+            assert_eq!(back.session_id, SESSION);
+        }
     })
     .await;
 }
@@ -679,6 +725,32 @@ async fn a_key_that_forbids_the_forward_is_renewed_once() {
     .await;
 }
 
+#[tokio::test]
+async fn a_page_goes_with_the_connection_made_for_its_forward() {
+    paused(async {
+        let mut origin = Origin::start(true).await;
+        origin.actor.transport.hold_key("key", &key_line());
+        let prohibited = TransportError::Prohibited("no".to_owned());
+        origin.actor.transport.fail_forwards([prohibited]);
+        origin
+            .say(Body::PageRequest(page(1, url("http://localhost:5178/"))))
+            .await;
+        let upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
+        exit(upgrade.peer, Some(0)).await;
+        let (_, _, commands) = wait_for(|| opened_page(&origin)).await;
+        let port = port_of(&commands);
+        origin.heard().await;
+
+        origin.actor.transport.drop_newest_connection("m1");
+        settle().await;
+        assert_eq!(ends(&origin.actor.sink.take()), [PageEnd::Lost]);
+        let bodies = origin.heard().await;
+        assert!(matches!(bodies.as_slice(), [Body::PageDetached(_)]), "{bodies:?}");
+        assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err());
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_machine_that_does_not_renew_the_key_gets_its_page_back_with_the_reason() {
     paused(async {
@@ -758,6 +830,12 @@ fn session_ask() -> (String, String) {
     ("m1".to_owned(), page_id(0xd1))
 }
 
+/// The page of the page session that opened since the last look.
+fn shown_session(origin: &Origin) -> RemotePage {
+    let opened = opened_page(origin).expect("the page session's page");
+    opened.0
+}
+
 async fn opened_session(origin: &Origin) {
     let (machine_id, session_id) = session_ask();
     origin.ask(PageAsk::OpenSession { machine_id, session_id });
@@ -794,6 +872,81 @@ async fn a_page_session_keeps_its_page_across_a_lost_channel() {
         origin.ask(PageAsk::CloseSession { machine_id, session_id });
         settle().await;
         assert_eq!(ends(&origin.actor.sink.take()), [PageEnd::Closed]);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_session_whose_channel_went_during_its_load_loads_again() {
+    paused(async {
+        let origin = Origin::start(true).await;
+        opened_session(&origin).await;
+        answer(&origin, attached(&page(1, file()))).await;
+        let shown = shown_session(&origin);
+        origin.report(&shown, PageReport::Started).await;
+        origin.report(&shown, PageReport::Committed).await;
+        exit(origin.channel().peer, Some(255)).await;
+        settle().await;
+        // `WebKit` ends the load as finished, whatever its files did
+        origin.report(&shown, PageReport::Finished).await;
+        origin.actor.sink.take();
+
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        answer(&origin, attached(&page(2, file()))).await;
+        assert_eq!(commands(&origin.actor.sink.take()), [PageCommand::Reload]);
+
+        origin.loads(&shown, "ngterm-page://x/srv/report/index.html").await;
+        exit(origin.channel().peer, Some(255)).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        answer(&origin, attached(&page(3, file()))).await;
+        assert!(
+            commands(&origin.actor.sink.take()).is_empty(),
+            "it has all its files now"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_web_page_session_that_lost_its_process_loads_again_with_its_machine() {
+    paused(async {
+        let origin = Origin::start(true).await;
+        opened_session(&origin).await;
+        answer(&origin, attached(&page(1, url("https://example.com/")))).await;
+        let shown = shown_session(&origin);
+        origin.loads(&shown, "https://example.com/").await;
+        origin.report(&shown, PageReport::ProcessEnded).await;
+        origin.actor.sink.take();
+
+        origin.actor.transport.drop_connections("m1");
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        let address = "https://example.com/".to_owned();
+        assert_eq!(commands(&origin.actor.sink.take()), [PageCommand::Load { address }]);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_session_whose_machine_goes_as_it_answers_is_asked_for_again() {
+    paused(async {
+        let origin = Origin::start(true).await;
+        opened_session(&origin).await;
+        let claim = origin.channel();
+        assert!(claim.peer.data(attached(&page(1, file()))).await);
+        settle().await;
+        origin.actor.transport.drop_connections("m1");
+        settle().await;
+        assert_eq!(states(&origin.actor.sink.take()), [PageSessionState::Opening]);
+
+        let asked = wait_for(|| {
+            let opened = origin.actor.transport.take_opened();
+            opened.into_iter().find(|opened| opened.command.contains("page-attach"))
+        });
+        let claim = asked.await;
+        assert!(claim.peer.data(attached(&page(1, file()))).await);
+        exit(claim.peer, Some(0)).await;
+        settle().await;
+        assert_eq!(states(&origin.actor.sink.take()), [PageSessionState::Live]);
     })
     .await;
 }

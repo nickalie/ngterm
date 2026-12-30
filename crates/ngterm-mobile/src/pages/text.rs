@@ -347,8 +347,9 @@ impl TextPage {
         follower.wants_ticks().then(|| follower.interval())
     }
 
-    pub(crate) fn tick(&mut self, overlay: &mut HtmlOverlay) -> Vec<Want> {
-        self.follow(overlay, |follower, sink| follower.tick(sink))
+    /// The read of one look at the log's file; `None` while its document is built.
+    pub(crate) fn tick(&mut self) -> Option<LogRead> {
+        self.follower.as_mut()?.tick(&Heard::default())
     }
 
     pub(crate) fn log_read(&mut self, overlay: &mut HtmlOverlay, read: &LogRead, result: ReadResult) -> Vec<Want> {

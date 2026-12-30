@@ -245,10 +245,16 @@ fn a_page_of_markdown_links_reads_only_inside_its_grant() {
     assert!(page.resource(&picture).is_err());
 
     loads(&mut page, &guide);
+    page.report(PageReport::Started);
+    assert_eq!(page.record().load, PageLoad::Loading);
     page.report(PageReport::Failed {
         reason: "gone".to_owned(),
     });
-    assert!(page.record().content_shown, "the file it was followed from stays");
+    assert_eq!(
+        page.record().load,
+        PageLoad::Loaded,
+        "the file it was followed from stays"
+    );
 }
 
 #[test]
@@ -387,7 +393,18 @@ fn a_page_session_reloads_and_steps_itself() {
     assert_eq!(own.request(back), Request::Done(Ok("{}".to_owned())));
     assert_eq!(commands(&mut own), [PageCommand::Back]);
     let nowhere = r#"{"cmd":"session.overlay.navigate","args":{"to":"up"}}"#;
-    assert!(matches!(own.request(nowhere), Request::Done(Err(reason)) if reason.contains("up")));
+    let refused = Request::Done(Err(errors::NAVIGATION.to_owned()));
+    assert_eq!(own.request(nowhere), refused);
+    for unnamed in [
+        r#"{"cmd":"session.overlay.navigate"}"#,
+        r#"{"cmd":"session.overlay.navigate","args":{"to":null}}"#,
+    ] {
+        assert_eq!(own.request(unnamed), refused);
+    }
+    assert!(commands(&mut own).is_empty(), "a step to nowhere is no reload");
+    let named = r#"{"cmd":"session.overlay.reload","args":{"to":"back"}}"#;
+    assert_eq!(own.request(named), Request::Done(Ok("{}".to_owned())));
+    assert_eq!(commands(&mut own), [PageCommand::Reload]);
     own.set_hidden(true);
     assert!(!own.record().hidden, "a page session never hides");
 }
@@ -560,7 +577,10 @@ fn a_new_theme_reloads_a_page_in_place() {
     loads(&mut html, &address);
     commands(&mut html);
     html.set_theme(&light);
-    assert!(matches!(commands(&mut html).first(), Some(PageCommand::Install { .. })));
+    assert!(matches!(
+        commands(&mut html).as_slice(),
+        [PageCommand::Install { .. }, PageCommand::Reload]
+    ));
 
     let mut markdown = page(&json!({"markdown": {"path": "/a.md"}}));
     markdown.load_original();
@@ -614,12 +634,7 @@ fn a_log_page_follows_while_it_is_on_screen() {
     loads(&mut page, "about:blank");
     page.report(posted(&json!({"ready": true, "load": 1})));
     assert!(page.ticks().is_some());
-    page.tick();
-    assert!(
-        page.take_effects()
-            .iter()
-            .any(|effect| matches!(effect, Effect::ReadLog(_)))
-    );
+    assert!(page.tick().is_some());
     page.asked(command(1, "follow", json!({"toggle": "off"})));
     assert!(answers(&mut page).0[0].error.is_none());
     page.asked(command(2, "follow", json!({"toggle": "on"})));
