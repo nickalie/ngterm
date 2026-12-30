@@ -36,16 +36,18 @@ class Program:
 
     def line(self, prelude: str = "") -> str:
         written = shlex.quote(os.fspath(self.pid_file))
-        return f"sh -c {shlex.quote(f'{prelude}echo $$ >{written}; exec sleep 600')}"
+        part = shlex.quote(f"{self.pid_file}.part")
+        return f"sh -c {shlex.quote(f'{prelude}echo $$ >{part}; mv {part} {written}; exec sleep 600')}"
 
     def wait_started(self) -> None:
-        def pid() -> int:
-            return int(self.pid_file.read_text(encoding="utf-8")) if self.pid_file.exists() else 0
+        wait_until(self.pid_file.exists)
+        assert self._identified(), f"{self.name}: no process {self.pid}"
 
-        self.pid = wait_until(pid)
+    def _identified(self) -> bool:
+        self.pid = int(self.pid_file.read_text(encoding="utf-8"))
         found = process_tree.identity(self.pid)
-        assert found, f"{self.name}: no process {self.pid}"
-        self.started = found[0]
+        self.started = found[0] if found else ""
+        return bool(found)
 
     def alive(self) -> bool:
         found = process_tree.identity(self.pid) if self.started else None
@@ -53,7 +55,7 @@ class Program:
 
     def end(self) -> None:
         if not self.started and self.pid_file.exists():
-            self.wait_started()
+            self._identified()
         if self.alive():
             os.kill(self.pid, signal.SIGKILL)
 
@@ -109,16 +111,16 @@ def test_a_restart_ends_the_foreground_program_and_no_background_job(launch, cli
 @pytest.mark.covers("session.close")
 def test_a_close_leaves_what_ignores_the_hangup_and_every_background_job(launch, programs):
     ctl, sid = _started(launch, programs)
-    daemon_rows = ctl.vocabulary.command("live.list")
+    live_list = ctl.vocabulary.command("live.list")
+
+    def rows(response) -> list:
+        return assert_ok(response)[ctl.vocabulary.result_key]["entries"]
+
+    [daemon] = [row["daemon"] for row in rows(ctl.request(live_list)) if row.get("sessionID") == sid]
 
     assert_ok(ctl.request("session.close", sid))
 
     assert sid not in session_ids(ctl.tree())
-
-    def ended(response) -> bool:
-        rows = assert_ok(response)[ctl.vocabulary.result_key]["entries"]
-        assert all(row.get("sessionID") != sid for row in rows), rows
-        return True
-
-    ctl.wait_response(daemon_rows, None, ended)
+    # by the name of its daemon: a daemon that outlived the close has no session any more
+    ctl.wait_response(live_list, None, lambda response: all(row["daemon"] != daemon for row in rows(response)))
     assert [program.name for program in programs if not program.alive()] == []
