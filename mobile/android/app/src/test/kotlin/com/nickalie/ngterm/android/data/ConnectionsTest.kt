@@ -611,4 +611,18 @@ class ConnectionsTest {
             assertEquals(listOf("m1", "s1", "billing"), core.calls.last { it.method == "renameSession" }.args)
             assertEquals(listOf("billing"), connections.names())
         }
+
+    @Test
+    fun aFailedCallIsSaidInWordsWithNoIdOfTheApp() {
+        val said =
+            mapOf(
+                MobileException.Unreachable("connection refused") to "connection refused",
+                MobileException.Remote("no live sessions") to "no live sessions",
+                MobileException.NotConnected("m1") to "the machine is not connected",
+                MobileException.NotListed("s1") to "the session is not in the machine's last listing",
+                MobileException.Cancelled() to "the call was cancelled",
+                MobileException.Stopped() to "the core has stopped",
+            )
+        said.forEach { (error, words) -> assertEquals(words, error.reason()) }
+    }
 }
