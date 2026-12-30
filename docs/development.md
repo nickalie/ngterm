@@ -2436,11 +2436,13 @@ Android app does not yet. An app that does not call `show_pages` refuses each pa
   handlers, content rules), answers its file reads and its bridge requests over the page-serve channel, and decides
   each navigation. The app makes a web view with that setup alone, does the commands of the core and reports what the
   web view did. `src/pages/setup.rs` `named` is the one place that depends on the app of the origin.
-- A page on the loopback of its origin loads through a forward of the core: a listener on the phone's `127.0.0.1` that
-  carries only the one address and port of the page and ends with it. The first request of each connection must have
-  the secret cookie that only the web view of that page has, so another page or another app gets nothing. When the
-  phone's key does not permit the forward, the core runs `ngtermctl phone upgrade --key` on the origin and tries one
-  time more.
+- A page on the loopback of its origin loads through a forward of the core: a listener on the phone's loopback
+  (`127.0.0.1`, and also `[::1]` for a page at a `localhost` name) that carries only the one address and port of the
+  page and ends with it. The first request of each connection must have the secret cookie that only the web view of
+  that page has, so another page or another app gets nothing. A cookie holds for each port of its host, so the content
+  rules of the page block the other ports of the forward's host. When the phone's key does not permit the forward, the
+  core runs `ngtermctl phone upgrade --key` on the origin and tries one time more. A phone refuses an `https` page on
+  the loopback, because the core cannot read its cookie. It refuses a page session on the loopback, as a desktop does.
 - The web data of a page is in memory and goes with the page. The log gets no address, content or request of a page.
 - A phone gives a page no files (`--accept-files`), no camera or microphone, no new window and no download.
 
