@@ -270,6 +270,19 @@ class PageViewTest : SessionViewFixture() {
 
     @Test
     @Config(qualifiers = "w1000dp-h800dp-mdpi-qwerty")
+    fun theTabKeyUnderAPageOfTheWholeSessionSelectsNoOtherChat() {
+        openAChatWithADraft()
+        emit(MobileEvent.PaneAgent("m1", "s1", "P2", "claude", "c2"))
+        emit(MobileEvent.Chat(p2, listOf(ChatEvent("e0", 0u, null, ChatBody.Live))))
+        open()
+        pressTab()
+        press("Close page")
+        types()
+        compose.onNodeWithText("aa").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp-mdpi-qwerty")
     fun aChatSelectedUnderAPageTakesNothingTyped() {
         compose.activity.resources.configuration.hardKeyboardHidden = Configuration.HARDKEYBOARDHIDDEN_NO
         openSplit()
