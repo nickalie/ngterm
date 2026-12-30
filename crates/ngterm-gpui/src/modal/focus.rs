@@ -20,33 +20,35 @@ const RING_GAP: Pixels = px(1.);
 const REVEAL_MARGIN: Pixels = px(8.);
 
 /// Moves the keyboard's focus to the next stop of the Tab order in `container` that `accepts` takes, to the one before
-/// it when not `forward`, going round at the end. It stays where it is, and the answer is `false`, when `container` has no
-/// such stop. The stops of a window are in one order, so the walk passes over those of the views behind the panel.
+/// it when not `forward`, going round at the end. The answer is every such stop in the Tab order, round from the one
+/// after the start; without one it is empty and the focus stays where it is. The stops of a window are in one order, so
+/// the walk passes over those of the views behind the panel.
 pub fn advance(
     container: &FocusHandle,
     forward: bool,
     accepts: impl Fn(&FocusHandle) -> bool,
     window: &mut Window,
     cx: &mut App,
-) -> bool {
+) -> Vec<FocusHandle> {
     let start = window.focused(cx);
     let mut passed = Vec::new();
     loop {
-        if forward {
-            window.focus_next(cx);
-        } else {
-            window.focus_prev(cx);
-        }
+        window.focus_next(cx);
         let Some(now) = window.focused(cx).filter(|now| !passed.contains(now)) else {
             break;
         };
-        if now != *container && container.contains(&now, window) && accepts(&now) {
-            return true;
-        }
         passed.push(now);
     }
-    window.focus(start.as_ref().unwrap_or(container), cx);
-    false
+    let start = start.as_ref().unwrap_or(container);
+    let mut stops = passed;
+    stops.retain(|stop| stop != container && container.contains(stop, window) && accepts(stop));
+    let next = if forward {
+        stops.first()
+    } else {
+        stops.iter().rfind(|stop| *stop != start).or(stops.first())
+    };
+    window.focus(next.unwrap_or(start), cx);
+    stops
 }
 
 /// The ring around the control that the keyboard moved to; a panel draws none after a press of the pointer.
