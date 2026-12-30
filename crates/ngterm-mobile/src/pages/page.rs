@@ -423,10 +423,10 @@ impl Page {
     /// Loads again what the page shows, or its source when it shows nothing. A page whose channel is away keeps what it
     /// shows and does this on its next channel.
     pub(crate) fn reload(&mut self, target: HtmlReloadTarget) {
-        let target = self.owe(target);
         if self.away {
-            return;
+            return self.owe(target);
         }
+        self.owed = Some(target);
         self.overlay.reload(target);
         let in_place = target == HtmlReloadTarget::Current && self.tracker.committed() && !self.overlay.text_loaded();
         if !in_place {
@@ -436,11 +436,12 @@ impl Page {
         self.command(PageCommand::Reload);
     }
 
-    /// The load the page owes with `target` asked for. The original stays owed until it commits: a reload of what is
-    /// shown would not bring it.
-    fn owe(&mut self, target: HtmlReloadTarget) -> HtmlReloadTarget {
-        let original = self.owed.filter(|owed| *owed == HtmlReloadTarget::Original);
-        *self.owed.insert(original.unwrap_or(target))
+    /// Keeps `target` for the next channel. An original that is owed stays owed: a reload of what is shown would not
+    /// bring it.
+    fn owe(&mut self, target: HtmlReloadTarget) {
+        if self.owed != Some(HtmlReloadTarget::Original) {
+            self.owed = Some(target);
+        }
     }
 
     fn step(&mut self, navigation: HtmlNavigation) -> Result<(), String> {
