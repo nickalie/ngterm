@@ -7,9 +7,6 @@ import SwiftUI
 /// Trust and connect pins it and connects; Don't connect refuses it. A pairing asks it too, once its code names the
 /// key (`isListed`).
 internal struct HostKeyPage: View {
-    /// What prints a machine's host key fingerprints, whatever kinds of key it has.
-    internal static let fingerprintCommand = "ssh-keyscan localhost 2>/dev/null | ssh-keygen -lf -"
-
     internal let machine: StoredMachine
     internal let fingerprint: String
     internal let isListed: Bool
@@ -31,8 +28,8 @@ internal struct HostKeyPage: View {
             if isListed {
                 FormHint(String(localized: "The pairing code names this key."), .note)
             }
-            ValuePlate(String(localized: "On the machine, run"), value: Self.fingerprintCommand) {
-                CopyButton(Self.fingerprintCommand)
+            ValuePlate(String(localized: "On the machine, run"), value: command) {
+                CopyButton(command)
             }
             VStack(spacing: Spacing.small) {
                 Button {
@@ -54,5 +51,15 @@ internal struct HostKeyPage: View {
             .padding(.top, Spacing.small)
         }
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var command: String {
+        Self.fingerprintCommand(port: machine.port)
+    }
+
+    /// What prints, on a machine whose ssh server listens on `port`, its host key fingerprints, of every kind it has.
+    internal static func fingerprintCommand(port: UInt16) -> String {
+        let option = port == StoredMachine.sshPort ? "" : "-p \(port) "
+        return "ssh-keyscan \(option)localhost 2>/dev/null | ssh-keygen -lf -"
     }
 }
