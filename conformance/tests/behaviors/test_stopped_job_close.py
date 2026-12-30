@@ -1,6 +1,6 @@
 """A stopped job ends with its pane (upstream #1160): each close continues it, so a job that handles the hangup runs
-its handler and exits, and no stopped process stays. A job that ignores the hangup survives the close of a pane outside
-Live and a prune, which hang up only, and a forced end (a Live close or restart) ends it.
+its handler and exits, and no stopped process stays. A job that ignores the hangup survives a close and a prune, which
+hang up only, and a restart ends it.
 
 The pane's program is a leader that gives its terminal's foreground to the job, whose parent is gone, as #1160's job
 held it after its shell ended. The kernel continues a stopped job only as its group becomes orphaned, which this
@@ -71,14 +71,9 @@ CLOSED_PANE_LEAVES_ITS_JOB_STOPPED = pytest.mark.upstream_bug(
     "shell (ZmxClient.swift): the close of a pane outside Live frees its surface, which hangs the job up and never "
     "continues it",
 )
-LIVE_CLOSE_LEAVES_THE_JOB = pytest.mark.upstream_bug(
-    "live-close-leaves-a-job-that-ignores-the-hangup",
-    reason="only a restart ends such a job (ControlServer+Restart.swift programEnded, forceEnd): a Live close hangs "
-    "the job up and continues it (ZmxClient.swift, with ProcessSweeper in ProcessTable.swift), so one that ignores the "
-    "hangup outlives its pane",
-)
-# a forced end kills what is left after a grace of a quarter second, which a busy host can let pass before the handler
-FORCED_END_TRIES = 3
+# a restart kills what is left of the job a second after the shell ended, which a busy host can let pass before the
+# handler
+RESTART_TRIES = 3
 
 
 class Job:
@@ -201,18 +196,17 @@ def _live_session(ctl) -> str:
     return sid
 
 
-def _forced_end(ctl, new_job, end) -> str:
-    """The session whose job a forced end (`end`) left: handled, for a job that catches the hangup, within one of a
-    few tries; ended, for one that ignores it."""
-    for _ in range(FORCED_END_TRIES):
+def _restarted(ctl, new_job, restart) -> str:
+    """The session whose job `restart` ended: a job that catches the hangup ran its handler, in one of a few tries."""
+    for _ in range(RESTART_TRIES):
         job = new_job()
         sid = _live_session(ctl)
         _stopped_in(ctl, sid, job)
-        end(sid)
+        restart(sid)
         job.wait_ended()
         if job.mode == "ignores" or job.handled():
             return sid
-    pytest.fail(f"the job's hangup handler never ran in {FORCED_END_TRIES} forced ends")
+    pytest.fail(f"the job's hangup handler never ran in {RESTART_TRIES} restarts")
 
 
 @CLOSED_PANE_LEAVES_ITS_JOB_STOPPED
@@ -230,13 +224,16 @@ def test_closing_a_pane_continues_its_stopped_job(launch, new_job):
 
 
 @LIVE_IN_ANY_SHELL
-@pytest.mark.parametrize(
-    "new_job", ["catches", pytest.param("ignores", marks=LIVE_CLOSE_LEAVES_THE_JOB)], indirect=True
-)
+@pytest.mark.parametrize("new_job", BEHAVIORS, indirect=True)
 @pytest.mark.covers("session.close")
-def test_closing_a_live_pane_lets_its_stopped_job_act_on_the_hangup_before_the_end(launch, new_job):
+def test_closing_a_live_pane_continues_its_stopped_job(launch, new_job):
     ctl = launch(settings={"restoreMode": "live"})
-    _forced_end(ctl, new_job, lambda sid: assert_ok(ctl.request("session.close", sid)))
+    sid = _live_session(ctl)
+    job = new_job()
+    _stopped_in(ctl, sid, job)
+    assert_ok(ctl.request("session.close", sid))
+    assert sid not in session_ids(ctl.tree())
+    _check_after_a_hangup(job)
 
 
 @LIVE_IN_ANY_SHELL
@@ -250,7 +247,7 @@ def test_a_restart_lets_the_stopped_job_act_on_the_hangup_before_the_end(launch,
         result = assert_ok(ctl.request("session.restart", sid, pane="left", command=command))
         assert_subset(result, {"id": sid, "pane": "left"})
 
-    sid = _forced_end(ctl, new_job, restart)
+    sid = _restarted(ctl, new_job, restart)
     ctl.wait_tree(lambda tree: (find_session(tree, sid).get("foreground") or [])[:1] == ["sleep"])
     assert_ok(ctl.request("session.close", sid))
 

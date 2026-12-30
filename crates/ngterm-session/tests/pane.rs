@@ -11,6 +11,10 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use ngterm_host::ProcessRecord;
+#[cfg(unix)]
+use ngterm_session::job::{Signal, Sweeper};
 use ngterm_session::protocol::{ExitStatus, GridSize, SessionSpec};
 use ngterm_session::server::clients::{ClientEvent, RecvError};
 use ngterm_session::server::pane::{
@@ -541,12 +545,84 @@ fn dropping_a_pane_ends_a_descendant_that_ignores_the_hangup() -> TestResult {
     Ok(())
 }
 
-/// A job-controlling shell (`set -m`) whose background job, in a process group of its own, ignores the hangup and
-/// let go of the PTY: `nohup`'s way, out of the reach of the shell's group. The job says `started:<pid>:` itself, once
-/// it ignores the hangup.
+/// The process of `pid`, ended when the test ends, however it ends. It is known by its start time too, so another
+/// process that takes the pid gets no signal.
 #[cfg(unix)]
-fn job_controlling_shell() -> SessionSpec {
-    script("set -m; (trap '' HUP; exec sh -c 'echo \"started:$$:\"; exec sleep 300 </dev/null >/dev/null 2>&1') & wait")
+struct Job(ProcessRecord);
+
+#[cfg(unix)]
+impl Job {
+    fn of(pid: u32) -> TestResult<Self> {
+        let pid = i32::try_from(pid)?;
+        let table = ngterm_session::job::read_table().ok_or("no process table")?;
+        let entry = table.iter().find(|entry| entry.record.pid == pid);
+        Ok(Self(entry.ok_or("the job is not in the process table")?.record))
+    }
+
+    /// The process that writes its pid to `path`, when it did.
+    fn written_to(path: &std::path::Path) -> TestResult<Self> {
+        Self::of(written(path).trim().parse()?)
+    }
+
+    fn pid(&self) -> u32 {
+        self.0.pid.unsigned_abs()
+    }
+
+    /// It runs, and goes on to run for a while: a signal sent before this call has ended its process by then.
+    fn assert_lives_on(&self, what: &str) {
+        let until = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < until {
+            assert!(alive(self.pid()), "{what} was ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        Sweeper::live().send(Signal::Kill, &[self.0]);
+    }
+}
+
+/// The text of the file `path`, when it is there: each writer renames a finished file to it.
+#[cfg(unix)]
+fn written(path: &std::path::Path) -> String {
+    support::wait_for(
+        &format!("the file {}", path.display()),
+        || std::fs::read_to_string(path).ok(),
+        Option::is_some,
+    )
+    .unwrap_or_default()
+}
+
+/// A command that writes its pid to `path` and becomes a long `sleep`.
+#[cfg(unix)]
+fn sleeper(path: &std::path::Path) -> String {
+    let path = path.display();
+    format!("sh -c 'echo $$ > \"{path}.part\"; mv \"{path}.part\" \"{path}\"; exec sleep 300'")
+}
+
+#[cfg(unix)]
+const NO_PTY: &str = "</dev/null >/dev/null 2>&1";
+
+/// How a test ends a pane: a forced kill (a close or a restart), or the drop of the pane.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy)]
+enum End {
+    Kill,
+    Drop,
+}
+
+/// Ends `pane` and waits until its client has the end.
+#[cfg(unix)]
+fn end_pane(pane: Pane, mut client: Client, end: End) -> TestResult {
+    match end {
+        End::Kill => assert!(pane.kill(true)?, "the kill did not report the end"),
+        End::Drop => drop(pane),
+    }
+    client.finish();
+    Ok(())
 }
 
 /// The process group of `pid`, asked again while it answers none, up to [`PATIENCE`]. A job is named as soon as it is
@@ -581,155 +657,141 @@ fn assert_own_group(program: u32, pid: u32) -> TestResult {
     Ok(())
 }
 
+/// The rule of a closed terminal: the background jobs of the shell get no signal, however the pane ends.
 #[cfg(unix)]
 #[test]
-fn a_forced_kill_ends_a_job_in_a_group_of_its_own() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let (pane, creator) = Pane::spawn(config("job-control", dir.path(), job_controlling_shell()))?;
-    let mut client = Client::new(creator);
-    client.expect_line("started:");
-    let job = descendant(&client.text())?;
-    assert_own_group(pane.pid(), job)?;
-    pane.kill(true)?;
-    client.finish();
-    assert_gone(job);
-    Ok(())
-}
-
-#[cfg(unix)]
-#[test]
-fn dropping_a_pane_ends_a_job_in_a_group_of_its_own() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let (pane, creator) = Pane::spawn(config("job-control-dropped", dir.path(), job_controlling_shell()))?;
-    let mut client = Client::new(creator);
-    client.expect_line("started:");
-    let job = descendant(&client.text())?;
-    assert_own_group(pane.pid(), job)?;
-    drop(pane);
-    client.finish();
-    assert_gone(job);
-    Ok(())
-}
-
-/// The recorder of [`a_forced_kill_hangs_up_a_job_in_a_group_of_its_own`], in Perl: no shell leaves its session, and
-/// `setsid(1)` is util-linux's, which macOS lacks. It starts two jobs of the session, each a Perl `sleep 300` without
-/// the PTY in a process group of its own, the first taking the hangup's default action and the second ignoring it,
-/// both from their fork on. It puts each job in its group itself, a checked `setpgid`: a job that also set its own
-/// group raced that call, and macOS once refused the job's own `setpgid(0, 0)` with `EPERM` (seen in a stress run of
-/// this test, the job dying before it was named, so its group read `ESRCH` for good). It then waits until the job ran
-/// past its fork: Perl blocks every signal over a `fork` and the child unblocks them only once it runs, so a job not
-/// yet run since holds the hangup pending, and a kill coming first ends it with `SIGKILL` (seen on a loaded macOS).
-/// The jobs exec nothing, so a job named is never in the middle of an exec. It then leaves the session, so neither
-/// the hangup nor the kill reaches it, says `started:<first>:<second>:`, lets go of the PTY, and once it reaped the
-/// first job writes the signal that ended it (`signal:0` for none) to the file its argument names.
-#[cfg(unix)]
-const RECORDER: &str = r#"
-use strict;
-use warnings;
-use POSIX qw(setpgid setsid);
-
-sub job {
-    my ($hangup) = @_;
-    local $SIG{HUP} = $hangup;
-    pipe(my $ready, my $running) or die "pipe: $!\n";
-    my $pid = fork() // die "fork: $!\n";
-    if ($pid == 0) {
-        # this runs once Perl's fork unblocked the signals again; the pipe's end tells the parent so
-        close $ready;
-        open STDIN, '<', '/dev/null' or die;
-        open STDOUT, '>', '/dev/null' or die;
-        open STDERR, '>&', \*STDOUT or die;
-        close $running;
-        sleep 300;
-        exit 0;
+fn the_background_jobs_of_a_shell_outlive_its_pane() -> TestResult {
+    for end in [End::Kill, End::Drop] {
+        let dir = tempfile::tempdir()?;
+        let files = ["nohup", "disowned", "plain", "holds-pty"].map(|name| dir.path().join(name));
+        let [nohup, disowned, plain, holds_pty] = files.each_ref().map(|path| sleeper(path));
+        let spec = spec(&[
+            "/bin/bash",
+            "-c",
+            &format!(
+                "set -m; nohup {nohup} {NO_PTY} & {disowned} {NO_PTY} & disown; {plain} {NO_PTY} & {holds_pty} & \
+                 echo ready; while :; do sleep 0.1; done"
+            ),
+        ]);
+        let (pane, creator) = Pane::spawn(config("jobs", dir.path(), spec))?;
+        let mut client = Client::new(creator);
+        client.expect("ready");
+        let jobs = files
+            .iter()
+            .map(|path| Job::written_to(path))
+            .collect::<TestResult<Vec<_>>>()?;
+        for job in &jobs {
+            assert_own_group(pane.pid(), job.pid())?;
+        }
+        end_pane(pane, client, end)?;
+        for (job, file) in jobs.iter().zip(&files) {
+            job.assert_lives_on(&format!("{end:?}: the job {}", file.display()));
+        }
     }
-    close $running;
-    setpgid($pid, $pid) or die "setpgid: $!\n";
-    defined sysread($ready, my $byte, 1) or die "read: $!\n";
-    close $ready;
-    return $pid;
+    Ok(())
 }
 
-my ($record) = @ARGV;
-my $ends = job('DEFAULT');
-my $stays = job('IGNORE');
-defined setsid() or die "setsid: $!\n";
-$| = 1;
-print "started:$ends:$stays:\n";
-open STDIN, '<', '/dev/null' or die;
-open STDOUT, '>', '/dev/null' or die;
-open STDERR, '>&', \*STDOUT or die;
-waitpid($ends, 0) == $ends or die;
-my $signal = $? & 127;
-open my $out, '>', "$record.part" or die;
-print $out "signal:$signal\n";
-close $out or die;
-rename "$record.part", $record or die;
-"#;
-
-/// A forced kill hangs up a job in a group of its own, and holds the kill for the grace while a process of the session
-/// lives on. The kernel's hangup on the shell's exit reaches only the foreground group, so only the session-wide
-/// hangup reaches the jobs, and since they let go of the PTY (as one holding it does on macOS, which revokes the tty
-/// once the shell exits) its end tells nothing of them: only the grace's wait on the session's processes holds the
-/// kill. Neither is read off a race with the clock. The job that takes the hangup's default action ends on the
-/// hangup itself, and [`RECORDER`], its parent out of the session's reach, writes down the signal that ended it,
-/// whenever that was; the job that ignores the hangup lives on until the kill, which so comes no sooner than
-/// [`KILL_GRACE`](ngterm_session::server::pane::KILL_GRACE) after the hangup.
+/// An interactive bash hangs up its own jobs when a hangup ends it. That is its choice, and it leaves out the jobs
+/// that a user took from it: a `nohup` job, which ignores the hangup, and a `disown`ed one.
 #[cfg(unix)]
 #[test]
-fn a_forced_kill_hangs_up_a_job_in_a_group_of_its_own() -> TestResult {
+fn a_nohup_and_a_disowned_job_of_an_interactive_shell_outlive_its_pane() -> TestResult {
     let dir = tempfile::tempdir()?;
-    let recorder = dir.path().join("recorder.pl");
-    std::fs::write(&recorder, RECORDER)?;
-    let record = dir.path().join("ended-by");
-    let spec = script(&format!("perl '{}' '{}' & wait", recorder.display(), record.display()));
-    let (pane, creator) = Pane::spawn(config("job-hangup", dir.path(), spec))?;
+    let files = ["nohup", "disowned"].map(|name| dir.path().join(name));
+    let [nohup, disowned] = files.each_ref().map(|path| sleeper(path));
+    let bash = spec(&["/bin/bash", "--noprofile", "--norc", "-i"]);
+    let (pane, creator) = Pane::spawn(config("interactive", dir.path(), bash))?;
+    let mut client = Client::new(creator);
+    type_line(&pane, &format!("nohup {nohup} {NO_PTY} &"))?;
+    type_line(&pane, &format!("{disowned} {NO_PTY} & disown"))?;
+    type_line(&pane, &tagged("disowned"))?;
+    client.expect("got:disowned");
+    let jobs = files
+        .iter()
+        .map(|path| Job::written_to(path))
+        .collect::<TestResult<Vec<_>>>()?;
+    end_pane(pane, client, End::Kill)?;
+    for (job, file) in jobs.iter().zip(&files) {
+        job.assert_lives_on(&format!("the job {}", file.display()));
+    }
+    Ok(())
+}
+
+/// A foreground program that ignores the hangup survives its pane, as it survives a closed terminal. It holds the PTY,
+/// and the pane ends all the same.
+#[cfg(unix)]
+#[test]
+fn a_foreground_program_that_ignores_the_hangup_outlives_its_pane() -> TestResult {
+    for end in [End::Kill, End::Drop] {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("program");
+        let (pane, creator) = Pane::spawn(config("ignores", dir.path(), spec(&["/bin/sh", "-i"])))?;
+        let client = Client::new(creator);
+        type_line(&pane, &format!("(trap '' HUP; exec {})", sleeper(&file)))?;
+        let program = Job::written_to(&file)?;
+        assert_own_group(pane.pid(), program.pid())?;
+        let foreground = Sweeper::live().foreground_job(i32::try_from(pane.pid())?);
+        assert_eq!(foreground, Some(vec![program.0]), "not the terminal's foreground job");
+        end_pane(pane, client, end)?;
+        program.assert_lives_on(&format!("{end:?}: the program"));
+    }
+    Ok(())
+}
+
+/// A job that holds the PTY does not hold up the kill, and the server lets go of the PTY: the job's writes then fail.
+/// A pane that waited for the PTY takes more than [`EXIT_GRACE`](ngterm_session::server::pane::EXIT_GRACE) in every
+/// try, so one faster try is the proof, and a busy host can spoil the others.
+#[cfg(unix)]
+#[test]
+fn a_kill_does_not_wait_for_a_background_job_that_holds_the_pty() -> TestResult {
+    let mut fastest = Duration::MAX;
+    for _ in 0..5 {
+        let dir = tempfile::tempdir()?;
+        let released = dir.path().join("released");
+        let spec = script(&format!(
+            "set -m; (trap '' HUP; exec 2>/dev/null; while echo held; do sleep 0.05; done; echo > '{}') & \
+             echo \"started:$!:\"; while :; do sleep 0.1; done",
+            released.display()
+        ));
+        let (pane, creator) = Pane::spawn(config("holder", dir.path(), spec))?;
+        let mut client = Client::new(creator);
+        client.expect_line("started:");
+        let job = Job::of(descendant(&client.text())?)?;
+        assert_own_group(pane.pid(), job.pid())?;
+        client.expect("held");
+        let start = Instant::now();
+        end_pane(pane, client, End::Kill)?;
+        fastest = fastest.min(start.elapsed());
+        written(&released);
+        assert_gone(job.pid());
+        if fastest < ngterm_session::server::pane::EXIT_GRACE {
+            return Ok(());
+        }
+    }
+    panic!("the fastest kill took {fastest:?}");
+}
+
+/// A forced kill holds the `SIGKILL` for the grace while a member of the program's group lives on, so a member that
+/// handles the hangup has the time to. The member let go of the PTY, so its end tells nothing of it.
+#[cfg(unix)]
+#[test]
+fn a_forced_kill_gives_the_group_its_grace() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (pane, creator) = Pane::spawn(config("grace", dir.path(), stubborn_tree(false)))?;
     let mut client = Client::new(creator);
     client.expect_line("started:");
-    let (ends, stays) = two_jobs(&client.text())?;
-    assert_own_group(pane.pid(), ends)?;
-    assert_own_group(pane.pid(), stays)?;
+    let member = descendant(&client.text())?;
+    assert_eq!(group_of(member)?, group_of(pane.pid())?);
     let start = Instant::now();
     pane.kill(true)?;
     let held = start.elapsed();
     client.finish();
-    assert_gone(ends);
-    assert_gone(stays);
-    assert_eq!(
-        recorded(&record),
-        format!("signal:{}", libc::SIGHUP),
-        "the job was killed without a hangup"
-    );
+    assert_gone(member);
     assert!(
         held >= ngterm_session::server::pane::KILL_GRACE,
-        "the kill came {held:?} after the hangup, while a job of the session lived on"
+        "the kill came {held:?} after the hangup, while a member of the group lived on"
     );
     Ok(())
-}
-
-/// The two job ids of `started:<first>:<second>:`.
-#[cfg(unix)]
-fn two_jobs(text: &str) -> TestResult<(u32, u32)> {
-    let mut ids = text
-        .split("started:")
-        .nth(1)
-        .ok_or("no job ids in the output")?
-        .split(':');
-    let mut next = || -> TestResult<u32> { Ok(ids.next().ok_or("a job id is missing")?.trim().parse()?) };
-    Ok((next()?, next()?))
-}
-
-/// What [`RECORDER`] wrote to `path`, once it did.
-#[cfg(unix)]
-fn recorded(path: &std::path::Path) -> String {
-    let deadline = Instant::now() + PATIENCE;
-    loop {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            return text.trim().to_owned();
-        }
-        assert!(Instant::now() < deadline, "the recorder wrote nothing");
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 #[test]
