@@ -2682,6 +2682,14 @@ fn quirky_live(quirks: Quirks) -> Live {
     live
 }
 
+/// [`live`] whose session host cannot read the process table.
+pub(super) fn live_with_unreadable_table() -> Live {
+    quirky_live(Quirks {
+        unreadable_table: true,
+        ..Quirks::default()
+    })
+}
+
 const SHORT_KILL: std::time::Duration = std::time::Duration::from_millis(500);
 
 fn shorten_kill_wait(live: &mut Live) {
@@ -2747,10 +2755,7 @@ fn a_pane_that_moved_before_its_old_shell_showed_up_is_not_restarted() {
 /// Without the process table the old program could not be awaited, so nothing is ended.
 #[test]
 fn a_restart_that_cannot_read_the_process_table_ends_nothing() {
-    let mut live = quirky_live(Quirks {
-        unreadable_table: true,
-        ..Quirks::default()
-    });
+    let mut live = live_with_unreadable_table();
     let response = run_restart(&mut live, |_, _| {});
     assert_eq!(
         response,
