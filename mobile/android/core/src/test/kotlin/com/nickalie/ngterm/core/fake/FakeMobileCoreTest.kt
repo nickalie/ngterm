@@ -489,11 +489,24 @@ class FakeMobileCoreTest {
     @Test
     fun onlyAPairingCodeOfAgtermGetsTheNoteAboutIt() {
         val key = "fp=SHA256:" + "A".repeat(43)
-        for (code in listOf("h=box&u=me&$key", "h=fd7a%3A%3A1&p=2222&u=me&fp=SHA256%3A${"A".repeat(43)}&c=1")) {
-            assertEquals(AGTERM_CODE_NOTE, fakeAgtermCodeNote("agterm://host?$code"))
+        val codes =
+            listOf(
+                "h=box&u=me&$key",
+                "h=box&u=me&$key%2CSHA256%3A${"E".repeat(43)}",
+                "h=fd7a%3A%3A1&p=2222&u=me&fp=SHA256%3A${"A".repeat(43)}&c=1",
+            )
+        for (code in codes) {
+            assertEquals(code, AGTERM_CODE_NOTE, fakeAgtermCodeNote("agterm://host?$code"))
         }
         val others =
-            listOf("", "hello", "https://example.com", "ngterm://host?h=box&u=me&$key", "agterm://host?h=box&u=me")
+            listOf(
+                "",
+                "hello",
+                "https://example.com",
+                "ngterm://host?h=box&u=me&$key",
+                "agterm://host?h=box&u=me",
+                "agterm://host?h=box&u=me&$key%2C",
+            )
         for (text in others + "agterm://session/3B334BAA-791C-478B-94E2-9A11F8E2DF85") {
             assertNull(text, fakeAgtermCodeNote(text))
         }
