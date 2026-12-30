@@ -1,16 +1,16 @@
+import NgtermCore
 import NgtermDesign
 import SwiftUI
 
 /// A held question that no longer waits here: its title, one sentence on what became of it, and Open session.
 internal struct QuestionOverPage: View {
-    internal let title: String
-    internal let isUnconfirmed: Bool
+    internal let question: ShownQuestion
     internal let onOpenSession: @MainActor () -> Void
 
     internal var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.large) {
-                Text(verbatim: title)
+                Text(verbatim: question.held.ask.title)
                     .font(.title2.bold())
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -33,7 +33,15 @@ internal struct QuestionOverPage: View {
     }
 
     private var words: String {
-        isUnconfirmed
+        Self.words(of: question)
+    }
+
+    /// What became of `question`.
+    nonisolated internal static func words(of question: ShownQuestion) -> String {
+        guard question.answering != .accepted else {
+            return String(localized: "The machine took your answer.")
+        }
+        return question.isUnconfirmed
             ? String(
                 localized: """
                     This question no longer waits. The machine didn't confirm your answer, so open the session to see \

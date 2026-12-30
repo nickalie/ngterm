@@ -24,7 +24,7 @@ internal struct QuestionStanding: View {
                     AccessibilityNotification.Announcement(Self.words(unsent: reason)).post()
                 }
 
-        case .open, .over:
+        case .accepted, .open, .over:
             if let secondsLeft {
                 Text(Self.words(secondsLeft))
                     .font(Typography.note)

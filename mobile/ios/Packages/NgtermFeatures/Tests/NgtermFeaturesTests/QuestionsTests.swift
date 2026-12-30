@@ -24,9 +24,13 @@ internal struct QuestionsTests {
         test.core.sessions["m1"] = [session]
         await test.connections.connect(TestGraph.machine(keyId: "k1").core).value
         await test.settled()
-        let questions = Questions(connections: test.connections)
+        let questions = window()
         questions.show(machineId: "m1", session: session)
         return questions
+    }
+
+    private func window() -> Questions {
+        Questions(connections: test.connections, answers: test.graph.answers)
     }
 
     private func list(_ sessions: [RemoteSession]) async {
@@ -50,6 +54,9 @@ internal struct QuestionsTests {
         await sending?.value
         #expect(questions.open == nil)
         #expect(answers == [FakeCall("answerQuestion", ["m1", "P1", "A1", Self.yes])])
+        questions.show(machineId: "m1", session: TestQuestions.plain(expiresMs: nil))
+        #expect(questions.open?.answering == .accepted, "opened again before the next listing")
+        #expect(questions.answer(Self.yes) == nil)
     }
 
     @Test("an answer that wasn't taken says why, keeps what was typed, and goes again")
@@ -77,14 +84,58 @@ internal struct QuestionsTests {
         let questions = try await open()
         test.core.questionOutcomes = [.ended]
         await questions.answer(Self.yes)?.value
-        #expect(questions.open?.answering == .over(isUnconfirmed: false))
+        #expect(questions.open?.answering == .over)
+        #expect(questions.open?.isUnconfirmed == false)
         #expect(questions.answer(Self.yes) == nil)
+    }
 
-        questions.show(machineId: "m1", session: TestQuestions.plain(expiresMs: nil))
-        test.core.questionOutcomes = [.unanswered, .ended]
+    @Test("a question that ends says when an earlier answer got no reply, and not after one that was refused")
+    internal func unconfirmed() async throws {
+        defer { test.remove() }
+        let questions = try await open()
+        test.core.questionOutcomes = [.failed(reason: "the disk is full"), .unanswered, .ended]
         await questions.answer(Self.yes)?.value
+        #expect(questions.open?.isUnconfirmed == false)
         await questions.answer(Self.yes)?.value
-        #expect(questions.open?.answering == .over(isUnconfirmed: true))
+        #expect(questions.open?.isUnconfirmed == true)
+        await questions.answer(Self.yes)?.value
+        #expect(questions.open?.answering == .over)
+        #expect(questions.open?.isUnconfirmed == true)
+    }
+
+    @Test("a question opened again, also in another window, waits for the answer on its way")
+    internal func openedAgain() async throws {
+        defer { test.remove() }
+        let questions = try await open()
+        test.core.questionOutcomes = [.failed(reason: "the disk is full")]
+        let gate = test.core.hold("answerQuestion")
+        let sending = questions.answer(Self.yes)
+        await gate.reached()
+        questions.close()
+        let other = window()
+        for window in [questions, other] {
+            window.show(machineId: "m1", session: TestQuestions.plain(expiresMs: nil))
+            #expect(window.open?.answering == .sending)
+            #expect(window.answer(Self.yes) == nil, "one answer at a time")
+        }
+        gate.open()
+        await sending?.value
+        #expect(questions.open?.answering == .unsent(reason: "the disk is full"))
+        #expect(other.open?.answering == .unsent(reason: "the disk is full"))
+        #expect(answers.count == 1)
+    }
+
+    @Test("a question that is over says what became of it")
+    internal func overWords() async throws {
+        defer { test.remove() }
+        let questions = try await open()
+        var question = try #require(questions.open)
+        question.answering = .accepted
+        #expect(QuestionOverPage.words(of: question) == "The machine took your answer.")
+        question.answering = .over
+        #expect(QuestionOverPage.words(of: question).contains("answered in the terminal"))
+        question.isUnconfirmed = true
+        #expect(QuestionOverPage.words(of: question).contains("didn't confirm your answer"))
     }
 
     @Test("a question answered elsewhere is over, while a machine out of reach says nothing about it")
@@ -95,7 +146,7 @@ internal struct QuestionsTests {
         #expect(questions.open?.answering == .open)
         await test.connections.connect(TestGraph.machine(keyId: "k1").core).value
         await list([fakeSession(id: "s1", name: "docs-site")])
-        #expect(questions.open?.answering == .over(isUnconfirmed: false))
+        #expect(questions.open?.answering == .over)
         #expect(questions.answer(Self.yes) == nil)
         #expect(answers.isEmpty)
     }
@@ -106,7 +157,7 @@ internal struct QuestionsTests {
         let questions = try await open(expiresMs: test.clock.now.epochMilliseconds + 1_000)
         test.clock.now += 1
         #expect(questions.answer(Self.yes) == nil)
-        #expect(questions.open?.answering == .over(isUnconfirmed: false))
+        #expect(questions.open?.answering == .over)
         #expect(answers.isEmpty)
     }
 

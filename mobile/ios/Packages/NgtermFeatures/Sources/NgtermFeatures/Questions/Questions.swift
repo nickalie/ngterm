@@ -6,26 +6,31 @@ import Observation
 ///
 /// One answer goes at a time, and none once the question is over: its machine no longer lists it, or its time is up. An
 /// answer with no reply can go again, as the machine takes only one. Closing the question answers nothing: it stays
-/// held on its machine.
+/// held on its machine, and opened again it is where its answer left it (``QuestionAnswers``).
 @preconcurrency
 @MainActor
 @Observable
 public final class Questions {
     private var shown: ShownQuestion?
     @ObservationIgnored private let connections: Connections
+    @ObservationIgnored private let answers: QuestionAnswers
 
     /// The question on screen, if any.
     public var open: ShownQuestion? {
         guard var question = shown else {
             return nil
         }
-        question.answering = standing(of: question)
+        let standing = answers.standing(of: question.id)
+        let isOver = standing.answering.takesAnswer && (isGone(question) || isExpired(question))
+        question.answering = isOver ? .over : standing.answering
+        question.isUnconfirmed = standing.isUnconfirmed
         return question
     }
 
-    /// The questions that the machines of `connections` hold.
-    public init(connections: Connections) {
+    /// The questions that the machines of `connections` hold, with the user's `answers` to them.
+    public init(connections: Connections, answers: QuestionAnswers) {
         self.connections = connections
+        self.answers = answers
     }
 
     /// Opens the question that `session` on the machine `machineId` holds; nothing opens when it holds none.
@@ -55,28 +60,12 @@ public final class Questions {
         guard let question = open, question.answering.takesAnswer else {
             return nil
         }
-        // an earlier answer had no reply, so it may be the one that ends the question
-        let isLost = question.answering != .open
-        guard !isExpired(question) else {
-            became(.over(isUnconfirmed: isLost), question)
-            return nil
-        }
-        became(.sending, question)
+        answers.sends(question.id)
         return Task {
-            switch await send(reply, to: question) {
-            case .accepted:
-                if shown?.id == question.id {
-                    shown = nil
-                }
-
-            case .ended:
-                became(.over(isUnconfirmed: isLost), question)
-
-            case .unanswered:
-                became(.unsent(reason: nil), question)
-
-            case .failed(let reason):
-                became(.unsent(reason: reason), question)
+            let outcome = await send(reply, to: question)
+            answers.ended(question.id, as: outcome)
+            if outcome == .accepted, shown?.id == question.id {
+                shown = nil
             }
         }
     }
@@ -101,20 +90,12 @@ public final class Questions {
     }
 
     // a machine that is out of reach says nothing about its questions
-    private func standing(of question: ShownQuestion) -> Answering {
-        let now = question.answering
-        guard now.takesAnswer, let listing = connections.trees[question.key.machineId] else {
-            return now
+    private func isGone(_ question: ShownQuestion) -> Bool {
+        guard let listing = connections.trees[question.key.machineId] else {
+            return false
         }
-        let isListed = listing.contains { session in
+        return !listing.contains { session in
             session.id == question.key.sessionId && session.question?.ask.id == question.id
-        }
-        return isListed ? now : .over(isUnconfirmed: now != .open)
-    }
-
-    private func became(_ answering: Answering, _ question: ShownQuestion) {
-        if shown?.id == question.id {
-            shown?.answering = answering
         }
     }
 

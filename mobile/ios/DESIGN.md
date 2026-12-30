@@ -890,9 +890,11 @@ machine's listing, so it is answered from Needs you or the session's row, with n
   seconds), says "Sending your answer" while the buttons rest, or, as an `InlineProblem`, that the answer wasn't taken.
   What was typed stays, and a button sends it again.
 - **Over:** a question answered elsewhere, handed back or out of time gives way to one sentence with Open session. After
-  an answer with no reply it says that the machine didn't confirm it.
+  an answer with no reply it says that the machine didn't confirm it. The user's own answer, opened again before the
+  machine's next listing, reads as taken.
 - **Closing** answers nothing, by the button or a swipe: only the question's own buttons do, so a swipe can't answer an
-  agent by accident. Each window has its own question open (`MachinesModel.questions`).
+  agent by accident. Each window has its own question open (`MachinesModel.questions`), and all of them share where the
+  answers stand (`QuestionAnswers`): a question opened again shows its answer on its way, taken, or why it failed.
 
 ### Settings (`Settings/`)
 
