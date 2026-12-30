@@ -12,7 +12,7 @@
         paneId: String? = nil,
         isSession: Bool = false,
         name: String = "guide.html",
-        load: PageLoad = .loading
+        load: PageLoad? = nil
     ) -> RemotePage {
         RemotePage(
             id: id,
@@ -25,7 +25,7 @@
             navigation: false,
             canGoBack: false,
             canGoForward: false,
-            load: load,
+            load: load ?? .loading,
             contentShown: load == .loaded,
             hidden: false,
             wantsFiles: false,
