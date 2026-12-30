@@ -11,11 +11,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.nickalie.ngterm.core.ffi.PaneRef
 
-/** The most a draft holds, in UTF-16 units. */
-internal const val DRAFT_CHARS = 64 * 1024
-
 // a saved state holds little: longer drafts live as long as the process
-private const val SAVED_CHARS = 100_000
+internal const val SAVED_CHARS = 100_000
 
 /**
  * The text written for the terminals' panes and not sent yet, each bound to the pane it was written for: a lost link,
@@ -37,14 +34,12 @@ class ComposeDrafts {
         open = pane
     }
 
-    /** Changes [pane]'s draft; text past [DRAFT_CHARS] is refused whole. Whether it was taken. */
+    /** Changes [pane]'s draft. */
     fun write(
         pane: PaneRef,
         text: String,
-    ): Boolean {
-        val fits = text.length <= DRAFT_CHARS
-        if (fits) texts[pane] = text
-        return fits
+    ) {
+        texts[pane] = text
     }
 
     /** Closes the sheet; the draft waits for its pane. */

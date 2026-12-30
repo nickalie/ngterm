@@ -42,13 +42,6 @@ class ComposeDraftsTest {
     }
 
     @Test
-    fun textPastTheLimitIsRefusedWhole() {
-        drafts.write(pane, "kept")
-        drafts.write(pane, "x".repeat(DRAFT_CHARS + 1))
-        assertEquals("kept", drafts.text(pane))
-    }
-
-    @Test
     fun theSavedStateBringsBackTheDraftsAndTheOpenOne() {
         drafts.write(pane, "one\ntwo")
         drafts.write(other, "three")
@@ -63,9 +56,9 @@ class ComposeDraftsTest {
 
     @Test
     fun theSavedStateLeavesOutWhatItHasNoRoomFor() {
-        drafts.write(pane, "x".repeat(DRAFT_CHARS))
-        drafts.write(other, "y".repeat(DRAFT_CHARS))
+        drafts.write(pane, "x".repeat(SAVED_CHARS))
+        drafts.write(other, "y".repeat(SAVED_CHARS))
         val back = restored()
-        assertEquals(DRAFT_CHARS, back.text(pane).length + back.text(other).length)
+        assertEquals(SAVED_CHARS, back.text(pane).length + back.text(other).length)
     }
 }

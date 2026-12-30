@@ -882,10 +882,9 @@ session** for text that is easier to write whole than to type into a program.
 - **Insert** pastes the text with no Enter after it and closes the sheet. Text that the program could run asks first, in
   the paste's own dialog.
 - **The draft belongs to its pane.** While the pane can't take text (its link dropped, another device has control) or
-  another pane is selected, one line over the buttons says why and Insert rests; the text stays. An edit that makes the
-  text too long is refused whole, and the same line says so until the next edit, before any other reason.
-- **Closing** the sheet (a swipe, Back) keeps the draft for the next Compose text on that pane, through a rotation and the
-  process's death too. Cancel and Insert let it go.
+  another pane is selected, one line over the buttons says why and Insert rests; the text stays.
+- **Closing** the sheet (a swipe, Back) keeps the draft for the next Compose text on that pane, through a rotation and (up
+  to 100,000 characters) the process's death too. Cancel and Insert let it go.
 
 #### An agent picks (`ui/asks/PickSheet.kt`, `data/Picks.kt`)
 

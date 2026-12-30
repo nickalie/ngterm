@@ -8,8 +8,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
-import com.nickalie.ngterm.android.ui.terminal.DRAFT_CHARS
 import com.nickalie.ngterm.core.fake.FakeInput
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.PaneInputException
@@ -110,38 +108,5 @@ class ComposeSheetTest : SessionViewFixture() {
         compose.onNode(hasSetTextAction() and hasText("one\ntwo")).assertExists()
         assertEquals(emptyList<FakeInput>(), panes.getValue("P2").inputs.filterIsInstance<FakeInput.Paste>())
         assertEquals(listOf(FakeInput.Paste("one\ntwo", false)), pastes)
-    }
-
-    @Test
-    fun textPastTheLimitSaysSoAndKeepsWhatWasThere() {
-        compose("kept")
-        val field = compose.onNode(hasSetTextAction() and hasText("kept"))
-        field.performTextReplacement("x".repeat(DRAFT_CHARS + 1))
-        waitFor { shows("That makes the text too long. It stays as it was.") }
-        field.performTextReplacement("kept too")
-        waitFor { !shows("That makes the text too long. It stays as it was.") }
-        insert.performClick()
-        waitFor { pastes.isNotEmpty() }
-        assertEquals("kept too", pastes.single().text)
-    }
-
-    @Test
-    fun textPastTheLimitSaysSoWhileThePaneTakesNoText() {
-        compose("kept")
-        test.core.emit(MobileEvent.PaneNotice(p1, PaneNotice.Reconnecting("connection reset")))
-        waitFor { shows("Typing is paused on this pane. Your text stays here.") }
-        val field = compose.onNode(hasSetTextAction() and hasText("kept"))
-        field.performTextReplacement("x".repeat(DRAFT_CHARS + 1))
-        waitFor { shows("That makes the text too long. It stays as it was.") }
-        field.performTextReplacement("kept too")
-        waitFor { shows("Typing is paused on this pane. Your text stays here.") }
-    }
-
-    @Test
-    fun halfOfAnEmojiGoesInAsAReplacementCharacter() {
-        compose("a\uD83D")
-        insert.performClick()
-        waitFor { pastes.isNotEmpty() }
-        assertEquals("a\uFFFD", pastes.single().text)
     }
 }

@@ -158,7 +158,6 @@
   <string name="compose_other_pane">Written for another pane. Go back to that pane to insert it.</string>
   <string name="compose_paused">Typing is paused on this pane. Your text stays here.</string>
   <string name="compose_busy">The program doesn\'t read its input now. Try again.</string>
-  <string name="compose_too_long">That makes the text too long. It stays as it was.</string>
 
   <!-- a question an agent holds for the user, answered from a list (ui/asks/QuestionSheet.kt) -->
   <string name="session_question">Asks: %1$s</string>
