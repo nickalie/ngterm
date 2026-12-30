@@ -655,6 +655,9 @@ fn a_page_session_goes_on_only_with_the_same_page() {
     let next = made(&request(&source), true);
     let other = made(&request(&json!({"file": {"path": "/b.html"}})), true);
     assert!(held.is_view_of(&next) && !held.is_view_of(&other));
+    let mut scripted = request(&source);
+    scripted.javascript = true;
+    assert!(!held.is_view_of(&made(&scripted, true)), "it was made for other rights");
     held.go_on_as(&next);
     assert_eq!(commands(&mut held).len(), 1, "a load that did not end starts again");
     let address = format!("ngterm-page://{}/a.html", held.id());

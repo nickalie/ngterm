@@ -94,16 +94,16 @@ pub(crate) fn target(address: &str) -> Result<(String, u16), String> {
     Ok((host, plan.target_port))
 }
 
-/// Opens the forward of loopback page `address`, whose connections go through `connection`. `held` are the ports of
-/// the other pages.
+/// Opens the forward of loopback page `address`, whose connections go through `connection`.
 ///
 /// # Errors
 ///
 /// Why the phone cannot show the page.
-pub(crate) async fn open<C: Connection>(connection: Rc<C>, address: &str, held: Vec<u16>) -> Result<Forward, String> {
+pub(crate) async fn open<C: Connection>(connection: Rc<C>, address: &str) -> Result<Forward, String> {
     let (host, port) = target(address)?;
     let no_port = |_| NO_PORT.to_owned();
-    let local = forward_port_for(address, port, held).map_err(no_port)?;
+    // the port of each other page is bound, so none is given here
+    let local = forward_port_for(address, port, []).map_err(no_port)?;
     let plan = TunnelPlan::new(address, local).ok_or_else(|| "the page's address is not valid".to_owned())?;
     let mut listeners = vec![
         TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, local)))

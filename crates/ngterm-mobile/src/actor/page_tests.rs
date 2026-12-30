@@ -6,7 +6,7 @@ use std::time::Duration;
 use ngterm_core::remote::client::PAGES_UNSUPPORTED;
 use ngterm_core::remote::frames::{
     Body, PresentationFrame, PresentationHello, PresentationLayout, PresentationMode, PresentationPage,
-    PresentationPageAction, PresentationPageChange, PresentationPageCommand, PresentationPageSource,
+    PresentationPageAction as PageAction, PresentationPageChange, PresentationPageCommand, PresentationPageSource,
     PresentationPageState, PresentationPane, PresentationSnapshot, encode,
 };
 use ngterm_core::remote::hub::PAGE_DETACHED_KIND;
@@ -463,6 +463,32 @@ async fn each_way_a_page_goes_tells_the_app_and_the_machine_which() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_escape_closes_a_page_but_no_page_session() {
+    paused(async {
+        let mut origin = Origin::start(true).await;
+        let escape = || PageReport::Posted {
+            body: r#"{"escape":true}"#.to_owned(),
+        };
+        let (over, _) = origin.open(page(1, url("https://example.com/"))).await;
+        origin.report(&over, escape()).await;
+        assert_eq!(ends(&origin.actor.sink.take()), [PageEnd::Closed]);
+
+        opened_session(&origin).await;
+        answer(&origin, attached(&page(2, url("https://example.com/")))).await;
+        let session = shown_session(&origin);
+        origin.report(&session, escape()).await;
+        assert_eq!(ends(&origin.actor.sink.take()), []);
+    })
+    .await;
+}
+
+/// The machine's command `seq` for its page 1.
+fn asks(seq: i64, action: PageAction) -> Body {
+    let command = serde_json::json!({"page": page_id(1), "seq": seq, "action": action});
+    Body::PageCommand(serde_json::from_value::<PresentationPageCommand>(command).unwrap())
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_machine_hides_and_moves_its_page() {
     paused(async {
         let mut origin = Origin::start(true).await;
@@ -470,11 +496,7 @@ async fn the_machine_hides_and_moves_its_page() {
         origin.loads(&page, "https://example.com/").await;
         origin.heard().await;
         origin.actor.sink.take();
-        let command = |seq, action| {
-            let command = serde_json::json!({"page": page_id(1), "seq": seq, "action": action});
-            Body::PageCommand(serde_json::from_value::<PresentationPageCommand>(command).unwrap())
-        };
-        origin.say(command(1, PresentationPageAction::Hide)).await;
+        origin.say(asks(1, PageAction::Hide)).await;
         let bodies = origin.heard().await;
         assert!(
             matches!(
@@ -487,8 +509,8 @@ async fn the_machine_hides_and_moves_its_page() {
             ),
             "{bodies:?}"
         );
-        origin.say(command(2, PresentationPageAction::Show)).await;
-        origin.say(command(3, PresentationPageAction::ReloadCurrent)).await;
+        origin.say(asks(2, PageAction::Show)).await;
+        origin.say(asks(3, PageAction::ReloadCurrent)).await;
         assert_eq!(commands(&origin.actor.sink.take()), [PageCommand::Reload]);
     })
     .await;
@@ -564,7 +586,7 @@ async fn the_app_that_leaves_a_session_leaves_its_pages_open_on_the_machine() {
                 ..page(2, url("http://localhost:5177/"))
             };
             origin.say(Body::PageRequest(waits)).await;
-            let _upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
+            let upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
             origin.actor.post(Command::DetachSession {
                 machine_id: "m1".to_owned(),
                 session_id: SESSION.to_owned(),
@@ -572,7 +594,13 @@ async fn the_app_that_leaves_a_session_leaves_its_pages_open_on_the_machine() {
             settle().await;
             assert_eq!(ends(&origin.actor.sink.take()), [PageEnd::Closed]);
             assert_eq!(origin.heard().await, [], "the end of the stream says it");
-            assert_eq!(origin.actor.transport.connects().len(), 1);
+            exit(upgrade.peer, Some(0)).await;
+            settle().await;
+            assert_eq!(
+                origin.actor.transport.connects().len(),
+                1,
+                "the page that waited is gone"
+            );
         }
     })
     .await;
@@ -710,6 +738,7 @@ async fn a_key_that_forbids_the_forward_is_renewed_once() {
             .say(Body::PageClose(PresentationPageChange::page(page_id(1))))
             .await;
         origin.heard().await;
+        assert_eq!(origin.actor.transport.closed(), ["m1"], "the connection of its forward");
         origin.actor.transport.fail_forwards([prohibited(), prohibited()]);
         origin
             .say(Body::PageRequest(page(2, url("http://localhost:5174/"))))
@@ -731,15 +760,21 @@ async fn a_page_goes_with_the_connection_made_for_its_forward() {
         let mut origin = Origin::start(true).await;
         origin.actor.transport.hold_key("key", &key_line());
         let prohibited = TransportError::Prohibited("no".to_owned());
-        origin.actor.transport.fail_forwards([prohibited]);
+        let no_server = TransportError::Rejected("no server there yet".to_owned());
+        origin.actor.transport.fail_forwards([prohibited, no_server]);
         origin
             .say(Body::PageRequest(page(1, url("http://localhost:5178/"))))
             .await;
         let upgrade = wait_for(|| origin.actor.transport.take_opened().pop()).await;
+        origin.say(asks(1, PageAction::Hide)).await;
         exit(upgrade.peer, Some(0)).await;
         let (_, _, commands) = wait_for(|| opened_page(&origin)).await;
         let port = port_of(&commands);
-        origin.heard().await;
+        let bodies = origin.heard().await;
+        assert!(
+            matches!(bodies.as_slice(), [Body::PageState(state)] if state.hidden),
+            "it does what was asked before it opened: {bodies:?}"
+        );
 
         origin.actor.transport.drop_newest_connection("m1");
         settle().await;
@@ -868,10 +903,15 @@ async fn a_page_session_keeps_its_page_across_a_lost_channel() {
         assert_eq!(states(&events), [PageSessionState::Live]);
         assert!(commands(&events).is_empty() && ends(&events).is_empty(), "{events:?}");
 
-        let (machine_id, session_id) = session_ask();
-        origin.ask(PageAsk::CloseSession { machine_id, session_id });
+        origin.ask(PageAsk::Close { page_id: shown.id });
         settle().await;
         assert_eq!(ends(&origin.actor.sink.take()), [PageEnd::Closed]);
+        opened_session(&origin).await;
+        assert_eq!(
+            states(&origin.actor.sink.take()),
+            [PageSessionState::Opening],
+            "it was left"
+        );
     })
     .await;
 }
@@ -987,6 +1027,22 @@ async fn an_unreached_page_session_is_asked_for_again() {
             states(&origin.actor.sink.take()),
             [PageSessionState::Opening, PageSessionState::Live]
         );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_machine_that_does_not_know_the_file_option_is_asked_without_it() {
+    paused(async {
+        let origin = Origin::start(true).await;
+        opened_session(&origin).await;
+        let claim = origin.channel();
+        assert!(claim.command.contains("--accept-files"), "{}", claim.command);
+        exit(claim.peer, Some(64)).await;
+        settle().await;
+        answer(&origin, attached(&page(1, url("https://example.com/")))).await;
+        let states = states(&origin.actor.sink.take());
+        assert_eq!(states, [PageSessionState::Opening, PageSessionState::Live]);
     })
     .await;
 }

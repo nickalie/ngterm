@@ -249,6 +249,21 @@ mod tests {
     }
 
     #[test]
+    fn a_page_wears_the_theme_and_an_html_page_the_phones_width() {
+        for (content, themed, sized) in [
+            (ReplicaContent::Html, true, true),
+            (ReplicaContent::Document, true, true),
+            (ReplicaContent::Markdown, true, false),
+            (ReplicaContent::Pdf, false, false),
+        ] {
+            let setup = made(&replica(content, false));
+            assert_eq!(has(&setup, VIEWPORT), sized, "{content:?}");
+            let theme = |script: &PageScript| script.source != VIEWPORT && script.world.as_deref() == Some(THEME_WORLD);
+            assert_eq!(setup.scripts.iter().any(theme), themed, "{content:?}");
+        }
+    }
+
+    #[test]
     fn the_file_guards_run_in_every_frame_of_every_page() {
         for javascript in [false, true] {
             let setup = made(&replica(ReplicaContent::Html, javascript));
