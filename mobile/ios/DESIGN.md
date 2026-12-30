@@ -541,8 +541,8 @@ session** is the toolbar's `+` while the machine is connected.
   session's name, working directory, context or status (case does not count); a companion that matches keeps its
   parents over it, and a collapsed family with a match inside opens while the search holds (its toggle steps aside
   meanwhile). A search that finds none shows the system's `ContentUnavailableView.search` over the list. While Recent
-  has another choice than All sessions, it says that no recent session matches, with **All sessions**, which keeps the
-  search.
+  has another choice than All sessions, "Nothing recent" (below) takes its place: it says that no recent session
+  matches and which sessions the search covers, with **All sessions**, which keeps the search.
 - **Recent** (`RecentChoice`): over the groups, in the tint, how far back the list goes, with a menu of All sessions,
   Last 5 minutes, Last 15 minutes and Last hour: the sessions that are busy, wait for the user or changed in that time.
   One choice serves every machine until the app's process ends, and the list is looked at again every 30 s. With none

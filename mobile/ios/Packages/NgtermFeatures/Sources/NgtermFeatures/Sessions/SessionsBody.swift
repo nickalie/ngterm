@@ -13,14 +13,11 @@ public enum SessionsBody: Hashable, Sendable {
     case listFailed(reason: String)
     /// The machine has no `ngtermctl` on the PATH of ssh logins (the shell's `reason`).
     case missingCli(reason: String)
-    /// The search for `query` finds no session among those of `recent`; `failure` is why the last refresh failed, if it
-    /// did.
-    case noMatch(query: String, recent: RecentSpan, failure: String?)
-    /// No session is busy, waits or changed within `recent`; not `isTimed` when the machine told that it doesn't say
-    /// when its sessions changed.
-    ///
-    /// `failure` is why the last refresh failed, if it did.
-    case noneRecent(recent: RecentSpan, isTimed: Bool, failure: String?)
+    /// The search for `query` over all sessions finds none; `failure` is why the last refresh failed, if it did.
+    case noMatch(query: String, failure: String?)
+    /// The recent choice leaves no session, or none that the search finds; `failure` is why the last refresh failed,
+    /// if it did.
+    case noneRecent(NoneRecent, failure: String?)
     /// Not connected and not trying; `isDeviceOffline` when the device has no network either.
     case notConnected(isDeviceOffline: Bool)
     /// Connected; the first listing is on its way.
@@ -119,12 +116,16 @@ public enum SessionsBody: Hashable, Sendable {
         let others = kept(rest.filter { !SessionFamilies.isTopLevel($0) })
         guard !mine.isEmpty || !topLevel.isEmpty || !others.isEmpty else {
             let query = state.filter?.query ?? ""
-            guard state.recent != .all, query.allSatisfy(\.isWhitespace) else {
-                return .noMatch(query: query, recent: state.recent, failure: state.failure)
+            guard state.recent != .all else {
+                return .noMatch(query: query, failure: state.failure)
             }
-            // nil: the machine has not told yet
-            let isTimed = listed.contains { $0.statusTimed != false }
-            return .noneRecent(recent: state.recent, isTimed: isTimed, failure: state.failure)
+            let none = NoneRecent(
+                recent: state.recent,
+                // nil: the machine has not told yet
+                isTimed: listed.contains { $0.statusTimed != false },
+                query: query.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            return .noneRecent(none, failure: state.failure)
         }
         return .sessions(attached: mine, topLevel: topLevel, others: others, failure: state.failure)
     }
