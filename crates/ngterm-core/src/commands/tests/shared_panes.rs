@@ -124,6 +124,7 @@ impl Shared {
     }
 
     fn killed(&self) -> HashSet<String> {
+        self.core.finish_pane_ends();
         self.host.kills().into_iter().map(|(name, _)| name).collect()
     }
 
@@ -356,7 +357,7 @@ fn a_hard_close_keeps_the_lead_of_a_pane_another_window_still_holds() {
     let _ = live.core().commit();
 
     assert_eq!(live.core().pane_lead(&token), lead);
-    assert!(live.host.kills().is_empty());
+    assert!(live.kills().is_empty());
 }
 
 #[test]

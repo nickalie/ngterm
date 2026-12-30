@@ -772,6 +772,7 @@ fn an_ended_sessions_scratch_starts_once_in_its_directory_and_a_hide_keeps_it() 
     assert!(surface.is_realized());
     panes.teardown_all();
     assert!(panes.is_empty());
+    core.finish_pane_ends();
     assert!(host.kills().is_empty());
 }
 
@@ -846,6 +847,7 @@ fn a_dropped_live_scratch_ends_its_live_session() {
     assert_ne!(second, first);
     scratch_surface(&panes, session, &second).0.live.set(true);
     let name = |token: &str| ngterm_core::live::scratch_daemon_name(Uuid::parse_str(token).unwrap());
+    core.finish_pane_ends();
     assert_eq!(host.kills(), [(name(&first), true)]);
 
     core.library_mut()
@@ -854,6 +856,7 @@ fn a_dropped_live_scratch_ends_its_live_session() {
         .close_session(session);
     panes.sync(&mut core);
     assert!(panes.is_empty());
+    core.finish_pane_ends();
     assert_eq!(host.kills(), [(name(&first), true), (name(&second), true)]);
 }
 
@@ -887,6 +890,7 @@ fn an_exited_scratch_closes_without_a_kill() {
 
     assert!(panes.is_empty());
     assert!(!session_mut(&mut core, session).scratch_active);
+    core.finish_pane_ends();
     assert!(host.kills().is_empty());
 }
 
@@ -909,12 +913,14 @@ fn a_pending_close_keeps_the_live_scratch_until_the_close_is_final() {
     panes.sync(&mut core);
 
     assert_eq!(panes.len(), 1);
+    core.finish_pane_ends();
     assert!(host.kills().is_empty());
     let store = core.library_mut().store_mut(window).unwrap();
     assert!(store.finalize_pending_close_of_session(session));
     panes.sync(&mut core);
     assert!(panes.is_empty());
     let name = ngterm_core::live::scratch_daemon_name(Uuid::parse_str(&token).unwrap());
+    core.finish_pane_ends();
     assert_eq!(host.kills(), [(name, true)]);
 }
 
@@ -948,6 +954,7 @@ fn a_live_scratch_that_does_not_start_closes_without_a_kill() {
     let found = session_mut(&mut core, session);
     assert!(!found.scratch_active);
     assert!(!found.scratch_surface.is_present());
+    core.finish_pane_ends();
     assert!(host.kills().is_empty());
 }
 

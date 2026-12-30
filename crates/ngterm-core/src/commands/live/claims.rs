@@ -508,6 +508,7 @@ mod tests {
         std::fs::write(persistence.window_path(id), serde_json::to_vec(&saved).unwrap()).unwrap();
         core.remove_window(id);
         let _ = core.commit();
+        core.finish_pane_ends();
         let mut killed: Vec<String> = host.kills().into_iter().map(|(name, _)| name).collect();
         killed.sort();
         let mut expected = vec![crate::live::daemon_name(primary), crate::live::daemon_name(scratch)];

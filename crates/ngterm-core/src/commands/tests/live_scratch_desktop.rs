@@ -56,7 +56,7 @@ fn snapshotted(live: &Live) -> Option<Uuid> {
 /// The names the session host was asked to end, after the next commit ran the finalizer.
 fn ended(live: &mut Live) -> Vec<String> {
     let _ = live.fixture.core.commit();
-    live.host.kills().into_iter().map(|(name, _)| name).collect()
+    live.kills().into_iter().map(|(name, _)| name).collect()
 }
 
 #[test]

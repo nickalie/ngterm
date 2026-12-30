@@ -176,9 +176,11 @@ impl Core {
         }
     }
 
-    /// Pane `identity`'s wrap configuration with `lead`; `None` (logged) when this instance cannot wrap it.
+    /// Pane `identity`'s wrap configuration with `lead`; `None` (logged) when this instance cannot wrap it. Each start
+    /// and attach of a pane takes it here, so an older kill of the same daemon ends first and cannot reach the new one.
     pub(crate) fn wrap_configuration(&self, identity: Uuid, lead: Option<LeadAttachment>) -> Option<Configuration> {
         let mut inputs = self.live.wrap.clone()?;
+        self.live.endings.wait_for(&daemon_name(identity));
         inputs.pane_identity = identity;
         inputs.lead = lead;
         let fold_case = cfg!(windows);

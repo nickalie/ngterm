@@ -323,7 +323,7 @@ fn a_hidden_split_whose_live_session_runs_takes_the_primary_slot() {
     );
     assert_eq!(found.split_restore.pending_foreground, None);
     assert!(
-        !live.host.kills().iter().any(|(name, _)| *name == daemon_name(split)),
+        !live.kills().iter().any(|(name, _)| *name == daemon_name(split)),
         "the survivor's live session keeps running"
     );
     let left = format!("{}:left", wire(session));
@@ -392,7 +392,7 @@ fn a_hidden_splits_id_and_role_answer_not_realized() {
         (a.command, a.pane_id) = (Some("claude".to_owned()), Some(token.clone()));
     });
     assert_eq!(error(&restart), realized);
-    assert!(live.host.kills().is_empty(), "nothing was restarted");
+    assert!(live.kills().is_empty(), "nothing was restarted");
     let cursor = live.fixture.send(
         Command::Surface(SurfaceCmd::Cursor),
         Some(&target),
