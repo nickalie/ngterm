@@ -177,7 +177,7 @@ internal struct ComposeTests {
         #expect(model.composeBlock == nil)
         await world.emit(.paneNotice(pane: pane, notice: .ended))
         #expect(model.composeBlock == .closed)
-        await world.emit(.paneNotice(pane: pane, notice: .reconnecting(reason: nil)))
+        await world.emit(.paneNotice(pane: pane, notice: .reconnecting(reason: "the link dropped")))
         #expect(model.composeBlock == .paused, "the link dropped: the pane may come back")
         #expect(model.composer?.text == "ls")
     }
