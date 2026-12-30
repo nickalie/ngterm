@@ -6,7 +6,7 @@ import Observation
 ///
 /// One answer goes at a time, and none once the question is over: its machine no longer lists it, or its time is up. An
 /// answer with no reply can go again, as the machine takes only one. Closing the question answers nothing: it stays
-/// held on its machine, and opened again it is where its answer left it (``QuestionAnswers``).
+/// held on its machine, and opened again it is as the user and its answer left it (``QuestionAnswers``).
 @preconcurrency
 @MainActor
 @Observable
@@ -20,6 +20,7 @@ public final class Questions {
         guard var question = shown else {
             return nil
         }
+        question.draft = answers.draft(of: question.held.ask)
         let standing = answers.standing(of: question.id)
         let isOver = standing.answering.takesAnswer && (isGone(question) || isExpired(question))
         question.answering = isOver ? .over : standing.answering
@@ -50,7 +51,7 @@ public final class Questions {
     /// Keeps `draft` as what the user typed or picked for the question `questionId`, while it is open.
     public func keep(_ draft: AskDraft, of questionId: String) {
         if shown?.id == questionId {
-            shown?.draft = draft
+            answers.keep(draft, of: questionId)
         }
     }
 
