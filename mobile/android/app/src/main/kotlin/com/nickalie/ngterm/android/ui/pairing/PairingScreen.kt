@@ -69,7 +69,8 @@ val PairingOffer.address: String get() = "$user@$host:$port"
 
 /**
  * The pairing page by its [state]: where to get a code and the ways to give it, the [scanner] while it scans, the
- * pairing with the digits to compare, or how it ended with the way on.
+ * pairing with the digits to compare, or how it ended with the way on. [name] is what the field of this device's name
+ * holds.
  */
 @Composable
 fun PairingScreen(
@@ -77,6 +78,7 @@ fun PairingScreen(
     camera: CameraUse,
     actions: PairingActions,
     modifier: Modifier = Modifier,
+    name: String = state.name,
     scanner: @Composable (Modifier) -> Unit,
 ) {
     ScreenFrame(
@@ -89,7 +91,7 @@ fun PairingScreen(
                 if (camera == CameraUse.Scanning) {
                     Scan(stage.refused, actions, scanner)
                 } else {
-                    TakeCode(state, stage.refused, camera, actions)
+                    TakeCode(state, name, stage.refused, camera, actions)
                 }
             }
 
@@ -107,6 +109,7 @@ fun PairingScreen(
 @Composable
 private fun TakeCode(
     state: PairingUiState,
+    name: String,
     refused: Boolean,
     camera: CameraUse,
     actions: PairingActions,
@@ -124,7 +127,7 @@ private fun TakeCode(
             label = stringResource(R.string.pair_command_label),
             style = NgtermTheme.mono.small,
         ) { CopyButton(PAIR_COMMAND) }
-        NameField(state.name, actions.onName)
+        NameField(name, actions.onName)
         if (state.keys.size > 1) {
             KeyChoice(keys = state.keys, selected = state.keyId, problem = null, onSelect = actions.onKey)
         }

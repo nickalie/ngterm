@@ -49,7 +49,8 @@ import com.nickalie.ngterm.core.ffi.PaneSize
  * to show once in a snackbar; [extraKeys] lays out the open session's extra keys; [chats] are the open chats of the
  * panes shown in chat view, by pane; [alone] are the sessions showing their selected pane alone
  * ([rememberAloneSessions]) and [drafts] the text written for the terminals ([rememberComposeDrafts]), both held by the
- * caller so a trip to another destination keeps them.
+ * caller so a trip to another destination keeps them. [query] is what the search field holds; the list may still show an
+ * earlier search.
  */
 @Composable
 fun SessionsDestination(
@@ -64,6 +65,7 @@ fun SessionsDestination(
     chats: Map<PaneRef, ChatViewModel> = emptyMap(),
     alone: SnapshotStateList<String> = rememberAloneSessions(),
     drafts: ComposeDrafts = rememberComposeDrafts(),
+    query: String = state.query,
 ) {
     val open = state.open
     BackHandler(enabled = open != null) { actions.onClose() }
@@ -93,7 +95,7 @@ fun SessionsDestination(
             }
 
             null -> {
-                Attached(state, compact, actions, onAskEnd = { confirmEnd = it })
+                Attached(state, query, compact, actions, onAskEnd = { confirmEnd = it })
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
@@ -183,6 +185,7 @@ private val AloneSaver =
 @Composable
 private fun Attached(
     state: AttachedUiState,
+    query: String,
     compact: Boolean,
     actions: AttachedActions,
     onAskEnd: (AttachedSession) -> Unit,
@@ -202,7 +205,7 @@ private fun Attached(
     val gutter = if (compact) NgtermTheme.spacing.lg else NgtermTheme.spacing.xl
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         SessionSearchField(
-            query = state.query,
+            query = query,
             onQuery = actions.onSearch,
             modifier =
                 Modifier
