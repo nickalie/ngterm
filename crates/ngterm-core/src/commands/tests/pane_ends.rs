@@ -12,7 +12,7 @@ use ngterm_proto::{Args, Command, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::live::{Live, block_kills, live};
+use super::live::{Live, block_kills, live, live_with_unreadable_table};
 use super::{args, logged, wire};
 use crate::live::{daemon_name, scratch_daemon_name};
 
@@ -218,17 +218,21 @@ fn a_close_answers_after_the_end_and_other_requests_answer_at_once() {
     }
 }
 
+fn await_kill(live: &Live) {
+    let asked = std::time::Instant::now();
+    while live.host.kills().is_empty() {
+        assert!(asked.elapsed() < PATIENCE, "no kill");
+        thread::yield_now();
+    }
+}
+
 /// The kill only hangs up a foreground program, which can need longer than the kill to end and to free its port.
 #[test]
 fn a_close_answers_after_the_end_of_a_slow_foreground_program() {
     let mut live = live();
     set_job(&live);
     let answer = answered(&mut live, SessionCmd::Close, |_| {});
-    let asked = std::time::Instant::now();
-    while live.host.kills().is_empty() {
-        assert!(asked.elapsed() < PATIENCE, "no kill");
-        thread::yield_now();
-    }
+    await_kill(&live);
     assert!(waits(&answer), "the close answered while the program ran");
     live.host.finish_job_process(JOB);
     answer.recv_timeout(Duration::from_millis(500)).unwrap();
@@ -242,6 +246,27 @@ fn a_close_answers_although_its_foreground_program_ignores_the_hangup() {
     let answer = answered(&mut live, SessionCmd::Close, |_| {});
     answer.recv_timeout(PATIENCE).unwrap();
     assert!(live.host.ended().is_empty());
+}
+
+/// A foreground program that the host cannot read can still run.
+fn assert_close_does_not_answer_at_once(mut live: Live) {
+    set_job(&live);
+    let answer = answered(&mut live, SessionCmd::Close, |_| {});
+    await_kill(&live);
+    assert!(waits(&answer), "the close answered with its program not read");
+    answer.recv_timeout(PATIENCE).unwrap();
+}
+
+#[test]
+fn a_close_that_cannot_list_the_daemons_does_not_answer_at_once() {
+    let live = live();
+    live.host.fail_list("busy");
+    assert_close_does_not_answer_at_once(live);
+}
+
+#[test]
+fn a_close_that_cannot_read_the_process_table_does_not_answer_at_once() {
+    assert_close_does_not_answer_at_once(live_with_unreadable_table());
 }
 
 /// Neither a quit nor a pane of the same name waits for a program that no answer waits for.
