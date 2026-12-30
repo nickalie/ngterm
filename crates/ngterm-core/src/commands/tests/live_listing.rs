@@ -1,12 +1,13 @@
 //! The listing of the live sessions off the main loop ([`crate::commands::live::listing`]): a session server that does
 //! not answer holds no other command, and what happens while a listing runs is in the answer that waits for it.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, ThreadId};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use ngterm_host::fakes::{FakeSessionHost, FakeSurface};
+use ngterm_host::fakes::{FakeSessionHost, FakeSurface, FakeSurfaceProbe};
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, SessionHost};
 use ngterm_proto::command::{AgentCmd, LiveCmd, MsgCmd, SessionCmd, SurfaceCmd, WindowCmd};
 use ngterm_proto::{Args, Command, Request, Response};
@@ -17,7 +18,7 @@ use super::catalog_origin::{land, posting};
 use super::live::{Live, install, live};
 use super::{args, failure, wire};
 use crate::Core;
-use crate::commands::live::listing::ListingWait;
+use crate::commands::live::listing::{ListingWait, Panes, after_listing};
 use crate::dispatch::Dispatched;
 use crate::live::daemon_name;
 use crate::model::{NewSession, StatusPane};
@@ -763,8 +764,8 @@ fn mail_for_a_pane_that_opened_during_a_listing_stays() {
     stall.answer(Ok(vec![record(live.left, 1, 100)]));
     stall.started();
     stall.answer(Ok(vec![record(live.left, 1, 100), record(split, 0, 200)]));
-    assert!(finish(live.core(), send).ok);
     assert!(finish(live.core(), tree).ok);
+    assert!(finish(live.core(), send).ok);
     assert_eq!(live.core().library.messages.pending(split), 1);
 }
 
@@ -880,4 +881,325 @@ fn a_commit_that_reads_an_agents_foreground_does_not_wait_for_the_leaders() {
     assert_eq!(last["agent"]["agent"], Value::Null, "the shell holds the pane again");
     assert_eq!(stall.held_the_loop(), 0);
     assert!(stall.entered.try_recv().is_err(), "the refresh asked again");
+}
+
+/// Runs the steps of commands that wait at the same time. The step of the newest command always comes first, as its timer
+/// can. The answers are in the order in which the commands ended, each with its place in `waits`.
+fn finish_all(core: &mut Core, waits: Vec<Dispatched>) -> Vec<(usize, Response)> {
+    let mut waits: Vec<(usize, Dispatched)> = waits.into_iter().enumerate().collect();
+    let mut answers = Vec::new();
+    let begun = Instant::now();
+    while !waits.is_empty() {
+        assert!(begun.elapsed() < HANG, "no answer for {waits:?}");
+        thread::sleep(Duration::from_millis(1));
+        for (place, dispatched) in std::mem::take(&mut waits).into_iter().rev() {
+            match dispatched {
+                Dispatched::Done(response) => answers.push((place, response)),
+                Dispatched::Pending { resume, .. } => waits.insert(0, (place, resume(core))),
+            }
+        }
+    }
+    answers
+}
+
+fn landed(core: &Core, wanted: u64) {
+    let begun = Instant::now();
+    while core.live.listings.landed(wanted).is_none() {
+        assert!(begun.elapsed() < HANG, "listing {wanted} did not land");
+        thread::yield_now();
+    }
+}
+
+fn send_to(mailboxes: &[&str], body: &str) -> Request {
+    request(Command::Msg(MsgCmd::Send), None, |a| {
+        (a.body, a.recipients) = (
+            Some(body.to_owned()),
+            Some(mailboxes.iter().map(|&mailbox| mailbox.to_owned()).collect()),
+        );
+    })
+}
+
+fn read_of(mailbox: &str) -> Request {
+    request(Command::Msg(MsgCmd::Read), None, |a| {
+        (a.identity, a.ack) = (Some(mailbox.to_owned()), Some(true));
+    })
+}
+
+fn type_into(session: Uuid, pane: Uuid, text: &str) -> Request {
+    request(Command::Session(SessionCmd::Type), Some(session), |a| {
+        (a.text, a.pane_id) = (Some(text.to_owned()), Some(wire(pane)));
+    })
+}
+
+fn bodies(response: &Response) -> Vec<String> {
+    assert!(response.ok, "{response:?}");
+    let messages = response.result.as_ref().unwrap()["messages"].as_array().unwrap();
+    messages
+        .iter()
+        .map(|message| message["body"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// A session with a split that needs a listing, the split, its mailbox, and what the server lists.
+fn waiting_split(live: &mut Live) -> (Uuid, String, Vec<LiveSessionRecord>) {
+    let split = unshown_split(live);
+    live.host.insert(daemon_name(split), "");
+    let records = vec![record(live.left, 1, 100), record(split, 0, 200)];
+    (split, format!("{}:{}", wire(live.session), wire(split)), records)
+}
+
+/// Shows the terminal of a pane that [`unshown_split`] left without one.
+fn show_split(live: &mut Live, split: Uuid) -> FakeSurfaceProbe {
+    let session = live.session;
+    let surface = FakeSurface::new(wire(split));
+    let probe = surface.probe();
+    let found = live.fixture.store_mut().unwrap().session_mut(session).unwrap();
+    found.pane_slot_mut(StatusPane::Right).replace(Box::new(surface));
+    probe
+}
+
+#[test]
+fn commands_of_five_clients_go_on_in_the_order_of_their_requests() {
+    let mut live = live();
+    let session = live.session;
+    let (split, mailbox, records) = waiting_split(&mut live);
+    let stall = stall(&mut live);
+    let mut waits = vec![live.core().begin(&list_request())];
+    stall.started();
+    for n in 0..5 {
+        waits.push(live.core().begin(&send_to(&[&mailbox], &n.to_string())));
+        waits.push(live.core().begin(&type_into(session, split, &n.to_string())));
+    }
+    stall.answer(Ok(records.clone()));
+    stall.answer(Ok(records.clone()));
+    landed(live.core(), 2);
+    let ended: Vec<usize> = finish_all(live.core(), waits)
+        .into_iter()
+        .map(|(place, _)| place)
+        .collect();
+    assert_eq!(ended, (0..11).collect::<Vec<_>>());
+    assert_eq!(live.host.session(&daemon_name(split)).unwrap().typed, b"01234");
+    let read = live.core().begin(&read_of(&mailbox));
+    stall.answer(Ok(records));
+    assert_eq!(bodies(&finish(live.core(), read)), ["0", "1", "2", "3", "4"]);
+}
+
+#[test]
+fn a_read_that_came_first_takes_no_mail_of_a_later_send() {
+    let mut live = live();
+    let (split, mailbox, records) = waiting_split(&mut live);
+    let stall = stall(&mut live);
+    let read = live.core().begin(&read_of(&mailbox));
+    stall.started();
+    let send = live.core().begin(&send_to(&[&mailbox], "later"));
+    stall.answer(Ok(records.clone()));
+    stall.answer(Ok(records));
+    landed(live.core(), 2);
+    let answers = finish_all(live.core(), vec![read, send]);
+    assert_eq!(bodies(&answers[0].1), Vec::<String>::new());
+    assert_eq!(live.core().library.messages.pending(split), 1);
+}
+
+#[test]
+fn a_command_that_goes_away_while_it_waits_holds_nobody() {
+    for landed_first in [false, true] {
+        let mut live = live();
+        let stall = stall(&mut live);
+        let gone = live.core().begin(&list_request());
+        stall.started();
+        let mut next = live.core().begin(&list_request());
+        if landed_first {
+            stall.answer(Ok(Vec::new()));
+            stall.answer(Ok(Vec::new()));
+            landed(live.core(), 2);
+            let Dispatched::Pending { resume, .. } = next else {
+                panic!("{next:?}");
+            };
+            next = resume(live.core());
+            assert!(
+                matches!(next, Dispatched::Pending { .. }),
+                "it went before the older one"
+            );
+            drop(gone);
+        } else {
+            drop(gone);
+            stall.answer(Ok(Vec::new()));
+            stall.answer(Ok(Vec::new()));
+        }
+        assert!(finish(live.core(), next).ok);
+    }
+}
+
+#[test]
+fn a_command_whose_step_panics_holds_nobody() {
+    let mut live = live();
+    let stall = stall(&mut live);
+    let core = live.core();
+    let place = core.live.place(Command::Tree, Panes::All);
+    let panics = after_listing(core, place, |_, _| panic!("the test asked for this panic"));
+    let next = core.begin(&list_request());
+    stall.answer(Ok(Vec::new()));
+    stall.answer(Ok(Vec::new()));
+    landed(core, 2);
+    let Dispatched::Pending { resume, .. } = panics else {
+        panic!("it does not wait");
+    };
+    assert!(catch_unwind(AssertUnwindSafe(|| resume(core))).is_err());
+    assert!(finish(core, next).ok);
+}
+
+/// No listing lands. The older command goes first at the end of its time, and the younger one does not wait for more.
+#[test]
+fn commands_whose_time_ended_keep_their_order() {
+    let mut live = live();
+    live.core().live.listing_wait = ListingWait(SHORT_WAIT);
+    let session = live.session;
+    let (split, _, records) = waiting_split(&mut live);
+    let stall = stall(&mut live);
+    let waits = vec![
+        live.core().begin(&list_request()),
+        live.core().begin(&type_into(session, split, "x")),
+        live.core().begin(&list_request()),
+    ];
+    let answers = finish_all(live.core(), waits);
+    let ended: Vec<usize> = answers.iter().map(|(place, _)| *place).collect();
+    assert_eq!(ended, [0, 1, 2]);
+    assert!(answers.iter().all(|(_, response)| !response.ok), "{answers:?}");
+    stall.answer(Ok(records.clone()));
+    stall.answer(Ok(records));
+}
+
+/// The first listing has no live session for the text, so its command waits for one more. The younger commands do not wait
+/// for that one, and the text goes before what came after it when both can go.
+#[test]
+fn a_command_that_waits_again_keeps_its_place_and_holds_nobody() {
+    let mut live = live();
+    let session = live.session;
+    live.probe.set_realized(false);
+    let left = live.left;
+    live.host.insert(daemon_name(left), "");
+    let stall = stall(&mut live);
+    let core = live.core();
+    let mut typing = core.begin(&type_into(session, left, "a"));
+    stall.started();
+    let list = core.begin(&list_request());
+    stall.answer(Ok(Vec::new()));
+    stall.started();
+    landed(core, 1);
+    // the end of the first wait, then the poll that waits again
+    for _ in 0..2 {
+        let Dispatched::Pending { resume, .. } = typing else {
+            panic!("{typing:?}");
+        };
+        typing = resume(core);
+    }
+    stall.answer(Ok(Vec::new()));
+    assert!(finish(core, list).ok, "the second wait of the text holds it");
+    stall.started();
+    let later = core.begin(&type_into(session, left, "b"));
+    stall.answer(Ok(vec![record(left, 0, 100)]));
+    stall.answer(Ok(vec![record(left, 0, 100)]));
+    let ended: Vec<usize> = finish_all(core, vec![typing, later])
+        .into_iter()
+        .map(|(place, _)| place)
+        .collect();
+    assert_eq!(ended, [0, 1]);
+    assert_eq!(live.host.session(&daemon_name(left)).unwrap().typed, b"ab");
+}
+
+/// The older send waits for the split. The younger one names only a pane with a terminal here, which needs no listing. A read
+/// of that mailbox does not wait: a client that gave up in the wait would take the mail with it.
+#[test]
+fn a_send_that_needs_no_listing_stays_behind_an_older_one_for_its_mailbox() {
+    let mut live = live();
+    let (_, waiting, records) = waiting_split(&mut live);
+    let [shown, elsewhere] = [(); 2].map(|()| {
+        let (session, pane) = open_live_session(&mut live);
+        format!("{}:{}", wire(session), wire(pane))
+    });
+    let stall = stall(&mut live);
+    let first = live.core().begin(&send_to(&[&shown, &waiting], "first"));
+    stall.started();
+    let second = live.core().begin(&send_to(&[&shown], "second"));
+    assert!(matches!(second, Dispatched::Pending { .. }), "{second:?}");
+    for at_once in [send_to(&[&elsewhere], "other"), read_of(&shown)] {
+        let answered = live.core().begin(&at_once);
+        assert!(matches!(answered, Dispatched::Done(_)), "{answered:?}");
+    }
+    stall.answer(Ok(records.clone()));
+    stall.answer(Ok(records));
+    landed(live.core(), 2);
+    finish_all(live.core(), vec![first, second]);
+    let read = live.core().begin(&read_of(&shown));
+    assert_eq!(bodies(&finish(live.core(), read)), ["first", "second"]);
+}
+
+/// The pane gets its terminal while the older command waits, so the younger one needs no listing.
+#[test]
+fn a_command_for_a_pane_that_shows_now_stays_behind_an_older_one() {
+    let mut live = live();
+    let session = live.session;
+    let (split, _, records) = waiting_split(&mut live);
+    let stall = stall(&mut live);
+    let progress = |mode: &str| {
+        request(Command::Session(SessionCmd::Progress), Some(session), |a| {
+            (a.mode, a.pane_id) = (Some(mode.to_owned()), Some(wire(split)));
+        })
+    };
+    let mut waits = vec![
+        live.core().begin(&type_into(session, split, "a")),
+        live.core().begin(&progress("indeterminate")),
+    ];
+    stall.started();
+    let shown = show_split(&mut live, split);
+    waits.push(live.core().begin(&type_into(session, split, "b")));
+    waits.push(live.core().begin(&progress("clear")));
+    stall.answer(Ok(records.clone()));
+    stall.answer(Ok(records));
+    landed(live.core(), 2);
+    let answers = finish_all(live.core(), waits);
+    let ended: Vec<usize> = answers.iter().map(|(place, _)| *place).collect();
+    assert_eq!(ended, [0, 1, 2, 3], "{answers:?}");
+    assert!(answers.iter().all(|(_, response)| response.ok), "{answers:?}");
+    assert_eq!(shown.typed(), ["a", "b"]);
+}
+
+/// The older command goes on only when the main loop is free, and the loop runs the younger one to its end.
+#[test]
+fn a_command_that_holds_the_main_loop_does_not_wait_for_an_older_one() {
+    let mut live = live();
+    let stall = stall(&mut live);
+    let older = live.core().begin(&list_request());
+    stall.answer(Ok(Vec::new()));
+    stall.answer(Ok(Vec::new()));
+    let younger = live.core().begin(&list_request());
+    let (done, finished) = mpsc::channel();
+    // the end of the older one frees a main loop that waits for it
+    let watch = thread::spawn(move || finished.recv_timeout(HANG).ok().map(|()| older));
+    assert!(younger.finish_now(live.core()).ok);
+    let _ = done.send(());
+    let older = watch
+        .join()
+        .unwrap()
+        .expect("the main loop waited for the older command");
+    assert!(finish(live.core(), older).ok);
+}
+
+#[test]
+fn a_step_that_only_waits_on_needs_no_settle() {
+    let mut live = live();
+    let stall = stall(&mut live);
+    let Dispatched::Pending { resume, .. } = live.core().begin(&list_request()) else {
+        panic!("it does not wait");
+    };
+    let (waits, settles) = live.core().resume(Command::Live(LiveCmd::List), resume);
+    assert!(!settles);
+    stall.answer(Ok(Vec::new()));
+    landed(live.core(), 1);
+    let Dispatched::Pending { resume, .. } = waits else {
+        panic!("it does not wait");
+    };
+    let (answered, settles) = live.core().resume(Command::Live(LiveCmd::List), resume);
+    assert!(matches!(answered, Dispatched::Done(_)));
+    assert!(settles);
 }

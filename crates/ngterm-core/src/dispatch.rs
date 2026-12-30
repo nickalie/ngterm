@@ -87,6 +87,7 @@ impl Dispatched {
     /// (tests over fakes, which change only when the test changes them).
     #[must_use]
     pub fn finish_now(mut self, core: &mut Core) -> Response {
+        let _in_place = core.live.listings.in_place();
         loop {
             match self {
                 Self::Done(response) => return response,
@@ -837,6 +838,15 @@ impl Core {
     /// answers through [`Core::begin`] instead.
     pub fn dispatch(&mut self, request: &Request) -> Response {
         self.begin(request).finish_now(self)
+    }
+
+    /// Runs one step of a waiting `cmd`; also whether the frontend settles after it ([`settles_after`]). A step that only
+    /// waits on for a listing changed nothing.
+    pub fn resume(&mut self, cmd: Command, resume: Resume) -> (Dispatched, bool) {
+        self.live.listings.take_waited_on();
+        let dispatched = resume(self);
+        let waited_on = self.live.listings.take_waited_on();
+        (dispatched, settles_after(cmd) && !waited_on)
     }
 
     /// Answers one request, or starts a command that waits on the frontend and hands back its next step.

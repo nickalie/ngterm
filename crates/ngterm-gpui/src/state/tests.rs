@@ -1636,6 +1636,29 @@ fn a_deferred_step_can_wait_again_and_panics_answer_the_socket() {
 }
 
 #[test]
+fn a_step_that_only_waits_for_a_listing_leaves_the_windows_alone() {
+    let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+    let (mut state, _, _, _dir) = presented_state_on(Arc::clone(&host));
+    let (main_loop, _held) = record(&mut state);
+    let stalled = host.hold_lists();
+    let reply = state.handle_request(&Request::new(Command::Live(LiveCmd::List)));
+    state.take_unchanged();
+    let step = |state: &mut AppState| {
+        let (_, task) = main_loop.take().pop().expect("the command waits");
+        task(state);
+        state.take_unchanged()
+    };
+    assert!(step(&mut state), "a step that waits on synced the windows");
+    drop(stalled);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while step(&mut state) {
+        assert!(Instant::now() < deadline, "no answer");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(reply.settled().response.ok);
+}
+
+#[test]
 fn a_detached_loop_drops_tasks_and_deferred_replies_answer_shutting_down() {
     let (state, _, _) = state_with_terminal();
     let held = Arc::new(());
@@ -2278,6 +2301,12 @@ impl Presenter {
 
 /// A local live pane reported as a follower, with a presenter ready to receive its overlays.
 fn presented_state() -> (AppState, Uuid, Presenter, tempfile::TempDir) {
+    presented_state_on(ngterm_host::fakes::FakeSessionHost::new().into())
+}
+
+fn presented_state_on(
+    host: Arc<ngterm_host::fakes::FakeSessionHost>,
+) -> (AppState, Uuid, Presenter, tempfile::TempDir) {
     let (mut state, window, session) = state_with_terminal();
     let dir = tempfile::tempdir().unwrap();
     let integration = dir.path().join("shell-integration/zsh");
@@ -2290,7 +2319,7 @@ fn presented_state() -> (AppState, Uuid, Presenter, tempfile::TempDir) {
             None,
         ));
     state.core.install_live_sessions(ngterm_core::LiveInstall {
-        host: Arc::new(ngterm_host::fakes::FakeSessionHost::new()),
+        host,
         endpoint: ngterm_proto::ControlLiveEndpoint {
             peer: None,
             attach_bridge: None,
