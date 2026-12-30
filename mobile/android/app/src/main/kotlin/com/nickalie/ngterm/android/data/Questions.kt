@@ -73,25 +73,28 @@ class Questions(
         val shown: OpenQuestion? = null,
         val answers: Map<String, Standing> = emptyMap(),
     ) {
-        fun standing(id: String) = answers[id] ?: Standing()
-
-        fun stands(
+        fun answered(
             id: String,
-            standing: Standing,
-        ) = copy(answers = answers + (id to standing))
+            change: Standing.() -> Standing,
+        ) = copy(answers = answers + (id to (answers[id] ?: Standing()).change()))
     }
 
     private val desk = MutableStateFlow(Desk())
 
     /** The question on screen, if any. */
     val open: StateFlow<OpenQuestion?> =
-        combine(desk, connections.trees) { desk, trees ->
-            desk.shown?.let {
-                val (answering, unconfirmed) = desk.standing(it.id)
-                val over = answering.takesAnswer && gone(it, trees)
-                it.copy(answering = if (over) Answering.Over else answering, unconfirmed = unconfirmed)
-            }
-        }.stateIn(scope, SharingStarted.Eagerly, null)
+        combine(desk, connections.trees, ::current).stateIn(scope, SharingStarted.Eagerly, null)
+
+    // the one place that says where a question stands; the end of its time shows with the sheet's own countdown
+    private fun current(
+        desk: Desk,
+        trees: Map<String, List<RemoteSession>>,
+    ): OpenQuestion? {
+        val shown = desk.shown ?: return null
+        val (answering, unconfirmed) = desk.answers[shown.id] ?: Standing()
+        val over = answering.takesAnswer && (gone(shown, trees) || shown.held.expiresMs?.let { now() >= it } == true)
+        return shown.copy(answering = if (over) Answering.Over else answering, unconfirmed = unconfirmed)
+    }
 
     // a machine that is out of reach says nothing about its questions
     private fun gone(
@@ -116,15 +119,18 @@ class Questions(
         desk.update { it.copy(shown = null) }
     }
 
-    /** Whether the time of [question] is up. */
-    fun expired(question: OpenQuestion): Boolean = question.held.expiresMs?.let { now() >= it } == true
-
     /** Sends [reply] as the open question's answer. */
     fun answer(reply: AskReply) {
-        val question = open.value?.takeIf { it.answering.takesAnswer } ?: return
-        val next = if (expired(question)) Answering.Over else Answering.Sending
-        desk.update { it.stands(question.id, it.standing(question.id).copy(answering = next)) }
-        if (next == Answering.Sending) scope.launch { answered(question.id, send(question, reply)) }
+        // from the facts and not from [open], which follows them: two taps in a row send one answer
+        val question = current(desk.value, connections.trees.value)?.takeIf { it.answering.takesAnswer } ?: return
+        desk.update { it.answered(question.id) { copy(answering = Answering.Sending) } }
+        scope.launch {
+            val outcome = send(question, reply)
+            desk.update { desk ->
+                val shown = desk.shown?.takeUnless { outcome == QuestionOutcome.Accepted && it.id == question.id }
+                desk.copy(shown = shown).answered(question.id) { after(outcome) }
+            }
+        }
     }
 
     private suspend fun send(
@@ -137,27 +143,11 @@ class Questions(
             QuestionOutcome.Failed(error.reason())
         }
 
-    private fun answered(
-        id: String,
-        outcome: QuestionOutcome,
-    ) = desk.update { desk ->
-        val sent = desk.standing(id)
+    private fun Standing.after(outcome: QuestionOutcome): Standing =
         when (outcome) {
-            QuestionOutcome.Accepted -> {
-                desk.stands(id, Standing(Answering.Accepted)).copy(shown = desk.shown?.takeIf { it.id != id })
-            }
-
-            QuestionOutcome.Ended -> {
-                desk.stands(id, sent.copy(answering = Answering.Over))
-            }
-
-            QuestionOutcome.Unanswered -> {
-                desk.stands(id, Standing(Answering.Unsent(null), unconfirmed = true))
-            }
-
-            is QuestionOutcome.Failed -> {
-                desk.stands(id, sent.copy(answering = Answering.Unsent(outcome.reason)))
-            }
+            QuestionOutcome.Accepted -> Standing(Answering.Accepted)
+            QuestionOutcome.Ended -> copy(answering = Answering.Over)
+            QuestionOutcome.Unanswered -> Standing(Answering.Unsent(null), unconfirmed = true)
+            is QuestionOutcome.Failed -> copy(answering = Answering.Unsent(outcome.reason))
         }
-    }
 }
