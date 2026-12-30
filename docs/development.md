@@ -1517,6 +1517,11 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   client (the `NGTERM_LIVE_*` variables), which the remote path and a terminal outside the app run;
   `ngtermctl clipboard set` writes through `ngterm-session print`. `ngterm-session --help` lists the rest (`list`,
   `kill`, `screen`, `type`, `version`).
+- A live session keeps its last 10,000 lines of history, or 50 MB of them when that is less (`SCROLLBACK_LIMITS` in
+  `crates/ngterm-session/src/server/pane.rs`), so an attach, a relaunch and an update bring that much back. The number
+  of lines is zmx's. The 50 MB, Ghostty's default, bound the time and the size of a snapshot when each cell has a style
+  of its own. The server prunes in blocks, so some hundred lines can be missing. `scrollback-limit` does not reach the
+  server: it limits only what the app's pane shows, which can be more than 10,000 lines until the next attach.
 - A snapshot under a full-screen program holds the screen of the shell too, with its scrollback, so the end of the
   program shows it on each client. The server writes that screen first, in synchronized output (DECSET 2026). A terminal
   that knows this mode paints only the program. The pane ends such a hold after one second, or when its grid changes.

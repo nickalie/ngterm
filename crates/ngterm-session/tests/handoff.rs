@@ -391,6 +391,32 @@ fn a_handoff_keeps_the_shell_its_screen_and_its_scrollback() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_handoff_keeps_thousands_of_lines_of_scrollback() -> TestResult {
+    const LINES: u32 = 6000;
+    let namespace = Namespace::new()?;
+    let options = StartOptions::new(exe());
+    let mut before = Client::attach(&namespace, &options, "long", Some(shell()))?;
+    namespace.type_line("long", &numbered(LINES))?;
+    before.expect("line6000")?;
+    namespace.wait_screen("long", "line6000")?;
+
+    assert_eq!(namespace.hand_over(Path::new(exe()), build_id::built())?, Ok(()));
+
+    before.closed()?;
+    let screen = namespace.screen("long")? + "\n";
+    let missing = (1..=LINES).find(|line| !screen.contains(&format!("line{line}\n")));
+    assert_eq!(missing, None, "the first line that did not cross");
+    let mut again = Client::attach(&namespace, &options, "long", None)?;
+    again.expect("line6000")?;
+    let sent = String::from_utf8_lossy(&again.text).into_owned();
+    assert!(
+        sent.contains("line1\r\n"),
+        "the first line did not reach the new client"
+    );
+    Ok(())
+}
+
 /// A server run in this process on `namespace`, once it listens. It stops with its last session.
 fn serve_here(namespace: &Namespace, config: ServerConfig) -> TestResult<JoinHandle<std::io::Result<StopReason>>> {
     let directory = namespace.endpoint.directory().to_path_buf();

@@ -58,8 +58,8 @@ use ngterm_pty::{Child, Master};
 
 use super::{
     Condvar, DELEGATION_WAIT, ExitStatus, HELPER_IDLE, KILL_GRACE, KITTY_STORAGE_LIMIT, KITTY_WAIT, Lead, NEXT_PANE,
-    Outlet, Pane, Parts, Replies, SNAPSHOT_WAIT, assemble, configure, server_terminal, snapshot, start_actor,
-    start_helper, vt_error,
+    Outlet, Pane, Parts, Replies, SCROLLBACK_LIMITS, SNAPSHOT_WAIT, assemble, configure, server_terminal, snapshot,
+    start_actor, start_helper, vt_error,
 };
 use crate::protocol::GridSize;
 use crate::server::clients::{Clients, DEFAULT_QUEUE_LIMIT, ResyncBudget};
@@ -440,7 +440,10 @@ fn imported_terminal(
                 compress_history: false,
                 kitty_image_storage_limit: Some(KITTY_STORAGE_LIMIT),
             };
-            let mut terminal = vt::Terminal::decode_snapshot(vt, options).map_err(vt_error)?;
+            let mut terminal = vt::Terminal::restore_snapshot(vt.to_vec(), options).map_err(vt_error)?;
+            // the snapshot brings its server's limits, and the decode skips each page of the history above them
+            terminal.set_scrollback_limits(SCROLLBACK_LIMITS).map_err(vt_error)?;
+            while terminal.restore_history_page().map_err(vt_error)?.is_some() {}
             if (terminal.cols(), terminal.rows()) != (size.cols, size.rows) {
                 terminal.resize(size.cols, size.rows, 0, 0).map_err(vt_error)?;
             }
@@ -1022,11 +1025,69 @@ mod tests {
         format!("{lines}ready\r\n{editor}").into_bytes()
     }
 
+    /// The terminal the replacement server makes of `bytes`, a cut of a session of `size` in the encoding `vt`.
+    fn imported(vt: VtEncoding, bytes: &[u8], size: GridSize) -> vt::Terminal {
+        let (core, _creator) = super::super::tests::core(crate::protocol::ReplyMetadata::default());
+        let mut state = core.lock();
+        let manifest = PaneState {
+            clipboard_alias_key: None,
+            name: "recorded".to_owned(),
+            pid: 0,
+            created_at: 0,
+            tracked_env: Vec::new(),
+            term: None,
+            size,
+            offset: 0,
+            revision: 0,
+            vt,
+            vt_len: bytes.len() as u64,
+            replies_len: 0,
+        };
+        imported_terminal(
+            &manifest,
+            bytes,
+            size,
+            Limits::default(),
+            &core.outlet,
+            &mut state.replies,
+        )
+        .unwrap_or_else(|error| panic!("{vt:?}: {error}"))
+    }
+
+    /// A server up to v0.2.19 set no limit, so its terminals have the library's own of 10,000 bytes. Their history
+    /// crosses whole, rows with many styles too, and the new server keeps as much as for a session of its own.
+    #[test]
+    fn a_session_of_a_server_with_a_short_history_crosses_whole_and_keeps_a_long_one() {
+        let size = GridSize { cols: 120, rows: 30 };
+        let mut old = vt::Terminal::new(size.cols, size.rows).unwrap();
+        old.set_continuation_limit(snapshot::CONTINUATION_LIMIT).unwrap();
+        for row in 0..2000_u32 {
+            for column in 0..size.cols {
+                old.vt_write(format!("\x1b[38;2;{};{};{column}mx", row / 256, row % 256).as_bytes());
+            }
+            old.vt_write(b"\r\n");
+        }
+        let cuts = [
+            (VtEncoding::Binary, old.encode_snapshot().unwrap()),
+            (
+                VtEncoding::Formatter,
+                snapshot::capture(&mut old, snapshot::Kind::Attach).unwrap(),
+            ),
+        ];
+        for (encoding, bytes) in cuts {
+            let mut taken = imported(encoding, &bytes, size);
+            assert_eq!(taken.total_rows(), old.total_rows(), "{encoding:?}: rows that crossed");
+            for line in 1..=6000 {
+                taken.vt_write(format!("line{line}\r\n").as_bytes());
+            }
+            assert!(taken.total_rows() > 6000, "{encoding:?}: {} rows", taken.total_rows());
+        }
+    }
+
     /// Each other pin this build says it reads has a snapshot that a server of that pin wrote, and it comes back as
     /// the same output does here: both screens, the scrollback, the modes, the cursors and the image.
     #[test]
     fn the_snapshot_of_each_pin_this_build_reads_comes_back_whole() {
-        use crate::protocol::ReplyMetadata;
         use crate::server::handoff::READS;
         let size = GridSize { cols: 120, rows: 30 };
         for pin in READS.into_iter().filter(|pin| *pin != vt::PIN) {
@@ -1036,35 +1097,8 @@ mod tests {
                 pin.replace(' ', "-")
             );
             let bytes = std::fs::read(&file).unwrap_or_else(|error| panic!("{file}: {error}"));
-            let import = |vt: VtEncoding, bytes: &[u8]| {
-                let (core, _creator) = super::super::tests::core(ReplyMetadata::default());
-                let mut state = core.lock();
-                let manifest = PaneState {
-                    clipboard_alias_key: None,
-                    name: "recorded".to_owned(),
-                    pid: 0,
-                    created_at: 0,
-                    tracked_env: Vec::new(),
-                    term: None,
-                    size,
-                    offset: 0,
-                    revision: 0,
-                    vt,
-                    vt_len: bytes.len() as u64,
-                    replies_len: 0,
-                };
-                imported_terminal(
-                    &manifest,
-                    bytes,
-                    size,
-                    Limits::default(),
-                    &core.outlet,
-                    &mut state.replies,
-                )
-                .unwrap_or_else(|error| panic!("{pin}: {error}"))
-            };
-            let mut taken = import(VtEncoding::Binary, &bytes);
-            let mut fresh = import(VtEncoding::Formatter, &recorded_output());
+            let mut taken = imported(VtEncoding::Binary, &bytes, size);
+            let mut fresh = imported(VtEncoding::Formatter, &recorded_output(), size);
             assert!(taken.alternate_screen(), "{pin}");
             for leave in ["", "typed\x1b[<u\x1b[r\x1b[?1049l", "next\r\n"] {
                 for terminal in [&mut taken, &mut fresh] {

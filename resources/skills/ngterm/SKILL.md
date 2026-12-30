@@ -184,6 +184,7 @@ background session that id can be another session's (see "Am I inside ngterm?").
   zsh, fish, bash or PowerShell as the login shell, or as the absolute path in the ghostty `command` ngterm loads
   (ghostty.conf, an inherited global config, or their includes), which then replaces the login shell in
   Live panes. The scratch runs in a daemon of its own and comes back hidden; overlay and quick terminals stay temporary.
+  A reattached pane shows about the last 10,000 lines of its history.
 
 Upgrading: a release build updates itself (Help ▸ Check for Updates…, the title bar's Install Update, or
 `ngtermctl update check`) and restarts once the update is installed; with Live sessions already active, local
