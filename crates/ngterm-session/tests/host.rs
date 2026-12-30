@@ -393,14 +393,12 @@ fn job_table() -> Vec<ProcessEntry> {
         started: 1,
         group: 10,
         foreground: 11,
-        session: 10,
     };
     let job = ProcessRecord {
         pid: 11,
         started: 2,
         group: 11,
         foreground: 11,
-        session: 10,
     };
     vec![
         ProcessEntry {

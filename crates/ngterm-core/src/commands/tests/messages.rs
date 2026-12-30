@@ -681,7 +681,6 @@ fn restart_discards_old_mail_after_shutdown_immediately_before_replacement() {
             started: 1,
             group: 101,
             foreground: 101,
-            session: 100,
         }],
     );
     send(&mut live.fixture, vec![address(session, pane)]);

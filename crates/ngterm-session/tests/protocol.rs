@@ -1105,7 +1105,6 @@ fn the_api_replies_are_the_session_hosts_types_field_for_field() {
         started: 123_456,
         group: 7,
         foreground: 7,
-        session: 0,
     };
     let process = JobProcess::from(record);
     assert_eq!(

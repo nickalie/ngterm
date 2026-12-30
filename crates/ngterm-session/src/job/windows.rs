@@ -74,7 +74,6 @@ fn entry(process: Snapshotted) -> Option<ProcessEntry> {
             started,
             group: pid,
             foreground: 0,
-            session: 0,
         },
         parent: parent(&handle)?,
         activity: Activity::Running,
