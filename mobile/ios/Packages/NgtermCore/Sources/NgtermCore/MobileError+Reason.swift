@@ -1,7 +1,8 @@
 import NgtermCoreBindings
 
 extension MobileError {
-    /// The words for the failure, as the core gives them: what the app shows under a machine or over a listing.
+    /// The words for the failure, as the core gives them and with no id of the app's: what it shows under a machine or
+    /// over a listing.
     public var reason: String {
         switch self {
         case .Unreachable(let reason), .Remote(let reason):
@@ -13,11 +14,11 @@ extension MobileError {
         case .Stopped:
             "the core has stopped"
 
-        case .NotConnected(let machineId):
-            "\(machineId) is not connected"
+        case .NotConnected:
+            "the machine is not connected"
 
-        case .NotListed(let sessionId):
-            "\(sessionId) is not in the machine's last listing"
+        case .NotListed:
+            "the session is not in the machine's last listing"
         }
     }
 }

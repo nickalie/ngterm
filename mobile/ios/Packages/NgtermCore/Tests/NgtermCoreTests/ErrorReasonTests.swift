@@ -11,8 +11,8 @@ internal struct ErrorReasonTests {
             (MobileError.Remote(reason: "no session s1"), "no session s1"),
             (MobileError.Cancelled, "the call was cancelled"),
             (MobileError.Stopped, "the core has stopped"),
-            (MobileError.NotConnected(machineId: "m1"), "m1 is not connected"),
-            (MobileError.NotListed(sessionId: "s1"), "s1 is not in the machine's last listing"),
+            (MobileError.NotConnected(machineId: "m1"), "the machine is not connected"),
+            (MobileError.NotListed(sessionId: "s1"), "the session is not in the machine's last listing"),
         ]
     )
     internal func callFailure(error: MobileError, reason: String) {
