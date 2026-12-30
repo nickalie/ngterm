@@ -27,6 +27,9 @@ bool ngterm_reduce_transparency(void) {
 bool ngterm_reduce_motion(void) {
   return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
+bool ngterm_full_keyboard_access(void) {
+  return NSApplication.sharedApplication.fullKeyboardAccessEnabled;
+}
 // whether the main display sleeps, whether the login session is locked, and the
 // seconds since the last input (negative when unknown)
 void ngterm_activity(bool *asleep, bool *locked, double *idle) {
