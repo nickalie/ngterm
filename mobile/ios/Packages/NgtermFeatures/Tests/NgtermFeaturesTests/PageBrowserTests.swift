@@ -173,7 +173,7 @@ internal struct PageBrowserTests {
         #expect(!reads("pageResource").contains(blocked))
     }
 
-    @Test("the cookie of a page's forward is in its store before the page loads")
+    @Test("a page's store holds the cookie of its forward, for that host and out of the scripts' sight")
     internal func cookie() async throws {
         let cookie = PageCookie(host: "127.0.0.1", name: "ngterm-page", value: "secret")
         let browser = await loaded("<title>Guide</title>", fakePageSetup(cookie: cookie))
