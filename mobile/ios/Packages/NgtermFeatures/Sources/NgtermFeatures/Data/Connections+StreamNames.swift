@@ -3,13 +3,21 @@ import NgtermCore
 // The names the attached sessions' streams say, laid over each machine's last listing: a rename on a machine shows at
 // once, though the machine is listed only now and then.
 extension Connections {
-    // a stream's word on its session's name (a blank one says nothing); it reaches the listing once the session is
-    // attached, as one may land before its attach is recorded
+    // a stream's word on its session's name; it reaches the listing once the session is attached, as one may land before
+    // its attach is recorded. A blank one is a session with no name of its own: its listing's name stands, and a machine
+    // that took a name back is listed afresh, as the last listing may still have it
     internal func named(_ machineId: String, _ sessionId: String, _ name: String) {
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return
+        let key = SessionKey(machineId: machineId, sessionId: sessionId)
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard streamNames.removeValue(forKey: key) != nil else {
+                return
+            }
+            Task {
+                await listSessions(machineId: machineId)
+            }
+        } else {
+            streamNames[key] = name
         }
-        streamNames[SessionKey(machineId: machineId, sessionId: sessionId)] = name
         if attached[machineId]?.contains(sessionId) == true {
             renamed(machineId)
         }

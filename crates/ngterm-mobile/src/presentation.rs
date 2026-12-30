@@ -21,7 +21,7 @@
 //!     chat follows its own channel meanwhile; and the opt-in `overlay.none`, so an origin hands program overlays to a
 //!     desktop beside the phone rather than to it;
 //!   - toward agterm alone the hello lists `name`, as agterm sends the name of a session only to a viewer that lists it.
-//!     It sends the manual name, so a session that has none keeps the listed one;
+//!     It sends the manual name, empty for none: the app then shows the listed one;
 //!   - an ask for an attached session is always accepted (the app shows it as a dialog when the session is on screen,
 //!     otherwise as a notification) and its answer echoes the request's `owner`, kept here;
 //!   - the hello lists the progress kinds: each pane's progress is a [`MobileEvent::PaneProgress`], cleared by the origin,
@@ -79,8 +79,9 @@ use ngterm_core::model::{RemoteConnection, StatusKeystroke};
 use ngterm_core::pane_env::uuid_string;
 use ngterm_core::remote::client::{ClientEffect, PAGES_UNSUPPORTED, PresentationClient};
 use ngterm_core::remote::frames::{
-    Body, MAX_FRAME_BYTES, PresentationAgent, PresentationAppearance, PresentationAskAnswer, PresentationOverlayChange,
-    PresentationPageChange, PresentationPane, PresentationPickAnswer, PresentationProgress, PresentationRespawns,
+    Body, MAX_FRAME_BYTES, PresentationAgent, PresentationAppearance, PresentationAskAnswer, PresentationName,
+    PresentationOverlayChange, PresentationPageChange, PresentationPane, PresentationPickAnswer, PresentationProgress,
+    PresentationRespawns,
 };
 use ngterm_core::remote::hub::ENDED_KIND;
 use ngterm_core::remote::origin::OriginForm;
@@ -746,17 +747,13 @@ impl<C> Attached<C> {
                 session_id,
                 context,
             },
-            ClientEffect::Name(name) => MobileEvent::SessionName {
-                machine_id,
-                session_id,
-                name,
-            },
-            ClientEffect::OriginName(name) if name.name.is_empty() => return,
-            ClientEffect::OriginName(name) => MobileEvent::SessionName {
-                machine_id,
-                session_id,
-                name: name.name,
-            },
+            ClientEffect::Name(name) | ClientEffect::OriginName(PresentationName { name, .. }) => {
+                MobileEvent::SessionName {
+                    machine_id,
+                    session_id,
+                    name,
+                }
+            }
             ClientEffect::Layout(layout) => MobileEvent::SessionLayout {
                 machine_id,
                 session_id,

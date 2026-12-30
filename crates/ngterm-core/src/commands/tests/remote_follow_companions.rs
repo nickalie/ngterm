@@ -913,7 +913,12 @@ const JOINED: &str = "0A0B0C0D-0000-0000-0000-0000000000D1";
 const PAGE: &str = "0A0B0C0D-0000-0000-0000-0000000000E1";
 
 /// A row of the viewer's origin, session `origin_session`, added under `parent` (or top-level) with `content`.
-fn origin_row(viewer: &mut Viewer, origin_session: &str, parent: Option<Uuid>, content: SessionContent) -> Uuid {
+pub(super) fn origin_row(
+    viewer: &mut Viewer,
+    origin_session: &str,
+    parent: Option<Uuid>,
+    content: SessionContent,
+) -> Uuid {
     let workspace = viewer.fixture.workspace;
     let mut binding = viewer.session().remote_presentation().unwrap().binding.clone();
     binding.remote_session_id = origin_session.to_owned();

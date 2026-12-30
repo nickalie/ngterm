@@ -181,10 +181,11 @@ fn typing_reaches_an_agterm_session_once_the_phone_takes_control_from_its_window
     assert_eq!(name, agterm::SESSION);
 
     type_into_agterm_after_taking_control(&mut phone, session);
-    assert_eq!(phone.seen.names, [], "agterm has no manual name for the session");
     mac.name(session, "named on the Mac");
-    phone.wait("the name from agterm", |seen| {
-        seen.names == [(session.clone(), "named on the Mac".to_owned())]
+    mac.name(session, "");
+    phone.wait("no name, the name from agterm, and its removal", |seen| {
+        let names: Vec<_> = seen.names.iter().map(|(_, name)| name.as_str()).collect();
+        names == ["", "named on the Mac", ""] && seen.names.iter().all(|(named, _)| named == session)
     });
 
     let claims: Vec<bool> = mac

@@ -34,8 +34,7 @@ internal struct ConnectionsNamesTests {
         core.emit(.sessionName(machineId: "m1", sessionId: "s1", name: "Session Labels"))
         await settled()
         #expect(names() == ["Session Labels", "docs"])
-        // a blank name says nothing, and a session not attached here keeps its listing's
-        core.emit(.sessionName(machineId: "m1", sessionId: "s1", name: " "))
+        // a session not attached here keeps its listing's
         core.emit(.sessionName(machineId: "m1", sessionId: "s2", name: "Docs Site"))
         await settled()
         #expect(names() == ["Session Labels", "docs"])
@@ -54,5 +53,28 @@ internal struct ConnectionsNamesTests {
         // an attach again starts from the listing's name, until its own stream says one
         try await connections.attach(machineId: "m1", sessionId: "s1")
         #expect(names() == ["ngterm", "docs"])
+    }
+
+    @Test("a name taken back on the machine gives way to the one it lists now")
+    internal func nameTakenBack() async throws {
+        let names = { connections.trees["m1"]?.map(\.name) }
+        let listings = { core.calls.count { $0.method == "listSessions" } }
+        core.sessions["m1"] = [fakeSession(id: "s1", name: "Fix Linux")]
+        await connections.connect(machine).value
+        await settled()
+        try await connections.attach(machineId: "m1", sessionId: "s1")
+        let before = listings()
+        // the stream of a session with no name of its own: the listing's stands
+        core.emit(.sessionName(machineId: "m1", sessionId: "s1", name: ""))
+        await settled()
+        #expect(names() == ["Fix Linux"])
+        #expect(listings() == before)
+        core.emit(.sessionName(machineId: "m1", sessionId: "s1", name: "Session Labels"))
+        await settled()
+        #expect(names() == ["Session Labels"])
+        // cleared there: neither the stream's name nor the one of the listing read before stays
+        core.sessions["m1"] = [fakeSession(id: "s1", name: "ngterm")]
+        core.emit(.sessionName(machineId: "m1", sessionId: "s1", name: ""))
+        await Wait.until { names() == ["ngterm"] }
     }
 }

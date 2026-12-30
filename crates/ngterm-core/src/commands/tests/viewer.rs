@@ -14,12 +14,13 @@ use ngterm_proto::{Args, Command, ControlAskOutcome, ControlAskResult, EventKind
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::remote_follow_companions::origin_row;
 use super::ssh_calls::SshCalls;
 use super::{Fixture, args, failure, wire};
 use crate::Core;
 use crate::live::daemon_name;
-use crate::model::StatusPane;
 use crate::model::progress::{PaneProgress, ProgressState};
+use crate::model::{SessionContent, StatusPane};
 use crate::polls::{self, Polls, Ticks};
 use crate::remote::reconnect::RemoteLinkNotice;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
@@ -777,26 +778,43 @@ fn an_agterm_session_attaches_through_its_own_zmx_and_mirrors_its_stream() {
 /// under it.
 #[test]
 fn an_agterm_groups_note_names_later_page_companions_only_once_its_stream_lacks_the_companions_kind() {
-    const PAGES: &str = "page companions opened there later";
-    const RENAMES: &str = "renames made there";
-    let note = |viewer: &Viewer| {
-        let parts = viewer.fixture.core.titlebar_parts(viewer.fixture.window);
-        crate::titlebar::compose(&parts, crate::persist::settings::ToolbarMode::Normal)
-            .peer_note
-            .unwrap()
-    };
-    let named = |viewer: &Viewer| [PAGES, RENAMES].map(|phrase| note(viewer).contains(phrase));
     for (kinds, lacks) in [
         (&["status"][..], [true, true]),
         (&["status", "companions"][..], [false, true]),
         (&["status", "companions", "name"][..], [false, false]),
     ] {
         let mut viewer = viewer_answered("agterm-note.example", false, |_| {}, agterm_tree_answer);
-        assert_eq!(named(&viewer), [false; 2], "no hello read yet: {}", note(&viewer));
+        assert_eq!(noted_as_missing(&viewer), [false; 2], "no hello read yet");
         viewer.connect_listing(kinds, &json!({}));
-        assert_eq!(named(&viewer), lacks, "{kinds:?}: {}", note(&viewer));
+        assert_eq!(noted_as_missing(&viewer), lacks, "{kinds:?}");
         select_page_companion_of(&mut viewer);
-        assert_eq!(named(&viewer), lacks, "{kinds:?}, page companion: {}", note(&viewer));
+        assert_eq!(noted_as_missing(&viewer), lacks, "{kinds:?}, page companion");
+    }
+}
+
+/// Whether the title bar's note names the later page companions, and the renames.
+fn noted_as_missing(viewer: &Viewer) -> [bool; 2] {
+    let parts = viewer.fixture.core.titlebar_parts(viewer.fixture.window);
+    let note = crate::titlebar::compose(&parts, crate::persist::settings::ToolbarMode::Normal)
+        .peer_note
+        .unwrap();
+    ["page companions opened there later", "renames made there"].map(|phrase| note.contains(phrase))
+}
+
+/// The stream of a page root asks for no names, so a terminal companion's own stream tells that its renames are missing.
+#[test]
+fn a_terminal_companion_of_an_agterm_page_names_the_renames_its_own_stream_lacks() {
+    for (kinds, lacks) in [
+        (&["status", "companions"][..], [false, true]),
+        (&["status", "companions", "name"][..], [false, false]),
+    ] {
+        let mut viewer = viewer_answered("agterm-page.example", false, |_| {}, agterm_tree_answer);
+        let page = origin_row(&mut viewer, "page", None, SessionContent::Page);
+        viewer.connect_listing(&["companions"], &json!({}));
+        let row = origin_row(&mut viewer, "terminal", Some(page), SessionContent::Terminal);
+        viewer.connect_listing(kinds, &json!({}));
+        viewer.fixture.store_mut().unwrap().select_session(Some(row));
+        assert_eq!(noted_as_missing(&viewer), lacks, "{kinds:?}");
     }
 }
 
