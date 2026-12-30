@@ -432,7 +432,7 @@ def _catalog_fields(session) -> dict:
     return {
         "id": session["id"],
         "name": session["name"],
-        "customName": session.get("customName", session["name"]),
+        "customName": manual_name(session),
         "cwd": session["cwd"],
         **split,
         "lifecycle": "live",
@@ -482,7 +482,7 @@ def _rename_operation(machine: Machine, state, words: list[str]) -> int:
     receipt = {"opID": flags["--op-id"], "epoch": flags.get("--epoch", "")}
     if receipt["epoch"] != state["epoch"]:
         return _reply({"id": session["id"], "receipt": {**receipt, "outcome": "fenced"}})
-    _name(session, operands[0])
+    name_session(session, operands[0])
     state["catalogRev"] = state.get("catalogRev", 0) + 1
     delta = {"kind": "session.changed", "epoch": state["epoch"], "rev": state["catalogRev"],
              "session": _catalog_fields(session)}
@@ -621,11 +621,16 @@ class PresentationOut:
                 self.done.set()
 
 
-def _name(session, name: str) -> None:
-    """The manual name of a session, whose automatic one shows again once it is cleared."""
+def manual_name(session) -> str:
+    """The name that a person gave the session, `""` for none, as the two streams send it."""
+    return session.get("customName", "")
+
+
+def name_session(session, name: str) -> None:
+    """Gives the session a manual name. A blank one clears it, and the automatic name shows again."""
     automatic = session.setdefault("automaticName", session["name"])
     session["customName"] = name.strip()
-    session["name"] = session["customName"] or automatic
+    session["name"] = manual_name(session) or automatic
 
 
 def _rename(machine: Machine, session_id: str, rename: dict) -> dict:
@@ -634,9 +639,9 @@ def _rename(machine: Machine, session_id: str, rename: dict) -> dict:
     session = next((s for s in state["sessions"] if s["id"] == session_id), None)
     if session is None:
         return {"id": rename["id"], "error": "the session is closing on its origin"}
-    _name(session, rename["name"])
+    name_session(session, rename["name"])
     machine.save(state)
-    return {"id": rename["id"], "name": session["customName"]}
+    return {"id": rename["id"], "name": manual_name(session)}
 
 
 def present(machine: Machine, state, session_id: str) -> int:
@@ -682,7 +687,7 @@ def present(machine: Machine, state, session_id: str) -> int:
                 snapshot = dict(current.get("snapshot", {}))
                 snapshot.setdefault("layout", _layout(current))
                 if "name" in kinds:
-                    snapshot.setdefault("name", current.get("customName", ""))
+                    snapshot.setdefault("name", manual_name(current))
                 send("snapshot", snapshot=snapshot)
                 greeted.set()
             elif kind == "ping":
@@ -698,7 +703,7 @@ def present(machine: Machine, state, session_id: str) -> int:
                 send("rename.result", rename=refused)
             elif kind == "rename" and "name" in kinds and not machine.state().get("mute"):
                 named = next((s for s in machine.state()["sessions"] if s["id"] == session_id), {})
-                before = named.get("customName", "")
+                before = manual_name(named)
                 result = _rename(machine, session_id, frame["rename"])
                 # the store publishes a changed name before the answer goes out
                 if result.get("name", before) != before:
