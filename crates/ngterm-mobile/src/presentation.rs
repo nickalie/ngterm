@@ -498,6 +498,11 @@ impl<C: Connection> Presentations<C> {
         }
     }
 
+    /// The phone that the app said it runs on.
+    pub(crate) fn device(&self) -> Option<PhoneDevice> {
+        self.device
+    }
+
     /// Whether the app shows pages: the hello of each stream opened from now on says so.
     pub(crate) fn show_pages(&mut self, shows: bool) {
         self.shows_pages = shows;
