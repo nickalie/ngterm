@@ -10,7 +10,7 @@ import shutil
 import signal
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -20,7 +20,7 @@ from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.nodejs import node_program
 from agterm_conformance.plugin import Ctl
 from agterm_conformance.remote_origin import headless_program, launch_headless, relaunch_headless
-from agterm_conformance.wait import wait_until
+from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = [
     pytest.mark.since("0.40.0"),
@@ -31,7 +31,7 @@ pytestmark = [
 
 # as the shell integration runs `codex`
 COMMANDS = {"claude": "claude", "codex": "codex --no-daemon", "pi": "pi"}
-SCRIPTS = ("claude", "codex", "pi.mjs", "typed")
+SCRIPTS = ("claude", "codex", "pi.mjs", "typed", "remote")
 HOOKS = Path(__file__).resolve().parents[3] / "resources" / "agent-status"
 # Past `abnormal-command-exit-runtime` (250 ms): a pane whose shell fails before that stays open with a message.
 OUTLIVE_ABNORMAL_EXIT = 0.3
@@ -116,6 +116,20 @@ echo "typed ${{1:--}} $$ $NGTERM_SESSION_ID $NGTERM_PANE" >>{running}
 while read -r line; do
   [ "$line" != quit ] || exit 0
 done
+"""
+
+# As ssh to a host whose shell has an integration: the pane gets the marks of the shell on the terminal behind it.
+REMOTE = """
+import os, pty, sys
+shell, integration = sys.argv[1], os.environ["GHOSTTY_RESOURCES_DIR"] + "/shell-integration"
+with open({running!r}, "a") as running:
+    print("remote -", os.getpid(), os.environ["NGTERM_SESSION_ID"], os.environ["NGTERM_PANE"], file=running)
+if shell == "bash":
+    os.environ.update(ENV=integration + "/bash/ghostty.bash", GHOSTTY_BASH_INJECT="1")
+    shell = "bash --posix"
+else:
+    os.environ["ZDOTDIR"] = integration + "/zsh"
+pty.spawn(["sh", "-c", "stty rows 24 cols 80; exec " + shell])
 """
 
 # The handlers of the real extension run as Pi runs them. Pi writes a session file at the first message, and starts an
@@ -343,6 +357,16 @@ class Machine:
         line = f"{shlex.quote(str(script))}{rest}\n"
         assert_ok(self.ctl.request("session.type", sid, text=line, pane=pane))
         wait_until(lambda: len(_lines(running)) > count, timeout=15)
+
+    def type_remote(self, sid, shell):
+        """Types the program of `REMOTE` in the shell of the session, and waits for the prompt of the `shell` in it."""
+        running, script = self.directory / "running", self.directory / "agents" / "remote"
+        script.write_text(REMOTE.format(running=str(running)))
+        count = len(_lines(running))
+        line = shlex.join([sys.executable, str(script), shell])
+        assert_ok(self.ctl.request("session.type", sid, text=f"{line}\n"))
+        wait_until(lambda: len(_lines(running)) > count, timeout=15)
+        self.at_shell(sid)
 
     def saves_typed(self, *sids):
         """Waits until an autosave wrote the typed programs of the sessions."""
@@ -1189,3 +1213,73 @@ def test_a_typed_program_that_ended_long_before_the_hangup_of_its_shell_stays_en
         machine.at_shell(ended)
         wait_until(lambda: machine.running(before), timeout=30)
         assert machine.running(before) == [(busy, "left", "typed", "-")]
+
+
+@pytest.fixture(params=["zsh", "bash"])
+def marking_machine(request, adapter, launch, tmp_path):
+    """The shell reports each command line. No autosave comes between the end of a program and the hangup."""
+    if request.param == "bash" and sys.platform == "darwin":
+        pytest.skip("Ghostty has no integration for the bash 3.2 of macOS")
+    with shell_machine("rerun", adapter, launch, tmp_path, request.param, autosave_seconds=20) as machine:
+        machine.pane_shell = request.param
+        yield machine
+
+
+@pytest.mark.covers("session.restore")
+def test_a_typed_program_that_ended_before_one_more_command_and_a_hangup_stays_ended(marking_machine):
+    machine = marking_machine
+    ended, ended_pid = machine.shell()
+    busy, busy_pid = machine.shell()
+    for sid in (ended, busy):
+        machine.show(sid)
+        machine.type_program(sid)
+    machine.saves_typed(ended, busy)
+    machine.show(ended)
+    assert_ok(machine.ctl.request("session.type", ended, text="quit\n"))
+    machine.at_shell(ended)
+    # past the limit within which the end counts as the shutdown
+    time.sleep(6)
+    assert machine.saved()[ended.upper()].get("foregroundCommand"), "an autosave came first"
+    machine.end([ended_pid, busy_pid], signal.SIGHUP)
+    wait_until(lambda: machine.rows().isdisjoint((ended, busy)), timeout=4)
+    before = machine.reboot(signal.SIGTERM, server_last=True)
+    assert {ended, busy} <= machine.rows()
+    for sid in (ended, busy):
+        machine.show(sid)
+    machine.at_shell(ended)
+    wait_until(lambda: machine.running(before), timeout=30)
+    assert machine.running(before) == [(busy, "left", "typed", "-")]
+
+
+@pytest.mark.covers("session.restore")
+def test_the_commands_of_a_shell_in_a_program_do_not_end_that_program(marking_machine):
+    """The autosave sees one program while the shell in it waits at its prompt, and one while that shell runs a command.
+    That command ends before the hangup, with no command after it."""
+    machine = marking_machine
+    waiting, waiting_pid = machine.shell()
+    working, working_pid = machine.shell()
+    for sid in (waiting, working):
+        machine.show(sid)
+        machine.type_remote(sid, machine.pane_shell)
+    machine.type_program(working)
+    # its save proves an autosave after the start of the command
+    witness, _ = machine.shell()
+    machine.type_program(witness)
+    machine.saves_typed(waiting, working, witness)
+    machine.show(working)
+    assert_ok(machine.ctl.request("session.type", working, text="quit\n"))
+    machine.show(waiting)
+    for _ in range(2):
+        machine.at_shell(waiting)
+    # past the limit within which the end counts as the shutdown
+    time.sleep(6)
+    machine.end([waiting_pid, working_pid], signal.SIGHUP)
+    wait_until(lambda: machine.rows().isdisjoint((waiting, working)), timeout=4)
+    before = machine.reboot(signal.SIGTERM, server_last=True)
+    for sid in (waiting, working, witness):
+        machine.show(sid)
+    # the comparison names a program that did not come back
+    with suppress(WaitTimeout):
+        wait_until(lambda: len(machine.running(before)) >= 3, timeout=30)
+    expected = [(waiting, "left", "remote", "-"), (working, "left", "remote", "-"), (witness, "left", "typed", "-")]
+    assert machine.running(before) == sorted(expected)
