@@ -482,7 +482,9 @@ and how this build does it where the OS matters:
   row of tabs. Space presses a switch, a button or a color well and opens a menu, and Enter does too. The arrows move a
   slider. A ring shows the control that has the keyboard after a key moved it there, not after a click. On macOS, the
   popup obeys "Keyboard navigation" in System Settings ▸ Keyboard: while it is off, Tab reaches only the text fields
-  (`crates/ngterm-gpui/src/settings/keyboard.rs`). A new control draws through `settings/draw.rs`, which makes it a stop.
+  (`crates/ngterm-gpui/src/settings/keyboard.rs`). A new row of an existing kind (`settings/draw.rs`) is a stop. A new
+  button calls `in_tab_order` and `focus_ring`. A new kind of control gets its focus in `sync_stops`
+  (`settings/keyboard.rs`), or in `first_stops` (`settings.rs`) if its widget has a focus of its own.
 - `notify` banners get a notification slot of their own per session, replaced and cleared as upstream's
   (freedesktop `replaces_id` and `CloseNotification` on Linux, a toast's group and tag on Windows).
 - Live sessions: a fish login shell claims `live-sessions` as zsh does, with the shell integration's root merged into
