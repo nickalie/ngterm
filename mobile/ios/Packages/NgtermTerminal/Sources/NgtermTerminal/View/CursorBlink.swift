@@ -5,7 +5,8 @@ import UIKit
 /// it again, so it stays while the user types.
 ///
 /// It blinks only while typing goes to its terminal (the first responder of the key window, drawn focused, with no
-/// cover over it) and the terminal has it blink. Reduce Motion keeps it on, and so does a palette of the app's own.
+/// cover over it, in the scene that has the input) and the terminal has it blink. Reduce Motion keeps it on, and so does
+/// a palette of the app's own.
 @preconcurrency
 @MainActor
 internal final class CursorBlink {
@@ -27,6 +28,12 @@ internal final class CursorBlink {
     /// Whether what moves on its own stands still: Reduce Motion, unless a test gives its own.
     internal var isStill: @MainActor () -> Bool = { UIAccessibility.isReduceMotionEnabled }
 
+    /// Whether the window's scene is in front, unless a test gives its own: a window stays its scene's key window in
+    /// the background.
+    internal var isInFront: @MainActor (UIWindow) -> Bool = { window in
+        window.windowScene.map { $0.activationState == .foregroundActive } ?? true
+    }
+
     /// Whether it goes and comes now.
     internal var isBlinking: Bool {
         timer != nil
@@ -36,7 +43,11 @@ internal final class CursorBlink {
         guard takesInput, !isStill(), let view, view.palette.host != nil, view.drawsFocused else {
             return false
         }
-        guard view.isFirstResponder, view.window?.isKeyWindow == true, let cursor = view.screen.header?.cursor else {
+        guard view.isFirstResponder, let window = view.window, window.isKeyWindow, isInFront(window) else {
+            return false
+        }
+        // of two scenes side by side, the one that typing doesn't go to has the inactive appearance
+        guard view.traitCollection.activeAppearance != .inactive, let cursor = view.screen.header?.cursor else {
             return false
         }
         return cursor.shown && cursor.blinking
@@ -48,6 +59,8 @@ internal final class CursorBlink {
         let names = [
             UIWindow.didBecomeKeyNotification,
             UIWindow.didResignKeyNotification,
+            UIScene.didActivateNotification,
+            UIScene.didEnterBackgroundNotification,
             UIAccessibility.reduceMotionStatusDidChangeNotification,
         ]
         let center = NotificationCenter.default
@@ -58,6 +71,9 @@ internal final class CursorBlink {
                 }
             }
             observers.append(observer)
+        }
+        view.registerForTraitChanges([UITraitActiveAppearance.self]) { (view: TerminalView, _: UITraitCollection) in
+            view.blink.restart()
         }
     }
 
