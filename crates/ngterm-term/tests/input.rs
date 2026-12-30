@@ -696,10 +696,15 @@ fn mouse_reporting_off_keeps_the_mouse_from_programs() -> TestResult {
 
 /// A recorder with 40 rows of scrollback above `ready`, scrolled to the top with a selection made.
 fn scrolled_back() -> TestResult<Fixture> {
-    let fixture = spawn(
-        "for i in $(seq 1 40); do printf 'row %s\\r\\n' $i; done; stty raw -echo; printf ready; \
+    scrolled_back_with("")
+}
+
+/// [`scrolled_back`], for a program that asks for `modes`.
+fn scrolled_back_with(modes: &str) -> TestResult<Fixture> {
+    let fixture = spawn(&format!(
+        "for i in $(seq 1 40); do printf 'row %s\\r\\n' $i; done; stty raw -echo; printf '{modes}ready'; \
          exec cat > \"$DIR/in\"",
-    )?;
+    ))?;
     wait_text(&fixture.pane, "ready");
     back(&fixture.pane)?;
     Ok(fixture)
@@ -764,6 +769,26 @@ fn a_windows_release_counts_as_typing_only_after_its_press_went_to_the_program()
     assert!(pane.key(&released(c))?);
     assert!(at_bottom(pane)?);
     assert_eq!(pane.selection(), None);
+    Ok(())
+}
+
+#[test]
+fn a_press_that_ends_without_its_real_release_is_no_typing() -> TestResult {
+    let fixture = scrolled_back_with("\\033[>11u")?;
+    let pane = &fixture.pane;
+    for (key, text) in [("key_a", "a"), ("escape", "")] {
+        let key = KeyInput {
+            identity: Some(9),
+            ..press(key, Mods::empty(), text)
+        };
+        assert!(pane.key(&key)?);
+        back(pane)?;
+        assert!(pane.end_press(&released(key))?);
+        assert!(!at_bottom(pane)? && pane.selection().is_some(), "{key:?}");
+        assert!(pane.held_keys().is_empty(), "{key:?}");
+    }
+    let sent = b"\x1b[97u\x1b[97;1:3u\x1b[27u\x1b[27;1:3u";
+    assert_eq!(received(&fixture, sent), sent);
     Ok(())
 }
 
