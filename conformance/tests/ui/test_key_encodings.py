@@ -14,6 +14,7 @@ import pytest
 from agterm_conformance.held_key import held_down
 from agterm_conformance.match import assert_ok
 from agterm_conformance.recording_program import RecordingProgram
+from agterm_conformance.wait import wait_until
 
 WINDOWS = sys.platform == "win32"
 KITTY = pytest.mark.skipif(WINDOWS, reason="the pseudoconsole drops the Kitty keyboard protocol")
@@ -120,33 +121,66 @@ def test_a_program_reads_the_kitty_events_that_it_asked_for(program, case):
     assert program.received().partition(b"\x1b[27u")[0] == expected
 
 
-# What Escape closes: the menu item that opens it, and an element of it.
+def _open_ask(ctl):
+    buttons = [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+    return assert_ok(ctl.request("ask.open", title="Ship it?", buttons=buttons, style="gui"))["id"]
+
+
+def _open_app_menu(ui):
+    ui.mouse_click(ui._elements("app-menu-button")[0])
+    ui.menu_item("File")
+
+
+# What Escape closes: how it opens, and an element of it. The items of the app menu have no id.
 CLOSED_BY_ESCAPE = {
-    "settings": (("ngterm", "Settings…"), "settings-right-click-paste"),
-    "rename": (("File", "Rename Session"), "edit-field"),
+    "settings": (lambda ctl, ui: ui.menu("ngterm", "Settings…"), "settings-right-click-paste"),
+    "rename": (lambda ctl, ui: ui.menu("File", "Rename Session"), "edit-field"),
+    "ask": (lambda ctl, ui: _open_ask(ctl), "ask-dialog"),
+    "app-menu": (lambda ctl, ui: _open_app_menu(ui), None),
 }
 # The time that a key stays down after it closed one of them: its repeats start after about half a second.
 REPEATS = 1.5
 
 
-@pytest.mark.covers("session.new", "behavior:pane.typing", "ui:settings-right-click-paste", "ui:edit-field")
+@pytest.mark.covers(
+    "session.new", "ask.open", "behavior:pane.typing", "ui:settings-right-click-paste", "ui:edit-field", "ui:ask-dialog"
+)
 @pytest.mark.parametrize("closed", CLOSED_BY_ESCAPE)
-def test_an_escape_that_closes_a_popup_and_stays_down_does_not_reach_the_program(program, closed):
+def test_an_escape_that_closes_a_popup_and_stays_down_does_not_reach_the_program(ctl, program, closed):
     """Not its repeats, and not its release. The next press of the same key does."""
     ui = program.ui
     if ui.name != "atspi":
         pytest.skip("a key held down on the instance's own X server")
-    item, shown = CLOSED_BY_ESCAPE[closed]
+    opens, shown = CLOSED_BY_ESCAPE[closed]
     program.show("\x1b[>11u")
-    ui.menu(*item)
-    ui.find(shown)
+    opens(ctl, ui)
+    if shown:
+        ui.find(shown)
     before = len(program.received())
     with held_down(ui, "Escape"):
-        ui.absent(shown)
+        if shown:
+            ui.absent(shown)
         time.sleep(REPEATS)
     ui.press("escape")
     program.wait_received(rb"\x1b\[27u\x1b\[27;1:3u")
     assert program.received()[before:] == b"\x1b[27u\x1b[27;1:3u"
+
+
+@pytest.mark.covers("session.new", "ask.open", "ask.result", "behavior:pane.typing", "ui:ask-dialog")
+def test_a_return_held_in_a_terminal_does_not_answer_the_ask_that_opens(ctl, program):
+    """The next press answers it."""
+    ui = program.ui
+    if ui.name != "atspi":
+        pytest.skip("a key held down on the instance's own X server")
+    program.show("ready")
+    with held_down(ui, "Return"):
+        program.wait_received(rb"\r{3}")
+        ask = _open_ask(ctl)
+        ui.find("ask-dialog")
+        time.sleep(REPEATS)
+        assert assert_ok(ctl.request("ask.result", ask))["ask"]["result"] == "pending"
+    ui.press("return")
+    wait_until(lambda: assert_ok(ctl.request("ask.result", ask))["ask"].get("id") == "yes")
 
 
 @KITTY
