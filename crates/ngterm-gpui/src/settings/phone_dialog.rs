@@ -1,16 +1,14 @@
 //! How the Add Phone dialog draws ([`super::phones::AddPhone`], upstream's `AddPhoneSheet`): over the dimmed popup, a
 //! code for a phone to scan, the address that it dials, and what became of it.
 
-use std::rc::Rc;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
-    KeyUpEvent, Keystroke, ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, WeakEntity, Window, canvas, div, fill, point, px, size,
+    ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
+    canvas, div, fill, point, px, size,
 };
 use ngterm_core::chrome::Rgb;
 use ngterm_core::phones::PairingCode;
@@ -53,9 +51,7 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
     };
     let done = matches!(adding.step, Step::Added(_));
     let closing = actions.clone();
-    let returns = |keystroke: &Keystroke| modal::nav_key(keystroke) == Some(modal::NavKey::Activate);
-    let (pressed, released) = (Rc::clone(&part.return_down), Rc::clone(&part.return_down));
-    let (dialog, focus) = (part.dialog.clone(), part.dialog.clone());
+    let dialog = part.dialog.clone();
     let card = modal::panel(look.colors)
         .id("settings-phones-dialog")
         .accessibility_id("settings-phones-dialog")
@@ -70,13 +66,10 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
         .flex_col()
         .items_center()
         .gap(px(14.))
-        // a focused button takes its own Return
-        .on_key_down(move |event: &KeyDownEvent, window, _| {
-            pressed.set(done && dialog.is_focused(window) && returns(&event.keystroke));
-        })
-        // not on the press: a Return held down would go on to the button that gets the keyboard back
-        .on_key_up(move |event: &KeyUpEvent, window, cx| {
-            if returns(&event.keystroke) && released.take() && focus.is_focused(window) {
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            // a focused button takes its own Return
+            let returns = modal::nav_key(&event.keystroke) == Some(modal::NavKey::Activate);
+            if done && returns && dialog.is_focused(window) {
                 cx.stop_propagation();
                 closing.run(cx, Phones::close);
             }
