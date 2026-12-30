@@ -3,7 +3,9 @@ import NgtermTerminal
 import SwiftUI
 
 /// The session view (mobile/android's `SessionsDestination` for an open session): the session live, or gone once it
-/// ended on its machine while open, with Close. A page session shows its page (``PageSessionView``).
+/// ended on its machine while open, with Close.
+///
+/// A page session shows its page (``PageSessionView``).
 ///
 /// A compact width shows one pane at a time, a regular width the origin's split. Once the session is let go some other
 /// way (Detach, End session, a disconnect), the view asks its window to close it. While it shows, the screen stays
