@@ -59,8 +59,9 @@
 //! comes, again when a refresh's does, and whenever the cell size changes. A new appearance is sent at once, before
 //! the keys typed after its report, so a query among them gets it (upstream's zmx passes the query to the outer
 //! terminal, which answers with its appearance of the moment). The colours before a refresh stay in it until the
-//! refresh's fence comes. New colours then go as a config reload, so a program in mode 2031 gets a report when the
-//! server has them: a change of the appearance makes one report for the side and one for its colours.
+//! refresh's fence comes. New colours always go as a config reload, so a program in mode 2031 gets a report when the
+//! server has them: a change of the appearance makes one report for the side and one for its colours. The answers to one
+//! ask can mix the colours of two appearances when a change comes between them, so its fence then asks again.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::collections::VecDeque;
@@ -264,6 +265,8 @@ struct Draft {
     colours: Colours,
     /// The colours asked for again, from the ask until its fence's answer.
     refreshed: Option<Colours>,
+    /// The appearance changed while the colours were asked for.
+    outdated: bool,
     /// From `CSI 16 t`.
     cell: Option<(u32, u32)>,
     scheme: Option<ColorScheme>,
@@ -454,13 +457,19 @@ impl Relay {
         }
     }
 
-    /// The metadata sent as `message` when it changed.
-    fn send_metadata(&mut self, message: fn(ReplyMetadata) -> Outgoing, fx: &mut Effects) {
+    /// The metadata sent when it changed, as a config reload when its colours did (module docs).
+    fn send_metadata(&mut self, fx: &mut Effects) {
         let metadata = self.metadata();
-        if metadata != self.sent {
-            self.sent = metadata.clone();
-            fx.outgoing.push(message(metadata));
+        if metadata == self.sent {
+            return;
         }
+        let message = if same_colours(&metadata, &self.sent) {
+            Outgoing::Metadata
+        } else {
+            Outgoing::ConfigReload
+        };
+        self.sent = metadata.clone();
+        fx.outgoing.push(message(metadata));
     }
 
     /// Program output excludes clipboard operations resolved through delegation. Snapshots replay recovery values.
@@ -675,7 +684,7 @@ impl Relay {
     /// An answer of the outer terminal.
     pub fn answer(&mut self, answer: Answer, now: Instant, fx: &mut Effects) {
         match answer {
-            Answer::PrimaryAttributes => self.fence_answered(fx),
+            Answer::PrimaryAttributes => self.fence_answered(now, fx),
             Answer::Dynamic { which, color } => {
                 let colours = self.answered_colours();
                 match which {
@@ -689,12 +698,13 @@ impl Relay {
             Answer::ClipboardMime(packet) => self.native_answer(packet, now, fx),
             Answer::Bridge(envelope) => self.bridge_answer(envelope, fx),
             Answer::ColorScheme(scheme) => {
-                self.owed.scheme = None;
+                let asked = self.owed.scheme.take().is_some();
                 self.draft.scheme = Some(scheme);
                 if self.probing() {
+                    self.draft.outdated |= !asked;
                     return;
                 }
-                self.send_metadata(Outgoing::Metadata, fx);
+                self.send_metadata(fx);
                 self.refresh(now, fx);
             }
             Answer::CellSize { width, height } => {
@@ -726,7 +736,7 @@ impl Relay {
     /// The metadata sent when it changed, unless the probe is still under way (its fence sends it).
     fn settled_metadata(&mut self, fx: &mut Effects) {
         if !self.probing() {
-            self.send_metadata(Outgoing::Metadata, fx);
+            self.send_metadata(fx);
         }
     }
 
@@ -824,7 +834,7 @@ impl Relay {
         {
             self.fences_work = Some(false);
             self.fences.clear();
-            self.send_metadata(Outgoing::Metadata, fx);
+            self.send_metadata(fx);
         }
     }
 
@@ -891,9 +901,14 @@ impl Relay {
         self.waiting_since = None;
     }
 
-    /// The colours asked for again (the outer terminal's appearance changed), behind a fence, unless they are already.
+    /// The colours asked for again (the outer terminal's appearance changed), behind a fence. While they are already asked
+    /// for, the fence of that ask asks again.
     fn refresh(&mut self, now: Instant, fx: &mut Effects) {
-        if self.fences_work != Some(true) || self.draft.refreshed.is_some() {
+        if self.fences_work != Some(true) {
+            return;
+        }
+        if self.draft.refreshed.is_some() {
+            self.draft.outdated = true;
             return;
         }
         self.draft.refreshed = Some(Colours::default());
@@ -903,20 +918,20 @@ impl Relay {
     }
 
     /// A fence's answer came: what it ends is complete.
-    fn fence_answered(&mut self, fx: &mut Effects) {
+    fn fence_answered(&mut self, now: Instant, fx: &mut Effects) {
         let Some(fence) = self.fences.pop_front() else {
             return;
         };
         match fence {
             Fence::Probe => {
                 self.fences_work = Some(true);
-                self.send_metadata(Outgoing::Metadata, fx);
+                self.colours_answered(now, fx);
             }
             Fence::Refresh => {
                 if let Some(colours) = self.draft.refreshed.take() {
                     self.draft.colours = colours;
                 }
-                self.send_metadata(Outgoing::ConfigReload, fx);
+                self.colours_answered(now, fx);
             }
             Fence::Kitty(barrier) => {
                 let answers = std::mem::take(&mut self.kitty_answers);
@@ -924,6 +939,14 @@ impl Relay {
             }
             // the Kitty answers before it answered the ended connection's commands
             Fence::Stale => self.kitty_answers.clear(),
+        }
+    }
+
+    /// The colours asked for are all in: sent, and asked for again when the appearance changed meanwhile.
+    fn colours_answered(&mut self, now: Instant, fx: &mut Effects) {
+        self.send_metadata(fx);
+        if std::mem::take(&mut self.draft.outdated) {
+            self.refresh(now, fx);
         }
     }
 
@@ -945,6 +968,10 @@ impl Relay {
             self.kitty_answers.extend_from_slice(bytes);
         }
     }
+}
+
+fn same_colours(a: &ReplyMetadata, b: &ReplyMetadata) -> bool {
+    (a.foreground, a.background, a.cursor) == (b.foreground, b.background, b.cursor) && a.palette == b.palette
 }
 
 /// The cell's pixels from the window's `pixels` over `grid`, when both are known.
