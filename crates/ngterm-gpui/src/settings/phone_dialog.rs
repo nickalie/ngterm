@@ -36,6 +36,7 @@ const DIM: f64 = 0.6;
 /// The dialog over the popup, while it is up.
 pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App) -> Option<AnyElement> {
     let part = view.phones.as_ref()?;
+    let panel = part.dialog.as_ref()?;
     let phones = part.state.read(cx);
     let adding = phones.adding()?;
     let remaining = match &adding.step {
@@ -44,14 +45,14 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
     };
     let actions = Actions(part.state.downgrade());
     let low = window.viewport_size().height < px(LOW);
-    let inner = look.scrolled_by(&part.dialog_scroll, view);
+    let inner = look.scrolled_by(panel, view);
     let content = match &adding.step {
         Step::Added(name) => vec![added(name)],
         _ => code_view(adding, remaining, &actions, &inner, (low, window.scale_factor())),
     };
     let done = matches!(adding.step, Step::Added(_));
     let closing = actions.clone();
-    let dialog = part.dialog.clone();
+    let dialog = panel.root.clone();
     let card = modal::panel(look.colors)
         .id("settings-phones-dialog")
         .accessibility_id("settings-phones-dialog")
@@ -83,7 +84,7 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
                 .w_full()
                 .min_h(px(0.))
                 .overflow_y_scroll()
-                .track_scroll(&part.dialog_scroll)
+                .track_scroll(&panel.scroll)
                 .flex()
                 .flex_col()
                 .items_center()
@@ -91,7 +92,7 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
                 .children(content),
         )
         .child(buttons(adding, &actions, look).flex_none())
-        .focus_trap("settings-phones-trap", &part.dialog);
+        .focus_trap("settings-phones-trap", &panel.root);
     Some(
         div()
             .absolute()

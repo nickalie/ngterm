@@ -13,7 +13,7 @@ use gpui_kit::{App, Context, Entity, FocusHandle, Focusable as _, KeyDownEvent, 
 
 use super::form::{Control, Section, SliderKey};
 use super::{PORT_FIELD, SettingsView, Tab, narrow};
-use crate::modal;
+use crate::modal::{self, focus::Panel};
 
 /// The key context of an open menu (gpui-kit's popup menu).
 const MENU_CONTEXT: &str = "PopupMenu";
@@ -62,20 +62,13 @@ fn slider_delta(keystroke: &Keystroke, step: f32, range: f32) -> Option<f32> {
 }
 
 impl SettingsView {
-    /// The focus of the control `id`: a tab, a toggle, a slider, a color well or the port field. A button keeps its own.
+    /// The focus of the control `id`: a toggle, a slider, a color well or the port field. A button keeps its own.
     pub(super) fn stop(&self, id: &str) -> Option<&FocusHandle> {
         self.stops.get(id)
     }
 
-    /// Gives the shown page's toggles and sliders the focus that their frames take, and makes the shown tab the one
-    /// stop of the row of tabs.
+    /// Gives the shown page's toggles and sliders the focus that their frames take.
     pub(super) fn sync_stops(&mut self, cx: &mut Context<Self>) {
-        for tab in Tab::ALL {
-            let shown = tab == self.tab;
-            self.stops
-                .entry(tab_id(tab))
-                .and_modify(|stop| *stop = stop.clone().tab_stop(shown));
-        }
         for item in self.sections().into_iter().flat_map(Section::into_rows) {
             if matches!(item.control, Control::Toggle { .. } | Control::Slider { .. }) {
                 self.stops.entry(item.id).or_insert_with(|| cx.focus_handle());
@@ -91,27 +84,28 @@ impl SettingsView {
             .map(|state| state.focus_handle(cx))
     }
 
-    /// Keeps which control has the keyboard. An open menu is no control, and an open color picker counts as its well.
+    /// The panel that takes the keys: the Add Phone dialog while it is up, else the popup.
+    pub(super) fn front(&self) -> &Panel {
+        let dialog = self.phones.as_ref().and_then(|phones| phones.dialog.as_ref());
+        dialog.unwrap_or(&self.panel)
+    }
+
+    fn front_mut(&mut self) -> &mut Panel {
+        let dialog = self.phones.as_mut().and_then(|phones| phones.dialog.as_mut());
+        dialog.unwrap_or(&mut self.panel)
+    }
+
+    /// Keeps which control has the keyboard. The colors of an open picker count as its well.
     pub(super) fn sync_held(&mut self, window: &Window, cx: &App) {
-        let held = window
-            .focused(cx)
-            .filter(|held| held.tab_stop && self.focus.contains(held, window) && self.open_picker(cx).is_none());
-        if held.is_some() && held != self.held {
-            self.held = held;
+        if self.open_picker(cx).is_none() && self.front_mut().hold(window, cx) {
             self.reveal.set(self.keyboard);
         }
     }
 
-    /// What takes the keyboard when it comes back to the popup: the control that had it, the nearest one before it that
-    /// is still drawn when that one is gone, else the popup or its dialog itself.
+    /// What takes the keyboard when it comes back to the popup ([`Panel::focus_target`]).
     #[must_use]
-    pub fn focus_target(&self, window: &Window, cx: &App) -> FocusHandle {
-        let root = self.focus_handle(cx);
-        let held = self.order.iter().position(|stop| Some(stop) == self.held.as_ref());
-        let (before, after) = self.order.split_at(held.unwrap_or(0));
-        let round = before.iter().rev().chain(after.iter().rev()).filter(|_| held.is_some());
-        let mut stops = self.held.iter().chain(round);
-        stops.find(|stop| root.contains(stop, window)).unwrap_or(&root).clone()
+    pub fn focus_target(&self, window: &Window) -> FocusHandle {
+        self.front().focus_target(window)
     }
 
     /// Shows the ring on the control that the keyboard moves to, and brings that control into view.
@@ -150,7 +144,7 @@ impl SettingsView {
         let stops = modal::focus::advance(&container, forward, accepts, window, cx);
         if !stops.is_empty() {
             if !in_picker {
-                self.order = stops;
+                self.front_mut().order = stops;
             }
             self.keyboard_moved(cx);
         }
@@ -158,7 +152,7 @@ impl SettingsView {
     }
 
     /// Left and Right on the row of tabs show the tab beside the shown one, round at the ends.
-    pub(super) fn tab_row_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn tab_row_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let forward = match keystroke.key.as_str() {
             "right" => true,
@@ -173,9 +167,6 @@ impl SettingsView {
         let shown = tabs.iter().position(|tab| *tab == self.tab).unwrap_or(0);
         let next = tabs[(shown + if forward { 1 } else { tabs.len() - 1 }) % tabs.len()];
         self.select(next, cx);
-        if let Some(focus) = self.stop(&tab_id(next)).cloned() {
-            window.focus(&focus, cx);
-        }
         self.keyboard_moved(cx);
     }
 }
