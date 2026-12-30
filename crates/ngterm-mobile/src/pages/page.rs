@@ -214,10 +214,6 @@ impl Page {
         self.origin
     }
 
-    pub(crate) fn plan(&self) -> Option<&TunnelPlan> {
-        self.plan.as_ref()
-    }
-
     /// The page load that the page's reads belong to.
     pub(crate) fn revision(&self) -> u64 {
         self.overlay.reload_revision
