@@ -2187,7 +2187,7 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   stream gave a name before, as the last listing can still have it.
 - Pairing codes do not work across the apps. agterm's code has the fields of ngterm's, but its scheme is `agterm`, its
   login runs `agtermctl phone redeem` and agterm installs P-256 keys alone. The mobile core gives the apps a sentence
-  that says so (`agterm_code_note`).
+  that says so (`agterm_code_note`), and their pairing pages show it for a scanned or pasted code of agterm.
 - Checked against agterm v0.41.1's bundled zmx on a Mac (an attach through these lines reports `zmx-role;<nonce>:leader:<generation>`
   and runs what is typed); the listing and stream are pinned by upstream's own fixtures, as a locked Mac's agterm
   answers no control socket.
