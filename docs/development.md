@@ -1736,7 +1736,8 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
 - A remote window reaches an agterm-server only through the pin (`window.remote.open agterm:HOST`,
   `crates/ngterm-core/src/remote/catalog/`): its `version` probe, catalog stream and row actions run `agtermctl`, every
   endpoint of its catalog is stamped `agterm`, so each pane attaches through its zmx and each row's stream reaches
-  `agtermctl zmx present`, and a Mac app is refused in upstream's own words. Toward an agterm origin a viewer that shows
+  `agtermctl zmx present`. The agterm app serves one of its windows from v0.43.0 on, which `--origin-window` names if
+  there is more than one; an older app is refused in upstream's own words. Toward an agterm origin a viewer that shows
   pages also lists `page.forward`, agterm's name for the loopback forward, and shows a `forwarded` page through
   `remote/page_tunnel.rs`.
 - ssh's `ConnectTimeout` (`crates/ngterm-core/src/remote/connect_timeout.rs`): 10 s, or what `remotes.conf` sets, which
@@ -1769,10 +1770,12 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
   shows an `agterm`
   badge beside the host, with that list as its tooltip; `live tree HOST` prints it as a header; the mobile core gives
   each listed session its `peer` and `peer_capabilities` the apps' line. An older agterm lacks more, and only its stream
-  tells: the hello answer of the group's stream leaves `name` out before v0.47.0 and `companions` too before v0.44.0.
+  tells: the hello answer leaves `name` out before v0.47.0 and `companions` too before v0.44.0. The stream of the
+  group's root tells of `companions`, and the row's own stream tells of `name` too, as a page root asks for no names.
   Then the tooltip, and nothing else, also names the renames and the page companions opened later.
-- The phones list `name` toward an agterm origin alone, as agterm sends the name only to a viewer that lists it. A
-  session with no manual name there keeps the name of the listing.
+- The phones list `name` toward an agterm origin alone, as agterm sends the name only to a viewer that lists it. An
+  empty name says that the session has no manual name: the apps show the name of the listing, and list the machine again
+  if the stream gave a name before, as the last listing can still have it.
 - Pairing codes do not work across the apps. agterm's code has the fields of ngterm's, but its scheme is `agterm`, its
   login runs `agtermctl phone redeem` and agterm installs P-256 keys alone. The mobile core gives the apps a sentence
   that says so (`agterm_code_note`).

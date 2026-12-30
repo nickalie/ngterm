@@ -426,7 +426,7 @@ impl PresentationClient {
     }
 
     /// What the origin's last hello answer left out of what an older one lacks. A name counts only when this viewer's
-    /// hello asked for it: an observer, or the stream of a page, does not.
+    /// hello asked for it: an observer, the stream of a page and a row of a remote window do not.
     #[must_use]
     pub fn lacks(&self) -> StreamLacks {
         StreamLacks {
@@ -1840,8 +1840,8 @@ mod tests {
 
     #[test]
     fn an_answer_lacks_the_names_only_for_a_viewer_that_asked_for_them() {
-        let lacks = |mut harness: Harness| {
-            harness.client.set_takes_names(true);
+        let lacks = |mut harness: Harness, takes_names: bool| {
+            harness.client.set_takes_names(takes_names);
             harness.start();
             assert_eq!(harness.client.lacks(), StreamLacks::default(), "before the answer");
             harness.deliver(&observer_hello(&[super::super::hub::COMPANIONS_KIND]));
@@ -1849,12 +1849,14 @@ mod tests {
         };
         let mut observing = Harness::new(Some(1));
         observing.client.set_observer(true);
-        assert_eq!(lacks(observing), StreamLacks::default());
+        assert_eq!(lacks(observing, true), StreamLacks::default());
+        let not_asking = Harness::new(Some(1));
+        assert_eq!(lacks(not_asking, false), StreamLacks::default());
         let older = StreamLacks {
             names: true,
             ..StreamLacks::default()
         };
-        assert_eq!(lacks(Harness::new(Some(1))), older);
+        assert_eq!(lacks(Harness::new(Some(1)), true), older);
     }
 
     /// Upstream's `anObserverTakesOnlyTheMembershipAndAnswersNothingButPings`.

@@ -249,6 +249,17 @@ def test_a_mac_app_serves_its_window_as_a_remote_window_from_v0_43_0(tmp_path, r
     assert (subscribe.returncode == 0) == serves, subscribe
 
 
+@pytest.mark.parametrize(("release", "since"), [("0.47.2", True), ("0.46.0", True), ("0.45.0", False)])
+def test_an_agterm_server_says_from_v0_46_0_that_it_serves_status_since_and_never_windows(tmp_path, release, since):
+    directory = _machine(tmp_path, [], [])
+    state = json.loads((directory / "state.json").read_text())
+    fake_agterm.save_state(directory, {**state, "headless": True, "release": release})
+    version = json.loads(_run(directory, "agtermctl", "version", "--json").stdout)["result"]
+    versions = {"server": release, "protocol": 1, "catalog": 1, **({"statusSince": True} if since else {})}
+    assert (version["headless"], version["versions"]) == (True, versions)
+    assert "macCatalog" not in version, version
+
+
 @pytest.mark.parametrize(("release", "companions"), [(None, True), ("0.44.0", True), ("0.43.0", False)])
 def test_the_stream_negotiates_companions_from_v0_44_0(tmp_path, release, companions):
     daemon = f"agterm-{uuid.uuid4().hex}"
@@ -274,9 +285,14 @@ def _exchange(directory, session, kinds, *frames):
 @pytest.mark.parametrize(
     ("release", "taken"),
     [
-        (None, ["page.pdf", "page.accept", "progress", "view.report", "name"]),
-        ("0.46.1", ["page.pdf", "page.accept", "progress", "view.report"]),
-        ("0.45.0", []),
+        (
+            None,
+            ["lead.report", "link.snapshot", "name", "page.accept", "page.pdf", "progress", "status", "view.report"],
+        ),
+        ("0.46.1", ["lead.report", "link.snapshot", "page.accept", "page.pdf", "progress", "status", "view.report"]),
+        ("0.45.0", ["lead.report", "link.snapshot", "status"]),
+        ("0.43.0", ["lead.report", "status"]),
+        ("0.42.3", ["status"]),
     ],
 )
 def test_the_stream_speaks_the_kinds_of_its_release(tmp_path, release, taken):
@@ -285,9 +301,9 @@ def test_the_stream_speaks_the_kinds_of_its_release(tmp_path, release, taken):
     directory = _machine(tmp_path, [session], [daemon])
     if release is not None:
         _with_release(directory, release)
-    asked = ["page.pdf", "page.accept", "progress", "view.report", "name"]
+    asked = ["status", "lead.report", "link.snapshot", "page.pdf", "page.accept", "progress", "view.report", "name"]
     hello, snapshot = _exchange(directory, session, asked)
-    assert hello["hello"]["kinds"] == taken
+    assert sorted(hello["hello"]["kinds"]) == taken
     assert ("name" in snapshot["snapshot"]) == ("name" in taken), snapshot
 
 
@@ -295,9 +311,10 @@ def test_a_viewers_rename_is_applied_sent_as_the_name_and_answered(tmp_path):
     daemon = f"agterm-{uuid.uuid4().hex}"
     session = _session("s", daemon)
     directory = _machine(tmp_path, [session], [daemon])
+    acquire = {"kind": "presenter.acquire"}
     rename = {"kind": "rename", "rename": {"id": 4, "name": " Fix Linux "}}
-    _, snapshot, *answers = _exchange(directory, session, ["name"], rename, rename)
-    assert snapshot["snapshot"]["name"] == ""
+    _, snapshot, granted, *answers = _exchange(directory, session, ["name"], acquire, rename, rename)
+    assert (snapshot["snapshot"]["name"], granted["kind"]) == ("", "presenter.granted")
     assert [(a["kind"], a.get("name"), a.get("rename")) for a in answers] == [
         ("name", "Fix Linux", None),
         ("rename.result", None, {"id": 4, "name": "Fix Linux"}),
@@ -306,7 +323,45 @@ def test_a_viewers_rename_is_applied_sent_as_the_name_and_answered(tmp_path):
     _, snapshot = _exchange(directory, session, ["name"])
     assert snapshot["snapshot"]["name"] == "Fix Linux"
     # a viewer that did not ask for the names cannot rename
-    assert [frame["kind"] for frame in _exchange(directory, session, ["status"], rename)] == ["hello", "snapshot"]
+    unasked = _exchange(directory, session, ["status"], acquire, rename)
+    assert [frame["kind"] for frame in unasked] == ["hello", "snapshot", "presenter.granted"]
+    clear = {"kind": "rename", "rename": {"id": 5, "name": " "}}
+    *_, name, result = _exchange(directory, session, ["name"], acquire, clear)
+    assert (name["name"], result["rename"]) == ("", {"id": 5, "name": ""})
+    assert _listed_names(directory) == ["s"], "the automatic name shows again"
+
+
+def test_a_rename_needs_the_presenter_role_or_a_pane_the_viewer_leads(tmp_path):
+    daemon = f"agterm-{uuid.uuid4().hex}"
+    session = _session("s", daemon)
+    directory = _machine(tmp_path, [session], [daemon])
+    state = json.loads((directory / "state.json").read_text())
+    fake_agterm.save_state(directory, {**state, "presenterHeld": True})
+    acquire = {"kind": "presenter.acquire"}
+    rename = {"kind": "rename", "rename": {"id": 4, "name": "Fix Linux"}}
+    pane = str(uuid.UUID(daemon.removeprefix("agterm-"))).upper()
+    leads, leads_none = ({"kind": "lead.report", "lead": {"leaders": panes}} for panes in ([pane], []))
+    refused = {"id": 4, "error": "another Mac presents this session"}
+    kinds = ["name", "lead.report"]
+    for before in ([], [acquire], [leads, leads_none]):
+        *_, answer = _exchange(directory, session, kinds, *before, rename)
+        assert (answer["kind"], answer["rename"]) == ("rename.result", refused), before
+    assert _listed_names(directory) == ["s"]
+    *_, answer = _exchange(directory, session, kinds, leads, rename)
+    assert answer["rename"] == {"id": 4, "name": "Fix Linux"}
+    assert _listed_names(directory) == ["Fix Linux"]
+
+
+def _listed_names(directory):
+    answer = json.loads(_run(directory, "agtermctl", "zmx", "tree", "--json").stdout)
+    return [row["name"] for row in answer["result"]["remote"]["sessions"]]
+
+
+def _subscribed(directory, **hello):
+    """What a catalog stream answers to a viewer's hello."""
+    line = json.dumps({"kind": "hello", "hello": {"version": 1, **hello}}) + "\n"
+    result = _run(directory, "agtermctl", "catalog", "subscribe", input=line)
+    return [json.loads(line) for line in result.stdout.splitlines()]
 
 
 def test_a_catalog_stream_gives_the_sessions_of_the_window_it_names(tmp_path):
@@ -318,11 +373,24 @@ def test_a_catalog_stream_gives_the_sessions_of_the_window_it_names(tmp_path):
     fake_agterm.save_state(directory, state)
     windows = json.loads(_run(directory, "agtermctl", "window", "list", "--json").stdout)["result"]["windows"]
     assert [(window["id"], window["active"]) for window in windows] == [("W", True), ("V", False)]
-    hello = json.dumps({"kind": "hello", "hello": {"version": 1, "window": "V"}}) + "\n"
-    stream = _run(directory, "agtermctl", "catalog", "subscribe", input=hello).stdout
-    sent = [json.loads(line) for line in stream.splitlines()]
-    snapshot = sent[1]["snapshot"]
-    assert (snapshot["catalogID"], [s["name"] for s in snapshot["workspaces"][0]["sessions"]]) == ("V", ["V"])
+    for named in ("V", "v"):
+        snapshot = _subscribed(directory, window=named)[1]["snapshot"]
+        assert (snapshot["catalogID"], [s["name"] for s in snapshot["workspaces"][0]["sessions"]]) == ("V", ["V"])
+
+
+def test_a_mac_app_refuses_a_catalog_of_no_window_it_has_and_an_agterm_server_serves_its_one(tmp_path):
+    directory = _machine(tmp_path, [], [])
+    state = {**json.loads((directory / "state.json").read_text()), "epoch": "E", "catalogID": "C"}
+    fake_agterm.save_state(directory, state)
+    host = directory.name
+    unnamed, unknown = f"the request names no window on {host}", f"{host} has no window X"
+    assert _subscribed(directory) == [{"kind": "refused", "reason": unnamed, "final": True}]
+    assert _subscribed(directory, window="X") == [{"kind": "refused", "reason": unknown, "final": True}]
+    fake_agterm.save_state(directory, {**state, "restore": "off"})
+    (refused,) = _subscribed(directory, window="W")
+    assert refused["reason"] == f"{host} does not run Live sessions, which a remote window needs"
+    fake_agterm.save_state(directory, {**state, "headless": True})
+    assert _subscribed(directory)[1]["snapshot"]["catalogID"] == "C"
 
 
 def test_a_refused_stream_exits_with_its_reason_on_stderr(tmp_path):

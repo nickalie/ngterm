@@ -373,10 +373,10 @@ fn attaching_opens_the_stream_with_a_hello_listing_no_page_kinds_and_the_pick_he
     });
 }
 
-/// agterm sends a session's name only to a viewer that lists `name`, and it sends the manual one: a session with none
-/// keeps the name of the listing.
+/// agterm sends a session's name only to a viewer that lists `name`, and it sends the manual one: an empty one tells the
+/// app that the name of the listing stands, also after a person there cleared the manual name.
 #[test]
-fn an_agterm_origins_manual_name_reaches_the_app_and_an_empty_one_changes_nothing() {
+fn an_agterm_origins_manual_name_reaches_the_app_and_so_does_its_removal() {
     local(async {
         let mut harness = Harness::attached_to(RemotePeer::Agterm, Some(1)).await;
         let hello = harness.received().await.bodies.remove(0);
@@ -408,14 +408,12 @@ fn an_agterm_origins_manual_name_reaches_the_app_and_an_empty_one_changes_nothin
             .into_iter()
             .filter(|event| matches!(event, MobileEvent::SessionName { .. }))
             .collect();
-        assert_eq!(
-            names,
-            [MobileEvent::SessionName {
-                machine_id: MACHINE.to_owned(),
-                session_id: SESSION.to_owned(),
-                name: "Fix Linux".to_owned(),
-            }]
-        );
+        let said = ["", "Fix Linux", ""].map(|name| MobileEvent::SessionName {
+            machine_id: MACHINE.to_owned(),
+            session_id: SESSION.to_owned(),
+            name: name.to_owned(),
+        });
+        assert_eq!(names, said);
     });
 }
 

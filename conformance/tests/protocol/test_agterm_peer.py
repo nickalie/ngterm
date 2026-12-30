@@ -2,8 +2,9 @@
 HOST`, `live attach HOST ID` and what an attached session then shows, a remote window onto an agterm-server or a Mac
 app (`window.remote.open agterm:HOST`) and a page on its loopback, against loopback machines whose far side answers as
 agterm v0.47.2 does (`agterm_conformance.fake_agterm`), reached by the instance's own ssh through a real `sshd`
-(`agterm_conformance.loopback_ssh`). The last section holds what the remote layer took from v0.43.0 to v0.45.0, each
-toward agterm's names: the new stream kinds, `--attach-pending` and the lead a reconnect takes back.
+(`agterm_conformance.loopback_ssh`). The last section holds what the remote layer took from v0.43.0 to v0.47.2, each
+toward agterm's names: the new stream kinds, `--attach-pending`, the lead a reconnect takes back, pages that take
+dropped files, the progress of a pane, renames, and an app with several windows.
 
 The module's viewer runs with the machines' ssh client first on its PATH. `studio` runs agterm alone; `both` runs agterm
 and an ngterm (another instance of the build, Live on), so a listing of both apps shows; `server` runs agterm-server;
@@ -649,7 +650,7 @@ def test_an_agterm_servers_loopback_page_loads_through_a_forward_of_the_viewers_
         server.remove_all()
 
 
-# -- an agterm v0.45.0 origin: what the remote layer ported from v0.43.0 to v0.45.0, toward agterm's names
+# -- an agterm v0.47.2 origin: what the remote layer ported from v0.43.0 to v0.47.2, toward agterm's names
 
 # the kinds this build and agterm v0.45.0 both speak that v0.42.3 did not (`PresentationHub.supportedKinds`): v0.43.0's,
 # then v0.44.0's `companions`
