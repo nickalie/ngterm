@@ -5,7 +5,7 @@ import SwiftUI
 /// One line over a held question's buttons: the time until it goes back to its terminal, that an answer is on its way,
 /// or why the last one wasn't taken.
 internal struct QuestionStanding: View {
-    private static let minute = 60
+    nonisolated private static let minute = 60
 
     internal let answering: Answering
     // the whole seconds until the question's time is up; `nil` when it waits as long as it takes

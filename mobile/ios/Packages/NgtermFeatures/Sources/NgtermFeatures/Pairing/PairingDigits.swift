@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The digits as the machine groups them, large; VoiceOver says each one, not a number of six digits.
 internal struct PairingDigits: View {
-    private static let group = 3
+    nonisolated private static let group = 3
 
     internal let digits: String
 
