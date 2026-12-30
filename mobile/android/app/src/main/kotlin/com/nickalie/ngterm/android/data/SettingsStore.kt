@@ -43,6 +43,11 @@ data class AppSettings(
     val textSize: Int = DEFAULT_TEXT_SIZE,
     val font: FontChoice = FontChoice.JetBrainsMono,
     val palette: PaletteChoice = PaletteChoice.Theme,
+    /**
+     * Draws an attached session in the colors and the cursor of its machine, when the machine sends them. A stored
+     * [palette] of the user's own from before this setting starts it off.
+     */
+    val hostLook: Boolean = true,
     val theme: ThemeChoice = ThemeChoice.System,
     /** The wallpaper's colors for the chrome (Android 12 and later); the status colors and the terminal stay ours. */
     val wallpaperColors: Boolean = false,
@@ -77,6 +82,7 @@ class SettingsStore(
             prefs[TEXT_SIZE] = now.textSize.coerceIn(TerminalTextSizeRange)
             prefs[FONT] = now.font.name
             prefs[PALETTE] = now.palette.name
+            prefs[HOST_LOOK] = now.hostLook
             prefs[THEME] = now.theme.name
             prefs[WALLPAPER] = now.wallpaperColors
             prefs[EXTRA_KEYS] = now.extraKeys.name
@@ -91,6 +97,7 @@ class SettingsStore(
         val TEXT_SIZE = intPreferencesKey("text_size")
         val FONT = stringPreferencesKey("font")
         val PALETTE = stringPreferencesKey("palette")
+        val HOST_LOOK = booleanPreferencesKey("host_look")
         val THEME = stringPreferencesKey("theme")
         val WALLPAPER = booleanPreferencesKey("wallpaper_colors")
         val EXTRA_KEYS = stringPreferencesKey("extra_keys")
@@ -101,10 +108,12 @@ class SettingsStore(
 
         fun decode(prefs: Preferences): AppSettings {
             val defaults = AppSettings()
+            val palette = prefs[PALETTE].toEnum(defaults.palette)
             return AppSettings(
                 textSize = prefs[TEXT_SIZE]?.coerceIn(TerminalTextSizeRange) ?: defaults.textSize,
                 font = prefs[FONT].toEnum(defaults.font),
-                palette = prefs[PALETTE].toEnum(defaults.palette),
+                palette = palette,
+                hostLook = prefs[HOST_LOOK] ?: (palette == PaletteChoice.Theme),
                 theme = prefs[THEME].toEnum(defaults.theme),
                 wallpaperColors = prefs[WALLPAPER] ?: defaults.wallpaperColors,
                 extraKeys = prefs[EXTRA_KEYS].toEnum(defaults.extraKeys),

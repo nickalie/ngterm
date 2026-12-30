@@ -3,7 +3,11 @@ package com.nickalie.ngterm.android.ui.theme
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
-/** A terminal's colors: the ground, the text, the cursor, the selection and the 16 ANSI colors (0-7, then bright). */
+/**
+ * A terminal's colors: the ground, the text, the cursor, the selection and the 16 ANSI colors (0-7, then bright).
+ * [host] is there when they are those of a session's machine ([hostPalette]): [cursor] is then the color of the
+ * selection's handles alone.
+ */
 @Immutable
 data class TerminalPalette(
     val id: String,
@@ -12,6 +16,7 @@ data class TerminalPalette(
     val cursor: Color,
     val selectionBackground: Color,
     val ansi: List<Color>,
+    val host: HostCursor? = null,
 ) {
     init {
         require(ansi.size == ANSI_COLORS) { "a palette has $ANSI_COLORS ANSI colors, not ${ansi.size}" }
@@ -22,6 +27,17 @@ data class TerminalPalette(
         const val ANSI_COLORS = 16
     }
 }
+
+/**
+ * The cursor of a session's machine: its [color] (`null` follows the text under it), its [style] by Ghostty's name and
+ * whether it [blink]s (`null` for either is Ghostty's default).
+ */
+@Immutable
+data class HostCursor(
+    val color: Color? = null,
+    val style: String? = null,
+    val blink: Boolean? = null,
+)
 
 private const val OPAQUE = 0xFF000000
 

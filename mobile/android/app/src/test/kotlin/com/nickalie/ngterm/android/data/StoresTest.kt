@@ -179,6 +179,40 @@ class StoresTest {
         }
 
     @Test
+    fun theMachinesLookStartsOnUnlessThePaletteWasChosenBefore() =
+        runBlocking {
+            // what an app from before the setting leaves behind: every other key, this one not
+            suspend fun first(palette: String?): Boolean {
+                val prefs = testStore(dir.root, "settings_$palette")
+                prefs.edit {
+                    if (palette != null) it[stringPreferencesKey("palette")] = palette
+                    it[intPreferencesKey("text_size")] = 15
+                }
+                return SettingsStore(prefs).settings.first().hostLook
+            }
+            assertTrue("a new install", first(null))
+            assertTrue("the theme's own palette is no choice", first("Theme"))
+            for (palette in listOf("Copper", "Drafting", "Ghostty")) assertFalse(palette, first(palette))
+        }
+
+    @Test
+    fun aPaletteChosenLaterLeavesTheMachinesLookAsItWas() =
+        runBlocking {
+            val fresh = SettingsStore(testStore(dir.root, "fresh"))
+            fresh.update { it.copy(palette = PaletteChoice.Ghostty) }
+            assertTrue(fresh.settings.first().hostLook)
+            fresh.update { it.copy(hostLook = false) }
+            fresh.update { it.copy(palette = PaletteChoice.Theme) }
+            assertFalse(fresh.settings.first().hostLook)
+
+            val prefs = testStore(dir.root, "older")
+            prefs.edit { it[stringPreferencesKey("palette")] = "Copper" }
+            val older = SettingsStore(prefs)
+            older.update { it.copy(palette = PaletteChoice.Theme) }
+            assertFalse("the choice before the setting still counts", older.settings.first().hostLook)
+        }
+
+    @Test
     fun aStoredConnectTimeoutOutsideTheRangeReadsAsNone() =
         runBlocking {
             val prefs = testStore(dir.root, "machines")
