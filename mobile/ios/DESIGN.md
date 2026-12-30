@@ -488,10 +488,12 @@ scrolling column at most 520 pt wide, with the words, the order and the ways on 
 - **Paste the code** reads the clipboard as the terminal's paste does, so iOS may ask to allow it. The system's
   `PasteButton` would not ask, but its one word can't say what it pastes.
 - **Under way:** "Pairing with build-01.lan", the mono address, a spinner with where the pairing is, and **Cancel**,
-  which goes back to the code's page. The host key's question takes the page's place (Trust build-01?, below, with
-  "The pairing code names this key."), not a sheet over the sheet. When the machine confirms each device, its six
-  digits stand in the mono face at the large title's size, in two groups of three, with "Check that build-01.lan shows
-  the same digits, and confirm there."; VoiceOver reads digit by digit. A swipe doesn't close the sheet meanwhile.
+  which goes back to the code's page. A question that a login waits on takes the page's place (Connect prompts, below:
+  the host key's, with "The pairing code names this key.", and the sign-in's), not a sheet over the sheet. When the
+  machine confirms each device, its six digits stand in the mono face at the large title's size, in two groups of three,
+  with "Check that build-01.lan shows the same digits, and confirm there."; VoiceOver reads digit by digit. A swipe
+  doesn't close the sheet meanwhile, the screen stays on while the digits show, and in the background the pairing goes
+  on for the grace that attached sessions have.
 - **Ended:** the check in the tint or the failed glyph, what happened and what to do, and the way on as the prominent
   action: **Show its sessions**, **Retry** when the same code may still work, **Use another code** when it can't,
   **Done** for a machine already in the list. A host key that the code doesn't name shows on a plate and has no way
@@ -725,7 +727,8 @@ text that is easier to write whole than to type into a program.
 - **Insert** pastes the text with no Enter after it and closes the sheet. Text that could run a command asks first, in
   the paste's own words (`PasteConfirmation`).
 - **The draft belongs to its pane.** While the pane takes no typing (its link dropped, another device has control) or
-  another pane is selected, one line under the text says why and Insert rests; the text stays.
+  another pane is selected, one line under the text says why and Insert rests; the text stays. A pane that closed, or
+  whose session ended, takes the text no more: the line says to copy it.
 - **Closing** the sheet with a swipe keeps the draft for the next Compose text on that pane, while the app runs. Cancel
   and Insert let it go. An ask or a pick takes the sheet's place while it is open, and the text comes back after it.
 
@@ -890,13 +893,14 @@ machine's listing, so it is answered from Needs you or the session's row, with n
   most); over the buttons, one line on where it stands; and after them **Open session**, quiet.
 - **The line over the buttons** counts down to the question's return ("Goes back to the terminal in 4 min", then
   seconds), says "Sending your answer" while the buttons rest, or, as an `InlineProblem`, that the answer wasn't taken.
-  What was typed stays, and a button sends it again.
+  What was typed stays, also while the sheet is closed, and a button sends it again.
 - **Over:** a question answered elsewhere, handed back or out of time gives way to one sentence with Open session. After
   an answer with no reply it says that the machine didn't confirm it. The user's own answer, opened again before the
   machine's next listing, reads as taken.
 - **Closing** answers nothing, by the button or a swipe: only the question's own buttons do, so a swipe can't answer an
-  agent by accident. Each window has its own question open (`MachinesModel.questions`), and all of them share where the
-  answers stand (`QuestionAnswers`): a question opened again shows its answer on its way, taken, or why it failed.
+  agent by accident. Each window has its own question open (`MachinesModel.questions`), and all of them share the
+  answers (`QuestionAnswers`): a question opened again has what was typed, and shows its answer on its way, taken, or
+  why it failed.
 
 ### Settings (`Settings/`)
 
@@ -1098,5 +1102,6 @@ sure ngtermctl is on the PATH of ssh logins"). Numbers carry units ("in 4 s").
 
 A reason of the core shows as a full sentence (`Sentence`, the one place that makes it), alone or after another
 sentence, never after a colon: "build-01 couldn't be reached. The machine refused the connection." It has no error
-number, and it names no address that the screen already shows. The one exception is the reconnecting panel's "ssh: "
-line.
+number, and it names no address that the screen already shows. Two places show a reason as it is, after a colon: the
+reconnecting panel's "ssh: " line, and a key that couldn't be imported, stored or exported ("This isn't a private key
+ngterm can use: unknown key format").

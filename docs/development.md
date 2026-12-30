@@ -1779,8 +1779,9 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
 
 `ngtermctl phone` gives a phone an ssh login to this host. It is local: it edits the `authorized_keys` file of the user
 and opens no control socket. The code is in `crates/ngterm-core/src/phones/` and `crates/ngterm-ctl/src/phone/`. The
-Android app reads the code (`mobile/android`, `ui/pairing`). An older app does not, and the iOS app does not yet: then
-add the key that the app shows to `authorized_keys` by hand. `phone pair` prints the app version that it needs.
+Android app (`mobile/android`, `ui/pairing`) and the iOS app (`mobile/ios`, `Pairing/`) read the code. An older app does
+not: then add the key that the app shows to `authorized_keys` by hand. `phone pair` prints the app version that it
+needs.
 
 - `phone pair` makes a new key and adds a line for it to `authorized_keys`. The line lets that key run only
   `ngtermctl phone redeem ID`, and sshd refuses it after five minutes. The QR code holds the key, the address, the port,
@@ -1836,8 +1837,7 @@ add the key that the app shows to `authorized_keys` by hand. `phone pair` prints
 ### Held questions
 
 When nobody can answer a question of Claude Code in its terminal, the host holds the question for the list of a paired
-phone (v0.46). The Android app shows it on the Machines home ("Needs you") and in the list of the machine. The rules
-are in
+phone (v0.46). The apps show it with the machines ("Needs you") and in the list of the machine. The rules are in
 `crates/ngterm-core/src/commands/question.rs`.
 
 - The installer adds a `PreToolUse` hook for `AskUserQuestion` with a time limit of 3600 s. The hook runs
@@ -1872,8 +1872,8 @@ are in
   through `MobileCore::answer_question`. It marks each shown pane, also one whose chat is open, and renews the mark each
   10 s: the host drops a mark after 30 s. It clears the mark when the pane is hidden and before the app suspends.
 - The list of the phone follows the `activity` catalog of a headless machine. `MobileCore::follow_windows` also follows
-  the catalogs of all windows of a desktop that serves them. The Android app turns it on when it starts, and a desktop
-  that does not serve them keeps its plain listing.
+  the catalogs of all windows of a desktop that serves them. The apps turn it on when they start, and a desktop that
+  does not serve them keeps its plain listing.
 - A subagent, a worker agent and a background job of Claude Code always ask in the terminal.
 
 ## Android
