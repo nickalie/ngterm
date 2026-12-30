@@ -4,6 +4,7 @@
 # [patch.crates-io]. Each file's leading description says why it exists and when it can go:
 #   0001 a disabled menu item reports its disabled state to assistive technology (`aria_disabled`), as AppKit does
 #        for upstream's disabled NSMenuItem
+#   0002 a color swatch that has the keyboard shows it, so a keyboard user sees which color Enter picks
 #
 # The source is the crates.io archive of GPUI_COMPONENT_VERSION, verified against GPUI_COMPONENT_SHA256 (the
 # checksum Cargo.lock recorded for it before the patch), unpacked verbatim apart from its Cargo.lock (which pins
