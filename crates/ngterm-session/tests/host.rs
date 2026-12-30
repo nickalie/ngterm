@@ -1095,6 +1095,10 @@ fn a_stopped_session_leaves_the_others_leaders_and_jobs_readable() -> TestResult
 #[cfg(unix)]
 const ORPHANED_JOB: &str = "T_ORPHANED_JOB";
 
+/// Set when [`orphaned_job_helper_leads_a_terminal`] is to ignore the hangup.
+#[cfg(unix)]
+const IGNORES_HANGUP: &str = "T_IGNORES_HANGUP";
+
 /// Not a test of its own: the program of [`kill_with_a_stopped_job`]'s session. It gives its terminal's foreground to
 /// a job whose parent is gone. The kernel continues a stopped job only as its group becomes orphaned, so a stop of
 /// this one lasts past the program's end, as the stop in upstream's #1160 did.
@@ -1115,6 +1119,11 @@ fn orphaned_job_helper_leads_a_terminal() {
         .unwrap();
     let group = libc::pid_t::try_from(parent.id()).unwrap();
     parent.wait().unwrap();
+    if std::env::var_os(IGNORES_HANGUP).is_some() {
+        // only now: the job would inherit it, and its trap would then have no effect
+        // SAFETY: `signal` takes no memory, and `SIG_IGN` runs no handler.
+        assert_ne!(unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) }, libc::SIG_ERR);
+    }
     // SAFETY: `tcsetpgrp` takes no memory; the group is this session's, held by the job.
     assert_eq!(unsafe { libc::tcsetpgrp(0, group) }, 0);
     loop {
@@ -1134,9 +1143,20 @@ impl Drop for Reap {
     }
 }
 
+/// How [`kill_with_a_stopped_job`] ends its session.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StoppedJobKill {
+    Plain,
+    /// Forced; the leader ends on the hangup.
+    Forced,
+    /// Forced; the leader ignores the hangup, so only the kill after the grace ends it.
+    ForcedAfterGrace,
+}
+
 /// Kills a session whose foreground job is stopped and catches `SIGHUP`: the job gets to run its handler.
 #[cfg(unix)]
-fn kill_with_a_stopped_job(force: bool) -> TestResult {
+fn kill_with_a_stopped_job(how: StoppedJobKill) -> TestResult {
     let root = tempfile::tempdir()?;
     let (script, ready) = (root.path().join("job.sh"), root.path().join("ready"));
     let hung_up = root.path().join("hup");
@@ -1148,8 +1168,12 @@ fn kill_with_a_stopped_job(force: bool) -> TestResult {
             ready.display()
         ),
     )?;
-    // a forced kill's grace that outlasts the trap, so the kill never races it
-    let server = Server::start_with(|config| config.kill_grace = PATIENCE)?;
+    let server = Server::start_with(|config| {
+        if how == StoppedJobKill::Forced {
+            // the leader's exit is then always seen within the grace, also on a slow machine
+            config.kill_grace = PATIENCE;
+        }
+    })?;
     let host = host(server.directory())?;
     let executable = std::env::current_exe()?;
     let mut leader = spec(&[
@@ -1161,6 +1185,9 @@ fn kill_with_a_stopped_job(force: bool) -> TestResult {
     leader
         .env
         .push((ORPHANED_JOB.to_owned(), script.to_string_lossy().into_owned()));
+    if how == StoppedJobKill::ForcedAfterGrace {
+        leader.env.push((IGNORES_HANGUP.to_owned(), "1".to_owned()));
+    }
     create_detached(&server, "ngterm-stopped-job", leader)?;
     let shell = listed(&host, "ngterm-stopped-job")?.leader_pid.ok_or("no leader")?;
     support::wait_for("the job's trap", || ready.exists(), |set| *set);
@@ -1180,6 +1207,7 @@ fn kill_with_a_stopped_job(force: bool) -> TestResult {
         },
     );
 
+    let force = how != StoppedJobKill::Plain;
     assert_eq!(host.kill("ngterm-stopped-job", force), KillOutcome::Killed);
     support::wait_for("the job's hangup handler", || hung_up.exists(), |ran| *ran);
     support::wait_for("the job's end", || host.job_running(&job), |running| !running);
@@ -1194,14 +1222,21 @@ fn kill_with_a_stopped_job(force: bool) -> TestResult {
 #[cfg(unix)]
 #[test]
 fn a_kill_continues_the_stopped_job_its_shell_left() -> TestResult {
-    kill_with_a_stopped_job(false)
+    kill_with_a_stopped_job(StoppedJobKill::Plain)
 }
 
 /// The same for a forced kill, which hangs the job up with the shell.
 #[cfg(unix)]
 #[test]
 fn a_forced_kill_lets_a_stopped_job_act_on_the_hangup() -> TestResult {
-    kill_with_a_stopped_job(true)
+    kill_with_a_stopped_job(StoppedJobKill::Forced)
+}
+
+/// The same when the shell outlives the grace: the job is continued after the kill of the shell.
+#[cfg(unix)]
+#[test]
+fn a_forced_kill_continues_the_stopped_job_of_a_shell_that_ignores_the_hangup() -> TestResult {
+    kill_with_a_stopped_job(StoppedJobKill::ForcedAfterGrace)
 }
 
 #[cfg(unix)]
