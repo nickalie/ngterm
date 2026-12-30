@@ -425,7 +425,7 @@ impl Native {
             )
         };
         if spec.text_channel {
-            let name = CString::new(super::super::text_page::HANDLER).map_err(|error| error.to_string())?;
+            let name = CString::new(ngterm_core::html::text_bridge::HANDLER).map_err(|error| error.to_string())?;
             let world = CString::new(super::super::documents::WORLD).map_err(|error| error.to_string())?;
             // SAFETY: the live delegate registers itself as the handler in that world, removed again at its detach.
             unsafe { ngterm_web_text_channel(delegate, name.as_ptr(), world.as_ptr()) };

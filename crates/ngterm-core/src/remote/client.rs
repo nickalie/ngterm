@@ -101,6 +101,20 @@ pub fn viewer_kinds(pages: bool) -> Vec<String> {
         .collect()
 }
 
+/// The pages of an origin that a viewer shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewerPages {
+    None,
+    /// The pages over their session's own panes only: a phone, which opens no row for a page companion or a link click.
+    InPlace,
+    /// Those, and the page companions and link clicks that open rows of the viewer's own.
+    WithRows,
+}
+
+/// The page kinds whose frames only a viewer with rows of its own can follow: a page companion's row, and a forwarded
+/// click with the file or refusal it answers.
+const ROW_KINDS: [&str; 3] = [COMPANION_PAGE_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND];
+
 /// One launch of the bridge, as the transport's reports name it: the row, the client (a row's client is recreated
 /// when the row comes back, and a late report from the previous one's bridge must not reach the new one) and the
 /// client's launch.
@@ -235,8 +249,8 @@ pub struct PresentationClient {
     connection: Option<RemoteConnection>,
     /// `None` until reported, so a new client's first report reaches the row whatever an earlier client left on it.
     mode: Option<PresentationMode>,
-    /// The hello lists the page kinds ([`viewer_kinds`]).
-    shows_pages: bool,
+    /// The page kinds that the hello lists ([`viewer_kinds`]).
+    pages: ViewerPages,
     /// The app the stream reaches, whose own name for a capability the hello lists ([`PresentationClient::set_peer`]).
     peer: RemotePeer,
     /// [`PICK_KINDS`] while the hello lists them ([`PresentationClient::set_shows_picks`]), else empty.
@@ -323,7 +337,7 @@ impl PresentationClient {
             warned_reason: None,
             connection: None,
             mode: None,
-            shows_pages: false,
+            pages: ViewerPages::None,
             peer: RemotePeer::Ngterm,
             pick_kinds: &[],
             held_kinds: &[],
@@ -352,7 +366,16 @@ impl PresentationClient {
 
     /// Whether this machine shows handed-over pages, which the next hello says.
     pub fn set_shows_pages(&mut self, shows_pages: bool) {
-        self.shows_pages = shows_pages;
+        self.set_pages(if shows_pages {
+            ViewerPages::WithRows
+        } else {
+            ViewerPages::None
+        });
+    }
+
+    /// Which pages this viewer shows, which the next hello says.
+    pub fn set_pages(&mut self, pages: ViewerPages) {
+        self.pages = pages;
     }
 
     /// The app the stream reaches: toward agterm, a hello that lists the page kinds also lists [`PAGE_FORWARD_KIND`],
@@ -476,8 +499,12 @@ impl PresentationClient {
         if self.observes() {
             return OBSERVER_KINDS.map(str::to_owned).to_vec();
         }
-        let mut kinds = viewer_kinds(self.shows_pages);
-        if self.shows_pages && self.peer == RemotePeer::Agterm {
+        let shows_pages = self.pages != ViewerPages::None;
+        let mut kinds = viewer_kinds(shows_pages);
+        if self.pages == ViewerPages::InPlace {
+            kinds.retain(|kind| !ROW_KINDS.contains(&kind.as_str()));
+        }
+        if shows_pages && self.peer == RemotePeer::Agterm {
             kinds.push(PAGE_FORWARD_KIND.to_owned());
         }
         kinds.extend(self.pick_kinds.iter().map(|kind| (*kind).to_owned()));
@@ -1311,6 +1338,20 @@ mod tests {
         harness.close("gone");
         assert!(!harness.client.link_speaks(LINK_CLICK_KIND), "with no link");
         assert!(harness.client.origin_speaks(LINK_CLICK_KIND));
+    }
+
+    #[test]
+    fn a_viewer_without_rows_is_offered_no_companion_and_no_link_click() {
+        let hello = |pages| {
+            let mut client = PresentationClient::new(Uuid::new_v4(), 1, Vec::new(), Some(1));
+            client.set_pages(pages);
+            client.hello_kinds()
+        };
+        let (phone, desktop) = (hello(ViewerPages::InPlace), hello(ViewerPages::WithRows));
+        assert!(phone.iter().any(|kind| kind == PAGE_TEXT_KIND));
+        let mut missing: Vec<&String> = desktop.iter().filter(|kind| !phone.contains(kind)).collect();
+        missing.sort();
+        assert_eq!(missing, [COMPANION_PAGE_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND]);
     }
 
     #[test]

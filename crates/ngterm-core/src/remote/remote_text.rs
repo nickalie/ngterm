@@ -25,7 +25,7 @@ use super::frames::{
 use super::hub::{PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_TEXT_KIND};
 use super::page::VIEWER_GONE;
 use crate::Core;
-use crate::commands::ToggleMode;
+pub use crate::commands::ToggleMode;
 use crate::html::text_page::{self, TextFiles, TextSearch};
 use crate::html::{HtmlOverlay, HtmlSource, ReplicaContent};
 use crate::model::{OverlayPane, RemotePage};
@@ -35,7 +35,7 @@ pub(crate) const PRESENTER_SILENT: &str = "presenter did not answer";
 
 /// One `session.overlay.search` request (upstream's `TextSearchRequest`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SearchRequest {
+pub enum SearchRequest {
     Query(String),
     Next,
     Previous,
@@ -45,7 +45,7 @@ pub(crate) enum SearchRequest {
 /// One control action on a text page (upstream's `TextPageAction`): it travels to the presenting machine as a page
 /// command and runs there as the local command does.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TextPageAction {
+pub enum TextPageAction {
     Follow(ToggleMode),
     Wrap(ToggleMode),
     /// A JSON Lines page's records laid out or shown as written.
@@ -60,7 +60,8 @@ pub(crate) enum TextPageAction {
 
 impl TextPageAction {
     /// The action a page command carries; `None` for one that is not a whole text action (upstream's `init?`).
-    pub(crate) fn of(command: &PresentationPageCommand) -> Option<Self> {
+    #[must_use]
+    pub fn of(command: &PresentationPageCommand) -> Option<Self> {
         use PresentationPageAction as Action;
         use PresentationTextStep as Step;
         let toggle = |toggle: PresentationToggle| match toggle {
@@ -200,7 +201,7 @@ struct SentTextAction {
 /// The text state of `page`, a text page here or shown here for another machine (upstream's `textState`); `None` for
 /// any other page.
 #[must_use]
-pub(crate) fn text_state(page: &HtmlOverlay) -> Option<PresentationTextState> {
+pub fn text_state(page: &HtmlOverlay) -> Option<PresentationTextState> {
     is_text(&page.source).then(|| PresentationTextState {
         following: page.log_state.map(|state| state.following),
         log: page.log_state.map(|state| state.report),
@@ -217,7 +218,7 @@ pub(crate) fn text_state(page: &HtmlOverlay) -> Option<PresentationTextState> {
 
 /// Whether `source` is a text page, here or shown here for another machine (upstream's `source.kind == .text`).
 #[must_use]
-pub(crate) fn is_text(source: &HtmlSource) -> bool {
+pub fn is_text(source: &HtmlSource) -> bool {
     matches!(
         source,
         HtmlSource::Text { .. }
@@ -230,7 +231,7 @@ pub(crate) fn is_text(source: &HtmlSource) -> bool {
 
 /// Opens a text page handed on again with the following, query, wrap and expand it had (upstream's `seeded`); a step is never
 /// replayed, and any other page is left as it is.
-pub(crate) fn seed(page: &mut HtmlOverlay, seed: Option<&PresentationTextState>) {
+pub fn seed(page: &mut HtmlOverlay, seed: Option<&PresentationTextState>) {
     let Some(seed) = seed.filter(|_| is_text(&page.source)) else {
         return;
     };
