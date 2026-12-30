@@ -480,9 +480,9 @@ omitted when expanded).
   `--command` it runs the program the pane is running now again, with the same arguments, and refuses when
   a shell holds the pane or the program cannot be read. Use it to start a program over in its pane instead
   of typing into it; the reply carries the old and new shell pids, and `restart.replayedArgv` on a replay.
-  ngterm sends no signal to the old shell's background jobs, but interactive bash and zsh hang up their plain `&`
-  jobs when they exit: start a job that must survive with `nohup` or `disown`. On Windows every program of the
-  pane ends. Live sessions mode only.
+  ngterm sends no signal to the old shell's background jobs, but interactive bash, zsh and fish hang up their
+  plain `&` jobs when they exit: start a job that must survive with `nohup` or `disown`. On Windows every program of
+  the pane ends. Live sessions mode only.
 - `session swap`: exchange the two terminals' physical positions and primary/split roles without restarting
   them. Focus follows the terminal; axis and divider ratio stay fixed. Works on shown or hidden splits and
   under zoom/dashboard; errors when there is no split or either surface is not ready. Read the new primary
