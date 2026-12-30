@@ -28,9 +28,14 @@ internal struct TerminalLook: Equatable {
         Color(uiColor: palette.background.uiColor)
     }
 
+    /// The look `settings` give in the dark appearance when `isDark`, the light one otherwise.
+    internal init(_ settings: AppSettings, isDark: Bool) {
+        self.init(settings, isDark: isDark, host: nil)
+    }
+
     /// The look `settings` give in the dark appearance when `isDark`, the light one otherwise, for a session whose
     /// machine sends `host`.
-    internal init(_ settings: AppSettings, isDark: Bool, host: HostLook? = nil) {
+    internal init(_ settings: AppSettings, isDark: Bool, host: HostLook?) {
         let chosen: TerminalPalette =
             switch settings.palette {
             case .copper:

@@ -90,7 +90,7 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
     }
 
     /// The terminal view, joined to the feed.
-    public func makeUIView(context: Context) -> TerminalView {
+    public func makeUIView(context _: Context) -> TerminalView {
         let view = TerminalView(pane: pane, palette: palette, textSize: textSize, faces: faces, keyboard: keyboard)
         view.comesOnInViewUpdates = true
         take(into: view)

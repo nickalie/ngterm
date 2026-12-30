@@ -51,6 +51,21 @@ internal final class SessionWorld {
         }
     }
 
+    /// The pane `paneId` of the session.
+    internal static func pane(_ paneId: String) -> PaneRef {
+        PaneRef(machineId: key.machineId, sessionId: key.sessionId, paneId: paneId)
+    }
+
+    /// A layout of `panes` on `axis`, `shown` or hidden.
+    internal static func layout(_ panes: [String], axis: String?, shown: Bool) -> RemoteLayout {
+        RemoteLayout(panes: panes, primary: panes.first ?? "P1", axis: axis, shown: shown)
+    }
+
+    /// A split of ``panes`` on `axis`, shown.
+    internal static func split(_ axis: String) -> RemoteLayout {
+        layout(panes, axis: axis, shown: true)
+    }
+
     /// The panes made from now on draw their line in the colors they were given, as the real terminal does.
     internal func drawInGivenColors() {
         core.paneFactory = { _, _, paneId, _ in
@@ -71,21 +86,6 @@ internal final class SessionWorld {
             }
             return pane
         }
-    }
-
-    /// The pane `paneId` of the session.
-    internal static func pane(_ paneId: String) -> PaneRef {
-        PaneRef(machineId: key.machineId, sessionId: key.sessionId, paneId: paneId)
-    }
-
-    /// A layout of `panes` on `axis`, `shown` or hidden.
-    internal static func layout(_ panes: [String], axis: String?, shown: Bool) -> RemoteLayout {
-        RemoteLayout(panes: panes, primary: panes.first ?? "P1", axis: axis, shown: shown)
-    }
-
-    /// A split of ``panes`` on `axis`, shown.
-    internal static func split(_ axis: String) -> RemoteLayout {
-        layout(panes, axis: axis, shown: true)
     }
 
     /// build-01 connected with its sessions `sessions` listed (`s1` is "api"), and `attach` of them attached.

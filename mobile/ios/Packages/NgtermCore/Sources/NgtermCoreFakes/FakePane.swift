@@ -199,9 +199,9 @@
 
         /// Keeps `colors`, and wakes the view.
         public func setColors(colors: PaneColors, scheme: PaneColorScheme) {
-            state.withLock {
-                $0.colors.append(colors)
-                $0.colorSchemes.append(scheme)
+            state.withLock { state in
+                state.colors.append(colors)
+                state.colorSchemes.append(scheme)
             }
             wake()
         }
