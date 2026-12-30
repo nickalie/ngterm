@@ -76,6 +76,37 @@ impl SettingsView {
         }
     }
 
+    /// The color picker that is open, by its focus.
+    fn open_picker(&self, cx: &App) -> Option<FocusHandle> {
+        let mut wells = self.wells.iter().map(|(_, state)| state);
+        wells
+            .find(|state| state.read(cx).is_open())
+            .map(|state| state.focus_handle(cx))
+    }
+
+    /// Keeps which control has the keyboard. An open menu is no control, and an open color picker counts as its well.
+    pub(super) fn sync_held(&mut self, window: &Window, cx: &App) {
+        let held = window
+            .focused(cx)
+            .filter(|held| held.tab_stop && self.focus.contains(held, window) && self.open_picker(cx).is_none());
+        if held.is_some() && held != self.held {
+            self.held = held;
+            self.reveal.set(self.keyboard);
+        }
+    }
+
+    /// What takes the keyboard when it comes back to the popup: the control that had it, the nearest one before it that
+    /// is still drawn when that one is gone, else the popup or its dialog itself.
+    #[must_use]
+    pub fn focus_target(&self, window: &Window, cx: &App) -> FocusHandle {
+        let root = self.focus_handle(cx);
+        let held = self.order.iter().position(|stop| Some(stop) == self.held.as_ref());
+        let (before, after) = self.order.split_at(held.unwrap_or(0));
+        let round = before.iter().rev().chain(after.iter().rev()).filter(|_| held.is_some());
+        let mut stops = self.held.iter().chain(round);
+        stops.find(|stop| root.contains(stop, window)).unwrap_or(&root).clone()
+    }
+
     /// Shows the ring on the control that the keyboard moves to, and brings that control into view.
     fn keyboard_moved(&mut self, cx: &mut Context<Self>) {
         self.keyboard = true;
@@ -102,17 +133,18 @@ impl SettingsView {
         {
             return true;
         }
-        let picker = self
-            .wells
-            .iter()
-            .find(|(_, state)| state.read(cx).is_open())
-            .map(|(_, state)| state.focus_handle(cx));
-        let every = picker.is_some() || (self.full_keyboard)();
+        let picker = self.open_picker(cx);
+        let in_picker = picker.is_some();
+        let every = in_picker || (self.full_keyboard)();
         let container = picker.unwrap_or_else(|| self.focus_handle(cx));
         let field = self.stop(PORT_FIELD).cloned();
         let texts: Vec<FocusHandle> = self.selectables.values().map(|text| text.focus_handle(cx)).collect();
         let accepts = |stop: &FocusHandle| !texts.contains(stop) && (every || field.as_ref() == Some(stop));
-        if modal::focus::advance(&container, forward, accepts, window, cx) {
+        let stops = modal::focus::advance(&container, forward, accepts, window, cx);
+        if !stops.is_empty() {
+            if !in_picker {
+                self.order = stops;
+            }
             self.keyboard_moved(cx);
         }
         true
@@ -165,4 +197,4 @@ pub(super) fn well_key(state: &Entity<ColorPickerState>, event: &KeyDownEvent, w
 
 #[cfg(test)]
 #[path = "keyboard_tests.rs"]
-mod tests;
+pub(crate) mod tests;

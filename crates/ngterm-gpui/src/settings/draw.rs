@@ -13,9 +13,9 @@ use gpui_kit::component::slider::Slider;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled as _, Text, Window, canvas, div, px, svg,
+    AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, FocusHandle, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Role,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled as _, Text, Window, canvas, div, px, svg,
 };
 use ngterm_core::chrome::Rgb;
 use ngterm_core::model::StatusShape;
@@ -90,13 +90,10 @@ impl Look {
         self.ring.clone()
     }
 
-    /// This look for the controls of the shown page, which scrolls to the one the keyboard moves to.
-    fn on_page(&self, view: &SettingsView) -> Self {
+    /// This look for the controls that `scroll` holds, which scrolls to the one the keyboard moves to.
+    pub(super) fn scrolled_by(&self, scroll: &ScrollHandle, view: &SettingsView) -> Self {
         Self {
-            ring: self
-                .ring
-                .as_ref()
-                .map(|_| FocusRing::scrolled_by(&view.scroll, &view.reveal)),
+            ring: self.ring.as_ref().map(|_| FocusRing::scrolled_by(scroll, &view.reveal)),
             ..self.clone()
         }
     }
@@ -154,7 +151,6 @@ pub fn panel(view: &SettingsView, window: &Window, cx: &mut Context<SettingsView
         .debug_selector(|| "settings".to_owned())
         .key_context(super::KEY_CONTEXT)
         .track_focus(&view.focus)
-        .capture_any_mouse_down(cx.listener(|view, _, _, cx| view.pointer_pressed(cx)))
         .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
             if view.tab_pressed(event, window, cx) {
                 cx.stop_propagation();
@@ -171,9 +167,10 @@ pub fn panel(view: &SettingsView, window: &Window, cx: &mut Context<SettingsView
         .flex()
         .flex_col()
         .text_size(px(TEXT))
+        .child(pointer_watch(cx))
         .child(header(&look, cx))
         .child(tabs(view, &look, cx))
-        .child(page(view, &look.on_page(view)))
+        .child(page(view, &look.scrolled_by(&view.scroll, view)))
         .children(super::phone_dialog::layer(view, &look, window, cx))
 }
 
@@ -206,6 +203,23 @@ fn header(look: &Look, cx: &mut Context<SettingsView>) -> Div {
                 .child(TITLE),
         )
         .child(close)
+}
+
+/// Hears each press of the pointer in the window: what is drawn over the panel (the Add Phone dialog, a menu, a color
+/// picker) takes the pointer from it.
+fn pointer_watch(cx: &Context<SettingsView>) -> impl IntoElement + use<> {
+    let view = cx.entity().downgrade();
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = view.update(cx, SettingsView::pointer_pressed);
+                }
+            });
+        },
+    )
+    .absolute()
 }
 
 /// The tab strip: every tab, the shown one washed. It is one stop of the Tab order, the shown tab, and Left and Right

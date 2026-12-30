@@ -11,6 +11,7 @@ use ngterm_proto::command::WindowCmd;
 use super::*;
 use crate::deck::DeckEnv;
 use crate::pane::PaneContext;
+use crate::settings::keyboard::tests::{press as settings_press, ring as settings_ring};
 use crate::terminal::TerminalConfig;
 
 #[test]
@@ -1641,6 +1642,37 @@ impl Shell<'_> {
         self.cx.update(|window, cx| view.read(cx).holds_keyboard(window, cx))
     }
 
+    /// Hands the popup what the core holds now, as the windows' sync does.
+    fn sync_settings(&mut self) {
+        let snapshot = crate::settings::Snapshot::of(&self.state.core, self.state.applied_dark());
+        self.view
+            .update_in(self.cx, |view, window, cx| view.sync_settings(snapshot, window, cx));
+        self.settle();
+    }
+
+    /// Moves the keyboard to the popup's control `id` with Tab, whatever the system of the test says.
+    fn tab_to(&mut self, id: &'static str) {
+        let view = self.settings().expect("the popup is up");
+        view.update(self.cx, |view, _| view.full_keyboard = || true);
+        for _ in 0..80 {
+            settings_press(self.cx, "tab");
+            if self.has_ring(id) {
+                return;
+            }
+        }
+        panic!("Tab never reaches {id}");
+    }
+
+    /// Whether the ring is around the popup's control `id`.
+    fn has_ring(&mut self, id: &'static str) -> bool {
+        let control = self.cx.debug_bounds(id).expect("the control is drawn");
+        settings_ring(self.cx).is_some_and(|ring| {
+            ring.contains(&control.origin)
+                && ring.contains(&control.bottom_right())
+                && ring.size.width - control.size.width <= px(8.)
+        })
+    }
+
     fn settings_closed(&mut self) -> bool {
         let layer = self.view.read_with(self.cx, |view, _| view.has_layer(Layer::Settings));
         self.settings().is_none() && !layer && self.cx.debug_bounds("settings").is_none()
@@ -1722,7 +1754,7 @@ fn the_add_phone_dialog_keeps_the_keyboard_when_its_focused_control_goes(cx: &mu
     crate::settings::phones::tests::pass(s.cx, std::time::Duration::from_secs(1));
     s.settle();
     assert!(s.cx.debug_bounds("settings-phones-added").is_some());
-    s.cx.simulate_keystrokes("enter");
+    settings_press(s.cx, "enter");
     s.settle();
     assert!(s.cx.debug_bounds("settings-phones-dialog").is_none());
     assert!(s.settings_held(), "the popup has the keyboard back");
@@ -1814,9 +1846,7 @@ fn the_settings_popup_follows_the_core_gives_way_to_an_alert_and_goes_with_its_w
     s.state
         .core
         .change_settings(SettingsChange::General(GeneralChange::ConfirmCloseSession(false)));
-    let snapshot = crate::settings::Snapshot::of(&s.state.core, s.state.applied_dark());
-    s.view
-        .update_in(s.cx, |view, window, cx| view.sync_settings(snapshot, window, cx));
+    s.sync_settings();
     let shown = s
         .settings()
         .unwrap()
@@ -1844,6 +1874,49 @@ fn the_settings_popup_follows_the_core_gives_way_to_an_alert_and_goes_with_its_w
     view.update_in(s.cx, |view, window, _| view.close(window));
     s.cx.run_until_parked();
     assert!(popup.upgrade().is_none(), "gone with its window");
+}
+
+/// A control that Tab moved to, and that something took the keyboard from.
+#[gpui_kit::test]
+fn the_control_that_had_the_keyboard_gets_it_back_from_an_alert_and_an_ask(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.open_settings();
+    let control = "settings-link-open-mode";
+    s.tab_to(control);
+
+    let answers = Rc::default();
+    open_prompt(&mut s, &answers);
+    assert!(s.alert_open() && !s.settings_held());
+    s.cx.simulate_keystrokes("escape");
+    s.settle();
+    assert!(s.has_ring(control), "after an alert");
+
+    let dialog = open_gui_ask(&mut s);
+    assert!(ask_held(&mut s, &dialog));
+    s.cx.simulate_keystrokes("escape");
+    s.settle();
+    assert!(s.has_ring(control), "after an ask");
+    settings_press(s.cx, "shift-tab");
+    assert!(s.has_ring("settings-right-click-paste"), "Tab goes on from there");
+}
+
+#[gpui_kit::test]
+fn a_button_that_its_own_press_removes_gives_the_keyboard_to_the_one_before_it(cx: &mut TestAppContext) {
+    use ngterm_core::settings_model::SettingsChange;
+    let mut s = shell(cx);
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path().to_str().unwrap().to_owned();
+    s.state
+        .core
+        .change_settings(SettingsChange::ConfigDirectory(Some(directory)));
+    s.open_settings();
+    s.click("settings-tab-key-mapping");
+    s.tab_to("settings-keymap-default");
+    settings_press(s.cx, "space");
+    s.settle();
+    s.sync_settings();
+    assert!(s.cx.debug_bounds("settings-keymap-default").is_none());
+    assert!(s.has_ring("settings-keymap-choose"));
 }
 
 /// The library's widgets inside the popup paint in the chrome's colors: a picker's dropdown over a dark chrome is
