@@ -103,6 +103,27 @@ internal struct ComposeTests {
         #expect(model.composer == nil)
     }
 
+    @Test("a draft whose pane closed or whose session ended says so, under the session's name, and keeps its text")
+    internal func closed() async throws {
+        let world = SessionWorld()
+        defer { world.remove() }
+        let model = try await Self.open(world)
+        model.compose()
+        model.composer?.write("ls")
+        let alone = SessionWorld.layout(["P2"], axis: nil, shown: true)
+        await world.emit(.sessionLayout(machineId: "m1", sessionId: "s1", layout: alone))
+        #expect(model.composeBlock == .closed)
+        world.graph.connections.detach(machineId: "m1", sessionId: "s1")
+        world.core.sessions["m1"] = []
+        _ = try await world.core.listSessions(machineId: "m1")
+        await world.test.settled()
+        #expect(model.state == .gone(name: "api", machine: "build-01"))
+        #expect(model.composeBlock == .closed)
+        #expect(model.name == "api")
+        model.insertDraft(allowUnsafe: false)
+        #expect(model.composer?.text == "ls")
+    }
+
     @Test("a program that doesn't read its input leaves the text, and the next edit clears what the sheet said")
     internal func busy() async throws {
         let world = SessionWorld()

@@ -18,6 +18,8 @@
     internal final class FakeCues: Sendable {
         /// The cues, by the Darwin notification's name.
         internal enum Cue: String, CaseIterable, Sendable {
+            /// The session's origin asks whether to deploy.
+            case askComes = "com.nickalie.ngterm.fake-cue.ask-comes"
             /// The chat's link drops.
             case chatDrop = "com.nickalie.ngterm.fake-cue.chat-drop"
             /// The chat's link comes back.

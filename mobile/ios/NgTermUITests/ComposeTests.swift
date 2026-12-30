@@ -1,7 +1,7 @@
 import XCTest
 
 /// Text written whole for a session's terminal on the fake core: More's Compose text, more than one line, the paste
-/// confirmation, and the draft a closed sheet keeps.
+/// confirmation, and the draft that a swipe or an ask leaves.
 internal final class ComposeTests: XCTestCase {
     // the terminal's screen after the prompt, once `text` went there
     @MainActor
@@ -24,8 +24,8 @@ internal final class ComposeTests: XCTestCase {
     }
 
     @MainActor
-    private func openSession() -> XCUIApplication {
-        let app = FakeApp.launch(withKey: true, arguments: ["-ngterm-fake-session"], for: self)
+    private func openSession(_ arguments: [String] = []) -> XCUIApplication {
+        let app = FakeApp.launch(withKey: true, arguments: ["-ngterm-fake-session"] + arguments, for: self)
         FakeApp.showMachines(in: app)
         FakeApp.expectRow("split", reads: "Connected", in: app)
         app.descendants(matching: .any)["machine-row-split"].firstMatch.tap()
@@ -61,6 +61,32 @@ internal final class ComposeTests: XCTestCase {
         area.typeText("pwd")
         app.buttons["compose-insert"].tap()
         FakeApp.expect(Self.screen(showing: "pwd", in: app), "the text in the terminal")
+    }
+
+    @MainActor
+    internal func testASwipeKeepsTheTextForTheNextComposeText() {
+        let app = openSession()
+        let area = Self.compose(in: app)
+        area.typeText("make")
+        app.navigationBars["Text for work"].swipeDown(velocity: .fast)
+        FakeApp.expectGone(area, "the compose sheet")
+        XCTAssertEqual(Self.compose(in: app).value as? String, "make", "a swiped sheet's text is a draft")
+    }
+
+    @MainActor
+    internal func testAnAskTakesTheSheetsPlaceAndTheTextComesBackAfterIt() {
+        let app = openSession(["-ngterm-fake-session-end"])
+        let area = Self.compose(in: app)
+        area.typeText("make")
+        FakeApp.cue("ask-comes")
+        let deploy = app.buttons["ask-button-deploy"]
+        FakeApp.expect(deploy, "the ask in the compose sheet's place")
+        deploy.tap()
+        FakeApp.expectGone(deploy, "the ask's sheet")
+        FakeApp.expect(area, "the compose sheet again")
+        XCTAssertEqual(area.value as? String, "make", "the ask left the text as it was")
+        app.buttons["compose-cancel"].tap()
+        FakeApp.expect(FakeApp.element(containing: "Deploying to production", in: app), "the user's own answer")
     }
 
     deinit {
