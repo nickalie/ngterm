@@ -83,6 +83,7 @@ public final class Connections {
     // the app's other parts that take the core's events (the live sessions), and those that follow the attached set
     @ObservationIgnored private var listeners: [@MainActor (MobileEvent) -> Void] = []
     @ObservationIgnored private var attachedWatchers: [@MainActor ([String: Set<String>]) -> Void] = []
+    @ObservationIgnored internal var failedPairingWatchers: [@MainActor () -> Void] = []
     /// How many of the core's events have been taken so far (for the tests, which wait for the stream to drain).
     @ObservationIgnored internal private(set) var handledEvents = 0
 
