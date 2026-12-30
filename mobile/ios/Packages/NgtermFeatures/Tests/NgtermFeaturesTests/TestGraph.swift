@@ -56,7 +56,9 @@ internal final class TestGraph {
         refreshCore = refreshing
         let main = core
         let drawn = browsers
-        let browser: Pages.BrowserMaker = { page, _, _, offer in drawn.make(page, offer: offer) }
+        let browser: Pages.BrowserMaker = { page, _, _, offer, close in
+            drawn.make(page, offer: offer, close: close)
+        }
         graph = AppGraph(
             machines: MachineStore(directory: directory),
             settings: SettingsStore(directory: directory),
