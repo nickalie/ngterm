@@ -116,6 +116,8 @@ pub(crate) struct LiveRuntime {
     pub(crate) leaders: RefCell<launch::LeaderCache>,
     /// The listings that run off the main loop.
     pub(crate) listings: Arc<listing::Listings>,
+    /// How long a command waits for its listings.
+    pub(crate) listing_wait: listing::ListingWait,
     /// A refresh of `leaders` runs off the main loop.
     leaders_refresh: Arc<AtomicBool>,
     walk_faults: RefCell<claims::WalkFaults>,

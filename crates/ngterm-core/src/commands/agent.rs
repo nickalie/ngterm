@@ -271,11 +271,6 @@ fn addressed(core: &Core, request: &Request) -> Result<Addressed, ControlError> 
     })
 }
 
-/// The identity of the pane that `request` names, when it names one.
-pub(crate) fn named_pane(core: &Core, request: &Request) -> Option<Uuid> {
-    addressed(core, request).ok().map(|pane| pane.identity)
-}
-
 /// Answers an `agent.*` command.
 pub(crate) fn dispatch(core: &mut Core, cmd: AgentCmd, request: &Request) -> Outcome {
     match cmd {

@@ -25,7 +25,7 @@ use crate::restore::spawn_plan::{LaunchSeed, LaunchSeedPolicy, resolve_live_seed
 
 /// The daemons' leader pids as last listed (upstream's `ZmxForegroundResolver`): refreshed when a lifecycle change
 /// invalidated it or the reconcile interval passed, and taken whole from every fresh listing the tree makes.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct LeaderCache {
     leaders: BTreeMap<String, i32>,
     gate: RefreshGate,
@@ -294,24 +294,18 @@ impl Core {
         found
     }
 
-    /// Whether a local pane of `store` is wrapped. A dormant pane counts by the daemon it attaches to once woken; an
-    /// empty slot (a split hidden since the launch) counts as nothing here, upstream reading its own view
-    /// (`hasWrappedPane`, `liveAttributions`), not `zmxBacking(for:)`'s sibling fallback, which only `backedByLive` takes
-    /// (`project_backing`).
-    pub(crate) fn wraps_a_pane(&self, store: &crate::model::AppStore) -> bool {
-        let backed = |session: &Session, role| self.mounted_pane_backed(session, role).unwrap_or(false);
-        store.sessions().any(|session| {
-            session.remote_host().is_none() && (backed(session, StatusPane::Left) || backed(session, StatusPane::Right))
-        })
-    }
-
     /// Fills the tree's live read-back projected from `store` (upstream's `buildTree` live parts): a fresh listing of
     /// the leaders whenever a local pane is wrapped, each backed pane's attribution and whether its session server is
     /// of an earlier login, each pane's lead, and the reset read-back at the top level.
     pub(crate) fn project_live(&self, store: &crate::model::AppStore, tree: &mut ngterm_proto::ControlTree) {
         tree.live_reset = super::readback(self.live.reset.pending.as_ref(), self.live.reset.last.as_ref());
+        // a dormant pane counts by the daemon it attaches to once woken; an empty slot (a split hidden since the
+        // launch) counts as nothing here, upstream reading its own view (`hasWrappedPane`, `liveAttributions`), not
+        // `zmxBacking(for:)`'s sibling fallback, which only `backedByLive` takes (`project_backing`)
         let backed = |session: &crate::model::Session, role| self.mounted_pane_backed(session, role).unwrap_or(false);
-        let wrapped = self.wraps_a_pane(store);
+        let wrapped = store.sessions().any(|session| {
+            session.remote_host().is_none() && (backed(session, StatusPane::Left) || backed(session, StatusPane::Right))
+        });
         let mut listed = false;
         let mut stale = BTreeSet::new();
         if wrapped && let Some(host) = self.live.host() {
