@@ -14,11 +14,16 @@ class AgtermCodeNoteDeviceTest {
     @Test
     fun theFakeAnswersAsTheCoreDoes() {
         val fields = "h=box.lan&p=2222&u=me&fp=SHA256%3A" + "A".repeat(43)
-        assertEquals(AGTERM_CODE_NOTE, agtermCodeNote("agterm://host?$fields"))
+        val twoKeys = "$fields%2CSHA256%3A" + "E".repeat(43)
+        for (code in listOf("agterm://host?$fields", "agterm://host?$twoKeys")) {
+            assertEquals(code, AGTERM_CODE_NOTE, agtermCodeNote(code))
+        }
         val texts =
             listOf(
                 "agterm://host?$fields",
                 "agterm://host?$fields&c=1",
+                "agterm://host?$twoKeys",
+                "agterm://host?$fields%2C",
                 "agterm://host?h=box.lan",
                 "ngterm://host?$fields",
                 "https://example.com",

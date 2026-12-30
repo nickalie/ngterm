@@ -718,9 +718,11 @@ fun fakePeerCapabilities(kind: PeerKind?): PeerCapabilities {
 /** The note the core gives about a pairing code of agterm (`peer::AGTERM_CODE` of `crates/ngterm-mobile`). */
 const val AGTERM_CODE_NOTE = "This is a pairing code of agterm, not of ngterm. Add the machine by its address."
 
+private const val FINGERPRINT = "SHA256(:|%3A)([A-Za-z0-9+/]|%2B|%2F){43}"
+
 private val AgtermCode =
     Regex(
-        "agterm://host\\?h=[^&]+(&p=\\d+)?&u=[^&]+&fp=SHA256(:|%3A)([A-Za-z0-9+/]|%2B|%2F){43}(&k=[^&]+)?(&c=1)?",
+        "agterm://host\\?h=[^&]+(&p=\\d+)?&u=[^&]+&fp=$FINGERPRINT((,|%2C)$FINGERPRINT)*(&k=[^&]+)?(&c=1)?",
     )
 
 /**
