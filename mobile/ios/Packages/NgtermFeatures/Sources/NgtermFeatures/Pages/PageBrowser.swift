@@ -8,24 +8,26 @@ import WebKit
 /// Its browser store is new, in memory, and its own, so no page finds what another left. The core decides each
 /// navigation (``PageNavigator``), and what else a page may ask for is refused (``PageRefusals``).
 ///
-/// The commands wait until the cookie and the content rules are in place, and a page whose rules cannot be made loads
-/// nothing. Nothing here writes to the log.
+/// The commands wait until the cookie and the content rules are in place. A page whose rules cannot be made loads
+/// nothing, and its next command tries them again. Nothing here writes to the log.
 @MainActor
 internal final class PageBrowser: PageBrowsing {
     private static let rulesName = "ngterm-page"
 
     private let page: String
+    private let setup: PageSetup
     private let core: any PageCoreClient
     private let offer: @MainActor (String) -> Void
     private let web: WKWebView
     private let rendererWorld: WKContentWorld
     // the web view holds its delegates weakly
     private let navigator: PageNavigator
-    private let refusals = PageRefusals()
+    private let refusals: PageRefusals
     // whether the cookie and the content rules are in place, and the commands that came before
     private var isReady = false
     private var waiting: [PageCommand] = []
     private var preparing: Task<Void, Never>?
+    private var isClosed = false
     private var watching: [NSKeyValueObservation] = []
 
     internal var view: UIView {
@@ -33,18 +35,21 @@ internal final class PageBrowser: PageBrowsing {
     }
 
     /// The web view of `page`, made with `setup`, reporting to `core`; it hands `offer` each address that the user may
-    /// open in the browser.
+    /// open in the browser, and runs `close` when the page wants to close.
     internal init(
         page: RemotePage,
         setup: PageSetup,
         core: any PageCoreClient,
-        offer: @escaping @MainActor (String) -> Void
+        offer: @escaping @MainActor (String) -> Void,
+        close: @escaping @MainActor () -> Void
     ) {
         self.page = page.id
+        self.setup = setup
         self.core = core
         self.offer = offer
         rendererWorld = .world(name: setup.rendererWorld)
         navigator = PageNavigator(page: page.id, core: core, offer: offer)
+        refusals = PageRefusals(close: close)
         web = WKWebView(frame: .zero, configuration: Self.configuration(page: page.id, setup: setup, core: core))
         web.navigationDelegate = navigator
         web.uiDelegate = refusals
@@ -54,9 +59,7 @@ internal final class PageBrowser: PageBrowsing {
         web.accessibilityIdentifier = "page-content"
         wear(RGB(parsing: page.background) ?? .black)
         watch()
-        preparing = Task { [weak self] in
-            await self?.prepare(setup)
-        }
+        startPreparing()
     }
 
     private static func configuration(
@@ -112,9 +115,22 @@ internal final class PageBrowser: PageBrowsing {
         ])
     }
 
+    private static func isInstall(_ command: PageCommand) -> Bool {
+        if case .install = command {
+            return true
+        }
+        return false
+    }
+
     internal func perform(_ command: PageCommand) {
+        guard !isClosed else {
+            return
+        }
         guard isReady else {
             waiting.append(command)
+            if preparing == nil {
+                startPreparing()
+            }
             return
         }
         switch command {
@@ -156,8 +172,9 @@ internal final class PageBrowser: PageBrowsing {
     }
 
     internal func close() {
+        isClosed = true
         preparing?.cancel()
-        isReady = false
+        waiting = []
         watching = []
         web.navigationDelegate = nil
         web.uiDelegate = nil
@@ -173,8 +190,14 @@ internal final class PageBrowser: PageBrowsing {
         }
     }
 
+    private func startPreparing() {
+        preparing = Task { [weak self] in
+            await self?.prepare()
+        }
+    }
+
     // puts the cookie and the content rules in place, then does the commands that waited
-    private func prepare(_ setup: PageSetup) async {
+    private func prepare() async {
         if let cookie = setup.cookie.flatMap(Self.cookie) {
             await web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
         }
@@ -183,14 +206,19 @@ internal final class PageBrowser: PageBrowsing {
                 forIdentifier: Self.rulesName,
                 encodedContentRuleList: rules
             )
+            guard !isClosed else {
+                return
+            }
             guard let made else {
-                // without its rules the page could reach the network: it loads nothing
-                report(.failed(reason: String(localized: "this device cannot keep the page off the network")))
+                // without its rules the page could reach what it must not: it loads nothing
+                preparing = nil
+                waiting.removeAll { !Self.isInstall($0) }
+                report(.failed(reason: String(localized: "this device cannot limit what the page may reach")))
                 return
             }
             web.configuration.userContentController.add(made)
         }
-        guard !Task.isCancelled else {
+        guard !isClosed else {
             return
         }
         isReady = true

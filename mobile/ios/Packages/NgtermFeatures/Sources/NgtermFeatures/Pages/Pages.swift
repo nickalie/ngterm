@@ -15,10 +15,13 @@ import Observation
 public final class Pages {
     /// Makes what draws a page with its setup alone, reporting to the core.
     ///
-    /// It hands the last argument each address that the user may open in the browser.
+    /// It hands the first closure each address that the user may open in the browser, and runs the second one when the
+    /// page wants to close.
     public typealias BrowserMaker =
-        @MainActor (RemotePage, PageSetup, any PageCoreClient, @escaping @MainActor (String) -> Void)
-        -> any PageBrowsing
+        @MainActor (
+            RemotePage, PageSetup, any PageCoreClient, @escaping @MainActor (String) -> Void,
+            @escaping @MainActor () -> Void
+        ) -> any PageBrowsing
 
     /// The pages open, oldest first.
     public private(set) var pages: [OpenPage] = []
@@ -49,8 +52,8 @@ public final class Pages {
     public init(connections: Connections, browsers: BrowserMaker? = nil) {
         self.connections = connections
         self.browsers =
-            browsers ?? { page, setup, core, offer in
-                PageBrowser(page: page, setup: setup, core: core, offer: offer)
+            browsers ?? { page, setup, core, offer, close in
+                PageBrowser(page: page, setup: setup, core: core, offer: offer, close: close)
             }
         connections.listen { [weak self] event in
             self?.receive(event)
@@ -188,9 +191,19 @@ public final class Pages {
     private func opened(_ page: RemotePage, _ setup: PageSetup) {
         closed(page.id)
         let open = OpenPage(page)
-        open.browser = browsers(page, setup, connections.core) { [weak open] address in
-            open?.offer = address
-        }
+        open.browser = browsers(
+            page,
+            setup,
+            connections.core,
+            { [weak open] address in
+                open?.offer = address
+            },
+            { [weak self, weak open] in
+                if let open {
+                    self?.close(open)
+                }
+            }
+        )
         pages.append(open)
     }
 
