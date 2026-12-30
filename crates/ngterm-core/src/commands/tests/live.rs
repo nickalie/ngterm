@@ -2599,6 +2599,8 @@ struct Quirks {
     dying_kill: bool,
     /// How many kills the old program outlives, which ignores its hangup too.
     kills_missed: usize,
+    /// How long the main loop stands still after each kill that the old program outlives.
+    stall: std::time::Duration,
 }
 
 struct QuirkyHost {
@@ -2644,6 +2646,8 @@ impl SessionHost for QuirkyHost {
         let sent = self.kills_sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if sent >= self.quirks.kills_missed {
             self.inner.end_job(job);
+        } else {
+            std::thread::sleep(self.quirks.stall);
         }
     }
 
@@ -2790,11 +2794,13 @@ fn an_old_program_that_will_not_die_closes_the_pane() {
     );
 }
 
-/// The old program can start a process between the read of the table and the kill, so the kill is sent again.
+/// The old program can start a process between the read of the table and the kill, so the kill is sent again, also when
+/// the main loop stood still for the full grace of the first one.
 #[test]
 fn a_restart_kills_again_what_its_first_kill_missed() {
     let mut live = quirky_live(Quirks {
         kills_missed: 1,
+        stall: crate::commands::restart_live::KILL_GRACE,
         ..Quirks::default()
     });
     let job = ProcessRecord {
