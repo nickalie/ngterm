@@ -21,11 +21,13 @@
 //! Windows page's script stopped and the keymap took ([`dispatch_stopped_key`]): it goes to the keymap alone, not to
 //! the window's own keys, a field or a dialog.
 //!
-//! A key stays with what had the keyboard when it went down. Held on while the keyboard moves, a key of the app itself
-//! (a field, a dialog, a menu, a popover, the dashboard: [`app_has_keyboard`]) reaches no terminal and no page, also not
-//! with its release, and a Return, a Space or an Escape does nothing in the part of the app that gets the keyboard
-//! ([`is_answer_key`]). Whether the keymap gets a key is a separate question ([`keeps_from_keymap`]): its chords
-//! operate over an ask, a menu, a popover and the dashboard, and a chord held there stays the keymap's.
+//! A key stays with what had the keyboard when it went down ([`Holder`]). Held on while the keyboard moves, it reaches
+//! no other terminal and no other page, also not with its release, and it answers, closes and presses nothing in the
+//! part of the app that gets the keyboard ([`acts_in_app`]). A terminal that loses the keyboard releases its keys for
+//! its program itself (`crate::terminal`). A native web view (macOS, Windows) that gets the keyboard is the exception:
+//! its keys do not come through here, so it gets the repeats and the release of a key held in the app. Whether the
+//! keymap gets a key is a separate question ([`keeps_from_keymap`]): its chords operate over an ask, a menu, a popover
+//! and the dashboard, and a chord held there stays the keymap's.
 //!
 //! A chord is the key's physical identity resolved per layout (`terminal::input::chord`). A consumed key's next press
 //! reads as its autorepeat until its release, which reaches [`key_up`] from the window's (and the terminal's) key-up
@@ -96,12 +98,38 @@ pub enum Fired {
     Builtin(BuiltinAction),
 }
 
-/// Where a key that is down was pressed.
-struct Down {
-    /// What had the keyboard.
-    on: Option<WeakFocusHandle>,
-    /// Whether that is a part of the app itself ([`app_has_keyboard`]).
-    in_app: bool,
+/// What has the keyboard.
+#[derive(Debug, Clone, PartialEq)]
+enum Holder {
+    Nothing,
+    Terminal(WeakFocusHandle),
+    /// An HTML page, whichever part of it has the focus.
+    Page(Uuid),
+    /// A part of the app itself: a field, a dialog, a menu, a popover, the dashboard.
+    App(WeakFocusHandle),
+}
+
+impl Holder {
+    fn of(window: &Window, cx: &App) -> Self {
+        if let Some(page) = crate::html_overlay::page_with_keyboard(window, cx) {
+            return Self::Page(page);
+        }
+        match window.focused(cx) {
+            None => Self::Nothing,
+            Some(focus) if crate::terminal::has_keyboard(window) => Self::Terminal(focus.downgrade()),
+            Some(focus) => Self::App(focus.downgrade()),
+        }
+    }
+
+    /// Whether a key that went down on `down` belongs to something else than this. A key that no holder is known for
+    /// can be one that went down in another application: a terminal and a page take it.
+    fn is_foreign(&self, down: Option<&Self>) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::App(_) => down != Some(self),
+            Self::Terminal(_) | Self::Page(_) => down.is_some_and(|down| *down != Self::Nothing && down != self),
+        }
+    }
 }
 
 /// The matcher state shared by every window (one keyboard).
@@ -128,8 +156,8 @@ struct Router {
     poster: Option<Poster>,
     /// The windows carrying the monitor.
     windows: Vec<(AnyWindowHandle, KeyOrigin)>,
-    /// The keys that are down.
-    down: HashMap<u32, Down>,
+    /// The keys that are down, each with what had the keyboard at its press.
+    down: HashMap<u32, Holder>,
     /// What fired, in order, for the unit tests.
     #[cfg(test)]
     fired: Vec<Fired>,
@@ -271,12 +299,13 @@ pub fn window_of(origin: KeyOrigin) -> Option<AnyWindowHandle> {
 }
 
 /// A key went up in an ngterm window: its consumed press and an open repeat window let go. Whether the keymap took
-/// the press, or a part of the app that no longer has the keyboard did: the terminal must not report the release.
+/// the press, or it went down somewhere else: no terminal and no page must report the release.
 pub fn key_up(event: &KeyUpEvent, window: &mut Window, cx: &mut App) -> bool {
     let stroke = KeyStroke::new(&event.keystroke, &input::current_source(&event.keystroke), true);
-    let in_app = app_has_keyboard(window, cx);
+    let holder = Holder::of(window, cx);
     ROUTER.with_borrow_mut(|router| {
-        let strays = router.down.remove(&stroke.identity).is_some_and(|down| down.in_app) && !in_app;
+        let down = router.down.remove(&stroke.identity);
+        let strays = !matches!(holder, Holder::App(_)) && holder.is_foreign(down.as_ref());
         router.release(stroke.identity, Instant::now()) || strays
     })
 }
@@ -315,6 +344,7 @@ pub fn menu_action(stroke: &KeyStroke) -> Option<BuiltinAction> {
 #[cfg(all(feature = "html", any(windows, target_os = "macos")))]
 #[must_use]
 pub fn takes(stroke: &KeyStroke) -> bool {
+    let page = native_page();
     ROUTER.with_borrow_mut(|router| {
         // an autorepeat's ownership follows the press, regardless of what the matcher would take now
         if stroke.action == KeyAction::Repeat {
@@ -322,6 +352,7 @@ pub fn takes(stroke: &KeyStroke) -> bool {
                 return false;
             }
         } else {
+            router.down.insert(stroke.identity, page);
             router.remember_page_press(stroke.identity, Instant::now());
             router.released.remove(&stroke.identity);
             router.consumed.remove(&stroke.identity);
@@ -349,8 +380,19 @@ pub fn takes(stroke: &KeyStroke) -> bool {
 #[cfg(all(feature = "html", any(windows, target_os = "macos")))]
 pub fn page_typed(at: u64, keycode: Option<u32>) {
     if let Some(pressed) = instant_of(at) {
-        ROUTER.with_borrow_mut(|router| router.page_typed(pressed, keycode));
+        let page = native_page();
+        ROUTER.with_borrow_mut(|router| {
+            if let Some(identity) = router.page_typed(pressed, keycode) {
+                router.down.insert(identity, page);
+            }
+        });
     }
+}
+
+/// The page that a key pressed in a web view belongs to: such a key does not come through the interceptor.
+#[cfg(all(feature = "html", any(windows, target_os = "macos")))]
+fn native_page() -> Holder {
+    crate::html_overlay::page_with_native_keyboard().map_or(Holder::Nothing, Holder::Page)
 }
 
 /// Whether the keymap took the press of the key `keycode` that just went up in a Windows page: its release stays off
@@ -648,10 +690,14 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let replay = ROUTER.with_borrow(|router| router.dispatching_stopped);
     #[cfg(not(all(feature = "html", windows)))]
     let replay = false;
-    let in_app = !replay && app_has_keyboard(window, cx);
-    let focused = window.focused(cx).map(|focus| focus.downgrade());
-    let strays = ROUTER.with_borrow_mut(|router| router.strays(&stroke, focused, in_app));
-    let held_back = strays && (!in_app || is_answer_key(&event.keystroke));
+    let holder = if replay {
+        Holder::Nothing
+    } else {
+        Holder::of(window, cx)
+    };
+    let in_app = matches!(holder, Holder::App(_));
+    let strays = ROUTER.with_borrow_mut(|router| router.strays(&stroke, holder));
+    let held_back = strays && (!in_app || acts_in_app(&event.keystroke, &event.context_stack));
     // the window's own keys first: Ctrl+Tab's switcher, the picker's, palette's and search bar's fields; their release
     // is theirs too (the switcher's walk leaves the terminal the keyboard, so its key-up listener must not report it)
     if !(replay || held_back && in_app)
@@ -682,7 +728,7 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     });
     if let Some(origin) = origin.filter(|_| !file_list_key) {
         let now = Instant::now();
-        let page_keys = crate::html_overlay::page_holds_keyboard(window, cx);
+        let page_keys = crate::html_overlay::page_with_keyboard(window, cx).is_some();
         let fired = ROUTER.with_borrow_mut(|router| router.press(&stroke, now, page_keys));
         match fired {
             Press::Passed => {}
@@ -756,17 +802,13 @@ fn keeps_from_keymap(contexts: &[KeyContext]) -> bool {
         ])
 }
 
-/// Whether a part of the app itself has `window`'s keyboard: anything but a terminal, an HTML page or nothing at all.
-fn app_has_keyboard(window: &Window, cx: &App) -> bool {
-    window.focused(cx).is_some()
-        && !crate::terminal::has_keyboard(window)
-        && !crate::html_overlay::page_holds_keyboard(window, cx)
-}
-
-/// Whether `keystroke` is a key that presses, picks or closes something in a dialog: Return, Space or Escape, with any
-/// modifiers (Ctrl+Return submits an ask's editor).
-fn is_answer_key(keystroke: &gpui_kit::Keystroke) -> bool {
-    matches!(keystroke.key.as_str(), "enter" | "kp_enter" | "space" | "escape")
+/// Whether `keystroke` can answer, press, pick or close something in the part of the app that `contexts` lead to, and
+/// not only type into a field or move the keyboard: Return, Space or Escape, with any modifiers (Ctrl+Return submits an
+/// ask's editor), and outside a field also the key of a character (the hotkey of an ask's button).
+fn acts_in_app(keystroke: &gpui_kit::Keystroke, contexts: &[KeyContext]) -> bool {
+    let key = keystroke.key.as_str();
+    matches!(key, "enter" | "kp_enter" | "space" | "escape")
+        || key.chars().count() == 1 && !contexts.iter().any(|context| context.contains("Input"))
 }
 
 /// Posts what fired; a custom command carries the terminal typed in, read now.
@@ -1043,12 +1085,12 @@ impl Router {
 
     /// A key the page keeps went down at `pressed` ([`page_typed`]): after the monitor's last press, it ends the
     /// sequence. Inside an interrupted sequence's lifetime it ends that sequence there, whatever the last press was:
-    /// only a stopped press before it can still act.
+    /// only a stopped press before it can still act. The key, if no newer press of it is known.
     #[cfg(all(feature = "html", any(windows, target_os = "macos")))]
-    fn page_typed(&mut self, pressed: Instant, keycode: Option<u32>) {
-        if let Some(identity) = keycode
-            .filter(|identity| *identity != 0 && self.page_presses.get(identity).is_none_or(|last| pressed >= *last))
-        {
+    fn page_typed(&mut self, pressed: Instant, keycode: Option<u32>) -> Option<u32> {
+        let fresh = keycode
+            .filter(|identity| *identity != 0 && self.page_presses.get(identity).is_none_or(|last| pressed >= *last));
+        if let Some(identity) = fresh {
             self.remember_page_press(identity, pressed);
             self.consumed.remove(&identity);
             self.released.remove(&identity);
@@ -1064,6 +1106,7 @@ impl Router {
         if self.after_last_press(pressed) {
             self.reset_if_live();
         }
+        fresh
     }
 
     /// Records event time without letting an older queued dispatch replace a newer callback's press.
@@ -1235,19 +1278,13 @@ impl Router {
             .or_else(|| input::shifted_symbol_chord(stroke, chord).and_then(|symbol| self.menu.get(&symbol).copied()))
     }
 
-    /// Whether `stroke`, which goes to `focused`, repeats a key that belongs to something else: to what had the keyboard
-    /// before, if `focused` is a part of the app (`in_app`), else to a part of the app.
-    fn strays(&mut self, stroke: &KeyStroke, focused: Option<WeakFocusHandle>, in_app: bool) -> bool {
+    /// Whether `stroke`, which goes to `holder`, repeats a key that belongs to something else.
+    fn strays(&mut self, stroke: &KeyStroke, holder: Holder) -> bool {
         if stroke.action != KeyAction::Repeat {
-            self.down.insert(stroke.identity, Down { on: focused, in_app });
+            self.down.insert(stroke.identity, holder);
             return false;
         }
-        let down = self.down.get(&stroke.identity);
-        if in_app {
-            down.is_none_or(|down| down.on != focused)
-        } else {
-            down.is_some_and(|down| down.in_app)
-        }
+        holder.is_foreign(self.down.get(&stroke.identity))
     }
 
     /// A press that a field, a dialog or the Settings popup keeps. A fresh one ends the ownership that an earlier press

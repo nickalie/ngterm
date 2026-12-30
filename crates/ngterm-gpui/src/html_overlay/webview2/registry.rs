@@ -1010,14 +1010,16 @@ pub fn key_down(
     true
 }
 
-/// Whether a page holds `window`'s keyboard (upstream's `htmlPageOwnsKeys` with no session): its element has the
+/// The page that holds `window`'s keyboard (upstream's `htmlPageOwnsKeys` with no session): its element has the
 /// window's focus, or its web view itself, a field inside the page included, has the native keyboard (upstream's
 /// first responder inside an `HtmlOverlayWebView`); never a page that merely covers the session while the terminal,
 /// the sidebar or the chrome has it. A key pressed in the web view itself never reaches the window's interceptor:
 /// `keys::app_key` decides those.
 #[must_use]
-pub fn page_holds_keyboard(window: &Window, cx: &App) -> bool {
-    focused_page(window, cx).is_some() || natively_focused_page(window)
+pub fn page_with_keyboard(window: &Window, cx: &App) -> Option<Uuid> {
+    focused_page(window, cx)
+        .or_else(|| natively_focused_page(window))
+        .map(|page| page.id())
 }
 
 /// Whether the page holding `window`'s keyboard is a diff page whose file list has it, which takes Ctrl-N and Ctrl-P
@@ -1026,6 +1028,16 @@ pub fn page_holds_keyboard(window: &Window, cx: &App) -> bool {
 pub fn file_list_holds_keyboard(window: &Window, cx: &App) -> bool {
     focused_page(window, cx).is_some_and(|page| super::super::text_page::file_list_open(&page.overlay()))
         || file_list_holds_native_keyboard()
+}
+
+/// The page whose web view holds the native keyboard.
+#[must_use]
+pub fn page_with_native_keyboard() -> Option<Uuid> {
+    let pages: Vec<Rc<Page>> = with(|registry| registry.pages.values().cloned().collect());
+    pages
+        .into_iter()
+        .find(|page| page.holds_native_keyboard())
+        .map(|page| page.id())
 }
 
 /// Whether a page's web view holds the native keyboard with its diff page's file list open: a key pressed in the web
@@ -1038,13 +1050,13 @@ pub fn file_list_holds_native_keyboard() -> bool {
         .any(|page| page.holds_native_keyboard() && super::super::text_page::file_list_open(&page.overlay()))
 }
 
-/// Whether a mounted page of `window` has its web view holding the native keyboard.
-fn natively_focused_page(window: &Window) -> bool {
+/// The mounted page of `window` whose web view holds the native keyboard.
+fn natively_focused_page(window: &Window) -> Option<Rc<Page>> {
     let handle = window.window_handle();
     let pages: Vec<Rc<Page>> = with(|registry| registry.pages.values().cloned().collect());
     pages
         .into_iter()
-        .any(|page| page.holds_native_keyboard() && page.element_window() == Some(handle) && page.element().is_some())
+        .find(|page| page.holds_native_keyboard() && page.element_window() == Some(handle) && page.element().is_some())
 }
 
 /// The page whose element holds `window`'s keyboard, itself or in the error text of its failure.
