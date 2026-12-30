@@ -11,7 +11,7 @@ use ngterm_proto::command::WindowCmd;
 use super::*;
 use crate::deck::DeckEnv;
 use crate::pane::PaneContext;
-use crate::settings::keyboard::tests::{press as settings_press, ring as settings_ring};
+use crate::settings::keyboard::tests::{key_down, press as settings_press, ring as settings_ring};
 use crate::terminal::TerminalConfig;
 
 #[test]
@@ -1898,6 +1898,18 @@ fn the_control_that_had_the_keyboard_gets_it_back_from_an_alert_and_an_ask(cx: &
     assert!(s.has_ring(control), "after an ask");
     settings_press(s.cx, "shift-tab");
     assert!(s.has_ring("settings-right-click-paste"), "Tab goes on from there");
+}
+
+#[gpui_kit::test]
+fn the_tab_that_the_arrows_show_gets_the_keyboard_back_from_an_alert(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.open_settings();
+    s.tab_to("settings-tab-general");
+    key_down(s.cx, "right", false);
+    open_prompt(&mut s, &Rc::default());
+    s.cx.simulate_keystrokes("escape");
+    s.settle();
+    assert!(s.has_ring("settings-tab-appearance"));
 }
 
 #[gpui_kit::test]

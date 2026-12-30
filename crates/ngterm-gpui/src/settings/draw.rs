@@ -244,10 +244,9 @@ fn tabs(view: &SettingsView, look: &Look, cx: &mut Context<SettingsView>) -> Div
             let selected = tab == shown;
             let wash = look.ink(0.1);
             let hover = look.ink(0.05);
-            let focus = stop.map(|stop| stop.clone().tab_stop(selected));
             div()
                 .id(id.clone())
-                .when_some(focus, |tab, focus| tab.track_focus(&focus))
+                .when_some(stop, gpui_kit::InteractiveElement::track_focus)
                 .accessibility_id(id)
                 .role(Role::Tab)
                 .aria_selected(selected)
