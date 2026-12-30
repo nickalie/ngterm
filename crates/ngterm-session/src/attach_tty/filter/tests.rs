@@ -316,13 +316,13 @@ fn decset_loses_the_modes_the_server_reports_and_win32_input() {
 
 #[test]
 fn a_snapshot_restores_win32_input_mode_to_a_viewers_terminal_alone() {
-    use crate::server::snapshot::{Kind, capture};
+    use crate::server::snapshot::{Kind, UNMARKED_CURSOR, capture};
     let mut session = ngterm_ghostty_vt::Terminal::new(20, 4).unwrap();
     session
         .set_continuation_limit(crate::server::snapshot::CONTINUATION_LIMIT)
         .unwrap();
     session.vt_write(b"\x1b[?9001h\x1b[?2004hprompt");
-    let snapshot = capture(&mut session, Kind::Attach).unwrap();
+    let snapshot = capture(&mut session, Kind::Attach, UNMARKED_CURSOR).unwrap();
     let holds = |bytes: &[u8], mode: &[u8]| bytes.windows(mode.len()).any(|window| window == mode);
     assert!(holds(&snapshot, b"\x1b[?9001h"));
     let outer = filtered(&snapshot);
