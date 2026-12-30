@@ -217,13 +217,16 @@ class PageAccessTest {
         }
         other.start()
         val away = "http://127.0.0.1:${other.address.port}/"
-        val origin =
-            serves(
-                mapOf("/list" to ("audio/mpegurl" to "x")),
-                moved = mapOf("/moved" to "/list", "/away" to away, "/round" to "/round"),
-            )
+        // as many redirects as the web view follows
+        val hops = (1..20).associate { "/hop$it" to if (it == 20) "/list" else "/hop${it + 1}" }
+        val moved = (hops + mapOf("/moved" to "/list", "/away" to away, "/round" to "/round")).toMutableMap()
+        val list = "audio/mpegurl" to "x"
+        val origin = serves(mapOf("/list" to list, "/" to list), moved)
+        moved["/bare"] = "$origin?list"
         val access = access(playlists = Playlists(origin) { "a=b" })
         assertEquals(NO_CONTENT, access.answer(range("$origin/moved"))?.statusCode)
+        assertEquals(NO_CONTENT, access.answer(range("$origin/hop1"))?.statusCode)
+        assertEquals(NO_CONTENT, access.answer(range("$origin/bare"))?.statusCode)
         assertNull(access.answer(range("$origin/away")))
         assertNull(access.answer(range("$origin/round")))
         other.stop(0)
