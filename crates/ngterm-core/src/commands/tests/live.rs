@@ -2004,7 +2004,6 @@ fn a_restart_ends_the_old_shell_and_rebuilds_the_pane_on_its_daemon() {
         started: 7,
         group: 101,
         foreground: 101,
-        session: 100,
     };
     live.host.set_job(100, vec![job]);
     let request = Request {
@@ -2770,7 +2769,6 @@ fn an_old_program_that_will_not_die_closes_the_pane() {
         started: 7,
         group: 101,
         foreground: 101,
-        session: 100,
     };
     live.host.set_job(100, vec![job]);
     let response = run_restart(&mut live, |_, _| {
@@ -2804,7 +2802,6 @@ fn a_restart_kills_again_what_its_first_kill_missed() {
         started: 7,
         group: 101,
         foreground: 101,
-        session: 100,
     };
     live.host.set_job(100, vec![job]);
     let host = Arc::clone(&live.host);

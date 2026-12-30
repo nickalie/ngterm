@@ -37,7 +37,6 @@ pub fn parse_record(line: &[u8]) -> Option<ProcessRecord> {
         started: field(&fields, 19)?,
         group: field(&fields, 2)?,
         foreground: field(&fields, 5)?,
-        session: field(&fields, 3)?,
     })
 }
 
@@ -255,7 +254,6 @@ mod tests {
             started: 987_654,
             group: 4250,
             foreground: 4260,
-            session: 4242,
         };
         assert_eq!(parse_record(LINE), Some(record));
         let entry = ProcessEntry {
@@ -279,7 +277,6 @@ mod tests {
                 started: 55,
                 group: 7,
                 foreground: -1,
-                session: 7,
             })
         );
         assert_eq!(
@@ -340,7 +337,6 @@ mod tests {
             started: 77,
             group: 20,
             foreground: 20,
-            session: 20,
         };
         assert_eq!(parse_record(cut), Some(record));
         let entry = ProcessEntry {

@@ -867,9 +867,9 @@ pub enum ApiRequest {
     Print { name: String, data: Vec<u8> },
     /// The foreground job of the terminal the shell `shell` leads.
     ForegroundJob { shell: i32 },
-    /// Whether any process of `job` still runs; one that joined its group later does not count.
+    /// Whether any process of `job` still runs.
     JobRunning { job: Vec<JobProcess> },
-    /// Kill what is left of `job`, its recorded processes alone.
+    /// Kill what is left of `job`.
     EndJob { job: Vec<JobProcess> },
 }
 
@@ -965,7 +965,7 @@ pub struct JobProcess {
 }
 
 // What the api's replies are to `SessionHost` ([`ngterm_host`]), and its job records back: the wire carries the host's
-// types field for field, except the session of a job's process, so a client converts without judging anything.
+// types field for field, so a client converts without judging anything.
 
 impl From<SessionRecord> for ngterm_host::LiveSessionRecord {
     fn from(record: SessionRecord) -> Self {
@@ -1012,8 +1012,6 @@ impl From<JobProcess> for ngterm_host::ProcessRecord {
             started: process.started,
             group: process.group,
             foreground: process.foreground,
-            // not on the wire: a job that crossed it is matched by its recorded processes alone
-            session: 0,
         }
     }
 }

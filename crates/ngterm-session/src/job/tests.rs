@@ -8,7 +8,6 @@ fn record(pid: i32, started: u64, group: i32, foreground: i32) -> ProcessRecord 
         started,
         group,
         foreground,
-        session: 0,
     }
 }
 
@@ -134,31 +133,31 @@ fn a_sweep_signals_only_the_surviving_job() {
     assert!(!sweeper.is_running(&job));
 }
 
-/// `entry` in the session of a shell 10.
-fn in_session(entry: ProcessEntry) -> ProcessEntry {
-    let record = ProcessRecord {
-        session: 10,
-        ..entry.record
-    };
-    ProcessEntry { record, ..entry }
+#[test]
+fn a_process_that_joins_the_group_later_is_of_the_job() {
+    let job = [record(20, 2, 20, 20)];
+    // 20 started 21 and ended; 22 ended too; 30 is a background job of the same shell
+    let forked = grouped(21, 3, 20, 20);
+    let ended = with(Activity::Ended, grouped(22, 4, 20, 20));
+    let background = grouped(30, 5, 30, 20);
+    let (sweeper, sent) = scripted(vec![Some(vec![forked, ended, background])]);
+    assert!(sweeper.is_running(&job));
+    assert!(sweeper.group_outlives(&job[0]));
+    sweeper.send(Signal::Kill, &job);
+    assert_eq!(*sent.lock().unwrap(), [(Signal::Kill, 21)]);
+
+    let zombie = with(Activity::Ended, grouped(20, 2, 20, 20));
+    let (sweeper, _) = scripted(vec![Some(vec![zombie, ended, background])]);
+    assert!(!sweeper.group_outlives(&job[0]), "nothing but the leader is left");
 }
 
 #[test]
-fn a_process_that_joins_the_group_later_is_of_the_job() {
-    let job = [in_session(grouped(20, 2, 20, 20)).record];
-    // 20 started 21 and ended; 22 ended too; 30 is a background job of the same shell
-    let forked = in_session(grouped(21, 3, 20, 20));
-    let ended = with(Activity::Ended, in_session(grouped(22, 4, 20, 20)));
-    let background = in_session(grouped(30, 5, 30, 20));
-    let (sweeper, sent) = scripted(vec![Some(vec![forked, ended, background])]);
-    assert!(sweeper.is_running(&job));
-    sweeper.send(Signal::Kill, &job);
-    assert_eq!(*sent.lock().unwrap(), [(Signal::Kill, 21)]);
-    // the id of the group went to a group of another session, and a job of no known session has its members only
-    let reused = grouped(20, 9, 20, 20);
-    assert!(still_running(&job, &[reused, grouped(21, 10, 20, 20)]).is_empty());
-    let unknown = [record(20, 2, 20, 20)];
-    assert!(still_running(&unknown, &[grouped(21, 3, 20, 20)]).is_empty());
+fn a_later_group_of_the_same_id_is_not_the_jobs() {
+    // another process has the id that the group had, so the group ended
+    let later = [grouped(20, 9, 20, 20), grouped(21, 10, 20, 20)];
+    assert!(still_running(&[record(20, 2, 20, 20)], &later).is_empty());
+    // also when the leader had ended before the job was read
+    assert!(still_running(&[record(22, 3, 20, 20)], &later).is_empty());
 }
 
 #[test]
@@ -187,11 +186,7 @@ fn the_live_table_holds_this_test_process_with_its_parent() {
     assert!(own.record.started > 0, "{own:?}");
     if cfg!(windows) {
         assert_eq!((own.record.group, own.record.foreground), (pid, 0));
-        assert_eq!(own.record.session, 0);
     }
-    #[cfg(unix)]
-    // SAFETY: `getsid` has no memory preconditions.
-    assert_eq!(own.record.session, unsafe { libc::getsid(0) });
     // the parent outlives the test and started before it
     let parent = table.iter().find(|entry| entry.record.pid == own.parent).unwrap();
     assert!(parent.record.started <= own.record.started, "{parent:?} {own:?}");
@@ -249,7 +244,7 @@ fn a_hangup_carries_the_shell_beside_its_foreground_job() {
     let left = hangup(100, &table).unwrap();
     assert_eq!(left.shell, table[0].record);
     assert_eq!(left.job, [table[1].record]);
-    assert_eq!(hangup(400, &table), None, "a shell running nothing");
+    assert!(hangup(400, &table).unwrap().job.is_empty(), "a shell running nothing");
     assert_eq!(hangup(999, &table), None, "a shell the table does not hold");
 }
 
@@ -267,7 +262,7 @@ fn once_the_shell_is_gone_only_stopped_survivors_are_resumable() {
         grouped(100, 77, 100, 100),
         stopped(300, 11),
         grouped(301, 12, 300, 300),
-        stopped(400, 13),
+        with(Activity::Stopped, grouped(400, 13, 400, 300)),
     ];
     assert_eq!(
         stopped_survivors(&left(), &table),

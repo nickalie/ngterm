@@ -275,9 +275,6 @@ pub struct ProcessRecord {
     pub group: i32,
     /// The foreground process group of its controlling terminal; zero or negative without one (always on Windows).
     pub foreground: i32,
-    /// Its session, which tells its process group from a later one that got the same id; zero when it is not known
-    /// (always on Windows).
-    pub session: i32,
 }
 
 /// The daemons that keep live sessions running while no app is attached (the session server's). Called from the main

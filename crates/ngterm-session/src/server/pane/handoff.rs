@@ -140,28 +140,6 @@ impl Adopted {
             })
         })
     }
-
-    /// Whether the group the program `pid` leads still runs, with the program or without it. An unreadable table counts
-    /// as running, as in [`Adopted::alive`].
-    pub(super) fn holds_group(&self, pid: u32) -> bool {
-        let Ok(pid) = i32::try_from(pid) else {
-            return false;
-        };
-        crate::job::read_table().is_none_or(|table| self.group_runs(pid, &table))
-    }
-
-    /// Whether `table` shows a process that runs in the group and the session of the program `pid`, whenever it
-    /// started: a member can start one on the hangup. The system gives no process the id of a group that has a member,
-    /// so another process of that pid tells that the program's group ended and a later one has its id.
-    fn group_runs(&self, pid: i32, table: &[crate::job::ProcessEntry]) -> bool {
-        let reused = |entry: &crate::job::ProcessEntry| {
-            entry.record.pid == pid && self.started.is_some_and(|started| entry.record.started != started)
-        };
-        let runs = |entry: &crate::job::ProcessEntry| {
-            entry.activity != crate::job::Activity::Ended && (entry.record.group, entry.record.session) == (pid, pid)
-        };
-        table.iter().any(runs) && !table.iter().any(reused)
-    }
 }
 
 /// The program's process handle and the job its tree runs in, duplicated when the pane starts, so an update handoff
@@ -866,45 +844,6 @@ mod tests {
         assert!(screen.contains(PRINTED), "the printed text did not last: {screen}");
         assert!(imported.kill(true).unwrap());
         drop(pane);
-    }
-
-    /// The group of an adopted program is its own while a process of its session runs in it, also one that started after
-    /// the hangup, and not once another process has its id.
-    #[cfg(unix)]
-    #[test]
-    fn an_adopted_programs_group_is_told_from_a_later_one_of_its_id() {
-        use crate::job::{Activity, ProcessEntry};
-
-        let entry = |(pid, started), group, session, activity| ProcessEntry {
-            record: ngterm_host::ProcessRecord {
-                pid,
-                started,
-                group,
-                foreground: 0,
-                session,
-            },
-            parent: 1,
-            activity,
-        };
-        let runs = |table: &[ProcessEntry]| Adopted { started: Some(1) }.group_runs(40, table);
-        let program = entry((40, 1), 40, 40, Activity::Running);
-        let zombie = entry((40, 1), 40, 40, Activity::Ended);
-        let member = entry((41, 9), 40, 40, Activity::Running);
-        assert!(runs(&[program]));
-        assert!(runs(&[member]), "a member outlives the program");
-        assert!(runs(&[zombie, member]));
-        assert!(!runs(&[]));
-        assert!(!runs(&[zombie]), "nothing runs");
-        assert!(
-            !runs(&[entry((41, 9), 41, 40, Activity::Running)]),
-            "a job in a group of its own"
-        );
-        assert!(
-            !runs(&[entry((41, 9), 40, 7, Activity::Running)]),
-            "a group of another session"
-        );
-        let later = entry((40, 8), 40, 40, Activity::Running);
-        assert!(!runs(&[later, member]), "another process took the id");
     }
 
     #[test]

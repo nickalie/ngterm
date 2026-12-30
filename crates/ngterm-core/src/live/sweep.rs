@@ -45,7 +45,6 @@ mod tests {
             started,
             group,
             foreground,
-            session: 0,
         }
     }
 

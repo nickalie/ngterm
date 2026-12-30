@@ -142,7 +142,6 @@ pub const TERMINATION_LIMIT: Duration = Duration::from_secs(5);
 /// How long an attach or a resync waits for a cut its snapshot can be taken at.
 pub const SNAPSHOT_WAIT: Duration = Duration::from_secs(2);
 /// How often a kill's grace looks at what of the program's process group lives on (herdr's poll).
-#[cfg(unix)]
 const GROUP_POLL: Duration = Duration::from_millis(20);
 /// How long the waiter holds off reaping the program for a kill under way, which holds it for the hangup, at most
 /// [`PaneConfig::kill_grace`] and the kill; past it the program is reaped, and the kill then signals nothing.
@@ -1292,12 +1291,13 @@ impl Pane {
     ///
     /// As [`Pane::kill`]; the kill is sent even when the hangup fails.
     fn end_program(&self) -> io::Result<()> {
-        if !still_the_program(self) || !self.core.hold_reap() {
-            return Ok(());
-        }
         let jobs = Sweeper::live();
         // read before the hangup: the terminal names its foreground group only while the program runs
         let mut left = foreground_left(&jobs, self.pid);
+        if !still_the_program(self) || !self.core.hold_reap() {
+            return Ok(());
+        }
+        let program = left.as_ref().map(|left| left.shell);
         let hung_up = self.killer.hang_up();
         if let Some(left) = &left {
             jobs.send(Signal::HangUp, &left.job);
@@ -1310,10 +1310,14 @@ impl Pane {
             let rest = deadline.saturating_duration_since(Instant::now());
             self.core
                 .wait_for(rest, |state| state.exited && state.pty == Pty::Ended);
-            wait_for_group(self.pid, deadline);
+            // a member that handles the hangup has the grace to, also when it let go of the PTY
+            while Instant::now() < deadline && program.is_some_and(|program| jobs.group_outlives(&program)) {
+                std::thread::sleep(GROUP_POLL);
+            }
         }
         self.core.leave_pty();
-        let killed = if still_the_group(self) {
+        // nothing holds the id of an adopted program that ended, so its group must still be there
+        let killed = if program.is_none_or(|program| jobs.is_running(&[program])) {
             self.killer.kill_tree()
         } else {
             Ok(())
@@ -1385,52 +1389,14 @@ fn still_the_program(pane: &Pane) -> bool {
     }
 }
 
-/// Whether `pane`'s group is still its program's once the program was hung up, so the kill may reach what is left of
-/// it: always where [`still_the_program`] always holds; for a program an update handoff brought over on Unix, as
-/// [`handoff::Adopted::holds_group`] tells.
-fn still_the_group(pane: &Pane) -> bool {
-    #[cfg(unix)]
-    {
-        pane.adopted
-            .as_ref()
-            .is_none_or(|adopted| adopted.holds_group(pane.pid))
-    }
-    #[cfg(windows)]
-    {
-        let _ = pane;
-        true
-    }
-}
-
-/// The foreground job of the terminal the program `pid` leads, which a hangup of the program's group does not reach.
-/// Nothing on Windows, whose job ends the tree at once.
+/// The program `pid` with the foreground job of its terminal, which a hangup of the program's group does not reach.
+/// `None` when the process table cannot be read, and on Windows, whose job ends the tree at once.
 fn foreground_left(jobs: &Sweeper, pid: u32) -> Option<Hangup> {
     if cfg!(windows) {
         return None;
     }
     jobs.hangup(i32::try_from(pid).ok()?)
 }
-
-/// Until `deadline`, while a process of the group the program `pid` leads, other than the program, runs on, read
-/// afresh each [`GROUP_POLL`], so a member that handles the hangup has the grace to, also when it let go of the PTY.
-/// An unreadable table ends the wait. Nothing on Windows, whose job holds the tree.
-#[cfg(unix)]
-fn wait_for_group(pid: u32, deadline: Instant) {
-    use crate::job::{Activity, ProcessEntry};
-
-    let Ok(group) = i32::try_from(pid) else {
-        return;
-    };
-    let runs_on = |entry: &ProcessEntry| {
-        entry.record.group == group && entry.record.pid != group && entry.activity != Activity::Ended
-    };
-    while Instant::now() < deadline && crate::job::read_table().is_some_and(|table| table.iter().any(runs_on)) {
-        std::thread::sleep(GROUP_POLL);
-    }
-}
-
-#[cfg(windows)]
-fn wait_for_group(_pid: u32, _deadline: Instant) {}
 
 /// The program of `spec` with the environment `env` as its whole environment.
 fn command(spec: &SessionSpec, env: &[(String, String)]) -> io::Result<ngterm_pty::Command> {
