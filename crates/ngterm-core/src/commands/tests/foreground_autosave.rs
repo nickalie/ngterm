@@ -795,18 +795,34 @@ fn the_marks_of_a_shell_tell_if_its_program_ended_before_a_hangup() {
 #[test]
 fn a_shell_in_the_foreground_shows_that_the_user_left_a_program_with_marks() {
     let mut wrong = Vec::new();
-    for (case, passes_at, before, after, stays) in [
-        ("left, then one program", SHELL, "C", "D0 A", false),
-        ("left, then one more command", SHELL, "C", "D0 A C D0 A", false),
-        ("left, then ssh again", SHELL, "C A C", "D0 A", true),
-        ("another program in the foreground", OTHER, "C", "D0 A", true),
+    for (case, first, passes_at, before, after, stays) in [
+        ("left, then one program", "A C A C D0", SHELL, "C", "D0 A", false),
+        ("left, then one more", "A C A C D0", SHELL, "C", "D0 A C D0 A", false),
+        ("left at its first prompt", "A C A", SHELL, "C", "D0 A", false),
+        ("left, then ssh again", "A C A C D0", SHELL, "C A C", "D0 A", true),
+        (
+            "left at its first prompt, then ssh again",
+            "A C A",
+            SHELL,
+            "C A C",
+            "D0 A",
+            true,
+        ),
+        (
+            "another program in the foreground",
+            "A C A C D0",
+            OTHER,
+            "C",
+            "D0 A",
+            true,
+        ),
     ] {
         let mut pane = reporting();
         pane.app
             .table
             .insert(stat(OTHER, SHELL, OTHER, SHELL), Some(&["ssh", "host"]));
         pane.app.table.set_working_directory(OTHER, "/elsewhere");
-        pane.marks("A C A C D0");
+        pane.marks(first);
         pane.sampled();
         pane.marks("D0 A");
         pane.foreground(passes_at);
