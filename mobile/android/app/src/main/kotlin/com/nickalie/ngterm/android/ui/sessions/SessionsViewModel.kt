@@ -142,7 +142,7 @@ class SessionsViewModel(
             connections.links,
             connections.trees,
             combine(connections.treeFailures, connections.hints, ::Pair),
-            connections.attached,
+            graph.pages.holding,
             combine(
                 graph.chats.chatViewItems,
                 connections.peers,
@@ -454,12 +454,20 @@ class SessionsViewModel(
         }
     }
 
-    /** Attaches the session [sessionId], then runs [onAttached]; an ended session or a page row is not attached. */
+    /**
+     * Attaches the session [sessionId], then runs [onAttached]; an ended session is not attached. A page session opens
+     * at once, and its view tells how that goes.
+     */
     fun attach(
         sessionId: String,
         onAttached: () -> Unit = {},
     ) {
         if (listed(sessionId)?.attachable == false) return
+        if (isPage(sessionId)) {
+            graph.pages.open(SessionKey(machineId, sessionId))
+            onAttached()
+            return
+        }
         viewModelScope.launch {
             try {
                 connections.attach(machineId, sessionId)
@@ -470,8 +478,15 @@ class SessionsViewModel(
         }
     }
 
-    /** Detaches the session [sessionId]; it goes on running there. */
-    fun detach(sessionId: String) = connections.detach(machineId, sessionId)
+    /** Detaches the session [sessionId]; it goes on running there. A page session is left, its page staying there. */
+    fun detach(sessionId: String) =
+        if (isPage(sessionId)) {
+            graph.pages.leave(SessionKey(machineId, sessionId))
+        } else {
+            connections.detach(machineId, sessionId)
+        }
+
+    private fun isPage(sessionId: String) = listed(sessionId)?.page != null
 
     /** Shows [sessionId]'s panes running an agent as a chat ([on]) or as their terminal: the session's own choice. */
     fun setChatView(

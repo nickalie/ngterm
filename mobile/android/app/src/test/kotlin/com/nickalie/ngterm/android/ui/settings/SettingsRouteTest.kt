@@ -39,6 +39,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 
 /** Settings navigation and its real model: keys are made/imported, shown, and deliberately adopted by machines. */
 @RunWith(AndroidJUnit4::class)
@@ -117,6 +118,25 @@ class SettingsRouteTest {
         } finally {
             model.viewModelScope.cancel()
         }
+    }
+
+    @Test
+    fun aKeyThatCannotBeStoredSaysWhyAndTheOldOneStays() {
+        test.seedKey()
+        // a file in the place of the directory: no key can go there
+        val keys = File(dir.root, "keys")
+        assertTrue(keys.deleteRecursively() && keys.createNewFile())
+        show()
+        tap("Rotate key")
+        compose.awaitText("Can't make a key", substring = true)
+        compose.onNodeWithText("Rotate key").assertExists()
+        assertEquals(
+            1,
+            runBlocking {
+                test.graph.keys.keys
+                    .first()
+            }.size,
+        )
     }
 
     @Test

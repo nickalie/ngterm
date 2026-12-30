@@ -414,7 +414,7 @@ class SessionsViewModelTest {
     }
 
     @Test
-    fun anEndedSessionOrAPageIsNotAttachedAndTheCatalogsStateIsTheScreens() {
+    fun anEndedSessionIsNotAttachedAPageOpensAndTheCatalogsStateIsTheScreens() {
         connected("s1")
         val model = model()
         val rows = listOf(fakeSession("s1").copy(ended = true), fakeSession("p1").copy(page = "url"))
@@ -423,8 +423,14 @@ class SessionsViewModelTest {
         model.ready { it.sessions == rows && it.catalog == CatalogState.Disconnected("reset") }
         var opened = 0
         model.attach("s1") { opened += 1 }
-        model.attach("p1") { opened += 1 }
         assertEquals(0, opened)
+        model.attach("p1") { opened += 1 }
+        assertEquals(1, opened)
         assertEquals(0, test.core.calls.count { it.method == "attachSession" })
+        assertEquals(1, test.core.calls.count { it.method == "openPageSession" })
+        model.ready { it.attached == setOf("p1") }
+        model.detach("p1")
+        model.ready { it.attached.isEmpty() }
+        assertEquals(1, test.core.calls.count { it.method == "closePageSession" })
     }
 }

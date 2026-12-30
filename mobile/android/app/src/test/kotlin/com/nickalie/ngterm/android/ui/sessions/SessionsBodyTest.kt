@@ -135,16 +135,16 @@ class SessionsBodyTest {
     }
 
     @Test
-    fun anEndedSessionAndAPageRowAreNotAttachable() {
+    fun anEndedSessionIsNotAttachableAndAPageRowIs() {
         assertTrue(fakeSession("s1").attachable)
         assertFalse(fakeSession("s1").copy(ended = true).attachable)
-        assertFalse(fakeSession("p1").copy(page = "file").attachable)
+        assertTrue(fakeSession("p1").copy(page = "file").attachable)
+        assertFalse(fakeSession("p1").copy(page = "file", ended = true).attachable)
     }
 
     @Test
     fun anEndedSessionWhoseScratchRunsIsAttachable() {
         assertTrue(fakeSession("s1").copy(ended = true, scratch = "SCRATCH").attachable)
-        assertFalse(fakeSession("p1").copy(page = "file", scratch = "SCRATCH").attachable)
     }
 
     @Test

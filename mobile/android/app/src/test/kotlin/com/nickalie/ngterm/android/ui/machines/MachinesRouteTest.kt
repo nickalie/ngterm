@@ -146,6 +146,7 @@ class MachinesRouteTest {
                 base.connections,
                 base.clipboardReads,
                 base.panes,
+                base.pages,
                 base.chats,
                 base.asks,
                 base.questions,
