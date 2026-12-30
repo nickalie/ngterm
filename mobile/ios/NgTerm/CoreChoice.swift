@@ -61,6 +61,8 @@ internal struct CoreChoice {
     /// With the fake core, the launch argument that puts a pairing code on the clipboard and scripts its pairing
     /// (``FakePairingWorld``).
     internal static let fakePairingArgument = "-ngterm-fake-pairing"
+    /// With the fake pairing, the launch argument that has its machine ask the user to sign in after the host key.
+    internal static let fakePairingSignInArgument = "-ngterm-fake-pairing-sign-in"
     /// With the fake core, the launch argument that saves a machine whose session holds a question
     /// (``FakeQuestionWorld``).
     internal static let fakeQuestionArgument = "-ngterm-fake-question"

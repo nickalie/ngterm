@@ -2,7 +2,9 @@ import Foundation
 import NgtermCore
 import NgtermCoreFakes
 import NgtermPlatform
+import SwiftUI
 import Testing
+import UIKit
 
 @testable import NgtermFeatures
 
@@ -25,6 +27,22 @@ internal struct PairingModelTests {
 
     private func ended(_ outcome: PairingOutcome) -> PairingStage {
         .ended(offer: TestPairing.offer, outcome: outcome)
+    }
+
+    // the sheet of `model` in a window, which the test hides
+    private func mount(_ model: PairingModel) throws -> UIWindow {
+        let view = PairingView(model: model, onManual: ScreenSnapshot.ignore) { _ in
+            // no session opens
+        } onClose: {
+            // the window stays
+        }
+        .environment(\.scenePhase, .active)
+        // UIView's initializer runs UIWindow's, which has no scene here
+        let made = (UIWindow.self as UIView.Type).init(frame: CGRect(origin: .zero, size: ScreenVariant.size))
+        let window = try #require(made as? UIWindow)
+        window.rootViewController = UIHostingController(rootView: view)
+        window.makeKeyAndVisible()
+        return window
     }
 
     @Test("a pasted code pairs, and the machine is saved and connects")
@@ -170,7 +188,7 @@ internal struct PairingModelTests {
         #expect(test.connections.links.isEmpty)
     }
 
-    @Test("a sign-in that a login waits for shows until that login is over, and Don't connect cancels the pairing")
+    @Test("a sign-in that a login waits for shows until that login is over, and goes with its pairing")
     internal func signIn() async throws {
         defer { test.remove() }
         let (model, _) = try await ready()
@@ -198,23 +216,30 @@ internal struct PairingModelTests {
         #expect(test.connections.links.isEmpty)
     }
 
-    @Test("the screen stays on while the digits show, until the page goes")
-    internal func screenOn() async throws {
+    @Test("the page keeps the screen on while the digits show, and no longer", arguments: [false, true])
+    internal func screenOn(closes: Bool) async throws {
         defer { test.remove() }
         let (model, _) = try await ready()
+        let window = try mount(model)
+        defer { window.isHidden = true }
         test.core.pairingSteps["paired-1"] = [.waitingForHost]
         let gate = test.core.hold("pair")
         model.take(TestPairing.code)
-        await Wait.until { model.stage == running(.waitingForHost) }
-        #expect(!model.showsDigits)
-        test.core.emit(.pairing(machineId: "paired-1", step: .confirming(digits: "402718")))
-        await Wait.until { model.showsDigits }
-        model.keepScreenOn(model.showsDigits)
-        #expect(test.graph.screenAwake.isAwake)
-        model.close()
-        #expect(!test.graph.screenAwake.isAwake)
         await gate.reached()
-        gate.open()
+        await Wait.until { model.stage == running(.waitingForHost) }
+        #expect(!test.graph.screenAwake.isAwake)
+        test.core.emit(.pairing(machineId: "paired-1", step: .confirming(digits: "402718")))
+        await Wait.until { test.graph.screenAwake.isAwake }
+        if closes {
+            model.close()
+            #expect(!test.graph.screenAwake.isAwake)
+            gate.open()
+        } else {
+            gate.open()
+            await Wait.until { model.stage == ended(.notACode) }
+            await Wait.until { !test.graph.screenAwake.isAwake }
+            #expect(!test.core.calls.contains { $0.method == "cancelPairing" }, "the page still shows")
+        }
     }
 
     @Test("a retry keeps the machine's id, and another code is another machine")
