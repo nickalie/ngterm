@@ -51,8 +51,8 @@ pub(crate) const PAGES_UNAVAILABLE_HERE: &str = "session.overlay.open: html over
 pub(crate) const PAGE_NO_RESULT: &str = "no overlay result: the slot holds an html page";
 pub(crate) const PAGE_NO_READ: &str = "no overlay to read: the slot holds an html page";
 const UNKNOWN_PAGE: &str = "no such page";
-const ALREADY_OPEN: &str = "overlay already open";
-const PANE_ALREADY_OPEN: &str = "pane overlay already open";
+pub(crate) const ALREADY_OPEN: &str = "overlay already open";
+pub(crate) const PANE_ALREADY_OPEN: &str = "pane overlay already open";
 /// Upstream's `OverlayHtmlError.presenter`.
 const PRESENTER: &str = "a viewer presents this session: an html overlay would open where nobody sees it";
 /// Upstream's `OverlayHtmlError.logRemote`.

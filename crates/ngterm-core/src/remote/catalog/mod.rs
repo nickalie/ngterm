@@ -39,6 +39,7 @@ pub mod stream;
 pub mod strip;
 pub mod view_state;
 
+pub use page::CLAIM_PAUSE;
 use std::time::Duration;
 
 pub use self::actions::RemoteOperationMark;

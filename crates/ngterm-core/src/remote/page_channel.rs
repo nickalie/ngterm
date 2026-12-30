@@ -73,9 +73,8 @@ impl Permits {
         true
     }
 
-    /// Takes a permit when one is free, without waiting: the tests' in-process readers.
-    #[cfg(test)]
-    pub(crate) fn try_take(&self) -> bool {
+    /// Takes a permit when one is free, without waiting: a reader that shares its thread with the channel's owner.
+    pub fn try_take(&self) -> bool {
         let mut state = self.lock();
         if state.closed || state.free == 0 {
             return false;
