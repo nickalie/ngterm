@@ -368,8 +368,7 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
-    /// What `peer` offers at the release ngterm targets. An agterm before v0.47.0 also sends no renames, and one before
-    /// v0.44.0 hands over no page companions: only its stream tells, so only [`stream_limits_note`] names those.
+    /// What `peer` offers at the release ngterm targets; only a stream tells what an older one lacks ([`StreamLacks`]).
     #[must_use]
     pub fn of(peer: RemotePeer) -> Self {
         let own = peer == RemotePeer::Ngterm;
@@ -418,12 +417,12 @@ pub fn limits_note(peer: RemotePeer) -> Option<String> {
     note(peer, Capabilities::of(peer))
 }
 
-/// What the hello answer of a row's stream left out; nothing before the answer, as for a listing.
+/// What a row's stream asked for and its origin left out; nothing before the hello answer, as for a listing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StreamLacks {
-    /// [`super::hub::COMPANIONS_KIND`]: the origin hands over no page companions that it opens later.
+    /// [`super::hub::COMPANIONS_KIND`], in agterm since v0.44.0: the page companions that the origin opens later.
     pub companions: bool,
-    /// [`super::hub::NAME_KIND`]: the origin sends no renames.
+    /// [`super::hub::NAME_KIND`], in agterm since v0.47.0: the renames made on the origin.
     pub names: bool,
 }
 

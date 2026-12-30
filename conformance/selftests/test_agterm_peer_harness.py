@@ -283,28 +283,19 @@ def _exchange(directory, session, kinds, *frames):
 
 
 @pytest.mark.parametrize(
-    ("release", "taken"),
-    [
-        (
-            None,
-            ["lead.report", "link.snapshot", "name", "page.accept", "page.pdf", "progress", "status", "view.report"],
-        ),
-        ("0.46.1", ["lead.report", "link.snapshot", "page.accept", "page.pdf", "progress", "status", "view.report"]),
-        ("0.45.0", ["lead.report", "link.snapshot", "status"]),
-        ("0.43.0", ["lead.report", "status"]),
-        ("0.42.3", ["status"]),
-    ],
+    ("release", "spoken"), [(None, 8), ("0.46.1", 7), ("0.45.0", 3), ("0.43.0", 2), ("0.42.3", 1)]
 )
-def test_the_stream_speaks_the_kinds_of_its_release(tmp_path, release, taken):
+def test_the_stream_speaks_the_kinds_of_its_release(tmp_path, release, spoken):
     daemon = f"agterm-{uuid.uuid4().hex}"
     session = _session("s", daemon)
     directory = _machine(tmp_path, [session], [daemon])
     if release is not None:
         _with_release(directory, release)
+    # in the order that agterm added them
     asked = ["status", "lead.report", "link.snapshot", "page.pdf", "page.accept", "progress", "view.report", "name"]
     hello, snapshot = _exchange(directory, session, asked)
-    assert sorted(hello["hello"]["kinds"]) == taken
-    assert ("name" in snapshot["snapshot"]) == ("name" in taken), snapshot
+    assert set(hello["hello"]["kinds"]) == set(asked[:spoken])
+    assert ("name" in snapshot["snapshot"]) == (release is None), snapshot
 
 
 def test_a_viewers_rename_is_applied_sent_as_the_name_and_answered(tmp_path):
