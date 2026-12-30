@@ -382,6 +382,6 @@ async fn an_upload_on_a_closed_connection_fails_with_the_transports_words() {
     let (transport, connection) = connected().await;
     transport.drop_connections("m1");
     let answer = upload(&connection, "a.txt", b"abc", &|_, _| {}, future::pending()).await;
-    assert_eq!(answer, remote("the connection is closed"));
+    assert_eq!(answer, remote("the connection to the machine is closed"));
     assert!(transport.take_opened().is_empty(), "nothing opened");
 }
