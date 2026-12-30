@@ -764,3 +764,52 @@ def test_confirm_quit_toggle_persists(seeded, ui_for):
         # The module's instance outlives a failed attempt: the toggle goes back on whatever was stored.
         ui.click(ui.find(toggle, role="checkbox", value=0))
     wait_until(lambda: "confirmQuit" not in _settings(seeded))
+
+
+def _tab_to(ui, ui_id, chord="tab"):
+    """Press `chord` until `ui_id` has the keyboard."""
+    before = wait_until(ui.focused_id)
+    for _ in range(60):
+        ui.press(chord)
+        # a second press goes only after the first one arrived, so none is in flight at the end
+        before = wait_until(lambda before=before: (now := ui.focused_id()) != before and now)
+        if before == ui_id:
+            return
+    raise AssertionError(f"{chord} never gives {ui_id} the keyboard")
+
+
+@pytest.mark.requires(
+    "tab-reaches-every-control", reason="macOS lets Tab reach the text fields alone until keyboard navigation is on"
+)
+@pytest.mark.covers("ui:settings-right-click-paste", "ui:settings-link-open-mode", "ui:settings-follow-appearance")
+def test_the_keyboard_alone_changes_settings(launch, ui_for):
+    ctl = launch(settings={"theme": "Alabaster"})
+    ui = ui_for(ctl)
+    # the last use of the pointer
+    _open(ui, "General")
+    wait_until(lambda: ui.focused_id() == "settings-tab-general")
+
+    _tab_to(ui, "settings-right-click-paste")
+    ui.press("space")
+    wait_until(lambda: _settings(ctl).get("rightClickPaste") is False)
+    ui.find("settings-right-click-paste", role="checkbox", value=0)
+
+    _tab_to(ui, "settings-link-open-mode")
+    ui.press("space")
+    ui.menu_item("Session overlay")
+    ui.press("down", "down", "return")
+    wait_until(lambda: _settings(ctl).get("linkOpenMode") == "overlay")
+    wait_until(lambda: ui.focused_id() == "settings-link-open-mode")
+
+    # back to the row of tabs, past the first control
+    _tab_to(ui, "settings-scroll-speed", "shift+tab")
+    _tab_to(ui, "settings-tab-general", "shift+tab")
+    ui.press("right")
+    ui.find("settings-follow-appearance", role="checkbox", value=0)
+    ui.absent("settings-link-open-mode")
+    _tab_to(ui, "settings-follow-appearance")
+    ui.press("space")
+    wait_until(lambda: _settings(ctl).get("followSystemAppearance") is True)
+
+    ui.press("escape")
+    ui.absent("settings-follow-appearance")
