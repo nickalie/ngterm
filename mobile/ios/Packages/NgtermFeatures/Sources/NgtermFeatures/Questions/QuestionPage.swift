@@ -1,6 +1,5 @@
 import Foundation
 import NgtermCore
-import NgtermDesign
 import SwiftUI
 
 /// A held question at `now`: its form while it waits, or that it is over (mobile/android's `QuestionContent`).

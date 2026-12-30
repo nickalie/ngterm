@@ -1,5 +1,4 @@
 import NgtermCore
-import NgtermCoreFakes
 import NgtermFeatures
 import Testing
 

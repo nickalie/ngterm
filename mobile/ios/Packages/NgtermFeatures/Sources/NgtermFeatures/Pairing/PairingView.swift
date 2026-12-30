@@ -1,5 +1,3 @@
-import NgtermDesign
-import NgtermPlatform
 import SwiftUI
 
 /// Add machine by a pairing code (mobile/android's `PairingScreen`): where to get a code and the ways to give it, the
