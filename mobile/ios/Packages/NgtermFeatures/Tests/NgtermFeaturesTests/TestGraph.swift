@@ -9,7 +9,7 @@ import NgtermPlatform
 /// network a ``TestPathSource``, the clock a ``TestClock``, the clipboard a ``MemoryClipboard``, the notifications a
 /// ``RecordingNotices``, the diagnostic log a ``MemoryAppLog`` (``log``), the device's owner a ``FakeDeviceAuth``, an
 /// exported key's clipboard a ``MemoryKeyClipboard``, the camera a ``FakeCamera`` with ``TestPairing``'s codes, and the
-/// background refresh's core another ``FakeMobileCore`` (``refreshCore``), which keeps ``core``'s sessions.
+/// background refresh's core another ``FakeMobileCore`` (``refreshCore``), with the same sessions.
 ///
 /// The keys the core would read come from a ``LockedVault``. ``remove()`` deletes the directory.
 ///
