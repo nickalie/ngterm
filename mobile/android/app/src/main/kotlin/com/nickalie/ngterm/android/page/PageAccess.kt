@@ -1,0 +1,172 @@
+package com.nickalie.ngterm.android.page
+
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import com.nickalie.ngterm.core.ffi.MobileCoreInterface
+import com.nickalie.ngterm.core.ffi.PageException
+import com.nickalie.ngterm.core.ffi.PageFile
+import com.nickalie.ngterm.core.ffi.PageNavigation
+import com.nickalie.ngterm.core.ffi.PageTarget
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+
+/** What keeps a page off what it may not reach: the core's [rules], the [policy] made of them, and its [playlists]. */
+internal class PageLimits(
+    val rules: ContentRules?,
+    val policy: String?,
+    val playlists: Playlists?,
+)
+
+/**
+ * What the page [page] may read and where it may go: the core's answers, which this class only asks for. It serves
+ * the page's own files, keeps its [limits], and has each navigation decided before anything loads. The web view asks on
+ * threads of its own; [decide] also runs on the main thread, for at most [DECIDE_MS].
+ */
+internal class PageAccess(
+    private val page: String,
+    private val core: MobileCoreInterface,
+    private val addresses: PageAddresses,
+    private val limits: PageLimits,
+    private val pdf: PdfPages,
+) {
+    // why the machine refused a file, by its address: the web view's own words for that failure say nothing
+    private val refusals = ConcurrentHashMap<String, String>()
+
+    @Volatile private var document = Document(0, "")
+
+    private class Document(
+        val number: Int,
+        val html: String,
+    )
+
+    /** Takes [html] for the page's document, and returns the address that the web view loads it from. */
+    fun show(html: String): String {
+        val next = Document(document.number + 1, addresses.inDocument(html))
+        document = next
+        return addresses.document(next.number)
+    }
+
+    /** Why the machine refused the file at [address], in its words; `null` when that is not why it failed. */
+    fun refusal(address: String): String? = refusals.remove(address)
+
+    /** What the core says of a navigation to [address], which the user [clicked] for or not. */
+    fun decide(
+        address: String,
+        target: PageTarget,
+        clicked: Boolean,
+    ): PageNavigation {
+        val named = addresses.toCore(address)
+        if (limits.rules?.blocks(named) == true) return PageNavigation.Refuse
+        return runBlocking {
+            withTimeoutOrNull(DECIDE_MS) { core.pageNavigation(page, named, target, clicked) }
+        } ?: PageNavigation.Refuse
+    }
+
+    /** The answer to [request], or `null` when the web view may send it on to the network. */
+    fun answer(request: WebResourceRequest): WebResourceResponse? {
+        val address = request.url.toString()
+        return when {
+            addresses.isOwn(address) -> own(address.substringBefore('#'), request.isForMainFrame)
+            limits.rules?.blocks(address) == true -> refused()
+            !mayGo(request, address) -> refused()
+            limits.playlists?.isPlaylist(request) == true -> refused()
+            else -> null
+        }
+    }
+
+    // the web view asks for a navigation's decision only when a GET takes the main frame somewhere: a form's POST and
+    // a frame's document come here alone
+    private fun mayGo(
+        request: WebResourceRequest,
+        address: String,
+    ): Boolean {
+        val target =
+            when {
+                request.isForMainFrame -> PageTarget.MAIN_FRAME.takeIf { request.method != "GET" }
+                else -> PageTarget.SUBFRAME.takeIf { request.wantsDocument }
+            } ?: return true
+        return decide(address, target, clicked = false) == PageNavigation.Allow
+    }
+
+    private fun own(
+        address: String,
+        main: Boolean,
+    ): WebResourceResponse {
+        val shown = document
+        return when {
+            address == addresses.document(shown.number) -> file(PageFile(HTML, shown.html.toByteArray()))
+            address.startsWith("${addresses.origin}${PdfPages.PATH}") -> pdf.image(address)?.let(::file) ?: failed()
+            else -> read(address, main)
+        }
+    }
+
+    private fun read(
+        address: String,
+        main: Boolean,
+    ): WebResourceResponse {
+        try {
+            val read = runBlocking { core.pageResource(page, addresses.toCore(address)) }
+            return if (main && read.mimeType.startsWith(PDF)) pictures(address, read) else file(read)
+        } catch (error: PageException.Refused) {
+            if (main) refusals[address] = error.reason
+            return failed()
+        }
+    }
+
+    // the web view shows no PDF file: its pages' pictures stand for it
+    private fun pictures(
+        address: String,
+        read: PageFile,
+    ): WebResourceResponse {
+        val document = pdf.open(read.bytes, addresses.origin)
+        if (document == null) refusals[address] = pdf.unreadable
+        return document?.let { file(PageFile(HTML, it.toByteArray())) } ?: failed()
+    }
+
+    private fun file(file: PageFile): WebResourceResponse {
+        val type = file.mimeType.substringBefore(';').trim()
+        val charset = CHARSET.find(file.mimeType)?.groupValues?.get(1)
+        val headers =
+            buildMap {
+                put("Cache-Control", "no-store")
+                put("Permissions-Policy", "accelerometer=(), gyroscope=(), magnetometer=()")
+                limits.policy?.let { put("Content-Security-Policy", it) }
+            }
+        return WebResourceResponse(type, charset, OK, "OK", headers, ByteArrayInputStream(file.bytes))
+    }
+
+    private companion object {
+        const val DECIDE_MS = 2_000L
+        const val PDF = "application/pdf"
+        const val HTML = "text/html; charset=utf-8"
+        const val OK = 200
+        const val NO_CONTENT = 204
+        val CHARSET = Regex("""charset="?([\w-]+)""", RegexOption.IGNORE_CASE)
+
+        // a frame's document is what a browser asks for with this type first
+        val WebResourceRequest.wantsDocument: Boolean
+            get() = requestHeaders["Accept"]?.startsWith("text/html") == true
+
+        // an answer with nothing in it leaves a frame as it is, and shows no error page
+        fun refused() =
+            WebResourceResponse(
+                "text/plain",
+                null,
+                NO_CONTENT,
+                "Refused",
+                emptyMap(),
+                ByteArrayInputStream(byteArrayOf()),
+            )
+
+        // the web view fails a load whose answer it cannot read, as it does with one that the network broke
+        fun failed() = WebResourceResponse("text/plain", null, Broken)
+    }
+
+    private object Broken : InputStream() {
+        override fun read(): Int = throw IOException("no such file")
+    }
+}

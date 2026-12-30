@@ -1,0 +1,104 @@
+package com.nickalie.ngterm.android.page
+
+import com.nickalie.ngterm.core.ffi.PageReport
+
+/**
+ * How the main frame's loads go, as the core reads them, from what Android's web view tells. The web view starts a
+ * document only as it commits it, tells the end of a load that failed too, and then shows an error page of its own in
+ * the place of what was there ([onBroken]).
+ */
+@Suppress("TooManyFunctions") // a function for each thing the web view tells of a load
+internal class PageLoads(
+    private val report: (PageReport) -> Unit,
+    private val onBroken: (Boolean) -> Unit,
+) {
+    private enum class Step { Asked, Arrived, Shown }
+
+    // the load on its way, and how far it is; none once it ended
+    private var address: String? = null
+    private var step = Step.Asked
+
+    /** Whether the web view shows its own error page. */
+    var broken = false
+        private set
+
+    /** A load of [address] begins: the app's, or a navigation that the core allowed. */
+    fun begin(address: String) {
+        this.address = address
+        step = Step.Asked
+        report(PageReport.Started)
+    }
+
+    /** The load on its way is sent on to [address]. */
+    fun redirected(address: String) {
+        if (this.address != null) this.address = address else begin(address)
+    }
+
+    /** A document of [address] takes the place of the one before, an error page included. */
+    fun arrived(address: String) {
+        if (this.address == null) begin(address)
+        this.address = address
+        step = Step.Arrived
+    }
+
+    /** The web view's history has the document: it is no error page. */
+    fun visited() {
+        if (address == null || step != Step.Arrived) return
+        step = Step.Shown
+        breaks(false)
+        report(PageReport.Committed)
+    }
+
+    /** Whether [address] is the load on its way. */
+    fun isLoading(address: String): Boolean = this.address == address
+
+    /** The load on its way failed for [reason]. */
+    fun failed(reason: String) {
+        if (address == null) return
+        address = null
+        breaks(true)
+        report(PageReport.Failed(reason))
+    }
+
+    /** The web view is done with [address], which it may never have shown (an empty answer). */
+    fun finished(address: String) {
+        val loading = this.address ?: return
+        when {
+            step == Step.Shown -> {
+                this.address = null
+                report(PageReport.Finished)
+            }
+
+            loading == address -> {
+                stopped()
+            }
+        }
+    }
+
+    /** The core refused where the load on its way was sent on to, or nothing came of it. */
+    fun stopped() {
+        if (address == null || step == Step.Shown) return
+        address = null
+        report(PageReport.Interrupted("the page sent nothing to show"))
+    }
+
+    /** [address] is a file to download: a page gets none. */
+    fun download(address: String) {
+        if (this.address != address || step == Step.Shown) return
+        this.address = null
+        report(PageReport.Responded(shows = false))
+    }
+
+    /** The web view's process is gone, and what it showed with it. */
+    fun processEnded() {
+        address = null
+        breaks(true)
+        report(PageReport.ProcessEnded)
+    }
+
+    private fun breaks(now: Boolean) {
+        if (broken == now) return
+        broken = now
+        onBroken(now)
+    }
+}

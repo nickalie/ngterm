@@ -12,6 +12,14 @@ import com.nickalie.ngterm.core.ffi.Machine
 import com.nickalie.ngterm.core.ffi.MachineState
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.PageCommand
+import com.nickalie.ngterm.core.ffi.PageEnd
+import com.nickalie.ngterm.core.ffi.PageException
+import com.nickalie.ngterm.core.ffi.PageFile
+import com.nickalie.ngterm.core.ffi.PageLoad
+import com.nickalie.ngterm.core.ffi.PageNavigation
+import com.nickalie.ngterm.core.ffi.PageReport
+import com.nickalie.ngterm.core.ffi.PageTarget
 import com.nickalie.ngterm.core.ffi.PairingOutcome
 import com.nickalie.ngterm.core.ffi.PairingRequest
 import com.nickalie.ngterm.core.ffi.PairingStep
@@ -556,6 +564,75 @@ class FakeMobileCoreTest {
             core.calls,
         )
     }
+
+    @Test
+    fun aPageFollowsItsWebViewAndGoesWithItsSession() =
+        runTest {
+            val events = mutableListOf<MobileEvent>()
+            val core = FakeMobileCore(EventSinkOf(events))
+            core.emit(MobileEvent.PageOpened(fakePage().copy(navigation = true), fakePageSetup()))
+            core.pageReport("page-1", PageReport.Started)
+            core.pageReport("page-1", PageReport.Finished)
+            core.pageReport(
+                "page-1",
+                PageReport.Shown("ngterm-page://page-1/guide.html", "Guide", canGoBack = true, canGoForward = false),
+            )
+            assertEquals(
+                "Guide",
+                core.pages.open
+                    .getValue("page-1")
+                    .title,
+            )
+            assertTrue(
+                core.pages.open
+                    .getValue("page-1")
+                    .contentShown,
+            )
+            core.navigatePage("page-1", forward = true)
+            core.navigatePage("page-1", forward = false)
+            core.reloadPage("page-1")
+            core.hidePage("page-1", hidden = true)
+            assertTrue(
+                core.pages.open
+                    .getValue("page-1")
+                    .hidden,
+            )
+            core.pageReport("page-1", PageReport.Failed("gone"))
+            assertEquals(
+                PageLoad.Failed("gone"),
+                core.pages.open
+                    .getValue("page-1")
+                    .load,
+            )
+            assertEquals(
+                listOf(PageCommand.Back, PageCommand.Reload),
+                events.filterIsInstance<MobileEvent.PageCommand>().map { it.command },
+            )
+            core.closePage("page-1")
+            assertTrue(core.pages.open.isEmpty())
+            assertEquals(PageEnd.CLOSED, events.filterIsInstance<MobileEvent.PageClosed>().single().end)
+        }
+
+    @Test
+    fun aPageReadsWhatTheTestGivesItAlone() =
+        runTest {
+            val core = FakeMobileCore()
+            val file = PageFile("text/plain", byteArrayOf(1))
+            core.pages.files["ngterm-page://a/one"] = file
+            core.pages.navigations["https://a.example/"] = PageNavigation.Refuse
+            assertSame(file, core.pageResource("page-1", "ngterm-page://a/one"))
+            val refused = runCatching { core.pageResource("page-1", "ngterm-page://a/two") }.exceptionOrNull()
+            assertEquals(NO_SUCH_FILE, (refused as PageException.Refused).reason)
+            val target = PageTarget.MAIN_FRAME
+            assertEquals(
+                PageNavigation.Refuse,
+                core.pageNavigation("page-1", "https://a.example/", target, clicked = false),
+            )
+            assertEquals(
+                PageNavigation.Allow,
+                core.pageNavigation("page-1", "https://b.example/", target, clicked = false),
+            )
+        }
 
     private fun heldQuestion(id: String) =
         HeldQuestion(
