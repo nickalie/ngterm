@@ -429,7 +429,7 @@ def test_a_mac_app_refuses_a_catalog_of_no_window_it_has_and_an_agterm_server_se
 def test_a_refused_stream_exits_with_its_reason_on_stderr(tmp_path):
     directory = _machine(tmp_path, [], [])
     result = _run(directory, "agtermctl", "zmx", "present", "NOPE")
-    assert (result.returncode, result.stdout, result.stderr) == (1, "", "Error: no such session\n")
+    assert (result.returncode, result.stdout, result.stderr) == (1, "", "Error: no such session: NOPE\n")
 
 
 class _Attach:
@@ -660,6 +660,19 @@ def test_the_listing_leaves_out_what_a_page_is_handed_over_with(tmp_path):
     row = next(row for row in rows if row["id"] == page["id"])
     assert "file" not in row and "overlay" not in row, row
     assert (row["content"], row["panes"]) == ("page", []), row
+
+
+def test_a_page_has_a_stream_with_no_layout_that_presents_and_renames_it(tmp_path):
+    """What agterm-server v0.47.2 answers for a page's id: `zmx present` takes it as it takes a session's."""
+    directory, _, page, _ = _paged(tmp_path)
+    rename = {"kind": "rename", "rename": {"id": 1, "name": "plan"}}
+    hello, snapshot, *answers = _exchange(
+        directory, page, ["name", "layout"], {"kind": "ping"}, {"kind": "presenter.acquire"}, rename
+    )
+    assert (hello["kind"], snapshot["snapshot"]) == ("hello", {"name": ""})
+    assert [frame["kind"] for frame in answers] == ["ack", "presenter.granted", "name", "rename.result"]
+    assert answers[-1]["rename"] == {"id": 1, "name": "plan"}
+    assert "plan" in _listed_names(directory)
 
 
 def test_page_attach_hands_over_the_page_with_a_token_one_page_serve_claims(tmp_path):
