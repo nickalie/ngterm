@@ -20,6 +20,7 @@ import com.nickalie.ngterm.android.ui.terminal.ComposeDrafts
 import com.nickalie.ngterm.android.update.AppUpdates
 import com.nickalie.ngterm.core.ffi.AppLogInterface
 import com.nickalie.ngterm.core.ffi.PairingOffer
+import com.nickalie.ngterm.core.ffi.agtermCodeNote
 import com.nickalie.ngterm.core.ffi.readPairingCode
 import kotlinx.coroutines.flow.StateFlow
 
@@ -30,8 +31,9 @@ import kotlinx.coroutines.flow.StateFlow
  * the picks, the notification choices, the app's
  * settings, where a notification's tap asked the app to go, whether the device is online, the app's own updates
  * (the GitHub build's; none in Google Play's), the session create under way, the diagnostic log Settings shows, and
- * what the session lists show (their search and the collapsed sessions), the core's reader of a pairing code, the
- * name this device pairs under until the user gives another, and the text written for the terminals and not sent yet.
+ * what the session lists show (their search and the collapsed sessions), the core's reader of a pairing code and its
+ * note about one of agterm, the name this device pairs under until the user gives another, and the text written for the
+ * terminals and not sent yet.
  * [NgtermApplication] makes the real one; the tests make one over fakes.
  */
 @Suppress("LongParameterList") // the process's one graph: a parameter per part the screens share
@@ -55,6 +57,7 @@ class AppGraph(
     val updates: AppUpdates? = null,
     val creates: Creates = Creates(),
     val readCode: (String) -> PairingOffer? = { readPairingCode(it) },
+    val codeNote: (String) -> String? = { agtermCodeNote(it) },
     val phoneName: String = PhoneName.FALLBACK,
     val drafts: ComposeDrafts = ComposeDrafts(),
 )

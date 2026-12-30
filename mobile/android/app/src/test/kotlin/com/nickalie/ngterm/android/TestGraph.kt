@@ -34,6 +34,7 @@ import com.nickalie.ngterm.android.ui.theme.shownStatusWord
 import com.nickalie.ngterm.android.update.AppUpdates
 import com.nickalie.ngterm.core.fake.FakeAppLog
 import com.nickalie.ngterm.core.fake.FakeMobileCore
+import com.nickalie.ngterm.core.fake.fakeAgtermCodeNote
 import com.nickalie.ngterm.core.fake.fakeClipboardReadConsent
 import com.nickalie.ngterm.core.fake.fakePeerCapabilities
 import com.nickalie.ngterm.core.ffi.ClipboardPart
@@ -323,6 +324,7 @@ class TestGraph(
             sessionList = sessionList,
             updates = updates,
             readCode = codes::get,
+            codeNote = ::fakeAgtermCodeNote,
             phoneName = "Pixel-9",
         )
 

@@ -32,11 +32,20 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.UUID
 
+/**
+ * Why the last text started no pairing. [note] is the core's sentence about a code of agterm, `null` for a text that is
+ * no code. [number] tells one such code from the next, which is said again.
+ */
+data class PairingRefusal(
+    val note: String? = null,
+    val number: Int = 0,
+)
+
 /** Where the pairing page stands. */
 sealed interface PairingStage {
-    /** It waits for a code; [refused] when the last text was no pairing code. */
+    /** It waits for a code; [refusal] when the last text was no pairing code of ngterm. */
     data class Code(
-        val refused: Boolean = false,
+        val refusal: PairingRefusal? = null,
     ) : PairingStage
 
     /** It pairs with the machine of [offer], whose unknown [hostKey] waits for the user's answer when there is one. */
@@ -64,6 +73,23 @@ data class PairingUiState(
     val ready: Boolean get() = name.isNotEmpty() && keyId.isNotEmpty()
 }
 
+// the camera reads one code many times each second, so the same code gets the same refusal
+private class Refusals(
+    private val codeNote: (String) -> String?,
+) {
+    private var last = ""
+    private var count = 0
+
+    fun of(text: String): PairingRefusal {
+        val note = codeNote(text) ?: return PairingRefusal()
+        if (text != last) {
+            last = text
+            count++
+        }
+        return PairingRefusal(note, count)
+    }
+}
+
 /**
  * Pairing with a machine by the code that its screen shows. The code is a credential: it stays in this class, in
  * memory, and goes nowhere but to the core. The core pins the host key; the machine is saved once the core says that
@@ -83,7 +109,7 @@ class PairingViewModel(
 
     private sealed interface Stage {
         data class Code(
-            val refused: Boolean = false,
+            val refusal: PairingRefusal? = null,
         ) : Stage
 
         data class Running(
@@ -97,6 +123,7 @@ class PairingViewModel(
     }
 
     private val connections = graph.connections
+    private val refusals = Refusals(graph.codeNote)
     private val stage = MutableStateFlow<Stage>(Stage.Code())
     private val named = MutableStateFlow<String?>(null)
     private val picked = MutableStateFlow<String?>(null)
@@ -142,7 +169,7 @@ class PairingViewModel(
     ): PairingStage =
         when (stage) {
             is Stage.Code -> {
-                PairingStage.Code(stage.refused)
+                PairingStage.Code(stage.refusal)
             }
 
             is Stage.Running -> {
@@ -170,7 +197,7 @@ class PairingViewModel(
         picked.value = id
     }
 
-    /** Takes [text], scanned or pasted: a pairing code starts the pairing, any other text says so. */
+    /** Takes [text], scanned or pasted: a pairing code starts the pairing, any other text says what it is. */
     fun take(text: String) {
         // the name of this moment: the state may still have the one before the last key
         val now = state.value.copy(name = name)
@@ -178,7 +205,7 @@ class PairingViewModel(
         val code = text.trim()
         val offer = graph.readCode(code)
         if (offer == null) {
-            stage.value = Stage.Code(refused = true)
+            stage.value = Stage.Code(refusals.of(code))
             return
         }
         viewModelScope.launch {

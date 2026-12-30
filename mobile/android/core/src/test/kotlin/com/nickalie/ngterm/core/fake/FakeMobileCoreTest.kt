@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -484,6 +485,19 @@ class FakeMobileCoreTest {
                 events,
             )
         }
+
+    @Test
+    fun onlyAPairingCodeOfAgtermGetsTheNoteAboutIt() {
+        val key = "fp=SHA256:" + "A".repeat(43)
+        for (code in listOf("h=box&u=me&$key", "h=fd7a%3A%3A1&p=2222&u=me&fp=SHA256%3A${"A".repeat(43)}&c=1")) {
+            assertEquals(AGTERM_CODE_NOTE, fakeAgtermCodeNote("agterm://host?$code"))
+        }
+        val others =
+            listOf("", "hello", "https://example.com", "ngterm://host?h=box&u=me&$key", "agterm://host?h=box&u=me")
+        for (text in others + "agterm://session/3B334BAA-791C-478B-94E2-9A11F8E2DF85") {
+            assertNull(text, fakeAgtermCodeNote(text))
+        }
+    }
 
     @Test
     fun aCancelledPairingEndsAsCancelledAndTheNextOneGoesOn() =

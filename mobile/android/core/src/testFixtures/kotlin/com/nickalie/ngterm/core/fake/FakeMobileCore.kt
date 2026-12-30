@@ -713,6 +713,20 @@ fun fakePeerCapabilities(kind: PeerKind?): PeerCapabilities {
     )
 }
 
+/** The note the core gives about a pairing code of agterm (`peer::AGTERM_CODE` of `crates/ngterm-mobile`). */
+const val AGTERM_CODE_NOTE = "This is a pairing code of agterm, not of ngterm. Add the machine by its address."
+
+private val AgtermCode =
+    Regex(
+        "agterm://host\\?h=[^&]+(&p=\\d+)?&u=[^&]+&fp=SHA256(:|%3A)([A-Za-z0-9+/]|%2B|%2F){43}(&k=[^&]+)?(&c=1)?",
+    )
+
+/**
+ * What the core's `agterm_code_note` answers for [text], for the app's tests, which run without the native library
+ * (`AgtermCodeNoteDeviceTest` holds it to the core's on a device): [AGTERM_CODE_NOTE] for a code as agterm writes it.
+ */
+fun fakeAgtermCodeNote(text: String): String? = AGTERM_CODE_NOTE.takeIf { AgtermCode.matches(text.trim()) }
+
 /**
  * What the core's `clipboard_read_consent` answers, for the app's tests, which run without the native library
  * (`AndroidClipboardDeviceTest` holds it to the core's on a device).

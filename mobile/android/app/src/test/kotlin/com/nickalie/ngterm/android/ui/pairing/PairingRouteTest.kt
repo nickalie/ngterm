@@ -17,6 +17,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isSelectable
@@ -35,6 +39,7 @@ import com.nickalie.ngterm.android.awaitText
 import com.nickalie.ngterm.android.testMachine
 import com.nickalie.ngterm.android.ui.machines.MachinesRoute
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
+import com.nickalie.ngterm.core.fake.AGTERM_CODE_NOTE
 import com.nickalie.ngterm.core.ffi.Machine
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
@@ -61,7 +66,10 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 private const val CODE = "ngterm://host?a-made-up-code"
+private const val NOT_A_CODE = "That is not an ngterm pairing code. Use the code from Add Phone on the machine."
 private const val HOST_KEY = "SHA256:q0Gm4d1Xb7pKc2yT9wVZ5eRj8sHnLfA3uMiO6tYvB1E"
+private const val AGTERM_CODE = "agterm://host?h=studio.lan&u=nick&fp=$HOST_KEY&c=1"
+private const val OTHER_AGTERM_CODE = "agterm://host?h=laptop.lan&u=nick&fp=$HOST_KEY"
 
 /** Pairing from the page to the saved machine, over real stores and the fake core. */
 @RunWith(RobolectricTestRunner::class)
@@ -161,6 +169,10 @@ class PairingRouteTest {
         clip(text)
         tap("Paste the code")
     }
+
+    private val isPolite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+
+    private fun noteNode() = compose.onNodeWithText(AGTERM_CODE_NOTE).fetchSemanticsNode().id
 
     private fun requests() =
         test.core.calls
@@ -297,8 +309,66 @@ class PairingRouteTest {
     fun aTextThatIsNoCodeSaysSoAndPairsNothing() {
         page()
         paste("https://example.com")
-        compose.awaitText("That is not an ngterm pairing code. Use the code from Add Phone on the machine.")
+        compose.awaitText(NOT_A_CODE)
+        compose.onNodeWithText(AGTERM_CODE_NOTE).assertDoesNotExist()
         assertTrue(requests().isEmpty())
+    }
+
+    @Test
+    fun aPastedCodeOfAgtermIsNamedAndTheNextCodePairs() {
+        page()
+        paste(" $AGTERM_CODE\n")
+        compose.awaitText(AGTERM_CODE_NOTE)
+        compose.onNodeWithText(AGTERM_CODE_NOTE).assert(isPolite)
+        compose.onNodeWithText(NOT_A_CODE).assertDoesNotExist()
+        assertTrue(requests().isEmpty())
+        tap("Enter the details by hand")
+        assertTrue(manual)
+        paste("https://example.com")
+        compose.awaitText(NOT_A_CODE)
+        compose.onNodeWithText(AGTERM_CODE_NOTE).assertDoesNotExist()
+        paste(AGTERM_CODE)
+        compose.awaitText(AGTERM_CODE_NOTE)
+        assertEquals(CODE, held().code)
+    }
+
+    @Test
+    fun aScannedCodeOfAgtermIsSaidOnceForEachCodeAndTheScanGoesOn() {
+        page()
+        tap("Scan the code")
+        compose.awaitText("see a code")
+        compose.onNodeWithText("Enter the details by hand").assertDoesNotExist()
+        picture = AGTERM_CODE
+        tap("see a code")
+        compose.awaitText(AGTERM_CODE_NOTE)
+        // TalkBack says a live region when its node is new or changes
+        val said = noteNode()
+        repeat(3) { tap("see a code") }
+        compose.waitForIdle()
+        assertEquals(said, noteNode())
+        picture = OTHER_AGTERM_CODE
+        tap("see a code")
+        compose.awaitStore { noteNode() != said }
+        compose.onNodeWithText(AGTERM_CODE_NOTE).assert(isPolite)
+        tap("Enter the details by hand")
+        assertTrue(manual)
+        picture = CODE
+        test.core.holds["pair"] = CompletableDeferred()
+        tap("see a code")
+        compose.awaitText("Pairing with build-01.lan")
+    }
+
+    @Test
+    fun theNoteAboutAScannedCodeOfAgtermStaysWhenTheScanStops() {
+        page()
+        tap("Scan the code")
+        picture = AGTERM_CODE
+        compose.awaitText("see a code")
+        tap("see a code")
+        compose.awaitText(AGTERM_CODE_NOTE)
+        tap("Stop scanning")
+        compose.awaitText("Scan the code")
+        compose.onNodeWithText(AGTERM_CODE_NOTE).assertExists()
     }
 
     @Test
@@ -326,7 +396,8 @@ class PairingRouteTest {
         compose.awaitText("see a code")
         picture = "https://example.com"
         tap("see a code")
-        compose.awaitText("That is not an ngterm pairing code. Use the code from Add Phone on the machine.")
+        compose.awaitText(NOT_A_CODE)
+        compose.onNodeWithText("Enter the details by hand").assertDoesNotExist()
         picture = CODE
         test.core.holds["pair"] = CompletableDeferred()
         tap("see a code")
