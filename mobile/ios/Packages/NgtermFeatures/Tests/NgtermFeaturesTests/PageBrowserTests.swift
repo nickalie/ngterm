@@ -271,8 +271,10 @@ internal struct PageBrowserTests {
         let url = try #require(URL(string: "http://127.0.0.1/a"))
         for (value, isDownload) in [("attachment; filename=a.txt", true), ("Attachment", true), ("inline", false)] {
             let headers = ["Content-Disposition": value]
-            let made = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: headers)
-            #expect(PageNavigator.isDownload(try #require(made)) == isDownload)
+            let response = try #require(
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: headers)
+            )
+            #expect(PageNavigator.isDownload(response) == isDownload)
         }
     }
 
