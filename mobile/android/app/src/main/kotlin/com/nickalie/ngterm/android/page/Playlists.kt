@@ -11,7 +11,8 @@ import java.net.URL
  * neither the app nor the page's policy sees what it asks for: a part of the list on another port of the phone would
  * get the page's cookie ([cookie], of an address). So a page gets no such list from its own server. It is known by
  * what the server sends, as its address can be any. The app's own request is outside the page's policy too, so it
- * goes to that server alone, also when it is sent on.
+ * goes to that server alone, also when it is sent on. A server that gives the app another answer than the player
+ * still brings its list to the player.
  */
 internal class Playlists(
     private val origin: String,
@@ -36,9 +37,9 @@ internal class Playlists(
         agent: String?,
         left: Int,
     ): Boolean {
-        // elsewhere the page's policy decides, and the web view goes there itself
-        if (left == 0 || !address.startsWith("$origin/")) return false
         val from = URL(address)
+        // elsewhere the page's policy decides, and the web view goes there itself
+        if (left < 0 || "${from.protocol}://${from.authority}" != origin) return false
         val connection = from.openConnection() as HttpURLConnection
         return try {
             val to = connection.ask(cookie(address), agent)
