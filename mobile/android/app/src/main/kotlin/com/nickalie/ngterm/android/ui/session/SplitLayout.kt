@@ -210,7 +210,8 @@ private fun SlotCover(
 // a chat takes the input focus in its terminal's place (the session view moves it to the selected pane) and hands it
 // on to its prompt field ([field]) when it has one; of a hardware keyboard's keys it takes only the chords that move
 // between panes and sessions, ahead of a field typed in: the rest are the field's. Under a page ([underPage]) nothing
-// in the chat gets the focus, not by the Tab key either: the chat keeps it, and hands it on when the page goes
+// in the chat gets the focus, not by the Tab key either: the chat keeps it, and the selected
+// pane's hands it on when the page goes
 private fun Modifier.chatKeys(
     keyboard: TerminalKeyboard,
     requester: FocusRequester?,
@@ -272,7 +273,7 @@ private fun ChatSlot(
     val chat = spot.chat
     val field = remember { FocusRequester() }
     var keepsFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(spot.underPage) { if (keepsFocus) field.requestIfShown() }
+    LaunchedEffect(spot.underPage) { if (keepsFocus && focused) field.requestIfShown() }
     Box(modifier.chatKeys(actions.keyboard, focusRequester, field, spot.underPage) { keepsFocus = it }) {
         if (chat != null) {
             // keyed by the pane: a slot that shows another pane (a split laid out anew, or the app brought back after
