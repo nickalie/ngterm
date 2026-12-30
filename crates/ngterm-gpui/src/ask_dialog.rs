@@ -18,7 +18,7 @@
 //! Shift+Tab, Left and Up back, Return answers with the highlighted button, a button's hotkey letter answers with it,
 //! Escape dismisses (`escaped`); a key with Ctrl, Alt or Super goes on to the window's key monitor. A choice list's Up
 //! and Down move its cursor instead and Space picks or flips the cursor's row. Content taller than its anchor scrolls,
-//! and the highlighted button is kept in view ([`reveal_offset`]); around a form the title and buttons stay put while
+//! and the highlighted button is kept in view ([`crate::modal::focus::reveal_offset`]); around a form the title and buttons stay put while
 //! the form's region scrolls, unless even they do not fit, when the whole panel scrolls. Answers go to the core as
 //! main-loop tasks, a button answering with the owner's draft ([`ngterm_core::model::AskDraft`], which the dialog
 //! mirrors and edits through the core, so hiding and remounting keeps it); a stale id is ignored there. Element ids are
@@ -40,8 +40,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FocusHandle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
     KeyDownEvent, Keystroke, MouseButton, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, UnderlineStyle, Window, canvas, div, point,
-    px,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, UnderlineStyle, Window, canvas, div, px,
 };
 use ngterm_core::Core;
 use ngterm_core::chrome::{ChromeColors, Rgb};
@@ -52,6 +51,7 @@ use ngterm_proto::{AskButton, ControlAskOutcome, ControlAskResult};
 use uuid::Uuid;
 
 use crate::chrome::button::Button;
+use crate::modal::focus::reveal_canvas;
 use crate::modal::{self, ButtonLook, NavKey};
 use crate::split::{AskScope, Slot};
 use crate::state::{AppState, Poster, post};
@@ -334,20 +334,6 @@ pub fn wants_focus(session: &Session) -> bool {
 }
 
 // MARK: - the dialog
-
-/// The scroll offset (GPUI's: negative going down) that brings a button spanning `item` (as drawn at `offset`) into
-/// the content's `viewport`, moving it the least (the GTK build's `clamp_page`, upstream's `scrollTo`): its top first
-/// when it is taller than the viewport; `offset` when it is in view already.
-#[must_use]
-pub fn reveal_offset(viewport: Range<Pixels>, item: Range<Pixels>, offset: Pixels) -> Pixels {
-    if item.start < viewport.start || item.end - item.start > viewport.end - viewport.start {
-        offset + (viewport.start - item.start)
-    } else if item.end > viewport.end {
-        offset - (item.end - viewport.end)
-    } else {
-        offset
-    }
-}
 
 /// Whose ask a dialog shows: a window's GUI ask, or a session's terminal ask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -840,7 +826,7 @@ impl AskDialog {
         let (fill, ink) = self.button_colors(button_look(self.ask.style, highlighted, destructive), colors);
         let cell = self.look.cell(self.ask.style);
         let selector = format!("ask-button-{}", button.id);
-        let reveal = highlighted.then(|| Self::reveal_canvas(self.scroll.clone(), Rc::clone(&self.reveal)));
+        let reveal = highlighted.then(|| reveal_canvas(self.scroll.clone(), Rc::clone(&self.reveal)));
         // a press on a button is the button's: it does not focus the dialog or select its pane
         Button::new(selector)
             // its name is its label, the hotkey's marks aside
@@ -865,36 +851,6 @@ impl AskDialog {
             .into_any_element()
     }
 
-    /// Over an item `scroll` holds: once it is laid out, brings it into the view if `reveal` asks to, on the next
-    /// frame (a frame being drawn takes no refresh).
-    fn reveal_canvas(scroll: ScrollHandle, reveal: Rc<Cell<bool>>) -> AnyElement {
-        canvas(
-            move |bounds, window, _| {
-                let viewport = scroll.bounds();
-                if !reveal.get() || viewport.size.height <= px(0.) {
-                    return;
-                }
-                reveal.set(false);
-                let offset = scroll.offset();
-                let y = reveal_offset(
-                    viewport.top()..viewport.bottom(),
-                    bounds.top()..bounds.bottom(),
-                    offset.y,
-                );
-                if y != offset.y {
-                    window.on_next_frame(move |window, _| {
-                        scroll.set_offset(point(offset.x, y));
-                        window.refresh();
-                    });
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .inset_0()
-        .into_any_element()
-    }
-
     /// Over the list's cursor row: keeps it in the view of whatever scrolls the list.
     fn row_reveal(&self) -> AnyElement {
         let scroll = if self.fit.scrolls_whole() {
@@ -902,7 +858,7 @@ impl AskDialog {
         } else {
             &self.form_scroll
         };
-        Self::reveal_canvas(scroll.clone(), Rc::clone(&self.reveal_row))
+        reveal_canvas(scroll.clone(), Rc::clone(&self.reveal_row))
     }
 
     fn button_colors(&self, look: AskButtonLook, colors: ChromeColors) -> (Hsla, Hsla) {

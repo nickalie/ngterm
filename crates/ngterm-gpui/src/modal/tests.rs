@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::{TestAppContext, VisualTestContext, div};
 
+use super::focus::reveal_offset;
 use super::*;
 
 fn close(actual: f64, expected: f64) -> bool {
@@ -366,4 +367,29 @@ fn a_disabled_button_answers_nothing(cx: &mut TestAppContext) {
     assert_eq!(alert.read_with(cx, |alert, _| alert.highlighted_button()), Some(1));
     cx.simulate_keystrokes("tab enter");
     assert_eq!(answers.borrow()[0].button, 2, "Cancel still answers");
+}
+
+#[test]
+fn an_item_out_of_view_is_scrolled_in_the_least() {
+    let viewport = px(10.)..px(110.);
+    assert_eq!(
+        reveal_offset(viewport.clone(), px(20.)..px(40.), px(-5.)),
+        px(-5.),
+        "in view"
+    );
+    assert_eq!(
+        reveal_offset(viewport.clone(), px(100.)..px(130.), px(0.)),
+        px(-20.),
+        "below: up to the bottom"
+    );
+    assert_eq!(
+        reveal_offset(viewport.clone(), px(0.)..px(20.), px(-30.)),
+        px(-20.),
+        "above: down to the top"
+    );
+    assert_eq!(
+        reveal_offset(viewport, px(50.)..px(300.), px(0.)),
+        px(-40.),
+        "taller: its top"
+    );
 }
