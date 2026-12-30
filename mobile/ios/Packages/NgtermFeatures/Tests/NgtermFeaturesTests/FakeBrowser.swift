@@ -1,0 +1,39 @@
+import NgtermCore
+import NgtermDesign
+import UIKit
+
+@testable import NgtermFeatures
+
+/// What draws a page in a test: a plain view that keeps what it was told.
+@MainActor
+internal final class FakeBrowser: PageBrowsing {
+    /// The view, in the page's own ground.
+    internal let view = UIView()
+    /// What the page's web view was to do, in order.
+    internal private(set) var commands: [PageCommand] = []
+    /// Whether the page has ended.
+    internal private(set) var isClosed = false
+    /// Offers an address to the user, as a page's web view does.
+    internal let offer: @MainActor (String) -> Void
+
+    internal init(ground: String, offer: @escaping @MainActor (String) -> Void) {
+        self.offer = offer
+        wear(RGB(parsing: ground) ?? .black)
+    }
+
+    internal func perform(_ command: PageCommand) {
+        commands.append(command)
+    }
+
+    internal func wear(_ background: RGB) {
+        view.backgroundColor = background.uiColor
+    }
+
+    internal func close() {
+        isClosed = true
+    }
+
+    deinit {
+        // nothing to release
+    }
+}

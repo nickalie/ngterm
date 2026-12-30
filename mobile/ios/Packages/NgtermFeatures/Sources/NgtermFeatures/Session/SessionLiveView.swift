@@ -3,8 +3,8 @@ import NgtermTerminal
 import SwiftUI
 
 /// An attached session, live (mobile/android's `SessionScreen`): its toolbar (name, state and context, the pane
-/// switcher, More: Compose text, Detach, Duplicate session, Open in New Window, End session), the origin's HUD, and its
-/// panes.
+/// switcher, More: Compose text, Detach, Duplicate session, Open in New Window, End session), the origin's HUD, a strip
+/// for each hidden page, and its panes, under the page that covers the whole session while one does.
 ///
 /// Its Duplicate opens the copy in control through ``SessionActions/open``: in its place in the main window, in a
 /// window of its own from a session's window.
@@ -44,14 +44,32 @@ internal struct SessionLiveView: View {
                         .padding(.horizontal, Spacing.small)
                         .padding(.vertical, Spacing.xSmall)
                 }
+                if geometry.size.height >= Self.hudRoom {
+                    ForEach(pages.hidden(of: model.key)) { hidden in
+                        HiddenPageStrip(page: hidden.page) {
+                            pages.hide(hidden, false)
+                        }
+                        .padding(.horizontal, Spacing.small)
+                        .padding(.vertical, Spacing.xSmall)
+                    }
+                }
+                let cover = pages.page(over: model.key)
                 SessionPanesView(
                     session: session,
                     focused: focused,
                     isCompact: shownCompact,
                     actions: slotActions,
                     isForward: isForward,
-                    isAlone: isSplittable && model.isAlone
+                    isAlone: isSplittable && model.isAlone,
+                    isCovered: cover != nil
                 )
+                .accessibilityHidden(cover != nil)
+                .overlay {
+                    if let cover {
+                        PageCover(shown: cover, pages: pages)
+                            .id(cover.id)
+                    }
+                }
             }
         }
         .background(look.surround)
@@ -151,6 +169,10 @@ internal struct SessionLiveView: View {
             link: openLinked,
             session: session.name
         )
+    }
+
+    private var pages: Pages {
+        model.graph.pages
     }
 
     // which moves go somewhere: a move with nowhere to go leaves its chord to the program

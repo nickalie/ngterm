@@ -49,6 +49,7 @@
             }
             question?.answer.open(with: .overtaken)
             signIn?.open(with: .overtaken)
+            closePages { $0.machineId == machineId }
         }
 
         /// Puts `keyId` in the record `machineId` is connected with, keeping the connection.

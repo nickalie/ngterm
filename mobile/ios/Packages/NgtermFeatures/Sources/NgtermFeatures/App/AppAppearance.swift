@@ -28,7 +28,8 @@ internal struct AppAppearance: UIViewRepresentable {
 }
 
 extension View {
-    /// Draws this view's window in the appearance chosen in the settings of `graph`, and has the shown panes follow it.
+    /// Draws this view's window in the appearance chosen in the settings of `graph`, and has the shown panes follow it,
+    /// with the pages in the colors of its terminals.
     public func appAppearance(_ graph: AppGraph) -> some View {
         modifier(PanesTheme(graph: graph))
             .background {
@@ -36,5 +37,6 @@ extension View {
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
             }
+            .modifier(PageColors(graph: graph))
     }
 }

@@ -99,6 +99,34 @@ public typealias PaneMouseButton = NgtermCoreBindings.PaneMouseButton
 public typealias PeerCapabilities = NgtermCoreBindings.PeerCapabilities
 /// The app on a machine's far side: ngterm, or upstream agterm with fewer features.
 public typealias PeerKind = NgtermCoreBindings.PeerKind
+/// What a page's web view must do.
+public typealias PageCommand = NgtermCoreBindings.PageCommand
+/// The cookie a page's web view gets before its first load; its value is a secret.
+public typealias PageCookie = NgtermCoreBindings.PageCookie
+/// Why a page went: closed here, taken back by its machine, or lost with its connection.
+public typealias PageEnd = NgtermCoreBindings.PageEnd
+/// Why a page's read or request failed, in words for the page.
+public typealias PageError = NgtermCoreBindings.PageError
+/// A file that a page read from its machine.
+public typealias PageFile = NgtermCoreBindings.PageFile
+/// A handler that a page's scripts post to, in the one world that has it.
+public typealias PageHandler = NgtermCoreBindings.PageHandler
+/// How a page's load stands.
+public typealias PageLoad = NgtermCoreBindings.PageLoad
+/// What a page's web view does with a navigation.
+public typealias PageNavigation = NgtermCoreBindings.PageNavigation
+/// What a page's web view did.
+public typealias PageReport = NgtermCoreBindings.PageReport
+/// A script to install in a page.
+public typealias PageScript = NgtermCoreBindings.PageScript
+/// How a page session stands.
+public typealias PageSessionState = NgtermCoreBindings.PageSessionState
+/// All that a page's web view is made with.
+public typealias PageSetup = NgtermCoreBindings.PageSetup
+/// Where a navigation of a page would land: the main frame, another frame, or a new window.
+public typealias PageTarget = NgtermCoreBindings.PageTarget
+/// The colors that the pages are drawn in.
+public typealias PageTheme = NgtermCoreBindings.PageTheme
 /// A shown pane: its machine, its session and its identity there.
 public typealias PaneRef = NgtermCoreBindings.PaneRef
 /// A shown pane's role at its session.
@@ -167,6 +195,8 @@ public typealias RemoteLayout = NgtermCoreBindings.RemoteLayout
 public typealias RemoteNotice = NgtermCoreBindings.RemoteNotice
 /// The progress that the program of a pane reports.
 public typealias RemoteProgress = NgtermCoreBindings.RemoteProgress
+/// A page that a machine opened: over a pane, over a whole session, or as a page session.
+public typealias RemotePage = NgtermCoreBindings.RemotePage
 /// A session as a machine's tree lists it.
 public typealias RemoteSession = NgtermCoreBindings.RemoteSession
 /// An attached session's agent status.

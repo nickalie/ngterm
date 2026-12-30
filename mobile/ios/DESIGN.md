@@ -614,10 +614,12 @@ session** is the toolbar's `+` while the machine is connected.
   update live" (the core's reason why it never will: the list stays the plain listing). No action: the core retries
   on its own, and pull to refresh still lists the machine. Upstream's words are a strip over the remote window's
   terminals ("Connecting to build-01…", "Disconnected: …. Retrying.").
-- **A session that ended, a page row:** a headless machine's catalog keeps a session whose panes are gone ("Ended on
-  build-01", upstream's row line) and lists page rows ("File page", "Web page"). Neither shows a terminal here, so the
-  row is inert: it takes no selection, and its context menu drops Attach, Duplicate session and Chat view, keeping
-  Rename session and End session (which closes its record there). An ended session whose server scratch still runs
+- **A page session:** a machine's catalog lists its page sessions ("File page", "Web page"). A tap opens the page (A
+  page session, below), and the row then has the Attached mark. Its context menu holds Attach (or Detach), Rename
+  session and End session: a page has no Duplicate session or Chat view.
+- **A session that ended:** a headless machine's catalog keeps a session whose panes are gone ("Ended on build-01",
+  upstream's row line). It shows no terminal here, so the row is inert: it takes no selection, and its context menu
+  drops Attach, Duplicate session and Chat view, keeping Rename session and End session (which closes its record there). An ended session whose server scratch still runs
   keeps "Ended on build-01" but is not inert: a tap opens it on that scratch, as upstream does, and its menu holds
   Attach (or Detach), Rename session and End session.
 - **Rename session…** (`pencil`, in a row's context menu) opens a sheet built as New named session's: the name
@@ -757,6 +759,27 @@ compact: the selected pane alone                regular: the origin's split
   origin) closes with no word: no gone state, no exited cover; it is detached and leaves the lists. Only an open
   compose sheet holds it as gone (Text for the terminal, below). Detached some other way, the view closes (an iPad's
   session window too).
+- **A page** (`Pages/`, `PageCover`): an HTML page, a web page, a Markdown file, an image, a text file, a log or a PDF
+  that the machine opened covers the pane it belongs to, or the whole session, below the navigation bar. Under it the
+  terminal gives up its keyboard and is hidden from VoiceOver. The page has a bar of its own (`PageBar`) on the
+  secondary ground, which a page opened without chrome has too, as a phone has no key that closes it: **Close page**
+  (`xmark`), the page's name (`banner`) over its title (`note`), **Go back in the page** and **Go forward in the page**
+  (a page with navigation; off where there is no step), **Find in page** (a text file, a log), **Reload page** and
+  **Hide page** (`eye.slash`). Each is a glyph in a 44 pt square; at the accessibility sizes the name has a line of its
+  own over them. The page draws on its own ground, and its content is the machine's: no color of ours goes on it.
+  - Until it has loaded once: "Loading guide.html" (a spinner), or "guide.html couldn't be loaded" with the reason and
+    **Retry**. A later load that fails leaves the page as it was, under a failed `Banner` with **Retry**.
+  - **Hidden:** a strip under the HUD, on the secondary ground: "guide.html is hidden" and **Show**. The page stays
+    loaded.
+  - **Files:** a page that asks for files says so in an attention `Banner`, once: "This page asks for files", "You can't
+    add files to a page on this device. Add them on a computer."
+  - **Links:** what the page may not open itself is offered in an alert, "Open in the browser?" with the whole address,
+    **Open** and Cancel. Nothing opens unasked, and a link never opens another app.
+  - A page that its machine closes or takes back goes with no word, and the terminal shows again.
+- **A page session** (`PageSessionView`): its page fills the detail column, with the same bar but no Hide. "Opening
+  docs" (a spinner) before the page comes; "Connection to build-01 lost" as a `Banner` over the page while the core
+  tries again; "docs couldn't be opened" with the reason, **Retry** and **Close**; "docs is gone" with **Close** once it
+  ended on its machine. Close leaves the page on its machine.
 - **Screen awake:** while a session shows and Settings' Keep screen on is set, the idle timer is off (across windows).
 
 ### Text for the terminal (`Compose/`)

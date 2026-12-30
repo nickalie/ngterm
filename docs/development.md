@@ -2337,7 +2337,7 @@ nothing, and `phone push` says `phone alerts are not available in this build`.
 `crates/ngterm-mobile`, which Kotlin reaches through UniFFI. It is remote-only: it runs no sessions of its own, and
 reaches machines running ngterm (`ngterm-headless` on a server, or a desktop instance) over ssh, as File ▸ Attach Remote
 does, and Macs running upstream agterm ([An agterm origin](#an-agterm-origin)): their machine card, sessions screen and
-session bar carry an "agterm" badge (on the sessions screen and the session bar a tap says what agterm lacks), and their sessions offer no chat view. It lists a machine's live sessions (an `ngterm-headless` machine's list follows its catalog live, its ended sessions and page rows marked and never attached; the machine's list and the attached list search their sessions and collapse a session's companions, a choice kept across restarts), makes, duplicates, renames and ends them, and attaches them: their panes (one at a time on a
+session bar carry an "agterm" badge (on the sessions screen and the session bar a tap says what agterm lacks), and their sessions offer no chat view. It lists a machine's live sessions (an `ngterm-headless` machine's list follows its catalog live, its ended sessions and page rows marked and never attached (the iOS app opens a page row, see [Pages on a phone](#pages-on-a-phone)); the machine's list and the attached list search their sessions and collapse a session's companions, a choice kept across restarts), makes, duplicates, renames and ends them, and attaches them: their panes (one at a time on a
 phone, the origin's split on a tablet), status, context, HUD and notifications. Asks show as dialogs, or as
 notification actions while the app is in the background; a foreground service keeps attached sessions connected. A
 pick bound to a session (`pick --session`) shows as a sheet over that session, and one that a headless machine held
@@ -2426,6 +2426,22 @@ Not in v1: HTML pages and program overlays (refused, as a viewer that can't show
 hosts (public-key auth to the machine itself only), Nerd Font symbols, a GPU renderer (the terminal is drawn on a
 Compose canvas), editing the layout from the phone, and Play Store publishing. A Windows machine can't be reached, as
 from Attach Remote.
+
+### Pages on a phone
+
+The core `ngterm-mobile` presents the pages of a machine as a desktop viewer does; the iOS app shows them, and the
+Android app does not yet. An app that does not call `show_pages` refuses each page, as before.
+
+- The core has each rule of a page: `src/pages/` makes the setup of its web view (JavaScript, scripts, worlds,
+  handlers, content rules), answers its file reads and its bridge requests over the page-serve channel, and decides
+  each navigation. The app makes a web view with that setup alone, does the commands of the core and reports what the
+  web view did. `src/pages/setup.rs` `named` is the one place that depends on the app of the origin.
+- A page on the loopback of its origin loads through a forward of the core: a listener on the phone's `127.0.0.1` that
+  carries only the one address and port of the page and ends with it. Each request must have the secret cookie that
+  only the web view of that page has, so another page or another app gets nothing. When the phone's key does not permit
+  the forward, the core runs `ngtermctl phone upgrade --key` on the origin and tries one time more.
+- The web data of a page is in memory and goes with the page. The log gets no address, content or request of a page.
+- A phone gives a page no files (`--accept-files`), no camera or microphone, no new window and no download.
 
 ### Agent chat view
 
