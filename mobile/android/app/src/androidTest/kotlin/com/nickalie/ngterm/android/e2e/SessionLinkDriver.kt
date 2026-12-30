@@ -5,6 +5,7 @@ import android.util.Base64
 import android.util.Log
 import android.view.KeyEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -155,7 +157,8 @@ internal class SessionLinkDriver {
         awaitText(text(R.string.welcome_import))
         compose.onNodeWithText(text(R.string.welcome_import)).performClick()
         compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
+        // the keyboard slides in now and moves the button away from a touch
+        compose.onNodeWithText(text(R.string.import_action)).performSemanticsAction(SemanticsActions.OnClick)
         awaitText(text(R.string.key_done))
         compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
         awaitText(text(R.string.machines_add))
