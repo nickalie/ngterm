@@ -15,18 +15,20 @@ const THEME_WORLD: &str = "ngterm-theme";
 const NO_NETWORK: &str = r#"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftps?://"},"action":{"type":"block"}}]"#;
 
 /// The rules of a page that loads through its forward at `plan`: it reaches no other port of that host. A cookie knows
-/// no port, so whatever listens there would get the page's secret.
+/// no port, so whatever listens there would get the page's secret. `WebKit` matches the whole address, with the user
+/// info that can come before the host.
 fn own_port_alone(plan: &TunnelPlan) -> String {
     let literal = |text: &str| text.replace('.', r"\.");
     let host = literal(plan.local_url.host_str().unwrap_or_default());
     let own = literal(&plan.local_url.origin().ascii_serialization());
-    let own = own.trim_start_matches("http");
+    let own = own.trim_start_matches("http://");
+    let user = "([^/?#]*@)?";
     let rule = |filter: String, action| json!({"trigger": {"url-filter": filter}, "action": {"type": action}});
     json!([
-        rule(format!("^https?://{host}[:/]"), "block"),
-        rule(format!("^wss?://{host}[:/]"), "block"),
-        rule(format!("^http{own}/"), "ignore-previous-rules"),
-        rule(format!("^ws{own}/"), "ignore-previous-rules"),
+        rule(format!("^https?://{user}{host}[:/]"), "block"),
+        rule(format!("^wss?://{user}{host}[:/]"), "block"),
+        rule(format!("^http://{user}{own}/"), "ignore-previous-rules"),
+        rule(format!("^ws://{user}{own}/"), "ignore-previous-rules"),
     ])
     .to_string()
 }
@@ -273,10 +275,30 @@ mod tests {
             (of("block"), of("ignore-previous-rules"))
         };
         let (blocked, open) = filters("http://127.0.0.1:3000/a", 41000);
-        assert_eq!(blocked, [r"^https?://127\.0\.0\.1[:/]", r"^wss?://127\.0\.0\.1[:/]"]);
-        assert_eq!(open, [r"^http://127\.0\.0\.1:41000/", r"^ws://127\.0\.0\.1:41000/"]);
+        // each filter also takes an address with user info before its host
+        assert_eq!(
+            blocked,
+            [
+                r"^https?://([^/?#]*@)?127\.0\.0\.1[:/]",
+                r"^wss?://([^/?#]*@)?127\.0\.0\.1[:/]"
+            ]
+        );
+        assert_eq!(
+            open,
+            [
+                r"^http://([^/?#]*@)?127\.0\.0\.1:41000/",
+                r"^ws://([^/?#]*@)?127\.0\.0\.1:41000/"
+            ]
+        );
+        assert_eq!(filters("http://user:key@127.0.0.1:3000/a", 41000), (blocked, open));
         let (_, open) = filters("http://app.localhost/", 80);
-        assert_eq!(open, [r"^http://app\.localhost/", r"^ws://app\.localhost/"]);
+        assert_eq!(
+            open,
+            [
+                r"^http://([^/?#]*@)?app\.localhost/",
+                r"^ws://([^/?#]*@)?app\.localhost/"
+            ]
+        );
     }
 
     #[test]

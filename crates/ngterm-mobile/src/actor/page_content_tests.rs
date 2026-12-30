@@ -306,6 +306,39 @@ async fn a_slow_machine_gets_one_look_at_its_log_at_a_time() {
     .await;
 }
 
+#[tokio::test]
+async fn a_log_page_shown_again_after_a_long_time_follows_its_file_again() {
+    paused(async {
+        let mut origin = Origin::start(true).await;
+        let request = PresentationPage {
+            text_log: serde_json::from_value(serde_json::json!({"tail": 50, "follow": true})).unwrap(),
+            ..page(1, text("/var/log/app.log"))
+        };
+        let (page, _) = origin.open(request).await;
+        let mut channel = origin.channel();
+        answers_log(&mut channel.peer, Some("first\n")).await;
+        document(&origin).await;
+        ready(&origin, &page).await;
+
+        let hide = |hidden| {
+            let page_id = page.id.clone();
+            origin.ask(PageAsk::Hide { page_id, hidden });
+        };
+        let asked = wait_for(|| served(&mut channel.peer).pop()).await;
+        hide(true);
+        settle().await;
+        grows_log(&mut channel.peer, &asked, "first\nsecond\n").await;
+        tokio::time::sleep(INTERVAL * 5 / 2).await;
+        assert_eq!(served(&mut channel.peer), [], "a hidden log reads nothing");
+
+        hide(false);
+        answers_log(&mut channel.peer, Some("first\nsecond\nthird\n")).await;
+        wait_for(|| shows(&origin, "third").then_some(())).await;
+        answers_log(&mut channel.peer, None).await;
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_bar_reloads_and_steps_the_page() {
     paused(async {
