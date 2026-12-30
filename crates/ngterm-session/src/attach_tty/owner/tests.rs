@@ -468,40 +468,80 @@ fn a_snapshot_stops_the_deadline_of_the_role_that_waited_for_ground() {
     );
 }
 
+fn ground(color: Rgb) -> Answer {
+    Answer::Dynamic {
+        which: Dynamic::Background,
+        color: Some(color),
+    }
+}
+
+const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
+const WHITE: Rgb = Rgb {
+    r: 0xff,
+    g: 0xff,
+    b: 0xff,
+};
+
+/// What `answers` send the server: whether each is a config reload, its appearance and its background.
+fn facts_sent(relay: &mut Relay, answers: Vec<Answer>) -> Vec<(bool, Option<ColorScheme>, Option<Rgb>)> {
+    let mut fx = Effects::default();
+    for answer in answers {
+        relay.answer(answer, Instant::now(), &mut fx);
+    }
+    fx.outgoing
+        .iter()
+        .map(|outgoing| match outgoing {
+            Outgoing::Metadata(metadata) => (false, metadata.color_scheme, metadata.background),
+            Outgoing::ConfigReload(metadata) => (true, metadata.color_scheme, metadata.background),
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
 #[test]
-fn an_appearance_change_is_sent_at_once_and_asks_the_colours_again() {
-    let (mut relay, _) = probed(
-        None,
-        vec![
-            Answer::Dynamic {
-                which: Dynamic::Background,
-                color: Some(rgb(0, 0, 0)),
-            },
+fn an_appearance_change_is_sent_at_once_and_its_colours_are_reported_when_they_are_in() {
+    let (mut relay, _) = probed(None, vec![ground(BLACK), Answer::ColorScheme(ColorScheme::Dark)]);
+    let light = Some(ColorScheme::Light);
+    assert_eq!(
+        facts_sent(&mut relay, vec![Answer::ColorScheme(ColorScheme::Light)]),
+        [(false, light, Some(BLACK))],
+        "a query typed next gets the new appearance"
+    );
+    assert_eq!(
+        facts_sent(&mut relay, vec![ground(WHITE), Answer::PrimaryAttributes]),
+        [(true, light, Some(WHITE))]
+    );
+}
+
+#[test]
+fn a_report_of_the_same_appearance_sends_only_colours_that_changed() {
+    let (mut relay, _) = probed(None, vec![ground(BLACK), Answer::ColorScheme(ColorScheme::Dark)]);
+    let dark = Some(ColorScheme::Dark);
+    for (color, sent) in [(WHITE, vec![(true, dark, Some(WHITE))]), (WHITE, Vec::new())] {
+        let answers = vec![
             Answer::ColorScheme(ColorScheme::Dark),
-        ],
+            ground(color),
+            Answer::PrimaryAttributes,
+        ];
+        assert_eq!(facts_sent(&mut relay, answers), sent);
+    }
+}
+
+#[test]
+fn the_colours_before_a_refresh_answer_until_its_fence() {
+    let (mut relay, _) = probed(None, vec![ground(BLACK), Answer::ColorScheme(ColorScheme::Dark)]);
+    let dark = Some(ColorScheme::Dark);
+    let answers = vec![
+        Answer::ColorScheme(ColorScheme::Dark),
+        ground(WHITE),
+        Answer::CellSize { width: 9, height: 18 },
+    ];
+    assert_eq!(facts_sent(&mut relay, answers), [(false, dark, Some(BLACK))]);
+    assert_eq!(relay.attach_metadata().background, Some(BLACK));
+    assert_eq!(
+        facts_sent(&mut relay, vec![Answer::PrimaryAttributes]),
+        [(true, dark, Some(WHITE))]
     );
-    let now = Instant::now();
-    let mut fx = Effects::default();
-    relay.answer(Answer::ColorScheme(ColorScheme::Light), now, &mut fx);
-    assert!(String::from_utf8_lossy(&fx.stdout).contains("\x1b]11;?"));
-    let sent = metadata_sent(&fx);
-    assert_eq!(sent.len(), 1, "a query typed next gets the new appearance");
-    assert_eq!(sent[0].color_scheme, Some(ColorScheme::Light));
-    assert_eq!(sent[0].background, Some(rgb(0, 0, 0)), "the colours as last answered");
-    let mut fx = Effects::default();
-    relay.answer(
-        Answer::Dynamic {
-            which: Dynamic::Background,
-            color: Some(rgb(0xff, 0xff, 0xff)),
-        },
-        now,
-        &mut fx,
-    );
-    relay.answer(Answer::PrimaryAttributes, now, &mut fx);
-    let sent = metadata_sent(&fx);
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].background, Some(rgb(0xff, 0xff, 0xff)));
-    assert_eq!(sent[0].color_scheme, Some(ColorScheme::Light));
 }
 
 #[test]

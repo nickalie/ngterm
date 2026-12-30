@@ -704,8 +704,9 @@ and how this build does it where the OS matters:
   `scratchCwd`.
 - The color scheme report (v0.42): the color scheme query (`CSI ? 996 n`) and mode 2031 follow the system appearance
   with any theme, also with one theme for both appearances or with theme sync off. A program in mode 2031 gets one
-  report for each change. The Android and iOS apps report the app's appearance, or the side of the ground (light or
-  dark) in a session that shows the look of its machine.
+  report for each change. Through an attach (a phone, another machine, `ngterm-session attach`) it gets one for the new
+  side at once, and one when the server has the new colors. The Android and iOS apps report the app's appearance, or
+  the side of the ground (light or dark) in a session that shows the look of its machine.
 - Text and log pages (v0.42) show a log's terminal color codes as colors and remove the other escape sequences.
 - Markdown pages (v0.42) follow relative links to adjacent `.md` and `.markdown` files, with back and forward to the
   previous file at its scroll position (`session overlay open --markdown FILE --navigation`). Links stay inside the
