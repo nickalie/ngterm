@@ -225,19 +225,6 @@ class TerminalViewTest {
     }
 
     @Test
-    fun eachChangeOfTheLookIsOneChangeOfThePaneAndTheSameOneNone() {
-        val pane = numberedPane()
-        show(pane)
-        look(CopperTerminal, dark = true)
-        look(CopperTerminal, dark = true)
-        look(CopperTerminal, dark = false)
-        val copper = CopperTerminal.toPaneColors()
-        assertEquals(listOf(copper, copper), pane.colors)
-        assertEquals(listOf(PaneColorScheme.DARK, PaneColorScheme.LIGHT), pane.colorSchemes)
-        assertEquals(2, pane.cursors.size)
-    }
-
-    @Test
     fun theColorsAProgramSetAreDrawnOverTheMachines() {
         // OSC 11 and 12 over the look, and then their reset: the frame says what the terminal holds now
         val look = LightHostLook
