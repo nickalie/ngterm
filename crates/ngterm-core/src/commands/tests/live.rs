@@ -2010,6 +2010,7 @@ fn a_restart_ends_the_old_shell_and_rebuilds_the_pane_on_its_daemon() {
         started: 7,
         group: 101,
         foreground: 101,
+        session: 100,
     };
     live.host.set_job(100, vec![job]);
     let request = Request {
@@ -2588,13 +2589,14 @@ struct Quirks {
     unreadable_table: bool,
     /// The kill worker dies before it answers.
     dying_kill: bool,
-    /// The old program outlives its hangup and its kill.
-    stubborn_job: bool,
+    /// How many kills the old program outlives, which ignores its hangup too.
+    kills_missed: usize,
 }
 
 struct QuirkyHost {
     inner: Arc<FakeSessionHost>,
     quirks: Quirks,
+    kills_sent: std::sync::atomic::AtomicUsize,
 }
 
 impl SessionHost for QuirkyHost {
@@ -2631,7 +2633,8 @@ impl SessionHost for QuirkyHost {
     }
 
     fn end_job(&self, job: &[ProcessRecord]) {
-        if !self.quirks.stubborn_job {
+        let sent = self.kills_sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if sent >= self.quirks.kills_missed {
             self.inner.end_job(job);
         }
     }
@@ -2651,6 +2654,7 @@ fn quirky_live(quirks: Quirks) -> Live {
     let host = Arc::new(QuirkyHost {
         inner: Arc::clone(&live.host),
         quirks,
+        kills_sent: std::sync::atomic::AtomicUsize::new(0),
     });
     install(&mut live.fixture.core, &host, live.resources.path(), RestoreMode::Live);
     live.host.set_record(&daemon_name(live.left), Some(1), Some(100), None);
@@ -2744,7 +2748,7 @@ fn a_kill_worker_that_dies_fails_the_restart_and_releases_the_pane() {
 #[test]
 fn an_old_program_that_will_not_die_closes_the_pane() {
     let mut live = quirky_live(Quirks {
-        stubborn_job: true,
+        kills_missed: usize::MAX,
         ..Quirks::default()
     });
     let job = ProcessRecord {
@@ -2752,6 +2756,7 @@ fn an_old_program_that_will_not_die_closes_the_pane() {
         started: 7,
         group: 101,
         foreground: 101,
+        session: 100,
     };
     live.host.set_job(100, vec![job]);
     let response = run_restart(&mut live, |_, _| {
@@ -2771,6 +2776,33 @@ fn an_old_program_that_will_not_die_closes_the_pane() {
         live.fixture.store().session(session).is_none(),
         "the pane's session closed"
     );
+}
+
+/// The old program can start a process between the read of the table and the kill, so the kill is sent again.
+#[test]
+fn a_restart_kills_again_what_its_first_kill_missed() {
+    let mut live = quirky_live(Quirks {
+        kills_missed: 1,
+        ..Quirks::default()
+    });
+    let job = ProcessRecord {
+        pid: 101,
+        started: 7,
+        group: 101,
+        foreground: 101,
+        session: 100,
+    };
+    live.host.set_job(100, vec![job]);
+    let host = Arc::clone(&live.host);
+    let daemon = daemon_name(live.left);
+    let response = run_restart(&mut live, |core, _| {
+        if !core.take_pane_replacements().is_empty() {
+            host.set_record(&daemon, Some(1), Some(200), None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    });
+    assert_eq!(result(&response)["restart"]["newPid"], 200);
+    assert_eq!(live.host.ended(), [job]);
 }
 
 /// A wrap that breaks while the old program ends leaves the pane unbuildable: it is closed rather than left dead.

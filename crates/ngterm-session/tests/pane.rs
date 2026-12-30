@@ -730,8 +730,13 @@ fn a_foreground_program_that_ignores_the_hangup_outlives_its_pane() -> TestResul
         type_line(&pane, &format!("(trap '' HUP; exec {})", sleeper(&file)))?;
         let program = Job::written_to(&file)?;
         assert_own_group(pane.pid(), program.pid())?;
-        let foreground = Sweeper::live().foreground_job(i32::try_from(pane.pid())?);
-        assert_eq!(foreground, Some(vec![program.0]), "not the terminal's foreground job");
+        let shell = i32::try_from(pane.pid())?;
+        // the `mv` that published the pid is of the job too, until the shell reaped it
+        support::wait_for(
+            "the program alone in the terminal's foreground",
+            || Sweeper::live().foreground_job(shell),
+            |job| *job == Some(vec![program.0]),
+        );
         end_pane(pane, client, end)?;
         program.assert_lives_on(&format!("{end:?}: the program"));
     }

@@ -330,6 +330,9 @@ pub struct ProcessRecord {
     pub group: i32,
     /// The foreground process group of its controlling terminal; zero or negative without one (always on Windows).
     pub foreground: i32,
+    /// Its session, which tells its process group from a later one that got the same id; zero when it is not known
+    /// (always on Windows).
+    pub session: i32,
 }
 
 /// The daemons that keep live sessions running while no app is attached (the session server's). Called from the main
@@ -388,10 +391,12 @@ pub trait SessionHost: Send + Sync {
     /// must not take that for "no job".
     fn foreground_job(&self, shell: i32) -> Option<Vec<ProcessRecord>>;
 
-    /// Whether any process of `job` still runs; an unreadable table counts as running.
+    /// Whether any process of `job` still runs, or one that joined its process group later, as a child that a member
+    /// started; an unreadable table counts as running.
     fn job_running(&self, job: &[ProcessRecord]) -> bool;
 
-    /// Kills what is left of `job` (SIGKILL), for a restart whose old program ignored the hangup.
+    /// Kills what is left of `job` (SIGKILL), with what joined its process group later, for a restart whose old program
+    /// ignored the hangup.
     fn end_job(&self, job: &[ProcessRecord]);
 }
 

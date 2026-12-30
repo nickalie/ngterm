@@ -393,12 +393,14 @@ fn job_table() -> Vec<ProcessEntry> {
         started: 1,
         group: 10,
         foreground: 11,
+        session: 10,
     };
     let job = ProcessRecord {
         pid: 11,
         started: 2,
         group: 11,
         foreground: 11,
+        session: 10,
     };
     vec![
         ProcessEntry {
@@ -941,6 +943,57 @@ fn a_real_shells_foreground_job_is_read_waited_for_and_ended() -> TestResult {
         thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(host.kill("ngterm-jobs", true), KillOutcome::Killed);
+    drop(host);
+    assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
+/// A foreground program that starts another one on the hangup and exits: the restart waits for that one too, and ends
+/// it, though it was not there when the job was read.
+#[cfg(unix)]
+#[test]
+fn a_program_that_the_job_starts_on_the_hangup_is_waited_for_and_ended() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let (script, ready, late) = (
+        root.path().join("job.sh"),
+        root.path().join("ready"),
+        root.path().join("late"),
+    );
+    std::fs::write(
+        &script,
+        format!(
+            "trap 'trap \"\" HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo $! >\"{late}.part\"; mv \"{late}.part\" \
+             \"{late}\"; exit 0' HUP\n: >\"{ready}\"\nwhile :; do sleep 0.05; done\n",
+            late = late.display(),
+            ready = ready.display()
+        ),
+    )?;
+    let server = Server::start()?;
+    let host = host(server.directory())?;
+    create_detached(&server, "ngterm-late", job_control_shell())?;
+    let shell = listed(&host, "ngterm-late")?.leader_pid.ok_or("no shell")?;
+    host.type_input("ngterm-late", format!("sh '{}'\r", script.display()).as_bytes())?;
+    support::wait_for("the program's trap", || ready.exists(), |set| *set);
+    let job = running_job(&host, shell);
+
+    assert_eq!(host.kill("ngterm-late", true), KillOutcome::Killed);
+    support::wait_for("the late program", || late.exists(), |started| *started);
+    let started: i32 = std::fs::read_to_string(&late)?.trim().parse()?;
+    let reap = Reap(started);
+    assert!(job.iter().all(|process| process.pid != started), "{job:?}");
+    support::wait_for(
+        "the end of the members that were read",
+        || ngterm_session::job::read_table().unwrap_or_default(),
+        |table| {
+            let ended = |process: &ProcessRecord| table.iter().all(|entry| entry.record.pid != process.pid);
+            job.iter().all(ended)
+        },
+    );
+    assert!(host.job_running(&job), "the late program is not of the job");
+    host.end_job(&job);
+    support::wait_for("the late program's end", || host.job_running(&job), |running| !running);
+    // its pid may be another process's by now
+    std::mem::forget(reap);
     drop(host);
     assert_eq!(server.stopped()?, StopReason::Idle);
     Ok(())

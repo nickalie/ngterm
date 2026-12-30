@@ -8,6 +8,7 @@ fn record(pid: i32, started: u64, group: i32, foreground: i32) -> ProcessRecord 
         started,
         group,
         foreground,
+        session: 0,
     }
 }
 
@@ -133,6 +134,33 @@ fn a_sweep_signals_only_the_surviving_job() {
     assert!(!sweeper.is_running(&job));
 }
 
+/// `entry` in the session of a shell 10.
+fn in_session(entry: ProcessEntry) -> ProcessEntry {
+    let record = ProcessRecord {
+        session: 10,
+        ..entry.record
+    };
+    ProcessEntry { record, ..entry }
+}
+
+#[test]
+fn a_process_that_joins_the_group_later_is_of_the_job() {
+    let job = [in_session(grouped(20, 2, 20, 20)).record];
+    // 20 started 21 and ended; 22 ended too; 30 is a background job of the same shell
+    let forked = in_session(grouped(21, 3, 20, 20));
+    let ended = with(Activity::Ended, in_session(grouped(22, 4, 20, 20)));
+    let background = in_session(grouped(30, 5, 30, 20));
+    let (sweeper, sent) = scripted(vec![Some(vec![forked, ended, background])]);
+    assert!(sweeper.is_running(&job));
+    sweeper.send(Signal::Kill, &job);
+    assert_eq!(*sent.lock().unwrap(), [(Signal::Kill, 21)]);
+    // the id of the group went to a group of another session, and a job of no known session has its members only
+    let reused = grouped(20, 9, 20, 20);
+    assert!(still_running(&job, &[reused, grouped(21, 10, 20, 20)]).is_empty());
+    let unknown = [record(20, 2, 20, 20)];
+    assert!(still_running(&unknown, &[grouped(21, 3, 20, 20)]).is_empty());
+}
+
 #[test]
 fn an_unreadable_table_counts_as_running_and_signals_nothing() {
     let sent = Arc::new(Mutex::new(Vec::new()));
@@ -159,7 +187,11 @@ fn the_live_table_holds_this_test_process_with_its_parent() {
     assert!(own.record.started > 0, "{own:?}");
     if cfg!(windows) {
         assert_eq!((own.record.group, own.record.foreground), (pid, 0));
+        assert_eq!(own.record.session, 0);
     }
+    #[cfg(unix)]
+    // SAFETY: `getsid` has no memory preconditions.
+    assert_eq!(own.record.session, unsafe { libc::getsid(0) });
     // the parent outlives the test and started before it
     let parent = table.iter().find(|entry| entry.record.pid == own.parent).unwrap();
     assert!(parent.record.started <= own.record.started, "{parent:?} {own:?}");
