@@ -2126,18 +2126,34 @@ fn a_running_pane_whose_attaches_keep_ending_backs_off() {
     }
 }
 
+impl Viewer {
+    /// The origin lists the primary pane running, but its attach ends two times: the second attach waits. The stream of
+    /// the row launched again and is not connected yet.
+    #[track_caller]
+    fn backs_off(&mut self) -> String {
+        self.connect(&json!({}));
+        self.origin_runs(&[self.origin.0]);
+        let pane = self.session().pane_identity;
+        // ahead of each time the core stamps with the real clock, also after a stop of the process
+        let mut at = Instant::now() + Duration::from_secs(3600);
+        self.bridge_ends("exit 1");
+        self.fixture.core.remote_tick(at);
+        assert_eq!(self.launches(), 2, "the stream launches on the clock of the waits");
+        for _ in 0..2 {
+            self.pane_ends(pane);
+            at = self.settle_checks(at);
+        }
+        let token = wire(pane);
+        assert_eq!(self.attached_again(), std::slice::from_ref(&token));
+        assert!(self.fixture.core.reconnect_waiting(&token), "the second attach waits");
+        token
+    }
+}
+
 #[test]
 fn a_pane_that_backs_off_reads_as_lost_only_once_its_host_does_not_answer() {
     let mut viewer = viewer_with(false);
-    viewer.connect(&json!({}));
-    viewer.origin_runs(&[viewer.origin.0]);
-    let pane = viewer.session().pane_identity;
-    let token = wire(pane);
-    for _ in 0..2 {
-        viewer.pane_ends(pane);
-        viewer.settle_checks(Instant::now());
-    }
-    assert!(viewer.fixture.core.reconnect_waiting(&token), "the second attach waits");
+    let token = viewer.backs_off();
     assert!(viewer.fixture.core.pane_notice(&token, Instant::now()).is_none());
     let surface = viewer.node()["surfaces"][0].clone();
     assert!(surface.get("reconnect").is_none() && surface.get("attachEnded").is_none());
@@ -2159,18 +2175,13 @@ fn a_pane_that_backs_off_reads_as_lost_only_once_its_host_does_not_answer() {
 #[test]
 fn a_new_shell_ends_the_wait_of_a_pane_that_backs_off() {
     let mut viewer = viewer_with(false);
+    let token = viewer.backs_off();
     viewer.connect(&json!({}));
-    viewer.origin_runs(&[viewer.origin.0]);
-    let pane = viewer.session().pane_identity;
-    let token = wire(pane);
-    for _ in 0..2 {
-        // without a new frame, a stop in the first wait ends the stream as a quiet one
-        viewer.frame(json!({"kind": "ping"}));
-        viewer.pane_ends(pane);
-        viewer.settle_checks(Instant::now());
-    }
-    assert_eq!(viewer.attached_again().len(), 1);
-    assert!(viewer.fixture.core.reconnect_waiting(&token), "the second attach waits");
+    assert!(viewer.attached_again().is_empty());
+    assert!(
+        viewer.fixture.core.reconnect_waiting(&token),
+        "the stream alone does not end the wait"
+    );
 
     let generations = json!({daemon_name(viewer.origin.0): 1});
     let respawn = json!({"epoch": "e1", "generations": generations});
