@@ -76,7 +76,7 @@ internal class PageAccess(
             addresses.isOwn(address) -> own(address.substringBefore('#'), request.isForMainFrame)
             limits.rules?.blocks(address) == true -> refused()
             !mayGo(request, address) -> refused()
-            limits.playlists?.isPlaylist(request) == true -> refused()
+            limits.playlists?.permit(request) == false -> refused()
             else -> null
         }
     }
