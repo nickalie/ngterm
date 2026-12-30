@@ -477,6 +477,12 @@ and how this build does it where the OS matters:
   Windows' keyboard layouts, and on Linux XKB's group lock on X11 or, on Wayland, the compositor's own control (sway,
   Hyprland, niri, KDE Plasma); on GNOME, weston and any other compositor both controls are disabled with the reason
   shown (`crates/ngterm-gpui/src/input_source.rs`).
+- The keyboard reaches each control of the Settings popup. Tab and Shift+Tab move through the close button, the row of
+  tabs and the controls of the shown page, in reading order and round at the end. Left and Right change the tab from the
+  row of tabs. Space presses a switch, a button or a color well and opens a menu, and Enter does too. The arrows move a
+  slider. A ring shows the control that has the keyboard after a key moved it there, not after a click. On macOS, the
+  popup obeys "Keyboard navigation" in System Settings ▸ Keyboard: while it is off, Tab reaches only the text fields
+  (`crates/ngterm-gpui/src/settings/keyboard.rs`). A new control draws through `settings/draw.rs`, which makes it a stop.
 - `notify` banners get a notification slot of their own per session, replaced and cleared as upstream's
   (freedesktop `replaces_id` and `CloseNotification` on Linux, a toast's group and tag on Windows).
 - Live sessions: a fish login shell claims `live-sessions` as zsh does, with the shell integration's root merged into
@@ -1133,7 +1139,7 @@ the same, through `scripts/vendor-portable-pty.sh` (`--check`, `--diff`), and so
 role), through `scripts/vendor-accesskit-atspi.sh`, and `vendor/accesskit_windows` (AccessKit's UI Automation
 mapping: a highlighted menu item keeps its Invoke pattern), through `scripts/vendor-accesskit-windows.sh`, and
 `vendor/gpui-component` (gpui-kit's widgets: a disabled menu item reports its disabled state to assistive
-technology), through `scripts/vendor-gpui-component.sh`.
+technology, a color swatch shows that it has the keyboard), through `scripts/vendor-gpui-component.sh`.
 
 ### macOS and Windows
 

@@ -279,6 +279,7 @@ fn endpoint(adding: &AddPhone, actions: &Actions, look: &Look) -> Div {
         .child(div().min_w(px(0.)).truncate().text_color(ink).child(shown))
         .child(glyph(IconName::ChevronDown, look.ink(DIM), px(12.)))
         .in_tab_order()
+        .focus_ring(look.ring())
         .disabled(adding.addresses.is_empty())
         .menu(gpui_kit::Anchor::TopLeft, move |list, _, _| {
             addresses.iter().enumerate().fold(list, |list, (index, address)| {
