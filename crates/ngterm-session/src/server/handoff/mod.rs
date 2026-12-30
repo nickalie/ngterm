@@ -201,6 +201,10 @@ pub struct PaneState {
     pub offset: u64,
     pub revision: u64,
     pub vt: VtEncoding,
+    /// The binary snapshot marks the screens where no program chose a cursor ([`super::snapshot::UNCHOSEN_CURSOR`]);
+    /// a server that does not say so marks none.
+    #[serde(default)]
+    pub cursor_marked: bool,
     pub vt_len: u64,
     pub replies_len: u64,
 }
@@ -847,6 +851,7 @@ mod tests {
             offset: 1234,
             revision: 7,
             vt,
+            cursor_marked: true,
             vt_len: 10,
             replies_len: 0,
         }

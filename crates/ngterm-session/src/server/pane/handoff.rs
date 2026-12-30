@@ -64,6 +64,7 @@ use super::{
 use crate::protocol::GridSize;
 use crate::server::clients::{Clients, DEFAULT_QUEUE_LIMIT, ResyncBudget};
 use crate::server::handoff::{PaneState, VtEncoding};
+use crate::server::snapshot::{UNCHOSEN_CURSOR, UNMARKED_CURSOR};
 
 /// How often an adopted program's watcher looks at the process table while the PTY lasts.
 #[cfg(unix)]
@@ -245,8 +246,11 @@ impl Pane {
                     self.name
                 )
             })?,
-            VtEncoding::Formatter => snapshot::capture(&mut state.terminal, snapshot::Kind::Attach)
-                .map_err(|err| format!("the live session {:?}: {err}", self.name))?,
+            VtEncoding::Formatter => {
+                let unchosen = state.unchosen_cursor;
+                snapshot::capture(&mut state.terminal, snapshot::Kind::Attach, unchosen)
+                    .map_err(|err| format!("the live session {:?}: {err}", self.name))?
+            }
         };
         let replies = self.core.outlet.ready_replies().concat();
         let state = PaneState {
@@ -260,6 +264,7 @@ impl Pane {
             offset: state.offset,
             revision: state.revision,
             vt: encoding,
+            cursor_marked: state.unchosen_cursor == UNCHOSEN_CURSOR,
             vt_len: vt.len() as u64,
             replies_len: replies.len() as u64,
         };
@@ -347,6 +352,7 @@ impl Pane {
         outlet.set_alias_key(state.clipboard_alias_key.clone());
         let parts = Parts {
             terminal,
+            unchosen_cursor: unchosen_cursor(state),
             clients: Clients::new(limits.client_queue_limit),
             lead: Lead::new(),
             replies: session_replies,
@@ -418,6 +424,15 @@ impl Pane {
         }
         self.handed_over.store(false, Ordering::Release);
         self.thaw();
+    }
+}
+
+/// The cursor the terminal of an imported session has where no program chose one: a replay goes into a terminal of this
+/// server, a binary snapshot keeps the default of the server that made it.
+fn unchosen_cursor(state: &PaneState) -> vt::CursorStyle {
+    match state.vt {
+        VtEncoding::Binary if !state.cursor_marked => UNMARKED_CURSOR,
+        VtEncoding::Binary | VtEncoding::Formatter => UNCHOSEN_CURSOR,
     }
 }
 
@@ -534,7 +549,9 @@ mod tests {
         let continuation = state.terminal.continuation().unwrap();
         let bytes = match encoding {
             VtEncoding::Binary => state.terminal.encode_snapshot().unwrap(),
-            VtEncoding::Formatter => snapshot::capture(&mut state.terminal, snapshot::Kind::Attach).unwrap(),
+            VtEncoding::Formatter => {
+                snapshot::capture(&mut state.terminal, snapshot::Kind::Attach, UNCHOSEN_CURSOR).unwrap()
+            }
         };
         let manifest = PaneState {
             clipboard_alias_key: None,
@@ -547,6 +564,7 @@ mod tests {
             offset: 0,
             revision: 0,
             vt: encoding,
+            cursor_marked: true,
             vt_len: bytes.len() as u64,
             replies_len: 0,
         };
@@ -632,6 +650,7 @@ mod tests {
             offset: 0,
             revision: 0,
             vt: VtEncoding::Binary,
+            cursor_marked: true,
             vt_len: bytes.len() as u64,
             replies_len: 0,
         };
@@ -660,6 +679,73 @@ mod tests {
         let placements = graphics.placements().unwrap();
         assert_eq!(placements.len(), 6);
         assert!(placements.iter().any(|p| p.image_id == 1 && p.placement_id == 2));
+    }
+
+    /// The cursor a viewer with a bar of its own draws at the attach to a session that crossed as `encoding` after its
+    /// program wrote `written`; a server from before the mark gave it unless `marked`.
+    fn viewers_cursor_after_crossing(encoding: VtEncoding, marked: bool, written: &[u8]) -> vt::CursorStyle {
+        use crate::protocol::ReplyMetadata;
+        let size = GridSize { cols: 80, rows: 24 };
+        let (core, _creator) = super::super::tests::core(ReplyMetadata::default());
+        let mut state = core.lock();
+        if !marked {
+            state.terminal = vt::Terminal::new(size.cols, size.rows).unwrap();
+            state
+                .terminal
+                .set_continuation_limit(snapshot::CONTINUATION_LIMIT)
+                .unwrap();
+            state.unchosen_cursor = UNMARKED_CURSOR;
+        }
+        state.terminal.vt_write(written);
+        let unchosen = state.unchosen_cursor;
+        let bytes = match encoding {
+            VtEncoding::Binary => state.terminal.encode_snapshot().unwrap(),
+            VtEncoding::Formatter => snapshot::capture(&mut state.terminal, snapshot::Kind::Attach, unchosen).unwrap(),
+        };
+        let manifest = PaneState {
+            clipboard_alias_key: None,
+            name: "cursor".to_owned(),
+            pid: 0,
+            created_at: 0,
+            tracked_env: Vec::new(),
+            term: None,
+            size,
+            offset: 0,
+            revision: 0,
+            vt: encoding,
+            cursor_marked: marked,
+            vt_len: bytes.len() as u64,
+            replies_len: 0,
+        };
+        let limits = Limits::default();
+        let mut imported =
+            imported_terminal(&manifest, &bytes, size, limits, &core.outlet, &mut state.replies).unwrap();
+        let attach = snapshot::capture(&mut imported, snapshot::Kind::Attach, unchosen_cursor(&manifest)).unwrap();
+        let mut viewer = vt::Terminal::new(size.cols, size.rows).unwrap();
+        viewer.set_default_cursor(vt::CursorStyle::Bar, true).unwrap();
+        viewer.vt_write(&attach);
+        let mut drawn = vt::RenderState::new().unwrap();
+        drawn.update(&mut viewer).unwrap();
+        drawn.cursor().unwrap().style
+    }
+
+    #[test]
+    fn a_session_crosses_with_the_cursor_a_program_chose_and_with_none() {
+        use vt::CursorStyle::{Bar, Block, Underline};
+        let left_behind = b"$ \x1b[?1049h\x1b[4 q\x1b[?1049l";
+        for encoding in [VtEncoding::Binary, VtEncoding::Formatter] {
+            for marked in [true, false] {
+                let drawn = |written| viewers_cursor_after_crossing(encoding, marked, written);
+                assert_eq!(drawn(b"$ "), Bar, "{encoding:?} {marked}");
+                assert_eq!(drawn(left_behind), Bar, "{encoding:?} {marked}");
+                assert_eq!(drawn(b"\x1b[4 q$ "), Underline, "{encoding:?} {marked}");
+            }
+            assert_eq!(
+                viewers_cursor_after_crossing(encoding, true, b"\x1b[2 q$ "),
+                Block,
+                "{encoding:?}"
+            );
+        }
     }
 
     /// A shell that runs each line it reads (as the integration tests' `support::shell`).
@@ -1050,6 +1136,7 @@ mod tests {
                     offset: 0,
                     revision: 0,
                     vt,
+                    cursor_marked: false,
                     vt_len: bytes.len() as u64,
                     replies_len: 0,
                 };
@@ -1073,9 +1160,11 @@ mod tests {
                 assert_eq!(taken.cursor(), fresh.cursor(), "{pin}, {leave:?}");
                 assert_eq!(taken.total_rows(), fresh.total_rows(), "{pin}, {leave:?}");
                 assert_eq!(taken.title(), "the title", "{pin}");
+                let [taken, fresh] = [(&mut taken, UNMARKED_CURSOR), (&mut fresh, UNCHOSEN_CURSOR)]
+                    .map(|(terminal, unchosen)| snapshot::capture(terminal, snapshot::Kind::Attach, unchosen).unwrap());
                 assert_eq!(
-                    String::from_utf8_lossy(&snapshot::capture(&mut taken, snapshot::Kind::Attach).unwrap()),
-                    String::from_utf8_lossy(&snapshot::capture(&mut fresh, snapshot::Kind::Attach).unwrap()),
+                    String::from_utf8_lossy(&taken),
+                    String::from_utf8_lossy(&fresh),
                     "{pin}, {leave:?}"
                 );
             }
@@ -1250,6 +1339,7 @@ mod tests {
             offset: 0,
             revision: 0,
             vt: VtEncoding::Formatter,
+            cursor_marked: true,
             vt_len: 0,
             replies_len: 0,
         };
