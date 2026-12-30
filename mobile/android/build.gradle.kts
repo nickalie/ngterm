@@ -5,6 +5,9 @@ import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.api.tasks.testing.logging.TestLogEvent
 import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 plugins {
     // the root's own `check`, for the Spotless check of the root build scripts
@@ -98,6 +101,38 @@ subprojects {
     }
 }
 
+val testLimit: Duration = Duration.ofMinutes(15)
+
+/**
+ * Logs the threads of each test JVM that still runs [after] the start of its task, because Gradle kills it at the limit
+ * with no word on where it hung. A JVM younger than half of [after] is of another run.
+ */
+class DumpHungTests(
+    private val after: Duration,
+) : Action<Task> {
+    override fun execute(task: Task) {
+        val name = task.path
+        val logger = task.logger
+        thread(isDaemon = true, name = "dump-hung-tests") {
+            Thread.sleep(after.toMillis())
+            ProcessHandle
+                .current()
+                .descendants()
+                .filter { "Gradle Test Executor" in it.info().commandLine().orElse("") }
+                .filter { it.info().startInstant().orElse(Instant.MAX) < Instant.now() - after.dividedBy(2) }
+                .forEach { logger.error("$name nears its time limit. Threads of its JVM:\n${threads(it)}") }
+        }
+    }
+
+    private fun threads(jvm: ProcessHandle): String {
+        val jcmd = File(System.getProperty("java.home"), "bin/jcmd").path
+        val dump = ProcessBuilder(jcmd, "${jvm.pid()}", "Thread.print").redirectErrorStream(true).start()
+        val text = dump.inputStream.bufferedReader().readText()
+        dump.waitFor(1, TimeUnit.MINUTES)
+        return text
+    }
+}
+
 // The lint gate every module shares: ktlint through Spotless for formatting, detekt with
 // the Compose rules for static analysis. Both are part of `check`; the Kotlin compiler and Android Lint are set per
 // module (their extensions come with the Android plugins).
@@ -143,7 +178,8 @@ subprojects {
     // CI (`CI` set) each test is logged as it starts, so the log names the one that hung.
     val onCi = providers.environmentVariable("CI").isPresent
     tasks.withType<Test>().configureEach {
-        timeout.set(Duration.ofMinutes(15))
+        timeout.set(testLimit)
+        doFirst(DumpHungTests(testLimit.minusMinutes(1)))
         testLogging {
             val always = listOf(TestLogEvent.FAILED, TestLogEvent.SKIPPED)
             events = (if (onCi) always + listOf(TestLogEvent.STARTED, TestLogEvent.PASSED) else always).toSet()
