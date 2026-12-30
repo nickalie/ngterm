@@ -52,7 +52,7 @@ internal struct MachinesSnapshotTests {
         // the countdown is told from the test's clock (screen(_:)): a retry 5 s off
         connections.receive(.machineState(machineId: "reconnecting", state: .reconnecting(nextInMs: 5_000)))
         connections.receive(
-            .machineState(machineId: "unreachable", state: .unreachable(reason: "pi.local:22: connection refused"))
+            .machineState(machineId: "unreachable", state: .unreachable(reason: "the machine refused the connection"))
         )
         connections.receive(.hostKeyChanged(machineId: "changed", pinned: "SHA256:old", offered: "SHA256:new"))
         return MachinesModel(graph: test.graph)

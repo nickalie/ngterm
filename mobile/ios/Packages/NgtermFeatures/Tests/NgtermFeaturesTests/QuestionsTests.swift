@@ -72,7 +72,7 @@ internal struct QuestionsTests {
         #expect(questions.open?.answering == .unsent(reason: "the disk is full"))
         test.core.failNext("answerQuestion", with: .Remote(reason: "no answer"))
         await questions.answer(Self.yes)?.value
-        #expect(questions.open?.answering == .unsent(reason: "no answer"))
+        #expect(questions.open?.answering == .unsent(reason: "No answer."))
         #expect(questions.open?.draft == typed)
         await questions.answer(Self.yes)?.value
         #expect(questions.open == nil)
@@ -170,6 +170,12 @@ internal struct QuestionsTests {
         #expect(answers.isEmpty)
         questions.show(machineId: "m1", session: fakeSession(id: "s2"))
         #expect(questions.open == nil)
+    }
+
+    @Test("why an answer wasn't taken reads as a sentence of its own")
+    internal func unsentWords() {
+        let words = QuestionStanding.words(unsent: "the disk is full")
+        #expect(words == "Your answer wasn't taken. The disk is full. Try again.")
     }
 
     @Test("the time left reads in minutes, then in seconds")

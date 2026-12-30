@@ -81,7 +81,7 @@ internal struct CatalogRowsTests {
     internal func failedEdit() async throws {
         defer { test.remove() }
         try await connected([fakeSession(id: "s1")])
-        test.core.failNext("connect", with: .Unreachable(reason: "build-02.lan:22: connection refused"))
+        test.core.failNext("connect", with: .Unreachable(reason: "the machine refused the connection"))
         let edited = TestGraph.machine(id: "m1", label: "build-01", host: "build-02.lan", keyId: "k1").core
         await test.connections.connect(edited).value
         #expect(test.connections.catalogs["m1"] == nil)
@@ -99,10 +99,10 @@ internal struct CatalogRowsTests {
         #expect(connecting?.note == "Changes on build-01 show here once it connects.")
         let down = CatalogNotice(.disconnected(reason: "the stream closed"), machine: "build-01")
         #expect(down?.tone == .offline)
-        #expect(down?.message == "The live list is disconnected")
-        #expect(down?.note == "The stream closed. Retrying.")
-        let silent = CatalogNotice(.disconnected(reason: "build-01 did not answer"), machine: "build-01")
-        #expect(silent?.note == "build-01 did not answer. Retrying.")
+        #expect(down?.message == "Live updates stopped")
+        #expect(down?.note == "The stream closed. Trying again.")
+        let silent = CatalogNotice(.disconnected(reason: "nas did not answer"), machine: "nas")
+        #expect(silent?.note == "nas did not answer. Trying again.")
         let refused = CatalogNotice(
             .refused(reason: "build-01 runs an ngterm without a catalog; a live session list needs ngterm-headless"),
             machine: "build-01"
@@ -149,12 +149,12 @@ internal struct CatalogRowsTests {
             opened += 1
             return .here
         }.value
-        #expect(model.notice == "notes is a page on build-01; \(FakeMobileCore.pagesNotShown)")
+        #expect(model.notice == "Notes is a page on build-01; \(FakeMobileCore.pagesNotShown).")
         await model.attach(sessionId: "s2") {
             opened += 1
             return .here
         }.value
-        #expect(model.notice == "the session has ended on build-01")
+        #expect(model.notice == "The session has ended on build-01.")
         #expect(opened == 0)
         #expect(test.connections.attached["m1"] == nil)
     }
@@ -240,7 +240,7 @@ internal struct CatalogRowsTests {
         gate.open()
         await renaming?.value
         #expect(model.renaming == nil)
-        #expect(model.notice == "no session s1")
+        #expect(model.notice == "No session s1.")
         #expect(model.state?.sessions.map(\.name) == ["api"])
     }
 

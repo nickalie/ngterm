@@ -79,10 +79,10 @@ internal struct ConnectionsTests {
 
     @Test("a failed connect is unreachable with the core's reason")
     internal func failedConnect() async {
-        core.failNext("connect", with: .Unreachable(reason: "build-01.lan:22: connection refused"))
+        core.failNext("connect", with: .Unreachable(reason: "the machine refused the connection"))
         await connections.connect(machine).value
         await settled()
-        #expect(connections.links["m1"] == .unreachable(reason: "build-01.lan:22: connection refused"))
+        #expect(connections.links["m1"] == .unreachable(reason: "The machine refused the connection."))
     }
 
     @Test("an unknown host key waits for the answer, and trusting it connects and pins it")
@@ -194,7 +194,7 @@ internal struct ConnectionsTests {
         await connections.connect(machine).value
         await settled()
         #expect(connections.links["m1"] == .connected)
-        #expect(connections.treeFailures["m1"] == "/bin/sh: 1: ngtermctl: not found")
+        #expect(connections.treeFailures["m1"] == "/bin/sh: 1: ngtermctl: not found.")
         #expect(connections.trees["m1"] == nil)
         await connections.listSessions(machineId: "m1")
         await settled()

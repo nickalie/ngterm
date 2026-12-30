@@ -10,8 +10,8 @@ import XCTest
 ///   and End session, whose sheet takes no Rename for the same name or a blank one;
 /// - in a new session a program waits for names on the machine. Rename session on the phone renames a session there,
 ///   and the machine then makes a session, which the list shows with no refresh;
-/// - the next rename stops the machine's ngterm-headless for a minute: the list keeps its rows under "The live list is
-///   disconnected", with the reason and "Retrying.". The machine goes on, its next catalog stream held a while as a
+/// - the next rename stops the machine's ngterm-headless for a minute: the list keeps its rows under "Live updates
+///   stopped", with the reason and "Trying again.". The machine goes on, its next catalog stream held a while as a
 ///   slow link does ("Connecting the live list"), and makes a session meanwhile, which the list shows once it is live
 ///   again;
 /// - the last rename kills the machine's live-session server: each terminal session stays listed, "Ended on" the
@@ -109,10 +109,10 @@ internal final class CatalogOnAMachineTests: XCTestCase {
     @MainActor
     private func theListSaysItIsLostAndComesBack(in app: XCUIApplication) {
         CatalogDriving.rename("qa-cat-made", to: "qa-cat-stop", in: app)
-        let lost = CatalogDriving.banner(saying: "The live list is disconnected", in: app)
+        let lost = CatalogDriving.banner(saying: "Live updates stopped", in: app)
         FakeApp.expect(lost, "the disconnected banner", lasting: Self.lostWait)
         let said = lost.label
-        XCTAssertTrue(said.contains("Retrying."), "the disconnected banner does not say it retries: \(said)")
+        XCTAssertTrue(said.contains("Trying again."), "the disconnected banner does not say it tries again: \(said)")
         FakeApp.attachScreen("catalog-disconnected")
         CatalogDriving.expectInList(
             CatalogDriving.row("qa-cat-stop", in: app),

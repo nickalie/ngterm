@@ -33,7 +33,7 @@
         /// The id of a Duplicate's first copy, or of the first session New session makes, as the fake core names it.
         internal static let copyId = "fake-1"
         /// Why the first Duplicate fails, when the launch asks for it.
-        internal static let duplicateRefusal = "split could not copy work"
+        internal static let duplicateRefusal = "the machine could not copy work"
         private static let paneIds = ["P1", "P2"]
 
         /// The question the origin asks when the launch asks for it.
@@ -96,7 +96,7 @@
             cue: @escaping @Sendable (FakeCues.Cue) async -> Void
         ) {
             let pane = PaneRef(machineId: machineId, sessionId: sessionId, paneId: "P1")
-            let reason = "Connection reset by peer"
+            let reason = "the machine closed the connection"
             core.retryEvents[pane] = [.paneAttached(pane: pane), .paneNotice(pane: pane, notice: nil)]
             Task {
                 await cue(.paneDrop)

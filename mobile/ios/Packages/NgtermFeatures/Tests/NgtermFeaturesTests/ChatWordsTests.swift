@@ -33,19 +33,19 @@ internal struct ChatWordsTests {
         #expect(ChatProblem(AgentInputOutcome.unconfirmed) == .unconfirmed)
         #expect(ChatProblem(PaneInputError.Closed) == .closed)
         #expect(ChatProblem(PaneInputError.Backpressure) == .notReading)
-        #expect(ChatProblem(PaneInputError.Refused(reason: "no such pane")) == .refused(reason: "no such pane"))
+        #expect(ChatProblem(PaneInputError.Refused(reason: "no such pane")) == .refused(reason: "No such pane."))
     }
 
     @Test("the banner offers the terminal where it is the way on, in the attention tone where the user can act")
     internal func problemBanner() {
         let all: [ChatProblem] = [
-            .closed, .dialogOpen, .leadRefused, .notOnScreen, .notReading, .refused(reason: "busy"), .unconfirmed,
+            .closed, .dialogOpen, .leadRefused, .notOnScreen, .notReading, .refused(reason: "It's busy."), .unconfirmed,
         ]
         #expect(all.filter(\.offersTerminal) == [.notOnScreen, .unconfirmed])
         #expect(all.filter(\.isActionable) == [.dialogOpen, .notOnScreen, .unconfirmed])
         let messages = all.map(ChatProblemBanner.message)
         #expect(Set(messages).count == all.count, "each problem says its own thing")
-        #expect(ChatProblemBanner.message(.refused(reason: "busy")) == "Not sent: busy")
+        #expect(ChatProblemBanner.message(.refused(reason: "It's busy.")) == "Not sent. It's busy.")
         #expect(
             ChatProblemBanner.message(.closed) == "This pane isn't on screen any more, so nothing was sent."
         )

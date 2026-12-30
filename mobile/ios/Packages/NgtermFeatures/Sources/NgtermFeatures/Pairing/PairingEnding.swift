@@ -61,7 +61,7 @@ internal struct PairingEnding: Hashable {
 
         case .notConfirmed:
             self.init(
-                failure: String(localized: "Nobody confirmed this device on \(host) in time. Make a new code there."),
+                failure: String(localized: "This device wasn't confirmed on \(host). Make a new code there."),
                 way: .newCode
             )
 
@@ -126,11 +126,13 @@ internal struct PairingEnding: Hashable {
 
         case .unreachable(let reason):
             String(
-                localized: "\(host) couldn't be reached: \(reason). Check that both are on the same network."
+                localized: """
+                    \(host) couldn't be reached. \(Sentence.of(reason)) Check that both are on the same network.
+                    """
             )
 
         case .failed(let reason):
-            String(localized: "The pairing stopped: \(reason).")
+            String(localized: "The pairing stopped. \(Sentence.of(reason))")
 
         default:
             ""

@@ -142,10 +142,10 @@ internal struct AlertsTests {
     internal func lost() async throws {
         defer { test.remove() }
         try await attach()
-        await emit(.machineState(machineId: "m1", state: .unreachable(reason: "no route to host")))
+        await emit(.machineState(machineId: "m1", state: .unreachable(reason: "no network leads to the machine")))
         let lost = try #require(notices.posted[Alert.lostId("m1")])
         #expect(lost.title == "Lost build-01")
-        #expect(lost.body == "no route to host")
+        #expect(lost.body == "No network leads to the machine.")
         #expect(lost.threadId == "machine:m1")
         await emit(.machineState(machineId: "m1", state: .connected))
         #expect(notices.posted.isEmpty)
@@ -226,7 +226,7 @@ internal struct AlertsTests {
             status("blocked", changed: true),
             .notify(machineId: "m1", sessionId: "s1", notice: sent),
             .ask(machineId: "m1", sessionId: "s1", ask: TestAsks.plain()),
-            .machineState(machineId: "m1", state: .unreachable(reason: "no route to host"))
+            .machineState(machineId: "m1", state: .unreachable(reason: "no network leads to the machine"))
         )
         #expect(notices.posted.count == 5)
         #expect(Set(notices.posted.values.compactMap(\.kind)) == [.waiting, .done, .notices, .questions, .errors])
@@ -241,7 +241,7 @@ internal struct AlertsTests {
             status("completed", changed: true),
             .notify(machineId: "m1", sessionId: "s1", notice: sent),
             .ask(machineId: "m1", sessionId: "s1", ask: second),
-            .machineState(machineId: "m1", state: .unreachable(reason: "no route to host"))
+            .machineState(machineId: "m1", state: .unreachable(reason: "no network leads to the machine"))
         )
         test.graph.alerts.post(turn: .done, of: fakeSession(id: "s1", name: "api"), on: TestGraph.machine(keyId: "k1"))
         #expect(notices.posted.isEmpty, "every switch is off")

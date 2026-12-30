@@ -191,7 +191,7 @@ internal struct NewSessionLandingTests {
         gate.open()
         await creating?.value
         #expect(!tapped)
-        #expect(model.notice == "the session is gone")
+        #expect(model.notice == "The session is gone.")
         #expect(opened == ["fake-1"])
         #expect(claims == [SessionKey(machineId: "m1", sessionId: "fake-1")])
     }

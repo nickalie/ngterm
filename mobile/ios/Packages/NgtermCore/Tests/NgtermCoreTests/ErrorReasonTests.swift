@@ -5,14 +5,14 @@ import Testing
 @Suite("the core's failures in words")
 internal struct ErrorReasonTests {
     @Test(
-        "a call's failure reads as the core gives it",
+        "a call's failure reads as one sentence, with no id in it",
         arguments: [
-            (MobileError.Unreachable(reason: "connection refused"), "connection refused"),
-            (MobileError.Remote(reason: "no session s1"), "no session s1"),
-            (MobileError.Cancelled, "the call was cancelled"),
-            (MobileError.Stopped, "the core has stopped"),
-            (MobileError.NotConnected(machineId: "m1"), "the machine is not connected"),
-            (MobileError.NotListed(sessionId: "s1"), "the session is not in the machine's last listing"),
+            (MobileError.Unreachable(reason: "the machine is far away"), "The machine is far away."),
+            (MobileError.Remote(reason: "the session has ended on box"), "The session has ended on box."),
+            (MobileError.Cancelled, "This was cancelled."),
+            (MobileError.Stopped, "The app must restart to do this."),
+            (MobileError.NotConnected(machineId: "m1"), "The machine is not connected."),
+            (MobileError.NotListed(sessionId: "s1"), "The session is no longer in the machine's list."),
         ]
     )
     internal func callFailure(error: MobileError, reason: String) {
