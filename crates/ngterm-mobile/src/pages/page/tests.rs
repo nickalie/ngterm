@@ -563,14 +563,18 @@ fn a_text_page_reopens_where_it_was_in_a_new_theme() {
     assert!(commands(&mut page).is_empty(), "the same colors change nothing");
 }
 
-#[test]
-fn a_new_theme_reloads_a_page_in_place() {
-    let light = PageTheme {
+fn light() -> PageTheme {
+    PageTheme {
         background: "#ffffff".to_owned(),
         foreground: "#000000".to_owned(),
         dark: false,
         palette: Vec::new(),
-    };
+    }
+}
+
+#[test]
+fn a_new_theme_reloads_a_page_in_place() {
+    let light = light();
     let mut html = page(&json!({"file": {"path": "/a.html"}}));
     html.load_original();
     let address = format!("ngterm-page://{}/a.html", html.id());
@@ -657,6 +661,55 @@ fn a_page_session_goes_on_only_with_the_same_page() {
     loads(&mut held, &address);
     held.go_on_as(&next);
     assert!(commands(&mut held).is_empty());
+}
+
+#[test]
+fn a_page_session_without_its_channel_reloads_on_the_next_one() {
+    let mut request = request(&json!({"markdown": {"path": "/docs/a.md"}}));
+    request.markdown_links = serde_json::from_value(json!({"path": "/docs/a.md", "root": "/docs"})).unwrap();
+    let next = made(&request, true);
+    let asks: [fn(&mut Page); 2] = [
+        |page| page.set_theme(&light()),
+        |page| page.reload(HtmlReloadTarget::Current),
+    ];
+    for ask in asks {
+        let mut held = made(&request, true);
+        held.load_original();
+        let address = format!("ngterm-page://{}/docs/a.md", held.id());
+        loads(&mut held, &address);
+        commands(&mut held);
+
+        held.channel_lost();
+        ask(&mut held);
+        assert!(
+            !commands(&mut held).contains(&PageCommand::Reload),
+            "no file would come"
+        );
+        assert_eq!(held.record().load, PageLoad::Loaded, "it keeps what it shows");
+        held.go_on_as(&next);
+        assert_eq!(commands(&mut held), [PageCommand::Reload]);
+
+        loads(&mut held, &address);
+        held.channel_lost();
+        held.go_on_as(&next);
+        assert!(commands(&mut held).is_empty(), "it owes nothing more");
+    }
+}
+
+#[test]
+fn a_page_session_that_owes_its_original_loads_that() {
+    let source = json!({"file": {"path": "/a.html"}});
+    let mut held = made(&request(&source), true);
+    let own = |file: &str| format!("ngterm-page://{}{file}", held.id());
+    let (original, other) = (own("/a.html"), own("/b.html"));
+    held.load_original();
+    loads(&mut held, &other);
+    held.channel_lost();
+    held.reload(HtmlReloadTarget::Original);
+    held.reload(HtmlReloadTarget::Current);
+    commands(&mut held);
+    held.go_on_as(&made(&request(&source), true));
+    assert_eq!(commands(&mut held), [PageCommand::Load { address: original }]);
 }
 
 #[test]

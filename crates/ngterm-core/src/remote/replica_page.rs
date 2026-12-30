@@ -276,7 +276,8 @@ pub enum Departure {
 }
 
 impl Departure {
-    /// What the origin hears of the page `change` names, which left this machine: the one rule for every departure.
+    /// What the origin hears of the page `change` names, which left this machine: the one rule for every departure from
+    /// a desktop. A phone sends nothing for [`Self::Gone`], whatever the origin (`ngterm-mobile`'s `page::notice`).
     /// `page.closed` for a close of the page (no `departure`), and with the `channel-lost` reason for a page the origin
     /// took back. An origin that is `detaching` hears `page.detached` for the helper's end and nothing when the row, the
     /// stream or the app went. Each other one (and a page companion's own page) hears what upstream's viewer sends:
