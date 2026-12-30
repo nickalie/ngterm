@@ -44,6 +44,8 @@ public final class AppGraph {
     public let pairing: PairingServices
     /// The text written for the terminals' panes and not sent yet.
     public let drafts = ComposeDrafts()
+    /// Where the user's answers to the held questions stand.
+    public let answers = QuestionAnswers()
     /// How far back the machines' session lists go.
     public let recents = RecentSessions()
     /// The device's clipboard, which programs write and read.

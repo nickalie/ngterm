@@ -13,6 +13,8 @@ public struct ShownQuestion: Hashable, Sendable, Identifiable {
     public var draft: AskDraft
     /// Where the answer stands.
     public var answering = Answering.open
+    /// Whether an answer got no reply, so it may be the one that ended the question.
+    public var isUnconfirmed = false
 
     /// The question's own id.
     public var id: String {

@@ -89,7 +89,7 @@ public final class MachinesModel {
     /// The list over `graph`.
     public init(graph: AppGraph) {
         self.graph = graph
-        questions = Questions(connections: graph.connections)
+        questions = Questions(connections: graph.connections, answers: graph.answers)
     }
 
     /// The attached sessions of the machine `machineId`, in its listing's order by family (``AttachedSessions``).

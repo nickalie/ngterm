@@ -14,12 +14,8 @@ internal struct QuestionPage: View {
     internal let onOpenSession: @MainActor () -> Void
 
     internal var body: some View {
-        if case .over(let isUnconfirmed) = standing {
-            QuestionOverPage(
-                title: question.held.ask.title,
-                isUnconfirmed: isUnconfirmed,
-                onOpenSession: onOpenSession
-            )
+        if standing == .over || standing == .accepted {
+            QuestionOverPage(question: question, onOpenSession: onOpenSession)
         } else {
             AskQuestion(
                 ask: question.held.ask,
@@ -49,6 +45,6 @@ internal struct QuestionPage: View {
         guard secondsLeft == 0, question.answering.takesAnswer else {
             return question.answering
         }
-        return .over(isUnconfirmed: question.answering != .open)
+        return .over
     }
 }

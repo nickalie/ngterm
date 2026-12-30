@@ -64,7 +64,8 @@ internal struct QuestionSnapshotTests {
 
     @Test("a question that ended after an answer with no reply")
     internal func unconfirmed() {
-        let question = Self.question(.over(isUnconfirmed: true), seconds: nil)
+        var question = Self.question(.over, seconds: nil)
+        question.isUnconfirmed = true
         ScreenSnapshot.check(Self.page(question), named: "question-unconfirmed", variant: .light)
     }
 }
