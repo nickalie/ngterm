@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
@@ -89,8 +90,11 @@ class TerminalCursorBlinkTest {
         settle()
     }
 
-    // a few frames, well under half a blink
-    private fun settle() = repeat(4) { compose.mainClock.advanceTimeByFrame() }
+    // a few frames, well under half a blink, with what the test set seen from the first of them
+    private fun settle() {
+        Snapshot.sendApplyNotifications()
+        repeat(4) { compose.mainClock.advanceTimeByFrame() }
+    }
 
     private fun drawn(): Boolean {
         val pixels = compose.onNodeWithTag(TERMINAL).captureToImage().toPixelMap()
