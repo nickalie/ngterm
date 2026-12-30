@@ -129,7 +129,7 @@ pub(crate) struct Page {
     last_call: u64,
     /// The channel ended, and the next one is not here: a load now would get no file.
     away: bool,
-    /// The reload that the next channel starts: of a load that the channel's end cut, or one asked for since.
+    /// The load the page does not have whole yet: it runs, it failed, or it was asked for while the channel was away.
     owed: Option<HtmlReloadTarget>,
     effects: Vec<Effect>,
 }
@@ -192,7 +192,7 @@ impl Page {
             calls: HashMap::new(),
             last_call: 0,
             away: false,
-            owed: None,
+            owed: Some(HtmlReloadTarget::Original),
             effects: Vec::new(),
             overlay,
         };
@@ -283,7 +283,8 @@ impl Page {
         }))
     }
 
-    /// What the page's machine hears when the page goes: why it went, and a refusal of each action still waiting.
+    /// What the page's machine hears when the page goes and their stream stays: why it went, and a refusal of each action
+    /// still waiting.
     pub(crate) fn departed(&mut self, departure: Option<Departure>, detaching: bool) -> Vec<Body> {
         let change = PresentationPageChange {
             offer: self.offer,
@@ -294,7 +295,7 @@ impl Page {
             _ => None,
         });
         let refused: Vec<PresentationPageCommand> = running.chain(self.actions.drain(..)).collect();
-        notice(departure, change, detaching)
+        Departure::notice(departure, change, detaching)
             .into_iter()
             .chain(refused.iter().map(|command| refusal(command, NOT_SHOWN)))
             .collect()
@@ -383,17 +384,24 @@ impl Page {
         self.settle(outcome);
     }
 
+    /// Takes how a load stands, and with it whether the page still owes it. A page whose channel is away does not have it
+    /// whole: the web view also reports a load that missed its files as finished.
     fn settle(&mut self, outcome: LoadOutcome) {
         match outcome {
             LoadOutcome::None => {}
             LoadOutcome::Loading => {
+                self.owe(HtmlReloadTarget::Current);
                 self.overlay.set_load_state(HtmlLoadState::Loading, None);
             }
             LoadOutcome::Loaded => {
+                if !self.away {
+                    self.owed = None;
+                }
                 self.overlay.set_load_state(HtmlLoadState::Loaded, None);
                 self.look();
             }
             LoadOutcome::Failed(reason) => {
+                self.owe(HtmlReloadTarget::Current);
                 self.overlay.set_load_state(HtmlLoadState::Failed, Some(reason));
             }
         }
@@ -419,8 +427,9 @@ impl Page {
     /// Loads again what the page shows, or its source when it shows nothing. A page whose channel is away keeps what it
     /// shows and does this on its next channel.
     pub(crate) fn reload(&mut self, target: HtmlReloadTarget) {
+        let target = self.owe(target);
         if self.away {
-            return self.owe(target);
+            return;
         }
         self.overlay.reload(target);
         let in_place = target == HtmlReloadTarget::Current && self.tracker.committed() && !self.overlay.text_loaded();
@@ -431,11 +440,11 @@ impl Page {
         self.command(PageCommand::Reload);
     }
 
-    fn owe(&mut self, target: HtmlReloadTarget) {
-        // the original stays owed: a reload of what is shown would not bring it
-        if self.owed != Some(HtmlReloadTarget::Original) {
-            self.owed = Some(target);
-        }
+    /// The load the page owes with `target` asked for. The original stays owed until it commits: a reload of what is
+    /// shown would not bring it.
+    fn owe(&mut self, target: HtmlReloadTarget) -> HtmlReloadTarget {
+        let original = self.owed.filter(|owed| *owed == HtmlReloadTarget::Original);
+        *self.owed.insert(original.unwrap_or(target))
     }
 
     fn step(&mut self, navigation: HtmlNavigation) -> Result<(), String> {
@@ -488,6 +497,7 @@ impl Page {
             PageReport::Started => LoadEvent::Started,
             PageReport::Committed => {
                 self.shown.clone_from(&self.web);
+                self.owed = self.owed.map(|_| HtmlReloadTarget::Current);
                 LoadEvent::Committed
             }
             PageReport::Finished => LoadEvent::Finished,
@@ -869,10 +879,6 @@ impl Page {
     /// The page's channel ended, and the page waits for its next one.
     pub(crate) fn channel_lost(&mut self) {
         self.away = true;
-        // the web view still reports the load as finished, without the files it missed
-        if self.overlay.load_state != HtmlLoadState::Loaded {
-            self.owe(HtmlReloadTarget::Current);
-        }
     }
 
     /// Loads again what a failed page shows, when no channel comes back to do it.
@@ -882,28 +888,16 @@ impl Page {
         }
     }
 
-    /// Goes on as the view `next` of the same page, on its new channel; it loads again when it owes a reload or its last
-    /// load failed.
+    /// Goes on as the view `next` of the same page, on its new channel, which brings the load the page owes.
     pub(crate) fn go_on_as(&mut self, next: &Self) {
         self.origin = next.origin;
         self.offer = next.offer;
         self.name.clone_from(&next.name);
         self.away = false;
-        let failed = self.overlay.load_state != HtmlLoadState::Loaded;
-        let owed = self.owed.take().or(failed.then_some(HtmlReloadTarget::Current));
-        if let Some(target) = owed {
+        if let Some(target) = self.owed {
             self.reload(target);
         }
     }
-}
-
-/// The notice that the page `change` names went, for its machine. A page that goes with its stream sends none, to any
-/// origin: the end of the stream tells it, and an origin without `page.detached` takes a close for the user's.
-pub(crate) fn notice(departure: Option<Departure>, change: PresentationPageChange, detaching: bool) -> Option<Body> {
-    if departure == Some(Departure::Gone) {
-        return None;
-    }
-    Departure::notice(departure, change, detaching)
 }
 
 /// The refusal of a text action.
