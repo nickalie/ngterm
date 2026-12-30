@@ -4,13 +4,13 @@ question goes back to its agent, and the key does not reach the agent. The next 
 The host is a desktop whose screen is locked, as its login session says (`agterm_conformance.login_session`), so it
 holds the question. The key comes before the host sees that the user is back. Its keys file is the test's own."""
 
-import contextlib
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 
 import pytest
 from agterm_conformance.ghostty_config import configured
+from agterm_conformance.held_key import held_down
 from agterm_conformance.match import assert_error, assert_ok, find_session, session_ids
 from agterm_conformance.plugin import Ctl, launch_options
 from agterm_conformance.ported_ahead import ported_ahead
@@ -71,24 +71,6 @@ class Pane:
 
     def wait_back(self, question: str) -> None:
         wait_until(lambda: self.state(question) == "cancelled")
-
-
-@contextlib.contextmanager
-def held_down(ui, key):
-    """`key` goes down at the start of the block and up at its end."""
-    from Xlib import X, XK, display
-    from Xlib.ext import xtest
-
-    keyboard = display.Display(ui.instance.ui.display)
-    code = keyboard.keysym_to_keycode(XK.string_to_keysym(key))
-    xtest.fake_input(keyboard, X.KeyPress, code)
-    keyboard.sync()
-    try:
-        yield
-    finally:
-        xtest.fake_input(keyboard, X.KeyRelease, code)
-        keyboard.sync()
-        keyboard.close()
 
 
 @pytest.fixture

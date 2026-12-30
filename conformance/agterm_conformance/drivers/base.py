@@ -311,6 +311,11 @@ class Driver(ABC):
         """Give the element keyboard focus, so `press` types into it."""
         self._focus(self._resolve(target))
 
+    def focused_id(self) -> str | None:
+        """The id of the element that assistive technology reads as the one with keyboard focus; None for one without
+        an id."""
+        return next((element.ui_id for element in self._identified() if self._has_focus(element)), None)
+
     @action
     def hover(self, target: str | Element) -> None:
         """Move the pointer over the element, for controls that appear only under it."""
@@ -665,6 +670,9 @@ class Driver(ABC):
 
     @abstractmethod
     def _focus(self, element: Element) -> None: ...
+
+    @abstractmethod
+    def _has_focus(self, element: Element) -> bool: ...
 
     @abstractmethod
     def _hover(self, element: Element) -> None: ...
