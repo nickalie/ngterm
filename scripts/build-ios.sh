@@ -707,7 +707,14 @@ run_ui_plan() {
   # a die on the way must not leave it diagnosing beside the next run, which takes the build lock at once
   # shellcheck disable=SC2064
   trap "kill $watcher 2>/dev/null || true" EXIT
-  run_test_plan UI -retry-tests-on-failure -test-iterations 2 ${shard[@]+"${shard[@]}"} ${ONLY[@]+"${ONLY[@]}"} ||
+  # a probe's own count, with no retry
+  local -a again=(-retry-tests-on-failure -test-iterations 2)
+  case "${UI_REPEAT:-}" in
+    "") ;;
+    1) again=() ;;
+    *) again=(-test-iterations "$UI_REPEAT") ;;
+  esac
+  run_test_plan UI ${again[@]+"${again[@]}"} ${shard[@]+"${shard[@]}"} ${ONLY[@]+"${ONLY[@]}"} ||
     status=$?
   stop_background "$watcher"
   trap - EXIT
