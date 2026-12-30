@@ -1,7 +1,8 @@
 """The background jobs of a pane's shell go on after a restart and a close of the pane, as after the end of a terminal:
 only the shell and the foreground program end. A restart also ends a foreground program that ignores the hangup, before
-the new shell starts. The jobs are `nohup` and `disown`ed ones, because a shell can hang up its other jobs itself. The
-lines are valid in zsh, bash and fish. On Windows the pane's Job object ends every program of the pane."""
+the new shell starts. A pane outside Live keeps the rule of a close, also when the app quits. The jobs are `nohup` and
+`disown`ed ones, because a shell can hang up its other jobs itself. The lines are valid in zsh, bash and fish. On
+Windows the pane's Job object ends every program of the pane."""
 
 import os
 import shlex
@@ -15,13 +16,13 @@ from agterm_conformance.wait import wait_until
 
 pytestmark = [
     pytest.mark.requires("posix-command-line", reason="Windows has no background jobs that outlive their terminal"),
-    pytest.mark.requires(
-        "live-sessions",
-        "live-any-shell",
-        any=True,
-        reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
-    ),
 ]
+LIVE_IN_ANY_SHELL = pytest.mark.requires(
+    "live-sessions",
+    "live-any-shell",
+    any=True,
+    reason="needs panes in live sessions, which upstream creates only for a zsh or fish login shell",
+)
 NO_TERMINAL = "</dev/null >/dev/null 2>&1"
 
 
@@ -71,9 +72,9 @@ def programs(tmp_path: Path):
             program.end()
 
 
-def _started(launch, programs):
-    """A Live session whose shell has the two background jobs and the foreground program, which ignores the hangup."""
-    ctl = launch(settings={"restoreMode": "live"})
+def _started(launch, programs, mode="live"):
+    """A session whose shell has the two background jobs and the foreground program, which ignores the hangup."""
+    ctl = launch(settings={"restoreMode": mode})
     sid = assert_ok(ctl.request("session.new"))["id"]
     ctl.wait_mounted(sid, "left")
     nohup, disowned, foreground = programs
@@ -88,6 +89,7 @@ def _started(launch, programs):
     return ctl, sid
 
 
+@LIVE_IN_ANY_SHELL
 @pytest.mark.covers("cli:session restart", "session.restart")
 def test_a_restart_ends_the_foreground_program_and_no_background_job(launch, cli, programs, tmp_path):
     ctl, sid = _started(launch, programs)
@@ -108,6 +110,7 @@ def test_a_restart_ends_the_foreground_program_and_no_background_job(launch, cli
     assert [program.name for program in (nohup, disowned) if not program.alive()] == []
 
 
+@LIVE_IN_ANY_SHELL
 @pytest.mark.covers("session.close")
 def test_a_close_leaves_what_ignores_the_hangup_and_every_background_job(launch, programs):
     ctl, sid = _started(launch, programs)
@@ -124,3 +127,25 @@ def test_a_close_leaves_what_ignores_the_hangup_and_every_background_job(launch,
     # by the name of its daemon: a daemon that outlived the close has no session any more
     ctl.wait_response(live_list, None, lambda response: all(row["daemon"] != daemon for row in rows(response)))
     assert [program.name for program in programs if not program.alive()] == []
+
+
+@pytest.mark.parametrize("end", ["close", "quit"])
+@pytest.mark.covers("session.close")
+def test_the_end_of_a_pane_outside_live_leaves_the_same_programs(launch, programs, end):
+    ctl, sid = _started(launch, programs, mode="none")
+    shell = process_tree.parent(programs[0].pid)
+    started = process_tree.identity(shell)[0]
+
+    def shell_ended() -> bool:
+        found = process_tree.identity(shell)
+        return not found or found[0] != started
+
+    def check() -> None:
+        wait_until(shell_ended)
+        assert [program.name for program in programs if not program.alive()] == []
+
+    if end == "quit":
+        launch.relaunch(ctl, between=check, user_quit=True)
+    else:
+        assert_ok(ctl.request("session.close", sid))
+        check()
