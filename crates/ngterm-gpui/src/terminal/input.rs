@@ -488,7 +488,7 @@ impl KeyStroke {
         }
     }
 
-    /// The release of `held`, a key that the program holds down. It has only what the encoder and the binds read.
+    /// The release of `held`, a key that the program holds down. It has only what the encoder reads.
     #[must_use]
     pub fn release_of(held: &ngterm_term::HeldKey) -> Self {
         let input = held.input();

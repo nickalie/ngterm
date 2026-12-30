@@ -6,9 +6,10 @@
 //! queued in between. The queue is the pane's bounded input queue ([`Pane::write`]): a child that reads nothing makes
 //! input fail with [`PaneError::Backpressure`] instead of growing it.
 //!
-//! The key is the toolkit-neutral [`KeyInput`]: the frontend builds one per key event, routes it through ngterm's
-//! keymap and ghostty's binds first ([`KeyInput::binds_event`], `ngterm_core::ghostty_config::binds::Keyboard`), and
-//! hands it to [`Pane::key`] when the binds let it through.
+//! The key is the toolkit-neutral [`KeyInput`]: the frontend builds one per key event. It routes a press or an
+//! autorepeat through ngterm's keymap and ghostty's binds first ([`KeyInput::binds_event`],
+//! `ngterm_core::ghostty_config::binds::Keyboard`), and hands it to [`Pane::key`] when the binds let it through. The
+//! binds have no part in a release: it goes to [`Pane::key`] when the program holds the key ([`Pane::holds_key`]).
 
 use bitflags::bitflags;
 use ngterm_core::attach_bridge::keys::frames;
