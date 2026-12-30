@@ -402,3 +402,11 @@ async fn a_page_that_is_gone_answers_each_call_and_does_nothing() {
     })
     .await;
 }
+
+#[test]
+fn a_document_has_no_live_link_in_a_chromium_web_view() {
+    let html = b"<link rel=preconnect href=http://127.0.0.1:1><p>text".to_vec();
+    let made = |chromium| super::pages::document_page(chromium)(html.clone()).unwrap();
+    assert!(made(false).contains("<link "));
+    assert!(!made(true).contains("<link ") && made(true).contains("<p>text"));
+}
