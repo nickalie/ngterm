@@ -102,7 +102,8 @@ pub enum Fired {
 #[derive(Debug, Clone, PartialEq)]
 enum Holder {
     Nothing,
-    Terminal(WeakFocusHandle),
+    /// A terminal by its key, whichever view of it has the focus: the quick terminal gets a new view with each window.
+    Terminal(u64),
     /// An HTML page, whichever part of it has the focus.
     Page(Uuid),
     /// A part of the app itself: a field, a dialog, a menu, a popover, the dashboard.
@@ -114,11 +115,12 @@ impl Holder {
         if let Some(page) = crate::html_overlay::page_with_keyboard(window, cx) {
             return Self::Page(page);
         }
-        match window.focused(cx) {
-            None => Self::Nothing,
-            Some(focus) if crate::terminal::has_keyboard(window) => Self::Terminal(focus.downgrade()),
-            Some(focus) => Self::App(focus.downgrade()),
+        if let Some(terminal) = crate::terminal::with_keyboard(window) {
+            return Self::Terminal(terminal);
         }
+        window
+            .focused(cx)
+            .map_or(Self::Nothing, |focus| Self::App(focus.downgrade()))
     }
 
     /// Whether a key that went down on `down` belongs to something else than this. A key that no holder is known for
