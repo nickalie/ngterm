@@ -337,6 +337,7 @@ fn drain<T: Transport>(state: &State<T>, key: &ChatKey) {
         .borrow_mut()
         .drain(&key.machine_id, &key.session_id, key.pane);
     state.emit_all(events);
+    state.programs_progress();
 }
 
 /// What a settle compares: the bytes the terminal took, its frame and the view's grid.

@@ -23,7 +23,9 @@
 //!   - an ask for an attached session is always accepted (the app shows it as a dialog when the session is on screen,
 //!     otherwise as a notification) and its answer echoes the request's `owner`, kept here;
 //!   - the hello lists the progress kinds: each pane's progress is a [`MobileEvent::PaneProgress`], cleared by the origin,
-//!     by its time or with the stream;
+//!     by its time or with the stream. The origin sends no frame for what a program reports itself (OSC 9;4): the shown
+//!     pane reads that from its own bytes and hands it here (`Presentations::program_progress`), so one tracker for each
+//!     pane holds the latest report of either;
 //!   - the hello lists `appearance` and names the phone. The origin's look is kept, and reaches the app
 //!     ([`MobileEvent::SessionLook`]) only while the app's own setting takes it (`Presentations::use_look`);
 //!   - the hello lists the pick kinds, so a pick bound to an attached session (`pick --session`) is handed to the phone
@@ -70,7 +72,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use ngterm_core::model::progress::ProgressState;
+use ngterm_core::model::progress::{LIFETIME, PaneProgress, ProgressState, ProgressTracker};
 use ngterm_core::model::{RemoteConnection, StatusKeystroke};
 use ngterm_core::pane_env::uuid_string;
 use ngterm_core::remote::client::{ClientEffect, PAGES_UNSUPPORTED, PresentationClient};
@@ -101,7 +103,7 @@ use crate::transport::{ChannelEnd, ChannelOutput, Connection};
 /// How often the clients are ticked (desktop's one-second remote tick).
 pub const TICK: Duration = Duration::from_secs(1);
 
-/// The longest that a progress stays without another report, whatever the origin says.
+/// The longest that a progress of the origin's frames stays without another report, whatever the origin says.
 const PROGRESS_LIMIT: Duration = Duration::from_secs(600);
 
 /// Why a stream launched while its machine's connection is down ended at once.
@@ -352,8 +354,8 @@ struct Attached<C> {
     unended: Vec<EndCheck>,
     /// The respawn counts reported and not yet handed to the panes, each with whether a snapshot carried it.
     respawns: Vec<(PresentationRespawns, bool)>,
-    /// The panes whose progress is shown, with when it goes unless reported again.
-    progress: HashMap<Uuid, Instant>,
+    /// The progress of each pane that shows one, from the origin's frames and the pane's own bytes alike.
+    progress: HashMap<Uuid, ProgressTracker>,
     /// The origin's look, kept also while the app does not take it.
     look: Option<HostLook>,
     /// See [`Presentations::use_look`].
@@ -568,9 +570,22 @@ impl<C: Connection> Presentations<C> {
         for attached in &mut self.attached {
             let effects = attached.client.tick(&attached.links, now);
             events.extend(attached.apply_all(effects));
-            attached.end_progress(|until| until <= now, &mut events);
+            attached.tick_progress(now, &mut events);
         }
         events
+    }
+
+    /// What the program of the shown pane `pane` reported in its bytes (`None`: it is over, as it is once the pane's
+    /// attach ended), as its event when that changes what shows. A session with no stream here shows none.
+    pub(crate) fn program_progress(
+        &mut self,
+        pane: &PaneRef,
+        report: Option<PaneProgress>,
+        now: Instant,
+    ) -> Option<MobileEvent> {
+        let index = self.find(&pane.machine_id, &pane.session_id)?;
+        let identity = Uuid::parse_str(&pane.pane_id).ok()?;
+        self.attached[index].report_progress(identity, report, now, LIFETIME)
     }
 
     /// Sends the user's answer to the ask `ask_id` of `session_id`, echoing the request's owner; false when no such
@@ -840,43 +855,66 @@ impl<C> Attached<C> {
         }
     }
 
-    fn progress_event(&self, pane: Uuid, progress: Option<RemoteProgress>) -> MobileEvent {
+    fn progress_event(&self, pane: Uuid, progress: Option<PaneProgress>) -> MobileEvent {
         MobileEvent::PaneProgress {
             machine_id: self.machine_id.clone(),
             session_id: self.session_id.clone(),
             pane_id: uuid_string(pane),
-            progress,
+            progress: progress.map(RemoteProgress::from),
         }
     }
 
-    /// One progress report, as its event: none for a clear of a pane that shows none, or a state unknown here.
-    fn progress(&mut self, report: PresentationProgress) -> Option<MobileEvent> {
-        let Some(state) = report.state else {
-            self.progress.remove(&report.pane)?;
-            return Some(self.progress_event(report.pane, None));
+    /// One progress frame, as its event: none for a state unknown here, or a report that already ended.
+    fn progress(&mut self, sent: PresentationProgress) -> Option<MobileEvent> {
+        let now = crate::sessions::now();
+        let Some(state) = sent.state else {
+            return self.report_progress(sent.pane, None, now, Duration::ZERO);
         };
-        ProgressState::from_wire(&state)?;
-        let left = Duration::try_from_secs_f64(report.remaining).ok()?.min(PROGRESS_LIMIT);
-        self.progress.insert(report.pane, crate::sessions::now() + left);
-        let percent = report
+        let state = ProgressState::from_wire(&state)?;
+        let left = Duration::try_from_secs_f64(sent.remaining).ok()?.min(PROGRESS_LIMIT);
+        let percent = sent
             .percent
-            .map(|percent| u32::try_from(percent.clamp(0, 100)).unwrap_or_default());
-        Some(self.progress_event(report.pane, Some(RemoteProgress { state, percent })))
+            .map(|percent| u8::try_from(percent.clamp(0, 100)).unwrap_or_default());
+        self.report_progress(sent.pane, Some(PaneProgress { state, percent }), now, left)
     }
 
-    /// Takes down each progress whose end is `over`.
-    fn end_progress(&mut self, over: impl Fn(Instant) -> bool, events: &mut Vec<MobileEvent>) {
-        let mut ended: Vec<Uuid> = self
+    /// The latest report of `pane`, whoever made it, as its event when that changes what shows.
+    fn report_progress(
+        &mut self,
+        pane: Uuid,
+        report: Option<PaneProgress>,
+        now: Instant,
+        lifetime: Duration,
+    ) -> Option<MobileEvent> {
+        let Some(report) = report else {
+            self.progress.remove(&pane)?;
+            return Some(self.progress_event(pane, None));
+        };
+        let changed = self.progress.entry(pane).or_default().report(report, now, lifetime);
+        changed.then(|| self.progress_event(pane, Some(report)))
+    }
+
+    /// Shows each percent that waited for its turn, and takes down each progress out of time.
+    fn tick_progress(&mut self, now: Instant, events: &mut Vec<MobileEvent>) {
+        let mut changed: Vec<(Uuid, Option<PaneProgress>)> = self
             .progress
-            .iter()
-            .filter(|(_, until)| over(**until))
-            .map(|(pane, _)| *pane)
+            .iter_mut()
+            .filter_map(|(pane, tracker)| tracker.tick(now).then(|| (*pane, tracker.published())))
             .collect();
-        ended.sort();
-        for pane in ended {
-            self.progress.remove(&pane);
-            events.push(self.progress_event(pane, None));
-        }
+        self.progress.retain(|_, tracker| tracker.published().is_some());
+        changed.sort_by_key(|(pane, _)| *pane);
+        events.extend(
+            changed
+                .into_iter()
+                .map(|(pane, shown)| self.progress_event(pane, shown)),
+        );
+    }
+
+    /// Takes down every progress.
+    fn end_progress(&mut self, events: &mut Vec<MobileEvent>) {
+        let mut panes: Vec<Uuid> = self.progress.drain().map(|(pane, _)| pane).collect();
+        panes.sort();
+        events.extend(panes.into_iter().map(|pane| self.progress_event(pane, None)));
     }
 
     /// What a pane runs, as its event; the scratch pane keeps no agent record.
@@ -940,7 +978,7 @@ impl<C> Attached<C> {
         if !left {
             return;
         }
-        self.end_progress(|_| true, events);
+        self.end_progress(events);
         let mut asks: Vec<String> = self.asks.drain().map(|(id, _)| id).collect();
         asks.sort();
         events.extend(asks.into_iter().map(|ask_id| MobileEvent::AskDismiss {

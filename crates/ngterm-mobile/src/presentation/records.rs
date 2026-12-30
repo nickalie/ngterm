@@ -3,6 +3,7 @@
 //! on the wire (a status, a shape, a spinner, a position, an ask's style) travel as those wire names, and a pane as its
 //! identity (an upper-case UUID, or `scratch`), so the app reads them as the protocol documents them.
 
+use ngterm_core::model::progress::PaneProgress;
 use ngterm_core::model::{AskAlignment, AskChoiceForm, AskInputForm, AskInputMode, AskStyle, RemoteConnection};
 use ngterm_core::pane_env::uuid_string;
 use ngterm_core::remote::device::PresentationDevice;
@@ -73,6 +74,15 @@ pub struct RemoteProgress {
     pub state: String,
     /// 0 to 100.
     pub percent: Option<u32>,
+}
+
+impl From<PaneProgress> for RemoteProgress {
+    fn from(progress: PaneProgress) -> Self {
+        Self {
+            state: progress.state.wire_name().to_owned(),
+            percent: progress.percent.map(u32::from),
+        }
+    }
 }
 
 /// The state of an attached session's presentation stream.
