@@ -125,6 +125,13 @@ pub const MANAGED_VARIABLES: [&str; 3] = [
 ];
 /// `TERM` for a program whose environment has none, or `dumb` (zmx's rule).
 pub const FALLBACK_TERM: &str = "xterm-256color";
+/// The history a session's terminal keeps, thus what an attach, a resync and an update handoff bring along: zmx's lines
+/// (`max_scrollback_lines`), whatever `scrollback-limit` its clients have, in at most Ghostty's default
+/// `scrollback-limit-bytes`, which bounds the snapshots of rows with a style in each cell.
+pub const SCROLLBACK_LIMITS: vt::ScrollbackLimits = vt::ScrollbackLimits {
+    max_bytes: Some(50_000_000),
+    max_lines: Some(10_000),
+};
 
 /// How long the end of a program waits for the PTY's end, so its last output is processed first (a background
 /// process holding the PTY keeps it open).
@@ -1687,8 +1694,9 @@ fn prune_on_drop(core: &Arc<Core>, subscription: &mut Subscription) {
 /// The server's terminal for a session of `size`: its replies into `outlet` ([`ServerEffects`]), answering with
 /// `facts` and as the terminfo entry `term` (the program's `TERM`, XTGETTCAP's `TN`); Kitty images placed but not
 /// loaded from files, temporary files or shared memory, in at most [`KITTY_STORAGE_LIMIT`] and decoded in the bounded
-/// memory of [`vt::Terminal::bounded`], since any program may send them to the server of all sessions; the continuation
-/// its snapshots need tracked up to `continuation_limit` bytes; [`UNCHOSEN_CURSOR`] where no program chose a cursor.
+/// memory of [`vt::Terminal::bounded`], since any program may send them to the server of all sessions; a history within
+/// [`SCROLLBACK_LIMITS`]; the continuation its snapshots need tracked up to `continuation_limit` bytes;
+/// [`UNCHOSEN_CURSOR`] where no program chose a cursor.
 fn server_terminal(
     size: GridSize,
     continuation_limit: usize,
@@ -1711,6 +1719,7 @@ fn configure(
     facts: &Facts,
     term: Option<&str>,
 ) -> io::Result<()> {
+    terminal.set_scrollback_limits(SCROLLBACK_LIMITS).map_err(vt_error)?;
     terminal
         .set_kitty_image_storage_limit(KITTY_STORAGE_LIMIT)
         .map_err(vt_error)?;
