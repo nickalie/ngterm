@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU16, Ordering};
+
 use tokio::task::LocalSet;
 
 use super::*;
@@ -51,6 +53,13 @@ struct Served {
 
 impl Served {
     async fn start() -> Self {
+        Self::start_at("127.0.0.1").await
+    }
+
+    /// A page at `host`, on a port that no other test here takes.
+    async fn start_at(host: &str) -> Self {
+        static PORT: AtomicU16 = AtomicU16::new(4000);
+        let address = &format!("http://{host}:{}/", PORT.fetch_add(1, Ordering::Relaxed));
         let transport = FakeTransport::new();
         let machine = crate::api::Machine {
             id: "m1".to_owned(),
@@ -62,7 +71,7 @@ impl Served {
             connect_timeout_secs: None,
         };
         let connection = Rc::new(transport.connect(&machine).await.unwrap());
-        let forward = open(connection, "http://127.0.0.1:4000/", Vec::new()).await.unwrap();
+        let forward = open(connection, address, Vec::new()).await.unwrap();
         Self { transport, forward }
     }
 
@@ -177,4 +186,40 @@ fn a_printed_forward_shows_no_secret() {
         let served = Served::start().await;
         assert!(!format!("{:?}", served.forward).contains(&served.forward.secret));
     });
+}
+
+#[tokio::test]
+async fn a_localhost_page_is_reached_on_both_loopback_addresses() {
+    LocalSet::new()
+        .run_until(async {
+            let served = Served::start_at("localhost").await;
+            let port = served.forward.plan.local_port;
+            if TcpStream::connect(("::1", port)).await.is_err() {
+                return; // this computer has no IPv6 loopback
+            }
+            let mut stream = TcpStream::connect(("::1", port)).await.unwrap();
+            stream.write_all(served.own().as_bytes()).await.unwrap();
+            let mut far = served.far().await;
+            assert_eq!(input(&mut far).await, ChannelInput::Data(served.own().into_bytes()));
+            assert_eq!(
+                served.transport.forwards(),
+                [("localhost".to_owned(), served.forward.plan.target_port)]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_request_whose_head_never_ends_reaches_nothing() {
+    LocalSet::new()
+        .run_until(async {
+            let served = Served::start().await;
+            let head = format!("GET / HTTP/1.1\r\nX: {}", "a".repeat(MAX_HEAD + 1));
+            let address = ("127.0.0.1", served.forward.plan.local_port);
+            let mut stream = TcpStream::connect(address).await.unwrap();
+            let _ = stream.write_all(head.as_bytes()).await;
+            assert!(read_all(stream).await.is_empty());
+            assert!(served.transport.forwards().is_empty());
+        })
+        .await;
 }
