@@ -395,7 +395,7 @@ fn a_presented_slot_is_searched_where_it_is_shown() {
     let mut origin = Origin::build(false, &SUPPORTED_KINDS, false);
     assert_eq!(
         origin.overlay(SessionCmd::OverlaySearch, query("a")),
-        failure("remote page: search it on the Mac that shows it")
+        failure("remote page: search it on the machine that shows it")
     );
 }
 

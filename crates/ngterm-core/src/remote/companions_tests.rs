@@ -171,6 +171,15 @@ impl HtmlHost for Host {
 }
 
 #[test]
+fn a_host_with_no_web_views_refuses_an_origins_page_in_words_for_each_os() {
+    let (core, _window, _parent) = core();
+    assert_eq!(
+        core.check_origin_page("studio", &page()).unwrap_err(),
+        "pages are not shown on this machine"
+    );
+}
+
+#[test]
 fn an_unusable_page_handover_never_adds_a_companion_row() {
     let (mut core, window, parent) = core();
     core.set_html_host(Box::new(Host));

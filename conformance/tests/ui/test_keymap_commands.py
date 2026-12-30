@@ -196,7 +196,7 @@ def test_an_attached_sessions_scratch_is_the_origins_scratch(adapter, remote_ori
         remote_viewer.wait_mounted(local, "scratch", timeout=OVER_SSH)
         remote_viewer.wait_tree(lambda tree: _scratch_lead(tree, local) == "follower", timeout=OVER_SSH)
         refused = remote_viewer.request("session.text", local, pane="scratch")
-        assert refused.error == "pane is in use on the Mac it runs on; take the lead to drive it from here"
+        assert refused.error == "pane is in use on the machine it runs on; take the lead to drive it from here"
 
         cover = ui.ui_ids.expand("pane-lead-cover-{pane}", pane="scratch")
         ui.mouse_click(ui.find(cover))

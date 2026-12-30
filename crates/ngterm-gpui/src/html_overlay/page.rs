@@ -2056,7 +2056,10 @@ mod tests {
             content: ngterm_core::html::ReplicaContent::Html,
         }));
         for nav in [HtmlNavigation::Browser, HtmlNavigation::Finder] {
-            assert_eq!(page.navigate(nav), Err("the page's file is on another Mac".to_owned()));
+            assert_eq!(
+                page.navigate(nav),
+                Err("the page's file is on another machine".to_owned())
+            );
         }
     }
 

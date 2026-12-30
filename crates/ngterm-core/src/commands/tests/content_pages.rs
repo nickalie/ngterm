@@ -21,7 +21,7 @@ use crate::remote::hub::{PAGE_CONTENT_KIND, PAGE_DOCUMENT_KIND, PAGE_PDF_KIND, S
 use crate::remote::{PAGE_CLAIM_WINDOW, RemoteOverlayResize};
 
 const PRESENTER: &str = "a viewer presents this session: an html overlay would open where nobody sees it";
-const REMOTE_PAGE: &str = "page is shown on another Mac";
+const REMOTE_PAGE: &str = "page is shown on another machine";
 
 /// A picture's first bytes: the probes here go by the signature, every picture 640x480.
 pub(super) const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake image data";

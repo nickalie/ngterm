@@ -422,7 +422,7 @@ fn a_newer_catalog_version_is_refused_naming_both() {
     let remote = Remote::opened(&version);
     assert_eq!(
         remote.state(),
-        CatalogState::Refused("box speaks catalog 9, this Mac speaks catalog 1".to_owned())
+        CatalogState::Refused("box speaks catalog 9, this machine speaks catalog 1".to_owned())
     );
 }
 

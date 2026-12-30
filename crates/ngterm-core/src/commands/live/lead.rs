@@ -224,7 +224,7 @@ impl Core {
             // an attached pane's daemon is on another machine, out of reach of a synchronous read
             return if covered {
                 PaneSource::Refused(
-                    "pane is in use on the Mac it runs on; take the lead to drive it from here".to_owned(),
+                    "pane is in use on the machine it runs on; take the lead to drive it from here".to_owned(),
                 )
             } else {
                 PaneSource::Surface
@@ -279,7 +279,7 @@ impl Core {
         self.live
             .leads
             .covered(identity)
-            .then_some("pane is covered while another Mac leads it; take the lead first (session lead)")
+            .then_some("pane is covered while another machine leads it; take the lead first (session lead)")
     }
 
     /// A role report a pane's terminal title carried (upstream's `PaneLead.report`): applied to the pane's current

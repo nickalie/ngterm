@@ -123,7 +123,7 @@ impl ConvertRefusal {
         match self {
             Self::NoSuchSession => "no such session",
             Self::AlreadyCompanion => "already a companion",
-            Self::RemoteSession => "convert it on the Mac it runs on",
+            Self::RemoteSession => "convert it on the machine it runs on",
         }
     }
 }

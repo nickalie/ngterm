@@ -45,7 +45,8 @@ pub const STALE_AFTER: Duration = Duration::from_secs(30);
 /// origin's [`super::hub::VIEW_LIFE`].
 pub const VIEW_REFRESH: Duration = Duration::from_secs(5);
 
-/// The reason a viewer that shows no handed-over pages refuses one with (upstream's `pagesUnsupported`).
+/// The reason a viewer that shows no handed-over pages refuses one with (upstream's `pagesUnsupported`). An agterm
+/// origin reads it too, so it keeps upstream's words.
 pub const PAGES_UNSUPPORTED: &str = "pages are not shown on this Mac";
 
 /// The kinds this viewer's hello lists: every kind the build speaks, the page kinds only when it can show a handed-over

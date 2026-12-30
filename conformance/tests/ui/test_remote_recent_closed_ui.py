@@ -115,7 +115,7 @@ def test_terminate_says_reopen_closed_item_brings_it_back_and_the_chord_does(rem
         dump = wait_until(lambda: "Detach hides it" in (text := ui.tree_dump()) and text, timeout=ui.timeout)
         assert f"Close “terminated-ui” on {ORIGIN_HOST}?" in dump, dump
         # upstream names the chord, "Reopen Closed Item (⌘Z)", which this build leaves out as it differs by platform
-        assert f"Terminate ends it on {ORIGIN_HOST} for every Mac showing it; Reopen Closed Item" in dump, dump
+        assert f"Terminate ends it on {ORIGIN_HOST} for every machine showing it; Reopen Closed Item" in dump, dump
         assert "brings it back for a few seconds." in dump, dump
         assert "with no undo" not in dump, dump
 

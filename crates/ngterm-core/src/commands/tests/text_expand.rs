@@ -218,7 +218,7 @@ fn an_expand_addresses_only_a_json_lines_page() {
     assert_eq!(TextExpandFailure::NotJsonLines.message(), "no JSON Lines page");
     assert_eq!(
         TextExpandFailure::Remote.message(),
-        "remote page: expand it on the Mac that shows it"
+        "remote page: expand it on the machine that shows it"
     );
 }
 
@@ -312,6 +312,6 @@ fn a_presented_slot_is_expanded_where_it_is_shown() {
     let mut origin = Origin::build(false, &SUPPORTED_KINDS, false);
     assert_eq!(
         origin.overlay(SessionCmd::OverlayExpand, mode("on")),
-        failure("remote page: expand it on the Mac that shows it")
+        failure("remote page: expand it on the machine that shows it")
     );
 }

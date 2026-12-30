@@ -1126,10 +1126,10 @@ pub mod errors {
     pub const CLEARING: &str = "browser storage is being cleared";
     /// A file page shown for another machine has no file here to reveal or open (upstream's
     /// `OverlayHtmlError.remoteFile`).
-    pub const REMOTE_FILE: &str = "the page's file is on another Mac";
+    pub const REMOTE_FILE: &str = "the page's file is on another machine";
     /// A page shown here for another machine is answered there, through the page itself (upstream's
     /// `OverlayHtmlError.replicaSubmit`).
-    pub const REPLICA_SUBMIT: &str = "submit on the Mac that opened the page";
+    pub const REPLICA_SUBMIT: &str = "submit on the machine that opened the page";
 
     /// Persistent pages still hold the saved store and would write their logins back (upstream's
     /// `BrowserClearError.pagesOpen`).

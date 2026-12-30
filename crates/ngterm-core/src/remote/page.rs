@@ -62,12 +62,12 @@ const CLAIM_EXPIRY_SLACK: Duration = Duration::from_millis(100);
 
 /// Upstream's `OverlayHtmlError.remotePage`: the file manager and the browser are refused for a page shown on the
 /// presenting machine that it fetches from here (every page but a URL page).
-pub(crate) const REMOTE_PAGE: &str = "page is shown on another Mac";
+pub(crate) const REMOTE_PAGE: &str = "page is shown on another machine";
 /// Upstream's `OverlayHtmlError.remoteLoopback`.
 pub(crate) const REMOTE_LOOPBACK: &str =
-    "a loopback url names this Mac, so the Mac presenting the session cannot load it";
+    "a loopback url names this machine, so the machine presenting the session cannot load it";
 /// Upstream's `OverlayHtmlError.remoteTooLarge`.
-pub(crate) const REMOTE_TOO_LARGE: &str = "page too large to show on another Mac";
+pub(crate) const REMOTE_TOO_LARGE: &str = "page too large to show on another machine";
 /// Upstream's `OverlayResultError.viewerGone`.
 pub(crate) const VIEWER_GONE: &str = "the viewer showing this overlay is gone";
 

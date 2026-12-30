@@ -207,7 +207,7 @@ NAME_TEXTS: Mapping[str, str] = {
     "pick.open needs --session on ngterm-headless, which has no window to show it in": (
         "pick.open needs --session on agterm-server, which has no window to show it in"
     ),
-    "a page on ngterm-headless's loopback cannot be a page session: no Mac would reach it": (
+    "a page on ngterm-headless's loopback cannot be a page session: no other machine would reach it": (
         "a page on agterm-server's loopback cannot be a page session: no Mac would reach it"
     ),
 }
@@ -218,6 +218,22 @@ PLATFORM_TEXTS: Mapping[str, str] = {
         "--width/--height are not supported for an overlay this Mac shows for another Mac; resize it on that Mac"
     ),
     "another computer presents this session": "another Mac presents this session",
+    "a loopback url names this machine, so the machine presenting the session cannot load it": (
+        "a loopback url names this Mac, so the Mac presenting the session cannot load it"
+    ),
+    "the machine showing this session cannot take dropped files on a page": (
+        "the Mac showing this session cannot take dropped files on a page"
+    ),
+    "session.overlay.open: the machine presenting this session cannot show a log page": (
+        "session.overlay.open: the Mac presenting this session cannot show a log page"
+    ),
+    "remote page: step it on the machine that shows it": "remote page: step it on the Mac that shows it",
+    "pane is in use on the machine it runs on; take the lead to drive it from here": (
+        "pane is in use on the Mac it runs on; take the lead to drive it from here"
+    ),
+    "pane is covered while another machine leads it; take the lead first (session lead)": (
+        "pane is covered while another Mac leads it; take the lead first (session lead)"
+    ),
 }
 
 UPSTREAM = Vocabulary(

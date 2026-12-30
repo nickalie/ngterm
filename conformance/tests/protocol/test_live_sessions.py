@@ -1710,7 +1710,7 @@ def test_a_loopback_url_bound_for_the_presenter_is_refused(live):
     with _page_presenter(live) as (sid, _, _):
         assert_error(
             live.request("session.overlay.open", sid, url="http://127.0.0.1:8080/"),
-            "a loopback url names this Mac, so the Mac presenting the session cannot load it",
+            live.vocabulary.text("a loopback url names this machine, so the machine presenting the session cannot load it"),
         )
         assert "remoteOverlays" not in find_session(live.tree(), sid)
 
@@ -1959,7 +1959,7 @@ def test_content_pages_go_only_to_a_presenter_listing_page_content(live, tmp_pat
 
 # A presenter that hands an accepting page its dropped files lists `page.accept` (#1144).
 ACCEPT_PRESENTER_KINDS = [*PAGE_PRESENTER_KINDS, "page.accept"]
-NO_ACCEPT = "the Mac showing this session cannot take dropped files on a page"
+NO_ACCEPT = "the machine showing this session cannot take dropped files on a page"
 
 
 @LIVE_IN_ANY_SHELL
@@ -1969,7 +1969,7 @@ def test_an_accepting_page_goes_only_to_a_presenter_listing_page_accept(live, tm
     page = str(_page_file(tmp_path))
     with _page_presenter(live) as (sid, presenter, _):
         refused = live.request("session.overlay.open", sid, html=page, javascript=True, acceptFiles=True)
-        assert not refused.ok and NO_ACCEPT in refused.error, refused.raw
+        assert not refused.ok and live.vocabulary.text(NO_ACCEPT) in refused.error, refused.raw
         assert "remoteOverlays" not in find_session(live.tree(), sid)
         # an ordinary page still goes to it
         _, request = _handed_over(live, sid, presenter, html=page, javascript=True)
@@ -2293,7 +2293,7 @@ def test_page_serve_serves_a_content_pages_files_under_its_rules(live, tmp_path)
 
 # A presenter that shows live text pages lists `page.text`: log pages, the text page actions and their results (#978).
 TEXT_PRESENTER_KINDS = [*CONTENT_PRESENTER_KINDS, "page.text"]
-LOG_REMOTE = "session.overlay.open: the Mac presenting this session cannot show a log page"
+LOG_REMOTE = "session.overlay.open: the machine presenting this session cannot show a log page"
 
 
 @LIVE_IN_ANY_SHELL
@@ -2314,7 +2314,8 @@ def test_a_log_page_goes_to_a_presenter_listing_page_text_which_answers_its_text
     log = tmp_path / "app.log"
     log.write_bytes(b"one\ntwo\n")
     with _page_presenter(live, CONTENT_PRESENTER_KINDS) as (sid, _, _):
-        assert_error(live.request("session.overlay.open", sid, textFile=str(log), followFile=True), LOG_REMOTE)
+        assert_error(live.request("session.overlay.open", sid, textFile=str(log), followFile=True),
+                     live.vocabulary.text(LOG_REMOTE))
         assert "remoteOverlays" not in find_session(live.tree(), sid)
     with _page_presenter(live, TEXT_PRESENTER_KINDS) as (sid, presenter, gen):
         page_id, request = _handed_over(live, sid, presenter, textFile=str(log), followFile=True, tail=50)
@@ -2459,7 +2460,7 @@ def test_a_file_jump_goes_only_to_a_presenter_listing_page_files_and_answers_its
     with _page_presenter(live, TEXT_PRESENTER_KINDS) as (sid, presenter, gen):
         page_id, _ = _handed_over(live, sid, presenter, textFile=str(patch))
         assert_error(live.request("session.overlay.files", sid, to="2"),
-                     "remote page: step it on the Mac that shows it")
+                     live.vocabulary.text("remote page: step it on the machine that shows it"))
         # the next page command the presenter reads is the change step, not the jump
         _text_action(live, presenter, sid, "session.overlay.changes", {"to": "next"},
                      {"page": page_id, "action": "changes", "step": "next"})

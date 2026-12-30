@@ -219,7 +219,7 @@ fn an_ask_or_a_pick_too_large_for_a_frame_is_refused_on_a_headless_origin() {
     ask.message = Some(huge.clone());
     assert_eq!(
         server.send(Command::Ask(AskCmd::Open), Some(&session), ask),
-        failure("ask is too large to send to a Mac")
+        failure("ask is too large to send to another machine")
     );
     let pick = args(|a| {
         a.items = Some(vec![PickItem {
@@ -230,7 +230,7 @@ fn an_ask_or_a_pick_too_large_for_a_frame_is_refused_on_a_headless_origin() {
     });
     assert_eq!(
         server.send(Command::Pick(PickCmd::Open), Some(&session), pick),
-        failure("pick is too large to send to a Mac")
+        failure("pick is too large to send to another machine")
     );
 }
 

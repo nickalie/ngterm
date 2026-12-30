@@ -1145,7 +1145,7 @@ fn typing_poll_refuses_a_pane_that_became_covered_before_it_realized() {
     let response = answer(resume(&mut fixture.core, pending));
     assert_eq!(
         response,
-        failure("pane is in use on the Mac it runs on; take the lead to drive it from here")
+        failure("pane is in use on the machine it runs on; take the lead to drive it from here")
     );
     assert!(probe.typed().is_empty());
 }

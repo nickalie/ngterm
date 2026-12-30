@@ -23,7 +23,7 @@ use crate::remote::hub::{PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_TEXT_KIND, SUPP
 
 pub(super) const VIEWER_GONE: &str = "the viewer showing this overlay is gone";
 const SILENT: &str = "presenter did not answer";
-const SEARCH_REMOTE: &str = "remote page: search it on the Mac that shows it";
+const SEARCH_REMOTE: &str = "remote page: search it on the machine that shows it";
 
 /// A presented session showing a following log page of `name` on a presenter listing `kinds`; the page's id.
 fn log_origin(files: &Files, name: &str, kinds: &[&str]) -> (Origin, String) {
@@ -399,7 +399,7 @@ fn a_presenter_without_file_jumps_is_sent_no_file_action() {
     let (mut origin, _) = text_origin(&files, "change.diff", &older);
     assert_eq!(
         origin.overlay(SessionCmd::OverlayFiles, |a| a.to = Some("2".to_owned())),
-        failure("remote page: step it on the Mac that shows it")
+        failure("remote page: step it on the machine that shows it")
     );
     assert!(origin.presenter.last("page.command").is_none());
     begin(&mut origin, SessionCmd::OverlayChanges, |a| {
@@ -538,7 +538,7 @@ fn a_presenter_without_expand_is_sent_no_expand_action() {
     let (mut origin, _) = text_origin(&files, "events.jsonl", &older);
     assert_eq!(
         origin.overlay(SessionCmd::OverlayExpand, |a| a.mode = Some("on".to_owned())),
-        failure("remote page: expand it on the Mac that shows it")
+        failure("remote page: expand it on the machine that shows it")
     );
     assert!(origin.presenter.last("page.command").is_none());
     begin(&mut origin, SessionCmd::OverlayWrap, |a| a.mode = Some("on".to_owned()));

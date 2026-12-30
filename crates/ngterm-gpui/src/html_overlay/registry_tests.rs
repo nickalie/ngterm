@@ -1167,7 +1167,7 @@ fn the_core_link_answers_requests_after_the_origin_has_gone() {
             SchemeToken::from_raw(21),
             SchemeResponse::Error {
                 kind: SchemeError::Failed,
-                message: "the page's file is on another Mac".to_owned(),
+                message: "the page's file is on another machine".to_owned(),
             }
         )]
     );

@@ -72,14 +72,14 @@ pub fn version_refusal(host: &str, versions: Option<&CatalogVersions>, app: Opti
     };
     if !(1..=frames::VERSION).contains(&versions.catalog) {
         return Some(format!(
-            "{host} speaks catalog {}, this Mac speaks catalog {}",
+            "{host} speaks catalog {}, this machine speaks catalog {}",
             versions.catalog,
             frames::VERSION
         ));
     }
     if versions.protocol < 1 {
         return Some(format!(
-            "{host} speaks presentation {}, this Mac speaks presentation {}",
+            "{host} speaks presentation {}, this machine speaks presentation {}",
             versions.protocol,
             crate::remote::frames::VERSION
         ));

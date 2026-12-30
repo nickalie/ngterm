@@ -44,7 +44,7 @@ const REMOTE_LOOPBACK: &str = "a loopback page cannot be a companion of a remote
 /// A headless origin's refusal of a loopback page row (upstream's `OverlayHtmlError.serverLoopbackRow`): a page row
 /// has no forward path, so it would load on the viewing machine, whose loopback is not this machine's.
 pub(crate) const SERVER_LOOPBACK_ROW: &str =
-    "a page on ngterm-headless's loopback cannot be a page session: no Mac would reach it";
+    "a page on ngterm-headless's loopback cannot be a page session: no other machine would reach it";
 /// The page refusals of a build or host without web views, after the command's name.
 const PAGES_UNAVAILABLE: &str = "html overlays are not available in this build";
 const PAGES_UNAVAILABLE_HERE: &str = "html overlays are not available here";

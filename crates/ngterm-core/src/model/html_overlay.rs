@@ -94,7 +94,7 @@ impl TextSearchFailure {
         match self {
             Self::Page(failure) => failure.message(),
             Self::NotText => "no text page",
-            Self::Remote => "remote page: search it on the Mac that shows it",
+            Self::Remote => "remote page: search it on the machine that shows it",
             Self::NotLoaded => "page not loaded",
             Self::NoQuery => "no search query: set one first",
         }
@@ -125,7 +125,7 @@ impl TextChangesFailure {
         match self {
             Self::Page(failure) => failure.message().to_owned(),
             Self::NotDiff => "no diff page".to_owned(),
-            Self::Remote => "remote page: step it on the Mac that shows it".to_owned(),
+            Self::Remote => "remote page: step it on the machine that shows it".to_owned(),
             Self::NotLoaded => "page not loaded".to_owned(),
             Self::NoChanges => "no changes".to_owned(),
             Self::NoFile(target) => format!("no file {target}"),
@@ -150,7 +150,7 @@ impl TextWrapFailure {
         match self {
             Self::Page(failure) => failure.message(),
             Self::NotText => "no text page",
-            Self::Remote => "remote page: wrap it on the Mac that shows it",
+            Self::Remote => "remote page: wrap it on the machine that shows it",
         }
     }
 }
@@ -175,7 +175,7 @@ impl TextExpandFailure {
             Self::Page(failure) => failure.message(),
             Self::NotJsonLines => "no JSON Lines page",
             Self::Log => "log page: expand works on a static page",
-            Self::Remote => "remote page: expand it on the Mac that shows it",
+            Self::Remote => "remote page: expand it on the machine that shows it",
         }
     }
 }
