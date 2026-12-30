@@ -111,8 +111,8 @@ impl TryFrom<&PaneColors> for ThemeColors {
     }
 }
 
-/// The appearance the app shows, which a pane's terminal answers a program's color scheme query (`CSI ? 996 n`) with
-/// and reports to a program that asked for reports (mode 2031).
+/// The side, light or dark, of the colors a view gives a pane ([`Pane::set_colors`]): its terminal answers a program's
+/// color scheme query (`CSI ? 996 n`) with it and reports it to a program that asked for reports (mode 2031).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum PaneColorScheme {
     Light,
@@ -659,7 +659,8 @@ impl Pane {
     /// The cursor the terminal starts from and a reset restores, kept for every later attach, as [`crate::HostLook`]
     /// gives it: `style` is a ghostty `cursor-style` name. A `style` of `None`, or one not known, is a block, and a
     /// `blink` of `None` blinks, as in ghostty. A cursor a program set (DECSCUSR) stays as it set it. A blink a program set alone (DEC mode
-    /// 12) stays until this cursor changes, as in ghostty.
+    /// 12) stays until this cursor changes, as in ghostty; one it turned off alone also ends at the next attach, as the
+    /// machine cannot tell it from its own steady default.
     ///
     /// # Errors
     ///
