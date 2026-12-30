@@ -47,7 +47,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::{
     App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement,
-    Pixels, Render, Rgba, ScrollHandle, Size, Subscription, WeakEntity, Window, px, size,
+    Pixels, Render, Rgba, Size, Subscription, WeakEntity, Window, px, size,
 };
 use ngterm_core::Core;
 use ngterm_core::keymap::KeymapDiagnostic;
@@ -57,6 +57,7 @@ use ngterm_core::phones::{PairingSshd, PhoneDesk};
 use ngterm_core::settings_model::{PairingSshdChange, SettingsChange};
 
 pub use self::form::{Action, Control, Item, Picker, Run, Section, SliderKey};
+use crate::modal::focus::Panel;
 use crate::state::{self, AppState, Poster};
 
 /// The popup's size (upstream's Settings window, `.frame(width: 540, height: 710)` since #865).
@@ -387,7 +388,7 @@ pub const GLYPH_STATUSES: [AgentStatus; 3] = [AgentStatus::Active, AgentStatus::
 
 /// The popup's view: the tabs and the shown page over the last snapshot.
 pub struct SettingsView {
-    focus: FocusHandle,
+    panel: Panel,
     edits: Edits,
     snapshot: Snapshot,
     catalogs: Catalogs,
@@ -398,14 +399,12 @@ pub struct SettingsView {
     /// The paths and the diagnostics as text the user selects and copies (upstream's `.textSelection(.enabled)`), by
     /// their rows' ids.
     selectables: std::collections::HashMap<String, crate::selectable::Selectable>,
-    scroll: ScrollHandle,
-    /// The focus of each control that is no button, by element id.
+    /// The focus of the row of tabs, which the shown tab takes.
+    tab_row: FocusHandle,
+    /// The focus of each other control that is no button, by element id.
     stops: std::collections::HashMap<String, FocusHandle>,
     /// The keyboard moved the focus last, not the pointer: the control that has it shows its ring.
     keyboard: bool,
-    /// The control that had the keyboard last, and the stops of the Tab order when Tab last moved, round.
-    held: Option<FocusHandle>,
-    order: Vec<FocusHandle>,
     /// The control the keyboard moved to is to be brought into view at the next layout.
     reveal: Rc<Cell<bool>>,
     /// Whether Tab reaches every control now ([`keyboard::full_keyboard_access`]).
@@ -420,13 +419,8 @@ struct PhonesPart {
     port: Entity<InputState>,
     /// The field's last text, until the core holds it: an older one must not come back over newer typing.
     sent_port: Option<String>,
-    /// Holds the keyboard while the Add Phone dialog is up.
-    dialog: FocusHandle,
-    dialog_shown: bool,
-    /// What had the keyboard as the dialog opened, and gets it back.
-    before_dialog: Option<FocusHandle>,
-    /// The scroll position of the dialog's content.
-    dialog_scroll: ScrollHandle,
+    /// The Add Phone dialog while it is up.
+    dialog: Option<Panel>,
 }
 
 impl SettingsView {
@@ -481,7 +475,7 @@ impl SettingsView {
             .collect();
         let stops = Self::first_stops(&wells, phones.as_ref(), cx);
         Self {
-            focus: cx.focus_handle(),
+            panel: Panel::new(cx),
             edits,
             snapshot,
             catalogs,
@@ -489,11 +483,9 @@ impl SettingsView {
             sliders,
             wells,
             selectables: std::collections::HashMap::new(),
-            scroll: ScrollHandle::new(),
+            tab_row: cx.focus_handle().tab_stop(true),
             stops,
             keyboard: false,
-            held: None,
-            order: Vec::new(),
             reveal: Rc::default(),
             full_keyboard: keyboard::full_keyboard_access,
             phones,
@@ -501,18 +493,17 @@ impl SettingsView {
         }
     }
 
-    /// The focus of every tab, and of the controls that come with one of their own.
+    /// The focus of the controls that come with one of their own.
     fn first_stops(
         wells: &[(AgentStatus, Entity<ColorPickerState>)],
         phones: Option<&PhonesPart>,
-        cx: &mut App,
+        cx: &App,
     ) -> std::collections::HashMap<String, FocusHandle> {
-        let tabs = Tab::ALL.map(|tab| (keyboard::tab_id(tab), cx.focus_handle()));
         let wells = wells
             .iter()
             .map(|(status, state)| (agent_status::well_id(*status), state.focus_handle(cx)));
         let port = phones.map(|phones| (PORT_FIELD.to_owned(), phones.port.focus_handle(cx)));
-        tabs.into_iter().chain(wells).chain(port).collect()
+        wells.chain(port).collect()
     }
 
     fn phones_part(
@@ -548,23 +539,17 @@ impl SettingsView {
             state,
             port,
             sent_port: None,
-            dialog: cx.focus_handle(),
-            dialog_shown: false,
-            before_dialog: None,
-            dialog_scroll: ScrollHandle::new(),
+            dialog: None,
         }
     }
 
     /// Gives the keyboard to the Add Phone dialog as it opens, and back to the control that had it as it closes.
     fn focus_dialog(&mut self, shown: bool, window: &mut Window, cx: &mut App) {
-        let held = window.focused(cx).filter(|held| self.focus.contains(held, window));
         if let Some(phones) = &mut self.phones
-            && phones.dialog_shown != shown
+            && phones.dialog.is_some() != shown
         {
-            phones.dialog_shown = shown;
-            let before = std::mem::replace(&mut phones.before_dialog, held.filter(|_| shown));
-            let focus = before.unwrap_or_else(|| self.focus_handle(cx));
-            window.focus(&focus, cx);
+            phones.dialog = shown.then(|| Panel::new(cx));
+            window.focus(&self.focus_target(window), cx);
         }
     }
 
@@ -634,7 +619,7 @@ impl SettingsView {
     /// Whether the popup, or a control in it, holds `window`'s keyboard.
     #[must_use]
     pub fn holds_keyboard(&self, window: &Window, cx: &App) -> bool {
-        self.focus.contains_focused(window, cx)
+        self.panel.root.contains_focused(window, cx)
     }
 
     /// The snapshot the controls show.
@@ -720,7 +705,7 @@ impl SettingsView {
     pub fn select(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.tab = tab;
-            self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
+            self.panel.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
             if tab == Tab::Phones {
                 self.select_sshd(cx);
             }
@@ -771,8 +756,7 @@ impl EventEmitter<DismissEvent> for SettingsView {}
 
 impl Focusable for SettingsView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        let dialog = self.phones.as_ref().filter(|phones| phones.dialog_shown);
-        dialog.map_or(&self.focus, |phones| &phones.dialog).clone()
+        self.front().root.clone()
     }
 }
 

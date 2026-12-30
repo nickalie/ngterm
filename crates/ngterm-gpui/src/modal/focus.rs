@@ -1,6 +1,7 @@
 //! The keyboard's focus in a panel of controls (the Settings popup and its Add Phone dialog): Tab moves it between
-//! the panel's stops ([`advance`]), a ring shows the control that has it ([`FocusRing`]), and a panel that scrolls
-//! brings that control into view ([`reveal_canvas`], the ask dialog's too).
+//! the panel's stops ([`advance`]), a ring shows the control that has it ([`FocusRing`]), a panel that scrolls brings
+//! that control into view ([`reveal_canvas`], the ask dialog's too), and the control gets it back after something else
+//! had it ([`Panel`]).
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -49,6 +50,56 @@ pub fn advance(
     };
     window.focus(next.unwrap_or(start), cx);
     stops
+}
+
+/// A panel of controls while it is up, and which of them has the keyboard.
+pub struct Panel {
+    /// The panel itself, which has the keyboard while no control of it does.
+    pub root: FocusHandle,
+    pub scroll: ScrollHandle,
+    /// The control last drawn with the keyboard.
+    held: Option<FocusHandle>,
+    /// The stops of the Tab order when Tab last moved, round.
+    pub order: Vec<FocusHandle>,
+}
+
+impl Panel {
+    #[must_use]
+    pub fn new(cx: &App) -> Self {
+        Self {
+            root: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            held: None,
+            order: Vec::new(),
+        }
+    }
+
+    /// Keeps the control that has the keyboard, for each frame; whether it moved. An open menu only borrows it.
+    pub fn hold(&mut self, window: &Window, cx: &App) -> bool {
+        let held = window
+            .focused(cx)
+            .filter(|held| held.tab_stop && self.root.contains(held, window));
+        let moved = held.is_some() && held != self.held;
+        if moved {
+            self.held = held;
+        }
+        moved
+    }
+
+    /// What takes the keyboard when it comes back to the panel: the control that had it, the nearest one before it that
+    /// is still drawn when that one is gone, else the panel itself.
+    #[must_use]
+    pub fn focus_target(&self, window: &Window) -> FocusHandle {
+        let held = self.order.iter().position(|stop| Some(stop) == self.held.as_ref());
+        let (before, after) = self.order.split_at(held.unwrap_or(0));
+        let round = before.iter().rev().chain(after.iter().rev()).filter(|_| held.is_some());
+        let drawn = self
+            .held
+            .iter()
+            .chain(round)
+            .find(|stop| self.root.contains(stop, window));
+        drawn.unwrap_or(&self.root).clone()
+    }
 }
 
 /// The ring around the control that the keyboard moved to; a panel draws none after a press of the pointer.

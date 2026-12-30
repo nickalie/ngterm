@@ -18,7 +18,7 @@
 //! Shift+Tab, Left and Up back, Return answers with the highlighted button, a button's hotkey letter answers with it,
 //! Escape dismisses (`escaped`); a key with Ctrl, Alt or Super goes on to the window's key monitor. A choice list's Up
 //! and Down move its cursor instead and Space picks or flips the cursor's row. Content taller than its anchor scrolls,
-//! and the highlighted button is kept in view ([`crate::modal::focus::reveal_offset`]); around a form the title and buttons stay put while
+//! and the highlighted button is kept in view ([`reveal_canvas`]); around a form the title and buttons stay put while
 //! the form's region scrolls, unless even they do not fit, when the whole panel scrolls. Answers go to the core as
 //! main-loop tasks, a button answering with the owner's draft ([`ngterm_core::model::AskDraft`], which the dialog
 //! mirrors and edits through the core, so hiding and remounting keeps it); a stale id is ignored there. Element ids are
