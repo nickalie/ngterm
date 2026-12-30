@@ -107,7 +107,7 @@ use super::recovery::Recovery;
 use super::replies::{
     Answer, DELEGATION_WAIT, Facts, KITTY_STORAGE_LIMIT, KITTY_WAIT, Outlet, PARK_LOW, Replies, ServerEffects,
 };
-use super::snapshot::{self, Kind, SnapshotError, UNCHOSEN_CURSOR};
+use super::snapshot::{self, CURSOR_BLINKING, Kind, SnapshotError, UNCHOSEN_CURSOR};
 use crate::protocol::{DelegatedReply, ExitStatus, GridSize, LeadRole, Managed, ReplyMetadata, SessionSpec};
 
 /// The variable naming a session in its program's environment.
@@ -326,8 +326,6 @@ struct Core {
 /// A pane's state under its lock.
 pub(super) struct State {
     pub(super) terminal: vt::Terminal,
-    /// The cursor `terminal` has where no program chose one ([`UNCHOSEN_CURSOR`]).
-    unchosen_cursor: vt::CursorStyle,
     pub(super) clients: Clients,
     /// Which client owns the session's size.
     pub(super) lead: Lead,
@@ -1541,7 +1539,6 @@ fn new_core(config: &PaneConfig, size: GridSize, term: Option<&str>) -> io::Resu
     let terminal = server_terminal(size, config.continuation_limit, &outlet, replies.facts(), term)?;
     let parts = Parts {
         terminal,
-        unchosen_cursor: UNCHOSEN_CURSOR,
         clients,
         lead,
         replies,
@@ -1558,7 +1555,6 @@ fn new_core(config: &PaneConfig, size: GridSize, term: Option<&str>) -> io::Resu
 /// What a pane's state starts from: a new session's, or one an update handoff brought over.
 struct Parts {
     terminal: vt::Terminal,
-    unchosen_cursor: vt::CursorStyle,
     clients: Clients,
     lead: Lead,
     replies: Replies,
@@ -1573,7 +1569,6 @@ fn assemble(parts: Parts, timer: Arc<Condvar>, outlet: Arc<Outlet>) -> Arc<Core>
     Arc::new(Core {
         state: Mutex::new(State {
             terminal: parts.terminal,
-            unchosen_cursor: parts.unchosen_cursor,
             clients: parts.clients,
             lead: parts.lead,
             replies: parts.replies,
@@ -1607,7 +1602,7 @@ fn capture(state: &mut State, kind: Kind) -> Result<Vec<u8>, SnapshotError> {
     if state.offset == 0 {
         return Ok(Vec::new());
     }
-    snapshot::capture(&mut state.terminal, kind, state.unchosen_cursor)
+    snapshot::capture(&mut state.terminal, kind)
 }
 
 /// Queue the session's last snapshot ([`Kind::Last`]) for each client whose queue overflowed and that was not resynced
@@ -1656,7 +1651,7 @@ fn prune_on_drop(core: &Arc<Core>, subscription: &mut Subscription) {
 /// The server's terminal for a session of `size`: its replies into `outlet` ([`ServerEffects`]), answering with
 /// `facts` and as the terminfo entry `term` (the program's `TERM`, XTGETTCAP's `TN`); Kitty images placed but not
 /// loaded from files, temporary files or shared memory, in at most [`KITTY_STORAGE_LIMIT`]; the continuation its
-/// snapshots need tracked up to `continuation_limit` bytes; its default cursor [`UNCHOSEN_CURSOR`].
+/// snapshots need tracked up to `continuation_limit` bytes; [`UNCHOSEN_CURSOR`] where no program chose a cursor.
 fn server_terminal(
     size: GridSize,
     continuation_limit: usize,
@@ -1666,7 +1661,6 @@ fn server_terminal(
 ) -> io::Result<vt::Terminal> {
     let mut terminal = vt::Terminal::new(size.cols, size.rows).map_err(vt_error)?;
     terminal.set_continuation_limit(continuation_limit).map_err(vt_error)?;
-    terminal.set_default_cursor(UNCHOSEN_CURSOR, false).map_err(vt_error)?;
     configure(&mut terminal, size, outlet, facts, term)?;
     Ok(terminal)
 }
@@ -1684,6 +1678,10 @@ fn configure(
         .set_kitty_image_storage_limit(KITTY_STORAGE_LIMIT)
         .map_err(vt_error)?;
     terminal.set_kitty_image_media(false, None, false).map_err(vt_error)?;
+    let blinking = terminal.mode(CURSOR_BLINKING);
+    terminal.set_default_cursor(UNCHOSEN_CURSOR, false).map_err(vt_error)?;
+    // a new default takes back a blink that a program set alone
+    terminal.set_mode(CURSOR_BLINKING, blinking).map_err(vt_error)?;
     if let Err(err) = terminal.set_terminfo_name(term.filter(|term| !term.is_empty())) {
         tracing::debug!(%err, ?term, "the session's TERM is no terminfo name; XTGETTCAP TN goes unanswered");
     }
