@@ -447,6 +447,8 @@
   <string name="settings_font_jetbrains_note">The face desktop ngterm and Ghostty draw with</string>
   <string name="settings_font_system">Device monospace</string>
   <string name="settings_font_system_note">Your device\'s own fixed-width font</string>
+  <string name="settings_host_look">Use the machine\'s colors and cursor</string>
+  <string name="settings_host_look_note">A session looks as it does on its machine. If the machine sends no colors, the terminal uses the colors you choose here.</string>
   <string name="settings_palette">Colors</string>
   <string name="settings_palette_theme">Match the theme</string>
   <string name="settings_palette_theme_note">Copper when dark, Drafting when light</string>

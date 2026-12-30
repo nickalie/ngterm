@@ -2,6 +2,7 @@ package com.nickalie.ngterm.android.data
 
 import com.nickalie.ngterm.core.ffi.ClipboardPart
 import com.nickalie.ngterm.core.ffi.ClipboardWriteStatus
+import com.nickalie.ngterm.core.ffi.HostLook
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.PaneEnd
@@ -80,10 +81,17 @@ data class LiveSession(
     val contextSaid: Boolean = false,
     /** The progress that each pane's program shows, by pane id. */
     val progresses: Map<String, RemoteProgress> = emptyMap(),
+    /** The colors and the cursor of the session's machine; `null` when it sends none, or the setting is off. */
+    val look: HostLook? = null,
 ) {
     /** The session's one progress for a list's row: its first pane's that shows any, in its layout's order. */
     val progress: RemoteProgress?
         get() = layout?.panes?.firstNotNullOfOrNull(progresses::get) ?: progresses.values.firstOrNull()
+}
+
+private fun LiveSession.withAgent(event: MobileEvent.PaneAgent): LiveSession {
+    val agent = event.agent?.let { PaneAgent(it, event.conversationId) }
+    return copy(agents = if (agent == null) agents - event.paneId else agents + (event.paneId to agent))
 }
 
 /** Where a shown pane's new frames go: its view's state (`TerminalState`). Called on the core's thread. */
@@ -105,7 +113,7 @@ fun interface ClipboardWriter {
 
 /**
  * What the core tells the app about the attached sessions and their shown panes, kept per session in [sessions]: the
- * stream's state, status, context, layout and HUD, each pane's role, cover, end and title, the agents the panes
+ * stream's state, status, context, layout, HUD and look, each pane's role, cover, end and title, the agents the panes
  * run and the progress their programs show. A shown pane's frames
  * go to the [PaneFrames] [route]d to it, and a program's clipboard write goes to [clipboard] (in [scope]), whose status
  * the program learns once the clipboard took it or refused it (the core answers writes to the selection or primary
@@ -174,16 +182,9 @@ class LiveSessions(
                 session(event.machineId, event.sessionId) { copy(status = event.status, statusSaid = true) }
             }
 
-            is MobileEvent.SessionContext -> {
-                session(event.machineId, event.sessionId) { copy(context = event.context, contextSaid = true) }
-            }
-
-            is MobileEvent.SessionLayout -> {
-                session(event.machineId, event.sessionId) { copy(layout = event.layout) }
-            }
-
-            is MobileEvent.Hud -> {
-                session(event.machineId, event.sessionId) { copy(hud = event.hud) }
+            is MobileEvent.SessionContext, is MobileEvent.SessionLayout, is MobileEvent.Hud, is MobileEvent.SessionLook,
+            -> {
+                shownEvent(event)
             }
 
             is MobileEvent.PaneDirty, is MobileEvent.PaneAttached, is MobileEvent.PaneTitle, is MobileEvent.PaneLead,
@@ -208,7 +209,30 @@ class LiveSessions(
             }
 
             is MobileEvent.PaneAgent -> {
-                agent(event)
+                session(event.machineId, event.sessionId) { withAgent(event) }
+            }
+
+            else -> {}
+        }
+    }
+
+    // what the session's view shows around its panes, and what the panes are drawn in
+    private fun shownEvent(event: MobileEvent) {
+        when (event) {
+            is MobileEvent.SessionContext -> {
+                session(event.machineId, event.sessionId) { copy(context = event.context, contextSaid = true) }
+            }
+
+            is MobileEvent.SessionLayout -> {
+                session(event.machineId, event.sessionId) { copy(layout = event.layout) }
+            }
+
+            is MobileEvent.Hud -> {
+                session(event.machineId, event.sessionId) { copy(hud = event.hud) }
+            }
+
+            is MobileEvent.SessionLook -> {
+                session(event.machineId, event.sessionId) { copy(look = event.look) }
             }
 
             else -> {}
@@ -238,13 +262,6 @@ class LiveSessions(
     private fun attached(pane: PaneRef) {
         pane(pane) { copy(end = null) }
         frames[pane]?.attached()
-    }
-
-    private fun agent(event: MobileEvent.PaneAgent) {
-        val agent = event.agent?.let { PaneAgent(it, event.conversationId) }
-        session(event.machineId, event.sessionId) {
-            copy(agents = if (agent == null) agents - event.paneId else agents + (event.paneId to agent))
-        }
     }
 
     private fun clipboardWrite(event: MobileEvent.ClipboardWrite) {

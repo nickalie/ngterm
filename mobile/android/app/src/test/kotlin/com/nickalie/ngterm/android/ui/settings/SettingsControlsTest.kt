@@ -80,6 +80,18 @@ class SettingsControlsTest {
     }
 
     @Test
+    fun theMachinesColorsAndCursorAreOnAtFirstAndTheSwitchIsStored() {
+        val name = "Use the machine's colors and cursor"
+        compose
+            .onNodeWithText(name)
+            .performScrollTo()
+            .assertIsOn()
+            .performClick()
+        compose.waitUntil(10_000) { !stored().hostLook }
+        compose.onNodeWithText(name).assertIsOff()
+    }
+
+    @Test
     fun theConnectionTimeoutStartsAtTenAndTheSliderStoresItsSeconds() {
         val slider = compose.onNodeWithContentDescription("Connection timeout").performScrollTo()
         compose.onNodeWithText("10 s").assertExists()

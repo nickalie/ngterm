@@ -29,6 +29,8 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.withKeysDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.nickalie.ngterm.android.DarkHostLook
+import com.nickalie.ngterm.android.LightHostLook
 import com.nickalie.ngterm.android.data.key
 import com.nickalie.ngterm.android.data.part
 import com.nickalie.ngterm.android.ui.NavLayout
@@ -84,6 +86,29 @@ class SessionViewTest : SessionViewFixture() {
         layout.value = NavLayout.Bar
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Pane 2 of 2").assertIsSelected()
+    }
+
+    @Test
+    fun aSessionsPanesFollowTheLookOfItsOwnMachineAndTheAppsWithoutOne() {
+        openSession()
+        waitFor { panes["P1"]?.colors?.isNotEmpty() == true }
+        val pane = panes.getValue("P1")
+        val own = pane.colors.last()
+        val ground = {
+            compose.waitForIdle()
+            pane.colors.last().background
+        }
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", LightHostLook))
+        waitFor { ground() == LightHostLook.background }
+        // a session of another machine has a look of its own
+        test.core.emit(MobileEvent.SessionLook("m2", "s1", DarkHostLook))
+        assertEquals(LightHostLook.background, ground())
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", DarkHostLook))
+        waitFor { ground() == DarkHostLook.background }
+        // the machine stops sharing it, or the setting goes off
+        test.core.emit(MobileEvent.SessionLook("m1", "s1", null))
+        waitFor { ground() == own.background }
+        assertEquals(own, pane.colors.last())
     }
 
     @Test

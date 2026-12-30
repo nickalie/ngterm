@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -45,6 +46,7 @@ import com.nickalie.ngterm.android.data.FontChoice
 import com.nickalie.ngterm.android.data.PaneFrames
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.android.ui.theme.TerminalPalette
+import com.nickalie.ngterm.android.ui.theme.dark
 import com.nickalie.ngterm.core.ffi.CellPoint
 import com.nickalie.ngterm.core.ffi.PaneColorScheme
 import com.nickalie.ngterm.core.ffi.PaneColors
@@ -200,12 +202,13 @@ class TerminalState(
             null
         }
 
-    /** Gives the pane [palette] as the colors its terminal starts from. */
+    /** Gives the pane [palette] as the colors and the cursor its terminal starts from. */
     internal fun colors(palette: TerminalPalette) {
         try {
             pane.setColors(palette.toPaneColors())
+            pane.setCursor(palette.host?.style, palette.host?.blink)
         } catch (_: PaneInputException) {
-            // the terminal keeps the colors it has
+            // the terminal keeps the look it has
         }
     }
 
@@ -233,7 +236,9 @@ fun rememberTerminalState(pane: PaneInterface): TerminalState = remember(pane) {
  * [focusRequester] lets its host give it the focus (the session view, as the focused pane moves). With [readAloud]
  * TalkBack reads its screen's text; [onSwipe] takes a finger's sideways swipe (next pane: leftward), which otherwise
  * scrolls like any drag. A tap on a session link (`ngterm://session/<id>`) of a session its machine lists goes to
- * [onSessionLink] in place of the tap's own work. [dark] is the appearance its terminal reports to programs that ask.
+ * [onSessionLink] in place of the tap's own work. [dark] is the appearance its terminal reports to programs that ask:
+ * the app's, or the side of a machine's palette. The cursor of a machine's palette blinks while [takesInput] says that
+ * typing goes here; with the app's own palette it never does.
  */
 @Composable
 fun TerminalView(
@@ -246,7 +251,8 @@ fun TerminalView(
     readAloud: Boolean = false,
     onSwipe: ((forward: Boolean) -> Unit)? = null,
     onSessionLink: ((RemoteSession) -> Unit)? = null,
-    dark: Boolean = NgtermTheme.dark,
+    dark: Boolean = if (palette.host != null) palette.dark else NgtermTheme.dark,
+    takesInput: Boolean = focused,
 ) {
     val density = LocalDensity.current
     val font = rememberTerminalFont(state.textSize, state.face)
@@ -271,7 +277,9 @@ fun TerminalView(
     LaunchedEffect(state, viewSize, font) { gridFor(viewSize, font)?.let(state::resize) }
     val description = stringResource(R.string.terminal_description)
     val spoken = if (readAloud) rememberSpokenText(state) else null
-    val look = TerminalLook(palette.selectionBackground.toArgb(), focused)
+    val blinks = palette.host != null && focused && takesInput && LocalWindowInfo.current.isWindowFocused
+    val cursorOn by rememberCursorOn(state, blinks)
+    val selected = palette.selectionBackground.toArgb()
     val knob = with(density) { KnobRadius.toPx() }
     // the gestures' coroutine outlives a pinch (a pinch is one of its gestures): it reads the handles' geometry here
     val handleFont by rememberUpdatedState(font)
@@ -286,9 +294,10 @@ fun TerminalView(
                 .focusable()
                 .clipToBounds()
                 .drawBehind {
-                    // read here, so a new frame draws again without composing again
+                    // read here, so a new frame or a blink draws again without composing again
                     state.drawn
                     drawRect(palette.background)
+                    val look = TerminalLook(selected, focused, cursorOn)
                     painter.draw(drawContext.canvas.nativeCanvas, state.screen, size, look)
                 }.terminalGestures(
                     input = input,
@@ -407,11 +416,14 @@ private fun terminalTypefaces(
     )
 }
 
-/** The palette as the pane's colors: the ground, the text, the cursor and the 16 ANSI colors. */
+/**
+ * The palette as the pane's colors: the ground, the text, the cursor (none for a machine's that follows its text) and
+ * the 16 ANSI colors.
+ */
 fun TerminalPalette.toPaneColors(): PaneColors =
     PaneColors(
         foreground = foreground.toArgb().toUInt(),
         background = background.toArgb().toUInt(),
-        cursor = cursor.toArgb().toUInt(),
+        cursor = (if (host != null) host.color else cursor)?.toArgb()?.toUInt(),
         palette = ansi.map { it.toArgb().toUInt() },
     )

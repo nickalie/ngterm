@@ -5,10 +5,11 @@ import android.graphics.Paint
 import androidx.compose.ui.geometry.Size
 import androidx.core.graphics.withClip
 
-/** How the view wants the screen drawn: the palette's selection color, and whether it has focus. */
+/** How the view wants the screen drawn: the palette's selection color, whether it has focus, and its cursor or not. */
 class TerminalLook(
     val selectionColor: Int,
     val focused: Boolean,
+    val cursorOn: Boolean = true,
 )
 
 /** A run's colors as drawn: defaults resolved, swapped for inverse, the text faded for faint. */
@@ -54,7 +55,7 @@ class TerminalPainter(
                 if (!run.has(TerminalRun.ATTR_INVISIBLE)) decorations.lines(canvas, row.index, run, colors(run, header))
             }
         }
-        cursor(canvas, screen, header, look.focused)
+        if (look.cursorOn) cursor(canvas, screen, header, look.focused)
     }
 
     private fun backgrounds(

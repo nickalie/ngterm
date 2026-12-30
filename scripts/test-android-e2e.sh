@@ -29,6 +29,10 @@
 # from its desk (scripts/lib/pairing_desk.py), and its keys file is the instance's too, so an agent's question is held
 # for the phone that paired.
 #
+# The instance has no window, so it has no look to send. `e2e-look light|dark|none` in a session's shell gives it one
+# (HostLookE2eTest): the logins' `ngtermctl live present` goes through scripts/lib/look_relay.py, which adds the look to
+# the frames of the real one. Until a test names one there is none.
+#
 # On exit it stops the instance and the two sshds by the pids they recorded, ends the stand-in agterms' processes (those with
 # their private homes), ends every session of the private namespace through that namespace's own session server and
 # removes the namespace's directory, and drops the port reverses. The scratch directory is removed after a pass and
@@ -312,6 +316,19 @@ printf '#!/bin/sh\nexec %q -I %q --standalone "$@"\n' "$(command -v python3)" \
   "$NATIVE_ROOT/crates/ngterm-mobile/tests/support/fake_agent.py" >"$WORK/bin/e2e-claude"
 chmod 755 "$WORK/bin/e2e-claude"
 
+# the machine's look, which a session's shell names, and the ngtermctl of the logins, which sends it
+mkdir -p "$WORK/login-bin"
+printf '#!/bin/sh\nprintf %%s "$1" >%q.new && mv %q.new %q\n' "$WORK/look" "$WORK/look" "$WORK/look" \
+  >"$WORK/bin/e2e-look"
+cat >"$WORK/login-bin/ngtermctl" <<EOF
+#!/bin/sh
+if [ "\$1 \$2" = "live present" ]; then
+  exec '$(command -v python3)' -I '$NATIVE_ROOT/scripts/lib/look_relay.py' '$WORK/look' '$WORK/stage/bin/ngtermctl' "\$@"
+fi
+exec '$WORK/stage/bin/ngtermctl' "\$@"
+EOF
+chmod 755 "$WORK/bin/e2e-look" "$WORK/login-bin/ngtermctl"
+
 # the instance's live namespace: /tmp/ngterm-live-<FNV-1a 64 of the resolved state dir> (ngterm_core::live)
 python3 -I - "$WORK/s" >"$WORK/live-dir" <<'EOF'
 import os, sys
@@ -336,7 +353,7 @@ cat >"$WORK/force-command.sh" <<EOF
 #!/bin/sh
 export NGTERM_STATE_DIR='$WORK/s'
 export HOME='$WORK/home'
-export PATH='$WORK/bin:$WORK/stage/bin:/usr/bin:/bin'
+export PATH='$WORK/login-bin:$WORK/bin:$WORK/stage/bin:/usr/bin:/bin'
 exec /bin/sh -c "\$SSH_ORIGINAL_COMMAND"
 EOF
 chmod 755 "$WORK/force-command.sh"
