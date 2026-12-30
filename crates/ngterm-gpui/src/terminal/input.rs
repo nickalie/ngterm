@@ -483,8 +483,46 @@ impl KeyStroke {
             composing: self.composing,
             text: &self.text,
             unshifted: self.unshifted,
+            identity: Some(self.identity),
             win32: self.win32,
         }
+    }
+
+    /// The release of `held`, a key that the program holds down. It has only what the encoder and the binds read.
+    #[must_use]
+    pub fn release_of(held: &ngterm_term::HeldKey) -> Self {
+        let input = held.input();
+        Self {
+            action: input.action,
+            key: input.key,
+            mods: input.mods,
+            consumed: input.consumed,
+            composing: input.composing,
+            text: input.text.to_owned(),
+            unshifted: input.unshifted,
+            command: None,
+            sides: input.sides,
+            without_option: None,
+            keycode: 0,
+            ascii_layout: true,
+            identity: input.identity.unwrap_or_default(),
+            option_as_alt: input.macos_option_as_alt,
+            posted_text: false,
+            win32: input.win32,
+        }
+        .released()
+    }
+
+    /// The release of this key.
+    #[must_use]
+    pub fn released(mut self) -> Self {
+        self.action = KeyAction::Release;
+        self.composing = false;
+        if let Some(key) = self.win32.as_mut().filter(|_| self.mods.contains(Mods::ALT)) {
+            // Windows gives the release of a key no character while Alt is held
+            key.character = Some(0);
+        }
+        self
     }
 
     /// Apply terminal Option-as-Alt after the application keymap has had its own layout-aware chord; an unset `mode`
@@ -538,20 +576,12 @@ impl KeyStroke {
     /// GPUI's key event with what the platform said about it; `release` for a key-up.
     #[must_use]
     pub fn new(keystroke: &Keystroke, source: &Source, release: bool) -> Self {
-        let mut stroke = match source {
+        let stroke = match source {
             Source::Native(native) => from_native(keystroke, native),
             Source::Text => from_text(keystroke),
             Source::Keystroke => from_keystroke(keystroke),
         };
-        if release {
-            stroke.action = KeyAction::Release;
-            stroke.composing = false;
-            if let Some(key) = stroke.win32.as_mut().filter(|_| stroke.mods.contains(Mods::ALT)) {
-                // Windows gives the release of a key no character while Alt is held
-                key.character = Some(0);
-            }
-        }
-        stroke
+        if release { stroke.released() } else { stroke }
     }
 }
 

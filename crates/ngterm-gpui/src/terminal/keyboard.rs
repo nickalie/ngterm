@@ -10,8 +10,10 @@
 //!   unperformed, as libghostty's apprt callbacks left them in the GTK build.
 //! - Releases come through the view's key-up listener: the binds consume the release of a press they consumed, the
 //!   encoder reports the rest only under the Kitty protocol's event reporting and win32-input-mode. A key that is down
-//!   when the view loses the keyboard, or goes with its window, is released for the program then ([`SentKeys`]), as its
-//!   real release can go elsewhere.
+//!   when the view loses the keyboard, or goes with its window, is released for the program then
+//!   ([`TerminalView::release_keys`]), as its real release can go elsewhere. The pane keeps the one record of the keys
+//!   that the program saw go down ([`Pane::held_keys`]). A key that the program holds by a win32-input-mode record goes
+//!   up for it in each case, whatever the binds, a held question and read-only mode say.
 //! - The input method: the owner view is GPUI's input handler while focused. A composition is the terminal's preedit
 //!   (drawn at the cursor, never sent); a commit is typed, never pasted: one press of a key with no position that
 //!   carries the text ([`Pane::type_text`]), as upstream's `insertText` and Ghostty's committed text do. Windows
@@ -21,7 +23,6 @@
 //! - Focus reports (mode 1004): the view holds the keyboard and its window is active; sent on each change.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::{Rc, Weak};
 
@@ -162,27 +163,6 @@ pub(super) struct KeyState {
     subscriptions: Vec<Subscription>,
 }
 
-/// The keys that a terminal's program saw go down. They are the terminal's ([`Shared`]): the program outlives a view.
-#[derive(Default)]
-pub(super) struct SentKeys {
-    /// Each one whose release the program did not get, as its last press or repeat was.
-    down: Vec<KeyStroke>,
-    /// The keys released for the program when the view lost the keyboard ([`TerminalView::release_keys`]), until they
-    /// are sent again: their real release is not for it.
-    let_go: HashSet<u32>,
-}
-
-impl SentKeys {
-    /// The program got `stroke`, unless it has no input in the program's keyboard mode (`encoded`).
-    fn record(&mut self, stroke: KeyStroke, encoded: bool) {
-        self.down.retain(|down| down.identity != stroke.identity);
-        if stroke.action != KeyAction::Release && encoded {
-            self.let_go.remove(&stroke.identity);
-            self.down.push(stroke);
-        }
-    }
-}
-
 /// The binds' performer: actions on this terminal ([`TerminalSurface::perform`]), `all:` actions on every terminal,
 /// the sequence's held keys sent on `end_key_sequence`. An `all:` action of the keyboard itself (the key tables,
 /// `end_key_sequence`) goes to the other terminals' keyboards right away, so a chained action after it reaches each
@@ -285,17 +265,32 @@ fn send(shared: &Shared, pane: &Pane, keys: impl IntoIterator<Item = KeyStroke>)
         return;
     }
     for key in keys {
-        encode(shared, pane, key);
+        encode(shared, pane, &key);
     }
 }
 
-/// The only place where a key goes to the program.
-fn encode(shared: &Shared, pane: &Pane, key: KeyStroke) {
-    let encoded = pane.key(&key.input()).unwrap_or_else(|err| {
-        tracing::warn!(target: "ngterm::surface", %err, "a key did not reach the terminal");
-        false
-    });
-    shared.sent_keys.borrow_mut().record(key, encoded);
+/// The only place where a key of the keyboard goes to the program.
+fn encode(shared: &Shared, pane: &Pane, key: &KeyStroke) {
+    match pane.key(&key.input()) {
+        Ok(true) if key.action != KeyAction::Release => {
+            take_let_go(shared, key);
+        }
+        Ok(_) => {}
+        Err(err) => tracing::warn!(target: "ngterm::surface", %err, "a key did not reach the terminal"),
+    }
+}
+
+/// Whether the key of `stroke` went up for the program while it was down ([`Shared::let_go`]); from now on it did not.
+fn take_let_go(shared: &Shared, stroke: &KeyStroke) -> bool {
+    let position = stroke.input().position();
+    position.is_some_and(|position| shared.let_go.borrow_mut().remove(&position))
+}
+
+/// Whether the press or an autorepeat of the Windows key `stroke` waits in `queued`, and its release does not yet.
+fn waits(queued: &[KeyStroke], stroke: &KeyStroke) -> bool {
+    let position = stroke.input().position();
+    let last = queued.iter().rev().find(|key| key.input().position() == position);
+    stroke.win32.is_some() && last.is_some_and(|key| key.action != KeyAction::Release)
 }
 
 /// Ctrl+V on a remote pane, which pastes this machine's clipboard where no binding takes it (upstream's remote paste).
@@ -460,23 +455,28 @@ impl TerminalView {
 
     /// A key release no keymap took.
     fn release(&mut self, stroke: &KeyStroke, cx: &mut Context<Self>) {
-        let kept_back = self.keys.handed_back.take_if(|key| *key == stroke.identity).is_some()
-            | self.shared.sent_keys.borrow_mut().let_go.remove(&stroke.identity);
+        let let_go = take_let_go(&self.shared, stroke);
+        let handed_back = self.keys.handed_back.take_if(|key| *key == stroke.identity).is_some();
         let stroke = stroke.with_option_as_alt(self.shared.config().macos_option_as_alt);
-        self.send_release(&stroke, kept_back, cx);
+        self.send_release(&stroke, let_go || handed_back, cx);
     }
 
-    /// Hands the program the release `stroke`, unless a binding consumed its press. `kept_back`: only if the program
-    /// holds the key down by a record.
+    /// Hands the program the release `stroke`, unless a binding consumed its press. `kept_back`: only the release that
+    /// a win32-input-mode record of the key must have.
     fn send_release(&mut self, stroke: &KeyStroke, kept_back: bool, cx: &mut Context<Self>) {
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
             return;
         };
-        let same_key = |held: &KeyStroke| pane.records_same_key(&held.input(), &stroke.input());
         if pane.holds_key(&stroke.input()) {
             // whatever the binds remember and read-only mode drops; an autorepeat that waits would press the key again
-            self.keys.queued.retain(|held| !same_key(held));
-            encode(&self.shared, &pane, stroke.clone());
+            let position = stroke.input().position();
+            self.keys.queued.retain(|key| key.input().position() != position);
+            encode(&self.shared, &pane, stroke);
+            return;
+        }
+        if waits(&self.keys.queued, stroke) {
+            // the program gets both or none
+            self.keys.queued.push(stroke.clone());
             return;
         }
         if kept_back {
@@ -494,23 +494,33 @@ impl TerminalView {
             handed_back: None,
         };
         let result = keyboard.handle(&config.keybinds, &stroke.input().binds_event(), &mut performer);
-        if performer.queued.iter().any(same_key) {
-            // its press still waits, and the program gets both or none
-            performer.queued.push(stroke.clone());
-        } else if result.effect == KeyEffect::Encode {
+        if result.effect == KeyEffect::Encode {
             performer.encode();
         }
     }
 
     /// The view loses the keyboard, or goes with its window: the program gets the release of each key that it saw go
-    /// down (Ghostty's `Surface.focusCallback`).
+    /// down (Ghostty's `Surface.focusCallback`), and the release of a Windows key that waits in a half-typed sequence
+    /// waits behind its press.
     pub(crate) fn release_keys(&mut self, cx: &mut Context<Self>) {
-        let down = std::mem::take(&mut self.shared.sent_keys.borrow_mut().down);
-        for mut stroke in down {
-            stroke.action = KeyAction::Release;
-            self.send_release(&stroke, false, cx);
-            self.shared.sent_keys.borrow_mut().let_go.insert(stroke.identity);
+        let Some(pane) = self.shared.pane() else {
+            return;
+        };
+        for held in pane.held_keys() {
+            self.let_go(&KeyStroke::release_of(&held), cx);
         }
+        pane.forget_keys();
+        let queued = &self.keys.queued;
+        let waiting: Vec<_> = queued.iter().filter(|key| waits(queued, key)).cloned().collect();
+        for key in waiting {
+            self.let_go(&key.released(), cx);
+        }
+    }
+
+    /// The release of a key that is still down, whose real release is then not for the program.
+    fn let_go(&mut self, release: &KeyStroke, cx: &mut Context<Self>) {
+        self.send_release(release, false, cx);
+        self.shared.let_go.borrow_mut().extend(release.input().position());
     }
 
     /// What the owner view keeps up with each render: its focus subscriptions, the focus report, and GPUI's cursor
@@ -817,4 +827,4 @@ impl EntityInputHandler for TerminalView {
 
 #[cfg(test)]
 #[path = "keyboard_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -216,8 +216,6 @@ fn a_release_goes_only_for_a_key_that_the_program_holds() {
     assert!(!viewer.pane.holds_key(&a));
     assert_sent(&viewer.types(&[a]), &framed(b"\x1b[65;30;97;1;0;1_"));
     assert!(viewer.pane.holds_key(&a));
-    assert!(viewer.pane.records_same_key(&a, &release(a)));
-    assert!(!viewer.pane.records_same_key(&a, &press("key_b", Mods::empty(), "b")));
     assert_sent(&viewer.types(&[release(a)]), &framed(b"\x1b[65;30;97;0;0;1_"));
     assert!(!viewer.pane.holds_key(&a));
 }
