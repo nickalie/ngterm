@@ -175,13 +175,14 @@ impl Swap {
     }
 }
 
-/// `ngtermctl session lead [--pane P | --pane-id ID]`. The abstract and discussion are upstream's, `Mac` included.
+/// `ngtermctl session lead [--pane P | --pane-id ID]`. The abstract and discussion are upstream's, with
+/// `machine` for its `Mac`.
 #[derive(Debug, clap::Args)]
 #[command(
-    about = "Take the lead of a pane's terminal for this Mac.",
-    long_about = "A session attached from another Mac has one leading client per pane, whose window size the program \
-                  sees. A pane that does not lead is covered; this uncovers it, as a key press or click on the cover \
-                  does, and covers it on the other Mac. Read each pane's `lead` from `tree`."
+    about = "Take the lead of a pane's terminal for this machine.",
+    long_about = "A session attached from another machine has one leading client per pane, whose window size the \
+                  program sees. A pane that does not lead is covered; this uncovers it, as a key press or click on the \
+                  cover does, and covers it on the other machine. Read each pane's `lead` from `tree`."
 )]
 pub struct Lead {
     #[arg(

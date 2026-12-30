@@ -64,10 +64,10 @@ impl Clipboard {
 #[command(
     about = "Copy text to the clipboard of every terminal showing this pane.",
     long_about = "Run it inside a main or split pane started under Live sessions. The text goes out through the pane \
-                  itself, so it reaches the Mac you are looking at: for a session attached from another Mac that is \
-                  the Mac showing it, where pbcopy would fill the clipboard of the Mac it runs on. Every terminal \
-                  attached to the pane receives it, the origin included.\n\nThe text is the argument, or standard \
-                  input when there is none, copied byte for byte. Text that starts with a dash would be read as an \
+                  itself, so it reaches the machine you are looking at: for a session attached from another machine \
+                  that is the machine showing it, where pbcopy would fill the clipboard of the machine it runs on. \
+                  Every terminal attached to the pane receives it, the origin included.\n\nThe text is the argument, or \
+                  standard input when there is none, copied byte for byte. Text that starts with a dash would be read as an \
                   option: pipe it on standard input, or put -- before it. It needs no terminal, so an agent's shell \
                   tool can run it. Each receiving terminal applies its own clipboard-write setting, so one set to ask \
                   prompts and one set to deny drops the copy; exit status 0 does not confirm that the session or any \

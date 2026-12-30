@@ -317,17 +317,17 @@ fn environment_key_is(key: &std::ffi::OsStr, expected: &str) -> bool {
 #[derive(Debug, clap::Args)]
 #[command(
     name = "run-job",
-    about = "Run a remote overlay job this app handed to another Mac.",
-    long_about = "Run on this Mac by the ngterm on another Mac, over ssh, when it shows one of this app's overlays: it \
-                  claims the job, runs its program under that ssh terminal, and reports how it ended. It is not meant \
-                  to be run by hand. A job that cannot be claimed exits 1 having launched nothing, one whose program \
+    about = "Run a remote overlay job this app handed to another machine.",
+    long_about = "Run on this machine by the ngterm on another machine, over ssh, when it shows one of this app's \
+                  overlays: it claims the job, runs its program under that ssh terminal, and reports how it ended. It is not \
+                  meant to be run by hand. A job that cannot be claimed exits 1 having launched nothing, one whose program \
                   cannot be launched exits 127, and otherwise it exits with the program's status."
 )]
 pub struct RunJob {
-    #[arg(help = "The job id the other Mac was handed.")]
+    #[arg(help = "The job id the other machine was handed.")]
     job: String,
 
-    #[arg(long, help = "The offer token the other Mac was handed with the job.")]
+    #[arg(long, help = "The offer token the other machine was handed with the job.")]
     token: Option<String>,
 
     #[command(flatten)]

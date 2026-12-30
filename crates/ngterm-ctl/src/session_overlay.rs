@@ -141,7 +141,7 @@ pub struct Open {
     #[arg(
         long,
         help = "Show this http or https URL instead of running COMMAND; links to its own origin load in place. \
-                localhost means the Mac running ngterm."
+                localhost means the machine running ngterm."
     )]
     url: Option<String>,
 
@@ -669,7 +669,7 @@ impl RequestCommand for Open {
 
 /// `ngtermctl session overlay close`.
 #[derive(Debug, clap::Args)]
-#[command(about = "Close the overlay terminal (destroys it; for one shown on another Mac, requests its cancel).")]
+#[command(about = "Close the overlay terminal (destroys it; for one shown on another machine, requests its cancel).")]
 pub struct Close {
     #[arg(
         long,
@@ -866,13 +866,13 @@ visibility_command!(
 #[command(
     name = "page-serve",
     about = "Carry a handed-over page's channel between stdin/stdout and this app.",
-    long_about = "Run on this Mac by the ngterm on another Mac, over ssh, when it shows one of this app's pages: it \
-                  claims the page with its single-use token and then copies the channel both ways untouched, so the \
+    long_about = "Run on this machine by the ngterm on another machine, over ssh, when it shows one of this app's \
+                  pages: it claims the page with its single-use token and then copies the channel both ways untouched, so the \
                   page's files and bridge requests are served by this app. It is not meant to be run by hand. A \
                   refused token exits 1 with the reason on stderr."
 )]
 pub struct PageServe {
-    #[arg(help = "The token the other Mac was handed with the page.")]
+    #[arg(help = "The token the other machine was handed with the page.")]
     token: String,
 
     #[command(flatten)]
@@ -905,13 +905,13 @@ impl RequestCommand for PageServe {
     }
 }
 
-/// `ngtermctl session overlay page-attach`: one attachment of a page companion for another Mac
+/// `ngtermctl session overlay page-attach`: one attachment of a page companion for another machine
 /// (`agtermctlKit/OverlayPageAttach.swift`).
 #[derive(Debug, clap::Args)]
 #[command(
     name = "page-attach",
-    about = "Hand out one attachment of a page companion to another Mac.",
-    long_about = "Run on this Mac by the ngterm on another Mac, over ssh, when it shows one of this app's page \
+    about = "Hand out one attachment of a page companion to another machine.",
+    long_about = "Run on this machine by the ngterm on another machine, over ssh, when it shows one of this app's page \
                   companions: the reply carries the page and a single-use token its `page-serve` claims. It is not \
                   meant to be run by hand."
 )]
@@ -919,7 +919,7 @@ pub struct PageAttach {
     #[command(flatten)]
     target: TargetOptions,
 
-    #[arg(long, help = "Say that the asking Mac shows a page taking dropped files.")]
+    #[arg(long, help = "Say that the asking machine shows a page taking dropped files.")]
     accept_files: bool,
 
     #[command(flatten)]

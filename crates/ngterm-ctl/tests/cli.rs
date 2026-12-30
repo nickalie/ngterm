@@ -1579,8 +1579,9 @@ SUBCOMMANDS:
   reset                   Reset live sessions that are unsupervised or predate
                           the recorded live-session update, then reopen.
   tree                    List the sessions that can be attached to, here or on
-                          another Mac.
-  attach                  Attach to a session on another Mac, as a session here.
+                          another machine.
+  attach                  Attach to a session on another machine, as a session
+                          here.
   present                 Carry a presentation stream for one session between
                           stdin/stdout and this app.
 
@@ -1740,8 +1741,8 @@ SUBCOMMANDS:
                           placed right after it.
   close                   Close a session.
   undo                    Undo an undoable close while its grace lasts.
-  detach                  Hide a remote window's sessions on this Mac and leave
-                          them running on the server.
+  detach                  Hide a remote window's sessions on this machine and
+                          leave them running on the server.
   reattach                Show a detached session of a remote window again.
   select                  Select a session.
   go                      Navigate sessions:
@@ -1758,7 +1759,7 @@ SUBCOMMANDS:
   split                   Show, hide, or close a session split.
   swap                    Exchange a split session's two panes, including their
                           live roles and state.
-  lead                    Take the lead of a pane's terminal for this Mac.
+  lead                    Take the lead of a pane's terminal for this machine.
   scratch                 Show or hide a session scratch terminal
                           (on|off|toggle).
   focus                   Focus a split session's pane by position or role.
@@ -2187,7 +2188,7 @@ SUBCOMMANDS:
   rename                  Rename a workspace.
   delete                  Delete a workspace.
   detach                  Hide a remote window's workspace and its sessions on
-                          this Mac, leaving them running on the server.
+                          this machine, leaving them running on the server.
   reattach                Show a detached workspace of a remote window again.
   select                  Select a workspace.
   go                      Navigate workspaces: next|prev.
@@ -3018,12 +3019,12 @@ OPTIONS:
 ";
 
 const SESSION_LEAD_HELP: &str = "\
-OVERVIEW: Take the lead of a pane's terminal for this Mac.
+OVERVIEW: Take the lead of a pane's terminal for this machine.
 
-A session attached from another Mac has one leading client per pane, whose
+A session attached from another machine has one leading client per pane, whose
 window size the program sees. A pane that does not lead is covered; this
 uncovers it, as a key press or click on the cover does, and covers it on the
-other Mac. Read each pane's `lead` from `tree`.
+other machine. Read each pane's `lead` from `tree`.
 
 USAGE: ngtermctl session lead [--pane <pane>] [--pane-id <pane-id>] [--target <target>] [--socket <socket>] [--json] [--window <window>]
 
@@ -4419,7 +4420,7 @@ SUBCOMMANDS:
                           COMMAND exits), or showing a page with --html, --url,
                           --image, --markdown, --text or --pdf.
   close                   Close the overlay terminal (destroys it; for one
-                          shown on another Mac, requests its cancel).
+                          shown on another machine, requests its cancel).
   hide                    Hide the session's overlays without closing them.
   show                    Show the session's hidden overlays again.
   toggle                  Hide the session's overlays if any is shown,
@@ -4450,11 +4451,11 @@ SUBCOMMANDS:
   text                    Print the overlay's terminal buffer as plain text (a
                           TUI's drawn screen, wrapped as rendered).
   run-job                 Run a remote overlay job this app handed to another
-                          Mac.
+                          machine.
   page-serve              Carry a handed-over page's channel between
                           stdin/stdout and this app.
   page-attach             Hand out one attachment of a page companion to
-                          another Mac.
+                          another machine.
 
   See 'ngtermctl help session overlay <subcommand>' for detailed help.
 ";
@@ -4462,16 +4463,16 @@ SUBCOMMANDS:
 const OVERLAY_PAGE_SERVE_HELP: &str = "\
 OVERVIEW: Carry a handed-over page's channel between stdin/stdout and this app.
 
-Run on this Mac by the ngterm on another Mac, over ssh, when it shows one of
-this app's pages: it claims the page with its single-use token and then copies
-the channel both ways untouched, so the page's files and bridge requests are
-served by this app. It is not meant to be run by hand. A refused token exits 1
-with the reason on stderr.
+Run on this machine by the ngterm on another machine, over ssh, when it shows
+one of this app's pages: it claims the page with its single-use token and then
+copies the channel both ways untouched, so the page's files and bridge requests
+are served by this app. It is not meant to be run by hand. A refused token
+exits 1 with the reason on stderr.
 
 USAGE: ngtermctl session overlay page-serve <token> [--socket <socket>] [--json]
 
 ARGUMENTS:
-  <token>                 The token the other Mac was handed with the page.
+  <token>                 The token the other machine was handed with the page.
 
 OPTIONS:
   --socket <socket>       Override the control socket path.
@@ -4511,10 +4512,10 @@ OPTIONS:
 ";
 
 const OVERLAY_RUN_JOB_HELP: &str = "\
-OVERVIEW: Run a remote overlay job this app handed to another Mac.
+OVERVIEW: Run a remote overlay job this app handed to another machine.
 
-Run on this Mac by the ngterm on another Mac, over ssh, when it shows one of
-this app's overlays: it claims the job, runs its program under that ssh
+Run on this machine by the ngterm on another machine, over ssh, when it shows
+one of this app's overlays: it claims the job, runs its program under that ssh
 terminal, and reports how it ended. It is not meant to be run by hand. A job
 that cannot be claimed exits 1 having launched nothing, one whose program
 cannot be launched exits 127, and otherwise it exits with the program's status.
@@ -4522,10 +4523,11 @@ cannot be launched exits 127, and otherwise it exits with the program's status.
 USAGE: ngtermctl session overlay run-job <job> [--token <token>] [--socket <socket>] [--json]
 
 ARGUMENTS:
-  <job>                   The job id the other Mac was handed.
+  <job>                   The job id the other machine was handed.
 
 OPTIONS:
-  --token <token>         The offer token the other Mac was handed with the job.
+  --token <token>         The offer token the other machine was handed with the
+                          job.
   --socket <socket>       Override the control socket path.
   --json                  Print the raw JSON response.
   -h, --help              Show help information.
