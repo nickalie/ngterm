@@ -9,11 +9,12 @@ use ngterm_core::remote::frames::{Body, PresentationPage, PresentationPageSource
 use ngterm_core::remote::page_serve::PageServeFrame;
 use tokio::sync::oneshot;
 
-use super::PageAsk;
 use super::page_tests::{Origin, commands, page, page_id, paused, serve, served, url, wait_for};
 use super::presentation_tests::settle;
+use super::{Command, PageAsk};
 use crate::api::MobileEvent;
 use crate::pages::{PageCommand, PageError, PageFile, PageLoad, PageNavigation, PageReport, PageTarget, RemotePage};
+use crate::presentation::PhoneDevice;
 use crate::transport::ChannelPeer;
 use crate::transport::fake::Opened;
 
@@ -403,10 +404,21 @@ async fn a_page_that_is_gone_answers_each_call_and_does_nothing() {
     .await;
 }
 
-#[test]
-fn a_document_has_no_live_link_in_a_chromium_web_view() {
-    let html = b"<link rel=preconnect href=http://127.0.0.1:1><p>text".to_vec();
-    let made = |chromium| super::pages::document_page(chromium)(html.clone()).unwrap();
-    assert!(made(false).contains("<link "));
-    assert!(!made(true).contains("<link ") && made(true).contains("<p>text"));
+#[tokio::test]
+async fn a_document_on_an_android_phone_has_no_live_link() {
+    paused(async {
+        for (device, live) in [(PhoneDevice::Android, false), (PhoneDevice::Iphone, true)] {
+            let mut origin = Origin::start(true).await;
+            origin.actor.post(Command::SetDevice(device));
+            let path = "/srv/a.html".to_owned();
+            origin.open(page(1, PresentationPageSource::Document { path })).await;
+            let mut channel = origin.channel();
+            let file = b"<link rel=preconnect href=http://127.0.0.1:1><p>text";
+            serves(&mut channel.peer, "/srv/a.html", "text/html", file).await;
+            let html = document(&origin).await;
+            assert!(html.contains("<p>text"), "{html}");
+            assert_eq!(html.contains("<link "), live, "{device:?}: {html}");
+        }
+    })
+    .await;
 }

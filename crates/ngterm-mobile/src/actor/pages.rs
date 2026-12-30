@@ -40,7 +40,7 @@ use crate::pages::{
     RemotePage,
 };
 use crate::pairing;
-use crate::presentation::{ChannelLinks, LinkEvent, PageWord, Reporter};
+use crate::presentation::{ChannelLinks, LinkEvent, PageWord, PhoneDevice, Reporter};
 use crate::sessions::{self, RemoteSession};
 use crate::transport::{Connection, Transport, TransportError};
 
@@ -440,9 +440,10 @@ fn run<T: Transport>(state: &Rc<State<T>>, id: Uuid, effect: Effect) {
         }
         Effect::BuildDocument { load, path, content } => {
             let state = Rc::clone(state);
+            let document_page = document_page(state.presentations.borrow().device());
             tokio::task::spawn_local(async move {
                 let built = off_actor(&state, id, move |read| {
-                    renderer::build_replica_page(&path, content, document_page(cfg!(target_os = "android")), read)
+                    renderer::build_replica_page(&path, content, document_page, read)
                 })
                 .await;
                 with_page(&state, id, |page| page.built(load, built));
@@ -1091,13 +1092,12 @@ fn wait_for_forward<T: Transport>(
     });
 }
 
-/// What makes a file's bytes a page. Android's web view is a Chromium engine, whose link hints pass the page's policy
-/// and the app's own checks.
-pub(super) fn document_page(chromium: bool) -> fn(Vec<u8>) -> Option<String> {
-    if chromium {
-        document_page::chromium_page
-    } else {
-        document_page::page
+/// What makes a file's bytes a page on `device`. Android's web view is a Chromium engine, whose link hints pass the
+/// page's policy and the app's own checks.
+fn document_page(device: Option<PhoneDevice>) -> fn(Vec<u8>) -> Option<String> {
+    match device {
+        Some(PhoneDevice::Android) => document_page::chromium_page,
+        Some(PhoneDevice::Iphone) | None => document_page::page,
     }
 }
 
