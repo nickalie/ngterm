@@ -187,8 +187,9 @@ When a Mac runs both apps, you see the sessions of both, with agterm's marked. T
 relaunch.
 
 agterm lists only sessions started in its Live sessions mode. When it is in another mode, the session picker,
-`ngtermctl live tree` and the phone apps say so and tell you what to change on that Mac. A remote window opens on an
-agterm-server too: `ngtermctl window remote open agterm:HOST`.
+`ngtermctl live tree` and the phone apps say so and tell you what to change on that Mac. A remote window opens on
+such a Mac too, from agterm v0.43.0 on, and on an agterm-server: `ngtermctl window remote open agterm:HOST`. If the Mac
+has more than one window open, name one with `--origin-window W`.
 
 ### A server without a display
 

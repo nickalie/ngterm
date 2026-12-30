@@ -105,9 +105,10 @@ class AgtermMac:
         snapshot: dict[str, Any] | None = None,
         parent: dict[str, Any] | None = None,
         window: dict[str, str] | None = None,
+        manual_name: str | None = None,
     ) -> dict[str, Any]:
         """A live session of the app's, every pane's daemon running, a companion of `parent` when given, in its first
-        window or in `window`; its listing entry."""
+        window or in `window`; its listing entry. `name` is its automatic name, which `manual_name` hides."""
         state = self.state()
         window = window or state["window"]
         panes = [{"pane": "left", "daemon": f"agterm-{uuid.uuid4().hex}"}]
@@ -133,6 +134,8 @@ class AgtermMac:
             session["snapshot"] = snapshot
         if parent is not None:
             session["parent"] = parent["id"]
+        if manual_name is not None:
+            fake_agterm.name_session(session, manual_name)
         state["sessions"].append(session)
         state["daemons"].extend(pane["daemon"] for pane in panes)
         self._save(state)
@@ -286,7 +289,7 @@ class AgtermMac:
         with open(path, "a", encoding="utf-8") as pending:
             pending.write(json.dumps({"kind": kind, **payload}) + "\n")
 
-    # -- the catalog stream of an agterm-server
+    # -- the catalog stream of a remote window
 
     def catalog_received(self) -> list[dict[str, Any]]:
         path = self.directory / "catalog.received.jsonl"
