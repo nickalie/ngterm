@@ -61,6 +61,8 @@ mod link_tests;
 #[cfg(test)]
 mod log_tests;
 #[cfg(test)]
+mod page_content_tests;
+#[cfg(test)]
 mod page_tests;
 #[cfg(test)]
 mod pairing_tests;
