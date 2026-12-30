@@ -11,7 +11,7 @@ use ngterm_proto::command::WindowCmd;
 use super::*;
 use crate::deck::DeckEnv;
 use crate::pane::PaneContext;
-use crate::settings::keyboard::tests::{key_down, press as settings_press, ring as settings_ring};
+use crate::settings::keyboard::tests::{key_down, key_up, press as settings_press, ring as settings_ring};
 use crate::terminal::TerminalConfig;
 
 #[test]
@@ -1663,6 +1663,20 @@ impl Shell<'_> {
         panic!("Tab never reaches {id}");
     }
 
+    /// Presses `key`, and holds it down while it repeats.
+    fn hold(&mut self, key: &'static str) {
+        for is_held in [false, true, true] {
+            key_down(self.cx, key, is_held);
+            self.settle();
+        }
+        key_up(self.cx, key);
+        self.settle();
+    }
+
+    fn right_click_pastes(&self) -> Option<bool> {
+        self.state.core.settings().right_click_paste
+    }
+
     /// Whether the ring is around the popup's control `id`.
     fn has_ring(&mut self, id: &'static str) -> bool {
         let control = self.cx.debug_bounds(id).expect("the control is drawn");
@@ -1754,7 +1768,7 @@ fn the_add_phone_dialog_keeps_the_keyboard_when_its_focused_control_goes(cx: &mu
     crate::settings::phones::tests::pass(s.cx, std::time::Duration::from_secs(1));
     s.settle();
     assert!(s.cx.debug_bounds("settings-phones-added").is_some());
-    settings_press(s.cx, "enter");
+    s.cx.simulate_keystrokes("enter");
     s.settle();
     assert!(s.cx.debug_bounds("settings-phones-dialog").is_none());
     assert!(s.settings_held(), "the popup has the keyboard back");
@@ -1910,6 +1924,75 @@ fn the_tab_that_the_arrows_show_gets_the_keyboard_back_from_an_alert(cx: &mut Te
     s.cx.simulate_keystrokes("escape");
     s.settle();
     assert!(s.has_ring("settings-tab-appearance"));
+}
+
+#[gpui_kit::test]
+fn a_key_held_to_answer_an_alert_or_an_ask_stops_there(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    s.open_settings();
+    let control = "settings-right-click-paste";
+    s.tab_to(control);
+    for (key, ask) in [("enter", false), ("space", false), ("enter", true)] {
+        let before = s.right_click_pastes();
+        if ask {
+            open_gui_ask(&mut s);
+        } else {
+            open_prompt(&mut s, &Rc::default());
+        }
+        assert!(!s.settings_held());
+        s.hold(key);
+        assert!(s.has_ring(control), "{key} answered, ask: {ask}");
+        assert_eq!(s.right_click_pastes(), before, "{key}, ask: {ask}");
+        settings_press(s.cx, key);
+        s.settle();
+        s.sync_settings();
+        assert_ne!(
+            s.right_click_pastes(),
+            before,
+            "the next {key} is the control's, ask: {ask}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_return_held_on_the_add_phone_dialog_closes_it_and_opens_no_new_one(cx: &mut TestAppContext) {
+    for done in [None, Some("settings-phones-done")] {
+        let host = crate::settings::phones::tests::Host::new();
+        cx.update(|cx| host.install(cx));
+        let mut s = shell(cx);
+        s.with_keys();
+        s.open_settings();
+        s.click("settings-tab-phones");
+        s.settle();
+        s.tab_to("settings-phones-add");
+        settings_press(s.cx, "space");
+        s.settle();
+        host.scan("Pocket");
+        crate::settings::phones::tests::pass(s.cx, std::time::Duration::from_secs(1));
+        s.settle();
+        if let Some(done) = done {
+            s.tab_to(done);
+        }
+        s.hold("enter");
+        assert!(s.cx.debug_bounds("settings-phones-dialog").is_none(), "{done:?}");
+        assert!(s.has_ring("settings-phones-add"), "{done:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn return_presses_a_control_after_the_palette_took_one(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    open_palette(&mut s, ngterm_core::palette::PaletteMode::Sessions);
+    settings_press(s.cx, "enter");
+    s.settle();
+    s.open_settings();
+    s.tab_to("settings-right-click-paste");
+    let before = s.right_click_pastes();
+    settings_press(s.cx, "enter");
+    s.settle();
+    assert_ne!(s.right_click_pastes(), before);
 }
 
 #[gpui_kit::test]
