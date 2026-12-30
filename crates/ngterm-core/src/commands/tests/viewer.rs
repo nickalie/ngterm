@@ -2022,13 +2022,10 @@ fn a_pane_listed_stopped_ends_while_the_origin_cannot_read_the_rows_other_pane()
     );
     viewer.pane_ends(pane);
     viewer.pane_ends(split);
-    let start = Instant::now();
-    let at = viewer.settle_checks(start);
+    // the stopped pane settles on the pause of an origin that answers, not on the longer one of the other pane
+    let reach = crate::remote::origin_replies::PAUSE * (crate::remote::ended_rows::READS + 2);
+    let at = viewer.settle_checks_within(reach, Instant::now());
 
-    assert!(
-        at - start < crate::remote::origin_replies::PAUSE * (crate::remote::ended_rows::READS + 2),
-        "the stopped pane settles on the pause of an origin that answers"
-    );
     let notice = viewer.fixture.core.pane_notice(&wire(pane), at).unwrap();
     assert_eq!(
         notice.title(),
@@ -2167,6 +2164,8 @@ fn a_new_shell_ends_the_wait_of_a_pane_that_backs_off() {
     let pane = viewer.session().pane_identity;
     let token = wire(pane);
     for _ in 0..2 {
+        // without a new frame, a stop in the first wait ends the stream as a quiet one
+        viewer.frame(json!({"kind": "ping"}));
         viewer.pane_ends(pane);
         viewer.settle_checks(Instant::now());
     }
@@ -2423,15 +2422,17 @@ fn a_pane_respawned_while_its_row_is_hidden_for_undo_waits_for_its_origin_once_i
 #[test]
 fn a_waiting_pane_still_waits_after_a_close_and_its_undo() {
     let mut viewer = viewer_with(false);
+    // the pause before the next read is not over at this time
+    let start = Instant::now();
     let token = viewer.waits_for_word(no_answer(255));
     let session = viewer.session;
     assert!(viewer.fixture.store_mut().unwrap().soft_close_session(session));
     viewer.fixture.core.commit();
-    viewer.fixture.core.remote_tick(Instant::now());
+    viewer.fixture.core.remote_tick(start);
 
     assert!(viewer.fixture.store_mut().unwrap().undo_pending_close(None));
     viewer.fixture.core.commit();
-    viewer.fixture.core.remote_tick(Instant::now());
+    viewer.fixture.core.remote_tick(start);
     viewer.assert_waits(&token);
 
     viewer.origin_runs(&[viewer.origin.0]);
@@ -3028,11 +3029,13 @@ impl Viewer {
     /// `live list` read finish and the pause after a read pass; the clock the last tick ran at.
     #[track_caller]
     fn settle_checks(&mut self, now: Instant) -> Instant {
-        let mut ticks = Ticks::new(
-            now,
-            Duration::from_secs(60),
-            "the origin's listing was never read to the end",
-        );
+        self.settle_checks_within(Duration::from_secs(60), now)
+    }
+
+    /// [`Viewer::settle_checks`] that fails when the checks take more than `reach` of the test clock.
+    #[track_caller]
+    fn settle_checks_within(&mut self, reach: Duration, now: Instant) -> Instant {
+        let mut ticks = Ticks::new(now, reach, "the origin's listing was never read to the end");
         let active = crate::remote::ended_rows::EndedCheck::active;
         while self.fixture.core.remote.viewer.ended_rows.iter().any(active) {
             self.ssh.end();

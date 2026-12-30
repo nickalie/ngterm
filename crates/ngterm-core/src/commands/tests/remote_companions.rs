@@ -1229,6 +1229,9 @@ fn live_attach_of_a_page_shown_here_shows_it_again() {
 fn a_gui_new_companion_on_a_remote_row_creates_it_through_the_origin() {
     let mut remote = Remote::new(vec![origin(), reply(CREATED), tree(&[session(CREATED)])]);
     let (window, row) = (remote.fixture.window, remote.row);
+    // the time to become attachable is no subject here
+    let now = Instant::now();
+    remote.core().remote.clock = Box::new(move || now);
 
     assert!(remote.core().sidebar_action(window, SidebarAction::NewCompanion(row)));
     remote.core().commit();

@@ -44,8 +44,8 @@ impl Polls {
     }
 }
 
-/// The clock a test ticks the core with. It is never behind the real one, which stamps some times in the core: a stop of
-/// the process moves both, and uses none of the reach up.
+/// The clock a test ticks the core with. The core stamps some times with the real clock before a wait, thus the wait
+/// starts at the real time or later. Then only ticks move it: a stop of the process does not.
 pub(crate) struct Ticks {
     at: Instant,
     left: u32,
@@ -55,11 +55,12 @@ pub(crate) struct Ticks {
 impl Ticks {
     const STEP: Duration = Duration::from_millis(100);
 
-    /// A clock from `start` for a wait of the core that lasts `reach` at most; past it the test fails with `missing`.
+    /// A clock from `start`, or from the real time if that is later, for a wait of the core that lasts `reach` at most.
+    /// Past it the test fails with `missing`.
     pub(crate) fn new(start: Instant, reach: Duration, missing: &'static str) -> Self {
         let left = u32::try_from(reach.as_millis() / Self::STEP.as_millis()).unwrap();
         Self {
-            at: start,
+            at: start.max(Instant::now()),
             left,
             missing,
         }
@@ -75,7 +76,7 @@ impl Ticks {
     pub(crate) fn next(&mut self) -> Instant {
         assert!(self.left > 0, "{}", self.missing);
         self.left -= 1;
-        self.at = self.at.max(Instant::now()) + Self::STEP;
+        self.at += Self::STEP;
         self.at
     }
 }
