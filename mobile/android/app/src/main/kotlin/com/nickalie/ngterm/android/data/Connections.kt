@@ -589,6 +589,19 @@ class Connections(
         }
     }
 
+    /**
+     * Tells the core whether to take the look of the machines ([uses], Settings'): the looks then come as
+     * [MobileEvent.SessionLook]. When [uses] fails (unreadable settings), the core keeps the last value it got.
+     */
+    fun followHostLook(uses: Flow<Boolean>) {
+        scope.launch {
+            uses
+                .distinctUntilChanged()
+                .catch { }
+                .collect { guarded { core.useHostLook(it) } }
+        }
+    }
+
     /** The network came back or changed: a machine waiting to reconnect tries at once. */
     fun networkChanged() = guarded { core.networkChanged() }
 

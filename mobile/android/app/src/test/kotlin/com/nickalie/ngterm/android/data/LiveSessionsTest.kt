@@ -1,5 +1,7 @@
 package com.nickalie.ngterm.android.data
 
+import com.nickalie.ngterm.android.DarkHostLook
+import com.nickalie.ngterm.android.LightHostLook
 import com.nickalie.ngterm.core.fake.FakeCall
 import com.nickalie.ngterm.core.fake.FakeMobileCore
 import com.nickalie.ngterm.core.fake.fakeSession
@@ -98,6 +100,24 @@ class LiveSessionsTest {
             )
             core.emit(MobileEvent.Hud("m1", "s1", null))
             assertNull(live.sessions.value[key]?.hud)
+        }
+
+    @Test
+    fun eachMachinesLookIsItsOwnSessionsAndGoesWhenTheCoreTakesItAway() =
+        runTest {
+            val live = live()
+            attach()
+            val other = SessionKey("m2", "s1")
+            val looks = { listOf(key, other).map { live.sessions.value[it]?.look } }
+            core.emit(MobileEvent.SessionLook("m1", "s1", LightHostLook))
+            assertEquals(listOf(LightHostLook, null), looks())
+            core.emit(MobileEvent.SessionLook("m2", "s1", DarkHostLook))
+            assertEquals(listOf(LightHostLook, DarkHostLook), looks())
+            // the machine changes its theme, and then stops sharing it
+            core.emit(MobileEvent.SessionLook("m1", "s1", DarkHostLook))
+            assertEquals(listOf(DarkHostLook, DarkHostLook), looks())
+            core.emit(MobileEvent.SessionLook("m1", "s1", null))
+            assertEquals(listOf(null, DarkHostLook), looks())
         }
 
     @Test

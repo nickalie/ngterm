@@ -62,6 +62,8 @@ import com.nickalie.ngterm.android.ui.terminal.pasted
 import com.nickalie.ngterm.android.ui.terminal.rememberComposeDrafts
 import com.nickalie.ngterm.android.ui.terminal.rememberTerminalKeyboard
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
+import com.nickalie.ngterm.android.ui.theme.TerminalTheme
+import com.nickalie.ngterm.android.ui.theme.terminalPalette
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.StreamState
 
@@ -77,7 +79,8 @@ import com.nickalie.ngterm.core.ffi.StreamState
  * switches the selected one's; a pane in chat view draws its open chat from [chats] (by pane) in its terminal's place.
  * The extra keys type into no chat, and step aside while every pane on screen is one; its terminal's grid then still
  * leaves them their room, so switching between the chat and the terminal never resizes the pane. The bar's Compose
- * text opens the selected terminal's draft in [drafts] over the session.
+ * text opens the selected terminal's draft in [drafts] over the session. The panes take the look of the session's
+ * machine when it sends one ([terminalPalette]); everything around them keeps the app's.
  *
  * The [focused] pane is the selected one, the only one anything typed reaches: a tab, a swipe, a chord and a touch
  * on a pane ask [SessionViewActions.onFocus] to select it, and the keyboard's target and the input focus follow the
@@ -116,7 +119,7 @@ fun SessionScreen(
     BoxWithConstraints(
         modifier
             .fillMaxSize()
-            .background(NgtermTheme.terminal.background)
+            .background(MaterialTheme.colorScheme.surface)
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
             ),
@@ -145,7 +148,9 @@ fun SessionScreen(
             live.hud?.takeIf { roomy }?.let { HudBanner(it, Modifier.padding(NgtermTheme.spacing.sm)) }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val paneActions = rememberPaneActions(keyboard, session, actions)
-                Panes(session, spots, focused, compact, splittable && !alone, paneActions, move, reserve)
+                TerminalTheme(terminalPalette(live.look)) {
+                    Panes(session, spots, focused, compact, splittable && !alone, paneActions, move, reserve)
+                }
             }
             if (!chatsOnly) ExtraKeysRow(keyboard, layout = extraKeys)
         }
@@ -248,7 +253,7 @@ private fun OnePane(
         },
         label = "pane",
     ) { spot ->
-        slot(spot, Modifier.fillMaxSize().padding(horizontal = NgtermTheme.spacing.xs))
+        slot(spot, Modifier.fillMaxSize().background(paneGround(spot)).padding(horizontal = NgtermTheme.spacing.xs))
     }
 }
 
