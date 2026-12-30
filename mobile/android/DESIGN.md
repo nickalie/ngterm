@@ -191,8 +191,8 @@ progress line of work with no known end.
 
 Line icons drawn for the app in `res/drawable/ic_*.xml`: 24dp, 2dp strokes, round ends, tinted by `Icon`. Machines
 (two racked servers), Sessions (a terminal window), Settings (sliders), Menu and Menu open, Add, Retry, Alert, Offline
-(a struck signal), Close, Search (a magnifier, `ic_search`), Chevron (pointing down, turned for a closed group, `ic_chevron`), Scan (a
-viewfinder's corners round a code, `ic_scan`), Lock, Back (mirrored right to left), More (an item's menu), Send (the return key's arrow,
+(a struck signal), Close, Hide (an eye with a slash, `ic_hide`), Search (a magnifier, `ic_search`), Chevron (pointing down, turned for a closed group, `ic_chevron`), Scan (a
+viewfinder's corners round a code, `ic_scan`), Lock, Back and Forward (`ic_forward`; both mirrored right to left), More (an item's menu), Send (the return key's arrow,
 mirrored right to left, `ic_send`), Attach (a paperclip, `ic_attach`), Chat (a speech bubble with two
 lines, `ic_chat`) and the extra keys' arrow
 (`ic_key_arrow`, turned for each direction). The chat's lines have a glyph per tool kind (`ic_tool_*`): shell (a `>_`
@@ -213,15 +213,15 @@ white on nothing, as Android masks it. The status glyphs are 16dp filled or stro
 | `MachineCard` | a machine: name, mono address (with its app's `PeerBadge` beside it, moving under it when both don't fit), connection badge, and a summary slot for its sessions' status |
 | `OutlineTag` | a fact about a thing as a word: `labelMedium`, on-surface-variant ink, inside a 1dp `outline` hairline at the badges' 6dp radius; no fill and no status color. `PeerBadge` is one; a page row's kind ("File page", "Web page") is another |
 | `PeerBadge` | the app a machine runs when it isn't ngterm ("agterm"): the word in `labelMedium`, on-surface-variant ink, inside a 1dp `outline` hairline at the badges' 6dp radius; no fill and no status color, since it is a fact about the machine, not a state or a place. With the app's note it takes a tap (48dp target) or a long press and shows the note in a rich tooltip under it, titled with the word; TalkBack reads "agterm. Attached from agterm: …" with the action "Show what it lacks". Without one it is a plain label |
-| `SessionRow` | a session: name, context or companion line, a `CompanionsToggle` when it has companions to hide or show (a machine's list indents every companion; Sessions only one under its attached parent), status slot, its app's `PeerBadge` as a plain label when the machine's own app is another, Attached mark, the bus bar when on screen, and an optional menu at the end (Attach or Detach, Duplicate session, Chat view, Rename session, End session). Under the status, the title of a question it holds (`bodyMedium` in the attention color, two lines at most) and a `ProgressLine`. A row that is not `enabled` (an ended session with no running scratch, a page) takes no tap and draws its name in on-surface-variant ink; its menu still works |
+| `SessionRow` | a session: name, context or companion line, a `CompanionsToggle` when it has companions to hide or show (a machine's list indents every companion; Sessions only one under its attached parent), status slot, its app's `PeerBadge` as a plain label when the machine's own app is another, Attached mark, the bus bar when on screen, and an optional menu at the end (Attach or Detach, Duplicate session, Chat view, Rename session, End session). Under the status, the title of a question it holds (`bodyMedium` in the attention color, two lines at most) and a `ProgressLine`. A row that is not `enabled` (an ended session with no running scratch) takes no tap and draws its name in on-surface-variant ink; its menu still works |
 | `ProgressLine` | a program's progress (OSC 9;4): a 3dp line in copper, as far as its percentage or moving when it has none; the error color once it failed, on-surface-variant while paused. TalkBack reads "40% done", "Working", "Stopped with an error" or "Paused" |
 | `RecentChoice` | how far back a list goes: a filter chip with the choice and the Chevron, on while it hides anything, opening a menu of All sessions, Last 5 minutes, Last 15 minutes and Last hour |
 | `SectionHeader` | a group's heading with an optional count and one text action |
 | `SessionSearchField` | the session lists' search: Material's docked search bar (`surfaceContainerHigh`, fully round), never expanded, as the list under it is the results; the Search glyph leads, "Search sessions" holds its place, Clear search (the Close glyph, 48dp) ends it once there is text. The field shows each letter at once, and the list follows; the keyboard's search key only closes the keyboard |
 | `CompanionsToggle` | a session row's control over its companions, before its menu: the Chevron in on-surface-variant ink, 48dp, pointing down while they show and along the line (mirrored right to left) while they are collapsed, turning between the two in the quick duration. TalkBack reads what a tap does ("Hide the companions of api", "Show the 3 companions of api") and the state it leaves (Expanded, Collapsed). While collapsed the row says "3 companions" under its status, `labelMedium` in on-surface-variant ink |
 | `MessagePanel` with `EmptyState`, `ErrorState`, `OfflineState` | what a screen shows instead of content: icon, title, what to do, and the one action that does it (busy while it runs: a small spinner, no taps); at most one quieter text-button action under it, for a retry after the fix the main one points to. The action is left out only while the same one shows right beside the panel (a banner's). Compact, for a window its host knows to be short: no icon, the title in `titleLarge`, 8dp between the parts; it scrolls itself when even that does not fit |
-| `Banner` | a strip about the whole screen while it stays usable, with an optional action and dismiss; announced politely |
-| `ConfirmDialog` | the confirmation before what can't be undone; the button repeats the action's words, in the error color |
+| `Banner` | a strip about the whole screen while it stays usable, with an optional note under its message (`bodySmall`, on-surface-variant ink), action and dismiss; announced politely |
+| `ConfirmDialog` | the confirmation before what can't be undone; the button repeats the action's words, in the error color (in copper for a question that ends nothing, as a page's link) |
 | `KeyPlate`, `CopyButton` | text compared or pasted character by character (a key line, a fingerprint, a command, a machine's sign-in message): mono, selectable, wrapping anywhere, on a `surfaceContainerLow` plate with an optional label above and Copy or Share under it; Copy says "Copied" for 2 s. A link in it is copper and underlined and opens on a tap; a long press still selects |
 | `ScreenFrame` | a screen of reading and filling in: an optional top row (Back or Close, the title as a heading, one action such as Save), then a scrolling column no wider than 640dp (520dp in the first run), centered, with the phone's or the tablet's gutter, padded for the bars, the cutout and the keyboard |
 | `Cover` | a veil over a pane that can't be used as it is (another device drives it, it is reattaching), with its action; it takes every touch, and the pane under it is hidden from TalkBack (`Modifier.underCover`); `icon = null` shows a spinner instead of a glyph |
@@ -458,10 +458,12 @@ machine is the subject: the list is quiet rows on the ground, not cards, since a
   Offline tone (the rows shown are the last ones), and a refusal's reason in the Error tone (the machine keeps its
   plain listing). It sits under the offline and failed-refresh banners and over the agterm hint.
 - **Ended and page rows:** an ended session stays listed until it is closed. Its row is not `enabled` and shows "Ended
-  on build-01" with the Offline glyph in place of its status. A page row (a file or a URL the machine shows in a
-  window) has its kind as an `OutlineTag` ("File page", "Web page") in the status slot and "Open it in ngterm on a
-  desktop" as its line; it is not `enabled` either. Neither is attached: their menus hold Rename session and End
-  session only (and Detach when an ended session is still attached). An ended session whose server scratch still runs
+  on build-01" with the Offline glyph in place of its status. It is not attached: its menu holds Rename session and
+  End session only (and Detach when it is still attached). A page row (a file or a URL that the machine shows as a
+  session) has its kind as an `OutlineTag` ("File page", "Web page") in the status slot. A tap opens its page (A page
+  session, [below](#pages-uipage-page-datapageskt)), and the row then has the Attached mark, here and under Sessions.
+  Its menu holds Attach (or Detach), Rename session and End session: a page has no Duplicate session or Chat view. An
+  ended session whose server scratch still runs
   keeps "Ended on build-01" but is `enabled`: a tap opens it on that scratch, as upstream does, and its menu holds
   Attach (or Detach), Rename session and End session.
 - **End session** confirms ("End docs-site?", "It stops on build-01, with everything running in it. This can't be
@@ -538,7 +540,7 @@ learn, and nothing drawn until a gesture asks for it.
 | a long press | selects the word (a haptic tick), with handles and the toolbar; dragging on without lifting extends it |
 | a handle's drag | moves that end of the selection |
 | two fingers | pinch the text size |
-| a tap | on a session link (`ngterm://session/<id>`, an OSC 8 link an agent prints) of a session the machine lists, opens that session, attached first when it isn't (one the machine refuses, as an ended or a page row, is a notice instead), and does nothing else; otherwise a click for a program tracking the mouse; otherwise it lets a touch selection go; unless it let one go, it gives the terminal the focus and opens the soft keyboard (Keyboard, below) |
+| a tap | on a session link (`ngterm://session/<id>`, an OSC 8 link an agent prints) of a session the machine lists, opens that session, attached first when it isn't (a page session opens its page; one the machine refuses, as an ended one, is a notice instead), and does nothing else; otherwise a click for a program tracking the mouse; otherwise it lets a touch selection go; unless it let one go, it gives the terminal the focus and opens the soft keyboard (Keyboard, below) |
 | a mouse or trackpad | under mouse tracking its buttons, drags and moves go to the program (shift held selects instead, unless the program asked for shift too); otherwise a click lets the selection go, a double click selects the word and a triple one the line, a drag selects; the wheel scrolls either way |
 | the right button | the menu: Copy (while there is a selection), Paste, Select all |
 
@@ -847,6 +849,45 @@ compact                            medium (rail open)               expanded
   destination keeps them, and a pane keeps its lead.
 - **Clipboard:** a program's OSC 52 write sets the device's clipboard (Android shows its own notice); a write to the
   selection or primary clipboard, which Android lacks, is dropped.
+
+### Pages (`ui/page/`, `page/`, `data/Pages.kt`)
+
+A machine shows a page over a session, over one of its panes, or as a session of its own: an HTML page, a web page, a
+Markdown file, an image, a text file, a log or a PDF file. The words are those of the iOS app.
+
+| First pass | Why it was generic | Revised to |
+|---|---|---|
+| A browser: an address bar, a progress line and tabs | the page is the machine's, and the user did not go there | the page's name over its title, and only the steps that the page offers |
+| A sheet over the terminal | a sheet says "answer me", and a drag in the page would close it | the page in the place of what it covers, down to one pane of a split |
+| Dark and light grounds of our own under each page | a page flashes when its own ground comes | the ground that the machine gives with the page, from the first frame |
+
+- **A page** (`PageCover`) covers its pane, or all panes of the session, under the session bar. The terminal gives up
+  its keyboard, TalkBack finds nothing under the page, and the extra keys step aside while no pane on screen is a
+  terminal. TalkBack hears the page as a place of its own ("Page guide.html").
+- **Its bar** (`PageBar`, `surfaceContainer` over a 1dp `outlineVariant` rule): **Close page** (the Close glyph); the
+  page's name (`titleSmall`) over its title (`bodySmall`, left out when it only repeats the name); **Go back in the
+  page** and **Go forward in the page** (a page with navigation; off where there is no step); **Find in page** (a text
+  file, a log); **Reload page**; **Hide page** (`ic_hide`). Each button is 48dp. From font scale 1.5 on, the name has a
+  line of its own over the buttons. A page that its machine opened without chrome has the bar too: a phone has no key
+  that closes it. No color of ours goes on the page's content.
+- **States:** "Loading guide.html" (a spinner) until there is content; "guide.html couldn't be loaded", the reason and
+  **Retry** when there is none. A load that fails and leaves the content shows a `Banner` in the Error tone: "The page
+  couldn't be loaded", the reason and **Retry**.
+- **Hidden** (`HiddenPageStrip`): a strip under the HUD, `surfaceContainerHigh`, 6dp radius: "guide.html is hidden" and
+  **Show**. The page stays loaded. The strip steps aside under 320dp of height, as the HUD does.
+- **Files:** a page that asks for files says so once, in a `Banner` in the Attention tone: "This page asks for files",
+  "You can't add files to a page on this device. Add them on a computer."
+- **Links:** an address that the page may not open itself is offered in a `ConfirmDialog`: "Open in the browser?", the
+  whole address, **Open** and Cancel. Nothing opens without that tap.
+- **Back** goes a step back in a page that has one, then to the list. The page stays loaded in the list.
+- **A page session** (`PageSessionView`): its page fills the view, with the same bar but no Hide. "Opening docs",
+  "Reading this page from build-01." comes first. A `Banner` in the Connecting tone, "Connection to build-01 lost",
+  "Trying again. The page shows what it last loaded.", stands over the page while the core reconnects. "docs couldn't
+  be opened" gives the reason with **Retry** and **Close**. "docs is gone" stands for one that ended on its machine.
+  Close leaves the page on its machine.
+- **Rotation**, a theme change and a trip to another destination keep the page as it is: its web view lives in the
+  app's process and moves from one activity to the next. A page follows the light or dark ground of the terminal.
+- A page that its machine closes or takes back goes with no word, as does one that closes itself.
 
 ### An agent asks (`ui/asks/`)
 
@@ -1232,7 +1273,7 @@ chat view off, its terminal picked, or an origin with no chat) opens as its term
 
 ### Keeping sessions connected (`service/LinkService.kt`)
 
-While any session is attached, a foreground service keeps the process, and with it the ssh connections, alive: one
+While any session is attached or any page session is open, a foreground service keeps the process, and with it the ssh connections, alive: one
 quiet notification on its own low channel ("Attached sessions"), "2 sessions attached" over their names, with
 **Detach all**; tapping it opens the app. It stops itself when the last session is detached. Its type is
 `specialUse` (a terminal's long ssh link fits no other type, and `dataSync` is time-limited on Android 15).
