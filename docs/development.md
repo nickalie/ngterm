@@ -2457,9 +2457,13 @@ the app keeps each limit in another way, and `PageLimitsDeviceTest` proves them 
   (`preconnect`) opens a connection and sends nothing on it, and a WebRTC connection sends its own packets. Neither
   carries the cookie of a forward. A document cannot do either: its scripts are off, and the core removes its links.
 - The system plays an HLS playlist outside the page and its policy. Its parts can be on another port of the phone, and
-  the requests for them can carry the cookie of the forward. Thus the app asks the server of a forward for a media file
-  first, and permits only a file that it saw to be no playlist (`Playlists`). A server that gives the player another
-  answer than the app still brings its list to the player.
+  the requests for them can carry the cookie of the forward. Thus the app asks the server of a forward for each of its
+  media files first, and permits only a file that it saw to be no playlist (`Playlists`). It asks the listener of the
+  forward directly, with no name server and no proxy of the phone. Two lists still come to the player:
+  - a list of the page's own server, if that server gives the player another answer than the app, or sends the request
+    through another server and back;
+  - a list of another server, also after a redirect to `https`. The app does not look at it, because the player sends
+    the cookies of that other server.
 - The policy also stops the scripts of a page whose JavaScript is off, because the scripts of the app must run.
 - The bridge is a message listener for the origin of the page only, and the app takes a message from the main frame
   only (`PageMessages`). The page can find that listener, but only a page with its JavaScript on can use it, and such a

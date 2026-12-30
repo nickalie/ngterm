@@ -113,6 +113,8 @@ tasks.withType<Test>().configureEach {
     // Robolectric's SDK 36 sandbox reaches into java.base's FileDescriptor internals (its FileDescriptorInterceptor)
     jvmArgs("--add-opens=java.base/jdk.internal.access=ALL-UNNAMED")
     inputs.file(rowsGolden).withPropertyName("rowsGolden")
+    // the JDK drops the Host header that Playlists sets, which Android sends
+    systemProperty("sun.net.http.allowRestrictedHeaders", "true")
     systemProperty("ngterm.rowsGolden", rowsGolden.absolutePath)
     inputs.file(imagesGolden).withPropertyName("imagesGolden")
     systemProperty("ngterm.imagesGolden", imagesGolden.absolutePath)

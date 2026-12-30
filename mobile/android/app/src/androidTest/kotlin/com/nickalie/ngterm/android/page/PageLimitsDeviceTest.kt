@@ -61,8 +61,12 @@ class PageLimitsDeviceTest {
     }
 
     // the core's rules of a page with a forward (ngterm-mobile setup.rs's `own_port_alone`)
-    private fun forwarded(site: LocalSite): PageSetup {
-        val own = "127\\\\.0\\\\.0\\\\.1:${site.port}"
+    private fun forwarded(
+        site: LocalSite,
+        host: String = "127.0.0.1",
+    ): PageSetup {
+        val named = host.replace(".", "\\\\.")
+        val own = "$named:${site.port}"
         val user = "([^/?#]*@)?"
 
         fun rule(
@@ -71,14 +75,14 @@ class PageLimitsDeviceTest {
         ) = """{"trigger":{"url-filter":"$filter"},"action":{"type":"$action"}}"""
         val rules =
             listOf(
-                rule("^[^:]+://${user}127\\\\.0\\\\.0\\\\.1[:/]", "block"),
+                rule("^[^:]+://$user$named[:/]", "block"),
                 rule("^http://$user$own/", "ignore-previous-rules"),
                 rule("^ws://$user$own/", "ignore-previous-rules"),
             )
         return fakePageSetup(
             javascript = true,
             contentRules = rules.joinToString(",", "[", "]"),
-            cookie = PageCookie("127.0.0.1", "ngterm-tunnel", "secret"),
+            cookie = PageCookie(host, "ngterm-tunnel", "secret"),
         )
     }
 
@@ -249,6 +253,55 @@ class PageLimitsDeviceTest {
                     kept = CookieManagerCompat.getCookieInfo(cookies, own.origin)
                 }
                 assertTrue("$kept", kept.single().contains("SameSite=None", ignoreCase = true))
+            }
+        }
+    }
+
+    // a page with a film and a playlist, which tells when the player is over with both
+    private val plays =
+        LocalSite.page(
+            "<!doctype html><body><script>${PageDevice.ATTEMPTS} begin('film', 'list'); tries.all();</script>" +
+                "<video src=/film muted preload=auto ${ends("film")}></video>" +
+                "<video src=/list muted preload=auto ${ends("list")}></video>",
+        )
+
+    private fun cinema() =
+        LocalSite { path ->
+            when (path) {
+                "/film" -> LocalSite.page("no film", "video/mp4")
+                "/list" -> LocalSite.page("#EXTM3U\n", "application/vnd.apple.mpegurl")
+                else -> plays
+            }
+        }
+
+    @Test
+    fun aPageAtANameUnderLocalhostGetsItsFilmAndNoPlaylist() {
+        cinema().use { own ->
+            val host = "app.localhost"
+            val page = device.page("named", forwarded(own, host))
+            page.shows(PageCommand.Load("http://$host:${own.port}/"))
+            page.awaitAttempts()
+            // the app asks first, and then the player, if it may
+            val film = own.asked.filter { it.path == "/film" }
+            assertTrue("the player never asked: $film", film.size > 1)
+            assertEquals("the player got the list", 1, own.paths().count { it == "/list" })
+            for (asked in own.asked.filter { it.path in setOf("/film", "/list") }) {
+                assertTrue(asked.head, "host: $host:${own.port}\r\n" in asked.head)
+                assertTrue(asked.head, "cookie: ngterm-tunnel=secret" in asked.head)
+            }
+        }
+    }
+
+    @Test
+    fun aForwardedPageThatWentToAnotherSitePlaysTheFilmThere() {
+        LocalSite().use { own ->
+            cinema().use { site ->
+                val page = device.page("leaves", forwarded(own))
+                page.shows(PageCommand.Load("${own.origin}/"))
+                page.ask("location.href = 'http://localhost:${site.port}/'; 0")
+                PageDevice.await("no film: ${site.paths()}") { "/film" in site.paths() }
+                val asked = site.asked.joinToString { it.head }
+                assertFalse("another site got the forward's cookie: $asked", "secret" in asked)
             }
         }
     }
