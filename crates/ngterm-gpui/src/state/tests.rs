@@ -4508,3 +4508,39 @@ fn the_running_commands_autosave_writes_a_panes_program_and_arms_the_next_pass()
     state.save_running_commands(interval);
     assert!(main_loop.take().is_empty(), "a quit ends the passes");
 }
+
+#[test]
+fn a_close_answers_its_client_only_after_the_program_ended() {
+    let dir = short_tempdir();
+    let (core, host) = crate::live_runtime::tests::live_core_and_host(dir.path());
+    let session = core.library().active_store().unwrap().selected_session_id().unwrap();
+    let mut state = AppState::new(core);
+    let (main_loop, _held) = record(&mut state);
+    let run = |state: &mut AppState| {
+        for (_, task) in main_loop.take() {
+            task(state);
+        }
+    };
+    host.hold_kills(true);
+    let reply = state.handle_request(&Request {
+        cmd: Command::Session(SessionCmd::Close),
+        target: Some(session.to_string()),
+        args: None,
+    });
+    let (sender, answered) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || sender.send(reply.settled().response).unwrap());
+    for _ in 0..3 {
+        run(&mut state);
+        assert!(state.handle_request(&Request::new(Command::Tree)).response.ok);
+    }
+    assert!(
+        answered.recv_timeout(Duration::from_millis(100)).is_err(),
+        "the close answered while its program ran"
+    );
+    host.hold_kills(false);
+    state.core.finish_pane_ends();
+    run(&mut state);
+    assert!(answered.recv_timeout(Duration::from_secs(5)).unwrap().ok);
+    client.join().unwrap();
+    assert_eq!(host.kills().len(), 1);
+}

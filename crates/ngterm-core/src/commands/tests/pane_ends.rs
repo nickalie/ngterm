@@ -8,12 +8,14 @@ use std::time::Duration;
 
 use ngterm_host::KillOutcome;
 use ngterm_proto::command::{LiveCmd, RecentCmd, SessionCmd};
-use ngterm_proto::{Args, Command, Response};
+use ngterm_proto::{Args, Command, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::live::{Live, block_kills, live};
 use super::{args, logged, wire};
+use crate::Core;
+use crate::dispatch::Dispatched;
 use crate::live::{daemon_name, scratch_daemon_name};
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -174,4 +176,76 @@ fn a_failed_kill_of_a_closed_pane_is_logged_and_its_daemon_is_listed_again() {
     let listed = send(&mut live, LiveCmd::List);
     let entries = listed["live"]["entries"].as_array().unwrap();
     assert!(entries.iter().any(|row| row["daemon"] == json!(daemon)), "{entries:?}");
+}
+
+/// One step of a request as a frontend runs it: the step, the commit, then the wait for the kills.
+fn step(live: &mut Live, run: impl FnOnce(&mut Core) -> Dispatched) -> Dispatched {
+    let ends = live.core().pane_ends_started();
+    let step = run(live.core());
+    live.core().commit();
+    live.core().answer_after_pane_ends(ends, step)
+}
+
+fn request(live: &mut Live, cmd: SessionCmd, edit: impl FnOnce(&mut Args)) -> Dispatched {
+    let request = Request {
+        cmd: Command::Session(cmd),
+        target: Some(wire(live.session)),
+        args: Some(args(edit)),
+    };
+    step(live, |core| core.begin(&request))
+}
+
+#[test]
+fn a_close_answers_after_the_end_and_other_requests_answer_at_once() {
+    for cmd in [SessionCmd::Close, SessionCmd::SplitClose] {
+        let mut live = live();
+        live.split();
+        let (entered, release) = block_kills(&mut live);
+        let mut answer = request(&mut live, cmd, |_| {});
+        entered.recv_timeout(PATIENCE).unwrap();
+        for _ in 0..3 {
+            let Dispatched::Pending { resume, .. } = answer else {
+                panic!("{cmd:?} answered before the end: {answer:?}")
+            };
+            answer = step(&mut live, resume);
+            let tree = step(&mut live, |core| core.begin(&Request::new(Command::Tree)));
+            assert!(matches!(tree, Dispatched::Done(response) if response.ok), "{cmd:?}");
+        }
+        let kills = if cmd == SessionCmd::Close { 2 } else { 1 };
+        for _ in 0..kills {
+            release.send(()).unwrap();
+            if kills == 2 {
+                let _ = entered.recv_timeout(Duration::from_millis(200));
+            }
+        }
+        live.core().finish_pane_ends();
+        let answer = answer.finish_now(live.core());
+        assert!(answer.ok, "a failed kill changes no answer: {answer:?}");
+    }
+}
+
+#[test]
+fn a_close_that_can_be_undone_answers_at_once() {
+    let mut live = live();
+    let answer = request(&mut live, SessionCmd::Close, |a| a.undoable = Some(true));
+    assert!(matches!(answer, Dispatched::Done(response) if response.ok));
+    assert!(live.kills().is_empty());
+}
+
+/// A step that pends and removed a pane before keeps its answer for the end of that pane too.
+#[test]
+fn an_answer_of_a_later_step_waits_for_the_kill_of_an_earlier_one() {
+    let (mut live, release) = closing();
+    let later = Dispatched::Pending {
+        after: Duration::ZERO,
+        resume: Box::new(|_| Dispatched::Done(Response::success())),
+    };
+    let Dispatched::Pending { resume, .. } = live.core().answer_after_pane_ends(0, later) else {
+        panic!("the step pends")
+    };
+    let answer = resume(live.core());
+    assert!(matches!(answer, Dispatched::Pending { .. }), "{answer:?}");
+    release.send(()).unwrap();
+    live.core().finish_pane_ends();
+    assert!(answer.finish_now(live.core()).ok);
 }

@@ -359,6 +359,16 @@ struct ScratchSlot {
     token: Option<String>,
 }
 
+/// The sessions that a pending close holds.
+fn held_sessions(core: &Core) -> std::collections::HashSet<Uuid> {
+    core.library()
+        .open_ids()
+        .into_iter()
+        .filter_map(|window| core.library().store(window))
+        .flat_map(AppStore::pending_held_session_ids)
+        .collect()
+}
+
 /// The scratch of every terminal session of the open windows that shows one, keeps one hidden, or has one chosen
 /// ([`ngterm_core::model::Session::scratch_identity`]). A scratch runs here, also on an attached row, and an ended
 /// session keeps its scratch.
@@ -460,13 +470,7 @@ impl Panes {
     pub fn sync(&mut self, core: &mut Core) -> bool {
         let mut changed = self.replace(core);
         let wanted = layout(core);
-        let held: std::collections::HashSet<Uuid> = core
-            .library()
-            .open_ids()
-            .into_iter()
-            .filter_map(|window| core.library().store(window))
-            .flat_map(AppStore::pending_held_session_ids)
-            .collect();
+        let held = held_sessions(core);
         // a respawned primary keeps its token while the model tore its terminal down: the cell goes and a fresh one
         // mounts below
         let carried: Vec<PaneSpec> = wanted.iter().filter(|spec| carries(core, spec)).cloned().collect();
@@ -536,6 +540,21 @@ impl Panes {
     /// held by a pending close keeps its scratch until the close is final or undone.
     fn sync_scratches(&mut self, core: &mut Core, held: &std::collections::HashSet<Uuid>) {
         let slots = scratch_slots(core);
+        self.end_scratches(core, &slots, held);
+        for slot in slots.iter().filter(|slot| slot.token.is_none()) {
+            self.mount_scratch(core, slot);
+        }
+    }
+
+    /// Ends the scratches the model dropped, before the sync that follows the task: the answer of the request that
+    /// dropped one waits for its end.
+    pub fn end_dropped_scratches(&mut self, core: &Core) {
+        let slots = scratch_slots(core);
+        self.unsettled |= self.end_scratches(core, &slots, &held_sessions(core));
+    }
+
+    /// Whether it ended one.
+    fn end_scratches(&mut self, core: &Core, slots: &[ScratchSlot], held: &std::collections::HashSet<Uuid>) -> bool {
         let gone: Vec<Key> = self
             .scratches
             .keys()
@@ -547,6 +566,7 @@ impl Panes {
             })
             .cloned()
             .collect();
+        let ended = !gone.is_empty();
         for key in gone {
             let Some(cell) = self.scratches.remove(&key) else {
                 continue;
@@ -559,9 +579,7 @@ impl Panes {
                 core.end_scratch(identity);
             }
         }
-        for slot in slots.iter().filter(|slot| slot.token.is_none()) {
-            self.mount_scratch(core, slot);
-        }
+        ended
     }
 
     /// A fresh scratch terminal for `slot`, in its slot and started, running the command the model holds for it once:

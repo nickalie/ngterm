@@ -1846,3 +1846,62 @@ fn a_subscribed_catalog_starts_each_terminal_before_it_lists_it() {
     state.teardown();
     assert_eq!(state.terminals(), 0);
 }
+
+/// A state whose session is a live one over a fake host, with its loop, its session and the host.
+fn live_fixture() -> (HeadlessState, Arc<Loop>, Uuid, Arc<ngterm_host::fakes::FakeSessionHost>) {
+    let (mut state, main_loop, session) = fixture();
+    let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+    state.core.install_live_sessions(ngterm_core::LiveInstall {
+        host: Arc::clone(&host) as Arc<dyn ngterm_host::SessionHost>,
+        endpoint: ngterm_proto::ControlLiveEndpoint {
+            peer: None,
+            attach_bridge: None,
+            executable: String::new(),
+            socket_directory: String::new(),
+        },
+        wrap: ngterm_core::live::support::Inputs::default(),
+        state_dir: std::path::PathBuf::new(),
+        outdated_before: None,
+    });
+    (state, main_loop, session, host)
+}
+
+#[test]
+fn a_close_answers_its_client_only_after_the_program_ended() {
+    let (mut state, main_loop, session, host) = live_fixture();
+    host.hold_kills(true);
+    let reply = state.handle_request(&session_request(SessionCmd::Close, session, json!({})));
+    let (sender, answered) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || sender.send(reply.settled().response).unwrap());
+    for _ in 0..3 {
+        main_loop.drain(&mut state);
+        assert!(state.handle_request(&Request::new(Command::Tree)).response.ok);
+    }
+    assert!(
+        answered.recv_timeout(Duration::from_millis(100)).is_err(),
+        "the close answered while its program ran"
+    );
+    host.hold_kills(false);
+    state.core.finish_pane_ends();
+    main_loop.drain(&mut state);
+    assert!(answered.recv_timeout(Duration::from_secs(5)).unwrap().ok);
+    client.join().unwrap();
+    assert_eq!(host.kills().len(), 1);
+}
+
+#[test]
+fn a_client_that_leaves_during_the_wait_of_a_close_leaves_nothing_open() {
+    let (mut state, main_loop, session, host) = live_fixture();
+    host.hold_kills(true);
+    drop(state.handle_request(&session_request(SessionCmd::Close, session, json!({}))));
+    main_loop.drain(&mut state);
+    assert!(!main_loop.tasks.lock().unwrap().is_empty(), "the answer still waits");
+    host.hold_kills(false);
+    state.core.finish_pane_ends();
+    for _ in 0..5 {
+        main_loop.drain(&mut state);
+    }
+    assert!(main_loop.tasks.lock().unwrap().is_empty());
+    assert_eq!(host.kills().len(), 1);
+    assert!(state.handle_request(&Request::new(Command::Tree)).response.ok);
+}
