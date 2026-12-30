@@ -1473,6 +1473,50 @@ mod tests {
     }
 
     #[test]
+    fn each_call_about_a_page_that_is_not_shown_is_answered() {
+        let (core, _transport, events) = connected();
+        let page = || "no such page".to_owned();
+        core.show_pages(true).unwrap();
+        core.set_page_theme(PageTheme::default()).unwrap();
+        core.close_page(page()).unwrap();
+        core.hide_page(page(), true).unwrap();
+        core.reload_page(page()).unwrap();
+        core.navigate_page(page(), true).unwrap();
+        core.search_page(page()).unwrap();
+        core.page_report(page(), PageReport::Started).unwrap();
+
+        let gone = PageError::from(NOT_SHOWN.to_owned());
+        let file = block_on(core.page_resource(page(), "ngterm-page://a/b".to_owned()));
+        assert_eq!(file, Err(gone.clone()));
+        assert_eq!(block_on(core.page_request(page(), "{}".to_owned())), Err(gone));
+        let address = "https://example.com/".to_owned();
+        let navigation = block_on(core.page_navigation(page(), address, PageTarget::MainFrame, true));
+        assert_eq!(navigation, PageNavigation::Refuse);
+        assert!(events.try_iter().next().is_none(), "no page, no event");
+    }
+
+    #[test]
+    fn a_page_session_opens_and_closes_through_the_facade() {
+        let (core, transport, events) = connected();
+        core.show_pages(true).unwrap();
+        core.open_page_session("m1".to_owned(), SESSION.to_owned()).unwrap();
+        let opening = next(&events, |event| match event {
+            MobileEvent::PageSession { session_id, state, .. } => Some((session_id, state)),
+            _ => None,
+        });
+        assert_eq!(opening, (SESSION.to_owned(), PageSessionState::Opening));
+        let claim = opened(&transport);
+        assert!(claim.command.contains("page-attach"), "{}", claim.command);
+        core.close_page_session("m1".to_owned(), SESSION.to_owned()).unwrap();
+        let deadline = Instant::now() + WAIT;
+        while block_on(claim.peer.data(b"{}".to_vec())) {
+            assert!(Instant::now() < deadline, "the claim outlives its session");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(events.try_iter().next().is_none(), "the app closed it itself");
+    }
+
+    #[test]
     fn core_version_is_the_crate_version() {
         assert_eq!(super::core_version(), env!("CARGO_PKG_VERSION"));
         assert!(!super::core_version().is_empty());
