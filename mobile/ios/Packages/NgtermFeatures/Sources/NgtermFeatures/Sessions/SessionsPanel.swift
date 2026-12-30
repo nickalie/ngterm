@@ -38,8 +38,8 @@ internal struct SessionsPanel: View {
             }
             .accessibilityIdentifier("sessions-none-recent")
 
-        case .noMatch(let query):
-            ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespaces))
+        case .noMatch(let query, let recent):
+            noMatch(query.trimmingCharacters(in: .whitespaces), recent: recent)
                 .background(Color(uiColor: .systemGroupedBackground))
                 .accessibilityIdentifier("sessions-no-match")
         }
@@ -73,6 +73,21 @@ internal struct SessionsPanel: View {
                 ),
             action: RowAction(RecentSpan.all.label, perform: onShowAll)
         )
+    }
+
+    // none found: the system's words, or that the search left out what isn't recent, and the way to search it all
+    @ViewBuilder
+    private func noMatch(_ query: String, recent: RecentSpan) -> some View {
+        if recent == .all {
+            ContentUnavailableView.search(text: query)
+        } else {
+            StatePanel.empty(
+                systemImage: "magnifyingglass",
+                title: String(localized: "No recent session matches “\(query)”"),
+                message: String(localized: "The search covers only the sessions of this time: \(recent.label)."),
+                action: RowAction(RecentSpan.all.label, perform: onShowAll)
+            )
+        }
     }
 
     // on the list's ground, under what the banners say

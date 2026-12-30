@@ -13,8 +13,9 @@ public enum SessionsBody: Hashable, Sendable {
     case listFailed(reason: String)
     /// The machine has no `ngtermctl` on the PATH of ssh logins (the shell's `reason`).
     case missingCli(reason: String)
-    /// The search for `query` finds no session; `failure` is why the last refresh failed, if it did.
-    case noMatch(query: String, failure: String?)
+    /// The search for `query` finds no session among those of `recent`; `failure` is why the last refresh failed, if it
+    /// did.
+    case noMatch(query: String, recent: RecentSpan, failure: String?)
     /// No session is busy, waits or changed within `recent`; not `isTimed` when the machine told that it doesn't say
     /// when its sessions changed.
     ///
@@ -119,7 +120,7 @@ public enum SessionsBody: Hashable, Sendable {
         guard !mine.isEmpty || !topLevel.isEmpty || !others.isEmpty else {
             let query = state.filter?.query ?? ""
             guard state.recent != .all, query.allSatisfy(\.isWhitespace) else {
-                return .noMatch(query: query, failure: state.failure)
+                return .noMatch(query: query, recent: state.recent, failure: state.failure)
             }
             // nil: the machine has not told yet
             let isTimed = listed.contains { $0.statusTimed != false }
