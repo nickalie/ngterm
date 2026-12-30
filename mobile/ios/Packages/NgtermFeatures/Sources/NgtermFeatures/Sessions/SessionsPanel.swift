@@ -32,14 +32,14 @@ internal struct SessionsPanel: View {
             SessionsProblem(machine: machine, problem: problem, actions: actions)
                 .background(Color(uiColor: .systemBackground))
 
-        case .noneRecent(let recent, let isTimed, let failure):
+        case .noneRecent(let none, let failure):
             under(banners(failure)) {
-                noneRecent(recent, isTimed: isTimed)
+                noneRecent(none)
             }
             .accessibilityIdentifier("sessions-none-recent")
 
-        case .noMatch(let query, let recent):
-            noMatch(query.trimmingCharacters(in: .whitespaces), recent: recent)
+        case .noMatch(let query):
+            ContentUnavailableView.search(text: query.trimmingCharacters(in: .whitespaces))
                 .background(Color(uiColor: .systemGroupedBackground))
                 .accessibilityIdentifier("sessions-no-match")
         }
@@ -59,35 +59,14 @@ internal struct SessionsPanel: View {
         )
     }
 
-    // nothing recent: how far back the list goes, and the way back to the whole list
-    private func noneRecent(_ recent: RecentSpan, isTimed: Bool) -> some View {
+    // nothing recent, or nothing recent that the search finds: how far back the list goes, and the way to all of it
+    private func noneRecent(_ none: NoneRecent) -> some View {
         StatePanel.empty(
-            systemImage: "clock",
-            title: String(localized: "Nothing recent"),
-            message: isTimed
-                ? String(localized: "No session is busy, waits for you or changed in this time: \(recent.label).")
-                : String(
-                    localized: """
-                        No session is busy or waits for you. This machine doesn't say when its sessions changed.
-                        """
-                ),
+            systemImage: none.isSearch ? "magnifyingglass" : "clock",
+            title: none.title,
+            message: none.message,
             action: RowAction(RecentSpan.all.label, perform: onShowAll)
         )
-    }
-
-    // none found: the system's words, or that the search left out what isn't recent, and the way to search it all
-    @ViewBuilder
-    private func noMatch(_ query: String, recent: RecentSpan) -> some View {
-        if recent == .all {
-            ContentUnavailableView.search(text: query)
-        } else {
-            StatePanel.empty(
-                systemImage: "magnifyingglass",
-                title: String(localized: "No recent session matches “\(query)”"),
-                message: String(localized: "The search covers only the sessions of this time: \(recent.label)."),
-                action: RowAction(RecentSpan.all.label, perform: onShowAll)
-            )
-        }
     }
 
     // on the list's ground, under what the banners say

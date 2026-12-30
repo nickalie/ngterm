@@ -195,7 +195,7 @@ internal struct SessionsBodyTests {
         #expect(others.first?.companions == 1)
         #expect(others.first?.isCollapsed == true)
         state.filter = SessionsFilter(query: "zzz", rows: [])
-        #expect(SessionsBody(state) == .noMatch(query: "zzz", recent: .all, failure: nil))
+        #expect(SessionsBody(state) == .noMatch(query: "zzz", failure: nil))
     }
 
     @Test("a family whose hidden companion is attached stays under Attached")

@@ -36,6 +36,15 @@ internal struct RecentSessionsTests {
         return (attached + topLevel + others).map(\.id)
     }
 
+    // what the panel over the list says of the recent choice, if it does
+    private func noneLeft(_ model: SessionsModel) throws -> NoneRecent? {
+        let listing = SessionsListing(SessionsBody(try #require(model.state)), isCreating: false)
+        guard case .noneRecent(let none, _) = listing?.panel else {
+            return nil
+        }
+        return none
+    }
+
     @Test("the choice keeps the sessions that changed lately, are busy or wait, and drops them as time passes")
     internal func recent() async throws {
         defer { test.remove() }
@@ -83,18 +92,34 @@ internal struct RecentSessionsTests {
         defer { test.remove() }
         let model = try await model([changed("old", minutesAgo: 20)])
         model.recent = .fiveMinutes
-        let timed = SessionsBody.noneRecent(recent: .fiveMinutes, isTimed: true, failure: nil)
-        #expect(model.state.map(SessionsBody.init) == timed)
-        #expect(
-            SessionsListing(timed, isCreating: false)?.panel
-                == .noneRecent(recent: .fiveMinutes, isTimed: true, failure: nil)
-        )
-        model.query = "old"
-        let missed = SessionsBody.noMatch(query: "old", recent: .fiveMinutes, failure: nil)
-        #expect(model.state.map(SessionsBody.init) == missed)
-        #expect(SessionsListing(missed, isCreating: false)?.panel == .noMatch(query: "old", recent: .fiveMinutes))
+        let none = try #require(try noneLeft(model))
+        #expect(none.title == "Nothing recent")
+        #expect(none.message == "No session is busy, waits for you or changed in this time: Last 5 minutes.")
+        model.query = " old "
+        let missed = try #require(try noneLeft(model))
+        #expect(missed.title == "No recent session matches “old”")
+        let covers = "The search covers only the sessions that are"
+        #expect(missed.message == "\(covers) busy, wait for you or changed in this time: Last 5 minutes.")
         model.recent = .all
         #expect(try shown(model) == ["old"], "the search goes on over every session")
+        model.query = "zzz"
+        #expect(model.state.map(SessionsBody.init) == .noMatch(query: "zzz", failure: nil))
+    }
+
+    @Test("a machine that gives no change times is said to give none, with a search or without")
+    internal func untimed() async throws {
+        defer { test.remove() }
+        var idle = fakeSession(id: "api")
+        idle.statusTimed = false
+        let model = try await model([idle])
+        model.recent = .hour
+        let none = try #require(try noneLeft(model))
+        let untold = "This machine doesn't say when its sessions changed."
+        #expect(none.message == "No session is busy or waits for you. \(untold)")
+        model.query = "api"
+        let missed = try #require(try noneLeft(model))
+        #expect(missed.title == "No recent session matches “api”")
+        #expect(missed.message == "The search covers only the sessions that are busy or wait for you. \(untold)")
     }
 
     @Test("only a machine that told so is said to give no change times, whatever its catalog's state")
@@ -104,20 +129,18 @@ internal struct RecentSessionsTests {
         let model = try await model([quiet])
         model.recent = .fiveMinutes
         test.connections.receive(.catalog(machineId: "m1", state: .disconnected(reason: "the stream closed")))
-        let timed = SessionsBody.noneRecent(recent: .fiveMinutes, isTimed: true, failure: nil)
-        #expect(model.state.map(SessionsBody.init) == timed, "the machine has not told yet")
+        #expect(try noneLeft(model)?.isTimed == true, "the machine has not told yet")
         quiet.statusTimed = true
         test.connections.receive(.tree(machineId: "m1", sessions: [quiet], hint: nil))
-        #expect(model.state.map(SessionsBody.init) == timed, "no session had a status yet")
+        #expect(try noneLeft(model)?.isTimed == true, "no session had a status yet")
         quiet.statusTimed = false
         test.connections.receive(.tree(machineId: "m1", sessions: [quiet], hint: nil))
-        let untimed = SessionsBody.noneRecent(recent: .fiveMinutes, isTimed: false, failure: nil)
-        #expect(model.state.map(SessionsBody.init) == untimed)
+        #expect(try noneLeft(model)?.isTimed == false)
         var other = fakeSession(id: "s2")
         for told in [true, nil] {
             other.statusTimed = told
             test.connections.receive(.tree(machineId: "m1", sessions: [quiet, other], hint: nil))
-            #expect(model.state.map(SessionsBody.init) == timed, "a machine that runs both apps times some sessions")
+            #expect(try noneLeft(model)?.isTimed == true, "a machine that runs both apps times some sessions")
         }
     }
 
