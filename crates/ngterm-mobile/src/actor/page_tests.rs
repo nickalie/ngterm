@@ -832,7 +832,10 @@ fn attached(page: &PresentationPage) -> Vec<u8> {
 }
 
 async fn answer(origin: &Origin, body: Vec<u8>) {
-    let claim = origin.channel();
+    answer_claim(origin.channel(), body).await;
+}
+
+async fn answer_claim(claim: Opened, body: Vec<u8>) {
     assert!(claim.command.contains("page-attach"), "{}", claim.command);
     assert!(claim.peer.data(body).await);
     exit(claim.peer, Some(0)).await;
@@ -1026,7 +1029,9 @@ async fn a_machine_that_does_not_know_the_file_option_is_asked_without_it() {
         assert!(claim.command.contains("--accept-files"), "{}", claim.command);
         exit(claim.peer, Some(64)).await;
         settle().await;
-        answer(&origin, attached(&page(1, url("https://example.com/")))).await;
+        let plain = origin.channel();
+        assert_eq!(plain.command, claim.command.replace(r" '\''--accept-files'\''", ""));
+        answer_claim(plain, attached(&page(1, url("https://example.com/")))).await;
         let states = states(&origin.actor.sink.take());
         assert_eq!(states, [PageSessionState::Opening, PageSessionState::Live]);
     })
