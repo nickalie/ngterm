@@ -30,6 +30,7 @@ import com.nickalie.ngterm.android.data.AppSettings
 import com.nickalie.ngterm.android.data.Diagnostics
 import com.nickalie.ngterm.android.data.LogTag
 import com.nickalie.ngterm.android.data.OpenTarget
+import com.nickalie.ngterm.android.data.Pages
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.ui.asks.AskPrompt
 import com.nickalie.ngterm.android.ui.asks.NotificationPermissionPrompt
@@ -48,6 +49,9 @@ import com.nickalie.ngterm.android.ui.onboarding.OnboardingActions
 import com.nickalie.ngterm.android.ui.onboarding.OnboardingFlow
 import com.nickalie.ngterm.android.ui.onboarding.OnboardingStep
 import com.nickalie.ngterm.android.ui.onboarding.OnboardingViewModel
+import com.nickalie.ngterm.android.ui.page.PageActions
+import com.nickalie.ngterm.android.ui.page.PageColors
+import com.nickalie.ngterm.android.ui.page.ShownPages
 import com.nickalie.ngterm.android.ui.session.AttachedActions
 import com.nickalie.ngterm.android.ui.session.AttachedUiState
 import com.nickalie.ngterm.android.ui.session.KeepScreenOn
@@ -82,6 +86,7 @@ val AppDestinations =
     )
 
 /** The Sessions destination's state, as [NgtermApp] collects it from its [SessionViewModel]. */
+@Suppress("LongParameterList") // the destination's one state: a parameter per part it shows
 private class SessionsUi(
     val state: AttachedUiState,
     val panes: Map<PaneRef, TerminalState>,
@@ -89,6 +94,7 @@ private class SessionsUi(
     val notice: String?,
     val chats: Map<PaneRef, ChatViewModel>,
     val query: String,
+    val pages: ShownPages,
 )
 
 /** What the panes of [graph] need of the app on every destination: their chats' drafts kept, and the theme's look. */
@@ -143,10 +149,11 @@ fun NgtermApp(
             val notice by sessions.notice.collectAsStateWithLifecycle()
             val chats by sessions.chats.collectAsStateWithLifecycle()
             val actions = remember(sessions) { AttachedActions.of(sessions, onOpenMachines = { select(MACHINES) }) }
+            val pages = shownPages(graph.pages, sessions)
             val target by graph.opens.pending.collectAsStateWithLifecycle()
             LaunchedEffect(target) {
                 target?.let { opened ->
-                    select(goTo(opened, sessions, graph.connections.attached.value))
+                    select(goTo(opened, sessions, graph.pages.holding.value))
                     graph.opens.consume(opened)
                 }
             }
@@ -157,21 +164,16 @@ fun NgtermApp(
                 layout = layout,
                 selected = selected,
                 onSelect = select,
-                sessions = SessionsUi(attached, panes, failures, notice, chats, sessions.query),
+                sessions = SessionsUi(attached, panes, failures, notice, chats, sessions.query, pages),
                 actions = actions,
                 modifier = modifier,
             )
             val state by machines.state.collectAsStateWithLifecycle()
             ConnectPrompts(state, onAnswerHostKey = machines::answerHostKey, onCancelSignIn = machines::disconnect)
-            ClipboardReadPrompt(graph)
-            AskPrompt(graph)
-            QuestionPrompt(graph) { key ->
+            Prompts(graph) { key ->
                 sessions.openLinked(key)
                 select(SESSIONS)
             }
-            PickPrompt(graph)
-            NotificationPermissionPrompt(graph)
-            UpdatePrompt(graph.updates)
         }
 
         else -> {
@@ -179,6 +181,32 @@ fun NgtermApp(
             OnboardingFlow(step, actions, modifier)
         }
     }
+}
+
+// the pages as the sessions' screens show them, on the app's colors
+@Composable
+private fun shownPages(
+    pages: Pages,
+    sessions: SessionViewModel,
+): ShownPages {
+    val state by pages.state.collectAsStateWithLifecycle()
+    val actions = remember(pages, sessions) { PageActions.of(pages, onLeave = sessions::leavePage) }
+    PageColors(pages)
+    return ShownPages(state, actions)
+}
+
+// the sheets over whichever destination is shown; [onOpen] goes to the session of a question
+@Composable
+private fun Prompts(
+    graph: AppGraph,
+    onOpen: (SessionKey) -> Unit,
+) {
+    ClipboardReadPrompt(graph)
+    AskPrompt(graph)
+    QuestionPrompt(graph, onOpen)
+    PickPrompt(graph)
+    NotificationPermissionPrompt(graph)
+    UpdatePrompt(graph.updates)
 }
 
 // the questions a connect waits on, one sheet at a time: a host key question first, then a machine's sign-in
@@ -264,7 +292,8 @@ private fun Frame(
     val open = sessions.state.open
     val settingsFlow = remember(graph) { graph.settings.settings.catch { emit(AppSettings()) } }
     val settings by settingsFlow.collectAsStateWithLifecycle(AppSettings())
-    if (selected == SESSIONS && open is OpenSession.Live && settings.keepScreenOn) KeepScreenOn()
+    val shows = open is OpenSession.Live || open is OpenSession.Page
+    if (selected == SESSIONS && shows && settings.keepScreenOn) KeepScreenOn()
     val then = { open: (SessionKey) -> Unit -> { key: SessionKey -> open(key).also { onSelect(SESSIONS) } } }
     val openSession = then(actions.onOpen)
     val groups = sessions.state.groups
@@ -311,6 +340,7 @@ private fun Frame(
                         alone = alone,
                         drafts = drafts,
                         query = sessions.query,
+                        pages = sessions.pages,
                     )
                 }
 

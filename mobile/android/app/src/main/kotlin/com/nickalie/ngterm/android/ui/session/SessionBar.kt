@@ -142,7 +142,7 @@ private fun BarMenu(
         canDuplicate = session.canDuplicate,
         onDuplicate = onDuplicate,
         noChatOn = session.noChatOn,
-        ended = session.ended,
+        terminal = !session.ended && session.page == null,
         chatViewItem = session.chatViewItem,
         onCompose = onCompose,
     )

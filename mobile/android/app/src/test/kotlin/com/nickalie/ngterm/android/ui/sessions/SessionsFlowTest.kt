@@ -149,7 +149,7 @@ class SessionsFlowTest {
     }
 
     @Test
-    fun theCatalogsRowsShowLiveAndAnEndedOrPageRowIsNotAttached() {
+    fun theCatalogsRowsShowLiveAnEndedRowIsNotAttachedAndAPageRowOpensItsPage() {
         test.core.sessions["m1"] = mutableListOf(fakeSession("s1", name = "build"))
         openMachine()
         compose.awaitText("build")
@@ -165,15 +165,18 @@ class SessionsFlowTest {
         compose.awaitDescription("Ended on build-01")
         compose.onNodeWithText("File page").assertExists()
         compose.onNodeWithText("build").performClick()
-        compose.onNodeWithText("notes.md").performClick()
         compose.waitForIdle()
         assertEquals(null, test.connections.attached.value["m1"])
         assertEquals(0, test.core.calls.count { it.method == "attachSession" })
         compose.onNodeWithContentDescription("More options for notes.md").performScrollTo().performClick()
-        compose.onNodeWithText("Attach").assertDoesNotExist()
         compose.onNodeWithText("Duplicate session").assertDoesNotExist()
+        compose.onNodeWithText("Chat view").assertDoesNotExist()
         compose.onNodeWithText("Rename session").assertExists()
         compose.onNodeWithText("End session").assertExists()
+        compose.onNodeWithText("Attach").performClick()
+        compose.awaitText("Opening notes.md")
+        assertEquals(0, test.core.calls.count { it.method == "attachSession" })
+        assertEquals(1, test.core.calls.count { it.method == "openPageSession" })
     }
 
     // a catalog row whose panes are gone while its server scratch runs
