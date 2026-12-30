@@ -6,8 +6,8 @@ import XCTest
 /// The machine starts from a saved window with a file page and a web page (`scripts/test-ios-e2e.sh --seed-pages`).
 /// From a fresh install a person imports their key, adds the machine and opens its sessions:
 ///
-/// - each page row says "File page" or "Web page"; a tap opens nothing, and its context menu has only Rename session
-///   and End session, whose sheet takes no Rename for the same name or a blank one;
+/// - each page row says "File page" or "Web page"; a tap opens its page, which Close leaves, and its context menu has
+///   Attach, Rename session, whose sheet takes no Rename for the same name or a blank one, and End session;
 /// - in a new session a program waits for names on the machine. Rename session on the phone renames a session there,
 ///   and the machine then makes a session, which the list shows with no refresh;
 /// - the next rename stops the machine's ngterm-headless for a minute: the list keeps its rows under "Live updates
@@ -57,7 +57,7 @@ internal final class CatalogOnAMachineTests: XCTestCase {
         CatalogDriving.addMachine(machine, in: app)
         CatalogDriving.openTheMachine(in: app)
 
-        pageRowsOpenNothing(in: app)
+        pageRowsOpenTheirPages(in: app)
         armTheMachine(in: app)
         theListShowsASessionMadeOnTheMachine(in: app)
         theListSaysItIsLostAndComesBack(in: app)
@@ -65,7 +65,7 @@ internal final class CatalogOnAMachineTests: XCTestCase {
     }
 
     @MainActor
-    private func pageRowsOpenNothing(in app: XCUIApplication) {
+    private func pageRowsOpenTheirPages(in app: XCUIApplication) {
         let file = CatalogDriving.row(saying: "File page", in: app)
         let web = CatalogDriving.row(saying: "Web page", in: app)
         CatalogDriving.expectInList(file, "the file page's row", in: app)
@@ -76,10 +76,10 @@ internal final class CatalogOnAMachineTests: XCTestCase {
             "a banner shows while the list follows the machine"
         )
         FakeApp.attachScreen("page-rows")
-        CatalogDriving.expectATapOpensNothing(file, of: Self.name(of: file), in: app)
+        CatalogDriving.expectATapOpensThePage(file, of: Self.name(of: file), in: app)
 
         let name = Self.name(of: web)
-        CatalogDriving.expectAnInertMenu(of: web, "the web page's row", in: app)
+        CatalogDriving.expectAPageMenu(of: web, "the web page's row", in: app)
         FakeApp.attachScreen("page-row-menu")
         let field = CatalogDriving.openRenameAndClear(name, in: app)
         FakeApp.attachScreen("rename-sheet-blank")
