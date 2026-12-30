@@ -136,7 +136,7 @@ fun PaneSlot(
         if (waiting && grid != null) show(spot.ref, grid)
     }
     val cover = spot.cover()
-    val covered = cover.veils || spot.page != null
+    val covered = cover.veils || spot.underPage
     val paneId = spot.ref.paneId
     val select by rememberUpdatedState { actions.onFocus(paneId) }
     val holds by rememberUpdatedState(onHoldsFocus)
