@@ -12,10 +12,10 @@
 //!
 //! Before that, in the pane the phone leads ([`links`]): a key it types clears the badge a notification raised on the
 //! origin, in the main pane and in the split pane, the row of the split session stays active while the agent of either
-//! pane works, a program's color scheme query gets the phone's appearance and a mode 2031 program its flip, and a
-//! session link names the listed session it links to and nothing for any other link. A web address a program opens
-//! through the `BROWSER` ngterm gives the pane is refused, as a phone does not open addresses, and the program learns
-//! that it failed.
+//! pane works, a program's color scheme query gets the phone's appearance and a mode 2031 program its flip, a color
+//! query gets the pane's colors after each change, and a session link names the listed session it links to and nothing
+//! for any other link. A web address a program opens through the `BROWSER` ngterm gives the pane is refused, as a phone
+//! does not open addresses, and the program learns that it failed.
 //!
 //! Once the phone has read, led and reconnected, a fake agent (`support/fake_agent.py`, a stand-in Claude Code run
 //! by the system's `python3`) takes the pane's foreground: it replays Task 1's recorded idle screen, writes a
