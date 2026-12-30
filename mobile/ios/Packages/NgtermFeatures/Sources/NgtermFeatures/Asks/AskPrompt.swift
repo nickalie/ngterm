@@ -4,7 +4,9 @@ import SwiftUI
 /// The first open ask of the session a view shows, in a sheet over it (mobile/android's `AskPrompt`; the ask rule: an
 /// ask out of sight is a notification instead), and once none is open, its first open pick (mobile/android's
 /// `PickPrompt`; a pick out of sight waits), and with neither, the compose sheet of the view's `model`: an ask takes
-/// its place while it is open, and the draft comes back after it. A swipe closes the compose sheet and keeps its draft.
+/// its place while it is open, and the draft comes back after it.
+///
+/// A swipe closes the compose sheet and keeps its draft.
 ///
 /// The view tells ``Asks`` whether its session is on screen: shown, and its window not in the background. The answer,
 /// or a swipe that dismisses the sheet (which the origin gets as Escape, or a pick as a cancel), goes to the core
