@@ -15,8 +15,8 @@ public enum SessionsBody: Hashable, Sendable {
     case missingCli(reason: String)
     /// The search for `query` finds no session; `failure` is why the last refresh failed, if it did.
     case noMatch(query: String, failure: String?)
-    /// No session is busy, waits or changed within `recent`; not `isTimed` when the machine doesn't say when its
-    /// sessions changed.
+    /// No session is busy, waits or changed within `recent`; not `isTimed` when the machine told that it doesn't say
+    /// when its sessions changed.
     ///
     /// `failure` is why the last refresh failed, if it did.
     case noneRecent(recent: RecentSpan, isTimed: Bool, failure: String?)
@@ -121,7 +121,8 @@ public enum SessionsBody: Hashable, Sendable {
             guard state.recent != .all, query.allSatisfy(\.isWhitespace) else {
                 return .noMatch(query: query, failure: state.failure)
             }
-            let isTimed = listed.contains { $0.statusSinceMs != nil }
+            // nil: the machine has not told yet
+            let isTimed = listed.contains { $0.statusTimed != false }
             return .noneRecent(recent: state.recent, isTimed: isTimed, failure: state.failure)
         }
         return .sessions(attached: mine, topLevel: topLevel, others: others, failure: state.failure)

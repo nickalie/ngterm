@@ -8,6 +8,7 @@ internal struct SentenceTests {
         "a reason gets a capital and a stop, and loses the system's number; a name stays as it is",
         arguments: [
             ("the machine did not answer in time", "The machine did not answer in time."),
+            ("the machine was not found on the network", "The machine was not found on the network."),
             ("Connection refused (os error 111)", "Connection refused."),
             ("busy, try later", "Busy, try later."),
             ("is it on?", "Is it on?"),
