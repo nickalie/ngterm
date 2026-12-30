@@ -30,6 +30,18 @@ extension FakeApp {
         return false
     }
 
+    /// Audits a screen that shows a page as ``audit(_:)`` does, setting aside what lies in the page's own content.
+    ///
+    /// That is the machine's, not the app's: its text and its links are as the page made them.
+    @MainActor
+    internal static func auditPage(_ app: XCUIApplication) throws {
+        let content = app.webViews.firstMatch.frame
+        try performAudit(of: app, for: .all) { issue in
+            let isContent = issue.element.map { content.contains($0.frame) } ?? false
+            return isContent || isSetAside(issue, in: app, isSheet: false)
+        }
+    }
+
     // an iPad's contrast issue in the machines' column, the sidebar of Liquid Glass: once the column beside it (a
     // machine's sessions, or a session) has the focus, the audit measures the rows' colored text against the glass's
     // grey (or the selection it greys), not the grouped ground the colors are made for, whose contrast ContrastTests
