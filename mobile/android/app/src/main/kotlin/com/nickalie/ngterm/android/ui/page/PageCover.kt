@@ -50,7 +50,9 @@ import com.nickalie.ngterm.core.ffi.PageLoad
  * its place says that it loads, or why it did not with Retry; a load that failed and left the content says so in a
  * banner. A page that asks for files says that a phone cannot give it any. An address that the page may not open
  * itself is offered to the browser, and nothing opens unasked. [reconnecting] is the machine's name while the page's
- * connection is away and the core tries again. Back goes a step back in a page that can, before it leaves the page.
+ * connection is away and the core tries again. A page over the selected pane, or over all of them ([selected]), takes
+ * the keyboard from the terminal under it; one over another pane leaves it to the pane that has it. Back goes a step
+ * back in a page that can, before it leaves the page.
  */
 @Composable
 fun PageCover(
@@ -58,14 +60,17 @@ fun PageCover(
     actions: PageActions,
     modifier: Modifier = Modifier,
     reconnecting: String? = null,
+    selected: Boolean = true,
 ) {
     val page = open.page
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     LaunchedEffect(open.id) {
-        // the terminal under the page gives its keyboard back: nothing typed may reach it unseen
-        focus.clearFocus()
-        keyboard?.hide()
+        if (selected) {
+            // the terminal under the page gives its keyboard back: nothing typed may reach it unseen
+            focus.clearFocus()
+            keyboard?.hide()
+        }
     }
     BackHandler(enabled = page.navigation && page.canGoBack && open.shows) { actions.onNavigate(open, false) }
     val title = stringResource(R.string.page_title, page.name)
