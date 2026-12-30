@@ -16,7 +16,7 @@ extension SessionsModel {
             isListed: listing != nil,
             sessions: listing ?? [],
             failure: connections.treeFailures[machineId],
-            attached: connections.attached[machineId] ?? [],
+            attached: (connections.attached[machineId] ?? []).union(graph.pages.held(of: machineId)),
             isOffline: !graph.network.isOnline,
             isRefreshing: isRefreshing,
             ending: ending,

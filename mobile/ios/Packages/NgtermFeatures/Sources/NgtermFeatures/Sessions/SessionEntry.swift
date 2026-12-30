@@ -11,7 +11,8 @@ import SwiftUI
 /// actions, End session and, when attached, Detach, which VoiceOver offers as the row's actions. End session only asks
 /// (`onAskEnd`): the screen confirms it.
 ///
-/// A row that opens nothing here (a session that ended, a page row) is inert: no Attach, Duplicate or Chat view, only
+/// A page session's row opens its page: Attach or Detach, Rename session and End session. A row that opens nothing here
+/// (a session that ended) is inert: no Attach, Duplicate or Chat view, only
 /// Rename session and End session (which closes its record there). A session that ended while its server scratch runs
 /// opens on that scratch: Attach or Detach, Rename session and End session.
 ///

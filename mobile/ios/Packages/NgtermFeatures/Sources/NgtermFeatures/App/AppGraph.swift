@@ -4,11 +4,11 @@ import NgtermPlatform
 import NgtermTerminal
 import Observation
 
-/// What the app's screens work with, made once per process: the machines, the settings, the keys, the pinned host
-/// keys, the connections over the mobile core, the session create under way, the attached sessions' live state, their
-/// shown panes and the agents' chats, the programs' clipboard reads, the asks and the notifications, the status
-/// baseline and the background refresh, whether the device is online, and the sessions collapsed on the session lists
-/// with how far back those go, and the text written for the terminals.
+/// What the app's screens work with, made once per process: the machines, the settings, the keys, the pinned host keys,
+/// the connections over the mobile core, the session create under way, the attached sessions' live state, their shown
+/// panes, the agents' chats and the pages the machines opened, the programs' clipboard reads, the asks and the
+/// notifications, the status baseline and the background refresh, whether the device is online, and the sessions
+/// collapsed on the session lists with how far back those go, and the text written for the terminals.
 ///
 /// The app makes it over the linked core, the Keychain, Application Support and the system's notifications, or over
 /// the fake core and memory for its UI tests; the tests make one over fakes. ``start()`` starts what runs on its own.
@@ -36,6 +36,8 @@ public final class AppGraph {
     public let panes: SessionPanes
     /// Which panes running an agent show as a chat, and their chats.
     public let chats: PaneChats
+    /// The pages that the machines opened, and the page sessions held open.
+    public let pages: Pages
     /// Keeps the screen awake while a session shows, when Settings asks for it, and while a pairing's digits show.
     public let screenAwake: ScreenAwake
     /// What exporting a key needs of the platform.
@@ -94,8 +96,9 @@ public final class AppGraph {
     /// system's unless a test gives its own); a reconnect counts down by `clock`; and the app's own lines go to the
     /// diagnostic `log` (none: nowhere), whose shared files are written under `logExports`; the sessions' keyboards
     /// follow the hardware keyboard `hardwareKeyboard` makes (the system's unless a test gives its own); `core` reads
-    /// its keys through `lockedKeys`, if it does; and `screenAwake` keeps the screen on (the system's idle timer unless
-    /// a test gives its own).
+    /// its keys through `lockedKeys`, if it does; `screenAwake` keeps the screen on (the system's idle timer unless a
+    /// test gives its own); and a page is drawn by what `pageBrowsers` makes (its web view unless a test gives its
+    /// own).
     @preconcurrency
     public init(
         machines: MachineStore,
@@ -115,7 +118,8 @@ public final class AppGraph {
         logExports: URL = FileManager.default.temporaryDirectory.appending(path: "logs-export"),
         hardwareKeyboard: @escaping @MainActor () -> HardwareKeyboard = { HardwareKeyboard() },
         lockedKeys: LockedKeys? = nil,
-        screenAwake: ScreenAwake? = nil
+        screenAwake: ScreenAwake? = nil,
+        pageBrowsers: Pages.BrowserMaker? = nil
     ) {
         self.lockedKeys = lockedKeys
         self.screenAwake = screenAwake ?? ScreenAwake()
@@ -137,7 +141,9 @@ public final class AppGraph {
         self.clipboard = board
         let streams = LiveSessions(connections: made, store: stores.attached, clipboard: board)
         live = streams
-        attachedSessions = AttachedSessions(machines: machines, connections: made, live: streams)
+        let shownPages = Pages(connections: made, browsers: pageBrowsers)
+        pages = shownPages
+        attachedSessions = AttachedSessions(machines: machines, connections: made, live: streams, pages: shownPages)
         let shown = SessionPanes(connections: made, live: streams)
         panes = shown
         sessionChatViews = stores.sessionChatViews
@@ -225,6 +231,7 @@ public final class AppGraph {
         readUnreadStores()
         network.start()
         connections.showWindows()
+        pages.showPages()
         for machine in machines.machines {
             connections.connect(machine.core)
         }

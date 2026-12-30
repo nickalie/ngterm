@@ -9,7 +9,7 @@ import NgtermCoreBindings
 public final class LiveMobileCore: MobileCoreClient {
     /// What the core tells the app on its own, fed by its event sink on the core's actor thread.
     public let events: AsyncStream<MobileEvent>
-    private let core: MobileCore
+    internal let core: MobileCore
     private let sink: CoreEventSink
 
     /// Starts a core with keys from `vault` and pins in `hosts`, which it calls on its actor thread.

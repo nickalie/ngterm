@@ -62,6 +62,9 @@
     ///   ``uploads``. Chat events themselves are what a test ``emit(_:)``s;
     /// - ``pair(request:)`` reports the machine's ``pairingSteps`` and ends as its ``pairingOutcomes`` says
     ///   (``PairingOutcome/notACode`` for one with none); ``cancelPairing(machineId:)`` cancels one held at its gate;
+    /// - a page opens as a test ``emit(_:)``s it, and follows its web view's reports, its hide, its close and its
+    ///   session (`FakeMobileCore+Pages.swift`); a detach closes the pages over its session, and a disconnect every
+    ///   page of its machine;
     /// - ``answerQuestion(machineId:paneId:questionId:answer:)`` takes one answer to a question that a session of the
     ///   machine holds, tells the listing without it, and answers ``QuestionOutcome/ended`` for any other; an outcome
     ///   queued in ``questionOutcomes`` comes first, and changes nothing.
@@ -286,6 +289,7 @@
         /// Hands `event` to ``events`` under the lock already held on `state`.
         internal func emit(_ event: MobileEvent, in state: inout FakeCoreState) {
             state.emitted.append(event)
+            state.pages.note(event)
             continuation.yield(event)
         }
 

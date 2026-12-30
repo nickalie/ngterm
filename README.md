@@ -37,7 +37,8 @@ status and notifications. A server with no display can host sessions too.
 
 **Your agents on your phone.** The Android and iOS apps connect over ssh to view and drive your sessions. A pane
 running Claude Code, Codex or Pi can appear as a chat: send prompts, answer permission requests and attach photos or
-files from your phone.
+files from your phone. On an iPhone or iPad you also see the pages that they open: a report, an image, a log or a web
+app that runs on that machine.
 
 **Two ideas to learn.** Workspaces hold sessions, and a session can split in two. A scratch terminal, floating
 overlays, and companion sessions pinned under their parent cover the rest.
