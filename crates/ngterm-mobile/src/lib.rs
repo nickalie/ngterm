@@ -57,6 +57,7 @@ pub mod catalog;
 pub mod chat;
 pub mod images;
 pub mod keys;
+pub mod pages;
 pub mod pairing;
 pub mod pane;
 pub mod peer;
