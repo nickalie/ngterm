@@ -870,7 +870,8 @@ error keeps those names for compatibility.
   Does not need the display awake.
 - What the end of a pane ends (`session close`, `session split close`, `session restart`, `live kill`, `live prune`,
   `live reset`): on macOS and Linux the pane's shell ends and its foreground program gets a hangup (SIGHUP), as when
-  a terminal closes. A foreground program that ignores the hangup survives; only `session restart` kills it. A
+  a terminal closes. A shell that ignores the hangup is killed, except by `live prune`, which leaves it running and
+  reports it as not killed. A foreground program that ignores the hangup survives; only `session restart` kills it. A
   background, `nohup` or `disown`ed job in a process group of its own gets no signal from ngterm. The shell can hang up
   its own jobs when it exits, as interactive bash and zsh do by default; `nohup` or `disown` keeps a job from that. A
   job that survives loses its terminal, so redirect its output. On Windows every program of the pane ends with it.
