@@ -641,7 +641,7 @@ and how this build does it where the OS matters:
   machine goes to that machine as `link.click` while this one presents the session; the origin resolves it with the
   pane's directory and opens only a page, here. A refusal (`link.refused`, or a reason found here) shows a HUD that
   hides after 5 s, or plays the alert sound when a HUD, a cover, a zoomed terminal or this machine's own hidden page is
-  in the way. The reveal chord is refused. The Android and iOS apps show no pages, so they do not list the kind.
+  in the way. The reveal chord is refused. The Android and iOS apps send no such click, so they do not list the kind.
 - Status shapes (v0.41): triangle-down, play, seal, bolt and bell, drawn as outlines traced after SF Symbols on Linux,
   Windows and Android; a viewer that does not list `status.shapes` gets only the six shapes it decodes.
 - The checkmark status shape (v0.42): `session status --shape checkmark`, pick items and Settings; drawn as a heavy
@@ -1974,9 +1974,10 @@ Android app does not yet. An app that does not call `show_pages` refuses each pa
   each navigation. The app makes a web view with that setup alone, does the commands of the core and reports what the
   web view did. `src/pages/setup.rs` `named` is the one place that depends on the app of the origin.
 - A page on the loopback of its origin loads through a forward of the core: a listener on the phone's `127.0.0.1` that
-  carries only the one address and port of the page and ends with it. Each request must have the secret cookie that
-  only the web view of that page has, so another page or another app gets nothing. When the phone's key does not permit
-  the forward, the core runs `ngtermctl phone upgrade --key` on the origin and tries one time more.
+  carries only the one address and port of the page and ends with it. The first request of each connection must have
+  the secret cookie that only the web view of that page has, so another page or another app gets nothing. When the
+  phone's key does not permit the forward, the core runs `ngtermctl phone upgrade --key` on the origin and tries one
+  time more.
 - The web data of a page is in memory and goes with the page. The log gets no address, content or request of a page.
 - A phone gives a page no files (`--accept-files`), no camera or microphone, no new window and no download.
 
