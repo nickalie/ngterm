@@ -25,6 +25,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
@@ -63,7 +64,8 @@ import com.nickalie.ngterm.core.ffi.PaneSize
 /**
  * One pane of a session as the view places it: its [ref], its view's [state] once it is shown, what its events say
  * ([live]), why it could not be shown ([failure]), and whether this device is [taking] its lead; [chatView] when it
- * shows as a chat, with its [chat] once that is open; [page] covers it when its machine opened one over it.
+ * shows as a chat, with its [chat] once that is open; [page] covers it when its machine opened one over it, and
+ * [underPage] says that this page, or one over the whole session, covers it.
  */
 data class PaneSpot(
     val ref: PaneRef,
@@ -74,6 +76,7 @@ data class PaneSpot(
     val chatView: Boolean = false,
     val chat: ChatViewModel? = null,
     val page: OpenPage? = null,
+    val underPage: Boolean = page != null,
 )
 
 /**
@@ -206,15 +209,21 @@ private fun SlotCover(
 
 // a chat takes the input focus in its terminal's place (the session view moves it to the selected pane) and hands it
 // on to its prompt field ([field]) when it has one; of a hardware keyboard's keys it takes only the chords that move
-// between panes and sessions, ahead of a field typed in: the rest are the field's
+// between panes and sessions, ahead of a field typed in: the rest are the field's. Under a page ([underPage]) nothing
+// in the chat gets the focus, not by the Tab key either: the chat keeps it, and hands it on when the page goes
 private fun Modifier.chatKeys(
     keyboard: TerminalKeyboard,
     requester: FocusRequester?,
     field: FocusRequester,
+    underPage: Boolean,
+    onKeepsFocus: (Boolean) -> Unit,
 ): Modifier =
     onPreviewKeyEvent { keyboard.move(it.nativeKeyEvent) }
         .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
-        .onFocusChanged { if (it.isFocused) field.requestIfShown() }
+        .onFocusChanged {
+            onKeepsFocus(it.isFocused)
+            if (it.isFocused) field.requestIfShown()
+        }.focusProperties { onEnter = { if (underPage) cancelFocusChange() } }
         .focusTarget()
 
 // a slot without a terminal takes the input focus in its place; of a hardware keyboard's keys it takes only the chords
@@ -262,7 +271,9 @@ private fun ChatSlot(
     }
     val chat = spot.chat
     val field = remember { FocusRequester() }
-    Box(modifier.chatKeys(actions.keyboard, focusRequester, field)) {
+    var keepsFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(spot.underPage) { if (keepsFocus) field.requestIfShown() }
+    Box(modifier.chatKeys(actions.keyboard, focusRequester, field, spot.underPage) { keepsFocus = it }) {
         if (chat != null) {
             // keyed by the pane: a slot that shows another pane (a split laid out anew, or the app brought back after
             // it was put away) gives that pane's chat none of this one's state, live or saved

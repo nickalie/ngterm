@@ -6,7 +6,7 @@ import com.nickalie.ngterm.android.ui.chat.PaneView
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
 import com.nickalie.ngterm.core.ffi.PaneRef
 
-/** The session's pane [paneId] as its view places it, with the page of [pages] over it. */
+/** The session's pane [paneId] as its view places it, under what [pages] shows over it or over the session. */
 internal fun AttachedSession.spot(
     paneId: String,
     panes: Map<PaneRef, TerminalState>,
@@ -14,7 +14,9 @@ internal fun AttachedSession.spot(
     pages: PagesState,
 ): PaneSpot {
     val ref = PaneRef(key.machineId, key.sessionId, paneId)
-    return PaneSpot(ref, panes[ref], live.panes[paneId], failures[ref], taking, page = pages.over(ref))
+    val page = pages.over(ref)
+    val underPage = page != null || pages.over(key) != null
+    return PaneSpot(ref, panes[ref], live.panes[paneId], failures[ref], taking, page = page, underPage = underPage)
 }
 
 /** The spot as its view shows it: a chat in chat view, with the chat once it is open. */

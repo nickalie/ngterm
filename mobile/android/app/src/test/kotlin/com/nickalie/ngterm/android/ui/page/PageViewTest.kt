@@ -30,6 +30,8 @@ import com.nickalie.ngterm.core.fake.FakeInput
 import com.nickalie.ngterm.core.fake.fakePage
 import com.nickalie.ngterm.core.fake.fakePageSetup
 import com.nickalie.ngterm.core.fake.fakeSession
+import com.nickalie.ngterm.core.ffi.ChatBody
+import com.nickalie.ngterm.core.ffi.ChatEvent
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.PageCommand
 import com.nickalie.ngterm.core.ffi.PageEnd
@@ -192,6 +194,81 @@ class PageViewTest : SessionViewFixture() {
         compose.onNodeWithTag("page-guide.html").assertDoesNotExist()
         press("Escape")
         assertEquals(listOf("escape"), reached("P1"))
+    }
+
+    // P1 of the split shows its chat, with "a" typed into its prompt on a hardware keyboard
+    private fun openAChatWithADraft() {
+        compose.activity.resources.configuration.hardKeyboardHidden = Configuration.HARDKEYBOARDHIDDEN_NO
+        openSplit()
+        emit(MobileEvent.PaneAgent("m1", "s1", "P1", "claude", "c1"))
+        val conversation = ChatBody.Conversation("claude", "c1", null, null)
+        val chat = listOf(conversation, ChatBody.Live).mapIndexed { at, body -> ChatEvent("e$at", 0u, null, body) }
+        emit(MobileEvent.Chat(p1, chat))
+        compose.onNodeWithContentDescription("Chat with Claude Code").assertExists()
+        types()
+        compose.onNodeWithText("a").assertExists()
+    }
+
+    private fun pressTab() {
+        compose.onRoot().performKeyInput { pressKey(Key.Tab) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp-mdpi-qwerty")
+    fun nothingTypedReachesTheChatUnderAPage() {
+        openAChatWithADraft()
+        open(loaded.copy(paneId = "P1"))
+        types()
+        assertEquals(emptyList<String>(), reached("P1") + reached("P2"))
+        press("Close page")
+        compose.onNodeWithText("a").assertExists()
+        types()
+        compose.onNodeWithText("aa").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp-mdpi-qwerty")
+    fun theTabKeyGoesPastTheChatUnderAPageToThePaneBesideIt() {
+        openAChatWithADraft()
+        open(loaded.copy(paneId = "P1"))
+        pressTab()
+        types()
+        assertEquals(emptyList<String>(), reached("P1"))
+        assertEquals(listOf("key_a"), reached("P2"))
+        press("Close page")
+        compose.onNodeWithText("a").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp-mdpi-qwerty")
+    fun nothingTypedReachesTheChatUnderAPageOfTheWholeSession() {
+        openAChatWithADraft()
+        open()
+        types()
+        assertEquals(emptyList<String>(), reached("P1") + reached("P2"))
+        pressTab()
+        types()
+        assertEquals(emptyList<String>(), reached("P1") + reached("P2"))
+        press("Close page")
+        compose.onNodeWithText("a").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp-mdpi-qwerty")
+    fun aChatSelectedUnderAPageTakesNothingTyped() {
+        compose.activity.resources.configuration.hardKeyboardHidden = Configuration.HARDKEYBOARDHIDDEN_NO
+        openSplit()
+        emit(MobileEvent.PaneAgent("m1", "s1", "P2", "claude", "c1"))
+        open(loaded.copy(paneId = "P2"))
+        compose.onNodeWithContentDescription("Pane 2 of 2").performClick()
+        compose.waitForIdle()
+        types()
+        assertEquals(emptyList<String>(), reached("P1") + reached("P2"))
+        press("Close page")
+        compose.onNodeWithText("Prompt, or / for commands").assertExists()
+        types()
+        compose.onNodeWithText("a").assertExists()
     }
 
     @Test
