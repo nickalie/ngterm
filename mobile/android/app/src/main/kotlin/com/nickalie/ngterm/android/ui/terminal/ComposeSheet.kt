@@ -98,7 +98,7 @@ private fun ComposeForm(
             text = text,
             onText = sending::write,
         )
-        sending.note(block)?.let {
+        (block ?: sending.refusal)?.let {
             Text(
                 text = stringResource(it.words),
                 style = MaterialTheme.typography.bodyMedium,
