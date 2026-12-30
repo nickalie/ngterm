@@ -51,6 +51,28 @@ internal final class SessionWorld {
         }
     }
 
+    /// The panes made from now on draw their line in the colors the view gave them, as the real terminal does.
+    internal func drawInGivenColors() {
+        core.paneFactory = { _, _, paneId, _ in
+            let pane = FakePane(paneId: paneId)
+            pane.frames = { [weak pane] since in
+                let colors = pane?.colors.last
+                let writer = RowBufferWriter(columns: Self.columns, rows: Self.rows, seq: since + 1)
+                    .text(0, "\(paneId) $ make test")
+                    .text(1, "ok  \(paneId == "P1" ? "parser" : "lexer")  0.42s")
+                    .text(Self.promptRow, "$ ")
+                guard let colors else {
+                    return writer.bytes()
+                }
+                return
+                    writer
+                    .colors(foreground: colors.foreground, background: colors.background, cursor: colors.cursor ?? 0)
+                    .bytes()
+            }
+            return pane
+        }
+    }
+
     /// The pane `paneId` of the session.
     internal static func pane(_ paneId: String) -> PaneRef {
         PaneRef(machineId: key.machineId, sessionId: key.sessionId, paneId: paneId)

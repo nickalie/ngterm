@@ -17,8 +17,8 @@ internal struct SettingsShot: Sendable, CustomTestStringConvertible {
     // an iPhone 17 upright's width, and an iPad's form sheet's; each tall enough for every section
     private static let compactWidth: CGFloat = 402
     private static let regularWidth: CGFloat = 580
-    private static let height: CGFloat = 3_400
-    private static let accessibilityHeight: CGFloat = 7_600
+    private static let height: CGFloat = 3_600
+    private static let accessibilityHeight: CGFloat = 8_400
 
     internal let isRegular: Bool
     internal let isDark: Bool

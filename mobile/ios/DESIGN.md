@@ -126,6 +126,25 @@ always go out together. The fourteen glyphs are Android's: upstream's twelve sta
 Every palette's text reaches 4.5:1 on its ground and on its selection, and its cursor 3:1 (`ContrastTests`). The
 terminal keeps its palette's ground whatever the chrome's appearance: it is its own surface.
 
+**The machine's look.** When its machine sends one, an attached session shows that look instead (`TerminalPalette.host`
+in `NgtermTerminal`, as Android's `hostPalette`): the foreground, the background, the 16 colors, the cursor's color,
+style and blink. Settings > Colors turns this off, and a machine that sends none keeps the palette above.
+
+- They are defaults, set on each fresh terminal and at each change. What a program sets wins, and its reset goes back
+  to them. A change on the machine shows at once and keeps the screen.
+- A color that the machine leaves out is Ghostty's. A cursor with no color takes the color of the text under it.
+- The machine sends no selection color. It is the ground moved toward the text: a quarter of the way, or less (down
+  to a tenth) until the text is 4.5:1 on it. The selection's handles and a composition's underline take the cursor's
+  color, moved until it is 3:1 on the ground.
+- A program that asks for light or dark gets the side of the ground, not the app's.
+- The look stays inside the panes: their ground, the gutters beside them and the scrim over them. Everything around
+  them (the toolbar's strip, the HUD, the strip at the screen's foot) stands on `systemBackground`, with the app's text
+  on it, so a light machine in a dark app, and the opposite, reads everywhere (`TerminalLook.isApart`). A pinned palette
+  on the other side than the app has the same around it.
+- Two things of the app stand on that ground. The focus bar is moved to 3:1 (`readable(on:minimum:)`). A cover's
+  material lets the ground through, so `systemBackground` at 85% goes under it: its text stays over 4.5:1 above white
+  and above black (`HostLookTests`). A cover's pane has no gutter in the machine's ground, which would frame it.
+
 ## Type
 
 `Typography.swift`, `Fonts.swift`. The chrome is SF Pro on Dynamic Type text styles, so every role scales through the
@@ -175,9 +194,12 @@ move (below). 120 ms for a selection or a tint, 220 ms for a panel. With **Reduc
 app's is a cut (`Motion.animation(_:reduceMotion:)`); the system's own transitions follow the setting themselves.
 Nothing depends on an animation finishing.
 
-Two things loop, because a program says so: a status its origin blinks fades its glyph to 20% and back, 500 ms each way,
-as the desktop does (`Blinking`; its word stands still), and the `ProgressLine` of work with no known end sweeps along
-its track. With Reduce Motion on both stand still.
+Three things loop, because a program or a machine says so: a status its origin blinks fades its glyph to 20% and back,
+500 ms each way, as the desktop does (`Blinking`; its word stands still), the `ProgressLine` of work with no known end
+sweeps along its track, and the cursor of a machine's look goes and comes, 600 ms each, with no fade, as Ghostty's
+(`CursorBlink`).
+It blinks only where typing goes: in the selected pane, with no cover over it, with the keyboard's focus, in the key
+window. Each new frame shows it again. With Reduce Motion on all three stand still, the cursor shown.
 
 **Reduce Transparency:** the app's translucent surfaces are system materials (`.regularMaterial`), which turn opaque
 by themselves.
@@ -273,11 +295,12 @@ compact (iPhone, Slide Over)     regular (iPad, Stage Manager large)
 - **Cursor:** block (the character under it in the cell's ground color), bar (two lines wide at the cell's left),
   underline (two lines along its bottom) or hollow block, as the program asks; in the palette's cursor color, which
   the pane takes with the palette, else the cell's text color. On a wide character it covers both columns. An
-  unfocused terminal shows a hollow block. It doesn't blink.
+  unfocused terminal shows a hollow block. In the app's own palettes it doesn't blink. In a machine's look it has that
+  machine's color, style and blink (Motion).
 - **Selection:** the palette's selection color behind the text, which keeps its own colors (the palettes promise their
   text 4.5:1 on it, `ContrastTests`).
-- **Motion:** none of its own. New rows show at once (no implicit animations), and the terminal draws only while output
-  comes: its display link pauses when no frame waits.
+- **Motion:** none of its own but a machine's cursor. New rows show at once (no implicit animations), and the terminal
+  draws only while output comes: its display link pauses when no frame waits.
 
 ### Touch, pointer and the clipboard
 
@@ -915,7 +938,9 @@ that it still reads, and the app ends ("parentEnvironment != nil").
   Then **Text size**, a slider of whole points from 8 to 32 with its value in mono beside its name, each step written
   as it is made (the sample follows); and **Keep the screen on** ("While an attached session is open").
 - **Font:** JetBrains Mono, or the system monospace (SF Mono).
-- **Colors:** Match the theme (Copper when dark, Drafting when light), Copper, Drafting, Ghostty, each with a swatch:
+- **Colors:** first **Use the machine's colors and cursor**, a switch (`hostLook`): on by default, but off at first for
+  a person who pinned a palette before the app had it. Then the palette, which shows while it is off or the machine
+  sends no look: Match the theme (Copper when dark, Drafting when light), Copper, Drafting, Ghostty, each with a swatch:
   the palette's ground with its eight normal ANSI colors (88 × 20 pt, decorative).
 - **Appearance:** System, Light or Dark. It is the window's own style (`overrideUserInterfaceStyle`, `appAppearance`),
   so everything in a window follows, sheets and the theme's terminal palette included, every window alike.

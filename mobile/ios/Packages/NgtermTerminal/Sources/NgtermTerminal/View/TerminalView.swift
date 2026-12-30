@@ -13,8 +13,9 @@ import UIKit
 /// (``TerminalScreen``). A pane with no terminal (hidden, between attaches) keeps the last screen on view.
 ///
 /// It fills its bounds with whole cells from the top left and gives the pane the grid that fits (``grid``), again as
-/// its size changes (rotation, Stage Manager, the split), and the colors of ``palette``. With ``drawsFocused`` the
-/// cursor takes its shape; an unfocused terminal shows a hollow block.
+/// its size changes (rotation, Stage Manager, the split), and the colors and the cursor of ``palette``. With
+/// ``drawsFocused`` the cursor takes its shape; an unfocused terminal shows a hollow block. A machine's cursor blinks
+/// while typing goes here (``CursorBlink``).
 ///
 /// A finger's gestures (``gestures``) and a pointer's (``pointerGestures``) scroll, click, select and zoom it through
 /// ``pointer`` and ``selection``; a touch selection shows its handles and the edit menu (Copy, Paste, Select All),
@@ -63,13 +64,14 @@ public final class TerminalView: UIView {
     /// No Writing Tools: what is typed goes to the program at once.
     @objc public var writingToolsBehavior = UIWritingToolsBehavior.none
 
-    /// The colors the terminal starts from, and the selection's.
+    /// The colors and the cursor the terminal starts from, and the selection's color.
     public var palette: TerminalPalette {
         didSet {
             guard palette != oldValue else {
                 return
             }
             sendColors()
+            blink.restart()
             redrawAll()
             refreshHandles()
             placeComposition()
@@ -202,6 +204,8 @@ public final class TerminalView: UIView {
     internal let textInput = TerminalTextInput()
     /// What says the cursor's line to VoiceOver.
     internal lazy var announcer = CursorAnnouncer()
+    /// The blink of a machine's cursor.
+    internal lazy var blink = CursorBlink(view: self)
     /// The hardware keys taken as the program's while they are held, and the repeat of the one held last.
     internal let heldKeys = HeldKeys()
     /// The soft keyboard's stand-in while it isn't wanted: no keys, so the extra keys sit at the foot of the screen.
@@ -223,7 +227,7 @@ public final class TerminalView: UIView {
     }
 
     private var look: TerminalLook {
-        TerminalLook(selection: palette.selectionBackground.argb, focused: drawsFocused)
+        TerminalLook(selection: palette.selectionBackground.argb, focused: drawsFocused, isCursorOn: blink.isOn)
     }
 
     /// A terminal showing `pane` in `palette`, at `textSize` points in `faces` (the bundled JetBrains Mono by default).
@@ -305,6 +309,7 @@ public final class TerminalView: UIView {
         glyphs.trim(to: screen.rowCount)
         layoutRows()
         redraw(rows: changed)
+        blink.restart()
         backgroundColor = UIColor(cgColor: .argb(update.header.defaultBackground))
         selection.shown(screen.selection)
         refreshHandles()
@@ -315,15 +320,6 @@ public final class TerminalView: UIView {
         // the terminal was busy and this is the frame it made last: ask again on the next tick
         framePending = update.header.stale
         link?.isPaused = !framePending
-    }
-
-    /// Draws the rows marked for drawing now, as the next screen update would.
-    public func displayNow() {
-        layoutIfNeeded()
-        for row in rowLayers {
-            row.displayIfNeeded()
-        }
-        textInput.layer.displayIfNeeded()
     }
 
     /// Lays the rows out over the bounds and gives the pane the grid that fits them.
@@ -347,6 +343,7 @@ public final class TerminalView: UIView {
         super.didMoveToWindow()
         link?.invalidate()
         link = nil
+        blink.restart()
         guard window != nil else {
             pointer.stopFling()
             hideMenu()

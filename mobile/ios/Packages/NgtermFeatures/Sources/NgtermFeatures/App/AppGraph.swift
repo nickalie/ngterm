@@ -84,6 +84,7 @@ public final class AppGraph {
     private let clipboardTrust: ClipboardTrustStore
     private let sessionChatViews: SessionChatViewsStore
     private var followingTimeout: Task<Void, Never>?
+    private var followingLook: Task<Void, Never>?
     private let lockedKeys: LockedKeys?
     private var isSuspended = false
 
@@ -189,6 +190,7 @@ public final class AppGraph {
             lines.info(.app, isOnline ? "network online" : "network offline")
         }
         followConnectTimeout()
+        followHostLook()
     }
 
     /// Reads again every file of the user's that the process couldn't read as it started.
@@ -270,7 +272,22 @@ public final class AppGraph {
         }
     }
 
+    // tells the core now and after each change of the settings whether the sessions take their machines' looks
+    private func followHostLook() {
+        connections.useHostLook(settings.settings.hostLook)
+        followingLook = Task { [weak self] in
+            let uses = Observations { @MainActor [weak self] in self?.settings.settings.hostLook }
+            for await now in uses {
+                guard let self, let now else {
+                    return
+                }
+                connections.useHostLook(now)
+            }
+        }
+    }
+
     isolated deinit {
         followingTimeout?.cancel()
+        followingLook?.cancel()
     }
 }

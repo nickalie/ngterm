@@ -2,8 +2,8 @@ import NgtermDesign
 import NgtermPlatform
 import SwiftUI
 
-/// The settings that are one of a few values, each a section of its own: the terminal's font and colors (a palette
-/// with its swatch), the app's appearance, and the extra keys' layout.
+/// The settings that are one of a few values, each a section of its own: the terminal's font and colors (whether
+/// a session takes its machine's, then a palette with its swatch), the app's appearance, and the extra keys' layout.
 internal struct ChoiceSections: View {
     @Environment(\.colorScheme)
     private var colorScheme
@@ -17,6 +17,18 @@ internal struct ChoiceSections: View {
             FormHint(String(localized: "Font"), .header)
         }
         Section {
+            Toggle(isOn: model.binding(\.hostLook)) {
+                ChoiceLabel(
+                    String(localized: "Use the machine's colors and cursor"),
+                    note: String(
+                        localized: """
+                            A session looks as it does on its machine. If the machine sends no colors, the terminal \
+                            uses the colors you choose here.
+                            """
+                    )
+                )
+            }
+            .accessibilityIdentifier("host-look")
             ChoicePicker(
                 String(localized: "Colors"),
                 choices: SettingsChoices.palettes,

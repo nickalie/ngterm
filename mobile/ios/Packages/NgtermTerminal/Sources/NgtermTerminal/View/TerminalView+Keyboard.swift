@@ -15,6 +15,7 @@ extension TerminalView {
         if became {
             keyboard.target = self
             keyboard.refreshBar()
+            blink.restart()
             onSelect?()
         }
         return became
@@ -43,6 +44,7 @@ extension TerminalView {
     internal func focusMoved(drawnFocused before: Bool) {
         if drawsFocused != before, let cursor = screen.header?.cursor {
             redraw(rows: [cursor.row])
+            blink.restart()
         }
         takeHandover()
     }
@@ -83,6 +85,7 @@ extension TerminalView {
     internal func letKeyboardGo(_ resigned: Bool) -> Bool {
         if resigned || !isFirstResponder {
             softKeyboardWanted = false
+            blink.restart()
             for key in heldKeys.letGoAll() {
                 send(key: KeyMapping.key(key, as: .release))
             }
