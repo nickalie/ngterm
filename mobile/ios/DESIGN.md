@@ -728,9 +728,11 @@ text that is easier to write whole than to type into a program.
 - **Insert** pastes the text with no Enter after it and closes the sheet. Text that could run a command asks first, in
   the paste's own words (`PasteConfirmation`).
 - **The draft belongs to its pane.** While the pane takes no typing (its link dropped, another device has control) or
-  another pane is selected, one line under the text says why and Insert rests; the text stays. A pane that closed,
-  whose program exited, or whose session ended takes the text no more: the line says to copy it. A session closed on
-  its origin leaves the open sheet as it is, with "api is gone" under it, and its view closes with the sheet.
+  another pane is selected, one line under the text says why and Insert rests; the text stays. So it does while the
+  pane shows its chat (its agent started, or went on to another conversation): the line says to show the terminal. A
+  pane that closed, whose program exited, or whose session ended takes the text no more: the line says to copy it. A
+  session closed on its origin leaves the open sheet as it is, with "api is gone" under it, and its view closes with
+  the sheet.
 - **Closing** the sheet with a swipe keeps the draft for the next Compose text on that pane, while the app runs. Cancel
   and Insert let it go. An ask or a pick takes the sheet's place while it is open, and the text comes back after it.
 
