@@ -704,7 +704,8 @@ and how this build does it where the OS matters:
   `scratchCwd`.
 - The color scheme report (v0.42): the color scheme query (`CSI ? 996 n`) and mode 2031 follow the system appearance
   with any theme, also with one theme for both appearances or with theme sync off. A program in mode 2031 gets one
-  report for each change. The Android and iOS apps report the app's appearance.
+  report for each change. The Android and iOS apps report the app's appearance, or the side of the ground (light or
+  dark) in a session that shows the look of its machine.
 - Text and log pages (v0.42) show a log's terminal color codes as colors and remove the other escape sequences.
 - Markdown pages (v0.42) follow relative links to adjacent `.md` and `.markdown` files, with back and forward to the
   previous file at its scroll position (`session overlay open --markdown FILE --navigation`). Links stay inside the
@@ -1905,7 +1906,7 @@ scripts/build-android.sh :koverHtmlReportDebugJvm :koverXmlReportDebugJvm   # bo
 scripts/build-android.sh installGithubDebug    # onto the device or emulator adb sees
 scripts/test-mobile-e2e.sh            # the mobile core against a real ngterm-headless behind a private sshd, typing into a session of conformance's stand-in agterm Mac, and one machine that runs both, which a second ngterm-headless lists and attaches (Linux; python3 runs its fake agent and the stand-in)
 scripts/test-mobile-e2e.sh --coverage DIR   # the headless app's e2e line coverage into DIR, as CI's headless-e2e job (cargo-llvm-cov)
-scripts/test-android-e2e.sh [TEST...]  # the app on the device adb sees, against a real ngterm-headless behind a private sshd (with the mobile e2e's stand-in Claude Code on its PATH), conformance's stand-in agterm Mac on a second port, on a third one host that runs both, on a fourth a Mac whose agterm is not in Live sessions mode, and beside them a machine that pairs phones by a code (scripts/lib/pairing_desk.py) (Linux); it puts the phone AVD in a phone's shape first (no hardware keyboard, the display's own density)
+scripts/test-android-e2e.sh [TEST...]  # the app on the device adb sees, against a real ngterm-headless behind a private sshd (with the mobile e2e's stand-in Claude Code on its PATH), conformance's stand-in agterm Mac on a second port, on a third one host that runs both, on a fourth a Mac whose agterm is not in Live sessions mode, and beside them a machine that pairs phones by a code (scripts/lib/pairing_desk.py) (Linux); `e2e-look light|dark|none` in a session's shell gives the machine a look to send (scripts/lib/look_relay.py); it puts the phone AVD in a phone's shape first (no hardware keyboard, the display's own density)
 ```
 
 `build-android.sh` builds `libngterm_mobile.so` for arm64-v8a and x86_64 through cargo-ndk, generates the Kotlin

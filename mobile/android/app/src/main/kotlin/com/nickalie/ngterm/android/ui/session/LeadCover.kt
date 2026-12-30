@@ -123,8 +123,8 @@ private fun exitedBody(cover: PaneCover.Exited): String =
         else -> stringResource(R.string.session_exited_unknown)
     }
 
-// the last screen under a light scrim that takes every touch ([onTap] answers a tap on it), and [panel] along the
-// pane's bottom
+// the last screen under a light scrim of the terminal's own ground, so it fades and still reads whatever machine chose
+// that ground; the scrim takes every touch ([onTap] answers a tap on it), and [panel] is along the pane's bottom
 @Composable
 private fun NoticeScrim(
     onTap: (() -> Unit)?,
@@ -136,7 +136,7 @@ private fun NoticeScrim(
         Box(
             Modifier
                 .matchParentSize()
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = SCRIM_ALPHA))
+                .background(NgtermTheme.terminal.background.copy(alpha = SCRIM_ALPHA))
                 .pointerInput(Unit) { swallowEveryPointer { tap?.invoke() } },
         )
         panel()

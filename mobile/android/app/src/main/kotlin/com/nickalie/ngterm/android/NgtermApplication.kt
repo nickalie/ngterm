@@ -98,6 +98,7 @@ class NgtermApplication :
         val settings = SettingsStore(store("settings"))
         connections.showWindows()
         connections.followConnectTimeout(settings.settings.map { it.connectTimeout })
+        connections.followHostLook(settings.settings.map { it.hostLook })
         val machines = MachineStore(store("machines"))
         val asks = Asks(scope, connections)
         val chatViews = SessionChatViews(store("session_chat_views"), settings.settings)
