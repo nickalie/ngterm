@@ -27,7 +27,8 @@ internal final class QuestionTests: XCTestCase {
         app.buttons["ask-button-deploy"].tap()
         let unsent = FakeApp.element(containing: "The machine didn't answer.", in: app)
         FakeApp.expect(unsent, "the answer with no reply")
-        app.buttons["ask-button-deploy"].tap()
+        // Return in the field presses the default button
+        E2EMachine.fill("ask-answer", with: "staging\n", in: app)
         FakeApp.expectGone(app.staticTexts[Self.question], "the question's sheet")
         FakeApp.expectGone(app.buttons["waiting-docs-site"], "the session under Needs you")
     }

@@ -169,10 +169,4 @@ internal enum AppWindow {
         // text inserted in code may not reach the field's targets
         (field as? UITextField)?.sendActions(for: .editingChanged)
     }
-
-    /// Presses the keyboard's Return in `field`.
-    internal static func pressReturn(in field: UITextField) throws {
-        let delegate = try #require(field.delegate)
-        _ = delegate.textFieldShouldReturn?(field)
-    }
 }
