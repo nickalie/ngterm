@@ -375,7 +375,7 @@ internal enum FakeApp {
     /// passed in others, as the checks happened to follow each other. Apart, the contrast check only sees the screen at
     /// the user's text size.
     @MainActor
-    private static func performAudit(
+    internal static func performAudit(
         of app: XCUIApplication,
         for types: XCUIAccessibilityAuditType,
         _ handler: @escaping (XCUIAccessibilityAuditIssue) throws -> Bool

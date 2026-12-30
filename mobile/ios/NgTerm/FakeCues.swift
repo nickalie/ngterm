@@ -32,6 +32,12 @@
             case listingLands = "com.nickalie.ngterm.fake-cue.listing-lands"
             /// The link of the session's first pane drops.
             case paneDrop = "com.nickalie.ngterm.fake-cue.pane-drop"
+            /// The connection of the page session comes back.
+            case pageBack = "com.nickalie.ngterm.fake-cue.page-back"
+            /// The connection of the page session drops.
+            case pageLost = "com.nickalie.ngterm.fake-cue.page-lost"
+            /// The origin takes back the page over the session.
+            case pageTaken = "com.nickalie.ngterm.fake-cue.page-taken"
             /// The machine's user confirms the digits of a pairing.
             case pairingConfirmed = "com.nickalie.ngterm.fake-cue.pairing-confirmed"
             /// The session is closed on its origin: its stream ends it for good.
