@@ -321,6 +321,8 @@ public final class Connections {
             // one the stream delivers after its pairing ended is stale
             if pairings[machineId] != nil {
                 pairings[machineId] = step
+                // the login that asked its question is over
+                links[machineId] = nil
             }
 
         default:
@@ -420,7 +422,7 @@ public final class Connections {
         }
     }
 
-    /// Forgets the pairing that made `machineId`, and the question about its host key.
+    /// Forgets the pairing that made `machineId`, and the question its login asked.
     internal func endPairing(_ machineId: String) {
         pairings[machineId] = nil
         declined.remove(machineId)

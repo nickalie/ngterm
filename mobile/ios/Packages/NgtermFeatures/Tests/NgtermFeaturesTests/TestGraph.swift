@@ -78,7 +78,10 @@ internal final class TestGraph {
             clock: clock.read,
             log: log,
             logExports: directory.appending(path: "export"),
-            lockedKeys: lockedKeys
+            lockedKeys: lockedKeys,
+            screenAwake: ScreenAwake { _ in
+                // the tests' screen never dims
+            }
         )
     }
 

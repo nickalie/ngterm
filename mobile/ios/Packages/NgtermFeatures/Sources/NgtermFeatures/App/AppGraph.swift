@@ -36,8 +36,8 @@ public final class AppGraph {
     public let panes: SessionPanes
     /// Which panes running an agent show as a chat, and their chats.
     public let chats: PaneChats
-    /// Keeps the screen awake while a session shows, when Settings asks for it.
-    public let screenAwake = ScreenAwake()
+    /// Keeps the screen awake while a session shows, when Settings asks for it, and while a pairing's digits show.
+    public let screenAwake: ScreenAwake
     /// What exporting a key needs of the platform.
     public let exports: KeyExportServices
     /// What pairing with a machine needs beside the core.
@@ -94,7 +94,8 @@ public final class AppGraph {
     /// system's unless a test gives its own); a reconnect counts down by `clock`; and the app's own lines go to the
     /// diagnostic `log` (none: nowhere), whose shared files are written under `logExports`; the sessions' keyboards
     /// follow the hardware keyboard `hardwareKeyboard` makes (the system's unless a test gives its own); `core` reads
-    /// its keys through `lockedKeys`, if it does.
+    /// its keys through `lockedKeys`, if it does; and `screenAwake` keeps the screen on (the system's idle timer unless
+    /// a test gives its own).
     @preconcurrency
     public init(
         machines: MachineStore,
@@ -113,9 +114,11 @@ public final class AppGraph {
         log: (any AppLogProtocol)? = nil,
         logExports: URL = FileManager.default.temporaryDirectory.appending(path: "logs-export"),
         hardwareKeyboard: @escaping @MainActor () -> HardwareKeyboard = { HardwareKeyboard() },
-        lockedKeys: LockedKeys? = nil
+        lockedKeys: LockedKeys? = nil,
+        screenAwake: ScreenAwake? = nil
     ) {
         self.lockedKeys = lockedKeys
+        self.screenAwake = screenAwake ?? ScreenAwake()
         self.hardwareKeyboard = hardwareKeyboard
         let lines = Diagnostics(log: log)
         diagnostics = lines
