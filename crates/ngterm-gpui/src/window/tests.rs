@@ -1621,7 +1621,52 @@ fn a_translucent_window_paints_its_backing_at_the_opacity_and_no_opaque_chrome(c
 
 // MARK: - the Settings popup
 
+/// Runs `command` in each terminal.
+fn launcher_of(command: fn() -> ngterm_term::PaneCommand) -> crate::pane::Launcher {
+    Rc::new(move |_: &ngterm_term::Launch| -> crate::terminal::Spawn {
+        let command = command();
+        Box::new(move |config: ngterm_term::PaneConfig| ngterm_term::Pane::spawn(&command, &config))
+    })
+}
+
 impl Shell<'_> {
+    /// Starts the program of the terminal shown.
+    fn start_terminal(&mut self) -> (Entity<crate::terminal::TerminalView>, Rc<crate::terminal::Shared>) {
+        let deck = self.view.read_with(self.cx, |view, _| view.deck().clone());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            self.settle();
+            for grant in self.state.take_spawns() {
+                deck.read_with(self.cx, |deck, _| deck.launch(&grant));
+            }
+            crate::terminal::run_frame(self.cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let shown = deck.read_with(self.cx, |deck, _| {
+                let pane = deck.shown_terminal()?;
+                Some((pane.view.clone(), Rc::clone(pane.shared())))
+            });
+            if let Some(shown) = shown.filter(|(_, shared)| shared.pane().is_some()) {
+                return shown;
+            }
+            assert!(std::time::Instant::now() < deadline, "the shown terminal to start");
+        }
+    }
+
+    /// Waits until the terminal `view` shows `text`, and gives all that it shows.
+    fn wait_for(&mut self, view: &Entity<crate::terminal::TerminalView>, text: &str) -> String {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            self.settle();
+            crate::terminal::run_frame(self.cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let painted = view.read_with(self.cx, |view, _| view.painted().map(|frame| frame.lines().join("\n")));
+            if let Some(painted) = painted.filter(|painted| painted.contains(text)) {
+                return painted;
+            }
+            assert!(std::time::Instant::now() < deadline, "{text} to show");
+        }
+    }
+
     /// Opens the Settings popup over the window, as the landing of Settings… does.
     fn open_settings(&mut self) {
         let opening = self.cx.update(|_, cx| crate::settings::Opening::of(&self.state, cx));
@@ -1956,8 +2001,12 @@ fn a_key_held_to_answer_an_alert_or_an_ask_stops_there(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn a_return_held_on_the_add_phone_dialog_closes_it_and_opens_no_new_one(cx: &mut TestAppContext) {
-    for done in [None, Some("settings-phones-done")] {
+fn a_key_held_to_close_the_add_phone_dialog_does_no_more(cx: &mut TestAppContext) {
+    for (key, done) in [
+        ("enter", None),
+        ("enter", Some("settings-phones-done")),
+        ("escape", None),
+    ] {
         let host = crate::settings::phones::tests::Host::new();
         cx.update(|cx| host.install(cx));
         let mut s = shell(cx);
@@ -1974,10 +2023,45 @@ fn a_return_held_on_the_add_phone_dialog_closes_it_and_opens_no_new_one(cx: &mut
         if let Some(done) = done {
             s.tab_to(done);
         }
-        s.hold("enter");
-        assert!(s.cx.debug_bounds("settings-phones-dialog").is_none(), "{done:?}");
-        assert!(s.has_ring("settings-phones-add"), "{done:?}");
+        s.hold(key);
+        assert!(
+            s.cx.debug_bounds("settings-phones-dialog").is_none(),
+            "{key} on {done:?}"
+        );
+        assert!(s.has_ring("settings-phones-add"), "{key} on {done:?}");
     }
+}
+
+/// The program asked for each press, repeat and release of a key.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn the_escape_that_closes_settings_never_reaches_the_terminal(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let mut s = shell_with(
+        cx,
+        launcher_of(|| {
+            let script = "stty raw -echo; printf '\\033[>11uready'; exec cat -v";
+            ngterm_term::PaneCommand::new("/bin/sh").arg("-c").arg(script)
+        }),
+    );
+    s.with_keys();
+    let (view, _) = s.start_terminal();
+    s.wait_for(&view, "ready");
+    s.open_settings();
+    settings_press(s.cx, "escape");
+    s.settle();
+    s.open_settings();
+    s.hold("escape");
+    assert!(s.settings_closed() && s.terminal_focused());
+
+    settings_press(s.cx, "escape");
+    settings_press(s.cx, "x");
+    let shown = s.wait_for(&view, "[120;1:3u");
+    let typed = shown.trim().trim_start_matches("ready");
+    assert_eq!(
+        typed, "^[[27u^[[27;1:3u^[[120u^[[120;1:3u",
+        "only what went down in the terminal"
+    );
 }
 
 #[gpui_kit::test]
@@ -2829,51 +2913,11 @@ fn a_sync_before_the_typed_text_lands_does_not_rewind_the_field(cx: &mut TestApp
 #[gpui_kit::test]
 fn releasing_the_link_modifier_clears_the_label_of_a_terminal_without_the_keyboard(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    let launcher: crate::pane::Launcher = Rc::new(|_: &ngterm_term::Launch| -> crate::terminal::Spawn {
-        let command = crate::pane::tests::idle_command();
-        Box::new(move |config: ngterm_term::PaneConfig| ngterm_term::Pane::spawn(&command, &config))
-    });
-    let mut s = shell_with(cx, launcher);
-    let deck = s.view.read_with(s.cx, |view, _| view.deck().clone());
-    let terminal = || {
-        let deck = deck.clone();
-        move |cx: &gpui_kit::App| {
-            deck.read(cx)
-                .shown_terminal()
-                .map(|pane| (pane.view.clone(), Rc::clone(pane.shared())))
-        }
-    };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let (view, shared) = loop {
-        s.settle();
-        for grant in s.state.take_spawns() {
-            deck.read_with(s.cx, |deck, _| deck.launch(&grant));
-        }
-        crate::terminal::run_frame(s.cx);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        if let Some(found) =
-            s.cx.update(|_, cx| terminal()(cx))
-                .filter(|(_, shared)| shared.pane().is_some())
-        {
-            break found;
-        }
-        assert!(std::time::Instant::now() < deadline, "the shown terminal to start");
-    };
+    let mut s = shell_with(cx, launcher_of(crate::pane::tests::idle_command));
+    let (view, shared) = s.start_terminal();
     let link = "https://example.com/w";
     shared.pane().unwrap().write(format!("{link}\n").as_bytes()).unwrap();
-    loop {
-        s.settle();
-        crate::terminal::run_frame(s.cx);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        let painted = view.read_with(s.cx, |view, _| {
-            view.painted()
-                .is_some_and(|frame| frame.lines().join("\n").contains(link))
-        });
-        if painted {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "the link to show");
-    }
+    s.wait_for(&view, link);
     let origin = s.cx.debug_bounds("deck").expect("the deck is laid out").origin;
     let (cell_x, cell_y) = shared.cell_size();
     let modifiers = gpui_kit::Modifiers {

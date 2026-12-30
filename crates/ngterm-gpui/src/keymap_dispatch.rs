@@ -19,8 +19,9 @@
 //! holds the keyboard keeps Ctrl-N and Ctrl-P for the list (`html_overlay::file_list_holds_keyboard`), though the app
 //! keymap binds Ctrl-P to the session palette. The exception is a key that a
 //! Windows page's script stopped and the keymap took ([`dispatch_stopped_key`]): it goes to the keymap alone, not to
-//! the window's own keys, a field or a dialog. A Return or a Space still down when a control of the popup gets the
-//! keyboard answered what had it before: its autorepeats do not press the control.
+//! the window's own keys, a field or a dialog. A key stays with what had the keyboard when it went down: held on while
+//! the keyboard moves, a Return, a Space or an Escape acts on no control of the popup and does not close it, and a key
+//! that a field, a dialog or the popup kept reaches no terminal, also not with its release.
 //!
 //! A chord is the key's physical identity resolved per layout (`terminal::input::chord`). A consumed key's next press
 //! reads as its autorepeat until its release, which reaches [`key_up`] from the window's (and the terminal's) key-up
@@ -56,7 +57,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use gpui_kit::{AnyWindowHandle, App, Global, KeyUpEvent, KeystrokeEvent, Subscription, WeakFocusHandle, Window};
+use gpui_kit::{
+    AnyWindowHandle, App, Global, KeyContext, KeyUpEvent, KeystrokeEvent, Subscription, WeakFocusHandle, Window,
+};
 use ngterm_core::Core;
 use ngterm_core::ghostty_config::binds::KeyAction;
 use ngterm_core::keymap::{BuiltinAction, Chord, CustomCommand, CustomCommandEngine, EngineOutcome};
@@ -89,6 +92,14 @@ pub enum Fired {
     Builtin(BuiltinAction),
 }
 
+/// Where a key that is down was pressed.
+struct Down {
+    /// What had the keyboard.
+    on: Option<WeakFocusHandle>,
+    /// Whether that keeps its keys ([`keeps_keys`]).
+    kept: bool,
+}
+
 /// The matcher state shared by every window (one keyboard).
 #[derive(Default)]
 struct Router {
@@ -113,8 +124,8 @@ struct Router {
     poster: Option<Poster>,
     /// The windows carrying the monitor.
     windows: Vec<(AnyWindowHandle, KeyOrigin)>,
-    /// What had the keyboard when the last key went down.
-    pressed_on: Option<WeakFocusHandle>,
+    /// The keys that are down.
+    down: HashMap<u32, Down>,
     /// What fired, in order, for the unit tests.
     #[cfg(test)]
     fired: Vec<Fired>,
@@ -256,10 +267,15 @@ pub fn window_of(origin: KeyOrigin) -> Option<AnyWindowHandle> {
 }
 
 /// A key went up in an ngterm window: its consumed press and an open repeat window let go. Whether the keymap took
-/// the press, so its release is the keymap's too (the terminal must not report it).
-pub fn key_up(event: &KeyUpEvent, _window: &mut Window, _cx: &mut App) -> bool {
+/// the press, or a field, a dialog or the Settings popup that no longer has the keyboard did: the terminal must not
+/// report the release.
+pub fn key_up(event: &KeyUpEvent, window: &mut Window, _cx: &mut App) -> bool {
     let stroke = KeyStroke::new(&event.keystroke, &input::current_source(&event.keystroke), true);
-    ROUTER.with_borrow_mut(|router| router.release(stroke.identity, Instant::now()))
+    let keeps = keeps_keys(&window.context_stack());
+    ROUTER.with_borrow_mut(|router| {
+        let strays = router.down.remove(&stroke.identity).is_some_and(|down| down.kept) && !keeps;
+        router.release(stroke.identity, Instant::now()) || strays
+    })
 }
 
 /// No ngterm window holds the keyboard: releases now land elsewhere, so the consumed keys are forgotten and a repeat
@@ -622,8 +638,6 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let stroke = simulated_repeat(stroke);
     #[cfg(all(feature = "html", any(windows, target_os = "macos")))]
     let stroke = ROUTER.with_borrow_mut(|router| router.dispatched_stroke(stroke));
-    let focused = window.focused(cx).map(|focus| focus.downgrade());
-    let handed_on = ROUTER.with_borrow_mut(|router| router.handed_on(&stroke, focused));
     // a stopped key the keymap took ([`dispatch_stopped_key`]) went down while the page had the keyboard, also a
     // press that acts against the sequence a later key ended and that press's own autorepeat: a field or a dialog that
     // took the keyboard since does not get it, only the keymap does
@@ -631,6 +645,9 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let replay = ROUTER.with_borrow(|router| router.dispatching_stopped);
     #[cfg(not(all(feature = "html", windows)))]
     let replay = false;
+    let kept = !replay && keeps_keys(&event.context_stack);
+    let focused = window.focused(cx).map(|focus| focus.downgrade());
+    let strays = ROUTER.with_borrow_mut(|router| router.strays(&stroke, focused, kept));
     // the window's own keys first: Ctrl+Tab's switcher, the picker's, palette's and search bar's fields; their release
     // is theirs too (the switcher's walk leaves the terminal the keyboard, so its key-up listener must not report it)
     if !replay
@@ -641,11 +658,14 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         cx.stop_propagation();
         return;
     }
-    if !replay && keeps_keys(event) {
+    if kept {
         ROUTER.with_borrow_mut(|router| router.leave(&stroke));
-        if handed_on && presses_control(event) {
-            cx.stop_propagation();
-        }
+    }
+    if strays && (!kept || acts_in_settings(event)) {
+        cx.stop_propagation();
+        return;
+    }
+    if kept {
         return;
     }
     let file_list_key = !replay && file_list_takes(&stroke, window, cx);
@@ -715,10 +735,11 @@ fn is_modifier_release(keystroke: &gpui_kit::Keystroke) -> bool {
 
 /// Whether the focused element keeps every key: a text field (an `Input` key context), a prompt, an alert or the
 /// Settings popup, but nothing in an HTML page.
-fn keeps_keys(event: &KeystrokeEvent) -> bool {
+fn keeps_keys(contexts: &[KeyContext]) -> bool {
     let within = |names: &[&str]| {
-        let mut contexts = event.context_stack.iter();
-        contexts.any(|context| names.iter().any(|name| context.contains(name)))
+        contexts
+            .iter()
+            .any(|context| names.iter().any(|name| context.contains(name)))
     };
     !within(&[PAGE_CONTEXT])
         && within(&[
@@ -730,13 +751,13 @@ fn keeps_keys(event: &KeystrokeEvent) -> bool {
         ])
 }
 
-/// Whether the press is a Return or a Space on a control of the Settings popup.
-fn presses_control(event: &KeystrokeEvent) -> bool {
+/// Whether the press is a Return, a Space or an Escape in the Settings popup.
+fn acts_in_settings(event: &KeystrokeEvent) -> bool {
     let mut contexts = event.context_stack.iter();
     contexts.any(|context| context.contains(crate::settings::KEY_CONTEXT))
         && matches!(
             crate::modal::nav_key(&event.keystroke),
-            Some(crate::modal::NavKey::Activate | crate::modal::NavKey::Space)
+            Some(crate::modal::NavKey::Activate | crate::modal::NavKey::Space | crate::modal::NavKey::Cancel)
         )
 }
 
@@ -1206,13 +1227,19 @@ impl Router {
             .or_else(|| input::shifted_symbol_chord(stroke, chord).and_then(|symbol| self.menu.get(&symbol).copied()))
     }
 
-    /// Whether `stroke` repeats a key that went down before the keyboard came to `focused`, which has it now.
-    fn handed_on(&mut self, stroke: &KeyStroke, focused: Option<WeakFocusHandle>) -> bool {
+    /// Whether `stroke`, which goes to `focused`, repeats a key that belongs to something else: to what had the keyboard
+    /// before, if `focused` keeps its keys (`kept`), else to a field, a dialog or the Settings popup.
+    fn strays(&mut self, stroke: &KeyStroke, focused: Option<WeakFocusHandle>, kept: bool) -> bool {
         if stroke.action != KeyAction::Repeat {
-            self.pressed_on = focused;
+            self.down.insert(stroke.identity, Down { on: focused, kept });
             return false;
         }
-        self.pressed_on != focused
+        let down = self.down.get(&stroke.identity);
+        if kept {
+            down.is_none_or(|down| down.on != focused)
+        } else {
+            down.is_some_and(|down| down.kept)
+        }
     }
 
     /// A press that a field, a dialog or the Settings popup keeps. A fresh one ends the ownership that an earlier press
@@ -1264,6 +1291,7 @@ impl Router {
         self.page_presses.clear();
         self.consumed.clear();
         self.released.clear();
+        self.down.clear();
         self.held_repeat = None;
         if self.engine.as_ref().is_some_and(CustomCommandEngine::is_repeating) {
             self.reset();
