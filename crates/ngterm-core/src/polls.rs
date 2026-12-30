@@ -3,10 +3,9 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Condvar, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// The polls before a wait fails, [`EACH`] apart: a minute or more. A test clock ticks as often at most: after a stop
-/// it can be minutes behind what the core stamped with the real one.
+/// The polls before a wait fails, [`EACH`] apart: a minute or more.
 pub(crate) const LIMIT: u32 = 60_000;
 pub(crate) const EACH: Duration = Duration::from_millis(1);
 
@@ -42,6 +41,42 @@ impl Polls {
     fn count(&mut self) {
         assert!(self.left > 0, "{}", self.missing);
         self.left -= 1;
+    }
+}
+
+/// The clock a test ticks the core with. It is never behind the real one, which stamps some times in the core: a stop of
+/// the process moves both, and uses none of the reach up.
+pub(crate) struct Ticks {
+    at: Instant,
+    left: u32,
+    missing: &'static str,
+}
+
+impl Ticks {
+    const STEP: Duration = Duration::from_millis(100);
+
+    /// A clock from `start` for a wait of the core that lasts `reach` at most; past it the test fails with `missing`.
+    pub(crate) fn new(start: Instant, reach: Duration, missing: &'static str) -> Self {
+        let left = u32::try_from(reach.as_millis() / Self::STEP.as_millis()).unwrap();
+        Self {
+            at: start,
+            left,
+            missing,
+        }
+    }
+
+    /// The time of the last tick.
+    pub(crate) fn at(&self) -> Instant {
+        self.at
+    }
+
+    /// Moves the clock on to the next tick.
+    #[track_caller]
+    pub(crate) fn next(&mut self) -> Instant {
+        assert!(self.left > 0, "{}", self.missing);
+        self.left -= 1;
+        self.at = self.at.max(Instant::now()) + Self::STEP;
+        self.at
     }
 }
 
