@@ -273,18 +273,18 @@ impl HtmlHost for PageHost {
     }
 
     fn probe_image(&self, path: &str) -> Result<ngterm_core::html::image_page::ImageData, String> {
-        ngterm_app::documents::probe_image(std::path::Path::new(path))
+        ngterm_core::html::documents::probe_image(std::path::Path::new(path))
     }
 
     fn check_markdown(&self, path: &str) -> Result<(), String> {
-        ngterm_app::documents::check_markdown(std::path::Path::new(path))
+        ngterm_core::html::documents::check_markdown(std::path::Path::new(path))
     }
     fn check_text(&self, path: &str) -> Result<(), String> {
-        ngterm_app::documents::check_text(std::path::Path::new(path))
+        ngterm_core::html::documents::check_text(std::path::Path::new(path))
     }
 
     fn check_log(&self, path: &str, tail: usize) -> Result<(), String> {
-        ngterm_app::documents::check_log(std::path::Path::new(path), tail)
+        ngterm_core::html::documents::check_log(std::path::Path::new(path), tail)
     }
 
     fn page_zoom(&self) -> f64 {

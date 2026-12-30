@@ -14,10 +14,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ngterm_core::html::log_tail::Snapshot;
-use ngterm_core::html::text_page::{self, Caret, PageState, SearchState, TextLog, TextLogReport, TextLogState};
+use crate::html::log_tail::Snapshot;
+use crate::html::text_page::{self, Caret, PageState, SearchState, TextLog, TextLogReport, TextLogState};
 
-use crate::documents::{self, FileStamp};
+use crate::html::documents::{self, FileStamp};
 
 /// Reads `path`'s last `tail` lines, `None` when the file still has the given stamp (upstream's `LogFollower.Reader`).
 pub type Reader =

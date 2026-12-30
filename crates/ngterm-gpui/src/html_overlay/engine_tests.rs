@@ -369,7 +369,7 @@ fn viewer_view(fixture: &Fixture, session: SessionId, source: &ngterm_core::html
             all_frames: false,
         }],
         message_handlers: vec![MessageHandler {
-            name: super::super::text_page::HANDLER.to_owned(),
+            name: ngterm_core::html::text_bridge::HANDLER.to_owned(),
             world: Some(super::super::documents::WORLD.to_owned()),
         }],
         zoom: 1.0,
@@ -701,7 +701,7 @@ fn pdf_password(fixture: &Fixture, view: ViewId) {
 /// A file the viewer cannot read is reported.
 fn pdf_damaged(fixture: &Fixture, view: ViewId) {
     fixture.engine.load(view, Load::Uri(DAMAGED_PDF.to_owned()));
-    let report = pdf_message(fixture, super::super::text_page::HANDLER);
+    let report = pdf_message(fixture, ngterm_core::html::text_bridge::HANDLER);
     assert!(super::super::documents::unreadable_report(&report), "{report}");
 }
 
@@ -750,7 +750,7 @@ fn pdf_page(fixture: &Fixture, session: SessionId) {
                 world: None,
             },
             MessageHandler {
-                name: super::super::text_page::HANDLER.to_owned(),
+                name: ngterm_core::html::text_bridge::HANDLER.to_owned(),
                 world: Some(super::super::documents::WORLD.to_owned()),
             },
         ],
@@ -769,7 +769,7 @@ fn pdf_page(fixture: &Fixture, session: SessionId) {
     pdf_zoom(fixture, view);
     pdf_layers_step_back(fixture, view);
     press_escape(fixture, view);
-    let report = pdf_message(fixture, super::super::text_page::HANDLER);
+    let report = pdf_message(fixture, ngterm_core::html::text_bridge::HANDLER);
     assert!(super::super::documents::escape_report(&report), "{report}");
     click_at(fixture, view, 300.0, 200.0);
     let overlay = ngterm_core::html::HtmlOverlay::new(source, ngterm_core::html::HtmlPageFlags::default());
@@ -790,7 +790,7 @@ fn pdf_page(fixture: &Fixture, session: SessionId) {
         _ => None,
     });
     press_escape(fixture, view);
-    let report = pdf_message(fixture, super::super::text_page::HANDLER);
+    let report = pdf_message(fixture, ngterm_core::html::text_bridge::HANDLER);
     assert!(super::super::documents::escape_report(&report), "{report}");
     pdf_password(fixture, view);
     pdf_damaged(fixture, view);

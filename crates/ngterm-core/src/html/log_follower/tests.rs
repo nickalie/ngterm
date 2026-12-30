@@ -7,7 +7,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ngterm_core::html::log_tail;
+use crate::html::log_tail;
 
 use super::*;
 

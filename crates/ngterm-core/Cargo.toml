@@ -17,6 +17,9 @@ base64.workspace = true
 flate2.workspace = true
 # a page-serve channel's MIME types by extension (remote/page_serve.rs)
 mime_guess.workspace = true
+# a picture page's raster headers; no pixels are decoded (html/documents.rs)
+image = { workspace = true, features = ["gif", "webp"] }
+image-webp.workspace = true
 # the installed identity of a macOS app bundle (identity.rs)
 plist.workspace = true
 # a share server's IDNA form read back, so only a real Unicode name equals its punycode (html/volume.rs)

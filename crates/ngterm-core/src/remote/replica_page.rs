@@ -54,12 +54,12 @@ use super::frames::{
     PresentationPageResult, PresentationPageSource, PresentationPageState,
 };
 use super::hub::PAGE_DETACHED_KIND;
-use super::page_channel::{
-    ChannelEvent, ChannelFailure, ChannelLink, NOT_A_LOG, Permits, Pull, ReplicaChannel, RequestId,
-};
+use super::page_channel::{ChannelFailure, ChannelLink, Permits, ReplicaChannel};
+pub use super::page_link::{BridgeAnswer, ContentAnswer, ContentFailures, FetchAnswer, LogTailAnswer, PageResource};
+use super::page_link::{PageLink, Settled};
 use super::page_tunnel::{READY_LINE, TunnelPlan, forward_port_for};
 use super::remote_text::{self, TextPageAction};
-use crate::bounded_file::{FileStamp, TailRead};
+use crate::bounded_file::FileStamp;
 use crate::commands::overlay_text::local_text_action;
 use crate::dispatch::{Dispatched, Resume};
 use crate::html::image_page::{self, ImagePixels};
@@ -75,23 +75,29 @@ mod tests;
 /// Why a file page cannot be shown: the session names no host, or the token cannot travel (upstream's refusal).
 pub const ORIGIN_UNREACHABLE: &str = "the origin cannot be reached for this page";
 /// The page was placed and is gone already (upstream's refusal).
-const NOT_SHOWN: &str = "page not shown";
+pub const NOT_SHOWN: &str = "page not shown";
 /// A text action whose fields do not make one (upstream's refusal).
-const INVALID_TEXT_ACTION: &str = "invalid text page action";
+pub const INVALID_TEXT_ACTION: &str = "invalid text page action";
 const NO_SESSION: &str = "no such session";
-const INVALID_PAGE: &str = "invalid page id";
-const INVALID_URL: &str = "invalid url";
-const NO_HELPER: &str = "no page helper";
-/// The MIME type of an answer that named none.
-const OCTET_STREAM: &str = "application/octet-stream";
-/// The most a log tail's answer carries: the tail window and the byte before it.
-const MAX_LOG_TAIL: usize = crate::html::text_page::MAX_TAIL_BYTES + 1;
+pub const INVALID_PAGE: &str = "invalid page id";
+pub const INVALID_URL: &str = "invalid url";
+/// The pane a page is for does not show here.
+pub const PANE_NOT_VISIBLE: &str = crate::commands::hud::PANE_NOT_VISIBLE;
 
+/// Why a page cannot open where one shows already: over its `pane`, or over its whole session.
+#[must_use]
+pub const fn already_open(pane: bool) -> &'static str {
+    use crate::commands::overlay_page::{ALREADY_OPEN, PANE_ALREADY_OPEN};
+    if pane { PANE_ALREADY_OPEN } else { ALREADY_OPEN }
+}
+
+const NO_HELPER: &str = "no page helper";
 /// How a page another machine opened is shown here (upstream's `replicaSource`): a file page from its replica scheme,
 /// an image, Markdown, text, document or PDF page as a replica of its kind built from its fetched bytes, a URL page
 /// directly; `None` for an address that is no web URL and for a forwarded page, which the viewer's own forward
 /// rewrites to a URL first.
-pub(crate) fn replica_source(source: &PresentationPageSource) -> Option<HtmlSource> {
+#[must_use]
+pub fn replica_source(source: &PresentationPageSource) -> Option<HtmlSource> {
     let replica = |path: &str, content: ReplicaContent| HtmlSource::Replica {
         path: path.to_owned(),
         content,
@@ -115,7 +121,8 @@ pub(crate) fn replica_source(source: &PresentationPageSource) -> Option<HtmlSour
 }
 
 /// The page flags `page` carries from its origin.
-pub(crate) fn replica_flags(page: &PresentationPage) -> HtmlPageFlags {
+#[must_use]
+pub fn replica_flags(page: &PresentationPage) -> HtmlPageFlags {
     HtmlPageFlags {
         navigation: page.navigation,
         javascript: page.javascript,
@@ -128,7 +135,8 @@ pub(crate) fn replica_flags(page: &PresentationPage) -> HtmlPageFlags {
 
 /// The origin's page id of `page`, which an origin that runs `peer` handed over, and the overlay that shows it here under
 /// a new id; `None` for a page id or an address that this machine cannot show.
-pub(crate) fn handed_over_overlay(page: &PresentationPage, peer: RemotePeer) -> Option<(Uuid, HtmlOverlay)> {
+#[must_use]
+pub fn handed_over_overlay(page: &PresentationPage, peer: RemotePeer) -> Option<(Uuid, HtmlOverlay)> {
     let origin = frames::parse_uuid(&page.page)?;
     let source = replica_source(&page.source)?;
     let overlay = HtmlOverlay {
@@ -137,6 +145,23 @@ pub(crate) fn handed_over_overlay(page: &PresentationPage, peer: RemotePeer) -> 
         ..HtmlOverlay::linked(source, replica_flags(page), page.markdown_links.clone())
     };
     Some((origin, overlay))
+}
+
+/// [`handed_over_overlay`] for a page over a terminal, a log page's following and a text page's search, wrap and expand
+/// as the origin seeds them.
+///
+/// # Errors
+///
+/// [`INVALID_PAGE`] or [`INVALID_URL`].
+pub fn shown_overlay(page: &PresentationPage, peer: RemotePeer) -> Result<HtmlOverlay, &'static str> {
+    if frames::parse_uuid(&page.page).is_none() {
+        return Err(INVALID_PAGE);
+    }
+    let (_, overlay) = handed_over_overlay(page, peer).ok_or(INVALID_URL)?;
+    let text_log = page.text_log.filter(|_| remote_text::is_text(&overlay.source));
+    let mut overlay = overlay.with_text_log(text_log);
+    remote_text::seed(&mut overlay, page.text_seed.as_ref());
+    Ok(overlay)
 }
 
 /// Refuses `page` when it is on the loopback of its origin `host`, which this machine cannot reach.
@@ -148,6 +173,34 @@ pub(crate) fn refuse_origin_loopback(host: &str, page: &PresentationPage) -> Res
             Err(format!("a page on {host}'s loopback cannot be shown on this machine"))
         }
         _ => Ok(()),
+    }
+}
+
+/// What `page`, shown for the origin's page `origin`, reports to that origin (upstream's `replicaPageState`): a page
+/// loaded through a forward names the origin's own address.
+#[must_use]
+pub fn page_state(
+    page: &HtmlOverlay,
+    origin: Uuid,
+    hidden: bool,
+    applied_seq: i64,
+    forward: Option<&TunnelPlan>,
+) -> PresentationPageState {
+    let current = page.current.as_ref();
+    let shown = PageShown {
+        title: current.and_then(|current| current.title.clone()),
+        address: current.map(|current| match forward {
+            Some(plan) => plan.origin_address(&current.page),
+            None => current.page.clone(),
+        }),
+        load: page.load_state,
+        error: page.load_error.clone(),
+        can_go_back: current.is_some_and(|current| current.can_go_back),
+        can_go_forward: current.is_some_and(|current| current.can_go_forward),
+    };
+    PresentationPageState {
+        text: remote_text::text_state(page),
+        ..PresentationPageState::new(uuid_string(origin), shown, hidden, applied_seq)
     }
 }
 
@@ -181,111 +234,10 @@ pub trait PageHelperLauncher {
     fn launch(&self, argv: &[String], key: HelperKey, permits: Arc<Permits>) -> Result<Box<dyn ChannelLink>, String>;
 }
 
-/// A file the origin served.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PageResource {
-    pub mime_type: String,
-    pub body: Vec<u8>,
-}
-
-/// Where a replica's file read is answered: called once, on the main loop.
-pub type FetchAnswer = Box<dyn FnOnce(Result<PageResource, String>)>;
-/// Where a content replica's bounded read is answered: the bytes, or the failure worded for the page.
-pub type ContentAnswer = Box<dyn FnOnce(Result<Vec<u8>, String>)>;
-
-/// How a content replica's bounded read words its failures as the local probe of its kind would (upstream's
-/// `fetchReplica`'s `local`); an origin's refusal keeps the origin's own reason instead, with the path.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ContentFailures {
-    pub too_large: String,
-    pub unreadable: String,
-}
-
-/// A bounded read: its cap and how its failures are worded.
-struct Bounded {
-    limit: usize,
-    path: String,
-    failures: ContentFailures,
-}
-
-/// Who a read in flight answers.
-enum Reply {
-    Whole(FetchAnswer),
-    Bounded(Bounded, ContentAnswer),
-}
-
-impl Reply {
-    /// Answers with what the read got: the whole body, or the failure, worded for a bounded read.
-    fn answer(self, result: Result<PageResource, ChannelFailure>) {
-        match self {
-            Self::Whole(answer) => answer(result.map_err(|failure| failure.to_string())),
-            Self::Bounded(bounded, answer) => answer(match result {
-                Ok(resource) => Ok(resource.body),
-                Err(ChannelFailure::Refused(reason)) => Err(format!("{reason}: {}", bounded.path)),
-                Err(ChannelFailure::TooLarge) => Err(bounded.failures.too_large),
-                Err(_) => Err(bounded.failures.unreadable),
-            }),
-        }
-    }
-
-    fn limit(&self) -> Option<usize> {
-        match self {
-            Self::Whole(_) => None,
-            Self::Bounded(bounded, _) => Some(bounded.limit),
-        }
-    }
-}
-/// Where a replica's bridge request is answered: the result the page's promise resolves with, or its rejection.
-pub type BridgeAnswer = Box<dyn FnOnce(Result<serde_json::Value, String>)>;
-/// Where a log page's tail read is answered: its file's end, `None` while the file keeps the stamp it named, or why
-/// the read failed.
-pub type LogTailAnswer = Box<dyn FnOnce(Result<Option<TailRead>, ChannelFailure>)>;
-
-/// A log tail read in flight: the head once it came, the bytes so far.
-struct LogFetch {
-    head: Option<(FileStamp, u64)>,
-    unchanged: bool,
-    body: Vec<u8>,
-    answer: LogTailAnswer,
-}
-
-impl LogFetch {
-    fn result(self, result: Result<(), ChannelFailure>) -> (LogTailAnswer, Result<Option<TailRead>, ChannelFailure>) {
-        let Self {
-            head,
-            unchanged,
-            body,
-            answer,
-        } = self;
-        let read = result.and_then(|()| match head {
-            _ if unchanged => Ok(None),
-            Some((stamp, offset)) => Ok(Some(TailRead {
-                data: body,
-                offset,
-                stamp,
-            })),
-            None => Err(ChannelFailure::Refused(NOT_A_LOG.to_owned())),
-        });
-        (answer, read)
-    }
-}
-
-/// A read in flight.
-struct Fetch {
-    mime_type: Option<String>,
-    body: Vec<u8>,
-    reply: Reply,
-}
-
-/// A file page's channel and the calls waiting on it.
-struct PageLink {
+/// The helper that carries a file page's channel.
+struct PageHelper {
     key: HelperKey,
-    channel: ReplicaChannel,
-    /// The page load the channel's requests are made for.
-    revision: u64,
-    fetches: HashMap<RequestId, Fetch>,
-    logs: HashMap<RequestId, LogFetch>,
-    bridges: HashMap<RequestId, BridgeAnswer>,
+    link: PageLink,
 }
 
 /// The forward a loopback page loads through, and the helper holding it open.
@@ -315,7 +267,7 @@ struct PendingTunnel {
 /// Why a replica leaves its slot when the page itself is not closed: the origin keeps the page then, for this
 /// presenter or the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Departure {
+pub enum Departure {
     /// Its helper (the page channel's or its forward's) ended or did not start, while the stream may live on.
     Detached,
     /// Its row, its stream or this app went, which the origin learns from the stream's end.
@@ -324,13 +276,33 @@ enum Departure {
     TakenBack,
 }
 
+impl Departure {
+    /// What the origin hears of the page `change` names, which left this machine: the one rule for every departure.
+    /// `page.closed` for a close of the page (no `departure`), and with the `channel-lost` reason for a page the origin
+    /// took back. An origin that is `detaching` hears `page.detached` for the helper's end and nothing when the row, the
+    /// stream or the app went. Each other one (and a page companion's own page) hears what upstream's viewer sends:
+    /// `page.closed`, with the `channel-lost` reason for the helper's end.
+    #[must_use]
+    pub fn notice(departure: Option<Self>, mut change: PresentationPageChange, detaching: bool) -> Option<Body> {
+        Some(match departure {
+            Some(Self::Gone) if detaching => return None,
+            Some(Self::Detached) if detaching => Body::PageDetached(change),
+            Some(Self::Gone) | None => Body::PageClosed(change),
+            Some(Self::Detached | Self::TakenBack) => {
+                change.reason = Some(PresentationPageChange::CHANNEL_LOST.to_owned());
+                Body::PageClosed(change)
+            }
+        })
+    }
+}
+
 /// A page shown here for an origin (upstream's `ReplicaPageRecord`).
 struct ReplicaRecord {
     session: Uuid,
     origin: Uuid,
     /// The hand-over's number, which every report of the page's state or end echoes.
     offer: Option<i64>,
-    link: Option<PageLink>,
+    helper: Option<PageHelper>,
     /// The last origin command applied.
     applied_seq: i64,
     /// The state the origin last got.
@@ -403,121 +375,6 @@ impl fmt::Debug for ReplicaPages {
             .field("pending", &self.pending.keys().collect::<Vec<_>>())
             .field("launcher", &self.launcher.is_some())
             .finish_non_exhaustive()
-    }
-}
-
-/// What a channel's events leave to do once the record is let go: the answers to call, the reads past their cap to
-/// withdraw, and whether the page closes.
-#[derive(Default)]
-struct Settled {
-    fetches: Vec<(Reply, Result<PageResource, ChannelFailure>)>,
-    logs: Vec<(LogTailAnswer, Result<Option<TailRead>, ChannelFailure>)>,
-    bridges: Vec<(BridgeAnswer, Result<serde_json::Value, String>)>,
-    overgrown: Vec<RequestId>,
-    closed: bool,
-}
-
-impl Settled {
-    fn run(self) {
-        for (reply, result) in self.fetches {
-            reply.answer(result);
-        }
-        for (answer, result) in self.logs {
-            answer(result);
-        }
-        for (answer, result) in self.bridges {
-            answer(result);
-        }
-    }
-}
-
-impl PageLink {
-    /// Applies `events` to the calls waiting here.
-    fn settle(&mut self, events: Vec<ChannelEvent>, settled: &mut Settled) {
-        for event in events {
-            match event {
-                ChannelEvent::Head { id, mime_type } => {
-                    if let Some(fetch) = self.fetches.get_mut(&id) {
-                        fetch.mime_type = Some(mime_type);
-                    }
-                }
-                ChannelEvent::LogHead { id, stamp, offset } => {
-                    if let Some(log) = self.logs.get_mut(&id) {
-                        log.head = Some((stamp, offset));
-                    }
-                }
-                ChannelEvent::LogUnchanged { id } => {
-                    if let Some(log) = self.logs.get_mut(&id) {
-                        log.unchanged = true;
-                    }
-                }
-                ChannelEvent::Data { id } => self.drain(id, settled),
-                ChannelEvent::Finished { id, result } => self.finish(id, result, settled),
-                ChannelEvent::Reply { id, result } => {
-                    if let Some(answer) = self.bridges.remove(&id) {
-                        let result = result
-                            .map_err(|error| error.to_string())
-                            .and_then(|raw| crate::html::bridge::shape_raw_reply(&raw));
-                        settled.bridges.push((answer, result));
-                    }
-                }
-                ChannelEvent::Closed { .. } => settled.closed = true,
-            }
-        }
-    }
-
-    /// Takes every chunk of read `id` that waits: the page consumes them at once into the answer it builds. A bounded
-    /// read stops once its bytes pass the cap: it fails as too large, and the read is withdrawn on the origin.
-    fn drain(&mut self, id: RequestId, settled: &mut Settled) {
-        loop {
-            match self.channel.pull(id) {
-                Pull::Chunk(chunk) => {
-                    if self.overgrown_log(id, chunk.as_slice()) {
-                        self.finish(id, Err(ChannelFailure::TooLarge), settled);
-                        settled.overgrown.push(id);
-                        return;
-                    }
-                    let Some(fetch) = self.fetches.get_mut(&id) else {
-                        continue;
-                    };
-                    fetch.body.extend(chunk);
-                    if fetch.reply.limit().is_some_and(|limit| fetch.body.len() > limit) {
-                        self.finish(id, Err(ChannelFailure::TooLarge), settled);
-                        settled.overgrown.push(id);
-                        return;
-                    }
-                }
-                Pull::Done(result) => {
-                    self.finish(id, result, settled);
-                    return;
-                }
-                Pull::Wait => return,
-            }
-        }
-    }
-
-    /// Takes `chunk` into log tail `id`'s bytes, when `id` is a log tail: whether they now pass what an answer carries.
-    fn overgrown_log(&mut self, id: RequestId, chunk: &[u8]) -> bool {
-        let Some(log) = self.logs.get_mut(&id) else {
-            return false;
-        };
-        log.body.extend_from_slice(chunk);
-        log.body.len() > MAX_LOG_TAIL
-    }
-
-    fn finish(&mut self, id: RequestId, result: Result<(), ChannelFailure>, settled: &mut Settled) {
-        if let Some(log) = self.logs.remove(&id) {
-            settled.logs.push(log.result(result));
-            return;
-        }
-        let Some(fetch) = self.fetches.remove(&id) else {
-            return;
-        };
-        let result = result.map(|()| PageResource {
-            mime_type: fetch.mime_type.unwrap_or_else(|| OCTET_STREAM.to_owned()),
-            body: fetch.body,
-        });
-        settled.fetches.push((fetch.reply, result));
     }
 }
 
@@ -640,7 +497,7 @@ impl Core {
                 session,
                 origin,
                 offer,
-                link: None,
+                helper: None,
                 applied_seq: 0,
                 reported: None,
                 companion,
@@ -693,15 +550,15 @@ impl Core {
     /// outcome is registered, since the origin's ledger alone takes the page's answer. The page's local id.
     fn present_replica_page(&mut self, request: &PresentationPage, session: Uuid) -> Result<Uuid, String> {
         let origin = frames::parse_uuid(&request.page).ok_or(INVALID_PAGE)?;
-        let source = replica_source(&request.source).ok_or(INVALID_URL)?;
-        if let Some(pane) = &request.pane {
-            self.ensure_replica_page_pane(session, pane)?;
-        }
         let peer = self
             .presented_session(session)
             .and_then(Session::remote_host)
             .map(|host| self.remote_row_peer(session, host))
             .unwrap_or_default();
+        let overlay = shown_overlay(request, peer)?;
+        if let Some(pane) = &request.pane {
+            self.ensure_replica_page_pane(session, pane)?;
+        }
         let store = self.library_mut().store_for_session_mut(session).ok_or(NO_SESSION)?;
         let found = store
             .session(session)
@@ -716,13 +573,6 @@ impl Core {
                     .ok_or(crate::commands::hud::PANE_NOT_VISIBLE)?,
             ),
         };
-        let flags = replica_flags(request);
-        let text_log = request.text_log.filter(|_| remote_text::is_text(&source));
-        // the origin's grant keeps a Markdown page's navigation; without one it has none
-        let mut overlay = HtmlOverlay::linked(source, flags, request.markdown_links.clone()).with_text_log(text_log);
-        overlay.replica_of = Some(origin);
-        overlay.app = peer;
-        remote_text::seed(&mut overlay, request.text_seed.as_ref());
         let local = overlay.id;
         store
             .open_html_overlay_sized(
@@ -840,7 +690,7 @@ impl Core {
     }
 
     /// A forward's helper ended: the origin of a page that waits for it hears what it hears for a shown page
-    /// ([`Core::report_departure`]), a page loading through it closes. Whether `key` names a forward.
+    /// ([`Departure::notice`]), a page loading through it closes. Whether `key` names a forward.
     fn tunnel_closed(&mut self, key: HelperKey, reason: &str) -> bool {
         let pages = &mut self.remote.viewer.pages;
         if pages
@@ -887,7 +737,9 @@ impl Core {
             ..PresentationPageChange::page(pending.page.page)
         };
         let detaching = self.origin_speaks(pending.session, PAGE_DETACHED_KIND);
-        self.report_departure(pending.session, change, departure, detaching);
+        if let Some(notice) = Departure::notice(departure, change, detaching) {
+            self.answer_origin(pending.session, notice);
+        }
     }
 
     /// Lets the pages of `session` that wait for their forwards go, or its page `origin` alone.
@@ -914,7 +766,7 @@ impl Core {
             .pages
             .records
             .get(&local)
-            .is_some_and(|record| record.link.is_some())
+            .is_some_and(|record| record.helper.is_some())
     }
 
     /// Starts the helper of file page `local`; one that cannot start closes the page at once.
@@ -936,13 +788,9 @@ impl Core {
                     .replica_page_slot(local)
                     .map_or(0, |(_, page)| page.reload_revision);
                 if let Some(record) = self.remote.viewer.pages.records.get_mut(&local) {
-                    record.link = Some(PageLink {
+                    record.helper = Some(PageHelper {
                         key,
-                        channel: ReplicaChannel::new(link, permits),
-                        revision,
-                        fetches: HashMap::new(),
-                        logs: HashMap::new(),
-                        bridges: HashMap::new(),
+                        link: PageLink::new(link, permits, revision),
                     });
                 }
             }
@@ -1234,7 +1082,6 @@ impl Core {
             .store(slot.window)?
             .session(slot.session)?
             .overlay_hidden(slot.pane);
-        let current = page.current.as_ref();
         let tunnel = self
             .remote
             .viewer
@@ -1242,21 +1089,13 @@ impl Core {
             .records
             .get(&local)
             .and_then(|record| record.tunnel.as_ref());
-        let shown = PageShown {
-            title: current.and_then(|current| current.title.clone()),
-            address: current.map(|current| match tunnel {
-                Some(tunnel) => tunnel.plan.origin_address(&current.page),
-                None => current.page.clone(),
-            }),
-            load: page.load_state,
-            error: page.load_error.clone(),
-            can_go_back: current.is_some_and(|current| current.can_go_back),
-            can_go_forward: current.is_some_and(|current| current.can_go_forward),
-        };
-        Some(PresentationPageState {
-            text: remote_text::text_state(page),
-            ..PresentationPageState::new(uuid_string(origin), shown, hidden, applied_seq)
-        })
+        Some(page_state(
+            page,
+            origin,
+            hidden,
+            applied_seq,
+            tunnel.map(|tunnel| &tunnel.plan),
+        ))
     }
 
     /// Records why replica `local` is about to leave its slot, unless a reason is recorded already.
@@ -1286,7 +1125,9 @@ impl Core {
             ..PresentationPageChange::page(uuid_string(record.origin))
         };
         let detaching = record.companion.is_none() && self.origin_speaks(record.session, PAGE_DETACHED_KIND);
-        self.report_departure(record.session, change, record.departure, detaching);
+        if let Some(notice) = Departure::notice(record.departure, change, detaching) {
+            self.answer_origin(record.session, notice);
+        }
         for command in std::mem::take(&mut record.text_actions) {
             self.refuse_text_action(&command, record.session, NOT_SHOWN);
         }
@@ -1296,36 +1137,9 @@ impl Core {
         if let Some((pool, user)) = &record.lease {
             pool.release(user);
         }
-        if let Some(mut link) = record.link {
-            let events = link.channel.close("page closed");
-            let mut settled = Settled::default();
-            link.settle(events, &mut settled);
-            settled.run();
+        if let Some(mut helper) = record.helper {
+            let _ = helper.link.close("page closed").run();
         }
-    }
-
-    /// Tells the origin that the page `change` names left this machine, the one rule for every departure: `page.closed`
-    /// for a close of the page, and with the `channel-lost` reason for a page the origin took back. An origin that is
-    /// `detaching` hears `page.detached` for the helper's end and nothing when the row, the stream or the app went. Each
-    /// other one (and a page companion's own page) hears what upstream's viewer sends: `page.closed`, with the
-    /// `channel-lost` reason for the helper's end.
-    fn report_departure(
-        &self,
-        session: Uuid,
-        mut change: PresentationPageChange,
-        departure: Option<Departure>,
-        detaching: bool,
-    ) {
-        let notice = match departure {
-            Some(Departure::Gone) if detaching => return,
-            Some(Departure::Detached) if detaching => Body::PageDetached(change),
-            Some(Departure::Gone) | None => Body::PageClosed(change),
-            Some(Departure::Detached | Departure::TakenBack) => {
-                change.reason = Some(PresentationPageChange::CHANNEL_LOST.to_owned());
-                Body::PageClosed(change)
-            }
-        };
-        self.answer_origin(session, notice);
     }
 
     /// Brings every replica in line after a commit: requests made for a load the page left are withdrawn, and each
@@ -1339,12 +1153,10 @@ impl Core {
                 continue;
             };
             let applied_seq = record.applied_seq;
-            if let (Some(revision), Some(link)) = (revision, record.link.as_mut())
-                && revision > link.revision
+            if let (Some(revision), Some(helper)) = (revision, record.helper.as_mut())
+                && let Some(settled) = helper.link.moved_to(revision)
             {
-                link.revision = revision;
-                let events = link.channel.revision_moved(revision);
-                self.settle_channel(local, events);
+                self.settle_channel(local, settled);
             }
             let Some(state) = self.replica_page_state(local, applied_seq) else {
                 continue;
@@ -1375,20 +1187,17 @@ impl Core {
         }
         let locals: Vec<Uuid> = self.remote.viewer.pages.records.keys().copied().collect();
         for local in locals {
-            let Some(mut link) = self
+            let Some(mut helper) = self
                 .remote
                 .viewer
                 .pages
                 .records
                 .get_mut(&local)
-                .and_then(|record| record.link.take())
+                .and_then(|record| record.helper.take())
             else {
                 continue;
             };
-            let events = link.channel.close("the app is quitting");
-            let mut settled = Settled::default();
-            link.settle(events, &mut settled);
-            settled.run();
+            let _ = helper.link.close("the app is quitting").run();
         }
     }
 
@@ -1402,7 +1211,7 @@ impl Core {
             .pages
             .records
             .get(&id)
-            .is_some_and(|record| record.link.is_some())
+            .is_some_and(|record| record.helper.is_some())
     }
 
     // MARK: - the frontend's side
@@ -1410,13 +1219,18 @@ impl Core {
     /// Asks the origin of replica `id` for its file at `path` (its scheme URL's path, which is the origin path);
     /// `answer` runs once with the file or the failure, on the main loop.
     pub fn replica_fetch(&mut self, id: Uuid, path: &str, answer: FetchAnswer) {
-        self.fetch_replica(id, path, Reply::Whole(answer));
+        let revision = self.reload_revision(id);
+        match self.page_helper(id) {
+            Some(helper) => {
+                let settled = helper.link.fetch(path, revision, answer);
+                self.settle_channel(id, settled);
+            }
+            None => answer(Err(errors::REMOTE_FILE.to_owned())),
+        }
     }
 
-    /// Asks the origin of content replica `id` for its file at `path` under `limit` bytes (upstream's `fetchReplica`):
-    /// reading stops once the bytes pass it, which fails the read as `failures.too_large` and withdraws it on the
-    /// origin. The origin's refusal answers as its reason with the path, every other failure as
-    /// `failures.unreadable`. `answer` runs once, on the main loop.
+    /// Asks the origin of content replica `id` for its file at `path` under `limit` bytes (upstream's `fetchReplica`;
+    /// [`PageLink::read`]). `answer` runs once, on the main loop; a page with no channel is unreadable.
     pub fn replica_read(
         &mut self,
         id: Uuid,
@@ -1425,78 +1239,41 @@ impl Core {
         failures: ContentFailures,
         answer: ContentAnswer,
     ) {
-        let bounded = Bounded {
-            limit,
-            path: path.to_owned(),
-            failures,
-        };
-        self.fetch_replica(id, path, Reply::Bounded(bounded, answer));
+        let revision = self.reload_revision(id);
+        match self.page_helper(id) {
+            Some(helper) => {
+                let settled = helper.link.read(path, revision, (limit, failures), answer);
+                self.settle_channel(id, settled);
+            }
+            None => answer(Err(failures.unreadable)),
+        }
     }
 
-    fn fetch_replica(&mut self, id: Uuid, path: &str, reply: Reply) {
-        let revision = self.replica_page_slot(id).map_or(0, |(_, page)| page.reload_revision);
-        let Some(link) = self.page_link(id) else {
-            // a page with no channel reads nothing: a whole read says so, a bounded one is unreadable
-            let failure = match reply {
-                Reply::Whole(_) => ChannelFailure::Refused(errors::REMOTE_FILE.to_owned()),
-                Reply::Bounded(..) => ChannelFailure::Closed,
-            };
-            reply.answer(Err(failure));
-            return;
-        };
-        match link.channel.fetch(path, revision) {
-            Ok((request, events)) => {
-                link.fetches.insert(
-                    request,
-                    Fetch {
-                        mime_type: None,
-                        body: Vec::new(),
-                        reply,
-                    },
-                );
-                self.settle_channel(id, events);
-            }
-            Err(failure) => reply.answer(Err(failure)),
-        }
+    fn reload_revision(&self, id: Uuid) -> u64 {
+        self.replica_page_slot(id).map_or(0, |(_, page)| page.reload_revision)
     }
 
     /// Asks the origin of log replica `id` for its file's end, unless the file still has `stamp` (upstream's
     /// `logTail`); `answer` runs once, on the main loop. A page with no channel answers [`ChannelFailure::Closed`].
     pub fn replica_log_tail(&mut self, id: Uuid, stamp: Option<FileStamp>, answer: LogTailAnswer) {
-        let Some(link) = self.page_link(id) else {
-            answer(Err(ChannelFailure::Closed));
-            return;
-        };
-        match link.channel.log_tail(stamp) {
-            Ok((request, events)) => {
-                link.logs.insert(
-                    request,
-                    LogFetch {
-                        head: None,
-                        unchanged: false,
-                        body: Vec::new(),
-                        answer,
-                    },
-                );
-                self.settle_channel(id, events);
+        match self.page_helper(id) {
+            Some(helper) => {
+                let settled = helper.link.log_tail(stamp, answer);
+                self.settle_channel(id, settled);
             }
-            Err(failure) => answer(Err(failure)),
+            None => answer(Err(ChannelFailure::Closed)),
         }
     }
 
     /// Relays the request replica `id`'s page sent, as the raw JSON it sent, to its origin, which fills the defaults
     /// and acts there (upstream's linked `handleBridgeRequest`); `answer` runs once with the shaped reply.
     pub fn replica_bridge(&mut self, id: Uuid, body: &str, answer: BridgeAnswer) {
-        let Some(link) = self.page_link(id) else {
-            answer(Err("page closed".to_owned()));
-            return;
-        };
-        match link.channel.bridge(body) {
-            Ok((request, events)) => {
-                link.bridges.insert(request, answer);
-                self.settle_channel(id, events);
+        match self.page_helper(id) {
+            Some(helper) => {
+                let settled = helper.link.bridge(body, answer);
+                self.settle_channel(id, settled);
             }
-            Err(failure) => answer(Err(failure.to_string())),
+            None => answer(Err("page closed".to_owned())),
         }
     }
 
@@ -1505,11 +1282,11 @@ impl Core {
         if self.tunnel_line(key, line) || self.link_forward_line(key, line) || self.opener_helper_line(key, line) {
             return;
         }
-        let Some(helper) = self.page_link(key.page).filter(|helper| helper.key == key) else {
+        let Some(helper) = self.page_helper(key.page).filter(|helper| helper.key == key) else {
             return;
         };
-        let events = helper.channel.receive(line);
-        self.settle_channel(key.page, events);
+        let settled = helper.link.receive(line);
+        self.settle_channel(key.page, settled);
     }
 
     /// The helper `key` ended with `reason`: the channel closes, and the page with it; commit afterwards.
@@ -1520,43 +1297,25 @@ impl Core {
         {
             return;
         }
-        let Some(link) = self.page_link(key.page).filter(|link| link.key == key) else {
+        let Some(helper) = self.page_helper(key.page).filter(|helper| helper.key == key) else {
             return;
         };
-        let events = link.channel.close(reason);
-        self.settle_channel(key.page, events);
+        let settled = helper.link.close(reason);
+        self.settle_channel(key.page, settled);
     }
 
-    fn page_link(&mut self, id: Uuid) -> Option<&mut PageLink> {
+    fn page_helper(&mut self, id: Uuid) -> Option<&mut PageHelper> {
         self.remote
             .viewer
             .pages
             .records
             .get_mut(&id)
-            .and_then(|record| record.link.as_mut())
+            .and_then(|record| record.helper.as_mut())
     }
 
-    /// Answers what channel `id`'s events settled; a channel that ended closes its page, whose release tells the origin.
-    fn settle_channel(&mut self, id: Uuid, events: Vec<ChannelEvent>) {
-        if events.is_empty() {
-            return;
-        }
-        let mut settled = Settled::default();
-        let mut closing = Vec::new();
-        if let Some(link) = self.page_link(id) {
-            link.settle(events, &mut settled);
-            for overgrown in std::mem::take(&mut settled.overgrown) {
-                closing.extend(link.channel.cancel(overgrown));
-            }
-        }
-        let closed = settled.closed;
-        settled.run();
-        // a cancel the helper refused closes the channel, which settles as any close does
-        if !closing.is_empty() {
-            self.settle_channel(id, closing);
-            return;
-        }
-        if !closed || self.catalog_page_channel_ended(id) {
+    /// Answers what channel `id` settled; a channel that ended closes its page, whose release tells the origin.
+    fn settle_channel(&mut self, id: Uuid, settled: Settled) {
+        if !settled.run() || self.catalog_page_channel_ended(id) {
             return;
         }
         let companion = self.remote.viewer.pages.records.get(&id).and_then(|record| {

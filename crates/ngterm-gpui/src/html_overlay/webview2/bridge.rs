@@ -331,23 +331,7 @@ pub fn helper_script(app: RemotePeer) -> String {
     format!("if (window.top === window) {}", bridge::helper_script(app))
 }
 
-/// The guard every frame of every page runs (module docs). It takes every function it calls before the page's
-/// scripts run, each bound to `call` so that no later property read reaches the page's replacements: a page replacing
-/// `Event.prototype.preventDefault`, `composedPath`, `Array.prototype.some`, an input's `type` or
-/// `HTMLInputElement[Symbol.hasInstance]` afterwards changes nothing. An input is a file input by its own `type`
-/// getter, whose brand check refuses anything but an input element. A detached input's click never reaches the
-/// window's listener, so `click()` and `dispatchEvent` of a `click` (Chromium runs a file input's activation for a
-/// page's synthetic click, and for no other untrusted event) on a file input are refused, and so is its
-/// `showPicker()`; a click inside a closed shadow root is hidden from the window's `composedPath`, so a root made by
-/// `attachShadow` gets the window's listener too. The page only ever sees the guarded methods, and replacing them gives
-/// it no way back to the originals in this realm. `document.open()` removes the window's listeners, so it, `write` and
-/// `writeln` put them back.
-///
-/// One listener decides on every paste: one with files ends before the page hears it, and only text with an image
-/// beside it, as of a spreadsheet's cells, still goes into the field. The script's value is a function that makes the
-/// listener report each paste it ends to an accepting page's host ([`page_script`]), which also ends a paste that shows
-/// nothing, as a plain-text paste of files does. Its limits: the module docs.
-pub const GUARD_SCRIPT: &str = include_str!("guard.js");
+pub use ngterm_core::html::bridge::GUARD_SCRIPT;
 
 /// What ngterm's script in a page posted.
 #[derive(Debug, Clone, PartialEq, Eq)]

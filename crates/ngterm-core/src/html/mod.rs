@@ -7,17 +7,24 @@
 
 pub mod bridge;
 pub mod document_page;
+pub mod documents;
 pub mod image_page;
 mod json_lines;
+pub mod log_follower;
 pub mod log_tail;
 pub mod markdown_page;
 pub mod navigation;
 mod origin_path;
 pub mod outcomes;
+mod page_state;
 pub mod pdf_page;
 pub mod profile;
+pub mod renderer;
+pub mod text_action;
+pub mod text_bridge;
 pub mod text_page;
 pub mod theme;
+pub mod viewer;
 mod volume;
 
 #[cfg(test)]
