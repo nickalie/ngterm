@@ -30,6 +30,7 @@ internal struct TerminalSnapshotTests {
         textSize: CGFloat = textSize,
         focused: Bool = true
     ) -> TerminalView {
+        pane.setLook(palette, inDark: palette.isDark)
         let view = TerminalView(pane: pane, palette: palette, textSize: textSize)
         view.drawsFocused = focused
         view.traitOverrides.displayScale = scale
