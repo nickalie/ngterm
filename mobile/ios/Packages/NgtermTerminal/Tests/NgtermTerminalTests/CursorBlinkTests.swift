@@ -96,9 +96,9 @@ internal struct CursorBlinkTests {
         let bench = try Self.bench()
         defer { bench.window.isHidden = true }
         let view = bench.view
-        view.takesInput = false
+        view.blink.takesInput = false
         #expect(!view.blink.isBlinking, "covered")
-        view.takesInput = true
+        view.blink.takesInput = true
         #expect(view.blink.isBlinking)
         view.blink.flip()
         view.drawsFocused = false

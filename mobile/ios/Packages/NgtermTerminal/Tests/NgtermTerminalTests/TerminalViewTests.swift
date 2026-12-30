@@ -82,35 +82,25 @@ internal struct TerminalViewTests {
         #expect(font.grid(fitting: CGSize(width: font.cellWidth / 2, height: 100), scale: 1) == nil)
     }
 
-    @Test("it gives the pane its palette's colors, and new ones as the palette changes")
-    internal func colors() {
+    @Test("a look gives the pane its palette's colors, and a machine's its cursor and its side too")
+    internal func look() {
         let pane = FakePane()
-        let view = Self.view(pane)
-        #expect(pane.colors == [TerminalPalette.copper.paneColors])
-        view.palette = .copper
-        view.palette = .drafting
-        #expect(pane.colors == [TerminalPalette.copper.paneColors, TerminalPalette.drafting.paneColors])
+        let host = TerminalPalette.host(FakeHostLook.dark)
+        pane.setLook(.copper, inDark: false)
+        pane.setLook(host, inDark: false)
+        #expect(pane.colors == [TerminalPalette.copper.paneColors, host.paneColors])
+        #expect(pane.colorSchemes == [.light, .dark], "the app's side, then the machine's")
+        #expect(
+            pane.cursors == [
+                FakePaneCursor(style: nil, blinks: true),
+                FakePaneCursor(style: "underline", blinks: false),
+            ]
+        )
         let colors = TerminalPalette.ghostty.paneColors
         #expect(colors.background == 0xFF28_2C34)
         #expect(colors.foreground == 0xFFFF_FFFF)
         #expect(colors.palette.count == TerminalPalette.ansiCount)
         #expect(colors.palette[1] == 0xFFCC_6666)
-    }
-
-    @Test("a machine's cursor goes to the pane with its colors, and Ghostty's own with a palette of the app's")
-    internal func cursor() {
-        let pane = FakePane()
-        let view = Self.view(pane)
-        view.palette = .host(FakeHostLook.dark)
-        view.palette = .copper
-        #expect(
-            pane.cursors == [
-                FakePaneCursor(style: nil, blinks: true),
-                FakePaneCursor(style: "underline", blinks: false),
-                FakePaneCursor(style: nil, blinks: true),
-            ]
-        )
-        #expect(pane.colors[1].cursor == nil, "it follows the text under it")
     }
 
     @Test("the colors a program set win over the machine's: the ground is the frame's")
@@ -125,7 +115,7 @@ internal struct TerminalViewTests {
         view.palette = .host(FakeHostLook.light)
         view.drawFrame()
         #expect(try Self.ground(of: view) == 0xFF20_3040)
-        // the program's reset: the terminal goes back to what the view gave it
+        // the program's reset: the terminal goes back to the machine's
         let given = TerminalPalette.host(FakeHostLook.light).background.argb
         ground.value = given
         view.dirty()

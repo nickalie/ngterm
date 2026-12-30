@@ -13,9 +13,9 @@ import UIKit
 /// (``TerminalScreen``). A pane with no terminal (hidden, between attaches) keeps the last screen on view.
 ///
 /// It fills its bounds with whole cells from the top left and gives the pane the grid that fits (``grid``), again as
-/// its size changes (rotation, Stage Manager, the split), and the colors and the cursor of ``palette``. With
-/// ``drawsFocused`` the cursor takes its shape; an unfocused terminal shows a hollow block. A machine's cursor blinks
-/// while typing goes here (``CursorBlink``).
+/// its size changes (rotation, Stage Manager, the split). It draws in ``palette``, the look that its pane's owner gave
+/// the pane (`PaneClient.setLook`). With ``drawsFocused`` the cursor takes its shape; an unfocused terminal shows a
+/// hollow block. A machine's cursor blinks while typing goes here (``CursorBlink``).
 ///
 /// A finger's gestures (``gestures``) and a pointer's (``pointerGestures``) scroll, click, select and zoom it through
 /// ``pointer`` and ``selection``; a touch selection shows its handles and the edit menu (Copy, Paste, Select All),
@@ -64,24 +64,18 @@ public final class TerminalView: UIView {
     /// No Writing Tools: what is typed goes to the program at once.
     @objc public var writingToolsBehavior = UIWritingToolsBehavior.none
 
-    /// The colors and the cursor the terminal starts from, and the selection's color.
-    ///
-    /// ``setPalette(_:scheme:)`` changes it with the side the terminal reports.
+    /// The palette the pane has: the ground before the first frame, the selection and its handles.
     public var palette: TerminalPalette {
         didSet {
             guard palette != oldValue else {
                 return
             }
-            sendLook()
             blink.restart()
             redrawAll()
             refreshHandles()
             placeComposition()
         }
     }
-
-    /// The side, light or dark, that its terminal reports to programs that ask.
-    internal var scheme: PaneColorScheme
 
     /// The text size Settings gives, which ⌘0 goes back to.
     public var defaultTextSize: CGFloat
@@ -237,13 +231,11 @@ public final class TerminalView: UIView {
 
     /// A terminal showing `pane` in `palette`, at `textSize` points in `faces` (the bundled JetBrains Mono by default).
     ///
-    /// It reports the side `scheme` to programs that ask, the palette's own by default.
     /// Copies and pastes go through `clipboard`, the system's by default, and keys come through `keyboard`, its own by
     /// default.
     public init(
         pane: any PaneClient,
         palette: TerminalPalette,
-        scheme: PaneColorScheme? = nil,
         textSize: CGFloat,
         faces: TerminalFaces? = Fonts.terminalFaces,
         clipboard: (any TerminalClipboard)? = nil,
@@ -253,7 +245,6 @@ public final class TerminalView: UIView {
         self.clipboard = clipboard ?? SystemClipboard()
         self.keyboard = keyboard ?? TerminalKeyboard()
         self.palette = palette
-        self.scheme = scheme ?? (palette.isDark ? .dark : .light)
         self.textSize = textSize
         defaultTextSize = textSize
         self.faces = faces
@@ -278,7 +269,6 @@ public final class TerminalView: UIView {
         handles.zPosition = 1
         layer.addSublayer(handles)
         _ = (gestures, pointerGestures, editMenu)
-        sendLook()
         self.keyboard.serve(self)
     }
 

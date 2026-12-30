@@ -130,9 +130,9 @@ terminal keeps its palette's ground whatever the chrome's appearance: it is its 
 in `NgtermTerminal`, as Android's `hostPalette`): the foreground, the background, the 16 colors, the cursor's color,
 style and blink. Settings > Colors turns this off, and a machine that sends none keeps the palette above.
 
-- They are defaults, set on each fresh terminal and at each change. What a program sets wins, and its reset goes back
-  to them. The one exception is Ghostty's: a blink set alone (DEC mode 12, with no DECSCUSR) lasts until the machine's
-  cursor changes. A blink that a program turned off alone also ends when the phone attaches again.
+- They are defaults, set on each fresh terminal and at each change. The colors (OSC) and the cursor (DECSCUSR) that a
+  program sets win, and their reset goes back to them. A blink set alone (DEC mode 12) can end when the machine's
+  cursor changes, as in Ghostty, or at an attach.
 - A change on the machine shows at once and keeps the screen. A pane that is not on the screen gets the look too
   (`SessionPanes`), for its programs that ask.
 - A color that the machine leaves out is Ghostty's. A cursor with no color takes the color of the text under it.

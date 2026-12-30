@@ -13,19 +13,17 @@ extension TerminalPalette {
             palette: ansi.map(\.argb)
         )
     }
-
-    /// The side a program that asks is told, in the dark appearance when `isDark`: a machine's palette has its own,
-    /// the app's follow the app.
-    public func side(inDark isDark: Bool) -> PaneColorScheme {
-        (host == nil ? isDark : self.isDark) ? .dark : .light
-    }
 }
 
 extension PaneClient {
-    /// Gives the pane the colors of `palette` with the side `scheme`, and its machine's cursor or Ghostty's.
-    public func setLook(_ palette: TerminalPalette, scheme: PaneColorScheme) {
+    /// Gives the pane the look `palette` in the dark appearance when `isDark`: its colors, and its machine's cursor or
+    /// Ghostty's.
+    ///
+    /// A program that asks for light or dark is told the side of a machine's palette, or the app's with the app's own.
+    public func setLook(_ palette: TerminalPalette, inDark isDark: Bool) {
+        let isDarkSide = palette.host == nil ? isDark : palette.isDark
         // a pane with no terminal gives its next one these anyway
-        try? setColors(colors: palette.paneColors, scheme: scheme)
+        try? setColors(colors: palette.paneColors, scheme: isDarkSide ? .dark : .light)
         try? setCursor(style: palette.host?.style, blink: palette.host?.blinks)
     }
 }
