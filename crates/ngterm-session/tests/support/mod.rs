@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use ngterm_ghostty_vt::Terminal;
+use ngterm_ghostty_vt::{ScrollbackLimits, Terminal};
 use ngterm_host::fakes::copy_executable;
 use ngterm_session::build_id::Staged;
 use ngterm_session::protocol::{ExitStatus, GridSize, LeadRole, Managed, SessionSpec};
@@ -218,7 +218,7 @@ pub struct Client {
     pub exit: Option<ExitStatus>,
     /// The epoch of the last snapshot received.
     pub epoch: u64,
-    /// Fed every snapshot and output, from the first snapshot on, at its size.
+    /// Fed every snapshot and output, from the first snapshot on, at its size; its history has no limit.
     pub terminal: Option<Terminal>,
 }
 
@@ -281,6 +281,11 @@ impl Client {
         if self.terminal.is_none() {
             self.terminal = Terminal::new(size.cols, size.rows).ok();
             assert!(self.terminal.is_some(), "no client terminal");
+            let unlimited = self
+                .terminal
+                .as_mut()
+                .map(|terminal| terminal.set_scrollback_limits(ScrollbackLimits::default()));
+            assert_eq!(unlimited, Some(Ok(())), "the client terminal keeps no whole history");
         }
         self.resize_terminal(size);
         if let Some(terminal) = &mut self.terminal {

@@ -70,19 +70,23 @@ fn assert_converged(pane: &Pane, client: &mut Client) -> TestResult<View> {
     }
 }
 
-/// A program that prints 60 numbered lines, then a prompt, and waits for a line.
-fn lines_then_prompt() -> ngterm_session::protocol::SessionSpec {
+/// A program that prints `count` numbered lines, then a prompt, and waits for a line.
+fn lines_then_prompt(count: usize) -> ngterm_session::protocol::SessionSpec {
     if cfg!(windows) {
-        script("(for /l %i in (1,1,60) do @echo line-%i) & set /p x=prompt^> ")
+        script(&format!(
+            "(for /l %i in (1,1,{count}) do @echo line-%i) & set /p x=prompt^> "
+        ))
     } else {
-        script("i=1; while [ $i -le 60 ]; do echo line-$i; i=$((i+1)); done; printf 'prompt> '; read x")
+        script(&format!(
+            "i=1; while [ $i -le {count} ]; do echo line-$i; i=$((i+1)); done; printf 'prompt> '; read x"
+        ))
     }
 }
 
 #[test]
 fn a_reattach_shows_the_scrollback_then_the_screen_with_the_cursor_in_place() -> TestResult {
     let dir = tempfile::tempdir()?;
-    let (pane, creator) = Pane::spawn(config("reattach", dir.path(), lines_then_prompt()))?;
+    let (pane, creator) = Pane::spawn(config("reattach", dir.path(), lines_then_prompt(60)))?;
     let mut first = Client::new(creator);
     first.expect("prompt>");
     assert!(pane.detach(first.id()));
@@ -103,6 +107,24 @@ fn a_reattach_shows_the_scrollback_then_the_screen_with_the_cursor_in_place() ->
         "the cursor is after the prompt: {:?}",
         shown.cursor
     );
+    type_line(&pane, "")?;
+    later.finish();
+    Ok(())
+}
+
+#[test]
+fn a_reattach_shows_thousands_of_lines_of_scrollback() -> TestResult {
+    const LINES: usize = 6000;
+    let dir = tempfile::tempdir()?;
+    let (pane, creator) = Pane::spawn(config("history", dir.path(), lines_then_prompt(LINES)))?;
+    let mut first = Client::new(creator);
+    first.expect("prompt>");
+    assert!(pane.detach(first.id()));
+    let mut later = Client::attach(&pane)?;
+    later.receive(PATIENCE);
+    let shown = assert_converged(&pane, &mut later)?;
+    let kept = shown.rows.matches("line-").count();
+    assert_eq!(kept, LINES, "the lines of the history a new client gets");
     type_line(&pane, "")?;
     later.finish();
     Ok(())
