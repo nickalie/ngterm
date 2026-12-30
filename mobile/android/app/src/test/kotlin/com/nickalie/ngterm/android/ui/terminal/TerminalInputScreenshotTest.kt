@@ -57,6 +57,7 @@ class TerminalInputScreenshotTest {
                     pane.onWake = state::dirty
                     onDispose { pane.onWake = null }
                 }
+                HasLook(state, NgtermTheme.terminal)
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     TerminalView(state, Modifier.fillMaxWidth().height(TERMINAL_HEIGHT))
                 }

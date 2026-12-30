@@ -147,6 +147,7 @@ class TerminalScreenshotTest {
             pane.onWake = state::dirty
             onDispose { pane.onWake = null }
         }
+        HasLook(state, palette)
         TerminalView(state, modifier.fillMaxWidth(), palette = palette, focused = focused)
     }
 

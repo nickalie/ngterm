@@ -41,7 +41,9 @@ import kotlin.coroutines.CoroutineContext
  * back is tried again at once. The core finds a pane through its machine's last listing, so a pane added since (a
  * split) is shown after a fresh listing, and [retry] always lists first. Its frames reach its state through [live],
  * the attached sessions' live state. Every state draws in the font and starts at the text size of the latest
- * [settings]; a new size there resizes every shown pane to it, pinched or not.
+ * [settings]; a new size there resizes every shown pane to it, pinched or not. Every shown pane has the look of its
+ * session's machine, or the app's own when the machine sends none ([looks]), on screen or not: its programs ask for it
+ * there too.
  * Used on the main thread; [frameContext] is where the states read their frames.
  */
 class SessionPanes(
@@ -51,13 +53,16 @@ class SessionPanes(
     private val frameContext: CoroutineContext = Dispatchers.Default,
     settings: Flow<AppSettings> = emptyFlow(),
 ) {
-    private var look = TerminalLook(DEFAULT_TEXT_SIZE, FontChoice.JetBrainsMono)
+    private var type = TerminalType(DEFAULT_TEXT_SIZE, FontChoice.JetBrainsMono)
 
     private val shownState = MutableStateFlow<Map<PaneRef, TerminalState>>(emptyMap())
     private val failureState = MutableStateFlow<Map<PaneRef, String>>(emptyMap())
     private val showing = mutableSetOf<PaneRef>()
 
     val claims = LeadClaims()
+
+    /** The look each shown pane has. */
+    val looks = PaneLooks(live)
 
     // each machine's link as last seen, and how many times it came back: a show begun before the last return is stale
     private var links: Map<String, Link> = emptyMap()
@@ -80,14 +85,19 @@ class SessionPanes(
         scope.launch { connections.links.collect(::linked) }
         scope.launch {
             settings
-                .map { TerminalLook(it.textSize, it.font) }
+                .map { TerminalType(it.textSize, it.font) }
                 .distinctUntilChanged()
                 .catch { /* unreadable settings: the defaults stay */ }
                 .collect { now ->
-                    val resized = now.textSize != look.textSize
-                    look = now
+                    val resized = now.textSize != type.textSize
+                    type = now
                     for (state in shownState.value.values) now.applyTo(state, resized)
                 }
+        }
+        scope.launch {
+            looks.changes.collect {
+                for ((pane, state) in shownState.value) looks.give(pane, state)
+            }
         }
     }
 
@@ -115,7 +125,8 @@ class SessionPanes(
             var again = false
             try {
                 val handle = open(pane, size, listFirst)
-                val state = TerminalState(handle, frameContext, look.textSize.sp, look.font)
+                val state = TerminalState(handle, frameContext, type.textSize.sp, type.font)
+                looks.give(pane, state)
                 live.route(pane, state)
                 shownState.update { it + (pane to state) }
                 // detached while it was on its way: the core opened it for a session it no longer streams, so it is
@@ -257,7 +268,7 @@ class LeadClaims {
 }
 
 // the settings a pane's terminal takes: its text size (whole sp) and its font
-private data class TerminalLook(
+private data class TerminalType(
     val textSize: Int,
     val font: FontChoice,
 ) {
