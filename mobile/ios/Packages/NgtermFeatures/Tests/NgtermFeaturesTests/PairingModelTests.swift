@@ -19,8 +19,8 @@ internal struct PairingModelTests {
         return (PairingModel(graph: test.graph), key)
     }
 
-    private func running(_ step: PairingStep, hostKey: String? = nil) -> PairingStage {
-        .running(offer: TestPairing.offer, step: step, hostKey: hostKey)
+    private func running(_ step: PairingStep, question: ConnectPrompt? = nil) -> PairingStage {
+        .running(offer: TestPairing.offer, step: step, question: question)
     }
 
     private func ended(_ outcome: PairingOutcome) -> PairingStage {
@@ -136,10 +136,16 @@ internal struct PairingModelTests {
         let (model, first) = try await ready()
         let second = try await test.graph.keys.rotate()
         #expect(Set(model.keys.map(\.id)) == [first.id, second.id])
-        for key in [first, second] {
-            model.pickKey(key.id)
-            #expect(model.keyId == key.id)
+        let picked = try #require(model.keys.last?.id)
+        #expect(model.keyId != picked, "another key is the one with no pick")
+        model.pickKey(picked)
+        #expect(model.keyId == picked)
+        model.take(TestPairing.code)
+        await Wait.until { !model.isPairing }
+        let sent = test.core.calls.filter { $0.method == "pair" }.compactMap { call in
+            (call.args.first as? PairingRequest)?.keyId
         }
+        #expect(sent == [picked])
     }
 
     @Test("the host key's question shows while the pairing waits, and the answer goes to the core")
@@ -151,7 +157,8 @@ internal struct PairingModelTests {
         model.take(TestPairing.code)
         await gate.reached()
         test.core.emit(.hostKeyUnknown(machineId: "paired-1", fingerprint: TestPairing.hostKey))
-        await Wait.until { model.stage == running(.connecting, hostKey: TestPairing.hostKey) }
+        let question = ConnectPrompt.hostKey(machine: TestPairing.offer.machine, fingerprint: TestPairing.hostKey)
+        await Wait.until { model.stage == running(.connecting, question: question) }
         #expect(test.pins.all.isEmpty, "nothing is pinned before the core says it")
         model.answerHostKey(TestPairing.hostKey, trust: false)
         #expect(model.stage == running(.connecting))
@@ -161,6 +168,53 @@ internal struct PairingModelTests {
         #expect(answer == FakeCall("answerHostKey", ["paired-1", TestPairing.hostKey, false]))
         #expect(test.graph.machines.machines.isEmpty)
         #expect(test.connections.links.isEmpty)
+    }
+
+    @Test("a sign-in that a login waits for shows until that login is over, and Don't connect cancels the pairing")
+    internal func signIn() async throws {
+        defer { test.remove() }
+        let (model, _) = try await ready()
+        let gate = test.core.hold("pair")
+        model.take(TestPairing.code)
+        await gate.reached()
+        let asked = FakeSignIn.tailscale
+        let request = MobileEvent.signInRequested(machineId: "paired-1", message: asked.message, url: asked.url)
+        let question = ConnectPrompt.signIn(
+            machine: TestPairing.offer.machine,
+            message: asked.message,
+            url: asked.url
+        )
+        test.core.emit(request)
+        await Wait.until { model.stage == running(.connecting, question: question) }
+        test.core.emit(.pairing(machineId: "paired-1", step: .waitingForHost))
+        await Wait.until { model.stage == running(.waitingForHost) }
+        test.core.emit(request)
+        await Wait.until { model.stage == running(.waitingForHost, question: question) }
+        model.restart()
+        #expect(model.stage == .code(isRefused: false))
+        #expect(test.core.calls.contains(FakeCall("cancelPairing", ["paired-1"])))
+        gate.open()
+        await Wait.until { test.connections.pairings.isEmpty }
+        #expect(test.connections.links.isEmpty)
+    }
+
+    @Test("the screen stays on while the digits show, until the page goes")
+    internal func screenOn() async throws {
+        defer { test.remove() }
+        let (model, _) = try await ready()
+        test.core.pairingSteps["paired-1"] = [.waitingForHost]
+        let gate = test.core.hold("pair")
+        model.take(TestPairing.code)
+        await Wait.until { model.stage == running(.waitingForHost) }
+        #expect(!model.showsDigits)
+        test.core.emit(.pairing(machineId: "paired-1", step: .confirming(digits: "402718")))
+        await Wait.until { model.showsDigits }
+        model.keepScreenOn(model.showsDigits)
+        #expect(test.graph.screenAwake.isAwake)
+        model.close()
+        #expect(!test.graph.screenAwake.isAwake)
+        await gate.reached()
+        gate.open()
     }
 
     @Test("a retry keeps the machine's id, and another code is another machine")

@@ -33,6 +33,7 @@ internal final class PairingModel {
     private var standing = Standing.code(isRefused: false)
     private var picked: String?
     @ObservationIgnored private let graph: AppGraph
+    @ObservationIgnored private let screenHolder = UUID()
 
     /// Where the page stands.
     internal var stage: PairingStage {
@@ -47,7 +48,7 @@ internal final class PairingModel {
             .running(
                 offer: attempt.offer,
                 step: graph.connections.pairings[attempt.machineId] ?? .connecting,
-                hostKey: hostKey(of: attempt)
+                question: question(of: attempt)
             )
         }
     }
@@ -71,6 +72,14 @@ internal final class PairingModel {
     /// Whether a code was taken and its pairing has not ended.
     internal var isPairing: Bool {
         guard case .running = standing else {
+            return false
+        }
+        return true
+    }
+
+    /// Whether the user has digits to compare with the machine's.
+    internal var showsDigits: Bool {
+        guard case .running(_, .confirming, nil) = stage else {
             return false
         }
         return true
@@ -172,8 +181,14 @@ internal final class PairingModel {
         standing = .code(isRefused: false)
     }
 
+    /// Keeps the screen on while `wanted`: a device that locks stops the pairing, and its code is used by then.
+    internal func keepScreenOn(_ wanted: Bool) {
+        graph.screenAwake.hold(screenHolder, wanted: wanted)
+    }
+
     /// The page has gone: the scan stops and a pairing under way is cancelled.
     internal func close() {
+        keepScreenOn(false)
         stopScanning()
         cancel()
     }
@@ -184,11 +199,18 @@ internal final class PairingModel {
         }
     }
 
-    private func hostKey(of attempt: Attempt) -> String? {
-        guard case .hostKeyUnknown(let fingerprint) = graph.connections.link(of: attempt.machineId) else {
+    private func question(of attempt: Attempt) -> ConnectPrompt? {
+        let machine = attempt.offer.machine
+        switch graph.connections.link(of: attempt.machineId) {
+        case .hostKeyUnknown(let fingerprint):
+            return .hostKey(machine: machine, fingerprint: fingerprint)
+
+        case .signIn(let message, let url, _):
+            return .signIn(machine: machine, message: message, url: url)
+
+        default:
             return nil
         }
-        return fingerprint
     }
 
     private func pair(_ attempt: Attempt) {

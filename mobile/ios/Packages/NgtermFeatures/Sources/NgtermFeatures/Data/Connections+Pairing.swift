@@ -4,8 +4,8 @@ import NgtermCore
 extension Connections {
     /// Pairs with the machine of the code of `request`.
     ///
-    /// Its steps show in ``pairings`` and its host key's question in ``links``, until this returns. The caller saves
-    /// the machine of a ``PairingOutcome/paired(machine:)``.
+    /// Its steps show in ``pairings`` and the questions of its logins in ``links``, until this returns. The caller
+    /// saves the machine of a ``PairingOutcome/paired(machine:)``.
     ///
     /// - Throws: ``MobileError/Cancelled`` after ``cancelPairing(machineId:)``, or ``MobileError/Stopped``.
     public func pair(_ request: PairingRequest) async throws -> PairingOutcome {

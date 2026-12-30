@@ -34,7 +34,7 @@ internal struct PairingSnapshotTests {
         test.core.pairingSteps["paired-1"] = [step]
         let gate = test.core.hold("pair")
         model.take(TestPairing.code)
-        await Wait.until { model.stage == .running(offer: TestPairing.offer, step: step, hostKey: nil) }
+        await Wait.until { model.stage == .running(offer: TestPairing.offer, step: step, question: nil) }
         await gate.reached()
         await test.settled()
         return (model, gate)

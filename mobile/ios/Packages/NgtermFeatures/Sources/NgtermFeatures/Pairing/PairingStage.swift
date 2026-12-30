@@ -6,6 +6,6 @@ internal enum PairingStage: Hashable {
     case code(isRefused: Bool)
     /// The pairing with the machine of `offer` ended as `outcome`.
     case ended(offer: PairingOffer, outcome: PairingOutcome)
-    /// It pairs with the machine of `offer`, whose unknown `hostKey` waits for the user's answer when there is one.
-    case running(offer: PairingOffer, step: PairingStep, hostKey: String?)
+    /// It pairs with the machine of `offer`; its login waits for the user on `question` when there is one.
+    case running(offer: PairingOffer, step: PairingStep, question: ConnectPrompt?)
 }
