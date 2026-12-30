@@ -136,13 +136,27 @@ internal struct HostLookTests {
         }
     }
 
-    @Test("the focus bar shows on any ground a machine chooses", arguments: Appearance.allCases)
+    @Test("the focus bar shows on what its gutter stands on, also at a veil and a chat", arguments: Appearance.allCases)
     internal func focusBar(appearance: Appearance) {
         let tint = Palette.tint.resolved(in: appearance)
-        for look in [FakeHostLook.light, FakeHostLook.dark] {
-            let ground = TerminalPalette.host(look).background
-            let bar = tint.readable(on: [ground], minimum: Contrast.graphic)
-            #expect(Contrast.ratio(bar, ground) >= Contrast.graphic)
+        let own = RGB(resolving: .systemBackground, in: appearance)
+        let shown = ShownPane(client: FakePane())
+        let ref = SessionWorld.pane("P1")
+        let follower = PaneLive(role: .follower, isCovered: true)
+        let open = PaneSpot(ref: ref, shown: shown, live: nil, failure: nil)
+        let apart = [
+            PaneSpot(ref: ref, shown: shown, live: follower, failure: nil),
+            PaneSpot(ref: ref, shown: shown, live: nil, failure: nil, isChatView: true),
+        ]
+        // a ground in the middle, where a tint moved for it is lost on the app's own
+        var gray = FakeHostLook.light
+        gray.background = 0xFFA0_A0A0
+        for host in [FakeHostLook.light, FakeHostLook.dark, gray] {
+            let look = TerminalLook(AppSettings(), isDark: true, host: host)
+            #expect(Contrast.ratio(look.bar(tint, of: open), look.palette.background) >= Contrast.graphic)
+            for spot in apart {
+                #expect(Contrast.ratio(look.bar(tint, of: spot), own) >= Contrast.graphic)
+            }
         }
     }
 }
