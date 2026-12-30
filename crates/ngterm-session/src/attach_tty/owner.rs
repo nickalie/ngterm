@@ -58,7 +58,9 @@
 //! Kitty graphics when the outer terminal answered the query and answers fences. It is sent when the probe's fence
 //! comes, again when a refresh's does, and whenever the cell size changes. A new appearance is sent at once, before
 //! the keys typed after its report, so a query among them gets it (upstream's zmx passes the query to the outer
-//! terminal, which answers with its appearance of the moment).
+//! terminal, which answers with its appearance of the moment). The colours before a refresh stay in it until the
+//! refresh's fence comes. New colours then go as a config reload, so a program in mode 2031 gets a report when the
+//! server has them: a change of the appearance makes one report for the side and one for its colours.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::collections::VecDeque;
@@ -224,6 +226,8 @@ pub enum Outgoing {
     Answer(Delegated, DelegatedReply),
     Complete(Barrier, Vec<u8>),
     Metadata(ReplyMetadata),
+    /// Metadata with new colours, which the server reports to a program in mode 2031 (module docs).
+    ConfigReload(ReplyMetadata),
     Paste(crate::protocol::ClipboardPaste),
 }
 
@@ -234,13 +238,32 @@ pub struct Effects {
     pub outgoing: Vec<Outgoing>,
 }
 
-/// The outer terminal's facts as answered so far.
-#[derive(Debug, Clone, Default)]
-struct Draft {
+/// The outer terminal's colours as answered so far.
+#[derive(Debug)]
+struct Colours {
     foreground: Option<Rgb>,
     background: Option<Rgb>,
     cursor: Option<Rgb>,
     palette: Vec<Option<Rgb>>,
+}
+
+impl Default for Colours {
+    fn default() -> Self {
+        Self {
+            foreground: None,
+            background: None,
+            cursor: None,
+            palette: vec![None; 256],
+        }
+    }
+}
+
+/// The outer terminal's facts as answered so far.
+#[derive(Debug, Default)]
+struct Draft {
+    colours: Colours,
+    /// The colours asked for again, from the ask until its fence's answer.
+    refreshed: Option<Colours>,
     /// From `CSI 16 t`.
     cell: Option<(u32, u32)>,
     scheme: Option<ColorScheme>,
@@ -352,10 +375,7 @@ impl Relay {
             bridge_hello_sent: false,
             bridge_next_id: 1,
             bridge_pending: None,
-            draft: Draft {
-                palette: vec![None; 256],
-                ..Draft::default()
-            },
+            draft: Draft::default(),
             grid,
             window_cell: window_cell(grid, pixels),
             sent: ReplyMetadata::default(),
@@ -419,12 +439,13 @@ impl Relay {
     /// The metadata from what the outer terminal answered so far (module docs).
     #[must_use]
     pub fn metadata(&self) -> ReplyMetadata {
-        let palette: Vec<Rgb> = self.draft.palette.iter().flatten().copied().collect();
+        let colours = &self.draft.colours;
+        let palette: Vec<Rgb> = colours.palette.iter().flatten().copied().collect();
         let (cell_width_px, cell_height_px) = self.window_cell.or(self.draft.cell).unwrap_or((0, 0));
         ReplyMetadata {
-            foreground: self.draft.foreground,
-            background: self.draft.background,
-            cursor: self.draft.cursor,
+            foreground: colours.foreground,
+            background: colours.background,
+            cursor: colours.cursor,
             palette: if palette.len() == 256 { palette } else { Vec::new() },
             cell_width_px,
             cell_height_px,
@@ -433,20 +454,12 @@ impl Relay {
         }
     }
 
-    fn send_metadata(&mut self, fx: &mut Effects) {
+    /// The metadata sent as `message` when it changed.
+    fn send_metadata(&mut self, message: fn(ReplyMetadata) -> Outgoing, fx: &mut Effects) {
         let metadata = self.metadata();
         if metadata != self.sent {
             self.sent = metadata.clone();
-            fx.outgoing.push(Outgoing::Metadata(metadata));
-        }
-    }
-
-    /// The new appearance sent at once, with the other facts as last sent: a query the program makes from here on gets
-    /// it, while the colours of the new appearance are asked for again.
-    fn send_scheme(&mut self, fx: &mut Effects) {
-        if self.sent.color_scheme != self.draft.scheme {
-            self.sent.color_scheme = self.draft.scheme;
-            fx.outgoing.push(Outgoing::Metadata(self.sent.clone()));
+            fx.outgoing.push(message(metadata));
         }
     }
 
@@ -663,12 +676,15 @@ impl Relay {
     pub fn answer(&mut self, answer: Answer, now: Instant, fx: &mut Effects) {
         match answer {
             Answer::PrimaryAttributes => self.fence_answered(fx),
-            Answer::Dynamic { which, color } => match which {
-                Dynamic::Foreground => self.draft.foreground = color,
-                Dynamic::Background => self.draft.background = color,
-                Dynamic::Cursor => self.draft.cursor = color,
-            },
-            Answer::Palette { index, color } => self.draft.palette[usize::from(index)] = color,
+            Answer::Dynamic { which, color } => {
+                let colours = self.answered_colours();
+                match which {
+                    Dynamic::Foreground => colours.foreground = color,
+                    Dynamic::Background => colours.background = color,
+                    Dynamic::Cursor => colours.cursor = color,
+                }
+            }
+            Answer::Palette { index, color } => self.answered_colours().palette[usize::from(index)] = color,
             Answer::Clipboard(data) => self.clipboard_answer(data, fx),
             Answer::ClipboardMime(packet) => self.native_answer(packet, now, fx),
             Answer::Bridge(envelope) => self.bridge_answer(envelope, fx),
@@ -678,10 +694,8 @@ impl Relay {
                 if self.probing() {
                     return;
                 }
-                self.send_scheme(fx);
-                if !self.fences.iter().any(|fence| matches!(fence, Fence::Refresh)) {
-                    self.refresh(now, fx);
-                }
+                self.send_metadata(Outgoing::Metadata, fx);
+                self.refresh(now, fx);
             }
             Answer::CellSize { width, height } => {
                 self.owed.cell_answered();
@@ -690,6 +704,11 @@ impl Relay {
             }
             Answer::Kitty(bytes) => self.kitty_answer(&bytes),
         }
+    }
+
+    /// The colours that an answer belongs to.
+    fn answered_colours(&mut self) -> &mut Colours {
+        self.draft.refreshed.as_mut().unwrap_or(&mut self.draft.colours)
     }
 
     /// The outer terminal's grid changed, with its window's pixels when the terminal reports them.
@@ -707,7 +726,7 @@ impl Relay {
     /// The metadata sent when it changed, unless the probe is still under way (its fence sends it).
     fn settled_metadata(&mut self, fx: &mut Effects) {
         if !self.probing() {
-            self.send_metadata(fx);
+            self.send_metadata(Outgoing::Metadata, fx);
         }
     }
 
@@ -805,7 +824,7 @@ impl Relay {
         {
             self.fences_work = Some(false);
             self.fences.clear();
-            self.send_metadata(fx);
+            self.send_metadata(Outgoing::Metadata, fx);
         }
     }
 
@@ -872,15 +891,12 @@ impl Relay {
         self.waiting_since = None;
     }
 
-    /// The colours asked for again (the outer terminal's appearance changed), behind a fence.
+    /// The colours asked for again (the outer terminal's appearance changed), behind a fence, unless they are already.
     fn refresh(&mut self, now: Instant, fx: &mut Effects) {
-        if self.fences_work != Some(true) {
+        if self.fences_work != Some(true) || self.draft.refreshed.is_some() {
             return;
         }
-        self.draft.foreground = None;
-        self.draft.background = None;
-        self.draft.cursor = None;
-        self.draft.palette = vec![None; 256];
+        self.draft.refreshed = Some(Colours::default());
         let mut bytes = colour_queries();
         bytes.extend_from_slice(FENCE);
         self.queue(bytes, Some(Fence::Refresh), now, fx);
@@ -894,9 +910,14 @@ impl Relay {
         match fence {
             Fence::Probe => {
                 self.fences_work = Some(true);
-                self.send_metadata(fx);
+                self.send_metadata(Outgoing::Metadata, fx);
             }
-            Fence::Refresh => self.send_metadata(fx),
+            Fence::Refresh => {
+                if let Some(colours) = self.draft.refreshed.take() {
+                    self.draft.colours = colours;
+                }
+                self.send_metadata(Outgoing::ConfigReload, fx);
+            }
             Fence::Kitty(barrier) => {
                 let answers = std::mem::take(&mut self.kitty_answers);
                 fx.outgoing.push(Outgoing::Complete(barrier, answers));

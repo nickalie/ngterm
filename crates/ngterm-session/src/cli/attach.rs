@@ -981,6 +981,7 @@ impl<'a> Loop<'a> {
                 Outgoing::Answer(request, reply) => writer.map(|writer| writer.answer(request, reply).map(drop)),
                 Outgoing::Complete(barrier, data) => writer.map(|writer| writer.complete(barrier, data).map(drop)),
                 Outgoing::Metadata(metadata) => writer.map(|writer| writer.metadata(metadata)),
+                Outgoing::ConfigReload(metadata) => writer.map(|writer| writer.config_reloaded(metadata)),
             };
         }
         Ok(())
