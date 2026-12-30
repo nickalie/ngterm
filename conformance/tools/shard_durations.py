@@ -9,8 +9,9 @@ report and averaged over the reports that ran it. Prints `seconds path` lines so
 (`conformance/shard-weights-<platform>.txt`, which the runners hand to `pytest --shard-weights`).
 
 The weights only balance the shards: a file they do not name is weighed by its number of tests
-(agterm_conformance/shards.py), so nothing breaks when they go stale. Refresh them from CI's merged report when its
-table shows the shards far apart. Exit 2: a report that cannot be read or carries no durations.
+(agterm_conformance/shards.py), so no test is lost when they go stale, but a shard can then run into its job's time
+limit. selftests/test_shards.py fails when too many files have no weight, and names the commands that measure again
+(docs/development.md > Sharded suite). Exit 2: a report that cannot be read or carries no durations.
 """
 
 from __future__ import annotations

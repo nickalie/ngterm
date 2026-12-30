@@ -2779,12 +2779,27 @@ beside the ui layer's job, and its `report` job joins the shards and holds `--mu
   (`conformance/agterm_conformance/shards.py`): no list of files exists, so a new test file lands in a shard by
   itself. A file's tests stay together and in order, so tests that share a module's instance or rely on the test
   before them in their file run as in a whole run. No test may rely on another file's.
-- The files are balanced by their recorded seconds (`conformance/shard-weights-linux.txt`,
-  `shard-weights-windows.txt`, `shard-weights-macos.txt` for the reference); a file without a record weighs its number of tests. Stale weights cost balance only.
-  The joined report's table shows each shard's seconds: when they drift far apart, refresh the weights from a main
-  run's joined report (`<leg>-conformance` artifact; for the reference, `reference-macos-<tag>` from a manual run on
-  main, written to `shard-weights-macos.txt`):
-  `conformance/tools/shard_durations.py nodeids.jsonl --write conformance/shard-weights-linux.txt`.
+- The files are balanced by their recorded seconds: `conformance/shard-weights-linux.txt`, `shard-weights-windows.txt`,
+  and `shard-weights-macos.txt` for the reference (no ui layer). All legs of a platform use its one table. The split
+  gives the heaviest file first, each to the shard with the least seconds.
+- A new file has no weight. The split then uses its number of tests times the mean seconds per test of the files with a
+  weight. This is only a guess: one file whose tests are slow can move a shard by 10 minutes or more. No test is
+  lost, but a shard can run into its time limit.
+- `conformance/selftests/test_shards.py` fails when more than 10% of the test files have no weight. Measure again when
+  it fails, when you add a file that runs for some minutes, or when the table in a joined report shows shards that are
+  far apart. Take a run of the whole suite, and give the reports of all its legs. The tool uses the mean of the
+  reports, so more runs give a better table:
+
+  ```bash
+  gh run download RUN -p 'rust-linux*-conformance' -D DIR          # linux.yml
+  conformance/tools/shard_durations.py DIR/*/nodeids.jsonl --write conformance/shard-weights-linux.txt
+  gh run download RUN -p 'rust-windows*-conformance' -D DIR        # cross-platform.yml
+  gh run download RUN -p 'reference-macos-*.[0-9]' -D DIR          # reference-macos.yml, a run of all layers
+  ```
+
+- Keep each shard at least 20% below the `timeout-minutes` of its job. The sum of the test seconds divided by the number
+  of shards is the best possible time. Add a shard only when that time, plus about 2 minutes for the steps before the
+  tests, is above this value.
 - A shard judges the listed ids it ran, so a red one fails that shard's job, with its log, traces and report
   (`<leg>-conformance-shard-<I>` artifact, kept three days). The report job judges the ratchet on the joined report,
   whole: it fails when a shard left no report, when the shards are not every part of one split, or when a test is in
