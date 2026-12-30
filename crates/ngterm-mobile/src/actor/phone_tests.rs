@@ -210,6 +210,43 @@ fn a_desktops_windows_are_followed_only_when_the_app_asks_for_it() {
 }
 
 #[test]
+fn the_rows_say_whether_the_machine_times_its_statuses_also_when_no_session_had_one() {
+    for says in [Some(true), None] {
+        local(async {
+            let sessions = [listed(1, "main", ONE)];
+            let actor = machine(listing(false, &sessions), version("macCatalog", Some(true), says)).await;
+            let timed = |actor: &Actor| {
+                let rows = reported(actor).0;
+                rows.iter().map(|row| row.status_timed).collect::<Vec<_>>()
+            };
+            assert_eq!(timed(&actor), [false], "a plain listing has no times");
+
+            actor.post(Command::FollowWindows(true));
+            let peer = stream(&actor).await;
+            serve(&peer, vec![(TWO, Vec::new()), (ONE, vec![terminal(1, "main", None)])]).await;
+
+            assert_eq!(timed(&actor), [says == Some(true)]);
+        });
+        local(async {
+            let actor = machine(
+                listing(true, &[listed(1, "main", ONE)]),
+                version("versions", None, says),
+            )
+            .await;
+            let peer = stream(&actor).await;
+            send(&peer, &hello()).await;
+            let catalog = snapshot(1, vec![workspace(9, "work", vec![terminal(1, "main", None)])]);
+            send(&peer, &CatalogFrame::Snapshot(catalog)).await;
+            let rows = reported(&actor).0;
+            assert_eq!(
+                rows.iter().map(|row| row.status_timed).collect::<Vec<_>>(),
+                [says == Some(true)]
+            );
+        });
+    }
+}
+
+#[test]
 fn a_desktop_that_serves_no_windows_keeps_its_listing_and_the_app_hears_nothing() {
     for windows in [None, Some(false)] {
         local(async {

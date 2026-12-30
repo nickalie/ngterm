@@ -397,6 +397,7 @@ fn session(private: &str) -> RemoteSession {
         window_id: None,
         status_blink: None,
         status_since_ms: None,
+        status_timed: false,
         question: None,
         stale: false,
     }
