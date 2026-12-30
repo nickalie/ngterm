@@ -447,6 +447,7 @@ fn imported_terminal(
             if (terminal.cols(), terminal.rows()) != (size.cols, size.rows) {
                 terminal.resize(size.cols, size.rows, 0, 0).map_err(vt_error)?;
             }
+            snapshot::mark_crossed_cursor(&mut terminal, vt).map_err(vt_error)?;
             configure(&mut terminal, size, outlet, replies.facts(), term)?;
             outlet.adopt_reported(&terminal);
             // Seed consent lookahead and Kitty payload classification from the retained continuation.
@@ -1158,6 +1159,40 @@ mod tests {
                     "{output:?}, {encoding:?}"
                 );
             }
+        }
+    }
+
+    /// The default cursor of a server from before the mark is a block, on each screen. It is no choice of the program.
+    /// A server with the mark hands over the shape that each screen has.
+    #[test]
+    fn the_shell_under_a_full_screen_program_crosses_with_its_own_cursor() {
+        let size = GridSize { cols: 80, rows: 24 };
+        let shown = |terminal: &mut vt::Terminal| {
+            let bytes = snapshot::capture(terminal, snapshot::Kind::Attach).unwrap();
+            String::from_utf8(bytes).unwrap()
+        };
+        for (marked, output) in [
+            (false, "$ \x1b[?1049hfile"),
+            (false, "$ \x1b[?1049h\x1b[2 qfile\x1b[1;4"),
+            (false, "$ \x1b[?1049h\x1b[5 q\x1b[2;5r\x1b[7mfile\x1b]2;ti"),
+            (false, "$ \x1b[?47h\x1b[2;5Hfile"),
+            (false, "\x1b[5 q$ \x1b[?1049h\x1b[2 qfile"),
+            (true, "\x1b[6 q$ \x1b[?1049h\x1b[0 qfile"),
+            (true, "\x1b[2 q$ \x1b[?1049h\x1b[0 qfile"),
+        ] {
+            let mut old = vt::Terminal::new(size.cols, size.rows).unwrap();
+            old.set_continuation_limit(1024).unwrap();
+            if marked {
+                snapshot::mark_default_cursor(&mut old).unwrap();
+            }
+            old.vt_write(output.as_bytes());
+            let mut taken = imported(VtEncoding::Binary, &old.encode_snapshot().unwrap(), size).unwrap();
+            let mut stayed = imported(VtEncoding::Formatter, output.as_bytes(), size).unwrap();
+            assert_eq!(shown(&mut taken), shown(&mut stayed), "{output:?}");
+            for terminal in [&mut taken, &mut stayed] {
+                terminal.vt_write(b"\x18\x1b[?1049l");
+            }
+            assert_eq!(shown(&mut taken), shown(&mut stayed), "{output:?}, after the program");
         }
     }
 
