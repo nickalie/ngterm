@@ -39,14 +39,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.flow.runningFold
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
 
 // a code holds a key and several fingerprints, so its modules are small in the picture
 private val AnalysisSize = Size(1280, 960)
 
-// how long CameraX may take to get past a trouble before the user hears of it
-internal const val RECOVERY_MS = 5_000L
+// how long a camera may take to open, or to come back from another app, before the user hears of it
+internal const val OPENING_MS = 10_000L
 
 /**
  * The camera's picture, handing [onCode] the text of each QR code in it while the screen shows. [onUnavailable] hears
@@ -119,29 +119,30 @@ private suspend fun scan(
     }
 }
 
-// how the camera's opening goes: a passing trouble lasts until the camera is open
-private enum class Opening { Well, Troubled, Refused }
-
 /**
- * Waits until these states of the camera say that it can't be opened: at once for an error that CameraX gives up on,
- * and after [RECOVERY_MS] for one that it tries to get past by itself, as when another app has the camera. Only the
- * time that [lifecycle] is started counts, since CameraX lets the camera go outside of it.
+ * Waits until the camera of these states can't be opened: at once when CameraX gives it up, and otherwise when it is
+ * not open for [OPENING_MS]. Only the time that [lifecycle] is started counts, since CameraX lets the camera go
+ * outside of it.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun Flow<CameraState>.awaitRefusal(lifecycle: Lifecycle) {
-    refusals().flowWithLifecycle(lifecycle).firstOrNull() ?: awaitCancellation()
+    map(::patience)
+        .distinctUntilChanged()
+        .transformLatest { patience ->
+            if (patience != null) {
+                delay(patience)
+                emit(Unit)
+            }
+        }.flowWithLifecycle(lifecycle)
+        .firstOrNull() ?: awaitCancellation()
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
-private fun Flow<CameraState>.refusals(): Flow<Unit> =
-    runningFold(Opening.Well) { before, state ->
-        when (state.error?.type) {
-            CameraState.ErrorType.CRITICAL -> Opening.Refused
-            CameraState.ErrorType.RECOVERABLE -> Opening.Troubled
-            null -> if (state.type == CameraState.Type.OPEN) Opening.Well else before
-        }
-    }.distinctUntilChanged().transformLatest { opening ->
-        if (opening == Opening.Troubled) delay(RECOVERY_MS)
-        if (opening != Opening.Well) emit(Unit)
+// how long the camera may stay as it is; null for an open one
+private fun patience(state: CameraState): Long? =
+    when {
+        state.error?.type == CameraState.ErrorType.CRITICAL -> 0
+        state.type == CameraState.Type.OPEN -> null
+        else -> OPENING_MS
     }
 
 // the picture's first plane is its luminance

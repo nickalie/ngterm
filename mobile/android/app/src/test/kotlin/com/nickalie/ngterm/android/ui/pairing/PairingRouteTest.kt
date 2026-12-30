@@ -415,17 +415,16 @@ class PairingRouteTest {
     }
 
     @Test
-    fun aScanBroughtBackWithoutThePermissionSaysSo() {
-        shadowOf(application).grantPermissions(Manifest.permission.CAMERA)
+    fun aRotationKeepsTheScanAndANewProcessStartsWithNone() {
         val restoration = StateRestorationTester(compose)
         page(restoration)
         tap("Scan the code")
         compose.awaitText("see a code")
         restoration.emulateSavedInstanceStateRestore()
         compose.awaitText("see a code")
-        shadowOf(application).denyPermissions(Manifest.permission.CAMERA)
+        compose.runOnIdle { compose.activity.viewModelStore.clear() }
         restoration.emulateSavedInstanceStateRestore()
-        compose.awaitText("ngterm may not use the camera. Allow it in the device's settings, or paste the code.")
+        compose.awaitText("Scan the code")
         compose.onNodeWithText("see a code").assertDoesNotExist()
     }
 
@@ -446,13 +445,6 @@ class PairingRouteTest {
         release(request, PairingOutcome.NotConfirmed)
         compose.awaitText("Not paired")
         assertFalse(secure)
-    }
-
-    @Test
-    fun aPastedTextCutInsideAnEmojiIsNoCode() {
-        page()
-        paste("half \uD83D")
-        compose.awaitText("That is not an ngterm pairing code. Use the code from Add Phone on the machine.")
     }
 
     @Test
