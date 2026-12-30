@@ -871,10 +871,7 @@ fn agterm_server_version() -> Value {
 
 #[test]
 fn a_remote_window_onto_an_agterm_server_speaks_agtermctl_and_attaches_through_its_zmx() {
-    let mut remote = Remote::new(&agterm_server_version());
-    let response = remote.open("agterm:studio");
-    remote.window = answered_id(&response).unwrap_or_else(|| panic!("{response:?}"));
-    remote.settle();
+    let mut remote = Remote::opened_onto("agterm:studio", &agterm_server_version());
     let probe = remote
         .runner
         .lines()
@@ -924,6 +921,28 @@ fn a_remote_window_onto_an_agterm_server_speaks_agtermctl_and_attaches_through_i
         operations[0].ends_with("--epoch e1 --json -- renamed"),
         "{}",
         operations[0]
+    );
+}
+
+/// The catalog brings the page companions, so an agterm before v0.44.0, whose stream has no `companions`, lacks none.
+#[test]
+fn the_note_of_a_row_of_an_agterm_window_names_no_page_companions() {
+    let mut remote = Remote::opened_onto("agterm:studio", &agterm_server_version());
+    let build = session("build");
+    remote.snapshot(snapshot(vec![workspace(Uuid::new_v4(), "w", vec![build.clone()])]));
+    let stream = remote.links().last().cloned().expect("the stream of the row");
+    assert_eq!(stream.0.borrow().key.unwrap().session, build.id());
+    let hello = json!({"kind": "hello", "gen": 1, "rev": 1,
+        "hello": {"version": 1, "kinds": ["status"], "mode": "presenter"}});
+    remote.line_on(&stream, &serde_json::to_vec(&hello).unwrap());
+    assert!(!remote.fixture.core.origin_speaks(build.id(), "companions"));
+
+    let parts = remote.fixture.core.titlebar_parts(remote.window);
+    let note = crate::titlebar::compose(&parts, crate::persist::settings::ToolbarMode::Normal).peer_note;
+
+    assert_eq!(
+        note,
+        crate::remote::peer::limits_note(crate::remote::peer::RemotePeer::Agterm)
     );
 }
 
