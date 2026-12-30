@@ -41,6 +41,17 @@ public enum PaneCover: Equatable, Sendable {
         }
     }
 
+    /// Whether the pane's program is over: it takes no typing unless the core attaches the pane again.
+    internal var isOver: Bool {
+        switch self {
+        case .ended, .exited:
+            true
+
+        case .attaching, .failed, .follower, .reconnecting, .taking:
+            false
+        }
+    }
+
     /// What a tap anywhere on its veil does; `nil` when it does nothing, as while this device takes the lead.
     public var tap: Tap? {
         switch self {

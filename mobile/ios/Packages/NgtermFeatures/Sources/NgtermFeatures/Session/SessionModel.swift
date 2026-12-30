@@ -39,18 +39,24 @@ public final class SessionModel {
 
     /// What the view shows: the session live while attached, gone once its machine's listing has dropped it, and `nil`
     /// once it was let go some other way (a detach, a disconnect, its machine removing it for good).
+    ///
+    /// A session removed for good under the open compose sheet is gone until the sheet closes, so the user can copy the
+    /// text.
     public var state: OpenSession? {
         guard !graph.live.ended.contains(key) else {
-            return nil
+            return composer == nil ? nil : gone
         }
-        let session = graph.attachedSessions.session(key)
-        if let session {
+        if let session = graph.attachedSessions.session(key) {
             return .live(session, focused: focused(in: session))
         }
         let tree = graph.connections.trees[key.machineId]
-        guard session != nil || tree?.contains(where: { $0.id == key.sessionId }) == false else {
+        guard tree?.contains(where: { $0.id == key.sessionId }) == false else {
             return nil
         }
+        return gone
+    }
+
+    private var gone: OpenSession {
         let last = graph.attachedSessions.lastSeen(key)
         let machine = graph.machines.machine(id: key.machineId)?.title
         return .gone(name: last?.name ?? key.sessionId, machine: last?.machine ?? machine ?? key.machineId)

@@ -124,6 +124,44 @@ internal struct ComposeTests {
         #expect(model.composer?.text == "ls")
     }
 
+    @Test("a draft whose pane's program is over says that the pane closed, until the pane attaches again")
+    internal func over() async throws {
+        let world = SessionWorld()
+        defer { world.remove() }
+        let model = try await Self.open(world)
+        let pane = SessionWorld.pane("P1")
+        model.compose()
+        model.composer?.write("ls")
+        await world.emit(.paneEnded(pane: pane, end: .exited(code: 1, signal: nil)))
+        #expect(model.composeBlock == .closed)
+        await world.emit(.paneAttached(pane: pane))
+        #expect(model.composeBlock == nil)
+        await world.emit(.paneNotice(pane: pane, notice: .ended))
+        #expect(model.composeBlock == .closed)
+        await world.emit(.paneNotice(pane: pane, notice: .reconnecting(reason: nil)))
+        #expect(model.composeBlock == .paused, "the link dropped: the pane may come back")
+        #expect(model.composer?.text == "ls")
+    }
+
+    @Test("a session its machine removed for good keeps the open sheet and its text, and closes once the sheet does")
+    internal func removed() async throws {
+        let world = SessionWorld()
+        defer { world.remove() }
+        let model = try await Self.open(world)
+        model.compose()
+        model.composer?.write("ls")
+        world.core.sessions["m1"] = []
+        await world.emit(
+            .paneEnded(pane: SessionWorld.pane("P1"), end: .exited(code: 1, signal: nil)),
+            .sessionEnded(machineId: "m1", sessionId: "s1")
+        )
+        #expect(model.state == .gone(name: "api", machine: "build-01"))
+        #expect(model.composeBlock == .closed)
+        #expect(model.composer?.text == "ls")
+        model.closeCompose()
+        #expect(model.state == nil, "the view closes with no word")
+    }
+
     @Test("a program that doesn't read its input leaves the text, and the next edit clears what the sheet said")
     internal func busy() async throws {
         let world = SessionWorld()

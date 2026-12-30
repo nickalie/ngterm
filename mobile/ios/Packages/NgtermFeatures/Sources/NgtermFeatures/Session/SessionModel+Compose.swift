@@ -8,11 +8,10 @@ extension SessionModel {
 
     // what the open draft goes into: its pane's terminal, while the user may type there
     private var composedTerminal: (any PaneClient)? {
-        guard let composer, case .live(let session, _) = state else {
+        guard case .live(let session, _) = state, let spot = composedSpot(in: session) else {
             return nil
         }
-        let spot = spots(of: session).first { $0.ref == composer.pane }
-        guard let spot, !spot.isChatView, spot.cover == nil else {
+        guard !spot.isChatView, spot.cover == nil else {
             return nil
         }
         return spot.shown?.client
@@ -37,20 +36,27 @@ extension SessionModel {
         guard let composer else {
             return nil
         }
-        let paneId = composer.pane.paneId
         switch state {
         case .gone:
             return .closed
 
-        case .live(let session, _) where session.live.layout?.panes.contains(paneId) == false:
-            return .closed
-
-        case .live(_, .some(let focused)) where focused != paneId:
-            return .otherPane
+        case .live(let session, .some(let focused)):
+            guard let spot = composedSpot(in: session), spot.cover?.isOver != true else {
+                return .closed
+            }
+            guard focused == composer.pane.paneId else {
+                return .otherPane
+            }
+            return composedTerminal == nil ? .paused : nil
 
         case .live, nil:
-            return composedTerminal == nil ? .paused : nil
+            return .paused
         }
+    }
+
+    // the open draft's pane as the view places it, while its session's layout has it
+    private func composedSpot(in session: AttachedSession) -> PaneSpot? {
+        spots(of: session).first { $0.ref == composer?.pane }
     }
 
     /// Opens the selected pane's draft in the compose sheet, as it was left.

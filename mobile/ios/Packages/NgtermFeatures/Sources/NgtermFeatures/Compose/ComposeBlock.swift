@@ -2,7 +2,7 @@
 internal enum ComposeBlock: Equatable {
     /// The program doesn't read its input.
     case busy
-    /// The pane it was written for is gone: it closed, or its session ended.
+    /// The pane it was written for is over: it closed, its program exited, or its session ended.
     case closed
     /// Another pane is selected than the one it was written for.
     case otherPane

@@ -1,7 +1,7 @@
 import XCTest
 
 /// Text written whole for a session's terminal on the fake core: More's Compose text, more than one line, the paste
-/// confirmation, and the draft that a swipe or an ask leaves.
+/// confirmation, and the draft that a swipe, an ask or the session's end leaves.
 internal final class ComposeTests: XCTestCase {
     // the terminal's screen after the prompt, once `text` went there
     @MainActor
@@ -87,6 +87,20 @@ internal final class ComposeTests: XCTestCase {
         XCTAssertEqual(area.value as? String, "make", "the ask left the text as it was")
         app.buttons["compose-cancel"].tap()
         FakeApp.expect(FakeApp.element(containing: "Deploying to production", in: app), "the user's own answer")
+    }
+
+    @MainActor
+    internal func testASessionClosedOnItsOriginLeavesTheSheetAndItsTextUntilTheUserClosesIt() {
+        let app = openSession(["-ngterm-fake-session-end"])
+        let area = Self.compose(in: app)
+        area.typeText("make")
+        FakeApp.cue("session-end")
+        FakeApp.expect(FakeApp.element(containing: "This pane has closed.", in: app), "why the text can't go there")
+        XCTAssertEqual(area.value as? String, "make", "the text is there to copy")
+        XCTAssertFalse(app.buttons["compose-insert"].isEnabled)
+        app.buttons["compose-cancel"].tap()
+        FakeApp.expectGone(area, "the compose sheet")
+        FakeApp.expect(FakeApp.element(containing: "No sessions on split", in: app), "the machine's empty list")
     }
 
     deinit {
