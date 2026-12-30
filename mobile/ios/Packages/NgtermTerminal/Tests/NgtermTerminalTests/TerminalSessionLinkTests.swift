@@ -1,6 +1,7 @@
 import CoreGraphics
 import NgtermCore
 import NgtermCoreFakes
+import NgtermDesign
 import NgtermTerminal
 import SwiftUI
 import Testing
@@ -126,11 +127,17 @@ internal struct TerminalSessionLinkTests {
         #expect(clicks == [.press, .release])
     }
 
-    @Test("the terminal is given the app's appearance")
+    @Test("the terminal is given its palette and its side as one change, and each only when it changes")
     internal func appearance() {
-        view.setAppearance(dark: true)
-        view.setAppearance(dark: false)
+        let host = TerminalPalette.host(FakeHostLook.light)
+        view.setPalette(.copper, scheme: .dark)
+        #expect(pane.colorSchemes == [.dark], "what it was made with")
+        view.setPalette(host, scheme: .light)
+        view.setPalette(host, scheme: .light)
         #expect(pane.colorSchemes == [.dark, .light])
+        view.setPalette(host, scheme: .dark)
+        #expect(pane.colorSchemes == [.dark, .light, .dark], "the side alone")
+        #expect(pane.colors == [TerminalPalette.copper.paneColors, host.paneColors, host.paneColors])
     }
 
     @Test("the terminal SwiftUI makes is given the color scheme of its environment, and its change")

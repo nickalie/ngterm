@@ -4,7 +4,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use ngterm_mobile::{CellPoint, PaneColorScheme, PaneColors, PaneRole};
+use ngterm_mobile::{CellPoint, Pane, PaneColorScheme, PaneColors, PaneRole};
 
 use crate::machine::World;
 use crate::phone::{Client, GRID, MACHINE_ID, block_on, enter, poll, screen_text};
@@ -31,18 +31,24 @@ r=$(dd bs=1 count=25 2>/dev/null | tr -d '\033\\'); stty sane
 [ "$r" = "]11;rgb:GROUND" ] && break; sleep 0.5; done; printf '%s%s:%s\n' gro und "$r"
 "#;
 
+/// The app gives `pane` gray text on `background`, and the side `scheme`.
+fn give(pane: &Pane, background: u32, scheme: PaneColorScheme) {
+    let colors = PaneColors {
+        foreground: 0xff_80_80_80,
+        background,
+        cursor: None,
+        palette: Vec::new(),
+    };
+    pane.set_colors(colors, scheme).expect("the pane takes the colors");
+}
+
 /// The colors the app gives its pane reach the program in it, at the start and after each change, also when the
 /// appearance stays.
 pub(crate) fn the_program_gets_the_apps_colors(client: &mut Client) {
     let pane = client.terminal.clone().expect("a shown pane");
     for (background, ground) in [(0xff_fd_f6_e3, "fdfd/f6f6/e3e3"), (0xff_28_2a_36, "2828/2a2a/3636")] {
-        pane.set_colors(PaneColors {
-            foreground: 0xff_80_80_80,
-            background,
-            cursor: None,
-            palette: Vec::new(),
-        })
-        .expect("the pane takes the colors");
+        // the side stays: the program must hear of the colors alone
+        give(&pane, background, PaneColorScheme::Dark);
         run(client, &ASK_GROUND.replace("GROUND", ground));
         client.wait_screen(&format!("ground:]11;rgb:{ground}"));
     }
@@ -52,17 +58,17 @@ pub(crate) fn the_program_gets_the_apps_colors(client: &mut Client) {
 /// or dark, and with mode 2031 on, a flip of the appearance is reported.
 pub(crate) fn the_program_gets_the_apps_appearance(client: &mut Client) {
     let pane = client.terminal.clone().expect("a shown pane");
-    pane.set_color_scheme(PaneColorScheme::Dark);
+    give(&pane, 0xff_28_2a_36, PaneColorScheme::Dark);
     run(client, ASK_SCHEME);
     client.wait_screen(&format!("asked:{DARK_REPORT}|"));
 
-    pane.set_color_scheme(PaneColorScheme::Light);
+    give(&pane, 0xff_fd_f6_e3, PaneColorScheme::Light);
     run(client, ASK_SCHEME);
     client.wait_screen(&format!("asked:{LIGHT_REPORT}|"));
 
     run(client, AWAIT_FLIP);
     client.wait_screen("armed");
-    pane.set_color_scheme(PaneColorScheme::Dark);
+    give(&pane, 0xff_28_2a_36, PaneColorScheme::Dark);
     client.wait_screen(&format!("flipped:{DARK_REPORT}"));
 }
 
