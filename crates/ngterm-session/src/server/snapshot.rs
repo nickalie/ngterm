@@ -63,7 +63,7 @@
 
 use crate::protocol::GridSize;
 use ngterm_ghostty_vt::{
-    Continuation, Format, FormatExtras, FormatOptions, KITTY_DELETE_ALL, Mode, Point, PointTag, Region, Rgb,
+    Continuation, Error, Format, FormatExtras, FormatOptions, KITTY_DELETE_ALL, Mode, Point, PointTag, Region, Rgb,
     ScrollbackLimits, SnapshotOptions, Terminal,
 };
 
@@ -229,7 +229,6 @@ fn alternate_mode(terminal: &Terminal) -> u16 {
 /// cursor is then the saved one, the only cursor of the primary screen a program can return to (`CSI ?47l` and
 /// `CSI ?1047l` bring the alternate screen's along).
 fn primary_screen(terminal: &Terminal, mode: u16, client: GridSize, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
-    let failed = |err: ngterm_ghostty_vt::Error| SnapshotError::Format(err.to_string());
     let options = SnapshotOptions {
         kitty_image_storage_limit: Some(0),
         ..SnapshotOptions::default()
@@ -349,10 +348,12 @@ pub fn insert_after_reset(snapshot: &mut Vec<u8>, bytes: &[u8]) {
     }
 }
 
+fn failed(err: Error) -> SnapshotError {
+    SnapshotError::Format(err.to_string())
+}
+
 fn set_mode(terminal: &mut Terminal, mode: Mode, value: bool) -> Result<(), SnapshotError> {
-    terminal
-        .set_mode(mode, value)
-        .map_err(|err| SnapshotError::Format(err.to_string()))
+    terminal.set_mode(mode, value).map_err(failed)
 }
 
 /// `read` of `terminal` with `modes` at `value`, the program's own values back after it.
@@ -444,36 +445,32 @@ fn active(terminal: &Terminal) -> Region {
 /// up one, and a blank where a wrapped row ends in a spacer head whose wide character was erased since.
 fn joined_or_laid_out(terminal: &mut Terminal, region: Region, extras: FormatExtras) -> Result<Vec<u8>, SnapshotError> {
     let joined = format(terminal, region, extras, true)?;
-    let rows = terminal.rows();
-    if replay(terminal, region, rows, &joined)?.is_some() {
+    let (cols, rows) = (terminal.cols(), terminal.rows());
+    let replayed = replay(terminal, region, &joined, || Terminal::new(cols, rows))?;
+    if replayed.is_some_and(|replayed| replayed.total_rows() == usize::from(rows)) {
         Ok(joined)
     } else {
         format(terminal, region, extras, false)
     }
 }
 
-/// The terminal of the session's width and of `rows` rows that took `joined`, when it shows the cells of `region`.
+/// The terminal that took `joined`, one of `blank`, when it holds the cells of `region` and no others.
 fn replay(
     terminal: &mut Terminal,
     region: Region,
-    rows: u16,
     joined: &[u8],
+    blank: impl Fn() -> Result<Terminal, Error>,
 ) -> Result<Option<Terminal>, SnapshotError> {
-    let cols = terminal.cols();
-    let fresh = |bytes: &[u8]| -> Result<Terminal, SnapshotError> {
-        let mut fresh = Terminal::new(cols, rows).map_err(|err| SnapshotError::Format(err.to_string()))?;
-        fresh.vt_write(bytes);
-        Ok(fresh)
+    let cells = |bytes: &[u8]| {
+        let mut taken = blank().map_err(failed)?;
+        taken.vt_write(bytes);
+        let cells = format(&mut taken, Region::Screen, FormatExtras::empty(), false)?;
+        Ok((taken, cells))
     };
-    let shown = |terminal: &mut Terminal| format(terminal, active(terminal), FormatExtras::empty(), false);
-    let mut replayed = fresh(joined)?;
-    if replayed.total_rows() != usize::from(rows) {
-        return Ok(None);
-    }
-    let cells = shown(&mut replayed)?;
+    let (replayed, shown) = cells(joined)?;
     let expected = format(terminal, region, FormatExtras::empty(), false)?;
-    // the formatter ends a style at the end of a page, and a fresh terminal has other pages than the session's
-    let same = cells == expected || cells == shown(&mut fresh(&expected)?)?;
+    // the formatter ends a style at the end of a page, and a blank terminal has other pages than the session's
+    let same = shown == expected || shown == cells(&expected)?.1;
     Ok(same.then_some(replayed))
 }
 
@@ -492,7 +489,7 @@ fn format(
     };
     terminal
         .format(region, options)
-        .map_err(|err| SnapshotError::Format(err.to_string()))
+        .map_err(failed)
         .map(Option::unwrap_or_default)
 }
 
