@@ -151,6 +151,22 @@ fn a_process_that_joins_the_group_later_is_of_the_job() {
     assert!(!sweeper.group_outlives(&job[0]), "nothing but the leader is left");
 }
 
+/// Between the list of the processes and the read of each one, 20 started 21 and ended: the first table has neither.
+#[test]
+fn a_member_that_one_table_misses_is_found_by_the_second_look() {
+    let job = [record(20, 2, 20, 20)];
+    let forked = grouped(21, 3, 20, 20);
+    let (sweeper, sent) = scripted(vec![Some(Vec::new()), Some(vec![forked])]);
+    assert!(sweeper.is_running(&job));
+    sweeper.send(Signal::Kill, &job);
+    assert_eq!(*sent.lock().unwrap(), [(Signal::Kill, 21)]);
+
+    let (sweeper, _) = scripted(vec![Some(Vec::new()), None]);
+    assert!(sweeper.is_running(&job), "an unreadable second table tells nothing");
+    let (sweeper, _) = scripted(vec![Some(Vec::new())]);
+    assert!(!sweeper.is_running(&job), "two tables without a member");
+}
+
 #[test]
 fn a_later_group_of_the_same_id_is_not_the_jobs() {
     // another process has the id that the group had, so the group ended
