@@ -199,7 +199,7 @@ what the test gives it, keeps each byte that it reads, and finds its cells on th
 
 - `windows_keyboard.WindowsKeyboard` sends scan codes, holds keys down and changes the layout of the window (Windows);
 - `key_record_program.KeyRecordProgram` keeps each key record that the console gives to it (Windows);
-- `x11_keyboard` holds a key down and presses a dead key (Linux on X11).
+- `x11_keyboard` holds a key down, presses a dead key and switches the keyboard layout (Linux on X11).
 
 Three helpers stand in for the rest of the desktop:
 

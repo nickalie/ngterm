@@ -1,11 +1,13 @@
 """Keys on the X display of a Linux ui instance that `ui.press` cannot send: one that stays down, so that the X server
-repeats it, and a dead key, which the display's US layout does not have."""
+repeats it, a dead key, which the display's US layout does not have, and a second layout."""
 
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 DEAD_KEY_AT = "F9"
@@ -51,3 +53,30 @@ def dead_acute(ui: Any) -> Iterator[str]:
         keyboard.change_keyboard_mapping(code, before)
         keyboard.sync()
         keyboard.close()
+
+
+@contextlib.contextmanager
+def second_layout(ui: Any) -> Iterator[Callable[[int], None]]:
+    """The keyboard has the US and the Russian layout for the block: a call selects 0 or 1, as a desktop does for a
+    window with a layout of its own."""
+    name = ui.instance.ui.display
+    use_core_keyboard = 0x100
+    x11 = ctypes.CDLL("libX11.so.6")
+    x11.XOpenDisplay.argtypes, x11.XOpenDisplay.restype = [ctypes.c_char_p], ctypes.c_void_p
+    x11.XkbLockGroup.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint]
+    x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    keyboard = x11.XOpenDisplay(name.encode())
+    assert keyboard, f"no X display {name}"
+
+    def select(layout: int) -> None:
+        assert x11.XkbLockGroup(keyboard, use_core_keyboard, layout), "no XKB"
+        x11.XSync(keyboard, False)
+
+    subprocess.run(["setxkbmap", "-display", name, "-layout", "us,ru"], check=True)
+    try:
+        yield select
+    finally:
+        select(0)
+        subprocess.run(["setxkbmap", "-display", name, "-layout", "us"], check=True)
+        x11.XCloseDisplay(keyboard)
