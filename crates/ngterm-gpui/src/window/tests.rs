@@ -2867,7 +2867,7 @@ fn a_stopped_tail_typed_before_the_search_chord_fires_and_skips_the_field(cx: &m
     };
     for (tail, bound, code) in [("g", "g", "KeyG"), ("enter", "return", "Enter")] {
         // the previous case's keys are forgotten, as no release reached them
-        crate::keymap_dispatch::keyboard_left();
+        crate::keymap_dispatch::forget_keys();
         let mut s = shell(cx);
         s.with_keys();
         // one `map` line per action: a second one for the same action replaces the first
