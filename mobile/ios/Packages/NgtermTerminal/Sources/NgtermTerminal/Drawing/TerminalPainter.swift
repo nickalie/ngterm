@@ -5,7 +5,7 @@ import CoreText
 /// (mobile/android's `TerminalPainter`, a row at a time).
 ///
 /// - the ground in the frame's default background, then the images below the grounds, then each run's own background,
-///   one in the ground's color only where it covers such an image;
+///   one in the ground's color only on a row with such an image;
 /// - the selection, in the palette's selection color, under the text, which keeps its colors, and under the images
 ///   below the text;
 /// - the text, from the row's ``GlyphCache`` layout: bold and italic pick the face, faint halves the alpha, inverse

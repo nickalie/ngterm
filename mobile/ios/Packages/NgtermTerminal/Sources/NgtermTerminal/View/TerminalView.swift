@@ -138,7 +138,7 @@ public final class TerminalView: UIView {
     public private(set) var grid: PaneSize?
     /// The rows read so far.
     public private(set) var screen = TerminalScreen()
-    /// Whether a frame waits to be read: the display link runs while one does.
+    /// Whether a frame waits to be read: the display link runs while one does and no image loads.
     public private(set) var framePending = true
     /// The font it draws in.
     public private(set) var font: TerminalFont
@@ -154,7 +154,7 @@ public final class TerminalView: UIView {
     /// A mouse's and a trackpad's.
     public private(set) lazy var pointerGestures = TerminalPointerGestures(view: self)
 
-    /// Whether the display link runs: while the view is in a window and a frame waits.
+    /// Whether the display link runs: while the view is in a window, a frame waits and no image loads.
     public var readsFrames: Bool {
         link.map { !$0.isPaused } ?? false
     }
