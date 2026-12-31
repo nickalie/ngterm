@@ -22,7 +22,7 @@ internal class PageLoads(
     // whether a document of the page shows, which a load that ends in nothing leaves
     private var shows = false
 
-    /** Whether the web view shows its own error page. */
+    /** Whether nothing of the page shows: a load failed with nothing before it, or an error page took its place. */
     var broken = false
         private set
 
@@ -62,6 +62,20 @@ internal class PageLoads(
         if (address == null) return
         address = null
         breaks(true)
+        report(PageReport.Failed(reason))
+    }
+
+    /**
+     * The machine refused the file at [address] for [reason]: the load on its way ends, and what shows stays. A step
+     * back or a reload tells of itself here first.
+     */
+    fun refused(
+        address: String,
+        reason: String,
+    ) {
+        if (this.address == null) begin(address)
+        this.address = null
+        if (!shows) breaks(true)
         report(PageReport.Failed(reason))
     }
 

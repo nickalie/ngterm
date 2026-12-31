@@ -581,7 +581,7 @@ class PageLimitsDeviceTest {
         val page = device.page("gone", fakePageSetup())
         page.perform(PageCommand.Load("ngterm-page://gone/none.html"))
         PageDevice.await("no failure: ${page.reports()}") { PageReport.Failed("no such file") in page.reports() }
-        // the web view shows its error page after the failure: that one is no page either
+        // no second document may follow the failure
         Thread.sleep(MARGIN_MS)
         assertEquals("a load after the failure", PageReport.Failed("no such file"), page.reports().last())
         assertTrue(page.broken)
@@ -596,6 +596,37 @@ class PageLimitsDeviceTest {
         }
         val shown = page.reports().filterIsInstance<PageReport.Shown>()
         assertTrue(shown.all { it.address == "ngterm-page://gone/none.html" })
+    }
+
+    @Test
+    fun aRefusedFileThatALinkLeadsToLeavesThePageThatShows() {
+        val head = "<!doctype html><meta name=viewport content='width=device-width'>"
+        file("links", "a.html", "$head<title>a</title><a href=b.html style='display:block;height:80px'>b</a>")
+        file("links", "b.html", "$head<title>b</title><a href=none.html style='display:block;height:80px'>none</a>")
+        val page = device.page("links", fakePageSetup())
+        page.shows(PageCommand.Load("ngterm-page://links/a.html"))
+        page.touch(40f, 40f)
+        page.awaitTrue("document.title === 'b'")
+        failsAndLeavesB(page) { page.touch(40f, 40f) }
+        device.core.pages.files -= "ngterm-page://links/a.html"
+        failsAndLeavesB(page) { page.perform(PageCommand.Back) }
+        device.core.pages.files -= "ngterm-page://links/b.html"
+        failsAndLeavesB(page) { page.perform(PageCommand.Reload) }
+    }
+
+    private fun failures(page: PageDevice.Page) = page.reports().count { it == PageReport.Failed("no such file") }
+
+    private fun failsAndLeavesB(
+        page: PageDevice.Page,
+        step: () -> Unit,
+    ) {
+        val before = failures(page)
+        step()
+        PageDevice.await("no failure: ${page.reports()}") { failures(page) > before }
+        Thread.sleep(MARGIN_MS)
+        assertEquals("\"b\"", page.ask("document.title"))
+        assertFalse(page.broken)
+        assertEquals("a load after the failure", before + 1, failures(page))
     }
 
     private companion object {
