@@ -391,6 +391,43 @@ fn a_handoff_keeps_the_shell_its_screen_and_its_scrollback() -> TestResult {
     Ok(())
 }
 
+/// The pixels of the PTY and the answer to `CSI 14 t` cross with the session, and the update does not signal the
+/// program. A client that attaches with another grid, or gives another cell size, signals it once.
+#[cfg(unix)]
+#[test]
+fn a_handoff_keeps_the_pixels_and_signals_the_program_nothing() -> TestResult {
+    use support::{size_probe, size_report};
+    let facts = |width, height| ReplyMetadata {
+        cell_width_px: width,
+        cell_height_px: height,
+        ..ReplyMetadata::default()
+    };
+    let namespace = Namespace::new()?;
+    let options = StartOptions::new(exe());
+    let mut client = Client::attach(&namespace, &options, "pixels", Some(size_probe()))?;
+    client.expect(&size_report("S", SIZE, (0, 0)))?;
+    let grid = GridSize { cols: 100, rows: 40 };
+    let resize = AttachClientMessage::ResizeWithMetadata {
+        size: grid,
+        metadata: facts(9, 18),
+    };
+    write_message(&mut &*client.stream, &resize)?;
+    client.expect(&size_report("W", grid, (9, 18)))?;
+
+    assert_eq!(namespace.hand_over(Path::new(exe()), build_id::built())?, Ok(()));
+    client.closed()?;
+    namespace.type_line("pixels", "k")?;
+    let screen = namespace.wait_screen("pixels", &size_report("K", grid, (9, 18)))?;
+    assert_eq!(screen.matches("<W").count(), 1, "{screen}");
+
+    let again = Client::attach(&namespace, &options, "pixels", None)?;
+    namespace.wait_screen("pixels", &size_report("W", SIZE, (9, 18)))?;
+    write_message(&mut &*again.stream, &AttachClientMessage::Metadata(facts(12, 24)))?;
+    let screen = namespace.wait_screen("pixels", &size_report("W", SIZE, (12, 24)))?;
+    assert_eq!(screen.matches("<W").count(), 3, "{screen}");
+    Ok(())
+}
+
 /// A server run in this process on `namespace`, once it listens. It stops with its last session.
 fn serve_here(namespace: &Namespace, config: ServerConfig) -> TestResult<JoinHandle<std::io::Result<StopReason>>> {
     let directory = namespace.endpoint.directory().to_path_buf();

@@ -647,6 +647,8 @@ mod tests {
             tracked_env: Vec::new(),
             term: None,
             size: GridSize { cols: 80, rows: 24 },
+            cell_width_px: 0,
+            cell_height_px: 0,
             offset: 0,
             revision: 0,
             vt: VtEncoding::Binary,

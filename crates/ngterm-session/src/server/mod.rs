@@ -75,8 +75,8 @@ use std::time::{Duration, Instant};
 use crate::endpoint::{self, Endpoint, Listener, Stream};
 use crate::job::Sweeper;
 use crate::protocol::{
-    CAPABILITY_HANDOFF_REQUEST, Control, ControlError, ErrorCode, FramingError, HandoffResult, Hello, RetireResult,
-    Role, Welcome, read_frame, welcome, write_control,
+    CAPABILITY_HANDOFF_REQUEST, CAPABILITY_RESIZE_WITH_METADATA, Control, ControlError, ErrorCode, FramingError,
+    HandoffResult, Hello, RetireResult, Role, Welcome, read_frame, welcome, write_control,
 };
 use clients::ResyncBudget;
 use handoff::Support;
@@ -396,7 +396,7 @@ fn reap_dead_jobs(directory: &Path, own: Option<&str>) {
 
 /// What this server process reports about itself.
 fn capabilities(handoff: &Support) -> Vec<String> {
-    let mut capabilities = Vec::new();
+    let mut capabilities = vec![CAPABILITY_RESIZE_WITH_METADATA.to_owned()];
     if spawn::current_process_is_detached() {
         capabilities.push(CAPABILITY_DETACHED.to_owned());
     }

@@ -238,6 +238,9 @@ fn take_message(pane: &Pane, id: u64, message: AttachClientMessage) -> Result<bo
             }
         }
         AttachClientMessage::Resize { size } => pane.resize_client(id, size),
+        AttachClientMessage::ResizeWithMetadata { size, metadata } => {
+            pane.resize_client_with(id, size, Some(metadata));
+        }
         AttachClientMessage::Metadata(metadata) => pane.set_metadata(id, metadata),
         AttachClientMessage::ConfigReload(metadata) => pane.config_reloaded(id, metadata),
         AttachClientMessage::DelegatedReply {

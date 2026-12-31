@@ -644,18 +644,24 @@ fn theme_colours_cell_size_and_appearance_come_from_the_owner_else_the_defaults(
     pane.set_metadata(owner, metadata());
     go(gate.path(), 2)?;
     server_expects(&pane, "REPLY-2:");
-    // the owner leaves: no client owns the replies, the defaults answer
+    // the owner leaves: no client owns the replies, the defaults answer, but for the cell size, which stays
     drop(creator);
     assert_eq!(pane.reply_owner().0, None);
     go(gate.path(), 3)?;
     let got = replies(&server_expects(&pane, "PROBE-DONE"));
     let defaults = reference(&Facts::default(), THEME)?;
     let owners = reference(&Facts::of(Some(&metadata())), THEME)?;
+    let left = Facts {
+        cell_width_px: metadata().cell_width_px,
+        cell_height_px: metadata().cell_height_px,
+        ..Facts::default()
+    };
+    let left = reference(&left, THEME)?;
     assert_ne!(defaults, owners);
     assert_eq!(got[0], b"");
     assert_eq!(got[1], defaults);
     assert_eq!(got[2], [DARK_REPORT, &owners].concat(), "{:?}", shown(&got[2]));
-    assert_eq!(got[3], [LIGHT_REPORT, &defaults].concat(), "{:?}", shown(&got[3]));
+    assert_eq!(got[3], [LIGHT_REPORT, &left].concat(), "{:?}", shown(&got[3]));
     #[cfg(unix)]
     assert!(shown(&got[2]).contains("\x1b]11;rgb:fefe/dcdc/baba\x07"));
     assert!(shown(&got[2]).contains(&format!("\x1b[4;{};{}t", 20 * SIZE.rows, 10 * SIZE.cols)));

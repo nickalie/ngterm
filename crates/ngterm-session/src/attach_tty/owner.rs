@@ -434,11 +434,17 @@ impl Relay {
     }
 
     fn send_metadata(&mut self, fx: &mut Effects) {
+        fx.outgoing.extend(self.changed_metadata().map(Outgoing::Metadata));
+    }
+
+    /// The metadata when it changed, taken as sent.
+    fn changed_metadata(&mut self) -> Option<ReplyMetadata> {
         let metadata = self.metadata();
-        if metadata != self.sent {
-            self.sent = metadata.clone();
-            fx.outgoing.push(Outgoing::Metadata(metadata));
+        if metadata == self.sent {
+            return None;
         }
+        self.sent = metadata.clone();
+        Some(metadata)
     }
 
     /// The new appearance sent at once, with the other facts as last sent: a query the program makes from here on gets
@@ -692,8 +698,15 @@ impl Relay {
         }
     }
 
-    /// The outer terminal's grid changed, with its window's pixels when the terminal reports them.
-    pub fn resize(&mut self, grid: GridSize, pixels: Option<(u32, u32)>, now: Instant, fx: &mut Effects) {
+    /// The outer terminal's grid changed, with its window's pixels when the terminal reports them; the metadata to send
+    /// with the grid when it changed too (none while the probe is under way: its fence sends it).
+    pub fn resize(
+        &mut self,
+        grid: GridSize,
+        pixels: Option<(u32, u32)>,
+        now: Instant,
+        fx: &mut Effects,
+    ) -> Option<ReplyMetadata> {
         self.grid = grid;
         self.window_cell = window_cell(grid, pixels);
         if self.window_cell.is_none() && self.fences_work == Some(true) {
@@ -701,7 +714,7 @@ impl Relay {
             self.owed.cell_asked(now);
             self.queue(b"\x1b[16t".to_vec(), None, now, fx);
         }
-        self.settled_metadata(fx);
+        if self.probing() { None } else { self.changed_metadata() }
     }
 
     /// The metadata sent when it changed, unless the probe is still under way (its fence sends it).

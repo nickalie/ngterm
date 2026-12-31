@@ -12,7 +12,8 @@
 //! - **Frontend-dependent queries** (OSC 4/10/11/12 and Kitty's OSC 21 colours, XTWINOPS `14 t`/`16 t` pixel sizes,
 //!   mode 2048 reports, `CSI ? 996 n` and mode 2031 reports) come from the reply owner's
 //!   [`ReplyMetadata`], applied to the terminal as its defaults (a program's own OSC overrides stay theirs), and from
-//!   stable defaults ([`Facts`]) while there is no owner or it left a value out. Kitty images placed on the server's
+//!   stable defaults ([`Facts`]) while there is no owner or it left a value out; the cell size stays the last known one
+//!   then, and the PTY's pixels (`TIOCGWINSZ`) are always this cell size's. Kitty images placed on the server's
 //!   terminal take the owner's cell size too, so the cursor moves past them as on the owner's screen.
 //! - **Clipboard reads** (OSC 52 `?`, Kitty's OSC 5522 reads) need the owner's clipboard, and maybe its user's
 //!   consent, which the synchronous read callback cannot wait for. The output is scanned as `ngterm-term` scans a
@@ -227,6 +228,15 @@ impl Facts {
             cell_height_px: metadata.map_or(0, |m| m.cell_height_px),
             color_scheme: metadata.and_then(|m| m.color_scheme).unwrap_or(DEFAULT_COLOR_SCHEME),
         }
+    }
+
+    /// These facts, with the cell size of `last` when they have none.
+    fn or_cell_of(mut self, last: &Self) -> Self {
+        if self.cell_width_px == 0 || self.cell_height_px == 0 {
+            self.cell_width_px = last.cell_width_px;
+            self.cell_height_px = last.cell_height_px;
+        }
+        self
     }
 
     /// Apply these facts to `terminal`, a grid of `cols` x `rows`, where it holds `old` (`None`: everything).
@@ -739,11 +749,19 @@ impl Replies {
     }
 
     /// The replies of a session no client owns yet (one an update handoff brought over, whose clients reattach): the
-    /// terminal answers with the stable defaults until a client attaches and owns them. A clipboard read waits
-    /// `waits.0` for the owner's answer, a Kitty barrier `waits.1`.
+    /// terminal answers with the stable defaults and the last known cell size, `cell`, until a client attaches and owns
+    /// them. A clipboard read waits `waits.0` for the owner's answer, a Kitty barrier `waits.1`.
     #[must_use]
-    pub fn ownerless(outlet: Arc<Outlet>, timer: Arc<Condvar>, waits: (Duration, Duration)) -> Self {
-        Self::with_owner(outlet, timer, None, waits)
+    pub fn ownerless(
+        outlet: Arc<Outlet>,
+        timer: Arc<Condvar>,
+        (cell_width_px, cell_height_px): (u32, u32),
+        waits: (Duration, Duration),
+    ) -> Self {
+        let mut replies = Self::with_owner(outlet, timer, None, waits);
+        replies.facts.cell_width_px = cell_width_px;
+        replies.facts.cell_height_px = cell_height_px;
+        replies
     }
 
     /// The replies owned by `owner` with its metadata, or by no client.
@@ -1346,10 +1364,11 @@ impl State {
     /// The owner's facts onto the terminal when they changed, or on the reply owner's config reload (`reload`), which
     /// reapplies them even when unchanged; a program that asked for colour scheme reports (mode 2031) gets one when
     /// the appearance changed, as Ghostty's surface sends it, and on every such reload even for an unchanged scheme
-    /// (Ghostty Termio.changeConfig, #14834).
+    /// (Ghostty Termio.changeConfig, #14834). While no owner gives a cell size, the last known one stays, so a detach
+    /// and its reattach do not signal the program.
     fn apply_facts(&mut self, reload: bool) {
         let owner = self.replies.owner.and_then(|id| self.replies.metadata.get(&id));
-        let facts = Facts::of(owner);
+        let facts = Facts::of(owner).or_cell_of(&self.replies.facts);
         if facts == self.replies.facts && !reload {
             return;
         }

@@ -55,9 +55,9 @@ use ngterm_core::live;
 use crate::endpoint::{self, Endpoint, Stream, is_connection_closed_error};
 use crate::protocol::{
     ApiCall, ApiError, ApiReply, ApiRequest, ApiResponse, AttachClientMessage, AttachRefusal, AttachRequest,
-    AttachServerMessage, DelegatedReply, DelegatedRequest, ErrorCode, ExitStatus, FramingError, GridSize, Hello,
-    JobProcess, KillResult, LIST_AND_KILL_SINCE, LeadRole, PROTOCOL_VERSION, ReplyMetadata, Role, Screen,
-    SessionRecord, Welcome, read_frame, write_message, write_message_at,
+    AttachServerMessage, CAPABILITY_RESIZE_WITH_METADATA, DelegatedReply, DelegatedRequest, ErrorCode, ExitStatus,
+    FramingError, GridSize, Hello, JobProcess, KillResult, LIST_AND_KILL_SINCE, LeadRole, PROTOCOL_VERSION,
+    ReplyMetadata, Role, Screen, SessionRecord, Welcome, read_frame, write_message, write_message_at,
 };
 use crate::server;
 use crate::server::spawn::{self, Connected, HandoffAttempt, StartError, StartOptions};
@@ -593,6 +593,8 @@ struct Shared {
     stream: Stream,
     /// Serializes the writers, so a message's frames are never interleaved with another's.
     write: Mutex<()>,
+    /// The server takes [`AttachClientMessage::ResizeWithMetadata`].
+    resizes_with_metadata: bool,
     /// The stream's current epoch, as the reader last read it.
     epoch: AtomicU64,
     /// The client detached or closed the connection: its end is the stream's.
@@ -616,6 +618,10 @@ impl Attachment {
         let shared = Arc::new(Shared {
             stream,
             write: Mutex::new(()),
+            resizes_with_metadata: welcome
+                .capabilities
+                .iter()
+                .any(|capability| capability == CAPABILITY_RESIZE_WITH_METADATA),
             epoch: AtomicU64::new(0),
             leaving: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -778,6 +784,20 @@ impl AttachWriter {
     /// The write failed.
     pub fn resize(&self, size: GridSize) -> Result<(), ClientError> {
         self.send(&AttachClientMessage::Resize { size })
+    }
+
+    /// [`AttachWriter::resize`] and [`AttachWriter::metadata`] of one change: one message, so the program is signalled
+    /// once, or both to a server that does not know it.
+    ///
+    /// # Errors
+    ///
+    /// The write failed.
+    pub fn resize_with_metadata(&self, size: GridSize, metadata: ReplyMetadata) -> Result<(), ClientError> {
+        if self.shared.resizes_with_metadata {
+            return self.send(&AttachClientMessage::ResizeWithMetadata { size, metadata });
+        }
+        self.resize(size)?;
+        self.metadata(metadata)
     }
 
     /// The client's facts for the replies the server gives on its behalf, replacing the earlier ones whole.

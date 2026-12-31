@@ -101,6 +101,11 @@ pub const MAX_CONTROL_SIZE: usize = 64 * 1024;
 /// The capability of a server that takes [`Control::HandoffRequest`].
 pub const CAPABILITY_HANDOFF_REQUEST: &str = "handoff.request.v1";
 
+/// The capability of a server that takes [`AttachClientMessage::ResizeWithMetadata`], a message added at the end of its
+/// protocol's: a client sends it to no other server, so the protocol keeps its version, and an update the sessions of a
+/// server that hands none over.
+pub const CAPABILITY_RESIZE_WITH_METADATA: &str = "attach.resize-with-metadata.v1";
+
 /// What a frame's payload is. The numbers are frozen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameKind {
@@ -1064,6 +1069,9 @@ pub enum AttachClientMessage {
     /// The client applied its config. Replace its reply facts and, while it owns replies and mode 2031 is on,
     /// report the configured colour scheme once, even when the facts are unchanged.
     ConfigReload(ReplyMetadata),
+    /// [`AttachClientMessage::Resize`] and [`AttachClientMessage::Metadata`] of one change (a new font size), so the
+    /// program is signalled once; only to a server with [`CAPABILITY_RESIZE_WITH_METADATA`].
+    ResizeWithMetadata { size: GridSize, metadata: ReplyMetadata },
 }
 
 /// Attach to the session `name`.
@@ -1121,8 +1129,8 @@ pub struct Rgb {
 
 /// What the server needs from the reply owner to answer frontend-dependent queries itself: the theme's colours (OSC
 /// 4/10/11/12, Kitty's OSC 21), the cell's pixel size (XTWINOPS `14 t`/`16 t`, mode 2048, the cells a Kitty image
-/// covers) and the desktop's appearance (`CSI ? 996 n`, mode 2031). A value left out takes the server's stable
-/// default (`server::replies`), never another client's.
+/// covers, the PTY's pixels) and the desktop's appearance (`CSI ? 996 n`, mode 2031). A value left out takes the
+/// server's stable default (`server::replies`), never another client's; only the cell size stays the last known one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplyMetadata {
     pub foreground: Option<Rgb>,

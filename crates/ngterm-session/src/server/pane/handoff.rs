@@ -257,6 +257,8 @@ impl Pane {
             tracked_env: self.tracked_env.clone(),
             term: self.term.clone(),
             size: state.size,
+            cell_width_px: state.replies.facts().cell_width_px,
+            cell_height_px: state.replies.facts().cell_height_px,
             offset: state.offset,
             revision: state.revision,
             vt: encoding,
@@ -341,6 +343,7 @@ impl Pane {
         let mut session_replies = Replies::ownerless(
             Arc::clone(&outlet),
             Arc::clone(&timer),
+            (state.cell_width_px, state.cell_height_px),
             (limits.delegation_wait, limits.kitty_wait),
         );
         let terminal = imported_terminal(state, vt, size, limits, &outlet, &mut session_replies)?;
@@ -369,7 +372,7 @@ impl Pane {
         let actor = start_actor(id, master, &core, true)?;
         // the pseudoconsole is left alone on Windows (module docs)
         #[cfg(unix)]
-        let started = check_driven(&actor, size).and_then(|()| start_helper(id, &core, &actor));
+        let started = check_driven(&actor, core.lock().pty_size).and_then(|()| start_helper(id, &core, &actor));
         #[cfg(windows)]
         let started = start_helper(id, &core, &actor);
         let started = started.and_then(|()| {
@@ -467,15 +470,13 @@ fn imported_terminal(
 /// Whether this server can drive the handed-over PTY: a resize to the size it has. Not on Windows (module docs: a
 /// resize there repaints over printed text).
 #[cfg(unix)]
-fn check_driven(actor: &ActorHandle, size: GridSize) -> io::Result<()> {
-    actor
-        .try_resize(ngterm_pty::Size::cells(size.rows, size.cols))
-        .map_err(|err| {
-            io::Error::new(
-                err.kind(),
-                format!("the handed-over terminal could not be driven: {err}"),
-            )
-        })
+fn check_driven(actor: &ActorHandle, size: ngterm_pty::Size) -> io::Result<()> {
+    actor.try_resize(size).map_err(|err| {
+        io::Error::new(
+            err.kind(),
+            format!("the handed-over terminal could not be driven: {err}"),
+        )
+    })
 }
 
 /// The watcher of a program an update handoff brought over on Unix, which this server cannot wait for: once the PTY
@@ -544,6 +545,8 @@ mod tests {
             tracked_env: Vec::new(),
             term: None,
             size: GridSize { cols: 80, rows: 24 },
+            cell_width_px: 0,
+            cell_height_px: 0,
             offset: 0,
             revision: 0,
             vt: encoding,
@@ -629,6 +632,8 @@ mod tests {
             tracked_env: Vec::new(),
             term: None,
             size: GridSize { cols: 80, rows: 24 },
+            cell_width_px: 0,
+            cell_height_px: 0,
             offset: 0,
             revision: 0,
             vt: VtEncoding::Binary,
@@ -1047,6 +1052,8 @@ mod tests {
                     tracked_env: Vec::new(),
                     term: None,
                     size,
+                    cell_width_px: 0,
+                    cell_height_px: 0,
                     offset: 0,
                     revision: 0,
                     vt,
@@ -1247,6 +1254,8 @@ mod tests {
             tracked_env: Vec::new(),
             term: None,
             size: GridSize { cols: 80, rows: 24 },
+            cell_width_px: 0,
+            cell_height_px: 0,
             offset: 0,
             revision: 0,
             vt: VtEncoding::Formatter,

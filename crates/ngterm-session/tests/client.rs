@@ -183,6 +183,24 @@ fn the_stream_relays_output_input_size_and_metadata_both_ways() -> TestResult {
 }
 
 #[test]
+fn a_server_that_does_not_know_the_joint_resize_is_sent_its_two_messages() -> TestResult {
+    let (peer, received) = attach_peer(vec![owner(), begin(1, 0), end(1), Step::Receive, Step::Receive])?;
+    let sent = request("older", None);
+    let Attachment { writer, reader, .. } = Client::new(peer.directory()).attach(sent.clone())?;
+    assert_eq!(next_message(&received)?, AttachClientMessage::Attach(sent));
+    let metadata = ReplyMetadata {
+        cell_width_px: 9,
+        cell_height_px: 18,
+        ..ReplyMetadata::default()
+    };
+    writer.resize_with_metadata(OTHER, metadata.clone())?;
+    assert_eq!(next_message(&received)?, AttachClientMessage::Resize { size: OTHER });
+    assert_eq!(next_message(&received)?, AttachClientMessage::Metadata(metadata));
+    drop(reader);
+    Ok(())
+}
+
+#[test]
 fn answers_go_back_only_in_the_current_epoch() -> TestResult {
     let (peer, received) = attach_peer(vec![
         owner(),
@@ -626,6 +644,44 @@ fn a_session_is_created_typed_into_resized_and_reattached_through_the_library() 
     assert_eq!(second.reader.recv()?, None);
     drop((first, second));
     assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_font_size_through_the_library_signals_the_program_once() -> TestResult {
+    use support::{size_probe, size_report};
+    let server = Server::start()?;
+    let client = Client::new(server.directory());
+    let mut attachment = client.attach(request("zoomed", Some(size_probe())))?;
+    // any report of the kind ends the wait, so a wrong size fails the test and does not hang it
+    let reported =
+        |kind: &'static str| move |text: &str| text.split_once(kind).is_some_and(|(_, report)| report.contains('>'));
+    let text = read_until(&mut attachment.reader, reported("<S"))?;
+    assert!(text.contains(&size_report("S", SIZE, (0, 0))), "{text}");
+    for round in 1..=8_u16 {
+        let size = GridSize {
+            cols: SIZE.cols - round,
+            rows: SIZE.rows,
+        };
+        let cell = (8 + u32::from(round), 16);
+        let metadata = ReplyMetadata {
+            cell_width_px: cell.0,
+            cell_height_px: cell.1,
+            ..ReplyMetadata::default()
+        };
+        attachment.writer.resize_with_metadata(size, metadata)?;
+        let text = read_until(&mut attachment.reader, reported("<W"))?;
+        assert!(text.contains(&size_report("W", size, cell)), "{text}");
+        assert_eq!(text.matches("<W").count(), 1, "{text}");
+        // the answer to a key comes after every signal of the resize
+        attachment.writer.input(b"k")?;
+        let text = read_until(&mut attachment.reader, reported("<K"))?;
+        assert!(text.contains(&size_report("K", size, cell)), "{text}");
+        assert_eq!(text.matches("<W").count(), 0, "{text}");
+    }
+    let mut api = client.api()?.ok_or("no server")?;
+    api.kill(&["zoomed".to_owned()], true)?;
     Ok(())
 }
 
