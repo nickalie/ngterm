@@ -291,7 +291,7 @@ fn a_mounted_page_is_made_by_the_pump_placed_and_loaded(cx: &mut TestAppContext)
     let spec = engine.spec(0);
     assert_eq!(spec.parent, 7);
     assert!(spec.store.private);
-    assert!(spec.store.profile.starts_with("page-"));
+    assert_eq!(spec.store.profile, page(source.id).unwrap().private_profile());
     assert_eq!(spec.store.user_data, store::user_data_folder(directory.path()));
     assert_eq!(spec.bounds, None, "never drawn yet");
     assert!(!spec.visible);
