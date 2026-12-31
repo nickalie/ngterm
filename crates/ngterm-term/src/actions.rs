@@ -17,15 +17,18 @@ use crate::pane::{Pane, Shared, Vt, lock};
 
 /// Ghostty's `adjust_selection` directions.
 pub use vt::SelectionAdjust;
+/// Ghostty's `clipboard-codepoint-map`.
+pub use vt::{CodepointMap, Replacement};
 
 /// A text format of Ghostty's formatter (`copy_to_clipboard`, `write_*_file`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum TextFormat {
     #[default]
     Plain,
-    /// With VT sequences for colors, styles and links.
+    /// With VT sequences for colors, styles and links, and the terminal's colors at the time: each palette color, and
+    /// the foreground and background ahead of the text (OSC 10 and OSC 11).
     Vt,
-    /// With the terminal's colors at the time: each palette color, and the background and foreground around the text.
+    /// With the same colors as [`Self::Vt`], the background and foreground around the text.
     Html,
     /// [`Self::Html`] without the background and foreground, which Ghostty leaves out of the HTML beside a plain text
     /// (`copy_to_clipboard:mixed`): a rich text editor takes that one.
@@ -117,48 +120,41 @@ impl Pane {
     /// do. An existing region may format to an empty string.
     #[must_use]
     pub fn format(&self, region: FormatRegion, format: TextFormat, trim: bool) -> Option<String> {
+        self.formatted(region, format, trim, &CodepointMap::default())
+    }
+
+    /// The selection as Ghostty copies it to a clipboard: [`Self::format`] with `codepoints` replaced, which Ghostty
+    /// does for a copy alone, not for a written file, a search or a read.
+    #[must_use]
+    pub fn copy_selection(&self, format: TextFormat, trim: bool, codepoints: &CodepointMap) -> Option<String> {
+        self.formatted(FormatRegion::Selection, format, trim, codepoints)
+    }
+
+    fn formatted(
+        &self,
+        region: FormatRegion,
+        format: TextFormat,
+        trim: bool,
+        codepoints: &CodepointMap,
+    ) -> Option<String> {
+        let options = vt::CopyOptions {
+            format: match format {
+                TextFormat::Plain => vt::Format::Plain,
+                TextFormat::Vt => vt::Format::Vt,
+                TextFormat::Html | TextFormat::MixedHtml => vt::Format::Html,
+            },
+            unwrap: true,
+            trim,
+            screen_colors: format != TextFormat::MixedHtml,
+            codepoints,
+        };
         let mut vt = lock(&self.shared().vt);
         let region = engine_region(&vt.terminal, region)?;
-        let terminal = &mut vt.terminal;
-        match format {
-            TextFormat::Plain => text(terminal, region, vt::Format::Plain, trim),
-            TextFormat::Vt => text(terminal, region, vt::Format::Vt, trim),
-            TextFormat::Html => html(terminal, region, trim, true),
-            TextFormat::MixedHtml => html(terminal, region, trim, false),
-        }
-        .map_err(|err| tracing::warn!(%err, "formatting the terminal's text failed"))
-        .ok()?
+        vt.terminal
+            .format_copy(region, options)
+            .map_err(|err| tracing::warn!(%err, "formatting the terminal's text failed"))
+            .ok()?
     }
-}
-
-fn text(
-    terminal: &mut vt::Terminal,
-    region: vt::Region,
-    format: vt::Format,
-    trim: bool,
-) -> Result<Option<String>, vt::Error> {
-    let options = vt::FormatOptions {
-        format,
-        unwrap: true,
-        trim,
-        extras: vt::FormatExtras::empty(),
-    };
-    let bytes = terminal.format(region, options)?;
-    Ok(bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
-}
-
-fn html(
-    terminal: &mut vt::Terminal,
-    region: vt::Region,
-    trim: bool,
-    screen_colors: bool,
-) -> Result<Option<String>, vt::Error> {
-    let options = vt::HtmlOptions {
-        unwrap: true,
-        trim,
-        screen_colors,
-    };
-    terminal.format_html(region, options)
 }
 
 /// The engine's region for `region`; `None` when it does not exist.

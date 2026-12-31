@@ -9,7 +9,10 @@
 #[expect(dead_code, reason = "some helpers serve the other test files")]
 mod support;
 
-use ngterm_term::{FormatRegion, GridPoint, PaneConfig, Rgb, Scroll, SelectionAdjust, TextFormat};
+use ngterm_term::{
+    CodepointMap, FormatRegion, GridPoint, PaneConfig, Replacement, Rgb, Scroll, SelectionAdjust, SelectionText,
+    TextFormat, TextRegion,
+};
 use support::{SIZE, spawn, spawn_with, wait_file_containing, wait_frame, wait_text};
 
 #[test]
@@ -156,10 +159,11 @@ fn html_carries_the_palette_of_the_moment_as_plain_colors() {
 }
 
 #[test]
-fn only_html_without_a_plain_text_has_the_screen_colors() {
+fn styled_text_has_the_screen_colors_but_for_the_html_beside_a_plain_text() {
     let mut config = PaneConfig::new(SIZE);
     config.colors.background = Rgb::new(0x12, 0x34, 0x56);
     config.colors.foreground = Rgb::new(0xab, 0xcd, 0xef);
+    config.colors.palette = [(1, Rgb::new(1, 2, 3))].into();
     let fixture = spawn_with("printf '\\033[31mred'; exec sleep 5", &config).unwrap();
     wait_text(&fixture.pane, "red");
     let read = |format| fixture.pane.format(FormatRegion::Screen, format, true).unwrap();
@@ -168,7 +172,38 @@ fn only_html_without_a_plain_text_has_the_screen_colors() {
     assert!(html.contains(screen), "{html:?}");
     assert_eq!(read(TextFormat::MixedHtml), html.replace(screen, ""));
     assert_eq!(read(TextFormat::Plain), "red");
-    assert_eq!(read(TextFormat::Vt), "\x1b[0m\x1b[38;5;1mred\x1b[0m");
+    assert_eq!(
+        read(TextFormat::Vt),
+        "\x1b]10;rgb:ab/cd/ef\x1b\\\x1b]11;rgb:12/34/56\x1b\\\x1b[0m\x1b[38;2;1;2;3mred\x1b[0m"
+    );
+}
+
+#[test]
+fn only_a_copy_of_the_selection_replaces_codepoints() {
+    let fixture = spawn("printf '\\033[31m\u{2500} a'; exec sleep 5").unwrap();
+    wait_text(&fixture.pane, "\u{2500} a");
+    let pane = &fixture.pane;
+    let mut map = CodepointMap::default();
+    map.add(0x2500, 0x2500, Replacement::Text("<->".to_owned()));
+    assert_eq!(pane.copy_selection(TextFormat::Plain, true, &map), None, "no selection");
+    pane.select(GridPoint::viewport(0, 0), GridPoint::viewport(2, 0), false)
+        .unwrap();
+    for (format, copied) in [
+        (TextFormat::Plain, "<-> a"),
+        (TextFormat::Vt, "m<-> a\x1b[0m"),
+        (TextFormat::Html, ">&lt;-&gt; a</div>"),
+        (TextFormat::MixedHtml, ">&lt;-&gt; a</div>"),
+    ] {
+        let text = pane.copy_selection(format, true, &map).unwrap();
+        assert!(text.contains(copied), "{format:?}: {text:?}");
+        let written = pane.format(FormatRegion::Selection, format, true).unwrap();
+        assert!(
+            !written.contains("->") && !written.contains("-&gt;"),
+            "{format:?}: {written:?}"
+        );
+    }
+    assert_eq!(pane.selection_text(SelectionText::Raw).as_deref(), Some("\u{2500} a"));
+    assert_eq!(pane.read_text(TextRegion::All).unwrap(), "\u{2500} a");
 }
 
 #[test]
@@ -181,16 +216,23 @@ fn mouse_reporting_reads_back() {
 
 #[test]
 fn untrimmed_vt_regions_keep_their_trailing_blank_rows() {
-    let fixture = spawn("printf 'one\\r\\ntwo'; exec sleep 5").unwrap();
+    let mut config = PaneConfig::new(SIZE);
+    config.colors.background = Rgb::new(0x12, 0x34, 0x56);
+    config.colors.foreground = Rgb::new(0xab, 0xcd, 0xef);
+    let colors = "\x1b]10;rgb:ab/cd/ef\x1b\\\x1b]11;rgb:12/34/56\x1b\\";
+    let fixture = spawn_with("printf 'one\\r\\ntwo'; exec sleep 5", &config).unwrap();
     wait_text(&fixture.pane, "two");
     let pane = &fixture.pane;
     assert_eq!(
         pane.format(FormatRegion::Screen, TextFormat::Vt, false).unwrap(),
-        format!("one\r\ntwo{}", "\r\n".repeat(usize::from(support::SIZE.rows) - 2))
+        format!(
+            "{colors}one\r\ntwo{}",
+            "\r\n".repeat(usize::from(support::SIZE.rows) - 2)
+        )
     );
     assert_eq!(
-        pane.format(FormatRegion::Screen, TextFormat::Vt, true).as_deref(),
-        Some("one\r\ntwo")
+        pane.format(FormatRegion::Screen, TextFormat::Vt, true),
+        Some(format!("{colors}one\r\ntwo"))
     );
     assert_eq!(
         pane.format(FormatRegion::Screen, TextFormat::Plain, false).as_deref(),
@@ -199,7 +241,7 @@ fn untrimmed_vt_regions_keep_their_trailing_blank_rows() {
     pane.select(GridPoint::viewport(0, 0), GridPoint::viewport(79, 4), false)
         .unwrap();
     assert_eq!(
-        pane.format(FormatRegion::Selection, TextFormat::Vt, false).as_deref(),
-        Some("one\r\ntwo\r\n\r\n\r\n")
+        pane.format(FormatRegion::Selection, TextFormat::Vt, false),
+        Some(format!("{colors}one\r\ntwo\r\n\r\n\r\n"))
     );
 }

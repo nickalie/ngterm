@@ -251,21 +251,102 @@ fn an_html_copy_has_the_screen_colors_only_without_plain_text(cx: &mut TestAppCo
     }
 }
 
+const VT_SCREEN: &str = "\x1b]10;rgb:fe/dc/ba\x1b\\\x1b]11;rgb:12/34/56\x1b\\";
+const VT_RED: &str = "\x1b[0m\x1b[38;2;171;205;239m";
+
+/// The text on the clipboard after `action`.
+fn copied(f: &mut Fixture<'_>, action: &str) -> String {
+    assert!(f.perform(action), "{action}");
+    run_queued(&f.terminal, f.cx);
+    f.cx.read_from_clipboard().and_then(|item| item.text()).unwrap()
+}
+
+/// The text of the file `action` writes, removed again.
+fn written(f: &mut Fixture<'_>, action: &str) -> String {
+    let path = copied(f, action);
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+    text
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn vt_copies_and_screen_files_have_their_colors(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(
+        cx,
+        "printf '\\033[31m'; seq 1 80; printf 'ready'; exec cat",
+        HTML_COLORS,
+    );
+    f.pane().select_all().unwrap();
+    let start = format!("{VT_SCREEN}{VT_RED}1\x1b[0m\r\n");
+    for action in ["write_screen_file", "write_scrollback_file", "write_selection_file"] {
+        let vt = written(&mut f, &format!("{action}:copy,vt"));
+        assert!(vt.starts_with(&start), "{action}: {vt:?}");
+    }
+    let vt = copied(&mut f, "copy_to_clipboard:vt");
+    assert!(vt.starts_with(&start), "{vt:?}");
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_codepoint_map_applies_to_copies_alone_and_follows_a_reload(cx: &mut TestAppContext) {
+    let mut f = Fixture::new(
+        cx,
+        "printf '\u{2500}\u{2502}ready'; exec cat",
+        "clipboard-codepoint-map = U+2500-U+2502=<\nclipboard-codepoint-map = U+2502=U+007C\n",
+    );
+    f.pane()
+        .select(GridPoint::viewport(0, 0), GridPoint::viewport(6, 0), false)
+        .unwrap();
+    assert_eq!(copied(&mut f, "copy_to_clipboard:plain"), "<|ready");
+    assert!(copied(&mut f, "copy_to_clipboard:vt").ends_with("<|ready"));
+    for (action, plain) in [
+        ("copy_to_clipboard:html", None),
+        ("copy_to_clipboard:mixed", Some("<|ready")),
+    ] {
+        assert!(f.perform(action), "{action}");
+        let queued = f.shared().effects.take();
+        let [Effect::CopyHtml { text, html }] = queued.as_slice() else {
+            panic!("{action}: {queued:?}");
+        };
+        assert_eq!(text.as_deref(), plain, "{action}");
+        assert!(html.contains("&lt;|ready"), "{action}: {html}");
+    }
+    for format in ["plain", "vt", "html"] {
+        let text = written(&mut f, &format!("write_selection_file:copy,{format}"));
+        assert!(!text.contains("|ready"), "{format}: {text}");
+    }
+    assert_eq!(f.selection().as_deref(), Some("\u{2500}\u{2502}ready"));
+    let surface = TerminalSurface::new(f.shared());
+    assert_eq!(surface.read_selection().as_deref(), Some("\u{2500}\u{2502}ready"));
+
+    for (lines, expected) in [
+        ("clipboard-codepoint-map = U+2500=U+002D\n", "-\u{2502}ready"),
+        (
+            "clipboard-codepoint-map = U+2500=x\nclipboard-codepoint-map =\n",
+            "\u{2500}\u{2502}ready",
+        ),
+    ] {
+        let reloaded = config(&format!("{lines}copy-on-select = clipboard\n"));
+        f.terminal
+            .update(f.cx, |terminal, cx| terminal.set_config(reloaded, cx));
+        assert_eq!(copied(&mut f, "copy_to_clipboard:plain"), expected, "{lines}");
+        f.cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into()));
+        assert_eq!(copied(&mut f, "select_all"), expected, "copy-on-select: {lines}");
+    }
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn html_screen_files_have_their_colors(cx: &mut TestAppContext) {
-    let f = Fixture::new(
+    let mut f = Fixture::new(
         cx,
         "printf '\\033[31m'; seq 1 80; printf 'ready'; exec cat",
         HTML_COLORS,
     );
     f.pane().select_all().unwrap();
     for action in ["write_screen_file", "write_scrollback_file", "write_selection_file"] {
-        assert!(f.perform(&format!("{action}:copy,html")), "{action}");
-        run_queued(&f.terminal, f.cx);
-        let path = f.cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
-        let html = std::fs::read_to_string(&path).unwrap();
-        std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+        let html = written(&mut f, &format!("{action}:copy,html"));
         assert!(
             html.contains(&format!("{HTML_SCREEN}<div style=\"display: inline;{HTML_RED}1</div>")),
             "{action}: {html}"
