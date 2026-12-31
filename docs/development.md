@@ -161,7 +161,8 @@ Linux build unless it names another OS.
     typed ahead of a prompt with no exit code.
   - A code of a stop signal (Ctrl-Z) with a later command does not count, because that command can be `fg`. fish reports
     the code 0 for Ctrl-Z. Thus a program that ended with 0 in fish 4.0.1 and later stays too if a later command started.
-    ngterm knows these versions by the text of the command line in their mark.
+    ngterm knows these versions by the text of the command line in their mark. fish also reports 0 for `fg` and for
+    `prog | cat`, so such a program stays too if it ended with a different code.
   - `fg` continued the program after another command line, for example Ctrl-Z, `git status`, `fg`, or `make &`, `fg`.
   - The program started before the app did, or while an autosave read a live pane.
   - The app read the end of the line before the program late, in an autosave that saw the program.
@@ -171,7 +172,8 @@ Linux build unless it names another OS.
   In these cases a program that still runs is forgotten if the pane does not answer:
   - The shell in the program reports a code at its first prompt (iTerm2's integration for bash).
   - Ctrl-Z stops a program in fish before 4.0.1, which does not tell the text. Or it stops one in a longer line
-    (`vim notes; git status`) or in a function of bash or zsh. The marks are the same as after a normal end.
+    (`vim notes; git status`), or in a function of bash or zsh that has a command after the program. The marks are the same
+    as after a normal end.
   - The app read the end of the line before the program more than 500 ms after an autosave saw the program.
   - On macOS and Windows, the system clock went back while the program (ssh) ran, and a command in its shell ended.
 - The quit capture also keeps the last autosaved command of a pane if a shutdown ended that program. Upstream forgets it.
