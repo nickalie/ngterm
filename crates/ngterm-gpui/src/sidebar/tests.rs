@@ -3918,3 +3918,190 @@ fn detach_runs_the_detach_terminate_the_close_and_cancel_nothing() {
     );
     assert_eq!(remote_close_answer(2, actions()), None);
 }
+
+// MARK: - assistive technology
+
+/// The node of the row named `name`: the label of a session or a workspace, the value of a companion.
+fn is_row(node: &gpui_kit::accesskit::Node, name: &str) -> bool {
+    matches!(node.author_id(), Some("session-row" | "workspace-row"))
+        && (node.label() == Some(name) || node.value() == Some(name))
+}
+
+fn published_row(cx: &mut VisualTestContext, name: &str) -> Option<gpui_kit::accesskit::Node> {
+    let tree = cx.a11y_tree_update().expect("the window sent its accessibility tree");
+    let (_, node) = tree.nodes.iter().find(|(_, node)| is_row(node, name))?;
+    Some(node.clone())
+}
+
+/// `action` of assistive technology on the row named `name`, and what the app makes of it.
+fn ask_row(h: &mut Harness, cx: &mut VisualTestContext, name: &str, action: gpui_kit::accesskit::Action) {
+    let tree = cx.a11y_tree_update().expect("the window sent its accessibility tree");
+    let (target_node, _) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| is_row(node, name))
+        .unwrap_or_else(|| panic!("{name} is in the accessibility tree"));
+    cx.a11y_action(gpui_kit::accesskit::ActionRequest {
+        action,
+        target_tree: gpui_kit::accesskit::TreeId::ROOT,
+        target_node: *target_node,
+        data: None,
+    });
+    h.settle(cx);
+}
+
+fn press_row(h: &mut Harness, cx: &mut VisualTestContext, name: &str) {
+    ask_row(h, cx, name, gpui_kit::accesskit::Action::Click);
+}
+
+fn set_row_click(h: &mut Harness, cx: &mut VisualTestContext, expands: bool) {
+    h.state
+        .core
+        .update_settings(|settings| settings.workspace_row_click_expands = Some(expands));
+    h.settle(cx);
+}
+
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_selects_only_the_session_or_the_companion(cx: &mut TestAppContext) {
+    let (library, srv, companions) = library_with_companions(&["log"]);
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    cx.activate_a11y();
+    let at = bounds(cx, "row:u").center();
+    cx.simulate_click(at, ctrl());
+    h.settle(cx);
+    assert_eq!(h.store().sidebar_selection_ids().len(), 2, "two rows are selected");
+    press_row(&mut h, cx, "srv");
+    assert_eq!(h.store().sidebar_selection_ids(), [srv]);
+    assert_eq!(h.store().selected_session_id(), Some(srv));
+    press_row(&mut h, cx, "log");
+    assert_eq!(h.store().selected_session_id(), Some(companions[0]));
+    assert_eq!(h.view.read_with(cx, |sidebar, _| sidebar.editing()), None);
+}
+
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_folds_a_workspace_at_once(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    cx.activate_a11y();
+    let two = h.id_of("two", cx);
+    let open = |h: &Harness| h.store().workspace(two).unwrap().is_expanded;
+    press_row(&mut h, cx, "two");
+    assert!(!open(&h), "folded with no wait");
+    press_row(&mut h, cx, "two");
+    assert!(open(&h), "two presses are no double click");
+    assert_eq!(h.view.read_with(cx, |sidebar, _| sidebar.editing()), None);
+    cx.executor().advance_clock(DOUBLE_CLICK);
+    h.settle(cx);
+    assert!(open(&h), "nothing waits after the press");
+
+    // the press takes the place of a click that still waits
+    let at = bounds(cx, "row:two").center();
+    cx.simulate_click(at, Modifiers::default());
+    h.settle(cx);
+    press_row(&mut h, cx, "two");
+    cx.executor().advance_clock(DOUBLE_CLICK);
+    h.settle(cx);
+    assert!(!open(&h), "folded one time");
+}
+
+/// With the whole-row click off, or under a search, a click on a workspace row does nothing, so it announces no press.
+#[gpui_kit::test]
+fn a_workspace_row_announces_a_press_only_while_a_click_folds_it(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::Action;
+
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    cx.activate_a11y();
+    let pressable = |cx: &mut VisualTestContext, name: &str| {
+        published_row(cx, name)
+            .expect("the row is published")
+            .supports_action(Action::Click)
+    };
+    assert!(pressable(cx, "two"));
+    set_row_click(&mut h, cx, false);
+    assert!(!pressable(cx, "two"));
+    assert!(pressable(cx, "var"), "a session row has no such setting");
+    press_row(&mut h, cx, "two");
+    assert_eq!(h.names(cx).len(), 5, "nothing folds");
+
+    set_row_click(&mut h, cx, true);
+    h.search("var", cx);
+    let two = published_row(cx, "two").expect("the search keeps the workspace of its match");
+    assert!(!two.supports_action(Action::Click) && !two.supports_action(Action::Collapse));
+    assert_eq!(two.is_expanded(), None, "there is nothing to fold");
+}
+
+/// The state that `AppKit` gives an outline's rows by itself. UIA takes a session row's press from its selected state,
+/// and has no press for a workspace row but the request to open or fold it.
+#[gpui_kit::test]
+fn the_rows_tell_assistive_technology_what_is_selected_and_open(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::Action;
+
+    let (library, _, _) = library_with_companions(&["log"]);
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    cx.activate_a11y();
+    let state = |cx: &mut VisualTestContext, name: &str| {
+        let row = published_row(cx, name).expect("the row is published");
+        (row.is_selected(), row.is_expanded())
+    };
+    assert_eq!(state(cx, "srv"), (Some(true), Some(true)), "a selected parent");
+    assert_eq!(state(cx, "u"), (Some(false), None));
+    assert_eq!(state(cx, "log"), (Some(false), None));
+    assert_eq!(state(cx, "two"), (None, Some(true)));
+
+    // as the disclosure, whatever the setting for a click on the row
+    set_row_click(&mut h, cx, false);
+    ask_row(&mut h, cx, "two", Action::Collapse);
+    assert_eq!(state(cx, "two"), (None, Some(false)));
+    assert!(published_row(cx, "var").is_none(), "its session is folded away");
+    ask_row(&mut h, cx, "two", Action::Collapse);
+    assert_eq!(state(cx, "two"), (None, Some(false)), "it is folded already");
+    ask_row(&mut h, cx, "two", Action::Expand);
+    assert_eq!(state(cx, "two"), (None, Some(true)));
+    ask_row(&mut h, cx, "srv", Action::Collapse);
+    assert!(published_row(cx, "log").is_none(), "the companion is folded away");
+}
+
+/// The name has a listener of its own inside the row's: a second act would undo the first one here.
+#[gpui_kit::test]
+fn a_click_of_the_pointer_on_a_name_acts_one_time(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    cx.activate_a11y();
+    let u = h.id_of("u", cx);
+    let at = bounds(cx, "name:u").center();
+    cx.simulate_click(at, ctrl());
+    h.settle(cx);
+    assert!(h.store().sidebar_selection_ids().contains(&u), "Ctrl added the row");
+    let at = bounds(cx, "name:two").center();
+    cx.simulate_click(at, Modifiers::default());
+    h.settle(cx);
+    assert_eq!(h.names(cx).len(), 5, "nothing before the interval ends");
+    cx.executor().advance_clock(DOUBLE_CLICK);
+    h.settle(cx);
+    assert_eq!(h.names(cx).len(), 4, "folded one time");
+}
+
+#[gpui_kit::test]
+fn a_row_in_rename_takes_no_press_and_a_press_elsewhere_commits_it(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::Action;
+
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    cx.activate_a11y();
+    let (u, two) = (h.id_of("u", cx), h.id_of("two", cx));
+    begin_rename(&h, cx, u);
+    h.settle(cx);
+    assert!(published_row(cx, "u").is_none(), "the field stands for the row");
+    cx.simulate_input("build");
+    press_row(&mut h, cx, "var");
+    assert_eq!(h.store().session(u).unwrap().display_name(), "build");
+    assert_eq!(h.view.read_with(cx, |sidebar, _| sidebar.editing()), None);
+
+    begin_rename(&h, cx, two);
+    h.settle(cx);
+    cx.simulate_input("ops");
+    ask_row(&mut h, cx, "workspace 1", Action::Collapse);
+    assert_eq!(h.store().workspace(two).unwrap().name, "ops");
+    assert_eq!(h.view.read_with(cx, |sidebar, _| sidebar.editing()), None);
+}
