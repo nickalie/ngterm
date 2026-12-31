@@ -402,60 +402,51 @@ fn a_windows_release_goes_only_after_the_last_press_of_its_key_went_as_a_record(
 
 #[test]
 fn a_pane_holds_each_key_that_its_program_saw_go_down_in_each_keyboard_mode() -> TestResult {
-    let named = |input: KeyInput<'static>, identity| KeyInput {
+    let plain = |name, text, identity| KeyInput {
         identity: Some(identity),
-        ..input
+        ..press(name, Mods::empty(), text)
     };
-    let bytes = |name: &str, text, identity| named(press(name, Mods::empty(), text), identity);
     let native = [
         windows_key(press("key_a", Mods::empty(), "a"), 65, 30, b'a'),
         windows_key(press("key_c", Mods::empty(), "c"), 67, 46, b'c'),
     ];
-    let plain = [bytes("key_a", "a", 38), bytes("key_c", "c", 54)];
-    for (modes, config, [a, c]) in [
-        ("", PaneConfig::new(SIZE), plain),
-        ("\\033[>11u", PaneConfig::new(SIZE), plain),
-        ("\\033[?9001h", win32_config(), native),
+    let plain = [plain("key_a", "a", 38), plain("key_c", "c", 54)];
+    let kitty = "\x1b[97u\x1b[99utyped\x1b[13u\x1b[97;1:2u\x1b[99;1:3u\x1b[97;1:3u";
+    let records =
+        "\x1b[65;30;97;1;0;1_\x1b[67;46;99;1;0;1_typed\r\x1b[65;30;97;1;0;1_\x1b[67;46;99;0;0;1_\x1b[65;30;97;0;0;1_";
+    for (modes, config, [a, c], sent) in [
+        ("", PaneConfig::new(SIZE), plain, "actyped\ra"),
+        ("\\033[>11u", PaneConfig::new(SIZE), plain, kitty),
+        ("\\033[?9001h", win32_config(), native, records),
     ] {
         let fixture = recorder_with(modes, &config)?;
         let pane = &fixture.pane;
-        let held = || -> Vec<(String, KeyAction)> {
-            let keys = pane.held_keys();
-            keys.iter()
-                .map(|key| (key.input().text.to_owned(), key.input().action))
-                .collect()
+        let composing = KeyInput {
+            composing: true,
+            identity: Some(7),
+            ..plain[0]
         };
+        // input that no key made, and a key that has no input for the program
+        let enter = press("enter", Mods::empty(), "");
         pane.key(&a)?;
         pane.key(&c)?;
-        // input that no key made, and a key that has no input for the program
         pane.type_text("typed")?;
-        pane.key(&press("enter", Mods::empty(), ""))?;
-        pane.key(&named(
-            KeyInput {
-                composing: true,
-                ..plain[0]
-            },
-            7,
-        ))?;
-        assert_eq!(
-            held(),
-            [("a".to_owned(), KeyAction::Press), ("c".to_owned(), KeyAction::Press)],
-            "{modes}"
-        );
+        pane.key(&enter)?;
+        pane.key(&composing)?;
         pane.key(&KeyInput {
             action: KeyAction::Repeat,
             ..a
         })?;
         assert_eq!(
-            held(),
-            [("c".to_owned(), KeyAction::Press), ("a".to_owned(), KeyAction::Repeat)],
-            "{modes}: in the order of the last press or repeat"
+            [a, c, enter, composing].map(|key| pane.holds_key(&key)),
+            [true, true, false, false],
+            "{modes}"
         );
-        assert!(pane.holds_key(&a), "{modes}");
-        pane.key(&released(c))?;
-        assert_eq!(held(), [("a".to_owned(), KeyAction::Repeat)], "{modes}");
-        pane.key(&released(a))?;
-        assert!(held().is_empty() && !pane.holds_key(&a), "{modes}");
+        pane.release_held(c.position())?;
+        assert_eq!([a, c].map(|key| pane.holds_key(&key)), [true, false], "{modes}");
+        pane.release_held(None)?;
+        assert!(!pane.holds_key(&a), "{modes}");
+        assert_eq!(String::from_utf8_lossy(&received(&fixture, sent.as_bytes())), sent);
     }
     Ok(())
 }
@@ -783,9 +774,8 @@ fn a_press_that_ends_without_its_real_release_is_no_typing() -> TestResult {
         };
         assert!(pane.key(&key)?);
         back(pane)?;
-        assert!(pane.end_press(&released(key))?);
+        pane.release_held(None)?;
         assert!(!at_bottom(pane)? && pane.selection().is_some(), "{key:?}");
-        assert!(pane.held_keys().is_empty(), "{key:?}");
     }
     let sent = b"\x1b[97u\x1b[97;1:3u\x1b[27u\x1b[27;1:3u";
     assert_eq!(received(&fixture, sent), sent);
