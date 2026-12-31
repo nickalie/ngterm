@@ -102,12 +102,15 @@ pub(super) fn scripts(overlay: &HtmlOverlay, app: RemotePeer, theme: &HtmlOverla
     if !matches!(kind, HtmlPageKind::Image | HtmlPageKind::Pdf) {
         scripts.push(script(named.theme, Some(THEME_WORLD)));
     }
+    if matches!(
+        kind,
+        HtmlPageKind::File | HtmlPageKind::Document | HtmlPageKind::Markdown | HtmlPageKind::Text
+    ) {
+        scripts.push(at_end(script(VIEWPORT, Some(THEME_WORLD))));
+    }
     if let Some(renderer) = renderer::renderer(&overlay.source) {
         scripts.push(at_end(script(renderer, Some(renderer::WORLD))));
         return scripts;
-    }
-    if matches!(kind, HtmlPageKind::File | HtmlPageKind::Document) {
-        scripts.push(at_end(script(VIEWPORT, Some(THEME_WORLD))));
     }
     if overlay.bridged() {
         if javascript {
@@ -249,11 +252,13 @@ mod tests {
     }
 
     #[test]
-    fn a_page_wears_the_theme_and_an_html_page_the_phones_width() {
+    fn a_page_wears_the_theme_and_a_page_of_text_the_phones_width() {
         for (content, themed, sized) in [
             (ReplicaContent::Html, true, true),
             (ReplicaContent::Document, true, true),
-            (ReplicaContent::Markdown, true, false),
+            (ReplicaContent::Markdown, true, true),
+            (ReplicaContent::Text { line: None }, true, true),
+            (ReplicaContent::Image { width: 1, height: 1 }, false, false),
             (ReplicaContent::Pdf, false, false),
         ] {
             let setup = made(&replica(content, false));
