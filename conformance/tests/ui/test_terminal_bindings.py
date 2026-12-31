@@ -16,8 +16,9 @@ import re
 from pathlib import Path
 
 import pytest
+from agterm_conformance.command_line import CommandLines
 from agterm_conformance.ghostty_config import configured
-from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.wait import wait_until
 
 CLEAR = "ctrl+shift+k"
@@ -130,6 +131,25 @@ def test_clear_screen_at_a_prompt_leaves_no_old_row_and_keeps_the_typed_command(
             assert "old-row" not in _text(ctl, sid)
         finally:
             ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("session.new", "behavior:pane.binding-actions", "behavior:pane.typing")
+def test_a_chord_leaves_a_pane_that_waits_for_a_key_and_a_letter_closes_it(launch, ui_for, adapter):
+    """Ghostty's `keyCallback` runs the binding of a key first, and closes the pane at a key that it encodes."""
+    lines = CommandLines.of(adapter, "a pane's command outside Live")
+    ctl = launch(settings={"restoreMode": "none"})
+    ui = ui_for(ctl)
+    # past the runtime below which an end is a failure to launch
+    command = "echo final-row& ping -n 3 127.0.0.1 > nul" if lines.cmd else "sh -c 'echo final-row; sleep 1.5'"
+    with configured(ctl, BINDS):
+        sid = assert_ok(ctl.request("session.new", command=command, wait=True))["id"]
+        ctl.wait_mounted(sid, "left")
+        ctl.wait_text(sid, r"final-row[\s\S]*Press any key to close the terminal\.", all=True)
+        ui.press(CLEAR)
+        _gone(ctl, sid, "final-row")
+        assert "Press any key to close the terminal." in _text(ctl, sid)
+        ui.press("x")
+        wait_until(lambda: sid not in session_ids(ctl.tree()))
 
 
 @pytest.mark.covers("session.type", "session.text", "config.reload", "behavior:pane.binding-actions")

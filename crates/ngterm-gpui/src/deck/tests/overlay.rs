@@ -326,6 +326,8 @@ fn a_held_program_waits_for_a_key_before_its_overlay_closes(cx: &mut TestAppCont
     });
     h.turn();
     assert!(shared.holds_keys(), "a held end waits for a key");
+    h.cx.simulate_keystrokes("ctrl-shift-v");
+    h.turn();
     assert!(h.session(session).overlay.active, "the overlay stays up meanwhile");
     h.cx.simulate_keystrokes("q");
     h.until("the key to close it", |h| !h.session(session).overlay.active);

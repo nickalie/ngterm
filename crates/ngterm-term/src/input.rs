@@ -682,6 +682,17 @@ impl Pane {
         lock(&self.shared().vt).input.held(input).is_some()
     }
 
+    /// Whether a program would get input from the key of `input` now ([`Pane::key`]); sends nothing. A modifier alone
+    /// and a key with no encoding have none.
+    #[must_use]
+    pub fn encodes_key(&self, input: &KeyInput<'_>) -> bool {
+        let mut vt = lock(&self.shared().vt);
+        let Vt {
+            terminal, input: state, ..
+        } = &mut *vt;
+        state.encode_key(terminal, input).is_ok_and(|encoded| encoded.typed)
+    }
+
     /// Send the release of each key that the program holds ([`Pane::holds_key`]), or only of the key at `only`, when the
     /// real one does not come here. The user did not type now, so the selection and the scroll position stay.
     ///

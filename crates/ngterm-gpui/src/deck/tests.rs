@@ -1216,7 +1216,12 @@ fn a_held_exit_closes_its_pane_on_the_next_key(cx: &mut TestAppContext) {
         "a held exit takes a paste, as upstream's surface"
     );
     h.turn();
-    assert!(h.state.core.library().store(window).unwrap().session(session).is_some());
+    h.cx.simulate_keystrokes("ctrl-shift-v");
+    h.turn();
+    assert!(
+        h.state.core.library().store(window).unwrap().session(session).is_some(),
+        "a binding does its action and leaves the pane"
+    );
     h.cx.simulate_keystrokes("x");
     h.turn();
     assert!(
