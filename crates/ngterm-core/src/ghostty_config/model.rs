@@ -13,8 +13,9 @@ use super::binds::Keybinds;
 use super::launching::Launching;
 use super::parse::{Diagnostic, Setting};
 use super::validate::{
-    self, Accepted, Compat, ConfigPath, Padding, TerminalColor, ThemeName, parse_bool, parse_color, parse_float,
-    parse_limit, parse_padding, parse_palette_entry, parse_terminal_color, parse_theme,
+    self, Accepted, CodepointMapping, Compat, ConfigPath, Padding, TerminalColor, ThemeName, parse_bool,
+    parse_codepoint_map, parse_color, parse_float, parse_limit, parse_padding, parse_palette_entry,
+    parse_terminal_color, parse_theme,
 };
 use crate::chrome::Rgb;
 
@@ -455,8 +456,8 @@ pub struct Clipboard {
     pub trim_trailing_spaces: bool,
     pub paste_protection: bool,
     pub paste_bracketed_safe: bool,
-    /// `clipboard-codepoint-map` lines as written.
-    pub codepoint_map: Vec<String>,
+    /// `clipboard-codepoint-map`, in the order of the lines: the last range that holds a codepoint counts.
+    pub codepoint_map: Vec<CodepointMapping>,
 }
 
 impl Default for Clipboard {
@@ -632,8 +633,9 @@ fn given(value: Option<&str>) -> Option<&str> {
 }
 
 impl GhosttyConfig {
-    /// Applies an accepted line; a refused one changes nothing, as in ghostty. A line its key refuses only in the
-    /// context of the lines before it (a `keybind = chain=…` with no binding to extend) is the diagnostic returned.
+    /// Applies an accepted line; a refused one changes nothing but a codepoint map, as in ghostty. A line its key
+    /// refuses only in the context of the lines before it (a `keybind = chain=…` with no binding to extend) is the
+    /// diagnostic returned.
     pub fn apply(&mut self, setting: &Setting) -> Option<Diagnostic> {
         if setting.key == "keybind" {
             return self.apply_keybind(setting);
@@ -645,6 +647,11 @@ impl GhosttyConfig {
                 }
             }
             Ok(Accepted::Compat(handler)) => self.apply_compat(*handler, setting),
+            // ghostty adds each range of the line before it reads the next one
+            Err(_) if setting.key == "clipboard-codepoint-map" => {
+                self.clipboard
+                    .map_codepoints(setting.value.as_deref().unwrap_or_default());
+            }
             Err(_) => {}
         }
         None
@@ -878,10 +885,18 @@ impl Clipboard {
             "trim-trailing-spaces" => self.trim_trailing_spaces = bool_or(value, true),
             "paste-protection" => self.paste_protection = bool_or(value, true),
             "paste-bracketed-safe" => self.paste_bracketed_safe = bool_or(value, true),
-            "codepoint-map" => push_or_clear(&mut self.codepoint_map, value),
+            "codepoint-map" => match value {
+                Some(value) => self.map_codepoints(value),
+                None => self.codepoint_map.clear(),
+            },
             _ => return false,
         }
         true
+    }
+
+    /// Appends the ranges of a `clipboard-codepoint-map` line; a refused line keeps those before its malformed one.
+    fn map_codepoints(&mut self, value: &str) {
+        let _ = parse_codepoint_map(value, &mut self.codepoint_map);
     }
 }
 

@@ -200,7 +200,7 @@ pub static KEYS: &[KeySpec] = &[
     KeySpec {
         name: "clipboard-codepoint-map",
         zig: "RepeatableClipboardCodepointMap",
-        kind: Kind::Opaque { needs_value: true },
+        kind: Kind::ClipboardCodepointMap,
     },
     KeySpec {
         name: "clipboard-paste-bracketed-safe",

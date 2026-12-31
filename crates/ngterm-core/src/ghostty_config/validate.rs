@@ -55,6 +55,8 @@ pub enum Kind {
     /// `Command`: a command line, `shell:` or `direct:` before it or not; nothing after the prefix is
     /// `error.ValueRequired`.
     Command,
+    /// `RepeatableClipboardCodepointMap`: `U+XXXX[-U+XXXX][,…]=REPLACEMENT` ([`parse_codepoint_map`]).
+    ClipboardCodepointMap,
     /// `RepeatableStringMap`: `KEY=VALUE` (`env`); a value without `=` is `error.ValueRequired`.
     StringMap,
     /// `RepeatableReadableIO` (`input`): a Zig string literal's body ([`decode_zig_string`]), tagged `raw:`/`path:`
@@ -224,6 +226,7 @@ fn check_value(kind: Kind, value: &str) -> Result<(), ValueError> {
         Kind::Keybind => super::binds::check(value).map_err(|error| ValueError::Other(error.zig_name())),
         Kind::SelectionWordChars => decode_codepoints(value).map(drop).ok_or(ValueError::Invalid),
         Kind::Command => check_command(value),
+        Kind::ClipboardCodepointMap => parse_codepoint_map(value, &mut Vec::new()),
         Kind::StringMap => value.contains('=').then_some(()).ok_or(ValueError::Required),
         Kind::ReadableIo => decode_zig_string(value).map(drop),
         Kind::Bool
@@ -926,6 +929,96 @@ pub fn decode_codepoints(text: &str) -> Option<Vec<char>> {
         }
     }
     Some(decoded)
+}
+
+/// What a codepoint of a copy becomes (`clipboard-codepoint-map`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CodepointReplacement {
+    /// `U+XXXX`: a Zig `u21`, so not always a Unicode scalar value.
+    Codepoint(u32),
+    Text(String),
+}
+
+/// A range of codepoints, both ends included, that a copy replaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodepointMapping {
+    pub first: u32,
+    pub last: u32,
+    pub replacement: CodepointReplacement,
+}
+
+/// `RepeatableClipboardCodepointMap.parseCLI`: the ranges of `value` appended to `mappings`. As in ghostty, the ranges
+/// before a malformed one stay.
+///
+/// # Errors
+///
+/// [`ValueError::Invalid`] for a value without `=`, a malformed range or a malformed `U+` replacement.
+pub fn parse_codepoint_map(value: &str, mappings: &mut Vec<CodepointMapping>) -> Result<(), ValueError> {
+    let (ranges, replacement) = value.split_once('=').ok_or(ValueError::Invalid)?;
+    let replacement = replacement.trim_matches(BLANK);
+    let replacement = match replacement.strip_prefix("U+") {
+        Some(digits) => CodepointReplacement::Codepoint(
+            parse_int(digits, 16, false, 21)
+                .ok()
+                .and_then(|codepoint| u32::try_from(codepoint).ok())
+                .ok_or(ValueError::Invalid)?,
+        ),
+        None => CodepointReplacement::Text(replacement.to_owned()),
+    };
+    let mut rest = ranges.trim_matches(BLANK);
+    while !rest.is_empty() {
+        let ((first, last), after) = parse_codepoint_range(rest)?;
+        mappings.push(CodepointMapping {
+            first,
+            last,
+            replacement: replacement.clone(),
+        });
+        rest = after;
+    }
+    Ok(())
+}
+
+const BLANK: [char; 2] = [' ', '\t'];
+
+/// `UnicodeRangeParser.next`: the range `text` starts with, and what follows its comma.
+fn parse_codepoint_range(text: &str) -> Result<((u32, u32), &str), ValueError> {
+    let (first, rest) = parse_codepoint(text)?;
+    let rest = rest.trim_start_matches(BLANK);
+    if rest.is_empty() {
+        return Ok(((first, first), rest));
+    }
+    if let Some(next) = rest.strip_prefix(',') {
+        let next = next.trim_start_matches(BLANK);
+        // ghostty refuses a comma at the end here, but not after a range with two ends
+        return (!next.is_empty())
+            .then_some(((first, first), next))
+            .ok_or(ValueError::Invalid);
+    }
+    let end = rest.strip_prefix('-').ok_or(ValueError::Invalid)?;
+    let (last, rest) = parse_codepoint(end.trim_start_matches(BLANK))?;
+    let rest = rest.trim_start_matches(BLANK);
+    let next = match rest.strip_prefix(',') {
+        Some(next) => next.trim_start_matches(BLANK),
+        None if rest.is_empty() => rest,
+        None => return Err(ValueError::Invalid),
+    };
+    (first <= last)
+        .then_some(((first, last), next))
+        .ok_or(ValueError::Invalid)
+}
+
+/// The `U+XXXX` that `text` starts with, a Zig `u21`, and the rest.
+fn parse_codepoint(text: &str) -> Result<(u32, &str), ValueError> {
+    let digits = text.strip_prefix("U+").ok_or(ValueError::Invalid)?;
+    let end = digits
+        .find(|character: char| !character.is_ascii_hexdigit())
+        .unwrap_or(digits.len());
+    let (digits, rest) = digits.split_at(end);
+    u32::from_str_radix(digits, 16)
+        .ok()
+        .filter(|codepoint| *codepoint < 1 << 21)
+        .map(|codepoint| (codepoint, rest))
+        .ok_or(ValueError::Invalid)
 }
 
 /// `parseEscapeSequence` for the escape whose character is at `at`: its bytes appended to `out`, the index past it
