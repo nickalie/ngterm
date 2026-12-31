@@ -44,7 +44,7 @@ BASE_CAPABILITIES = frozenset(
     {
         "posix-shell", "posix-command-line", "untitled-panes", "osc-answers", "window-geometry", "window-minimize",
         "sidebar-min-width", "settings-tabs-fit", "settings-help-on-label", "open-menu-takes-the-click",
-        "ui-string-values", "posix-origin", "desktop-origin",
+        "sidebar-names-take-no-press", "ui-string-values", "posix-origin", "desktop-origin",
     }
 )  # fmt: skip
 LAUNCH_MODES = ("uitest", "plain")

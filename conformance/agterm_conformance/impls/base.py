@@ -262,6 +262,8 @@ CAPABILITIES: Mapping[str, str] = {
     "reach the text fields alone until the user turns on \"Keyboard navigation\" in System Settings",
     "open-menu-takes-the-click": "an open menu is modal: a click beside it only closes it, so a test closes it "
     "before the next click or menu command",
+    "sidebar-names-take-no-press": "a sidebar row is an AppKit outline row, whose name is static text: assistive "
+    "technology selects or opens the row, and the name takes no press",
     "hidden-split-holds-focus": "`session.focus` on a hidden split reads back as `splitFocused`; upstream's shown "
     "left pane takes the focus back while its window is key",
     "posix-command-line": "a command line (an overlay's program, a scratch pane's command, a hook, a custom command) "

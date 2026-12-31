@@ -140,6 +140,7 @@ share is asserted directly, with no capability.
 | `settings-help-on-label` | yes | the hover help of a setting can be on its label alone, not on its control |
 | `tab-reaches-every-control` |  | Tab moves the keyboard through every control of the Settings popup; macOS lets it reach the text fields alone until the user turns on "Keyboard navigation" in System Settings |
 | `open-menu-takes-the-click` | yes | an open menu is modal: a click beside it only closes it, so a test closes it before the next click or menu command |
+| `sidebar-names-take-no-press` | yes | a sidebar row is an AppKit outline row, whose name is static text: assistive technology selects or opens the row, and the name takes no press |
 | `hidden-split-holds-focus` |  | `session.focus` on a hidden split reads back as `splitFocused`; upstream's shown left pane takes the focus back while its window is key |
 | `posix-command-line` | yes | a command line (an overlay's program, a scratch pane's command, a hook, a custom command) runs through `/bin/sh -c`, so a test's POSIX line runs as written; Windows runs it through `cmd.exe` |
 | `posix-origin` | yes | `remote_origin` is a POSIX machine behind a real sshd, whose links a test cuts; a Windows host has one only with a guest origin (`CONFORMANCE_GUEST_ORIGIN`: `ngterm-headless` in WSL 2) |
@@ -217,6 +218,8 @@ It does not claim:
 - `settings-tabs-fit`: the GPUI frontend does not claim it: its Appearance tab is taller than the window and scrolls.
 - `settings-help-on-label`: the GPUI frontend does not claim it: each control has the help of its label.
 - `open-menu-takes-the-click`: the GPUI frontend does not claim it: the click also opens the menu that it hits.
+- `sidebar-names-take-no-press`: the GPUI frontend does not claim it: a row's name is the row for assistive technology,
+  so it takes the press.
 - `ui-string-values`: AccessKit's AT-SPI mapping exposes no string value on a button, a popup, an image or a row, so on Linux
   the ui tests take the other branch: they find the element and read its state back through the protocol. The
   Linux branch leaves that state unread by assistive technology there: it is an open accessibility gap, not a parity
