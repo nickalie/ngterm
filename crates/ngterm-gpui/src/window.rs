@@ -48,7 +48,7 @@ use uuid::Uuid;
 
 use crate::ask_dialog::{AskDialog, AskOpening, AskOwner};
 use crate::deck::{AnchorTarget, Deck};
-use crate::keymap_dispatch::KeyOrigin;
+use crate::keymap_dispatch::{KeyOrigin, Taken};
 use crate::modal::Metrics;
 use crate::palette::{Palette, PaletteView};
 use crate::picker::Picker;
@@ -691,21 +691,21 @@ impl WindowView {
         &self.switcher
     }
 
-    /// The window's own key handling (module docs); whether it took the press.
-    fn key_down(&mut self, stroke: &KeyStroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// The window's own key handling (module docs); how it took the press.
+    fn key_down(&mut self, stroke: &KeyStroke, window: &mut Window, cx: &mut Context<Self>) -> Option<Taken> {
         if self.settings_holds_keyboard(window, cx) {
             // the popup keeps every key, Ctrl+Tab's too
-            return false;
+            return None;
         }
         if let Some(key) = crate::session_switcher::switch_key(stroke)
             && self.switcher.update(cx, |switcher, cx| switcher.press(key, cx))
         {
-            return true;
+            return Some(Taken::Key);
         }
         if self.takes_search_chord(stroke, cx) {
             crate::keymap_dispatch::end_sequence(stroke);
             self.search_field.update(cx, |field, cx| field.focus(window, cx));
-            return true;
+            return Some(Taken::Chord);
         }
         let focused = |handle: FocusHandle, window: &Window| handle.is_focused(window);
         if let Some(picker) = self
@@ -713,11 +713,9 @@ impl WindowView {
             .clone()
             .filter(|picker| focused(picker.read(cx).focus_handle(cx), window))
         {
-            let Some(key) = crate::picker::pick_key(stroke) else {
-                return false;
-            };
+            let key = crate::picker::pick_key(stroke)?;
             picker.update(cx, |picker, cx| picker.key(key, cx));
-            return true;
+            return Some(Taken::Key);
         }
         if let Some(palette) = self
             .palette
@@ -726,36 +724,30 @@ impl WindowView {
         {
             if let Some(key) = crate::picker::pick_key(stroke) {
                 palette.update(cx, |palette, cx| palette.key(key, cx));
-                return true;
+                return Some(Taken::Key);
             }
             // a launcher's chord reaches its action from the field: the same chord closes or switches the palette
-            let Some(action) =
-                crate::keymap_dispatch::menu_action(stroke).filter(|action| crate::palette::LAUNCHERS.contains(action))
-            else {
-                return false;
-            };
+            let action = crate::keymap_dispatch::menu_action(stroke)
+                .filter(|action| crate::palette::LAUNCHERS.contains(action))?;
             palette.update(cx, |palette, cx| palette.launcher(action, cx));
-            return true;
+            return Some(Taken::Chord);
         }
         if focused(self.search_field.read(cx).focus_handle(cx), window) {
-            let Some(key) = crate::sidebar_search::field_key(stroke) else {
-                return false;
-            };
+            let key = crate::sidebar_search::field_key(stroke)?;
             self.search_field.update(cx, |field, cx| field.key(key, window, cx));
-            return true;
+            return Some(Taken::Key);
         }
         if focused(self.search.read(cx).focus_handle(cx), window) {
             // Find's own chord closes the bar from its field, as the menu item's toggle does
             let find =
                 crate::keymap_dispatch::menu_action(stroke) == Some(ngterm_core::keymap::BuiltinAction::ToggleSearch);
-            let Some(input) = crate::search::field_key(stroke).or(find.then_some(crate::search::SearchInput::Close))
-            else {
-                return false;
-            };
+            let (input, taken) = crate::search::field_key(stroke)
+                .map(|input| (input, Taken::Key))
+                .or(find.then_some((crate::search::SearchInput::Close, Taken::Chord)))?;
             self.search.update(cx, |bar, _| bar.send(input));
-            return true;
+            return Some(taken);
         }
-        false
+        None
     }
 
     /// Whether `stroke` is Search Sessions…'s chord and the field is on screen with nothing modal up: the window gives
@@ -1239,12 +1231,10 @@ fn render_settings(view: &AnyView, window: &Window, cx: &Context<WindowView>) ->
         .into_any_element()
 }
 
-/// The window's own keys (module docs), which the key monitor runs first: whether the ngterm window `window` took the
+/// The window's own keys (module docs), which the key monitor runs first: how the ngterm window `window` took the
 /// press. A window that is no ngterm window (the quick terminal's panel) takes none.
-pub fn intercept_key(stroke: &KeyStroke, window: &mut Window, cx: &mut App) -> bool {
-    let Some(Some(view)) = window.root::<WindowView>() else {
-        return false;
-    };
+pub fn intercept_key(stroke: &KeyStroke, window: &mut Window, cx: &mut App) -> Option<Taken> {
+    let view = window.root::<WindowView>()??;
     view.update(cx, |view, cx| view.key_down(stroke, window, cx))
 }
 
