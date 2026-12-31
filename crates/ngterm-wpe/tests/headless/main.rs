@@ -20,6 +20,7 @@
 //!
 //! Arguments: a substring selects cases by name; `--list` lists them.
 
+mod ahead;
 mod cases;
 mod dmabuf;
 mod document;
