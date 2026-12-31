@@ -548,10 +548,7 @@ impl Shared {
         if let Some(fonts) = self.fonts.borrow().as_ref() {
             return Rc::clone(fonts);
         }
-        let installed = self.text.all_font_names();
-        let fonts = Rc::new(Fonts::resolve(&self.config.borrow().font, &|family| {
-            installed.binary_search_by(|name| name.as_str().cmp(family)).is_ok()
-        }));
+        let fonts = Rc::new(Fonts::of(&self.config.borrow().font, &self.text));
         *self.fonts.borrow_mut() = Some(Rc::clone(&fonts));
         fonts
     }

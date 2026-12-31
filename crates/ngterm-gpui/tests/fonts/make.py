@@ -1,4 +1,4 @@
-"""Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, seven text fonts and five color
+"""Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, eight text fonts and five color
 fonts.
 
 Usage: uv run --with fonttools==4.60.1 crates/ngterm-gpui/tests/fonts/make.py
@@ -111,6 +111,7 @@ build("bold-text.ttf", "Emoji Test Text", "EmojiTestText-Bold", [ord("m")], weig
 build("plain-text.ttf", "Emoji Test Text", "EmojiTestText-Plain", [ord("m")])
 build("emoji-text.ttf", "Noto Emoji", "NotoEmoji-Regular", EMOJI)
 build("toneless-text.ttf", "DejaVu Sans", "DejaVuSans", [code for code in TEXT if code != SKIN_TONE])
+build("system-bold-text.ttf", "DejaVu Sans", "DejaVuSans-Bold", [ord("m"), 0x2764], weight=700)
 build("color.ttf", "Noto Color Emoji", "NotoColorEmoji", COLOR, colr=0)
 SEQUENCES = [(WAVING_HAND, SKIN_TONE), (0x270C, SKIN_TONE), (0x31, 0x20E3), (D, E), (D, F), (F, R)]
 build(

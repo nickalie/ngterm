@@ -11,6 +11,7 @@ use super::super::metrics::{self, CellMetrics};
 use super::{DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY, embedded_faces, register_embedded};
 
 mod emoji;
+mod letterless;
 
 /// A test app whose text system knows only the embedded fonts.
 fn embedded_only() -> TestAppContext {
@@ -46,9 +47,7 @@ fn the_default_face_is_the_embedded_jetbrains_mono_with_the_symbols_fallback() {
     for family in [DEFAULT_FAMILY, SYMBOLS_FAMILY] {
         assert!(installed.iter().any(|name| name == family), "{family} in {installed:?}");
     }
-    let fonts = Fonts::resolve(&ngterm_core::ghostty_config::Font::default(), &|family| {
-        installed.iter().any(|name| name == family)
-    });
+    let fonts = Fonts::of(&ngterm_core::ghostty_config::Font::default(), &text);
     assert_eq!(fonts.regular.family.as_ref(), DEFAULT_FAMILY);
     let fallbacks = fonts.regular.fallbacks.as_ref().map(|f| f.fallback_list().to_vec());
     assert_eq!(fallbacks, Some(vec![SYMBOLS_FAMILY.to_owned()]));
@@ -57,7 +56,7 @@ fn the_default_face_is_the_embedded_jetbrains_mono_with_the_symbols_fallback() {
         family: vec!["Missing Mono".into()],
         ..ngterm_core::ghostty_config::Font::default()
     };
-    let fonts = Fonts::resolve(&missing, &|family| installed.iter().any(|name| name == family));
+    let fonts = Fonts::of(&missing, &text);
     assert_eq!(fonts.regular.family.as_ref(), DEFAULT_FAMILY);
     // the bold face is a face of its own, not the regular one emboldened
     let regular = text.resolve_font(&fonts.regular);
@@ -72,7 +71,7 @@ fn a_style_with_its_own_families_falls_back_to_the_regular_ones_after_the_defaul
         family_bold: vec!["Hack".into()],
         ..ngterm_core::ghostty_config::Font::default()
     };
-    let fonts = Fonts::resolve(&config, &|_| true);
+    let fonts = Fonts::resolve(&config, &|_| true, &|_| true);
     let fallbacks = fonts.bold.fallbacks.as_ref().map(|f| f.fallback_list().to_vec());
     let expected = [DEFAULT_FAMILY, "DejaVu Sans", SYMBOLS_FAMILY].map(str::to_owned);
     assert_eq!(fallbacks, Some(expected.to_vec()));
@@ -126,10 +125,7 @@ fn jetbrains_mono_measures_as_ghostty_measures_it() {
 #[test]
 fn the_lock_ghostty_draws_at_a_password_prompt_comes_from_the_symbols_fallback() {
     let mut cx = embedded_only();
-    let installed = cx.text_system().all_font_names();
-    let fonts = Fonts::resolve(&ngterm_core::ghostty_config::Font::default(), &|family| {
-        installed.iter().any(|name| name == family)
-    });
+    let fonts = Fonts::of(&ngterm_core::ghostty_config::Font::default(), cx.text_system());
     let cx = cx.add_empty_window();
     cx.update(|window, _| {
         let text = window.text_system();
