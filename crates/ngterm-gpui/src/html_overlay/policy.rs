@@ -253,10 +253,16 @@ pub fn granted_file(root: Option<&GrantRoot>, requested: Option<&Path>) -> Resul
 }
 
 /// `uri` without its fragment, as a request names it.
-#[cfg(not(target_os = "linux"))]
 #[must_use]
 pub fn without_fragment(uri: &str) -> &str {
     uri.split_once('#').map_or(uri, |(address, _)| address)
+}
+
+/// `uri` without its query and its fragment.
+#[cfg(not(target_os = "linux"))]
+#[must_use]
+pub fn without_query(uri: &str) -> &str {
+    uri.split(['?', '#']).next().unwrap_or(uri)
 }
 
 /// One thing a page's main-frame load reports.

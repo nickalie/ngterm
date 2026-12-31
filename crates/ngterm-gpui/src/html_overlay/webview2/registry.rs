@@ -67,6 +67,11 @@ pub enum Job {
         uri: String,
         reply: ReadReply,
     },
+    /// A read of page `page`'s document through its text protocol.
+    TextRead {
+        page: Uuid,
+        reply: ReadReply,
+    },
     /// Close the released pages' web views.
     Bury,
     /// Empty the saved store.
@@ -290,6 +295,10 @@ fn run(job: Job, cx: &mut AsyncApp) {
             }
         }),
         Job::ReplicaRead { page, uri, reply } => cx.update(|_| replica_read(page, &uri, reply)),
+        Job::TextRead { page: id, reply } => cx.update(|_| match page(id) {
+            Some(page) => page.serve_text(reply),
+            None => respond_text(reply, Err(String::new())),
+        }),
         Job::Bury => {
             let buried = with(|registry| std::mem::take(&mut registry.graveyard));
             for (native, folder) in buried {
@@ -553,6 +562,13 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         }
     );
     let pdf = overlay.source.kind() == HtmlPageKind::Pdf;
+    let text = (overlay.text_loaded() && !pdf).then(|| {
+        let jobs = jobs.clone();
+        Arc::new(move |reply: wry::RequestAsyncResponder| {
+            let reply: ReadReply = Box::new(move |response| reply.respond(response));
+            let _ = jobs.try_send(Job::TextRead { page: id, reply });
+        }) as native::TextRead
+    });
     Ok(Spec {
         parent,
         store,
@@ -570,7 +586,7 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         text_channel: overlay.source.kind().is_viewer(),
         grant: granted.then(|| page.grant().clone()),
         replica,
-        text: (overlay.text_loaded() && !pdf).then(|| Arc::clone(page.text())),
+        text,
         block_network: overlay.blocks_network(),
         accept_files: page.accepts_files(),
         pdf: pdf.then(|| page.theme().dark),
@@ -979,6 +995,25 @@ fn respond(reply: ReadReply, answer: Result<(String, Vec<u8>), String>) {
     if let Ok(response) = response {
         reply(response);
     }
+}
+
+/// Answers a read of the text protocol: the page's document, or why there is none.
+pub fn respond_text(reply: ReadReply, document: Result<String, String>) {
+    reply(text_response(document));
+}
+
+/// The text protocol's answer, which no later read may get from a cache.
+pub fn text_response(document: Result<String, String>) -> wry::http::Response<Vec<u8>> {
+    let (status, mime, body) = match document {
+        Ok(html) => (200, "text/html; charset=utf-8", html),
+        Err(reason) => (404, "text/plain; charset=utf-8", reason),
+    };
+    wry::http::Response::builder()
+        .status(status)
+        .header("Content-Type", mime)
+        .header("Cache-Control", "no-store")
+        .body(body.into_bytes())
+        .unwrap_or_default()
 }
 
 // MARK: - the keyboard

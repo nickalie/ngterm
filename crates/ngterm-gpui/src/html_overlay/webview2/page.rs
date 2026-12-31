@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity};
 use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationAction, HtmlNavigationDecision, HtmlNavigationTarget, HtmlOverlay,
-    HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind, HtmlReloadTarget, HtmlSource, ReplicaContent, SourceLoad, decide,
-    errors, pdf_page,
+    HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind, HtmlReloadTarget, HtmlSource, ReplicaContent, decide, errors,
+    pdf_page,
 };
 use ngterm_core::paste_transfer::{PasteOffer, PasteUrl};
 use url::Url;
@@ -36,8 +36,8 @@ use super::super::files::{self, FilePage, Files, Gesture};
 use super::super::panel::{PanelColors, TerminalColors};
 use super::super::policy::{self, LoadEvent, LoadOutcome, LoadTracker, ThemeChange};
 use super::super::text_page::{self, PageChannel, TextPage};
-use super::native::{Bounds, Grant, Navigation, Report, Text};
-use super::native_view::{self, NativeView};
+use super::native::{Bounds, Grant, Navigation, Report};
+use super::native_view::{self, NativeView, ReadReply};
 use super::view::PageView;
 use super::{bridge, registry, scheme, store};
 use crate::modal::{Alert, AlertButton, AlertSpec};
@@ -121,10 +121,19 @@ struct PageState {
     link_document: Option<(String, String)>,
     /// The load of a read link that waits for the end of its held navigation: that navigation and the link's address.
     link_load: Option<(u64, String)>,
-    /// Whose load the page's text document is.
-    source_load: SourceLoad,
-    /// The page's own load of its text document, refused as the source loads again in its place.
-    source_again: Option<u64>,
+}
+
+/// The document of a page built from text, which the text protocol serves.
+#[derive(Default)]
+struct TextDocument {
+    html: Option<String>,
+    /// The app loads [`Self::html`], and the web view did not ask for it yet.
+    handed_over: bool,
+    /// The web view's reads that wait for the source, and the generation of its build for them.
+    waiting: Vec<ReadReply>,
+    build: Option<u64>,
+    /// Why the source could not be read for the last read, if it could not.
+    refused: Option<String>,
 }
 
 /// How a main-frame navigation ended, as `WebView2` reports it.
@@ -341,8 +350,7 @@ pub struct Page {
     /// What ngterm's scripts in the page sign their messages with.
     nonce: String,
     grant: Grant,
-    /// The text a file page without a grant shows.
-    text: Text,
+    text: RefCell<TextDocument>,
     native: RefCell<Option<Rc<dyn NativeView>>>,
     /// The pump is making the web view.
     building: Cell<bool>,
@@ -403,7 +411,7 @@ impl Page {
             private_profile: store::page_profile(),
             nonce: bridge::nonce(),
             grant: Grant::default(),
-            text: Text::default(),
+            text: RefCell::default(),
             state: RefCell::new(PageState {
                 overlay: overlay.clone(),
                 applied_revision: overlay.reload_revision,
@@ -424,8 +432,6 @@ impl Page {
                 link_read: None,
                 link_document: None,
                 link_load: None,
-                source_load: SourceLoad::default(),
-                source_again: None,
             }),
             native: RefCell::new(None),
             building: Cell::new(false),
@@ -550,9 +556,10 @@ impl Page {
         &self.grant
     }
 
-    /// The text the page's text protocol serves.
-    pub fn text(&self) -> &Text {
-        &self.text
+    /// The text the page's text protocol last served, or serves next.
+    #[cfg(test)]
+    pub fn text(&self) -> Option<String> {
+        self.text.borrow().html.clone()
     }
 
     /// The theme the page's scripts carry now.
@@ -810,7 +817,12 @@ impl Page {
     /// is never asked about (a real `file:` one would bypass the grant, the text protocol serves nothing else) or does
     /// not parse. A link page's link that its source cannot read is not part of it: [`Self::allows`] checks that.
     fn decision(&self, navigation: &Navigation, target: HtmlNavigationTarget) -> Option<(HtmlNavigationDecision, Url)> {
-        if navigation.uri.starts_with("file:") || scheme::is_text_resource(&navigation.uri) {
+        // a form to itself gives the page's own document a query
+        let read = match target {
+            HtmlNavigationTarget::MainFrame => policy::without_query(&navigation.uri),
+            _ => &navigation.uri,
+        };
+        if navigation.uri.starts_with("file:") || scheme::is_text_resource(read) {
             return None;
         }
         let url = app_url(&navigation.uri)?;
@@ -855,7 +867,7 @@ impl Page {
 
     /// Whether `navigation` goes ahead, answered at once (module docs).
     pub fn allows(&self, navigation: &Navigation) -> bool {
-        let allowed = self.decides(navigation) && !self.loads_source_again(navigation);
+        let allowed = self.decides(navigation);
         if allowed && navigation.main_frame && !navigation.redirect {
             self.link_superseded(navigation);
         }
@@ -881,35 +893,6 @@ impl Page {
                 && self.link_readable(navigation, &url)
                 && !self.holds_for_origin(navigation, &url)
         })
-    }
-
-    /// Whether the page started `navigation` to load its text document again. The text protocol holds what the app last
-    /// read, and an image page's picture is served once, so the source loads in its place.
-    fn loads_source_again(&self, navigation: &Navigation) -> bool {
-        if !navigation.main_frame
-            || navigation.redirect
-            || policy::without_fragment(&navigation.uri) != scheme::text_address(self.id)
-        {
-            return false;
-        }
-        let Ok(mut state) = self.state.try_borrow_mut() else {
-            return false;
-        };
-        if app_url(&navigation.uri).is_some_and(|url| state.moves_in_document(&url, navigation))
-            || !state.source_load.starts()
-        {
-            return false;
-        }
-        state.source_again = Some(navigation.id);
-        true
-    }
-
-    /// The page's own load `id` of its text document is over: the source loads.
-    fn load_source_again(&self, id: u64) {
-        let again = self.state.borrow_mut().source_again.take_if(|own| *own == id);
-        if again.is_some() {
-            self.load_original();
-        }
     }
 
     /// Whether a followed link of a page shown for another machine waits for that machine's read
@@ -1127,14 +1110,6 @@ impl Page {
             }
             // its end, a cancellation, is this refusal's
             state.refused = Some(navigation.id);
-            if state.source_again == Some(navigation.id) {
-                drop(state);
-                // `WebView2` drops a load that starts before the cancelled navigation ended
-                if cfg!(not(windows)) {
-                    self.load_source_again(navigation.id);
-                }
-                return;
-            }
             // a link page's refused link leaves the file it shows in place
             if (!self.clicked(navigation, &state.overlay) || navigation.redirect)
                 && state.overlay.markdown_links.is_none()
@@ -1203,7 +1178,6 @@ impl Page {
     /// not a success leaves that document in place rather than failing the load.
     fn completed(&self, id: u64, success: bool, status: i32, http: i32) {
         self.load_read_link(id);
-        self.load_source_again(id);
         let end = End { success, status, http };
         let settled = {
             let mut state = self.state.borrow_mut();
@@ -1259,6 +1233,9 @@ impl Page {
 
     /// What the app's protocol refused for the document the web view shows, when it did.
     fn protocol_refusal(&self) -> Option<String> {
+        if self.state.borrow().overlay.text_loaded() {
+            return self.text.borrow().refused.clone();
+        }
         let shown = self
             .state
             .borrow()
@@ -1793,24 +1770,88 @@ impl Page {
                 .stage(self.id, segment, generation, file)
                 .and_then(|url| scheme::staged_address(&url))
         };
-        let shown = match result {
-            Ok(Built::Html(html)) => Some(self.text_document(html)),
+        let html = match result {
+            Ok(Built::Html(html)) => Ok(html),
             Ok(Built::Picture(picture)) => staged(super::super::documents::PICTURE_SEGMENT, picture)
                 .and_then(|address| Url::parse(&address).ok())
-                .map(|src| self.text_document(ngterm_core::html::image_page::html_at(&src))),
-            Ok(Built::Pdf(file)) => staged(pdf_page::SEGMENT, file),
-            Err(failure) => return self.fail(failure),
+                .map(|src| ngterm_core::html::image_page::html_at(&src))
+                .ok_or_else(|| errors::REMOTE_FILE.to_owned()),
+            Ok(Built::Pdf(file)) => {
+                let Some(address) = staged(pdf_page::SEGMENT, file) else {
+                    return self.fail(errors::REMOTE_FILE.to_owned());
+                };
+                self.built_load.set(Some(generation));
+                return self.show(address);
+            }
+            Err(failure) => Err(failure),
         };
-        let Some(address) = shown else {
-            return self.fail(errors::REMOTE_FILE.to_owned());
+        let (own, waiting) = {
+            let mut text = self.text.borrow_mut();
+            (text.build.take() == Some(generation), std::mem::take(&mut text.waiting))
         };
-        self.built_load.set(Some(generation));
-        self.show(address);
+        self.answer_text(waiting, &html);
+        match html {
+            Err(_) if own => {}
+            Err(failure) => self.fail(failure),
+            Ok(html) => {
+                self.built_load.set(Some(generation));
+                if !own {
+                    self.show(self.text_document(html));
+                }
+            }
+        }
+    }
+
+    /// Answers the text protocol's read of the page's document. The first read after the app handed one over gets it. Each
+    /// other one is of a load that the page started itself, so it gets the source as it is now. No script of a file's
+    /// author runs in a viewer page, and its document is its bridge's: it gets that one again.
+    pub(super) fn serve_text(&self, reply: ReadReply) {
+        if !self.active() {
+            return registry::respond_text(reply, Err(String::new()));
+        }
+        let handed_over = std::mem::take(&mut self.text.borrow_mut().handed_over);
+        if handed_over || self.text_bridge.is_some() {
+            let html = self.text.borrow().html.clone().ok_or_else(String::new);
+            return self.answer_text(vec![reply], &html);
+        }
+        let source = self.state.borrow().overlay.source.clone();
+        if let HtmlSource::File { path, .. } = source {
+            let html = std::fs::read_to_string(path).map_err(|error| error.to_string());
+            return self.answer_text(vec![reply], &html);
+        }
+        let generation = self.document_generation.next();
+        {
+            let mut text = self.text.borrow_mut();
+            text.waiting.push(reply);
+            text.build = Some(generation);
+        }
+        match source {
+            HtmlSource::Replica { path, content } => {
+                registry::read_replica_document(self.id, generation, path, content);
+            }
+            source => registry::read_document(self.id, generation, source),
+        }
+    }
+
+    /// Answers `reads` of the page's document with its source, or why it could not be read, which their load reports.
+    fn answer_text(&self, reads: Vec<ReadReply>, html: &Result<String, String>) {
+        {
+            let mut text = self.text.borrow_mut();
+            text.refused = html.as_ref().err().cloned();
+            if let Ok(html) = html {
+                text.html = Some(html.clone());
+            }
+        }
+        for reply in reads {
+            registry::respond_text(reply, html.clone());
+        }
     }
 
     /// Hands `html` to the text protocol; the address it loads from.
     fn text_document(&self, html: String) -> String {
-        self.text.lock().unwrap_or_else(PoisonError::into_inner).replace(html);
+        let mut text = self.text.borrow_mut();
+        text.html = Some(html);
+        text.handed_over = true;
         scheme::text_address(self.id)
     }
 
@@ -1855,7 +1896,7 @@ impl Page {
         let Some(native) = self.native() else { return };
         let load = self.state.borrow_mut().network.document_read(address);
         match load {
-            Ok(Some(address)) => self.hand_over(&native, &address),
+            Ok(Some(address)) => native.load_url(&address),
             Ok(None) => {}
             Err(failure) => self.fail(failure.to_owned()),
         }
@@ -1865,14 +1906,8 @@ impl Page {
     fn network_filter_installed(&self) {
         let pending = self.state.borrow_mut().network.installed();
         if let (Some(address), Some(native)) = (pending, self.native()) {
-            self.hand_over(&native, &address);
+            native.load_url(&address);
         }
-    }
-
-    /// Loads the page's built document from `address`.
-    fn hand_over(&self, native: &Rc<dyn NativeView>, address: &str) {
-        self.state.borrow_mut().source_load.hand_over();
-        native.load_url(address);
     }
 
     pub fn set_zoom(&self, zoom: f64) {
@@ -2043,6 +2078,8 @@ impl Page {
             page.stop();
         }
         files::reject(self, self.files.close());
+        let waiting = std::mem::take(&mut self.text.borrow_mut().waiting);
+        self.answer_text(waiting, &Err(String::new()));
         if let Some(native) = self.native.take() {
             registry::bury(native, self.private_folder());
         }

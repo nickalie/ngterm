@@ -125,14 +125,14 @@ fn engine_address(url: &Url) -> Option<String> {
 }
 
 /// An address the web view reports, as the app spells it: a granted file's `file:` URI, a replica's `ngterm-page:`
-/// one, a page's text `about:blank` (its fragment kept), anything else as it is.
+/// one, a page's text `about:blank` (its query and its fragment kept), anything else as it is.
 #[must_use]
 pub fn app_uri(engine: &str) -> String {
-    if let Some(rest) = text_rest(engine).filter(|rest| is_text_document(rest)) {
-        return match rest.split_once('#') {
-            Some((_, fragment)) => format!("about:blank#{fragment}"),
-            None => "about:blank".to_owned(),
-        };
+    if let Some((_, place)) = text_rest(engine)
+        .filter(|rest| is_text_document(super::super::policy::without_query(rest)))
+        .and_then(|rest| rest.split_once('/'))
+    {
+        return format!("about:blank{place}");
     }
     let grant = format!("{ENGINE_SCHEME}://{GRANT_SCHEME}.{GRANT_HOST}/");
     if let Some(rest) = strip_prefix_ignoring_case(engine, &grant) {
@@ -393,6 +393,8 @@ mod tests {
         assert_eq!(address, format!("https://ngterm-text.{}/", page.hyphenated()));
         assert_eq!(app_uri(&address), "about:blank");
         assert_eq!(app_uri(&format!("{address}#part")), "about:blank#part");
+        assert_eq!(app_uri(&format!("{address}?x=1#part")), "about:blank?x=1#part");
+        assert!(is_text_resource(&format!("{address}?x=1")));
         assert!(!is_text_resource(&address));
         let other = format!("{address}other.html");
         assert!(is_text_resource(&other));
