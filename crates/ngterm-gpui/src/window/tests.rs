@@ -9,7 +9,7 @@ use ngterm_proto::AppIdentity;
 use ngterm_proto::command::WindowCmd;
 
 use super::*;
-use crate::chrome::button::tests::press_id;
+use crate::chrome::button::tests::{press_id, press_node};
 use crate::deck::DeckEnv;
 use crate::pane::PaneContext;
 use crate::settings::keyboard::tests::{key_down, key_up, press as settings_press, ring as settings_ring};
@@ -1988,6 +1988,36 @@ fn a_press_of_assistive_technology_outside_an_open_menu_closes_it(cx: &mut TestA
     assert_eq!(s.menus_drawn(), 0);
     assert!(s.cx.debug_bounds("row:u").is_none(), "the button acts too");
     assert!(s.terminal_focused());
+}
+
+/// File scrolls, and Open Recent is below its view.
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_on_a_row_opens_its_submenu(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::Node;
+
+    let mut s = shell(cx);
+    s.cx.simulate_resize(size(px(1200.), px(1000.)));
+    s.cx.activate_a11y();
+    press_id(s.cx, "app-menu-button");
+    s.settle();
+    let row =
+        |title: &'static str| move |node: &Node| node.role() == gpui_kit::Role::MenuItem && node.label() == Some(title);
+    press_node(s.cx, "File", row("File"));
+    s.settle();
+    assert_eq!(s.menus_drawn(), 2, "File is open");
+
+    let tree = s.cx.a11y_tree_update().unwrap();
+    let bottom = |is: &dyn Fn(&Node) -> bool| {
+        let nodes = tree.nodes.iter().filter(|(_, node)| is(node));
+        nodes.map(|(_, node)| node.bounds().unwrap().y1).fold(0., f64::max)
+    };
+    let menus = bottom(&|node| node.role() == gpui_kit::Role::Menu);
+    let scale = s.cx.update(|window, _| f64::from(window.scale_factor()));
+    assert!(menus < 1000. * scale, "the window does not cut File");
+    assert!(bottom(&row("Open Recent")) > menus + 20. * scale, "out of view");
+    press_node(s.cx, "Open Recent", row("Open Recent"));
+    s.settle();
+    assert_eq!(s.menus_drawn(), 3, "Open Recent is open");
 }
 
 #[gpui_kit::test]

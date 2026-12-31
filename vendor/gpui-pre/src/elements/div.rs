@@ -2918,8 +2918,8 @@ impl Interactivity {
     }
 
     /// Answers a press of assistive technology on this element's node (ngterm patch 0011). The click listeners hear
-    /// the click that Enter makes on a focused element, after the `on_mouse_down_out` listeners of the elements that
-    /// the control is outside of. An element that only hears the pointer gets a press of it.
+    /// the click that Enter makes on a focused element, after the `on_mouse_down_out` listeners that a press of the
+    /// pointer on the control tells. An element that only hears the pointer gets a press of it.
     /// A disabled element, and one with a `Click` action of its own, gets neither.
     fn paint_a11y_press(&self, node_id: accesskit::NodeId, hitbox: &Hitbox, window: &mut Window) {
         window.a11y.press_hitboxes.insert(node_id, hitbox.clone());

@@ -819,3 +819,70 @@ fn a_press_that_opens_no_menu_leaves_the_keyboard(cx: &mut TestAppContext) {
         assert!(holds_keyboard(cx, &field), "{button:?}: the field holds the keyboard");
     }
 }
+
+/// A menu that scrolls, over a part of the button "under". Its row "row" is below its view while `away` is on.
+struct OutsideProbe {
+    away: bool,
+    heard: Rc<RefCell<Vec<&'static str>>>,
+}
+
+impl Render for OutsideProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let button = |id: &'static str| {
+            let heard = Rc::clone(&self.heard);
+            Button::new(id)
+                .flex_none()
+                .w(px(100.))
+                .h(px(20.))
+                .hint_in(id, hsla(0., 0., 1., 1.), hsla(0., 0., 0., 1.))
+                .on_click(move |_, _, _| heard.borrow_mut().push(id))
+        };
+        let heard = Rc::clone(&self.heard);
+        div()
+            .size_full()
+            .relative()
+            .child(button("under").absolute().top(px(35.)).left_0())
+            .child(
+                div()
+                    .id("menu")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .occlude()
+                    .on_mouse_down_out(move |_, _, _| heard.borrow_mut().push("outside"))
+                    .child(
+                        div()
+                            .id("rows")
+                            .w(px(100.))
+                            .h(px(50.))
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .when(self.away, |rows| rows.child(div().flex_none().h(px(60.))))
+                            .child(button("row")),
+                    ),
+            )
+    }
+}
+
+/// The menu covers the center of "under", but the pointer can press the part that shows.
+#[gpui_kit::test]
+fn an_element_hears_a_press_of_assistive_technology_outside_it_and_none_inside(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for (away, id, expected) in [
+        (false, "row", &["row"][..]),
+        (true, "row", &["row"]),
+        (false, "under", &["outside", "under"]),
+    ] {
+        let heard = Rc::default();
+        let probe = OutsideProbe {
+            away,
+            heard: Rc::clone(&heard),
+        };
+        let (_, cx) = cx.add_window_view(move |_, _| probe);
+        cx.simulate_resize(gpui_kit::size(px(200.), px(200.)));
+        cx.activate_a11y();
+        press(cx, id);
+        assert_eq!(*heard.borrow(), expected, "{id}, away {away}");
+    }
+}
