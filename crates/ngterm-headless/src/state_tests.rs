@@ -1155,6 +1155,164 @@ fn a_followers_poll_that_waits_for_a_listing_leaves_the_terminals_to_the_next_ta
 }
 
 #[cfg(unix)]
+fn mail_request(cmd: ngterm_proto::command::MsgCmd, args: Value) -> Request {
+    request(Command::Msg(cmd), None, args)
+}
+
+/// A main pane with one message. With no terminal, each read of it waits for a listing.
+#[cfg(unix)]
+struct Mailbox {
+    state: HeadlessState,
+    main_loop: Arc<Loop>,
+    host: Arc<ngterm_host::fakes::FakeSessionHost>,
+    send: Request,
+    take: Request,
+    look: Request,
+    _dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Mailbox {
+    fn new(terminal: bool) -> Self {
+        use ngterm_proto::command::MsgCmd;
+        let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+        let (mut state, main_loop, session, _lines, _serial, dir) = presented_on(Arc::clone(&host));
+        let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+        let pane = store.session(session).unwrap().pane_identity;
+        let address = format!("{session}:{pane}").to_uppercase();
+        let send = mail_request(MsgCmd::Send, json!({"body": "mail", "recipients": [address]}));
+        let reply = state.handle_request(&send);
+        assert!(reply.response.ok, "{reply:?}");
+        if !terminal {
+            let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+            store.session_mut(session).unwrap().surface.take();
+            host.set_record(&ngterm_core::live::daemon_name(pane), Some(0), Some(100), None);
+        }
+        Self {
+            state,
+            main_loop,
+            host,
+            send,
+            take: mail_request(MsgCmd::Read, json!({"identity": address, "ack": true})),
+            look: mail_request(MsgCmd::Read, json!({"identity": address})),
+            _dir: dir,
+        }
+    }
+
+    fn answer(&mut self, request: &Request) -> Reply {
+        let reply = self.state.handle_request(request);
+        driven(&self.main_loop, &mut self.state, || reply.settled())
+    }
+
+    /// A control server for this mailbox, and a client that asked it to take the mail.
+    fn serve(
+        &self,
+    ) -> (
+        ngterm_server::ControlServer,
+        ngterm_server::Connection,
+        tempfile::TempDir,
+    ) {
+        use std::io::Write as _;
+        let dir = tempfile::Builder::new().prefix("ngt").tempdir_in("/tmp").unwrap();
+        let mut server = ngterm_server::ControlServer::new(dir.path().join("c.sock"));
+        let main_loop: Arc<dyn MainLoop<HeadlessState>> = Arc::clone(&self.main_loop) as _;
+        server
+            .start(main_loop, |state: &mut HeadlessState, request| {
+                state.handle_request(&request)
+            })
+            .unwrap();
+        self.main_loop.tasks.lock().unwrap().clear();
+        let mut client = ngterm_server::connect(server.socket_path()).unwrap();
+        let mut line = serde_json::to_vec(&self.take).unwrap();
+        line.push(b'\n');
+        client.write_all(&line).unwrap();
+        (server, client, dir)
+    }
+
+    fn bodies(reply: &Reply) -> Vec<Value> {
+        let result = reply.response.result.as_ref().expect("a batch");
+        let messages = result["messages"].as_array().unwrap();
+        messages.iter().map(|message| message["body"].clone()).collect()
+    }
+}
+
+/// Closes `client`, also for a copy that a new child process of another test has for a moment.
+#[cfg(unix)]
+fn hang_up(client: ngterm_server::Connection) {
+    client.shutdown(std::net::Shutdown::Both).unwrap();
+    drop(client);
+}
+
+#[cfg(unix)]
+#[test]
+fn mail_goes_back_when_the_answer_of_its_read_is_not_written() {
+    for terminal in [true, false] {
+        let mut mailbox = Mailbox::new(terminal);
+        let take = mailbox.take.clone();
+        let reply = mailbox.answer(&take);
+        assert_eq!(Mailbox::bodies(&reply), ["mail"]);
+        let look = mailbox.look.clone();
+        assert!(Mailbox::bodies(&mailbox.answer(&look)).is_empty());
+        drop(reply);
+        mailbox.main_loop.drain(&mut mailbox.state);
+        assert_eq!(
+            Mailbox::bodies(&mailbox.answer(&look)),
+            ["mail"],
+            "terminal: {terminal}"
+        );
+        mailbox.state.teardown();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mail_goes_back_when_its_client_leaves_in_the_middle_of_the_answer() {
+    use std::io::Read as _;
+    let mut mailbox = Mailbox::new(true);
+    // more than the socket buffers hold, so the end of the answer is not written
+    let body = "x".repeat(64 * 1024);
+    mailbox.send.args.as_mut().unwrap().body = Some(body.clone());
+    let send = mailbox.send.clone();
+    for _ in 0..15 {
+        assert!(mailbox.answer(&send).response.ok);
+    }
+    let (_server, mut client, _socket) = mailbox.serve();
+    pump(&mailbox.main_loop, &mut mailbox.state);
+    client.read_exact(&mut [0]).unwrap();
+    let look = mailbox.look.clone();
+    assert!(Mailbox::bodies(&mailbox.answer(&look)).is_empty());
+    hang_up(client);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut bodies = Vec::new();
+    while bodies.is_empty() {
+        assert!(Instant::now() < deadline, "the mail did not go back");
+        bodies = Mailbox::bodies(&mailbox.answer(&look));
+    }
+    assert_eq!(bodies.len(), 16);
+    assert_eq!((&bodies[0], &bodies[15]), (&json!("mail"), &json!(body)));
+    mailbox.state.teardown();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_whose_client_left_while_it_waited_leaves_the_mail_to_the_next_one() {
+    let mut mailbox = Mailbox::new(false);
+    let host = Arc::clone(&mailbox.host);
+    let stalled = host.hold_lists();
+    let (_server, client, _socket) = mailbox.serve();
+    pump(&mailbox.main_loop, &mut mailbox.state);
+    assert!(
+        !mailbox.main_loop.tasks.lock().unwrap().is_empty(),
+        "the read waits for a listing"
+    );
+    hang_up(client);
+    drop(stalled);
+    let take = mailbox.take.clone();
+    assert_eq!(Mailbox::bodies(&mailbox.answer(&take)), ["mail"]);
+    mailbox.state.teardown();
+}
+
+#[cfg(unix)]
 #[test]
 fn a_step_that_only_waits_for_a_listing_leaves_the_terminals_alone() {
     let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
