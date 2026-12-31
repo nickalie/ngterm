@@ -3,7 +3,8 @@ import CoreGraphics
 /// Draws one layer of a row's images, each on its cells (mobile/android's `ImagePainter`).
 ///
 /// The placements are in the pixels of the terminal's cell, so they are scaled to the view's own. Each row an image
-/// crosses draws its strip of it, cut at the row's edges: the strips meet, since rows are whole pixels apart.
+/// crosses draws its strip of it, cut at the edges of the row and of the grid: the strips meet, since rows are whole
+/// pixels apart.
 internal struct ImagePainter {
     /// The font whose cells the images stand on.
     internal let font: TerminalFont
@@ -39,7 +40,7 @@ internal struct ImagePainter {
             }
             let area = ImageArea(of: placement, cell: strip.cell)
             context.saveGState()
-            context.clip(to: CGRect(x: 0, y: 0, width: strip.width, height: font.cellHeight))
+            context.clip(to: CGRect(x: 0, y: 0, width: font.left(strip.columns), height: font.cellHeight))
             context.interpolationQuality = .medium
             // an edge between two pixels stays hard, so images side by side show no seam
             context.setShouldAntialias(false)
