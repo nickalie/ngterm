@@ -57,9 +57,9 @@ use ngterm_pty::ActorHandle;
 use ngterm_pty::{Child, Master};
 
 use super::{
-    Condvar, DELEGATION_WAIT, ExitStatus, HELPER_IDLE, KILL_GRACE, KITTY_STORAGE_LIMIT, KITTY_WAIT, Lead, NEXT_PANE,
-    Outlet, Pane, Parts, Replies, SNAPSHOT_WAIT, assemble, configure, server_terminal, snapshot, start_actor,
-    start_helper, vt_error,
+    Condvar, Core, DELEGATION_WAIT, ExitStatus, HELPER_IDLE, KILL_GRACE, KITTY_STORAGE_LIMIT, KITTY_WAIT, Lead,
+    NEXT_PANE, Outlet, Pane, Parts, Replies, SNAPSHOT_WAIT, assemble, configure, server_terminal, snapshot,
+    start_actor, start_helper, vt_error,
 };
 use crate::protocol::GridSize;
 use crate::server::clients::{Clients, DEFAULT_QUEUE_LIMIT, ResyncBudget};
@@ -178,11 +178,7 @@ impl Pane {
             held.release(&self.name);
         }
         while state.hold.helper_busy {
-            state = self
-                .core
-                .changed
-                .wait_timeout(state, HELPER_IDLE)
-                .map_or_else(|poisoned| poisoned.into_inner().0, |(guard, _)| guard);
+            state = Core::wait(&self.core.changed, state, HELPER_IDLE);
         }
         true
     }

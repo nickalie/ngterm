@@ -57,7 +57,7 @@ use crate::stream::{Gate, Outbound, Stream, StreamFeed, StreamOut};
 use crate::{KittyImage, KittyImageKey, PaneError, ScrollbackLimits};
 
 /// The most bytes fed to `vt_write` under one hold of the VT lock.
-const VT_SLICE: usize = 64 * 1024;
+const VT_SLICE: usize = vt::WRITE_SLICE;
 /// How long the exit report waits for the PTY's end, so output written before the exit is processed first.
 const EXIT_GRACE: Duration = Duration::from_secs(1);
 /// The default limit of the write queue (input waiting for the child).
