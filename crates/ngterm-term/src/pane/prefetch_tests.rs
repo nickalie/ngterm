@@ -11,14 +11,19 @@ fn picture(id: usize) -> Vec<u8> {
     format!("\x1b_Ga=T,q=2,f=24,i={id},s=1,v=1,c=1,r=1;/wAA\x1b\\").into_bytes()
 }
 
-/// Runs the IO worker over `outputs`, all of them in its mailbox before it starts.
+/// Runs the IO worker over `outputs`, all of them in its mailbox before it starts, each with the barrier that follows
+/// a Kitty command in a live pane.
 fn run(outputs: impl IntoIterator<Item = Vec<u8>>) -> Result<Arc<Shared>, PaneError> {
     crate::init();
     let (events, _) = mpsc::channel();
     let mailbox = Arc::new(Mailbox::new(ReadPause::new()));
     let shared = Arc::new(shared(&PaneConfig::new(SIZE), events, mailbox)?);
-    for output in outputs {
+    for (id, output) in (0..).zip(outputs) {
         shared.mailbox.deliver(&output);
+        let barrier = ngterm_session::client::Barrier { id, epoch: 0 };
+        shared
+            .mailbox
+            .deliver_live(session_io::LiveMail::Barrier { barrier, connection: 0 });
     }
     let worker = Worker {
         shared: Arc::clone(&shared),
@@ -31,6 +36,7 @@ fn run(outputs: impl IntoIterator<Item = Vec<u8>>) -> Result<Arc<Shared>, PaneEr
     };
     let running = std::thread::spawn(move || worker.run());
     while !shared.mailbox.idle() {
+        assert!(!running.is_finished(), "the worker ended before its mailbox was empty");
         std::thread::yield_now();
     }
     shared.mailbox.shutdown();
