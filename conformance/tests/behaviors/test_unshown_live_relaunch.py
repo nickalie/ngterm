@@ -145,6 +145,26 @@ def test_mail_and_text_that_wait_for_a_stopped_server_arrive_in_the_order_of_the
     assert_ok(ctl.request("session.close", sid))
 
 
+@pytest.mark.requires("posix-command-line", reason="the case stops the server with SIGSTOP, a POSIX signal")
+@pytest.mark.requires("live-any-shell", reason="only the Rust build has one session server, and lists off its main loop")
+@pytest.mark.covers("msg.read", "cli:msg read")
+def test_a_read_that_times_out_while_the_server_is_stopped_leaves_the_mail(launch, cli):
+    ctl, sid, pane = _relaunched_unshown(launch)
+    address = f"{sid}:{pane}"
+    assert_ok(ctl.request("msg.send", body="mail", recipients=[address]))
+    rows = assert_ok(ctl.request(ctl.vocabulary.command("live.list")))[ctl.vocabulary.result_key]["entries"]
+    server = process_tree.parent(next(row["leaderPID"] for row in rows if row.get("sessionID") == sid))
+    os.kill(server, signal.SIGSTOP)
+    try:
+        read = cli.on(ctl.instance)("msg", "read", "--as", address, "--ack", "--wait", "--timeout", "0.1")
+    finally:
+        os.kill(server, signal.SIGCONT)
+    assert (read.returncode, read.stdout, read.stderr) == (124, "", "timed out\n")
+    messages = assert_ok(ctl.request("msg.read", identity=address, ack=True))["messages"]
+    assert [message["body"] for message in messages] == ["mail"]
+    assert_ok(ctl.request("session.close", sid))
+
+
 @pytest.mark.covers(
     "session.type", "session.text", "surface.cursor", "behavior:restore.live-session-survives-relaunch"
 )
