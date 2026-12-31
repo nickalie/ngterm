@@ -1,5 +1,6 @@
 //! The pixels a live session's PTY has (`TIOCGWINSZ`) are its grid times the cell size that answers `CSI 14 t`,
-//! whatever changes either, and one change signals the program once. Unix only: `ConPTY` has no pixels.
+//! whatever changes either, and one change signals the program once, in band (mode 2048) too. Unix only: `ConPTY` has no
+//! pixels.
 #![cfg(unix)]
 
 #[expect(dead_code, reason = "the helpers serve every server test")]
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use ngterm_session::protocol::{GridSize, Managed, ReplyMetadata};
 use ngterm_session::server::pane::{Attached, Pane, PaneConfig};
-use support::{PATIENCE, SIZE, TestResult, config, size_probe, size_report as report};
+use support::{PATIENCE, SIZE, TestResult, config, size_probe, size_report as report, spec};
 
 fn cell(width: u32, height: u32) -> ReplyMetadata {
     ReplyMetadata {
@@ -161,4 +162,50 @@ fn a_reply_owner_whose_connection_dropped_leaves_the_pty_the_next_owners_cell() 
     drop(creator);
     seen.push(report("W", SIZE, (10, 20)));
     expect(&pane, &mut seen, SIZE, (10, 20))
+}
+
+/// Prints what mode 2048 reports, and each key.
+const IN_BAND_PROBE: &str = r#"
+import os, tty
+tty.setraw(0)
+os.write(1, b"\x1b[?2048h")
+held = b""
+while True:
+    held += os.read(0, 1)
+    if held == b"k" or held.endswith(b"t"):
+        os.write(1, b"<" + held.removeprefix(b"\x1b[") + b">\r\n")
+        held = b""
+"#;
+
+#[test]
+fn one_change_is_one_in_band_report_of_the_new_grid_and_the_new_cell() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let (pane, desktop) = Pane::spawn(PaneConfig {
+        metadata: cell(8, 16),
+        ..config("in-band", dir.path(), spec(&["python3", "-c", IN_BAND_PROBE]))
+    })?;
+    let owner = desktop.subscription.id();
+    let mut seen = Vec::new();
+    // the key goes after every report made before it
+    let mut expect = |grid: GridSize, (width, height): (u32, u32)| {
+        let (cols, rows) = (u32::from(grid.cols), u32::from(grid.rows));
+        seen.push(format!("<48;{rows};{cols};{};{}t>", rows * height, cols * width));
+        wait(&pane, &seen)?;
+        pane.write(b"k")?;
+        seen.push("<k>".to_owned());
+        wait(&pane, &seen)
+    };
+    let wide = GridSize { cols: 90, rows: 24 };
+    let tall = GridSize { cols: 40, rows: 30 };
+    expect(SIZE, (8, 16))?;
+    pane.resize_client_with(owner, wide, Some(cell(9, 18)), false);
+    expect(wide, (9, 18))?;
+    pane.resize_client_with(owner, SIZE, Some(cell(10, 20)), true);
+    expect(SIZE, (10, 20))?;
+    pane.resize_client(owner, wide);
+    expect(wide, (10, 20))?;
+    pane.set_metadata(owner, cell(11, 22));
+    expect(wide, (11, 22))?;
+    let _phone = pane.attach_with(tall, Some(&managed("phone", true)), cell(20, 40))?;
+    expect(tall, (20, 40))
 }

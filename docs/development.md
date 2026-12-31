@@ -1498,8 +1498,9 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
 - The PTY of a session has the pixels of its cells (`TIOCGWINSZ`), but ConPTY has none. They and the answer to
   `CSI 14 t` use one cell size, in device pixels as in Ghostty: the last one that an owner of the replies gave. The pixels
   are zero until a client gives a cell size, also after an update from an older server that does not send it. A new font
-  size is one message with the grid and the cell size, thus one `SIGWINCH`. It is two from an older client, and from
-  `ngterm-session attach` in a terminal that gives no window pixels, which must ask for the cell size.
+  size is one message with the grid and the cell size, thus one `SIGWINCH` and one report to a program with mode 2048.
+  It is two from an older client, and from `ngterm-session attach` in a terminal that gives no window pixels, which must
+  ask for the cell size.
 - Started on demand: the first attach that finds no server (a live pane's, or `ngterm-session attach`'s) runs
   `ngterm-session server <namespace>` detached from itself and waits for it to answer; clients that race to start one
   end up on the same server. Detached per OS: a session of its own on Linux; on macOS also made responsible for

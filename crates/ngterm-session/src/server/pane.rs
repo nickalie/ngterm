@@ -336,7 +336,9 @@ pub(super) struct State {
     /// Counts the changes of the terminal's screen: reads, resizes and prints ([`Pane::revision`]).
     pub(super) revision: u64,
     pub(super) size: GridSize,
-    /// The size the PTY has ([`State::size_pty`]).
+    /// The grid the terminal was last given ([`State::size_terminal`]).
+    pub(super) terminal_grid: GridSize,
+    /// The size the PTY has ([`State::apply_size`]).
     pty_size: Size,
     /// The PTY actor stopped.
     pty_ended: bool,
@@ -391,9 +393,33 @@ struct Hold {
 }
 
 impl State {
-    /// Give the PTY its new size after all changes made under one lock, so the program is signalled once for them; not
-    /// while a handoff holds the pane.
-    fn size_pty(&mut self, actor: &ActorHandle) {
+    /// The session's grid is now `size`, told to every client; the terminal and the PTY take it with the other changes
+    /// ([`State::apply_size`]).
+    fn resize(&mut self, size: GridSize) {
+        let size = GridSize {
+            cols: size.cols.max(1),
+            rows: size.rows.max(1),
+        };
+        if self.exit.is_some() || self.size == size {
+            return;
+        }
+        self.size = size;
+        self.revision = self.revision.wrapping_add(1);
+        self.clients.resized(self.offset, size);
+    }
+
+    /// Apply a leadership change: the leader's size, then the role reports.
+    fn apply(&mut self, change: &Change) {
+        if let Some(size) = change.resize {
+            self.resize(size);
+        }
+        self.tell(&change.notices);
+    }
+
+    /// Give the terminal and the PTY their new size after all changes made under one lock, so the program is told once
+    /// of them; the PTY not while a handoff holds the pane.
+    fn apply_size(&mut self, actor: &ActorHandle) {
+        self.size_terminal();
         let size = pty_size(self.size, self.replies.facts());
         if self.exit.is_none() && !self.hold.frozen && size != self.pty_size {
             self.pty_size = size;
@@ -760,9 +786,12 @@ impl Pane {
         state.prune();
         let id = NEXT_CLIENT.fetch_add(1, Ordering::Relaxed);
         let change = state.lead.attach(id, size, managed);
+        state.remember(id, metadata);
         if let Some(size) = change.resize {
-            self.resize_locked(&mut state, size);
+            state.resize(size);
         }
+        // before the snapshot, which has the new grid
+        state.size_terminal();
         let data = match capture(&mut state, Kind::Attach) {
             Ok(data) => data,
             Err(err) => {
@@ -775,7 +804,6 @@ impl Pane {
         };
         let mut subscription = state.clients.attach(id);
         prune_on_drop(&self.core, &mut subscription);
-        state.remember(id, metadata);
         state.tell(&change.notices);
         state.introduce(id);
         let (offset, size) = (state.offset, state.size);
@@ -899,7 +927,7 @@ impl Pane {
         }
         state.prune();
         let input = state.lead.input(id, data);
-        self.apply_locked(&mut state, &input.change);
+        state.apply(&input.change);
         if !input.forward {
             self.release(state);
             return Ok(false);
@@ -1025,7 +1053,7 @@ impl Pane {
         }
         state.prune();
         let change = state.lead.resize(id, size);
-        self.apply_locked(&mut state, &change);
+        state.apply(&change);
         match metadata {
             Some(metadata) if reload => state.reload_config(id, metadata),
             Some(metadata) => state.remember(id, metadata),
@@ -1066,36 +1094,8 @@ impl Pane {
     /// changes nothing. The server's own resize: it bypasses the lead ([`Pane::resize_client`] does not).
     pub fn resize(&self, size: GridSize) {
         let mut state = self.core.lock();
-        self.resize_locked(&mut state, size);
+        state.resize(size);
         self.release(state);
-    }
-
-    /// [`Pane::resize`] under the pane's lock, already held; the PTY takes the size in [`Pane::release`].
-    fn resize_locked(&self, state: &mut State, size: GridSize) {
-        let size = GridSize {
-            cols: size.cols.max(1),
-            rows: size.rows.max(1),
-        };
-        if state.exit.is_some() || state.size == size {
-            return;
-        }
-        let facts = state.replies.facts();
-        let (width, height) = (facts.cell_width_px, facts.cell_height_px);
-        if let Err(err) = state.terminal.resize(size.cols, size.rows, width, height) {
-            tracing::warn!(session = %self.name, %err, "resizing the session's terminal failed");
-        }
-        state.size = size;
-        state.revision = state.revision.wrapping_add(1);
-        let offset = state.offset;
-        state.clients.resized(offset, size);
-    }
-
-    /// Apply a leadership change under the pane's lock: the leader's size, then the role reports.
-    fn apply_locked(&self, state: &mut State, change: &Change) {
-        if let Some(size) = change.resize {
-            self.resize_locked(state, size);
-        }
-        state.tell(&change.notices);
     }
 
     /// Let go of the pane's lock; have the helper thread write the replies made ready under it (a size report the
@@ -1103,7 +1103,7 @@ impl Pane {
     /// order with every other reply; read the PTY again once the output held behind a clipboard read went through;
     /// and let a held program run once a client other than its creator leads ([`State::take_led_hold`]).
     fn release(&self, mut state: MutexGuard<'_, State>) {
-        state.size_pty(&self.actor);
+        state.apply_size(&self.actor);
         let wake = self.core.unpause(&state);
         let due = state.take_led_hold();
         drop(state);
@@ -1596,6 +1596,7 @@ fn assemble(parts: Parts, timer: Arc<Condvar>, outlet: Arc<Outlet>) -> Arc<Core>
             offset: parts.offset,
             revision: parts.revision,
             size: parts.size,
+            terminal_grid: parts.size,
             pty_size,
             pty_ended: false,
             exited: false,
@@ -1717,7 +1718,11 @@ fn configure(
     if let Err(err) = terminal.set_terminfo_name(term.filter(|term| !term.is_empty())) {
         tracing::debug!(%err, ?term, "the session's TERM is no terminfo name; XTGETTCAP TN goes unanswered");
     }
-    facts.apply(terminal, None, size.cols, size.rows).map_err(vt_error)?;
+    facts.apply(terminal, None).map_err(vt_error)?;
+    let (width, height) = (facts.cell_width_px, facts.cell_height_px);
+    if (width, height) != (0, 0) {
+        terminal.resize(size.cols, size.rows, width, height).map_err(vt_error)?;
+    }
     terminal
         .set_effects(Box::new(ServerEffects::new(Arc::clone(outlet))))
         .map_err(vt_error)?;
@@ -1835,7 +1840,7 @@ fn run_helper(core: &Core, actor: &ActorHandle) {
         let now = Instant::now();
         state.expire(now);
         // a reply owner can change where no caller has the actor: a dropped subscription, a read of the PTY
-        state.size_pty(actor);
+        state.apply_size(actor);
         let replies = core.outlet.take();
         let wake = core.unpause(&state);
         if !replies.is_empty() || wake {

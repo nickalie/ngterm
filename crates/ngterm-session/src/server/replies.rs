@@ -230,37 +230,19 @@ impl Facts {
         }
     }
 
-    /// These facts, with the cell size of `last` when they have none: a detach and its reattach signal nothing.
-    fn or_cell_of(mut self, last: &Self) -> Self {
-        if self.cell_width_px == 0 || self.cell_height_px == 0 {
-            self.cell_width_px = last.cell_width_px;
-            self.cell_height_px = last.cell_height_px;
-        }
-        self
-    }
-
-    /// Apply these facts to `terminal`, a grid of `cols` x `rows`, where it holds `old` (`None`: everything).
+    /// Apply these facts but the cell size, which goes with the grid, to `terminal`, where it holds `old` (`None`:
+    /// everything).
     ///
     /// # Errors
     ///
     /// The library refused a value.
-    pub fn apply(
-        &self,
-        terminal: &mut vt::Terminal,
-        old: Option<&Self>,
-        cols: u16,
-        rows: u16,
-    ) -> Result<(), vt::Error> {
+    pub fn apply(&self, terminal: &mut vt::Terminal, old: Option<&Self>) -> Result<(), vt::Error> {
         let colors = |facts: &Self| (facts.foreground, facts.background, facts.cursor);
         if old.is_none_or(|old| colors(old) != colors(self)) {
             terminal.set_default_colors(Some(self.foreground), Some(self.background), self.cursor)?;
         }
         if old.is_none_or(|old| old.palette != self.palette) {
             terminal.set_default_palette(self.palette.as_deref())?;
-        }
-        let cell = |facts: &Self| (facts.cell_width_px, facts.cell_height_px);
-        if old.map_or(cell(self) != (0, 0), |old| cell(old) != cell(self)) {
-            terminal.resize(cols, rows, self.cell_width_px, self.cell_height_px)?;
         }
         Ok(())
     }
@@ -1364,16 +1346,20 @@ impl State {
     /// The owner's facts onto the terminal when they changed, or on the reply owner's config reload (`reload`), which
     /// reapplies them even when unchanged; a program that asked for colour scheme reports (mode 2031) gets one when
     /// the appearance changed, as Ghostty's surface sends it, and on every such reload even for an unchanged scheme
-    /// (Ghostty Termio.changeConfig, #14834).
+    /// (Ghostty Termio.changeConfig, #14834). The cell size waits for [`State::size_terminal`].
     fn apply_facts(&mut self, reload: bool) {
         let owner = self.replies.owner.and_then(|id| self.replies.metadata.get(&id));
-        let facts = Facts::of(owner).or_cell_of(&self.replies.facts);
+        let facts = Facts {
+            cell_width_px: self.replies.facts.cell_width_px,
+            cell_height_px: self.replies.facts.cell_height_px,
+            ..Facts::of(owner)
+        };
         if facts == self.replies.facts && !reload {
             return;
         }
         let old = std::mem::replace(&mut self.replies.facts, facts);
         let facts = &self.replies.facts;
-        if let Err(err) = facts.apply(&mut self.terminal, Some(&old), self.size.cols, self.size.rows) {
+        if let Err(err) = facts.apply(&mut self.terminal, Some(&old)) {
             tracing::warn!(%err, "the reply owner's facts were not all applied to the session's terminal");
         }
         if old.color_scheme != facts.color_scheme {
@@ -1384,8 +1370,27 @@ impl State {
         if (reload || old.color_scheme != facts.color_scheme) && self.terminal.mode(vt::Mode::COLOR_SCHEME_REPORT) {
             self.replies.outlet.push(scheme(facts.color_scheme).report());
         }
-        // what the terminal answered (a mode 2048 report too) is written by the helper thread
         self.replies.timer.notify_all();
+    }
+
+    /// Give the terminal the session's grid and the cell size of the client the lead makes the reply owner (the last
+    /// known one when it has none) in one resize: each resize is a report to a program with mode 2048.
+    pub(super) fn size_terminal(&mut self) {
+        let facts = &mut self.replies.facts;
+        let last = (facts.cell_width_px, facts.cell_height_px);
+        let owner = self.lead.reply_owner().and_then(|id| self.replies.metadata.get(&id));
+        let (width, height) = owner
+            .map(|metadata| (metadata.cell_width_px, metadata.cell_height_px))
+            .filter(|(width, height)| *width != 0 && *height != 0)
+            .unwrap_or(last);
+        if self.terminal_grid == self.size && (width, height) == last {
+            return;
+        }
+        if let Err(err) = self.terminal.resize(self.size.cols, self.size.rows, width, height) {
+            tracing::warn!(%err, "resizing the session's terminal failed");
+        }
+        self.terminal_grid = self.size;
+        (facts.cell_width_px, facts.cell_height_px) = (width, height);
     }
 }
 
@@ -1449,11 +1454,9 @@ mod tests {
         let mut terminal = vt::Terminal::new(80, 24).unwrap();
         let facts = Facts::of(Some(&ReplyMetadata {
             foreground: Some(Rgb { r: 1, g: 2, b: 3 }),
-            cell_width_px: 9,
-            cell_height_px: 18,
             ..ReplyMetadata::default()
         }));
-        facts.apply(&mut terminal, None, 80, 24).unwrap();
+        facts.apply(&mut terminal, None).unwrap();
         let colors = terminal.default_colors();
         assert_eq!(colors.foreground, Some(vt::Rgb::new(1, 2, 3)));
         assert_eq!(colors.background, Some(engine(DEFAULT_BACKGROUND)));
@@ -1462,12 +1465,10 @@ mod tests {
         terminal
             .set_effects(Box::new(ServerEffects::new(Arc::clone(&outlet))))
             .unwrap();
-        terminal.vt_write(b"\x1b[14t");
-        assert_eq!(outlet.take(), [b"\x1b[4;432;720t".to_vec()]);
-        // back to the defaults: no pixel size
-        Facts::default().apply(&mut terminal, Some(&facts), 80, 24).unwrap();
-        terminal.vt_write(b"\x1b[14t");
-        assert_eq!(outlet.take(), [b"\x1b[4;0;0t".to_vec()]);
+        terminal.vt_write(b"\x1b]10;?\x1b\\");
+        assert_eq!(outlet.take(), [b"\x1b]10;rgb:0101/0202/0303\x1b\\".to_vec()]);
+        Facts::default().apply(&mut terminal, Some(&facts)).unwrap();
+        assert_eq!(terminal.default_colors().foreground, Some(engine(DEFAULT_FOREGROUND)));
     }
 
     #[test]
