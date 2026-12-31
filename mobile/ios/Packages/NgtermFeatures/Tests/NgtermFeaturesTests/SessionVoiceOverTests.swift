@@ -1,7 +1,5 @@
-import NgtermCore
 import NgtermCoreFakes
 import NgtermDesign
-import NgtermPlatform
 import NgtermTerminal
 import SwiftUI
 import Testing
