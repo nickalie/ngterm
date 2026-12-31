@@ -67,11 +67,11 @@ pub struct CommandLine {
     pub end: Option<CommandEnd>,
     /// The shell reported [`HANGUP_REPORT`], and no start and no exit code came after it.
     pub hung_up: bool,
-    /// The start of the last line that got a prompt with no exit code. A shell in a program causes that, and so does a
-    /// program with prompt marks of its own. Thus the later lines can be from that program.
-    pub in_program: Option<Instant>,
-    /// The start came with the text of the line, or two times, as from fish 4. fish reports the code 0 for Ctrl-Z.
-    pub zero_can_be_stop: bool,
+    /// The first end of the line before, past lines that Ctrl-Z can have ended: this line can be the `fg` of their program.
+    /// `None` if there was no report.
+    pub previous_end: Option<Instant>,
+    /// The start came with the text of the line, as from fish 4, which reports the code 0 for Ctrl-Z.
+    pub with_text: bool,
     pub first_end: FirstEnd,
 }
 
@@ -96,17 +96,17 @@ pub struct CommandEnd {
 }
 
 impl CommandLine {
-    /// The shell reports a start, `with_text` if it told the text of the line. fish 4 with an integration reports
-    /// a start two times for one command line.
+    /// The shell reports a start, `with_text` if it told the text of the line. fish 4 with an integration reports a second
+    /// start, with no text, for one command line.
     pub fn start(&mut self, at: Instant, with_text: bool) {
         if self.started.is_some() && self.end.is_none() {
-            self.zero_can_be_stop = true;
             return;
         }
+        let ended = self.end.filter(|end| !self.can_be_stop(*end));
         *self = Self {
             started: Some(at),
-            in_program: self.in_program,
-            zero_can_be_stop: with_text,
+            previous_end: ended.map(|end| end.at).or(self.previous_end),
+            with_text,
             ..Self::default()
         };
     }
@@ -122,22 +122,24 @@ impl CommandLine {
             // a zsh that exits can draw its prompt again
             None => {}
         }
-        if self.end.is_none() && end.code.is_none() && self.started.is_some() {
-            self.in_program = self.started;
-        }
         let end = *self.end.get_or_insert(end);
         let _ = self.first_end.0.set(end);
     }
 
-    /// The end of the program that ran when this copy was made, if the marks prove one. `None` if that program can still
-    /// run: the mark can come from a shell in it, or, when a later line `followed`, that line can be the `fg` of a program
-    /// that Ctrl-Z stopped.
+    /// The end of the program that started at `program` and ran when this copy was made, if the marks prove one. The end of
+    /// this line is that of its own program only: one that started before the line before ended has a shell in it that sent
+    /// this line, and one that started after the end is of a later line. A program can still run after an end with no code,
+    /// which is the prompt of a shell in it, and after Ctrl-Z if a later line `followed`, which can be `fg`.
     #[must_use]
-    pub fn program_end(&self, followed: bool) -> Option<CommandEnd> {
+    pub fn program_end(&self, program: Instant, followed: bool) -> Option<CommandEnd> {
         let end = *self.first_end.0.get()?;
-        let code = end.code?;
-        let runs_again = followed && (STOP_CODES.contains(&code) || (self.zero_can_be_stop && code == 0));
-        (self.started.is_some() && self.in_program.is_none() && !runs_again).then_some(end)
+        let own = self.previous_end? <= program && program <= end.at;
+        (own && end.code.is_some() && !(followed && self.can_be_stop(end))).then_some(end)
+    }
+
+    fn can_be_stop(&self, end: CommandEnd) -> bool {
+        end.code
+            .is_some_and(|code| STOP_CODES.contains(&code) || (self.with_text && code == 0))
     }
 }
 
@@ -479,6 +481,10 @@ pub trait ProcessTable {
 
     /// The ids of process `pid`; `None` when it is gone or cannot be read.
     fn stat(&self, pid: i32) -> Option<ProcessStat>;
+
+    /// When process `pid` started; `None` when it is gone or cannot be read. On Linux and macOS, sleep of the system since
+    /// then makes it too early: [`Instant`] does not count sleep there.
+    fn started(&self, pid: i32) -> Option<Instant>;
 
     /// Every live member of process group `pgrp`; empty when none can be read.
     fn group(&self, pgrp: i32) -> Vec<ProcessStat>;

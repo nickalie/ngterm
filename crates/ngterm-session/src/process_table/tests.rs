@@ -1,3 +1,8 @@
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use ngterm_host::ProcessTable as _;
+
 use super::*;
 
 /// A synthetic `KERN_PROCARGS2` blob (upstream's test helper): host-order argc, the NUL-terminated executable path,
@@ -175,4 +180,28 @@ fn the_search_path_is_the_first_path_and_any_case_on_windows() {
     assert_eq!(search_path_of(&entries, false).as_deref(), Some("/usr/bin"));
     assert_eq!(search_path_of(&entries, true).as_deref(), Some(r"C:\bin"));
     assert_eq!(search_path_of(&[], false), None);
+}
+
+#[test]
+fn the_start_of_a_process_is_on_the_clock_of_instant() {
+    let (program, args) = if cfg!(windows) {
+        ("ping.exe", ["-n", "600", "127.0.0.1"].as_slice())
+    } else {
+        ("sleep", ["600"].as_slice())
+    };
+    let before = Instant::now();
+    let mut child = Command::new(program).args(args).stdout(Stdio::null()).spawn().unwrap();
+    let after = Instant::now();
+    let table = ProcTable::new();
+    let started = table.started(i32::try_from(child.id()).unwrap());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    // Linux tells the start in ticks of 10 ms, and Windows reads its clocks in steps of up to 16 ms
+    let step = Duration::from_millis(20);
+    let started = started.unwrap();
+    assert!(
+        before <= started + step && started <= after + step,
+        "{before:?} {started:?} {after:?}"
+    );
+    assert_eq!(table.started(-1), None);
 }

@@ -25,6 +25,9 @@
 //! ([`parse_proc_environment`]; a platform binary's is withheld); Windows' `QueryFullProcessImageNameW` and the
 //! environment block its process parameters name, read as the working directory is (`Path` in any case).
 //!
+//! The start of a process, as an `Instant`: the start time in Linux's stat line (ticks since boot), in macOS's
+//! `kinfo_proc` and of Windows' `GetProcessTimes` (both on the wall clock).
+//!
 //! An argv is decoded lossily everywhere, so an undecodable byte (or an unpaired UTF-16 surrogate) becomes U+FFFD,
 //! which the restore then refuses to replay, as upstream's lossy decode does.
 

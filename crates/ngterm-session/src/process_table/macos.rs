@@ -6,6 +6,7 @@
 
 use std::ffi::c_void;
 use std::mem::size_of;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use ngterm_host::{ProcessStat, ProcessTable};
 
@@ -30,6 +31,11 @@ impl ProcessTable for ProcTable {
 
     fn stat(&self, pid: i32) -> Option<ProcessStat> {
         stat_of(pid)
+    }
+
+    fn started(&self, pid: i32) -> Option<Instant> {
+        let started = UNIX_EPOCH + Duration::from_micros(process(pid)?.started());
+        Instant::now().checked_sub(started.elapsed().ok()?)
     }
 
     fn group(&self, pgrp: i32) -> Vec<ProcessStat> {

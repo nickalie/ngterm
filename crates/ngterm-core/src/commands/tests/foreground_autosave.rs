@@ -26,7 +26,6 @@ use crate::restore::mode::RestoreLaunchDecision;
 
 const SHELL: i32 = 100;
 const JOB: i32 = 101;
-const OTHER: i32 = 102;
 
 struct App {
     dir: tempfile::TempDir,
@@ -594,7 +593,7 @@ fn reporting_in(mut app: App, in_session: bool) -> Reports {
 /// `make deploy` typed in a shell, and saved by a pass.
 fn typed() -> Reports {
     let mut pane = reporting();
-    pane.starts();
+    pane.marks("A C P");
     pane.sampled();
     pane
 }
@@ -611,13 +610,14 @@ impl Reports {
     }
 
     /// The marks of a shell: `C` starts a command line, `Ct` tells its text too, `D0` ends it with the code 0, `D` and
-    /// `A` tell no code.
+    /// `A` tell no code. At `P`, `make deploy` starts.
     fn marks(&mut self, marks: &str) {
         for mark in marks.split_whitespace() {
             match mark {
                 "C" => self.starts(),
                 "Ct" => self.report(|line, at| line.start(at, true)),
                 "A" => self.ends(None),
+                "P" => self.app.table.set_started(JOB, self.at),
                 end => self.ends(end.strip_prefix('D').unwrap().parse().ok()),
             }
         }
@@ -734,100 +734,35 @@ fn a_command_that_ended_long_before_an_unanswered_quit_does_not_stay_saved() {
 fn the_marks_of_a_shell_tell_if_its_program_ended_before_a_hangup() {
     let mut wrong = Vec::new();
     for (case, before, after, stays) in [
-        ("one more command", "A C", "D130 A C D0 A", false),
-        ("the next command runs", "A C", "D0 A C", false),
-        ("more commands", "A C D0 A C", "D0 A C D1 A C D143 A", false),
-        ("a signal, then one more command", "A C", "D143 A C D0 A", false),
-        ("zsh draws its prompt again", "A C", "D0 A D A A C D0 A", false),
-        ("zsh hangs up with its program", "A C", "D65665 A", false),
-        ("ssh to a shell", "A C", "A C D0 A C D1 A", true),
-        ("ssh to fish", "A C", "D A A C C D0 D0 D A A", true),
-        ("ssh, seen at its prompt", "A C A C D0 A", "C D0 A", true),
-        ("ssh, seen while a command runs in it", "A C A C", "D0 A", true),
-        (
-            "ssh, seen in a command, then one more",
-            "A C A C D0 A C",
-            "D0 A C D0 A",
-            true,
-        ),
-        (
-            "the user left ssh, then ran one more",
-            "A C",
-            "A C D0 A C D0 A C D0 A",
-            true,
-        ),
-        ("ended after an earlier ssh", "A C A C D0 A C", "D0 A C D0 A", true),
-        ("Ctrl-Z, then fg", "A C", "D148 A C", true),
-        ("Ctrl-Z on macOS, then fg", "A C", "D146 A C", true),
-        ("Ctrl-Z", "A C", "D148 A", false),
-        (
-            "fish, Ctrl-C, then one more",
-            "D A A C C",
-            "D130 D130 D A A C C D0 D0 D A A",
-            false,
-        ),
-        (
-            "fish, the code 0 or Ctrl-Z, then one more",
-            "D A A C C",
-            "D0 D0 D A A C C",
-            true,
-        ),
-        ("fish, the code 0", "D A A C C", "D0 D0 D A A", false),
-        ("fish with no integration, Ctrl-Z, then fg", "A Ct", "D0 A Ct", true),
-        ("fish with no integration, Ctrl-C", "A Ct", "D130 A Ct", false),
-        ("no marks", "", "", true),
-        ("started before the app", "", "D0 A", true),
-        ("started before the app, then one more", "", "D0 A C D0 A", true),
+        ("one more command", "A C P", "D130 A C D0 A", false),
+        ("the next command runs", "A C P", "D0 A C", false),
+        ("more commands", "A C D0 A C P", "D0 A C D1 A C D143 A", false),
+        ("a signal, then one more command", "A C P", "D143 A C D0 A", false),
+        ("zsh draws its prompt again", "A C P", "D0 A D A A C D0 A", false),
+        ("zsh hangs up with its program", "A C P", "D65665 A", false),
+        ("ssh to a shell", "A C P", "A C D0 A C D1 A", true),
+        ("ssh to fish", "A C P", "D A A Ct C D0 D0 D A A", true),
+        ("ssh, seen at its prompt", "A C P A C D0 A", "C D0 A", true),
+        ("ssh, seen while a command runs in it", "A C P A C", "D0 A", true),
+        ("ssh, then one more", "A C P A C D0 A C", "D0 A C D0 A", true),
+        ("ssh, stopped, then fg", "A C P A D148 A C A C", "D0 A", true),
+        ("one more after ssh", "A C P", "A C D0 A C D0 A C D0 A", true),
+        ("an earlier ssh", "A C A C D0 A C P", "D0 A C D0 A", false),
+        ("an earlier ssh with no command", "A C A D0 A C P", "D0 A", false),
+        ("a program in a shell in the shell", "A C A C P", "D0 A C D0 A", false),
+        ("Ctrl-Z, then fg", "A C P", "D148 A C", true),
+        ("Ctrl-Z", "A C P", "D148 A", false),
+        ("seen after fg", "A C P D148 A C", "D0 A C D0 A", false),
+        ("fish, Ctrl-C", "D A A Ct C P", "D130 D130 D A A Ct C", false),
+        ("fish, 0 or Ctrl-Z, then fg", "D A A Ct C P", "D0 D0 D A A Ct C", true),
+        ("fish, the code 0", "D A A Ct C P", "D0 D0 D A A", false),
+        ("fish with no integration, Ctrl-Z, then fg", "A Ct P", "D0 A Ct", true),
+        ("fish with no integration, Ctrl-C", "A Ct P", "D130 A Ct", false),
+        ("no marks", "P", "", true),
+        ("started before the app", "P", "D0 A", true),
+        ("started before the app, then one more", "P", "D0 A C D0 A", true),
     ] {
         let mut pane = reporting();
-        pane.marks(before);
-        pane.sampled();
-        pane.marks(after);
-        if pane.hangs_up(SHUTDOWN_LIMIT) != kept(stays) {
-            wrong.push(case);
-        }
-    }
-    assert!(wrong.is_empty(), "{wrong:?}");
-}
-
-/// A program that drew prompt marks of its own (ssh to a shell, an agent) makes the later command lines doubtful only
-/// until a pass finds a shell in the foreground.
-#[test]
-fn a_shell_in_the_foreground_shows_that_the_user_left_a_program_with_marks() {
-    let mut wrong = Vec::new();
-    for (case, first, passes_at, before, after, stays) in [
-        ("left, then one program", "A C A C D0", SHELL, "C", "D0 A", false),
-        ("left, then one more", "A C A C D0", SHELL, "C", "D0 A C D0 A", false),
-        ("left at its first prompt", "A C A", SHELL, "C", "D0 A", false),
-        ("left, then ssh again", "A C A C D0", SHELL, "C A C", "D0 A", true),
-        (
-            "left at its first prompt, then ssh again",
-            "A C A",
-            SHELL,
-            "C A C",
-            "D0 A",
-            true,
-        ),
-        (
-            "another program in the foreground",
-            "A C A C D0",
-            OTHER,
-            "C",
-            "D0 A",
-            true,
-        ),
-    ] {
-        let mut pane = reporting();
-        pane.app
-            .table
-            .insert(stat(OTHER, SHELL, OTHER, SHELL), Some(&["ssh", "host"]));
-        pane.app.table.set_working_directory(OTHER, "/elsewhere");
-        pane.marks(first);
-        pane.sampled();
-        pane.marks("D0 A");
-        pane.foreground(passes_at);
-        pane.app.pass();
-        assert_eq!(pane.app.saved().foreground_command, None, "{case}");
         pane.marks(before);
         pane.sampled();
         pane.marks(after);
@@ -1001,20 +936,17 @@ fn an_end_during_a_pass_counts() {
 /// A live session answers after the pass listed the command lines. The program that it names can be the one of a line that
 /// started since then, so the end of the line before is not its end.
 #[test]
-fn a_program_that_starts_during_a_pass_in_a_live_pane_has_its_own_end() {
-    for (after, stays) in [("", true), ("D0 A C", false)] {
-        let (app, host, _resources) = live_app();
-        let mut pane = reporting_in(app, true);
-        let _ = pane.app.model().take_pending_foreground(StatusPane::Left);
-        pane.marks("A C");
-        let job = pane.app.core.foreground_sample_job().unwrap();
-        pane.marks("D0 A C");
-        let samples = job.read(&pane.app.table);
-        pane.app.core.record_foreground_samples(samples);
-        assert_eq!(pane.app.saved().foreground_command, kept(true));
-        pane.marks(after);
-        let name = daemon_name(pane.app.model().pane_identity);
-        host.set_record(&name, Some(1), None, None);
-        assert_eq!(pane.quits(SHUTDOWN_LIMIT), kept(stays), "{after}");
-    }
+fn a_program_that_starts_during_a_pass_in_a_live_pane_did_not_end_with_the_line_before() {
+    let (app, host, _resources) = live_app();
+    let mut pane = reporting_in(app, true);
+    let _ = pane.app.model().take_pending_foreground(StatusPane::Left);
+    pane.marks("A C");
+    let job = pane.app.core.foreground_sample_job().unwrap();
+    pane.marks("D0 A C P");
+    let samples = job.read(&pane.app.table);
+    pane.app.core.record_foreground_samples(samples);
+    assert_eq!(pane.app.saved().foreground_command, kept(true));
+    let name = daemon_name(pane.app.model().pane_identity);
+    host.set_record(&name, Some(1), None, None);
+    assert_eq!(pane.quits(SHUTDOWN_LIMIT), kept(true));
 }

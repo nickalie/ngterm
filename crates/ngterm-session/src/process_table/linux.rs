@@ -6,11 +6,12 @@ use std::cell::OnceCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ngterm_host::{ProcessStat, ProcessTable};
 
 use crate::procfs;
+use crate::server::upkeep::time_including_sleep;
 
 /// How many times an empty `cmdline` of a process with an image is read, a [`EXEC_PAUSE`] apart.
 const EXEC_READS: usize = 20;
@@ -98,6 +99,13 @@ impl ProcessTable for ProcTable {
         Self::read_stat(&self.process_file(pid, "stat"))
     }
 
+    /// The `starttime` of the stat line: clock ticks on the clock that counts sleep.
+    fn started(&self, pid: i32) -> Option<Instant> {
+        let ticks = procfs::parse_record(&procfs::read(&self.process_file(pid, "stat")).ok()?)?.started;
+        let started = Duration::from_millis(ticks.checked_mul(1000)? / rustix::param::clock_ticks_per_second());
+        Instant::now().checked_sub(time_including_sleep().checked_sub(started)?)
+    }
+
     fn group(&self, pgrp: i32) -> Vec<ProcessStat> {
         group_in(&self.listing(), pgrp)
     }
@@ -151,6 +159,10 @@ impl ProcessTable for SharedListing<'_> {
 
     fn stat(&self, pid: i32) -> Option<ProcessStat> {
         self.table.stat(pid)
+    }
+
+    fn started(&self, pid: i32) -> Option<Instant> {
+        self.table.started(pid)
     }
 
     fn group(&self, pgrp: i32) -> Vec<ProcessStat> {

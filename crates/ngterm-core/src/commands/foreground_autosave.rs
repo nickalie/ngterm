@@ -154,14 +154,11 @@ fn foreground_group(surface: &dyn Surface) -> Option<i32> {
 
 /// Whether the slot of pane `role` changed. A command that a shutdown can have ended just before stays.
 fn fill_slot(session: &mut Session, role: StatusPane, sample: PaneSample, now: Instant) -> bool {
-    if sample.at_shell
+    if let Reading::Terminal(Some(_)) | Reading::Live(Some(_)) = sample.reading
         && let Some(restore) = session.pane_restore_mut(role)
     {
-        restore.left_program = sample.line.in_program;
-    }
-    if let Reading::Terminal(Some(_)) | Reading::Live(Some(_)) = sample.reading {
-        let live = matches!(sample.reading, Reading::Live(_));
-        session.record_sampled_line(sample.line, live, role);
+        restore.sampled_line = sample.line;
+        restore.sampled_start = sample.started;
     }
     let armed = session
         .pane_restore(role)

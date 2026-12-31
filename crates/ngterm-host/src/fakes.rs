@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle, ThreadId};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{
     ExitHandler, HostError, KillOutcome, LaunchSpec, LaunchedProcess, LiveScreen, LiveSessionRecord, MainLoop,
@@ -808,6 +808,8 @@ pub struct FakeProcessTable {
     foregrounds: std::cell::RefCell<BTreeMap<i32, i32>>,
     /// The working directory each process reports.
     directories: std::cell::RefCell<BTreeMap<i32, String>>,
+    /// When each process started.
+    starts: std::cell::RefCell<BTreeMap<i32, Instant>>,
     /// The image path each process reports.
     executables: std::cell::RefCell<BTreeMap<i32, String>>,
     /// The `PATH` each process reports.
@@ -853,6 +855,11 @@ impl FakeProcessTable {
         self.directories.borrow_mut().insert(pid, directory.to_owned());
     }
 
+    /// Makes process `pid` report `at` as its start.
+    pub fn set_started(&self, pid: i32, at: Instant) {
+        self.starts.borrow_mut().insert(pid, at);
+    }
+
     /// Makes process `pid` report `path` as its image.
     pub fn set_executable_path(&self, pid: i32, path: &str) {
         self.executables.borrow_mut().insert(pid, path.to_owned());
@@ -892,6 +899,10 @@ impl crate::ProcessTable for FakeProcessTable {
             .iter()
             .find(|(stat, _)| stat.pid == pid)
             .map(|(stat, _)| *stat)
+    }
+
+    fn started(&self, pid: i32) -> Option<Instant> {
+        self.starts.borrow().get(&pid).copied()
     }
 
     fn group(&self, pgrp: i32) -> Vec<crate::ProcessStat> {
@@ -945,6 +956,10 @@ impl crate::ProcessTable for FakeSharedListing<'_> {
 
     fn stat(&self, pid: i32) -> Option<crate::ProcessStat> {
         self.table.stat(pid)
+    }
+
+    fn started(&self, pid: i32) -> Option<Instant> {
+        self.table.started(pid)
     }
 
     fn group(&self, pgrp: i32) -> Vec<crate::ProcessStat> {
@@ -1436,6 +1451,7 @@ mod tests {
         table.insert(stat(12, 11), None);
         table.set_terminal_foreground(10, 11);
         table.set_working_directory(11, "/work");
+        table.set_started(11, Instant::now());
         table.set_executable_path(11, "/usr/bin/vim");
         table.set_search_path(11, "/usr/bin");
         table
@@ -1464,6 +1480,7 @@ mod tests {
         assert_eq!(view.argv(12), None);
         assert_eq!(view.stat(12).map(|stat| stat.pgrp), Some(11));
         assert_eq!(view.working_directory(11).as_deref(), Some("/work"));
+        assert!(view.started(11).is_some() && view.started(12).is_none());
         assert_eq!(view.executable_path(11).as_deref(), Some("/usr/bin/vim"));
         assert_eq!(view.search_path(11).as_deref(), Some("/usr/bin"));
         assert_eq!(listings.get(), 0, "no read so far needs a listing");

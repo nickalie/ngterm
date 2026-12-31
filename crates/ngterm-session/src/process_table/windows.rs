@@ -17,6 +17,7 @@ use std::ffi::c_void;
 use std::mem::{MaybeUninit, size_of};
 use std::os::windows::io::{AsRawHandle as _, OwnedHandle};
 use std::ptr::null_mut;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use ngterm_core::command_restore::command_wrapper_argv;
 use ngterm_host::{ProcessStat, ProcessTable};
@@ -38,6 +39,9 @@ use super::{ConsoleMember, console_foreground};
 use crate::job;
 use crate::job::ProcessEntry;
 use crate::job::windows::{creation_time, open};
+
+/// The 134774 days from 1601, where a `FILETIME` starts, to 1970.
+const EPOCH_AS_FILETIME: Duration = Duration::from_hours(134_774 * 24);
 
 /// The live Windows process table.
 #[derive(Debug, Clone, Copy, Default)]
@@ -77,6 +81,12 @@ impl ProcessTable for ProcTable {
             pgrp: pid,
             session,
         })
+    }
+
+    fn started(&self, pid: i32) -> Option<Instant> {
+        let created = creation_time(&open(u32::try_from(pid).ok()?, PROCESS_QUERY_LIMITED_INFORMATION)?)?;
+        let since_epoch = Duration::from_micros(created / 10).checked_sub(EPOCH_AS_FILETIME)?;
+        Instant::now().checked_sub((UNIX_EPOCH + since_epoch).elapsed().ok()?)
     }
 
     /// The process that stands in for group `pgrp` and its live descendants, while it runs: a shell without job
@@ -168,6 +178,10 @@ impl ProcessTable for SharedListing {
 
     fn stat(&self, pid: i32) -> Option<ProcessStat> {
         ProcTable.stat(pid)
+    }
+
+    fn started(&self, pid: i32) -> Option<Instant> {
+        ProcTable.started(pid)
     }
 
     fn group(&self, pgrp: i32) -> Vec<ProcessStat> {
