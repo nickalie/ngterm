@@ -732,7 +732,7 @@ fn a_step_that_refuses_a_read_has_no_mail_to_put_back() {
     assert!(live.core().take_taken_mail().is_none(), "a refusal after a wait");
 }
 
-/// A hook that reads mail stops after 5 s. Mail that a later answer removed would be lost.
+/// A hook that reads mail stops after 5 s, so a later answer finds no client.
 #[test]
 fn a_read_of_mail_that_waits_too_long_fails_and_leaves_the_mail() {
     let mut live = live();
