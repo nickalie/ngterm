@@ -25,7 +25,7 @@ use crate::terminal::paste;
 
 /// The refusal while the page waits for nothing, or an earlier drop or paste still copies.
 pub(super) const NOT_READY: &str = "the page isn't ready to receive files";
-const CLOSED: &str = "page closed";
+pub(super) const CLOSED: &str = "page closed";
 const NO_ORIGIN: &str = "the origin cannot be reached for this paste";
 
 /// How the files came; a drop names its point in the page, in CSS pixels from the top left.
