@@ -1922,6 +1922,48 @@ fn a_press_of_assistive_technology_behind_a_popover_only_closes_it(cx: &mut Test
     }
 }
 
+/// A menu does not hear the press, and an open one keeps the keyboard from the terminal after the popover closes.
+#[gpui_kit::test]
+fn a_popover_opened_by_assistive_technology_closes_an_open_menu(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    for (menu, row) in [
+        ("app menu", "app-menu-item-settings"),
+        ("submenu", "app-menu-item-settings"),
+        ("row menu", "row:var"),
+    ] {
+        if menu == "row menu" {
+            s.open_var_row_menu();
+        } else {
+            press_id(s.cx, "app-menu-button");
+            s.settle();
+            assert!(s.menu_open() && s.cx.debug_bounds(row).is_some(), "{menu} is open");
+        }
+        if menu == "submenu" {
+            s.cx.simulate_keystrokes("down right");
+            s.settle();
+        }
+        press_id(s.cx, "recent-sessions-button");
+        s.settle();
+        let sidebar = s.view.read_with(s.cx, |view, _| view.sidebar().clone());
+        assert!(
+            !s.menu_open() && !sidebar.read_with(s.cx, |sidebar, _| sidebar.menu_open()),
+            "{menu} is closed"
+        );
+        assert!(
+            s.view.read_with(s.cx, |view, _| view.has_layer(Layer::Popover)),
+            "{menu}"
+        );
+        s.cx.simulate_keystrokes("escape");
+        s.settle();
+        assert!(
+            !s.view.read_with(s.cx, |view, _| view.has_layer(Layer::Popover)),
+            "{menu}"
+        );
+        assert!(s.terminal_focused(), "{menu}: the terminal has the keyboard back");
+    }
+}
+
 #[gpui_kit::test]
 fn a_click_outside_the_settings_popup_closes_it_and_one_inside_does_not(cx: &mut TestAppContext) {
     let mut s = shell(cx);

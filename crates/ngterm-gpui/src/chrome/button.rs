@@ -395,6 +395,26 @@ fn menu_button(button: Stateful<Div>, open: bool, press: Option<FocusHandle>, re
         })
 }
 
+/// The key context of the library's popup menus.
+const MENU_CONTEXT: &str = "PopupMenu";
+
+/// Whether an open menu holds the keyboard of `window`.
+#[must_use]
+pub fn menu_has_keyboard(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(MENU_CONTEXT))
+}
+
+/// Closes the menu that holds the keyboard of `window`, with the menus it is a submenu of. The keyboard stays where the
+/// caller moves it next.
+pub fn close_menu(window: &mut Window, cx: &mut App) {
+    if menu_has_keyboard(window) {
+        window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
+    }
+}
+
 /// What the menu buttons of one window know of the keyboard: where it was before a press gave it to a trigger out of
 /// the Tab order, and the triggers whose menus are open. A trigger that stops rendering drops its focus, which closes
 /// its entry.
