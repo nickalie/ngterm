@@ -2,6 +2,7 @@
 
 use std::fs::{self, Permissions};
 use std::io;
+use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -44,6 +45,19 @@ pub(super) fn connect_unchecked(socket: &Path) -> io::Result<Connection> {
     UnixStream::connect(socket)
 }
 
+/// `POLLOUT` is asked for macOS alone: it reports a hangup only for an event that was asked for, and its `POLLIN` takes the
+/// end of the client's writes for one.
+pub(super) fn peer_gone(connection: &Connection) -> bool {
+    let mut probe = libc::pollfd {
+        fd: connection.as_raw_fd(),
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: `probe` is one live `pollfd`, and its descriptor is the connection's, borrowed for the call.
+    let ready = unsafe { libc::poll(&raw mut probe, 1, 0) };
+    ready > 0 && probe.revents & libc::POLLHUP != 0
+}
+
 pub(super) fn pair() -> io::Result<(Connection, Connection)> {
     UnixStream::pair()
 }
@@ -60,7 +74,6 @@ pub(super) fn remove(socket: &Path) {
 /// (`SO_NOSIGPIPE`, upstream's guard); Linux has no such option and relies on `MSG_NOSIGNAL` (the stream's `send_all`).
 #[cfg(target_vendor = "apple")]
 pub(crate) fn no_sigpipe(socket: &Connection) -> io::Result<()> {
-    use std::os::fd::AsRawFd as _;
     let on: libc::c_int = 1;
     let len = libc::socklen_t::try_from(size_of::<libc::c_int>()).map_err(io::Error::other)?;
     // SAFETY: the descriptor is the socket's, borrowed for the call; `on` is a live `c_int` of the length passed.

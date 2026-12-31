@@ -9,14 +9,14 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::io::{self, ErrorKind, Read};
 use std::net::Shutdown;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use ngterm_core::ControlError;
 use ngterm_proto::Response;
 
-use crate::endpoint::Connection;
+use crate::endpoint::{self, Connection};
 
 /// Takes over a connection after its `ok` response was written.
 pub trait StreamOwner: Send {
@@ -35,15 +35,56 @@ pub trait StreamOwner: Send {
 pub struct Reply {
     pub response: Response,
     pub stream: Option<Box<dyn StreamOwner>>,
-    deferred: Option<mpsc::Receiver<Reply>>,
+    deferred: Option<(mpsc::Receiver<Reply>, Client)>,
+    pub(crate) undelivered: Option<Undelivered>,
+}
+
+/// Runs its step when it is dropped, unless the reply was written ([`Undelivered::written`]).
+pub(crate) struct Undelivered(Option<Box<dyn FnOnce() + Send>>);
+
+impl Undelivered {
+    pub(crate) fn written(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Undelivered {
+    fn drop(&mut self) {
+        if let Some(step) = self.0.take() {
+            step();
+        }
+    }
+}
+
+/// The connection that a reply answers, for the main loop's question if it is still there. Its own thread holds the
+/// connection, so one that is closed here is gone too.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Client(Arc<OnceLock<Weak<Connection>>>);
+
+impl Client {
+    pub(crate) fn of(connection: &Arc<Connection>) -> Self {
+        Self(Arc::new(OnceLock::from(Arc::downgrade(connection))))
+    }
+
+    /// False for a reply that no connection waits for yet.
+    pub(crate) fn is_gone(&self) -> bool {
+        let connection = self.0.get().map(Weak::upgrade);
+        connection.is_some_and(|open| open.is_none_or(|open| endpoint::peer_gone(&open)))
+    }
 }
 
 /// The far end of a [`Reply::deferred`]: sends the connection its answer once the main loop has one (a command that
 /// waits for a terminal to come up or for libghostty to report back). Dropping it unsent answers "shutting down".
 #[derive(Debug)]
-pub struct ReplySender(mpsc::SyncSender<Reply>);
+pub struct ReplySender(mpsc::SyncSender<Reply>, Client);
 
 impl ReplySender {
+    /// Whether the client closed its connection, so that no answer reaches it.
+    #[must_use]
+    pub fn is_gone(&self) -> bool {
+        self.1.is_gone()
+    }
+
     /// Answers the waiting connection; a connection gone since drops the reply.
     pub fn send(self, reply: impl Into<Reply>) {
         if self.0.send(reply.into()).is_err() {
@@ -58,19 +99,32 @@ impl Reply {
     #[must_use]
     pub fn deferred() -> (Self, ReplySender) {
         let (sender, receiver) = mpsc::sync_channel(1);
-        let reply = Self {
-            response: Response::from(ControlError::ShuttingDown),
-            stream: None,
-            deferred: Some(receiver),
-        };
-        (reply, ReplySender(sender))
+        let client = Client::default();
+        let mut reply = Self::from(ControlError::ShuttingDown);
+        reply.deferred = Some((receiver, client.clone()));
+        (reply, ReplySender(sender, client))
+    }
+
+    /// Tells the sender of a deferred reply which `client` waits for it.
+    pub(crate) fn wait_for(&self, client: &Client) {
+        if let (Some((_, waiting)), Some(connection)) = (&self.deferred, client.0.get()) {
+            let _ = waiting.0.set(Weak::clone(connection));
+        }
+    }
+
+    /// Runs `step` on some thread if this reply is not written in full: its client closed the connection or took too long.
+    #[must_use]
+    pub fn on_undelivered(mut self, step: impl FnOnce() + Send + 'static) -> Self {
+        self.undelivered = Some(Undelivered(Some(Box::new(step))));
+        self
     }
 
     /// Waits out a deferred reply, a deferred one answered with another included; a ready one returns at once.
     #[must_use]
     pub fn settled(mut self) -> Self {
-        while let Some(receiver) = self.deferred.take() {
+        while let Some((receiver, client)) = self.deferred.take() {
             self = receiver.recv().unwrap_or_else(|_| ControlError::ShuttingDown.into());
+            self.wait_for(&client);
         }
         self
     }
@@ -79,9 +133,8 @@ impl Reply {
     #[must_use]
     pub fn streaming(response: Response, owner: Box<dyn StreamOwner>) -> Self {
         Self {
-            response,
             stream: Some(owner),
-            deferred: None,
+            ..Self::from(response)
         }
     }
 }
@@ -92,6 +145,7 @@ impl From<Response> for Reply {
             response,
             stream: None,
             deferred: None,
+            undelivered: None,
         }
     }
 }
@@ -106,6 +160,7 @@ impl fmt::Debug for Reply {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Reply")
             .field("response", &self.response)
+            .field("undelivered", &self.undelivered.is_some())
             .field("streams", &self.stream.is_some())
             .field("deferred", &self.deferred.is_some())
             .finish()
