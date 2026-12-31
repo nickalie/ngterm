@@ -149,6 +149,9 @@ class PageScreenshotTest(
     fun wantsFiles() = over("files", OpenPage(guide.copy(wantsFiles = true), Drawn()))
 
     @Test
+    fun downloadRefused() = over("download", OpenPage(guide, Drawn(), downloadRefused = true))
+
+    @Test
     fun loading() = over("loading", OpenPage(guide.copy(load = PageLoad.Loading, contentShown = false), Drawn()))
 
     @Test
