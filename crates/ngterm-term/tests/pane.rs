@@ -421,6 +421,39 @@ fn writing_to_a_held_pane_whose_child_is_gone_reports_closed() {
     assert_eq!(fixture.pane.write(b"x"), Err(PaneError::Closed));
 }
 
+/// The held input, the form feed of a clear, the terminal's answers and its color scheme report. macOS revokes the
+/// terminal when its session leader ends, so no job has it there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_job_that_an_ended_program_left_reads_nothing_that_its_pane_sends() {
+    let fixture = holding(
+        r#"stty raw -echo min 0 time 5
+        exec 3<&0
+        trap '' HUP
+        (
+            while [ ! -e "$DIR/ask" ]; do sleep 0.02; done
+            printf '\033[?2031h\033[?2004h\033[c\033]133;A\007asked'
+            while [ ! -e "$DIR/read" ]; do sleep 0.02; done
+            cat <&3 > "$DIR/got"
+            : > "$DIR/done"
+        ) &"#,
+        Duration::from_secs(60),
+    )
+    .unwrap();
+    fixture.pane.write(b"early").unwrap();
+    wait_events(&fixture.pane, exited);
+    std::fs::write(fixture.path("ask"), "").unwrap();
+    wait_text(&fixture.pane, "asked");
+    assert!(fixture.pane.clear_screen());
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        fixture.pane.set_color_scheme(scheme);
+    }
+    std::fs::write(fixture.path("read"), "").unwrap();
+    wait_file(&fixture.path("done"), 0);
+    let got = std::fs::read(fixture.path("got")).unwrap();
+    assert_eq!(got, b"", "{}", String::from_utf8_lossy(&got));
+}
+
 #[test]
 fn a_program_that_cannot_start_is_a_spawn_error() {
     let dir = tempfile::tempdir().unwrap();

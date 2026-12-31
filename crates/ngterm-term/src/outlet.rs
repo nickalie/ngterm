@@ -1,5 +1,5 @@
-//! Where the terminal's replies to the program leave the pane: the PTY actor's outbox, a live pane's session, or a
-//! stream pane's outbound queue ([`crate::stream`]).
+//! Where the terminal's replies and the pane's input for the program leave the pane: the PTY actor's outbox, a live
+//! pane's session, or a stream pane's outbound queue ([`crate::stream`]).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -14,10 +14,27 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Where the terminal's replies to the program go: the PTY actor's outbox, in the order they are made (never
-/// refused; the actor drops them past its hard cap, `ngterm_pty::REPLY_CAP`). Replies made before the actor runs
-/// (a terminal driven without a PTY) wait here, and none are taken once the pane closed it. A live pane's terminal
-/// answers the program nothing but Kitty graphics commands, the server answering the rest
+/// A piece of input for the program.
+#[derive(Clone, Copy)]
+enum Input<'a> {
+    Bytes(&'a [u8]),
+    /// A frame of text, which a console host can take as key presses.
+    Characters(&'a str),
+}
+
+impl<'a> Input<'a> {
+    fn bytes(self) -> &'a [u8] {
+        match self {
+            Self::Bytes(bytes) => bytes,
+            Self::Characters(text) => text.as_bytes(),
+        }
+    }
+}
+
+/// Where the terminal's replies and the pane's input for the program go: the PTY actor's outbox, in the order they are
+/// made (a reply is never refused; the actor drops it past its hard cap, `ngterm_pty::REPLY_CAP`). Replies made before
+/// the actor runs (a terminal driven without a PTY) wait here. Nothing is taken once the program ended or the pane
+/// went. A live pane's terminal answers the program nothing but Kitty graphics commands, the server answering the rest
 /// (`crate::session_io`): those answers are kept for the server's next barrier. A stream pane's replies join its
 /// outbound queue, in order with the program's input.
 ///
@@ -71,17 +88,29 @@ impl ReplyOutlet {
         }
     }
 
-    /// Queue a bridge envelope as input, allowing a whole envelope on an empty queue and reporting refusal.
+    /// Queue input for the program: an empty queue takes a piece of any size, and a refusal is reported.
     pub(crate) fn input(&self, data: &[u8]) -> Result<(), crate::PaneError> {
+        self.take(Input::Bytes(data))
+    }
+
+    /// [`ReplyOutlet::input`] for a bridge envelope. A console host can take a frame of text as key presses, but no other
+    /// input: a control character in it is a key of its own.
+    pub(crate) fn envelope(&self, data: &[u8]) -> Result<(), crate::PaneError> {
+        let text = std::str::from_utf8(data).ok();
+        let frame = text.filter(|_| crate::bridge::framing::is_text(data));
+        self.take(frame.map_or(Input::Bytes(data), Input::Characters))
+    }
+
+    fn take(&self, input: Input<'_>) -> Result<(), crate::PaneError> {
         let state = lock(&self.state);
         match &*state {
             #[cfg(feature = "local")]
             Outlet::Actor(actor) => {
                 let actor = actor.clone();
                 drop(state);
-                let written = match std::str::from_utf8(data) {
-                    Ok(text) if crate::bridge::framing::is_text(data) => actor.write_characters(text),
-                    _ => actor.write_input(data),
+                let written = match input {
+                    Input::Characters(text) => actor.write_characters(text),
+                    Input::Bytes(data) => actor.write_input(data),
                 };
                 written.map_err(crate::PaneError::from)
             }
@@ -89,9 +118,9 @@ impl ReplyOutlet {
             Outlet::Live(_, live) => {
                 let live = Arc::clone(live);
                 drop(state);
-                live.input(data)
+                live.input(input.bytes())
             }
-            Outlet::Stream(outbound) => outbound.input(data),
+            Outlet::Stream(outbound) => outbound.input(input.bytes()),
             Outlet::Buffered(_, _) | Outlet::Closed => Err(crate::PaneError::Closed),
         }
     }
@@ -163,7 +192,7 @@ impl ReplyOutlet {
         }
     }
 
-    /// Take no more replies, and let go of the actor.
+    /// Take no more replies and no more input, and let go of the actor.
     pub(crate) fn close(&self) {
         *lock(&self.state) = Outlet::Closed;
     }
