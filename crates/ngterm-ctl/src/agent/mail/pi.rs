@@ -7,8 +7,9 @@
 //! message that Pi refuses, or loses when it stops or changes its session, stays in the mailbox for the next delivery.
 //! `--except` names the messages that the session of Pi has and no model answered: the waiter leaves them out.
 //!
-//! A waiter stops with no output when a newer waiter claims the pane, when the pane or the app is gone, and when the
-//! process that `--agent-pid` names ends (Pi on each system: on Windows a PowerShell adapter is between the two).
+//! A waiter stops with no output when a newer waiter claims the pane, when the pane or the app is gone, when the other
+//! end of its output is closed, and when the process that `--agent-pid` names ends (Pi on each system: on Windows a
+//! PowerShell adapter is between the two).
 
 use std::path::Path;
 use std::time::Duration;
@@ -21,6 +22,7 @@ use serde_json::json;
 use super::{Claim, LiveWaiting, Mail, READ_DEADLINE, parent_pid, poll_mail, render};
 use crate::Failure;
 use crate::client::{self, Reply};
+use crate::outlet::Outlet;
 
 /// The agent name of Pi on the command line.
 pub(super) const NAME: &str = "pi";
@@ -60,6 +62,7 @@ fn wait(socket: &Path, identity: &str, agent: Option<u32>, except: &[String]) ->
         claim: claim.as_ref(),
         parent: parent_pid(),
         agent,
+        outlet: Outlet::Stdout,
     };
     let mail = poll_mail(&mut waiting, FIRST_READ_DELAY, peeked);
     if let Some(claim) = &claim {
