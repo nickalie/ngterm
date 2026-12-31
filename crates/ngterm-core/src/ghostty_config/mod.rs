@@ -21,7 +21,7 @@
 //! goldens, which hold every other case above at the counts libghostty gave for it; no libghostty is linked to
 //! compare against since the GTK build went):
 //! - count: keys whose type has a `parseCLI` ngterm does not port ([`validate::Kind::Opaque`]: `font-style*`,
-//!   `font-variation*`, `font-codepoint-map`, `clipboard-codepoint-map`, `adjust-*`, `command`, `initial-command`,
+//!   `font-variation*`, `font-codepoint-map`, `adjust-*`, `command`, `initial-command`,
 //!   `working-directory`, `quick-terminal-size`, `background-blur`, `mouse-scroll-multiplier`,
 //!   `macos-icon-screen-color`, `command-palette-entry`, `key-remap`) take any value: a malformed one counts 0 here,
 //!   1 in libghostty (a bare key still counts when the type needs a value). `keybind` is ported ([`binds`]) and
@@ -59,7 +59,7 @@ pub use model::{
     RightClickAction, Scrollback, Selection, ShellIntegrationFeatures, WindowPadding,
 };
 pub use parse::{Diagnostic, Loader, Location, Setting, Step, lines};
-pub use validate::{ConfigPath, KeySpec, Padding, TerminalColor, ThemeName};
+pub use validate::{CodepointMapping, CodepointReplacement, ConfigPath, KeySpec, Padding, TerminalColor, ThemeName};
 
 use crate::paths::{self, Env};
 use crate::persist::SettingsStore;

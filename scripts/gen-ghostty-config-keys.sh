@@ -65,6 +65,8 @@ PORTED = {
     "Keybinds": "Keybind",
     # validate.rs's decode_codepoints: SelectionWordChars.parseCLI's codepointIterator
     "SelectionWordChars": "SelectionWordChars",
+    # validate.rs's parse_codepoint_map: RepeatableClipboardCodepointMap.parseCLI and its UnicodeRangeParser
+    "RepeatableClipboardCodepointMap": "ClipboardCodepointMap",
     # validate.rs: RepeatableStringMap.parseCLI's `=` and ReadableIO.parseCLI's string.parse (decode_zig_string)
     "RepeatableStringMap": "StringMap",
     "RepeatableReadableIO": "ReadableIo",
@@ -73,7 +75,7 @@ PORTED = {
 # residual differences ghostty_config/mod.rs lists. Any other unported parseCLI type stops the script.
 OPAQUE = {
     "Modifier", "Command", "RemapSet", "RepeatableFontVariation",
-    "RepeatableCodepointMap", "RepeatableClipboardCodepointMap", "FontStyle", "RepeatableLink", "RepeatableCommand",
+    "RepeatableCodepointMap", "FontStyle", "RepeatableLink", "RepeatableCommand",
     "QuickTerminalSize", "BackgroundBlur", "MouseScrollMultiplier", "WorkingDirectory",
     "ColorList",
 }

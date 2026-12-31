@@ -517,7 +517,6 @@ fn residual_differences_accept_any_value_of_an_opaque_key() {
     let mut expected: Vec<&str> = adjust.iter().map(String::as_str).collect();
     expected.extend([
         "background-blur",
-        "clipboard-codepoint-map",
         "command",
         "command-palette-entry",
         "font-codepoint-map",
@@ -859,11 +858,90 @@ fn scrollback_clipboard_and_mouse_keys() {
     assert!(!config.clipboard.trim_trailing_spaces);
     assert!(!config.clipboard.paste_protection);
     assert!(!config.clipboard.paste_bracketed_safe);
-    assert_eq!(config.clipboard.codepoint_map, ["U+2500=-"]);
+    assert_eq!(config.clipboard.codepoint_map, [mapping(0x2500, 0x2500, text("-"))]);
     assert!(config.mouse.hide_while_typing);
     assert_eq!(config.mouse.shift_capture, MouseShiftCapture::Always);
     assert!(!config.mouse.reporting);
     assert_eq!(config.mouse.scroll_multiplier.as_deref(), Some("2"));
+}
+
+fn mapping(first: u32, last: u32, replacement: CodepointReplacement) -> CodepointMapping {
+    CodepointMapping {
+        first,
+        last,
+        replacement,
+    }
+}
+
+fn text(text: &str) -> CodepointReplacement {
+    CodepointReplacement::Text(text.to_owned())
+}
+
+#[test]
+fn a_clipboard_codepoint_map_takes_ghosttys_ranges_and_replacements() {
+    use CodepointReplacement::Codepoint;
+    for (value, expected) in [
+        ("U+2500=U+002D", vec![mapping(0x2500, 0x2500, Codepoint(0x2d))]),
+        ("U+03A3 = SUM ", vec![mapping(0x3a3, 0x3a3, text("SUM"))]),
+        ("U+2500-U+2503=|", vec![mapping(0x2500, 0x2503, text("|"))]),
+        ("U+3D==", vec![mapping(0x3d, 0x3d, text("="))]),
+        ("U+200b=", vec![mapping(0x200b, 0x200b, text(""))]),
+        ("U+2500=u+2d", vec![mapping(0x2500, 0x2500, text("u+2d"))]),
+        (
+            "U+0006 - U+0009, U+ABCD,U+1-U+2,=x",
+            vec![
+                mapping(6, 9, text("x")),
+                mapping(0xabcd, 0xabcd, text("x")),
+                mapping(1, 2, text("x")),
+            ],
+        ),
+        ("=x", vec![]),
+    ] {
+        let line = format!("clipboard-codepoint-map = {value}\n");
+        assert_eq!(count(&line), 0, "{value}");
+        assert_eq!(load(&line).config.clipboard.codepoint_map, expected, "{value}");
+    }
+}
+
+#[test]
+fn a_malformed_clipboard_codepoint_map_counts_once_and_keeps_the_ranges_before_the_fault() {
+    for value in [
+        "U+2500",
+        "2500=x",
+        "U+=x",
+        "U+2500=U+",
+        "U+2500=U+xyz",
+        "U+2500=U+200000",
+        "U+200000=x",
+        "U+5-U+1=x",
+        "U+1-=x",
+        "U+1,=x",
+        "U+1 U+2=x",
+        "U+1-U+2 U+3=x",
+    ] {
+        let line = format!("clipboard-codepoint-map = {value}\n");
+        assert_eq!(count(&line), 1, "{value}");
+        assert_eq!(load(&line).config.clipboard.codepoint_map, [], "{value}");
+    }
+    assert_eq!(count("clipboard-codepoint-map\n"), 1, "a bare key");
+    let partly = "clipboard-codepoint-map = U+1,U+2-U+3,bad=x\n";
+    assert_eq!(count(partly), 1);
+    assert_eq!(
+        load(partly).config.clipboard.codepoint_map,
+        [mapping(1, 1, text("x")), mapping(2, 3, text("x"))]
+    );
+}
+
+#[test]
+fn clipboard_codepoint_maps_collect_in_order_until_an_empty_value() {
+    let lines = "clipboard-codepoint-map = U+1=a\nclipboard-codepoint-map = U+1=b\n";
+    assert_eq!(
+        load(lines).config.clipboard.codepoint_map,
+        [mapping(1, 1, text("a")), mapping(1, 1, text("b"))]
+    );
+    let reset = format!("{lines}clipboard-codepoint-map =\nclipboard-codepoint-map = U+2=c\n");
+    assert_eq!(count(&reset), 0);
+    assert_eq!(load(&reset).config.clipboard.codepoint_map, [mapping(2, 2, text("c"))]);
 }
 
 #[test]
