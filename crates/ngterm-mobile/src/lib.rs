@@ -25,7 +25,7 @@
 //! holds for its phones), [`presentation`] (attached sessions' presentation streams and what they
 //! show), [`pane`] (shown panes: their attach, terminal, leadership, ends and clipboard reads), [`reconnect`] (keeping
 //! machines connected: lost connections, network changes, suspend and resume), [`rows`] (the packed row buffer a pane
-//! is drawn from), [`applog`] (the diagnostic log the core and the apps write, and the apps show and export), [`release`] (verifying a GitHub release's checksums for the Android app's self-update), [`chat`] (the agent chat view: what each pane runs, the chat channels of the panes shown as a chat,
+//! is drawn from), [`images`] (which images a frame draws and their pixels), [`applog`] (the diagnostic log the core and the apps write, and the apps show and export), [`release`] (verifying a GitHub release's checksums for the Android app's self-update), [`chat`] (the agent chat view: what each pane runs, the chat channels of the panes shown as a chat,
 //! their older pages and the agents' slash-command catalogs; the screen matchers and the actions that take the lead and
 //! answer the agent in its pane, [`chat::input`]).
 //!
@@ -55,6 +55,7 @@ pub mod api;
 pub mod applog;
 pub mod catalog;
 pub mod chat;
+pub mod images;
 pub mod keys;
 pub mod pairing;
 pub mod pane;
@@ -79,6 +80,7 @@ pub use chat::{
     AgentCommand, AgentCommandKind, ChatApproval, ChatBody, ChatEvent, ChatNoticeKind, ChatQuestion, ChatQuestionItem,
     ChatQuestionOption, ChatState, ChatTool, ChatToolKind, ChatToolStatus, ChatUsage, UploadCancel, filter_commands,
 };
+pub use images::PaneImage;
 pub use keys::{ExportProtection, KeyError, KeyPair};
 pub use pairing::{PairingOffer, PairingOutcome, PairingRequest, PairingStep, read_pairing_code};
 pub use pane::{

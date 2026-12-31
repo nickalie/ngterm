@@ -18,7 +18,9 @@ use uuid::Uuid;
 
 use crate::api::{EventSink, Machine, MachineState, MobileCore, MobileEvent, Pane, PaneInputError, PaneSize};
 use crate::chat::input::InputTiming;
+use crate::images::PaneImage;
 use crate::pane::{ClipboardReply, PaneEnd, PaneNotice, PaneRef, PaneRole};
+use crate::rows::{FRAME_IMAGES, FRAME_STALE};
 use crate::transport::fake::{FakeTransport, Opened, Script};
 use crate::transport::russh::CONNECTION_LOST;
 use crate::transport::{ChannelEnd, ChannelInput, ChannelPeer};
@@ -806,6 +808,68 @@ fn the_bell_reaches_the_app_for_its_pane() {
 
     send(&opened.peer, b"\x07");
     fixture.next(|event| matches!(event, MobileEvent::Bell { pane } if pane == reference()).then_some(()));
+}
+
+/// The answer the attach client's probe gets, and the key of the one image that comes after it, if a frame has it.
+fn asked_for_images(fixture: &mut Fixture, pane: &Pane) -> (String, Option<(u32, u64)>) {
+    const SECTION: usize = 16 + 20 + 45;
+    const FLAGS: usize = 6;
+    let mut opened = fixture.attach();
+    send(
+        &opened.peer,
+        b"\x1b_Gi=7,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b_Ga=T,q=2,f=32,i=1,s=1,v=1;/wAA/w==\x1b\\\x1b[c",
+    );
+    let (answer, _) = inputs_until(&mut opened.peer, |bytes, _| bytes.ends_with(b"c"));
+    let deadline = Instant::now() + WAIT;
+    let frame = loop {
+        let frame = pane.frame(0).unwrap();
+        if u16::from(frame[FLAGS]) & FRAME_STALE == 0 {
+            break frame;
+        }
+        assert!(Instant::now() < deadline, "the terminal stayed busy");
+        thread::sleep(Duration::from_millis(5));
+    };
+    let key = (u16::from(frame[FLAGS]) & FRAME_IMAGES != 0).then(|| {
+        let at = frame.len() - SECTION + 12;
+        (
+            u32::from_le_bytes(frame[at..at + 4].try_into().unwrap()),
+            u64::from_le_bytes(frame[at + 4..at + 12].try_into().unwrap()),
+        )
+    });
+    (String::from_utf8_lossy(&answer).into_owned(), key)
+}
+
+#[test]
+fn a_pane_takes_images_only_for_an_app_that_draws_them() {
+    let mut fixture = Fixture::connected();
+    let pane = fixture.show();
+    let (answer, key) = asked_for_images(&mut fixture, &pane);
+    assert!(!answer.contains("_G"), "a program learns of no support: {answer:?}");
+    assert_eq!(key, None);
+
+    let mut fixture = Fixture::connected();
+    fixture.core.show_images(true).unwrap();
+    let pane = fixture.show();
+    let (answer, key) = asked_for_images(&mut fixture, &pane);
+    assert!(answer.contains("_Gi=7;OK"), "{answer:?}");
+    let (id, generation) = key.expect("the frame lists the image");
+    let red = PaneImage {
+        width: 1,
+        height: 1,
+        pixels: vec![255, 0, 0, 255],
+    };
+    assert_eq!((id, pane.image(id, generation)), (1, Some(red)));
+    assert_eq!(pane.image(id, generation + 1), None, "no such key");
+    fixture
+        .core
+        .hide_pane(MACHINE.to_owned(), SESSION.to_owned(), PANE.to_owned())
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while pane.frame(0).is_ok() {
+        assert!(Instant::now() < deadline, "never hidden");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(pane.image(id, generation), None, "a hidden pane holds none");
 }
 
 #[test]

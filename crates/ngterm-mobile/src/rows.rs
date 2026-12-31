@@ -34,7 +34,8 @@
 //! | 38 | `u16` | the number of row records that follow |
 //!
 //! Frame flags: [`FRAME_FULL`] 1, every row of the grid follows (draw from scratch); [`FRAME_STALE`] 2, the terminal
-//! was busy and this is the frame made last (ask again soon). Cursor flags: [`CURSOR_IN_VIEW`] 1, the position is on
+//! was busy and this is the frame made last (ask again soon); [`FRAME_IMAGES`] 4, the images follow the selection.
+//! Cursor flags: [`CURSOR_IN_VIEW`] 1, the position is on
 //! screen (when clear it is 0, 0 and no cursor is drawn); [`CURSOR_VISIBLE`] 2; [`CURSOR_BLINKING`] 4;
 //! [`CURSOR_PASSWORD`] 8, at a password prompt; [`CURSOR_WIDE_TAIL`] 16, on a wide character's second column.
 //!
@@ -70,13 +71,30 @@
 //! **Selection**, after the rows: `u16` the number of selected rows, then for each `u16` row, `u16` first column and
 //! `u16` last column (inclusive). It lists every row the selection crosses, changed or not.
 //!
+//! **Images**, after the selection, only with [`FRAME_IMAGES`]: all the images and placements of this frame, in place
+//! of those the reader holds. Without the flag nothing changed in them, except in a [`FRAME_FULL`] frame, which then
+//! has none. An app gets them once it calls [`crate::MobileCore::show_images`].
+//!
+//! - `u32` width and `u32` height of a cell in the pixels that the placements are in. A view that draws cells of
+//!   another size scales each placement by the quotient.
+//! - `u32` the number of images, then for each `u32` id, `u64` generation, `u32` width and `u32` height in pixels. Id
+//!   and generation are the key of the pixels ([`crate::api::Pane::image`]). A key that is not listed can go; a key
+//!   can be listed with no placement (its image scrolled off the screen).
+//! - `u32` the number of placements, then for each, bottom to top as they are drawn: `u32` the index of its image in
+//!   that list; `u8` layer (0 below the cell backgrounds, 1 below the text, 2 above it); `i32` column and `i32` row of
+//!   its first cell (negative when that is off the screen); `u32` x and `u32` y offset from there, `u32` width and
+//!   `u32` height, in those cell pixels; `u32` x, `u32` y, `u32` width and `u32` height of the part of the image that
+//!   fills it, in the listed size of the image.
+//!
+//! A cell of a Unicode placeholder is a blank cell: the placements already hold what it shows.
+//!
 //! # Changed rows
 //!
 //! A row is sent when it changed after the frame `since` names (`ngterm-term`'s `Frame::row_changed_since`). `since`
 //! 0, or past the frame's own `seq` (the view drew a terminal since replaced), sends every row with [`FRAME_FULL`].
 //! After [`crate::MobileEvent::PaneAttached`] the reader passes 0: a fresh terminal counts from the start again.
 
-use ngterm_term::{Cell, CellFlags, CellWidth, Cursor, CursorStyle, Frame, Rgb, Row, Underline};
+use ngterm_term::{Cell, CellFlags, CellWidth, Cursor, CursorStyle, Frame, PLACEHOLDER, Rgb, Row, Underline};
 
 /// The buffer's first four bytes.
 pub const MAGIC: [u8; 4] = *b"NGRB";
@@ -89,6 +107,8 @@ pub const HEADER_LEN: usize = 40;
 pub const FRAME_FULL: u16 = 1;
 /// Frame flag: the terminal was busy and this is the frame made last.
 pub const FRAME_STALE: u16 = 1 << 1;
+/// Frame flag: the images and placements follow the selection.
+pub const FRAME_IMAGES: u16 = 1 << 2;
 
 /// Cursor flag: the cursor is in the viewport.
 pub const CURSOR_IN_VIEW: u8 = 1;
@@ -134,6 +154,15 @@ pub fn pack(frame: &Frame, since: u64, stale: bool) -> Vec<u8> {
     if stale {
         flags |= FRAME_STALE;
     }
+    let kitty = &frame.kitty;
+    let images = if full {
+        !(kitty.images.is_empty() && kitty.placements.is_empty())
+    } else {
+        frame.kitty_changed > since
+    };
+    if images {
+        flags |= FRAME_IMAGES;
+    }
     out.bytes(&MAGIC);
     out.u16(VERSION);
     out.u16(flags);
@@ -149,6 +178,9 @@ pub fn pack(frame: &Frame, since: u64, stale: bool) -> Vec<u8> {
         self::row(&mut out, index, row);
     }
     selection(&mut out, frame);
+    if images {
+        crate::images::section(&mut out, kitty);
+    }
     out.0
 }
 
@@ -276,12 +308,19 @@ fn glyphs(row: &Row) -> Vec<Glyph<'_>> {
             CellWidth::Wide => true,
             CellWidth::Narrow | CellWidth::SpacerHead => false,
         };
-        let text = row.text(column);
+        let mut text = row.text(column);
+        let mut style = Style::of(cell);
+        if text.starts_with(PLACEHOLDER) {
+            // its colors name an image, not how it looks
+            text = "";
+            style.foreground = DEFAULT;
+            style.underline_color = 0;
+        }
         glyphs.push(Glyph {
             column: narrow(column),
             wide,
             text: if text.is_empty() { " " } else { text },
-            style: Style::of(cell),
+            style,
             blank: text.is_empty() && !draws_when_empty(cell),
         });
     }
@@ -343,14 +382,20 @@ fn narrow(value: usize) -> u16 {
 }
 
 /// The buffer, little-endian.
-struct Writer(Vec<u8>);
+#[derive(Default)]
+pub(crate) struct Writer(Vec<u8>);
 
 impl Writer {
+    #[cfg(test)]
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+
     fn bytes(&mut self, bytes: &[u8]) {
         self.0.extend_from_slice(bytes);
     }
 
-    fn u8(&mut self, value: u8) {
+    pub(crate) fn u8(&mut self, value: u8) {
         self.0.push(value);
     }
 
@@ -358,11 +403,15 @@ impl Writer {
         self.bytes(&value.to_le_bytes());
     }
 
-    fn u32(&mut self, value: u32) {
+    pub(crate) fn u32(&mut self, value: u32) {
         self.bytes(&value.to_le_bytes());
     }
 
-    fn u64(&mut self, value: u64) {
+    pub(crate) fn i32(&mut self, value: i32) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    pub(crate) fn u64(&mut self, value: u64) {
         self.bytes(&value.to_le_bytes());
     }
 }

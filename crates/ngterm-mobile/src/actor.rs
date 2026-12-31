@@ -264,6 +264,7 @@ pub(crate) enum Command {
     },
     SetDevice(PhoneDevice),
     UseHostLook(bool),
+    ShowImages(bool),
     NetworkChanged,
     Suspend,
     Resume,

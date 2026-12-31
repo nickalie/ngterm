@@ -25,6 +25,7 @@ pub(super) fn handles(command: &Command) -> bool {
             | Command::AnswerQuestion { .. }
             | Command::SetDevice(_)
             | Command::UseHostLook(_)
+            | Command::ShowImages(_)
     )
 }
 
@@ -34,6 +35,7 @@ pub(super) fn command<T: Transport>(state: &Rc<State<T>>, command: Command) {
         Command::CancelPairing { machine_id } => pairings::cancel(state, &machine_id),
         Command::FollowWindows(wanted) => window_feeds::follow(state, wanted),
         Command::SetDevice(device) => state.presentations.borrow_mut().set_device(device),
+        Command::ShowImages(shows) => state.panes.borrow_mut().show_images(shows),
         Command::UseHostLook(uses_look) => {
             let events = state.presentations.borrow_mut().use_look(uses_look);
             state.emit_all(events);
