@@ -17,7 +17,7 @@ use ngterm_core::html::bridge::{
 };
 use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationDecision, HtmlOverlay, HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind,
-    HtmlReloadTarget, HtmlSource, ReplicaContent, decide, errors, pdf_page,
+    HtmlReloadTarget, HtmlSource, ReplicaContent, SourceLoad, decide, errors, pdf_page,
 };
 use ngterm_wpe_client::{
     Event, Geometry, InjectionTime, Load, MessageHandler, NavigationType, PageState as EngineState, PolicyKind,
@@ -147,6 +147,8 @@ pub(super) struct Page {
     /// The generation of the built document the page asked its engine to load last, until that load ends: a load a newer
     /// generation overtook reports nothing (upstream's `builtNavigations`).
     built_load: Cell<Option<u64>>,
+    /// Whose load a page built from text shows.
+    source_load: RefCell<SourceLoad>,
     /// An image page's picture or a PDF page's file, served once through the page scheme.
     staged: RefCell<super::documents::FileStage>,
     /// A text page's bridge: the renderer's reports and a log page's follower.
@@ -205,6 +207,7 @@ impl Page {
             preedit: RefCell::new(None),
             document_generation: super::documents::Generation::default(),
             built_load: Cell::new(None),
+            source_load: RefCell::default(),
             staged: RefCell::default(),
             files: Files::new(overlay),
             text_bridge: TextPage::new(overlay, me.clone() as Weak<dyn PageChannel>, poster),
@@ -581,12 +584,12 @@ impl Page {
 
     /// One of the engine's events about this page.
     pub(super) fn event(&self, event: &Event, cx: &mut App) {
-        if self.overtaken(event) {
+        if self.replaced(event) || self.overtaken(event) {
             return;
         }
         match event {
             Event::Load { event, .. } => match event {
-                ngterm_wpe_client::LoadEvent::Started => self.load_event(&LoadEvent::Started),
+                ngterm_wpe_client::LoadEvent::Started => self.started(),
                 ngterm_wpe_client::LoadEvent::Committed => self.committed(),
                 ngterm_wpe_client::LoadEvent::Finished => self.load_event(&LoadEvent::Finished),
                 ngterm_wpe_client::LoadEvent::Redirected => {}
@@ -684,6 +687,32 @@ impl Page {
             state.load.handle(event)
         };
         self.report_outcome(outcome);
+    }
+
+    /// A main-frame load started. One that a page built from text started itself shows nothing of the page: its source
+    /// loads again.
+    fn started(&self) {
+        self.load_event(&LoadEvent::Started);
+        let built = {
+            let state = self.state.borrow();
+            state.active() && state.overlay.text_loaded()
+        };
+        if built && self.source_load.borrow_mut().starts() {
+            self.load_original();
+        }
+    }
+
+    /// Whether `event` ends a load that the page's source replaces.
+    fn replaced(&self, event: &Event) -> bool {
+        let ends = matches!(
+            event,
+            Event::LoadFailed { .. }
+                | Event::Load {
+                    event: ngterm_wpe_client::LoadEvent::Finished,
+                    ..
+                }
+        );
+        ends && self.source_load.borrow().replaces()
     }
 
     /// A failed load; a link page keeps the file it shows when a followed link cannot be read.
@@ -961,9 +990,17 @@ impl Page {
             }
             HtmlSource::Unreadable { reason } => return self.fail(reason),
         };
-        if let (Some(web), Some(view)) = (self.web(), self.view.get()) {
-            web.load(view, load);
-        }
+        self.hand_over(load);
+    }
+
+    /// Hands `load` to the engine; false when the page has none yet.
+    fn hand_over(&self, load: Load) -> bool {
+        let (Some(web), Some(view)) = (self.web(), self.view.get()) else {
+            return false;
+        };
+        self.source_load.borrow_mut().hand_over();
+        web.load(view, load);
+        true
     }
 
     pub(super) fn document_loaded(&self, generation: u64, result: Result<Built, String>) {
@@ -990,9 +1027,8 @@ impl Page {
             Ok(load) => load,
             Err(failure) => return self.fail(failure),
         };
-        if let (Some(web), Some(view)) = (self.web(), self.view.get()) {
+        if self.hand_over(load) {
             self.built_load.set(Some(generation));
-            web.load(view, load);
         }
     }
 
@@ -1360,11 +1396,8 @@ impl PageChannel for Page {
     }
 
     fn show_document(&self, html: String) {
-        if !self.active() {
-            return;
-        }
-        if let (Some(web), Some(view)) = (self.web(), self.view.get()) {
-            web.load(view, Load::Html { html, base_uri: None });
+        if self.active() {
+            self.hand_over(Load::Html { html, base_uri: None });
         }
     }
 
@@ -1870,6 +1903,70 @@ mod tests {
             policy::granted_uri(&path.to_string_lossy()).unwrap()
         ))));
         assert_eq!(page.page_path(), Some(path));
+    }
+
+    /// A file page on its text, or with a grant, that shows its loaded document.
+    fn shown_file(granted: bool, cx: &mut TestAppContext) -> (tempfile::TempDir, Rc<Page>, Rc<Recorded>, Model) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("page.html");
+        std::fs::write(&path, "<p>first</p>").unwrap();
+        let (page, web, model) = model_page(&overlay(HtmlSource::File {
+            path: path.to_string_lossy().into_owned(),
+            grant_root: granted.then(|| dir.path().to_string_lossy().into_owned()),
+        }));
+        cx.update(|cx| loads(&page, cx));
+        assert!(web.recorder.take().is_empty(), "the app's load is not loaded again");
+        (dir, page, web, model)
+    }
+
+    /// A whole load, as the engine reports it.
+    fn loads(page: &Page, cx: &mut App) {
+        for event in [
+            ngterm_wpe_client::LoadEvent::Started,
+            ngterm_wpe_client::LoadEvent::Committed,
+            ngterm_wpe_client::LoadEvent::Finished,
+        ] {
+            progress(page, event, cx);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_file_page_that_loads_itself_again_loads_its_file_again(cx: &mut TestAppContext) {
+        let (dir, page, web, mut model) = shown_file(false, cx);
+        for text in ["<p>second</p>", "<p>third</p>"] {
+            std::fs::write(dir.path().join("page.html"), text).unwrap();
+            cx.update(|cx| loads(&page, cx));
+            assert_eq!(loaded_html(&web.recorder.take()), text);
+            model.drain();
+            let state = model.overlay().load_state;
+            assert_eq!(state, HtmlLoadState::Loading, "the page's own load shows nothing");
+            cx.update(|cx| loads(&page, cx));
+            assert!(web.recorder.take().is_empty());
+            model.drain();
+            assert_eq!(model.overlay().load_state, HtmlLoadState::Loaded);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_file_page_that_loads_itself_after_its_file_went_away_fails(cx: &mut TestAppContext) {
+        let (dir, page, web, mut model) = shown_file(false, cx);
+        let path = dir.path().join("page.html");
+        std::fs::remove_file(&path).unwrap();
+        let expected = std::fs::read_to_string(&path).unwrap_err().to_string();
+        cx.update(|cx| loads(&page, cx));
+        assert!(web.recorder.take().is_empty());
+        model.drain();
+        assert_eq!(model.overlay().load_state, HtmlLoadState::Failed);
+        assert_eq!(model.overlay().load_error.as_deref(), Some(expected.as_str()));
+    }
+
+    #[gpui_kit::test]
+    fn a_granted_file_page_loads_itself_again_in_the_engine(cx: &mut TestAppContext) {
+        let (_dir, page, web, mut model) = shown_file(true, cx);
+        cx.update(|cx| loads(&page, cx));
+        assert!(web.recorder.take().is_empty());
+        model.drain();
+        assert_eq!(model.overlay().load_state, HtmlLoadState::Loaded);
     }
 
     #[gpui_kit::test]
