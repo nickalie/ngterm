@@ -292,7 +292,7 @@ fn a_png_that_only_claims_its_size_takes_no_time() {
     png.extend_from_slice(b"\0\0\0\0IDAT\x35\xaf\x06\x1e");
     let data = base64(&png);
     let fixture = stream(PaneConfig::new(SIZE));
-    // with a write of all those pixels it is half a minute
+    // with a write of all those pixels it is half a minute, all of it in one hold of the terminal
     assert!(
         fixture
             .feed
@@ -301,6 +301,8 @@ fn a_png_that_only_claims_its_size_takes_no_time() {
     assert!(fixture.feed.deliver(b"after"));
     fixture.screen_until("after");
     fixture.sent_until(b"i=1;EINVAL");
+    let held = Duration::from_nanos(fixture.pane.stats().max_hold_nanos);
+    assert!(held < Duration::from_secs(5), "{held:?}");
 }
 
 #[test]
