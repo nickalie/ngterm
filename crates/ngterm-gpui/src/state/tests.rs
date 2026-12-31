@@ -3981,6 +3981,132 @@ fn a_followers_poll_that_waits_for_a_listing_leaves_the_windows_alone_at_each_st
     assert!(!reply.settled().response.ok, "no live session runs for the pane");
 }
 
+/// A main pane with one message. With no terminal, each read of it waits for a listing.
+struct Mailbox {
+    state: AppState,
+    main_loop: Arc<RecordingLoop<AppState>>,
+    held: Arc<dyn MainLoop<AppState>>,
+    host: Arc<ngterm_host::fakes::FakeSessionHost>,
+    take: Request,
+    look: Request,
+    _dir: tempfile::TempDir,
+}
+
+impl Mailbox {
+    fn new(terminal: bool) -> Self {
+        use ngterm_proto::command::MsgCmd;
+        let request = |cmd, args| Request {
+            args: Some(serde_json::from_value(args).unwrap()),
+            ..Request::new(Command::Msg(cmd))
+        };
+        let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+        let (mut state, session, _presenter, dir) = presented_state_on(Arc::clone(&host));
+        let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+        let pane = store.session(session).unwrap().pane_identity;
+        let address = format!("{session}:{pane}").to_uppercase();
+        let send = request(
+            MsgCmd::Send,
+            serde_json::json!({"body": "mail", "recipients": [address]}),
+        );
+        let reply = state.handle_request(&send);
+        assert!(reply.response.ok, "{reply:?}");
+        if !terminal {
+            let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+            store.session_mut(session).unwrap().surface.take();
+            host.set_record(&ngterm_core::live::daemon_name(pane), Some(0), Some(100), None);
+        }
+        let (main_loop, held) = record(&mut state);
+        Self {
+            state,
+            main_loop,
+            held,
+            host,
+            take: request(MsgCmd::Read, serde_json::json!({"identity": address, "ack": true})),
+            look: request(MsgCmd::Read, serde_json::json!({"identity": address})),
+            _dir: dir,
+        }
+    }
+
+    /// Runs what waits on the main loop; how many tasks that were.
+    fn drain(&mut self) -> usize {
+        let steps = self.main_loop.take();
+        let count = steps.len();
+        for (_, step) in steps {
+            step(&mut self.state);
+        }
+        count
+    }
+
+    fn answer(&mut self, request: &Request) -> Reply {
+        let reply = self.state.handle_request(request);
+        let waiting = std::thread::spawn(|| reply.settled());
+        while !waiting.is_finished() {
+            self.drain();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.drain();
+        waiting.join().unwrap()
+    }
+
+    fn bodies(reply: &Reply) -> Vec<serde_json::Value> {
+        let result = reply.response.result.as_ref().expect("a batch");
+        let messages = result["messages"].as_array().unwrap();
+        messages.iter().map(|message| message["body"].clone()).collect()
+    }
+}
+
+#[test]
+fn mail_goes_back_when_the_answer_of_its_read_is_not_written() {
+    for terminal in [true, false] {
+        let mut mailbox = Mailbox::new(terminal);
+        let (take, look) = (mailbox.take.clone(), mailbox.look.clone());
+        let reply = mailbox.answer(&take);
+        assert_eq!(Mailbox::bodies(&reply), ["mail"]);
+        assert!(Mailbox::bodies(&mailbox.answer(&look)).is_empty());
+        drop(reply);
+        assert_eq!(mailbox.drain(), 1, "the mail goes back on the main loop");
+        assert_eq!(
+            Mailbox::bodies(&mailbox.answer(&look)),
+            ["mail"],
+            "terminal: {terminal}"
+        );
+    }
+}
+
+#[test]
+fn a_read_whose_client_left_while_it_waited_leaves_the_mail_to_the_next_one() {
+    use std::io::Write as _;
+    let mut mailbox = Mailbox::new(false);
+    let dir = short_tempdir();
+    let mut server = ngterm_server::ControlServer::new(dir.path().join("c.sock"));
+    server
+        .start(Arc::clone(&mailbox.held), |state: &mut AppState, request| {
+            state.handle_request(&request)
+        })
+        .unwrap();
+    let host = Arc::clone(&mailbox.host);
+    let stalled = host.hold_lists();
+    let mut client = ngterm_server::connect(server.socket_path()).unwrap();
+    let mut line = serde_json::to_vec(&mailbox.take).unwrap();
+    line.push(b'\n');
+    client.write_all(&line).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while mailbox.drain() == 0 {
+        assert!(Instant::now() < deadline, "the request did not come");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        !mailbox.main_loop.posted.lock().unwrap().is_empty(),
+        "the read waits for a listing"
+    );
+    // a new child process of another test has a copy of the socket for a moment
+    client.shutdown(std::net::Shutdown::Both).unwrap();
+    drop(client);
+    drop(stalled);
+    let take = mailbox.take.clone();
+    assert_eq!(Mailbox::bodies(&mailbox.answer(&take)), ["mail"]);
+}
+
 #[test]
 fn a_remote_close_lands_the_detach_or_terminate_question_once() {
     use ngterm_core::sidebar_actions::SidebarAction;

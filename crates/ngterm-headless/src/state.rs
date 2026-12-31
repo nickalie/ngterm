@@ -118,6 +118,14 @@ enum Waiter {
 }
 
 impl Waiter {
+    /// Whether the client closed its connection or its channel, so that no answer reaches it.
+    fn is_gone(&self) -> bool {
+        match self {
+            Self::Socket(sender) => sender.is_gone(),
+            Self::PageServe(reply) => reply.is_gone(),
+        }
+    }
+
     fn send(self, response: Response) {
         match self {
             Self::Socket(sender) => sender.send(response),
@@ -375,7 +383,7 @@ impl HeadlessState {
         let reply = match dispatched {
             Dispatched::Done(response) if !ngterm_core::settles_after(request.cmd) => {
                 self.unchanged = true;
-                return response.into();
+                return self.answered(request.cmd, response);
             }
             // a follower's poll that waits for a listing changes no more than one that answers at once
             waiting @ Dispatched::Pending { .. } if !ngterm_core::settles_after(request.cmd) => {
@@ -710,9 +718,32 @@ impl HeadlessState {
         self.after(after, "deferred reply", move |state| state.resume(cmd, resume, sender));
     }
 
+    /// The answer to a socket's `cmd`. If its client does not get it, the mail that it carries goes back into the mailbox.
+    fn answered(&mut self, cmd: Command, response: Response) -> Reply {
+        let reply = Reply::from(response);
+        // mail that a page's read took is not in this answer
+        let taken = ngterm_core::needs_its_client(cmd).then(|| self.core.take_taken_mail());
+        let Some(mail) = taken.flatten() else {
+            return reply;
+        };
+        let poster = self.poster.clone();
+        reply.on_undelivered(move || {
+            post(&poster, move |state| {
+                if !state.quitting() {
+                    state.core.put_back_mail(mail);
+                    state.settle();
+                }
+            });
+        })
+    }
+
     /// One step of a waiting command; a panic in it answers `ok:false` as a handler's panic does. A step that only waits on
     /// for a listing settles nothing.
     fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter) {
+        if ngterm_core::needs_its_client(cmd) && sender.is_gone() {
+            self.unchanged = true;
+            return;
+        }
         let step = panic::catch_unwind(AssertUnwindSafe(|| self.core.resume(cmd, resume)));
         let (step, settles) = match step {
             Ok((step, settles)) => (Ok(step), settles),
@@ -724,7 +755,10 @@ impl HeadlessState {
             self.unchanged = true;
         }
         match step {
-            Ok(Dispatched::Done(response)) => sender.send(response),
+            Ok(Dispatched::Done(response)) => match sender {
+                Waiter::Socket(sender) => sender.send(self.answered(cmd, response)),
+                Waiter::PageServe(reply) => reply.answer(&response),
+            },
             Ok(Dispatched::Pending { after, resume }) => self.schedule(cmd, after, resume, sender),
             Err(_) => {
                 tracing::error!(%cmd, "control handler panicked in a deferred step");
