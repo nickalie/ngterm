@@ -20,10 +20,19 @@ from agterm_conformance.piped_process import KEPT_OUTPUT, STOP_TIMEOUT
 class PtyProcess:
     """A program on a pty of its own, its output drained so it never blocks writing; `stop` ends and reaps it."""
 
-    def __init__(self, argv: Sequence[str], env: Mapping[str, str], columns: int = 80, rows: int = 24) -> None:
+    def __init__(
+        self,
+        argv: Sequence[str],
+        env: Mapping[str, str],
+        columns: int = 80,
+        rows: int = 24,
+        cell: tuple[int, int] = (0, 0),
+    ) -> None:
+        """`cell` is the pixel size of a cell; with none, the terminal tells no pixels."""
         master, slave = os.openpty()
         try:
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+            size = struct.pack("HHHH", rows, columns, columns * cell[0], rows * cell[1])
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, size)
             self.process = subprocess.Popen(
                 list(argv), stdin=slave, stdout=slave, stderr=slave, env=dict(env), start_new_session=True
             )
