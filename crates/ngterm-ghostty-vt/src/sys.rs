@@ -58,6 +58,19 @@ impl PngOutput {
         true
     }
 
+    /// Gives only the size of an image with a side that the terminal refuses. It looks at the size before the pixels,
+    /// so the program learns the reason and nothing is decoded.
+    pub fn oversized(&mut self, width: u32, height: u32) -> bool {
+        // the library takes no image without data
+        if !(self.start(1, 1) && self.push(&[0; 4])) {
+            return false;
+        }
+        if let Some(image) = &mut self.image {
+            (image.width, image.height) = (width, height);
+        }
+        true
+    }
+
     /// Adds the next pixels: 8-bit RGBA, rows top to bottom, no padding. Whether they fit the image started.
     pub fn push(&mut self, pixels: &[u8]) -> bool {
         let Some(image) = &self.image else {

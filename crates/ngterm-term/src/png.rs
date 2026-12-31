@@ -7,13 +7,18 @@ use png::{InterlaceInfo, Transformations};
 
 /// The largest image decoded (pixels); the library also caps what it stores.
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
-/// The longest side the library stores; it looks only after the decode.
+/// The longest side the library stores; it looks only after this decoder.
 const MAX_SIDE: u32 = 10_000;
 
 /// Decode `data` to 8-bit RGBA into `output`; false when it is not a PNG this decoder handles, or `output` has no room.
 pub(crate) fn decode(data: &[u8], output: &mut PngOutput) -> bool {
-    Png::open(data)
-        .is_some_and(|png| output.start(png.width, png.height) && png.read(|rgba| output.push(rgba)).is_some())
+    let Some(png) = Png::open(data) else {
+        return false;
+    };
+    if png.width.max(png.height) > MAX_SIDE {
+        return output.oversized(png.width, png.height);
+    }
+    output.start(png.width, png.height) && png.read(|rgba| output.push(rgba)).is_some()
 }
 
 /// A PNG whose header is read. Its pixels come row by row, so the work is what the data holds and not what its header
@@ -34,7 +39,7 @@ impl<'a> Png<'a> {
         decoder.set_ignore_text_chunk(true);
         let reader = decoder.read_info().ok()?;
         let (width, height) = reader.info().size();
-        let fits = width.max(height) <= MAX_SIDE && u64::from(width) * u64::from(height) <= MAX_PIXELS;
+        let fits = u64::from(width) * u64::from(height) <= MAX_PIXELS;
         fits.then_some(Self { reader, width, height })
     }
 
@@ -165,21 +170,6 @@ mod tests {
         let info = opened.reader.info();
         assert!(info.icc_profile.is_none() && info.compressed_latin1_text.is_empty());
         assert!(decode(&png).is_some());
-    }
-
-    #[test]
-    fn a_side_longer_than_the_library_stores_is_refused_before_the_first_row() {
-        let line = |width, height| {
-            encode(
-                ColorType::Grayscale,
-                width,
-                height,
-                &[1; 10_001][..(width * height) as usize],
-            )
-        };
-        assert!(Png::open(&line(1, 10_000)).is_some());
-        assert!(Png::open(&line(1, 10_001)).is_none());
-        assert!(Png::open(&line(10_001, 1)).is_none());
     }
 
     #[test]
