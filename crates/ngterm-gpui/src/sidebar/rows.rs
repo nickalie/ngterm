@@ -133,6 +133,28 @@ impl SidebarRow {
         }
     }
 
+    /// Whether a session row is selected; `None` for a workspace row, which never is.
+    #[must_use]
+    pub fn selected(&self) -> Option<bool> {
+        match self.kind {
+            RowKind::Session { selected, .. } => Some(selected),
+            RowKind::Workspace { .. } => None,
+        }
+    }
+
+    /// Whether the row shows its children, `None` for a row with nothing to fold.
+    #[must_use]
+    pub fn expanded(&self) -> Option<bool> {
+        match self.kind {
+            RowKind::Workspace { expanded }
+            | RowKind::Session {
+                group: RowGroup::Parent { expanded },
+                ..
+            } => Some(expanded),
+            RowKind::Session { .. } => None,
+        }
+    }
+
     /// The row's companion group, `Plain` for a workspace row.
     #[must_use]
     pub fn group(&self) -> RowGroup {
