@@ -44,9 +44,11 @@
 //! When no ngterm window holds the keyboard any more ([`keyboard_left`]), a key that is down can go up unseen. A held
 //! chord stays the keymap's and a key of the app is nobody's, both until the next press, which always starts the key
 //! again. A page keeps its key, as in a browser. A key that is first seen as an autorepeat went down in another
-//! application, and what has the keyboard takes it. The leader and repeat timeouts are deadlines checked at the next
-//! key, which is when they matter. Matched chords fire as main-loop tasks (`AppState::keymap_fired`); a custom command
-//! carries the terminal typed in, read now (its selection included), as the keyboard may move before the task runs.
+//! application. A page that has the keyboard takes it, and a terminal takes it and holds it from then on; in a part of
+//! the app it does only what [`acts_in_app`] leaves to it. The leader and repeat timeouts are deadlines checked at the
+//! next key, which is when they matter. Matched chords fire as main-loop tasks (`AppState::keymap_fired`); a custom
+//! command carries the terminal typed in, read now (its selection included), as the keyboard may move before the task
+//! runs.
 //!
 //! | Page key | Monitor behavior |
 //! |---|---|
@@ -383,10 +385,9 @@ pub fn takes(stroke: &KeyStroke) -> bool {
                 return false;
             }
         } else {
+            router.disown(stroke.identity);
             router.down.insert(stroke.identity, page);
             router.remember_page_press(stroke.identity, Instant::now());
-            router.released.remove(&stroke.identity);
-            router.consumed.remove(&stroke.identity);
             if !router.takes_fresh(stroke) {
                 return false;
             }
@@ -595,6 +596,15 @@ pub fn release_dispatched() {
 #[cfg(test)]
 pub(crate) fn take_fired() -> Vec<Fired> {
     ROUTER.with_borrow_mut(|router| std::mem::take(&mut router.fired))
+}
+
+/// Every key is up and none is remembered, as at the start of the app (tests): a simulated key can have no release.
+#[cfg(test)]
+pub(crate) fn forget_keys() {
+    ROUTER.with_borrow_mut(|router| {
+        router.keyboard_left();
+        router.down.clear();
+    });
 }
 
 /// Whether the keys simulated from now on are autorepeats (tests).
@@ -946,8 +956,7 @@ impl Router {
     #[cfg(all(feature = "html", any(windows, target_os = "macos")))]
     fn forget_overtaken(&mut self) {
         if let Some(identity) = self.overtaken.take() {
-            self.consumed.remove(&identity);
-            self.released.remove(&identity);
+            self.disown(identity);
         }
     }
 
@@ -1107,8 +1116,7 @@ impl Router {
         if let Some(pressed) = pressed {
             self.remember_page_press(stroke.identity, pressed);
         }
-        self.released.remove(&stroke.identity);
-        self.consumed.remove(&stroke.identity);
+        self.disown(stroke.identity);
         let taken = input::chord(stroke)
             .filter(|chord| !is_switcher(chord))
             .is_some_and(|chord| self.matcher_takes(self.matcher_now(), stroke, &chord));
@@ -1130,8 +1138,7 @@ impl Router {
             .filter(|identity| *identity != 0 && self.page_presses.get(identity).is_none_or(|last| pressed >= *last));
         if let Some(identity) = fresh {
             self.remember_page_press(identity, pressed);
-            self.consumed.remove(&identity);
-            self.released.remove(&identity);
+            self.disown(identity);
         }
         #[cfg(windows)]
         if let Some(interrupted) = self
@@ -1320,23 +1327,36 @@ impl Router {
             .or_else(|| input::shifted_symbol_chord(stroke, chord).and_then(|symbol| self.menu.get(&symbol).copied()))
     }
 
-    /// Whether `stroke`, which goes to `holder`, repeats a key that belongs to something else.
+    /// Whether `stroke`, which goes to `holder`, repeats a key that belongs to something else. A terminal that takes the
+    /// repeats of a key with no holder is its holder from then on, so its program gets them only until its release.
     fn strays(&mut self, stroke: &KeyStroke, holder: Holder) -> bool {
         if stroke.action != KeyAction::Repeat {
             self.down.insert(stroke.identity, holder);
             return false;
         }
-        holder.is_foreign(self.down.get(&stroke.identity))
+        let strays = holder.is_foreign(self.down.get(&stroke.identity));
+        if !strays && matches!(holder, Holder::Terminal(_)) {
+            self.down.insert(stroke.identity, holder);
+        }
+        strays
     }
 
     /// A press that a field, a dialog or the Settings popup keeps. A fresh one ends the ownership that an earlier press
     /// of its key left: its release is for what keeps it, which can act on it.
     fn leave(&mut self, stroke: &KeyStroke) {
         if stroke.action != KeyAction::Repeat {
-            self.consumed.remove(&stroke.identity);
-            self.released.remove(&stroke.identity);
+            self.disown(stroke.identity);
         }
         self.reset_if_live();
+    }
+
+    /// A newer press of the key `identity` is not the keymap's: all that an earlier press left it is gone.
+    fn disown(&mut self, identity: u32) {
+        self.consumed.remove(&identity);
+        self.released.remove(&identity);
+        if self.down.get(&identity) == Some(&Holder::Keymap) {
+            self.down.remove(&identity);
+        }
     }
 
     /// The keymap took the press of the key `identity`.

@@ -10,7 +10,7 @@ fn load(chord: &str) {
     let (keymap, diagnostics) = parse_keymap(&format!("command \"probe\" {chord} true\n"), &linux_defaults());
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     keymap_dispatch::load_keymap(&keymap);
-    keymap_dispatch::keyboard_left();
+    keymap_dispatch::forget_keys();
 }
 
 fn native(keycode: u32, unshifted: Option<char>, modifiers: Modifiers) -> NativeKey {
