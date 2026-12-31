@@ -10,6 +10,7 @@ import signal
 import sys
 import time
 import uuid
+from contextlib import contextmanager
 
 import pytest
 from agterm_conformance import clock, llvm_profiles
@@ -23,6 +24,7 @@ from agterm_conformance.match import (
     session_ids,
     workspaces,
 )
+from agterm_conformance.plugin import Launcher, launch_options
 from agterm_conformance.ported_ahead import ported_ahead
 from agterm_conformance.wait import MOUNTED_FIELD, wait_until
 
@@ -368,53 +370,98 @@ def _wait_saved(ctl, programs):
     wait_until(saved, timeout=330)
 
 
-@pytest.mark.since("0.47.0")
-@pytest.mark.covers("behavior:restore.rerun-replays-captured-command")
-@pytest.mark.requires("posix-shell", reason="the captured program is started from /bin/sh")
-def test_rerun_replays_the_running_program_after_a_crash(launch):
+def _runs_sleep(ctl, sid, seconds):
+    ctl.wait_tree(lambda tree: program_argv(find_session(tree, sid).get("foreground")) == ["sleep", seconds])
+
+
+def _one_program(launch, folder):
     ctl = launch(settings={"restoreMode": "rerun"}, autosave_seconds=2)
     sid = _new(ctl)
     assert_ok(ctl.request("session.type", sid, text="sleep 600\n"))
-
-    def runs(tree):
-        return program_argv(find_session(tree, sid).get("foreground")) == ["sleep", "600"]
-
-    ctl.wait_tree(runs)
-    _wait_saved(ctl, {sid: ["sleep", "600"]})
-    _kill(ctl.instance)
-    ctl = launch.relaunch(ctl)
-    ctl.wait_mounted(sid, "left")
-    ctl.wait_tree(runs)
+    _runs_sleep(ctl, sid, "600")
+    return ctl, sid
 
 
-@pytest.mark.since("0.47.0")
-@pytest.mark.covers("behavior:restore.rerun-replays-captured-command")
-@pytest.mark.requires("posix-shell", reason="the captured programs are started from /bin/sh")
-def test_a_crash_replays_no_program_of_another_or_a_missing_directory(launch, tmp_path):
+def _programs_in_folders(launch, folder):
     ctl = launch(settings={"restoreMode": "rerun"}, autosave_seconds=2)
-    folders = {name: tmp_path / name for name in ("kept", "gone", "away")}
-    for folder in folders.values():
-        folder.mkdir()
-    sids = {name: _new(ctl, cwd=os.fspath(folder)) for name, folder in folders.items()}
-    moves = tmp_path / "moves.py"
+    folders = {name: folder / name for name in ("kept", "gone", "away")}
+    for path in folders.values():
+        path.mkdir()
+    sids = {name: _new(ctl, cwd=os.fspath(path)) for name, path in folders.items()}
+    moves = folder / "moves.py"
     moves.write_text("import os, time\nos.chdir('/')\ntime.sleep(600)\n")
     # `away` runs first: a save that holds the other two then read it too
     lines = {"away": f"'{sys.executable}' '{moves}'", "kept": "sleep 601", "gone": "sleep 602"}
     for name, line in lines.items():
         assert_ok(ctl.request("session.type", sids[name], text=f"{line}\n"))
         ctl.wait_tree(lambda tree, name=name: find_session(tree, sids[name]).get("foreground"))
-    _wait_saved(ctl, {sids["kept"]: ["sleep", "601"], sids["gone"]: ["sleep", "602"]})
-    _kill(ctl.instance)
-    ctl = launch.relaunch(ctl, between=folders["gone"].rmdir)
-    for name in ("gone", "away", "kept"):
-        assert_ok(ctl.request("session.select", sids[name]))
-        ctl.wait_mounted(sids[name], "left")
-    ctl.wait_tree(lambda tree: program_argv(find_session(tree, sids["kept"]).get("foreground")) == ["sleep", "601"])
-    for name in ("gone", "away"):
-        # a shell reads the line: a replayed program would hold the pane
-        marker = _marker()
-        assert_ok(ctl.request("session.type", sids[name], text=f"printf '%s%s\\n' {marker[:4]} {marker[4:]}\n"))
-        ctl.wait_text(sids[name], rf"(?m)^{marker}$")
+    return ctl, sids, folders
+
+
+@pytest.fixture(scope="module")
+def before_crash(adapter, request, tmp_path_factory):
+    """`before_crash(scene)` gives the launcher of the scene and what the scene returned, and then stops its instance.
+    All scenes start together: the reference saves each 5 minutes, so they wait for their own saves at the same time."""
+    launchers, started = [], {}
+
+    def start(scene):
+        launch = Launcher(adapter, **launch_options(request))
+        launchers.append(launch)
+        try:
+            return launch, scene(launch, tmp_path_factory.mktemp("crash"))
+        except Exception as error:  # noqa: BLE001 - it fails only the test of its scene
+            return launch, error
+
+    @contextmanager
+    def take(scene):
+        # a rerun of the test finds no scene
+        launch, ready = started.pop(scene, None) or start(scene)
+        try:
+            if isinstance(ready, Exception):
+                raise ready
+            yield launch, *ready
+        finally:
+            launchers.remove(launch)
+            launch.stop_all()
+
+    try:
+        for scene in (_one_program, _programs_in_folders):
+            started[scene] = start(scene)
+        yield take
+    finally:
+        for launch in launchers:
+            launch.stop_all()
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("behavior:restore.rerun-replays-captured-command")
+@pytest.mark.requires("posix-shell", reason="the captured program is started from /bin/sh")
+def test_rerun_replays_the_running_program_after_a_crash(before_crash):
+    with before_crash(_one_program) as (launch, ctl, sid):
+        _wait_saved(ctl, {sid: ["sleep", "600"]})
+        _kill(ctl.instance)
+        ctl = launch.relaunch(ctl)
+        ctl.wait_mounted(sid, "left")
+        _runs_sleep(ctl, sid, "600")
+
+
+@pytest.mark.since("0.47.0")
+@pytest.mark.covers("behavior:restore.rerun-replays-captured-command")
+@pytest.mark.requires("posix-shell", reason="the captured programs are started from /bin/sh")
+def test_a_crash_replays_no_program_of_another_or_a_missing_directory(before_crash):
+    with before_crash(_programs_in_folders) as (launch, ctl, sids, folders):
+        _wait_saved(ctl, {sids["kept"]: ["sleep", "601"], sids["gone"]: ["sleep", "602"]})
+        _kill(ctl.instance)
+        ctl = launch.relaunch(ctl, between=folders["gone"].rmdir)
+        for name in ("gone", "away", "kept"):
+            assert_ok(ctl.request("session.select", sids[name]))
+            ctl.wait_mounted(sids[name], "left")
+        _runs_sleep(ctl, sids["kept"], "601")
+        for name in ("gone", "away"):
+            # a shell reads the line: a replayed program would hold the pane
+            marker = _marker()
+            assert_ok(ctl.request("session.type", sids[name], text=f"printf '%s%s\\n' {marker[:4]} {marker[4:]}\n"))
+            ctl.wait_text(sids[name], rf"(?m)^{marker}$")
 
 
 @pytest.mark.since("0.47.0")
