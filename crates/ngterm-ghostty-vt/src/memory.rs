@@ -3,6 +3,10 @@
 //! The library stores at most the image storage limit, but it decodes first: a few hundred kilobytes of zlib become
 //! up to 400 MB before the limit is read, and each stored image costs a record that the limit does not count, and a
 //! step of each walk over the images. An allocator that refuses a large block and counts the rest bounds them.
+//!
+//! A decode costs time too, also of an image that is not kept, and one write can hold hundreds of images that are a
+//! hundred bytes each and open to the largest size. Each decode first takes a block for its pixels, so what one write
+//! may take in new blocks bounds them together.
 
 use std::alloc::Layout;
 use std::ffi::c_void;
@@ -19,9 +23,14 @@ pub struct Allocated {
     pub blocks: usize,
 }
 
+/// A block this small is not counted in a write's: the bytes of the command that asks for it bound its work.
+const SMALL: usize = 64 * 1024;
+
 #[derive(Debug)]
 struct Budget {
     largest: usize,
+    /// What the write now running may still take in new blocks.
+    left: AtomicUsize,
     bytes: AtomicUsize,
     blocks: AtomicUsize,
 }
@@ -52,6 +61,7 @@ impl Bounded {
     pub(crate) fn new(largest: usize) -> Self {
         let budget = Box::into_raw(Box::new(Budget {
             largest,
+            left: AtomicUsize::new(per_write(largest)),
             bytes: AtomicUsize::new(0),
             blocks: AtomicUsize::new(0),
         }));
@@ -66,9 +76,19 @@ impl Bounded {
         self.allocator
     }
 
+    fn budget(&self) -> &Budget {
+        // SAFETY: the budget lives until `self` drops, and is only read through shared references.
+        unsafe { &*self.budget }
+    }
+
+    /// A new write starts: it may take new blocks again.
+    pub(crate) fn start_write(&self) {
+        let budget = self.budget();
+        budget.left.store(per_write(budget.largest), Ordering::Relaxed);
+    }
+
     pub(crate) fn allocated(&self) -> Allocated {
-        // SAFETY: the budget lives until `self` drops.
-        let budget = unsafe { &*self.budget };
+        let budget = self.budget();
         Allocated {
             bytes: budget.bytes.load(Ordering::Relaxed),
             blocks: budget.blocks.load(Ordering::Relaxed),
@@ -85,6 +105,24 @@ impl Drop for Bounded {
     }
 }
 
+/// What one write may take in new blocks: the largest image, which a PNG takes twice, as the decoder's pixels and as
+/// the library's copy.
+fn per_write(largest: usize) -> usize {
+    largest.saturating_mul(2)
+}
+
+impl Budget {
+    /// Whether a new block of `len` bytes is within the bounds; it is then counted as taken by the write.
+    fn takes(&self, len: usize) -> bool {
+        len <= self.largest
+            && (len <= SMALL
+                || self
+                    .left
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(len))
+                    .is_ok())
+    }
+}
+
 fn layout(len: usize, alignment: u8) -> Option<Layout> {
     let align = 1usize.checked_shl(u32::from(alignment))?;
     Layout::from_size_align(len, align)
@@ -95,7 +133,7 @@ fn layout(len: usize, alignment: u8) -> Option<Layout> {
 unsafe extern "C" fn alloc(ctx: *mut c_void, len: usize, alignment: u8, _ret_addr: usize) -> *mut c_void {
     // SAFETY: the context is the live budget that `Bounded::new` put there.
     let budget = unsafe { &*ctx.cast::<Budget>() };
-    let Some(layout) = layout(len, alignment).filter(|_| len <= budget.largest) else {
+    let Some(layout) = layout(len, alignment).filter(|_| budget.takes(len)) else {
         return std::ptr::null_mut();
     };
     // SAFETY: the layout is not empty.
@@ -180,6 +218,24 @@ mod tests {
         assert!(refused.contains("i=1;ENOMEM"), "{refused:?}");
         terminal.vt_write(b"\x1b_Ga=t,i=2,s=1,v=1,f=32;AQIDBA==\x1b\\after");
         assert!(replied(&replies).contains("i=2;OK"));
+    }
+
+    #[test]
+    fn the_images_of_one_write_are_decoded_only_while_they_fit_together() {
+        let (mut terminal, replies) = terminal(100 * 1024 * 1024);
+        // 500 x 500 RGBA in a few bytes of zlib, whose wrong size is found only after the decode
+        let query = |id: u32| format!("\x1b_Ga=q,i={id},s=500,v=500,f=32,o=z;eNpjAAAAAQAB\x1b\\");
+        let flood = (1..=9).map(query).collect::<String>() + "\x1b";
+        for _ in 0..2 {
+            terminal.vt_write(flood.as_bytes());
+            let answers = replied(&replies);
+            let refused = |id: u32| answers.contains(&format!("i={id};ENOMEM"));
+            assert_eq!([1, 2, 3, 9].map(refused), [false, false, true, true], "{answers:?}");
+            // the flood ends with the first byte of this one
+            assert!(terminal.vt_write_until_ground(&query(10).as_bytes()[1..]).is_some());
+            let answer = replied(&replies);
+            assert!(answer.contains("i=10;EINVAL"), "{answer:?}");
+        }
     }
 
     #[test]

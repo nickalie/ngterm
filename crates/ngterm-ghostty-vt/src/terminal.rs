@@ -59,8 +59,9 @@ impl Terminal {
 
     /// As [`Terminal::new`], in a device's memory: the library gets no block of more than `largest` bytes, so what
     /// would need one (an image that a program sends, before the library reads its storage limit) fails with
-    /// `ENOMEM`, or `EINVAL` for a PNG, whose hook can only report that it failed. [`Terminal::allocated`] tells what
-    /// the library holds. The text's pages are not in either.
+    /// `ENOMEM`, or `EINVAL` for a PNG, whose hook can only report that it failed. So does each image of one write
+    /// past those that take twice `largest` together. [`Terminal::allocated`] tells what the library holds. The
+    /// text's pages are in none of these.
     ///
     /// # Errors
     ///
@@ -439,9 +440,16 @@ impl Terminal {
     /// Feed bytes from the PTY through the VT parser. Malformed input never fails: the library logs it and keeps the
     /// terminal consistent.
     pub fn vt_write(&mut self, bytes: &[u8]) {
+        self.start_write();
         // SAFETY: `self.raw` is a live terminal owned by `self`, `&mut self` makes this the only call on it, and the
         // pointer and length describe the borrowed slice for the duration of the call.
         unsafe { ffi::ghostty_terminal_vt_write(self.raw.ptr(), bytes.as_ptr(), bytes.len()) };
+    }
+
+    fn start_write(&self) {
+        if let Some(memory) = &self.memory {
+            memory.start_write();
+        }
     }
 
     /// Feed through the first requested parser boundary (`terminal.h`'s `vt_write_until`). Only the consumed
@@ -451,6 +459,7 @@ impl Terminal {
     ///
     /// [`Error::InvalidValue`] for an empty boundary set; no bytes are consumed.
     pub fn vt_write_until(&mut self, bytes: &[u8], boundaries: Boundaries) -> Result<WriteStop, Error> {
+        self.start_write();
         // SAFETY: the out-struct contains integers and C enums; zero is valid for each field.
         let mut stop: ffi::GhosttyTerminalWriteStop = unsafe { std::mem::zeroed() };
         stop.size = std::mem::size_of::<ffi::GhosttyTerminalWriteStop>();

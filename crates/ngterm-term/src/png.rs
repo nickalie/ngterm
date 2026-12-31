@@ -7,6 +7,8 @@ use png::{InterlaceInfo, Transformations};
 
 /// The largest image decoded (pixels); the library also caps what it stores.
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
+/// The longest side the library stores; it looks only after the decode.
+const MAX_SIDE: u32 = 10_000;
 
 /// Decode `data` to 8-bit RGBA into `output`; false when it is not a PNG this decoder handles, or `output` has no room.
 pub(crate) fn decode(data: &[u8], output: &mut PngOutput) -> bool {
@@ -27,9 +29,13 @@ impl<'a> Png<'a> {
         let mut decoder = png::Decoder::new(Cursor::new(data));
         // palette → RGB, 16-bit → 8-bit, sub-byte gray → 8-bit, tRNS → alpha
         decoder.set_transformations(Transformations::normalize_to_color8());
+        // unused here, and a profile would be inflated before the size is known
+        decoder.set_ignore_iccp_chunk(true);
+        decoder.set_ignore_text_chunk(true);
         let reader = decoder.read_info().ok()?;
         let (width, height) = reader.info().size();
-        (u64::from(width) * u64::from(height) <= MAX_PIXELS).then_some(Self { reader, width, height })
+        let fits = width.max(height) <= MAX_SIDE && u64::from(width) * u64::from(height) <= MAX_PIXELS;
+        fits.then_some(Self { reader, width, height })
     }
 
     /// Gives `push` the pixels, top to bottom, until it takes no more; `None` unless it took them all.
@@ -145,6 +151,35 @@ mod tests {
         let png = encode(ColorType::Rgba, 64, 64, &pixels);
         assert!(decode(&png).is_some());
         assert!(decode(&png[..png.len() / 2]).is_none());
+    }
+
+    #[test]
+    fn a_color_profile_and_a_text_are_not_unpacked() {
+        let mut info = png::Info::with_size(1, 1);
+        info.icc_profile = Some(vec![0; 1000].into());
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::with_info(&mut png, info).unwrap();
+        encoder.add_ztxt_chunk("Comment".into(), "text".into()).unwrap();
+        encoder.write_header().unwrap().write_image_data(&[1]).unwrap();
+        let opened = Png::open(&png).unwrap();
+        let info = opened.reader.info();
+        assert!(info.icc_profile.is_none() && info.compressed_latin1_text.is_empty());
+        assert!(decode(&png).is_some());
+    }
+
+    #[test]
+    fn a_side_longer_than_the_library_stores_is_refused_before_the_first_row() {
+        let line = |width, height| {
+            encode(
+                ColorType::Grayscale,
+                width,
+                height,
+                &[1; 10_001][..(width * height) as usize],
+            )
+        };
+        assert!(Png::open(&line(1, 10_000)).is_some());
+        assert!(Png::open(&line(1, 10_001)).is_none());
+        assert!(Png::open(&line(10_001, 1)).is_none());
     }
 
     #[test]

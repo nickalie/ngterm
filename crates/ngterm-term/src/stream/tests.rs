@@ -306,6 +306,30 @@ fn a_png_that_only_claims_its_size_takes_no_time() {
 }
 
 #[test]
+fn the_pngs_of_one_batch_are_decoded_only_while_they_fit_together() {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 512, 512);
+    encoder.set_depth(png::BitDepth::One);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&vec![0; 512 / 8 * 512])
+        .unwrap();
+    let data = base64(&png);
+    // each opens to the whole limit, and none is kept
+    let query = |id: u32| format!("\x1b_Ga=q,f=100,i={id};{data}\x1b\\");
+    let fixture = small(1 << 20);
+    let flood: String = (1..=200).map(query).collect();
+    assert!(flood.len() < 64 * 1024, "one hold of the terminal");
+    assert!(fixture.feed.deliver(flood.as_bytes()));
+    let answers = String::from_utf8(fixture.sent_until(b"i=200;EINVAL")).unwrap();
+    let decoded = answers.matches(";OK").count();
+    assert!((1..=4).contains(&decoded), "{decoded} decoded");
+    assert!(fixture.feed.deliver(query(201).as_bytes()));
+    fixture.sent_until(b"i=201;OK");
+}
+
+#[test]
 fn an_image_over_the_limit_shows_nothing_and_the_program_learns_it() {
     let fixture = small(1 << 20);
     // 1024 x 1024 RGBA, in parts: four times the limit
