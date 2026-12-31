@@ -500,6 +500,55 @@ fn a_key_record_after_an_unfinished_sequence_reaches_the_program_wherever_it_is_
     }
 }
 
+/// What a program gets after the start of an answer that was typed.
+const FREED: &[u8] = if cfg!(windows) { b"" } else { b"\0" };
+
+/// What a client of a Windows viewer reads from `whole`, cut at `cut`, after it gave up a lone ESC while each answer is
+/// owed: the answers, and what is typed.
+fn read_after_escape(whole: &[u8], cut: usize) -> (Vec<Answer>, Vec<u8>) {
+    let mut parser = key_parser(true);
+    parser.set_owed(Owed {
+        fenced: true,
+        cell: true,
+        scheme: true,
+    });
+    parser.feed(b"\x1b");
+    assert_eq!(parser.flush(false), [input(b"\x1b")]);
+    let mut tokens = parser.feed(&whole[..cut]);
+    tokens.extend(parser.feed(&whole[cut..]));
+    assert!(!parser.holding(), "cut at {cut}");
+    let (mut answers, mut typed) = (Vec::new(), Vec::new());
+    for token in tokens {
+        match token {
+            Token::Input(bytes) => typed.extend(bytes),
+            Token::Answer(answer) => answers.push(answer),
+            Token::Detach => panic!("detached, cut at {cut}"),
+        }
+    }
+    (answers, typed)
+}
+
+#[test]
+fn a_key_record_behind_the_late_rest_of_an_answer_does_not_type_that_rest() {
+    let whole = [b"[6;21;10t".as_slice(), &sent(PRESS_A)].concat();
+    let size = Answer::CellSize { width: 10, height: 21 };
+    for cut in 0..=whole.len() {
+        let (answers, typed) = read_after_escape(&whole, cut);
+        assert_eq!(answers, std::slice::from_ref(&size), "cut at {cut}");
+        assert_eq!(typed, [FREED, PRESS_A].concat(), "cut at {cut}");
+    }
+}
+
+#[test]
+fn a_key_record_ends_the_rest_of_an_answer_that_lost_its_end() {
+    let whole = [b"]11;rgb".as_slice(), &sent(PRESS_A)].concat();
+    for cut in 0..=whole.len() {
+        let (answers, typed) = read_after_escape(&whole, cut);
+        assert_eq!(answers, [], "cut at {cut}");
+        assert_eq!(typed, [b"]11;rgb", PRESS_A].concat(), "cut at {cut}");
+    }
+}
+
 #[test]
 fn a_key_record_ends_a_bridge_envelope_that_lost_its_end() {
     let record = sent(PRESS_A);

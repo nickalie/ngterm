@@ -22,15 +22,17 @@
 //!
 //! # The rest of a sequence that was given up
 //!
-//! A pause can cut an answer after a start that is a key too (`ESC`, `ESC [`), and be longer than the wait for a key.
-//! While that answer is owed ([`InputParser::set_owed`]), the parser remembers the start that it gave up. If the next
-//! bytes complete exactly that answer, they are the answer and none of them is typed. They are held for that until the
-//! first byte that does not fit, but only for a short time in all ([`Held::Rest`]), in which no person types them. In
-//! each other case they are typed, and the start is forgotten.
+//! A pause can cut an answer and be longer than the wait for its end. The start is then typed if it is a key too (`ESC`,
+//! `ESC [`), or dropped. While that answer is owed ([`InputParser::set_owed`]), the parser remembers the start. If the
+//! next bytes complete exactly that answer, they are the answer and none of them is typed. They are held for that until
+//! the first byte that does not fit, but only for a short time in all ([`Held::Rest`]), in which no person types all of
+//! them after `ESC` or `ESC [`. In each other case they are typed, and the start is forgotten. One key can be the exact
+//! end of a start that was dropped (`c` after `ESC [ ? 62 ; 22`): if the real end was lost, that key is taken for it.
 //!
-//! The program has the start already. Vim takes it as Escape, but bash and zsh wait for the rest of a key and take the
-//! next key of the user for it. So a NUL follows a start that was typed ([`InputParser::free_prefix`]): it ends the key
-//! in both, and types nothing in them, in fish, in Python and in vim.
+//! The program has a typed start already. Vim takes it as Escape, but bash, zsh and Python wait for the rest of a key
+//! and take the next key of the user for it. So a NUL follows (`PENDING_KEY_END`): it ends the key and types nothing in
+//! them. Fish does not wait, and the NUL types a space there if the command line is not empty. A program on Windows gets
+//! no NUL, because `PSReadLine` completes on it: Git Bash or WSL there can take the next key for the rest.
 //!
 //! # Controls
 //!
@@ -97,8 +99,8 @@ pub(crate) const STRING_LIMIT: usize = 64 * 1024 * 1024;
 /// The header an OSC 52 answer is framed from (module docs).
 const CLIPBOARD_HEADER: &[u8] = b"\x1b]52";
 
-/// Ends the key that a shell waits for after a start that was typed (module docs).
-const PREFIX_END: &[u8] = b"\0";
+/// What the program gets after a start that was typed and whose rest was an answer's (module docs).
+const PENDING_KEY_END: &[u8] = if cfg!(windows) { b"" } else { b"\0" };
 
 /// How the cell size's answer starts.
 const CELL_START: &[u8] = b"\x1b[6;";
@@ -266,8 +268,6 @@ pub struct InputParser {
     /// See [`InputParser::set_owed`].
     owed: Owed,
     given_up: Option<GivenUp>,
-    /// What follows a start that was typed ([`InputParser::free_prefix`]).
-    prefix_end: &'static [u8],
     /// The OSC 52, OSC 5522 or private bridge frame being read.
     clipboard: Option<ClipboardFrame>,
     /// See [`InputParser::read_text_frames`].
@@ -286,7 +286,6 @@ impl InputParser {
             clipboard_due: false,
             owed: Owed::default(),
             given_up: None,
-            prefix_end: &[],
             clipboard: None,
             frames: None,
             envelope: None,
@@ -307,12 +306,6 @@ impl InputParser {
     /// The answers owed for the reads from here on: the rest of one whose start was given up is not typed (module docs).
     pub fn set_owed(&mut self, owed: Owed) {
         self.owed = owed;
-    }
-
-    /// Whether the program gets a NUL after a start that was typed and whose rest was an answer's (module docs). Not for
-    /// a program on Windows: its console host gives it the start as whole keys, and `PSReadLine` completes on a NUL.
-    pub fn free_prefix(&mut self, on: bool) {
-        self.prefix_end = if on { PREFIX_END } else { &[] };
     }
 
     /// Whether a cut sequence waits for more input.
@@ -429,24 +422,25 @@ impl InputParser {
         let Some(given_up) = self.given_up.take() else {
             return 0;
         };
-        let whole = [&given_up.start, bytes].concat();
-        if !self.owed.starts(&whole) || self.find_frame(bytes, bytes.len()).is_some() {
+        let frame = self.find_frame(bytes, bytes.len());
+        let whole = [&given_up.start, &bytes[..frame.unwrap_or(bytes.len())]].concat();
+        if !self.owed.starts(&whole) {
             return 0;
         }
         match self.sequence(&whole) {
             Parsed::Complete(length, Kind::Answer(answer)) => {
                 tokens.push(Token::Answer(answer));
                 if given_up.typed {
-                    push_input(tokens, self.prefix_end);
+                    push_input(tokens, PENDING_KEY_END);
                 }
                 length - given_up.start.len()
             }
-            Parsed::Incomplete => {
+            Parsed::Incomplete if frame.is_none() => {
                 self.held = bytes.to_vec();
                 self.given_up = Some(given_up);
                 bytes.len()
             }
-            Parsed::Complete(..) => 0,
+            _ => 0,
         }
     }
 

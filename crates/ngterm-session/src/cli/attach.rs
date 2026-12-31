@@ -600,7 +600,6 @@ impl<'a> Loop<'a> {
         relay.report_roles_in_bridge(cfg!(windows));
         relay.read_key_records(cfg!(windows));
         let mut keys = Keys::new(detach_key);
-        keys.parser.free_prefix(!cfg!(windows));
         keys.parser
             .read_text_frames(session.bridge_nonce.as_deref().map(TextChannel::new));
         let ending = Arc::new(Ending {
