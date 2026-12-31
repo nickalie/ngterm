@@ -817,11 +817,17 @@ fn a_pass_without_an_answer_loses_no_end_of_a_program() {
 /// saw the program, so its end says nothing about the program.
 #[test]
 fn the_end_of_an_earlier_command_line_does_not_drop_a_program_that_a_later_pass_saw() {
-    let mut pane = typed();
-    pane.ends(Some(0));
-    pane.app.pass();
-    pane.terminal.set_foreground_pid(None);
-    assert_eq!(pane.quits(SHUTDOWN_LIMIT), kept(true));
+    for found_again in [true, false] {
+        let mut pane = typed();
+        pane.ends(Some(0));
+        let samples = pane.app.core.foreground_sample_job().unwrap().read(&pane.app.table);
+        if !found_again {
+            pane.app.table.remove(JOB);
+        }
+        let samples = samples.settled(&pane.app.table);
+        pane.app.core.record_foreground_samples(samples);
+        assert_eq!(pane.hangs_up(SHUTDOWN_LIMIT), kept(true), "{found_again}");
+    }
 }
 
 /// The user ended the saved command, and the shutdown ended a later one. If no pass saw the later one, nothing is saved.
@@ -952,25 +958,88 @@ fn an_end_during_a_pass_counts() {
 }
 
 /// The app reads the end of a command line only after a pass read the program of the next line, which was typed ahead. If
-/// that program ended too, it stays ended.
+/// that program ended too, it stays ended. The start of the next line can come after the pass. In the last case, Ctrl-Z
+/// stopped the program during the pass, and one more command ended.
 #[test]
 fn an_end_that_the_app_reads_late_is_not_that_of_the_next_program() {
-    for (runs, code) in [(true, "D0"), (true, "D130"), (false, "D0")] {
+    for (runs, during, after) in [
+        (true, "D0 ~A ~C", ""),
+        (true, "D130 ~A ~C", ""),
+        (false, "D0 ~A ~C", ""),
+        (true, "D0 ~A", "~C"),
+        (true, "D148 A C", "D0 A"),
+    ] {
         let mut pane = reporting();
         pane.marks("A C");
         pane.foreground(JOB);
         let job = pane.app.core.foreground_sample_job().unwrap();
         pane.marks("P");
         let samples = job.read(&pane.app.table);
-        pane.marks(&format!("{code} ~A ~C"));
+        pane.marks(during);
         if !runs {
             pane.app.table.remove(JOB);
         }
         let samples = samples.settled(&pane.app.table);
         pane.app.core.record_foreground_samples(samples);
         assert_eq!(pane.app.saved().foreground_command, kept(true));
-        assert_eq!(pane.hangs_up(SHUTDOWN_LIMIT), kept(runs), "{runs}, {code}");
+        pane.marks(after);
+        assert_eq!(pane.hangs_up(SHUTDOWN_LIMIT), kept(runs), "{runs}, {during}, {after}");
     }
+}
+
+/// The pane answers the quit, and its shell told how the program ended after a pass that read the end before it late. In
+/// the last case the shutdown comes during that pass, and the program takes a moment to end.
+#[test]
+fn a_shutdown_keeps_a_program_that_a_pass_found_with_the_line_before() {
+    for (during, after, stays) in [
+        ("D0 ~A ~C", "D143 A", true),
+        ("D0 ~A ~C", "D130 A", false),
+        ("D0 ~A ~C", "D0 A C D143 A", false),
+        ("D143 A", "", true),
+    ] {
+        for passes in [0, 1] {
+            let mut pane = reporting();
+            pane.marks("A C");
+            pane.foreground(JOB);
+            let job = pane.app.core.foreground_sample_job().unwrap();
+            pane.marks("P");
+            let samples = job.read(&pane.app.table);
+            pane.marks(during);
+            pane.app
+                .core
+                .record_foreground_samples(samples.settled(&pane.app.table));
+            pane.marks(after);
+            pane.foreground(SHELL);
+            for _ in 0..passes {
+                pane.app.pass();
+            }
+            let saved = pane.quits(Duration::from_secs(4));
+            assert_eq!(saved, kept(stays), "{during}, {after}, {passes} passes");
+        }
+    }
+}
+
+/// A list of all processes takes up to seconds, and most panes are at a prompt after a command line that ended.
+#[test]
+fn a_pass_lists_the_processes_one_time_for_each_of_its_two_reads() {
+    let (mut app, _host, _resources) = live_app();
+    let mut line = CommandLine::default();
+    let at = Instant::now();
+    line.start(at, false);
+    line.finish(CommandEnd { at, code: Some(0) });
+    let terminal = |pane| {
+        let surface = FakeSurface::new(crate::pane_env::uuid_string(pane)).with_live_session(true);
+        let line = line.clone();
+        surface.probe().set_command_line(move || line.clone());
+        Box::new(surface)
+    };
+    let session = app.model();
+    let (left, right) = (session.pane_identity, session.split_pane_identity.unwrap());
+    session.surface.replace(terminal(left));
+    session.split_surface.replace(terminal(right));
+    let listings = app.table.listings();
+    app.pass();
+    assert_eq!(listings.get(), 2);
 }
 
 /// A live session answers after the pass listed the command lines. The program that it names can be the one of a line that

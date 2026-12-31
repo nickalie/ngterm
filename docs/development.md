@@ -152,7 +152,7 @@ Linux build unless it names another OS.
   a prompt with no exit code before the line, because a shell in the program can draw it (`CommandLine::inner_prompt`).
   The app can read the end of a line late, when the autosave already found the program of the next line. Thus the autosave
   waits 500 ms (`SETTLE_TIME`) after it reads the programs. If a line ended and the program still runs, no end counts for
-  that program (`ForegroundSamples::settled`).
+  that program (`ForegroundSamples::settled`). If a later line started, the autosave keeps that line with the program.
 
   A lost program costs more than one that comes back. Thus the command stays if its program can still run, and in these
   cases a program that the user ended can come back:
@@ -171,6 +171,8 @@ Linux build unless it names another OS.
 
   In these cases a program that still runs is forgotten if the pane does not answer:
   - The shell in the program reports a code at its first prompt (iTerm2's integration for bash).
+  - The shell of the pane reports nothing, and the shell in the program got its first command less than 50 ms after the
+    program started.
   - Ctrl-Z stops a program in fish before 4.0.1, which does not tell the text. Or it stops one in a longer line
     (`vim notes; git status`), or in a function of bash or zsh that has a command after the program. The marks are the same
     as after a normal end.
