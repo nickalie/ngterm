@@ -132,6 +132,22 @@ internal struct ImagePainterTests {
         #expect(try picture.color(10.5, 3.5) == Self.ground)
     }
 
+    @Test("a ground in the terminal's own color draws nothing on a row with no image below it")
+    internal func ownGround() throws {
+        // the second run starts between two pixels: a fill there would blend into the ground of the first
+        let blue: UInt32 = 0xFF00_00FF
+        let plain = Self.writer().row(0, FakeRun(0, " ", background: blue))
+        let own = Self.writer().row(
+            0,
+            FakeRun(0, " ", background: blue),
+            FakeRun(1, " ", background: RowBufferWriter.ghosttyBackground)
+        )
+        let edge = TerminalFont(size: 13).cellWidth
+        #expect((edge * 2).truncatingRemainder(dividingBy: 1) != 0, "the edge is between two pixels")
+        let expected = try Picture(plain, images: [:]).color(1, 0.5)
+        #expect(try Picture(own, images: [:]).color(1, 0.5) == expected)
+    }
+
     @Test("an image stands upright over the rows it crosses")
     internal func upright() throws {
         // red over blue, each two rows tall
