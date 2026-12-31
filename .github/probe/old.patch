@@ -1,0 +1,260 @@
+diff --git a/mobile/ios/Packages/NgtermDesign/Sources/NgtermDesign/Components/View+Design.swift b/mobile/ios/Packages/NgtermDesign/Sources/NgtermDesign/Components/View+Design.swift
+index 7edf9e972..dc77a094e 100644
+--- a/mobile/ios/Packages/NgtermDesign/Sources/NgtermDesign/Components/View+Design.swift
++++ b/mobile/ios/Packages/NgtermDesign/Sources/NgtermDesign/Components/View+Design.swift
+@@ -18,21 +18,12 @@ extension View {
+         modifier(RowForeground(color: color))
+     }
+ 
+-    /// The view hidden from VoiceOver while `isHidden`, and left as it is otherwise.
+-    ///
+-    /// `accessibilityHidden(false)` doesn't leave it: it can show what a view inside it, or around it, hides.
+-    public func hiddenFromVoiceOver(when isHidden: Bool) -> some View {
+-        accessibilityHidden(true, isEnabled: isHidden)
+-    }
+-
+     /// The view under `cover` when there is one: hidden from VoiceOver, which reads the cover instead.
+-    ///
+-    /// Both are hidden while `isHidden`: something else covers them.
+-    public func covered(by cover: Cover?, isHidden: Bool = false) -> some View {
+-        hiddenFromVoiceOver(when: isHidden || cover != nil)
++    public func covered(by cover: Cover?) -> some View {
++        accessibilityHidden(cover != nil)
+             .overlay {
+                 if let cover {
+-                    cover.hiddenFromVoiceOver(when: isHidden)
++                    cover
+                 }
+             }
+     }
+diff --git a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Chat/Views/ChatLine.swift b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Chat/Views/ChatLine.swift
+index 77d59e92f..854b506b8 100644
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Chat/Views/ChatLine.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Chat/Views/ChatLine.swift
+@@ -46,7 +46,7 @@ internal struct ChatLine<Details: View>: View {
+                 .foregroundStyle(glyphColor)
+                 .frame(width: ChatStyle.glyphSize, height: ChatStyle.glyphSize)
+                 .accessibilityLabel(glyphLabel ?? "")
+-                .hiddenFromVoiceOver(when: glyphLabel == nil)
++                .accessibilityHidden(glyphLabel == nil)
+             VStack(alignment: .leading, spacing: Spacing.xxSmall) {
+                 Text(title)
+                     .font(titleFont)
+diff --git a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Chat/Views/MarkdownText.swift b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Chat/Views/MarkdownText.swift
+index 4b17966cf..f7cd0dc44 100644
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Chat/Views/MarkdownText.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Chat/Views/MarkdownText.swift
+@@ -83,7 +83,7 @@ internal struct MarkdownText: View {
+             HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
+                 Text(verbatim: marker)
+                     .monospacedDigit()
+-                    .hiddenFromVoiceOver(when: marker == MarkdownBlock.bullet)
++                    .accessibilityHidden(marker == MarkdownBlock.bullet)
+                 Text(Self.styled(text))
+                     .fixedSize(horizontal: false, vertical: true)
+             }
+diff --git a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageCover.swift b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageCover.swift
+index 6db3590a5..113ca0d28 100644
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageCover.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageCover.swift
+@@ -108,7 +108,7 @@ internal struct PageCover: View {
+             if let browser = shown.browser {
+                 PageHost(content: browser.view)
+                     .opacity(shown.page.contentShown ? 1 : 0)
+-                    .hiddenFromVoiceOver(when: !shown.page.contentShown)
++                    .accessibilityHidden(!shown.page.contentShown)
+             }
+             if !shown.page.contentShown {
+                 Group {
+diff --git a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/PaneSlot.swift b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/PaneSlot.swift
+index 7d5ce7d5a..6966ff7d0 100644
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/PaneSlot.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/PaneSlot.swift
+@@ -11,8 +11,7 @@ import SwiftUI
+ /// A turn of the pane to its terminal (`SessionModel.showTerminal(of:)`) draws that terminal focused at once, before
+ /// the view changes.
+ ///
+-/// A page over the pane covers all of it (``PageCover``), and the pane takes no keyboard under it. Under a page,
+-/// over the pane or over the whole session (`isCovered`), VoiceOver reaches nothing of the pane.
++/// A page over the pane covers all of it (``PageCover``), and the pane takes no keyboard under it.
+ ///
+ /// The selected one (`isFocused`) draws its cursor as it is, the others' go hollow, and only it says its cursor's
+ /// line to VoiceOver. A touch on it, or its taking the focus, selects it; `swipe` takes a finger's sideways swipe (a
+@@ -52,8 +51,6 @@ internal struct PaneSlot: View {
+     internal let spot: PaneSpot
+     internal let isFocused: Bool
+     internal let actions: Actions
+-    /// Whether a page covers the whole session, and this pane with it.
+-    internal var isCovered = false
+ 
+     internal var body: some View {
+         GeometryReader { geometry in
+@@ -64,26 +61,30 @@ internal struct PaneSlot: View {
+                 if let shown = spot.shown {
+                     // one terminal in both views, so the chat view's coming finds the keyboard handed over to it
+                     let isChat = spot.isChatView
+-                    let isUnder = isChat || isUnderPage
++                    let isCovered = isChat || page != nil
+                     let cover = isChat ? nil : veil(size: size)
+-                    terminal(shown, isChat: isUnder, isRead: !isUnder && cover == nil)
++                    terminal(shown, isChat: isCovered)
+                         .opacity(isChat ? 0 : 1)
+-                        .allowsHitTesting(!isUnder)
+-                        .covered(by: cover, isHidden: isUnder)
++                        .allowsHitTesting(!isCovered)
++                        .accessibilityHidden(isCovered || cover != nil)
++                        .overlay {
++                            if let cover {
++                                cover
++                            }
++                        }
+                     if isChat {
+                         chatContent
+-                            .covered(by: veil(size: size), isHidden: isUnderPage)
++                            .covered(by: veil(size: size))
++                            .accessibilityHidden(page != nil)
+                     }
+                 }
+                 if spot.shown == nil, let veil = veil(size: size) {
+                     veil
+-                        .hiddenFromVoiceOver(when: isUnderPage)
+                 } else if spot.shown == nil, spot.isChatView {
+                     ChatLoading(machine: actions.machine)
+                         .background(ChatGrounds.chat)
+-                        .hiddenFromVoiceOver(when: isUnderPage)
+                 }
+-                if let notice, !isUnderPage {
++                if let notice, page == nil {
+                     PaneNoticePanel(kind: notice, onRetry: retryNow, onClose: actions.model.detach)
+                 }
+                 pageCover
+@@ -103,17 +104,11 @@ internal struct PaneSlot: View {
+         actions.model.graph.pages.page(over: spot.ref)
+     }
+ 
+-    // whether a page covers the pane: its own, or the whole session's
+-    private var isUnderPage: Bool {
+-        isCovered || page != nil
+-    }
+-
+     @ViewBuilder private var pageCover: some View {
+         if let page {
+             PageCover(shown: page, pages: actions.model.graph.pages)
+                 // its grounds run into the safe area, where only half of the navigation bar would take their color
+                 .clipped()
+-                .hiddenFromVoiceOver(when: isCovered)
+                 .id(page.id)
+         }
+     }
+@@ -170,8 +165,8 @@ internal struct PaneSlot: View {
+ 
+     // the pane's terminal; under a chat (`isChat`) it is drawn unfocused and takes no keyboard, except as the pane
+     // turns to it (`SessionModel.showTerminal(of:)`): it then takes the prompt field's keyboard and is drawn focused
+-    // before the view changes; `isRead` is whether VoiceOver reaches it
+-    private func terminal(_ shown: ShownPane, isChat: Bool, isRead: Bool) -> some View {
++    // before the view changes
++    private func terminal(_ shown: ShownPane, isChat: Bool) -> some View {
+         let paneId = spot.id
+         let select = actions.select
+         let look = actions.look
+@@ -191,7 +186,6 @@ internal struct PaneSlot: View {
+         .onSelect { select(paneId) }
+         .onSwipe(isChat ? nil : actions.swipe)
+         .onSessionLink(opensLink)
+-        .readByVoiceOver(isRead)
+         .readsAloud(!isChat && isFocused && spot.cover?.veils != true)
+         .id(spot.ref)
+     }
+diff --git a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/SessionLiveView.swift b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/SessionLiveView.swift
+index 18f8ab43b..04aa6cedd 100644
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/SessionLiveView.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/SessionLiveView.swift
+@@ -62,6 +62,7 @@ internal struct SessionLiveView: View {
+                     isAlone: isSplittable && model.isAlone,
+                     isCovered: cover != nil
+                 )
++                .accessibilityHidden(cover != nil)
+                 .overlay {
+                     if let cover {
+                         PageCover(shown: cover, pages: pages)
+diff --git a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/SessionPanesView.swift b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/SessionPanesView.swift
+index f7bd2545c..4d8a6c1ca 100644
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/SessionPanesView.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Session/SessionPanesView.swift
+@@ -19,7 +19,7 @@ internal struct SessionPanesView: View {
+     internal let isForward: Bool
+     /// Whether a pane tab set the split aside.
+     internal var isAlone = false
+-    /// Whether a page covers the whole session: no pane takes the keyboard then, and VoiceOver reaches none.
++    /// Whether a page covers the whole session: no pane takes the keyboard then.
+     internal var isCovered = false
+ 
+     internal var body: some View {
+@@ -42,10 +42,8 @@ internal struct SessionPanesView: View {
+                     actions.model.detach()
+                 }
+             )
+-            .hiddenFromVoiceOver(when: isCovered)
+         } else {
+             StatePanel.loading(String(localized: "Opening \(session.name)"))
+-                .hiddenFromVoiceOver(when: isCovered)
+         }
+     }
+ 
+@@ -66,8 +64,7 @@ internal struct SessionPanesView: View {
+         PaneSlot(
+             spot: spot,
+             isFocused: spot.id == focused && !isCovered,
+-            actions: swipes ? actions : actions.withoutSwipe,
+-            isCovered: isCovered
++            actions: swipes ? actions : actions.withoutSwipe
+         )
+     }
+ }
+diff --git a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Settings/SecretCover.swift b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Settings/SecretCover.swift
+index 8a3de1b91..8ded9cc57 100644
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Settings/SecretCover.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Settings/SecretCover.swift
+@@ -46,7 +46,7 @@ internal struct SecretCover: ViewModifier {
+ 
+     internal func body(content: Content) -> some View {
+         content
+-            .hiddenFromVoiceOver(when: isCovered)
++            .accessibilityHidden(isCovered)
+             .overlay {
+                 if isCovered {
+                     cover
+diff --git a/mobile/ios/Packages/NgtermTerminal/Sources/NgtermTerminal/View/TerminalViewRepresentable.swift b/mobile/ios/Packages/NgtermTerminal/Sources/NgtermTerminal/View/TerminalViewRepresentable.swift
+index 348367370..2d7be26f6 100644
+--- a/mobile/ios/Packages/NgtermTerminal/Sources/NgtermTerminal/View/TerminalViewRepresentable.swift
++++ b/mobile/ios/Packages/NgtermTerminal/Sources/NgtermTerminal/View/TerminalViewRepresentable.swift
+@@ -19,7 +19,6 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
+     private var swipe: (@MainActor (Bool) -> Void)?
+     private var sessionLink: (@MainActor (RemoteSession) -> Void)?
+     private var readsAloud = false
+-    private var isRead = true
+ 
+     /// The terminal of `pane`, told of new frames through `feed`.
+     ///
+@@ -82,13 +81,6 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
+         return copy
+     }
+ 
+-    /// The same terminal, an element that VoiceOver reaches when `isRead` (as it is by default): not one under a cover.
+-    public func readByVoiceOver(_ isRead: Bool) -> Self {
+-        var copy = self
+-        copy.isRead = isRead
+-        return copy
+-    }
+-
+     /// The terminal view, joined to the feed.
+     public func makeUIView(context: Context) -> TerminalView {
+         let view = TerminalView(pane: pane, palette: palette, textSize: textSize, faces: faces, keyboard: keyboard)
+@@ -123,7 +115,6 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
+         view.onSessionLink = sessionLink
+         view.setAppearance(dark: dark)
+         view.readsAloud = readsAloud
+-        view.isAccessibilityElement = isRead
+         view.keyboard.duringViewUpdate {
+             view.drawsFocused = focused
+         }
