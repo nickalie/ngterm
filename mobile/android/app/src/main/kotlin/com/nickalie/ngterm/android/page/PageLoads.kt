@@ -5,12 +5,14 @@ import com.nickalie.ngterm.core.ffi.PageReport
 /**
  * How the main frame's loads go, as the core reads them, from what Android's web view tells. The web view starts a
  * document only as it commits it, tells the end of a load that failed too, and then shows an error page of its own in
- * the place of what was there ([onBroken]). [onDownload] runs when a page that shows wants a file to download.
+ * the place of what was there ([onBroken]). [onDocument] runs before a new document shows, on any thread, and
+ * [onDownload] when a page that shows wants a file to download.
  */
 @Suppress("TooManyFunctions") // a function for each thing the web view tells of a load
 internal class PageLoads(
     private val report: (PageReport) -> Unit,
     private val onBroken: (Boolean) -> Unit,
+    private val onDocument: () -> Unit,
     private val onDownload: () -> Unit,
 ) {
     private enum class Step { Asked, Arrived, Shown }
@@ -19,8 +21,9 @@ internal class PageLoads(
     private var address: String? = null
     private var step = Step.Asked
 
-    // whether a document of the page shows, which a load that ends in nothing leaves
-    private var shows = false
+    /** Whether a document of the page shows, which a load that ends in nothing leaves. */
+    var shows = false
+        private set
 
     /** Whether nothing of the page shows: a load failed with nothing before it, or an error page took its place. */
     var broken = false
@@ -38,11 +41,15 @@ internal class PageLoads(
         if (this.address != null) this.address = address else begin(address)
     }
 
+    /** The app has a document for the load on its way. Its scripts run before [arrived]. Call it on any thread. */
+    fun comes() = onDocument()
+
     /** A document of [address] takes the place of the one before, an error page included. */
     fun arrived(address: String) {
         if (this.address == null) begin(address)
         this.address = address
         step = Step.Arrived
+        onDocument()
     }
 
     /** The web view's history has the document: it is no error page. */

@@ -891,7 +891,9 @@ Markdown file, an image, a text file, a log or a PDF file. The words are those o
   be opened" gives the reason with **Retry** and **Close**. "docs is gone" stands for one that ended on its machine.
   Close leaves the page on its machine.
 - **Rotation**, a theme change and a trip to another destination keep the page as it is: its web view lives in the
-  app's process and moves from one activity to the next. A page follows the light or dark ground of the terminal.
+  app's process and moves from one activity to the next. A page follows the light or dark ground of the terminal. A
+  document that has its colors from the app gets the new ground with its next load. If the machine refuses that load,
+  the text stays on the ground that it came with, and thus readable.
 - A page that its machine closes or takes back goes with no word, as does one that closes itself.
 
 ### An agent asks (`ui/asks/`)

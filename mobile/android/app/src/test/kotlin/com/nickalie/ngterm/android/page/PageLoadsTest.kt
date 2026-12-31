@@ -11,7 +11,7 @@ class PageLoadsTest {
     private val reports = mutableListOf<PageReport>()
     private val broken = mutableListOf<Boolean>()
     private var downloads = 0
-    private val loads = PageLoads(reports::add, broken::add) { downloads += 1 }
+    private val loads = PageLoads(reports::add, broken::add, {}) { downloads += 1 }
 
     private fun load(address: String) {
         loads.begin(address)
