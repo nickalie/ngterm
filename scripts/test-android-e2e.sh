@@ -7,8 +7,8 @@
 # and client key, and runs the instrumented tests through scripts/build-android.sh with the machine's address, user and
 # client key as instrumentation arguments (the tests import the key and add the machine as a person does). One machine
 # serves all the tests: after each test the script ends the sessions that the test made, so the next one finds its own
-# rows on the first screen of the list. A script that a test runs on the machine gets there as a file, through the desk
-# below.
+# rows on the first screen of the list. If the test stopped the sshd, the script starts it again. A script that a test
+# runs on the machine gets there as a file, through the desk below.
 #
 # The machine's PATH also holds `e2e-claude`: the mobile e2e's stand-in Claude Code in its standalone form
 # (crates/ngterm-mobile/tests/support/fake_agent.py --standalone, on the system's python3), which a test starts in a
@@ -410,6 +410,44 @@ exec /bin/sh -c "\$SSH_ORIGINAL_COMMAND"
 EOF
 chmod 755 "$WORK/agterm-off-command.sh"
 
+sshd_answers() {
+  local port
+  for port in "$PORT" "$AGTERM_PORT" "$BOTH_PORT" "$OFF_PORT"; do
+    [[ "$(timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port && head -c 4 <&3" 2>/dev/null || true)" == SSH- ]] ||
+      return 1
+  done
+}
+start_sshd() {
+  local i
+  env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin "$SSHD" -D -f "$WORK/sshd/sshd_config" -E "$WORK/sshd/sshd.log" \
+    </dev/null >/dev/null 2>&1 &
+  sshd_pid=$!
+  for ((i = 0; i < 150; i++)); do
+    sshd_answers && return 0
+    sleep 0.1
+  done
+  # by its own pid: a slow sshd may not have written its pid file yet, and the next try's sshd overwrites it
+  kill -TERM "$sshd_pid" 2>/dev/null || true
+  # gone before the next try starts: OpenSSH removes its pid file as it stops, which is the next try's file too
+  wait "$sshd_pid" 2>/dev/null || true
+  sshd_pid=
+  return 1
+}
+# a test that cuts the link starts another sshd in its session, which ends with the session: the script's own again
+restore_sshd() {
+  local i pid
+  pid="$(cat "$WORK/sshd/sshd.pid" 2>/dev/null || true)"
+  [[ "$pid" != "$sshd_pid" ]] || ! sshd_answers || return 0
+  if [[ -n "$pid" ]] && tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline" | grep -qF "$WORK/sshd/sshd_config"; then
+    kill -TERM "$pid" 2>/dev/null || true
+    for ((i = 0; i < 100; i++)); do
+      [[ -s "/proc/$pid/cmdline" ]] || break
+      sleep 0.1
+    done
+  fi
+  start_sshd || die "sshd did not answer again after $1: $WORK/sshd/sshd.log"
+}
+
 # a free port is taken back from the kernel before sshd binds it, so another process may win it: three tries
 for ((try = 0; try < 3; try++)); do
   read -r PORT AGTERM_PORT BOTH_PORT OFF_PORT < <(python3 -I -c '
@@ -450,22 +488,7 @@ Match LocalPort $BOTH_PORT
 Match LocalPort $OFF_PORT
   ForceCommand '$WORK/agterm-off-command.sh'
 EOF
-  env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin "$SSHD" -D -f "$WORK/sshd/sshd_config" -E "$WORK/sshd/sshd.log" \
-    </dev/null >/dev/null 2>&1 &
-  sshd_pid=$!
-  for ((i = 0; i < 150; i++)); do
-    banner="$(timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$PORT && head -c 4 <&3" 2>/dev/null || true)"
-    other="$(timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$AGTERM_PORT && head -c 4 <&3" 2>/dev/null || true)"
-    third="$(timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$BOTH_PORT && head -c 4 <&3" 2>/dev/null || true)"
-    fourth="$(timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$OFF_PORT && head -c 4 <&3" 2>/dev/null || true)"
-    [[ "$banner" == SSH- && "$other" == SSH- && "$third" == SSH- && "$fourth" == SSH- ]] && break 2
-    sleep 0.1
-  done
-  # by its own pid: a slow sshd may not have written its pid file yet, and the next try's sshd overwrites it
-  kill -TERM "$sshd_pid" 2>/dev/null || true
-  # gone before the next try starts: OpenSSH removes its pid file as it stops, which is the next try's file too
-  wait "$sshd_pid" 2>/dev/null || true
-  sshd_pid=
+  start_sshd && break
   PORT=
   AGTERM_PORT=
   BOTH_PORT=
@@ -548,5 +571,6 @@ for test in "${TESTS[@]}"; do
     -Pandroid.testInstrumentationRunnerArguments.e2eUser="$USER_NAME" \
     -Pandroid.testInstrumentationRunnerArguments.e2eKey="$(base64 -w0 "$WORK/client_ed25519")"
   end_sessions "$test"
+  restore_sshd "$test"
 done
 echo "→ android e2e passed" >&2
