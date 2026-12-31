@@ -148,11 +148,14 @@ Linux build unless it names another OS.
   Commands after that end do not change this: the autosave keeps its command line, which gets its own end
   (`CommandLine::program_end`). The program must start after the start of its line and before the end of that line
   (`ProcessTable::started`), and the check permits an error of 50 ms (`START_ERROR`). A program that started before the
-  line has a shell in it (ssh) that sent the marks, or the line is the `fg` of an older job. A lost program costs more than
-  one that comes back. Thus the command stays if its program can still run, and in these cases a program that the user
-  ended can come back:
+  line has a shell in it (ssh) that sent the marks, or the line is the `fg` of an older job. The error does not apply to
+  a prompt with no exit code before the line, because a shell in the program can draw it (`CommandLine::inner_prompt`).
+
+  A lost program costs more than one that comes back. Thus the command stays if its program can still run, and in these
+  cases a program that the user ended can come back:
   - The program drew a prompt in the pane, which tells no exit code (ssh to a shell, Oh My Pi, Pi before 1.5.0). A
-    PowerShell prompt that Ctrl-C stops before it reads the status has the same effect.
+    PowerShell prompt that Ctrl-C stops before it reads the status has the same effect. So has a program that the user
+    typed ahead of a prompt with no exit code.
   - A code of a stop signal (Ctrl-Z) with a later command does not count, because that command can be `fg`. fish reports
     the code 0 for Ctrl-Z. Thus a program that ended with 0 in fish 4.0.1 and later stays too if a later command started.
     ngterm knows these versions by the text of the command line in their mark.

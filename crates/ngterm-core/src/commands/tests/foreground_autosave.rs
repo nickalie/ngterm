@@ -610,9 +610,14 @@ impl Reports {
     }
 
     /// The marks of a shell: `C` starts a command line, `Ct` tells its text too, `D0` ends it with the code 0, `D` and
-    /// `A` tell no code. At `P`, `make deploy` starts, and the process table tells 10 ms too early.
+    /// `A` tell no code. At `P`, `make deploy` starts, and the process table tells 10 ms too early. A mark comes 100 ms
+    /// after the one before, or 10 ms with `~`.
     fn marks(&mut self, marks: &str) {
         for mark in marks.split_whitespace() {
+            let mark = mark.strip_prefix('~').map_or(mark, |mark| {
+                self.at = self.at.checked_sub(Duration::from_millis(90)).unwrap();
+                mark
+            });
             match mark {
                 "C" => self.starts(),
                 "Ct" => self.report(|line, at| line.start(at, true)),
@@ -748,6 +753,9 @@ fn the_marks_of_a_shell_tell_if_its_program_ended_before_a_hangup() {
         ("ssh, seen at its prompt", "A C P A C D0 A", "C D0 A", true),
         ("ssh, seen while a command runs in it", "A C P A C", "D0 A", true),
         ("ssh, then one more", "A C P A C D0 A C", "D0 A C D0 A", true),
+        ("ssh, a command typed ahead", "A C P ~A ~C", "D0 A", true),
+        ("ssh, two commands typed ahead", "A C P ~A ~C ~D0 ~C", "D0 A", true),
+        ("a program typed ahead", "A C D0 ~A ~C P", "D0 A", false),
         ("ssh, stopped, then fg", "A C P A D148 A C A C", "D0 A", true),
         ("one more after ssh", "A C P", "A C D0 A C D0 A C D0 A", true),
         ("an earlier ssh", "A C A C D0 A C P", "D0 A C D0 A", false),
