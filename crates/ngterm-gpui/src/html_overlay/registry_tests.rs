@@ -746,9 +746,7 @@ fn parked_replies_are_answered_once_with_their_original_tokens() {
         ]
     );
     let third = park(Uuid::new_v4(), ReplyToken::from_raw(93));
-    assert!(page_waits(third));
     assert!(answer(third, &Response::with_result(serde_json::json!({"value": 3}))));
-    assert!(!page_waits(third), "it is answered");
     assert_eq!(web.replies.borrow().last().unwrap().1, Ok("{\"value\":3}".to_owned()));
     shutdown();
     reject(park(Uuid::new_v4(), ReplyToken::from_raw(94)), "gone");

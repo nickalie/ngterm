@@ -231,8 +231,8 @@ pub fn settles_after(cmd: Command) -> bool {
     !matches!(cmd, Command::Events(EventsCmd::Read) | Command::Msg(MsgCmd::Read))
 }
 
-/// Whether `cmd` runs only while its client waits for the answer. A `msg.read` with ack takes mail out of the mailbox, and
-/// the answer is then the only copy.
+/// Whether `cmd` runs for the control socket only while its client is there. A `msg.read` with ack takes mail out of the
+/// mailbox, and the answer is then the only copy.
 #[must_use]
 pub fn needs_its_client(cmd: Command) -> bool {
     matches!(cmd, Command::Msg(MsgCmd::Read))

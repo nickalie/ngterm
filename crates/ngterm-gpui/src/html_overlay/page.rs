@@ -13,8 +13,7 @@ use std::rc::{Rc, Weak};
 
 use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity};
 use ngterm_core::html::bridge::{
-    ADAPTER_SCRIPT, DOCUMENT_CHANGED, FILES_HANDLER_NAME, HANDLER_NAME, HELPER_SCRIPT, RELAY_SCRIPT, WORLD,
-    files_relay_script,
+    ADAPTER_SCRIPT, FILES_HANDLER_NAME, HANDLER_NAME, HELPER_SCRIPT, RELAY_SCRIPT, WORLD, files_relay_script,
 };
 use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationDecision, HtmlOverlay, HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind,
@@ -360,7 +359,7 @@ impl Page {
     /// The engine could not start or make the page's view, or it ended: the page fails with the reason, for good;
     /// a page that already failed keeps its own reason.
     pub(super) fn engine_failed(&self, failure: &str) {
-        self.document_ended();
+        files::document_ended(self);
         {
             let mut state = self.state.borrow_mut();
             if state.storage_failure.is_some() {
@@ -595,7 +594,7 @@ impl Page {
             },
             Event::LoadFailed { error, .. } => self.load_failed(policy::failure_event(error)),
             Event::WebProcessTerminated { .. } => {
-                self.document_ended();
+                files::document_ended(self);
                 self.state.borrow_mut().shown_url = None;
                 self.load_event(&LoadEvent::Terminated);
             }
@@ -624,19 +623,6 @@ impl Page {
     }
 
     // MARK: - the bridge
-
-    /// The document that the page showed is gone: its wait for files and its requests end with it.
-    fn document_ended(&self) {
-        files::reject(self, self.files.document_changed());
-        self.end_requests(DOCUMENT_CHANGED);
-    }
-
-    /// Rejects each request that waits for its answer, because the document that sent it is gone.
-    fn end_requests(&self, reason: &str) {
-        for request in registry::take_requests(self.id) {
-            self.answer_wait(request, Err(reason.to_owned()));
-        }
-    }
 
     /// Runs one request the page sent and answers it once (upstream's `handleBridgeRequest`): the core resolves the
     /// page where it sits when the task runs, so a page that left its slot is refused before anything runs.
@@ -731,7 +717,7 @@ impl Page {
             state.shown_url.clone_from(&web);
             state.committed_url = web;
         }
-        self.document_ended();
+        files::document_ended(self);
         self.report_page();
     }
 
@@ -1341,8 +1327,7 @@ impl Page {
         if let Some(page) = &self.text_bridge {
             page.stop();
         }
-        files::reject(self, self.files.close());
-        self.end_requests(files::CLOSED);
+        files::closed(self);
         if let (Some(web), Some(view)) = (self.web(), self.view.take()) {
             web.close_view(view);
         }
@@ -1375,6 +1360,10 @@ impl FilePage for Page {
         if let Some(web) = self.web() {
             web.reply_script_message(wait, answer.map(|value| value.to_string()));
         }
+    }
+
+    fn take_requests(&self) -> Vec<Self::Wait> {
+        registry::take_requests(self.id)
     }
 }
 
@@ -2274,7 +2263,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_requests_of_a_document_end_with_it(cx: &mut TestAppContext) {
-        use crate::html_overlay::{answer, page_waits};
+        use crate::html_overlay::answer;
         type End = fn(&Page, &mut App);
         let ends: [(End, &str); 4] = [
             (
@@ -2296,14 +2285,13 @@ mod tests {
             let (page, web) = realized(&url_overlay());
             let asked = registry::park(page.id(), ReplyToken::from_raw(7));
             let other = registry::park(Uuid::new_v4(), ReplyToken::from_raw(8));
-            assert!(page_waits(asked));
             cx.update(|cx| end(&page, cx));
             assert_eq!(
                 *web.replies.borrow(),
                 [(ReplyToken::from_raw(7), Err(reason.to_owned()))]
             );
-            assert_eq!((page_waits(asked), page_waits(other)), (false, true));
-            assert!(!answer(asked, &ngterm_proto::Response::success()));
+            let answered = |token| answer(token, &ngterm_proto::Response::success());
+            assert_eq!((answered(asked), answered(other)), (false, true));
         }
     }
 

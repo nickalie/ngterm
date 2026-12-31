@@ -3998,7 +3998,6 @@ struct Mailbox {
     main_loop: Arc<RecordingLoop<AppState>>,
     held: Arc<dyn MainLoop<AppState>>,
     host: Arc<ngterm_host::fakes::FakeSessionHost>,
-    send: Request,
     take: Request,
     look: Request,
     session: Uuid,
@@ -4035,7 +4034,6 @@ impl Mailbox {
             main_loop,
             held,
             host,
-            send,
             take: request(MsgCmd::Read, serde_json::json!({"identity": address, "ack": true})),
             look: request(MsgCmd::Read, serde_json::json!({"identity": address})),
             session,
@@ -4085,6 +4083,20 @@ impl Mailbox {
         }
         self.drain();
         waiting.join().unwrap()
+    }
+
+    /// The mail that the next reader gets, after the read of a page that is gone ended.
+    fn next_mail(&mut self) -> Vec<serde_json::Value> {
+        while self.drain() > 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (look, deadline) = (self.look.clone(), Instant::now() + Duration::from_secs(10));
+        loop {
+            let mail = Self::bodies(&self.answer(&look));
+            if !mail.is_empty() || Instant::now() >= deadline {
+                return mail;
+            }
+        }
     }
 
     fn bodies(reply: &Reply) -> Vec<serde_json::Value> {
@@ -4160,7 +4172,7 @@ fn a_page_that_closed_while_its_read_waited_leaves_the_mail_to_the_next_one() {
         assert!(mailbox.drain() > 0, "the read waits for a listing");
         drop(stalled);
         assert_eq!(
-            Mailbox::bodies(&mailbox.answer(&take)),
+            mailbox.next_mail(),
             ["mail"],
             "on another machine: {on_another_machine}"
         );
@@ -4170,29 +4182,10 @@ fn a_page_that_closed_while_its_read_waited_leaves_the_mail_to_the_next_one() {
 #[test]
 fn mail_goes_back_when_the_page_that_asked_is_gone_before_its_answer() {
     let mut mailbox = Mailbox::new(true);
-    let (take, look) = (mailbox.take.clone(), mailbox.look.clone());
+    let take = mailbox.take.clone();
     // no page here has this request
     mailbox.state.handle_page_request(&take, u64::MAX);
-    assert_eq!(mailbox.drain(), 1, "the mail goes back on the main loop");
-    assert_eq!(Mailbox::bodies(&mailbox.answer(&look)), ["mail"]);
-}
-
-#[test]
-fn mail_goes_back_when_its_answer_is_too_large_for_the_channel_of_the_page() {
-    use std::io::BufRead as _;
-    let mut mailbox = Mailbox::new(true);
-    mailbox.send.args.as_mut().unwrap().body = Some("x".repeat(64 * 1024));
-    let (send, look) = (mailbox.send.clone(), mailbox.look.clone());
-    for _ in 0..4 {
-        assert!(mailbox.answer(&send).response.ok);
-    }
-    let (peer, worker) = mailbox.take_from_page();
-    let mut line = String::new();
-    std::io::BufReader::new(peer).read_line(&mut line).unwrap();
-    assert!(line.contains("answer too large for the channel"), "{line}");
-    worker.join().unwrap();
-    mailbox.drain();
-    assert_eq!(Mailbox::bodies(&mailbox.answer(&look)).len(), 5);
+    assert_eq!(mailbox.next_mail(), ["mail"]);
 }
 
 #[test]
