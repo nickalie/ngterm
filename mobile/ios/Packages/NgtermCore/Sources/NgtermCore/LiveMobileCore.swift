@@ -47,6 +47,11 @@ public final class LiveMobileCore: MobileCoreClient {
         try core.useHostLook(usesLook: usesLook)
     }
 
+    /// Takes the images that programs print, or not (api.rs's `show_images`).
+    public func showImages(_ shows: Bool) throws {
+        try core.showImages(shows: shows)
+    }
+
     /// Answers a held question (api.rs's `answer_question`).
     nonisolated(nonsending) public func answerQuestion(
         machineId: String,

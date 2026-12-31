@@ -44,6 +44,11 @@
             try record("useHostLook", [usesLook])
         }
 
+        /// Records the call.
+        public func showImages(_ shows: Bool) throws {
+            try record("showImages", [shows])
+        }
+
         /// Takes one answer to a question that a session of ``sessions`` holds, after any ``questionOutcomes``.
         nonisolated(nonsending) public func answerQuestion(
             machineId: String,
