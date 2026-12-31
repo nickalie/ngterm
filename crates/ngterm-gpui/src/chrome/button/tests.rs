@@ -150,20 +150,239 @@ impl Render for KeptProbe {
 /// A press on the button named `label` as assistive technology sends it: AT-SPI's click on the node the window
 /// published.
 fn press(cx: &mut gpui_kit::VisualTestContext, label: &str) {
+    press_node(cx, label, |node| node.label() == Some(label));
+}
+
+/// A press on the control with the accessibility id `id`, as [`press`] sends it.
+pub(crate) fn press_id(cx: &mut gpui_kit::VisualTestContext, id: &str) {
+    press_node(cx, id, |node| node.author_id() == Some(id));
+}
+
+/// A press on the published node that `is` picks, called `name` when there is none.
+pub(crate) fn press_node(
+    cx: &mut gpui_kit::VisualTestContext,
+    name: &str,
+    is: impl Fn(&gpui_kit::accesskit::Node) -> bool,
+) {
     use gpui_kit::accesskit::{Action, ActionRequest, TreeId};
 
     let update = cx.a11y_tree_update().expect("the window sent its accessibility tree");
     let (target_node, _) = update
         .nodes
         .iter()
-        .find(|(_, node)| node.label() == Some(label))
-        .unwrap_or_else(|| panic!("{label} is in the accessibility tree"));
+        .find(|(_, node)| is(node))
+        .unwrap_or_else(|| panic!("{name} is in the accessibility tree"));
     cx.a11y_action(ActionRequest {
         action: Action::Click,
         target_tree: TreeId::ROOT,
         target_node: *target_node,
         data: None,
     });
+}
+
+/// What is over the button "target" of a [`PressProbe`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Over {
+    Nothing,
+    /// The button "other", which leaves the pointer to what is under it too.
+    Button,
+    /// A panel of the button's size that takes the pointer.
+    Panel,
+    /// A dialog's layer, over the whole window.
+    Dialog,
+}
+
+/// The button "target" in a list that scrolls, its first row or `away` out of the list's view, where the button
+/// "other" is. `heard` has what each press reached.
+struct PressProbe {
+    away: bool,
+    over: Over,
+    disabled: bool,
+    menu: bool,
+    heard: Rc<RefCell<Vec<&'static str>>>,
+}
+
+impl PressProbe {
+    fn button(&self, id: &'static str) -> Button {
+        let heard = Rc::clone(&self.heard);
+        Button::new(id)
+            .w(px(100.))
+            .h(px(20.))
+            .hint_in(id, hsla(0., 0., 1., 1.), hsla(0., 0., 0., 1.))
+            .on_click(move |event, _, _| {
+                heard.borrow_mut().push(id);
+                if event.mouse_position().is_some() || event.modifiers().modified() {
+                    heard.borrow_mut().push("the pointer");
+                }
+            })
+    }
+
+    fn target(&self) -> Button {
+        let (button, heard) = (self.button("target").disabled(self.disabled), Rc::clone(&self.heard));
+        if !self.menu {
+            return button;
+        }
+        button
+            .menu(Anchor::TopLeft, |menu, _, _| menu)
+            .on_menu_open_change(move |_, _, _| heard.borrow_mut().push("menu"))
+    }
+}
+
+impl Render for PressProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let heard = Rc::clone(&self.heard);
+        let layer = |id: &'static str| {
+            let heard = Rc::clone(&self.heard);
+            div()
+                .id(id)
+                .absolute()
+                .top_0()
+                .left_0()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, move |_, _, _| heard.borrow_mut().push(id))
+        };
+        let over = match self.over {
+            Over::Nothing => None,
+            Over::Button => Some(self.button("other").absolute().top_0().left_0().into_any_element()),
+            Over::Panel => Some(layer("panel").w(px(100.)).h(px(20.)).into_any_element()),
+            Over::Dialog => Some(layer("dialog").size_full().into_any_element()),
+        };
+        div()
+            .id("behind")
+            .size_full()
+            .relative()
+            .on_mouse_down(MouseButton::Left, move |_, _, _| heard.borrow_mut().push("behind"))
+            .child(
+                div()
+                    .id("list")
+                    .h(px(20.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .when(self.away, |list| list.child(div().flex_none().h(px(40.))))
+                    .child(self.target()),
+            )
+            .child(div().flex_none().h(px(20.)))
+            .when(self.away, |probe| probe.child(self.button("other")))
+            .children(over)
+    }
+}
+
+/// What a press of assistive technology on the button "target" reaches.
+fn heard_by(cx: &mut TestAppContext, probe: PressProbe) -> Vec<&'static str> {
+    cx.update(gpui_kit::init);
+    let heard = Rc::clone(&probe.heard);
+    let (_, cx) = cx.add_window_view(move |_, _| probe);
+    cx.simulate_resize(gpui_kit::size(px(200.), px(200.)));
+    cx.activate_a11y();
+    press(cx, "target");
+    heard.borrow().clone()
+}
+
+fn probe(away: bool, over: Over) -> PressProbe {
+    PressProbe {
+        away,
+        over,
+        disabled: false,
+        menu: false,
+        heard: Rc::default(),
+    }
+}
+
+/// The press acts on the button itself, not on what the pointer finds at the button's place.
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_acts_on_the_button_itself(cx: &mut TestAppContext) {
+    for (away, over) in [(false, Over::Nothing), (true, Over::Nothing), (false, Over::Button)] {
+        assert_eq!(heard_by(cx, probe(away, over)), ["target"], "away {away}, {over:?}");
+    }
+}
+
+/// What takes the pointer from a button takes assistive technology's press from it too, and gets none itself.
+#[gpui_kit::test]
+fn a_button_that_the_pointer_cannot_press_takes_no_press_of_assistive_technology(cx: &mut TestAppContext) {
+    for (away, over) in [(false, Over::Panel), (false, Over::Dialog), (true, Over::Dialog)] {
+        for menu in [false, true] {
+            let probe = PressProbe {
+                menu,
+                ..probe(away, over)
+            };
+            let heard = heard_by(cx, probe);
+            assert!(heard.is_empty(), "away {away}, {over:?}, menu {menu}: {heard:?}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_disabled_button_takes_no_press_of_assistive_technology(cx: &mut TestAppContext) {
+    for (away, over) in [(false, Over::Nothing), (true, Over::Nothing), (false, Over::Button)] {
+        for menu in [false, true] {
+            let probe = PressProbe {
+                disabled: true,
+                menu,
+                ..probe(away, over)
+            };
+            let heard = heard_by(cx, probe);
+            assert!(heard.is_empty(), "away {away}, {over:?}, menu {menu}: {heard:?}");
+        }
+    }
+}
+
+/// A control in the role of a button that hears the pointer alone, with a panel over its center while `covered`.
+struct PointerProbe {
+    disabled: bool,
+    covered: bool,
+    heard: Rc<RefCell<Vec<&'static str>>>,
+}
+
+impl Render for PointerProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let hears = |id: &'static str| {
+            let heard = Rc::clone(&self.heard);
+            div()
+                .id(id)
+                .on_mouse_down(MouseButton::Left, move |_, _, _| heard.borrow_mut().push(id))
+        };
+        hears("scrim")
+            .role(Role::Button)
+            .aria_label("scrim")
+            .aria_disabled(self.disabled)
+            .size_full()
+            .p(px(50.))
+            .when(self.covered, |scrim| scrim.child(hears("panel").size_full()))
+    }
+}
+
+/// A control with no click listener keeps the press of the pointer, where that press reaches it.
+#[gpui_kit::test]
+fn a_control_that_hears_the_pointer_alone_is_pressed_only_where_it_is_on_top(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for (disabled, covered, expected) in [(false, false, &["scrim"][..]), (false, true, &[]), (true, false, &[])] {
+        let heard = Rc::default();
+        let probe = PointerProbe {
+            disabled,
+            covered,
+            heard: Rc::clone(&heard),
+        };
+        let (_, cx) = cx.add_window_view(move |_, _| probe);
+        cx.activate_a11y();
+        press(cx, "scrim");
+        assert_eq!(*heard.borrow(), expected, "disabled {disabled}, covered {covered}");
+    }
+}
+
+/// A control that is disabled but still has its click listener announces no press.
+#[gpui_kit::test]
+fn a_disabled_control_with_a_click_listener_announces_no_press(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::Action;
+
+    cx.update(gpui_kit::init);
+    for disabled in [false, true] {
+        let node = Button::new("button")
+            .on_click(|_, _, _| {})
+            .aria_disabled(disabled)
+            .a11y_node();
+        assert_eq!(node.supports_action(Action::Click), !disabled);
+    }
 }
 
 /// A press on the open button closes the menu without a dismiss, so the library keeps its popup for the next opening;
