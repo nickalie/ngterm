@@ -235,6 +235,21 @@ class TerminalViewTest {
     }
 
     @Test
+    fun aFreshTerminalShowsNoPixelsOfTheOneBefore() {
+        val images = ImagePane()
+        show(images.pane)
+        assertEquals(RED, corner())
+        // the same id and size, and its pixels do not come
+        images.pane.images = { _, _ -> null }
+        images.image = FakeImage(1, 2, 1, 1)
+        state.attached()
+        compose.waitForIdle()
+        assertEquals(2, images.pane.imagesAsked.size)
+        assertTrue(corner() != RED)
+        assertEquals(0L, state.images.bytes)
+    }
+
+    @Test
     fun aHiddenPaneHoldsNoPixelsAndLoadsThemAgainWhenItShows() {
         val images = ImagePane()
         show(images.pane)
