@@ -18,6 +18,7 @@ import com.nickalie.ngterm.core.ffi.PageSetup
 import com.nickalie.ngterm.core.ffi.PageTarget
 import com.nickalie.ngterm.core.ffi.RemotePage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import org.json.JSONException
 import org.json.JSONTokener
 
@@ -52,7 +53,8 @@ internal class WebPageBrowser(
     private val words = PageWords(app)
     private val addresses = PageAddresses(setup.scheme, page.id)
     private val rules = setup.contentRules?.let(ContentRules::of)
-    private val loads = PageLoads(::report, host::broken, host::downloadRefused)
+    private val loads =
+        PageLoads(::report, host::broken, { scope.launch { changeGround() } }, host::downloadRefused)
     private val messages = PageMessages(page.id, setup.handlers, addresses.origin, core, scope, ::report)
 
     // the page's browser store, once a web view had it: the page may leave data there until it closes
@@ -61,7 +63,12 @@ internal class WebPageBrowser(
     // whether nothing of an earlier page is in that store
     private var emptied = false
 
-    private var background = groundOf(page)
+    // the ground of the next document, and the one of what shows
+    private var wanted = groundOf(page)
+    private var background = wanted
+
+    // whether the core gives the page's documents their colors, and thus loads the page again for a new theme
+    private val themed = setup.scripts.any { "color-scheme:" in it.source }
     private val context = MutableContextWrapper(app.onGround(background))
     private val frame = FrameLayout(context)
 
@@ -243,6 +250,7 @@ internal class WebPageBrowser(
     private fun processEnded() {
         drop()
         loads.processEnded()
+        changeGround()
     }
 
     private fun drop() {
@@ -255,7 +263,14 @@ internal class WebPageBrowser(
     }
 
     override fun wear(background: Int) {
-        this.background = background
+        wanted = background
+        // the machine can refuse the load that brings the new colors, and the text of the old ones stays
+        if (!themed || !loads.shows) changeGround()
+    }
+
+    private fun changeGround() {
+        if (background == wanted) return
+        background = wanted
         frame.setBackgroundColor(background)
         val web = shown?.web
         web?.setBackgroundColor(background)

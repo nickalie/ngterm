@@ -1,5 +1,6 @@
 package com.nickalie.ngterm.android.page
 
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.util.Base64
@@ -611,24 +612,46 @@ class PageLimitsDeviceTest {
         page.shows(PageCommand.Load("ngterm-page://links/a.html"))
         page.touch(40f, 40f)
         page.awaitTrue("document.title === 'b'")
-        failsAndLeavesB(page) { page.touch(40f, 40f) }
+        failsAndLeaves(page, "b") { page.touch(40f, 40f) }
         device.core.pages.files -= "ngterm-page://links/a.html"
-        failsAndLeavesB(page) { page.perform(PageCommand.Back) }
+        failsAndLeaves(page, "b") { page.perform(PageCommand.Back) }
         device.core.pages.files -= "ngterm-page://links/b.html"
-        failsAndLeavesB(page) { page.perform(PageCommand.Reload) }
+        failsAndLeaves(page, "b") { page.perform(PageCommand.Reload) }
+    }
+
+    @Test
+    fun aDocumentKeepsItsLightOrDarkUntilTheNextOneComes() {
+        val asks = "matchMedia('(prefers-color-scheme: dark)').matches"
+        val html = "<title>a</title><script>window.atStart = $asks</script>"
+        val scripts = listOf(PageScript("'color-scheme: dark'", null, false, false))
+        val page = device.page("wears", fakePageSetup(javascript = true, scripts = scripts))
+        val load = PageCommand.Load(file("wears", "a.html", html))
+        page.shows(load)
+        assertEquals("true", page.ask("atStart"))
+        device.core.pages.files.clear()
+        device.onMain { page.browser.wear(Color.WHITE) }
+        failsAndLeaves(page, "a") { page.perform(PageCommand.Reload) }
+        assertEquals("the page is still the dark one", "true", page.ask(asks))
+        for (dark in listOf(false, true, false, true)) {
+            file("wears", "a.html", html)
+            device.onMain { page.browser.wear(if (dark) Color.BLACK else Color.WHITE) }
+            page.shows(PageCommand.Reload)
+            assertEquals("a script that asks once, at the start", "$dark", page.ask("atStart"))
+        }
     }
 
     private fun failures(page: PageDevice.Page) = page.reports().count { it == PageReport.Failed("no such file") }
 
-    private fun failsAndLeavesB(
+    private fun failsAndLeaves(
         page: PageDevice.Page,
+        title: String,
         step: () -> Unit,
     ) {
         val before = failures(page)
         step()
         PageDevice.await("no failure: ${page.reports()}") { failures(page) > before }
         Thread.sleep(MARGIN_MS)
-        assertEquals("\"b\"", page.ask("document.title"))
+        assertEquals("\"$title\"", page.ask("document.title"))
         assertFalse(page.broken)
         assertEquals("a load after the failure", before + 1, failures(page))
     }
