@@ -31,7 +31,7 @@ pub fn turn_off(folder: &Path) -> Result<(), String> {
 fn write_setting(folder: &Path) -> std::io::Result<()> {
     let path = folder.join(FILE);
     let settings = match std::fs::read(&path) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => interrupted_write(folder),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => interrupted_write(folder)?,
         read => read?,
     };
     // the browser starts from no settings after a damaged file too
@@ -43,18 +43,22 @@ fn write_setting(folder: &Path) -> std::io::Result<()> {
 }
 
 /// The settings that a browser which ended while it replaced the file left in its newest temporary one: the browser
-/// restores them itself only while the file is missing.
-fn interrupted_write(folder: &Path) -> Vec<u8> {
-    let entries = std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok);
-    entries
-        .filter(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            name.starts_with(FILE) && name.ends_with(".tmp")
-        })
-        .max_by_key(|entry| entry.metadata().and_then(|data| data.modified()).ok())
-        .and_then(|entry| std::fs::read(entry.path()).ok())
-        .unwrap_or_default()
+/// restores them itself only while the file is missing. Empty without such a file.
+fn interrupted_write(folder: &Path) -> std::io::Result<Vec<u8>> {
+    let entries = match std::fs::read_dir(folder) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut newest = None;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(FILE) && name.ends_with(".tmp") {
+            newest = newest.max(Some((entry.metadata()?.modified()?, entry.path())));
+        }
+    }
+    newest.map_or_else(|| Ok(Vec::new()), |(_, path)| std::fs::read(path))
 }
 
 /// The member `name` of `value`, which becomes an object if it is none.
@@ -111,6 +115,15 @@ mod tests {
         turn_off(dir.path()).unwrap();
         let read: Value = serde_json::from_slice(&std::fs::read(dir.path().join(FILE)).unwrap()).unwrap();
         assert_eq!(read, json!({"net": {"network_prediction_options": 2}, "zoom": 2}));
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_stay_for_the_browser() {
+        let dir = tempfile::tempdir().unwrap();
+        // no read of a folder succeeds
+        std::fs::create_dir(dir.path().join("Preferences1.tmp")).unwrap();
+        assert!(turn_off(dir.path()).is_err());
+        assert!(!dir.path().join(FILE).exists());
     }
 
     #[test]
