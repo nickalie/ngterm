@@ -11,31 +11,17 @@ use super::*;
 impl Live {
     /// The single metadata message actually posted by a pane's setter, with no session connected to drain it.
     pub(crate) fn take_posted_metadata(&self) -> ReplyMetadata {
-        let mut outbox = lock(&self.outbox);
-        assert_eq!(outbox.queue.len(), 1, "{:?}", outbox.queue);
-        let Some(Message::Facts(Facts {
-            size: None,
-            metadata: Some(metadata),
-            reload: false,
-        })) = outbox.queue.pop_front()
-        else {
-            panic!("not metadata");
-        };
-        metadata
+        self.take_told(false)
     }
 
     pub(crate) fn take_posted_reload(&self) -> ReplyMetadata {
-        let mut outbox = lock(&self.outbox);
-        assert_eq!(outbox.queue.len(), 1, "{:?}", outbox.queue);
-        let Some(Message::Facts(Facts {
-            size: None,
-            metadata: Some(metadata),
-            reload: true,
-        })) = outbox.queue.pop_front()
-        else {
-            panic!("not a config reload");
-        };
-        metadata
+        self.take_told(true)
+    }
+
+    fn take_told(&self, reload: bool) -> ReplyMetadata {
+        let told = lock(&self.outbox).facts.take().expect("nothing was told");
+        assert_eq!((told.size, told.reload), (None, reload));
+        told.metadata.unwrap()
     }
 }
 
@@ -52,7 +38,7 @@ fn identical_config_reloads_are_posted_with_final_facts_and_remembered_for_recon
         assert_eq!(*lock(&live.metadata), metadata);
     }
     live.update_metadata(metadata);
-    assert!(lock(&live.outbox).queue.is_empty(), "ordinary facts still deduplicate");
+    assert_eq!(lock(&live.outbox).facts, None, "ordinary facts still deduplicate");
 }
 
 fn attach(argv: &[&str]) -> LiveAttach {
@@ -315,30 +301,24 @@ fn facts_are_sent_only_when_they_change_and_an_unknown_answer_is_dropped() {
         ..ReplyMetadata::default()
     };
     live.update_metadata(facts.clone());
+    assert_eq!(live.take_posted_metadata(), facts);
     live.update_metadata(facts.clone());
-    assert_eq!(lock(&live.outbox).queue.len(), 1);
+    assert_eq!(lock(&live.outbox).facts, None);
     assert_eq!(*lock(&live.metadata), facts);
     live.answer(7, ClipboardAnswer::Denied);
-    assert_eq!(lock(&live.outbox).queue.len(), 1, "no read 7 waits");
+    assert!(lock(&live.outbox).queue.is_empty(), "no read 7 waits");
     let size = GridSize {
         cols: 80,
         rows: 24,
         cell_width: 8,
         cell_height: 16,
     };
-    live.resize(size, &facts);
-    let zoomed = ReplyMetadata {
-        cell_width_px: 10,
-        ..facts
-    };
-    live.resize(size, &zoomed);
-    live.update_metadata(zoomed.clone());
-    let queue = std::mem::take(&mut lock(&live.outbox).queue);
-    let [_, Message::Facts(plain), Message::Facts(font)] = queue.as_slices().0 else {
-        panic!("a new font size is one message: {queue:?}");
-    };
-    assert_eq!((plain.size, &plain.metadata), (Some(grid(size)), &None));
-    assert_eq!((font.size, &font.metadata), (Some(grid(size)), &Some(zoomed)));
+    let zoomed = cell(10);
+    for (metadata, changed) in [(facts, None), (zoomed.clone(), Some(zoomed))] {
+        live.resize(size, &metadata);
+        let told = lock(&live.outbox).facts.take().unwrap();
+        assert_eq!((told.size, told.metadata), (Some(grid(size)), changed));
+    }
 }
 
 #[test]
@@ -386,7 +366,9 @@ fn nothing_is_queued_once_the_pane_left() {
         cell_width_px: 9,
         ..ReplyMetadata::default()
     });
-    assert!(lock(&live.outbox).queue.is_empty());
+    let outbox = lock(&live.outbox);
+    assert!(outbox.queue.is_empty() && outbox.facts.is_none(), "{outbox:?}");
+    drop(outbox);
     assert!(live.next_message().is_none(), "the sender ends");
 }
 
@@ -1050,7 +1032,7 @@ fn a_program_that_could_not_start_ends_its_pane() {
 }
 
 #[test]
-fn a_refused_pane_keeps_only_the_newest_facts_for_its_next_connection() {
+fn a_refused_pane_keeps_only_its_facts_for_its_next_connection() {
     let live = Live::new(ReadPause::new(), 1024, true);
     live.input(b"typed before").unwrap();
     live.update_metadata(cell(8));
@@ -1058,30 +1040,19 @@ fn a_refused_pane_keeps_only_the_newest_facts_for_its_next_connection() {
     assert_eq!(live.queued(), 0);
     assert_eq!(live.input(b"x"), Err(PaneError::Closed));
     live.program_input(b"\x0c");
-    let resized = |cols, metadata: &ReplyMetadata| {
-        let size = GridSize { cols, ..SIZE };
-        live.resize(size, metadata);
-        Some(grid(size))
-    };
-    resized(70, &cell(8));
-    resized(71, &cell(10));
-    let size = resized(72, &cell(10));
-    let mut newest = Facts {
-        size,
-        metadata: Some(cell(10)),
+    live.resize(SIZE, &cell(8));
+    let outbox = lock(&live.outbox);
+    assert!(outbox.queue.is_empty(), "{:?}", outbox.queue);
+    let kept = Facts {
+        size: Some(grid(SIZE)),
+        metadata: Some(cell(8)),
         reload: false,
     };
-    let queued = || format!("{:?}", lock(&live.outbox).queue);
-    assert_eq!(queued(), format!("[Facts({newest:?})]"));
-    live.config_reloaded(cell(12));
-    newest.size = resized(73, &cell(14));
-    newest.metadata = Some(cell(14));
-    newest.reload = true;
-    assert_eq!(queued(), format!("[Facts({newest:?})]"));
+    assert_eq!(outbox.facts, Some(kept));
 }
 
-/// An attach gives the session the newest grid and cell size, so none of those queued while no connection was there may
-/// follow it: each would signal the program. A config reload among them still reports its scheme.
+/// An attach gives the session the newest grid and cell size, so none from before may follow it: each would signal the
+/// program. A config reload among them still reports its scheme.
 #[test]
 fn a_new_connection_is_sent_only_the_newest_facts_of_the_time_without_one() {
     for reload in [false, true] {
@@ -1094,8 +1065,8 @@ fn a_new_connection_is_sent_only_the_newest_facts_of_the_time_without_one() {
             metadata: ReplyMetadata::default(),
         };
         let attach = wire::AttachClientMessage::Attach(request.clone());
-        let Attachment { writer, reader, .. } = Client::new(&server.directory).attach(request).unwrap();
-        let live = Arc::new(Live::new(ReadPause::new(), 1024, true));
+        let attachment = Client::new(&server.directory).attach(request).unwrap();
+        let live = Live::new(ReadPause::new(), 1024, true);
         live.update_metadata(cell(8));
         live.input(b"typed").unwrap();
         live.resize(GridSize { cols: 70, ..SIZE }, &cell(8));
@@ -1105,11 +1076,14 @@ fn a_new_connection_is_sent_only_the_newest_facts_of_the_time_without_one() {
         live.resize(GridSize { cols: 71, ..SIZE }, &cell(10));
         let size = GridSize { cols: 72, ..SIZE };
         live.resize(size, &cell(10));
-        live.install(1, writer);
-        let sender = {
-            let live = Arc::clone(&live);
-            std::thread::spawn(move || live.send_loop())
-        };
+        live.install(1, attachment.writer);
+        for _ in 0..2 {
+            let (message, connection, writer) = live.next_message().unwrap();
+            send(&writer, connection, message).unwrap();
+        }
+        let outbox = lock(&live.outbox);
+        assert!(outbox.queue.is_empty() && outbox.facts.is_none(), "{outbox:?}");
+        drop(outbox);
         let expected = [
             attach,
             wire::AttachClientMessage::ResizeWithMetadata {
@@ -1122,15 +1096,27 @@ fn a_new_connection_is_sent_only_the_newest_facts_of_the_time_without_one() {
             },
         ];
         let deadline = Instant::now() + Duration::from_secs(20);
-        while lock(&server.script.requests).last() != expected.last() {
+        while lock(&server.script.requests).len() < expected.len() {
             assert!(Instant::now() < deadline, "{:?}", lock(&server.script.requests));
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(*lock(&server.script.requests), expected);
         live.leave();
-        sender.join().unwrap();
-        drop(reader);
     }
+}
+
+/// The pane takes a new font size before it tells the session: an attach between the two must not pair the new grid with
+/// the old cell size.
+#[test]
+fn an_attach_takes_the_cell_size_of_its_grid() {
+    let pane = pane();
+    let live = Arc::new(Live::new(ReadPause::new(), 1024, true));
+    live.update_metadata(cell(20));
+    let session = FakeServer::start([Turn::Drop]).prepared();
+    let reader = Reader::new(live, Arc::clone(pane.shared()), Ok(session.clone()));
+    let AttachRequest { size, metadata, .. } = reader.request(&session, None, Claim::AsAsked);
+    let cell = (metadata.cell_width_px, metadata.cell_height_px);
+    assert_eq!((size, cell), (grid(SIZE), (SIZE.cell_width, SIZE.cell_height)));
 }
 
 fn cell(width: u32) -> ReplyMetadata {
