@@ -2,7 +2,7 @@
 //! layout, the traced glyphs (the GTK build's glyph tests), the glyph assets, and the bar over a core in GPUI's test
 //! window following the toolbar mode, the toggles and the covers.
 
-use gpui_kit::{AppContext as _, Entity, TestAppContext, Tiling, VisualTestContext, px, size};
+use gpui_kit::{AppContext as _, Entity, TestAppContext, Tiling, VisualTestContext, point, px, size};
 use ngterm_core::model::WindowLibrary;
 use ngterm_core::{CoreConfig, CoreState};
 use ngterm_proto::AppIdentity;
@@ -527,6 +527,22 @@ fn the_popover_buttons_ask_for_their_popover_under_the_pointer(cx: &mut TestAppC
             "{selector}: under the pointer"
         );
     }
+}
+
+#[gpui_kit::test]
+fn a_popover_hangs_from_its_button_after_a_press_of_assistive_technology(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, cx) = harness(cx, one_command(dir.path()));
+    h.settle(cx);
+    cx.activate_a11y();
+    cx.simulate_mouse_move(point(px(20.), px(400.)), None, gpui_kit::Modifiers::default());
+    crate::chrome::button::tests::press_id(cx, "custom-commands-button");
+    cx.run_until_parked();
+    let Some(TitlebarEvent::Popover { anchor, .. }) = h.events.borrow_mut().pop() else {
+        panic!("the button asked for nothing");
+    };
+    let button = cx.debug_bounds("custom-commands-button").unwrap();
+    assert!((anchor.x - button.center().x).abs() < px(1.), "{anchor:?}");
 }
 
 /// The scratch and split toggles run their actions and their glyphs and hover texts follow; the dashboard button opens

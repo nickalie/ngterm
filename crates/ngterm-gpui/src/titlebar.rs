@@ -39,9 +39,9 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    AnyElement, App, AssetSource, Context, Decorations, Div, EntityId, EventEmitter, Font, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels,
-    Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, WindowButton,
+    AnyElement, App, AssetSource, ClickEvent, Context, Decorations, Div, EntityId, EventEmitter, Font, FontWeight,
+    Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _,
+    Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, WindowButton,
     WindowButtonLayout, WindowControlArea, WindowControls, div, prelude::FluentBuilder as _, px, svg,
 };
 use ngterm_core::Core;
@@ -203,13 +203,18 @@ pub enum TitlebarEvent {
     ToggleZoom,
 }
 
-/// Where a popover opened by a click on the bar hangs from: the pointer's x at the bar's bottom edge.
-fn popover_anchor(bar: &Titlebar, window: &Window) -> gpui_kit::Point<Pixels> {
+/// Where a popover opened by a click on the bar hangs from: the pointer's x at the bar's bottom edge, or the middle of
+/// the button for a press without a pointer.
+fn popover_anchor(bar: &Titlebar, click: &ClickEvent) -> gpui_kit::Point<Pixels> {
     let bottom = bar
         .shown
         .as_ref()
         .map_or(NORMAL_HEIGHT, |shown| height(shown.model.mode));
-    gpui_kit::point(window.mouse_position().x, bottom)
+    let across = match click {
+        ClickEvent::Keyboard(press) => press.bounds.center(),
+        _ => click.position(),
+    };
+    gpui_kit::point(across.x, bottom)
 }
 
 /// A motion over the bar with `held` down after a press on it (`pressed`, taken): whether it starts a window move. Only
@@ -682,7 +687,7 @@ impl Titlebar {
     fn button(
         spec: Button,
         colors: ChromeColors,
-        click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        click: impl Fn(&mut Self, &ClickEvent, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> ChromeButton {
         let Button {
@@ -699,7 +704,7 @@ impl Titlebar {
             .wash(chrome::color(colors.foreground, 1.0))
             .hint(hint, &colors)
             .disabled(!enabled)
-            .on_click(cx.listener(move |bar, _, window, cx| click(bar, window, cx)))
+            .on_click(cx.listener(move |bar, event, _, cx| click(bar, event, cx)))
             .child(glyph)
     }
 
@@ -991,8 +996,8 @@ impl Titlebar {
                 enabled: recent.enabled,
                 hint: hints.recent.clone(),
             };
-            let open = |bar: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                let anchor = popover_anchor(bar, window);
+            let open = |bar: &mut Self, click: &ClickEvent, cx: &mut Context<Self>| {
+                let anchor = popover_anchor(bar, click);
                 cx.emit(TitlebarEvent::Popover {
                     kind: PopoverKind::Recent,
                     anchor,
@@ -1012,8 +1017,8 @@ impl Titlebar {
                 enabled: attention.enabled,
                 hint: hints.attention.clone(),
             };
-            let open = |bar: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                let anchor = popover_anchor(bar, window);
+            let open = |bar: &mut Self, click: &ClickEvent, cx: &mut Context<Self>| {
+                let anchor = popover_anchor(bar, click);
                 cx.emit(TitlebarEvent::Popover {
                     kind: PopoverKind::Attention,
                     anchor,
@@ -1129,11 +1134,11 @@ impl Titlebar {
                 enabled: state.enabled,
                 hint,
             };
-            let click = move |bar: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let click = move |bar: &mut Self, click: &ClickEvent, cx: &mut Context<Self>| {
                 if let Some(action) = action {
                     bar.action(action);
                 } else {
-                    let anchor = popover_anchor(bar, window);
+                    let anchor = popover_anchor(bar, click);
                     cx.emit(TitlebarEvent::Popover {
                         kind: PopoverKind::CustomCommands,
                         anchor,
@@ -1161,7 +1166,7 @@ impl Titlebar {
             enabled: !bar.dialog_up,
             hint: text.to_owned(),
         };
-        let click = move |bar: &mut Self, _: &mut Window, _: &mut Context<Self>| {
+        let click = move |bar: &mut Self, _: &ClickEvent, _: &mut Context<Self>| {
             if zoom {
                 bar.post(move |state: &mut AppState| state.exit_zoom(window));
             } else {
