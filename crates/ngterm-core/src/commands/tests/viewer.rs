@@ -1893,6 +1893,7 @@ impl Viewer {
         let title = notice.map(|notice| notice.title());
         assert_eq!(title.as_deref(), Some("Connection to origin lost"));
         assert!(!self.fixture.core.held_exit_closes(token), "the pane may still run");
+        assert!(self.fixture.core.reconnect_waiting(token), "each key retries");
     }
 }
 

@@ -474,11 +474,13 @@ impl Core {
         }
     }
 
-    /// Whether the pane carrying `token` waits to be attached again: a key press on it retries rather than reaching
-    /// the terminal.
+    /// Whether the pane carrying `token` waits to be attached again, or for its origin to tell if it still runs: a key
+    /// press on it retries ([`Core::retry_pane_reconnect`]) rather than reaching the terminal.
     #[must_use]
     pub fn reconnect_waiting(&self, token: &str) -> bool {
-        Uuid::parse_str(token).is_ok_and(|pane| self.remote.viewer.reconnects.waiting(pane))
+        let viewer = &self.remote.viewer;
+        Uuid::parse_str(token)
+            .is_ok_and(|pane| viewer.reconnects.waiting(pane) || viewer.pane_ends.waiting(pane).is_some())
     }
 
     /// The reconnect strip of the pane carrying `token` at `now` (upstream's `RemoteReconnectNote`, with the failed
