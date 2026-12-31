@@ -585,6 +585,19 @@ class PageLimitsDeviceTest {
     }
 
     @Test
+    fun aFirstLoadThatIsADownloadSaysSo() {
+        val zip = LocalSite.page("PK", "application/zip", "Content-Disposition: attachment; filename=a.zip")
+        LocalSite { zip }.use { site ->
+            val page = device.page("zip", forwarded(site))
+            page.perform(PageCommand.Load("${site.origin}/a.zip"))
+            PageDevice.await("the load never ended") { page.reports().size > 1 }
+            // the last word counts: a sign of an ended process may come before it
+            Thread.sleep(MARGIN_MS)
+            assertEquals("${page.reports()}", PageReport.Responded(shows = false), page.reports().last())
+        }
+    }
+
+    @Test
     fun aRefusedFileFailsWithTheMachinesWordsAndThePageThenLoads() {
         val page = device.page("gone", fakePageSetup())
         page.perform(PageCommand.Load("ngterm-page://gone/none.html"))

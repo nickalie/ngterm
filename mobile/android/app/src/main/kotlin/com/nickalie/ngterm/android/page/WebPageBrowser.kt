@@ -129,6 +129,8 @@ internal class WebPageBrowser(
                 else -> null
             }
         if (reason != null) return report(PageReport.Failed(reason))
+        // its process may be gone
+        if (loads.takeDoubt()) drop()
         val now = shown ?: make(first).also { shown = it }
         val held = waiting
         if (held != null) {
@@ -163,9 +165,9 @@ internal class WebPageBrowser(
                 onClose = host::close,
                 onTitle = ::tellShown,
                 // the web view's words for that end are on their way
-                onEnd = { main.execute { silent(web) } },
+                onEnd = { main.execute { over(web) } },
             )
-        tools.engine.watch(web) { silent(web) }
+        tools.engine.watch(web) { if (loads.waits) ended(web) }
         web.setDownloadListener { address, _, _, _, _ -> loads.download(address) }
         web.setBackgroundColor(background)
         if (setup.handlers.isNotEmpty()) {
@@ -254,15 +256,18 @@ internal class WebPageBrowser(
         report(PageReport.Shown(addresses.toCore(address), title, now.web.canGoBack(), now.web.canGoForward()))
     }
 
-    // a process that ends before the web view knows it well is not told as gone: the load ends with no word of how, or
-    // the process gives no answer
-    private fun silent(web: WebView) {
-        if (loads.waits) ended(web)
+    // a process that ends before the web view knows it well is not told as gone: the process gives no answer, or the
+    // load ends with no word of how. A download gives the second sign too, before its own word, so the web view stays
+    // to say it
+    private fun over(web: WebView) {
+        if (shown?.web === web && loads.lost()) changeGround()
     }
 
     private fun ended(web: WebView) {
         if (shown?.web !== web) return
         drop()
+        // a sign told it already
+        if (loads.takeDoubt()) return
         loads.processEnded()
         changeGround()
     }

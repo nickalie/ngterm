@@ -150,6 +150,41 @@ class PageLoadsTest {
     }
 
     @Test
+    fun aLoadThatLookedLostIsTakenBackByWhatComesOfIt() {
+        assertFalse("no load", loads.lost())
+        loads.begin("https://a/zip")
+        assertTrue(loads.lost())
+        assertFalse("told once", loads.lost())
+        loads.download("https://a/zip")
+        val lost = listOf(PageReport.Started, PageReport.ProcessEnded)
+        assertEquals(lost + PageReport.Started + PageReport.Responded(shows = false), reports)
+        assertFalse(loads.takeDoubt())
+        reports.clear()
+        loads.begin("https://a/")
+        assertTrue(loads.lost())
+        // the document comes all the same
+        loads.arrived("https://a/")
+        loads.visited()
+        loads.finished("https://a/")
+        assertEquals(lost + whole, reports)
+        assertFalse(loads.takeDoubt())
+        assertFalse(loads.broken)
+        assertFalse("a page shows", loads.lost())
+    }
+
+    @Test
+    fun aDoubtEndsWithTheNextLoadOrTheProcess() {
+        loads.begin("https://a/")
+        loads.lost()
+        assertTrue(loads.takeDoubt())
+        assertFalse(loads.takeDoubt())
+        loads.begin("https://a/")
+        loads.lost()
+        loads.processEnded()
+        assertFalse(loads.takeDoubt())
+    }
+
+    @Test
     fun anEndedProcessTakesWhatShowed() {
         load("https://a/")
         loads.processEnded()
