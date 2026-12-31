@@ -1,0 +1,232 @@
+Fallback fonts without letters, such as icon fonts and emoji fonts, in the order of the config. Without this patch the
+chain of fallbacks drops each family without the letter m, and cosmic-text finds a font for its characters by itself.
+An installed family of the user stays in the chain now (`FontFallbacks::app_families` names the other ones), with the
+values of its own face, because cosmic-text finds no face of another weight. The first `FontFallbacks::before_primary`
+fallbacks (0012 of gpui-pre) come before the primary font for a character that they have, except for ASCII: the digits
+of an emoji font are parts of its keycaps. Ghostty's `getIndex` in `src/font/Collection.zig` uses the same order.
+A color font that is not a known emoji font stays out of the chain: GPUI leaves its glyphs blank. The known one is in the
+chain only before the primary font. Ghostty makes a color glyph as small as its cell, GPUI does not, thus a character
+that is text by default keeps a text font if one stands before the color font. An emoji by default comes from 0003.
+scripts/vendor-gpui.sh applies this after 0003.
+
+diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
+--- a/src/cosmic_text_system.rs
++++ b/src/cosmic_text_system.rs
+@@ -72,7 +72,9 @@
+     /// resolved at load time so `layout_line` shares one chain across faces.
+     /// `Arc` keeps clone cheap on the per-run hot path.
+     user_fallback_chain: Arc<[(FontId, SharedString)]>,
+-    /// The families as the font asks for them: the chain has no family without an `m`, such as an emoji font.
++    /// The number of the first fonts of the chain that come before this font.
++    before_primary: usize,
++    /// The families as the font asks for them: the chain does not have each one.
+     fallbacks: FontFallbacks,
+ }
+ 
+@@ -83,6 +85,7 @@
+     weight: Weight,
+     features: CosmicFontFeatures,
+     fallback_chain: Arc<[(FontId, SharedString)]>,
++    before_primary: usize,
+     fallbacks: FontFallbacks,
+ }
+ 
+@@ -325,10 +328,35 @@
+             weight: face.weight,
+             features: loaded_font.features.clone(),
+             fallback_chain: Arc::clone(&loaded_font.user_fallback_chain),
++            before_primary: loaded_font.before_primary,
+             fallbacks: loaded_font.fallbacks.clone(),
+         })
+     }
+ 
++    fn fallback_attributes<'a>(
++        &self,
++        properties: &'a FontMatchProperties,
++        font_id: FontId,
++        family_name: &'a str,
++    ) -> Attrs<'a> {
++        let attributes = properties.attributes(font_id, family_name);
++        if charmap_covers(&self.loaded_fonts, font_id, 'm') {
++            return attributes;
++        }
++        // a font without letters often has one face, and cosmic-text finds no face of another weight
++        match self
++            .font_system
++            .db()
++            .face(self.loaded_font(font_id).font.id())
++        {
++            Some(face) => attributes
++                .stretch(face.stretch)
++                .style(face.style)
++                .weight(face.weight),
++            None => attributes,
++        }
++    }
++
+     fn prewarm_fonts(&mut self, font_ids: &[FontId]) {
+         for &font_id in font_ids {
+             let Some(properties) = self.font_match_properties(font_id) else {
+@@ -339,7 +367,8 @@
+             self.font_system.get_font_matches(&primary_attributes);
+ 
+             for (fallback_id, fallback_name) in &*properties.fallback_chain {
+-                let fallback_attributes = properties.attributes(*fallback_id, fallback_name);
++                let fallback_attributes =
++                    self.fallback_attributes(&properties, *fallback_id, fallback_name);
+                 self.font_system.get_font_matches(&fallback_attributes);
+             }
+         }
+@@ -373,10 +402,12 @@
+         // recurse with `fallbacks = None` so a fallback family cannot pull in
+         // another chain. missing fallback families are dropped so a typo in
+         // settings still lets the primary family load.
++        let mut before_primary = 0;
+         let user_fallback_chain: Arc<[(FontId, SharedString)]> = match fallbacks {
+             Some(fallbacks) if !fallbacks.fallback_list().is_empty() => {
+                 let mut chain: Vec<(FontId, SharedString)> = Vec::new();
+-                for fallback_name in fallbacks.fallback_list() {
++                for (rank, fallback_name) in fallbacks.fallback_list().iter().enumerate() {
++                    let is_before_primary = rank < fallbacks.before_primary();
+                     let fb_key = FontKey::new(
+                         SharedString::from(fallback_name.clone()),
+                         features.clone(),
+@@ -389,14 +420,24 @@
+                         self.font_ids_by_family_cache.insert(fb_key, loaded.clone());
+                         loaded
+                     };
+-                    let Some(&fb_id) = fb_ids.first() else {
+-                        continue;
++                    let fb_id = match fb_ids.first() {
++                        Some(&fb_id) => fb_id,
++                        None if fallbacks.app_families().contains(fallback_name) => continue,
++                        None => {
++                            match self.load_face_without_letters(fallback_name, is_before_primary) {
++                                Some(fb_id) => fb_id,
++                                None => continue,
++                            }
++                        }
+                     };
+                     let db_id = self.loaded_fonts[fb_id.0].font.id();
+                     if let Some(face) = self.font_system.db().face(db_id)
+                         && let Some(family) = face.families.first()
+                     {
+                         chain.push((fb_id, SharedString::from(family.0.clone())));
++                        if is_before_primary {
++                            before_primary = chain.len();
++                        }
+                     }
+                 }
+                 Arc::from(chain)
+@@ -424,6 +465,7 @@
+             };
+             if let Some(&font_id) = self.loaded_font_ids_by_key.get(&key) {
+                 self.loaded_fonts[font_id.0].user_fallback_chain = Arc::clone(&user_fallback_chain);
++                self.loaded_fonts[font_id.0].before_primary = before_primary;
+                 loaded_font_ids.push(font_id);
+                 continue;
+             }
+@@ -460,6 +502,7 @@
+                 features: cosmic_features.clone(),
+                 is_known_emoji_font: check_is_known_emoji_font(&postscript_name),
+                 user_fallback_chain: Arc::clone(&user_fallback_chain),
++                before_primary,
+                 fallbacks: fallbacks.cloned().unwrap_or_default(),
+             });
+             self.loaded_font_ids_by_key.insert(key, font_id);
+@@ -468,6 +511,31 @@
+         Ok(loaded_font_ids)
+     }
+ 
++    /// The face of an installed family that cannot be a primary font. An embedded one stays behind the fonts of the
++    /// user. The glyphs of a color font can cover the next cell, and GPUI leaves those of an unknown one blank.
++    fn load_face_without_letters(&mut self, family: &str, with_color: bool) -> Option<FontId> {
++        let db = self.font_system.db();
++        let id = db
++            .faces()
++            .filter(|face| face.families.first().is_some_and(|(name, _)| name == family))
++            .filter(|face| !is_embedded(face) && is_found_by_its_values(db, face))
++            .filter(|face| {
++                if check_is_known_emoji_font(&face.post_script_name) {
++                    with_color
++                } else {
++                    face_has(db, face.id, |font| !has_color_table(font))
++                }
++            })
++            .min_by_key(|face| {
++                (
++                    face.style != Style::Normal,
++                    face.weight.0.abs_diff(Weight::NORMAL.0),
++                )
++            })?
++            .id;
++        self.font_id_for_cosmic_id(id).ok()
++    }
++
+     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
+         let glyph_metrics = self.loaded_font(font_id).font.as_swash().glyph_metrics(&[]);
+         Ok(Size {
+@@ -610,6 +678,7 @@
+                 features: CosmicFontFeatures::new(),
+                 is_known_emoji_font: check_is_known_emoji_font(&face.post_script_name),
+                 user_fallback_chain: Arc::from(Vec::new()),
++                before_primary: 0,
+                 fallbacks: FontFallbacks::default(),
+             });
+ 
+@@ -642,8 +711,8 @@
+         font
+     }
+ 
+-    /// The primary family comes first, then its fallbacks (also one without an `m`, which other text skips), those of
+-    /// cosmic-text, the rest. In a family, the face nearest to the style of the run comes first.
++    /// The primary family comes after the fallbacks that go before it, then the other fallbacks (also one that is not in
++    /// the chain), those of cosmic-text, the rest. In a family, the face nearest to the style of the run comes first.
+     fn presentation_face(
+         &self,
+         cluster: &str,
+@@ -653,8 +722,13 @@
+         let db = self.font_system.db();
+         let fallbacks = properties.fallbacks.fallback_list();
+         let app_families = properties.fallbacks.app_families();
+-        let families = std::iter::once(&*properties.primary_family_name)
+-            .chain(fallbacks.iter().map(String::as_str))
++        let (before_primary, after_primary) =
++            fallbacks.split_at(properties.fallbacks.before_primary());
++        let families = before_primary
++            .iter()
++            .map(String::as_str)
++            .chain([&*properties.primary_family_name])
++            .chain(after_primary.iter().map(String::as_str))
+             .chain(PlatformFallback.common_fallback().iter().copied())
+             .collect_vec();
+         let is_configured = |rank: usize, face: &cosmic_text::fontdb::FaceInfo| {
+@@ -811,7 +885,9 @@
+             let fallback_attrs: SmallVec<[Attrs<'_>; 4]> = properties
+                 .fallback_chain
+                 .iter()
+-                .map(|(font_id, family_name)| properties.attributes(*font_id, family_name))
++                .map(|(font_id, family_name)| {
++                    self.fallback_attributes(&properties, *font_id, family_name)
++                })
+                 .collect();
+ 
+             let spans = if properties.fallback_chain.is_empty() {
+@@ -825,7 +901,16 @@
+                 spans
+             } else {
+                 let loaded_fonts = &self.loaded_fonts;
+-                let covers = |id: FontId, ch: char| charmap_covers(loaded_fonts, id, ch);
++                let before_primary = &properties.fallback_chain[..properties.before_primary];
++                let covers = |id: FontId, ch: char| {
++                    let first = before_primary
++                        .iter()
++                        .find(|(first, _)| charmap_covers(loaded_fonts, *first, ch));
++                    match first {
++                        Some((first, _)) => *first == id,
++                        None => charmap_covers(loaded_fonts, id, ch),
++                    }
++                };
+                 compute_run_spans(
+                     text,
+                     offs,
