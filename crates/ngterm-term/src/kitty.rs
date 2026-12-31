@@ -23,6 +23,10 @@ pub(crate) use animation::Animation;
 /// The most placements a pane with [`crate::ImageMemory::Bounded`] keeps: past it all its images go. More than a
 /// screen of one-cell icons, and few enough to walk at each frame.
 pub(crate) const MAX_PLACEMENTS: usize = 16 * 1024;
+/// The most blocks of memory such a pane takes, at least one for each image, placed or not, and for each frame of an
+/// animation. The library walks all images for each one that it lets go, so the time that a full storage can take grows
+/// with the square of their number: with four times as many it is seconds.
+pub(crate) const MAX_BLOCKS: usize = 4 * 1024;
 
 /// An image's pixel layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

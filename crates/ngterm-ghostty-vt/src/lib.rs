@@ -95,6 +95,7 @@ pub use gesture::{
 pub use grid::{GridCell, GridRow};
 pub use key::{Key, KeyAction, KeyEncoder, KeyEvent, KeyMods, encode_focus};
 pub use kitty::{KittyFormat, KittyGraphics, KittyImage, KittyLayer, KittyPlacement, KittyRenderInfo, PixelRect};
+pub use memory::Allocated;
 pub use mouse::{MouseAction, MouseButton, MouseEncoder, MouseEvent, MouseGeometry};
 pub use paste::{PasteOutcome, PasteSource, paste_is_safe};
 pub use render::{

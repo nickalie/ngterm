@@ -104,39 +104,168 @@ fn a_frame_tells_when_the_images_changed_and_the_pane_gives_their_pixels() {
     assert!(resized.kitty_changed > second.kitty_changed);
 }
 
-#[test]
-fn a_flood_of_small_images_is_bounded_by_its_memory_and_the_pane_goes_on() {
-    flooded(1 << 20);
-}
-
-#[test]
-fn a_flood_of_small_images_is_bounded_by_its_count_and_the_pane_goes_on() {
-    flooded(8 << 20);
-}
-
-fn flooded(limit: u64) {
-    let fixture = small(limit);
-    let mut flood = Vec::new();
-    for id in 1..=20_000 {
-        flood.extend_from_slice(format!("\x1b[H\x1b_Ga=T,q=2,f=32,i={id},s=1,v=1,C=1;/wAA/w==\x1b\\").as_bytes());
-    }
-    for part in flood.chunks(64 * 1024) {
+/// Sends one command for each number up to `count`, in batches, then waits for them.
+fn flood(fixture: &Fixture, count: u32, command: impl Fn(u32) -> String) {
+    let flood: String = (1..=count).map(command).collect();
+    for part in flood.as_bytes().chunks(64 * 1024) {
         assert!(fixture.feed.deliver(part));
     }
-    assert!(fixture.feed.deliver(b"after"));
+    assert!(fixture.feed.deliver(b"\x1b[Hafter"));
     fixture.screen_until("after");
-    let shown = fixture.paint().kitty.images.len();
-    assert!(shown <= crate::kitty::MAX_PLACEMENTS, "{shown} images");
-    let allocated = lock(&fixture.pane.shared().vt).terminal.allocated().unwrap();
-    assert!(allocated as u64 <= 3 * limit, "{allocated} bytes");
+}
 
+fn allocated(fixture: &Fixture) -> ngterm_ghostty_vt::Allocated {
+    lock(&fixture.pane.shared().vt).terminal.allocated().unwrap()
+}
+
+fn a_new_image_shows(fixture: &Fixture) {
     assert!(
         fixture
             .feed
-            .deliver(b"\x1b[2J\x1b_Ga=d,q=2,d=A\x1b\\\x1b[H\x1b_Ga=T,q=2,f=32,i=1,s=1,v=1;/wAA/w==\x1b\\last")
+            .deliver(b"\x1b_Ga=d,q=2,d=A\x1b\\\x1b[2J\x1b[H\x1b_Ga=T,q=2,f=32,i=1,s=1,v=1;/wAA/w==\x1b\\last")
     );
     fixture.screen_until("last");
-    assert_eq!(fixture.paint().kitty.images.len(), 1, "a new image shows");
+    assert_eq!(fixture.paint().kitty.images.len(), 1);
+}
+
+#[test]
+fn a_flood_of_images_with_no_placement_is_bounded_and_the_pane_goes_on() {
+    let fixture = small(8 << 20);
+    let batch = 64 * 1024 / 30;
+    flood(&fixture, 20_000, |id| {
+        format!("\x1b_Ga=t,q=2,i={id},s=1,v=1,f=24;AAAA\x1b\\")
+    });
+    let held = allocated(&fixture);
+    assert!(held.blocks <= crate::kitty::MAX_BLOCKS + batch, "{held:?}");
+    a_new_image_shows(&fixture);
+}
+
+#[test]
+fn a_flood_of_placements_of_one_image_is_bounded_and_the_pane_goes_on() {
+    let fixture = small(8 << 20);
+    assert!(fixture.feed.deliver(b"\x1b_Ga=t,q=2,f=32,i=1,s=1,v=1;/wAA/w==\x1b\\"));
+    flood(&fixture, 20_000, |id| format!("\x1b_Ga=p,q=2,i=1,p={id},C=1\x1b\\"));
+    let shown = fixture.paint().kitty.placements.len();
+    assert!(shown <= crate::kitty::MAX_PLACEMENTS, "{shown} placements");
+    a_new_image_shows(&fixture);
+}
+
+/// The chunks of a raw upload of `size` pixels, `bytes` of it, the last chunk left out.
+fn upload(id: u32, (width, height): (u32, u32), bytes: usize) -> Vec<u8> {
+    const PART: usize = 3072;
+    let part = "AAAA".repeat(PART / 3);
+    let first = format!("\x1b_Ga=T,q=2,C=1,f=32,i={id},s={width},v={height},m=1;{part}\x1b\\");
+    let next = format!("\x1b_Gm=1;{part}\x1b\\");
+    (first + &next.repeat(bytes / PART - 1)).into_bytes()
+}
+
+const OTHER_SCREEN: &[u8] = b"\x1b[?1049h";
+const FIRST_SCREEN: &[u8] = b"\x1b[?1049l";
+const END: &[u8] = b"\x1b_Gm=0;\x1b\\";
+
+/// An image almost as large as a limit of 1 MiB lets it be.
+const FULL: (u32, u32) = (512, 510);
+const FULL_BYTES: usize = 512 * 510 * 4;
+
+/// Such an image on each of the two screens.
+fn two_full_screens() -> Fixture {
+    let fixture = small(1 << 20);
+    for (id, screen) in [(1, FIRST_SCREEN), (2, OTHER_SCREEN)] {
+        for bytes in [screen, &upload(id, FULL, FULL_BYTES), END] {
+            assert!(fixture.feed.deliver(bytes));
+        }
+    }
+    fixture
+}
+
+fn shown(fixture: &Fixture) -> Vec<u32> {
+    fixture.paint().kitty.images.iter().map(|image| image.key.id).collect()
+}
+
+#[test]
+fn an_image_on_its_way_beside_two_full_screens_costs_only_what_it_replaces() {
+    let fixture = two_full_screens();
+    assert!(fixture.feed.deliver(&upload(3, FULL, FULL_BYTES)));
+    assert!(fixture.feed.deliver(b"half"));
+    fixture.screen_until("half");
+    assert_eq!(shown(&fixture), [2]);
+    assert!(fixture.feed.deliver(END));
+    assert!(fixture.feed.deliver(b"\x1b[2;1Hwhole"));
+    fixture.screen_until("whole");
+    assert_eq!(shown(&fixture), [3]);
+    assert!(fixture.feed.deliver(FIRST_SCREEN));
+    assert!(fixture.feed.deliver(b"first"));
+    fixture.screen_until("first");
+    assert_eq!(shown(&fixture), [1]);
+}
+
+#[test]
+fn uploads_that_do_not_end_are_bounded_by_the_limit() {
+    let fixture = two_full_screens();
+    assert!(fixture.feed.deliver(&upload(3, FULL, FULL_BYTES)));
+    assert!(fixture.feed.deliver(FIRST_SCREEN));
+    assert!(fixture.feed.deliver(&upload(4, FULL, FULL_BYTES)));
+    assert!(fixture.feed.deliver(b"after"));
+    fixture.screen_until("after");
+    let held = allocated(&fixture);
+    assert!(held.bytes <= (2 << 20) + (3 << 19) + (1 << 20), "{held:?}");
+    a_new_image_shows(&fixture);
+}
+
+fn base64(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+#[test]
+fn a_png_shows_in_the_memory_of_the_pane_and_one_with_no_room_is_refused() {
+    let png = |width: u32, height: u32| {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, width, height);
+        encoder.set_color(png::ColorType::Grayscale);
+        let pixels = vec![7; width as usize * height as usize];
+        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+        let data = base64(&png);
+        format!("\x1b_Ga=T,C=1,f=100,i={width};{data}\x1b\\").into_bytes()
+    };
+    let fixture = small(1 << 20);
+    let before = allocated(&fixture).bytes;
+    assert!(fixture.feed.deliver(&png(300, 200)));
+    fixture.sent_until(b"i=300;OK");
+    assert!(allocated(&fixture).bytes - before >= 300 * 200 * 4);
+    let image = Arc::clone(&fixture.paint().kitty.images[0]);
+    assert_eq!((image.width, image.height), (300, 200));
+    assert!(image.pixels.chunks(4).all(|pixel| pixel == [7, 7, 7, 255]));
+
+    // 4 MiB of pixels, more than one block may have: the storage limit alone would answer ENOMEM
+    assert!(fixture.feed.deliver(&png(1024, 1024)));
+    fixture.sent_until(b"i=1024;EINVAL");
+    a_new_image_shows(&fixture);
+}
+
+#[test]
+fn a_png_that_only_claims_its_size_takes_no_time() {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 8192, 8192);
+    encoder.set_color(png::ColorType::Rgba);
+    drop(encoder.write_header().unwrap());
+    let idat = png
+        .windows(4)
+        .position(|name| name == b"IDAT" || name == b"IEND")
+        .unwrap();
+    png.truncate(idat - 4);
+    png.extend_from_slice(b"\0\0\0\0IDAT\x35\xaf\x06\x1e");
+    let data = base64(&png);
+    let fixture = stream(PaneConfig::new(SIZE));
+    // with a write of all those pixels it is half a minute
+    assert!(
+        fixture
+            .feed
+            .deliver(format!("\x1b_Ga=t,f=100,i=1;{data}\x1b\\").repeat(200).as_bytes())
+    );
+    assert!(fixture.feed.deliver(b"after"));
+    fixture.screen_until("after");
+    fixture.sent_until(b"i=1;EINVAL");
 }
 
 #[test]

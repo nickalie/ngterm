@@ -1,7 +1,7 @@
 //! [`Terminal`]: an owned `GhosttyTerminal`.
 
 use crate::effects::{CALLBACKS, EffectsSlot};
-use crate::memory::Bounded;
+use crate::memory::{Allocated, Bounded};
 use crate::snapshot::PendingHistory;
 use crate::write::{Boundaries, WriteStop};
 use crate::{
@@ -59,7 +59,8 @@ impl Terminal {
 
     /// As [`Terminal::new`], in a device's memory: the library gets no block of more than `largest` bytes, so what
     /// would need one (an image that a program sends, before the library reads its storage limit) fails with
-    /// `ENOMEM`, and [`Terminal::allocated`] tells what the library holds. The text's pages are not in either.
+    /// `ENOMEM`, or `EINVAL` for a PNG, whose hook can only report that it failed. [`Terminal::allocated`] tells what
+    /// the library holds. The text's pages are not in either.
     ///
     /// # Errors
     ///
@@ -68,10 +69,10 @@ impl Terminal {
         Self::create(cols, rows, Some(Bounded::new(largest)))
     }
 
-    /// The bytes that a [`Terminal::bounded`] holds; `None` for any other.
+    /// What a [`Terminal::bounded`] holds; `None` for any other.
     #[must_use]
-    pub fn allocated(&self) -> Option<usize> {
-        self.memory.as_ref().map(Bounded::used)
+    pub fn allocated(&self) -> Option<Allocated> {
+        self.memory.as_ref().map(Bounded::allocated)
     }
 
     fn create(cols: u16, rows: u16, memory: Option<Bounded>) -> Result<Self, Error> {
