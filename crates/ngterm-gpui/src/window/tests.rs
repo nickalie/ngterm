@@ -1934,8 +1934,8 @@ fn a_press_of_assistive_technology_behind_a_popover_only_closes_it(cx: &mut Test
     }
 }
 
-/// A menu does not hear the press, and an open one keeps the keyboard from the terminal after the popover closes. A
-/// press can open a menu over another one, so more than one can be open.
+/// An open menu keeps the keyboard from the terminal after the popover closes. A press can open a menu over another
+/// one, so more than one can be open.
 #[gpui_kit::test]
 fn a_popover_opened_by_assistive_technology_closes_each_open_menu(cx: &mut TestAppContext) {
     let mut s = shell(cx);
@@ -1974,6 +1974,20 @@ fn a_popover_opened_by_assistive_technology_closes_each_open_menu(cx: &mut TestA
         );
         assert!(s.terminal_focused(), "{menus:?}: the terminal has the keyboard back");
     }
+}
+
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_outside_an_open_menu_closes_it(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    press_id(s.cx, "app-menu-button");
+    s.settle();
+    assert_eq!(s.menus_drawn(), 1);
+    press_id(s.cx, "sidebar-toggle-button");
+    s.settle();
+    assert_eq!(s.menus_drawn(), 0);
+    assert!(s.cx.debug_bounds("row:u").is_none(), "the button acts too");
+    assert!(s.terminal_focused());
 }
 
 #[gpui_kit::test]

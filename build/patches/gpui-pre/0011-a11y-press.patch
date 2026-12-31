@@ -2,12 +2,13 @@ A press of assistive technology acts on its own control. GPUI answers AccessKit'
 at the center of the node, if the element has no `Click` action of its own. When the control is scrolled out of view or
 something covers it, that press reaches what is at this place: a press on a button of ngterm's Settings closed Settings.
 Now the click listeners of the element hear the press, as the click that Enter makes on a focused element: it has no
-position and no modifiers. An element that only hears the pointer keeps the press of the pointer, if it is on top at
-its center. `Click`, `Expand` and `Collapse` do nothing if a hitbox that blocks the mouse is in front of all that shows
-of the control, or in front of all of its scroll area while the control is out of view: a dialog holds these presses
-back as it holds the pointer. `on_a11y_press_behind` tells a layer of a press that it holds back, if it is the
-frontmost one that covers the control: ngterm's popover then closes, as on a click of the pointer. A disabled element
-with click listeners announces no `Click` and takes none.
+position and no modifiers. Before them, the `on_mouse_down_out` listeners of the elements that the control is outside
+of hear a press, thus an open menu closes as on a press of the pointer. An element that only hears the pointer keeps
+the press of the pointer, if it is on top at its center. `Click`, `Expand` and `Collapse` do nothing if a hitbox that
+blocks the mouse is in front of all that shows of the control, or in front of all of its scroll area while the control
+is out of view: a dialog holds these presses back as it holds the pointer. `on_a11y_press_behind` tells a layer of a
+press that it holds back, if it is the frontmost one that covers the control: ngterm's popover then closes, as on a
+click of the pointer. A disabled element with click listeners announces no `Click` and takes none.
 The patch can go when GPUI does the same.
 scripts/vendor-gpui.sh applies this after 0010.
 
@@ -25,7 +26,16 @@ diff -ruN a/src/element.rs b/src/element.rs
 diff -ruN a/src/elements/div.rs b/src/elements/div.rs
 --- a/src/elements/div.rs
 +++ b/src/elements/div.rs
-@@ -1573,6 +1573,14 @@
+@@ -264,6 +264,8 @@
+         &mut self,
+         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+     ) {
++        let listener = Rc::new(listener);
++        self.a11y_press_outside_listeners.push(listener.clone());
+         self.mouse_down_listeners
+             .push(Box::new(move |event, phase, hitbox, window, cx| {
+                 if phase == DispatchPhase::Capture
+@@ -1573,6 +1575,14 @@
          self
      }
  
@@ -40,15 +50,16 @@ diff -ruN a/src/elements/div.rs b/src/elements/div.rs
      /// Set this element to focusable.
      fn focusable(mut self) -> Self {
          self.interactivity().focusable = true;
-@@ -2308,6 +2316,7 @@
+@@ -2308,6 +2318,8 @@
  
      pub(crate) a11y_action_listeners:
          Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
 +    pub(crate) a11y_press_behind_listener: Option<crate::window::a11y::PressBehindListener>,
++    pub(crate) a11y_press_outside_listeners: Vec<crate::window::a11y::PressOutsideListener>,
      pub(crate) a11y_synthetic_children: Option<Box<dyn FnOnce(&mut crate::A11ySubtreeBuilder)>>,
      pub(crate) report_active_descendant_focus: bool,
      pub(crate) override_role: Option<accesskit::Role>,
-@@ -2713,6 +2722,21 @@
+@@ -2713,6 +2725,29 @@
                                                  );
                                              }
  
@@ -65,17 +76,26 @@ diff -ruN a/src/elements/div.rs b/src/elements/div.rs
 +                                                        .press_behind_listeners
 +                                                        .insert(hitbox.id, listener);
 +                                                }
++                                                for listener in
++                                                    self.a11y_press_outside_listeners.drain(..)
++                                                {
++                                                    window
++                                                        .a11y
++                                                        .press_outside_listeners
++                                                        .push((hitbox.bounds, listener));
++                                                }
 +                                            }
 +
                                              self.paint_mouse_listeners(
                                                  hitbox,
                                                  element_state.as_mut(),
-@@ -2882,6 +2906,39 @@
+@@ -2882,6 +2917,41 @@
          }
      }
  
 +    /// Answers a press of assistive technology on this element's node (ngterm patch 0011). The click listeners hear
-+    /// the click that Enter makes on a focused element. An element that only hears the pointer gets a press of it.
++    /// the click that Enter makes on a focused element, after the `on_mouse_down_out` listeners of the elements that
++    /// the control is outside of. An element that only hears the pointer gets a press of it.
 +    /// A disabled element, and one with a `Click` action of its own, gets neither.
 +    fn paint_a11y_press(&self, node_id: accesskit::NodeId, hitbox: &Hitbox, window: &mut Window) {
 +        window.a11y.press_hitboxes.insert(node_id, hitbox.clone());
@@ -89,11 +109,12 @@ diff -ruN a/src/elements/div.rs b/src/elements/div.rs
 +
 +        if !self.click_listeners.is_empty() {
 +            let click_listeners = self.click_listeners.clone();
-+            let bounds = hitbox.bounds;
++            let hitbox = hitbox.clone();
 +            window.on_a11y_action(node_id, accesskit::Action::Click, move |_, window, cx| {
++                window.press_outside_of_others(&hitbox, cx);
 +                let click_event = ClickEvent::Keyboard(KeyboardClickEvent {
 +                    button: KeyboardButton::Enter,
-+                    bounds,
++                    bounds: hitbox.bounds,
 +                });
 +                for listener in &click_listeners {
 +                    listener(&click_event, window, cx);
@@ -110,7 +131,7 @@ diff -ruN a/src/elements/div.rs b/src/elements/div.rs
      fn paint_mouse_listeners(
          &mut self,
          hitbox: &Hitbox,
-@@ -3731,7 +3788,7 @@
+@@ -3731,7 +3801,7 @@
          if let Some(count) = self.aria.column_count {
              node.set_column_count(count);
          }
@@ -122,26 +143,21 @@ diff -ruN a/src/elements/div.rs b/src/elements/div.rs
 diff -ruN a/src/window/a11y.rs b/src/window/a11y.rs
 --- a/src/window/a11y.rs
 +++ b/src/window/a11y.rs
-@@ -102,7 +102,7 @@
- 
- pub(crate) mod debug;
- 
--use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
-+use crate::{App, FocusId, SharedString, Window};
- use accesskit::{Action, NodeId, TreeUpdate};
- use collections::{FxHashMap, FxHashSet};
- use smallvec::SmallVec;
-@@ -119,6 +119,9 @@
+@@ -119,6 +119,13 @@
  pub(crate) type A11yActionListener =
      Box<dyn FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static>;
  
 +/// What a layer does when it holds back a press on a control behind it (ngterm patch 0011).
 +pub(crate) type PressBehindListener = std::rc::Rc<dyn Fn(&mut Window, &mut App) + 'static>;
 +
++/// What an element does on a press outside it (ngterm patch 0011).
++pub(crate) type PressOutsideListener =
++    std::rc::Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
++
  /// Per-window accessibility state.
  ///
  /// Manages the AccessKit tree that is built each frame and the mappings
-@@ -150,7 +153,10 @@
+@@ -150,7 +157,12 @@
      /// descendants publish no node, as nothing of them is on screen.
      hidden_depth: usize,
      pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
@@ -150,26 +166,30 @@ diff -ruN a/src/window/a11y.rs b/src/window/a11y.rs
 +    pub(crate) press_hitboxes: FxHashMap<NodeId, Hitbox>,
 +    /// What a layer does when it holds back a press on a control behind it (ngterm patch 0011).
 +    pub(crate) press_behind_listeners: FxHashMap<HitboxId, PressBehindListener>,
++    /// The `on_mouse_down_out` listeners, with the bounds of their elements (ngterm patch 0011).
++    pub(crate) press_outside_listeners: Vec<(Bounds<Pixels>, PressOutsideListener)>,
      pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
      /// The window's title, used to label the root node so assistive
      /// technology can tell windows apart.
-@@ -179,7 +185,8 @@
+@@ -179,7 +191,9 @@
              nodes: A11yNodeBuilder::new(),
              hidden_depth: 0,
              focus_ids: FxHashMap::default(),
 -            node_bounds: FxHashMap::default(),
 +            press_hitboxes: FxHashMap::default(),
 +            press_behind_listeners: FxHashMap::default(),
++            press_outside_listeners: Vec::new(),
              action_listeners: FxHashMap::default(),
              window_title,
              last_focus_without_node: None,
-@@ -292,7 +299,8 @@
+@@ -292,7 +306,9 @@
      /// Clear per-frame state and push the root node to start a new frame.
      pub(crate) fn begin_frame(&mut self) {
          self.focus_ids.clear();
 -        self.node_bounds.clear();
 +        self.press_hitboxes.clear();
 +        self.press_behind_listeners.clear();
++        self.press_outside_listeners.clear();
          self.action_listeners.clear();
          self.nodes.begin_frame(self.window_title.as_ref());
      }
@@ -212,10 +232,32 @@ diff -ruN a/src/window.rs b/src/window.rs
      pub(crate) fn focus_path(&self) -> SmallVec<[FocusId; 8]> {
          self.focus
              .map(|focus_id| self.dispatch_tree.focus_path(focus_id))
-@@ -7652,8 +7681,47 @@
+@@ -7652,8 +7681,69 @@
              .push((action, Box::new(listener)));
      }
  
++    /// Tells each element that `hitbox` is outside of about a press on it: an open menu closes, as on a press of the
++    /// pointer. A control out of view counts as at the nearest edge of its scroll area (ngterm patch 0011).
++    pub(crate) fn press_outside_of_others(&mut self, hitbox: &Hitbox, cx: &mut App) {
++        let area = hitbox.content_mask.bounds;
++        let position = hitbox
++            .bounds
++            .center()
++            .clamp(&area.origin, &area.bottom_right());
++        let event = crate::MouseDownEvent {
++            button: MouseButton::Left,
++            position,
++            modifiers: Modifiers::default(),
++            click_count: 1,
++            first_mouse: false,
++        };
++        for (bounds, listener) in self.a11y.press_outside_listeners.clone() {
++            if !bounds.contains(&position) {
++                listener(&event, self, cx);
++            }
++        }
++    }
++
 +    /// Presses and releases the pointer at the center of `hitbox`, if the pointer reaches nothing before `hitbox`
 +    /// there (ngterm patch 0011).
 +    pub(crate) fn press_pointer_on(&mut self, hitbox: &Hitbox, cx: &mut App) {
@@ -260,7 +302,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          // Take listeners out temporarily so the closures can borrow Window
          // mutably, then restore them afterward.
          if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
-@@ -7675,26 +7743,6 @@
+@@ -7675,26 +7765,6 @@
  
          // Fall back to built-in action handling.
          match request.action {

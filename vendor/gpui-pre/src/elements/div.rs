@@ -264,6 +264,8 @@ impl Interactivity {
         &mut self,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) {
+        let listener = Rc::new(listener);
+        self.a11y_press_outside_listeners.push(listener.clone());
         self.mouse_down_listeners
             .push(Box::new(move |event, phase, hitbox, window, cx| {
                 if phase == DispatchPhase::Capture
@@ -2317,6 +2319,7 @@ pub struct Interactivity {
     pub(crate) a11y_action_listeners:
         Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
     pub(crate) a11y_press_behind_listener: Option<crate::window::a11y::PressBehindListener>,
+    pub(crate) a11y_press_outside_listeners: Vec<crate::window::a11y::PressOutsideListener>,
     pub(crate) a11y_synthetic_children: Option<Box<dyn FnOnce(&mut crate::A11ySubtreeBuilder)>>,
     pub(crate) report_active_descendant_focus: bool,
     pub(crate) override_role: Option<accesskit::Role>,
@@ -2735,6 +2738,14 @@ impl Interactivity {
                                                         .press_behind_listeners
                                                         .insert(hitbox.id, listener);
                                                 }
+                                                for listener in
+                                                    self.a11y_press_outside_listeners.drain(..)
+                                                {
+                                                    window
+                                                        .a11y
+                                                        .press_outside_listeners
+                                                        .push((hitbox.bounds, listener));
+                                                }
                                             }
 
                                             self.paint_mouse_listeners(
@@ -2907,7 +2918,8 @@ impl Interactivity {
     }
 
     /// Answers a press of assistive technology on this element's node (ngterm patch 0011). The click listeners hear
-    /// the click that Enter makes on a focused element. An element that only hears the pointer gets a press of it.
+    /// the click that Enter makes on a focused element, after the `on_mouse_down_out` listeners of the elements that
+    /// the control is outside of. An element that only hears the pointer gets a press of it.
     /// A disabled element, and one with a `Click` action of its own, gets neither.
     fn paint_a11y_press(&self, node_id: accesskit::NodeId, hitbox: &Hitbox, window: &mut Window) {
         window.a11y.press_hitboxes.insert(node_id, hitbox.clone());
@@ -2921,11 +2933,12 @@ impl Interactivity {
 
         if !self.click_listeners.is_empty() {
             let click_listeners = self.click_listeners.clone();
-            let bounds = hitbox.bounds;
+            let hitbox = hitbox.clone();
             window.on_a11y_action(node_id, accesskit::Action::Click, move |_, window, cx| {
+                window.press_outside_of_others(&hitbox, cx);
                 let click_event = ClickEvent::Keyboard(KeyboardClickEvent {
                     button: KeyboardButton::Enter,
-                    bounds,
+                    bounds: hitbox.bounds,
                 });
                 for listener in &click_listeners {
                     listener(&click_event, window, cx);
