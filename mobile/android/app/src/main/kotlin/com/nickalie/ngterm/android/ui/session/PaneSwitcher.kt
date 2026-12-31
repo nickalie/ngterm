@@ -17,6 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.unit.dp
 import com.nickalie.ngterm.android.R
@@ -28,14 +29,15 @@ import com.nickalie.ngterm.android.ui.theme.NgtermTheme
  * with the bus bar under it. TalkBack reads a tab as "Pane 1 of 2" and the pane's title when its program set one
  * ([titles], by pane id). With one pane there is nothing to switch, and it draws nothing. Where the window can show
  * the split ([alone] not `null`), a tab also toggles it ([tabTapAlone]), and TalkBack names what its tap does: "Show
- * this pane alone" in the split, "Show both panes" on the pane shown alone.
+ * this pane alone" in the split, "Show both panes" on the pane shown alone. The tabs are off while a page covers all
+ * the panes ([onSelect] `null`).
  */
 @Composable
 fun PaneSwitcher(
     panes: List<String>,
     selected: String?,
     titles: Map<String, String?>,
-    onSelect: (String) -> Unit,
+    onSelect: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
     alone: Boolean? = null,
 ) {
@@ -55,23 +57,31 @@ fun PaneSwitcher(
                     alone == true && pane == selected -> stringResource(R.string.session_pane_show_both)
                     else -> null
                 }
-            PaneTab(index + 1, pane == selected, label, { onSelect(pane) }, action = action)
+            PaneTab(index + 1, pane == selected, label, onSelect?.let { { it(pane) } }, action = action)
         }
     }
 }
+
+// Material's own alpha for what is off
+private const val OFF = 0.38f
 
 @Composable
 private fun PaneTab(
     number: Int,
     selected: Boolean,
     label: String,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     action: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val tint by animateColorAsState(
-        targetValue = if (selected) colors.primary else colors.onSurfaceVariant,
+        targetValue =
+            when {
+                onClick == null -> colors.onSurface.copy(alpha = OFF)
+                selected -> colors.primary
+                else -> colors.onSurfaceVariant
+            },
         animationSpec = NgtermTheme.motion.quick(),
         label = "pane tab",
     )
@@ -80,14 +90,15 @@ private fun PaneTab(
             modifier
                 .size(NgtermTheme.spacing.touchTarget)
                 .clip(MaterialTheme.shapes.small)
-                .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+                .selectable(selected, enabled = onClick != null, role = Role.Tab, onClick = { onClick?.invoke() })
                 // the tab is read by its label, not its number; the click, the role and the state stay
                 .clearAndSetSemantics {
                     contentDescription = label
+                    if (onClick == null) disabled()
                     // TalkBack says what the tap does where it toggles the split
-                    action?.let {
+                    action?.takeIf { onClick != null }?.let {
                         onClick(label = it) {
-                            onClick()
+                            onClick?.invoke()
                             true
                         }
                     }
