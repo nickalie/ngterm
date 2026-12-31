@@ -15,8 +15,12 @@ scripts/vendor-gpui.sh applies this after 0003.
 diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
 --- a/src/cosmic_text_system.rs
 +++ b/src/cosmic_text_system.rs
-@@ -72,7 +72,9 @@
-     /// resolved at load time so `layout_line` shares one chain across faces.
+@@ -69,10 +69,12 @@
+     font: Arc<CosmicTextFont>,
+     features: CosmicFontFeatures,
+     is_known_emoji_font: bool,
+-    /// resolved at load time so `layout_line` shares one chain across faces.
++    /// resolved at load time, one chain for each face: a family without letters gives its face nearest to this one.
      /// `Arc` keeps clone cheap on the per-run hot path.
      user_fallback_chain: Arc<[(FontId, SharedString)]>,
 -    /// The families as the font asks for them: the chain has no family without an `m`, such as an emoji font.
