@@ -31,9 +31,11 @@ pub fn mark_default(terminal: &mut Terminal) -> Result<(), Error> {
 ///
 /// A server with the mark hands it over, and nothing changes: a screen can have a shape from before the program went
 /// back to the default. A server from before the mark had a block as its default on each screen. The library gives a new
-/// default to the shown screen alone, thus a primary screen under the alternate one gets it in the bytes. No input goes
-/// to the terminal, so nothing else changes. A block that the shell chose itself becomes the default there too, because
-/// the snapshot does not tell the two apart.
+/// default to the shown screen alone, and only if the last shape that a program set, on either screen, was the default.
+/// Thus the primary screen of a terminal with two screens gets it in the bytes, also after the end of a full-screen
+/// program. No input goes to the terminal, so nothing else changes. A block that the shell chose itself becomes the
+/// default there too, because the snapshot does not tell the two apart. A block of the alternate screen stays the choice
+/// of its program.
 ///
 /// # Errors
 ///
@@ -41,7 +43,7 @@ pub fn mark_default(terminal: &mut Terminal) -> Result<(), Error> {
 pub fn restore_marked(mut snapshot: Vec<u8>, options: SnapshotOptions) -> Result<Terminal, Error> {
     let marked = encoded::default_shape(&snapshot) == Some(encoded::BLOCK_HOLLOW);
     if !marked {
-        encoded::mark_hidden_primary(&mut snapshot);
+        encoded::mark_primary_of_two(&mut snapshot);
     }
     let mut terminal = Terminal::restore_snapshot(snapshot, options)?;
     if !marked {
@@ -61,7 +63,7 @@ mod encoded {
     const CHECKED: usize = 6;
 
     const TERMINAL: u16 = 1;
-    const SHOWN_SCREEN: usize = 21;
+    const SCREENS: usize = 23;
     const DEFAULT_SHAPE: usize = 30;
 
     const SCREEN: u16 = 2;
@@ -69,7 +71,6 @@ mod encoded {
     const SHAPE: usize = 16;
 
     const PRIMARY: u16 = 0;
-    const ALTERNATE: u16 = 1;
     const BLOCK: u8 = 1;
     pub(super) const BLOCK_HOLLOW: u8 = 3;
 
@@ -77,14 +78,14 @@ mod encoded {
         payload(snapshot, |tag, _| tag == TERMINAL).map(|terminal| snapshot[terminal][DEFAULT_SHAPE])
     }
 
-    /// Makes the block of a primary screen under the alternate one a hollow block.
-    pub(super) fn mark_hidden_primary(snapshot: &mut [u8]) {
-        let hidden = payload(snapshot, |tag, _| tag == TERMINAL)
-            .is_some_and(|terminal| number(&snapshot[terminal], SHOWN_SCREEN) == ALTERNATE);
+    /// Makes the block of the primary screen a hollow block, if there is an alternate screen too.
+    pub(super) fn mark_primary_of_two(snapshot: &mut [u8]) {
+        let two = payload(snapshot, |tag, _| tag == TERMINAL)
+            .is_some_and(|terminal| number(&snapshot[terminal], SCREENS) == 2);
         let primary = payload(snapshot, |tag, payload| {
             tag == SCREEN && number(payload, KEY) == PRIMARY
         });
-        let Some(primary) = primary.filter(|_| hidden) else {
+        let Some(primary) = primary.filter(|_| two) else {
             return;
         };
         let record = &mut snapshot[primary.start - HEADER..primary.end];
