@@ -17,6 +17,9 @@ const NEVER: u64 = 2;
 /// Turns the setting off for `profile` of the environment at `user_data`. A profile that has it off stays untouched,
 /// so a profile that the browser has loaded is only read.
 pub fn turn_off(user_data: &Path, profile: &str) -> Result<(), String> {
+    if std::env::var_os("PROBE_NO_SETTING").is_some() {
+        return Ok(());
+    }
     write_setting(&store::profile_folder(user_data, profile))
         .map_err(|err| format!("the page's profile could not turn preloads off: {err}"))
 }

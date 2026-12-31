@@ -2036,3 +2036,79 @@ fn invalid_specifications(parent: isize, environment: &ICoreWebView2Environment,
         "the clear reports why it could not start"
     );
 }
+
+// PROBE 2751: never on the team branch
+
+const PROBE: &str = "html_overlay::webview2::native::native_tests::ahead_probe_child";
+
+/// An older ngterm's saved profile, used once without the setting, then opened by a second process with it.
+#[test]
+fn ahead_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, setting) in [("upgrade-before", false), ("upgrade-after", true)] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", PROBE, "--ignored", "--nocapture", "--test-threads=1"])
+            .env("W_GPUI_SYSTEM_CHILD", PROBE)
+            .env("PROBE_DIR", dir.path());
+        if !setting {
+            child.env("PROBE_NO_SETTING", "1");
+        }
+        let output = child.output().unwrap();
+        println!(
+            "===== {name} {}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout)
+        );
+        println!("{}", String::from_utf8_lossy(&output.stderr));
+        std::thread::sleep(Duration::from_secs(4));
+    }
+}
+
+#[test]
+#[ignore = "run by ahead_probe"]
+fn ahead_probe_child() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MoveWindow, SW_SHOWNOACTIVATE, ShowWindow};
+    if !crate::system_window::tests::is_child(PROBE) {
+        return;
+    }
+    // SAFETY: probe.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let dir = PathBuf::from(std::env::var_os("PROBE_DIR").unwrap());
+    let window = test_window(
+        "ngterm-probe-parent",
+        Some(DefWindowProcW),
+        WS_POPUP,
+        std::ptr::null_mut(),
+    );
+    // SAFETY: probe.
+    unsafe {
+        MoveWindow(window, 0, 0, 640, 480, 1);
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+    }
+    let store = Store {
+        environment: None,
+        user_data: dir.clone(),
+        profile: "probe-saved".to_owned(),
+        private: false,
+    };
+    let folder = super::super::store::profile_folder(&dir, "probe-saved");
+    let shown = |when: &str| {
+        let text = std::fs::read_to_string(folder.join("Preferences")).unwrap_or_default();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        println!(
+            "PREF {when} {} keys={:?}",
+            value["net"],
+            value.as_object().map(serde_json::Map::len)
+        );
+    };
+    shown("start");
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        loads_nothing_ahead(window.expose_provenance().cast_signed(), store, true);
+    }));
+    println!("NOTHING AHEAD {}", outcome.is_ok());
+    let started = Instant::now();
+    pump_until(|| started.elapsed() > Duration::from_secs(2));
+    shown("end");
+    std::process::exit(0);
+}

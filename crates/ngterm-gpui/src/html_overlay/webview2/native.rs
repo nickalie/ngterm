@@ -645,6 +645,14 @@ const BROWSER_ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartS
      --enable-features=PreloadingConfig:preloading_config/%5B%7B%22preloading_type%22%3A%22NoStatePrefetch%22%2C\
      %22preloading_predictor%22%3A%22LinkRel%22%2C%22holdback%22%3Atrue%7D%5D";
 
+fn probe_arguments() -> &'static str {
+    if std::env::var_os("PROBE_NO_HOLDBACK").is_some() {
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,PaintHolding"
+    } else {
+        BROWSER_ARGUMENTS
+    }
+}
+
 /// The wry version whose default browser switches `BROWSER_ARGUMENTS` copies.
 #[cfg(test)]
 const WRY_VERSION: &str = "0.57.1";
@@ -675,7 +683,7 @@ fn build(spec: &Spec) -> Result<WebView, String> {
     let mut context = WebContext::new(Some(spec.store.user_data.clone()));
     let post = Rc::clone(&spec.post);
     let mut builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_additional_browser_args(BROWSER_ARGUMENTS)
+        .with_additional_browser_args(probe_arguments())
         .with_visible(spec.visible)
         .with_focused(false)
         .with_devtools(false)
@@ -975,7 +983,7 @@ fn wire_requests(
         if !scheme::is_network(&uri) {
             return Ok(());
         }
-        if loads_ahead(&request)? {
+        if std::env::var_os("PROBE_NO_MARK").is_none() && loads_ahead(&request)? {
             tracing::debug!(uri, "a page's load ahead of a navigation refused");
             return refuse_request(&environment, &args);
         }
@@ -1513,7 +1521,7 @@ fn anchor(
     preloading::turn_off(user_data, profile)?;
     let mut context = WebContext::new(Some(user_data.to_path_buf()));
     let mut builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_additional_browser_args(BROWSER_ARGUMENTS)
+        .with_additional_browser_args(probe_arguments())
         .with_visible(false)
         .with_focused(false)
         .with_devtools(false)
