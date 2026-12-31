@@ -250,7 +250,7 @@ fn the_first_installed_family_wins_and_the_rest_fall_back() {
         feature: vec!["-calt".into(), "ss01, liga=0".into(), "zero on".into(), "bogus".into()],
         ..ngterm_core::ghostty_config::Font::default()
     };
-    let fonts = Fonts::resolve(&config, &installed);
+    let fonts = Fonts::resolve(&config, &installed, &|_| true);
     assert_eq!(fonts.regular.family.as_ref(), "Hack");
     // the configured families after the primary, then the default family where installed (not here), then the
     // symbols font
@@ -274,7 +274,7 @@ fn the_first_installed_family_wins_and_the_rest_fall_back() {
         ]
     );
     // nothing configured: Ghostty's default, which the app embeds
-    let unset = Fonts::resolve(&ngterm_core::ghostty_config::Font::default(), &installed);
+    let unset = Fonts::resolve(&ngterm_core::ghostty_config::Font::default(), &installed, &|_| true);
     assert_eq!(unset.regular.family.as_ref(), "JetBrains Mono");
     assert_eq!(font::DEFAULT_FAMILIES, ["JetBrains Mono"]);
 }
