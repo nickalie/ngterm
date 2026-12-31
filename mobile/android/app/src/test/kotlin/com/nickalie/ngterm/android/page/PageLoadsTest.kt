@@ -90,6 +90,32 @@ class PageLoadsTest {
     }
 
     @Test
+    fun aLoadAskedForAgainHasAnEndForEachTimeAndTheLastOneCounts() {
+        repeat(3) { loads.begin("https://a/") }
+        assertFalse("another address", loads.endedBefore("https://b/"))
+        repeat(2) { assertTrue(loads.endedBefore("https://a/")) }
+        assertFalse("its own end", loads.endedBefore("https://a/"))
+        // the end of each came, or the web view told only that the document is there
+        for (ends in 0..1) {
+            repeat(2) { loads.begin("https://a/") }
+            repeat(ends) { assertTrue(loads.endedBefore("https://a/")) }
+            loads.arrived("https://a/")
+            loads.visited()
+            assertFalse(loads.endedBefore("https://a/"))
+            loads.finished("https://a/")
+            assertEquals(PageReport.Finished, reports.last())
+        }
+        // the load before is over, or went to another address
+        loads.begin("https://a/")
+        loads.stopped()
+        loads.begin("https://a/")
+        assertFalse(loads.endedBefore("https://a/"))
+        loads.begin("https://b/")
+        loads.begin("https://a/")
+        assertFalse(loads.endedBefore("https://a/"))
+    }
+
+    @Test
     fun aFileToDownloadIsNoPage() {
         loads.begin("https://a/zip")
         loads.download("https://a/zip")
