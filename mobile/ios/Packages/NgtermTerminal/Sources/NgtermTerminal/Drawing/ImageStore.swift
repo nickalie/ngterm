@@ -43,6 +43,19 @@ internal final class ImageStore {
         self.budget = budget
     }
 
+    // those of `coming` that one load takes
+    private static func batch(of coming: [TerminalImage]) -> [TerminalImage] {
+        var room = mostLoadBytes
+        return coming.filter { image in
+            let size = ImagePixels.bytes(of: image.size)
+            guard size <= room else {
+                return false
+            }
+            room -= size
+            return true
+        }
+    }
+
     /// The pixels of `image`; until they load, those it had before in the same size, so an animation never blinks;
     /// `nil` before the first, and while the budget has no room for it.
     internal func pixels(of image: TerminalImage) -> CGImage? {
@@ -111,25 +124,23 @@ internal final class ImageStore {
         turns = turns.filter { ids.contains($0.key) }
         let kept = keys.union(drawnKeys())
         held = held.filter { kept.contains($0.key) }
-        makeRoom()
+        let coming = coming()
+        makeRoom(for: coming)
         newest = newest.filter { held[$0.value] != nil }
-        wanted = next()
+        wanted = Self.batch(of: coming)
     }
 
-    // lets go of images off the screen, the longest held first, until the rest fits; then of old pixels that stand for
-    // new ones, which have no room either: they take as much
-    private func makeRoom() {
+    // lets go of pixels off the screen, and of old ones whose new ones have no room, the longest held first, until the
+    // rest fits; old ones that stand for `coming` ones always fit, as they take as much
+    private func makeRoom(for coming: [TerminalImage]) {
         var over = bytes - budget
         var many = held.count - Self.mostImages
         guard over > 0 || many > 0 else {
             return
         }
-        let shown = Set(listed.shown.map(\.key))
-        let drawn = drawnKeys()
-        let spare = held.values.filter { !shown.contains($0.image.key) }
-        let queue = spare.map { (stands: drawn.contains($0.image.key) ? 1 : 0, turn: turn(of: $0.image), old: $0) }
-        let sorted = queue.sorted { ($0.stands, $0.turn) < ($1.stands, $1.turn) }
-        for old in sorted.map(\.old) where over > 0 || many > 0 {
+        let kept = Set(listed.shown.map(\.key) + coming.compactMap { drawn(for: $0)?.image.key })
+        let spare = held.values.filter { !kept.contains($0.image.key) }
+        for old in spare.sorted(by: { turn(of: $0.image) < turn(of: $1.image) }) where over > 0 || many > 0 {
             held[old.image.key] = nil
             over -= old.pixels.bytes
             many -= 1
@@ -140,7 +151,8 @@ internal final class ImageStore {
         turns[image.key.id] ?? 0
     }
 
-    private func next() -> [TerminalImage] {
+    // the images of the screen that are not here yet and have room, in the order that they load in
+    private func coming() -> [TerminalImage] {
         let missing = listed.shown.filter { held[$0.key] == nil && !refused.contains($0.key) }
         guard !missing.isEmpty else {
             return []
@@ -148,16 +160,14 @@ internal final class ImageStore {
         let here = listed.shown.compactMap { held[$0.key] }
         var room = budget - here.reduce(0) { $0 + $1.pixels.bytes }
         var slots = Self.mostImages - here.count
-        var batch = Self.mostLoadBytes
         // images of the same turn load in the order that they are drawn in
         let queue = missing.enumerated().map { (turn: turn(of: $1), place: $0, image: $1) }
         return queue.sorted { ($0.turn, $0.place) < ($1.turn, $1.place) }.map(\.image).filter { image in
             let size = ImagePixels.bytes(of: image.size)
-            guard slots > 0, size <= min(room, batch) else {
+            guard slots > 0, size <= room else {
                 return false
             }
             room -= size
-            batch -= size
             slots -= 1
             return true
         }
