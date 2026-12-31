@@ -254,7 +254,7 @@ fn a_file_page_without_a_grant_serves_its_text_and_loads_only_that() {
     let driven = realized(&source);
     let id = driven.page.id();
     assert_eq!(driven.view.take(), [Call::Load(scheme::text_address(id))]);
-    assert_eq!(driven.page.text().lock().unwrap().as_deref(), Some("<p>text page</p>"));
+    assert_eq!(driven.page.text().as_deref(), Some("<p>text page</p>"));
     for (user, redirect) in [(true, false), (false, true), (false, false)] {
         assert!(
             !driven.page.allows(&navigation(OUTSIDE, true, user, redirect, 1)),
@@ -265,66 +265,157 @@ fn a_file_page_without_a_grant_serves_its_text_and_loads_only_that() {
     assert!(driven.page.allows(&own), "its own load");
 }
 
-/// The page's own load `navigation` of its text document is refused and over.
-fn loads_itself(driven: &Driven, navigation: Navigation, cx: &mut TestAppContext) {
-    let id = navigation.id;
-    holds(driven, navigation, cx);
-    if cfg!(windows) {
-        assert!(driven.view.take().is_empty(), "the refused navigation did not end yet");
-        driven.report(cancelled(id), cx);
-    }
+/// The web view asks the page's text protocol for its document; what it gets, once it gets something.
+fn reads_text(page: &Page) -> impl Fn() -> Option<(u16, String)> + use<> {
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let filled = std::sync::Arc::clone(&slot);
+    page.serve_text(Box::new(move |response| {
+        let body = String::from_utf8(response.body().clone()).unwrap();
+        *filled.lock().unwrap() = Some((response.status().as_u16(), body));
+    }));
+    move || slot.lock().unwrap().clone()
+}
+
+fn served(html: &str) -> (u16, String) {
+    (200, html.to_owned())
+}
+
+/// The page shows the document that the app loaded, as navigation 1.
+fn shows_its_text(driven: &Driven, html: &str, cx: &mut TestAppContext) -> String {
+    let address = scheme::text_address(driven.page.id());
+    goes_ahead(driven, navigation(&address, true, true, false, 1), cx);
+    assert_eq!(reads_text(&driven.page)(), Some(served(html)));
+    completes(driven, 1, 200, cx);
+    address
 }
 
 #[gpui_kit::test]
-fn a_file_page_that_loads_itself_again_loads_its_file_again(cx: &mut TestAppContext) {
+fn a_file_page_that_loads_itself_again_gets_its_file_as_it_is_now(cx: &mut TestAppContext) {
     let (source, file) = file_overlay("<p>first</p>");
     let mut driven = driven(&source);
-    let address = scheme::text_address(driven.page.id());
-    goes_ahead(&driven, navigation(&address, true, true, false, 1), cx);
-    completes(&driven, 1, 200, cx);
-    for (id, own) in [
-        (2, reload_of(&address, 2)),
-        (4, navigation(&address, true, false, false, 4)),
-        (6, navigation(&address, true, true, false, 6)),
+    let address = shows_its_text(&driven, "<p>first</p>", cx);
+    for own in [
+        reload_of(&address, 2),
+        reload_of(&format!("{address}#loaded"), 3),
+        navigation(&address, true, false, false, 4),
+        navigation(&address, true, true, false, 5),
+        navigation(&format!("{address}?"), true, false, false, 6),
+        navigation(&format!("{address}?page=2#part"), true, false, false, 7),
     ] {
+        let id = own.id;
         let text = format!("<p>read {id}</p>");
         std::fs::write(file.path(), &text).unwrap();
-        loads_itself(&driven, own, cx);
-        assert_eq!(driven.view.take(), [Call::Load(address.clone())]);
-        assert_eq!(driven.page.text().lock().unwrap().as_deref(), Some(text.as_str()));
-        goes_ahead(&driven, navigation(&address, true, true, false, id + 1), cx);
-        completes(&driven, id + 1, 200, cx);
+        goes_ahead(&driven, own, cx);
+        assert_eq!(driven.load(), (HtmlLoadState::Loading, None));
+        assert_eq!(reads_text(&driven.page)(), Some(served(&text)));
+        completes(&driven, id, 200, cx);
         assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
-        assert!(driven.view.take().is_empty(), "the app's load is not loaded again");
+        assert!(
+            driven.view.take().is_empty(),
+            "the engine loads it, and the app nothing more"
+        );
     }
 }
 
 #[gpui_kit::test]
-fn a_file_page_that_loads_itself_after_its_file_went_away_fails(cx: &mut TestAppContext) {
+fn a_file_page_that_loads_itself_before_its_first_load_ends_loads_once_more(cx: &mut TestAppContext) {
     let (source, file) = file_overlay("<p>first</p>");
     let mut driven = driven(&source);
     let address = scheme::text_address(driven.page.id());
     goes_ahead(&driven, navigation(&address, true, true, false, 1), cx);
-    completes(&driven, 1, 200, cx);
-    let path = file.path().to_owned();
-    file.close().unwrap();
-    let expected = std::fs::read_to_string(path).unwrap_err().to_string();
-    loads_itself(&driven, reload_of(&address, 2), cx);
+    assert_eq!(reads_text(&driven.page)(), Some(served("<p>first</p>")));
+    std::fs::write(file.path(), "<p>second</p>").unwrap();
+    goes_ahead(&driven, reload_of(&address, 2), cx);
+    assert_eq!(reads_text(&driven.page)(), Some(served("<p>second</p>")));
+    driven.report(cancelled(1), cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loading, None));
+    completes(&driven, 2, 200, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
     assert!(driven.view.take().is_empty());
-    assert_eq!(driven.load(), (HtmlLoadState::Failed, Some(expected)));
 }
 
 #[gpui_kit::test]
-fn a_move_or_a_frame_in_a_file_page_loads_nothing_again(cx: &mut TestAppContext) {
+fn a_file_page_that_loads_itself_after_its_file_went_away_fails_until_the_file_is_back(cx: &mut TestAppContext) {
+    let (source, file) = file_overlay("<p>first</p>");
+    let mut driven = driven(&source);
+    let address = shows_its_text(&driven, "<p>first</p>", cx);
+    let path = file.path().to_owned();
+    file.close().unwrap();
+    let expected = std::fs::read_to_string(&path).unwrap_err().to_string();
+    goes_ahead(&driven, navigation(&format!("{address}?"), true, false, false, 2), cx);
+    assert_eq!(reads_text(&driven.page)(), Some((404, expected.clone())));
+    completes(&driven, 2, 404, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Failed, Some(expected)));
+    std::fs::write(&path, "<p>back</p>").unwrap();
+    goes_ahead(&driven, reload_of(&address, 3), cx);
+    assert_eq!(reads_text(&driven.page)(), Some(served("<p>back</p>")));
+    completes(&driven, 3, 200, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn a_frame_gets_no_query_of_the_pages_text_and_no_navigation_gets_a_file_beside_it() {
     let (source, _file) = file_overlay("<p>first</p>");
     let driven = driven(&source);
     let address = scheme::text_address(driven.page.id());
-    goes_ahead(&driven, navigation(&address, true, true, false, 1), cx);
-    completes(&driven, 1, 200, cx);
-    let anchor = format!("{address}#part");
-    assert!(driven.page.allows(&navigation(&anchor, true, false, false, 2)));
-    assert!(driven.page.allows(&navigation("about:blank", false, false, false, 2)));
+    for (uri, main_frame) in [("?page=2", false), ("logo.png", true), ("logo.png?page=2", true)] {
+        let refused = navigation(&format!("{address}{uri}"), main_frame, false, false, 1);
+        assert!(!driven.page.allows(&refused), "{uri}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_built_document_that_loads_itself_again_waits_for_its_source(cx: &mut TestAppContext) {
+    let source = overlay(HtmlSource::Image {
+        path: "image.png".to_owned(),
+    });
+    let mut driven = driven(&source);
+    let page = Rc::clone(&driven.page);
+    let build = |byte| {
+        let generation = page.text.borrow().build.expect("the source is read again");
+        page.document_loaded(generation, Ok(picture(byte)));
+        ngterm_core::html::replica_url(page.id(), &format!("/image/{generation}")).unwrap()
+    };
+    driven.report(Report::NetworkFilterInstalled, cx);
+    read_finishes(&page, Ok("<p>first</p>".to_owned()));
+    let address = shows_its_text(&driven, "<p>first</p>", cx);
+    driven.view.take();
+
+    goes_ahead(&driven, reload_of(&address, 2), cx);
+    let read = reads_text(&page);
+    assert_eq!(read(), None);
+    let picture_address = build(9);
+    let html = read().unwrap().1;
+    assert!(
+        html.contains(&scheme::staged_address(&picture_address).unwrap()),
+        "{html}"
+    );
+    assert_eq!(
+        page.serve_staged(picture_address.as_str()),
+        Ok(("image/png".to_owned(), vec![9]))
+    );
+    completes(&driven, 2, 200, cx);
+    assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
     assert!(driven.view.take().is_empty());
+
+    // a reload by the app overtakes the page's own
+    goes_ahead(&driven, reload_of(&address, 3), cx);
+    let read = reads_text(&page);
+    read_finishes(&page, Ok("<p>the app's</p>".to_owned()));
+    assert_eq!(read(), Some(served("<p>the app's</p>")));
+    assert_eq!(driven.view.take(), [Call::Load(address.clone())]);
+    assert_eq!(reads_text(&page)(), Some(served("<p>the app's</p>")));
+
+    // a source that went away, and a page that closes while a read waits
+    let read = reads_text(&page);
+    let generation = page.text.borrow().build.unwrap();
+    page.document_loaded(generation, Err("gone".to_owned()));
+    assert_eq!(read(), Some((404, "gone".to_owned())));
+    let read = reads_text(&page);
+    cx.update(|cx| page.close(cx));
+    assert_eq!(read(), Some((404, String::new())));
+    assert_eq!(reads_text(&page)(), Some((404, String::new())));
 }
 
 #[test]
@@ -369,7 +460,7 @@ fn a_built_document_shows_through_the_text_protocol_only_when_it_is_the_latest_r
     assert!(driven.view.take().is_empty(), "a superseded read is dropped");
     page.document_loaded(current, Ok(Built::Html("<p>page</p>".to_owned())));
     assert_eq!(driven.view.take(), [Call::Load(scheme::text_address(page.id()))]);
-    assert_eq!(page.text().lock().unwrap().as_deref(), Some("<p>page</p>"));
+    assert_eq!(page.text().as_deref(), Some("<p>page</p>"));
     read_finishes(&page, Err("the file went away".to_owned()));
     assert_eq!(
         driven.load(),
@@ -398,7 +489,7 @@ fn an_image_pages_picture_is_served_once_through_the_replica_protocol() {
     let generation = page.document_generation.next();
     page.document_loaded(generation, Ok(picture(9)));
     assert_eq!(image.view.take(), [Call::Load(scheme::text_address(page.id()))]);
-    let html = page.text().lock().unwrap().clone().unwrap();
+    let html = page.text().unwrap();
     let path = format!("/image/{generation}");
     let app = ngterm_core::html::replica_url(page.id(), &path).unwrap();
     let engine = scheme::staged_address(&app).unwrap();
@@ -573,7 +664,7 @@ fn a_document_that_blocks_the_network_waits_for_its_filter(cx: &mut TestAppConte
     let page = &driven.page;
     read_finishes(page, Ok("<p>document</p>".to_owned()));
     assert!(driven.view.take().is_empty(), "the filter is not in place");
-    assert_eq!(page.text().lock().unwrap().as_deref(), Some("<p>document</p>"));
+    assert_eq!(page.text().as_deref(), Some("<p>document</p>"));
     driven.report(Report::NetworkFilterInstalled, cx);
     assert_eq!(driven.view.take(), [Call::Load(scheme::text_address(page.id()))]);
     driven.report(Report::NetworkFilterInstalled, cx);
@@ -1218,7 +1309,7 @@ fn a_text_page_waits_for_its_web_view_before_building_for_a_new_theme(cx: &mut T
     assert!(page.text_bridge.is_some() && page.native().is_none());
     cx.update(|cx| page.apply_theme(&terminal("#102030"), cx));
     assert_eq!(model.pending(), 0, "no document build posts to the model yet");
-    assert!(page.text().lock().unwrap().is_none());
+    assert!(page.text().is_none());
     let (view, _probe) = FakeView::made();
     page.realized(view);
     assert!(model.pending() > 0, "the first build starts once the web view exists");

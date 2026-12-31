@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use super::super::super::super::policy::OUTSIDE_GRANT;
 use super::super::super::native_view;
+use super::super::super::registry::text_response;
 use super::super::*;
 use super::{Log, memory_spec};
 
@@ -204,7 +205,9 @@ fn full_spec(stage: &Stage, log: &Log) -> (Spec, Protocols) {
         text_channel: true,
         grant: Some(grant.clone()),
         replica: Some(replica),
-        text: Some(Arc::new(Mutex::new(Some("<title>text doc</title><p>t</p>".to_owned())))),
+        text: Some(Arc::new(|reply| {
+            reply.respond(text_response(Ok("<title>text doc</title><p>t</p>".to_owned())));
+        })),
         decide: Rc::new(|navigation| !navigation.uri.contains("refused.invalid")),
         ..memory_spec(stage.parent_handle(), log)
     };
@@ -452,9 +455,12 @@ fn a_locked_down_page(stage: &Stage) {
         block_network: true,
         accept_files: false,
         scripts: vec![super::super::super::bridge::GUARD_SCRIPT.to_owned(), "1;".to_owned()],
-        text: Some(Arc::new(Mutex::new(Some(
-            "<title>locked down</title><script>document.documentElement.dataset.authored = 'ran';</script>".to_owned(),
-        )))),
+        text: Some(Arc::new(|reply| {
+            reply.respond(text_response(Ok(
+                "<title>locked down</title><script>document.documentElement.dataset.authored = 'ran';</script>"
+                    .to_owned(),
+            )));
+        })),
         ..memory_spec(stage.parent_handle(), &log)
     };
     let (view, environment) = native_view::create(&spec).unwrap_or_else(|error| panic!("{error}"));

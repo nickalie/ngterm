@@ -14,6 +14,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::*;
 
+thread_local! {
+    /// What the text protocol of this test's web views serves.
+    static DOCUMENT: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+fn serves(html: String) {
+    DOCUMENT.set(Some(html));
+}
+
 #[test]
 fn a_world_scripts_identifier_comes_from_its_answer() {
     assert_eq!(script_identifier(Ok(r#"{"identifier":"3"}"#.into())), Ok("3".into()));
@@ -63,17 +72,7 @@ fn malformed_renderer_reports_and_exceptions_have_useful_answers() {
 }
 
 #[test]
-fn local_protocols_return_only_the_document_or_granted_files() {
-    let text = Text::default();
-    let address = format!("ngterm-text://{}/", uuid::Uuid::new_v4());
-    assert_eq!(serve_text(&text, &address).status(), 404);
-    text.lock().unwrap().replace("<title>通知</title>".into());
-    let response = serve_text(&text, &address);
-    assert_eq!(response.status(), 200);
-    assert_eq!(response.headers()["Content-Type"], "text/html; charset=utf-8");
-    assert_eq!(response.headers()["Cache-Control"], "no-store");
-    assert_eq!(response.body().as_ref(), "<title>通知</title>".as_bytes());
-    assert_eq!(serve_text(&text, &(address + "secret")).status(), 404);
+fn the_grants_protocol_returns_only_granted_files() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("page.html");
     std::fs::write(&file, "<p>granted</p>").unwrap();
@@ -387,7 +386,10 @@ fn spec(parent: isize, dir: &Path, reports: &Rc<RefCell<Vec<Report>>>) -> Spec {
         text_channel: true,
         grant: Some(Grant::default()),
         replica: None,
-        text: Some(Text::default()),
+        text: Some(Arc::new(|reply| {
+            let document = DOCUMENT.with_borrow(Clone::clone).ok_or_else(String::new);
+            reply.respond(super::super::registry::text_response(document));
+        })),
         block_network: true,
         accept_files: false,
         pdf: None,
@@ -489,7 +491,7 @@ fn browser_child() {
         take_report(&reports, |r| matches!(r, Report::NetworkFilterInstalled)),
         Report::NetworkFilterInstalled
     );
-    load_and_report(&native, &spec, &reports);
+    load_and_report(&native, &reports);
     browser_properties(&native, &reports, parent);
     browser_messages(&native, &reports);
     assert_eq!(
@@ -558,13 +560,8 @@ fn profiles_released(dir: tempfile::TempDir) {
     }
 }
 
-fn load_and_report(native: &Native, spec: &Spec, reports: &Rc<RefCell<Vec<Report>>>) {
-    spec.text
-        .as_ref()
-        .unwrap()
-        .lock()
-        .unwrap()
-        .replace("<!doctype html><title>Coverage document</title><p>local</p>".into());
+fn load_and_report(native: &Native, reports: &Rc<RefCell<Vec<Report>>>) {
+    serves("<!doctype html><title>Coverage document</title><p>local</p>".into());
     let address = scheme::text_address(uuid::Uuid::new_v4());
     native.load_url(&address);
     take_report(reports, |r| matches!(r, Report::Completed { success: true, .. }));
@@ -744,12 +741,7 @@ fn focused_page(
     });
     spec.visible = true;
     let native = Native::create(&spec).unwrap();
-    spec.text
-        .as_ref()
-        .unwrap()
-        .lock()
-        .unwrap()
-        .replace("<!doctype html><input id=field autofocus>".into());
+    serves("<!doctype html><input id=field autofocus>".into());
     native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
     take_report(reports, |r| matches!(r, Report::Completed { success: true, .. }));
     native
@@ -785,7 +777,7 @@ fn an_accepting_page_hears_the_files_that_answer_its_wait(
     spec.block_network = false;
     spec.accept_files = true;
     let native = Native::create(&spec).unwrap();
-    spec.text.as_ref().unwrap().lock().unwrap().replace(
+    serves(
         "<!doctype html><script>addEventListener('ngterm:files', event => \
          chrome.webview.postMessage('files:' + event.detail.paths.join()));</script>"
             .into(),
@@ -1000,12 +992,7 @@ fn the_script_reports_a_click_with_or_without_javascript(
                 native.set_theme(&theme("second"));
                 take_report(&reports, |r| matches!(r, Report::ThemeInstalled));
             }
-            spec.text
-                .as_ref()
-                .unwrap()
-                .lock()
-                .unwrap()
-                .replace("<!doctype html><body style='height:100vh'><input autofocus></body>".into());
+            serves("<!doctype html><body style='height:100vh'><input autofocus></body>".into());
             native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
             take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
             a_click_reports_through_the_script(&native, &reports);
@@ -1059,12 +1046,7 @@ fn a_file_page_wears_the_terminal_theme_with_or_without_javascript(
                 native.set_theme(&bridge::theme_script(&light.script(true)));
                 take_report(&reports, |r| matches!(r, Report::ThemeInstalled));
             }
-            spec.text
-                .as_ref()
-                .unwrap()
-                .lock()
-                .unwrap()
-                .replace("<!doctype html><p>themed".into());
+            serves("<!doctype html><p>themed".into());
             native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
             take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
             let mut read = serde_json::json!({
@@ -1260,7 +1242,7 @@ fn a_rebuilt_text_page_takes_the_first_key_after_its_load(
         ..PageState::default()
     };
     let document = html("{\"a\":1}\n", Some("jsonl"), None, "", &state);
-    spec.text.as_ref().unwrap().lock().unwrap().replace(document);
+    serves(document);
     native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
     take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
     for event in bridge::redelivery(&StoppedKey {
@@ -1433,13 +1415,7 @@ fn saved_profile_clear(parent: isize, environment: &ICoreWebView2Environment, di
     let (native, made_environment) = super::super::native_view::create(&saved).unwrap();
     native.keep_profile();
     assert_eq!(made_environment.as_ref(), Some(environment));
-    saved
-        .text
-        .as_ref()
-        .unwrap()
-        .lock()
-        .unwrap()
-        .replace("<title>Saved profile</title>".into());
+    serves("<title>Saved profile</title>".into());
     native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
     take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
     take_report(&reports, |r| matches!(r, Report::TextPage(_)));
@@ -1666,13 +1642,7 @@ fn close_single_page(parent: isize, environment: &ICoreWebView2Environment, dir:
     closing.store.profile = "coverage-close".into();
     closing.trusted_document_script = None;
     closing.text_channel = false;
-    closing
-        .text
-        .as_ref()
-        .unwrap()
-        .lock()
-        .unwrap()
-        .replace("<title>Closable</title>".into());
+    serves("<title>Closable</title>".into());
     let native = Native::create(&closing).unwrap();
     native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
     take_report(&reports, |r| matches!(r, Report::Completed { http: 200, .. }));
@@ -1697,13 +1667,7 @@ fn close_while_loading(parent: isize, environment: &ICoreWebView2Environment, di
     closing.trusted_document_script = None;
     closing.text_channel = false;
     closing.scripts = vec![super::super::bridge::page_script("request:reply", false, true, false)];
-    closing
-        .text
-        .as_ref()
-        .unwrap()
-        .lock()
-        .unwrap()
-        .replace("<title>Closing</title><script>window.close()</script><p>bye</p>".into());
+    serves("<title>Closing</title><script>window.close()</script><p>bye</p>".into());
     let native = Native::create(&closing).unwrap();
     native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
     let completed = take_report(&reports, |r| matches!(r, Report::Completed { .. }));
@@ -1728,7 +1692,7 @@ fn close_while_a_subresource_stalls(parent: isize, environment: &ICoreWebView2En
     closing.text_channel = false;
     closing.block_network = false;
     closing.scripts = vec![super::super::bridge::page_script("request:reply", false, true, false)];
-    closing.text.as_ref().unwrap().lock().unwrap().replace(format!(
+    serves(format!(
         "<title>Stalled</title><img src='{image}'><script>window.close()</script>"
     ));
     let native = Native::create(&closing).unwrap();

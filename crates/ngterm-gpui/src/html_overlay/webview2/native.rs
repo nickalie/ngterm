@@ -170,8 +170,8 @@ pub struct Grant {
     pub refused: Arc<Mutex<Option<(String, String)>>>,
 }
 
-/// The text a file page without a grant shows, which its text protocol serves (`scheme`); `None` before its load.
-pub type Text = Arc<Mutex<Option<String>>>;
+/// How a page's text protocol answers a read of its document (`scheme`), the one thing it serves.
+pub type TextRead = Arc<dyn Fn(RequestAsyncResponder) + Send + Sync>;
 
 /// How a replica's protocol is answered: its read, the app's address and the responder.
 pub type ReplicaRead = Arc<dyn Fn(String, RequestAsyncResponder) + Send + Sync>;
@@ -211,7 +211,7 @@ pub struct Spec {
     pub text_channel: bool,
     pub grant: Option<Grant>,
     pub replica: Option<ReplicaRead>,
-    pub text: Option<Text>,
+    pub text: Option<TextRead>,
     /// The page loads nothing from the network ([`ngterm_core::html::HtmlOverlay::blocks_network`]).
     pub block_network: bool,
     /// The page takes dropped files (`files`), which [`Report::Drop`] carries.
@@ -709,9 +709,14 @@ fn build(spec: &Spec) -> Result<WebView, String> {
             });
     }
     if let Some(text) = spec.text.clone() {
-        builder = builder.with_custom_protocol(scheme::TEXT_PROTOCOL.to_owned(), move |_, request| {
-            serve_text(&text, &request.uri().to_string())
-        });
+        builder =
+            builder.with_asynchronous_custom_protocol(scheme::TEXT_PROTOCOL.to_owned(), move |_, request, reply| {
+                if scheme::requests_text_document(&request.uri().to_string()) {
+                    text(reply);
+                } else {
+                    reply.respond(super::registry::text_response(Err(String::new())));
+                }
+            });
     }
     if let Some(replica) = spec.replica.clone() {
         builder =
@@ -1356,25 +1361,6 @@ fn read_granted(root: Option<&GrantRoot>, app: &str) -> Result<(String, Vec<u8>)
     let path = policy::granted_file(root, requested.as_deref()).map_err(str::to_owned)?;
     let body = std::fs::read(&path).map_err(|err| err.to_string())?;
     Ok((ngterm_core::remote::page_serve::mime_type(&path), body))
-}
-
-// MARK: - the text protocol
-
-/// Answers a read of the text protocol: the page's text for its document, nothing else.
-fn serve_text(text: &Text, uri: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
-    let body = scheme::requests_text_document(uri)
-        .then(|| text.lock().unwrap_or_else(PoisonError::into_inner).clone())
-        .flatten();
-    let (status, mime, body) = match body {
-        Some(body) => (200, "text/html; charset=utf-8", body.into_bytes()),
-        None => (404, "text/plain; charset=utf-8", Vec::new()),
-    };
-    wry::http::Response::builder()
-        .status(status)
-        .header("Content-Type", mime)
-        .header("Cache-Control", "no-store")
-        .body(std::borrow::Cow::Owned(body))
-        .unwrap_or_default()
 }
 
 // MARK: - the saved store's clear

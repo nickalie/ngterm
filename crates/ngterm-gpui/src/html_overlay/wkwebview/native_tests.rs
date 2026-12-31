@@ -397,34 +397,6 @@ fn a_file_the_system_will_not_read_says_why() {
     assert_eq!(answer, Err("Permission denied (os error 13)".to_owned()));
 }
 
-fn text_of(body: Option<&str>) -> Text {
-    Arc::new(Mutex::new(body.map(str::to_owned)))
-}
-
-#[test]
-fn the_text_protocol_serves_the_document_uncached() {
-    let text = text_of(Some("<p>body</p>"));
-    let response = serve_text(&text, &scheme::text_address(uuid::Uuid::nil()));
-    assert_eq!(response.status(), 200);
-    assert_eq!(response.headers()["Content-Type"], "text/html; charset=utf-8");
-    assert_eq!(response.headers()["Cache-Control"], "no-store");
-    assert_eq!(response.body().as_ref(), b"<p>body</p>");
-}
-
-#[test]
-fn the_text_protocol_serves_nothing_but_a_loaded_document() {
-    let address = scheme::text_address(uuid::Uuid::nil());
-    for (text, uri) in [
-        (text_of(Some("<p>body</p>")), format!("{address}logo.png")),
-        (text_of(None), address.clone()),
-    ] {
-        let response = serve_text(&text, &uri);
-        assert_eq!(response.status(), 404, "{uri}");
-        assert_eq!(response.headers()["Content-Type"], "text/plain; charset=utf-8");
-        assert!(response.body().is_empty());
-    }
-}
-
 // MARK: - what is refused before a web view exists
 
 #[test]
