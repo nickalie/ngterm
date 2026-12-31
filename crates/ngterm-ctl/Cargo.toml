@@ -42,6 +42,8 @@ libc.workspace = true
 [target.'cfg(windows)'.dependencies]
 # the overlay job's Job object and console Ctrl events, the console's modes and size, and the cancel of a stdin read
 windows-sys = { workspace = true, features = [
+    # the state of an output pipe (`NtQueryInformationFile`)
+    "Wdk_Storage_FileSystem",
     # an agent's command line and parent (`NtQueryInformationProcess`), for the options its restore pin repeats
     "Wdk_System_Threading",
     "Win32_Foundation",

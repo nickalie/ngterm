@@ -33,7 +33,7 @@ use crate::{Core, LiveInstall, PaneReplacement};
 pub(super) struct Live {
     pub(super) fixture: Fixture,
     pub(super) host: Arc<FakeSessionHost>,
-    resources: tempfile::TempDir,
+    pub(super) resources: tempfile::TempDir,
     pub(super) session: Uuid,
     pub(super) left: Uuid,
     pub(super) probe: FakeSurfaceProbe,
@@ -2331,12 +2331,13 @@ const SHORT_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 /// How far into the restart's wait the other requests come: their listings have at most the rest of the wait.
 const INTO_THE_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// The listings of other requests on the main loop (a viewer's ended-row check, its catalog) and the restart's own
-/// later ones take no longer than the reply has left, so a stalled server cannot hold the reply past its wait while
-/// the pane's own attach, which waits on that server too, gives up.
+/// The listings of other callers on the main loop (Reset Live Sessions) and the restart's own later ones take no longer
+/// than the reply has left, so a stalled server cannot hold the reply past its wait while the pane's own attach, which
+/// waits on that server too, gives up.
 #[test]
 fn main_loop_listings_during_a_restart_s_wait_take_no_longer_than_the_reply_has_left() {
     let mut live = live();
+    live.core().save_restore_mode(RestoreMode::Live);
     live.core().live.restart_waits = crate::commands::restart_follow::RestartWaits {
         shell: SHORT_WAIT,
         follow: SHORT_WAIT,
@@ -2347,21 +2348,13 @@ fn main_loop_listings_during_a_restart_s_wait_take_no_longer_than_the_reply_has_
     let response = drive(live.core(), dispatched, |core, _| {
         if !core.take_pane_replacements().is_empty() {
             std::thread::sleep(INTO_THE_WAIT);
-            before = Some(host.bounded_listings().len());
-            for cmd in [Command::Live(LiveCmd::List), Command::Tree] {
-                let request = Request {
-                    cmd,
-                    target: None,
-                    args: None,
-                };
-                let bounded = host.bounded_listings().len();
-                assert!(core.begin(&request).finish_now(core).ok);
-                assert!(
-                    host.bounded_listings().len() > bounded,
-                    "{:?} made no bounded listing",
-                    request.cmd
-                );
-            }
+            let bounded = host.bounded_listings().len();
+            before = Some(bounded);
+            let _ = core.prepare_live_reset();
+            assert!(
+                host.bounded_listings().len() > bounded,
+                "the reset made no bounded listing"
+            );
         }
     });
     assert_eq!(response.error.as_deref(), Some(UNVERIFIED));

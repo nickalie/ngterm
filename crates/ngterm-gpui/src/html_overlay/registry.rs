@@ -116,7 +116,7 @@ struct Registry {
     /// Why the engine could not empty the saved store, kept for the poll that answers the clear.
     clear_failure: Option<String>,
     /// The page requests waiting on the core's answer, by the token the core is handed.
-    replies: HashMap<u64, ReplyToken>,
+    replies: HashMap<u64, (Uuid, ReplyToken)>,
     next_reply: u64,
     /// The terminal's colors the pages are drawn in.
     colors: TerminalColors,
@@ -1109,20 +1109,29 @@ fn write_clipboard(text: &str, html: Option<&str>, cx: &mut App) {
 
 // MARK: - page requests
 
-/// Keeps a page request's reply until its answer; the token names it.
-pub(super) fn park(reply: ReplyToken) -> u64 {
+/// Keeps the reply of a request of page `page` until its answer; the token names it.
+pub(super) fn park(page: Uuid, reply: ReplyToken) -> u64 {
     with(|registry| {
         registry.next_reply += 1;
         let token = registry.next_reply;
-        registry.replies.insert(token, reply);
+        registry.replies.insert(token, (page, reply));
         token
     })
 }
 
+/// Takes the requests of page `page` that wait, when the document that sent them is gone.
+pub(super) fn take_requests(page: Uuid) -> Vec<ReplyToken> {
+    with(|registry| {
+        let ended = registry.replies.extract_if(|_, (asker, _)| *asker == page);
+        ended.map(|(_, (_, request))| request).collect()
+    })
+}
+
 /// Answers the page request `token` with `response` (upstream's `HtmlOverlayBridge.reply`): its result as a JSON value,
-/// or its error for a refused request.
-pub fn answer(token: u64, response: &Response) {
-    finish(token, bridge::reply(response));
+/// or its error for a refused request. Whether the document that asked was there to take it.
+#[must_use]
+pub fn answer(token: u64, response: &Response) -> bool {
+    finish(token, bridge::reply(response))
 }
 
 /// Rejects the page request `token` with `message`.
@@ -1136,11 +1145,12 @@ pub fn answer_value(token: u64, answer: Result<serde_json::Value, String>) {
     finish(token, answer);
 }
 
-fn finish(token: u64, answer: Result<serde_json::Value, String>) {
-    let Some(reply) = with(|registry| registry.replies.remove(&token)) else {
-        return;
+fn finish(token: u64, answer: Result<serde_json::Value, String>) -> bool {
+    let Some((_, reply)) = with(|registry| registry.replies.remove(&token)) else {
+        return false;
     };
     answer_with(|web| web.reply_script_message(reply, answer.map(|value| value.to_string())));
+    true
 }
 
 // MARK: - pages shown for another machine

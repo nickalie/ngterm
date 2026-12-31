@@ -10,15 +10,15 @@
 //! (`decision: block`). With no mail, or for any other event, it prints nothing and reads nothing.
 //!
 //! With `--wait` it is Claude Code's `asyncRewake` hook, started on `SessionStart` and `Stop`: it waits in the
-//! background until mail arrives, turns the pane's status back to active (a woken turn fires no `UserPromptSubmit`),
-//! prints the mail on standard error and exits 2, which wakes an idle Claude Code with it as a system reminder (a busy
+//! background until mail arrives, prints the mail on standard error, turns the pane's status back to active (a woken
+//! turn fires no `UserPromptSubmit`) and exits 2, which wakes an idle Claude Code with it as a system reminder (a busy
 //! one gets it when its turn ends). Claude Code starts one per `Stop` without ending the last, so each waiter claims
 //! the pane in a token file under the control socket's directory and an older one that finds its claim gone exits 0
-//! without reading. A waiter also exits 0 when its agent is gone, and when the pane or the app is (the read keeps
-//! failing). The agent is its parent: the POSIX adapter `exec`s this command, so an agent that exits or dies without
-//! ending its hooks leaves the waiter re-parented, which it notices before its next read (Unix only: on Windows the
-//! PowerShell adapter stays between the two and no re-parenting happens, so a waiter there outlives its agent until
-//! its claim, its pane, its app or the hook's timeout ends it).
+//! without reading. A waiter also exits 0 when its agent is gone, when the other end of its output is closed, and when
+//! the pane or the app is gone (the read keeps failing). The agent is its parent: the POSIX adapter `exec`s this
+//! command, so an agent that exits or dies without ending its hooks leaves the waiter re-parented, which it notices
+//! before its next read (Unix only: on Windows the PowerShell adapter stays between the two and no re-parenting
+//! happens, so a waiter there outlives its agent until its claim, its pane, its app or the hook's timeout ends it).
 //!
 //! Mail reaches only the pane's own interactive agent: a subagent's event (a payload with an `agent_id`) takes nothing,
 //! nor does a Claude Code other than the interactive CLI (`CLAUDE_CODE_ENTRYPOINT` not `cli`: a `claude -p` worker
@@ -27,7 +27,9 @@
 //! app-server client, an object for a subagent; a payload without a readable rollout takes nothing, so its mail waits
 //! for the next event. A session keeps the `source` it was created with, so a `codex exec resume` of a TUI session is
 //! also refused by the argv of the Codex process above the hook ([`codex_process`]: Linux and macOS). The read+ack is
-//! at most once, as `msg read --ack` is: a message an agent then drops (its hook timed out, it quit) is gone.
+//! at most once, as `msg read --ack` is: a message an agent drops after this command read it is gone, and one whose
+//! command ended before the answer stays in the mailbox. A command whose output has no other end takes nothing
+//! ([`crate::outlet`]).
 //!
 //! Pi has no hooks: its extension (`resources/agent-status/pi/ngterm-status.ts`) runs `pi --wait`, which reads the
 //! mailbox without removing anything and prints the mail as JSON, and `pi --ack ID...` after a model of Pi
@@ -49,6 +51,7 @@ use serde_json::{Value, json};
 use super::{parse_agent, read_payload};
 use crate::client::{self, ClientError, Reply};
 use crate::messages::{Identity, ack_confirmed};
+use crate::outlet::{self, Outlet};
 use crate::{BasicOptions, Failure};
 
 /// The most one read+ack waits, its reply included: the agent waits on a synchronous hook.
@@ -161,7 +164,8 @@ impl Mail {
         if Delivery::for_event(event).is_none() {
             return Ok(());
         }
-        let messages = taken(&client::send_within(&socket, &request, READ_DEADLINE)?)?;
+        let reply = client::send_heard(&socket, &request, Some(READ_DEADLINE), Outlet::Stdout);
+        let messages = taken(&reply.map_err(outlet::failure)?)?;
         if let Some(output) = hook_output(event, &messages) {
             println!("{output}");
         }
@@ -310,11 +314,12 @@ trait Waiting {
     /// One read of the pane's mailbox, with or without its removal, as the request says.
     fn read(&mut self) -> Result<Reply, ClientError>;
     fn sleep(&mut self, delay: Duration);
-    /// Whether this waiter still holds the pane and its agent still runs.
+    /// Whether this waiter still holds the pane, its agent still runs and its output still has another end.
     fn current(&mut self) -> bool;
 }
 
-/// Waits until a read takes mail, returning it; `None` once the waiter is superseded or its agent, pane or app gone.
+/// Waits until a read takes mail, returning it; `None` once the waiter is superseded, its agent, pane or app is gone, or
+/// the other end of its output is closed.
 fn wait_for_mail(waiting: &mut dyn Waiting) -> Option<Vec<BusMessage>> {
     poll_mail(waiting, FIRST_READ_DELAY, taken)
 }
@@ -358,6 +363,7 @@ fn wait_live(socket: &Path, request: Request, identity: &str, env: &dyn Env) -> 
         claim: claim.as_ref(),
         parent: parent_pid(),
         agent: None,
+        outlet: Outlet::Stderr,
     };
     let mail = wait_for_mail(&mut waiting);
     if let Some(claim) = &claim {
@@ -366,11 +372,12 @@ fn wait_live(socket: &Path, request: Request, identity: &str, env: &dyn Env) -> 
     let Some(messages) = mail else {
         return Ok(());
     };
+    // the mail goes out first: the app no longer has it, and an app that does not answer holds the status
+    eprintln!("{}", render(&messages));
     if let Some(status) = wake_status(env) {
         // best effort, as the status adapters' own reports are: the mail goes to the agent either way
         let _ = client::send_within(socket, &status, READ_DEADLINE);
     }
-    eprintln!("{}", render(&messages));
     Err(Failure::Exit(ExitCode::from(2)))
 }
 
@@ -403,11 +410,13 @@ struct LiveWaiting<'a> {
     parent: Option<u32>,
     /// The agent process to outlive by no more than one poll, when the caller names it (`--agent-pid`).
     agent: Option<u32>,
+    /// Where the mail goes.
+    outlet: Outlet,
 }
 
 impl Waiting for LiveWaiting<'_> {
     fn read(&mut self) -> Result<Reply, ClientError> {
-        client::send_within(&self.socket, &self.request, READ_DEADLINE)
+        client::send_heard(&self.socket, &self.request, Some(READ_DEADLINE), self.outlet)
     }
 
     fn sleep(&mut self, delay: Duration) {
@@ -415,7 +424,10 @@ impl Waiting for LiveWaiting<'_> {
     }
 
     fn current(&mut self) -> bool {
-        self.claim.is_none_or(Claim::held) && parent_pid() == self.parent && self.agent.is_none_or(process_alive)
+        self.claim.is_none_or(Claim::held)
+            && parent_pid() == self.parent
+            && self.agent.is_none_or(process_alive)
+            && !self.outlet.is_closed()
     }
 }
 

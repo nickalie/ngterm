@@ -147,6 +147,26 @@ pub(super) trait FilePage: 'static {
     fn origin_host(&self) -> Option<String>;
     fn poster(&self) -> &Poster;
     fn answer_wait(&self, wait: Self::Wait, answer: Result<Value, String>);
+    /// Takes the page's bridge requests that have no answer yet.
+    fn take_requests(&self) -> Vec<Self::Wait>;
+}
+
+/// The document of `page` is gone, or its process ended: what waits for it ends too.
+pub(super) fn document_ended<P: FilePage>(page: &P) {
+    reject(page, page.files().document_changed());
+    reject_requests(page, DOCUMENT_CHANGED);
+}
+
+/// `page` closed: what waits for it ends too.
+pub(super) fn closed<P: FilePage>(page: &P) {
+    reject(page, page.files().close());
+    reject_requests(page, CLOSED);
+}
+
+fn reject_requests<P: FilePage>(page: &P, reason: &str) {
+    for request in page.take_requests() {
+        page.answer_wait(request, Err(reason.to_owned()));
+    }
 }
 
 /// Rejects the wait `retired`, if there is one.

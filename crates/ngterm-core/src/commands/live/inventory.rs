@@ -8,10 +8,12 @@ use ngterm_host::KillOutcome;
 use ngterm_proto::command::LiveCmd;
 use ngterm_proto::{Args, Command, ControlLiveEntry, ControlLiveInventory, ControlResult, Request};
 
+use super::listing::{Panes, Served, after_listing};
 use super::{UNAVAILABLE, live_reset, not_yet, readback};
 use crate::Core;
 use crate::commands::surface::buffer_extent;
 use crate::commands::{Outcome, args_of};
+use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::live::inventory::{
     ClaimState, DaemonObservation, InventoryResult, InventoryRow, PaneRole, join, names_to_prune,
@@ -33,12 +35,10 @@ pub(crate) fn dispatch(core: &mut Core, cmd: LiveCmd, request: &Request) -> Outc
     let args = args_of(request);
     match cmd {
         LiveCmd::List => list(core),
-        LiveCmd::Prune => prune(core),
-        LiveCmd::Kill | LiveCmd::KillPane => kill(core, cmd, request.target.as_deref(), args),
         LiveCmd::Screen => screen(core, args),
         LiveCmd::Reset => live_reset::reset(core, args),
         LiveCmd::Present => crate::remote::open_presentation(core, request.target.as_deref()),
-        // `live.tree` starts through `deferred`, as its remote form waits on ssh
+        // `live.tree`, `live.prune` and `live.kill` start through `deferred`
         other => Err(not_yet(other)),
     }
 }
@@ -100,8 +100,15 @@ fn entry(row: &InventoryRow, outdated_before: Option<u64>) -> ControlLiveEntry {
 /// `live.prune`: kills the daemons the inventory shows as unclaimed and detached. The gate is checked and revalidated,
 /// never atomic: the host has no kill-if-detached, so this re-lists right before it kills and drops any candidate
 /// that gained a client in between. A daemon a Recent Closed entry reopens is kept ([`Core::recent_closed_daemons`]).
-fn prune(core: &mut Core) -> Outcome {
+/// The first listing runs off the main loop, the one before the kill on it, so no pane changes between it and the kill.
+pub(crate) fn begin_prune(core: &mut Core) -> Dispatched {
+    let place = core.live.place(Command::Live(LiveCmd::Prune), Panes::Named(Vec::new()));
+    after_listing(core, place, |core, served| Dispatched::done(prune(core, served)))
+}
+
+fn prune(core: &mut Core, served: Served) -> Outcome {
     let inventory = core.inventory()?;
+    drop(served);
     let mut candidates = names_to_prune(&inventory).ok_or_else(|| ControlError::rejected(INCOMPLETE_INVENTORY))?;
     let recent = core
         .recent_closed_daemons()
@@ -173,10 +180,25 @@ fn prune_report(outcomes: &[(&String, KillOutcome)]) -> String {
 
 /// `live.kill`: destroys one pane's daemon, then drives the transition the pane's own exit would have. Resolution runs
 /// against the inventory, so it reaches closed and unindexed claims no window shows; nothing about it falls back to
-/// what is in front of the user, so `active` is refused for both selectors.
-fn kill(core: &mut Core, cmd: LiveCmd, target: Option<&str>, args: &Args) -> Outcome {
-    let (target, pane, pinned) = kill_arguments(cmd, target, args)?;
-    let inventory = core.inventory()?;
+/// what is in front of the user, so `active` is refused for both selectors. The pane is found before the listing, which
+/// runs off the main loop. The claims are read again right before the kill, and only that pane is killed.
+pub(crate) fn begin_kill(core: &mut Core, cmd: LiveCmd, request: &Request) -> Dispatched {
+    let named = match named_pane(core, cmd, request) {
+        Ok(named) => named,
+        Err(error) => return Dispatched::done(Err(error)),
+    };
+    let request = request.clone();
+    let place = core.live.place(request.cmd, Panes::Named(Vec::new()));
+    after_listing(core, place, move |core, served| {
+        Dispatched::done(kill(core, cmd, &request, &named, served))
+    })
+}
+
+/// The id of the pane that a kill names: the one it gives, else the one its session and role claim now.
+fn named_pane(core: &Core, cmd: LiveCmd, request: &Request) -> Result<String, ControlError> {
+    let args = args_of(request);
+    let (target, pane, pinned) = kill_arguments(cmd, request.target.as_deref(), args)?;
+    core.live.require_host()?;
     if target == ACTIVE {
         return Err(ControlError::rejected(
             "live.kill needs a session id; 'active' is not accepted",
@@ -188,13 +210,27 @@ fn kill(core: &mut Core, cmd: LiveCmd, target: Option<&str>, args: &Args) -> Out
             "live.kill needs a window id; 'active' is not accepted",
         ));
     }
-    let row = kill_row(&inventory, target, window, pane)?;
+    if let Some(pinned) = pinned {
+        return Ok(pinned.to_owned());
+    }
+    let walk = core.pane_claims();
+    kill_row(&join(&[], &walk.claims, walk.complete), target, window, pane)?
+        .claim
+        .map(|claim| uuid_string(claim.pane_identity))
+        .ok_or_else(|| ControlError::rejected(INCOMPLETE_INVENTORY))
+}
+
+fn kill(core: &mut Core, cmd: LiveCmd, request: &Request, named: &str, served: Served) -> Outcome {
+    let args = args_of(request);
+    let (target, pane, _) = kill_arguments(cmd, request.target.as_deref(), args)?;
+    let inventory = core.inventory()?;
+    drop(served);
+    let row = kill_row(&inventory, target, args.window.as_deref(), pane)?;
     if let Some(refusal) = kill_refusal(&row) {
         return Err(ControlError::rejected(refusal));
     }
-    if let Some(pinned) = pinned
-        && let Some(claim) = &row.claim
-        && let Some(refusal) = pin_refusal(pinned, claim.pane_identity, pane)
+    if let Some(claim) = &row.claim
+        && let Some(refusal) = pin_refusal(named, claim.pane_identity, pane)
     {
         return Err(ControlError::rejected(refusal));
     }

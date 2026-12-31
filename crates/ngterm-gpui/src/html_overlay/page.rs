@@ -359,6 +359,7 @@ impl Page {
     /// The engine could not start or make the page's view, or it ended: the page fails with the reason, for good;
     /// a page that already failed keeps its own reason.
     pub(super) fn engine_failed(&self, failure: &str) {
+        files::document_ended(self);
         {
             let mut state = self.state.borrow_mut();
             if state.storage_failure.is_some() {
@@ -593,7 +594,7 @@ impl Page {
             },
             Event::LoadFailed { error, .. } => self.load_failed(policy::failure_event(error)),
             Event::WebProcessTerminated { .. } => {
-                files::reject(self, self.files.document_changed());
+                files::document_ended(self);
                 self.state.borrow_mut().shown_url = None;
                 self.load_event(&LoadEvent::Terminated);
             }
@@ -656,7 +657,7 @@ impl Page {
             web.reply_script_message(message.token, Err("invalid request".to_owned()));
             return;
         };
-        let token = registry::park(message.token);
+        let token = registry::park(self.id, message.token);
         let id = self.id;
         // a page shown for another machine acts there: its request goes as sent, and that machine fills the defaults
         if ngterm_core::html::bridge::relays_to_origin(&self.overlay(), &body) {
@@ -716,7 +717,7 @@ impl Page {
             state.shown_url.clone_from(&web);
             state.committed_url = web;
         }
-        files::reject(self, self.files.document_changed());
+        files::document_ended(self);
         self.report_page();
     }
 
@@ -1317,7 +1318,7 @@ impl Page {
         if let Some(page) = &self.text_bridge {
             page.stop();
         }
-        files::reject(self, self.files.close());
+        files::closed(self);
         if let (Some(web), Some(view)) = (self.web(), self.view.take()) {
             web.close_view(view);
         }
@@ -1350,6 +1351,10 @@ impl FilePage for Page {
         if let Some(web) = self.web() {
             web.reply_script_message(wait, answer.map(|value| value.to_string()));
         }
+    }
+
+    fn take_requests(&self) -> Vec<Self::Wait> {
+        registry::take_requests(self.id)
     }
 }
 
@@ -2165,6 +2170,40 @@ mod tests {
         );
     }
 
+    #[gpui_kit::test]
+    fn the_requests_of_a_document_end_with_it(cx: &mut TestAppContext) {
+        use crate::html_overlay::answer;
+        type End = fn(&Page, &mut App);
+        let ends: [(End, &str); 4] = [
+            (
+                |page, cx| progress(page, ngterm_wpe_client::LoadEvent::Committed, cx),
+                "document changed",
+            ),
+            (
+                |page, cx| {
+                    let view = page.view_id().unwrap();
+                    let reason = Termination::Crashed;
+                    page.event(&Event::WebProcessTerminated { view, reason }, cx);
+                },
+                "document changed",
+            ),
+            (|page, _| page.engine_failed("it ended"), "document changed"),
+            (Page::close, "page closed"),
+        ];
+        for (end, reason) in ends {
+            let (page, web) = realized(&url_overlay());
+            let asked = registry::park(page.id(), ReplyToken::from_raw(7));
+            let other = registry::park(Uuid::new_v4(), ReplyToken::from_raw(8));
+            cx.update(|cx| end(&page, cx));
+            assert_eq!(
+                *web.replies.borrow(),
+                [(ReplyToken::from_raw(7), Err(reason.to_owned()))]
+            );
+            let answered = |token| answer(token, &ngterm_proto::Response::success());
+            assert_eq!((answered(asked), answered(other)), (false, true));
+        }
+    }
+
     #[test]
     fn bridge_requests_act_on_the_pages_current_slot_and_answer_rejections() {
         let (page, web, mut model) = model_page(&url_overlay());
@@ -2195,6 +2234,42 @@ mod tests {
         assert!(model.state.core.close_html_overlay(page.id()));
         model.drain();
         assert_eq!(web.replies.borrow().last().unwrap().1, Err("page closed".to_owned()));
+    }
+
+    #[test]
+    fn a_page_that_got_its_mail_does_not_get_it_again() {
+        let (page, web, mut model) = model_page(&url_overlay());
+        model.state.attach(model.poster());
+        let store = model.state.core.library_mut().store_mut(model.window).unwrap();
+        let session = store.session_mut(model.session).unwrap();
+        let identity = session.pane_identity;
+        session
+            .surface
+            .replace(Box::new(ngterm_host::fakes::FakeSurface::new(identity.to_string())));
+        let mailbox = format!("{}:{identity}", model.session).to_uppercase();
+        let send = serde_json::json!({"cmd": "msg.send", "args": {"body": "mail", "recipients": [mailbox]}});
+        let accepted = model.state.core.dispatch(&serde_json::from_value(send).unwrap());
+        assert!(accepted.ok, "{accepted:?}");
+        let read = serde_json::json!({"cmd": "msg.read", "args": {"identity": mailbox, "ack": true}}).to_string();
+        let mut bodies = |token| {
+            page.bridge_message(&ScriptMessage {
+                token: ReplyToken::from_raw(token),
+                view: page.view_id().unwrap(),
+                handler: HANDLER_NAME.to_owned(),
+                body: Some(read.clone()),
+            });
+            model.drain();
+            let (answered, reply) = web.replies.borrow().last().unwrap().clone();
+            assert_eq!(answered, ReplyToken::from_raw(token));
+            let answer: serde_json::Value = serde_json::from_str(&reply.unwrap()).unwrap();
+            let messages = answer["messages"].as_array().unwrap();
+            messages
+                .iter()
+                .map(|message| message["body"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(bodies(51), ["mail"]);
+        assert!(bodies(52).is_empty());
     }
 
     fn escape_report(page: &Page) -> ScriptMessage {

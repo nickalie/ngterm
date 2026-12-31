@@ -42,6 +42,21 @@ impl Loop {
     }
 }
 
+/// What `wait` returns on its own thread while the main loop runs its steps, as a connection's thread waits for an
+/// answer.
+fn driven<T: Send + 'static>(
+    main_loop: &Loop,
+    state: &mut HeadlessState,
+    wait: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let waiting = std::thread::spawn(wait);
+    while !waiting.is_finished() {
+        main_loop.drain(state);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    waiting.join().unwrap()
+}
+
 fn fixture() -> (HeadlessState, Arc<Loop>, Uuid) {
     let library = WindowLibrary::seeded("/");
     let window = library.active_window_id().unwrap();
@@ -309,7 +324,14 @@ impl Lines {
 /// the viewer's channel and stream serial, and the directory the live install lives in.
 #[cfg(unix)]
 fn presented() -> (HeadlessState, Arc<Loop>, Uuid, Lines, u64, tempfile::TempDir) {
-    use ngterm_host::fakes::{FakeSessionHost, FakeSurface};
+    presented_on(ngterm_host::fakes::FakeSessionHost::new().into())
+}
+
+#[cfg(unix)]
+fn presented_on(
+    host: Arc<ngterm_host::fakes::FakeSessionHost>,
+) -> (HeadlessState, Arc<Loop>, Uuid, Lines, u64, tempfile::TempDir) {
+    use ngterm_host::fakes::FakeSurface;
     let (mut state, main_loop, session) = fixture();
     let dir = tempfile::tempdir().unwrap();
     let integration = dir.path().join("shell-integration/zsh");
@@ -323,7 +345,7 @@ fn presented() -> (HeadlessState, Arc<Loop>, Uuid, Lines, u64, tempfile::TempDir
             None,
         ));
     state.core.install_live_sessions(ngterm_core::LiveInstall {
-        host: Arc::new(FakeSessionHost::new()),
+        host,
         endpoint: ngterm_proto::ControlLiveEndpoint {
             peer: None,
             attach_bridge: None,
@@ -453,17 +475,21 @@ fn a_job_stream_delivers_context_and_reports_the_helpers_exit() {
     pump(&main_loop, &mut state);
 }
 
+/// Opens a page on `session` and its channel: the end that the presenter's helper holds, and the thread of the other end.
 #[cfg(unix)]
-#[test]
-fn page_channels_answer_bridge_calls_and_park_on_disconnect() {
-    use std::io::{BufRead as _, BufReader, Write as _};
-    let (mut state, main_loop, session, lines, _, dir) = presented();
-    let file = dir.path().join("index.html");
+fn open_page_channel(
+    state: &mut HeadlessState,
+    main_loop: &Loop,
+    session: Uuid,
+    lines: &Lines,
+    dir: &Path,
+) -> (ngterm_server::Connection, std::thread::JoinHandle<()>) {
+    let file = dir.join("index.html");
     std::fs::write(&file, "<p>hello</p>").unwrap();
     let opened = state.handle_request(&session_request(
         SessionCmd::OverlayOpen,
         session,
-        json!({"html":file,"javascript":true,"cwd":dir.path()}),
+        json!({"html":file,"javascript":true,"cwd":dir}),
     ));
     assert!(opened.response.ok, "{opened:?}");
     let token = lines.last("page.request")["page"]["token"].as_str().unwrap().to_owned();
@@ -473,10 +499,20 @@ fn page_channels_answer_bridge_calls_and_park_on_disconnect() {
         args: None,
     });
     assert!(reply.response.ok, "{reply:?}");
-    let (server, mut client) = ngterm_server::endpoint::pair().unwrap();
+    let (server, client) = ngterm_server::endpoint::pair().unwrap();
     client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let worker = std::thread::spawn(move || reply.stream.unwrap().adopt(server, Vec::new()));
-    main_loop.drain(&mut state);
+    main_loop.drain(state);
+    (client, worker)
+}
+
+#[cfg(unix)]
+#[test]
+fn page_channels_answer_bridge_calls_and_park_on_disconnect() {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    let (mut state, main_loop, session, lines, _, dir) = presented();
+    let (mut client, worker) = open_page_channel(&mut state, &main_loop, session, &lines, dir.path());
+    let file = dir.path().join("index.html");
     let frame = ngterm_core::remote::page_serve::PageServeFrame::Bridge {
         id: 1,
         request: "{\"cmd\":\"tree\"}".into(),
@@ -484,11 +520,12 @@ fn page_channels_answer_bridge_calls_and_park_on_disconnect() {
     client
         .write_all(&ngterm_core::remote::page_serve::encode(&frame).unwrap())
         .unwrap();
-    pump(&main_loop, &mut state);
-    let mut text = String::new();
-    BufReader::new(client.try_clone().unwrap())
-        .read_line(&mut text)
-        .unwrap();
+    let mut answers = BufReader::new(client.try_clone().unwrap());
+    let text = driven(&main_loop, &mut state, move || {
+        let mut text = String::new();
+        answers.read_line(&mut text).map(|_| text)
+    })
+    .unwrap();
     let frame = ngterm_core::remote::page_serve::decode(text.as_bytes()).unwrap();
     let ngterm_core::remote::page_serve::PageServeFrame::Reply { id, response } = frame else {
         panic!("{frame:?}");
@@ -793,6 +830,7 @@ fn a_held_question_is_checked_again_until_a_terminal_attaches() {
         Some(session),
         json!({"title": "Which one?", "pane": "left", "buttons": [{"id": "send", "label": "Send"}]}),
     ));
+    let asked = driven(&main_loop, &mut state, move || asked.settled());
     assert!(asked.response.ok, "{asked:?}");
     let id = asked.response.result.unwrap()["id"].as_str().unwrap().to_owned();
     let outcome = |state: &mut HeadlessState| {
@@ -1029,6 +1067,297 @@ fn a_followers_poll_leaves_the_terminals_to_the_next_task() {
         assert_eq!(state.terminals(), 1, "{:?}", poll.cmd);
         state.teardown();
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_followers_poll_that_waits_for_a_listing_leaves_the_terminals_to_the_next_task() {
+    let (mut state, main_loop, session, _lines, _serial, _dir) = presented();
+    state.land();
+    main_loop.drain(&mut state);
+    let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+    let found = store.session_mut(session).unwrap();
+    let mailbox = format!("{session}:{}", found.pane_identity).to_uppercase();
+    found.surface.take();
+    main_loop.tasks.lock().unwrap().clear();
+
+    let poll = request(
+        Command::Msg(ngterm_proto::command::MsgCmd::Read),
+        None,
+        json!({"identity": mailbox}),
+    );
+    let reply = state.handle_request(&poll);
+    assert!(state.unchanged, "the poll that waits");
+    state.land();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut steps = 0;
+    while !main_loop.tasks.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "the poll gets no answer");
+        std::thread::sleep(Duration::from_millis(2));
+        main_loop.drain(&mut state);
+        assert!(state.unchanged, "a step of the poll");
+        state.land();
+        steps += 1;
+    }
+    assert!(steps > 0, "the poll waits for a listing");
+    assert!(!reply.settled().response.ok, "no live session runs for the pane");
+    state.teardown();
+}
+
+#[cfg(unix)]
+fn mail_request(cmd: ngterm_proto::command::MsgCmd, args: Value) -> Request {
+    request(Command::Msg(cmd), None, args)
+}
+
+/// A main pane with one message. With no terminal, each read of it waits for a listing.
+#[cfg(unix)]
+struct Mailbox {
+    state: HeadlessState,
+    main_loop: Arc<Loop>,
+    host: Arc<ngterm_host::fakes::FakeSessionHost>,
+    send: Request,
+    take: Request,
+    look: Request,
+    session: Uuid,
+    lines: Lines,
+    dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Mailbox {
+    fn new(terminal: bool) -> Self {
+        use ngterm_proto::command::MsgCmd;
+        let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+        let (mut state, main_loop, session, lines, _serial, dir) = presented_on(Arc::clone(&host));
+        let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+        let pane = store.session(session).unwrap().pane_identity;
+        let address = format!("{session}:{pane}").to_uppercase();
+        let send = mail_request(MsgCmd::Send, json!({"body": "mail", "recipients": [address]}));
+        let reply = state.handle_request(&send);
+        assert!(reply.response.ok, "{reply:?}");
+        if !terminal {
+            let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+            store.session_mut(session).unwrap().surface.take();
+            host.set_record(&ngterm_core::live::daemon_name(pane), Some(0), Some(100), None);
+        }
+        Self {
+            state,
+            main_loop,
+            host,
+            send,
+            take: mail_request(MsgCmd::Read, json!({"identity": address, "ack": true})),
+            look: mail_request(MsgCmd::Read, json!({"identity": address})),
+            session,
+            lines,
+            dir,
+        }
+    }
+
+    /// The channel of a page whose script asked to take the mail, as the presenter's helper holds it.
+    fn take_from_page(&mut self) -> (ngterm_server::Connection, std::thread::JoinHandle<()>) {
+        use std::io::Write as _;
+        let (state, dir) = (&mut self.state, self.dir.path());
+        let (mut client, worker) = open_page_channel(state, &self.main_loop, self.session, &self.lines, dir);
+        self.main_loop.tasks.lock().unwrap().clear();
+        let frame = ngterm_core::remote::page_serve::PageServeFrame::Bridge {
+            id: 1,
+            request: serde_json::to_string(&self.take).unwrap(),
+        };
+        let line = ngterm_core::remote::page_serve::encode(&frame).unwrap();
+        client.write_all(&line).unwrap();
+        pump(&self.main_loop, &mut self.state);
+        (client, worker)
+    }
+
+    fn answer(&mut self, request: &Request) -> Reply {
+        let reply = self.state.handle_request(request);
+        driven(&self.main_loop, &mut self.state, || reply.settled())
+    }
+
+    /// The mail that the next reader gets, after the read of a client that is gone ended.
+    fn next_mail(&mut self) -> Vec<Value> {
+        while !self.main_loop.tasks.lock().unwrap().is_empty() {
+            self.main_loop.drain(&mut self.state);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (look, deadline) = (self.look.clone(), Instant::now() + Duration::from_secs(10));
+        loop {
+            let mail = Self::bodies(&self.answer(&look));
+            if !mail.is_empty() || Instant::now() >= deadline {
+                return mail;
+            }
+        }
+    }
+
+    /// A control server for this mailbox, and a client that asked it to take the mail.
+    fn serve(
+        &self,
+    ) -> (
+        ngterm_server::ControlServer,
+        ngterm_server::Connection,
+        tempfile::TempDir,
+    ) {
+        use std::io::Write as _;
+        let dir = tempfile::Builder::new().prefix("ngt").tempdir_in("/tmp").unwrap();
+        let mut server = ngterm_server::ControlServer::new(dir.path().join("c.sock"));
+        let main_loop: Arc<dyn MainLoop<HeadlessState>> = Arc::clone(&self.main_loop) as _;
+        server
+            .start(main_loop, |state: &mut HeadlessState, request| {
+                state.handle_request(&request)
+            })
+            .unwrap();
+        self.main_loop.tasks.lock().unwrap().clear();
+        let mut client = ngterm_server::connect(server.socket_path()).unwrap();
+        let mut line = serde_json::to_vec(&self.take).unwrap();
+        line.push(b'\n');
+        client.write_all(&line).unwrap();
+        (server, client, dir)
+    }
+
+    fn bodies(reply: &Reply) -> Vec<Value> {
+        let result = reply.response.result.as_ref().expect("a batch");
+        let messages = result["messages"].as_array().unwrap();
+        messages.iter().map(|message| message["body"].clone()).collect()
+    }
+}
+
+/// Closes `client`, also for a copy that a new child process of another test has for a moment.
+#[cfg(unix)]
+fn hang_up(client: ngterm_server::Connection) {
+    client.shutdown(std::net::Shutdown::Both).unwrap();
+    drop(client);
+}
+
+#[cfg(unix)]
+#[test]
+fn mail_goes_back_when_the_answer_of_its_read_is_not_written() {
+    for terminal in [true, false] {
+        let mut mailbox = Mailbox::new(terminal);
+        let take = mailbox.take.clone();
+        let reply = mailbox.answer(&take);
+        assert_eq!(Mailbox::bodies(&reply), ["mail"]);
+        let look = mailbox.look.clone();
+        assert!(Mailbox::bodies(&mailbox.answer(&look)).is_empty());
+        drop(reply);
+        mailbox.main_loop.drain(&mut mailbox.state);
+        assert_eq!(
+            Mailbox::bodies(&mailbox.answer(&look)),
+            ["mail"],
+            "terminal: {terminal}"
+        );
+        mailbox.state.teardown();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn mail_goes_back_when_its_client_leaves_in_the_middle_of_the_answer() {
+    use std::io::Read as _;
+    let mut mailbox = Mailbox::new(true);
+    // more than the socket buffers hold, so the end of the answer is not written
+    let body = "x".repeat(64 * 1024);
+    mailbox.send.args.as_mut().unwrap().body = Some(body.clone());
+    let send = mailbox.send.clone();
+    for _ in 0..15 {
+        assert!(mailbox.answer(&send).response.ok);
+    }
+    let (_server, mut client, _socket) = mailbox.serve();
+    pump(&mailbox.main_loop, &mut mailbox.state);
+    client.read_exact(&mut [0]).unwrap();
+    let look = mailbox.look.clone();
+    assert!(Mailbox::bodies(&mailbox.answer(&look)).is_empty());
+    hang_up(client);
+    let bodies = mailbox.next_mail();
+    assert_eq!(bodies.len(), 16);
+    assert_eq!((&bodies[0], &bodies[15]), (&json!("mail"), &json!(body)));
+    mailbox.state.teardown();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_whose_client_left_while_it_waited_leaves_the_mail_to_the_next_one() {
+    let mut mailbox = Mailbox::new(false);
+    let host = Arc::clone(&mailbox.host);
+    let stalled = host.hold_lists();
+    let (_server, client, _socket) = mailbox.serve();
+    pump(&mailbox.main_loop, &mut mailbox.state);
+    assert!(
+        !mailbox.main_loop.tasks.lock().unwrap().is_empty(),
+        "the read waits for a listing"
+    );
+    hang_up(client);
+    drop(stalled);
+    let take = mailbox.take.clone();
+    assert_eq!(Mailbox::bodies(&mailbox.answer(&take)), ["mail"]);
+    mailbox.state.teardown();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_page_whose_channel_closed_while_its_read_waited_leaves_the_mail_to_the_next_one() {
+    let mut mailbox = Mailbox::new(false);
+    let host = Arc::clone(&mailbox.host);
+    let stalled = host.hold_lists();
+    let (client, worker) = mailbox.take_from_page();
+    assert!(
+        !mailbox.main_loop.tasks.lock().unwrap().is_empty(),
+        "the read waits for a listing"
+    );
+    hang_up(client);
+    worker.join().unwrap();
+    drop(stalled);
+    assert_eq!(mailbox.next_mail().len(), 1);
+    mailbox.state.teardown();
+}
+
+#[cfg(unix)]
+#[test]
+fn mail_goes_back_when_its_answer_is_too_large_for_the_channel_of_the_page() {
+    use std::io::{BufRead as _, BufReader};
+    let mut mailbox = Mailbox::new(true);
+    mailbox.send.args.as_mut().unwrap().body = Some("x".repeat(64 * 1024));
+    let send = mailbox.send.clone();
+    for _ in 0..4 {
+        assert!(mailbox.answer(&send).response.ok);
+    }
+    let (client, worker) = mailbox.take_from_page();
+    let mut line = String::new();
+    BufReader::new(client.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.contains("answer too large for the channel"), "{line}");
+    let look = mailbox.look.clone();
+    mailbox.main_loop.drain(&mut mailbox.state);
+    assert_eq!(Mailbox::bodies(&mailbox.answer(&look)).len(), 5);
+    hang_up(client);
+    worker.join().unwrap();
+    mailbox.state.teardown();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_step_that_only_waits_for_a_listing_leaves_the_terminals_alone() {
+    let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+    let (mut state, main_loop, _session, _lines, _serial, _dir) = presented_on(Arc::clone(&host));
+    state.land();
+    main_loop.tasks.lock().unwrap().clear();
+    let stalled = host.hold_lists();
+    let reply = state.handle_request(&Request::new(Command::Live(LiveCmd::List)));
+    let step = |state: &mut HeadlessState| {
+        state.unchanged = false;
+        let task = main_loop.tasks.lock().unwrap().pop_back().expect("the command waits");
+        task(state);
+        state.unchanged
+    };
+    assert!(step(&mut state), "a step that waits on settled");
+    drop(stalled);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while step(&mut state) {
+        assert!(Instant::now() < deadline, "no answer");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(reply.settled().response.ok);
+    state.teardown();
 }
 
 #[test]

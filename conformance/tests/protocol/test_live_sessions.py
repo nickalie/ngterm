@@ -407,6 +407,40 @@ def test_input_the_live_session_does_not_confirm_is_not_for_a_retry(live):
     assert_ok(live.request("session.close", sid))
 
 
+# upstream lists on its main actor, and it has one daemon for each session in place of one session server
+@pytest.mark.requires("posix-command-line", reason="the case stops the server with SIGSTOP, a POSIX signal")
+@pytest.mark.requires("live-any-shell", reason="only the Rust build has one session server, and lists off its main loop")
+@pytest.mark.covers("live.list", "live.tree", "tree", "window.list", "session.status")
+def test_a_stopped_session_server_holds_only_the_commands_that_list_its_sessions(live):
+    sid = _live_session(live)
+    _wait_leads(live, sid)
+    server = process_tree.parent(_entries(live, sid)["left"]["leaderPID"])
+    listing = [live.vocabulary.command("live.list"), live.vocabulary.command("live.tree"), "tree"]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2 * len(listing)) as pool:
+        os.kill(server, signal.SIGSTOP)
+        try:
+            waiting = [pool.submit(live.request, command) for command in listing * 2]
+            # the time in which each request reaches the app, and less than its 3 s limit on a listing
+            time.sleep(0.5)
+            for blink in (True, False, True):
+                start = clock.monotonic()
+                assert_ok(live.request("session.status", sid, status="active", blink=blink))
+                assert_ok(live.request("window.list"))
+                took = clock.monotonic() - start
+                assert took < 1, f"two commands that list no session took {took:.2f} s"
+            assert not any(answer.done() for answer in waiting), "the server answered a listing"
+            answers = [answer.result(timeout=20) for answer in waiting]
+        finally:
+            os.kill(server, signal.SIGCONT)
+    for command, response in zip(listing * 2, answers, strict=True):
+        if command == "tree":
+            assert_absent(find_session(assert_ok(response), sid), "liveAttribution")
+        else:
+            assert_error(response, "could not read the live session list")
+    assert _entries(live, sid)["left"]["observation"] == "running"
+    assert_ok(live.request("session.close", sid))
+
+
 def _pane_id(live, sid):
     return next(s for s in find_session(live.tree(), sid)["surfaces"] if s["kind"] == "left")["paneID"]
 

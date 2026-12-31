@@ -93,6 +93,22 @@ def test_a_headless_origin_serves_the_mailbox_and_counts_it_in_its_tree_and_cata
         assert_ok(origin.request("session.close", sid))
 
 
+@pytest.mark.parametrize("remote_origin", ["headless"], indirect=True)
+@pytest.mark.covers("msg.send", "msg.read")
+def test_a_headless_origin_keeps_the_mail_of_a_read_whose_client_hung_up(remote_origin):
+    origin = Ctl(remote_origin.instance)
+    sid, pid = _origin_session(origin)
+    address = f"{sid}:{pid}"
+    try:
+        _send(origin, address)
+        take = {"cmd": "msg.read", "args": {"identity": address, "ack": True}}
+        # several, so that the origin has read one of them before the next request
+        origin.instance.client().send_and_hang_up_each([take] * 20)
+        assert len(assert_ok(origin.request("msg.read", identity=address, ack=True))["messages"]) == 1
+    finally:
+        assert_ok(origin.request("session.close", sid))
+
+
 def _attach(viewer, host, sid):
     """`live attach HOST ID` on the viewer: the local row's id, once its pane reads back and its stream is up."""
     local = assert_ok(ssh_bound_request(viewer, "live.attach", sid, host=host))["id"]

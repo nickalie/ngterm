@@ -127,7 +127,7 @@ impl Core {
     }
 }
 
-/// Starts a command that may wait on the frontend; `None` for every other command.
+/// Starts a command that may wait on the frontend or the session host; `None` for every other command.
 pub(crate) fn deferred(core: &mut Core, request: &Request) -> Option<Dispatched> {
     if let Some(attached) = crate::remote::attached_route::begin(core, request) {
         return Some(attached);
@@ -159,11 +159,13 @@ pub(crate) fn deferred(core: &mut Core, request: &Request) -> Option<Dispatched>
         Command::Update(UpdateCmd::Check) => Some(super::update::begin(core, request)),
         Command::Remote(RemoteCmd::List) => Some(super::remotes::begin(core, request)),
         Command::Session(SessionCmd::RemoteNew) => Some(crate::remote::session_new_run::begin(core, request)),
+        Command::Live(LiveCmd::Prune) => Some(super::live::begin_prune(core)),
+        Command::Live(cmd @ (LiveCmd::Kill | LiveCmd::KillPane)) => Some(super::live::begin_kill(core, cmd, request)),
         Command::Live(LiveCmd::Tree) => Some(crate::remote::begin_tree(core, request)),
         Command::Live(LiveCmd::Attach) => Some(crate::remote::attach::begin_attach(core, request)),
         Command::Live(LiveCmd::AttachGroup) => Some(crate::remote::group_attach::begin(core, request)),
         Command::Window(WindowCmd::RemoteOpen) => Some(crate::remote::catalog::run::begin_open(core, request)),
-        _ => None,
+        _ => super::live::listing::begin(core, request),
     }
 }
 

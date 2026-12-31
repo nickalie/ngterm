@@ -8,13 +8,14 @@ use std::time::{Duration, SystemTime};
 use ngterm_host::HostActivity;
 use ngterm_host::fakes::{FakeActivity, FakeSurface};
 use ngterm_proto::command::{AskCmd, QuestionCmd, SessionCmd};
-use ngterm_proto::{Args, AskButton, AskChoice, Command, Response};
+use ngterm_proto::{Args, AskButton, AskChoice, Command, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::catalog_origin::origin;
+use super::catalog_origin::{land, origin, posting};
 use super::held_interactions::headless;
 use super::live::{Live, live_with};
+use super::live_listing::{finish, record, stall, swap};
 use super::remote::{Viewer, ask_result, frame, node, set_lead, subscribe_listing};
 use super::{UNKNOWN, args, failure, viewer, wire};
 use crate::held_questions::{HeldQuestions, LEASE, POLL_GRACE};
@@ -78,20 +79,25 @@ impl Host {
         self.live.host.set_record(&name, clients, Some(7), None);
     }
 
-    fn ask(&mut self, edit: impl FnOnce(&mut Args)) -> Response {
-        let (session, pane) = (self.live.session, self.live.left);
-        let response = self.live.fixture.send(
-            Command::Ask(AskCmd::Agent),
-            Some(&wire(session)),
-            args(|a| {
+    fn ask_request(&self, edit: impl FnOnce(&mut Args)) -> Request {
+        let pane = self.live.left;
+        Request {
+            cmd: Command::Ask(AskCmd::Agent),
+            target: Some(wire(self.live.session)),
+            args: Some(args(|a| {
                 a.title = Some("Which one?".to_owned());
                 a.buttons = Some([("send", "Send"), ("agent", "In Claude")].map(button).to_vec());
                 a.cancel_button = Some("agent".to_owned());
                 a.choices = Some(["0", "1"].map(choice).to_vec());
                 a.pane_id = Some(wire(pane));
                 edit(a);
-            }),
-        );
+            })),
+        }
+    }
+
+    fn ask(&mut self, edit: impl FnOnce(&mut Args)) -> Response {
+        let request = self.ask_request(edit);
+        let response = self.live.fixture.core.dispatch(&request);
         self.commit();
         response
     }
@@ -699,4 +705,52 @@ fn an_agent_question_needs_a_pane_the_terminal_style_and_a_clean_context() {
     });
     let opened = host.live.fixture.send(Command::Ask(AskCmd::Open), Some(&session), open);
     assert_eq!(opened, failure("only ask.agent takes a context"));
+}
+
+/// The sweep of a headless origin lists its live sessions each time while a question is held. A session server that
+/// stalls holds one listing, not the main loop, and what the listing tells comes back through the poster.
+#[test]
+fn a_sweep_waits_for_its_listing_off_the_main_loop() {
+    let mut host = Host::headless();
+    let (id, _) = host.hold();
+    let stall = stall(&mut host.live);
+    let posted = posting(&mut host.live);
+    host.sweep();
+    stall.started();
+    host.sweep();
+    assert_eq!(host.state(&id), "pending");
+    stall.answer(Ok(vec![record(host.live.left, 1, 7)]));
+    land(&mut host.live, &posted);
+    assert_eq!(host.state(&id), "pending", "only this host is attached");
+
+    host.sweep();
+    stall.started();
+    stall.answer(Ok(vec![record(host.live.left, 2, 7)]));
+    land(&mut host.live, &posted);
+    host.commit();
+    assert_eq!(host.row_question(), None, "a terminal is attached to the pane");
+    assert_eq!(stall.host.held_the_loop.load(std::sync::atomic::Ordering::Relaxed), 0);
+    let core = &host.live.fixture.core;
+    let next = core.live.listings.request(core.live.host().unwrap());
+    // after the listing of the hold and those of two sweeps
+    assert_eq!(next, 4, "a sweep during another one asked for a listing of its own");
+}
+
+/// Its hook asks at any time, and a session server that stalls must not hold the app for it. The question stays with the
+/// pane that the hook named, also when a swap in the wait gives that pane the other role.
+#[test]
+fn a_question_for_a_headless_origin_waits_for_its_listing_off_the_main_loop() {
+    let mut host = Host::headless();
+    let split = host.live.split();
+    let stall = stall(&mut host.live);
+    let request = host.ask_request(|a| (a.pane, a.pane_id) = (Some("right".to_owned()), None));
+    let waits = host.live.fixture.core.begin(&request);
+    stall.started();
+    swap(&mut host.live);
+    stall.answer(Ok(vec![record(host.live.left, 1, 7), record(split, 1, 8)]));
+    let response = finish(&mut host.live.fixture.core, waits);
+    assert!(response.ok, "{response:?}");
+    let book = host.live.fixture.core.held_questions().unwrap();
+    assert_eq!((book.holds(split), book.holds(host.live.left)), (true, false));
+    assert_eq!(stall.host.held_the_loop.load(std::sync::atomic::Ordering::Relaxed), 0);
 }

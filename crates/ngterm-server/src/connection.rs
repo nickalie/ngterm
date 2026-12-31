@@ -8,12 +8,12 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use ngterm_core::{ControlError, decode_request};
+use ngterm_core::{ControlError, decode_request, needs_its_client};
 use ngterm_host::{MainLoop, MainTask};
 use ngterm_proto::{MAX_REQUEST_LINE_BYTES, Request, Response};
 
 use crate::endpoint::Connection;
-use crate::stream::Reply;
+use crate::stream::{Client, Reply};
 
 /// How long a connection may take to deliver its request line and to take its response, as upstream's
 /// `readTimeoutSeconds`, `readDeadlineSeconds`, `writeTimeoutSeconds` and `writeDeadlineSeconds`.
@@ -71,12 +71,18 @@ pub(crate) struct Hop<S> {
 }
 
 impl<S: 'static> Hop<S> {
-    /// Runs the handler on the main thread and waits for its reply.
-    fn call(&self, request: Request) -> Reply {
+    /// Runs the handler on the main thread and waits for its reply. A command that needs its client
+    /// ([`needs_its_client`]) does not run for one that is gone.
+    fn call(&self, request: Request, client: Client) -> Reply {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         let handler = Arc::clone(&self.handler);
         let task: MainTask<S> = Box::new(move |state: &mut S| {
-            let reply = run_guarded(handler.as_ref(), state, request);
+            let reply = if needs_its_client(request.cmd) && client.is_gone() {
+                ControlError::ClientGone.into()
+            } else {
+                run_guarded(handler.as_ref(), state, request)
+            };
+            reply.wait_for(&client);
             if reply_tx.send(reply).is_err() {
                 tracing::debug!("control connection gone before its reply");
             }
@@ -112,10 +118,11 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
 /// Serves one accepted connection to completion (or until a stream owner takes it). A line that cannot be read is
 /// answered too, before the connection closes.
 pub(crate) fn serve<S: 'static>(stream: Connection, hop: &Hop<S>) {
-    let mut reader = BufReader::new(stream);
+    let stream = Arc::new(stream);
+    let mut reader = BufReader::new(&*stream);
     let reply = match read_line(&mut reader, &hop.deadlines) {
         Ok(line) => match decode_request(&line) {
-            Ok(request) => hop.call(request),
+            Ok(request) => hop.call(request, Client::of(&stream)),
             Err(error) => error.into(),
         },
         Err(error) => {
@@ -125,7 +132,7 @@ pub(crate) fn serve<S: 'static>(stream: Connection, hop: &Hop<S>) {
     };
     // bytes after the newline the buffered read already took belong to a stream owner
     let pending = reader.buffer().to_vec();
-    deliver(reader.into_inner(), reply, pending, &hop.deadlines);
+    deliver(stream, reply, pending, &hop.deadlines);
 }
 
 /// Reads the first line, newline excluded. A line the client ends by closing its side without a newline counts.
@@ -134,7 +141,7 @@ pub(crate) fn serve<S: 'static>(stream: Connection, hop: &Hop<S>) {
 ///
 /// EOF before any byte, a read error or timeout, the overall read deadline, or a line over
 /// [`MAX_REQUEST_LINE_BYTES`].
-fn read_line(reader: &mut BufReader<Connection>, deadlines: &ConnectionDeadlines) -> io::Result<Vec<u8>> {
+fn read_line(reader: &mut BufReader<&Connection>, deadlines: &ConnectionDeadlines) -> io::Result<Vec<u8>> {
     let deadline = Instant::now() + deadlines.read_deadline;
     let mut line = Vec::new();
     loop {
@@ -175,20 +182,24 @@ fn read_line(reader: &mut BufReader<Connection>, deadlines: &ConnectionDeadlines
 }
 
 /// Writes the response; on a written `ok`, a claiming owner takes the connection, otherwise it is told it never will.
-fn deliver(mut stream: Connection, reply: Reply, pending: Vec<u8>, deadlines: &ConnectionDeadlines) {
+fn deliver(stream: Arc<Connection>, reply: Reply, pending: Vec<u8>, deadlines: &ConnectionDeadlines) {
     let Reply {
         response,
         stream: owner,
+        undelivered,
         ..
     } = reply;
-    let written = write_response(&mut stream, &response, deadlines);
+    let written = write_response(&stream, &response, deadlines);
+    if written {
+        undelivered.written();
+    }
     let Some(owner) = owner else {
         return;
     };
-    if response.ok && written && clear_timeouts(&stream) {
-        owner.adopt(stream, pending);
-    } else {
-        owner.abandon();
+    let ready = response.ok && written && clear_timeouts(&stream);
+    match Arc::into_inner(stream) {
+        Some(stream) if ready => owner.adopt(stream, pending),
+        _ => owner.abandon(),
     }
 }
 
@@ -206,7 +217,7 @@ fn clear_timeouts(stream: &Connection) -> bool {
     }
 }
 
-fn write_response(stream: &mut Connection, response: &Response, deadlines: &ConnectionDeadlines) -> bool {
+fn write_response(stream: &Connection, response: &Response, deadlines: &ConnectionDeadlines) -> bool {
     let mut bytes = match serde_json::to_vec(response) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -230,7 +241,7 @@ fn write_response(stream: &mut Connection, response: &Response, deadlines: &Conn
 /// large response to a client draining it slowly would run past any deadline (a Windows pipe write waits until the
 /// client has taken all of it, so there one large write would too). Writing at most [`WRITE_CHUNK_BYTES`]
 /// per call lets the deadline be checked between chunks, as upstream checks it between `write` calls.
-fn write_all_by(stream: &mut Connection, mut bytes: &[u8], deadlines: &ConnectionDeadlines) -> io::Result<()> {
+fn write_all_by(mut stream: &Connection, mut bytes: &[u8], deadlines: &ConnectionDeadlines) -> io::Result<()> {
     let deadline = Instant::now() + deadlines.write_deadline;
     while !bytes.is_empty() {
         let wait = next_wait(deadline, deadlines.write_timeout).ok_or_else(deadline_passed)?;

@@ -88,6 +88,7 @@ fn a_live_waiter_stops_when_its_agent_process_ends() {
         claim: None,
         parent: parent_pid(),
         agent: Some(std::process::id()),
+        outlet: Outlet::Stdout,
     };
     assert!(waiter.current());
     child.wait().unwrap();

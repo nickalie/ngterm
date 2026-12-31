@@ -12,11 +12,11 @@ use uuid::Uuid;
 
 use super::live::{DaemonRead, PaneSource};
 use super::quick::{self, QUICK};
-use super::{Outcome, ToggleMode, args_of, session_store, unknown_pane_id};
+use super::{Outcome, ToggleMode, args_of, unknown_pane_id};
 use crate::Core;
 use crate::error::ControlError;
 use crate::model::{AppStore, StatusPane};
-use crate::resolve::{Resolver, trimmed};
+use crate::resolve::{Resolver, SessionTarget, trimmed};
 use crate::zoom::{SurfaceId, ZoomSurface, apply_mode};
 
 const ACTIVE: &str = "active";
@@ -83,32 +83,39 @@ fn cursor(
     window: Option<&str>,
     pane_id: Option<&str>,
 ) -> Result<ControlResult, ControlError> {
-    if let Some(pane_id) = pane_id.filter(|pane_id| !pane_id.is_empty()) {
+    let pane_id = pane_id.filter(|pane_id| !pane_id.is_empty());
+    if target == QUICK && pane_id.is_none() {
+        return cursor_answer(quick::cursor_surface(core)?, QUICK.to_owned());
+    }
+    let (window, id) = cursor_target(core, target, window, pane_id)?;
+    cursor_of(core, open_store(core, window)?, id)
+}
+
+/// The surface of a session that a `surface.cursor` names, and the open window that owns it.
+fn cursor_target(
+    core: &Core,
+    target: &str,
+    window: Option<&str>,
+    pane_id: Option<&str>,
+) -> Result<(Uuid, SurfaceId), ControlError> {
+    if let Some(pane_id) = pane_id {
         if target == QUICK || SurfaceId::parse(target).is_some() {
             return Err(ControlError::rejected(
                 "surface.cursor: --pane-id takes a session target",
             ));
         }
-        let (store, session) = session_store(core, Some(target), window)?;
-        let pane = store
-            .session(session)
+        let found = Resolver::new(core.library()).session(Some(target), window)?;
+        let pane = open_store(core, found.window)?
+            .session(found.session)
             .and_then(|node| node.pane_role_for_pane_id(pane_id))
             .ok_or_else(|| unknown_pane_id(pane_id))?;
         let id = SurfaceId {
-            session,
-            surface: zoom_surface(pane),
+            session: found.session,
+            surface: ZoomSurface::of_pane(pane),
         };
-        let core: &Core = core;
-        let store = core
-            .library()
-            .store_for_session(session)
-            .ok_or(ControlError::WindowNotOpen)?;
-        return cursor_of(core, store, id);
+        return Ok((found.window, id));
     }
-    if target == QUICK {
-        return cursor_answer(quick::cursor_surface(core)?, QUICK.to_owned());
-    }
-    let (window, id) = if target == ACTIVE {
+    Ok(if target == ACTIVE {
         let window = Resolver::new(core.library()).open_placement_window(window)?;
         let store = open_store(core, window)?;
         // a live zoom is the active surface: it wins over the store's focused pane
@@ -120,16 +127,17 @@ fn cursor(
     } else {
         let id = SurfaceId::parse(target).ok_or_else(|| invalid_surface(target))?;
         (surface_owner(core, id, window)?, id)
-    };
-    cursor_of(core, open_store(core, window)?, id)
+    })
 }
 
-fn zoom_surface(pane: StatusPane) -> ZoomSurface {
-    match pane {
-        StatusPane::Left => ZoomSurface::Primary,
-        StatusPane::Right => ZoomSurface::Split,
-        StatusPane::Scratch => ZoomSurface::Scratch,
-    }
+/// The session and the pane that a `surface.cursor` names; `None` for an overlay, which has no live session.
+pub(crate) fn cursor_pane(core: &Core, request: &Request) -> Option<(SessionTarget, StatusPane)> {
+    let args = args_of(request);
+    let target = trimmed(request.target.as_deref()).unwrap_or(ACTIVE);
+    let pane_id = args.pane_id.as_deref().filter(|pane_id| !pane_id.is_empty());
+    let (window, id) = cursor_target(core, target, args.window.as_deref(), pane_id).ok()?;
+    let session = id.session;
+    Some((SessionTarget { window, session }, id.surface.pane()?))
 }
 
 /// The cursor of a valid surface id's terminal.

@@ -838,9 +838,19 @@ pub fn park(page: Uuid, request: u64) -> u64 {
     })
 }
 
-/// Answers the page request `token` with `response` (upstream's `HtmlOverlayBridge.reply`).
-pub fn answer(token: u64, response: &Response) {
-    finish(token, bridge::reply(response));
+/// Takes the requests of page `page` that wait, when the document that sent them is gone.
+pub(super) fn take_requests(page: Uuid) -> Vec<u64> {
+    with(|registry| {
+        let ended = registry.replies.extract_if(|_, (asker, _)| *asker == page);
+        ended.map(|(_, (_, request))| request).collect()
+    })
+}
+
+/// Answers the page request `token` with `response` (upstream's `HtmlOverlayBridge.reply`). Whether the
+/// document that asked was there to take it.
+#[must_use]
+pub fn answer(token: u64, response: &Response) -> bool {
+    finish(token, bridge::reply(response))
 }
 
 /// Rejects the page request `token` with `message`.
@@ -848,13 +858,13 @@ pub fn reject(token: u64, message: &str) {
     finish(token, Err(message.to_owned()));
 }
 
-fn finish(token: u64, answer: Result<serde_json::Value, String>) {
-    let Some((id, request)) = with(|registry| registry.replies.remove(&token)) else {
-        return;
+fn finish(token: u64, answer: Result<serde_json::Value, String>) -> bool {
+    let waiting = with(|registry| registry.replies.remove(&token));
+    let Some((page, request)) = waiting.and_then(|(id, request)| Some((page(id)?, request))) else {
+        return false;
     };
-    if let Some(page) = page(id) {
-        page.reply(request, answer);
-    }
+    page.reply(request, answer);
+    true
 }
 
 // MARK: - pages shown for another machine
@@ -866,9 +876,13 @@ pub fn relay(page: Uuid, body: String, reply: u64) {
         return;
     };
     post(&poster, move |state: &mut AppState| {
-        state
-            .core
-            .replica_bridge(page, &body, Box::new(move |result| finish(reply, result)));
+        state.core.replica_bridge(
+            page,
+            &body,
+            Box::new(move |result| {
+                finish(reply, result);
+            }),
+        );
         state.settle();
     });
 }

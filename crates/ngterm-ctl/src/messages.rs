@@ -10,6 +10,7 @@ use ngterm_proto::command::MsgCmd;
 use ngterm_proto::{Args, BusMessage, Command, ControlResult, Request};
 
 use crate::client::{ClientError, Reply};
+use crate::outlet::{self, Outlet};
 use crate::session_wait::Watchdog;
 use crate::{BasicOptions, Failure, client};
 
@@ -331,7 +332,7 @@ struct LiveRead {
 }
 impl ReadDependencies for LiveRead {
     fn send(&mut self, request: &Request) -> Result<Reply, ClientError> {
-        client::send(&self.socket, request)
+        client::send_heard(&self.socket, request, None, Outlet::Stdout)
     }
     fn sleep(&mut self, delay: Duration) {
         std::thread::sleep(delay);
@@ -392,7 +393,7 @@ impl Read {
         if let Some(watchdog) = watchdog {
             watchdog.cancel();
         }
-        if let Some(reply) = outcome? {
+        if let Some(reply) = outcome.map_err(outlet::failure)? {
             Ok(reply)
         } else {
             eprintln!("timed out");

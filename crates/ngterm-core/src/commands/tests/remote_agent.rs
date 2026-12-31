@@ -24,10 +24,10 @@ use crate::remote::hub::AGENT_KIND;
 
 const CLAUDE_A: &str = "/home/user/.claude/projects/-home-user-project/aaaa.jsonl";
 const CLAUDE_B: &str = "/home/user/.claude/projects/-home-user-project/bbbb.jsonl";
-const CODEX_C: &str = "/home/user/.codex/sessions/2026/11/03/rollout-2026-11-03T23-01-46-cccc.jsonl";
+pub(super) const CODEX_C: &str = "/home/user/.codex/sessions/2026/11/03/rollout-2026-11-03T23-01-46-cccc.jsonl";
 
 /// The pid of the pane's shell, its daemon's leader.
-const SHELL: i32 = 100;
+pub(super) const SHELL: i32 = 100;
 /// The pid of the agent the shell started, leading its own group.
 const AGENT: i32 = 101;
 
@@ -45,7 +45,14 @@ fn subscribe(live: &mut Live, kinds: &[String]) -> Viewer {
 
 /// Reports `event` of a conversation from the pane `identity`, its role `role`, as `ngtermctl agent hook` does, and
 /// commits.
-fn report(live: &mut Live, identity: Uuid, role: &str, event: &str, agent: &str, conversation: (&str, &str)) {
+pub(super) fn report(
+    live: &mut Live,
+    identity: Uuid,
+    role: &str,
+    event: &str,
+    agent: &str,
+    conversation: (&str, &str),
+) {
     let mut request = args(|a| {
         a.pane_id = Some(wire(identity));
         a.pane = Some(role.to_owned());
@@ -93,7 +100,7 @@ fn stat(pid: i32, parent: i32, group: i32) -> ProcessStat {
 
 /// Installs a process table whose pane shell (`sh`) hands its terminal to `foreground`: [`AGENT`] (`claude`) or
 /// [`SHELL`] once the agent exited.
-fn foreground(live: &mut Live, foreground: i32) {
+pub(super) fn foreground(live: &mut Live, foreground: i32) {
     let table = FakeProcessTable::default();
     table.insert(stat(SHELL, 1, SHELL), Some(&["sh"]));
     table.insert(stat(AGENT, SHELL, AGENT), Some(&["claude"]));
@@ -104,12 +111,19 @@ fn foreground(live: &mut Live, foreground: i32) {
 }
 
 /// A live session whose main pane's daemon leads [`SHELL`], running `claude` in the foreground.
-fn live_agent() -> Live {
+pub(super) fn live_agent() -> Live {
     let mut live = live();
     live.host
         .set_record(&daemon_name(live.left), Some(1), Some(SHELL), None);
     foreground(&mut live, AGENT);
     live
+}
+
+/// A phone that watches the agent of `live`'s left pane.
+pub(super) fn watched_agent(live: &mut Live) -> Viewer {
+    let left = live.left;
+    report(live, left, "left", "SessionStart", "claude", (CLAUDE_A, "aaaa"));
+    subscribe(live, &phone_kinds())
 }
 
 #[test]

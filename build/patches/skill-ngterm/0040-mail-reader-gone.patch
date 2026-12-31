@@ -1,0 +1,29 @@
+The skill says that `delivered` does not mean that a program read the message, and that mail whose answer does not reach
+its client stays in the mailbox. Upstream loses that mail.
+Applied after 0039-origin-list-before-ended.patch.
+
+diff --git a/reference.md b/reference.md
+index 3e7a1b9ec..662598aa8 100644
+--- a/reference.md
++++ b/reference.md
+@@ -2167,7 +2167,7 @@ is drawn on screen.
+   once. `--all` reaches every live pane in every open window except the sender and remote rows;
+   `--workspace` narrows it (`root` for the top-level sessions). In Live mode a pane with no terminal yet, such as a split or scratch hidden since a relaunch, is live while its program runs.
+   The reply carries `messageID` (shared by every copy), `delivered` (canonical `SESSION:PANE-ID`
+-  addresses) and `rejected` (`{address, reason, detail?}`, reason `mailbox full` or `unknown pane`; `detail`
++  addresses whose mailbox took the message; it does not say that a program read it) and `rejected` (`{address, reason, detail?}`, reason `mailbox full` or `unknown pane`; `detail`
+   says more, as `remote session` does). The CLI prints the id, one stderr line per rejection (the detail when
+   there is one), and exits 1 when anything was rejected; the delivered copies stay queued.
+ - `ngtermctl msg read [--ack] [--wait [--timeout N]] [--as SESSION:PANE-ID]` (`msg.read`) returns the
+@@ -2176,8 +2176,9 @@ is drawn on screen.
+   nothing; reading again returns the same prefix. Human output is `ID from SENDER` (or
+   `from outside ngterm`) followed by the body; `N more pending` goes to stderr. `--ack` removes the
+   returned batch in the same mailbox operation and answers `acked` with its ids; the CLI prints nothing
+-  and fails unless `acked` names exactly the returned messages. This is at most once: a reply lost on
+-  the way is not redelivered. `--wait` repeats the same read every 250 ms until a message arrives;
++  and fails unless `acked` names exactly the returned messages. The mail leaves the mailbox only for a client that
++  waits for the answer. If the client closed its connection, or the answer cannot be written in full, the mail stays
++  in its old place for the next read. A program that ends after it got the answer does not get the mail again. `--wait` repeats the same read every 250 ms until a message arrives;
+   `--timeout` exits 124.
+ - `ngtermctl msg ack ID... [--as SESSION:PANE-ID]` (`msg.ack`) removes ids from the caller's mailbox and
+   answers `acked` with those actually removed; unknown or already removed ids are not an error.

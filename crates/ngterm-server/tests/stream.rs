@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use ngterm_core::Undelivered;
 use ngterm_host::MainLoop;
 use ngterm_host::fakes::FakeMainLoop;
 use ngterm_proto::{Command, Request, Response};
@@ -376,7 +377,7 @@ fn a_waiting_send_waits_for_room_and_the_writer_makes_it() -> TestResult {
     let (sent_tx, sent) = mpsc::channel();
     let waiting = thread::spawn(move || {
         for line in [b"b".to_vec(), b"c".to_vec()] {
-            sent_tx.send(producer.send_waiting(line)).ok();
+            sent_tx.send(producer.send_waiting(line, Undelivered::default())).ok();
         }
     });
     assert_eq!(
@@ -406,11 +407,37 @@ fn a_waiting_send_returns_false_once_the_stream_closes() -> TestResult {
     });
     assert!(stream.send(b"a".to_vec()));
     let producer = stream.clone();
-    let waiting = thread::spawn(move || producer.send_waiting(b"b".to_vec()));
+    let waiting = thread::spawn(move || producer.send_waiting(b"b".to_vec(), Undelivered::default()));
     thread::sleep(Duration::from_millis(100));
     stream.shutdown();
     assert!(!waiting.join().map_err(|_| "producer panicked")?);
-    assert!(!stream.send_waiting(b"late".to_vec()));
+    assert!(!stream.send_waiting(b"late".to_vec(), Undelivered::default()));
+    Ok(())
+}
+
+#[test]
+fn a_waiting_line_that_the_stream_does_not_write_is_undelivered() -> TestResult {
+    let queue = |stream: &LineStream| {
+        let (ran, runs) = mpsc::channel();
+        let sent = stream.send_waiting(b"a".to_vec(), Undelivered::new(move || ran.send(()).unwrap()));
+        (sent, runs)
+    };
+    let stream = LineStream::new(LIMITS);
+    let (sent, runs) = queue(&stream);
+    let (mut peer, opened, runner) = run_on_pair(&stream)?;
+    assert_eq!(peer.line()?, "a\n");
+    assert!(sent);
+    assert_eq!(runs.recv_timeout(TIMEOUT), Err(RecvTimeoutError::Disconnected));
+    stream.shutdown();
+    opened.assert_closed_once()?;
+    runner.join().map_err(|_| "runner panicked")?;
+
+    let closed = LineStream::new(LIMITS);
+    let (queued, dropped) = queue(&closed);
+    closed.shutdown();
+    let (refused, not_taken) = queue(&closed);
+    assert_eq!((queued, refused), (true, false));
+    assert_eq!((dropped.try_recv(), not_taken.try_recv()), (Ok(()), Ok(())));
     Ok(())
 }
 
@@ -615,7 +642,8 @@ fn a_zero_write_timeout_closes_the_stream_as_it_runs() -> TestResult {
     Ok(())
 }
 
-/// A peer that hangs up with a line it never read still closes the stream, long before the write timeout would.
+/// A peer that hangs up with a line it never read still closes the stream, long before the write timeout would. The line
+/// is then undelivered.
 #[test]
 fn a_peer_hanging_up_mid_line_closes_the_stream() -> TestResult {
     let stream = LineStream::new(LineStreamLimits {
@@ -623,12 +651,16 @@ fn a_peer_hanging_up_mid_line_closes_the_stream() -> TestResult {
         ..LIMITS
     });
     let (mut peer, opened, runner) = run_on_pair(&stream)?;
+    let (ran, runs) = mpsc::channel();
+    let undelivered = Undelivered::new(move || ran.send(()).unwrap());
     // far more than the connection buffers: the writer blocks with the rest of it queued at the peer
-    assert!(stream.send(vec![b'x'; 4 << 20]));
+    assert!(stream.send_waiting(vec![b'x'; 4 << 20], undelivered));
     let mut first = [0_u8; 1];
     peer.writer.read_exact(&mut first)?;
     assert_eq!(&first, b"x");
+    assert_eq!(runs.try_recv(), Err(mpsc::TryRecvError::Empty));
     drop(peer);
+    runs.recv_timeout(TIMEOUT)?;
     opened.assert_closed_once()?;
     runner.join().map_err(|_| "runner panicked")?;
     Ok(())

@@ -70,17 +70,24 @@ def _lead_here(ctl, sid, pane):
         ctl.wait_tree(lambda tree: _lead(tree, sid, pane) == "leader", timeout=OVER_SSH)
 
 
+def _lead_moves_to(ctl, sid, other, other_sid):
+    """`ctl`'s machine leads the right pane, and the other machine knows it."""
+    _lead_here(ctl, sid, "right")
+    # the report of the new leader comes to the other machine later: until then its tree still says `leader`
+    other.wait_tree(lambda tree: _lead(tree, other_sid, "right") == "follower", timeout=OVER_SSH)
+
+
 def _one_live_pane(viewer, local, origin, sid):
     """Text typed in the right pane on each machine shows in the right pane of the other."""
-    _lead_here(viewer, local, "right")
+    _lead_moves_to(viewer, local, origin, sid)
     here = _marker("QAVIEWER")
     _type(viewer, local, "right", here)
     origin.wait_text(sid, here, pane="right", timeout=OVER_SSH)
-    _lead_here(origin, sid, "right")
+    _lead_moves_to(origin, sid, viewer, local)
     there = _marker("QAORIGIN")
     _type(origin, sid, "right", there)
     origin.wait_text(sid, there, pane="right", timeout=OVER_SSH)
-    _lead_here(viewer, local, "right")
+    _lead_moves_to(viewer, local, origin, sid)
     viewer.wait_text(local, there, pane="right", timeout=OVER_SSH)
 
 

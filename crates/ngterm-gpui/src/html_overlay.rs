@@ -258,7 +258,11 @@ mod unavailable {
         false
     }
 
-    pub fn answer(_: u64, _: &Response) {}
+    /// No page has a request.
+    #[must_use]
+    pub fn answer(_: u64, _: &Response) -> bool {
+        false
+    }
 
     pub fn reject(_: u64, _: &str) {}
 

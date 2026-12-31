@@ -68,7 +68,7 @@ use crate::live::shell_integration::is_powershell;
 use crate::model::{AgentIndicator, AgentStatus, AppStore, Session, StatusPane, WindowLibrary};
 use crate::pane_env::uuid_string;
 use crate::projection::epoch_seconds;
-use crate::resolve::{ACTIVE, Resolver};
+use crate::resolve::{ACTIVE, Resolver, SessionTarget};
 
 /// Every pane's agent record, by pane identity.
 #[derive(Debug, Default)]
@@ -269,6 +269,14 @@ fn addressed(core: &Core, request: &Request) -> Result<Addressed, ControlError> 
         identity,
         role,
     })
+}
+
+/// The session and the pane id that `request` addresses; `None` for a refusal.
+pub(crate) fn named_pane(core: &Core, request: &Request) -> Option<(SessionTarget, String)> {
+    let pane = addressed(core, request).ok()?;
+    let window = core.library().window_id_for_session(pane.session)?;
+    let session = pane.session;
+    Some((SessionTarget { window, session }, uuid_string(pane.identity)))
 }
 
 /// Answers an `agent.*` command.
@@ -563,8 +571,10 @@ impl Core {
     pub(crate) fn presented_agent(&mut self, identity: Uuid) -> Option<(AgentKind, String)> {
         let record = self.agents.by_pane.get(&identity)?;
         let present = (record.agent, record.conversation.clone());
-        let exited = locate(self.library(), identity)
-            .is_some_and(|(session, role)| agent_exited(self.pane_foreground(session, role).as_ref(), cfg!(windows)));
+        let exited = locate(self.library(), identity).is_some_and(|(session, role)| {
+            let foreground = self.refresh_leaders_behind(|core| core.pane_foreground(session, role));
+            agent_exited(foreground.as_ref(), cfg!(windows))
+        });
         if exited {
             self.agents.by_pane.remove(&identity);
             return None;

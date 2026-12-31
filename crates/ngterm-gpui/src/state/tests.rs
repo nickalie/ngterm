@@ -1636,6 +1636,29 @@ fn a_deferred_step_can_wait_again_and_panics_answer_the_socket() {
 }
 
 #[test]
+fn a_step_that_only_waits_for_a_listing_leaves_the_windows_alone() {
+    let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+    let (mut state, _, _, _dir) = presented_state_on(Arc::clone(&host));
+    let (main_loop, _held) = record(&mut state);
+    let stalled = host.hold_lists();
+    let reply = state.handle_request(&Request::new(Command::Live(LiveCmd::List)));
+    state.take_unchanged();
+    let step = |state: &mut AppState| {
+        let (_, task) = main_loop.take().pop().expect("the command waits");
+        task(state);
+        state.take_unchanged()
+    };
+    assert!(step(&mut state), "a step that waits on synced the windows");
+    drop(stalled);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while step(&mut state) {
+        assert!(Instant::now() < deadline, "no answer");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(reply.settled().response.ok);
+}
+
+#[test]
 fn a_detached_loop_drops_tasks_and_deferred_replies_answer_shutting_down() {
     let (state, _, _) = state_with_terminal();
     let held = Arc::new(());
@@ -2278,6 +2301,12 @@ impl Presenter {
 
 /// A local live pane reported as a follower, with a presenter ready to receive its overlays.
 fn presented_state() -> (AppState, Uuid, Presenter, tempfile::TempDir) {
+    presented_state_on(ngterm_host::fakes::FakeSessionHost::new().into())
+}
+
+fn presented_state_on(
+    host: Arc<ngterm_host::fakes::FakeSessionHost>,
+) -> (AppState, Uuid, Presenter, tempfile::TempDir) {
     let (mut state, window, session) = state_with_terminal();
     let dir = tempfile::tempdir().unwrap();
     let integration = dir.path().join("shell-integration/zsh");
@@ -2290,7 +2319,7 @@ fn presented_state() -> (AppState, Uuid, Presenter, tempfile::TempDir) {
             None,
         ));
     state.core.install_live_sessions(ngterm_core::LiveInstall {
-        host: Arc::new(ngterm_host::fakes::FakeSessionHost::new()),
+        host,
         endpoint: ngterm_proto::ControlLiveEndpoint {
             peer: None,
             attach_bridge: None,
@@ -2449,21 +2478,32 @@ fn open_served_page(
     (page, token)
 }
 
-#[test]
-fn a_page_channel_runs_bridge_requests_and_returns_their_wire_reply() {
-    use std::io::{BufRead as _, Write as _};
-    let (mut state, session, presenter, dir) = presented_state();
-    let (main_loop, _held) = record(&mut state);
-    let (_, token) = open_served_page(&mut state, session, &presenter, dir.path());
+/// Opens a page on `session` and its channel: the end that the presenter's helper holds, and the thread of the other end.
+fn open_page_channel(
+    state: &mut AppState,
+    session: Uuid,
+    presenter: &Presenter,
+    dir: &std::path::Path,
+) -> (ngterm_server::Connection, std::thread::JoinHandle<()>) {
+    let (_, token) = open_served_page(state, session, presenter, dir);
     let mut reply = state.handle_request(&Request {
         target: Some(token),
         ..Request::new(Command::Session(SessionCmd::OverlayPageServe))
     });
     assert!(reply.response.ok, "{:?}", reply.response);
-    let (server, mut peer) = ngterm_server::endpoint::pair().unwrap();
+    let (server, peer) = ngterm_server::endpoint::pair().unwrap();
     peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let owner = reply.stream.take().unwrap();
     let worker = std::thread::spawn(move || owner.adopt(server, Vec::new()));
+    (peer, worker)
+}
+
+#[test]
+fn a_page_channel_runs_bridge_requests_and_returns_their_wire_reply() {
+    use std::io::{BufRead as _, Write as _};
+    let (mut state, session, presenter, dir) = presented_state();
+    let (main_loop, _held) = record(&mut state);
+    let (mut peer, worker) = open_page_channel(&mut state, session, &presenter, dir.path());
     let frame = serde_json::json!({"kind":"bridge", "id":1, "request":r#"{"cmd":"session.rename","args":{"name":"from page"}}"#});
     writeln!(peer, "{frame}").unwrap();
     run_until(&mut state, &main_loop, |state| {
@@ -3926,6 +3966,226 @@ fn a_followers_poll_leaves_the_windows_alone_and_a_command_does_not() {
     }
     drop(state.handle_request(&Request::new(Command::Tree)));
     assert!(!state.take_unchanged());
+}
+
+#[test]
+fn a_followers_poll_that_waits_for_a_listing_leaves_the_windows_alone_at_each_step() {
+    let (mut state, session, _presenter, _dir) = presented_state();
+    let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+    let found = store.session_mut(session).unwrap();
+    let mailbox = format!("{session}:{}", found.pane_identity).to_uppercase();
+    found.surface.take();
+    let (main_loop, _held) = record(&mut state);
+    let mut poll = Request::new(Command::Msg(ngterm_proto::command::MsgCmd::Read));
+    poll.args = Some(serde_json::from_value(serde_json::json!({"identity": mailbox})).unwrap());
+
+    let reply = state.handle_request(&poll);
+    assert!(state.take_unchanged(), "the poll that waits");
+    let mut steps = main_loop.take();
+    assert_eq!(steps.len(), 1, "the poll waits for a listing");
+    while let Some((pause, step)) = steps.pop() {
+        std::thread::sleep(pause.unwrap_or_default());
+        step(&mut state);
+        assert!(state.take_unchanged(), "a step of the poll");
+        steps = main_loop.take();
+    }
+    assert!(!reply.settled().response.ok, "no live session runs for the pane");
+}
+
+/// A main pane with one message. With no terminal, each read of it waits for a listing.
+struct Mailbox {
+    state: AppState,
+    main_loop: Arc<RecordingLoop<AppState>>,
+    held: Arc<dyn MainLoop<AppState>>,
+    host: Arc<ngterm_host::fakes::FakeSessionHost>,
+    take: Request,
+    look: Request,
+    session: Uuid,
+    presenter: Presenter,
+    dir: tempfile::TempDir,
+}
+
+impl Mailbox {
+    fn new(terminal: bool) -> Self {
+        use ngterm_proto::command::MsgCmd;
+        let request = |cmd, args| Request {
+            args: Some(serde_json::from_value(args).unwrap()),
+            ..Request::new(Command::Msg(cmd))
+        };
+        let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+        let (mut state, session, presenter, dir) = presented_state_on(Arc::clone(&host));
+        let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+        let pane = store.session(session).unwrap().pane_identity;
+        let address = format!("{session}:{pane}").to_uppercase();
+        let send = request(
+            MsgCmd::Send,
+            serde_json::json!({"body": "mail", "recipients": [address]}),
+        );
+        let reply = state.handle_request(&send);
+        assert!(reply.response.ok, "{reply:?}");
+        if !terminal {
+            let store = state.core.library_mut().store_for_session_mut(session).unwrap();
+            store.session_mut(session).unwrap().surface.take();
+            host.set_record(&ngterm_core::live::daemon_name(pane), Some(0), Some(100), None);
+        }
+        let (main_loop, held) = record(&mut state);
+        Self {
+            state,
+            main_loop,
+            held,
+            host,
+            take: request(MsgCmd::Read, serde_json::json!({"identity": address, "ack": true})),
+            look: request(MsgCmd::Read, serde_json::json!({"identity": address})),
+            session,
+            presenter,
+            dir,
+        }
+    }
+
+    /// The channel of a page whose script asked to take the mail, as the presenter's helper holds it.
+    fn take_from_page(&mut self) -> (ngterm_server::Connection, std::thread::JoinHandle<()>) {
+        use std::io::Write as _;
+        let (state, dir) = (&mut self.state, self.dir.path());
+        let (mut peer, worker) = open_page_channel(state, self.session, &self.presenter, dir);
+        self.main_loop.take();
+        let request = serde_json::to_string(&self.take).unwrap();
+        let frame = serde_json::json!({"kind": "bridge", "id": 1, "request": request});
+        writeln!(peer, "{frame}").unwrap();
+        self.drain_some();
+        (peer, worker)
+    }
+
+    /// Runs what waits on the main loop, after something came.
+    fn drain_some(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.drain() == 0 {
+            assert!(Instant::now() < deadline, "the request did not come");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Runs what waits on the main loop; how many tasks that were.
+    fn drain(&mut self) -> usize {
+        let steps = self.main_loop.take();
+        let count = steps.len();
+        for (_, step) in steps {
+            step(&mut self.state);
+        }
+        count
+    }
+
+    fn answer(&mut self, request: &Request) -> Reply {
+        let reply = self.state.handle_request(request);
+        let waiting = std::thread::spawn(|| reply.settled());
+        while !waiting.is_finished() {
+            self.drain();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.drain();
+        waiting.join().unwrap()
+    }
+
+    /// The mail that the next reader gets, after the read of a page that is gone ended.
+    fn next_mail(&mut self) -> Vec<serde_json::Value> {
+        while self.drain() > 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (look, deadline) = (self.look.clone(), Instant::now() + Duration::from_secs(10));
+        loop {
+            let mail = Self::bodies(&self.answer(&look));
+            if !mail.is_empty() || Instant::now() >= deadline {
+                return mail;
+            }
+        }
+    }
+
+    fn bodies(reply: &Reply) -> Vec<serde_json::Value> {
+        let result = reply.response.result.as_ref().expect("a batch");
+        let messages = result["messages"].as_array().unwrap();
+        messages.iter().map(|message| message["body"].clone()).collect()
+    }
+}
+
+#[test]
+fn mail_goes_back_when_the_answer_of_its_read_is_not_written() {
+    for terminal in [true, false] {
+        let mut mailbox = Mailbox::new(terminal);
+        let (take, look) = (mailbox.take.clone(), mailbox.look.clone());
+        let reply = mailbox.answer(&take);
+        assert_eq!(Mailbox::bodies(&reply), ["mail"]);
+        assert!(Mailbox::bodies(&mailbox.answer(&look)).is_empty());
+        drop(reply);
+        assert_eq!(mailbox.drain(), 1, "the mail goes back on the main loop");
+        assert_eq!(
+            Mailbox::bodies(&mailbox.answer(&look)),
+            ["mail"],
+            "terminal: {terminal}"
+        );
+    }
+}
+
+#[test]
+fn a_read_whose_client_left_while_it_waited_leaves_the_mail_to_the_next_one() {
+    use std::io::Write as _;
+    let mut mailbox = Mailbox::new(false);
+    let dir = short_tempdir();
+    let mut server = ngterm_server::ControlServer::new(dir.path().join("c.sock"));
+    server
+        .start(Arc::clone(&mailbox.held), |state: &mut AppState, request| {
+            state.handle_request(&request)
+        })
+        .unwrap();
+    let host = Arc::clone(&mailbox.host);
+    let stalled = host.hold_lists();
+    let mut client = ngterm_server::connect(server.socket_path()).unwrap();
+    let mut line = serde_json::to_vec(&mailbox.take).unwrap();
+    line.push(b'\n');
+    client.write_all(&line).unwrap();
+    mailbox.drain_some();
+    assert!(
+        !mailbox.main_loop.posted.lock().unwrap().is_empty(),
+        "the read waits for a listing"
+    );
+    // a new child process of another test has a copy of the socket for a moment
+    client.shutdown(std::net::Shutdown::Both).unwrap();
+    drop(client);
+    drop(stalled);
+    let take = mailbox.take.clone();
+    assert_eq!(Mailbox::bodies(&mailbox.answer(&take)), ["mail"]);
+}
+
+#[test]
+fn a_page_that_closed_while_its_read_waited_leaves_the_mail_to_the_next_one() {
+    for on_another_machine in [true, false] {
+        let mut mailbox = Mailbox::new(false);
+        let host = Arc::clone(&mailbox.host);
+        let stalled = host.hold_lists();
+        let take = mailbox.take.clone();
+        if on_another_machine {
+            let (peer, worker) = mailbox.take_from_page();
+            drop(peer);
+            worker.join().unwrap();
+        } else {
+            // no page here has this request
+            mailbox.state.handle_page_request(&take, u64::MAX);
+        }
+        assert!(mailbox.drain() > 0, "the read waits for a listing");
+        drop(stalled);
+        assert_eq!(
+            mailbox.next_mail(),
+            ["mail"],
+            "on another machine: {on_another_machine}"
+        );
+    }
+}
+
+#[test]
+fn mail_goes_back_when_the_page_that_asked_is_gone_before_its_answer() {
+    let mut mailbox = Mailbox::new(true);
+    let take = mailbox.take.clone();
+    // no page here has this request
+    mailbox.state.handle_page_request(&take, u64::MAX);
+    assert_eq!(mailbox.next_mail(), ["mail"]);
 }
 
 #[test]

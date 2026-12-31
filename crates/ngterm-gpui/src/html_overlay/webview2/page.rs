@@ -657,6 +657,7 @@ impl Page {
     /// The page could not get a web view, or the engine ended: the page fails with the reason, for good; a page that
     /// already failed keeps its own reason.
     pub fn engine_failed(&self, failure: &str) {
+        files::document_ended(self);
         {
             let mut state = self.state.borrow_mut();
             if state.storage_failure.is_some() {
@@ -995,7 +996,7 @@ impl Page {
             } => self.completed(id, success, status, http),
             Report::ProcessFailed { browser: true } => registry::engine_ended(),
             Report::ProcessFailed { browser: false } => {
-                files::reject(self, self.files.document_changed());
+                files::document_ended(self);
                 let mut state = self.state.borrow_mut();
                 state.shown_url = None;
                 if let Some(latest) = state.latest.as_mut() {
@@ -1239,7 +1240,7 @@ impl Page {
             state.load.handle(&LoadEvent::Committed);
             state.shown_url = web;
         }
-        files::reject(self, self.files.document_changed());
+        files::document_ended(self);
         self.report_page();
     }
 
@@ -1985,7 +1986,7 @@ impl Page {
         if let Some(page) = &self.text_bridge {
             page.stop();
         }
-        files::reject(self, self.files.close());
+        files::closed(self);
         if let Some(native) = self.native.take() {
             registry::bury(native, self.private_folder());
         }
@@ -2016,6 +2017,10 @@ impl FilePage for Page {
 
     fn answer_wait(&self, wait: Self::Wait, answer: Result<serde_json::Value, String>) {
         self.reply(wait, answer);
+    }
+
+    fn take_requests(&self) -> Vec<Self::Wait> {
+        registry::take_requests(self.id)
     }
 }
 

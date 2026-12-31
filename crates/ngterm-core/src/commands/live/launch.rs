@@ -3,6 +3,8 @@
 //! live pane's foreground is read through, and the launch reap that runs before any window mounts.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use ngterm_host::{ProcessTable, SessionHost};
@@ -23,7 +25,7 @@ use crate::restore::spawn_plan::{LaunchSeed, LaunchSeedPolicy, resolve_live_seed
 
 /// The daemons' leader pids as last listed (upstream's `ZmxForegroundResolver`): refreshed when a lifecycle change
 /// invalidated it or the reconcile interval passed, and taken whole from every fresh listing the tree makes.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct LeaderCache {
     leaders: BTreeMap<String, i32>,
     gate: RefreshGate,
@@ -262,6 +264,36 @@ impl Core {
 }
 
 impl Core {
+    /// Runs `read` of a live pane's foreground, which a commit repeats, through the leaders as last listed. When they
+    /// are due for a refresh, one listing at a time makes it off the main loop, and only changed leaders come back
+    /// through the poster, so that the commit after them cannot ask again without end. A core with no poster lists in
+    /// place.
+    pub(crate) fn refresh_leaders_behind<T>(&self, read: impl FnOnce(&Self) -> T) -> T {
+        let poster = self.processes.host.as_ref().map(|host| host.poster.clone());
+        let (Some(host), Some(poster)) = (self.live.host(), poster) else {
+            return read(self);
+        };
+        let trial = self.live.listings.trial();
+        let found = read(self);
+        if !trial.asked() || self.live.leaders_refresh.swap(true, Ordering::Relaxed) {
+            return found;
+        }
+        let refreshing = Arc::clone(&self.live.leaders_refresh);
+        let cached = self.live.leaders.borrow().leaders.clone();
+        let wanted = self.live.listings.request(host);
+        self.live.listings.on_landed(wanted, move |listed| {
+            refreshing.store(false, Ordering::Relaxed);
+            let Ok(records) = listed else { return };
+            let listed = leaders(records);
+            if listed != cached {
+                poster(Box::new(move |core: &mut Core| {
+                    core.live.leaders.borrow_mut().accept(Some(listed));
+                }));
+            }
+        });
+        found
+    }
+
     /// Fills the tree's live read-back projected from `store` (upstream's `buildTree` live parts): a fresh listing of
     /// the leaders whenever a local pane is wrapped, each backed pane's attribution and whether its session server is
     /// of an earlier login, each pane's lead, and the reset read-back at the top level.
