@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ngterm_host::{CommandLine, ProcessTable, SessionHost};
 use uuid::Uuid;
@@ -93,8 +93,8 @@ pub(crate) struct PaneSample {
     pub(crate) pane: Uuid,
     pub(crate) directory: String,
     pub(crate) reading: Reading,
-    /// A shell holds the terminal, so no program that started before still does.
-    pub(crate) at_shell: bool,
+    /// When the process that leads the foreground started.
+    pub(crate) started: Option<Instant>,
     pub(crate) line: CommandLine,
 }
 
@@ -123,26 +123,26 @@ impl SampleJob {
                      source,
                      line,
                  }| {
-                    let group = match &source {
-                        SampleSource::Group(group) => Some(*group),
-                        SampleSource::Daemon(name) => leaders
-                            .get(name)
-                            .and_then(|leader| table.terminal_foreground(*leader))
-                            .filter(|group| *group > 0),
-                        SampleSource::Hidden | SampleSource::Unread => None,
+                    let mut started = None;
+                    let mut program = |group| {
+                        started = table.started(group);
+                        reader.command_running_in(group, &directory)
                     };
-                    let argv = group.and_then(|group| reader.command_running_in(group, &directory));
-                    let at_shell = argv.is_none() && group.is_some_and(|group| reader.is_shell(group));
                     let reading = match source {
-                        SampleSource::Group(_) | SampleSource::Hidden => Reading::Terminal(argv),
-                        SampleSource::Daemon(_) if group.is_some() => Reading::Live(argv),
-                        SampleSource::Daemon(_) | SampleSource::Unread => Reading::Failed,
+                        SampleSource::Group(group) => Reading::Terminal(program(group)),
+                        SampleSource::Daemon(name) => leaders
+                            .get(&name)
+                            .and_then(|leader| table.terminal_foreground(*leader))
+                            .filter(|group| *group > 0)
+                            .map_or(Reading::Failed, |group| Reading::Live(program(group))),
+                        SampleSource::Hidden => Reading::Terminal(None),
+                        SampleSource::Unread => Reading::Failed,
                     };
                     PaneSample {
                         pane,
                         directory,
                         reading,
-                        at_shell,
+                        started,
                         line,
                     }
                 },

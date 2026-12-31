@@ -128,7 +128,7 @@ impl KinfoProc {
     }
 
     /// Microseconds since the epoch, upstream's `started`.
-    fn started(&self) -> u64 {
+    pub(crate) fn started(&self) -> u64 {
         let started = self.kp_proc.p_starttime;
         let seconds = u64::try_from(started.tv_sec).unwrap_or(0);
         let micros = u64::try_from(started.tv_usec).unwrap_or(0);

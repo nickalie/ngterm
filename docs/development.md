@@ -146,27 +146,22 @@ Linux build unless it names another OS.
   before, the command goes, also from a row that stays in the file. That end counts only if it came after the autosave
   that saw the program: a program from a key binding has no command line of its own.
   Commands after that end do not change this: the autosave keeps its command line, which gets its own end
-  (`CommandLine::program_end`). A lost program costs more than one that comes back. Thus the command stays if its program
-  can still run, and in these cases a program that the user ended can come back:
-  - A shell in the program (ssh, `nix develop`) sends its marks to the same pane. Its first prompt tells no exit code.
-    After such a prompt, no end counts until an autosave finds a shell in the foreground of the pane: then the user left
-    the program. A program that draws prompt marks of its own (Oh My Pi, Pi before 1.5.0) has the same effect. So does a
-    PowerShell prompt that Ctrl-C stops before it reads the status.
+  (`CommandLine::program_end`). The program must start after the end of the line before and before the end of its own line
+  (`ProcessTable::started`). If not, a shell in the program (ssh) sent the marks. A lost program costs more than one that
+  comes back. Thus the command stays if its program can still run, and in these cases a program that the user ended can
+  come back:
+  - The program drew a prompt in the pane, which tells no exit code (ssh to a shell, Oh My Pi, Pi before 1.5.0). A
+    PowerShell prompt that Ctrl-C stops before it reads the status has the same effect.
   - A code of a stop signal (Ctrl-Z) with a later command does not count, because that command can be `fg`. fish reports
     the code 0 for Ctrl-Z. Thus a program that ended with 0 in fish 4 stays too if a later command started. ngterm knows
-    fish 4 by the text of the command line in its mark, or by a second mark from the integration.
-  - A program in a live pane ended, and the next command started, while an autosave read the pane.
-  - The app did not see the start of the command line, because it started while the live session ran the program.
+    fish 4 by the text of the command line in its mark.
+  - The app did not see the prompt before the command line, or the program started while an autosave read a live pane.
+  - On Linux and macOS, the computer slept while the program ran. The start of the program is then too early.
 
   In these cases a program that still runs is forgotten if the pane does not answer:
-  - The shell in the program reports a code at its first prompt (iTerm2's integration for bash), or the app started while
-    the shell in the program ran.
-  - fish before 4 sends only the marks of its integration, thus ngterm does not know it as fish. There, the code 0 of
-    Ctrl-Z counts as an end.
-  - Ctrl-Z stops a program in a longer line (`vim notes; git status`) or in a function of bash or zsh. The shell then
-    reports the code of the last command, and the marks are the same as after a normal end.
-  - The user stops a program that has a shell in it (`~^Z` in ssh), an autosave finds the outer shell, and `fg` continues
-    the program. Then the end of a command in the inner shell counts.
+  - The shell in the program reports a code at its first prompt (iTerm2's integration for bash).
+  - Ctrl-Z stops a program in fish before 4, which does not tell the text. Or it stops one in a longer line
+    (`vim notes; git status`) or in a function of bash or zsh. The marks are the same as after a normal end.
 - The quit capture also keeps the last autosaved command of a pane if a shutdown ended that program. Upstream forgets it.
   Only the shell knows how a program ended: its integration reports the exit code of each command line (OSC 133,
   `Surface::command_line`). The command stays if the shell reported the code 129, 137 or 143 less than 5 seconds

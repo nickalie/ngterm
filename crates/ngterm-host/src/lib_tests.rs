@@ -114,49 +114,43 @@ fn a_shell_hung_up_only_if_no_command_line_started_or_ended_after_that_report() 
 }
 
 /// The marks that reach a copy of a command line, and those before it: `C` starts a line, `Ct` tells its text too, `D0`
-/// ends it with the code 0, `D` and `A` tell no code.
+/// ends it with the code 0, `A` tells no code. At `P`, the program starts.
 #[test]
-fn a_copy_of_a_command_line_gets_the_end_of_its_program_and_no_end_of_a_shell_in_it() {
-    let at = Instant::now();
-    let send = |line: &mut CommandLine, marks: &str| {
-        for mark in marks.split_whitespace() {
-            match mark {
-                "C" | "Ct" => line.start(at, mark == "Ct"),
-                "A" => line.finish(CommandEnd { at, code: None }),
-                end => line.finish(CommandEnd {
-                    at,
-                    code: end.strip_prefix('D').unwrap().parse().ok(),
-                }),
-            }
-        }
-    };
+fn a_copy_of_a_command_line_gets_the_end_of_its_own_program() {
+    let start = Instant::now();
     for (before, after, code) in [
-        ("A C", "", None),
-        ("A C", "D0 A", Some(0)),
-        ("A C", "D0 A C D1 A C", Some(0)),
-        ("A C", "D143 A C", Some(143)),
-        ("A C", "D65665 A", Some(129)),
-        ("A C", "D148 A", Some(148)),
-        ("A C", "D148 A C", None),
-        ("A C", "D146 A C", None),
-        ("A C", "A C D0 A", None),
-        ("A C", "D A A C D0 A", None),
-        ("A C A C", "D0 A", None),
-        ("A C A C D0 A C", "D0 A C", None),
-        ("A C C", "D0 D0 D A", Some(0)),
-        ("A C C", "D0 D0 D A C C", None),
-        ("A C C", "D130 D130 D A C C", Some(130)),
-        ("A Ct", "D0 A Ct", None),
-        ("A Ct", "D0 A", Some(0)),
-        ("A Ct", "D130 A Ct", Some(130)),
-        ("A Ct D0 A C", "D0 A C", Some(0)),
-        ("", "D0 A", None),
+        ("A C P", "", None),
+        ("A C P", "D0 A C D1 A C", Some(0)),
+        ("A C P", "D65665 A", Some(129)),
+        ("A C P", "D148 A", Some(148)),
+        ("A C P", "D148 A C", None),
+        ("A C P", "A C D0 A", None),
+        ("A C P A C", "D0 A", None),
+        ("A C P D146 A C", "D0 A", Some(0)),
+        ("A C", "D0 A C P", None),
+        ("A Ct C P", "D0 D0 A Ct", None),
+        ("A Ct C P", "D0 D0 A", Some(0)),
+        ("C P", "D0 A", None),
+        ("P", "D0 A", None),
     ] {
-        let mut line = CommandLine::default();
+        let (mut line, mut at, mut program) = (CommandLine::default(), start, start);
+        let mut send = |line: &mut CommandLine, marks: &str| {
+            for mark in marks.split_whitespace() {
+                at += Duration::from_millis(1);
+                match mark {
+                    "C" | "Ct" => line.start(at, mark == "Ct"),
+                    "P" => program = at,
+                    end => line.finish(CommandEnd {
+                        at,
+                        code: end.strip_prefix('D').and_then(|code| code.parse().ok()),
+                    }),
+                }
+            }
+        };
         send(&mut line, before);
         let copy = line.clone();
         send(&mut line, after);
-        let end = copy.program_end(after.contains('C'));
+        let end = copy.program_end(program, after.contains('C'));
         assert_eq!(end.and_then(|end| end.code), code, "{before} | {after}");
     }
 }

@@ -130,7 +130,7 @@ impl AppStore {
         let ended = PaneRestore {
             sampled_in: restore.sampled_in.clone().filter(|_| foreground.is_some()),
             sampled_line: restore.sampled_line.clone(),
-            left_program: restore.left_program,
+            sampled_start: restore.sampled_start,
             foreground,
             pending_foreground: restore.pending_foreground.clone().filter(another),
             started: restore.started,
@@ -274,7 +274,7 @@ mod tests {
                 "make deploy",
             );
             let restore = store.session_mut(id).unwrap().pane_restore_mut(pane).unwrap();
-            restore.left_program = Some(Instant::now());
+            restore.sampled_start = Some(Instant::now());
             let saved = restore.clone();
             assert!(store.end_pane_agent(Some("claude"), pane, id));
             let kept = PaneRestore {

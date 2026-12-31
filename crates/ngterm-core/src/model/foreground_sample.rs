@@ -62,18 +62,6 @@ impl Session {
         self.record_foreground_sample(argv, directory, pane)
     }
 
-    /// Stores the command line in which a pass found the program of pane `pane`. `listed` is the last one from the start of
-    /// the pass. A live session answers later, so a line that started since then can be the one of the program.
-    pub(crate) fn record_sampled_line(&mut self, listed: CommandLine, answered_later: bool, pane: StatusPane) {
-        let last = self.pane_slot(pane).get().map(Surface::command_line);
-        let later = last.filter(|last| answered_later && last.started != listed.started);
-        if let Some(restore) = self.pane_restore_mut(pane) {
-            let mut line = later.unwrap_or(listed);
-            line.in_program = line.in_program.filter(|_| line.in_program != restore.left_program);
-            restore.sampled_line = line;
-        }
-    }
-
     /// The command line that pane `pane`'s sample found its program in (an extension beyond upstream, with
     /// [`Session::sample_was_stopped`]). `None` if a later one started, or if that one had ended before the sample: a key
     /// binding or a shell in the program ran it, and nothing reports its end.
@@ -106,10 +94,12 @@ impl Session {
     /// [`CommandLine::program_end`] of the command line that pane `pane`'s sample found its program in. `None` too if that
     /// line had ended before the sample.
     fn sampled_program_end(&self, pane: StatusPane) -> Option<CommandEnd> {
-        let sampled = &self.pane_restore(pane)?.sampled_line;
+        let restore = self.pane_restore(pane)?;
+        let sampled = &restore.sampled_line;
         let last = self.pane_slot(pane).get().map(Surface::command_line);
         let followed = last.is_none_or(|last| last.started != sampled.started);
-        sampled.program_end(followed).filter(|_| sampled.end.is_none())
+        let end = sampled.program_end(restore.sampled_start?, followed);
+        end.filter(|_| sampled.end.is_none())
     }
 
     /// Clears the samples of the programs that ended too long before `now` for a shutdown.

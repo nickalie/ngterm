@@ -164,16 +164,6 @@ impl<'a> ForegroundReader<'a> {
         }
     }
 
-    /// Whether a shell leads group `pgid`.
-    #[must_use]
-    pub(crate) fn is_shell(&self, pgid: i32) -> bool {
-        let leader = self
-            .table
-            .argv(pgid)
-            .and_then(|argv| pane_foreground(&argv, self.shell));
-        matches!(leader, Some(PaneForeground::ForegroundShell(_)))
-    }
-
     /// [`ForegroundReader::command`] of a program that runs in `directory` (upstream's `ForegroundProcess.program`),
     /// which is where a launch would start it again.
     #[must_use]

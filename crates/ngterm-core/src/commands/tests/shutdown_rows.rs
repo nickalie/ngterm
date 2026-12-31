@@ -181,6 +181,7 @@ fn runs_shell(run: &mut Run, id: Uuid, line: CommandLine) {
 
 fn reported(code: Option<i32>, at: Instant) -> CommandLine {
     let mut line = CommandLine::default();
+    line.finish(CommandEnd { at, code: None });
     line.start(at, false);
     line.finish(CommandEnd { at, code });
     line
@@ -238,7 +239,9 @@ fn a_kept_row_has_no_typed_program_that_ended_long_before() {
         for pane in [StatusPane::Left, StatusPane::Right] {
             let directory = session.cwd_for(pane).to_owned();
             assert!(session.record_foreground_sample(Some(make.clone()), &directory, pane));
-            session.pane_restore_mut(pane).unwrap().sampled_line = CommandLine {
+            let restore = session.pane_restore_mut(pane).unwrap();
+            restore.sampled_start = line.started;
+            restore.sampled_line = CommandLine {
                 end: None,
                 ..line.clone()
             };
