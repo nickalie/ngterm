@@ -542,6 +542,7 @@ behaviors:
   restore.fresh-shells-ignore-pins: {status: uncovered, requires: [posix-shell]}
   restore.rerun-replays-captured-command: {status: uncovered, requires: [posix-shell]}
   restore.live-session-survives-relaunch: {status: uncovered, requires: [live-sessions]}
+  live.pty-pixels: {status: uncovered, requires: [posix-shell]}
   keymap.loaded-at-launch: {status: uncovered}
   keymap.edit-needs-reload: {status: uncovered}
   hooks.loaded-at-launch: {status: uncovered}

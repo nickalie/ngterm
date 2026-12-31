@@ -599,6 +599,9 @@ Recorded divergences, each a platform adaptation of upstream's macOS mechanism r
   `live-any-shell`. A bare `bash -l` is a shell here where upstream ignores it, PowerShell's login and interactive
   flags count in any case, and only one `direct:`/`shell:` prefix is stripped, as Ghostty reads one. Upstream's
   `SHELL` re-export in the attach line works around macOS's `login -flp`, which this build does not run.
+- The pixels of a live session: upstream's PTY has a pixel size of zero (`PTYProcess.swift`), and a program that reads
+  `TIOCGWINSZ`, such as `kitten icat`, then shows no image. This build gives the PTY the pixels that answer `CSI 14 t`,
+  as Ghostty does, also after a change of the font size or of the client that leads. `ConPTY` has no pixels.
 - Windows preconnect: WebView2 has no per-page switch for link hints, so a clicked HTML page on Windows renames
   every `<link>` start tag to an inert element and turns DNS prefetch off on top of the request filter; under the
   page's CSP no link could load anything anyway. On WPE a clicked link may still open a TCP connection without a
@@ -732,7 +735,8 @@ Recorded divergences:
   `info-attribute-in-a-link-label-is-not-read`, `a-plain-shells-exit-runs-the-held-exit`,
   `failed-page-panel-takes-the-press`, `attach-into-a-workspace-is-refused`,
   `layout-of-an-unrealized-pane-is-dropped`, `reopen-of-a-parent-loop-ends-the-app`,
-  `closed-pane-leaves-its-stopped-job-stopped` and `live-close-leaves-a-job-that-ignores-the-hangup`.
+  `closed-pane-leaves-its-stopped-job-stopped`, `live-close-leaves-a-job-that-ignores-the-hangup` and
+  `live-pty-without-pixels`.
 
 ## Pane messaging identity
 
