@@ -49,7 +49,17 @@ WAYS = {
     "link": 'follow("")',
     "history": "history.go(0)",
     "refresh": "refresh()",
+    "get": 'submit("get")',
     "post": 'submit("post")',
+}
+ONCE = """<!doctype html><title>first</title><script>
+const typed = () => performance.navigation.type === 1 && performance.getEntriesByType("navigation")[0]?.type === "reload";
+if (SEEN) document.title = "loaded itself once"; else { MARK; }
+</script>"""
+GUARDS = {
+    "fragment": ("location.hash === '#seen'", "location.hash = 'seen'; location.reload()"),
+    "query": ("location.search === '?seen'", "location.search = '?seen'"),
+    "type": ("typed()", "location.reload()"),
 }
 
 
@@ -98,6 +108,22 @@ def _loads_itself(ctl, way, row=False, granted=False):
 @pytest.mark.parametrize("way", list(WAYS))
 def test_a_file_page_that_loads_itself_shows_its_file_again(ctl, way):
     _loads_itself(ctl, way)
+
+
+@BLANK
+@pytest.mark.covers("session.overlay.open", "field:tree.session.htmlOverlays")
+@pytest.mark.parametrize("guard", list(GUARDS))
+def test_a_file_page_that_loads_itself_once_can_tell_that_it_did(ctl, guard):
+    """The page loads itself while it loads, and stops when it sees what a browser keeps for it."""
+    path = ctl.instance.root / f"once-{uuid.uuid4()}.html"
+    seen, mark = GUARDS[guard]
+    path.write_text(ONCE.replace("SEEN", seen).replace("MARK", mark), encoding="utf-8")
+    sid = _session(ctl)
+    try:
+        assert_ok(ctl.request("session.overlay.open", sid, html=str(path), javascript=True))
+        _titled(ctl, sid, "loaded itself once")
+    finally:
+        ctl.request("session.close", sid)
 
 
 @BLANK
