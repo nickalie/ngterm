@@ -27,6 +27,9 @@ internal class PageLoads(
     private var address: String? = null
     private var step = Step.Asked
 
+    // the load that ended with no word of how, until the web view says more of it
+    private var doubted: String? = null
+
     /** Whether a document of the page shows, which a load that ends in nothing leaves. */
     var shows = false
         private set
@@ -44,6 +47,7 @@ internal class PageLoads(
         this.address = address
         step = Step.Asked
         refused = null
+        doubted = null
         report(PageReport.Started)
     }
 
@@ -126,6 +130,8 @@ internal class PageLoads(
     /** [address] is a file to download: a page gets none, and one that shows stays as it is. */
     fun download(address: String) {
         if (shows) onDownload()
+        // the sign can come before the web view tells of the download
+        if (doubted != null) begin(address)
         if (this.address != address || step == Step.Shown) return
         this.address = null
         report(PageReport.Responded(shows = false))
@@ -135,9 +141,26 @@ internal class PageLoads(
     fun processEnded() {
         address = null
         refused = null
+        doubted = null
         breaks(true)
         report(PageReport.ProcessEnded)
     }
+
+    /**
+     * The load is over with no word of how, as when the process is gone, but a download can give its word later. It
+     * counts while the load [waits]: the load ends as with [processEnded], and what the web view says of it later takes
+     * that back. Returns whether it counted.
+     */
+    fun lost(): Boolean {
+        if (!waits) return false
+        val last = address
+        processEnded()
+        doubted = last
+        return true
+    }
+
+    /** Whether the last load was [lost] and nothing came after it. The doubt ends with this call. */
+    fun takeDoubt(): Boolean = (doubted != null).also { doubted = null }
 
     private fun breaks(now: Boolean) {
         if (now) shows = false

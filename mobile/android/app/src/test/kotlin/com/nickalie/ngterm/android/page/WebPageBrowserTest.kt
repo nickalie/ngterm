@@ -622,9 +622,37 @@ class WebPageBrowserTest {
         chrome(web).onProgressChanged(web, 100)
         settle()
         assertEquals(PageReport.ProcessEnded, reports().last())
-        assertEquals(0, browser.frame().childCount)
         client(web).onRenderProcessGone(web, FakeRenderProcessGoneDetail())
+        assertEquals(0, browser.frame().childCount)
         assertEquals("told once", 1, reports().count { it == PageReport.ProcessEnded })
+        browser.perform(PageCommand.Load(file))
+        val next = browser.web()
+        chrome(next).onProgressChanged(next, 100)
+        settle()
+        browser.perform(PageCommand.Load(file))
+        assertTrue("its process may be gone", shadowOf(next).wasDestroyCalled())
+        assertEquals("$own/index.html", shadowOf(browser.web()).lastLoadedUrl)
+    }
+
+    @Test
+    fun whatTheWebViewSaysLaterOfALoadThatLookedLostCounts() {
+        val browser = browser()
+        val zip = "https://a.example/zip"
+        browser.perform(PageCommand.Load(zip))
+        val web = browser.web()
+        chrome(web).onProgressChanged(web, 100)
+        settle()
+        assertEquals(PageReport.ProcessEnded, reports().last())
+        shadowOf(web).downloadListener.onDownloadStart(zip, "", "", "application/zip", 1)
+        assertEquals(PageReport.Responded(shows = false), reports().last())
+        browser.perform(PageCommand.Load(file))
+        chrome(web).onProgressChanged(web, 100)
+        settle()
+        shows(web, "$own/index.html")
+        assertEquals(PageReport.Finished, reports().last())
+        browser.perform(PageCommand.Load(file))
+        assertSame("its process works", web, browser.web())
+        assertEquals(listOf(true, false), broken)
     }
 
     @Test

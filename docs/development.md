@@ -2486,7 +2486,10 @@ them with pages that try to pass them:
 - A process of the web view that ends in the first moments of its start gives no `onRenderProcessGone`. If Android had
   no connection to it, the one sign is `onRenderProcessUnresponsive`, about 30 seconds after the load. If Chromium did
   not know its pid, the one sign is a progress of 100 with no word of how the load ended. While no document shows, the
-  app takes each sign for an ended process (`WebPageBrowser.silent`).
+  app takes each sign for an ended process. After the first sign the web view goes at once: a web view that stays gives
+  its ended process to the next one. A first load that is a download can give the second sign before `onDownloadStart`.
+  Thus the web view stays after that sign, and what it says later takes the place of "The page stopped unexpectedly"
+  (`WebPageBrowser.over`). The next load gets a new web view.
 - The system's `PdfRenderer` draws the pages of a PDF file as pictures, in a process with no permissions
   (`PdfService`). Each file has a process of its own. Before Android 10 the open files share one, and a
   page still draws its own file only. The PDF.js of the desktop is a part of WPE WebKit, so the core cannot serve it.
