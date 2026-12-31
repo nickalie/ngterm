@@ -509,6 +509,7 @@ fn browser_child() {
     close_while_loading(parent, &native.environment(), dir.path());
     close_while_a_subresource_stalls(parent, &native.environment(), dir.path());
     network_pages(parent, &native, dir.path(), &reports);
+    nothing_loads_ahead_of_a_navigation(&native.environment(), dir.path());
     script_stops_a_live_sequences_keys(parent, &native.environment(), dir.path());
     an_accepting_page_hears_the_files_that_answer_its_wait(parent, &native.environment(), dir.path());
     pastes_reach_the_host_or_the_field_and_never_the_page(parent, &native.environment(), dir.path());
@@ -1837,6 +1838,96 @@ fn network_pages(parent: isize, blocked: &Native, dir: &Path, blocked_reports: &
     blocked.load_url(&format!("{}blocked", fixture.url));
     take_report(blocked_reports, |r| matches!(r, Report::Completed { http: 403, .. }));
     assert!(!fixture.requests.lock().unwrap().iter().any(|path| path == "/blocked"));
+}
+
+/// A page's rules and link hints load nothing ahead, where a redirect would take the page's cookie to another port past
+/// the navigation policy; what the page shows, its reload, its form and a click on the very link still load.
+fn nothing_loads_ahead_of_a_navigation(environment: &ICoreWebView2Environment, dir: &Path) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MoveWindow, SW_SHOWNOACTIVATE, ShowWindow};
+
+    // a hidden page loads nothing ahead by its speculation rules
+    let window = test_window(
+        "ngterm-ahead-parent",
+        Some(DefWindowProcW),
+        WS_POPUP,
+        std::ptr::null_mut(),
+    );
+    // SAFETY: this thread's own window.
+    unsafe { MoveWindow(window, 0, 0, 640, 480, 1) };
+    // SAFETY: as above.
+    unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+    let parent = window.expose_provenance().cast_signed();
+    let store = |profile: &str, private| Store {
+        environment: Some(environment.clone()),
+        user_data: dir.to_path_buf(),
+        profile: profile.to_owned(),
+        private,
+    };
+    loads_nothing_ahead(parent, store("coverage-ahead", true), true);
+    loads_nothing_ahead(parent, store("coverage-ahead-still", true), false);
+    // the clear makes the profile's anchor before its first page, and empties the profile's settings with its data
+    let saved = store("coverage-ahead-saved", false);
+    let result = Rc::new(RefCell::new(None));
+    let done = Rc::clone(&result);
+    clear_profile(
+        parent,
+        saved.clone(),
+        Box::new(move |answer| drop(done.replace(Some(answer)))),
+    );
+    pump_until(|| result.borrow().is_some());
+    assert_eq!(result.take(), Some(Ok(())));
+    loads_nothing_ahead(parent, saved, true);
+    drop(ANCHOR.take());
+    // SAFETY: the window made above, after its pages were dropped.
+    assert_ne!(unsafe { DestroyWindow(window) }, 0);
+}
+
+fn loads_nothing_ahead(parent: isize, store: Store, javascript: bool) {
+    use super::super::super::ahead_site::{AHEAD, AheadSite, NEXT_TITLE};
+
+    let case = format!("{}, javascript={javascript}", store.profile);
+    let site = AheadSite::start().unwrap();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut page = spec(parent, &store.user_data, &reports);
+    page.store = store;
+    page.javascript = javascript;
+    page.block_network = false;
+    page.grant = None;
+    page.text = None;
+    page.zoom = 1.0;
+    page.trusted_document_script = None;
+    page.text_channel = false;
+    page.visible = true;
+    let own = site.address();
+    page.decide = Rc::new(move |navigation| !navigation.main_frame || navigation.uri.starts_with(&own));
+    let native = Native::create(&page).unwrap();
+    native.load_url(&site.address());
+    take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+    let loaded = Instant::now();
+    pump_until(|| loaded.elapsed() > AHEAD);
+    let own = site.own();
+    for path in ["/rules-prefetch", "/frame", "/picture", "/film"] {
+        assert!(own.iter().any(|r| r.path == path), "{path}, {case}: {own:?}");
+    }
+    assert_eq!(own.iter().any(|r| r.path == "/script"), javascript, "{case}: {own:?}");
+    native.reload();
+    take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+    if javascript {
+        main_script(&native, "document.forms[0].submit()");
+        take_report(&reports, |r| matches!(r, Report::Title(title) if title == "form"));
+        reports.borrow_mut().clear();
+        native.load_url(&site.address());
+        take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+    }
+    for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+        let click = serde_json::json!({"type": kind, "x": 10, "y": 10, "button": "left", "clickCount": 1});
+        native.devtools_now("Input.dispatchMouseEvent", &click).unwrap();
+    }
+    take_report(&reports, |r| matches!(r, Report::Title(title) if title == NEXT_TITLE));
+    let ahead: Vec<_> = site.own().into_iter().filter(|r| r.purpose.is_some()).collect();
+    assert!(ahead.is_empty(), "loads ahead, {case}: {ahead:?}");
+    let other = site.other();
+    assert!(other.is_empty(), "another port got requests, {case}: {other:?}");
 }
 
 fn browser_failures(

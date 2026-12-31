@@ -53,6 +53,8 @@
 //!
 //! Without the `html` cargo feature no host is installed, so the core refuses every page and nothing here mounts.
 
+#[cfg(all(test, feature = "html", windows))]
+mod ahead_site;
 #[cfg(all(feature = "html", any(target_os = "linux", target_os = "macos", windows)))]
 mod documents;
 #[cfg(all(feature = "html", target_os = "linux"))]
