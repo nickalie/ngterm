@@ -20,10 +20,7 @@ pub struct Context {
 pub type Case = fn(&Harness, &Context) -> Outcome;
 
 pub const CASES: &[(&str, Case)] = &[
-    (
-        "a_page_that_loads_ahead_reaches_no_other_port_of_its_host",
-        crate::ahead::own_port_only,
-    ),
+    ("a_page_over_http_loads_nothing_ahead", crate::ahead::nothing_over_http),
     (
         "markdown_keeps_authored_markup_inert_and_embeds_only_indexed_images",
         crate::markdown::inert,

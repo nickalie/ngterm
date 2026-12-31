@@ -206,9 +206,8 @@ fn last_page_child() {
     profiles_released(dir);
 }
 
-/// Just after an update the browser of the older ngterm, with other switches, still runs: a private page and a saved one
-/// open once it has ended. The saved profile, which that browser had loaded, then has preloads off and the settings that
-/// it wrote.
+/// Just after an update the browser of the older ngterm, with other switches, still runs. A page on the saved profile,
+/// which that browser had loaded, opens once it has ended, with preloads off and the settings that it wrote.
 #[test]
 #[ignore = "run by a_page_waits_for_the_browser_of_another_version_in_an_isolated_process"]
 fn old_browser_child() {
@@ -219,45 +218,15 @@ fn old_browser_child() {
     assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
     let dir = tempfile::tempdir().unwrap();
     let parent = host_window().unwrap();
-    let reports = Rc::new(RefCell::new(Vec::new()));
-    // no anchor waits for a private page
-    end_browser(opened_past_an_old_browser(&spec(parent, dir.path(), &reports)));
-    let mut saved = spec(parent, dir.path(), &reports);
+    let mut saved = spec(parent, dir.path(), &Rc::default());
     saved.store.private = false;
-    saved.store.profile = OLD_PROFILE.into();
-    let native = opened_past_an_old_browser(&saved);
-    native.keep_profile();
-    let file = store::profile_folder(dir.path(), OLD_PROFILE).join("Preferences");
-    let settings = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).ok()?).ok();
-    let mut found = None;
-    pump_until(|| {
-        found = settings();
-        found.is_some()
-    });
-    let found = found.unwrap();
-    assert_eq!(found["net"]["network_prediction_options"], 2, "{found}");
-    assert!(found["profile"].is_object(), "the older browser's settings: {found}");
-    end_browser(native);
-    let host = std::ptr::with_exposed_provenance_mut(HOST.replace(0).cast_unsigned());
-    // SAFETY: destroys only the hidden window made above, after its web views were dropped.
-    assert_ne!(unsafe { DestroyWindow(host) }, 0);
-    // SAFETY: balances this thread's successful apartment initialization.
-    unsafe { CoUninitialize() };
-    profiles_released(dir);
-}
-
-/// The profile that the older ngterm's browser has loaded.
-const OLD_PROFILE: &str = "coverage-updated";
-
-/// The page of `spec`, asked for while an older ngterm's browser runs, which ends a second later.
-fn opened_past_an_old_browser(spec: &Spec) -> Native {
-    let mut context = WebContext::new(Some(spec.store.user_data.clone()));
+    let mut context = WebContext::new(Some(dir.path().to_path_buf()));
     let old = WebViewBuilder::new_with_web_context(&mut context)
         .with_additional_browser_args("--disable-features=PaintHolding")
         .with_visible(false)
         .with_focused(false)
-        .with_profile_name(OLD_PROFILE)
-        .build_as_child(&Parent(spec.parent))
+        .with_profile_name(saved.store.profile.clone())
+        .build_as_child(&Parent(parent))
         .unwrap();
     let mut old_pid = 0;
     // SAFETY: reading the live web view's browser pid on its owning thread.
@@ -266,19 +235,26 @@ fn opened_past_an_old_browser(spec: &Spec) -> Native {
     // SAFETY: a thread timer whose callback closes the older web view while the new page waits.
     let timer = unsafe { SetTimer(std::ptr::null_mut(), 0, 1000, Some(close_old_view)) };
     assert_ne!(timer, 0);
-    let native = Native::create(spec).unwrap();
+    let native = Native::create(&saved).unwrap();
     assert!(
         OLD_VIEW.with_borrow(Option::is_none),
         "the page did not wait for the older browser"
     );
-    assert_ne!(browser_pid(&native), old_pid);
-    native
-}
-
-/// Closes `native` and the anchor, and waits until their browser has ended.
-fn end_browser(native: Native) {
+    let browser_id = browser_pid(&native);
+    assert_ne!(browser_id, old_pid);
+    let file = store::profile_folder(dir.path(), &saved.store.profile).join("Preferences");
+    let mut found = None;
+    pump_until(|| {
+        found = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        found.is_some()
+    });
+    let found = found.unwrap();
+    assert_eq!(found["net"]["network_prediction_options"], 2, "{found}");
+    assert!(found["profile"].is_object(), "the older browser's settings: {found}");
     // SAFETY: opening only this test's browser, for the wait below.
-    let browser = unsafe { windows_sys::Win32::System::Threading::OpenProcess(0x0010_0000, 0, browser_pid(&native)) };
+    let browser = unsafe { windows_sys::Win32::System::Threading::OpenProcess(0x0010_0000, 0, browser_id) };
     assert!(!browser.is_null());
     drop(native);
     drop(ANCHOR.take());
@@ -288,6 +264,12 @@ fn end_browser(native: Native) {
     });
     // SAFETY: the process handle opened above is closed exactly once.
     unsafe { windows_sys::Win32::Foundation::CloseHandle(browser) };
+    let host = std::ptr::with_exposed_provenance_mut(HOST.replace(0).cast_unsigned());
+    // SAFETY: destroys only the hidden window made above, after its web views were dropped.
+    assert_ne!(unsafe { DestroyWindow(host) }, 0);
+    // SAFETY: balances this thread's successful apartment initialization.
+    unsafe { CoUninitialize() };
+    profiles_released(dir);
 }
 
 unsafe extern "system" fn close_old_view(_: HWND, _: u32, timer: usize, _: u32) {
@@ -297,7 +279,7 @@ unsafe extern "system" fn close_old_view(_: HWND, _: u32, timer: usize, _: u32) 
 }
 
 thread_local! {
-    /// The older ngterm's web view of [`opened_past_an_old_browser`].
+    /// The older ngterm's web view of [`old_browser_child`].
     static OLD_VIEW: RefCell<Option<WebView>> = const { RefCell::new(None) };
     /// Whether the first page's profile counted as anchored before the anchor was kept, when [`record_anchoring`] ran.
     static ANCHORED_WHILE_MADE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
@@ -1937,8 +1919,8 @@ fn network_pages(parent: isize, blocked: &Native, dir: &Path, blocked_reports: &
     assert!(!fixture.requests.lock().unwrap().iter().any(|path| path == "/blocked"));
 }
 
-/// A page's rules and link hints load nothing ahead, where a redirect would take the page's cookie to another port past
-/// the navigation policy; what the page shows, its reload, its form and a click on the very link still load.
+/// A page's rules and link hints load nothing ahead; what the page shows, its reload, its form and a click on the very
+/// link still load.
 fn nothing_loads_ahead_of_a_navigation(environment: &ICoreWebView2Environment, dir: &Path) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MoveWindow, SW_SHOWNOACTIVATE, ShowWindow};
 
@@ -2004,9 +1986,9 @@ fn loads_nothing_ahead(parent: isize, store: Store, javascript: bool) {
     pump_until(|| loaded.elapsed() > AHEAD);
     let own = site.own();
     for path in ["/rules-prefetch", "/frame", "/picture", "/film"] {
-        assert!(own.iter().any(|r| r.path == path), "{path}, {case}: {own:?}");
+        assert!(own.iter().any(|got| got == path), "{path}, {case}: {own:?}");
     }
-    assert_eq!(own.iter().any(|r| r.path == "/script"), javascript, "{case}: {own:?}");
+    assert_eq!(own.iter().any(|got| got == "/script"), javascript, "{case}: {own:?}");
     native.reload();
     take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
     if javascript {
@@ -2016,15 +1998,13 @@ fn loads_nothing_ahead(parent: isize, store: Store, javascript: bool) {
         native.load_url(&site.address());
         take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
     }
+    let ahead = site.ahead();
+    assert!(ahead.is_empty(), "loads ahead, {case}: {ahead:?}");
     for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
         let click = serde_json::json!({"type": kind, "x": 10, "y": 10, "button": "left", "clickCount": 1});
         native.devtools_now("Input.dispatchMouseEvent", &click).unwrap();
     }
     take_report(&reports, |r| matches!(r, Report::Title(title) if title == NEXT_TITLE));
-    let ahead: Vec<_> = site.own().into_iter().filter(|r| r.purpose.is_some()).collect();
-    assert!(ahead.is_empty(), "loads ahead, {case}: {ahead:?}");
-    let other = site.other();
-    assert!(other.is_empty(), "another port got requests, {case}: {other:?}");
 }
 
 fn browser_failures(

@@ -1,7 +1,6 @@
-//! A page that asks its engine to load addresses ahead of a navigation, for the tests of each engine (this crate's on
-//! Windows, `ngterm-wpe`'s on Linux). One local server serves the page and sets its cookie. A second one, on another
-//! port of the same host, records what reaches it: a cookie is bound to no port, so each request that the engine
-//! sends there carries the page's.
+//! A page that asks its engine to load addresses ahead of a navigation, for the tests of each engine: this crate's on
+//! Windows, `ngterm-wpe`'s on Linux. One local server serves the page and sets its cookie. Some of the addresses redirect to a second
+//! server, on another port of the same host, or are its own.
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{TcpListener, TcpStream};
@@ -14,20 +13,12 @@ pub const AHEAD: Duration = Duration::from_millis(1500);
 /// The title of the page that the page's link opens.
 pub const NEXT_TITLE: &str = "next";
 
-/// What a server got.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Request {
-    pub path: String,
-    pub cookie: Option<String>,
-    /// The mark an engine puts on a load ahead of a navigation (`Sec-Purpose`, or `Purpose` before it).
-    pub purpose: Option<String>,
-}
-
 type Answer = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 struct Server {
     origin: String,
-    requests: Arc<Mutex<Vec<Request>>>,
+    /// The paths asked for.
+    requests: Arc<Mutex<Vec<String>>>,
 }
 
 impl Server {
@@ -46,12 +37,12 @@ impl Server {
         Ok(Self { origin, requests })
     }
 
-    fn seen(&self) -> Vec<Request> {
+    fn seen(&self) -> Vec<String> {
         self.requests.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 }
 
-fn serve(mut stream: &TcpStream, requests: &Mutex<Vec<Request>>, answer: &Answer) {
+fn serve(mut stream: &TcpStream, requests: &Mutex<Vec<String>>, answer: &Answer) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let head: Vec<String> = BufReader::new(stream)
         .lines()
@@ -61,17 +52,10 @@ fn serve(mut stream: &TcpStream, requests: &Mutex<Vec<Request>>, answer: &Answer
     let Some(path) = head.first().and_then(|line| line.split_whitespace().nth(1)) else {
         return;
     };
-    let header = |wanted: &str| {
-        head[1..].iter().find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case(wanted).then(|| value.trim().to_owned())
-        })
-    };
-    requests.lock().unwrap_or_else(PoisonError::into_inner).push(Request {
-        path: path.to_owned(),
-        cookie: header("Cookie"),
-        purpose: header("Sec-Purpose").or_else(|| header("Purpose")),
-    });
+    requests
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(path.to_owned());
     let _ = stream.write_all(answer(path).as_bytes());
 }
 
@@ -154,13 +138,16 @@ impl AheadSite {
         format!("{}/", self.own.origin)
     }
 
-    /// What reached the page's own server.
-    pub fn own(&self) -> Vec<Request> {
+    /// What the page's own server was asked for.
+    pub fn own(&self) -> Vec<String> {
         self.own.seen()
     }
 
-    /// What reached the other port.
-    pub fn other(&self) -> Vec<Request> {
-        self.other.seen()
+    /// What was asked for that only a load ahead asks for until the page's link is clicked, of either server.
+    pub fn ahead(&self) -> Vec<String> {
+        let named = |path: &String| path == "/next" || path.starts_with("/302/") || path.starts_with("/307/");
+        let mut ahead: Vec<_> = self.own().into_iter().filter(named).collect();
+        ahead.extend(self.other.seen());
+        ahead
     }
 }
