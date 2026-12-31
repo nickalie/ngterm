@@ -78,13 +78,19 @@ class PageAccessTest {
     }
 
     @Test
-    fun aFileThatTheMachineRefusesBreaksTheLoadAndKeepsItsWords() {
+    fun aFileThatTheMachineRefusesLeavesAnEmptyDocumentAndItsWords() {
         val access = access()
-        val answer = checkNotNull(access.answer(FakeRequest("$own/gone", main = true)))
-        assertThrows(IOException::class.java) { answer.data.read() }
-        assertEquals(NO_SUCH_FILE, access.refusal("$own/gone"))
+        assertEquals(404, access.answer(FakeRequest("$own/gone", main = true))?.statusCode)
+        assertEquals(NO_SUCH_FILE, access.refusal("$own/gone#part"))
+        assertNull(access.refusal("$own/gone"))
+        // a file that is back has no refusal of before
+        access.answer(FakeRequest("$own/gone", main = true))
+        core.pages.files["ngterm-page://p/gone"] = PageFile("text/html", "<p>a".toByteArray())
+        assertEquals("<p>a", access.answer(FakeRequest("$own/gone", main = true)).text())
+        assertNull(access.refusal("$own/gone"))
         // an image's refusal is not the page's
-        access.answer(FakeRequest("$own/gone.png"))
+        val image = checkNotNull(access.answer(FakeRequest("$own/gone.png")))
+        assertThrows(IOException::class.java) { image.data.read() }
         assertNull(access.refusal("$own/gone.png"))
     }
 
