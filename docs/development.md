@@ -534,9 +534,12 @@ and how this build does it where the OS matters:
   A chord of the app fires once for each press, as upstream's custom commands do, so a held Command Palette chord
   opens the palette and leaves it open. The repeats go to nothing else, also after its modifiers go up. Only the last
   key of a `--repeat` line fires again. The keys that move through a list, and the terminal's own bindings, repeat.
+  On X11, where the server repeats a held key into the window that gets the focus, the key stays held if that window
+  is ngterm's too (`note_focus_in` in `vendor/gpui-pre-linux/src/linux/x11/client.rs`).
 - A pane or an overlay that shows "Press any key to close" runs a binding of the terminal and stays, as in Ghostty. It
   closes at a key that has input for a program, also at an autorepeat (`KeyHold` in
-  `crates/ngterm-gpui/src/terminal.rs`).
+  `crates/ngterm-gpui/src/terminal.rs`). A program that ended gets no more input, also if a job that it left still has
+  the terminal open. Each key goes to the core first while a cover or the "any key or click retries now" panel shows.
 - `notify` banners get a notification slot of their own per session, replaced and cleared as upstream's
   (freedesktop `replaces_id` and `CloseNotification` on Linux, a toast's group and tag on Windows).
 - Live sessions: a fish login shell claims `live-sessions` as zsh does, with the shell integration's root merged into
