@@ -274,6 +274,11 @@ impl Mailbox {
         }
     }
 
+    /// Whether output waits for the worker, whatever comes before it.
+    pub(crate) fn has_output(&self) -> bool {
+        self.lock().output.iter().any(|item| matches!(item, Item::Output(_)))
+    }
+
     /// The worker sleeps in [`Mailbox::next`] and only new output can end the sleep: it completed each batch it took
     /// (fed, counted and woken for), no output is queued, and no hold deadline, animation deadline, end of output or
     /// shutdown is pending. Each of these makes the worker return and wake the frontend again. The worker sets the
