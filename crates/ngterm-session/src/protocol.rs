@@ -26,7 +26,8 @@
 //! - [`FrameKind::Message`]: the payload is postcard of the connection role's message type ([`ApiCall`] and
 //!   [`ApiReply`], [`AttachClientMessage`] and [`AttachServerMessage`]), at most [`MAX_FRAME_SIZE`] bytes. Those types
 //!   belong to one [`PROTOCOL_VERSION`] and change with it, so a message frame is read only when its protocol is the
-//!   one the connection negotiated.
+//!   one the connection negotiated. The exception is a message added at the end of its type and sent only to a server
+//!   with its capability ([`CAPABILITY_RESIZE_WITH_METADATA`]), which keeps the version.
 //! - [`FrameKind::MessagePart`]: the first bytes of a message whose postcard is longer than one frame. A message of
 //!   `n` bytes, `MAX_FRAME_SIZE < n <= MAX_MESSAGE_SIZE` ([`MAX_MESSAGE_SIZE`]), is sent as parts of exactly
 //!   [`MAX_FRAME_SIZE`] bytes each, then one [`FrameKind::Message`] frame with the remaining 1 to [`MAX_FRAME_SIZE`]
@@ -68,9 +69,10 @@ use serde::{Deserialize, Serialize};
 /// The first four bytes of every frame.
 pub const MAGIC: [u8; 4] = *b"AGLS";
 
-/// The protocol of this build's message frames. Bumped whenever a message type's postcard layout changes (2: the reply
-/// owner's [`AttachServerMessage::ReplyOwner`], its Kitty graphics answers by [`AttachServerMessage::KittyBarrier`] and
-/// [`AttachClientMessage::KittyComplete`], the colour scheme in [`ReplyMetadata`], the list-only clipboard read;
+/// The protocol of this build's message frames. Bumped whenever a message type's postcard layout changes, except by a
+/// message behind a capability (module docs; 2: the reply owner's [`AttachServerMessage::ReplyOwner`], its Kitty
+/// graphics answers by [`AttachServerMessage::KittyBarrier`] and [`AttachClientMessage::KittyComplete`], the colour
+/// scheme in [`ReplyMetadata`], the list-only clipboard read;
 /// 3: [`AttachClientMessage::ConfigReload`] reports even unchanged colour schemes after a config reload;
 /// 4: binary MIME clipboard requests, native-write completions, and authoritative clipboard pastes;
 /// 5: lazy attach paste bridges and opaque native-terminal password aliases;
