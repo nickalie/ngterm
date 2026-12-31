@@ -118,7 +118,7 @@ internal class PageAccess(
             if (main) refusals -= address
             return if (main && read.mimeType.startsWith(PDF)) pictures(address, read) else file(read)
         } catch (error: PageException.Refused) {
-            return if (main) unshown(address, error.reason) else failed()
+            return if (main) fileRefused(address, error.reason) else failed()
         }
     }
 
@@ -127,18 +127,17 @@ internal class PageAccess(
         address: String,
         read: PageFile,
     ): WebResourceResponse {
-        val document = pdf.open(read.bytes, addresses.origin) ?: return unshown(address, pdf.unreadable)
+        val document = pdf.open(read.bytes, addresses.origin) ?: return fileRefused(address, pdf.unreadable)
         return file(PageFile(HTML, document.toByteArray()))
     }
 
-    // the main frame gets an empty document in the place of a file that failed for [reason]. An answer that breaks as
-    // it is read breaks too late: the web view has the document by then, and loads an error page as one more after it
-    private fun unshown(
+    // the main frame keeps the document that it shows. An answer that breaks as it is read would take it away
+    private fun fileRefused(
         address: String,
         reason: String,
     ): WebResourceResponse {
         refusals[address] = reason
-        return answered(NOT_FOUND, "Not Found", "text/html", "<!doctype html>")
+        return refused()
     }
 
     private fun file(file: PageFile): WebResourceResponse {
@@ -159,7 +158,6 @@ internal class PageAccess(
         const val OK = 200
         const val NO_CONTENT = 204
         const val FORBIDDEN = 403
-        const val NOT_FOUND = 404
         val CHARSET = Regex("""charset="?([\w-]+)""", RegexOption.IGNORE_CASE)
 
         // a frame's document is what a browser asks for with this type first
@@ -170,19 +168,15 @@ internal class PageAccess(
         val WebResourceRequest.isAhead: Boolean
             get() = requestHeaders.keys.any { it.equals("Sec-Purpose", true) || it.equals("Purpose", true) }
 
-        fun answered(
-            status: Int,
-            words: String,
-            type: String = "text/plain",
-            body: String = "",
-        ) = WebResourceResponse(type, null, status, words, emptyMap(), ByteArrayInputStream(body.toByteArray()))
+        fun answered(status: Int) =
+            WebResourceResponse("text/plain", null, status, "Refused", emptyMap(), ByteArrayInputStream(byteArrayOf()))
 
         // an answer with nothing in it leaves a frame as it is, and shows no error page
-        fun refused() = answered(NO_CONTENT, "Refused")
+        fun refused() = answered(NO_CONTENT)
 
         // the web view follows a redirect of such a request and asks neither the app nor the page's policy, so none
         // goes out. An answer that is no success is not kept: the navigation itself, when it comes, asks again
-        fun refusedAhead() = answered(FORBIDDEN, "Refused")
+        fun refusedAhead() = answered(FORBIDDEN)
 
         // the web view fails a load whose answer it cannot read, as it does with one that the network broke
         fun failed() = WebResourceResponse("text/plain", null, Broken)

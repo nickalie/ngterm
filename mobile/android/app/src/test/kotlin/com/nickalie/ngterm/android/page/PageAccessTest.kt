@@ -78,9 +78,9 @@ class PageAccessTest {
     }
 
     @Test
-    fun aFileThatTheMachineRefusesLeavesAnEmptyDocumentAndItsWords() {
+    fun aFileThatTheMachineRefusesTakesNothingsPlaceAndLeavesItsWords() {
         val access = access()
-        assertEquals(404, access.answer(FakeRequest("$own/gone", main = true))?.statusCode)
+        assertEquals(NO_CONTENT, access.answer(FakeRequest("$own/gone", main = true))?.statusCode)
         assertEquals(NO_SUCH_FILE, access.refusal("$own/gone#part"))
         assertNull(access.refusal("$own/gone"))
         // a file that is back has no refusal of before

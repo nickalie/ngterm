@@ -56,7 +56,6 @@ internal class PageClient(
         favicon: Bitmap?,
     ) {
         loads.arrived(url)
-        access.refusal(url)?.let(loads::failed)
     }
 
     override fun doUpdateVisitedHistory(
@@ -72,6 +71,7 @@ internal class PageClient(
         view: WebView,
         url: String,
     ) {
+        access.refusal(url)?.let { loads.refused(url, it) }
         onShown()
         loads.finished(url)
     }
