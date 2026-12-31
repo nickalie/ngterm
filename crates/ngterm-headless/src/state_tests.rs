@@ -1097,79 +1097,150 @@ fn a_debounced_font_change_also_saves_the_latest_terminal_directory() {
     main_loop.drain(&mut state);
 }
 
+/// A pane that runs `sleep 600` in its directory, and the windows of its app on disk.
+#[cfg(unix)]
+struct Sleeping {
+    state: HeadlessState,
+    main_loop: Arc<Loop>,
+    program: std::process::Child,
+    terminal: ngterm_host::fakes::FakeSurfaceProbe,
+    file: std::path::PathBuf,
+    dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Drop for Sleeping {
+    fn drop(&mut self) {
+        let _ = self.program.kill();
+        let _ = self.program.wait();
+    }
+}
+
+#[cfg(unix)]
+impl Sleeping {
+    fn new() -> Self {
+        use std::os::unix::process::CommandExt as _;
+
+        let (mut state, main_loop, _) = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let env = ngterm_core::paths::MapEnv::new()
+            .with("HOME", dir.path())
+            .with("NGTERM_STATE_DIR", dir.path());
+        state.core = Core::new(
+            CoreConfig {
+                app: crate::identity(),
+                capabilities: Vec::new(),
+            },
+            crate::load_state(&env),
+        );
+        state.core.force_restore_mode(ngterm_core::persist::RestoreMode::Live);
+        let program = std::process::Command::new("sleep")
+            .arg("600")
+            .current_dir(dir.path())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let window = state.core.library().active_window_id().unwrap();
+        let name = format!("{}.json", ngterm_core::pane_env::uuid_string(window));
+        let surface = ngterm_host::fakes::FakeSurface::new("pane");
+        let sleeping = Self {
+            terminal: surface.probe(),
+            file: dir.path().join("windows").join(name),
+            state,
+            main_loop,
+            program,
+            dir,
+        };
+        sleeping.shown(window, surface)
+    }
+
+    fn shown(mut self, window: Uuid, surface: ngterm_host::fakes::FakeSurface) -> Self {
+        let pid = i32::try_from(self.program.id()).unwrap();
+        let table = ngterm_app::process_table::ProcTable::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        // a spawn returns before the kernel shows the argv of the new program
+        while ngterm_host::ProcessTable::argv(&table, pid).is_none_or(|argv| argv != ["sleep", "600"]) {
+            assert!(Instant::now() < deadline, "`sleep` never ran");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let store = self.state.core.library_mut().store_mut(window).unwrap();
+        let id = store.sessions().next().unwrap().id();
+        let session = store.session_mut(id).unwrap();
+        self.terminal.set_realized(true);
+        self.terminal.set_foreground_pid(Some(self.program.id()));
+        session.set_current_cwd(self.dir.path().to_str().unwrap());
+        let _ = session.surface.replace(Box::new(surface));
+        self
+    }
+
+    fn saved(&self) -> Option<Value> {
+        let window: Value = serde_json::from_slice(&std::fs::read(&self.file).ok()?).ok()?;
+        let command = &window["workspaces"][0]["sessions"][0]["foregroundCommand"];
+        (!command.is_null()).then(|| command.clone())
+    }
+
+    /// Runs what the pass that started posts, until the file has the program.
+    fn records(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut tasks = 0;
+        while self.saved().is_none() && Instant::now() < deadline {
+            let batch = std::mem::take(&mut *self.main_loop.tasks.lock().unwrap());
+            // the first one is the next pass, and the second one has what this pass read
+            for task in batch {
+                tasks += 1;
+                if tasks > 1 {
+                    task(&mut self.state);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(self.saved(), Some(json!(["sleep", "600"])));
+    }
+}
+
 /// What a power loss leaves: each pass arms the next, and the file has the program that a pane runs.
 #[cfg(unix)]
 #[test]
 fn the_running_commands_autosave_writes_a_panes_program_and_arms_the_next_pass() {
-    use std::os::unix::process::CommandExt as _;
+    let mut pane = Sleeping::new();
+    pane.state.arm_foreground_autosave(Duration::from_mins(5));
+    pane.main_loop.drain(&mut pane.state);
+    pane.records();
 
-    let (mut state, main_loop, _) = fixture();
-    let dir = tempfile::tempdir().unwrap();
-    let env = ngterm_core::paths::MapEnv::new()
-        .with("HOME", dir.path())
-        .with("NGTERM_STATE_DIR", dir.path());
-    state.core = Core::new(
-        CoreConfig {
-            app: crate::identity(),
-            capabilities: Vec::new(),
-        },
-        crate::load_state(&env),
+    pane.state.phase = Phase::Quitting;
+    pane.state.save_running_commands(Duration::from_mins(5));
+    assert!(
+        pane.main_loop.tasks.lock().unwrap().is_empty(),
+        "a quit ends the passes"
     );
-    state.core.force_restore_mode(ngterm_core::persist::RestoreMode::Live);
-    let mut program = std::process::Command::new("sleep")
-        .arg("600")
-        .current_dir(dir.path())
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    let pid = i32::try_from(program.id()).unwrap();
+}
+
+/// The app reads the end of the line before the program 100 ms after the pass found the program, and the quit gets no
+/// answer from the pane.
+#[cfg(unix)]
+#[test]
+fn an_end_that_comes_soon_after_the_autosave_does_not_drop_a_program_that_runs() {
+    use ngterm_host::{CommandEnd, CommandLine};
+
+    let mut before = CommandLine::default();
+    before.start(Instant::now(), false);
+    let mut pane = Sleeping::new();
+    let copied = before.clone();
+    pane.terminal.set_command_line(move || copied.clone());
+    pane.state.save_running_commands(Duration::from_mins(5));
+    std::thread::sleep(Duration::from_millis(100));
+    before.finish(CommandEnd {
+        at: Instant::now(),
+        code: Some(0),
+    });
+    pane.records();
+
     let table = ngterm_app::process_table::ProcTable::new();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    // a spawn returns before the kernel shows the argv of the new program
-    while ngterm_host::ProcessTable::argv(&table, pid).is_none_or(|argv| argv != ["sleep", "600"]) {
-        assert!(Instant::now() < deadline, "`sleep` never ran");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    let window = state.core.library().active_window_id().unwrap();
-    let store = state.core.library_mut().store_mut(window).unwrap();
-    let id = store.sessions().next().unwrap().id();
-    let session = store.session_mut(id).unwrap();
-    let surface = ngterm_host::fakes::FakeSurface::new("pane");
-    surface.probe().set_realized(true);
-    surface.probe().set_foreground_pid(Some(program.id()));
-    session.set_current_cwd(dir.path().to_str().unwrap());
-    let _ = session.surface.replace(Box::new(surface));
-    let file = dir
-        .path()
-        .join("windows")
-        .join(format!("{}.json", ngterm_core::pane_env::uuid_string(window)));
-    let saved = || {
-        let window: Value = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
-        let command = &window["workspaces"][0]["sessions"][0]["foregroundCommand"];
-        (!command.is_null()).then(|| command.clone())
-    };
-
-    state.arm_foreground_autosave(Duration::from_mins(5));
-    main_loop.drain(&mut state);
-    let mut tasks = 0;
-    while saved().is_none() && Instant::now() < deadline {
-        let batch = std::mem::take(&mut *main_loop.tasks.lock().unwrap());
-        // the first one is the next pass, and the second one has what this pass read
-        for task in batch {
-            tasks += 1;
-            if tasks > 1 {
-                task(&mut state);
-            }
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    program.kill().unwrap();
-    program.wait().unwrap();
-    assert_eq!(saved(), Some(json!(["sleep", "600"])));
-
-    state.phase = Phase::Quitting;
-    state.save_running_commands(Duration::from_mins(5));
-    assert!(main_loop.tasks.lock().unwrap().is_empty(), "a quit ends the passes");
+    pane.state.core.set_process_table(Box::new(table), None);
+    std::thread::sleep(ngterm_core::model::SHUTDOWN_LIMIT);
+    pane.terminal.set_foreground_pid(None);
+    pane.state.save_on_quit();
+    assert_eq!(pane.saved(), Some(json!(["sleep", "600"])));
 }
 
 /// An ask opened with `--timeout` ends cancelled once the loop runs its expiry past the deadline.
