@@ -300,27 +300,28 @@ impl Actions<'_> {
 
     /// `copy_to_clipboard`: Ghostty's `copySelectionToClipboards`, performed whenever there is a selection: plain and
     /// VT text as text, `html` as `text/html` alone, `mixed` as both (`copy_html` offers it per OS), its HTML without
-    /// the screen's own colors.
+    /// the screen's own colors. `clipboard-codepoint-map` applies to each of them.
     fn copy(&self, pane: &Pane, format: CopyFormat) -> bool {
-        let trim = self.shared.config().copy_trim;
+        let config = self.shared.config();
+        let copied = |format| pane.copy_selection(format, config.copy_trim, &config.copy_codepoints);
         let text_format = match format {
             CopyFormat::Plain | CopyFormat::Mixed => TextFormat::Plain,
             CopyFormat::Vt => TextFormat::Vt,
             CopyFormat::Html => TextFormat::Html,
         };
-        let Some(text) = pane.format(FormatRegion::Selection, text_format, trim) else {
+        let Some(text) = copied(text_format) else {
             return false;
         };
         let effect = match format {
             CopyFormat::Html => Effect::CopyHtml { text: None, html: text },
-            CopyFormat::Mixed => match pane.format(FormatRegion::Selection, TextFormat::MixedHtml, trim) {
+            CopyFormat::Mixed => match copied(TextFormat::MixedHtml) {
                 Some(html) => Effect::CopyHtml { text: Some(text), html },
                 None => Effect::Copy(text, ClipboardLocation::Standard),
             },
             CopyFormat::Plain | CopyFormat::Vt => Effect::Copy(text, ClipboardLocation::Standard),
         };
         self.queue(effect);
-        if self.shared.config().clear_selection_on_copy
+        if config.clear_selection_on_copy
             && let Err(err) = pane.clear_selection()
         {
             tracing::warn!(target: "ngterm::surface", %err, "clearing the selection after a copy failed");
@@ -328,7 +329,8 @@ impl Actions<'_> {
         true
     }
 
-    /// `write_screen_file`, `write_scrollback_file`, `write_selection_file`: Ghostty's `writeScreenFile`.
+    /// `write_screen_file`, `write_scrollback_file`, `write_selection_file`: Ghostty's `writeScreenFile`, which
+    /// applies no `clipboard-codepoint-map`.
     fn screen_file(&self, pane: &Pane, action: &Action) -> Option<bool> {
         let (region, write) = match action {
             Action::WriteScreenFile(write) => (FormatRegion::Screen, write),

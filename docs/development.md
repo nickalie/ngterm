@@ -1730,6 +1730,16 @@ ngterm's built-in defaults set `primary` there, for the same behavior on every O
 primary selection (`p`) goes to the system clipboard on macOS, as upstream's, and to the selection clipboard on Linux
 and Windows.
 
+A copy is Ghostty's (`copySelectionToClipboards`; `crates/ngterm-ghostty-vt/src/copy.rs`):
+
+- VT text and HTML have the colors of the terminal at the time of the copy. Each palette color is RGB. VT text starts
+  with OSC 10 and OSC 11, and HTML has the same two colors as its style, but not in a `mixed` copy.
+- `clipboard-codepoint-map` applies to each format of `copy_to_clipboard`, to `right-click-action` and to
+  `copy-on-select`. The last entry for a codepoint counts, and an empty value removes all entries.
+- The files of `write_screen_file`, `write_scrollback_file` and `write_selection_file` have the same colors, but the map
+  does not apply to them. It also does not apply to the control API (`session.text`, `session.copy`), the search, the
+  selection that a custom command gets, a copied URL, or a clipboard write of a program.
+
 A program using the Kitty clipboard protocol (OSC 5522) reaches the same clipboards per MIME type: text, HTML, images
 and any other type it writes land as themselves (the Wayland/X11 offer, `NSPasteboard` types, Win32 clipboard formats),
 and its reads get each requested type the clipboard holds. X11 rejects writes whose representations exceed its
