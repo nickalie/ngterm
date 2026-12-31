@@ -862,6 +862,15 @@ and how this build does it where the OS matters:
   blocks it. For a session on another machine, the name stays in the address and the ssh forward uses `localhost` at both
   ends. An origin hands such a page only to a viewer whose hello lists `page.tunnel.names`. `--chromeless` still takes
   only 127.0.0.1, ::1 and localhost.
+- What a web page can reach: the navigation policy decides where a page and its frames go. It does not decide where the
+  page's images, scripts and other parts come from. Cookies are not bound to a port. Thus a page of a forwarded server
+  can send them to another port of the same host name through an image, and this is so on each engine. A forwarded page
+  keeps its cookies in a store of its own, which no other page reads.
+- Loads ahead of a navigation: a redirect of a prefetch or a prerender must not take the cookies of a page past the
+  navigation policy. WPE WebKit and WKWebView load ahead only from the origin of the page, and only through HTTPS. They
+  do not follow a redirect to another origin. WebView2 does follow it, so nothing loads ahead on Windows. ngterm refuses
+  each request with a `Sec-Purpose` or `Purpose` header. It sets "Preload pages" to off in each profile, which stops
+  speculation rules, and a browser switch stops `<link rel=prerender>`. A click on such a link opens it as before.
 - A page that failed to load (v0.46.1) keeps the keyboard. The app's chords operate, Esc or Ctrl+. (⌘. on macOS) closes a
   viewer page, and the document under the failure gets no key.
 - `ngtermctl update check` (v0.43) asks the updater to check now ([Downloads and releases](#downloads-and-releases)).
