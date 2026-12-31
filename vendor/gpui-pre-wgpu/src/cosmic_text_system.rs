@@ -69,7 +69,7 @@ struct LoadedFont {
     font: Arc<CosmicTextFont>,
     features: CosmicFontFeatures,
     is_known_emoji_font: bool,
-    /// resolved at load time so `layout_line` shares one chain across faces.
+    /// resolved at load time, one chain for each face: a family without letters gives its face nearest to this one.
     /// `Arc` keeps clone cheap on the per-run hot path.
     user_fallback_chain: Arc<[(FontId, SharedString)]>,
     /// The number of the first fonts of the chain that come before this font.

@@ -6,8 +6,9 @@
 //! none of its families is installed or has letters, and `Symbols Nerd Font Mono`, every family's symbol fallback (Nerd
 //! Font icons, the lock cursor). The first configured family that has letters draws the text and gives the cell; the
 //! other ones are fallbacks in their order; GPUI's text system falls back further on its own. On Linux, an installed
-//! family before the one of the text comes first for a character that it has, but not for ASCII, and not if it is a color
-//! font that GPUI cannot paint. On macOS and Windows, the font of the text comes first for each character that it has.
+//! family before the one of the text comes first for a character that its face nearest to the text style has, but not
+//! for ASCII, and not if it is a color font that GPUI cannot paint. On macOS and Windows, the font of the text comes
+//! first for each character that it has.
 //! Ghostty measures the cell from the first family in each case (`updateMetrics` in `src/font/Collection.zig`).
 //!
 //! Ghostty embeds the variable `JetBrains Mono` faces and sets the bold weight as a variation; GPUI loads every face at
