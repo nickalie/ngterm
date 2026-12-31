@@ -240,3 +240,52 @@ fn copy_clears_selection_only_when_configured(cx: &mut TestAppContext) {
     assert_eq!(f.selection(), None);
     assert!(!f.perform("copy_to_clipboard"));
 }
+
+const HTML_COLORS: &str = "palette = 1=#abcdef\nbackground = #123456\nforeground = #fedcba\n";
+const HTML_SCREEN: &str = "background-color: #123456;color: #fedcba;\">";
+const HTML_RED: &str = "color: rgb(171, 205, 239);\">";
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn an_html_copy_has_the_screen_colors_only_without_plain_text(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, "printf '\\033[31mready'; exec cat", HTML_COLORS);
+    f.pane()
+        .select(GridPoint::viewport(0, 0), GridPoint::viewport(4, 0), false)
+        .unwrap();
+    for (action, plain, screen) in [
+        ("copy_to_clipboard:html", None, true),
+        ("copy_to_clipboard:mixed", Some("ready"), false),
+    ] {
+        assert!(f.perform(action), "{action}");
+        // GPUI's test clipboard keeps no HTML beside a text, so the queued copy is read
+        let queued = f.shared().effects.take();
+        let [Effect::CopyHtml { text, html }] = queued.as_slice() else {
+            panic!("{action}: {queued:?}");
+        };
+        assert_eq!(text.as_deref(), plain, "{action}");
+        assert!(html.contains(&format!("{HTML_RED}ready")), "{action}: {html}");
+        assert_eq!(html.contains(HTML_SCREEN), screen, "{action}: {html}");
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn html_screen_files_have_their_colors(cx: &mut TestAppContext) {
+    let f = Fixture::new(
+        cx,
+        "printf '\\033[31m'; seq 1 80; printf 'ready'; exec cat",
+        HTML_COLORS,
+    );
+    f.pane().select_all().unwrap();
+    for action in ["write_screen_file", "write_scrollback_file", "write_selection_file"] {
+        assert!(f.perform(&format!("{action}:copy,html")), "{action}");
+        run_queued(&f.terminal, f.cx);
+        let path = f.cx.read_from_clipboard().and_then(|item| item.text()).unwrap();
+        let html = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_dir_all(std::path::Path::new(&path).parent().unwrap()).unwrap();
+        assert!(
+            html.contains(&format!("{HTML_SCREEN}<div style=\"display: inline;{HTML_RED}1</div>")),
+            "{action}: {html}"
+        );
+    }
+}

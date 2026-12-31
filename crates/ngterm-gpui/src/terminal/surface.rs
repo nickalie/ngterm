@@ -299,7 +299,8 @@ impl Actions<'_> {
     }
 
     /// `copy_to_clipboard`: Ghostty's `copySelectionToClipboards`, performed whenever there is a selection: plain and
-    /// VT text as text, `html` as `text/html` alone, `mixed` as both (`copy_html` offers it per OS).
+    /// VT text as text, `html` as `text/html` alone, `mixed` as both (`copy_html` offers it per OS), its HTML without
+    /// the screen's own colors.
     fn copy(&self, pane: &Pane, format: CopyFormat) -> bool {
         let trim = self.shared.config().copy_trim;
         let text_format = match format {
@@ -312,7 +313,7 @@ impl Actions<'_> {
         };
         let effect = match format {
             CopyFormat::Html => Effect::CopyHtml { text: None, html: text },
-            CopyFormat::Mixed => match pane.format(FormatRegion::Selection, TextFormat::Html, trim) {
+            CopyFormat::Mixed => match pane.format(FormatRegion::Selection, TextFormat::MixedHtml, trim) {
                 Some(html) => Effect::CopyHtml { text: Some(text), html },
                 None => Effect::Copy(text, ClipboardLocation::Standard),
             },
