@@ -13,6 +13,10 @@ class TerminalScreen {
     var selection: List<SelectedSpan> = emptyList()
         private set
 
+    /** The images as the latest frame that brought them listed them. */
+    var images: ScreenImages = ScreenImages.None
+        private set
+
     private var rows: Array<TerminalRow?> = emptyArray()
 
     /** The seq to ask the next frame since: the latest frame's, or 0 before the first. */
@@ -41,6 +45,7 @@ class TerminalScreen {
         }
         header = next
         selection = update.selection
+        images = update.images ?: if (next.full) ScreenImages.None else images
     }
 
     /** Whether the cell at [column] of row [index] is part of a hyperlink (OSC 8). */

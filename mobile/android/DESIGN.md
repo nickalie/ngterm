@@ -508,11 +508,21 @@ terminal's ground, which is the chrome's ground in Copper and Drafting, so the t
   blink (Motion). On a wide character it covers both columns.
 - **Selection:** a tonal fill in the palette's selection color under the text, which keeps its own colors (not
   Ghostty's inverse: an inverted block of copper text on a phone reads as an error).
+- **Images** that a program prints (Kitty graphics) are part of the screen, so they get no frame, no rounded corner, no
+  shadow and no fade: they sit on their cells as Ghostty draws them, below the cell grounds, below the text or above
+  it, and the selection's fill goes under those below the text. They scale with the cell (a pinch, a rotation, a
+  smaller split, a pane that another device leads), scroll with their row and are cut at the pane's edge. A cell with a
+  ground of its own covers an image below the grounds, also when that ground is the terminal's. Until the pixels are
+  here the place shows the ground, never a spinner or a placeholder: the text comes first, and most images follow in
+  the next frame. New pixels of an image take the place of the old ones with no blank between, so an animation does
+  not blink; it runs only while its pane is on the screen. An image that is too large for the pane's memory is not
+  drawn, and the text goes on without it.
 - **Before the first frame** and while the pane has no terminal (hidden, between attaches) the view keeps what it
   last drew, on the ground; the covers for those states are the session view's (`Cover`).
 - **TalkBack:** the view is announced as "Terminal". The session view asks the pane on screen to be read
   (`readAloud`): its text is then the screen's rows, refreshed at most once a second while it changes, never a live
-  region (a busy program would talk over everything).
+  region (a busy program would talk over everything). While the screen shows images the view's state says how many
+  ("2 images on the screen"): the protocol carries no words for an image, so there is nothing more to say of one.
 
 ### Touch, mouse and selection (`ui/terminal/TerminalGestures.kt`, `TerminalMouse.kt`, `SelectionHandles.kt`)
 

@@ -1,5 +1,6 @@
 package com.nickalie.ngterm.android.ui.terminal
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import androidx.compose.ui.geometry.Size
@@ -20,11 +21,13 @@ class RunColors(
 
 /**
  * Draws a [TerminalScreen] onto a canvas, top left at the origin, as Ghostty's renderer draws a frame:
- * - the ground in the frame's default background, then each run's own background;
- * - the selection, in the palette's selection color, under the text, which keeps its colors;
+ * - the ground in the frame's default background, then the images below the backgrounds, then each run's own
+ *   background, also one in the ground's color, which covers those images;
+ * - the selection, in the palette's selection color, under the text, which keeps its colors, and under the images
+ *   below the text;
  * - the text, from each row's [GlyphCache] layout; bold and italic pick the face, faint halves the alpha, inverse
  *   swaps the colors, invisible draws nothing;
- * - the lines and the cursor ([TerminalDecorations]).
+ * - the lines and the cursor ([TerminalDecorations]), then the images above the text ([ImagePainter]).
  *
  * A run's default colors (`0`) are read from the header being drawn, never from an earlier one, so a change of the
  * defaults (OSC 10/11) recolors rows that were not sent again.
@@ -35,20 +38,24 @@ class TerminalPainter(
 ) {
     private val fill = Paint().apply { style = Paint.Style.FILL }
     private val decorations = TerminalDecorations(font)
+    private val images = ImagePainter(font)
 
-    /** Draws [screen] filling [size] pixels. */
+    /** Draws [screen] filling [size] pixels, its images from [bitmaps]. */
     fun draw(
         canvas: Canvas,
         screen: TerminalScreen,
         size: Size,
         look: TerminalLook,
+        bitmaps: (TerminalImage) -> Bitmap? = { null },
     ) {
         val header = screen.header ?: return
         fill.color = header.defaultBackground
         canvas.drawRect(0f, 0f, size.width, size.height, fill)
+        images.draw(canvas, screen.images, ImageLayer.BelowBackground, bitmaps)
         val rows = (0 until screen.rowCount).mapNotNull(screen::row)
         for (row in rows) backgrounds(canvas, row, header)
         selection(canvas, screen.selection, look.selectionColor)
+        images.draw(canvas, screen.images, ImageLayer.BelowText, bitmaps)
         for (row in rows) text(canvas, row, header)
         for (row in rows) {
             for (run in row.runs) {
@@ -56,6 +63,7 @@ class TerminalPainter(
             }
         }
         if (look.cursorOn) cursor(canvas, screen, header, look.focused)
+        images.draw(canvas, screen.images, ImageLayer.AboveText, bitmaps)
     }
 
     private fun backgrounds(
@@ -65,9 +73,8 @@ class TerminalPainter(
     ) {
         val top = font.top(row.index)
         for (run in row.runs) {
-            val color = colors(run, header).background
-            if (color == header.defaultBackground) continue
-            fill.color = color
+            if (run.background == 0 && !run.has(TerminalRun.ATTR_INVERSE)) continue
+            fill.color = colors(run, header).background
             canvas.drawRect(font.left(run.column), top, font.left(run.column + run.span), top + font.cellHeight, fill)
         }
     }

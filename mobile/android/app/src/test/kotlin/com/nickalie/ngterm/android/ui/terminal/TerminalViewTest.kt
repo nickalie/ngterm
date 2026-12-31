@@ -1,5 +1,6 @@
 package com.nickalie.ngterm.android.ui.terminal
 
+import android.content.ComponentCallbacks2
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
@@ -10,7 +11,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.DpSize
@@ -22,7 +27,9 @@ import com.nickalie.ngterm.android.ui.theme.DraftingTerminal
 import com.nickalie.ngterm.android.ui.theme.TerminalPalette
 import com.nickalie.ngterm.android.ui.theme.hostPalette
 import com.nickalie.ngterm.core.fake.FakeCursor
+import com.nickalie.ngterm.core.fake.FakeImage
 import com.nickalie.ngterm.core.fake.FakePane
+import com.nickalie.ngterm.core.fake.FakePlacement
 import com.nickalie.ngterm.core.fake.RowBufferWriter
 import com.nickalie.ngterm.core.ffi.PaneColorScheme
 import com.nickalie.ngterm.core.ffi.PaneInputException
@@ -32,6 +39,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.coroutines.EmptyCoroutineContext
@@ -50,6 +58,7 @@ class TerminalViewTest {
     private lateinit var state: TerminalState
     private var size by mutableStateOf(PORTRAIT)
     private var palette by mutableStateOf(CopperTerminal)
+    private var shown by mutableStateOf(true)
 
     private fun show(pane: FakePane) {
         compose.setContent {
@@ -60,7 +69,7 @@ class TerminalViewTest {
                 onDispose { pane.onWake = null }
             }
             Box(Modifier.fillMaxSize()) {
-                TerminalView(state, Modifier.requiredSize(size), palette = palette)
+                if (shown) TerminalView(state, Modifier.requiredSize(size), palette = palette)
             }
         }
         compose.waitForIdle()
@@ -178,6 +187,83 @@ class TerminalViewTest {
         compose.waitUntil(STALE_WAIT_MS) { state.screen.text(0) == "new" }
     }
 
+    /** A pane whose [image] fills the first four columns and rows, red in its first generation and then blue. */
+    private class ImagePane {
+        val pane = FakePane()
+        var image: FakeImage? = FakeImage(1, 1, 1, 1)
+        private var seq = 0L
+
+        init {
+            pane.images = { _, generation -> solidImage(1, 1, if (generation == 1uL) RED else BLUE) }
+            pane.frames = { since ->
+                val writer = RowBufferWriter(10, 4, seq = ++seq, full = since == 0uL, cursor = null)
+                val held = listOfNotNull(image)
+                writer.images(10 to 20, held, held.map { FakePlacement(it, 1, 0, 0, 40 to 80) }).bytes()
+            }
+        }
+    }
+
+    private fun corner(): Int {
+        val picture = compose.onNodeWithContentDescription("Terminal").captureToImage().asAndroidBitmap()
+        return picture.getPixel(2, 2)
+    }
+
+    private fun refresh() {
+        state.dirty()
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun anImageIsDrawnOnceItsPixelsAreHereAndSaidToTalkBack() {
+        val images = ImagePane()
+        show(images.pane)
+        assertEquals(RED, corner())
+        assertEquals(listOf(1u to 1uL), images.pane.imagesAsked)
+        val terminal = compose.onNodeWithContentDescription("Terminal")
+        terminal.assert(hasStateDescription("1 image on the screen"))
+        refresh()
+        assertEquals("asked for once", 1, images.pane.imagesAsked.size)
+
+        images.image = FakeImage(1, 2, 1, 1)
+        refresh()
+        assertEquals(BLUE, corner())
+        images.image = null
+        refresh()
+        assertTrue(corner() != BLUE)
+        assertEquals(0L, state.images.bytes)
+        terminal.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+    }
+
+    @Test
+    fun aHiddenPaneHoldsNoPixelsAndLoadsThemAgainWhenItShows() {
+        val images = ImagePane()
+        show(images.pane)
+        assertTrue(state.images.bytes > 0)
+        shown = false
+        compose.waitForIdle()
+        assertEquals(0L, state.images.bytes)
+        shown = true
+        compose.waitForIdle()
+        assertEquals(RED, corner())
+        assertEquals(2, images.pane.imagesAsked.size)
+    }
+
+    @Test
+    fun androidGetsTheMemoryOfTheImagesBackWhileTheAppIsNotInView() {
+        val images = ImagePane()
+        show(images.pane)
+        val app = RuntimeEnvironment.getApplication()
+        compose.runOnUiThread { app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN - 1) }
+        compose.waitForIdle()
+        assertEquals("in view they stay", 1, images.pane.imagesAsked.size)
+        compose.runOnUiThread {
+            app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            assertEquals(0L, state.images.bytes)
+        }
+        compose.waitForIdle()
+        assertEquals("the next frame has them", RED, corner())
+    }
+
     private fun look(
         now: TerminalPalette,
         dark: Boolean,
@@ -252,6 +338,8 @@ class TerminalViewTest {
     }
 
     private companion object {
+        const val RED = 0xFFFF0000.toInt()
+        const val BLUE = 0xFF0000FF.toInt()
         const val PROGRAM_TEXT = 0xFFEEEEEE.toInt()
         const val PROGRAM_GROUND = 0xFF102030.toInt()
         const val PROGRAM_CURSOR = 0xFFFF00FF.toInt()
