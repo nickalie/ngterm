@@ -39,6 +39,14 @@ internal class PageAccess(
 
     @Volatile private var document = Document(0, "")
 
+    /** The address of the core's own load, as the web view names it. */
+    @Volatile var opened: String? = null
+
+    /** Whether the page is a PDF file: the core gives each load of it an address of its own, which answers once. */
+    @Volatile
+    var isPdf = false
+        private set
+
     private class Document(
         val number: Int,
         val html: String,
@@ -127,6 +135,7 @@ internal class PageAccess(
         address: String,
         read: PageFile,
     ): WebResourceResponse {
+        if (address == opened) isPdf = true
         val document = pdf.open(read.bytes, addresses.origin) ?: return fileRefused(address, pdf.unreadable)
         return file(PageFile(HTML, document.toByteArray()))
     }

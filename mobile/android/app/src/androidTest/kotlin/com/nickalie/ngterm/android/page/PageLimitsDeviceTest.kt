@@ -557,11 +557,11 @@ class PageLimitsDeviceTest {
     @Test
     fun aPdfFileShowsItsPages() {
         val address = "ngterm-page://pdf/a.pdf"
-        device.core.pages.files[address] = PageFile("application/pdf", pdf(200, 300, 300))
+        device.core.pages.files[address] = PageFile("application/pdf", pdf(200, *IntArray(20) { 300 }))
         val page = device.page("pdf", fakePageSetup(contentRules = noNetwork))
         page.shows(PageCommand.Load(address))
-        page.awaitTrue("document.images.length === 2 && document.images[0].naturalWidth === 1600")
-        assertEquals("\"Page 1 of 2\"", page.ask("document.images[0].alt"))
+        page.awaitTrue("document.images.length === 20 && document.images[0].naturalWidth === 1600")
+        assertEquals("\"Page 1 of 20\"", page.ask("document.images[0].alt"))
         assertEquals(
             address,
             page
@@ -578,7 +578,10 @@ class PageLimitsDeviceTest {
         // and the page that shows stays
         Thread.sleep(MARGIN_MS)
         assertFalse(page.broken)
-        assertEquals("2", page.ask("document.images.length"))
+        assertEquals("a page far down is not drawn yet", "0", page.ask("document.images[19].naturalWidth"))
+        page.ask("[...document.images].forEach((image) => { image.loading = 'eager'; }); 0")
+        page.awaitTrue("[...document.images].every((image) => image.naturalWidth === 1600)")
+        device.onMain { assertFalse("the core gives the file again", page.browser.retry()) }
     }
 
     @Test
