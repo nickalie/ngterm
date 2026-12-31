@@ -135,6 +135,7 @@ internal class WebPageBrowser(
             held += command
         } else {
             val to = address(now.access)
+            now.access.opened = to
             loads.begin(to)
             now.web.loadUrl(to)
         }
@@ -292,10 +293,10 @@ internal class WebPageBrowser(
     }
 
     override fun retry(): Boolean {
-        val web = shown?.web
+        val web = shown?.takeUnless { it.access.isPdf }?.web
         val refused = loads.refused
         val steps = if (refused?.inHistory == true) web?.stepsTo(refused.address) else null
-        // no step is the page itself, which the core loads again
+        // a PDF page, or the document that shows (no step), is the core's to load again
         if (web == null || refused == null || steps == 0) return false
         if (steps == null) {
             loads.begin(refused.address)

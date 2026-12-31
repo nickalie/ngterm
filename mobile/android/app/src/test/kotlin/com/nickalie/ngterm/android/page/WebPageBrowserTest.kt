@@ -74,28 +74,42 @@ class WebPageBrowserTest {
     private val broken = mutableListOf<Boolean>()
     private var closes = 0
     private var downloads = 0
-    private val host =
-        object : PageHost {
-            override fun offer(address: String) {
-                offers += address
-            }
-
-            override fun close() {
-                closes += 1
-            }
-
-            override fun broken(broken: Boolean) {
-                this@WebPageBrowserTest.broken += broken
-            }
-
-            override fun downloadRefused() {
-                downloads += 1
-            }
-        }
     private val file = "ngterm-page://page-1/index.html"
     private val own = "https://page-1.page.ngterm.invalid"
 
     private val marker by lazy { File(dir.root, "pages") }
+
+    private inner class Host : PageHost {
+        override fun offer(address: String) {
+            offers += address
+        }
+
+        override fun close() {
+            closes += 1
+        }
+
+        override fun broken(broken: Boolean) {
+            this@WebPageBrowserTest.broken += broken
+        }
+
+        override fun downloadRefused() {
+            downloads += 1
+        }
+    }
+
+    private class Camera : PermissionRequest() {
+        var denied = 0
+
+        override fun getOrigin(): Uri = Uri.EMPTY
+
+        override fun getResources() = arrayOf(RESOURCE_VIDEO_CAPTURE)
+
+        override fun grant(resources: Array<String>) = error("granted")
+
+        override fun deny() {
+            denied += 1
+        }
+    }
 
     private object NoProfiles : PageStores.Profiles {
         override fun names() = emptyList<String>()
@@ -187,7 +201,7 @@ class WebPageBrowserTest {
     private fun browser(setup: PageSetup = fakePageSetup()): WebPageBrowser {
         val tools = PageTools(app, engine, PageStores(marker, NoProfiles), { NoPdf })
         core.emit(MobileEvent.PageOpened(fakePage(), setup))
-        return WebPageBrowser(fakePage(), setup, core, CoroutineScope(Dispatchers.Unconfined), tools, host)
+        return WebPageBrowser(fakePage(), setup, core, CoroutineScope(Dispatchers.Unconfined), tools, Host())
     }
 
     private fun WebPageBrowser.frame() = attach(app) as FrameLayout
@@ -385,6 +399,30 @@ class WebPageBrowserTest {
         assertEquals("a new step would drop those ahead", loaded, shadow.lastLoadedUrl)
         shows(web, "$own/a.html")
         refuses(web, "$own/a.html")
+        assertFalse(browser.retry())
+    }
+
+    @Test
+    fun aRetryAsksForAnyRefusedFileButTheOneOfAPdfPageWhoseAddressAnswersOnce() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        shows(web, "$own/index.html")
+        for (name in listOf("b.pdf", "pdf/2")) {
+            core.pages.files["ngterm-page://page-1/$name"] = PageFile("application/pdf", byteArrayOf())
+        }
+        client(web).shouldOverrideUrlLoading(web, FakeRequest("$own/b.pdf", main = true, gesture = true))
+        refuses(web, "$own/b.pdf")
+        assertTrue(browser.retry())
+        assertEquals("$own/b.pdf", shadowOf(web).lastLoadedUrl)
+        // the machine asks for the page's own file
+        browser.perform(PageCommand.Load(file))
+        refuses(web, "$own/index.html")
+        assertTrue(browser.retry())
+        browser.perform(PageCommand.Load("ngterm-page://page-1/pdf/2"))
+        refuses(web, "$own/pdf/2")
+        val failed = PageReport.Failed("this device cannot read the PDF file")
+        assertEquals(failed, reports().last { it !is PageReport.Shown })
         assertFalse(browser.retry())
     }
 
@@ -701,21 +739,9 @@ class WebPageBrowserTest {
         browser.perform(PageCommand.Load(file))
         val web = browser.web()
         val chrome = chrome(web)
-        var denied = 0
-        val permission =
-            object : PermissionRequest() {
-                override fun getOrigin(): Uri = Uri.parse(own)
-
-                override fun getResources() = arrayOf(RESOURCE_VIDEO_CAPTURE)
-
-                override fun grant(resources: Array<String>) = error("granted")
-
-                override fun deny() {
-                    denied += 1
-                }
-            }
-        chrome.onPermissionRequest(permission)
-        assertEquals(1, denied)
+        val camera = Camera()
+        chrome.onPermissionRequest(camera)
+        assertEquals(1, camera.denied)
         var place: Boolean? = null
         chrome.onGeolocationPermissionsShowPrompt(own, GeolocationPermissions.Callback { _, allow, _ -> place = allow })
         assertEquals(false, place)

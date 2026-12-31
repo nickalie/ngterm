@@ -837,8 +837,9 @@ Markdown file, an image, a text file, a log or a PDF file. The words are those o
 - **States:** "Loading guide.html" (a spinner) until there is content; "guide.html couldn't be loaded", the reason and
   **Retry** when there is none. A load that fails and leaves the content shows a `Banner` in the Error tone: "The page
   couldn't be loaded", the reason and **Retry**. Retry tries that load again: after a refused link or a refused step
-  back it asks for the refused file, and the page that shows stays until the answer comes. **Reload page** always
-  loads the page that shows. A process that ends takes the content: "The page stopped unexpectedly" and **Retry**.
+  back it asks for the refused file, and the page that shows stays until the answer comes. In a PDF page,
+  Retry reads the file from the machine again. **Reload page** always loads the page that shows. A process that ends
+  takes the content: "The page stopped unexpectedly" and **Retry**.
 - **Hidden** (`HiddenPageStrip`): a strip under the HUD, `surfaceContainerHigh`, 6dp radius: "guide.html is hidden" and
   **Show**. The page stays loaded. The strip steps aside under 320dp of height, as the HUD does.
 - **Files:** a page that asks for files says so once, in a `Banner` in the Attention tone: "This page asks for files",
