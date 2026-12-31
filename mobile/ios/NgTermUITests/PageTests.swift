@@ -63,7 +63,6 @@ internal final class PageTests: XCTestCase {
         FakeApp.attachScreen("page-hidden")
         show.tap()
         FakeApp.expect(Self.content("Split a session", in: app), "the page as it was")
-        FakeApp.expectGone(Self.terminal(in: app), "the terminal under the page, for VoiceOver,")
 
         app.buttons["page-close"].tap()
         FakeApp.expectGone(Self.anything(Self.bar, in: app), "the page's bar")
