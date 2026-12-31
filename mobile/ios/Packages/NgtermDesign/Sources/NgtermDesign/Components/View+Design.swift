@@ -18,12 +18,21 @@ extension View {
         modifier(RowForeground(color: color))
     }
 
+    /// The view hidden from VoiceOver while `isHidden`, and left as it is otherwise.
+    ///
+    /// `accessibilityHidden(false)` doesn't leave it: it can show what a view inside it, or around it, hides.
+    public func hiddenFromVoiceOver(when isHidden: Bool) -> some View {
+        accessibilityHidden(true, isEnabled: isHidden)
+    }
+
     /// The view under `cover` when there is one: hidden from VoiceOver, which reads the cover instead.
-    public func covered(by cover: Cover?) -> some View {
-        accessibilityHidden(cover != nil)
+    ///
+    /// Both are hidden while `isHidden`: something else covers them.
+    public func covered(by cover: Cover?, isHidden: Bool = false) -> some View {
+        hiddenFromVoiceOver(when: isHidden || cover != nil)
             .overlay {
                 if let cover {
-                    cover
+                    cover.hiddenFromVoiceOver(when: isHidden)
                 }
             }
     }

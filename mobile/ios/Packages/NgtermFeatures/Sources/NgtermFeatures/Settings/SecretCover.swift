@@ -46,7 +46,7 @@ internal struct SecretCover: ViewModifier {
 
     internal func body(content: Content) -> some View {
         content
-            .accessibilityHidden(isCovered)
+            .hiddenFromVoiceOver(when: isCovered)
             .overlay {
                 if isCovered {
                     cover

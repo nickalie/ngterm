@@ -108,7 +108,7 @@ internal struct PageCover: View {
             if let browser = shown.browser {
                 PageHost(content: browser.view)
                     .opacity(shown.page.contentShown ? 1 : 0)
-                    .accessibilityHidden(!shown.page.contentShown)
+                    .hiddenFromVoiceOver(when: !shown.page.contentShown)
             }
             if !shown.page.contentShown {
                 Group {

@@ -19,7 +19,7 @@ internal struct SessionPanesView: View {
     internal let isForward: Bool
     /// Whether a pane tab set the split aside.
     internal var isAlone = false
-    /// Whether a page covers the whole session: no pane takes the keyboard then.
+    /// Whether a page covers the whole session: no pane takes the keyboard then, and VoiceOver reaches none.
     internal var isCovered = false
 
     internal var body: some View {
@@ -48,8 +48,10 @@ internal struct SessionPanesView: View {
                     actions.model.detach()
                 }
             )
+            .hiddenFromVoiceOver(when: isCovered)
         } else {
             StatePanel.loading(String(localized: "Opening \(session.name)"))
+                .hiddenFromVoiceOver(when: isCovered)
         }
     }
 
@@ -71,7 +73,8 @@ internal struct SessionPanesView: View {
         PaneSlot(
             spot: spot,
             isFocused: spot.id == focused && !isCovered,
-            actions: swipes ? actions : actions.withoutSwipe
+            actions: swipes ? actions : actions.withoutSwipe,
+            isCovered: isCovered
         )
     }
 }
