@@ -1226,9 +1226,10 @@ presses the pointer at the center of the control, also when the control is out o
 press can reach another control. Here `on_click` hears the press itself, as a click of the keyboard: it has no position
 and no modifiers. A control that is only scrolled out of view acts. A control that announces itself disabled does not,
 nor does one whose shown part is all under an element that takes the pointer (`occlude`), as every dialog's layer does.
-Thus a new control needs no `Click` action of its own, and a new dialog needs only the layer. A layer that a click
-outside closes, such as a popover, also registers `on_a11y_press_behind`: GPUI calls it when that layer is the
-frontmost one that holds a press back. The covered control does not act.
+Thus a new control needs no `Click` action of its own, and a new dialog needs only the layer. A press that a layer
+holds back does not close Settings, the picker or the palette, though a click outside them does. Only the titlebar's
+popovers close on it: their layer registers `on_a11y_press_behind`, which GPUI calls on the frontmost layer that holds
+the press back.
 
 ### macOS and Windows
 
