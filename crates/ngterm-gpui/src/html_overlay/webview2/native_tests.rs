@@ -2013,13 +2013,25 @@ const PROBE: &str = "html_overlay::webview2::native::native_tests::ahead_probe_c
 #[test]
 fn ahead_probe() {
     for (name, env) in [
-        ("visible-private-off", vec![("PROBE_OFF", "1")]),
-        ("visible-saved-off", vec![("PROBE_OFF", "1"), ("PROBE_SAVED", "1")]),
-        ("visible-private-on", vec![]),
-        ("time-every-1", vec![("PROBE_TIME", "1")]),
-        ("time-documents-1", vec![("PROBE_TIME", "1"), ("PROBE_DOCUMENTS", "1")]),
-        ("time-every-2", vec![("PROBE_TIME", "1")]),
-        ("time-documents-2", vec![("PROBE_TIME", "1"), ("PROBE_DOCUMENTS", "1")]),
+        ("base-js", vec![]),
+        ("base-nojs", vec![("PROBE_NOJS", "1")]),
+        ("pref-private", vec![("PROBE_PREF", "1")]),
+        ("pref-saved", vec![("PROBE_PREF", "1"), ("PROBE_SAVED", "1")]),
+        ("pref-nojs", vec![("PROBE_PREF", "1"), ("PROBE_NOJS", "1")]),
+        (
+            "scheduler-0",
+            vec![(
+                "PROBE_ARGS",
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,PaintHolding --enable-features=PrefetchSchedulerTesting:kPrefetchSchedulerTestingActiveSetSizeLimitForBase/0/kPrefetchSchedulerTestingActiveSetSizeLimitForBurst/0",
+            )],
+        ),
+        (
+            "features-off",
+            vec![(
+                "PROBE_ARGS",
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,PaintHolding,Prerender2,PrefetchUseContentRefactor",
+            )],
+        ),
     ] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", PROBE, "--ignored", "--nocapture", "--test-threads=1"])
@@ -2088,25 +2100,19 @@ fn ahead_probe_child() {
         println!("TIME {times:?} requests {}", site.own().len());
         std::process::exit(0);
     }
+    page.javascript = std::env::var_os("PROBE_NOJS").is_none();
+    let folder = super::super::store::profile_folder(dir.path(), &page.store.profile);
+    let preferences = folder.join("Preferences");
+    if std::env::var_os("PROBE_PREF").is_some() {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&preferences, r#"{"net":{"network_prediction_options":2}}"#).unwrap();
+    }
     let site = AheadSite::start().unwrap();
     let own = site.address();
     page.decide = Rc::new(move |navigation| !navigation.main_frame || navigation.uri.starts_with(&own));
     let native = Native::create(&page).unwrap();
     native.load_url(&site.address());
     take_report(&reports, |r| matches!(r, Report::Completed { .. }));
-    main_script(
-        &native,
-        "chrome.webview.postMessage('visible:' + document.visibilityState + ':' + HTMLScriptElement.supports('speculationrules'));
-         for (const as of ['image','script','style','font','fetch','audio','video','track','worker']) {
-           const link = document.createElement('link'); link.rel = 'prefetch'; link.as = as; link.href = '/302/as-' + as;
-           document.head.append(link);
-         }",
-    );
-    let state = take_report(
-        &reports,
-        |r| matches!(r, Report::Message(m) if m.starts_with("visible:")),
-    );
-    println!("STATE {state:?}");
     let started = Instant::now();
     pump_until(|| started.elapsed() > Duration::from_secs(5));
     for (who, seen) in [("OWN", site.own()), ("OTHER", site.other())] {
@@ -2114,8 +2120,40 @@ fn ahead_probe_child() {
             println!("{who} {} cookie={} purpose={:?}", r.path, r.cookie.is_some(), r.purpose);
         }
     }
-    main_script(&native, "document.getElementById('next').click()");
-    take_report(&reports, |r| matches!(r, Report::Title(title) if title == NEXT_TITLE));
-    println!("CLICKED {:?}", site.own().iter().rev().find(|r| r.path == "/next"));
+    let started = Instant::now();
+    for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+        let click = serde_json::json!({"type": kind, "x": 10, "y": 10, "button": "left", "clickCount": 1});
+        native.devtools_now("Input.dispatchMouseEvent", &click).unwrap();
+    }
+    pump_until(|| {
+        started.elapsed() > Duration::from_secs(15)
+            || reports
+                .borrow()
+                .iter()
+                .any(|r| matches!(r, Report::Title(title) if title == NEXT_TITLE))
+    });
+    println!(
+        "CLICKED after {:?} {:?}",
+        started.elapsed(),
+        site.own().iter().filter(|r| r.path == "/next").collect::<Vec<_>>()
+    );
+    drop(native);
+    let started = Instant::now();
+    pump_until(|| started.elapsed() > Duration::from_secs(2));
+    let kept = std::fs::read_to_string(&preferences).unwrap_or_default();
+    let kept: serde_json::Value = serde_json::from_str(&kept).unwrap_or_default();
+    let folders = std::fs::read_dir(dir.path().join("EBWebView"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    println!(
+        "FOLDERS {:?}",
+        folders.map(|entry| entry.file_name()).collect::<Vec<_>>()
+    );
+    println!(
+        "PREF {} keys={:?}",
+        kept["net"],
+        kept.as_object().map(serde_json::Map::len)
+    );
     std::process::exit(0);
 }

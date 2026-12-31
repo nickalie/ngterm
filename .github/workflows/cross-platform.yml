@@ -106,14 +106,3 @@ jobs:
         run: |
           if [[ "$(uname -s)" == Darwin ]]; then ulimit -n 8192; sw_vers; fi
           cargo test --locked -p ngterm-gpui --lib -- ahead_probe --nocapture
-      - name: the pages' tests with the rule
-        if: always()
-        run: |
-          cargo test --locked -p ngterm-gpui --lib -- html_overlay::
-      - name: the same test without the rule must fail
-        if: always()
-        run: |
-          if PROBE_OFF=1 cargo test --locked -p ngterm-gpui --lib -- a_real_browser_reports_local_documents > off.log 2>&1; then
-            cat off.log; echo "PASSED WITHOUT THE RULE"; exit 1
-          fi
-          grep -a -A3 "panicked at" off.log

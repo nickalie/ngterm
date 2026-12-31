@@ -668,7 +668,7 @@ fn build(spec: &Spec) -> Result<WebView, String> {
     let mut context = WebContext::new(Some(spec.store.user_data.clone()));
     let post = Rc::clone(&spec.post);
     let mut builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_additional_browser_args(BROWSER_ARGUMENTS)
+        .with_additional_browser_args(std::env::var("PROBE_ARGS").unwrap_or_else(|_| BROWSER_ARGUMENTS.to_owned()))
         .with_visible(spec.visible)
         .with_focused(false)
         .with_devtools(false)
@@ -965,6 +965,15 @@ fn wire_requests(
         })?;
         if !scheme::is_network(&uri) {
             return Ok(());
+        }
+        if std::env::var_os("PROBE_LOG").is_some() && uri.contains("rules-") {
+            // SAFETY: probe.
+            let headers = unsafe { request.Headers() }?;
+            let dest = string(|out| {
+                // SAFETY: probe.
+                unsafe { headers.GetHeader(&HSTRING::from("Sec-Fetch-Dest"), out) }
+            });
+            println!("RULES {uri} dest={dest:?}");
         }
         let probe_off = std::env::var_os("PROBE_OFF").is_some();
         if std::env::var_os("PROBE_LOG").is_some() && loads_ahead(&request)? {
