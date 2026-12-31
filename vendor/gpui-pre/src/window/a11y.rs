@@ -102,7 +102,7 @@ use crate::*;
 
 pub(crate) mod debug;
 
-use crate::{App, FocusId, SharedString, Window};
+use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
 use accesskit::{Action, NodeId, TreeUpdate};
 use collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -121,6 +121,10 @@ pub(crate) type A11yActionListener =
 
 /// What a layer does when it holds back a press on a control behind it (ngterm patch 0011).
 pub(crate) type PressBehindListener = std::rc::Rc<dyn Fn(&mut Window, &mut App) + 'static>;
+
+/// What an element does on a press outside it (ngterm patch 0011).
+pub(crate) type PressOutsideListener =
+    std::rc::Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 
 /// Per-window accessibility state.
 ///
@@ -157,6 +161,8 @@ pub(crate) struct A11y {
     pub(crate) press_hitboxes: FxHashMap<NodeId, Hitbox>,
     /// What a layer does when it holds back a press on a control behind it (ngterm patch 0011).
     pub(crate) press_behind_listeners: FxHashMap<HitboxId, PressBehindListener>,
+    /// The `on_mouse_down_out` listeners, with the bounds of their elements (ngterm patch 0011).
+    pub(crate) press_outside_listeners: Vec<(Bounds<Pixels>, PressOutsideListener)>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
@@ -187,6 +193,7 @@ impl A11y {
             focus_ids: FxHashMap::default(),
             press_hitboxes: FxHashMap::default(),
             press_behind_listeners: FxHashMap::default(),
+            press_outside_listeners: Vec::new(),
             action_listeners: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
@@ -301,6 +308,7 @@ impl A11y {
         self.focus_ids.clear();
         self.press_hitboxes.clear();
         self.press_behind_listeners.clear();
+        self.press_outside_listeners.clear();
         self.action_listeners.clear();
         self.nodes.begin_frame(self.window_title.as_ref());
     }
