@@ -140,6 +140,7 @@ pub const CASES: &[(&str, Case)] = &[
     ("frames_arrive_in_the_configured_mode_and_follow_the_geometry", frames),
     ("a_running_page_falls_back_to_shm_and_goes_on_drawing", fallback),
     ("scheme_pages_are_served_by_the_consumer", schemes),
+    ("a_replaced_load_ends_before_the_new_one_starts", replaced_load),
     (
         "a_scheme_site_loads_its_stylesheet_image_modules_fetch_and_history",
         scheme_site,
@@ -419,6 +420,44 @@ fn schemes(h: &Harness, context: &Context) -> Outcome {
         error.kind == LoadErrorKind::Failed && error.message.contains("outside the grant"),
         || format!("the refusal reads {error:?}"),
     )?;
+    h.host.close_view(view);
+    Ok(())
+}
+
+/// The app tells the end of a replaced load from the end of its new load by this order (`LoadTracker`).
+fn replaced_load(h: &Harness, _: &Context) -> Outcome {
+    let view = h.view(h.ephemeral(), Settings::overlay(true));
+    let uri = format!("{SCHEME}://page/slow.html");
+    h.host.load(view, Load::Uri(uri.clone()));
+    let replaced = h.scheme_request(|request| request.uri == uri)?;
+    h.host.load(view, Load::Uri(uri.clone()));
+    let mut order = Vec::new();
+    let request = h.wait_for("the new load's read", |event| match event {
+        Event::SchemeRequest(request) if request.uri == uri => Some(request.clone()),
+        Event::Load { view: id, event } if *id == view => {
+            order.push(format!("{event:?}"));
+            None
+        }
+        Event::LoadFailed { view: id, error, .. } if *id == view => {
+            order.push(format!("{:?}", error.kind));
+            None
+        }
+        _ => None,
+    })?;
+    ensure(order == ["Cancelled", "Finished", "Started"], || {
+        format!("a replaced load ends as {order:?}")
+    })?;
+    for token in [replaced.token, request.token] {
+        h.host.finish_scheme_request(
+            token,
+            SchemeResponse::Bytes {
+                data: b"<title>the new load</title>".to_vec(),
+                mime: "text/html".to_owned(),
+            },
+        );
+    }
+    h.finished(view)?;
+    h.title(view, "the new load")?;
     h.host.close_view(view);
     Ok(())
 }
