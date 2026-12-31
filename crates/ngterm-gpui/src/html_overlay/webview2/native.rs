@@ -17,6 +17,7 @@ use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
@@ -44,7 +45,7 @@ use webview2_com::{
     ScriptDialogOpeningEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
     WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
 };
-use windows::core::{BOOL, HSTRING, Interface as _, PWSTR, Result as ComResult};
+use windows::core::{BOOL, HRESULT, HSTRING, Interface as _, PWSTR, Result as ComResult};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{
     PermissionResponse, Rect, RequestAsyncResponder, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
@@ -56,6 +57,7 @@ use super::bridge;
 use super::native_view::NativeView;
 use super::preloading;
 use super::scheme;
+use super::store;
 
 /// A page's content area in its window, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -669,9 +671,104 @@ fn devtools(
     }
 }
 
+/// How long a web view waits for the browser of an ngterm of another version: it ends a moment after its ngterm, which
+/// an update replaces at once.
+const OLD_BROWSER: Duration = Duration::from_secs(10);
+const OLD_BROWSER_RETRY: Duration = Duration::from_millis(250);
+
+/// The web view that `attempt` makes in `environment`. Without one, `attempt` starts the browser or joins the running one, and
+/// `WebView2` refuses it while a browser with other switches ([`BROWSER_ARGUMENTS`]) holds the user data folder: it is
+/// made again until that browser has ended.
+fn past_an_old_browser(
+    environment: Option<&ICoreWebView2Environment>,
+    attempt: impl Fn() -> wry::Result<WebView>,
+) -> Result<WebView, String> {
+    let deadline = Instant::now() + OLD_BROWSER;
+    loop {
+        match attempt() {
+            Err(err) if environment.is_none() && other_switches(&err) && Instant::now() < deadline => {
+                tracing::debug!("the browser of another ngterm version still runs");
+                pump_for(OLD_BROWSER_RETRY)?;
+            }
+            result => return result.map_err(|err| err.to_string()),
+        }
+    }
+}
+
+/// Whether `WebView2` refused a web view for the switches of the browser that runs (`ERROR_INVALID_STATE`).
+fn other_switches(err: &wry::Error) -> bool {
+    matches!(
+        err,
+        wry::Error::WebView2Error(webview2_com::Error::WindowsError(err))
+            if err.code() == HRESULT::from_win32(windows_sys::Win32::Foundation::ERROR_INVALID_STATE)
+    )
+}
+
+/// Dispatches the thread's messages for `wait`; an error once the app quits.
+fn pump_for(wait: Duration) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
+        TranslateMessage, WM_QUIT,
+    };
+
+    let until = Instant::now() + wait;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        let millis = u32::try_from(left.as_millis()).unwrap_or(u32::MAX).max(1);
+        // SAFETY: waits on this thread's messages alone, with no handles.
+        unsafe { MsgWaitForMultipleObjectsEx(0, std::ptr::null(), millis, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        let mut message = MSG::default();
+        // SAFETY: a message buffer owned by this thread.
+        if unsafe { PeekMessageW(&raw mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) } == 0 {
+            continue;
+        }
+        if message.message == WM_QUIT {
+            return Err("the app is quitting".to_owned());
+        }
+        // SAFETY: the message just removed from this thread's queue.
+        unsafe { TranslateMessage(&raw const message) };
+        // SAFETY: as above.
+        unsafe { DispatchMessageW(&raw const message) };
+    }
+}
+
+/// The environment for a web view on `store`, whose profile has its preloads off ([`preloading`]).
+///
+/// A browser reads the setting when it loads a profile, and writes the whole file again later. So a profile that this
+/// run's browser may have loaded, which had the setting first, is left alone, and a saved one without the setting gets it
+/// only once the browser is this run's: until then an older ngterm's may still write it. The anchor makes it so.
+fn prepared(store: &Store) -> Result<Option<ICoreWebView2Environment>, String> {
+    let Store {
+        environment,
+        user_data,
+        profile,
+        private,
+    } = store;
+    if anchors(profile) || !private && preloading::is_off(user_data, profile) {
+        return Ok(environment.clone());
+    }
+    let environment = match environment {
+        None if !private => Some(anchor(&store::page_profile(uuid::Uuid::new_v4()), true, user_data, None)?.1),
+        shared => shared.clone(),
+    };
+    preloading::turn_off(user_data, profile)?;
+    Ok(environment)
+}
+
 /// The web view of `spec` (wry's part of it).
 fn build(spec: &Spec) -> Result<WebView, String> {
-    preloading::turn_off(&spec.store.user_data, &spec.store.profile)?;
+    let environment = prepared(&spec.store)?;
+    let view = past_an_old_browser(environment.as_ref(), || web_view(spec, environment.clone()))?;
+    if spec.zoom.to_bits() != 1.0f64.to_bits() {
+        let _ = view.zoom(spec.zoom);
+    }
+    Ok(view)
+}
+
+fn web_view(spec: &Spec, environment: Option<ICoreWebView2Environment>) -> wry::Result<WebView> {
     let mut context = WebContext::new(Some(spec.store.user_data.clone()));
     let post = Rc::clone(&spec.post);
     let mut builder = WebViewBuilder::new_with_web_context(&mut context)
@@ -696,7 +793,7 @@ fn build(spec: &Spec) -> Result<WebView, String> {
         })
         // a handler of wry's turns `WebView2`'s own drops off
         .with_drag_drop_handler(drop_handler(spec));
-    if let Some(environment) = spec.store.environment.clone() {
+    if let Some(environment) = environment {
         builder = builder.with_environment(environment);
     }
     if !spec.javascript {
@@ -725,13 +822,7 @@ fn build(spec: &Spec) -> Result<WebView, String> {
                 replica(scheme::request_app_uri(&request.uri().to_string()), reply);
             });
     }
-    let view = builder
-        .build_as_child(&Parent(spec.parent))
-        .map_err(|err| err.to_string())?;
-    if spec.zoom.to_bits() != 1.0f64.to_bits() {
-        let _ = view.zoom(spec.zoom);
-    }
-    Ok(view)
+    builder.build_as_child(&Parent(spec.parent))
 }
 
 /// Reports what is dropped on an accepting page; any other page's drops end here. An image dragged alone is no file
@@ -1005,7 +1096,8 @@ fn wire_requests(
     unsafe { webview.add_WebResourceRequested(&handler, &raw mut token) }
 }
 
-/// Whether the browser marked `request` as a load ahead of a navigation; `Purpose` is the mark's older name.
+/// Whether `request` has the browser's mark of a load ahead of a navigation; `Purpose`, which a script may set too, is
+/// the mark's name in older runtimes.
 fn loads_ahead(request: &ICoreWebView2WebResourceRequest) -> ComResult<bool> {
     // SAFETY: a COM call on the request's own thread.
     let headers = unsafe { request.Headers() }?;
@@ -1421,13 +1513,13 @@ pub fn clear_profile(
     store: Store,
     done: Box<dyn FnOnce(Result<(), String>)>,
 ) -> Option<ICoreWebView2Environment> {
-    let Store {
-        environment,
-        user_data,
-        profile,
-        ..
-    } = store;
-    let (webview, environment) = match anchor(&profile, false, &user_data, environment) {
+    let store = Store {
+        private: false,
+        ..store
+    };
+    let anchored =
+        prepared(&store).and_then(|environment| anchor(&store.profile, false, &store.user_data, environment.as_ref()));
+    let (webview, environment) = match anchored {
         Ok(anchor) => anchor,
         Err(err) => {
             done(Err(err));
@@ -1478,7 +1570,8 @@ fn start_clear(profile: &ICoreWebView2Profile2, done: Box<dyn FnOnce(Result<(), 
 ///
 /// The browser process has the same life: it ends a moment after its last web view closes, and a next page then starts
 /// a new one, the seconds of a cold start every time the last page closed. So with no saved store to anchor, the first
-/// in-memory page's profile is anchored and keeps the browser for the next page ([`hold_profile`]).
+/// in-memory page's profile is anchored and keeps the browser for the next page ([`hold_profile`]). A profile of its own
+/// does the same before a saved store that has no setting yet ([`prepared`]).
 struct Anchor {
     profile: String,
     view: WebView,
@@ -1498,7 +1591,7 @@ fn anchor(
     profile: &str,
     private: bool,
     user_data: &Path,
-    environment: Option<ICoreWebView2Environment>,
+    environment: Option<&ICoreWebView2Environment>,
 ) -> Result<(ICoreWebView2, ICoreWebView2Environment), String> {
     let kept = ANCHOR.with_borrow(|anchor| {
         anchor
@@ -1510,30 +1603,32 @@ fn anchor(
         return Ok(kept);
     }
     let parent = host_window()?;
-    preloading::turn_off(user_data, profile)?;
-    let mut context = WebContext::new(Some(user_data.to_path_buf()));
-    let mut builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_additional_browser_args(BROWSER_ARGUMENTS)
-        .with_visible(false)
-        .with_focused(false)
-        .with_devtools(false)
-        .with_incognito(private)
-        .with_profile_name(profile)
-        .with_bounds(
-            Bounds {
-                x: 0.0,
-                y: 0.0,
-                width: 1.0,
-                height: 1.0,
-            }
-            .rect(),
-        );
-    if let Some(environment) = environment {
-        builder = builder.with_environment(environment);
-    }
+    let attempt = || {
+        let mut context = WebContext::new(Some(user_data.to_path_buf()));
+        let mut builder = WebViewBuilder::new_with_web_context(&mut context)
+            .with_additional_browser_args(BROWSER_ARGUMENTS)
+            .with_visible(false)
+            .with_focused(false)
+            .with_devtools(false)
+            .with_incognito(private)
+            .with_profile_name(profile)
+            .with_bounds(
+                Bounds {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0,
+                }
+                .rect(),
+            );
+        if let Some(environment) = environment.cloned() {
+            builder = builder.with_environment(environment);
+        }
+        builder.build_as_child(&Parent(parent))
+    };
     let view = {
         let _anchoring = Anchoring::mark(profile);
-        builder.build_as_child(&Parent(parent)).map_err(|err| err.to_string())?
+        past_an_old_browser(environment, attempt)?
     };
     let made = (view.webview(), view.environment());
     let replaced = ANCHOR.replace(Some(Anchor {
@@ -1608,7 +1703,7 @@ fn hold_profile(store: &Store, native: &Native) {
     let Some(profile) = anchor_profile(store, ANCHOR.with_borrow(Option::is_some)) else {
         return;
     };
-    if let Err(err) = anchor(profile, store.private, &store.user_data, Some(native.environment())) {
+    if let Err(err) = anchor(profile, store.private, &store.user_data, Some(&native.environment())) {
         tracing::warn!(err, "WebView2 could not make the anchor");
     }
 }
