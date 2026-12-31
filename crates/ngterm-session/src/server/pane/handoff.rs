@@ -58,9 +58,9 @@ use ngterm_pty::ActorHandle;
 use ngterm_pty::{Child, Master};
 
 use super::{
-    Condvar, Core, DELEGATION_WAIT, ExitStatus, HELPER_IDLE, KILL_GRACE, KITTY_STORAGE_LIMIT, KITTY_WAIT, Lead,
-    NEXT_PANE, Outlet, Pane, Parts, Replies, SCROLLBACK_LIMITS, SNAPSHOT_WAIT, assemble, configure, server_terminal,
-    snapshot, start_actor, start_helper, vt_error,
+    Condvar, Core, DELEGATION_WAIT, ExitStatus, HELPER_IDLE, KILL_GRACE, KITTY_WAIT, Lead, NEXT_PANE, Outlet, Pane,
+    Parts, Replies, SCROLLBACK_LIMITS, SNAPSHOT_WAIT, assemble, configure, server_terminal, snapshot, start_actor,
+    start_helper, vt_error,
 };
 use crate::protocol::GridSize;
 use crate::server::clients::{Clients, DEFAULT_QUEUE_LIMIT, ResyncBudget};
@@ -445,15 +445,13 @@ fn imported_terminal(
                 compress_history: false,
                 kitty_image_storage_limit: None,
             };
-            let mut terminal =
-                vt::Terminal::restore_bounded_snapshot(vt.to_vec(), options, KITTY_STORAGE_LIMIT).map_err(vt_error)?;
+            let mut terminal = snapshot::restore_marked(vt.to_vec(), options).map_err(vt_error)?;
             // the snapshot brings its server's limits, and the decode skips each page of the history above them
             terminal.set_scrollback_limits(SCROLLBACK_LIMITS).map_err(vt_error)?;
             while terminal.restore_history_page().map_err(vt_error)?.is_some() {}
             if (terminal.cols(), terminal.rows()) != (size.cols, size.rows) {
                 terminal.resize(size.cols, size.rows, 0, 0).map_err(vt_error)?;
             }
-            snapshot::mark_crossed_cursor(&mut terminal, vt).map_err(vt_error)?;
             configure(&mut terminal, size, outlet, replies.facts(), term)?;
             outlet.adopt_reported(&terminal);
             // Seed consent lookahead and Kitty payload classification from the retained continuation.
@@ -1257,31 +1255,40 @@ mod tests {
         let size = GridSize { cols: 80, rows: 24 };
         let shown = |terminal: &mut vt::Terminal| {
             let bytes = snapshot::capture(terminal, snapshot::Kind::Attach).unwrap();
-            String::from_utf8(bytes).unwrap()
+            String::from_utf8_lossy(&bytes).into_owned()
         };
-        for (marked, output) in [
-            (false, "$ \x1b[?1049hfile"),
-            (false, "$ \x1b[?1049h\x1b[2 qfile\x1b[1;4"),
-            (false, "$ \x1b[?1049h\x1b[5 q\x1b[2;5r\x1b[7mfile\x1b]2;ti"),
-            (false, "$ \x1b[?47h\x1b[2;5Hfile"),
-            (false, "$ \x1b[?1049h\x1b[1;77H\x1b[1mfile"),
-            (false, "\x1b[5 q$ \x1b[?1049h\x1b[2 qfile"),
-            (true, "\x1b[6 q$ \x1b[?1049h\x1b[0 qfile"),
-            (true, "\x1b[2 q$ \x1b[?1049h\x1b[0 qfile"),
-        ] {
+        let cases: [(bool, &[u8]); 11] = [
+            (false, b"$ \x1b[?1049hfile"),
+            (false, b"$ \x1b[?1049h\x1b[2 qfile\x1b[1;4"),
+            (false, b"$ \x1b[?1049h\x1b[5 q\x1b[2;5r\x1b[7mfile\x1b]2;ti"),
+            (false, b"$ \x1b[?47h\x1b[2;5Hfile"),
+            (false, b"$ \x1b[?1049h\x1b[1;77H\x1b[1mfile"),
+            (false, b"$ \x1b[?1049hfile \xe7\x95"),
+            (false, b"$ \x1b[?1049h\x1b]8;;https://example.com\x1b\\fi"),
+            (false, b"1\r\n$ \x1b[?1049h\x1b[24;1Hfile"),
+            (false, b"\x1b[5 q$ \x1b[?1049h\x1b[2 qfile"),
+            (true, b"\x1b[6 q$ \x1b[?1049h\x1b[0 qfile"),
+            (true, b"\x1b[2 q$ \x1b[?1049h\x1b[0 qfile"),
+        ];
+        for (marked, output) in cases {
+            let case = output.escape_ascii();
             let mut old = vt::Terminal::new(size.cols, size.rows).unwrap();
             old.set_continuation_limit(1024).unwrap();
             if marked {
                 snapshot::mark_default_cursor(&mut old).unwrap();
             }
-            old.vt_write(output.as_bytes());
+            old.vt_write(output);
             let mut taken = imported(VtEncoding::Binary, &old.encode_snapshot().unwrap(), size).unwrap();
-            let mut stayed = imported(VtEncoding::Formatter, output.as_bytes(), size).unwrap();
-            assert_eq!(shown(&mut taken), shown(&mut stayed), "{output:?}");
-            for terminal in [&mut taken, &mut stayed] {
-                terminal.vt_write(b"\x18\x1b[?1049l");
+            let mut stayed = imported(VtEncoding::Formatter, output, size).unwrap();
+            assert_eq!(shown(&mut taken), shown(&mut stayed), "{case}");
+            for next in [&b"\x8c end"[..], b"\x18\x1b[?1049l"] {
+                for terminal in [&mut taken, &mut stayed] {
+                    terminal.vt_write(next);
+                    // the prompt stays on a smaller screen
+                    terminal.resize(size.cols, 12, 0, 0).unwrap();
+                }
+                assert_eq!(shown(&mut taken), shown(&mut stayed), "{case}, {}", next.escape_ascii());
             }
-            assert_eq!(shown(&mut taken), shown(&mut stayed), "{output:?}, after the program");
         }
     }
 
