@@ -31,7 +31,9 @@ pub struct Allocated {
 /// The Kitty image storage, per screen, of a live session's server and of each viewer in a [`Terminal::bounded`]. A
 /// screenshot of a 4K display (32 MiB) fits.
 pub const SESSION_IMAGE_STORAGE: u64 = 64 * 1024 * 1024;
-/// The most output that a live session's server and a viewer give their terminals in one write.
+/// The size of the slices in which a live session's server feeds a read of the PTY, and a viewer its output. Each
+/// slice is one write. Output that the server held behind a clipboard request, or that a client prints, is one write
+/// whatever its size.
 pub const WRITE_SLICE: usize = 64 * 1024;
 /// The most placements a [`Terminal::bounded`] keeps on both screens after [`Terminal::bound_images`]. More than a
 /// screen of one-cell icons, and few enough to walk for each new one and to draw at each frame.

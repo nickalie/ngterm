@@ -12,7 +12,7 @@
 //!   (`TERM_PROGRAM`, the host handles it removes) are not ported;
 //! - the child's environment is the session's creation input, as zmx gave it ([`child_environment`]), not herdr's
 //!   launch environment on top of the server's;
-//! - the output is fanned out raw to the attached clients, every read tagged with its offset in the session's
+//! - the output is fanned out raw to the attached clients, each part tagged with its offset in the session's
 //!   output stream, under the lock that feeds the terminal (the pane's one serialization point);
 //! - the shutdown signals the child's process group through `ngterm-pty`'s [`Killer`] and, on Unix, every other
 //!   process of its session (herdr's session process list, [`crate::job::session_members`]), so a job-controlling
@@ -28,14 +28,15 @@
 //!
 //! # The terminal
 //!
-//! Every read of the PTY is written into the pane's terminal and queued for each client under one lock, so the
-//! terminal's state and the clients' streams agree at every offset; a client attaching later starts at the offset
-//! the terminal had then. The terminal answers the program's queries itself, with the reply owner's facts; a clipboard
-//! read stops the stream for the owner's answer, and the owner's terminal answers Kitty graphics commands, the
-//! server's later answers waiting behind them ([`super::replies`]). Every answer is queued under that lock and written
-//! by one thread ([`run_helper`]), so the program reads them in the order of its queries. The terminal loads no Kitty
-//! images from files, temporary files or shared memory: an image shown that way is read once, by the client that shows
-//! it, and places nothing on the server's terminal, whose cursor it does not move.
+//! A read of the PTY goes in slices ([`vt::WRITE_SLICE`]). Each slice is written into the pane's terminal and queued
+//! for each client under one hold of the lock, so the terminal's state and the clients' streams agree at every offset;
+//! a client attaching later, also between two slices, starts at the offset the terminal had then. The terminal answers
+//! the program's queries itself, with the reply owner's facts; a clipboard read stops the stream for the owner's
+//! answer, and the owner's terminal answers Kitty graphics commands, the server's later answers waiting behind them
+//! ([`super::replies`]). Every answer is queued under that lock and written by one thread ([`run_helper`]), so the
+//! program reads them in the order of its queries. The terminal loads no Kitty images from files, temporary files or
+//! shared memory: an image shown that way is read once, by the client that shows it, and places nothing on the
+//! server's terminal, whose cursor it does not move.
 //!
 //! # Snapshots
 //!
@@ -416,7 +417,7 @@ impl State {
 
 impl Core {
     fn lock(&self) -> MutexGuard<'_, State> {
-        // a panic inside the terminal's callbacks leaves the state as the last full read made it
+        // a panic inside the terminal's callbacks leaves the state as the last full slice made it
         Self::held(self.state.lock().unwrap_or_else(PoisonError::into_inner))
     }
 

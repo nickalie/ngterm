@@ -883,8 +883,8 @@ impl State {
         matches!(result, Ok(vt::PasteOutcome::Written)).then_some(bytes)
     }
 
-    /// A read of the PTY: held behind a waiting read, else fed to the terminal and the clients up to the next
-    /// clipboard read, which is delegated. Reads pause while [`PARK_HIGH`] bytes or more are held.
+    /// A slice of a read of the PTY: held behind a waiting read, else fed to the terminal and the clients up to the
+    /// next clipboard read, which is delegated. Reads pause while [`PARK_HIGH`] bytes or more are held.
     pub(super) fn take_output(&mut self, bytes: &[u8], pause: &ReadPause) {
         if self.replies.pending.is_some() || !self.replies.writes.is_empty() {
             self.replies.parked.extend_from_slice(bytes);
