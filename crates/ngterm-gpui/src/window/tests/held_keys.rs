@@ -251,7 +251,7 @@ fn a_key_that_went_down_in_a_terminal_answers_nothing_in_the_app(cx: &mut TestAp
             s.settle();
             assert!(s.terminal_focused(), "a fresh Escape closes the {}", surface.0);
             // a simulated key has no native record that says it went up
-            crate::keymap_dispatch::keyboard_left();
+            crate::keymap_dispatch::forget_keys();
         }
     }
 }
@@ -329,18 +329,34 @@ fn a_key_held_while_another_program_had_the_keyboard_waits_for_its_next_press(cx
     }
 }
 
-/// Its press went to the other program, so its first event here is an autorepeat.
+/// Its press went to the other program, so its first event here is an autorepeat. After the release that its program
+/// gets when an ask takes the keyboard, it waits for its next press, as a key that went down in the terminal does.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_key_that_went_down_in_another_program_types_into_the_terminal(cx: &mut TestAppContext) {
-    let (mut s, view) = recording_shell(cx);
-    s.cx.update(|window, _| window.activate_window());
-    s.settle();
-    s.visit_another_program();
-    s.repeat("x");
-    key_up(s.cx, "x");
-    let repeats = "^[[120;1:2u^[[120;1:2u^[[120;1:3u";
-    assert_eq!(s.typed(&view, "[120;1:3u"), repeats);
+    for asked in [false, true] {
+        let (mut s, view) = recording_shell(cx);
+        s.cx.update(|window, _| window.activate_window());
+        s.settle();
+        s.visit_another_program();
+        s.repeat("x");
+        if asked {
+            let dialog = open_gui_ask(&mut s);
+            let ask = dialog.read_with(s.cx, |dialog, _| dialog.id().to_owned());
+            drop(dialog);
+            s.repeat("x");
+            s.request(Command::Ask(AskCmd::Cancel), Some(ask), Args::default());
+            assert!(s.terminal_focused());
+            s.repeat("x");
+        }
+        key_up(s.cx, "x");
+        settings_press(s.cx, "y");
+        assert_eq!(
+            s.typed(&view, "[121;1:3u"),
+            format!("^[[120;1:2u^[[120;1:2u^[[120;1:3u{Y}"),
+            "asked: {asked}"
+        );
+    }
 }
 
 #[gpui_kit::test]

@@ -1598,7 +1598,7 @@ mod page_dispatch_tests {
     fn a_stopped_tail_acts_before_a_later_unmatched_accelerator(cx: &mut TestAppContext) {
         for repeating in [false, true] {
             // Each case backdates its presses: the previous case's tail must not look newer after millisecond rounding.
-            super::super::keyboard_left();
+            super::super::forget_keys();
             let seen = Rc::new(Cell::new(0));
             let visual = monitored_window(cx, &seen);
             load_monitor(&format!(
@@ -2114,6 +2114,19 @@ fn a_page_kept_press_forgets_the_previous_presses_release() {
         repeated.action = ngterm_core::ghostty_config::binds::KeyAction::Repeat;
         assert!(!router.takes_stopped(&repeated, Some(now + Duration::from_millis(40))));
     }
+}
+
+/// The page gets the autorepeats of a press that its script stopped and the keymap refused, also if the release of the
+/// key's last chord never came.
+#[cfg(all(feature = "html", windows))]
+#[test]
+fn a_refused_stopped_press_forgets_the_chord_its_key_was() {
+    let now = Instant::now();
+    let mut router = router("command \"y\" ctrl+y true\n");
+    let chord = windows_page_stroke("ctrl-y", false);
+    assert!(matches!(router.press(&chord, now, true), Press::Fired(_)));
+    assert!(!router.takes_stopped(&windows_page_stroke("y", false), Some(now + Duration::from_millis(10))));
+    assert!(!router.takes_stopped(&windows_page_stroke("y", true), Some(now + Duration::from_millis(20))));
 }
 
 /// A late typed report for the same key must leave a newer taken press's release with that press.
