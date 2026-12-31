@@ -86,7 +86,8 @@ internal class LocalSite(
         fun page(
             body: String,
             type: String = "text/html",
-        ) = "HTTP/1.1 200 OK\r\nContent-Type: $type\r\nConnection: close\r\n" +
+            header: String? = null,
+        ) = "HTTP/1.1 200 OK\r\nContent-Type: $type\r\nConnection: close\r\n${header?.let { "$it\r\n" }.orEmpty()}" +
             "Content-Length: ${body.toByteArray().size}\r\n\r\n$body"
 
         fun to(address: String) =
