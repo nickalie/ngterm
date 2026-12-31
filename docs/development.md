@@ -489,10 +489,14 @@ and how this build does it where the OS matters:
   keyboard now. A key that closes a dialog, a menu or a page does not reach the terminal behind it, and a key held in a
   terminal answers no dialog that opens, but a letter types into a field
   (`crates/ngterm-gpui/src/keymap_dispatch.rs`). A terminal that loses the keyboard tells its program that the key went
-  up, as Ghostty does. On macOS and Windows, a page that gets the keyboard back also gets the repeats and the release.
+  up, as Ghostty does. When it has the keyboard back while the key is still down, the program gets nothing more of the
+  key until its next press. A key that went down in another program types into the terminal that gets the keyboard, if
+  the system marks its repeats (macOS and Windows). On macOS and Windows, a page that gets the keyboard back also gets
+  the repeats and the release.
   A chord of the app fires once for each press, as upstream's custom commands do, so a held Command Palette chord
-  opens the palette and leaves it open. The repeats go to nothing else, also after its modifiers go up. Only the last
-  key of a `--repeat` line fires again. The keys that move through a list, and the terminal's own bindings, repeat.
+  opens the palette and leaves it open. The repeats go to nothing else, also after its modifiers go up or after another
+  program had the keyboard. Only the last key of a `--repeat` line fires again. The keys that move through a list, and
+  the terminal's own bindings, repeat.
   On X11, where the server repeats a held key into the window that gets the focus, the key stays held if that window
   is ngterm's too (`held_key` in `vendor/gpui-pre-linux/src/linux/x11/client.rs`).
 - A pane or an overlay that shows "Press any key to close" runs a binding of the terminal and stays, as in Ghostty. It

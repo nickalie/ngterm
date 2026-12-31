@@ -274,26 +274,101 @@ fn a_key_held_in_a_terminal_is_released_for_its_program_when_the_app_takes_the_k
     }
 }
 
-/// The terminal has the keyboard back while the key is still down: only a key that repeats there goes up again.
+/// The terminal has the keyboard back while the key is still down: its program got the release already.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_key_held_in_a_terminal_goes_on_when_the_ask_over_it_is_gone(cx: &mut TestAppContext) {
-    for (repeats, more) in [(false, ""), (true, "^[[120;1:2u^[[120;1:2u^[[120;1:3u")] {
-        let (mut s, view) = recording_shell(cx);
-        key_down(s.cx, "x", false);
-        let dialog = open_gui_ask(&mut s);
-        let ask = dialog.read_with(s.cx, |dialog, _| dialog.id().to_owned());
-        drop(dialog);
-        s.repeat("x");
-        s.request(Command::Ask(AskCmd::Cancel), Some(ask), Args::default());
-        assert!(s.terminal_focused());
-        if repeats {
-            s.repeat("x");
-        }
-        key_up(s.cx, "x");
-        settings_press(s.cx, "y");
-        assert_eq!(s.typed(&view, "[121;1:3u"), format!("{X}{more}{Y}"));
+fn a_key_held_in_a_terminal_stays_up_for_its_program_when_the_ask_over_it_is_gone(cx: &mut TestAppContext) {
+    let (mut s, view) = recording_shell(cx);
+    key_down(s.cx, "x", false);
+    let dialog = open_gui_ask(&mut s);
+    let ask = dialog.read_with(s.cx, |dialog, _| dialog.id().to_owned());
+    drop(dialog);
+    s.repeat("x");
+    s.request(Command::Ask(AskCmd::Cancel), Some(ask), Args::default());
+    assert!(s.terminal_focused());
+    s.repeat("x");
+    key_up(s.cx, "x");
+    settings_press(s.cx, "y");
+    assert_eq!(s.typed(&view, "[121;1:3u"), format!("{X}{Y}"));
+}
+
+impl Shell<'_> {
+    /// Another program has the keyboard for longer than the next window of the app would take to get it.
+    fn visit_another_program(&mut self) {
+        self.cx.deactivate_window();
+        self.settle();
+        self.cx.executor().advance_clock(crate::window::LEAVE_CHECK_DELAY * 2);
+        self.settle();
+        self.cx.update(|window, _| window.activate_window());
+        self.settle();
+        assert!(self.terminal_focused());
     }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_held_while_another_program_had_the_keyboard_waits_for_its_next_press(cx: &mut TestAppContext) {
+    // the release comes back here, or it went to the other program
+    for released in [true, false] {
+        let (mut s, view) = recording_shell(cx);
+        s.cx.update(|window, _| window.activate_window());
+        s.settle();
+        key_down(s.cx, "x", false);
+        s.visit_another_program();
+        s.repeat("x");
+        if released {
+            key_up(s.cx, "x");
+        }
+        settings_press(s.cx, "x");
+        settings_press(s.cx, "y");
+        assert_eq!(
+            s.typed(&view, "[121;1:3u"),
+            format!("{X}{X}{Y}"),
+            "released: {released}"
+        );
+    }
+}
+
+/// Its press went to the other program, so its first event here is an autorepeat.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_that_went_down_in_another_program_types_into_the_terminal(cx: &mut TestAppContext) {
+    let (mut s, view) = recording_shell(cx);
+    s.cx.update(|window, _| window.activate_window());
+    s.settle();
+    s.visit_another_program();
+    s.repeat("x");
+    key_up(s.cx, "x");
+    let repeats = "^[[120;1:2u^[[120;1:2u^[[120;1:3u";
+    assert_eq!(s.typed(&view, "[120;1:3u"), repeats);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_chord_held_while_another_program_had_the_keyboard_types_nothing_and_fires_at_its_next_press(
+    cx: &mut TestAppContext,
+) {
+    let (mut s, view) = recording_shell(cx);
+    s.register();
+    s.cx.update(|window, _| window.activate_window());
+    s.settle();
+    let chord = s.state.core.keymap().equivalent(BuiltinAction::ToggleSidebar);
+    let chord = keystroke(chord.expect("Toggle Sidebar has a chord"));
+    let letter = chord.rsplit('-').next().unwrap().to_owned();
+    let _ = crate::keymap_dispatch::take_fired();
+    key_down(s.cx, &chord, false);
+    assert_eq!(crate::keymap_dispatch::take_fired().len(), 1);
+    s.visit_another_program();
+    s.repeat(&chord);
+    // the modifiers went up first
+    s.repeat(&letter);
+    key_up(s.cx, &letter);
+    assert!(crate::keymap_dispatch::take_fired().is_empty());
+    key_down(s.cx, &chord, false);
+    assert_eq!(crate::keymap_dispatch::take_fired().len(), 1, "a fresh press");
+    key_up(s.cx, &chord);
+    settings_press(s.cx, "y");
+    assert_eq!(s.typed(&view, "[121;1:3u"), Y);
 }
 
 #[gpui_kit::test]
