@@ -605,19 +605,22 @@ fn kept(stays: bool) -> Option<Vec<String>> {
 
 impl Reports {
     fn report(&mut self, change: impl FnOnce(&mut CommandLine, Instant)) {
-        self.at += Duration::from_millis(1);
+        self.at += Duration::from_millis(100);
         change(&mut self.line.borrow_mut(), self.at);
     }
 
     /// The marks of a shell: `C` starts a command line, `Ct` tells its text too, `D0` ends it with the code 0, `D` and
-    /// `A` tell no code. At `P`, `make deploy` starts.
+    /// `A` tell no code. At `P`, `make deploy` starts, and the process table tells 10 ms too early.
     fn marks(&mut self, marks: &str) {
         for mark in marks.split_whitespace() {
             match mark {
                 "C" => self.starts(),
                 "Ct" => self.report(|line, at| line.start(at, true)),
                 "A" => self.ends(None),
-                "P" => self.app.table.set_started(JOB, self.at),
+                "P" => {
+                    let early = self.at.checked_sub(Duration::from_millis(10)).unwrap();
+                    self.app.table.set_started(JOB, early);
+                }
                 end => self.ends(end.strip_prefix('D').unwrap().parse().ok()),
             }
         }
@@ -758,6 +761,11 @@ fn the_marks_of_a_shell_tell_if_its_program_ended_before_a_hangup() {
         ("fish, the code 0", "D A A Ct C P", "D0 D0 D A A", false),
         ("fish with no integration, Ctrl-Z, then fg", "A Ct P", "D0 A Ct", true),
         ("fish with no integration, Ctrl-C", "A Ct P", "D130 A Ct", false),
+        ("fg after another command", "A C P D148 A C D0 A C", "D0 A", true),
+        ("ssh with a code at its first prompt", "A C P D0 A C", "D0 A", true),
+        ("a live restore", "C P", "D0 A", false),
+        ("a live restore, then one more", "C P", "D0 A C D0 A", false),
+        ("ssh started before the app", "P C", "D0 A", true),
         ("no marks", "P", "", true),
         ("started before the app", "P", "D0 A", true),
         ("started before the app, then one more", "P", "D0 A C D0 A", true),
@@ -934,7 +942,8 @@ fn an_end_during_a_pass_counts() {
 }
 
 /// A live session answers after the pass listed the command lines. The program that it names can be the one of a line that
-/// started since then, so the end of the line before is not its end.
+/// started since then, so the end of the line before is not its end. The user typed that line ahead, so its program
+/// starts immediately.
 #[test]
 fn a_program_that_starts_during_a_pass_in_a_live_pane_did_not_end_with_the_line_before() {
     let (app, host, _resources) = live_app();
@@ -942,7 +951,7 @@ fn a_program_that_starts_during_a_pass_in_a_live_pane_did_not_end_with_the_line_
     let _ = pane.app.model().take_pending_foreground(StatusPane::Left);
     pane.marks("A C");
     let job = pane.app.core.foreground_sample_job().unwrap();
-    pane.marks("D0 A C P");
+    pane.marks("D0 P A C");
     let samples = job.read(&pane.app.table);
     pane.app.core.record_foreground_samples(samples);
     assert_eq!(pane.app.saved().foreground_command, kept(true));

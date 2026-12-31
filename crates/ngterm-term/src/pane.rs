@@ -2288,12 +2288,8 @@ mod tests {
         let next = after(b"\x1b]133;C;cmdline_url=ls\x07");
         assert!(next.started > first.started && next.end.is_none());
         assert!(next.with_text && !first.with_text);
-        let program = first.started.unwrap();
-        assert_eq!(
-            first.program_end(program, true),
-            ended.end,
-            "a copy from before the end"
-        );
+        assert_eq!(first.first_end, ended.first_end, "a copy from before the end");
+        assert_ne!(first.first_end, next.first_end);
     }
 
     #[test]

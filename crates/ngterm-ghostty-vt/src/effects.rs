@@ -212,7 +212,7 @@ pub struct ProgramStatus {
 pub enum CommandMark {
     /// The shell draws a prompt.
     Prompt,
-    /// The command line starts. `with_text` if the shell told its text, as fish 4 does.
+    /// The command line starts. `with_text` if the shell told its text, as fish 4.0.1 and later do.
     Started { with_text: bool },
     /// The command line ended, with its exit code when the shell sent one.
     Ended(Option<i32>),

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ngterm_host::fakes::{FakeSessionHost, FakeSurface};
 use ngterm_host::{CommandEnd, CommandLine, HANGUP_REPORT};
@@ -181,8 +181,7 @@ fn runs_shell(run: &mut Run, id: Uuid, line: CommandLine) {
 
 fn reported(code: Option<i32>, at: Instant) -> CommandLine {
     let mut line = CommandLine::default();
-    line.finish(CommandEnd { at, code: None });
-    line.start(at, false);
+    line.start(at.checked_sub(Duration::from_secs(1)).unwrap(), false);
     line.finish(CommandEnd { at, code });
     line
 }
