@@ -395,33 +395,31 @@ fn menu_button(button: Stateful<Div>, open: bool, press: Option<FocusHandle>, re
         })
 }
 
-/// The key context of the library's popup menus.
-const MENU_CONTEXT: &str = "PopupMenu";
-
-/// Whether an open menu holds the keyboard of `window`.
-#[must_use]
-pub fn menu_has_keyboard(window: &Window) -> bool {
-    window
-        .context_stack()
-        .iter()
-        .any(|context| context.contains(MENU_CONTEXT))
+/// Records `menu`, a popup that `window` builds, for [`close_menus`].
+pub fn menu_built(menu: WeakEntity<PopupMenu>, window: &Window, cx: &mut App) {
+    let menus = &mut menu_keyboard(window, cx).menus;
+    menus.retain(|menu| menu.upgrade().is_some());
+    menus.push(menu);
 }
 
-/// Closes the menu that holds the keyboard of `window`, with the menus it is a submenu of. The keyboard stays where the
-/// caller moves it next.
-pub fn close_menu(window: &mut Window, cx: &mut App) {
-    if menu_has_keyboard(window) {
-        window.dispatch_action(Box::new(gpui_kit::base::actions::Cancel), cx);
+/// Closes each open menu of `window`, with its submenus. The keyboard moves only if it is in one of these menus.
+pub fn close_menus(window: &mut Window, cx: &mut App) {
+    let menus = menu_keyboard(window, cx).menus.clone();
+    for menu in menus.iter().filter_map(WeakEntity::upgrade) {
+        // a menu that is not drawn has no place in the frame and hears nothing
+        let focus = menu.read(cx).focus_handle(cx);
+        focus.dispatch_action(&gpui_kit::base::actions::Cancel, window, cx);
     }
 }
 
 /// What the menu buttons of one window know of the keyboard: where it was before a press gave it to a trigger out of
 /// the Tab order, and the triggers whose menus are open. A trigger that stops rendering drops its focus, which closes
-/// its entry.
+/// its entry. `menus` holds the popups of the window, context menus too, open or kept.
 #[derive(Default)]
 struct MenuKeyboard {
     before: Option<FocusHandle>,
     open: Vec<WeakFocusHandle>,
+    menus: Vec<WeakEntity<PopupMenu>>,
 }
 
 #[derive(Default)]
@@ -603,6 +601,7 @@ impl RenderOnce for Button {
             returns: !in_tab_order,
         };
         let popover = trigger.dropdown_menu_with_anchor(menu.anchor, move |popup, window, cx| {
+            menu_built(cx.weak_entity(), window, cx);
             if let Some(kept) = &record {
                 let (weak, focus) = (cx.entity().downgrade(), popup.focus_handle(cx));
                 kept.update(cx, |kept, cx| kept.keep(weak, focus, window, cx));

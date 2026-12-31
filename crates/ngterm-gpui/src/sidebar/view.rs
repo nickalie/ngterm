@@ -685,6 +685,7 @@ fn row_menu(
         return popup;
     }
     let (menu, weak) = (cx.entity_id(), cx.weak_entity());
+    crate::chrome::button::menu_built(weak.clone(), window, cx);
     entity.update(cx, |this, _| this.menu_opened(weak));
     // a menu dropped undismissed (its row gone, the sidebar hidden) closes too
     let released = sidebar.clone();
