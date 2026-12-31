@@ -8,7 +8,7 @@ import Testing
 /// Where the painter puts the images of a row (mobile/android's `TerminalPainterTest`), read from the pixels it draws.
 @Suite("the painter of a row's images")
 internal struct ImagePainterTests {
-    /// The rows of a screen drawn one below the other, as their layers stand.
+    /// The rows of a screen drawn one below the other, as their layers stand, in a view a column wider than its grid.
     private struct Picture {
         private static let scale: CGFloat = 2
 
@@ -18,7 +18,7 @@ internal struct ImagePainterTests {
         init(_ writer: RowBufferWriter, images: [UInt32: PaneImage]) throws {
             var screen = TerminalScreen()
             _ = screen.apply(try RowBufferReader.read(writer.bytes()))
-            let size = CGSize(width: font.left(screen.columns), height: font.top(screen.rowCount))
+            let size = CGSize(width: font.left(screen.columns + 1), height: font.top(screen.rowCount))
             let height = Int(size.height * Self.scale)
             context = try #require(
                 CGContext(
@@ -122,6 +122,14 @@ internal struct ImagePainterTests {
         #expect(across == [Self.ground, ImageFixtures.red, ImageFixtures.red, Self.ground])
         let down = try [0.1, 0.9, 1.1, 1.4, 1.6].map { try picture.color(2, $0) }
         #expect(down == Array(repeating: ImageFixtures.red, count: 4) + [Self.ground])
+    }
+
+    @Test("an image is cut at the edges of the grid, also when the view is wider")
+    internal func edges() throws {
+        let place = FakePlacement(Self.dot, layer: 1, cell: (9, 3), size: (90, 90))
+        let picture = try Self.picture(place, ImageFixtures.solid(1, 1, ImageFixtures.red))
+        #expect(try picture.color(9.5, 3.5) == ImageFixtures.red)
+        #expect(try picture.color(10.5, 3.5) == Self.ground)
     }
 
     @Test("an image stands upright over the rows it crosses")
