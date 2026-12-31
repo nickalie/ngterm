@@ -1228,17 +1228,14 @@ impl Vt {
             return Ok(());
         };
         let limit = self.terminal.kitty_image_storage_limit();
+        let placements = self.terminal.kitty_placements();
         let bounded = allocated.bytes <= image_memory_limit(limit)
             && allocated.blocks <= crate::kitty::MAX_BLOCKS
-            && self.kitty.placements <= crate::kitty::MAX_PLACEMENTS;
+            && placements <= crate::kitty::MAX_PLACEMENTS;
         if limit == 0 || bounded {
             return Ok(());
         }
-        tracing::warn!(
-            ?allocated,
-            placements = self.kitty.placements,
-            "too many images: all of them go"
-        );
+        tracing::warn!(?allocated, placements, "too many images: all of them go");
         self.terminal.set_kitty_image_storage_limit(0)?;
         self.terminal.set_kitty_image_storage_limit(limit)?;
         self.kitty.update(self.terminal.kitty_graphics());

@@ -189,6 +189,29 @@ fn a_flood_of_placements_of_one_image_is_bounded_and_the_pane_goes_on() {
     a_new_image_shows(&fixture);
 }
 
+#[test]
+fn a_flood_of_placements_on_the_screen_that_does_not_show_is_bounded_too() {
+    const BATCH: usize = 1_000;
+    let fixture = small(8 << 20);
+    assert!(fixture.feed.deliver(b"\x1b_Ga=t,q=2,f=32,i=1,s=1,v=1;/wAA/w==\x1b\\"));
+    let place = "\x1b_Ga=p,q=2,i=1,C=1\x1b\\".repeat(BATCH);
+    let mut most = 0;
+    for batch in 0..20 {
+        let batch = format!("batch {batch}.");
+        // each batch ends on the other screen
+        assert!(
+            fixture
+                .feed
+                .deliver(format!("\x1b[?1049l{place}\x1b[?1049h{batch}").as_bytes())
+        );
+        fixture.screen_until(&batch);
+        most = most.max(lock(&fixture.pane.shared().vt).terminal.kitty_placements());
+    }
+    let bound = crate::kitty::MAX_PLACEMENTS;
+    assert!((bound - BATCH..=bound + BATCH).contains(&most), "{most} placements");
+    a_new_image_shows(&fixture);
+}
+
 /// The chunks of a raw upload of `size` pixels, `bytes` of it, the last chunk left out.
 fn upload(id: u32, (width, height): (u32, u32), bytes: usize) -> Vec<u8> {
     const PART: usize = 3072;
