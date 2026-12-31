@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntSize
@@ -71,7 +72,7 @@ val TerminalTextSize = DEFAULT_TEXT_SIZE.sp
  * Its owner routes the pane's events to it: [dirty] on `PaneDirty`, [attached] on `PaneAttached` (a fresh terminal,
  * read from scratch), and gives the pane its [look]. The view reads at most one frame per display frame, asking for the
  * rows changed since the frame it holds, and gives the pane its grid. A pane with no terminal (hidden, between
- * attaches) keeps the last screen on view.
+ * attaches) keeps the last screen on view, its images too.
  *
  * @param frameContext where `Pane.frame` and its decoding run, off the main thread.
  * @param textSize the text size to start at, and the one Ctrl+0 returns to ([defaultTextSize]).
@@ -104,6 +105,13 @@ class TerminalState(
     /** The rows read so far. Read and changed on the main thread only. */
     val screen = TerminalScreen()
 
+    /** The bitmaps of [screen]'s images, held while the view is on the screen. */
+    internal val images = ImageStore()
+
+    /** How many images the screen shows. */
+    var imagesShown by mutableIntStateOf(0)
+        private set
+
     /** Bumped by each frame taken, so the view draws again. */
     internal var drawn by mutableIntStateOf(0)
         private set
@@ -126,9 +134,23 @@ class TerminalState(
         wakes.trySend(Unit)
     }
 
-    /** Reads frames as they come, one per display frame at most, until cancelled. */
+    /** Reads frames as they come, one per display frame at most, until cancelled; then it lets go of the images. */
     internal suspend fun run() {
         wakes.trySend(Unit)
+        try {
+            readFrames()
+        } finally {
+            images.clear()
+        }
+    }
+
+    /** Android asks for memory while the app is not in view: the images go, and load again once it is. */
+    internal fun trim() {
+        images.clear()
+        wakes.trySend(Unit)
+    }
+
+    private suspend fun readFrames() {
         while (true) {
             wakes.receive()
             // one read per display frame, whatever number of wakes came since
@@ -136,7 +158,12 @@ class TerminalState(
             val since = if (restart.getAndSet(false)) 0L else screen.seq
             val update = read(since) ?: continue
             screen.apply(update)
+            images.keep(screen.images)
+            imagesShown = screen.images.shown.size
             drawn++
+            // after the text, and before the next frame, which could no longer have the image
+            if (images.load(pane, screen.images, frameContext)) drawn++
+            if (images.wants(screen.images)) wakes.trySend(Unit)
             if (update.header.stale) {
                 // the terminal was busy: the frame made last came instead, so ask again shortly
                 delay(STALE_RETRY_MS)
@@ -272,6 +299,7 @@ fun TerminalView(
     LaunchedEffect(state) { state.run() }
     LaunchedEffect(state, viewSize, font) { gridFor(viewSize, font)?.let(state::resize) }
     val description = stringResource(R.string.terminal_description)
+    val pictures = rememberSpokenImages(state)
     val spoken = if (readAloud) rememberSpokenText(state) else null
     val blinks = palette.host != null && focused && takesInput && LocalWindowInfo.current.isWindowFocused
     val cursorOn by rememberCursorOn(state, blinks)
@@ -284,7 +312,7 @@ fun TerminalView(
         Spacer(
             Modifier
                 .matchParentSize()
-                .terminalSemantics(description, spoken)
+                .terminalSemantics(description, spoken, pictures)
                 .terminalTextInput(keyboard, state, softKeyboard)
                 .focusRequester(focus)
                 .focusable()
@@ -294,7 +322,7 @@ fun TerminalView(
                     state.drawn
                     drawRect(palette.background)
                     val look = TerminalLook(selected, focused, cursorOn)
-                    painter.draw(drawContext.canvas.nativeCanvas, state.screen, size, look)
+                    painter.draw(drawContext.canvas.nativeCanvas, state.screen, size, look, state.images::bitmap)
                 }.terminalGestures(
                     input = input,
                     selection = selection,
@@ -311,13 +339,18 @@ fun TerminalView(
     }
 }
 
-/** The terminal as TalkBack finds it: [description], and its screen's text when it is read aloud ([spoken]). */
+/**
+ * The terminal as TalkBack finds it: [description], how many images its screen shows ([pictures]), and its screen's
+ * text when it is read aloud ([spoken]).
+ */
 private fun Modifier.terminalSemantics(
     description: String,
     spoken: String?,
+    pictures: String?,
 ): Modifier =
     semantics {
         contentDescription = description
+        if (pictures != null) stateDescription = pictures
         if (spoken != null) text = AnnotatedString(spoken)
     }
 

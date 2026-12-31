@@ -499,12 +499,14 @@ class Connections(
 
     /**
      * Follows the sessions of a desktop's windows as they change, with the questions they hold, and tells each machine
-     * that an Android device answers them.
+     * that an Android device answers them. The core keeps the images that programs print in a pane: the terminal draws
+     * them.
      */
     fun showWindows() =
         guarded {
             core.setDevice(PhoneDevice.ANDROID)
             core.followWindows(true)
+            core.showImages(true)
         }
 
     /**

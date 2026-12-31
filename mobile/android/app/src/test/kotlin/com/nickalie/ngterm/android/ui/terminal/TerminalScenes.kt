@@ -1,10 +1,13 @@
 package com.nickalie.ngterm.android.ui.terminal
 
 import com.nickalie.ngterm.core.fake.FakeCursor
+import com.nickalie.ngterm.core.fake.FakeImage
 import com.nickalie.ngterm.core.fake.FakePane
+import com.nickalie.ngterm.core.fake.FakePlacement
 import com.nickalie.ngterm.core.fake.FakeRun
 import com.nickalie.ngterm.core.fake.RowBufferWriter
 import com.nickalie.ngterm.core.ffi.PaneColors
+import com.nickalie.ngterm.core.ffi.PaneImage
 
 /**
  * Known screens for the terminal's screenshots, packed as the core packs them in the colors the view gave the pane
@@ -14,6 +17,7 @@ object TerminalScenes {
     /** A fake pane drawing [scene] at whatever grid and colors the view gives it, waking the view as they come. */
     fun pane(scene: (Scene) -> RowBufferWriter): FakePane {
         val pane = FakePane()
+        pane.images = { id, _ -> picture(id.toInt()) }
         pane.frames = { _ ->
             val size = pane.sizes.lastOrNull()
             val colors = pane.colors.lastOrNull()
@@ -192,6 +196,45 @@ object TerminalScenes {
         writer.text(5, "$ ")
         writer.select(1, 8, scene.columns - 1).select(2, 0, scene.columns - 1).select(3, 0, 11)
         return writer
+    }
+
+    /** The size of a [picture], and of the cell that the images are placed with. */
+    private const val PICTURE = 64
+    private val CELL = 10 to 20
+
+    /** A ramp from the top left to the bottom right in the color of [id], clear in its last eighth. */
+    private fun picture(id: Int): PaneImage =
+        fakeImage(PICTURE, PICTURE) { x, y ->
+            val level = 64 + (x + y) * 191 / (2 * PICTURE)
+            val color = (0..2).filter { id shr it and 1 != 0 }.sumOf { level shl 16 - 8 * it }
+            if (x < PICTURE * 7 / 8) color or (0xFF shl 24) else 0
+        }
+
+    /**
+     * An image in each layer (1, red, below the grounds; 2, green, below the text; 4, blue, above it), a small one in
+     * a line of text (3), and one that starts over the top edge (5).
+     */
+    fun images(scene: Scene): RowBufferWriter {
+        val writer = scene.writer(FakeCursor(0, 11))
+        val ground = scene.ansi(4)
+        writer.row(3, FakeRun(0, "below a ground"), FakeRun(15, "set", background = ground))
+        writer.row(4, FakeRun(0, "own"), FakeRun(4, "same ground", background = scene.background))
+        writer.text(6, "below the text of this row")
+        writer.text(8, "above the text of this row")
+        writer.text(10, "$ status    done")
+        val images = listOf(1, 2, 4, 3, 5).associateWith { FakeImage(it, 1, PICTURE, PICTURE) }
+        val picture = images::getValue
+        return writer.images(
+            CELL,
+            images.values.toList(),
+            listOf(
+                FakePlacement(picture(1), 0, 2, 3, 160 to 50),
+                FakePlacement(picture(2), 1, 2, 5, 160 to 40, offset = 0 to 10),
+                FakePlacement(picture(5), 1, 0, -2, 80 to 80),
+                FakePlacement(picture(4), 2, 12, 8, 60 to 30),
+                FakePlacement(picture(3), 2, 9, 10, 20 to 20),
+            ),
+        )
     }
 
     /** A prompt with the cursor in [style] (0 block, 1 bar, 2 underline, 3 hollow block) on a colored character. */

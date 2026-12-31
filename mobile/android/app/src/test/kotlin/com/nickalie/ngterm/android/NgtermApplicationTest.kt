@@ -119,6 +119,7 @@ class NgtermApplicationTest {
         fun sent(method: String) = core.calls.filter { it.method == method }.map { it.args.single() }
         assertEquals(listOf(true), sent("followWindows"))
         assertEquals(listOf(PhoneDevice.ANDROID), sent("setDevice"))
+        assertEquals(listOf(true), sent("showImages"))
     }
 
     private fun waitFor(done: () -> Boolean) {

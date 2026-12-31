@@ -518,11 +518,13 @@ class FakeMobileCoreTest {
         core.followWindows(true)
         core.setDevice(PhoneDevice.ANDROID)
         core.useHostLook(true)
+        core.showImages(true)
         assertEquals(
             listOf(
                 FakeCall("followWindows", listOf(true)),
                 FakeCall("setDevice", listOf(PhoneDevice.ANDROID)),
                 FakeCall("useHostLook", listOf(true)),
+                FakeCall("showImages", listOf(true)),
             ),
             core.calls,
         )

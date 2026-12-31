@@ -269,6 +269,8 @@ class FakeMobileCore(
 
     override fun useHostLook(usesLook: Boolean) = record("useHostLook", usesLook)
 
+    override fun showImages(shows: Boolean) = record("showImages", shows)
+
     override suspend fun answerQuestion(
         machineId: String,
         paneId: String,

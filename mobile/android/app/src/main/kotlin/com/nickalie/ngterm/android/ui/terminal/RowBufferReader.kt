@@ -112,11 +112,15 @@ data class TerminalHeader(
     val cursor: TerminalCursor,
 )
 
-/** What one `Pane.frame` call brings: the header, the rows that changed, and the whole selection. */
+/**
+ * What one `Pane.frame` call brings: the header, the rows that changed, the whole selection, and the images when they
+ * changed (`null`: as they were, or none in a full frame).
+ */
 class FrameUpdate(
     val header: TerminalHeader,
     val rows: List<TerminalRow>,
     val selection: List<SelectedSpan>,
+    val images: ScreenImages? = null,
 )
 
 /** A buffer that does not follow the layout. */
@@ -135,6 +139,7 @@ object RowBufferReader {
 
     const val FRAME_FULL = 1
     const val FRAME_STALE = 2
+    const val FRAME_IMAGES = 4
 
     const val CURSOR_IN_VIEW = 1
     const val CURSOR_VISIBLE = 2
@@ -163,7 +168,8 @@ object RowBufferReader {
         val spans = buffer.u16()
         buffer.need(spans * SPAN_BYTES)
         val selection = List(spans) { SelectedSpan(buffer.u16(), buffer.u16(), buffer.u16()) }
-        return FrameUpdate(header, rows, selection)
+        val images = if (buffer.getShort(FLAGS_AT).toInt() and FRAME_IMAGES != 0) ImageSection.read(buffer) else null
+        return FrameUpdate(header, rows, selection, images)
     }
 
     private fun header(buffer: ByteBuffer): TerminalHeader {
@@ -235,6 +241,7 @@ object RowBufferReader {
 
     /** The header's length in bytes, with the row count that ends it. */
     private const val HEADER_BYTES = 40
+    private const val FLAGS_AT = 6
     private const val U16 = 0xFFFF
     private const val U8 = 0xFF
 

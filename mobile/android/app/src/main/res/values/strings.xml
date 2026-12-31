@@ -319,6 +319,10 @@
 
   <!-- ui/terminal -->
   <string name="terminal_description">Terminal</string>
+  <plurals name="terminal_images">
+    <item quantity="one">%1$d image on the screen</item>
+    <item quantity="other">%1$d images on the screen</item>
+  </plurals>
   <string name="terminal_paste">Paste</string>
   <string name="terminal_select_all">Select all</string>
   <string name="paste_unsafe_title">Paste text that can run a command?</string>

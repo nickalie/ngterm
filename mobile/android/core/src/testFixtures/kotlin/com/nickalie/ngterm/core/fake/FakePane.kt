@@ -8,6 +8,7 @@ import com.nickalie.ngterm.core.ffi.NoHandle
 import com.nickalie.ngterm.core.ffi.Pane
 import com.nickalie.ngterm.core.ffi.PaneColorScheme
 import com.nickalie.ngterm.core.ffi.PaneColors
+import com.nickalie.ngterm.core.ffi.PaneImage
 import com.nickalie.ngterm.core.ffi.PaneInputException
 import com.nickalie.ngterm.core.ffi.PaneKey
 import com.nickalie.ngterm.core.ffi.PaneMouse
@@ -91,7 +92,7 @@ sealed interface FakeAction {
  * and [setColors] are recorded in [sizes], and in [colors] and [colorSchemes], [setCursor] in [cursors], and each seq
  * asked in [asked]. [sessionLink] answers the session [links] holds for the cell. As the real terminal
  * wakes (and the core reports `PaneDirty`) after a resize, new colors, a new cursor or a selection change, those call
- * [onWake]. Every method may be called from any thread.
+ * [onWake]. [image] answers with [images]. Every method may be called from any thread.
  *
  * Input is recorded in [inputs], in order, and answered as the real terminal would: [mouse] reports only while
  * [tracking] (the program asked for the mouse); [wheel] answers [wheelOutcome]; [paste] refuses text with a line
@@ -139,6 +140,12 @@ open class FakePane(
 
     /** The seqs [frame] was asked since, in order. */
     val asked: MutableList<ULong> = Collections.synchronizedList(mutableListOf())
+
+    /** What [image] answers for an id and a generation; none by default. */
+    @Volatile var images: ((id: UInt, generation: ULong) -> PaneImage?)? = null
+
+    /** The keys [image] was asked for, in order. */
+    val imagesAsked: MutableList<Pair<UInt, ULong>> = Collections.synchronizedList(mutableListOf())
 
     /** The input taken, in order. */
     val inputs: MutableList<FakeInput> = Collections.synchronizedList(mutableListOf())
@@ -196,6 +203,14 @@ open class FakePane(
         asked += sinceSeq
         val frames = frames ?: throw PaneInputException.Closed()
         return frames(sinceSeq)
+    }
+
+    override fun image(
+        id: UInt,
+        generation: ULong,
+    ): PaneImage? {
+        imagesAsked += id to generation
+        return images?.invoke(id, generation)
     }
 
     private fun take(input: FakeInput) {

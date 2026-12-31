@@ -114,6 +114,12 @@ class TerminalScreenshotTest {
         scene("selection_light", dark = false, height = SHORT_HEIGHT, scene = TerminalScenes::selection)
 
     @Test
+    fun imagesDark() = scene("images_dark", dark = true, scene = TerminalScenes::images)
+
+    @Test
+    fun imagesLight() = scene("images_light", dark = false, scene = TerminalScenes::images)
+
+    @Test
     fun cursorsDark() = capture("cursors_dark", dark = true) { Cursors(it) }
 
     @Test
