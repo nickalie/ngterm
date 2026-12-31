@@ -255,7 +255,36 @@ pub type Spawn = Box<dyn FnOnce(PaneConfig) -> Result<Pane, PaneError>>;
 pub type AskLaunch = Box<dyn FnOnce()>;
 
 /// What a key press on a terminal that holds its keys does instead of reaching the program ([`Shared::hold_keys`]).
-pub type KeyHold = Rc<dyn Fn()>;
+#[derive(Clone)]
+pub struct KeyHold {
+    keys: HeldKeys,
+    run: Rc<dyn Fn()>,
+}
+
+/// The keys that a [`KeyHold`] takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HeldKeys {
+    Every,
+    Input,
+}
+
+impl KeyHold {
+    /// Takes every key ahead of the terminal's bindings: a cover, or a pane that waits for its connection (upstream's
+    /// `PaneLead.consumes`).
+    #[must_use]
+    pub fn every_key(run: impl Fn() + 'static) -> Self {
+        let (keys, run) = (HeldKeys::Every, Rc::new(run));
+        Self { keys, run }
+    }
+
+    /// Takes a key only where it has input for the program: a held exit, over which the bindings operate (Ghostty's
+    /// `Surface.keyCallback`).
+    #[must_use]
+    pub fn input_key(run: impl Fn() + 'static) -> Self {
+        let (keys, run) = (HeldKeys::Input, Rc::new(run));
+        Self { keys, run }
+    }
+}
 
 /// Gives the question that the pane holds for the phones back to its agent; whether the pane held one
 /// ([`Shared::on_hand_back`]).
@@ -726,8 +755,8 @@ impl Shared {
         self.status.get() == Status::Waiting
     }
 
-    /// While `hold` is set a key press runs it instead of reaching the program; `None` gives the keys back. On a
-    /// lead-covered pane a paste chord does not run it: the pane refuses the paste (`TerminalView::key_down`).
+    /// While `hold` is set no key reaches the program, and a key that it takes runs it; `None` gives the keys back. On
+    /// a lead-covered pane a paste chord does not run it: the pane refuses the paste (`TerminalView::key_down`).
     pub fn hold_keys(&self, hold: Option<KeyHold>) {
         *self.key_hold.borrow_mut() = hold;
     }
@@ -783,17 +812,23 @@ impl Shared {
         self.key_hold.borrow().is_some()
     }
 
-    /// A key press reached the terminal: while it holds its keys, the hold runs and the key is consumed (`true`); the
-    /// keyboard path sends the key to the program only otherwise.
-    pub fn held_key(&self) -> bool {
-        let hold = self.key_hold.borrow().clone();
-        match hold {
-            Some(hold) => {
-                hold();
-                true
-            }
-            None => false,
+    /// A key press reached the terminal, ahead of its bindings: whether a hold on every key took it.
+    pub fn takes_every_key(&self) -> bool {
+        self.run_hold(|keys| keys == HeldKeys::Every)
+    }
+
+    /// A key or a text has input for the program: whether the hold took it. The program gets it only otherwise.
+    pub fn takes_input(&self) -> bool {
+        self.run_hold(|_| true)
+    }
+
+    fn run_hold(&self, takes: impl Fn(HeldKeys) -> bool) -> bool {
+        // the hold can replace itself while it runs
+        let hold = self.key_hold.borrow().clone().filter(|hold| takes(hold.keys));
+        if let Some(hold) = &hold {
+            (hold.run)();
         }
+        hold.is_some()
     }
 
     /// Sets what gives the pane's question back to its agent.

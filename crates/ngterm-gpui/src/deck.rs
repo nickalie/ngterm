@@ -1720,7 +1720,7 @@ fn terminal_place(plan: &PanePlan, token: &str) -> Place {
 }
 
 /// A pane's terminal view inside a wrapper that is drawn only while the view shows. A key press on a terminal
-/// holding its keys (a lead cover, a held exit) runs its hold in the terminal's key path (`Shared::held_key`).
+/// holding its keys (a lead cover, a held exit) runs its hold in the terminal's key path (`Shared::hold_keys`).
 fn terminal_wrapper(pane: &PaneTerminal, shown: bool, zoomed: bool) -> Inert {
     let wrapper = div().size_full().child(pane.view.clone());
     if zoomed {
@@ -2168,9 +2168,9 @@ fn take_lead(state: &mut AppState, session: Uuid, token: &str) {
     }
 }
 
-/// Marks every terminal of `page` holding its keys or not: covered or waiting to be attached again (a key press asks
-/// the core to take the pane over or retry), or its program's exit held (a key press closes the pane, or retries a
-/// remote one whose origin may still run it).
+/// Marks every terminal of `page` holding its keys or not: covered or waiting to be attached again (every key press
+/// asks the core to take the pane over or retry), or its program's exit held (a key press with input closes the pane,
+/// or retries a remote one whose origin may still run it).
 fn hold_keys(page: &Page, poster: &Poster) {
     for pane in &page.panes {
         let cover = page.cover(pane.token());
@@ -2204,13 +2204,17 @@ fn watch_question(pane: &PaneTerminal, session: Uuid) {
 fn refresh_hold(pane: &PaneTerminal, poster: &Poster, session: Uuid) {
     let token = pane.token().to_owned();
     let poster = poster.clone();
-    let hold: Option<KeyHold> = if pane.exit_held.load(Ordering::Relaxed) {
+    let covered = pane.cover_holds.get();
+    let hold = if pane.exit_held.load(Ordering::Relaxed) {
         let (held, claim) = (Arc::clone(&pane.exit_held), pane.exit_claim.clone());
-        Some(Rc::new(move || {
-            pane::post_held_key(&poster, session, &token, &claim, &held);
-        }))
-    } else if pane.cover_holds.get() {
-        Some(Rc::new(move || {
+        let run = move || pane::post_held_key(&poster, session, &token, &claim, &held);
+        Some(if covered {
+            KeyHold::every_key(run)
+        } else {
+            KeyHold::input_key(run)
+        })
+    } else if covered {
+        Some(KeyHold::every_key(move || {
             let token = token.clone();
             post(&poster, move |state: &mut AppState| take_lead(state, session, &token));
         }))

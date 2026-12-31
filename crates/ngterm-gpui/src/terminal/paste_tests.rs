@@ -13,7 +13,7 @@ use ngterm_core::paste_transfer::bundle::Limits;
 use ngterm_core::remote::tree::RemoteCommandResult;
 
 use super::super::surface::tests::{ECHO, Fixture};
-use super::super::{TerminalEvent, TerminalSpec};
+use super::super::{KeyHold, TerminalEvent, TerminalSpec};
 use super::*;
 
 const PNG: &[u8] = crate::app_icon::PNG;
@@ -324,7 +324,7 @@ fn a_copys_answer_reaches_only_the_pane_it_was_made_for(cx: &mut TestAppContext)
     );
     shared.set_lead_covered(false);
     // a held exit or a finished overlay holds the keys, as upstream's surface, which still takes the insert
-    shared.hold_keys(Some(Rc::new(|| {})));
+    shared.hold_keys(Some(KeyHold::every_key(|| {})));
     assert_eq!(finish(&shared, &pane, Ok("/held/a.png".to_owned())), None);
     shared.hold_keys(None);
     assert_eq!(finish(&shared, &pane, Ok("/staged/a.png".to_owned())), None);

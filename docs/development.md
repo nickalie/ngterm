@@ -531,6 +531,9 @@ and how this build does it where the OS matters:
   terminal answers no dialog that opens, but a letter types into a field
   (`crates/ngterm-gpui/src/keymap_dispatch.rs`). A terminal that loses the keyboard tells its program that the key went
   up, as Ghostty does. On macOS and Windows, a page that gets the keyboard back also gets the repeats and the release.
+- A pane or an overlay that shows "Press any key to close" runs a binding of the terminal and stays, as in Ghostty. It
+  closes at a key that has input for a program, also at an autorepeat (`KeyHold` in
+  `crates/ngterm-gpui/src/terminal.rs`).
 - `notify` banners get a notification slot of their own per session, replaced and cleared as upstream's
   (freedesktop `replaces_id` and `CloseNotification` on Linux, a toast's group and tag on Windows).
 - Live sessions: a fish login shell claims `live-sessions` as zsh does, with the shell integration's root merged into
