@@ -4,13 +4,18 @@ import Foundation
 /// it again, with the latest frame's header and selection (mobile/android's `TerminalScreen`).
 ///
 /// Taking a frame says which rows look different now, so the view redraws only those: the rows the frame brought, the
-/// rows whose selection changed, the cursor's old and new rows, and every row when the grid or the default colors
-/// changed (a run's default colors are resolved at draw time, so a row the reader holds recolors without being sent).
+/// rows whose selection changed, the cursor's old and new rows, the rows that an image came to, moved on or left, and
+/// every row when the grid or the default colors changed (a run's default colors are resolved at draw time, so a row
+/// the reader holds recolors without being sent).
 public struct TerminalScreen: Sendable {
     /// The latest frame's header; `nil` before the first.
     public private(set) var header: TerminalHeader?
     /// The selection's rows, whole, as the latest frame listed them.
     public private(set) var selection: [SelectedSpan] = []
+    /// The images, as the latest frame that brought them listed them.
+    public private(set) var images = ScreenImages.empty
+    /// The placements of ``images`` on each row.
+    internal private(set) var imageRows = ImageRows(.empty, columns: 0, count: 0)
     private var rows: [TerminalRow?] = []
     private var selected: [Int: SelectedSpan] = [:]
 
@@ -64,6 +69,9 @@ public struct TerminalScreen: Sendable {
             rows[row.index] = row
             changed.insert(row.index)
         }
+        if regrid || update.images != nil {
+            changed.formUnion(take(update.images ?? (next.full ? .empty : images), under: next))
+        }
         let nextSelected = Dictionary(update.selection.map { ($0.row, $0) }) { first, _ in first }
         if let previous, !regrid, !Self.recolored(previous, next) {
             for index in Set(selected.keys).union(nextSelected.keys) where selected[index] != nextSelected[index] {
@@ -80,6 +88,14 @@ public struct TerminalScreen: Sendable {
         selection = update.selection
         selected = nextSelected
         return changed.filteredIndexSet { rows.indices.contains($0) }
+    }
+
+    // takes the images `now` on the grid of `header`, and says which rows they change
+    private mutating func take(_ now: ScreenImages, under header: TerminalHeader) -> IndexSet {
+        let before = imageRows
+        images = now
+        imageRows = ImageRows(now, columns: header.columns, count: header.rows)
+        return imageRows.changes(from: before)
     }
 
     /// Whether the cell at `column` of row `index` is part of a hyperlink (OSC 8).

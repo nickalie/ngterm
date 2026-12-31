@@ -10,6 +10,11 @@ internal struct TerminalScene {
     internal let columns: Int
     /// The grid's rows.
     internal let rows: Int
+    /// The terminal's default ground.
+    internal var ground: UInt32 {
+        colors?.background ?? RowBufferWriter.ghosttyBackground
+    }
+
     private let colors: PaneColors?
     private let slots: [UInt32]
 
@@ -32,7 +37,7 @@ internal struct TerminalScene {
         RowBufferWriter(columns: columns, rows: rows, cursor: cursor)
             .colors(
                 foreground: colors?.foreground ?? RowBufferWriter.ghosttyForeground,
-                background: colors?.background ?? RowBufferWriter.ghosttyBackground,
+                background: ground,
                 cursor: colors?.cursor ?? 0
             )
     }

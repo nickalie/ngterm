@@ -1,14 +1,15 @@
 import NgtermCoreFakes
 import NgtermDesign
-import NgtermTerminal
 import SnapshotTesting
 import Testing
 import UIKit
 
+@testable import NgtermTerminal
+
 /// The terminal drawing known screens (``TerminalScenes``), as mobile/android's `TerminalScreenshotTest` does.
 ///
-/// Colors, attributes and each line, wide characters, the cursor shapes and the selection, in the dark and light
-/// palettes (Copper, Drafting) and Ghostty's, and at a larger text size. The terminal keeps its palette's ground
+/// Colors, attributes and each line, wide characters, the cursor shapes, the selection and the images, in the dark and
+/// light palettes (Copper, Drafting) and Ghostty's, and at a larger text size. The terminal keeps its palette's ground
 /// whatever the chrome's appearance, so the palette is the variant. Recorded at a display scale of 2, one set per
 /// simulator.
 @MainActor
@@ -130,6 +131,15 @@ internal struct TerminalSnapshotTests {
     @Test("the selection", arguments: themed)
     internal func selection(palette: TerminalPalette) {
         scene(TerminalScenes.selection, named: "selection", palette: palette, height: Self.shortHeight)
+    }
+
+    @Test("an image in each layer, one in a line of text and one over the top edge", arguments: themed)
+    internal func images(palette: TerminalPalette) async {
+        let size = CGSize(width: Self.width, height: Self.sceneHeight)
+        let view = Self.terminal(TerminalScenes.pane(TerminalScenes.images), palette: palette, size: size)
+        await view.images.load?.value
+        view.displayNow()
+        snapshot(view, named: "images-\(palette.id)")
     }
 
     /// The four shapes, the cursor on a wide character's second column, and a terminal out of focus (a hollow block).

@@ -4,11 +4,13 @@ import CoreText
 /// Draws one row of a ``TerminalScreen`` with its top left at the origin (y down), as Ghostty's renderer draws a frame
 /// (mobile/android's `TerminalPainter`, a row at a time).
 ///
-/// - the ground in the frame's default background, then each run's own background;
-/// - the selection, in the palette's selection color, under the text, which keeps its colors;
+/// - the ground in the frame's default background, then the images below the grounds, then each run's own background,
+///   also one in the ground's color, which covers those images;
+/// - the selection, in the palette's selection color, under the text, which keeps its colors, and under the images
+///   below the text;
 /// - the text, from the row's ``GlyphCache`` layout: bold and italic pick the face, faint halves the alpha, inverse
 ///   swaps the colors, invisible draws nothing;
-/// - the lines and the cursor (``TerminalDecorations``).
+/// - the lines and the cursor (``TerminalDecorations``), then the images above the text (``ImagePainter``).
 ///
 /// A run's default colors (`0`) are read from the header being drawn, never from an earlier one, so a change of the
 /// defaults (OSC 10/11) recolors rows that were not sent again.
@@ -18,27 +20,34 @@ public final class TerminalPainter {
     private let font: TerminalFont
     private let glyphs: GlyphCache
     private let decorations: TerminalDecorations
+    private let images: ImagePainter
 
     /// A painter of rows in `font`, laid out through `glyphs`.
     public init(font: TerminalFont, glyphs: GlyphCache) {
         self.font = font
         self.glyphs = glyphs
         decorations = TerminalDecorations(font: font)
+        images = ImagePainter(font: font)
     }
 
     /// Draws row `index` of `screen`, `width` points wide, in `look`, into `context`; nothing before the first frame.
+    ///
+    /// The pixels of its images come from `pixels`; an image with none yet is left out.
     public func draw(
         row index: Int,
         of screen: TerminalScreen,
         width: CGFloat,
         look: TerminalLook,
-        in context: CGContext
+        in context: CGContext,
+        pixels: (TerminalImage) -> CGImage? = { _ in nil }
     ) {
         guard let header = screen.header else {
             return
         }
         context.setFillColor(.argb(header.defaultBackground))
         context.fill(CGRect(x: 0, y: 0, width: width, height: font.cellHeight))
+        let strip = ImageStrip(row: index, width: width, images: screen.imageRows)
+        images.draw(.belowGrounds, of: strip, in: context, pixels: pixels)
         let row = screen.row(index)
         if let row {
             backgrounds(of: row, under: header, in: context)
@@ -48,6 +57,7 @@ public final class TerminalPainter {
             context.setFillColor(.argb(look.selection))
             context.fill(CGRect(x: left, y: 0, width: font.left(span.last + 1) - left, height: font.cellHeight))
         }
+        images.draw(.belowText, of: strip, in: context, pixels: pixels)
         if let row {
             text(of: row, under: header, in: context)
             for run in row.runs where !run.attributes.contains(.invisible) {
@@ -57,16 +67,13 @@ public final class TerminalPainter {
         if look.isCursorOn, header.cursor.shown, header.cursor.row == index {
             cursor(on: row, under: header, focused: look.focused, in: context)
         }
+        images.draw(.aboveText, of: strip, in: context, pixels: pixels)
     }
 
     private func backgrounds(of row: TerminalRow, under header: TerminalHeader, in context: CGContext) {
-        for run in row.runs {
-            let ground = RunColors(of: run, under: header).background
-            guard ground != header.defaultBackground else {
-                continue
-            }
+        for run in row.runs where run.background != 0 || run.attributes.contains(.inverse) {
             let left = font.left(run.column)
-            context.setFillColor(.argb(ground))
+            context.setFillColor(.argb(RunColors(of: run, under: header).background))
             context.fill(CGRect(x: left, y: 0, width: font.left(run.end) - left, height: font.cellHeight))
         }
     }

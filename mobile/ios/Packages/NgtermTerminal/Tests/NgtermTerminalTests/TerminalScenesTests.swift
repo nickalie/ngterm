@@ -18,6 +18,7 @@ internal struct TerminalScenesTests {
                 { TerminalScenes.wide($0) },
                 { TerminalScenes.selection($0) },
                 { TerminalScenes.cursorOnWide($0) },
+                { TerminalScenes.images($0) },
             ]
         for scene in scenes {
             for theme in themes {

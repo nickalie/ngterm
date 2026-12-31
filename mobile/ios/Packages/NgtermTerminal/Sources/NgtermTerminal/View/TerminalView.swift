@@ -12,6 +12,9 @@ import UIKit
 /// its terminal made last, never waiting for it. A frame redraws only the rows that look different
 /// (``TerminalScreen``). A pane with no terminal (hidden, between attaches) keeps the last screen on view.
 ///
+/// The images that a program prints load after the text of their frame, and the next frame waits for them
+/// (``TerminalImages``).
+///
 /// It fills its bounds with whole cells from the top left and gives the pane the grid that fits (``grid``), again as
 /// its size changes (rotation, Stage Manager, the split). It draws in ``palette``, the look that its pane's owner gave
 /// the pane (`PaneClient.setLook`). With ``drawsFocused`` the cursor takes its shape; an unfocused terminal shows a
@@ -189,10 +192,11 @@ public final class TerminalView: UIView {
     }
     // swiftlint:enable discouraged_optional_collection
 
-    /// What VoiceOver reads of it: its screen's text, line by line (``accessibilityPageContent()``).
+    /// What VoiceOver reads of it: how many images its screen shows, then the screen's text, line by line
+    /// (``spokenScreen``).
     override public var accessibilityValue: String? {
         get {
-            accessibilityPageContent()
+            spokenScreen
         }
         set {
             super.accessibilityValue = newValue
@@ -210,11 +214,14 @@ public final class TerminalView: UIView {
     /// The soft keyboard's stand-in while it isn't wanted: no keys, so the extra keys sit at the foot of the screen.
     internal let noKeyboard = UIView(frame: .zero)
 
+    /// The images on its screen.
+    internal lazy var images = TerminalImages(view: self, center: .default)
+
     private var glyphs: GlyphCache
     private var painter: TerminalPainter
     /// The rows' layers, one per row of the screen.
     internal var rowLayers: [TerminalRowLayer] = []
-    private var link: CADisplayLink?
+    internal var link: CADisplayLink?
     private var restart = true
     /// A touch selection's handles.
     internal let handles = SelectionHandles()
@@ -280,12 +287,14 @@ public final class TerminalView: UIView {
     /// The pane has a new frame (`PaneDirty`): the display link reads it on its next tick.
     public func dirty() {
         framePending = true
-        link?.isPaused = false
+        runLink()
     }
 
-    /// The pane has a fresh terminal (`PaneAttached`): the next frame is read whole.
+    /// The pane has a fresh terminal (`PaneAttached`): the next frame is read whole, and no image of the last terminal
+    /// stands for one of its own.
     public func attached() {
         restart = true
+        images.release()
         dirty()
     }
 
@@ -307,6 +316,7 @@ public final class TerminalView: UIView {
         glyphs.trim(to: screen.rowCount)
         layoutRows()
         redraw(rows: changed)
+        images.took(update, on: screen)
         blink.restart()
         backgroundColor = UIColor(cgColor: .argb(update.header.defaultBackground))
         selection.shown(screen.selection)
@@ -317,7 +327,7 @@ public final class TerminalView: UIView {
         }
         // the terminal was busy and this is the frame it made last: ask again on the next tick
         framePending = update.header.stale
-        link?.isPaused = !framePending
+        runLink()
     }
 
     /// Lays the rows out over the bounds and gives the pane the grid that fits them.
@@ -345,12 +355,13 @@ public final class TerminalView: UIView {
         guard window != nil else {
             pointer.stopFling()
             hideMenu()
+            images.release()
             return
         }
         let made = CADisplayLink(target: self, selector: #selector(step))
-        made.isPaused = !framePending
-        made.add(to: .main, forMode: .common)
         link = made
+        runLink()
+        made.add(to: .main, forMode: .common)
         takeHandoverInWindow()
     }
 
@@ -442,7 +453,7 @@ public final class TerminalView: UIView {
 
     /// Draws row `index` into `context` (its row layer's), as the screen has it now.
     internal func drawRow(_ index: Int, in context: CGContext) {
-        painter.draw(row: index, of: screen, width: bounds.width, look: look, in: context)
+        painter.draw(row: index, of: screen, width: bounds.width, look: look, in: context) { images.pixels(of: $0) }
     }
 
     @objc
