@@ -9,8 +9,8 @@
 #[expect(dead_code, reason = "some helpers serve the other test files")]
 mod support;
 
-use ngterm_term::{FormatRegion, GridPoint, Scroll, SelectionAdjust, TextFormat};
-use support::{spawn, wait_file_containing, wait_frame, wait_text};
+use ngterm_term::{FormatRegion, GridPoint, PaneConfig, Rgb, Scroll, SelectionAdjust, TextFormat};
+use support::{SIZE, spawn, spawn_with, wait_file_containing, wait_frame, wait_text};
 
 #[test]
 fn clear_screen_off_a_prompt_drops_the_rows_above_and_the_scrollback() {
@@ -128,6 +128,47 @@ fn the_formatter_reads_regions_in_each_format() {
         pane.format(FormatRegion::Selection, TextFormat::Plain, true).as_deref(),
         Some("plain")
     );
+}
+
+#[test]
+fn html_carries_the_palette_of_the_moment_as_plain_colors() {
+    let mut config = PaneConfig::new(SIZE);
+    config.colors.palette = [(1, Rgb::new(0xab, 0xcd, 0xef)), (208, Rgb::new(1, 2, 3))].into();
+    let script = "printf '\\033]4;2;rgb:12/34/56\\007\\033[31mtheme \\033[38;5;208mindex \\033[32mprogram \\033[34mbuilt-in'; \
+                  exec sleep 5";
+    let fixture = spawn_with(script, &config).unwrap();
+    wait_text(&fixture.pane, "built-in");
+    let blue = config.colors.ansi().unwrap()[4];
+    let html = fixture
+        .pane
+        .format(FormatRegion::Screen, TextFormat::Html, true)
+        .unwrap();
+    for (color, word) in [
+        (Rgb::new(0xab, 0xcd, 0xef), "theme"),
+        (Rgb::new(1, 2, 3), "index"),
+        (Rgb::new(0x12, 0x34, 0x56), "program"),
+        (blue, "built-in"),
+    ] {
+        let styled = format!("color: rgb({}, {}, {});\">{word}", color.r, color.g, color.b);
+        assert!(html.contains(&styled), "{styled:?} in {html:?}");
+    }
+    assert!(!html.contains("var("), "{html:?}");
+}
+
+#[test]
+fn only_html_without_a_plain_text_has_the_screen_colors() {
+    let mut config = PaneConfig::new(SIZE);
+    config.colors.background = Rgb::new(0x12, 0x34, 0x56);
+    config.colors.foreground = Rgb::new(0xab, 0xcd, 0xef);
+    let fixture = spawn_with("printf '\\033[31mred'; exec sleep 5", &config).unwrap();
+    wait_text(&fixture.pane, "red");
+    let read = |format| fixture.pane.format(FormatRegion::Screen, format, true).unwrap();
+    let html = read(TextFormat::Html);
+    let screen = "background-color: #123456;color: #abcdef;";
+    assert!(html.contains(screen), "{html:?}");
+    assert_eq!(read(TextFormat::MixedHtml), html.replace(screen, ""));
+    assert_eq!(read(TextFormat::Plain), "red");
+    assert_eq!(read(TextFormat::Vt), "\x1b[0m\x1b[38;5;1mred\x1b[0m");
 }
 
 #[test]

@@ -25,7 +25,11 @@ pub enum TextFormat {
     Plain,
     /// With VT sequences for colors, styles and links.
     Vt,
+    /// With the terminal's colors at the time: each palette color, and the background and foreground around the text.
     Html,
+    /// [`Self::Html`] without the background and foreground, which Ghostty leaves out of the HTML beside a plain text
+    /// (`copy_to_clipboard:mixed`): a rich text editor takes that one.
+    MixedHtml,
 }
 
 /// What [`Pane::format`] reads.
@@ -113,25 +117,48 @@ impl Pane {
     /// do. An existing region may format to an empty string.
     #[must_use]
     pub fn format(&self, region: FormatRegion, format: TextFormat, trim: bool) -> Option<String> {
-        let options = vt::FormatOptions {
-            format: match format {
-                TextFormat::Plain => vt::Format::Plain,
-                TextFormat::Vt => vt::Format::Vt,
-                TextFormat::Html => vt::Format::Html,
-            },
-            unwrap: true,
-            trim,
-            extras: vt::FormatExtras::empty(),
-        };
         let mut vt = lock(&self.shared().vt);
         let region = engine_region(&vt.terminal, region)?;
-        let bytes = vt
-            .terminal
-            .format(region, options)
-            .map_err(|err| tracing::warn!(%err, "formatting the terminal's text failed"))
-            .ok()??;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
+        let terminal = &mut vt.terminal;
+        match format {
+            TextFormat::Plain => text(terminal, region, vt::Format::Plain, trim),
+            TextFormat::Vt => text(terminal, region, vt::Format::Vt, trim),
+            TextFormat::Html => html(terminal, region, trim, true),
+            TextFormat::MixedHtml => html(terminal, region, trim, false),
+        }
+        .map_err(|err| tracing::warn!(%err, "formatting the terminal's text failed"))
+        .ok()?
     }
+}
+
+fn text(
+    terminal: &mut vt::Terminal,
+    region: vt::Region,
+    format: vt::Format,
+    trim: bool,
+) -> Result<Option<String>, vt::Error> {
+    let options = vt::FormatOptions {
+        format,
+        unwrap: true,
+        trim,
+        extras: vt::FormatExtras::empty(),
+    };
+    let bytes = terminal.format(region, options)?;
+    Ok(bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+fn html(
+    terminal: &mut vt::Terminal,
+    region: vt::Region,
+    trim: bool,
+    screen_colors: bool,
+) -> Result<Option<String>, vt::Error> {
+    let options = vt::HtmlOptions {
+        unwrap: true,
+        trim,
+        screen_colors,
+    };
+    terminal.format_html(region, options)
 }
 
 /// The engine's region for `region`; `None` when it does not exist.
