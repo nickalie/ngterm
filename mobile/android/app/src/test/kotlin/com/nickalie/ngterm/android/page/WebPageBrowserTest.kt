@@ -281,6 +281,32 @@ class WebPageBrowserTest {
     }
 
     @Test
+    fun aPageThatClosesBeforeItsStoreIsEmptyGetsNoCookie() {
+        engine.slow = true
+        val cookie = PageCookie("127.0.0.1", "ngterm-tunnel", "secret")
+        val browser = browser(fakePageSetup(javascript = true, contentRules = "[]", cookie = cookie))
+        browser.perform(PageCommand.Load("http://127.0.0.1:8080/app"))
+        browser.close()
+        engine.wipes[0]()
+        assertEquals("the cookie would stay in the store", 0, engine.cookies.size)
+    }
+
+    @Test
+    fun aWipeOfAWebViewThatEndedDoesNotCountForTheNextOne() {
+        engine.slow = true
+        val browser = browser()
+        repeat(2) {
+            browser.perform(PageCommand.Load(file))
+            client(browser.web()).onRenderProcessGone(browser.web(), FakeRenderProcessGoneDetail())
+        }
+        engine.wipes[0]()
+        browser.perform(PageCommand.Load(file))
+        assertNull("the second wipe is still on its way", shadowOf(browser.web()).lastLoadedUrl)
+        engine.wipes.last()()
+        assertEquals("$own/index.html", shadowOf(browser.web()).lastLoadedUrl)
+    }
+
+    @Test
     fun aRefusedFileFailsOnceWithTheMachinesWords() {
         val browser = browser()
         browser.perform(PageCommand.Load(file))
