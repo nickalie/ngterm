@@ -38,6 +38,8 @@ const RECORDS: u32 = 64;
 /// How often the window's size is looked at.
 const SIZE_POLL: Duration = Duration::from_millis(200);
 
+/// The Alt key's virtual-key code (`VK_MENU`).
+const VK_MENU: u16 = 0x12;
 /// The space bar's virtual-key code (`VK_SPACE`).
 const VK_SPACE: u16 = 0x20;
 /// The 2 key's virtual-key code (`'2'`), Ctrl+@ with Shift.
@@ -271,13 +273,17 @@ fn read_console<E: From<TtyEvent>>(console: &ConsoleInput, events: &Sender<E>) {
 }
 
 /// The bytes a key event record carries: a press's character, as many times as it repeats (NUL from the key when it
-/// carries none, [`nul_key`]); nothing for a release.
+/// carries none, [`nul_key`]), or the character of a release of Alt: the console gives one there that no key of the
+/// layout types, or that Alt and digits entered, and gives it in no press. Nothing for any other release.
 fn key_input(key: &KEY_EVENT_RECORD, decoder: &mut Utf16Decoder, out: &mut Vec<u8>) {
-    if key.bKeyDown == 0 {
-        return;
-    }
     // SAFETY: both members of the character union are plain data; the W API fills `UnicodeChar`.
     let unit = unsafe { key.uChar.UnicodeChar };
+    if key.bKeyDown == 0 {
+        if key.wVirtualKeyCode == VK_MENU {
+            decoder.push(unit, out);
+        }
+        return;
+    }
     for _ in 0..key.wRepeatCount.max(1) {
         if unit == 0 {
             out.extend_from_slice(nul_key(key.wVirtualKeyCode, key.dwControlKeyState));
@@ -499,6 +505,59 @@ mod tests {
         record
     }
 
+    fn alt(unit: u16, down: bool) -> INPUT_RECORD {
+        let mut record = key(unit, down);
+        record.Event.KeyEvent.wVirtualKeyCode = VK_MENU;
+        record
+    }
+
+    /// The records of a character that no key of the layout types, a press and a release of Alt for each unit.
+    fn alt_text(text: &str) -> Vec<INPUT_RECORD> {
+        text.encode_utf16()
+            .flat_map(|unit| [alt(0, true), alt(unit, false)])
+            .collect()
+    }
+
+    /// The records of `digits` on the keypad while Alt is down, then the release that carries `character`.
+    fn alt_digits(digits: &str, character: char) -> Vec<INPUT_RECORD> {
+        let mut records = vec![alt(0, true)];
+        for digit in digits.bytes() {
+            for down in [true, false] {
+                let mut record = key(0, down);
+                record.Event.KeyEvent.wVirtualKeyCode = 0x60 + u16::from(digit - b'0');
+                record.Event.KeyEvent.dwControlKeyState = LEFT_ALT_PRESSED;
+                records.push(record);
+            }
+        }
+        records.push(alt(u16::try_from(u32::from(character)).unwrap(), false));
+        records
+    }
+
+    #[test]
+    fn a_character_on_a_release_of_alt_is_read_once_and_in_order_with_the_keys_beside_it() {
+        let pair = |unit: u8| [key(u16::from(unit), true), key(u16::from(unit), false)];
+        let mut repeated = alt(0x20AC, false);
+        repeated.Event.KeyEvent.wRepeatCount = 3;
+        let records = [
+            &pair(b'a')[..],
+            &alt_text("\u{1F600}"),
+            &pair(b'b'),
+            &alt_text("\u{2764}\u{FE0F}\u{E0B0}\u{FDD0}"),
+            &alt_digits("0128", '\u{20AC}'),
+            &pair(b'c'),
+            &[alt(0, true), alt(0, false), repeated],
+        ]
+        .concat();
+        let mut decoder = Utf16Decoder::default();
+        let mut out = Vec::new();
+        for record in &records {
+            // SAFETY: each of them is a key event.
+            key_input(unsafe { &record.Event.KeyEvent }, &mut decoder, &mut out);
+        }
+        let expected = "a\u{1F600}b\u{2764}\u{FE0F}\u{E0B0}\u{FDD0}\u{20AC}c\u{20AC}";
+        assert_eq!(String::from_utf8(out).unwrap(), expected);
+    }
+
     fn write_input(console: &File, records: &[INPUT_RECORD]) {
         let mut written = 0_u32;
         let length = u32::try_from(records.len()).unwrap();
@@ -508,8 +567,8 @@ mod tests {
         assert_eq!(written, length);
     }
 
-    /// The console in raw mode reads key presses as their characters and a window-size record as a size change,
-    /// ignores the records it has no use for (focus), stops once nobody takes its events, and is restored on drop.
+    /// The console in raw mode reads key presses as their characters, a character on a release of Alt once, and a
+    /// window-size record as a size change, ignores the records it has no use for (focus), stops once nobody takes its events, and is restored on drop.
     #[test]
     fn a_console_reads_keys_and_size_changes_until_nobody_listens() {
         if !is_child("a_console_reads_keys_and_size_changes_until_nobody_listens") {
@@ -539,15 +598,25 @@ mod tests {
             EventType: u16::try_from(WINDOW_BUFFER_SIZE_EVENT).unwrap(),
             ..INPUT_RECORD::default()
         };
-        write_input(
-            &input,
-            &[focus, key(u16::from(b'a'), true), key(u16::from(b'a'), false), resize],
-        );
+        let typed = [key(u16::from(b'a'), true), key(u16::from(b'a'), false)];
+        let records = [
+            &[focus][..],
+            &typed,
+            &alt_text("\u{FDD1}\u{1F600}"),
+            &alt_digits("0128", '\u{20AC}'),
+            &typed,
+            &[resize],
+        ]
+        .concat();
+        write_input(&input, &records);
         let (send, receive) = mpsc::channel::<TtyEvent>();
         let console_input = ConsoleInput(input.as_raw_handle());
         let reader = thread::spawn(move || read_console(&console_input, &send));
         let timeout = Duration::from_secs(10);
-        assert_eq!(receive.recv_timeout(timeout), Ok(TtyEvent::Input(b"a".to_vec())));
+        assert_eq!(
+            receive.recv_timeout(timeout),
+            Ok(TtyEvent::Input("a\u{FDD1}\u{1F600}\u{20AC}a".into()))
+        );
         assert_eq!(receive.recv_timeout(timeout), Ok(TtyEvent::Resize));
         drop(receive);
         write_input(&input, &[key(u16::from(b'b'), true)]);

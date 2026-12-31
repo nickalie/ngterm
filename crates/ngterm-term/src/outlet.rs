@@ -79,7 +79,11 @@ impl ReplyOutlet {
             Outlet::Actor(actor) => {
                 let actor = actor.clone();
                 drop(state);
-                actor.write_input(data).map_err(crate::PaneError::from)
+                let written = match std::str::from_utf8(data) {
+                    Ok(text) if crate::bridge::framing::is_text(data) => actor.write_characters(text),
+                    _ => actor.write_input(data),
+                };
+                written.map_err(crate::PaneError::from)
             }
             #[cfg(feature = "local")]
             Outlet::Live(_, live) => {
@@ -89,6 +93,15 @@ impl ReplyOutlet {
             }
             Outlet::Stream(outbound) => outbound.input(data),
             Outlet::Buffered(_, _) | Outlet::Closed => Err(crate::PaneError::Closed),
+        }
+    }
+
+    /// Whether a frame of text goes to the pane's own console host as key presses.
+    pub(crate) fn takes_presses(&self) -> bool {
+        match &*lock(&self.state) {
+            #[cfg(all(windows, feature = "local"))]
+            Outlet::Actor(actor) => actor.takes_presses(),
+            _ => false,
         }
     }
 

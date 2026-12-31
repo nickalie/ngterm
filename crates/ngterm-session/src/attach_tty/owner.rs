@@ -65,7 +65,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use super::filter::OutputFilter;
-use super::input::{Answer, Dynamic};
+use super::input::{Answer, Dynamic, Owed as OwedAnswers};
 use crate::client::{Barrier, Delegated};
 use crate::protocol::{ColorScheme, DelegatedReply, DelegatedRequest, GridSize, LeadRole, ReplyMetadata, Rgb};
 use crate::server::lead::{role_report, role_title};
@@ -191,10 +191,6 @@ impl Owed {
             self.cell = None;
         }
     }
-
-    fn any(&self, at: Instant) -> bool {
-        [self.cell, self.scheme].into_iter().flatten().any(|until| at < until)
-    }
 }
 
 /// Bytes the client writes of its own, and the fence they end with.
@@ -313,6 +309,9 @@ pub struct Relay {
     bridge_nonce: Option<String>,
     /// Where role reports go besides the title ([`Relay::report_roles_in_bridge`]).
     role_channel: RoleChannel,
+    /// Whether the viewer sends key records, as it was told last; `None` when the client reads none
+    /// ([`Relay::read_key_records`]).
+    viewer_records: Option<bool>,
     bridge_hello_sent: bool,
     /// Viewer request ids remain unique across server handoffs, which restart server ids and epochs.
     bridge_next_id: u64,
@@ -349,6 +348,7 @@ impl Relay {
             reply_owner: false,
             bridge_nonce: None,
             role_channel: RoleChannel::Title,
+            viewer_records: None,
             bridge_hello_sent: false,
             bridge_next_id: 1,
             bridge_pending: None,
@@ -399,7 +399,24 @@ impl Relay {
     /// come with no wait for the user.
     #[must_use]
     pub fn answering(&self, at: Instant) -> bool {
-        (!self.fences.is_empty() && self.owed.fence.is_some_and(|until| at < until)) || self.owed.any(at)
+        self.owed(at).any()
+    }
+
+    /// The answers that [`Relay::answering`] is about.
+    #[must_use]
+    pub fn owed(&self, at: Instant) -> OwedAnswers {
+        let owed = |until: Option<Instant>| until.is_some_and(|until| at < until);
+        OwedAnswers {
+            fenced: !self.fences.is_empty() && owed(self.owed.fence),
+            cell: owed(self.owed.cell),
+            scheme: owed(self.owed.scheme),
+        }
+    }
+
+    /// Until when the cell size asked for may still come; `None` when it is not owed.
+    #[must_use]
+    pub fn cell_owed_until(&self) -> Option<Instant> {
+        self.owed.cell
     }
 
     /// Whether a clipboard read was asked of the outer terminal and its answer has not come, whether or not the read
@@ -470,6 +487,7 @@ impl Relay {
         self.bridge_hello(fx);
         let bytes = self.program_decoder.feed(bytes);
         self.filtered_bytes(&bytes, fx);
+        self.bridge_key_records(fx);
     }
 
     fn filtered_bytes(&mut self, bytes: &[u8], fx: &mut Effects) {
@@ -507,12 +525,15 @@ impl Relay {
     /// A snapshot starts: a role that comes now waits for its end.
     pub fn snapshot_begin(&mut self) {
         self.role.snapshot_due = true;
+        self.filter.forget_key_records();
         self.unqueued();
     }
 
     /// The snapshot ended: the outer terminal has the session's state, and the role that waited is written.
     pub fn snapshot_end(&mut self, now: Instant, fx: &mut Effects) {
         self.role.snapshot_due = false;
+        // ahead of the role: a viewer that leads sends keys from the report on
+        self.bridge_key_records(fx);
         self.role_due(now, fx);
     }
 

@@ -120,7 +120,7 @@ pub use search::{Highlight, SearchState, SearchStep};
 pub use selection::{GridPoint, PointSpace, SelectionRange, SelectionText};
 pub use stream::{Outgoing, StreamFeed, StreamOut};
 pub use text::TextRegion;
-pub use vt::ReadScope;
+pub use vt::{ReadScope, Win32Key};
 pub use wheel::{Wheel, WheelInput};
 
 use ngterm_ghostty_vt as vt;
@@ -140,6 +140,9 @@ pub enum PaneError {
     /// The write queue is full: the child is not reading its input.
     #[error("the pane's input queue is full")]
     Backpressure,
+    /// A paste that a console host on the way to an older origin would cut: nothing was written.
+    #[error("the ngterm on the remote computer is too old for this paste: update it there")]
+    OlderOrigin,
     /// The PTY ended or refused a write: the child side is gone.
     #[error("the pane's pty is closed")]
     Closed,

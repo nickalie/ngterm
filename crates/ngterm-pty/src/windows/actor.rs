@@ -21,13 +21,14 @@
 //! resize its giver did not lead. Only a console host that asked for win32-input-mode gets the key-up, as only it
 //! reads the sequence.
 //!
-//! After the console host parsed one win32-input-mode sequence (the key-up is one), it takes a write that ends inside
-//! a possible sequence for one cut in two: it holds the bytes, and the program does not get the key
-//! (`StateMachine::ProcessString` in microsoft/terminal, src/terminal/parser). Esc, Alt+[, Alt+O and Alt+Backspace
-//! are such ends, also with control characters after them. Thus from the first key-up on, no write ends in a bare key
-//! that the console host can hold: [`free_held_keys`] sends these keys as win32-input-mode. A key with a printable
-//! character after it in the same write stays bare, as its bytes are also those of a sequence. If such bytes leave a
-//! sequence open, the next Esc loses them in each form, but arrives itself only as win32-input-mode.
+//! After the console host parsed one win32-input-mode sequence (the key-up is one, and each key of a pane in that mode,
+//! `ngterm_term::PaneConfig::win32_input`), it takes a write that ends inside a possible sequence for one cut in two:
+//! it holds the bytes, and the program does not get the key (`StateMachine::ProcessString` in microsoft/terminal,
+//! src/terminal/parser). Esc, Alt+[, Alt+O and Alt+Backspace are such ends, also with control characters after them.
+//! Thus from the first such sequence on, no write ends in a bare key that the console host can hold: [`free_held_keys`]
+//! sends these keys as win32-input-mode. A key with a printable character after it in the same write stays bare, as its
+//! bytes are also those of a sequence. If such bytes leave a sequence open, the next Esc loses them in each form, but
+//! arrives itself only as win32-input-mode.
 //!
 //! A program that reads VT input gets the bare bytes. A program that reads key records gets the same character with
 //! Alt, but with the key code of the US layout and with no records of the Alt and Shift keys. Alt+Esc goes as two Esc,
@@ -44,12 +45,16 @@ use std::time::{Duration, Instant};
 
 use portable_pty::MasterPty;
 use portable_pty::win::conpty::{ConPtyHandoff, ConPtyMasterPty};
+use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
 use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_OPERATION_ABORTED};
 use windows_sys::Win32::System::IO::CancelSynchronousIo;
+use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
 
 use super::Master;
 use crate::Size;
-use crate::actor::{ActorConfig, ActorHandle, ExitCallback, ExitReason, Gate, ReadPause, Released, Shared, lock};
+use crate::actor::{
+    ActorConfig, ActorHandle, Chunk, ExitCallback, ExitReason, Gate, ReadPause, Released, Shared, lock, write_presses,
+};
 
 /// The most output one read hands to the callback.
 const READ_BUFFER: usize = 256 * 1024;
@@ -67,6 +72,23 @@ const MAX_KEY_UPS: u8 = 4;
 const ESC_KEY: &[u8] = b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_";
 /// What a console host that reads win32-input-mode writes as it starts.
 const WIN32_INPUT_MODE: &[u8] = b"\x1b[?9001h";
+/// The oldest Windows build whose console host is known to keep each character of a press: no older one was measured,
+/// and those from before microsoft/terminal#13667 (August 2022) make U+7FFF of each one above it.
+const PRESSES_BUILD: u32 = 26100;
+
+/// The build of this Windows, which its console host comes with; 0 if it is not known.
+fn windows_build() -> u32 {
+    let mut version = OSVERSIONINFOW {
+        dwOSVersionInfoSize: u32::try_from(size_of::<OSVERSIONINFOW>()).unwrap_or(0),
+        ..Default::default()
+    };
+    // SAFETY: `version` is valid for writes, and its size field says how long it is.
+    if unsafe { RtlGetVersion(&raw mut version) } == 0 {
+        version.dwBuildNumber
+    } else {
+        0
+    }
+}
 
 /// What the reader does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,6 +223,20 @@ fn held_key(after_esc: &[u8]) -> Option<Vec<u8>> {
     Some([&event(1), &event(0), controls].concat())
 }
 
+/// Whether `chunk` holds a win32-input-mode sequence, `CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`.
+fn holds_key_record(chunk: &[u8]) -> bool {
+    chunk
+        .windows(2)
+        .enumerate()
+        .filter(|(_, start)| *start == b"\x1b[")
+        .any(|(at, _)| {
+            let mut end = chunk[at + 2..]
+                .iter()
+                .skip_while(|byte| byte.is_ascii_digit() || **byte == b';');
+            end.next() == Some(&b'_')
+        })
+}
+
 /// `chunk` with each [`held_key`] at its end as win32-input-mode.
 fn free_held_keys(chunk: &[u8]) -> Vec<u8> {
     let mut rest = chunk;
@@ -227,11 +263,17 @@ struct Inner {
     resized: Mutex<Resized>,
     /// The console host asked for win32-input-mode, so it reads [`KEY_UP`].
     win32_input: AtomicBool,
+    /// [`windows_build`].
+    build: u32,
     input: File,
     output: File,
 }
 
 impl Inner {
+    fn takes_presses(&self) -> bool {
+        self.win32_input.load(Ordering::Acquire) && self.build >= PRESSES_BUILD
+    }
+
     fn reader(&self) -> MutexGuard<'_, ReaderState> {
         lock(&self.reader)
     }
@@ -370,6 +412,12 @@ impl ActorHandle {
     #[must_use]
     pub fn win32_input_mode(&self) -> bool {
         self.inner().win32_input.load(Ordering::Acquire)
+    }
+
+    /// Whether the console host gets the text of [`ActorHandle::write_characters`] as presses, one record each.
+    #[must_use]
+    pub fn takes_presses(&self) -> bool {
+        self.inner().takes_presses()
     }
 
     /// Make the reader look at its [`crate::ReadPause`] again, after it was turned off.
@@ -578,6 +626,10 @@ fn duplicate(raw: RawHandle) -> io::Result<OwnedHandle> {
 }
 
 pub(crate) fn spawn_actor(config: ActorConfig) -> io::Result<ActorHandle> {
+    spawn_on(windows_build(), config)
+}
+
+fn spawn_on(build: u32, config: ActorConfig) -> io::Result<ActorHandle> {
     let ActorConfig {
         name,
         master,
@@ -622,6 +674,7 @@ pub(crate) fn spawn_actor(config: ActorConfig) -> io::Result<ActorHandle> {
             at: Instant::now().checked_sub(RESIZE_SETTLE).unwrap_or_else(Instant::now),
         }),
         win32_input: AtomicBool::new(win32_input_mode),
+        build,
         input,
         output,
     });
@@ -762,7 +815,7 @@ fn os_error(err: &io::Error) -> Option<u32> {
 }
 
 /// The next chunk for the writer, which holds it (`busy`) until written; `None` once the outbox closed.
-fn next_chunk(shared: &Shared) -> Option<Vec<u8>> {
+fn next_chunk(shared: &Shared) -> Option<Chunk> {
     let mut outbox = shared.outbox();
     loop {
         if outbox.gate == Gate::Closed {
@@ -778,19 +831,29 @@ fn next_chunk(shared: &Shared) -> Option<Vec<u8>> {
     }
 }
 
-/// Write the outbox into the console's input pipe, a chunk at a time, until it closes or a write fails; a chunk
-/// after a resize leads with [`Inner::resize_lead`], and each chunk from the first lead on goes through
-/// [`free_held_keys`].
+/// Write the outbox into the console's input pipe, a chunk at a time, until it closes or a write fails; a chunk after a
+/// resize leads with [`Inner::resize_lead`], and each chunk from the first lead or key record on goes through
+/// [`free_held_keys`]. Characters go as presses if the console host takes them.
 fn write_loop(shared: &Shared, inner: &Inner) {
-    let mut sent_key_up = false;
+    let mut sent_record = false;
     while let Some(chunk) = next_chunk(shared) {
         let mut writer = &inner.input;
         let lead = inner.resize_lead();
-        sent_key_up |= !lead.is_empty();
-        let chunk = if sent_key_up { free_held_keys(&chunk) } else { chunk };
+        let presses = chunk.characters && inner.takes_presses();
+        let bytes = chunk.bytes;
+        let record = inner.win32_input.load(Ordering::Acquire) && holds_key_record(&bytes);
+        sent_record = sent_record || presses || record || !lead.is_empty();
         let result = writer
             .write_all(&lead)
-            .and_then(|()| writer.write_all(&chunk))
+            .and_then(|()| {
+                if presses {
+                    write_presses(writer, &String::from_utf8_lossy(&bytes))
+                } else if sent_record {
+                    writer.write_all(&free_held_keys(&bytes))
+                } else {
+                    writer.write_all(&bytes)
+                }
+            })
             .and_then(|()| writer.flush());
         shared.outbox().busy = false;
         shared.outbox_changed.notify_all();
@@ -815,7 +878,7 @@ mod tests {
     use portable_pty::win::conpty::ConPtySystem;
 
     use super::*;
-    use crate::{Actor, WriteError};
+    use crate::WriteError;
 
     /// How long a test waits for the actor's threads (a CI runner can be slow to start a console host).
     const PATIENCE: Duration = Duration::from_secs(60);
@@ -933,6 +996,10 @@ mod tests {
     /// Start an actor over `master`, its config changed by `tune`; its read callback answers the cursor query a
     /// pseudoconsole starts with.
     fn start(master: Master, tune: impl FnOnce(&mut ActorConfig)) -> Started {
+        start_on(windows_build(), master, tune)
+    }
+
+    fn start_on(build: u32, master: Master, tune: impl FnOnce(&mut ActorConfig)) -> Started {
         let (reads, delivered) = mpsc::channel();
         let (exits, exit) = mpsc::channel();
         let on_read = Box::new(move |bytes: &[u8]| {
@@ -949,7 +1016,7 @@ mod tests {
         }));
         tune(&mut config);
         Started {
-            handle: Actor::spawn(config).expect("an actor"),
+            handle: spawn_on(build, config).expect("an actor"),
             delivered,
             exit,
         }
@@ -1253,8 +1320,12 @@ mod tests {
 
     /// An actor over test pipes whose console host asked for win32-input-mode.
     fn win32_input_actor() -> (Started, Pipes) {
+        win32_input_actor_on(windows_build())
+    }
+
+    fn win32_input_actor_on(build: u32) -> (Started, Pipes) {
         let (master, pipes) = piped_master();
-        let actor = start(master, |_| {});
+        let actor = start_on(build, master, |_| {});
         pipes.feed(WIN32_INPUT_MODE);
         actor.received(WIN32_INPUT_MODE.len());
         (actor, pipes)
@@ -1471,6 +1542,59 @@ mod tests {
     }
 
     #[test]
+    fn an_esc_goes_as_a_win32_key_after_the_first_key_record() {
+        let (actor, pipes) = win32_input_actor();
+        let record = b"\x1b[65;30;97;1;0;1_";
+        for (chunk, written) in [
+            (&b"\x1b[A\x1b"[..], &b"\x1b[A\x1b"[..]),
+            (record, record),
+            (b"\x1b", ESC_KEY),
+            (b"\x1b\x1b", &ESC_KEY.repeat(2)),
+        ] {
+            actor.handle.write_input(chunk).expect("queued");
+            assert_eq!(pipes.written(written.len()), written, "{chunk:?}");
+        }
+    }
+
+    #[test]
+    fn characters_go_as_presses_and_an_esc_after_them_as_a_win32_key() {
+        let (actor, pipes) = win32_input_actor_on(PRESSES_BUILD);
+        assert!(actor.handle.takes_presses());
+        actor.handle.write_characters("\u{FDE0}\u{E001}").expect("queued");
+        actor.handle.write_input(b"\x1b").expect("queued");
+        let written = [b"\x1b[;;64992;1_\x1b[;;57345;1_", ESC_KEY].concat();
+        assert_eq!(pipes.written(written.len()), written);
+    }
+
+    #[test]
+    fn characters_stay_plain_for_a_console_host_that_would_not_keep_them_in_a_press() {
+        let (master, pipes) = piped_master();
+        let silent = (start_on(PRESSES_BUILD, master, |_| {}), pipes);
+        for (actor, pipes) in [silent, win32_input_actor_on(22631), win32_input_actor_on(0)] {
+            assert!(!actor.handle.takes_presses());
+            actor.handle.write_characters("\u{FDE0}\u{E001}").expect("queued");
+            assert_eq!(pipes.written(6), "\u{FDE0}\u{E001}".as_bytes());
+        }
+    }
+
+    #[test]
+    fn a_key_record_is_found_anywhere_in_a_chunk() {
+        for chunk in [&b"\x1b[65;30;97;1;0;1_"[..], b"a\x1b[A\x1b[0;0;0;0;0;1_b"] {
+            assert!(holds_key_record(chunk), "{chunk:?}");
+        }
+        for chunk in [
+            &b""[..],
+            b"\x1b[",
+            b"\x1b[65;30",
+            b"\x1b[?1;2_",
+            b"\x1b_e30=\x1b\\",
+            b"65;30;97;1;0;1_",
+        ] {
+            assert!(!holds_key_record(chunk), "{chunk:?}");
+        }
+    }
+
+    #[test]
     fn an_esc_goes_as_a_win32_key_to_a_handed_over_console() {
         let (mut master, pipes) = piped_master();
         master.win32_input_mode = true;
@@ -1487,6 +1611,9 @@ mod tests {
         actor.handle.write_input(b"\x1b").expect("queued");
         actor.handle.write_input(b"\x1b[").expect("queued");
         assert_eq!(pipes.written(3), b"\x1b\x1b[");
+        actor.handle.write_input(b"\x1b[1;1;1;1;0;1_").expect("queued");
+        actor.handle.write_input(b"\x1b").expect("queued");
+        assert_eq!(pipes.written(15), b"\x1b[1;1;1;1;0;1_\x1b");
     }
 
     #[test]

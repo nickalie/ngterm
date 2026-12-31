@@ -194,6 +194,12 @@ compare a full window with a stored picture.
 A test of input, a selection or a program's question uses `recording_program.RecordingProgram`: a raw program that writes
 what the test gives it, keeps each byte that it reads, and finds its cells on the window for the pointer.
 
+`ui.press` names a key by its character. A test of a key by its position uses the keyboard of the system:
+
+- `windows_keyboard.WindowsKeyboard` sends scan codes, holds keys down and changes the layout of the window (Windows);
+- `key_record_program.KeyRecordProgram` keeps each key record that the console gives to it (Windows);
+- `x11_keyboard` holds a key down and presses a dead key (Linux on X11).
+
 Three helpers stand in for the rest of the desktop:
 
 - `other_app.OtherApp` is a window of another program that can take the keyboard from the app (Linux and Windows);

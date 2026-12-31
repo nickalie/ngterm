@@ -533,6 +533,178 @@ fn an_answer_that_comes_after_the_fence_is_never_typed_wherever_a_pause_cuts_it(
     assert_eq!(typed, []);
 }
 
+/// A client whose probe has no answer yet.
+fn probed() -> Sim {
+    let mut sim = Sim::new(true);
+    sim.relay = Relay::new(None, GridSize { cols: 80, rows: 24 }, None);
+    sim.relay.start(true, sim.now, &mut Effects::default());
+    sim
+}
+
+/// [`probed`], and the user's Escape was given up.
+fn escaped() -> Sim {
+    let mut sim = probed();
+    sim.read(b"\x1b");
+    sim.idle(OWED_KEY_QUIET);
+    assert_eq!(sim.typed, b"\x1b");
+    sim.typed.clear();
+    sim
+}
+
+/// What a program gets after a typed `ESC` or start of a CSI: a shell on Unix waits for the rest of a key.
+const FREED: &[u8] = if cfg!(windows) { b"" } else { b"\0" };
+
+/// Pauses that give up what can be a key, and what can be a cut answer.
+const LONG_PAUSES: [Duration; 2] = [OWED_KEY_QUIET.saturating_add(Duration::from_millis(10)), PAUSES[1]];
+
+#[test]
+fn the_rest_of_an_owed_answer_is_never_typed_after_its_start_was_given_up() {
+    for whole in [
+        b"\x1b[6;21;10t".as_slice(),
+        b"\x1b[?997;2n",
+        b"\x1b]11;rgb:0/0/0\x1b\\",
+        b"\x1b]4;7;rgb:0/0/0\x1b\\",
+        b"\x1b_Gi=3418201;OK\x1b\\",
+        b"\x1b[?62;22c",
+    ] {
+        for (cut, pause) in (1..whole.len()).flat_map(|cut| LONG_PAUSES.map(|pause| (cut, pause))) {
+            let what = format!("{:?} cut at {cut} for {pause:?}", String::from_utf8_lossy(whole));
+            let mut sim = probed();
+            sim.read(&whole[..cut]);
+            sim.idle(pause);
+            let start = std::mem::take(&mut sim.typed);
+            assert!(
+                start.is_empty() || (cut <= 3 && start == whole[..cut]),
+                "{what}: {start:?}"
+            );
+            // the rest comes in parts, as a Windows console gives it
+            for part in whole[cut..].chunks(2) {
+                sim.read(part);
+                sim.idle(Duration::from_millis(20));
+            }
+            // `ESC ]` and `ESC _` are whole keys
+            let freed = match start.as_slice() {
+                [] | [_, b']' | b'_'] => b"",
+                _ => FREED,
+            };
+            assert_eq!(sim.typed, freed, "{what}");
+            sim.read(b"ls\r");
+            assert_eq!(&sim.typed[freed.len()..], b"ls\r", "{what}");
+        }
+    }
+}
+
+#[test]
+fn an_answer_whose_start_was_given_up_still_tells_its_fact() {
+    let mut sim = probed();
+    for whole in [b"\x1b[6;21;10t".as_slice(), b"\x1b[?997;2n"] {
+        sim.read(&whole[..1]);
+        sim.idle(LONG_PAUSES[0]);
+        sim.read(&whole[1..]);
+    }
+    assert_eq!(sim.typed, [b"\x1b".as_slice(), FREED, b"\x1b", FREED].concat());
+    let facts = sim.relay.metadata();
+    assert_eq!((facts.cell_width_px, facts.cell_height_px), (10, 21));
+    assert_eq!(facts.color_scheme, Some(ColorScheme::Light));
+}
+
+#[test]
+fn each_answer_owed_after_resizes_can_lose_its_start() {
+    let mut sim = Sim::new(true);
+    let mut fx = Effects::default();
+    for cols in [100, 120] {
+        sim.relay.resize(GridSize { cols, rows: 30 }, None, sim.now, &mut fx);
+    }
+    for _ in 0..2 {
+        sim.read(b"\x1b");
+        sim.idle(LONG_PAUSES[0]);
+        sim.read(b"[6;21;10t");
+    }
+    let twice = [b"\x1b".as_slice(), FREED, b"\x1b", FREED].concat();
+    assert_eq!(sim.typed, twice);
+    // both came: the same text is the user's again
+    sim.read(b"\x1b");
+    sim.idle(LONG_PAUSES[0]);
+    sim.read(b"[6;21;10t");
+    assert_eq!(sim.typed, [twice.as_slice(), b"\x1b[6;21;10t"].concat());
+}
+
+#[test]
+fn keys_after_escape_are_typed_at_once_when_they_are_no_rest_of_an_answer() {
+    for keys in [
+        b"ls\r".as_slice(),
+        b"6",
+        b"[[",
+        b"[c",
+        b"[6x",
+        b"[6;5~",
+        b"[6;21;10m",
+        b"[\r",
+        b"]x",
+        b"\x1b[A",
+        b"\x1b[200~[6;21;10t\x1b[201~",
+    ] {
+        for cut in 0..keys.len() {
+            let mut sim = escaped();
+            sim.read(&keys[..cut]);
+            sim.read(&keys[cut..]);
+            assert_eq!(sim.typed, keys, "{:?} cut at {cut}", String::from_utf8_lossy(keys));
+        }
+    }
+}
+
+#[test]
+fn an_answers_text_typed_by_hand_after_escape_is_typed() {
+    let mut sim = escaped();
+    sim.read(b"[");
+    assert_eq!(sim.typed, b"");
+    sim.idle(OWED_KEY_QUIET);
+    assert_eq!(sim.typed, b"[", "a bracket waits no longer than Escape");
+    // faster than a person, and never a pause as long as the wait
+    let mut sim = escaped();
+    for key in b"[6;21;10t" {
+        sim.read(&[*key]);
+        sim.idle(Duration::from_millis(40));
+    }
+    assert_eq!(sim.typed, b"[6;21;10t");
+}
+
+#[test]
+fn the_detach_key_detaches_after_an_escape_while_an_answer_is_owed() {
+    for keys in [b"\x1c".as_slice(), b"[\x1c", b"[6;2\x1c", b"]11;rgb\x1c"] {
+        for cut in 0..keys.len() {
+            let mut sim = escaped();
+            sim.read(&keys[..cut]);
+            sim.read(&keys[cut..]);
+            assert!(sim.detached, "{:?} cut at {cut}", String::from_utf8_lossy(keys));
+            assert_eq!(sim.typed, keys[..keys.len() - 1]);
+        }
+    }
+}
+
+#[test]
+fn an_answer_that_never_comes_leaves_the_text_after_escape_alone() {
+    let mut sim = escaped();
+    sim.idle(crate::attach_tty::owner::PROBE_GIVE_UP);
+    sim.read(b"[");
+    assert_eq!(sim.typed, b"[");
+    sim.read(b"6;21;10t");
+    assert_eq!(sim.typed, b"[6;21;10t");
+}
+
+#[test]
+fn a_cut_key_that_starts_as_the_cell_size_does_is_not_lost() {
+    let mut sim = probed();
+    sim.read(b"\x1b[6;");
+    sim.idle(PAUSES[1]);
+    sim.read(b"5~");
+    assert_eq!(sim.typed, b"\x1b[6;5~", "Ctrl+PageDown");
+    let mut sim = probed();
+    sim.read(b"\x1b[6;");
+    sim.idle(crate::attach_tty::owner::PROBE_GIVE_UP);
+    assert_eq!(sim.typed, b"\x1b[6;", "no answer is owed any more");
+}
+
 #[test]
 fn an_appearance_report_nobody_asked_for_is_not_typed_once_its_prefix_came() {
     let whole = b"\x1b[?997;2n";

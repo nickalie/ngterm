@@ -375,6 +375,52 @@ fn a_control_paste_runs_until_its_image_reached_the_origin(cx: &mut TestAppConte
     assert_eq!(walk(&runner.root).len(), 1);
 }
 
+/// A pane of a Windows origin whose attach client reads no envelope as text.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_paste_that_an_older_windows_origin_would_get_cut_shows_its_reason(cx: &mut TestAppContext) {
+    use ngterm_core::attach_bridge::{Envelope, Message, VERSION};
+    let announced: String = [Message::Hello, Message::ApcInput]
+        .map(|message| {
+            let envelope = Envelope {
+                version: VERSION,
+                nonce: "connection".into(),
+                message,
+            };
+            String::from_utf8(envelope.encode()).unwrap()
+        })
+        .concat();
+    let mut f = Fixture::with_pane(
+        cx,
+        TerminalSpec::default(),
+        &format!("stty raw -echo; printf '%s' '{announced}'; printf 'ready\\r\\n'; exec cat -v"),
+        "middle-click-action = clipboard-paste\n",
+        |config| ngterm_term::PaneConfig {
+            legacy_keys: true,
+            attach_bridge: Some("connection".into()),
+            ..config
+        },
+    );
+    f.wait("ready");
+    let reason = ngterm_term::PaneError::OlderOrigin.to_string();
+    let long = "a".repeat(3000);
+    f.cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(long.clone())));
+    assert!(f.perform("paste_from_clipboard"));
+    f.settle(|f| !notices(f).is_empty());
+    assert_eq!(notices(&f), [PasteNotice::Failed(reason.clone())]);
+    let middle = gpui_kit::MouseButton::Middle;
+    f.cx.simulate_mouse_down(Fixture::at(1, 0), middle, gpui_kit::Modifiers::default());
+    f.cx.simulate_mouse_up(Fixture::at(1, 0), middle, gpui_kit::Modifiers::default());
+    f.settle(|f| notices(f).len() > 1);
+    assert_eq!(notices(&f)[1], PasteNotice::Failed(reason.clone()));
+
+    let ticket = ngterm_host::Surface::paste_clipboard(&mut surface(&f)).unwrap();
+    f.settle(|f| outcome_peek(f, ticket));
+    assert_eq!(outcome(&f, ticket), PasteOutcome::Refused(reason.clone()));
+    assert_eq!(paste_text(&f.shared(), &long), Err(reason));
+    assert!(!f.text().contains("aa"), "{}", f.text());
+}
+
 /// A refused `session.paste` replies with the reason and shows no panel; a user's refused paste shows it over the row.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]

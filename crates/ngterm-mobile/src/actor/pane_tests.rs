@@ -992,6 +992,117 @@ fn a_pane_of_a_windows_origin_sends_legacy_keys_whatever_its_program_pushed() {
     );
 }
 
+/// What a shown pane sends for `act` after its Windows origin's attach client wrote `announced` after its Hello, and
+/// the nonce of their connection.
+fn typed_at_a_windows_origin(
+    announced: &[ngterm_core::attach_bridge::Message],
+    act: impl FnOnce(&crate::api::Pane),
+) -> (Vec<u8>, String) {
+    use ngterm_core::attach_bridge::{Envelope, Message, VERSION};
+    let mut script = listing_of(SESSION, r"C:\Program Files\ngterm\ngterm-session.exe");
+    let mut body: serde_json::Value = serde_json::from_slice(&script.stdout).unwrap();
+    body["result"]["remote"]["endpoint"]["attachBridge"] = serde_json::json!(VERSION);
+    script.stdout = body.to_string().into_bytes();
+    let mut fixture = Fixture::connected_with(vec![script]);
+    let pane = fixture.show();
+    let mut opened = fixture.attach();
+    let word = opened.command.split_whitespace().last().unwrap();
+    let run = ngterm_core::remote::origin::OriginRun::decode(word).unwrap();
+    let ngterm_core::remote::origin::OriginRun::Program { environment, .. } = run else {
+        panic!("{run:?}");
+    };
+    let managed = environment.iter().find(|(name, _)| name == "NGTERM_LIVE_MANAGED");
+    let nonce = managed.unwrap().1.clone();
+    fixture.attached();
+    for message in [&[Message::Hello, Message::ApcInput], announced].concat() {
+        let envelope = Envelope {
+            version: VERSION,
+            nonce: nonce.clone(),
+            message,
+        };
+        send(&opened.peer, &envelope.encode());
+    }
+    send(&opened.peer, b"ready\x1b[6n");
+    inputs_until(&mut opened.peer, |bytes, _| contains(bytes, b"R"));
+    act(&pane);
+    pane.type_text("<end>".to_owned()).unwrap();
+    let (mut bytes, _) = inputs_until(&mut opened.peer, |bytes, _| bytes.ends_with(b"<end>"));
+    bytes.truncate(bytes.len() - b"<end>".len());
+    (bytes, nonce)
+}
+
+/// [`typed_at_a_windows_origin`] for a tap on Esc, Shift+Tab, Alt+V and A.
+fn keys_after(announced: &[ngterm_core::attach_bridge::Message]) -> (Vec<u8>, String) {
+    let key = |action, name: &str, mods: u8, text: &str| crate::api::PaneKey {
+        action,
+        key: name.to_owned(),
+        mods,
+        consumed: 0,
+        composing: false,
+        text: text.to_owned(),
+        unshifted: (!text.is_empty()).then(|| text.to_owned()),
+    };
+    typed_at_a_windows_origin(announced, |pane| {
+        for (name, mods, text) in [("escape", 0, ""), ("tab", 1, ""), ("key_v", 4, "v"), ("key_a", 0, "a")] {
+            for action in [crate::api::PaneKeyAction::Press, crate::api::PaneKeyAction::Release] {
+                // a release that counted as typed input would clear the badge of the origin
+                let typed = action == crate::api::PaneKeyAction::Press;
+                assert_eq!(pane.key(key(action, name, mods, text)), Ok(typed), "{name}");
+            }
+        }
+    })
+}
+
+#[test]
+fn a_phones_large_paste_goes_to_a_windows_origin_as_text_or_is_refused() {
+    use ngterm_core::attach_bridge::text::{Payload, Scan, TextChannel, body};
+    use ngterm_core::attach_bridge::{Envelope, Message};
+    let text = "line \u{1F600}\n".repeat(1000);
+    let paste = |outcome| {
+        let text = text.clone();
+        move |pane: &crate::api::Pane| assert_eq!(pane.paste(text, true), outcome)
+    };
+    for (announced, expected) in [
+        (&[Message::TextInput][..], Payload::Json),
+        (&[Message::TextInput, Message::CompressedInput], Payload::Compressed),
+    ] {
+        let (sent, nonce) = typed_at_a_windows_origin(announced, paste(Ok(crate::PaneSendOutcome::Written)));
+        let Scan::Envelope(form, start) = TextChannel::new(&nonce).scan(&sent) else {
+            panic!("no envelope in {} bytes", sent.len())
+        };
+        assert_eq!(form, expected);
+        let body::Progress::End(length, Some(payload)) = body::Body::default().read(&sent[start..]) else {
+            panic!("no end")
+        };
+        assert_eq!(start + length, sent.len());
+        let envelope = Envelope::of_payload(form, &payload).map(|envelope| envelope.message);
+        let Some(Message::Paste(paste_of)) = envelope else {
+            panic!("no paste")
+        };
+        assert_eq!(paste_of.contents[0].data, text.as_bytes());
+    }
+
+    let reason = ngterm_term::PaneError::OlderOrigin.to_string();
+    let (sent, _) = typed_at_a_windows_origin(&[], paste(Err(PaneInputError::Refused { reason })));
+    assert_eq!(sent, b"", "a console host would cut it on the way to an older origin");
+}
+
+#[test]
+fn a_phones_keys_go_to_a_windows_origin_as_key_records_once_its_attach_client_reads_them() {
+    use ngterm_core::attach_bridge::{Message, keys::frames, text::TextChannel};
+    let macos = cfg!(target_os = "macos");
+    let legacy = [b"\x1b\x1b[Z".as_slice(), if macos { b"v" } else { b"\x1bv" }, b"a"].concat();
+    assert_eq!(keys_after(&[]).0, legacy, "an older origin");
+    let records = [
+        b"\x1b[27;1;27;1;0;1_\x1b[27;1;27;0;0;1_\x1b[9;15;9;1;16;1_\x1b[9;15;9;0;16;1_".as_slice(),
+        b"\x1b[86;47;118;1;2;1_\x1b[86;47;0;0;2;1_",
+        b"\x1b[65;30;97;1;0;1_\x1b[65;30;97;0;0;1_",
+    ]
+    .concat();
+    let (sent, nonce) = keys_after(&[Message::KeyRecords(true)]);
+    assert_eq!(Some(sent), frames(&TextChannel::new(&nonce), &records));
+}
+
 #[test]
 fn a_pane_whose_attach_cant_be_named_is_refused_as_unknown() {
     let unknown = Err(crate::api::MobileError::Remote {

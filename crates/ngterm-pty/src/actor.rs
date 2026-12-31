@@ -209,6 +209,22 @@ impl ActorHandle {
         Ok(())
     }
 
+    /// [`ActorHandle::write_input`] for text without control characters. A console host makes two key records of each
+    /// character, but one of a key press without its release ([`ActorHandle::takes_presses`], Windows only), so it gets
+    /// presses if it can. The queue counts the text itself in each case.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`ActorHandle::write_input`].
+    pub fn write_characters(&self, text: &str) -> Result<(), WriteError> {
+        let shared = self.shared();
+        shared
+            .outbox()
+            .push_checked(text.as_bytes(), true, shared.input_limit)?;
+        self.wake();
+        Ok(())
+    }
+
     /// Queue one of the terminal's replies for the child, after those of the read in progress. Never refused while
     /// the actor runs; dropped past [`REPLY_CAP`] queued bytes, and once it stopped. Not from inside the read
     /// callback, which returns its replies instead (this waits for the callback to return).
@@ -332,10 +348,32 @@ pub(crate) enum Gate {
     Closed,
 }
 
+/// Writes each UTF-16 unit of `text` as a win32-input-mode press without its release: `CSI ;; Uc ; 1 _`.
+#[cfg(any(windows, test))]
+pub(crate) fn write_presses(to: impl io::Write, text: &str) -> io::Result<()> {
+    let mut to = io::BufWriter::new(to);
+    for unit in text.encode_utf16() {
+        io::Write::write_all(&mut to, format!("\x1b[;;{unit};1_").as_bytes())?;
+    }
+    io::Write::flush(&mut to)
+}
+
+/// Bytes that were queued together.
+#[derive(Debug)]
+pub(crate) struct Chunk {
+    pub(crate) bytes: Vec<u8>,
+    /// [`ActorHandle::write_characters`] queued them.
+    #[cfg_attr(
+        not(any(windows, test)),
+        expect(dead_code, reason = "only the writer on Windows makes presses")
+    )]
+    pub(crate) characters: bool,
+}
+
 /// The bytes waiting for the child, input and replies in the order they were queued.
 #[derive(Debug, Default)]
 pub(crate) struct Outbox {
-    chunks: VecDeque<Vec<u8>>,
+    chunks: VecDeque<Chunk>,
     /// Bytes of the front chunk a short write already sent.
     offset: usize,
     /// Bytes queued and not yet written (or handed to Windows' writer).
@@ -363,13 +401,17 @@ impl Outbox {
     }
 
     fn push_input(&mut self, data: &[u8], limit: usize) -> Result<(), WriteError> {
+        self.push_checked(data, false, limit)
+    }
+
+    fn push_checked(&mut self, data: &[u8], characters: bool, limit: usize) -> Result<(), WriteError> {
         if self.gate != Gate::Open {
             return Err(WriteError::Closed);
         }
         if self.bytes > 0 && self.bytes + data.len() > limit {
             return Err(WriteError::Backpressure);
         }
-        self.push(data);
+        self.push(data, characters);
         Ok(())
     }
 
@@ -384,13 +426,16 @@ impl Outbox {
             );
             return;
         }
-        self.push(data);
+        self.push(data, false);
     }
 
-    fn push(&mut self, data: &[u8]) {
+    fn push(&mut self, data: &[u8], characters: bool) {
         if !data.is_empty() {
             self.bytes += data.len();
-            self.chunks.push_back(data.to_vec());
+            self.chunks.push_back(Chunk {
+                bytes: data.to_vec(),
+                characters,
+            });
         }
     }
 
@@ -408,7 +453,7 @@ impl Outbox {
     /// What is left of the front chunk.
     #[cfg(any(unix, test))]
     pub(crate) fn front(&self) -> Option<&[u8]> {
-        self.chunks.front().map(|chunk| &chunk[self.offset..])
+        self.chunks.front().map(|chunk| &chunk.bytes[self.offset..])
     }
 
     /// `written` bytes of the front chunk went out.
@@ -417,10 +462,10 @@ impl Outbox {
         let Some(front) = self.chunks.front() else {
             return;
         };
-        let written = written.min(front.len() - self.offset);
+        let written = written.min(front.bytes.len() - self.offset);
         self.offset += written;
         self.bytes -= written;
-        if self.offset == front.len() {
+        if self.offset == front.bytes.len() {
             self.chunks.pop_front();
             self.offset = 0;
         }
@@ -428,11 +473,11 @@ impl Outbox {
 
     /// The rest of the front chunk, taken out for a blocking write.
     #[cfg(any(windows, test))]
-    pub(crate) fn take_front(&mut self) -> Option<Vec<u8>> {
+    pub(crate) fn take_front(&mut self) -> Option<Chunk> {
         let mut chunk = self.chunks.pop_front()?;
         let offset = std::mem::take(&mut self.offset);
-        self.bytes -= chunk.len() - offset;
-        chunk.drain(..offset);
+        self.bytes -= chunk.bytes.len() - offset;
+        chunk.bytes.drain(..offset);
         Some(chunk)
     }
 
@@ -483,11 +528,29 @@ mod tests {
         assert_eq!(outbox.push_input(b"6789", 8), Err(WriteError::Backpressure));
         outbox.push_reply(b"reply-bytes", 8);
         assert_eq!(outbox.bytes, 16);
-        assert_eq!(outbox.take_front().as_deref(), Some(&b"12345"[..]));
-        assert_eq!(outbox.take_front().as_deref(), Some(&b"reply-bytes"[..]));
+        assert_eq!(outbox.take_front().unwrap().bytes, b"12345");
+        assert_eq!(outbox.take_front().unwrap().bytes, b"reply-bytes");
         assert_eq!(outbox.bytes, 0);
         // an empty queue takes a chunk of any size
         outbox.push_input(&[0; 64], 8).unwrap();
+    }
+
+    #[test]
+    fn characters_that_can_go_as_presses_take_no_more_of_the_limit_than_their_bytes() {
+        let mut outbox = Outbox::new(false);
+        outbox
+            .push_checked("\u{E000}".repeat(1000).as_bytes(), true, 4096)
+            .unwrap();
+        outbox.push_input(b"key", 4096).unwrap();
+        assert!(outbox.take_front().unwrap().characters);
+        assert!(!outbox.take_front().unwrap().characters);
+    }
+
+    #[test]
+    fn text_as_presses_has_one_record_for_each_utf16_unit() {
+        let mut written = Vec::new();
+        write_presses(&mut written, "\u{FDE0}\u{E001}\u{1F600}").unwrap();
+        assert_eq!(written, b"\x1b[;;64992;1_\x1b[;;57345;1_\x1b[;;55357;1_\x1b[;;56832;1_");
     }
 
     #[test]
@@ -498,7 +561,7 @@ mod tests {
         outbox.advance(2);
         assert_eq!(outbox.front(), Some(&b"llo"[..]));
         assert_eq!(outbox.bytes, 4);
-        assert_eq!(outbox.take_front().as_deref(), Some(&b"llo"[..]));
+        assert_eq!(outbox.take_front().unwrap().bytes, b"llo");
         outbox.advance(1);
         assert!(outbox.drained());
         assert_eq!(outbox.bytes, 0);
