@@ -1889,6 +1889,37 @@ fn nothing_under_a_dialog_takes_a_press_of_assistive_technology(cx: &mut TestApp
     press_id(s.cx, "settings-close");
     s.settle();
     assert!(s.settings_closed());
+
+    let rename = FrontendAction::RenameWindow {
+        window: s.window,
+        name: "work".to_owned(),
+    };
+    let poster = s.state.poster().clone();
+    s.cx.cx
+        .update(|cx| crate::keymap_actions::perform(&poster, rename, false, cx));
+    s.settle();
+    press_id(s.cx, "sidebar-toggle-button");
+    s.settle();
+    assert!(s.alert_open());
+    assert!(s.cx.debug_bounds("row:u").is_some(), "the sidebar stays");
+}
+
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_behind_a_popover_only_closes_it(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    for id in ["recent-sessions-button", "sidebar-toggle-button"] {
+        press_id(s.cx, "recent-sessions-button");
+        s.settle();
+        assert!(s.view.read_with(s.cx, |view, _| view.has_layer(Layer::Popover)), "{id}");
+        press_id(s.cx, id);
+        s.settle();
+        assert!(
+            !s.view.read_with(s.cx, |view, _| view.has_layer(Layer::Popover)),
+            "{id}"
+        );
+        assert!(s.cx.debug_bounds("row:u").is_some(), "the sidebar stays");
+    }
 }
 
 #[gpui_kit::test]

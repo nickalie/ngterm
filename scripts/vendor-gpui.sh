@@ -12,7 +12,7 @@
 #                  its window, as AT-SPI or UIA does (0008); a file drag from the system as mouse input, so that a
 #                  drop after a key press reaches its target (0009); the painted shadows of a frame, for tests (0010); a press of
 #                  assistive technology that runs the click listeners of its own control, and nothing under a layer that
-#                  takes the pointer (0011)
+#                  takes the pointer, which `on_a11y_press_behind` tells of the press (0011)
 #   gpui-pre-wgpu  the renderer's side of external surfaces (dmabufs imported through wgpu-hal Vulkan, acquired from
 #                  the foreign queue family and copied on the GPU into a texture of its own; CPU pixels uploaded by
 #                  damaged rectangles) and the Vulkan device opened with VK_EXT_image_drm_format_modifier and

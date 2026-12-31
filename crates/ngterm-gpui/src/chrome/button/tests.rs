@@ -190,6 +190,10 @@ enum Over {
     Panel,
     /// A dialog's layer, over the whole window.
     Dialog,
+    /// A popover's layer, which hears of a press behind it.
+    Popover,
+    /// A dialog's layer over a popover's.
+    DialogOverPopover,
 }
 
 /// The button "target" in a list that scrolls, its first row or `away` out of the list's view, where the button
@@ -241,11 +245,21 @@ impl Render for PressProbe {
                 .occlude()
                 .on_mouse_down(MouseButton::Left, move |_, _, _| heard.borrow_mut().push(id))
         };
+        let dialog = || layer("dialog").size_full().into_any_element();
+        let popover = || {
+            let heard = Rc::clone(&self.heard);
+            layer("popover")
+                .size_full()
+                .on_a11y_press_behind(move |_, _| heard.borrow_mut().push("press behind"))
+                .into_any_element()
+        };
         let over = match self.over {
-            Over::Nothing => None,
-            Over::Button => Some(self.button("other").absolute().top_0().left_0().into_any_element()),
-            Over::Panel => Some(layer("panel").w(px(100.)).h(px(20.)).into_any_element()),
-            Over::Dialog => Some(layer("dialog").size_full().into_any_element()),
+            Over::Nothing => vec![],
+            Over::Button => vec![self.button("other").absolute().top_0().left_0().into_any_element()],
+            Over::Panel => vec![layer("panel").w(px(100.)).h(px(20.)).into_any_element()],
+            Over::Dialog => vec![dialog()],
+            Over::Popover => vec![popover()],
+            Over::DialogOverPopover => vec![popover(), dialog()],
         };
         div()
             .id("behind")
@@ -300,7 +314,12 @@ fn a_press_of_assistive_technology_acts_on_the_button_itself(cx: &mut TestAppCon
 /// What takes the pointer from a button takes assistive technology's press from it too, and gets none itself.
 #[gpui_kit::test]
 fn a_button_that_the_pointer_cannot_press_takes_no_press_of_assistive_technology(cx: &mut TestAppContext) {
-    for (away, over) in [(false, Over::Panel), (false, Over::Dialog), (true, Over::Dialog)] {
+    for (away, over) in [
+        (false, Over::Panel),
+        (false, Over::Dialog),
+        (true, Over::Dialog),
+        (false, Over::DialogOverPopover),
+    ] {
         for menu in [false, true] {
             let probe = PressProbe {
                 menu,
@@ -308,6 +327,19 @@ fn a_button_that_the_pointer_cannot_press_takes_no_press_of_assistive_technology
             };
             let heard = heard_by(cx, probe);
             assert!(heard.is_empty(), "away {away}, {over:?}, menu {menu}: {heard:?}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_layer_hears_of_the_press_that_it_holds_back(cx: &mut TestAppContext) {
+    for away in [false, true] {
+        for menu in [false, true] {
+            let probe = PressProbe {
+                menu,
+                ..probe(away, Over::Popover)
+            };
+            assert_eq!(heard_by(cx, probe), ["press behind"], "away {away}, menu {menu}");
         }
     }
 }
