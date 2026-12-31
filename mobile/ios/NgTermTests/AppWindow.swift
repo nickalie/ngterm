@@ -102,6 +102,14 @@ internal enum AppWindow {
         }
     }
 
+    /// The navigation stack that `host` holds.
+    internal static func stack(in host: UIViewController) -> UINavigationController? {
+        if let stack = host as? UINavigationController {
+            return stack
+        }
+        return host.children.lazy.compactMap { stack(in: $0) }.first
+    }
+
     /// Whether `host` shows a sheet that has come up and isn't going (one question's sheet gives way to the next's).
     internal static func showsSheet(_ host: UIViewController) -> Bool {
         guard let sheet = host.presentedViewController else {
