@@ -2,8 +2,10 @@
 //! under every terminal of ngterm, so a session's server decodes the pictures that its viewers decode.
 
 use std::io::Cursor;
+use std::iter::StepBy;
+use std::ops::Range;
 
-use png::{InterlaceInfo, Transformations};
+use png::Transformations;
 
 use crate::sys::PngOutput;
 
@@ -20,7 +22,7 @@ pub(crate) fn decode(data: &[u8], output: &mut PngOutput) -> bool {
     if png.width.max(png.height) > MAX_SIDE {
         return output.oversized(png.width, png.height);
     }
-    output.start(png.width, png.height) && png.read(output).is_some()
+    png.start(output) && png.read(output).is_some()
 }
 
 /// A PNG whose header is read. Its pixels come row by row, so the work is what the data holds and not what its header
@@ -45,19 +47,73 @@ impl<'a> Png<'a> {
         fits.then_some(Self { reader, width, height })
     }
 
+    /// Starts its image in `output`; whether that has room for it.
+    fn start(&self, output: &mut PngOutput) -> bool {
+        if self.reader.info().interlaced {
+            output.start_interlaced(self.width, self.height)
+        } else {
+            output.start(self.width, self.height)
+        }
+    }
+
     /// Writes the pixels into the image that `output` started, until it takes no more; `None` unless it took them all.
     fn read(mut self, output: &mut PngOutput) -> Option<()> {
         let channels = self.reader.output_color_type().0.samples();
-        let stride = usize::try_from(self.width).ok()?.checked_mul(4)?;
         let mut rgba = Vec::new();
         while let Some(row) = self.reader.next_interlaced_row().ok()? {
-            let pixels = as_rgba(row.data(), channels, &mut rgba);
-            match row.interlace() {
-                InterlaceInfo::Null(_) => output.push(pixels).then_some(())?,
-                InterlaceInfo::Adam7(pass) => png::expand_interlaced_row(output.whole()?, stride, pixels, pass, 32),
-            }
+            output.push(as_rgba(row.data(), channels, &mut rgba)).then_some(())?;
         }
         Some(())
+    }
+}
+
+/// The rows of an interlaced image in the order of its data, each as the indexes of its pixels in the image. They hold
+/// every pixel once.
+#[derive(Debug)]
+pub(crate) struct Adam7 {
+    width: usize,
+    height: usize,
+    pass: usize,
+    line: usize,
+}
+
+impl Adam7 {
+    /// For an image whose pixels `usize` can count.
+    pub(crate) fn new(width: usize, height: usize) -> Self {
+        Self {
+            width,
+            height,
+            pass: 0,
+            line: 0,
+        }
+    }
+}
+
+impl Iterator for Adam7 {
+    type Item = StepBy<Range<usize>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        /// The first column and row of each pass, and the steps to the next ones.
+        const PASSES: [(usize, usize, usize, usize); 7] = [
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ];
+        loop {
+            let &(left, top, across, down) = PASSES.get(self.pass)?;
+            let row = top + self.line * down;
+            if left < self.width && row < self.height {
+                self.line += 1;
+                let start = row * self.width;
+                return Some((start + left..start + self.width).step_by(across));
+            }
+            self.pass += 1;
+            self.line = 0;
+        }
     }
 }
 
@@ -87,9 +143,9 @@ mod tests {
         let png = Png::open(data)?;
         let (width, height) = (png.width, png.height);
         let mut output = PngOutput::new(std::ptr::null());
-        assert!(output.start(width, height));
+        assert!(png.start(&mut output));
         png.read(&mut output)?;
-        Some((width, height, output.whole()?.to_vec()))
+        Some((width, height, output.pixels()?.to_vec()))
     }
 
     fn encode(color: ColorType, width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
@@ -97,6 +153,7 @@ mod tests {
         let mut encoder = png::Encoder::new(&mut out, width, height);
         encoder.set_color(color);
         encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_filter(png::Filter::NoFilter);
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(pixels).unwrap();
         writer.finish().unwrap();
@@ -134,13 +191,67 @@ mod tests {
         assert!(decode(&INTERLACED[..INTERLACED.len() - 24]).is_none(), "cut short");
     }
 
+    /// `width` x `height` gray pixels, each its own index, interlaced as the PNG specification draws it.
+    fn interlaced(width: u8, height: u8) -> Vec<u8> {
+        const PASS_OF: [&[u8; 8]; 8] = [
+            b"16462646",
+            b"77777777",
+            b"56565656",
+            b"77777777",
+            b"36463646",
+            b"77777777",
+            b"56565656",
+            b"77777777",
+        ];
+        let mut rows = Vec::new();
+        for pass in b'1'..=b'7' {
+            for y in 0..height {
+                let row = (0..width).filter(|x| PASS_OF[usize::from(y % 8)][usize::from(x % 8)] == pass);
+                let row: Vec<u8> = row.map(|x| y * width + x).collect();
+                if !row.is_empty() {
+                    rows.push(0); // no filter
+                    rows.extend(row);
+                }
+            }
+        }
+        // a row without a filter has the same bytes, and the encoder writes no passes
+        let donor = encode(
+            ColorType::Grayscale,
+            u32::try_from(rows.len() - 1).unwrap(),
+            1,
+            &rows[1..],
+        );
+        let (idat, end) = (8 + 25 + 8, 4 + 12);
+        let mut info = png::Info::with_size(width.into(), height.into());
+        info.interlaced = true;
+        let mut png = Vec::new();
+        let mut writer = png::Encoder::with_info(&mut png, info).unwrap().write_header().unwrap();
+        writer
+            .write_chunk(png::chunk::IDAT, &donor[idat..donor.len() - end])
+            .unwrap();
+        drop(writer);
+        png
+    }
+
+    #[test]
+    fn each_pixel_of_an_interlaced_image_of_any_size_is_in_its_place() {
+        for (width, height) in (1..=9).flat_map(|width| (1..=9).map(move |height| (width, height))) {
+            let (_, _, rgba) = decode(&interlaced(width, height)).unwrap();
+            let gray: Vec<u8> = rgba.chunks(4).map(|pixel| pixel[0]).collect();
+            assert!(
+                gray.iter().copied().eq(0..width * height),
+                "{width} x {height}: {gray:?}"
+            );
+        }
+    }
+
     #[test]
     fn no_row_comes_after_one_that_does_not_fit() {
         let png = encode(ColorType::Rgba, 1, 3, &[1; 12]);
         let mut output = PngOutput::new(std::ptr::null());
         assert!(output.start(1, 1));
         assert!(Png::open(&png).unwrap().read(&mut output).is_none());
-        assert_eq!(output.whole().unwrap(), [1; 4]);
+        assert_eq!(output.pixels().unwrap(), [1; 4]);
     }
 
     #[test]

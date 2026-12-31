@@ -12,17 +12,20 @@
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
+use crate::png::Adam7;
 use crate::{ffi, raw_slice};
 
 /// Where a [`PngDecoder`] writes its image: a buffer in the memory of the terminal that asked, so an image too large
 /// for that terminal ([`Terminal::bounded`](crate::Terminal::bounded)) fails before it is decoded. The buffer is
-/// written only once pixels come, so a size that a program only claims costs nothing.
+/// written only where pixels come, so a size that a program only claims costs nothing.
 #[derive(Debug)]
 pub struct PngOutput {
     allocator: *const ffi::GhosttyAllocator,
     image: Option<ffi::GhosttySysImage>,
-    /// The bytes of `image` written so far, from its start.
+    /// The bytes of `image` written so far, each once.
     written: usize,
+    /// The rows still to come, when they do not come top to bottom.
+    interlaced: Option<Adam7>,
 }
 
 impl PngOutput {
@@ -31,6 +34,7 @@ impl PngOutput {
             allocator,
             image: None,
             written: 0,
+            interlaced: None,
         }
     }
 
@@ -61,6 +65,14 @@ impl PngOutput {
         true
     }
 
+    /// [`Self::start`] for an interlaced image: each [`Self::push`] is then one row of a pass, in the order of the PNG.
+    pub(crate) fn start_interlaced(&mut self, width: u32, height: u32) -> bool {
+        let started = self.start(width, height);
+        // the size fits, or nothing started
+        self.interlaced = started.then(|| Adam7::new(width as usize, height as usize));
+        started
+    }
+
     /// Gives only the size of an image with a side that the terminal refuses. It looks at the size before the pixels,
     /// so the program learns the reason and nothing is decoded.
     pub fn oversized(&mut self, width: u32, height: u32) -> bool {
@@ -79,6 +91,19 @@ impl PngOutput {
         let Some(image) = &self.image else {
             return false;
         };
+        if let Some(rows) = &mut self.interlaced {
+            let Some(row) = rows.next().filter(|row| row.len() * 4 == pixels.len()) else {
+                return false;
+            };
+            for (index, pixel) in row.zip(pixels.as_chunks::<4>().0) {
+                // SAFETY: each index is of a pixel of the image, whose buffer has 4 bytes for it.
+                let place = unsafe { image.data.add(index * 4) };
+                // SAFETY: as above, and the buffer is memory of its own.
+                unsafe { std::ptr::copy_nonoverlapping(pixel.as_ptr(), place, 4) };
+            }
+            self.written += pixels.len();
+            return true;
+        }
         if pixels.len() > image.data_len - self.written {
             return false;
         }
@@ -90,17 +115,12 @@ impl PngOutput {
         true
     }
 
-    /// The whole image started, for pixels that come out of order; what was not pushed yet is zero, and is then taken
-    /// as given.
-    pub fn whole(&mut self) -> Option<&mut [u8]> {
-        let image = self.image.as_ref()?;
-        // SAFETY: at most `data_len` bytes are written, so this stays in the buffer.
-        let rest = unsafe { image.data.add(self.written) };
-        // SAFETY: the buffer has this many bytes from there.
-        unsafe { std::ptr::write_bytes(rest, 0, image.data_len - self.written) };
-        self.written = image.data_len;
-        // SAFETY: the buffer is not null, all of it is written, and it is borrowed as long as `self` is.
-        Some(unsafe { std::slice::from_raw_parts_mut(image.data, image.data_len) })
+    /// The pixels of the image; `None` when some are missing.
+    #[cfg(test)]
+    pub(crate) fn pixels(&self) -> Option<&[u8]> {
+        let image = self.image.as_ref().filter(|image| image.data_len == self.written)?;
+        // SAFETY: all of the buffer is written, and it is borrowed as long as `self` is.
+        Some(unsafe { std::slice::from_raw_parts(image.data, image.data_len) })
     }
 
     /// The image, for the caller to free; `None` when pixels of it are missing.
@@ -110,6 +130,7 @@ impl PngOutput {
 
     fn discard(&mut self) {
         self.written = 0;
+        self.interlaced = None;
         if let Some(image) = self.image.take() {
             // SAFETY: the buffer came from this allocator with this length and was never handed over.
             unsafe { ffi::ghostty_free(self.allocator, image.data, image.data_len) };
