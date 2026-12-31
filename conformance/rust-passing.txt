@@ -2830,6 +2830,7 @@ tests/ui/test_rendering.py::test_styled_text_shows_its_weight_slant_level_and_co
 tests/ui/test_rendering.py::test_the_braille_spinner_paints_one_frame_after_another
 tests/ui/test_rendering.py::test_the_cursor_has_the_shape_its_program_asks_for
 tests/ui/test_rendering.py::test_the_cursor_of_a_pane_without_the_focus_is_hollow
+tests/ui/test_selection.py::test_a_codepoint_map_changes_the_copied_text_alone
 tests/ui/test_selection.py::test_a_copy_as_html_gives_a_target_to_a_safe_link_alone
 tests/ui/test_selection.py::test_a_mouse_selection_goes_to_the_clipboard_when_it_is_copied[double-click]
 tests/ui/test_selection.py::test_a_mouse_selection_goes_to_the_clipboard_when_it_is_copied[drag-over-lines]
