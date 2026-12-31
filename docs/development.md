@@ -150,6 +150,9 @@ Linux build unless it names another OS.
   (`ProcessTable::started`), and the check permits an error of 50 ms (`START_ERROR`). A program that started before the
   line has a shell in it (ssh) that sent the marks, or the line is the `fg` of an older job. The error does not apply to
   a prompt with no exit code before the line, because a shell in the program can draw it (`CommandLine::inner_prompt`).
+  The app can read the end of a line late, when the autosave already found the program of the next line. Thus the autosave
+  waits 500 ms (`SETTLE_TIME`) after it reads the programs. If a line ended and the program still runs, no end counts for
+  that program (`ForegroundSamples::settled`).
 
   A lost program costs more than one that comes back. Thus the command stays if its program can still run, and in these
   cases a program that the user ended can come back:
@@ -161,6 +164,7 @@ Linux build unless it names another OS.
     ngterm knows these versions by the text of the command line in their mark.
   - `fg` continued the program after another command line, for example Ctrl-Z, `git status`, `fg`, or `make &`, `fg`.
   - The program started before the app did, or while an autosave read a live pane.
+  - The app read the end of the line before the program late, in an autosave that saw the program.
   - The start of the program is too early against the marks. On Linux and macOS, the computer slept while the program ran.
     On macOS and Windows, the system clock went forward. Or a busy app read the mark of the start more than 50 ms late.
 
@@ -168,6 +172,7 @@ Linux build unless it names another OS.
   - The shell in the program reports a code at its first prompt (iTerm2's integration for bash).
   - Ctrl-Z stops a program in fish before 4.0.1, which does not tell the text. Or it stops one in a longer line
     (`vim notes; git status`) or in a function of bash or zsh. The marks are the same as after a normal end.
+  - The app read the end of the line before the program more than 500 ms after an autosave saw the program.
   - On macOS and Windows, the system clock went back while the program (ssh) ran, and a command in its shell ended.
 - The quit capture also keeps the last autosaved command of a pane if a shutdown ended that program. Upstream forgets it.
   Only the shell knows how a program ended: its integration reports the exit code of each command line (OSC 133,

@@ -91,7 +91,7 @@ impl App {
 
     fn pass(&mut self) {
         if let Some(job) = self.core.foreground_sample_job() {
-            let samples = job.read(&self.table);
+            let samples = job.read(&self.table).settled(&self.table);
             self.core.record_foreground_samples(samples);
         }
     }
@@ -945,8 +945,32 @@ fn an_end_during_a_pass_counts() {
     let mut pane = typed();
     let reading = pane.app.core.foreground_sample_job().unwrap().read(&pane.app.table);
     pane.marks("D0 A C");
-    pane.app.core.record_foreground_samples(reading);
+    pane.app.table.remove(JOB);
+    let samples = reading.settled(&pane.app.table);
+    pane.app.core.record_foreground_samples(samples);
     assert_eq!(pane.hangs_up(SHUTDOWN_LIMIT), None);
+}
+
+/// The app reads the end of a command line only after a pass read the program of the next line, which was typed ahead. If
+/// that program ended too, it stays ended.
+#[test]
+fn an_end_that_the_app_reads_late_is_not_that_of_the_next_program() {
+    for (runs, code) in [(true, "D0"), (true, "D130"), (false, "D0")] {
+        let mut pane = reporting();
+        pane.marks("A C");
+        pane.foreground(JOB);
+        let job = pane.app.core.foreground_sample_job().unwrap();
+        pane.marks("P");
+        let samples = job.read(&pane.app.table);
+        pane.marks(&format!("{code} ~A ~C"));
+        if !runs {
+            pane.app.table.remove(JOB);
+        }
+        let samples = samples.settled(&pane.app.table);
+        pane.app.core.record_foreground_samples(samples);
+        assert_eq!(pane.app.saved().foreground_command, kept(true));
+        assert_eq!(pane.hangs_up(SHUTDOWN_LIMIT), kept(runs), "{runs}, {code}");
+    }
 }
 
 /// A live session answers after the pass listed the command lines. The program that it names can be the one of a line that
