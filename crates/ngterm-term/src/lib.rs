@@ -145,8 +145,8 @@ pub enum PaneError {
     /// A paste that a console host on the way to an older origin would cut: nothing was written.
     #[error("the ngterm on the remote computer is too old for this paste: update it there")]
     OlderOrigin,
-    /// The PTY ended or refused a write: the child side is gone.
-    #[error("the pane's pty is closed")]
+    /// The program ended, or the PTY ended or refused a write.
+    #[error("the pane's program ended or its pty is closed")]
     Closed,
 }
 

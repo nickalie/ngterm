@@ -88,7 +88,7 @@ impl ReplyOutlet {
         }
     }
 
-    /// Queue input for the program: an empty queue takes a piece of any size, and a refusal is reported.
+    /// Queue input for the program, allowing a piece of any size on an empty queue and reporting refusal.
     pub(crate) fn input(&self, data: &[u8]) -> Result<(), crate::PaneError> {
         self.take(Input::Bytes(data))
     }
