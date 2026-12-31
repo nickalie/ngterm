@@ -229,19 +229,38 @@ pub(super) fn read_page(source: &HtmlSource) -> Result<Built, String> {
     }
 }
 
-/// The text of an HTML file that a page without a grant shows, as the file is now; `None` for any other source. Its own
-/// markup can load the page again (a script, a refresh, a form), which no other document built from text can, so each
-/// load of its address reads the file.
-pub(super) fn html_text(source: &HtmlSource) -> Option<Result<String, String>> {
-    match source {
+/// Whether `source` is an HTML file shown from its text ([`html_text`]): its own markup can load the page again (a
+/// script, a refresh, a form), so the app answers each load of its text address with the file as it is then.
+#[cfg(any(target_os = "macos", windows))]
+pub(super) fn shows_html_text(source: &HtmlSource) -> bool {
+    matches!(
+        source,
+        HtmlSource::File { grant_root: None, .. }
+            | HtmlSource::Document { .. }
+            | HtmlSource::Replica {
+                content: ReplicaContent::Document,
+                ..
+            }
+    )
+}
+
+/// The text of the HTML file that `source` shows without a grant, as the file is now; `read` brings a file of the
+/// machine that opened the page. Blocking: a worker's.
+pub(super) fn html_text(source: &HtmlSource, read: &mut OriginRead<'_>) -> Result<String, String> {
+    let built = match source {
         HtmlSource::File { path, grant_root: None } => {
-            Some(std::fs::read_to_string(path).map_err(|error| error.to_string()))
+            return std::fs::read_to_string(path).map_err(|error| error.to_string());
         }
-        HtmlSource::Document { path } => Some(ngterm_app::documents::load_document(
-            std::path::Path::new(path),
-            document_page_builder(),
-        )),
-        _ => None,
+        HtmlSource::Document { .. } => read_page(source)?,
+        HtmlSource::Replica {
+            path,
+            content: content @ ReplicaContent::Document,
+        } => build_replica_page(path, *content, read)?,
+        _ => return Err(super::policy::NOT_THIS_PAGE.to_owned()),
+    };
+    match built {
+        Built::Html(html) => Ok(html),
+        Built::Picture(_) | Built::Pdf(_) => Err(super::policy::NOT_THIS_PAGE.to_owned()),
     }
 }
 

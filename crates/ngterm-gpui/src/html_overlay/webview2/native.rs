@@ -166,19 +166,19 @@ pub type Post = Rc<dyn Fn(Report)>;
 /// The keystroke the app takes from a page press, by its virtual key, XKB physical identity and autorepeat flag.
 pub type TakeKey = Rc<dyn Fn(u32, u32, bool) -> Option<gpui_kit::Keystroke>>;
 
-/// How the grant's protocol answers: the page's grant, and the last read that it, or a replica link page's protocol,
-/// refused (an address and why), which a failed main-frame load reports.
+/// How the grant's protocol answers: the page's grant, and the last read that it, a replica link page's protocol or the
+/// text protocol of an HTML file refused (an address and why), which a failed main-frame load reports.
 #[derive(Clone, Default)]
 pub struct Grant {
     pub root: Arc<Mutex<Option<GrantRoot>>>,
     pub refused: Arc<Mutex<Option<(String, String)>>>,
 }
 
-/// The text a file page without a grant shows, which its text protocol serves (`scheme`); `None` before its load.
+/// The document the app built for a page, which its text protocol serves (`scheme`); `None` before its load.
 pub type Text = Arc<Mutex<Option<String>>>;
 
-/// How a replica's protocol is answered: its read, the app's address and the responder.
-pub type ReplicaRead = Arc<dyn Fn(String, RequestAsyncResponder) + Send + Sync>;
+/// How a protocol the registry reads for is answered: the address asked for and the responder.
+pub type PageRead = Arc<dyn Fn(String, RequestAsyncResponder) + Send + Sync>;
 
 /// Where a page's store is: the environment the pages share once one exists, else the folder a new one keeps its
 /// data in, and the profile.
@@ -214,8 +214,10 @@ pub struct Spec {
     /// The page is a viewer, whose renderer reports, and on a text page takes calls, through its channel (`text_page`).
     pub text_channel: bool,
     pub grant: Option<Grant>,
-    pub replica: Option<ReplicaRead>,
+    pub replica: Option<PageRead>,
     pub text: Option<Text>,
+    /// The text protocol of a page that shows an HTML file, which reads the file for each load; it has no `text`.
+    pub html: Option<PageRead>,
     /// The page loads nothing from the network ([`ngterm_core::html::HtmlOverlay::blocks_network`]).
     pub block_network: bool,
     /// The page takes dropped files (`files`), which [`Report::Drop`] carries.
@@ -822,6 +824,12 @@ fn dressed<'a>(spec: &Spec, builder: WebViewBuilder<'a>) -> WebViewBuilder<'a> {
         builder = builder.with_custom_protocol(scheme::TEXT_PROTOCOL.to_owned(), move |_, request| {
             serve_text(&text, &request.uri().to_string())
         });
+    }
+    if let Some(html) = spec.html.clone() {
+        builder =
+            builder.with_asynchronous_custom_protocol(scheme::TEXT_PROTOCOL.to_owned(), move |_, request, reply| {
+                html(request.uri().to_string(), reply);
+            });
     }
     if let Some(replica) = spec.replica.clone() {
         builder =

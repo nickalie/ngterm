@@ -544,7 +544,7 @@ impl Page {
         &self.grant
     }
 
-    /// The text the page's text protocol serves.
+    /// The document the app built, which the page's text protocol serves.
     pub fn text(&self) -> &Text {
         &self.text
     }
@@ -801,17 +801,19 @@ impl Page {
     // MARK: - the navigation policy
 
     /// The shared policy's decision on `navigation` and its address as the app spells it; `None` for an address that
-    /// is never asked about (a real `file:` one would bypass the grant, the text protocol serves nothing else) or does
-    /// not parse. A link page's link that its source cannot read is not part of it: [`Self::allows`] checks that.
+    /// is never asked about (a real `file:` one would bypass the grant, a text address serves only the main frame of
+    /// the page it names) or does not parse. A link page's link that its source cannot read is not part of it:
+    /// [`Self::allows`] checks that.
     fn decision(&self, navigation: &Navigation, target: HtmlNavigationTarget) -> Option<(HtmlNavigationDecision, Url)> {
         // a page's text is its main frame's alone
-        let framed = target == HtmlNavigationTarget::Subframe && scheme::is_text_document(&navigation.uri);
-        if navigation.uri.starts_with("file:") || scheme::is_text_resource(&navigation.uri) || framed {
+        let text = scheme::is_text_address(&navigation.uri);
+        let own = target != HtmlNavigationTarget::Subframe && scheme::text_page(&navigation.uri) == Some(self.id);
+        if navigation.uri.starts_with("file:") || text && !own {
             return None;
         }
         let url = app_url(&navigation.uri)?;
         let state = self.state.try_borrow().ok()?;
-        if !state.active() {
+        if !state.active() || text && !state.overlay.text_loaded() {
             return None;
         }
         let user = self.clicked(navigation, &state.overlay);
@@ -855,24 +857,7 @@ impl Page {
         if allowed && navigation.main_frame && !navigation.redirect {
             self.link_superseded(navigation);
         }
-        if allowed && navigation.main_frame && scheme::is_text_document(&navigation.uri) {
-            self.read_text_again(navigation);
-        }
         allowed
-    }
-
-    /// Gives the text protocol the page's HTML file as it is now, before the load of `navigation`, which the page can
-    /// start itself, asks for it; a file that cannot be read fails that load with the reason.
-    fn read_text_again(&self, navigation: &Navigation) {
-        let Some(text) = super::super::documents::html_text(&self.overlay().source) else {
-            return;
-        };
-        let (html, refused) = match text {
-            Ok(html) => (Some(html), None),
-            Err(reason) => (None, Some((scheme::app_uri(&navigation.uri), reason))),
-        };
-        *self.text.lock().unwrap_or_else(PoisonError::into_inner) = html;
-        *self.grant.refused.lock().unwrap_or_else(PoisonError::into_inner) = refused;
     }
 
     fn decides(&self, navigation: &Navigation) -> bool {
@@ -1195,19 +1180,13 @@ impl Page {
             Some(Settled::Shown(end)) => (end, false),
             None => return,
         };
-        // the document a link page shows now is the refusal's text, not a file to keep
+        // the document shown now is the refusal's text, which `WebView2` can also end as an error page
         if http >= 400
-            && self.overlay().markdown_links.is_some()
             && let Some(message) = self.protocol_refusal()
         {
             return self.fail(message);
         }
-        let event = if success && http >= 400 {
-            match self.protocol_refusal() {
-                Some(message) => LoadEvent::Failed(message),
-                None => LoadEvent::Finished,
-            }
-        } else if success {
+        let event = if success {
             LoadEvent::Finished
         } else if !own {
             LoadEvent::Interrupted(error_text(status))
@@ -1674,9 +1653,9 @@ impl Page {
         }
     }
 
-    /// Loads the page's source (upstream's `loadOriginal`): a URL as is, a granted file through the grant's protocol, a
-    /// file without a grant from its text (read again each time) through the text protocol, a replica's file through
-    /// its own protocol; a page without its store loads nothing and fails.
+    /// Loads the page's source (upstream's `loadOriginal`): a URL as is, a granted file through the grant's protocol,
+    /// an HTML file without a grant from its text through the text protocol, a replica's file through its own protocol;
+    /// a page without its store loads nothing and fails.
     fn load_original(&self) {
         let generation = self.document_generation.next();
         let source = {
@@ -1707,7 +1686,6 @@ impl Page {
             source @ (HtmlSource::Image { .. }
             | HtmlSource::Markdown { .. }
             | HtmlSource::Text { .. }
-            | HtmlSource::Document { .. }
             | HtmlSource::Pdf { .. }) => {
                 registry::read_document(self.id, generation, source);
                 return;
@@ -1724,7 +1702,13 @@ impl Page {
                     None => return self.fail(format!("not an absolute path: {path}")),
                 }
             }
-            HtmlSource::File { path, grant_root: None } => return self.load_text(&path),
+            // the protocol reads the file for each load of this one address, which replaces the text shown (`scheme`)
+            HtmlSource::File { grant_root: None, .. }
+            | HtmlSource::Document { .. }
+            | HtmlSource::Replica {
+                content: ReplicaContent::Document,
+                ..
+            } => return self.show(scheme::text_address(self.id)),
             // a replica's files come from the machine that opened it: an HTML file or a link page's Markdown files read
             // through its own protocol, any other page built here from its fetched bytes
             HtmlSource::Replica { .. } if let Some(grant) = links => {
@@ -1747,15 +1731,6 @@ impl Page {
             HtmlSource::Unreadable { reason } => return self.fail(reason),
         };
         native.load_url(&address);
-    }
-
-    /// Loads file `path`'s text through the text protocol, at the one address that replaces the text shown (module
-    /// docs of `scheme`).
-    fn load_text(&self, path: &str) {
-        match std::fs::read_to_string(path) {
-            Ok(html) => self.show(self.text_document(html)),
-            Err(error) => self.fail(error.to_string()),
-        }
     }
 
     pub(super) fn document_loaded(&self, generation: u64, result: Result<Built, String>) {
@@ -1825,7 +1800,7 @@ impl Page {
         super::super::documents::serves_staged(&self.state.borrow().overlay.source)
     }
 
-    /// Loads a built document from `address`, once the network filter it waits for is in place.
+    /// Loads a document the app reads or built from `address`, once the network filter it waits for is in place.
     fn show(&self, address: String) {
         let Some(native) = self.native() else { return };
         let load = self.state.borrow_mut().network.document_read(address);

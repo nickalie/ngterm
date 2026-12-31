@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, AsyncApp, ClipboardItem, Entity, Window};
 use ngterm_core::Core;
@@ -36,7 +36,7 @@ use super::native::{self, Environment, Report, Spec, Store};
 use super::native_view::{self, NativeView, ReadReply};
 use super::page::{Page, Storage};
 use super::view::PageView;
-use super::{runtime, store};
+use super::{runtime, scheme, store};
 use crate::state::{AppState, Poster, post};
 
 /// Why every page fails once `WebView2`'s browser process ended while the app ran.
@@ -63,6 +63,12 @@ pub enum Job {
     },
     /// A read of page `page`'s replica protocol: the app's address and the responder.
     ReplicaRead {
+        page: Uuid,
+        uri: String,
+        reply: ReadReply,
+    },
+    /// A read of the text protocol of page `page`, which shows an HTML file: the request's address and the responder.
+    HtmlRead {
         page: Uuid,
         uri: String,
         reply: ReadReply,
@@ -290,6 +296,7 @@ fn run(job: Job, cx: &mut AsyncApp) {
             }
         }),
         Job::ReplicaRead { page, uri, reply } => cx.update(|_| replica_read(page, &uri, reply)),
+        Job::HtmlRead { page, uri, reply } => cx.update(|_| html_read(page, &uri, reply)),
         Job::Bury => {
             let buried = with(|registry| std::mem::take(&mut registry.graveyard));
             for (native, folder) in buried {
@@ -543,7 +550,14 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         Arc::new(move |uri: String, reply: wry::RequestAsyncResponder| {
             let reply: ReadReply = Box::new(move |response| reply.respond(response));
             let _ = jobs.try_send(Job::ReplicaRead { page: id, uri, reply });
-        }) as native::ReplicaRead
+        }) as native::PageRead
+    });
+    let html = super::super::documents::shows_html_text(&overlay.source).then(|| {
+        let jobs = jobs.clone();
+        Arc::new(move |uri: String, reply: wry::RequestAsyncResponder| {
+            let reply: ReadReply = Box::new(move |response| reply.respond(response));
+            let _ = jobs.try_send(Job::HtmlRead { page: id, uri, reply });
+        }) as native::PageRead
     });
     let granted = matches!(
         overlay.source,
@@ -570,7 +584,8 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         text_channel: overlay.source.kind().is_viewer(),
         grant: granted.then(|| page.grant().clone()),
         replica,
-        text: (overlay.text_loaded() && !pdf).then(|| Arc::clone(page.text())),
+        text: (overlay.text_loaded() && !pdf && html.is_none()).then(|| Arc::clone(page.text())),
+        html,
         block_network: overlay.blocks_network(),
         accept_files: page.accepts_files(),
         pdf: pdf.then(|| page.theme().dark),
@@ -948,14 +963,42 @@ fn serve_replica_linked(page_id: Uuid, uri: &str, path: Option<String>, reply: R
         return respond(reply, Err(policy::NOT_THIS_PAGE.to_owned()));
     };
     std::thread::spawn(move || {
-        let answer = super::super::documents::build_replica_link(&path, &mut origin_reader(page_id, &poster))
-            .map(|html| ("text/html; charset=utf-8".to_owned(), html.into_bytes()));
-        if let Err(reason) = &answer {
-            let mut refused = refused.lock().unwrap_or_else(PoisonError::into_inner);
-            refused.replace((uri, reason.clone()));
-        }
-        respond(reply, answer);
+        let answer = super::super::documents::build_replica_link(&path, &mut origin_reader(page_id, &poster));
+        respond(reply, document_answer(uri, &refused, answer));
     });
+}
+
+/// Serves the HTML file that page `page_id` shows, read again on a worker for each load of its text address, whoever
+/// starts the load. The page keeps a refusal of `uri`, which its load then reports.
+fn html_read(page_id: Uuid, uri: &str, reply: ReadReply) {
+    let page = page(page_id).filter(|_| scheme::requests_text_document(uri));
+    let (Some(page), Some(poster)) = (page, with(|registry| registry.poster.clone())) else {
+        return respond(reply, Err(policy::NOT_THIS_PAGE.to_owned()));
+    };
+    let (source, refused) = (page.overlay().source, Arc::clone(&page.grant().refused));
+    let uri = scheme::request_app_uri(uri);
+    let reply: ReadReply = Box::new(move |mut response| {
+        let headers = response.headers_mut();
+        headers.insert("Cache-Control", wry::http::HeaderValue::from_static("no-store"));
+        reply(response);
+    });
+    std::thread::spawn(move || {
+        let answer = super::super::documents::html_text(&source, &mut origin_reader(page_id, &poster));
+        respond(reply, document_answer(uri, &refused, answer));
+    });
+}
+
+/// `answer`, the document read for `uri`, as its protocol serves it; `refused` keeps why there is none.
+fn document_answer(
+    uri: String,
+    refused: &Mutex<Option<(String, String)>>,
+    answer: Result<String, String>,
+) -> Result<(String, Vec<u8>), String> {
+    if let Err(reason) = &answer {
+        let mut refused = refused.lock().unwrap_or_else(PoisonError::into_inner);
+        refused.replace((uri, reason.clone()));
+    }
+    answer.map(|html| ("text/html; charset=utf-8".to_owned(), html.into_bytes()))
 }
 
 /// Answers the replica read `token`: its body whole, or the failure its load reports.

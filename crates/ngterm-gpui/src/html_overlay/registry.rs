@@ -39,7 +39,6 @@ use ngterm_wpe_client::{
 };
 use uuid::Uuid;
 
-use super::documents::Built;
 use super::engine::{Engine, Web};
 use super::engine_wait::{Throttle, Unavailable, Wait};
 use super::page::{Page, Storage};
@@ -127,7 +126,8 @@ struct Registry {
     documents: Option<async_channel::Sender<DocumentLoad>>,
     /// Where a content replica's worker asks for a file of its origin's: the pump [`init`] spawned.
     replica_reads: Option<async_channel::Sender<ReplicaRead>>,
-    /// Where a link page's worker answers a read of its page scheme: the pump [`init`] spawned.
+    /// Where a worker answers a scheme read with a document (a link page's file, a page's HTML file): the pump [`init`]
+    /// spawned.
     linked_reads: Option<async_channel::Sender<(SchemeToken, Result<PageResource, String>)>>,
     /// How the pages shown here for another machine reach it: the core's page channels, or a test's stand-in.
     replica: Option<Rc<dyn ReplicaLink>>,
@@ -180,7 +180,7 @@ fn page(id: Uuid) -> Option<Rc<Page>> {
     with(|registry| registry.pages.get(&id).cloned())
 }
 
-type DocumentLoad = (Uuid, u64, Result<Built, String>);
+type DocumentLoad = (Uuid, u64, Result<super::documents::Built, String>);
 
 /// A bounded read a content replica's worker asks the main thread for: the page, the file's path on its origin, the
 /// read's cap and failures, and where the answer goes back to the worker.
@@ -250,7 +250,7 @@ fn replica_read((page, path, limit, failures, answer): ReplicaRead) {
     );
 }
 
-pub(super) fn document_loaded(id: Uuid, generation: u64, result: Result<Built, String>) {
+pub(super) fn document_loaded(id: Uuid, generation: u64, result: Result<super::documents::Built, String>) {
     if let Some(page) = page(id) {
         page.document_loaded(generation, result);
     }
@@ -1282,17 +1282,7 @@ fn serve_text(request: &SchemeRequest) {
     };
     let (id, source) = (page.id(), page.overlay().source);
     std::thread::spawn(move || {
-        let html = super::documents::html_text(&source).unwrap_or_else(|| match source {
-            HtmlSource::Replica {
-                path,
-                content: content @ ReplicaContent::Document,
-            } => match super::documents::build_replica_page(&path, content, &mut origin_reader(id, &reads))? {
-                Built::Html(html) => Ok(html),
-                _ => Err(policy::NOT_THIS_PAGE.to_owned()),
-            },
-            _ => Err(policy::NOT_THIS_PAGE.to_owned()),
-        });
-        let result = html.map(|html| PageResource {
+        let result = super::documents::html_text(&source, &mut origin_reader(id, &reads)).map(|html| PageResource {
             mime_type: "text/html; charset=utf-8".to_owned(),
             body: html.into_bytes(),
         });

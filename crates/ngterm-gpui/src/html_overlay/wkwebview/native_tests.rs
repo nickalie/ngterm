@@ -56,6 +56,7 @@ pub(super) fn memory_spec(parent: isize, log: &Log) -> Spec {
         text_channel: false,
         grant: None,
         replica: None,
+        html: None,
         text: None,
         block_network: false,
         accept_files: false,

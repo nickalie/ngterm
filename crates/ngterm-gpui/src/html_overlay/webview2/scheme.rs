@@ -8,8 +8,8 @@
 //! `https://ngterm-text.<page id>/`. Every address the web view reports is read back in the app's spelling (a granted
 //! file's `file:` URI, a replica's `ngterm-page:` one, the text's `about:blank`, where upstream loads it) before the
 //! shared navigation policy or the model sees it, as the WPE host reads its schemes back (`policy::app_uri`). A URL page
-//! registers none of the protocols, so those names reach nothing of the app's from it, and the policy refuses them as the
-//! file addresses they read as.
+//! registers none of the protocols, so those names reach nothing of the app's from it, and the policy refuses them: a
+//! text address on every page but the one it names, the others as the file addresses they read as.
 //!
 //! The text loads through a protocol rather than `NavigateToString`: a string's document never reported its title
 //! (granted and URL pages did, through the same events: the page report waits on an address, and a string's stays
@@ -34,17 +34,16 @@ pub fn text_address(page: Uuid) -> String {
     format!("{ENGINE_SCHEME}://{TEXT_PROTOCOL}.{}/", page.hyphenated())
 }
 
-/// Whether `engine` is an address under a text protocol's host other than its document's: nothing is served there
-/// (nor on the WPE host).
+/// Whether `engine` is under the text protocol's name, whatever host and path follow it.
 #[must_use]
-pub fn is_text_resource(engine: &str) -> bool {
-    text_rest(engine).is_some_and(|rest| !names_document(rest))
+pub fn is_text_address(engine: &str) -> bool {
+    text_rest(engine).is_some()
 }
 
-/// Whether `engine` is the address of a page's text.
+/// The page whose text `engine` is the address of.
 #[must_use]
-pub fn is_text_document(engine: &str) -> bool {
-    text_rest(engine).is_some_and(names_document)
+pub fn text_page(engine: &str) -> Option<Uuid> {
+    text_rest(engine).and_then(document_page)
 }
 
 /// What follows `https://ngterm-text.` in `engine`.
@@ -52,11 +51,12 @@ fn text_rest(engine: &str) -> Option<&str> {
     strip_prefix_ignoring_case(engine, &format!("{ENGINE_SCHEME}://{TEXT_PROTOCOL}."))
 }
 
-/// Whether `rest`, a text address after its scheme and protocol name, names the document: `<page id>/`, maybe with
-/// a query (a form to itself) and a fragment.
-fn names_document(rest: &str) -> bool {
-    rest.split_once('/')
-        .is_some_and(|(host, path)| !host.is_empty() && (path.is_empty() || path.starts_with(['?', '#'])))
+/// The page that `rest`, a text address after its scheme and protocol name, names the document of: `<page id>/`, maybe
+/// with a query (a form to itself) and a fragment. Another host is a site's, which no protocol of the app's serves.
+fn document_page(rest: &str) -> Option<Uuid> {
+    let (host, place) = rest.split_once('/')?;
+    let document = place.is_empty() || place.starts_with(['?', '#']);
+    Uuid::parse_str(host).ok().filter(|_| document)
 }
 
 /// The address `WebView2` loads granted file `path` from; `None` for a path that is not absolute. A share's file
@@ -133,11 +133,8 @@ fn engine_address(url: &Url) -> Option<String> {
 /// one, a page's text `about:blank` (its query and its fragment kept), anything else as it is.
 #[must_use]
 pub fn app_uri(engine: &str) -> String {
-    if let Some((_, place)) = text_rest(engine)
-        .filter(|rest| names_document(rest))
-        .and_then(|rest| rest.split_once('/'))
-    {
-        return format!("about:blank{place}");
+    if let Some(blank) = text_rest(engine).and_then(blank_uri) {
+        return blank;
     }
     let grant = format!("{ENGINE_SCHEME}://{GRANT_SCHEME}.{GRANT_HOST}/");
     if let Some(rest) = strip_prefix_ignoring_case(engine, &grant) {
@@ -150,10 +147,19 @@ pub fn app_uri(engine: &str) -> String {
     engine.to_owned()
 }
 
+/// A page's text address, after its scheme and protocol name, as the app spells it.
+fn blank_uri(rest: &str) -> Option<String> {
+    document_page(rest)?;
+    rest.split_once('/').map(|(_, place)| format!("about:blank{place}"))
+}
+
 /// A protocol request's address as wry hands it to the handler (its workaround undone: `ngterm-file://localhost/...`,
-/// `ngterm-page://<page id>/...`), as the app spells it.
+/// `ngterm-page://<page id>/...`, `ngterm-text://<page id>/`), as the app spells it.
 #[must_use]
 pub fn request_app_uri(request: &str) -> String {
+    if let Some(blank) = request_rest(request).and_then(blank_uri) {
+        return blank;
+    }
     let grant = format!("{GRANT_SCHEME}://{GRANT_HOST}/");
     match strip_prefix_ignoring_case(request, &grant) {
         Some(rest) => granted_file_uri(rest),
@@ -161,7 +167,8 @@ pub fn request_app_uri(request: &str) -> String {
     }
 }
 
-/// Whether `engine` reaches the network: an HTTP(S) address none of the app's protocols serves.
+/// Whether `engine` reaches the network: an HTTP(S) address none of the app's protocols serves, whose host is the
+/// grant's or a page id.
 #[must_use]
 pub fn is_network(engine: &str) -> bool {
     let web = ["http://", "https://"]
@@ -169,7 +176,9 @@ pub fn is_network(engine: &str) -> bool {
         .any(|scheme| strip_prefix_ignoring_case(engine, scheme).is_some());
     let own = [GRANT_PROTOCOL, REPLICA_PROTOCOL, TEXT_PROTOCOL]
         .iter()
-        .any(|protocol| strip_prefix_ignoring_case(engine, &format!("{ENGINE_SCHEME}://{protocol}.")).is_some());
+        .filter_map(|protocol| strip_prefix_ignoring_case(engine, &format!("{ENGINE_SCHEME}://{protocol}.")))
+        .filter_map(|rest| rest.split(['/', '?', '#']).next())
+        .any(|host| host.eq_ignore_ascii_case(GRANT_HOST) || Uuid::parse_str(host).is_ok());
     web && !own
 }
 
@@ -182,7 +191,12 @@ pub const TEXT_PROTOCOL: &str = "ngterm-text";
 /// document.
 #[must_use]
 pub fn requests_text_document(request: &str) -> bool {
-    strip_prefix_ignoring_case(request, &format!("{TEXT_PROTOCOL}://")).is_some_and(names_document)
+    request_rest(request).and_then(document_page).is_some()
+}
+
+/// What follows `ngterm-text://` in `request`.
+fn request_rest(request: &str) -> Option<&str> {
+    strip_prefix_ignoring_case(request, &format!("{TEXT_PROTOCOL}://"))
 }
 
 fn strip_prefix_ignoring_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
@@ -390,6 +404,19 @@ mod tests {
     }
 
     #[test]
+    fn a_site_under_a_protocols_name_is_a_site() {
+        let site = "https://ngterm-text.example.com/?x=1";
+        assert!(is_text_address(site) && text_page(site).is_none());
+        assert_eq!(app_uri(site), site);
+        for protocol in [GRANT_PROTOCOL, REPLICA_PROTOCOL, TEXT_PROTOCOL] {
+            assert!(
+                is_network(&format!("https://{protocol}.example.com/?x=1")),
+                "{protocol}"
+            );
+        }
+    }
+
+    #[test]
     fn a_text_page_loads_under_its_page_host_and_reads_back_as_about_blank() {
         let page = Uuid::new_v4();
         let address = text_address(page);
@@ -397,17 +424,17 @@ mod tests {
         assert_eq!(app_uri(&address), "about:blank");
         assert_eq!(app_uri(&format!("{address}#part")), "about:blank#part");
         assert_eq!(app_uri(&format!("{address}?x=1#part")), "about:blank?x=1#part");
-        assert!(!is_text_resource(&address) && !is_text_resource(&format!("{address}?x=1")));
-        assert!(is_text_document(&format!("{address}?x=1")));
+        assert_eq!(text_page(&format!("{address}?x=1#part")), Some(page));
         let other = format!("{address}other.html");
-        assert!(is_text_resource(&other) && !is_text_document(&other));
+        assert!(is_text_address(&other) && text_page(&other).is_none());
         assert_eq!(app_uri(&other), other, "only the document reads as about:blank");
-        assert!(!is_text_resource("https://example.com/"));
+        assert!(!is_text_address("https://example.com/"));
         let request = format!("ngterm-text://{}", page.hyphenated());
         assert!(requests_text_document(&format!("{request}/")));
         assert!(requests_text_document(&format!("{request}/?x=1")));
         assert!(!requests_text_document(&format!("{request}/style.css")));
         assert!(!requests_text_document("ngterm-file://localhost/"));
+        assert_eq!(request_app_uri(&format!("{request}/?x=1")), "about:blank?x=1");
     }
 
     #[test]
