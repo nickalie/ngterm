@@ -41,6 +41,7 @@ fn a_real_web_view_does_what_a_page_asks() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
+    println!("{stdout}");
     assert!(
         output.status.success() && stdout.contains(PASSED),
         "{}\nstdout:\n{stdout}\nstderr:\n{stderr}",
@@ -570,5 +571,44 @@ fn run() {
     a_saved_profile(&stage);
     a_pdf_page(&stage);
     impossible_pages(&stage);
+    ahead_probe(&stage);
     drop(stage);
+}
+
+fn ahead_probe(stage: &Stage) {
+    use super::super::super::super::ahead_site::{AheadSite, NEXT_TITLE};
+    for javascript in [true, false] {
+        let site = AheadSite::start().unwrap();
+        let log = Log::default();
+        let mut spec = memory_spec(stage.parent_handle(), &log);
+        spec.javascript = javascript;
+        spec.bounds = Some(Bounds {
+            x: 0.0,
+            y: 0.0,
+            width: 640.0,
+            height: 480.0,
+        });
+        let origin = site.address();
+        spec.decide = Rc::new(move |navigation: &Navigation| {
+            println!("DECIDE {navigation:?}");
+            !navigation.main_frame || navigation.uri.starts_with(&origin)
+        });
+        let native = Native::create(&spec).unwrap();
+        load(&native, &log, &site.address());
+        let started = Instant::now();
+        pump_until("loads ahead", || started.elapsed() > Duration::from_secs(4));
+        println!("WK js={javascript} OWN {:#?}\nOTHER {:#?}", site.own(), site.other());
+        if javascript {
+            page_value(
+                &native,
+                &format!("new Image().src = '{}subresource'; 1", site.other_address()),
+            );
+            let started = Instant::now();
+            pump_until("the image", || started.elapsed() > Duration::from_secs(1));
+            println!("WK CONTROL {:?}", site.other());
+            page_value(&native, "document.getElementById('next').click(); 1");
+            wait_for(&log, "the next page", |r| *r == Report::Title(NEXT_TITLE.to_owned()));
+            println!("WK AFTER CLICK {:#?}", site.own().last());
+        }
+    }
 }

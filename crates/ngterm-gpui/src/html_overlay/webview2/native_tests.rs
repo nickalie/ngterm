@@ -1945,3 +1945,171 @@ fn invalid_specifications(parent: isize, environment: &ICoreWebView2Environment,
         "the clear reports why it could not start"
     );
 }
+
+// PROBE 2751: never on the team branch
+
+const PROBE: &str = "html_overlay::webview2::native::native_tests::ahead_probe_child";
+
+#[test]
+fn ahead_probe() {
+    let holdback = "--enable-features=PreloadingConfig:preloading_config/%5B%7B%22preloading_type%22%3A%22Prefetch%22%2C%22preloading_predictor%22%3A%22SpeculationRules%22%2C%22holdback%22%3Atrue%7D%2C%7B%22preloading_type%22%3A%22Prerender%22%2C%22preloading_predictor%22%3A%22SpeculationRules%22%2C%22holdback%22%3Atrue%7D%5D";
+    for (name, args) in [
+        ("base", BROWSER_ARGUMENTS.to_owned()),
+        ("observe", BROWSER_ARGUMENTS.to_owned()),
+        ("refuse", BROWSER_ARGUMENTS.to_owned()),
+        ("cdp-prerender", BROWSER_ARGUMENTS.to_owned()),
+        (
+            "no-prerender2",
+            format!("{BROWSER_ARGUMENTS},Prerender2,PrefetchUseContentRefactor"),
+        ),
+        ("holdback", format!("{BROWSER_ARGUMENTS} {holdback}")),
+    ] {
+        for javascript in ["1", "0"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", PROBE, "--ignored", "--nocapture", "--test-threads=1"])
+                .env("W_GPUI_SYSTEM_CHILD", PROBE)
+                .env("PROBE_ARGS", &args)
+                .env("PROBE_NAME", name)
+                .env("PROBE_JS", javascript)
+                .output()
+                .unwrap();
+            println!(
+                "===== {name} js={javascript} {}\n{}\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "run by ahead_probe"]
+fn ahead_probe_child() {
+    use super::super::super::ahead_site::{AheadSite, NEXT_TITLE};
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS,
+        ICoreWebView2WebResourceRequestedEventArgs2,
+    };
+    if !crate::system_window::tests::is_child(PROBE) {
+        return;
+    }
+    let name = std::env::var("PROBE_NAME").unwrap();
+    let javascript = std::env::var("PROBE_JS").unwrap() == "1";
+    // SAFETY: probe.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let dir = tempfile::tempdir().unwrap();
+    let parent = host_window().unwrap();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut page = spec(parent, dir.path(), &reports);
+    let site = AheadSite::start().unwrap();
+    let origin = site.address();
+    page.javascript = javascript;
+    page.block_network = false;
+    page.grant = None;
+    page.text = None;
+    page.zoom = 1.0;
+    page.trusted_document_script = None;
+    page.text_channel = false;
+    page.scripts = Vec::new();
+    page.decide = Rc::new(move |navigation| {
+        let allowed = !navigation.main_frame || navigation.uri.starts_with(&origin);
+        println!("DECIDE {navigation:?} -> {allowed}");
+        allowed
+    });
+    let native = Native::create(&page).unwrap();
+    let webview = native.webview();
+    let mut version = PWSTR::null();
+    // SAFETY: probe.
+    unsafe { native.environment().BrowserVersionString(&raw mut version) }.unwrap();
+    println!("RUNTIME {}", take_pwstr(version));
+    if name == "cdp-prerender" {
+        println!(
+            "CDP {:?}",
+            native.devtools_now("Page.setPrerenderingAllowed", &serde_json::json!({"isAllowed": false}))
+        );
+    }
+    if name == "observe" || name == "refuse" {
+        // SAFETY: probe.
+        unsafe {
+            webview
+                .cast::<ICoreWebView2_22>()
+                .unwrap()
+                .AddWebResourceRequestedFilterWithRequestSourceKinds(
+                    &HSTRING::from("*"),
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+                )
+        }
+        .unwrap();
+        let environment = native.environment();
+        let refuse = name == "refuse";
+        let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+            let args = args.unwrap();
+            // SAFETY: probe.
+            unsafe {
+                let request = args.Request()?;
+                let uri = string(|out| request.Uri(out))?;
+                let headers = request.Headers()?;
+                let read = |name: &str| string(|out| headers.GetHeader(&HSTRING::from(name), out)).ok();
+                let purpose = read("Sec-Purpose").or_else(|| read("Purpose"));
+                let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
+                args.ResourceContext(&raw mut context)?;
+                let mut source = COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS::default();
+                args.cast::<ICoreWebView2WebResourceRequestedEventArgs2>()?
+                    .RequestedSourceKind(&raw mut source)?;
+                println!(
+                    "ASKED {uri} purpose={purpose:?} context={} source={}",
+                    context.0, source.0
+                );
+                if refuse && purpose.is_some() {
+                    let refusal = environment.CreateWebResourceResponse(
+                        None,
+                        403,
+                        &HSTRING::from("Forbidden"),
+                        &HSTRING::new(),
+                    )?;
+                    args.SetResponse(&refusal)?;
+                }
+            }
+            Ok(())
+        }));
+        let mut token = 0i64;
+        // SAFETY: probe.
+        unsafe { webview.add_WebResourceRequested(&handler, &raw mut token) }.unwrap();
+    }
+    native.load_url(&site.address());
+    take_report(&reports, |r| matches!(r, Report::Completed { .. }));
+    let started = Instant::now();
+    pump_until(|| started.elapsed() > Duration::from_secs(4));
+    println!("OWN {:#?}\nOTHER {:#?}", site.own(), site.other());
+    if javascript {
+        main_script(
+            &native,
+            &format!("new Image().src = '{}subresource'", site.other_address()),
+        );
+        let started = Instant::now();
+        pump_until(|| started.elapsed() > Duration::from_secs(1));
+        println!(
+            "CONTROL IMAGE {:?}",
+            site.other()
+                .iter()
+                .filter(|r| r.path == "/subresource")
+                .collect::<Vec<_>>()
+        );
+    }
+    let before = site.own().len();
+    for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+        native
+            .devtools_now(
+                "Input.dispatchMouseEvent",
+                &serde_json::json!({"type": kind, "x": 10, "y": 10, "button": "left", "clickCount": 1}),
+            )
+            .unwrap();
+    }
+    take_report(&reports, |r| matches!(r, Report::Title(title) if title == NEXT_TITLE));
+    println!("AFTER CLICK {:#?}\nOTHER {}", &site.own()[before..], site.other().len());
+    println!("PROBE DONE");
+    drop(native);
+    std::process::exit(0);
+}

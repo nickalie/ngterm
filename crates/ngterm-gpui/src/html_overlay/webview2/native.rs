@@ -669,7 +669,7 @@ fn build(spec: &Spec) -> Result<WebView, String> {
     let mut context = WebContext::new(Some(spec.store.user_data.clone()));
     let post = Rc::clone(&spec.post);
     let mut builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_additional_browser_args(BROWSER_ARGUMENTS)
+        .with_additional_browser_args(std::env::var("PROBE_ARGS").unwrap_or_else(|_| BROWSER_ARGUMENTS.to_owned()))
         .with_visible(spec.visible)
         .with_focused(false)
         .with_devtools(false)
