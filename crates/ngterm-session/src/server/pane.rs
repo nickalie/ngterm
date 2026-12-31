@@ -417,22 +417,37 @@ impl State {
 impl Core {
     fn lock(&self) -> MutexGuard<'_, State> {
         // a panic inside the terminal's callbacks leaves the state as the last full read made it
-        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        // what one hold of the lock feeds is one write: its images hold the pane up together
+        Self::held(self.state.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// `state`, whose lock was just taken. What one hold of it feeds is one write: its images hold the pane up together.
+    fn held(state: MutexGuard<'_, State>) -> MutexGuard<'_, State> {
         state.terminal.start_write();
         state
+    }
+
+    /// Let go of `state` until `signal`, at most `timeout`; it is then held anew.
+    fn wait<'a>(signal: &Condvar, state: MutexGuard<'a, State>, timeout: Duration) -> MutexGuard<'a, State> {
+        let (state, _) = signal
+            .wait_timeout(state, timeout)
+            .unwrap_or_else(PoisonError::into_inner);
+        Self::held(state)
     }
 
     /// Feed a read of the PTY to the terminal and the clients, up to a clipboard read the reply owner is to answer
     /// (held behind it while it waits, [`super::replies`]). Returns no replies: the terminal's are queued in the
     /// outlet, in order with every other reply, and the helper thread writes them.
+    ///
+    /// The lock is taken for each slice of a viewer's size, so the server has memory for new images as often as a
+    /// viewer has.
     fn read(&self, bytes: &[u8]) -> Vec<Vec<u8>> {
-        let mut state = self.lock();
-        if state.exit.is_some() {
-            return Vec::new();
+        for slice in bytes.chunks(vt::WRITE_SLICE) {
+            let mut state = self.lock();
+            if state.exit.is_some() {
+                return Vec::new();
+            }
+            state.take_output(slice, &self.pause);
         }
-        state.take_output(bytes, &self.pause);
-        drop(state);
         // a snapshot waiting for a cut looks again
         self.changed.notify_all();
         self.wake_helper();
@@ -468,10 +483,7 @@ impl Core {
         let mut state = self.lock();
         while state.hold.batches_written < target && !state.hold.frozen && state.exit.is_none() {
             self.timer.notify_all();
-            state = self
-                .changed
-                .wait_timeout(state, REPLIES_WRITTEN_POLL)
-                .map_or_else(|poisoned| poisoned.into_inner().0, |(guard, _)| guard);
+            state = Self::wait(&self.changed, state, REPLIES_WRITTEN_POLL);
         }
     }
 
@@ -528,10 +540,7 @@ impl Core {
     fn hold_for_handoff(&self) {
         let mut state = self.lock();
         while state.hold.frozen {
-            state = self
-                .changed
-                .wait_timeout(state, HELPER_IDLE)
-                .map_or_else(|poisoned| poisoned.into_inner().0, |(guard, _)| guard);
+            state = Self::wait(&self.changed, state, HELPER_IDLE);
         }
         state.hold.ending = true;
     }
@@ -557,10 +566,7 @@ impl Core {
             if left.is_zero() {
                 return (state, false);
             }
-            state = self
-                .changed
-                .wait_timeout(state, left)
-                .map_or_else(|poisoned| poisoned.into_inner().0, |(guard, _)| guard);
+            state = Self::wait(&self.changed, state, left);
         }
         (state, true)
     }
@@ -1653,9 +1659,9 @@ fn prune_on_drop(core: &Arc<Core>, subscription: &mut Subscription) {
 
 /// The server's terminal for a session of `size`: its replies into `outlet` ([`ServerEffects`]), answering with
 /// `facts` and as the terminfo entry `term` (the program's `TERM`, XTGETTCAP's `TN`); Kitty images placed but not
-/// loaded from files, temporary files or shared memory, in at most [`KITTY_STORAGE_LIMIT`] and with no more memory than
-/// that takes, since any program may send them to the server of all sessions; the continuation its snapshots need
-/// tracked up to `continuation_limit` bytes; [`UNCHOSEN_CURSOR`] where no program chose a cursor.
+/// loaded from files, temporary files or shared memory, in at most [`KITTY_STORAGE_LIMIT`] and decoded in the bounded
+/// memory of [`vt::Terminal::bounded`], since any program may send them to the server of all sessions; the continuation
+/// its snapshots need tracked up to `continuation_limit` bytes; [`UNCHOSEN_CURSOR`] where no program chose a cursor.
 fn server_terminal(
     size: GridSize,
     continuation_limit: usize,
@@ -1798,10 +1804,7 @@ fn run_helper(core: &Core, actor: &ActorHandle) {
     while state.exit.is_none() {
         if state.hold.frozen {
             // a handoff's cut: nothing is written or ended until a thaw wakes it
-            state = core
-                .timer
-                .wait_timeout(state, HELPER_IDLE)
-                .map_or_else(|poisoned| poisoned.into_inner().0, |(guard, _)| guard);
+            state = Core::wait(&core.timer, state, HELPER_IDLE);
             continue;
         }
         let now = Instant::now();
@@ -1827,10 +1830,7 @@ fn run_helper(core: &Core, actor: &ActorHandle) {
             .replies
             .deadline()
             .map_or(HELPER_IDLE, |deadline| deadline.saturating_duration_since(now));
-        state = core
-            .timer
-            .wait_timeout(state, wait)
-            .map_or_else(|poisoned| poisoned.into_inner().0, |(guard, _)| guard);
+        state = Core::wait(&core.timer, state, wait);
     }
 }
 
@@ -2048,6 +2048,52 @@ mod tests {
             "the next read may take memory again"
         );
         assert_eq!(core.lock().terminal.cursor().1, 2);
+    }
+
+    #[test]
+    fn the_pngs_of_a_long_read_are_placed_as_a_viewer_with_the_same_bounds_places_them() {
+        let (core, _creator) = core(ReplyMetadata::default());
+        let png = png(4000, 4000);
+        // the terminal ignores a NUL
+        let filler = "\0".repeat(vt::WRITE_SLICE);
+        let pictures: Vec<_> = (1..=3)
+            .map(|id| format!("\x1b_Ga=T,q=2,f=100,i={id},c=20,r=2;{png}\x1b\\{filler}"))
+            .collect();
+        let output = pictures.concat();
+        let mut viewer = vt::Terminal::bounded(80, 24, vt::SESSION_IMAGE_STORAGE).unwrap();
+        for slice in output.as_bytes().chunks(vt::WRITE_SLICE) {
+            viewer.vt_write(slice);
+        }
+        core.read(output.as_bytes());
+        let cursor = core.lock().terminal.cursor();
+        assert_eq!(cursor.1, 3, "each of the three moved the cursor");
+        assert_eq!(cursor, viewer.cursor());
+    }
+
+    #[test]
+    fn a_picture_printed_after_a_wait_has_the_memory_of_a_write_of_its_own() {
+        let (core, _creator) = core(ReplyMetadata::default());
+        let png = png(4000, 4000);
+        let print = |id: u32| format!("\x1b_Ga=T,q=2,f=100,i={id},c=20,r=2;{png}\x1b\\");
+        core.read(b"\x1b[");
+        let (looked, waits) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                let (mut state, ground) = core.wait_until(HELD_PATIENCE, |state| {
+                    looked.send(()).unwrap();
+                    state.terminal.at_ground()
+                });
+                assert!(ground);
+                state.feed(print(2).as_bytes(), true);
+            });
+            // it looked under the lock, so the read gets the lock only once it waits
+            waits.recv().unwrap();
+            core.read(format!("m{}", print(1)).as_bytes());
+            waiter.join().unwrap();
+        });
+        let mut state = core.lock();
+        assert!(state.terminal.kitty_graphics().unwrap().image(2).is_some());
+        assert_eq!(state.terminal.cursor().1, 2);
     }
 
     #[test]

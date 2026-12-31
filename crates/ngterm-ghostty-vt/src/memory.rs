@@ -8,8 +8,10 @@
 //! hundred bytes each and open to the largest size. Each decode takes a block for its pixels, at once or as they come,
 //! so what one write may take in new blocks and in larger ones bounds them together.
 //!
-//! The server of a session and a viewer with little memory both use this terminal, so they refuse the same images: one
-//! that only one of them placed would leave their cursors in different rows.
+//! The server of a session and a viewer with little memory both use this terminal, with the same bounds for each image
+//! and for each write: an image that only one of them placed would leave their cursors in different rows. Their writes
+//! start at different bytes of the output, so one of them can still refuse a very large image that follows another one
+//! closely, and the other can take it.
 
 use std::alloc::Layout;
 use std::ffi::c_void;
@@ -29,6 +31,8 @@ pub struct Allocated {
 /// The Kitty image storage, per screen, of a live session's server and of each viewer in a [`Terminal::bounded`]. A
 /// screenshot of a 4K display (32 MiB) fits.
 pub const SESSION_IMAGE_STORAGE: u64 = 64 * 1024 * 1024;
+/// The most output that a live session's server and a viewer give their terminals in one write.
+pub const WRITE_SLICE: usize = 64 * 1024;
 /// The most placements a [`Terminal::bounded`] keeps on both screens after [`Terminal::bound_images`]. More than a
 /// screen of one-cell icons, and few enough to walk for each new one and to draw at each frame.
 pub const MAX_IMAGE_PLACEMENTS: usize = 8 * 1024;
@@ -164,8 +168,8 @@ impl Drop for Bounded {
     }
 }
 
-/// What one write may take: the largest image, which a PNG takes twice, as the decoder's pixels and as
-/// the library's copy.
+/// What one write may take. A PNG takes two and a half times its pixels: the decoder's, and the library's copy in a
+/// buffer that is half as much again. One of the whole storage fits, and a second one of that size does not.
 fn per_write(largest: usize) -> usize {
     largest.saturating_mul(2)
 }

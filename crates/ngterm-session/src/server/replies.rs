@@ -27,15 +27,19 @@
 //! - **Kitty graphics** (APC G): the server's terminal keeps the protocol on, its storage and the memory that a program
 //!   can make it take bounded ([`vt::Terminal::bounded`] of [`KITTY_STORAGE_LIMIT`]), so it places direct images, PNGs
 //!   too, as the clients do (the cursor moves past them, which the protocol turned off would not). A phone's terminal
-//!   has the same bounds. A desktop's takes larger images, so one of more than that limit moves the desktop's cursor
-//!   and not the server's. The server's terminal has its image media off, so a temporary file or shared memory is read
-//!   once, by a client that shows it. An image sent that way (`t=f`, `t=t`, `t=s`) fails to load on the server's
-//!   terminal, which then places nothing: its cursor stays where the owner's moved away from (with the default `C=0`),
-//!   so the server answers CPR and DSR from there and later snapshots put the cursor there, until the program moves it
-//!   again. Its own APC G answers are dropped, and the owner's terminal answers instead: the terminal stops at the byte
-//!   that runs each terminated command ([`vt::Terminal::vt_write_until`]), and the output up to it is followed by a
-//!   barrier sent to the owner alone ([`ClientEvent::KittyBarrier`](super::clients::ClientEvent), when its
-//!   [`ReplyMetadata::kitty_graphics`] says it shows them), which it completes with what its terminal answered
+//!   has the same bounds, for each image and for the images of one write ([`vt::WRITE_SLICE`]). A desktop's has more
+//!   storage and no bound for a write. An image can thus still move the cursor of one of them alone: one of more than
+//!   that limit, which a desktop takes; one of several that have more than about 80 MB of pixels together in one write,
+//!   which a desktop takes and a phone can get in two writes; and one of such images in output that is one write
+//!   whatever its size (held behind a clipboard request, or printed by a client). The server's terminal has its image
+//!   media off, so a temporary file or shared memory is read once, by a client that shows it. An image sent that way
+//!   (`t=f`, `t=t`, `t=s`) fails to load on the server's terminal, which then places nothing: its cursor stays where
+//!   the owner's moved away from (with the default `C=0`), so the server answers CPR and DSR from there and later
+//!   snapshots put the cursor there, until the program moves it again. Its own APC G answers are dropped, and the
+//!   owner's terminal answers instead: the terminal stops at the byte that runs each terminated command
+//!   ([`vt::Terminal::vt_write_until`]), and the output up to it is followed by a barrier sent to the owner alone
+//!   ([`ClientEvent::KittyBarrier`](super::clients::ClientEvent), when its [`ReplyMetadata::kitty_graphics`] says it
+//!   shows them), which it completes with what its terminal answered
 //!   ([`AttachClientMessage::KittyComplete`](crate::protocol::AttachClientMessage)), even nothing. The output goes on
 //!   meanwhile; the server's replies to what follows wait behind the barrier, so the program reads the owner's answers
 //!   before the answers to its later queries (Kitty's detection sends a query, then DA1, and takes DA1 coming first as
@@ -136,7 +140,7 @@ pub const PARK_HIGH: usize = 1024 * 1024;
 /// The output held under which a paused PTY is read again.
 pub const PARK_LOW: usize = 256 * 1024;
 /// The Kitty image storage of the server's terminal, per screen: it holds the direct images programs place, for
-/// their place in the grid, and nothing else reads them. A phone's pane has the same, so both place the same images.
+/// their place in the grid, and nothing else reads them. A phone's pane has the same.
 pub const KITTY_STORAGE_LIMIT: u64 = vt::SESSION_IMAGE_STORAGE;
 /// How long a Kitty barrier waits for the reply owner's completion before it ends empty (no user is asked: the owner's
 /// terminal answers as it processes the output).
