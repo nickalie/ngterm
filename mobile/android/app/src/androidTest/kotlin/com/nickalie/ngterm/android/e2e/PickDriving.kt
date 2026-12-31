@@ -14,8 +14,6 @@ import org.junit.Assert.assertEquals
 
 /** The pick and ask steps the pick e2e tests share, on top of [SessionLinkDriver]. */
 internal object PickDriving {
-    private const val PROMPT_SETTLE_MS = 2_000L
-
     /** A JSON item array with a subtitle and three statuses: a glyph for active and blocked, none for idle. */
     const val ITEMS_JSON =
         "[{\"id\":\"alpha\",\"label\":\"alpha\",\"subtitle\":\"qa-subtitle\",\"status\":\"active\"}," +
@@ -26,22 +24,18 @@ internal object PickDriving {
     const val WRITE_ITEMS = "cat > qa-items.json <<'QAEOF'\n$ITEMS_JSON\nQAEOF\n"
 
     /**
-     * Writes [ITEMS_JSON] to `qa-items.json` and the scripts' shell helpers to `qa-lib.sh`: `p ARGS` picks from the
-     * items on the script's session, `u` keeps the id a `--no-block` open prints (`{"id":…}`), `m A B` prints `A-B`
-     * (a marker the script's own text does not hold) and `w FAMILY ID FILE NEEDLE` waits for a result holding NEEDLE
-     * (a resolved result is read once: the read that sees it keeps it in FILE). A script typed whole must fit the
-     * screen, so the scripts source this one.
+     * Writes [ITEMS_JSON] to `qa-items.json` and defines the scripts' shell helpers: `p ARGS` picks from the items on
+     * the script's session, `u` keeps the id a `--no-block` open prints (`{"id":…}`), `m A B` prints `A-B` (a marker
+     * the script's own text does not hold) and `w FAMILY ID FILE NEEDLE` waits for a result holding NEEDLE (a resolved
+     * result is read once: the read that sees it keeps it in FILE).
      */
-    const val PRELUDE =
+    private const val HELPERS =
         WRITE_ITEMS +
-            "cat > qa-lib.sh <<'QAEOF'\n" +
             "p(){ ngtermctl pick --session \"\$NGTERM_SESSION_ID\" \"\$@\" <qa-items.json; }\n" +
             "u(){ grep -o '[0-9A-F-]\\{36\\}'; }\n" +
             "m(){ printf '%s-%s\\n' \"\$1\" \"\$2\"; }\n" +
             "w(){ until ngtermctl \$1 result \"\$2\" >\"\$3\" 2>/dev/null; grep -q \"\$4\" \"\$3\"; " +
-            "do sleep 1; done; }\n" +
-            "QAEOF\n" +
-            "printf '%s-%s\\n' prelude ready\n"
+            "do sleep 1; done; }\n"
 
     /** `printf` of `<a>-<b>`: a marker the script's own text does not hold. */
     fun mark(
@@ -52,14 +46,8 @@ internal object PickDriving {
     /** The pick's search field: the one text field whose keyboard action is Go. */
     val searchField: SemanticsMatcher = hasSetTextAction() and hasImeAction(ImeAction.Go)
 
-    /** Runs [PRELUDE] in the session's shell, then [script], which sources its helpers. */
-    fun SessionLinkDriver.runWithHelpers(script: String) {
-        run(PRELUDE)
-        awaitTerminal("prelude-ready")
-        // the shell drops keys typed before its next prompt is up
-        Thread.sleep(PROMPT_SETTLE_MS)
-        run(". ./qa-lib.sh\n$script")
-    }
+    /** Runs [script] in the session's shell, after [HELPERS]. */
+    fun SessionLinkDriver.runWithHelpers(script: String) = run(HELPERS + script)
 
     fun SessionLinkDriver.awaitGone(text: String) {
         compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasText(text)) == 0 }

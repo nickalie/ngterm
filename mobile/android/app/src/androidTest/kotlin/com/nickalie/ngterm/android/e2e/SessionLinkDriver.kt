@@ -25,6 +25,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nickalie.ngterm.android.MainActivity
 import com.nickalie.ngterm.android.R
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.rules.ExternalResource
@@ -55,6 +56,7 @@ internal class SessionLinkDriver {
     private val runId = UUID.randomUUID().toString().take(RUN_ID_LENGTH)
     val session = "qa-links-work-$runId"
     val linked = "qa-links-target-$runId"
+    private var scriptsRun = 0
 
     private val stack =
         object : ExternalResource() {
@@ -176,23 +178,30 @@ internal class SessionLinkDriver {
         awaitText(MACHINE)
     }
 
-    // runs [script] in the session's shell, typed as one short line any login shell runs: its text goes base64, and
-    // it runs from a file, so it reads the terminal and not its own text
+    // runs [script] in the session's shell: the machine has it as a file, and only the line that starts it is typed, so
+    // it reads the terminal and not its own text
     fun run(script: String) {
-        val encoded = Base64.encodeToString(script.toByteArray(), Base64.NO_WRAP)
-        // the line goes in short pieces, each once the shell echoed the one before, so a lost key fails at its piece
-        val pieces = listOf("echo ") + encoded.chunked(TYPED_PIECE) + "|base64 -d>qa-run.sh;sh qa-run.sh"
-        var typed = ""
-        pieces.forEach { piece ->
-            instrumentation.typeKeys(piece)
-            typed += piece
-            val echoed =
-                runCatching {
-                    compose.waitUntil(CONNECT_WAIT_MS) { typed.trimEnd() in terminalText().replace("\n", "") }
-                }.isSuccess
-            assertTrue("the shell never echoed $typed:\n${terminalText()}", echoed)
-        }
+        // a name of its own for each script: the echo of an earlier line is not taken for the echo of this one
+        val file = "qa-run-${++scriptsRun}.sh"
+        putOnTheMachine(file, script)
+        val line = "sh ~/$file"
+        instrumentation.typeKeys(line)
+        val echoed =
+            runCatching {
+                compose.waitUntil(CONNECT_WAIT_MS) { line in terminalText().replace("\n", "") }
+            }.isSuccess
+        assertTrue("the shell never echoed $line:\n${terminalText()}", echoed)
         instrumentation.pressKey(KeyEvent.KEYCODE_ENTER)
+    }
+
+    /** Writes [text] to [file] in the home directory of the machine, through scripts/lib/pairing_desk.py. */
+    fun putOnTheMachine(
+        file: String,
+        text: String,
+    ) = Socket("127.0.0.1", arguments.getString(SCRIPTS).orEmpty().toInt()).use { machine ->
+        val bytes = text.toByteArray()
+        machine.getOutputStream().write("$file ${bytes.size}\n".toByteArray() + bytes)
+        assertEquals("the machine did not take $file", "ok", machine.getInputStream().bufferedReader().readLine())
     }
 
     // a finger's tap on the screen's first cell, which the programs above cover with their link
@@ -266,6 +275,7 @@ internal class SessionLinkDriver {
         private const val USER = "e2eUser"
         private const val KEY = "e2eKey"
         private const val DESK = "e2eDeskPort"
+        private const val SCRIPTS = "e2eScriptsPort"
 
         const val MACHINE = "qa-links"
         const val UNKNOWN = "0E2B7C1A-5D4F-4E3B-9A61-7C2D8F0B1A23"
@@ -276,9 +286,6 @@ internal class SessionLinkDriver {
 
         /** Inside the first cell from the terminal's top left corner, at any text size the app offers. */
         private const val TAP_INSET_PX = 6f
-
-        /** A piece of the base64 text: a lost key fails the test at the piece it was in. */
-        private const val TYPED_PIECE = 32
 
         private const val EVIDENCE_DIR = "/data/local/tmp/ngterm-e2e"
         const val CONNECT_WAIT_MS = 60_000L

@@ -1,13 +1,16 @@
 """The machine's side of a pairing in the Android end-to-end tests (scripts/test-android-e2e.sh): an unprivileged `sshd`
 on 127.0.0.1 with no forced command, whose keys file `ngtermctl phone` edits, and a desk where a test asks for a code.
+A test also leaves the scripts there that it runs on the machine.
 
 Usage: pairing_desk.py DIRECTORY SSHD NGTERMCTL NAME=VALUE...
   DIRECTORY    what NGTERM_SSH_FIXTURE names: the keys file, the host key and sshd's config are in it
   NAME=VALUE   the environment of each login and of `ngtermctl`
 
-It writes the ports of sshd and of the desk to DIRECTORY/ports and runs until it gets TERM. Each connection to the desk
-is one pairing: the desk sends the code, the test sends the six digits that the phone shows, and the desk confirms the
-phone if the machine shows the same ones. The desk then sends what `ngtermctl` said."""
+It writes the ports of sshd, of the desk and of the scripts to DIRECTORY/ports and runs until it gets TERM. Each
+connection to the desk is one pairing: the desk sends the code, the test sends the six digits that the phone shows, and
+the desk confirms the phone if the machine shows the same ones. The desk then sends what `ngtermctl` said. Each
+connection to the port of the scripts is one file: the test sends a line with its name and its size in bytes, then its
+text. It gets "ok" when the file is in the HOME of the environment."""
 
 import os
 import pty
@@ -17,6 +20,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 WAIT = 60.0
@@ -108,6 +112,27 @@ def pair(connection, argv, environment):
         terminal.close()
 
 
+def take_scripts(server, home):
+    while True:
+        connection, _ = server.accept()
+        with connection, connection.makefile("rb") as sent:
+            connection.settimeout(WAIT)
+            try:
+                # `adb reverse` closes both directions when one side ends its own, so the size tells the end
+                name, size = sent.readline().decode().split()
+                text = sent.read(int(size))
+                if len(text) != int(size):
+                    raise ValueError(f"{name} ended after {len(text)} of {size} bytes")
+                path = os.path.join(home, os.path.basename(name))
+                # a shell that still reads the file of an earlier test keeps it
+                with open(f"{path}.new", "wb") as file:
+                    file.write(text)
+                os.replace(f"{path}.new", path)
+                connection.sendall(b"ok\n")
+            except (OSError, ValueError) as error:
+                print(f"no script: {error}", file=sys.stderr, flush=True)
+
+
 def main():
     directory, sshd, ctl, *assignments = sys.argv[1:]
     environment = dict(word.split("=", 1) for word in assignments)
@@ -122,10 +147,11 @@ def main():
     argv = [ctl, "phone", "pair", "--show-code", "--address", "127.0.0.1", "--port", str(port), "--sshd", sshd,
             "--sshd-config", os.path.join(directory, "sshd_config")]
     try:
-        with socket.create_server(("127.0.0.1", 0)) as desk:
+        with socket.create_server(("127.0.0.1", 0)) as desk, socket.create_server(("127.0.0.1", 0)) as scripts:
+            threading.Thread(target=take_scripts, args=(scripts, environment["HOME"]), daemon=True).start()
             partial = os.path.join(directory, "ports.new")
             with open(partial, "w") as file:
-                file.write(f"{port} {desk.getsockname()[1]}\n")
+                file.write(f"{port} {desk.getsockname()[1]} {scripts.getsockname()[1]}\n")
             os.replace(partial, os.path.join(directory, "ports"))
             while True:
                 connection, _ = desk.accept()

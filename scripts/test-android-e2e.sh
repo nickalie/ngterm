@@ -7,7 +7,8 @@
 # and client key, and runs the instrumented tests through scripts/build-android.sh with the machine's address, user and
 # client key as instrumentation arguments (the tests import the key and add the machine as a person does). One machine
 # serves all the tests: after each test the script ends the sessions that the test made, so the next one finds its own
-# rows on the first screen of the list.
+# rows on the first screen of the list. A script that a test runs on the machine gets there as a file, through the desk
+# below.
 #
 # The machine's PATH also holds `e2e-claude`: the mobile e2e's stand-in Claude Code in its standalone form
 # (crates/ngterm-mobile/tests/support/fake_agent.py --standalone, on the system's python3), which a test starts in a
@@ -195,6 +196,7 @@ BOTH_PORT=
 OFF_PORT=
 PAIR_PORT=
 DESK_PORT=
+SCRIPTS_PORT=
 AGTERM="$WORK/agterm"
 BOTH="$WORK/both"
 OFF="$WORK/agterm-off"
@@ -276,6 +278,7 @@ reap() {
   [[ -z "$OFF_PORT" ]] || "$ADB" reverse --remove "tcp:$OFF_PORT" >/dev/null 2>&1 || true
   [[ -z "$PAIR_PORT" ]] || "$ADB" reverse --remove "tcp:$PAIR_PORT" >/dev/null 2>&1 || true
   [[ -z "$DESK_PORT" ]] || "$ADB" reverse --remove "tcp:$DESK_PORT" >/dev/null 2>&1 || true
+  [[ -z "$SCRIPTS_PORT" ]] || "$ADB" reverse --remove "tcp:$SCRIPTS_PORT" >/dev/null 2>&1 || true
 }
 collect() {
   [[ -n "$EVIDENCE" ]] || return 0
@@ -483,9 +486,11 @@ for ((i = 0; i < 1800; i++)); do
   kill -0 "$desk_pid" 2>/dev/null || die "the pairing desk ended: $WORK/pair/desk.log"
   sleep 0.1
 done
-read -r PAIR_PORT DESK_PORT <"$WORK/pair/ports" || die "the pairing desk never answered: $WORK/pair/desk.log"
+read -r PAIR_PORT DESK_PORT SCRIPTS_PORT <"$WORK/pair/ports" ||
+  die "the pairing desk never answered: $WORK/pair/desk.log"
 "$ADB" reverse "tcp:$PAIR_PORT" "tcp:$PAIR_PORT" >/dev/null
 "$ADB" reverse "tcp:$DESK_PORT" "tcp:$DESK_PORT" >/dev/null
+"$ADB" reverse "tcp:$SCRIPTS_PORT" "tcp:$SCRIPTS_PORT" >/dev/null
 
 "$ADB" shell rm -rf "$DEVICE_EVIDENCE"
 "$ADB" shell mkdir -p "$DEVICE_EVIDENCE"
@@ -539,6 +544,7 @@ for test in "${TESTS[@]}"; do
     -Pandroid.testInstrumentationRunnerArguments.e2eBothPort="$BOTH_PORT" \
     -Pandroid.testInstrumentationRunnerArguments.e2eAgtermOffPort="$OFF_PORT" \
     -Pandroid.testInstrumentationRunnerArguments.e2eDeskPort="$DESK_PORT" \
+    -Pandroid.testInstrumentationRunnerArguments.e2eScriptsPort="$SCRIPTS_PORT" \
     -Pandroid.testInstrumentationRunnerArguments.e2eUser="$USER_NAME" \
     -Pandroid.testInstrumentationRunnerArguments.e2eKey="$(base64 -w0 "$WORK/client_ed25519")"
   end_sessions "$test"
