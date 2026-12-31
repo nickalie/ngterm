@@ -29,6 +29,12 @@
 //! keymap gets a key is a separate question ([`keeps_from_keymap`]): its chords operate over an ask, a menu, a popover
 //! and the dashboard, and a chord held there stays the keymap's.
 //!
+//! A chord fires once for each press. Its key is the keymap's until it goes up ([`Holder::Keymap`]), whatever gets the
+//! keyboard meanwhile, so its autorepeats neither undo what the chord did (the palette that it opened) nor type into
+//! what it opened. Only the tail of a `--repeat` line fires again (upstream's `handleKeyEvent`). This holds for a chord
+//! that a panel takes from its own field too ([`Taken::Chord`]), but not for a key that works in a panel, such as an
+//! arrow in a list. A binding of the terminal repeats as in Ghostty.
+//!
 //! A chord is the key's physical identity resolved per layout (`terminal::input::chord`). A consumed key's next press
 //! reads as its autorepeat until its release, which reaches [`key_up`] from the window's (and the terminal's) key-up
 //! listener, or is stood in for right after the press when a web view holds the key (`release_dispatched`). A page's
@@ -108,6 +114,17 @@ enum Holder {
     Page(Uuid),
     /// A part of the app itself: a field, a dialog, a menu, a popover, the dashboard.
     App(WeakFocusHandle),
+    /// Nothing that has the keyboard: the press was a chord of the keymap.
+    Keymap,
+}
+
+/// How a part of the window used a press that it took before the keymap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// A key that works there, and again with each autorepeat.
+    Key,
+    /// A chord of the keymap, whose action the part runs itself.
+    Chord,
 }
 
 impl Holder {
@@ -127,7 +144,7 @@ impl Holder {
     /// can be one that went down in another application: a terminal and a page take it.
     fn is_foreign(&self, down: Option<&Self>) -> bool {
         match self {
-            Self::Nothing => false,
+            Self::Nothing | Self::Keymap => false,
             Self::App(_) => down != Some(self),
             Self::Terminal(_) | Self::Page(_) => down.is_some_and(|down| *down != Self::Nothing && down != self),
         }
@@ -158,7 +175,7 @@ struct Router {
     poster: Option<Poster>,
     /// The windows carrying the monitor.
     windows: Vec<(AnyWindowHandle, KeyOrigin)>,
-    /// The keys that are down, each with what had the keyboard at its press.
+    /// The keys that are down, each with what had the keyboard at its press, or the keymap if the press was its chord.
     down: HashMap<u32, Holder>,
     /// What fired, in order, for the unit tests.
     #[cfg(test)]
@@ -699,15 +716,20 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         Holder::of(window, cx)
     };
     let in_app = matches!(holder, Holder::App(_));
-    let strays = ROUTER.with_borrow_mut(|router| router.strays(&stroke, holder));
-    let held_back = strays && (!in_app || acts_in_app(&event.keystroke, &event.context_stack));
+    let (chord_held, strays) =
+        ROUTER.with_borrow_mut(|router| (router.holds_chord(&stroke), router.strays(&stroke, holder)));
+    let held_back = chord_held || strays && (!in_app || acts_in_app(&event.keystroke, &event.context_stack));
     // the window's own keys first: Ctrl+Tab's switcher, the picker's, palette's and search bar's fields; their release
     // is theirs too
-    if !(replay || held_back && in_app)
-        && (crate::window::intercept_key(&stroke, window, cx)
-            || crate::ask_dialog::intercept_key(&event.keystroke, &stroke, window, cx))
+    let own_key = !(replay || chord_held || held_back && in_app);
+    if let Some(taken) = own_key
+        .then(|| {
+            crate::window::intercept_key(&stroke, window, cx)
+                .or_else(|| crate::ask_dialog::intercept_key(&event.keystroke, &stroke, window, cx))
+        })
+        .flatten()
     {
-        ROUTER.with_borrow_mut(|router| router.consume(stroke.identity));
+        ROUTER.with_borrow_mut(|router| router.consume(stroke.identity, taken));
         cx.stop_propagation();
         return;
     }
@@ -718,7 +740,7 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         }
         return;
     }
-    let file_list_key = !replay && file_list_takes(&stroke, window, cx);
+    let file_list_key = !(replay || chord_held) && file_list_takes(&stroke, window, cx);
     if file_list_key {
         ROUTER.with_borrow_mut(Router::reset_if_live);
     }
@@ -1221,7 +1243,7 @@ impl Router {
                 return Press::Passed;
             }
             // the cancelling press is the keymap's: its autorepeats and its release stay off the terminal
-            self.consumed.insert(stroke.identity);
+            self.own_chord(stroke.identity);
             return Press::Consumed;
         }
         // a bare modifier is the next chord being typed: the leader keeps waiting
@@ -1230,7 +1252,7 @@ impl Router {
         };
         let outcome = self.advance(stroke, &chord, now, page_keys);
         if outcome != Press::Passed {
-            self.consumed.insert(stroke.identity);
+            self.own_chord(stroke.identity);
         }
         outcome
     }
@@ -1300,11 +1322,32 @@ impl Router {
         self.reset_if_live();
     }
 
+    /// The keymap took the press of the key `identity`.
+    fn own_chord(&mut self, identity: u32) {
+        self.consumed.insert(identity);
+        #[cfg(all(feature = "html", any(windows, target_os = "macos")))]
+        if self.overtaken == Some(identity) {
+            // a newer press of the key is the page's
+            return;
+        }
+        self.down.insert(identity, Holder::Keymap);
+    }
+
+    /// Whether `stroke` repeats a key whose press was a chord.
+    fn holds_chord(&self, stroke: &KeyStroke) -> bool {
+        stroke.action == KeyAction::Repeat && self.down.get(&stroke.identity) == Some(&Holder::Keymap)
+    }
+
     /// A press taken outside the keymap (the window's own keys): its autorepeats stay off the terminal.
-    fn consume(&mut self, identity: u32) {
+    fn consume(&mut self, identity: u32, taken: Taken) {
         self.pressed = Some(identity);
         self.released.remove(&identity);
-        self.consumed.insert(identity);
+        match taken {
+            Taken::Key => {
+                self.consumed.insert(identity);
+            }
+            Taken::Chord => self.own_chord(identity),
+        }
     }
 
     /// A key went up; whether its press was consumed.

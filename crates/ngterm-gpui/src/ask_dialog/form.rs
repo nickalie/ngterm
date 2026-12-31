@@ -49,6 +49,7 @@ use ngterm_core::model::{AskChoiceForm, AskDraft, AskForm, AskInputForm, AskInpu
 use ngterm_proto::AskChoice;
 
 use super::{AskDialog, AskKey};
+use crate::keymap_dispatch::Taken;
 use crate::modal;
 use crate::terminal::input::KeyStroke;
 
@@ -227,18 +228,16 @@ pub(super) fn register(dialog: WeakEntity<AskDialog>) {
 }
 
 /// The app's key monitor saw `keystroke` (`stroke` as the keymap reads it) in `window`: while an ask's editor holds
-/// the keyboard, the dialog's keys go to the dialog before the editor's own bindings. Whether the key was taken.
-pub fn intercept_key(keystroke: &Keystroke, stroke: &KeyStroke, window: &mut Window, cx: &mut App) -> bool {
+/// the keyboard, the dialog's keys go to the dialog before the editor's own bindings. How the dialog took the key.
+pub fn intercept_key(keystroke: &Keystroke, stroke: &KeyStroke, window: &mut Window, cx: &mut App) -> Option<Taken> {
     let dialogs: Vec<Entity<AskDialog>> =
         DIALOGS.with_borrow(|dialogs| dialogs.iter().filter_map(WeakEntity::upgrade).collect());
-    let Some(dialog) = dialogs
+    let dialog = dialogs
         .into_iter()
-        .find(|dialog| dialog.read(cx).editor_focused(window, cx))
-    else {
-        return false;
-    };
+        .find(|dialog| dialog.read(cx).editor_focused(window, cx))?;
     let close = crate::keymap_dispatch::menu_action(stroke) == Some(BuiltinAction::CloseSession);
-    dialog.update(cx, |dialog, cx| dialog.editor_key(keystroke, close, window, cx))
+    let taken = dialog.update(cx, |dialog, cx| dialog.editor_key(keystroke, close, window, cx));
+    taken.then_some(if close { Taken::Chord } else { Taken::Key })
 }
 
 // MARK: - the editor

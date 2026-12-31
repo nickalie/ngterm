@@ -145,7 +145,7 @@ impl Shell<'_> {
         self.request(select, Some(session.to_string()), Args::default());
     }
 
-    fn repeat(&mut self, key: &'static str) {
+    fn repeat(&mut self, key: &str) {
         for _ in 0..2 {
             key_down(self.cx, key, true);
             self.settle();
@@ -480,4 +480,107 @@ fn a_repeating_chord_held_in_an_ask_goes_on_after_it(cx: &mut TestAppContext) {
     assert!(s.terminal_focused());
     key_down(s.cx, "s", true);
     assert_eq!(crate::keymap_dispatch::take_fired().len(), 1, "after it");
+}
+
+/// Upstream's `CustomCommandRunner` keeps a consumed key until its release, "even if the action changes focus".
+#[gpui_kit::test]
+fn a_held_palette_chord_neither_closes_the_palette_nor_types_into_it(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    s.register();
+    let chord = s.state.core.keymap().equivalent(BuiltinAction::CommandPalette);
+    let chord = keystroke(chord.expect("Command Palette has a chord"));
+    let letter = chord.rsplit('-').next().unwrap().to_owned();
+    let query = |s: &mut Shell<'_>| {
+        s.view.read_with(s.cx, |view, cx| {
+            view.palette().map(|palette| palette.read(cx).query().to_owned())
+        })
+    };
+    key_down(s.cx, &chord, false);
+    s.settle();
+    assert_eq!(query(&mut s).as_deref(), Some(""), "the chord opens the palette");
+    s.repeat(&chord);
+    assert_eq!(query(&mut s).as_deref(), Some(""), "the palette stays open");
+    s.repeat(&letter);
+    assert_eq!(query(&mut s).as_deref(), Some(""), "its modifiers went up first");
+    key_up(s.cx, &letter);
+
+    key_down(s.cx, &chord, false);
+    s.settle();
+    assert_eq!(query(&mut s), None, "a fresh press closes it");
+    s.repeat(&chord);
+    assert_eq!(query(&mut s), None, "and its repeats do not open it again");
+}
+
+#[gpui_kit::test]
+fn an_arrow_held_in_the_palette_goes_on_through_its_rows(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    s.register();
+    open_palette(&mut s, PaletteMode::Actions);
+    key_down(s.cx, "down", false);
+    s.repeat("down");
+    let selected = s
+        .view
+        .read_with(s.cx, |view, cx| view.palette().unwrap().read(cx).selection());
+    assert_eq!(selected, 3);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_held_find_chord_does_not_close_the_bar_that_it_opened(cx: &mut TestAppContext) {
+    let (mut s, _view) = recording_shell(cx);
+    s.register();
+    let chord = s.state.core.keymap().equivalent(BuiltinAction::ToggleSearch);
+    let chord = keystroke(chord.expect("Find has a chord"));
+    let searching = |s: &mut Shell<'_>| {
+        let session = s.active().unwrap();
+        let store = s.state.core.library().store(s.window).unwrap();
+        store.session(session).unwrap().search.active
+    };
+    let turn = |s: &mut Shell<'_>| {
+        s.settle();
+        crate::terminal::run_frame(s.cx);
+    };
+    let until = |s: &mut Shell<'_>, open: bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while searching(s) != open {
+            assert!(std::time::Instant::now() < deadline, "the bar is open: {}", !open);
+            turn(s);
+        }
+        turn(s);
+    };
+    key_down(s.cx, &chord, false);
+    until(&mut s, true);
+    assert!(!s.terminal_focused(), "the bar takes the keyboard");
+    s.repeat(&chord);
+    for _ in 0..20 {
+        turn(&mut s);
+    }
+    assert!(searching(&mut s), "the bar stays open");
+    key_up(s.cx, &chord);
+    key_down(s.cx, &chord, false);
+    until(&mut s, false);
+}
+
+/// Close Session's chord cancels an ask from its editor.
+#[gpui_kit::test]
+fn a_close_chord_held_before_an_ask_opens_does_not_cancel_it(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    s.register();
+    let chord = s.state.core.keymap().equivalent(BuiltinAction::CloseSession);
+    let chord = keystroke(chord.expect("Close Session has a chord"));
+    key_down(s.cx, &chord, false);
+    // the ask comes before the session closes
+    s.posted.0.lock().unwrap().clear();
+    let dialog = open_gui_input_ask(&mut s);
+    s.repeat(&chord);
+    let open = |s: &mut Shell<'_>| s.view.read_with(s.cx, |view, _| view.ask_dialog().is_some());
+    assert!(open(&mut s), "the ask stays");
+    key_up(s.cx, &chord);
+    key_down(s.cx, &chord, false);
+    s.settle();
+    assert!(!open(&mut s), "a fresh press cancels it");
+    drop(dialog);
 }

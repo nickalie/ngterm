@@ -531,6 +531,9 @@ and how this build does it where the OS matters:
   terminal answers no dialog that opens, but a letter types into a field
   (`crates/ngterm-gpui/src/keymap_dispatch.rs`). A terminal that loses the keyboard tells its program that the key went
   up, as Ghostty does. On macOS and Windows, a page that gets the keyboard back also gets the repeats and the release.
+  A chord of the app fires once for each press, as upstream's custom commands do, so a held Command Palette chord
+  opens the palette and leaves it open. The repeats go to nothing else, also after its modifiers go up. Only the last
+  key of a `--repeat` line fires again. The keys that move through a list, and the terminal's own bindings, repeat.
 - A pane or an overlay that shows "Press any key to close" runs a binding of the terminal and stays, as in Ghostty. It
   closes at a key that has input for a program, also at an autorepeat (`KeyHold` in
   `crates/ngterm-gpui/src/terminal.rs`).
