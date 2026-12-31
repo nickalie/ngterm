@@ -152,13 +152,16 @@ fn foreground_group(surface: &dyn Surface) -> Option<i32> {
     surface.foreground_pid().and_then(|pid| i32::try_from(pid).ok())
 }
 
-/// Whether the slot of pane `role` changed. A command that a shutdown can have ended just before stays.
+/// Whether the slot of pane `role` changed. A command that a shutdown can have ended just before stays. A pair in doubt
+/// gets the later command line, which tells if a shutdown ended the program, and no start, so no end drops it.
 fn fill_slot(session: &mut Session, role: StatusPane, sample: PaneSample, now: Instant) -> bool {
+    let last = session.pane_slot(role).get().map(Surface::command_line);
     if let Reading::Terminal(Some(_)) | Reading::Live(Some(_)) = sample.reading
         && let Some(restore) = session.pane_restore_mut(role)
     {
-        restore.sampled_line = sample.line;
-        restore.sampled_start = sample.started;
+        let later = last.filter(|last| sample.in_doubt && last.started != sample.line.started);
+        restore.sampled_line = later.unwrap_or(sample.line);
+        restore.sampled_start = sample.started.filter(|_| !sample.in_doubt);
     }
     let armed = session
         .pane_restore(role)

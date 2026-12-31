@@ -2,7 +2,7 @@
 //! a power loss (upstream's `Ghostty/ForegroundAutosave.swift`).
 //!
 //! A pass has four steps, so the process reads stay off the main thread. [`Core::foreground_sample_job`] lists what to
-//! read, and [`SampleJob::read`] reads it on any thread. After [`SETTLE_TIME`], [`ForegroundSamples::settled`] drops the
+//! read, and [`SampleJob::read`] reads it on any thread. After [`SETTLE_TIME`], [`ForegroundSamples::settled`] marks the
 //! pairs of program and command line that are in doubt. [`Core::record_foreground_samples`] fills the slots and writes the
 //! windows that changed.
 //!
@@ -100,9 +100,11 @@ pub(crate) struct PaneSample {
     pub(crate) reading: Reading,
     /// The foreground group that was read.
     pub(crate) group: Option<i32>,
-    /// When the process that leads the foreground started, `None` too if `line` can be the one before its own.
+    /// When the process that leads the foreground started.
     pub(crate) started: Option<Instant>,
     pub(crate) line: CommandLine,
+    /// The program still ran after the end of `line`, so it can be that of a later line.
+    pub(crate) in_doubt: bool,
 }
 
 /// What a pass read.
@@ -152,6 +154,7 @@ impl SampleJob {
                         group: foreground,
                         started,
                         line,
+                        in_doubt: false,
                     }
                 },
             )
@@ -181,15 +184,16 @@ impl SampleJob {
 }
 
 impl ForegroundSamples {
-    /// These samples, [`SETTLE_TIME`] after the read. A program that still runs after the end of its command line is that
-    /// of a later line: the app read the end late. No end counts for that program.
+    /// These samples, [`SETTLE_TIME`] after the read. If a command line ended and the program found with it still runs,
+    /// the pair is in doubt. The program can be that of a later line, because the app read the end late. Or it is that of
+    /// this line, and a shell in it drew a prompt, or Ctrl-Z stopped it. Thus no end counts for that program.
     #[must_use]
     pub fn settled(mut self, table: &dyn ProcessTable) -> Self {
+        let shared = table.shared_listing();
+        let table = shared.as_deref().unwrap_or(table);
+        let runs = |group| !table.group(group).is_empty();
         for sample in &mut self.panes {
-            let runs = |group| !table.group(group).is_empty();
-            if sample.line.has_ended() && sample.group.is_some_and(runs) {
-                sample.started = None;
-            }
+            sample.in_doubt = sample.line.has_ended() && sample.group.is_some_and(runs);
         }
         self
     }
