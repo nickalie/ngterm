@@ -2,6 +2,7 @@ package com.nickalie.ngterm.android.ui.page
 
 import android.content.Intent
 import android.content.res.Configuration
+import android.view.KeyEvent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -9,6 +10,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -21,7 +23,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.withKeysDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.nickalie.ngterm.android.FakeBrowser
 import com.nickalie.ngterm.android.awaitText
 import com.nickalie.ngterm.android.ui.NavLayout
@@ -279,6 +283,64 @@ class PageViewTest : SessionViewFixture() {
         press("Close page")
         types()
         compose.onNodeWithText("aa").assertExists()
+    }
+
+    // the chord to the next pane ([forward]) or the previous one
+    private fun chord(forward: Boolean) {
+        compose.onRoot().performKeyInput {
+            withKeysDown(listOf(Key.CtrlLeft, Key.ShiftLeft)) {
+                pressKey(if (forward) Key.DirectionRight else Key.DirectionLeft)
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun openSplitWithAKeyboard() {
+        compose.activity.resources.configuration.hardKeyboardHidden = Configuration.HARDKEYBOARDHIDDEN_NO
+        openSplit()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp-mdpi-qwerty")
+    fun aChordUnderAPageOfTheWholeSessionSelectsNoOtherPane() {
+        openSplitWithAKeyboard()
+        open()
+        chord(forward = true)
+        compose.onNodeWithContentDescription("Pane 2 of 2").assertIsNotEnabled().performClick()
+        compose.onNodeWithContentDescription("Pane 1 of 2").assertIsSelected()
+        press("Close page")
+        types()
+        assertEquals(listOf("key_a"), reached("P1"))
+        chord(forward = true)
+        types()
+        assertEquals(listOf("key_a"), reached("P2"))
+    }
+
+    // the chord to the next pane as the system hands it to the activity: with no view focused, nothing in it moves
+    private fun systemChord() {
+        val held = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON or KeyEvent.META_SHIFT_ON
+        compose.runOnUiThread {
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                compose.activity.dispatchKeyEvent(KeyEvent(0, 0, action, KeyEvent.KEYCODE_DPAD_RIGHT, 0, held))
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp-mdpi-qwerty")
+    fun theChordsWorkAgainWhenAPageOfTheWholeSessionClosesOverAPageOfAPane() {
+        // as after a tap: a view that loses the focus does not take it back
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
+        openSplitWithAKeyboard()
+        open(loaded.copy(paneId = "P1"))
+        open(loaded.copy(id = "over", name = "over"))
+        systemChord()
+        compose.onNodeWithContentDescription("Pane 1 of 2").assertIsSelected()
+        emit(MobileEvent.PageClosed("m1", "s1", "over", PageEnd.TAKEN_BACK))
+        systemChord()
+        types()
+        assertEquals(listOf("key_a"), reached("P2"))
     }
 
     @Test

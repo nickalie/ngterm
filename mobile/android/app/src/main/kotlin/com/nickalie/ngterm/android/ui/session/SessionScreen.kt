@@ -76,7 +76,7 @@ import com.nickalie.ngterm.core.ffi.StreamState
  * text opens the selected terminal's draft in [drafts] over the session.
  *
  * A page of [pages] covers the pane, or all the panes, that its machine opened it over, and a strip stands for a
- * hidden one. Nothing typed reaches what a page covers.
+ * hidden one. Nothing typed reaches what a page covers, and nothing selects another pane under a page that covers all.
  *
  * The [focused] pane is the selected one, the only one anything typed reaches: a tab, a swipe, a chord and a touch
  * on a pane ask [SessionViewActions.onFocus] to select it, and the keyboard's target and the input focus follow the
@@ -105,7 +105,7 @@ fun SessionScreen(
     val splittable = splittable(live.layout, compact)
     val spots = ids.map { id -> session.spot(id, panes, failures, pages.state).inView(views[id], chats) }
     val over = pages.state.over(key)
-    val focus by rememberUpdatedState({ id: String -> actions.onFocus(key, id) })
+    val focus = rememberSelect(over != null) { id -> actions.onFocus(key, id) }
     val move: (Boolean) -> Unit = { forward -> ids.cyclicNeighbor(focused, forward)?.let(focus) }
     val selected = focused?.let { PaneRef(key.machineId, key.sessionId, it) }
     // the keys type into the selected pane's terminal, not into a chat, nor into what a page covers
@@ -131,7 +131,7 @@ fun SessionScreen(
                 session = session,
                 focused = focused,
                 onBack = actions.onBack,
-                onSelectPane = onTab,
+                onSelectPane = onTab.takeIf { over == null },
                 alone = alone.takeIf { splittable },
                 onDetach = { actions.onDetach(key) },
                 onEnd = { actions.onEnd(key) },
@@ -146,9 +146,10 @@ fun SessionScreen(
             live.hud?.takeIf { roomy }?.let { HudBanner(it, Modifier.padding(NgtermTheme.spacing.sm)) }
             if (roomy) HiddenPages(pages, key)
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                val paneActions = rememberPaneActions(keyboard, session, actions, pages)
+                val paneActions = rememberPaneActions(keyboard, session, actions, focus, pages.actions)
                 Box(Modifier.fillMaxSize().underCover(over != null)) {
-                    Panes(session, spots, focused, compact, splittable && !alone, paneActions, move, reserve)
+                    val split = splittable && !alone
+                    Panes(session, spots, focused, compact, split, paneActions, move, reserve, over?.id)
                 }
                 over?.let { PageCover(it, pages.actions) }
             }
@@ -158,13 +159,24 @@ fun SessionScreen(
     Composing(session, drafts, typed, spots, onInsert = keyboard::pasted)
 }
 
+// what a chord, a tab, a swipe, a touch and the Tab key select a pane through: under a page of the whole session
+// ([covered]), nothing selects a pane unseen
+@Composable
+private fun rememberSelect(
+    covered: Boolean,
+    onFocus: (String) -> Unit,
+): (String) -> Unit {
+    val select by rememberUpdatedState({ id: String -> if (!covered) onFocus(id) })
+    return remember { { id: String -> select(id) } }
+}
+
 // the origin's axis of two panes one over the other: the divider runs horizontally
 private const val STACKED = "horizontal"
 
 // the least height the session view shows the origin's HUD in: below it the HUD would take the terminal's last rows
 private val HudRoom = 320.dp
 
-// the panes, or what stands in for them before the layout arrives
+// the panes, or what stands in for them before the layout arrives; [over] is the page that covers all of them
 @Composable
 private fun Panes(
     session: AttachedSession,
@@ -175,6 +187,7 @@ private fun Panes(
     actions: PaneActions,
     move: (Boolean) -> Unit,
     reserve: Dp,
+    over: String?,
 ) {
     val layout = session.live.layout
     when {
@@ -186,7 +199,8 @@ private fun Panes(
             // the pane that has the input focus, which may still be one the selection has left; a switch between the
             // split and a pane alone builds the panes' views anew, so none of them holds it then
             var holder by remember(split) { mutableStateOf<String?>(null) }
-            FollowFocus(focused, ready, selected?.chatView == true, split, holder, requesters)
+            val cover = over ?: selected?.page?.id
+            FollowFocus(focused, ready, selected?.chatView == true, split, cover, holder, requesters)
             // stacked halves share the extra keys' room between them
             val stacked = split && layout.axis == STACKED
             val slotReserve = if (stacked) reserve / 2 else reserve
@@ -291,7 +305,8 @@ private fun SessionKeyboard(
 // selection left ([holder]) lets it go without the soft keyboard opening, so the next tap on any pane focuses it
 // afresh. While the selected pane has no terminal, a hardware keyboard's focus goes to its slot, which takes only the
 // chords, so typing goes nowhere and the chords still move away. A pane switched between its terminal and its chat
-// ([chat]), or between the split and alone ([split]), takes it again in its new view
+// ([chat]), or between the split and alone ([split]), takes it again in its new view. A page that comes over the
+// selected pane, or goes from it ([cover], the page's id), took the focus with it: the pane takes it again
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FollowFocus(
@@ -299,6 +314,7 @@ private fun FollowFocus(
     ready: Boolean,
     chat: Boolean,
     split: Boolean,
+    cover: String?,
     holder: String?,
     requesters: Map<String, FocusRequester>,
 ) {
@@ -306,7 +322,7 @@ private fun FollowFocus(
     val hardware = hardwareKeyboardAttached()
     val now by rememberUpdatedState(FocusFacts(imeUp || hardware, hardware, holder))
     val focusManager = LocalFocusManager.current
-    LaunchedEffect(focused, ready, chat, split) {
+    LaunchedEffect(focused, ready, chat, split, cover) {
         if (focused == null) return@LaunchedEffect
         // the pane's view joins the composition in this frame: its requester is attached in the next
         withFrameNanos { }

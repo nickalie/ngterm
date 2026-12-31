@@ -824,7 +824,8 @@ Markdown file, an image, a text file, a log or a PDF file. The words are those o
 | Dark and light grounds of our own under each page | a page flashes when its own ground comes | the ground that the machine gives with the page, from the first frame |
 
 - **A page** (`PageCover`) covers its pane, or all panes of the session, under the session bar. Nothing that the user
-  types reaches the terminal or the chat under it, and a pane beside it keeps the keyboard. TalkBack finds nothing under
+  types reaches the terminal or the chat under it, and a pane beside it keeps the keyboard. Under a page over all panes
+  nothing selects another pane: the pane tabs are off, and the pane chords do nothing. TalkBack finds nothing under
   the page, and the extra keys step aside while no pane on screen is a terminal. TalkBack hears the page as a place of
   its own ("Page guide.html").
 - **Its bar** (`PageBar`, `surfaceContainer` over a 1dp `outlineVariant` rule): **Close page** (the Close glyph); the
