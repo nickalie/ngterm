@@ -176,14 +176,15 @@ internal class WebPageBrowser(
     ) {
         val held = mutableListOf<PageCommand>()
         waiting = held
+        // a page that closed, or lost its web view, has another wipe after this one, whose end counts for nothing then
+        val current = { waiting === held }
         val ready = {
-            if (waiting === held) {
+            if (current()) {
                 waiting = null
                 held.forEach(::perform)
             }
         }
-        val filled = {
-            emptied = true
+        val fill = {
             val cookie = setup.cookie
             if (cookie != null && forward != null) {
                 tools.engine.setCookie(store, forward, cookie, ready)
@@ -191,7 +192,13 @@ internal class WebPageBrowser(
                 ready()
             }
         }
-        if (emptied) filled() else tools.engine.wipe(store, filled)
+        if (emptied) return fill()
+        tools.engine.wipe(store) {
+            if (current()) {
+                emptied = true
+                fill()
+            }
+        }
     }
 
     private fun addScripts(to: Shown) {
