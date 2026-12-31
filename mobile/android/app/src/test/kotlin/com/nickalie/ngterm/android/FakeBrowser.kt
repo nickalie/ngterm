@@ -29,6 +29,11 @@ class FakeBrowser(
 ) : PageBrowser {
     val commands = mutableListOf<PageCommand>()
     val grounds = mutableListOf<Int>()
+
+    /** The refused file that a retry loads, and how often it did. */
+    var refused = false
+    var retries = 0
+        private set
     var closed = false
         private set
 
@@ -42,6 +47,11 @@ class FakeBrowser(
 
     override fun wear(background: Int) {
         grounds += background
+    }
+
+    override fun retry(): Boolean {
+        if (refused) retries += 1
+        return refused
     }
 
     override fun attach(context: Context): View {

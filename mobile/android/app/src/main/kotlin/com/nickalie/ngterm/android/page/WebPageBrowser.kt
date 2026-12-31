@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.json.JSONException
 import org.json.JSONTokener
+import kotlin.math.abs
 
 /** What a [WebPageBrowser] works with beside its page: the [app], its web view, the pages' stores and a PDF reader. */
 internal class PageTools(
@@ -278,6 +279,21 @@ internal class WebPageBrowser(
         web?.dispatchConfigurationChanged(context.resources.configuration)
     }
 
+    override fun retry(): Boolean {
+        val web = shown?.web
+        val refused = loads.refused
+        val steps = if (refused?.inHistory == true) web?.stepsTo(refused.address) else null
+        // no step is the page itself, which the core loads again
+        if (web == null || refused == null || steps == 0) return false
+        if (steps == null) {
+            loads.begin(refused.address)
+            web.loadUrl(refused.address)
+        } else {
+            web.goBackOrForward(steps)
+        }
+        return true
+    }
+
     override fun attach(context: Context): View {
         detach()
         this.context.baseContext = context.onGround(background)
@@ -310,6 +326,15 @@ internal class WebPageBrowser(
         // the core's parser takes addresses that java.net.URI does not
         fun originOf(address: String): String =
             address.toUri().let { "${it.scheme}://${it.encodedAuthority.orEmpty().substringAfterLast('@')}" }
+
+        // how far the nearest document of [address] is in the history, or null when it is not there
+        fun WebView.stepsTo(address: String): Int? {
+            val history = copyBackForwardList()
+            return (0 until history.size)
+                .filter { history.getItemAtIndex(it).url.substringBefore('#') == address.substringBefore('#') }
+                .map { it - history.currentIndex }
+                .minByOrNull(::abs)
+        }
 
         // the string that a script gave, which the web view hands over as JSON
         fun textOf(value: String?): String? =

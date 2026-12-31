@@ -181,6 +181,11 @@ class Pages(
     /** Loads again what [page] shows. */
     fun reload(page: OpenPage) = tell { reloadPage(page.id) }
 
+    /** Tries the load of [page] that failed again: a refused file, or else what the page shows. */
+    fun retry(page: OpenPage) {
+        if (!page.browser.retry()) reload(page)
+    }
+
     /** Goes a step back in [page], or [forward]. */
     fun navigate(
         page: OpenPage,

@@ -2,6 +2,12 @@ package com.nickalie.ngterm.android.page
 
 import com.nickalie.ngterm.core.ffi.PageReport
 
+/** The [address] of a refused file; [inHistory] when a step of the page's history, or its reload, led there. */
+internal data class Refused(
+    val address: String,
+    val inHistory: Boolean,
+)
+
 /**
  * How the main frame's loads go, as the core reads them, from what Android's web view tells. The web view starts a
  * document only as it commits it, tells the end of a load that failed too, and then shows an error page of its own in
@@ -25,6 +31,10 @@ internal class PageLoads(
     var shows = false
         private set
 
+    /** The file that the machine refused while a page shows; none after another load. */
+    var refused: Refused? = null
+        private set
+
     /** Whether nothing of the page shows: a load failed with nothing before it, or an error page took its place. */
     var broken = false
         private set
@@ -33,6 +43,7 @@ internal class PageLoads(
     fun begin(address: String) {
         this.address = address
         step = Step.Asked
+        refused = null
         report(PageReport.Started)
     }
 
@@ -80,9 +91,10 @@ internal class PageLoads(
         address: String,
         reason: String,
     ) {
-        if (this.address == null) begin(address)
+        val asked = this.address != null
+        if (!asked) begin(address)
         this.address = null
-        if (!shows) breaks(true)
+        if (shows) refused = Refused(address, inHistory = !asked) else breaks(true)
         report(PageReport.Failed(reason))
     }
 
@@ -119,6 +131,7 @@ internal class PageLoads(
     /** The web view's process is gone, and what it showed with it. */
     fun processEnded() {
         address = null
+        refused = null
         breaks(true)
         report(PageReport.ProcessEnded)
     }

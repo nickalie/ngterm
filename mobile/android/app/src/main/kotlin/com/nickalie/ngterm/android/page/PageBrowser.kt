@@ -20,6 +20,9 @@ interface PageBrowser {
      */
     fun wear(background: Int)
 
+    /** Loads the file again that the machine refused while a page shows; `false` when there is none. */
+    fun retry(): Boolean
+
     /** The page's view, to put into the screen of [context]. It is the same view each time: it loads nothing again. */
     fun attach(context: Context): View
 
