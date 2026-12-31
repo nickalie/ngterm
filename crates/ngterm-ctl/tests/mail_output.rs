@@ -5,7 +5,7 @@
 #[expect(dead_code, reason = "the helpers the other tests use and this one does not")]
 mod support;
 
-use std::io::{self, PipeReader, Read as _, Write as _};
+use std::io::{self, PipeReader, PipeWriter, Read as _, Write as _};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -19,6 +19,8 @@ use support::{NGTERMCTL, Server, TestResult, isolated, serve_on, short_dir};
 use tempfile::TempDir;
 
 const PATIENCE: Duration = Duration::from_secs(20);
+/// Less than the 5 s after which a hook gives up a request with no answer.
+const BEFORE_THE_HOOK_GIVES_UP: Duration = Duration::from_secs(3);
 const READ: &[&str] = &["msg", "read", "--ack", "--as", "S:P"];
 const WAIT: &[&str] = &["msg", "read", "--ack", "--wait", "--as", "S:P"];
 const HOOK: &[&str] = &["agent", "mail", "claude", "--as", "S:P"];
@@ -95,12 +97,28 @@ impl App {
 /// Starts `command` as an agent starts a hook, with a payload that takes mail. `msg read` does not look at it.
 fn start(command: &mut Command) -> TestResult<Child> {
     let mut child = command.spawn()?;
-    child
+    // a command can end before the payload comes
+    let _ = child
         .stdin
         .take()
         .ok_or("no stdin")?
-        .write_all(br#"{"hook_event_name":"Stop"}"#)?;
+        .write_all(br#"{"hook_event_name":"Stop"}"#);
     Ok(child)
+}
+
+/// A pipe with no reader. A child that another test starts can hold a copy of the reader for a short time, so this
+/// writes until the pipe refuses it.
+fn closed_pipe() -> TestResult<PipeWriter> {
+    let (reader, mut writer) = io::pipe()?;
+    drop(reader);
+    let deadline = Instant::now() + PATIENCE;
+    while writer.write(b"x").is_ok() {
+        if Instant::now() > deadline {
+            return Err("the pipe still has a reader".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    Ok(writer)
 }
 
 /// The status of a command that must end without help.
@@ -137,10 +155,8 @@ fn is_broken_pipe(status: ExitStatus) -> bool {
 fn a_command_whose_output_is_closed_takes_no_mail() -> TestResult {
     for args in [READ, WAIT, HOOK] {
         let app = App::start(vec!["m1"], &[])?;
-        let (reader, writer) = io::pipe()?;
-        drop(reader);
         let (errors, stderr) = io::pipe()?;
-        let status = ended(start(app.command(args).stdout(writer).stderr(stderr))?)?;
+        let status = ended(start(app.command(args).stdout(closed_pipe()?).stderr(stderr))?)?;
         assert!(is_broken_pipe(status), "{args:?}: {status}");
         if cfg!(unix) {
             assert_eq!(read_all(errors)?, "", "{args:?}");
@@ -191,8 +207,15 @@ fn a_command_hangs_up_when_its_output_closes_before_the_answer() -> TestResult {
         let child = start(app.command(args).stdout(writer))?;
         assert_eq!(app.commands.recv_timeout(PATIENCE)?, "msg.read");
         drop(reader);
+        let closed = Instant::now();
         let status = ended(child)?;
         assert!(is_broken_pipe(status), "{args:?}: {status}");
+        // a hook that gives up ends in the same way
+        assert!(
+            closed.elapsed() < BEFORE_THE_HOOK_GIVES_UP,
+            "{args:?}: {:?}",
+            closed.elapsed()
+        );
         app.release.send(())?;
     }
     Ok(())
@@ -201,9 +224,7 @@ fn a_command_hangs_up_when_its_output_closes_before_the_answer() -> TestResult {
 #[test]
 fn a_waiting_hook_whose_error_output_is_closed_ends_and_takes_no_mail() -> TestResult {
     let app = App::start(vec!["m1"], &[])?;
-    let (reader, writer) = io::pipe()?;
-    drop(reader);
-    let status = ended(start(app.command(WAITING_HOOK).stderr(writer))?)?;
+    let status = ended(start(app.command(WAITING_HOOK).stderr(closed_pipe()?))?)?;
     assert_eq!(status.code(), Some(0));
     assert_eq!(app.seen(), [""; 0]);
     assert!(app.read_by_a_new_reader()?.contains("m1"));
@@ -224,7 +245,7 @@ fn a_waiting_hook_hands_its_mail_over_before_an_app_that_does_not_answer_takes_t
     let started = Instant::now();
     let length = reader.read(&mut mail)?;
     assert!(String::from_utf8_lossy(&mail[..length]).contains("ngterm mail:"));
-    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    assert!(started.elapsed() < BEFORE_THE_HOOK_GIVES_UP, "{:?}", started.elapsed());
     app.release.send(())?;
     assert_eq!(ended(child)?.code(), Some(2));
     drop(app.server);

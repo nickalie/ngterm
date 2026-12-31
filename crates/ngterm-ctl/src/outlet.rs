@@ -98,8 +98,21 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use std::io::Write as _;
+    use std::time::{Duration, Instant};
 
     use super::*;
+
+    /// Waits for `is_closed` after a test dropped the other end: a child that another test starts can hold a copy of it.
+    fn closes(is_closed: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !is_closed() {
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        true
+    }
 
     #[test]
     fn a_pipe_is_closed_only_after_its_reader_is_gone() {
@@ -108,7 +121,7 @@ mod tests {
         writer.write_all(b"unread").unwrap();
         assert!(!sys::is_closed(&writer), "unread bytes");
         drop(reader);
-        assert!(sys::is_closed(&writer));
+        assert!(closes(|| sys::is_closed(&writer)));
     }
 
     #[test]
@@ -151,13 +164,13 @@ mod tests {
         theirs.shutdown(Shutdown::Write).unwrap();
         assert!(!sys::is_closed(&ours), "the peer ended only its writes");
         drop(theirs);
-        assert!(sys::is_closed(&ours));
+        assert!(closes(|| sys::is_closed(&ours)));
     }
 
     #[cfg(unix)]
     #[test]
     fn a_terminal_is_open_until_it_hangs_up() {
-        use std::os::fd::{FromRawFd as _, OwnedFd};
+        use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 
         let (mut master, mut terminal) = (-1, -1);
         // SAFETY: both descriptors are live outputs, and the optional name, attributes and size are left out.
@@ -175,8 +188,12 @@ mod tests {
         let master = unsafe { OwnedFd::from_raw_fd(master) };
         // SAFETY: as above.
         let terminal = unsafe { OwnedFd::from_raw_fd(terminal) };
+        // `openpty` does not set it, and a child of another test would hold the master until it ends
+        // SAFETY: the descriptor is the open one that `master` owns, and the flag is a plain integer.
+        let set = unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+        assert_eq!(set, 0);
         assert!(!sys::is_closed(&terminal));
         drop(master);
-        assert!(sys::is_closed(&terminal));
+        assert!(closes(|| sys::is_closed(&terminal)));
     }
 }
