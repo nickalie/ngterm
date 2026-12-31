@@ -230,7 +230,7 @@ impl Facts {
         }
     }
 
-    /// These facts, with the cell size of `last` when they have none.
+    /// These facts, with the cell size of `last` when they have none: a detach and its reattach signal nothing.
     fn or_cell_of(mut self, last: &Self) -> Self {
         if self.cell_width_px == 0 || self.cell_height_px == 0 {
             self.cell_width_px = last.cell_width_px;
@@ -1364,8 +1364,7 @@ impl State {
     /// The owner's facts onto the terminal when they changed, or on the reply owner's config reload (`reload`), which
     /// reapplies them even when unchanged; a program that asked for colour scheme reports (mode 2031) gets one when
     /// the appearance changed, as Ghostty's surface sends it, and on every such reload even for an unchanged scheme
-    /// (Ghostty Termio.changeConfig, #14834). While no owner gives a cell size, the last known one stays, so a detach
-    /// and its reattach do not signal the program.
+    /// (Ghostty Termio.changeConfig, #14834).
     fn apply_facts(&mut self, reload: bool) {
         let owner = self.replies.owner.and_then(|id| self.replies.metadata.get(&id));
         let facts = Facts::of(owner).or_cell_of(&self.replies.facts);

@@ -336,7 +336,7 @@ pub(super) struct State {
     /// Counts the changes of the terminal's screen: reads, resizes and prints ([`Pane::revision`]).
     pub(super) revision: u64,
     pub(super) size: GridSize,
-    /// The size the PTY has ([`State::take_pty_size`]).
+    /// The size the PTY has ([`State::size_pty`]).
     pty_size: Size,
     /// The PTY actor stopped.
     pty_ended: bool,
@@ -391,14 +391,14 @@ struct Hold {
 }
 
 impl State {
-    /// The size the PTY is to have now, taken as set, when it differs from the one it has; none while a handoff holds
-    /// the pane.
-    fn take_pty_size(&mut self) -> Option<Size> {
-        if self.exit.is_some() || self.hold.frozen {
-            return None;
-        }
+    /// Give the PTY its new size after all changes made under one lock, so the program is signalled once for them; not
+    /// while a handoff holds the pane.
+    fn size_pty(&mut self, actor: &ActorHandle) {
         let size = pty_size(self.size, self.replies.facts());
-        (std::mem::replace(&mut self.pty_size, size) != size).then_some(size)
+        if self.exit.is_none() && !self.hold.frozen && size != self.pty_size {
+            self.pty_size = size;
+            actor.resize(size);
+        }
     }
 
     /// The hold, taken once a client other than the program's creator leads (its size already applied).
@@ -1070,8 +1070,7 @@ impl Pane {
         self.release(state);
     }
 
-    /// [`Pane::resize`] under the pane's lock, already held; the PTY takes the size once it is let go of
-    /// ([`Pane::release`]), with the cell size of a reply owner that changes with it.
+    /// [`Pane::resize`] under the pane's lock, already held; the PTY takes the size in [`Pane::release`].
     fn resize_locked(&self, state: &mut State, size: GridSize) {
         let size = GridSize {
             cols: size.cols.max(1),
@@ -1099,15 +1098,12 @@ impl Pane {
         state.tell(&change.notices);
     }
 
-    /// Let go of the pane's lock, the PTY's size set first when the grid or the cell size changed; have the helper
-    /// thread write the replies made ready under it (a size report the program asked for, in-band resize notifications,
-    /// a clipboard read answered, a reply owner's Kitty answers), in order with every other reply; read the PTY again
-    /// once the output held behind a clipboard read went through; and let a held program run once a client other than
-    /// its creator leads ([`State::take_led_hold`]).
+    /// Let go of the pane's lock; have the helper thread write the replies made ready under it (a size report the
+    /// program asked for, in-band resize notifications, a clipboard read answered, a reply owner's Kitty answers), in
+    /// order with every other reply; read the PTY again once the output held behind a clipboard read went through;
+    /// and let a held program run once a client other than its creator leads ([`State::take_led_hold`]).
     fn release(&self, mut state: MutexGuard<'_, State>) {
-        if let Some(size) = state.take_pty_size() {
-            self.actor.resize(size);
-        }
+        state.size_pty(&self.actor);
         let wake = self.core.unpause(&state);
         let due = state.take_led_hold();
         drop(state);
@@ -1838,10 +1834,8 @@ fn run_helper(core: &Core, actor: &ActorHandle) {
         }
         let now = Instant::now();
         state.expire(now);
-        if let Some(size) = state.take_pty_size() {
-            // a reply owner that changed where no caller has the actor: a dropped subscription, a read of the PTY
-            actor.resize(size);
-        }
+        // a reply owner can change where no caller has the actor: a dropped subscription, a read of the PTY
+        state.size_pty(actor);
         let replies = core.outlet.take();
         let wake = core.unpause(&state);
         if !replies.is_empty() || wake {
