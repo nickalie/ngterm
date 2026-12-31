@@ -27,7 +27,8 @@
 //! app-server client, an object for a subagent; a payload without a readable rollout takes nothing, so its mail waits
 //! for the next event. A session keeps the `source` it was created with, so a `codex exec resume` of a TUI session is
 //! also refused by the argv of the Codex process above the hook ([`codex_process`]: Linux and macOS). The read+ack is
-//! at most once, as `msg read --ack` is: a message an agent then drops (its hook timed out, it quit) is gone.
+//! at most once, as `msg read --ack` is: a message an agent drops after this command read it is gone, and one whose
+//! command ended before the answer stays in the mailbox.
 //!
 //! Pi has no hooks: its extension (`resources/agent-status/pi/ngterm-status.ts`) runs `pi --wait`, which reads the
 //! mailbox without removing anything and prints the mail as JSON, and `pi --ack ID...` after a model of Pi
