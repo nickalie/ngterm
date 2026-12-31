@@ -13,7 +13,12 @@ impl Live {
     pub(crate) fn take_posted_metadata(&self) -> ReplyMetadata {
         let mut outbox = lock(&self.outbox);
         assert_eq!(outbox.queue.len(), 1, "{:?}", outbox.queue);
-        let Some(Message::Metadata(metadata)) = outbox.queue.pop_front() else {
+        let Some(Message::Facts(Facts {
+            size: None,
+            metadata: Some(metadata),
+            reload: false,
+        })) = outbox.queue.pop_front()
+        else {
             panic!("not metadata");
         };
         metadata
@@ -22,7 +27,12 @@ impl Live {
     pub(crate) fn take_posted_reload(&self) -> ReplyMetadata {
         let mut outbox = lock(&self.outbox);
         assert_eq!(outbox.queue.len(), 1, "{:?}", outbox.queue);
-        let Some(Message::ConfigReload(metadata)) = outbox.queue.pop_front() else {
+        let Some(Message::Facts(Facts {
+            size: None,
+            metadata: Some(metadata),
+            reload: true,
+        })) = outbox.queue.pop_front()
+        else {
             panic!("not a config reload");
         };
         metadata
@@ -38,12 +48,7 @@ fn identical_config_reloads_are_posted_with_final_facts_and_remembered_for_recon
     };
     for _ in 0..2 {
         live.config_reloaded(metadata.clone());
-        let mut outbox = lock(&live.outbox);
-        assert_eq!(outbox.queue.len(), 1);
-        let Some(Message::ConfigReload(got)) = outbox.queue.pop_front() else {
-            panic!("not a reload");
-        };
-        assert_eq!(got, metadata);
+        assert_eq!(live.take_posted_reload(), metadata);
         assert_eq!(*lock(&live.metadata), metadata);
     }
     live.update_metadata(metadata);
@@ -327,18 +332,13 @@ fn facts_are_sent_only_when_they_change_and_an_unknown_answer_is_dropped() {
         ..facts
     };
     live.resize(size, &zoomed);
-    live.update_metadata(zoomed);
-    let queued: Vec<String> = lock(&live.outbox)
-        .queue
-        .iter()
-        .map(|message| format!("{message:?}"))
-        .collect();
-    assert!(queued[1].starts_with("Resize("), "{queued:?}");
-    assert!(
-        queued[2].starts_with("ResizeWithMetadata("),
-        "a new font size is one message: {queued:?}"
-    );
-    assert_eq!(queued.len(), 3, "{queued:?}");
+    live.update_metadata(zoomed.clone());
+    let queue = std::mem::take(&mut lock(&live.outbox).queue);
+    let [_, Message::Facts(plain), Message::Facts(font)] = queue.as_slices().0 else {
+        panic!("a new font size is one message: {queue:?}");
+    };
+    assert_eq!((plain.size, &plain.metadata), (Some(grid(size)), &None));
+    assert_eq!((font.size, &font.metadata), (Some(grid(size)), &Some(zoomed)));
 }
 
 #[test]
@@ -1032,18 +1032,71 @@ fn a_program_that_could_not_start_ends_its_pane() {
 fn a_refused_pane_keeps_only_the_newest_facts_for_its_next_connection() {
     let live = Live::new(ReadPause::new(), 1024, true);
     live.input(b"typed before").unwrap();
+    live.update_metadata(cell(8));
     live.refused();
     assert_eq!(live.queued(), 0);
     assert_eq!(live.input(b"x"), Err(PaneError::Closed));
     live.program_input(b"\x0c");
-    for cols in [70, 71, 72] {
-        live.resize(GridSize { cols, ..SIZE }, &ReplyMetadata::default());
-    }
-    let queue = std::mem::take(&mut lock(&live.outbox).queue);
-    assert!(
-        matches!(queue.as_slices().0, [Message::Resize(size)] if size.cols == 72),
-        "{queue:?}"
+    let resized = |cols, metadata: &ReplyMetadata| {
+        let size = GridSize { cols, ..SIZE };
+        live.resize(size, metadata);
+        Some(grid(size))
+    };
+    resized(70, &cell(8));
+    resized(71, &cell(10));
+    let size = resized(72, &cell(10));
+    let mut newest = Facts {
+        size,
+        metadata: Some(cell(10)),
+        reload: false,
+    };
+    let queued = || format!("{:?}", lock(&live.outbox).queue);
+    assert_eq!(queued(), format!("[Facts({newest:?})]"));
+    live.config_reloaded(cell(12));
+    newest.size = resized(73, &cell(14));
+    newest.metadata = Some(cell(14));
+    newest.reload = true;
+    assert_eq!(queued(), format!("[Facts({newest:?})]"));
+}
+
+/// An attach gives the session the newest grid and cell size, so none of those queued while no connection was there may
+/// follow it: each would signal the program.
+#[test]
+fn a_new_connection_is_sent_only_the_newest_facts_of_the_time_without_one() {
+    let server = FakeServer::start([Turn::Answer(showing("ready"))]);
+    let request = AttachRequest {
+        name: "dropped".to_owned(),
+        create: None,
+        size: grid(SIZE),
+        managed: None,
+        metadata: ReplyMetadata::default(),
+    };
+    let Attachment { writer, .. } = Client::new(&server.directory).attach(request).unwrap();
+    let live = Live::new(ReadPause::new(), 1024, true);
+    live.update_metadata(cell(8));
+    live.input(b"typed").unwrap();
+    live.resize(GridSize { cols: 70, ..SIZE }, &cell(8));
+    live.resize(GridSize { cols: 71, ..SIZE }, &cell(10));
+    let size = GridSize { cols: 72, ..SIZE };
+    live.resize(size, &cell(10));
+    live.install(1, writer);
+    let newest = Facts {
+        size: Some(grid(size)),
+        metadata: Some(cell(10)),
+        reload: false,
+    };
+    assert_eq!(
+        format!("{:?}", lock(&live.outbox).queue),
+        format!("{:?}", [Message::Facts(newest), Message::Input(b"typed".to_vec())])
     );
+}
+
+fn cell(width: u32) -> ReplyMetadata {
+    ReplyMetadata {
+        cell_width_px: width,
+        cell_height_px: 2 * width,
+        ..ReplyMetadata::default()
+    }
 }
 
 #[test]

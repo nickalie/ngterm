@@ -196,10 +196,7 @@ enum Message {
         selection: String,
         allow_unsafe: bool,
     },
-    Resize(wire::GridSize),
-    ResizeWithMetadata(wire::GridSize, ReplyMetadata),
-    Metadata(ReplyMetadata),
-    ConfigReload(ReplyMetadata),
+    Facts(Facts),
     Answer {
         request: Delegated,
         reply: DelegatedReply,
@@ -210,6 +207,37 @@ enum Message {
         data: Vec<u8>,
         connection: u64,
     },
+}
+
+/// What the pane tells the session of itself: its grid, its facts for the replies, or both when one change made both.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Facts {
+    size: Option<wire::GridSize>,
+    metadata: Option<ReplyMetadata>,
+    /// The metadata is a config reload's.
+    reload: bool,
+}
+
+impl Facts {
+    fn update(&mut self, newer: Self) {
+        self.size = newer.size.or(self.size);
+        self.metadata = newer.metadata.or(self.metadata.take());
+        self.reload |= newer.reload;
+    }
+
+    fn send(self, writer: &AttachWriter) -> Result<(), ClientError> {
+        match (self.size, self.metadata) {
+            (Some(size), Some(metadata)) if !self.reload => writer.resize_with_metadata(size, metadata),
+            (size, metadata) => {
+                size.map_or(Ok(()), |size| writer.resize(size))?;
+                match metadata {
+                    Some(metadata) if self.reload => writer.config_reloaded(metadata),
+                    Some(metadata) => writer.metadata(metadata),
+                    None => Ok(()),
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -226,12 +254,18 @@ struct Outbox {
 }
 
 impl Outbox {
-    /// Queues `message`, which is not input, for the next connection, in place of an older one of its kind: a refused
-    /// pane can wait for days.
-    fn supersede(&mut self, message: Message) {
-        let kind = std::mem::discriminant(&message);
-        self.queue.retain(|queued| std::mem::discriminant(queued) != kind);
-        self.queue.push_back(message);
+    /// The facts queued while no connection was there become one message with the newest of each: the attach gives the
+    /// session the newest ones, so an older one would change its size back.
+    fn join_facts(&mut self) {
+        let mut joined: Option<Facts> = None;
+        self.queue.retain_mut(|message| {
+            let Message::Facts(facts) = message else { return true };
+            joined.get_or_insert_default().update(std::mem::take(facts));
+            false
+        });
+        if let Some(joined) = joined {
+            self.queue.push_front(Message::Facts(joined));
+        }
     }
 
     /// The first message queued and the current connection, while there is one.
@@ -314,8 +348,10 @@ impl Live {
             return;
         }
         if outbox.refused {
-            if !matches!(message, Message::Input(_)) {
-                outbox.supersede(message);
+            // input is refused, and an answer is for a connection that ended
+            if matches!(message, Message::Facts(_)) {
+                outbox.queue.push_back(message);
+                outbox.join_facts();
             }
             return;
         }
@@ -390,18 +426,20 @@ impl Live {
     /// The pane's grid, which the session takes while the pane leads, and its facts when they changed with it (a new
     /// font size): one message, so the program is signalled once.
     pub(crate) fn resize(&self, size: GridSize, metadata: &ReplyMetadata) {
-        let size = grid(size);
-        self.post(if self.take_changed(metadata) {
-            Message::ResizeWithMetadata(size, metadata.clone())
-        } else {
-            Message::Resize(size)
-        });
+        self.post(Message::Facts(Facts {
+            size: Some(grid(size)),
+            metadata: self.take_changed(metadata).then(|| metadata.clone()),
+            reload: false,
+        }));
     }
 
     /// The pane's facts now, sent when they changed.
     pub(crate) fn update_metadata(&self, metadata: ReplyMetadata) {
         if self.take_changed(&metadata) {
-            self.post(Message::Metadata(metadata));
+            self.post(Message::Facts(Facts {
+                metadata: Some(metadata),
+                ..Facts::default()
+            }));
         }
     }
 
@@ -419,7 +457,11 @@ impl Live {
     /// produces one report at the server, and keep the facts for a later reconnect.
     pub(crate) fn config_reloaded(&self, metadata: ReplyMetadata) {
         lock(&self.metadata).clone_from(&metadata);
-        self.post(Message::ConfigReload(metadata));
+        self.post(Message::Facts(Facts {
+            metadata: Some(metadata),
+            reload: true,
+            ..Facts::default()
+        }));
     }
 
     pub(crate) fn set_kitty_graphics(&self, shown: bool) {
@@ -508,6 +550,7 @@ impl Live {
             return;
         }
         outbox.refused = false;
+        outbox.join_facts();
         outbox.writer = Some((connection, writer));
         drop(outbox);
         self.outbox_changed.notify_all();
@@ -605,10 +648,7 @@ fn send(writer: &AttachWriter, connection: u64, message: Message) -> Result<(), 
             selection,
             allow_unsafe,
         }),
-        Message::Resize(size) => writer.resize(size),
-        Message::ResizeWithMetadata(size, metadata) => writer.resize_with_metadata(size, metadata),
-        Message::Metadata(metadata) => writer.metadata(metadata),
-        Message::ConfigReload(metadata) => writer.config_reloaded(metadata),
+        Message::Facts(facts) => facts.send(writer),
         Message::Answer {
             request,
             reply,
