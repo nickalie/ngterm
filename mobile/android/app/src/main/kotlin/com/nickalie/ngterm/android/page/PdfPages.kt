@@ -42,11 +42,13 @@ internal class PdfPages(
     private class Open(
         val number: Int,
         val file: PdfFile,
-    ) {
-        @Volatile var pages = 0
-    }
+        val pages: Int,
+    )
 
     @Volatile private var open: Open? = null
+
+    // the file that is read now: the open one still gives its pictures, and stays if this one cannot be read
+    private var coming: PdfFile? = null
     private var closed = false
 
     /** Why a file shows nothing. */
@@ -57,12 +59,10 @@ internal class PdfPages(
         bytes: ByteArray,
         origin: String,
     ): String? {
-        val next = next() ?: return null
+        val file = begin() ?: return null
         // outside the lock: a file can take as long as it likes, and the page may close meanwhile
-        val pages = next.file.read(bytes)
-        next.pages = pages.size
-        if (pages.isEmpty()) next.file.close()
-        return pages.takeIf { it.isNotEmpty() }?.let { document(it, "$origin$PATH${next.number}") }
+        val pages = file.read(bytes)
+        return take(file, pages.size)?.let { document(pages, "$origin$PATH$it") }
     }
 
     // the document whose pictures of [pages] are under [address]
@@ -81,13 +81,30 @@ internal class PdfPages(
             "<body>\n$pictures\n</body></html>"
     }
 
-    // the place of the next file, which takes that of the one before; none once the page is closed
+    // the next file to read, in the place of one that is still read; none once the page is closed
     @Synchronized
-    private fun next(): Open? {
+    private fun begin(): PdfFile? {
         if (closed) return null
+        coming?.close()
+        return reader.make().also { coming = it }
+    }
+
+    // puts [file], now read, in the place of the open one, and returns its number; none when it has no [pages], or when
+    // the page closed or began another file meanwhile
+    @Synchronized
+    private fun take(
+        file: PdfFile,
+        pages: Int,
+    ): Int? {
+        val wanted = coming === file
+        if (wanted) coming = null
+        if (!wanted || pages == 0) {
+            file.close()
+            return null
+        }
         val before = open
         before?.file?.close()
-        return Open((before?.number ?: 0) + 1, reader.make()).also { open = it }
+        return ((before?.number ?: 0) + 1).also { open = Open(it, file, pages) }
     }
 
     /** The picture at [address], or `null` when it is none of the open file's. */
@@ -98,10 +115,12 @@ internal class PdfPages(
         return page?.let { now?.file?.draw(it, PIXELS) }?.let { PageFile("image/png", it) }
     }
 
-    /** Lets go of the open file, and opens no other. */
+    /** Lets go of the open file and of one that is still read, and opens no other. */
     @Synchronized
     fun close() {
         closed = true
+        coming?.close()
+        coming = null
         open?.file?.close()
         open = null
     }

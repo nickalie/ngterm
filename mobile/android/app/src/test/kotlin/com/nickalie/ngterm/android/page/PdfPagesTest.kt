@@ -20,7 +20,7 @@ class PdfPagesTest {
     private val pages =
         PdfPages({ File().also { made += it } }, PageWords(ApplicationProvider.getApplicationContext<Context>()))
 
-    // a file of the pages that [bytes] count; one of no bytes opens only as it is closed
+    // a file of the pages that [bytes] count; one of no bytes opens only as it is closed, and [BROKEN] has no page
     private class File : PdfFile {
         val reads = CountDownLatch(1)
         val closed = CountDownLatch(1)
@@ -28,7 +28,7 @@ class PdfPagesTest {
         override fun read(bytes: ByteArray): List<PdfSize> {
             reads.countDown()
             if (bytes.isEmpty()) closed.await()
-            return List(bytes.size) { PdfSize(1, 1) }
+            return if (bytes.contentEquals(BROKEN)) emptyList() else List(bytes.size) { PdfSize(1, 1) }
         }
 
         override fun draw(
@@ -77,7 +77,33 @@ class PdfPagesTest {
         assertNull(pages.image(picture(second, 0)))
     }
 
+    @Test
+    fun aFileThatCannotBeReadLeavesTheOneBefore() {
+        val first = pages.open(byteArrayOf(1, 1), "o")
+        assertNull(pages.open(BROKEN, "o"))
+        assertEquals(listOf(false, true), made.map { it.isClosed })
+        assertNotNull("the document before still shows", pages.image(picture(first, 1)))
+        val third = pages.open(byteArrayOf(1), "o")
+        assertEquals(listOf(true, true, false), made.map { it.isClosed })
+        assertNull(pages.image(picture(first, 0)))
+        assertNotNull(pages.image(picture(third, 0)))
+    }
+
+    @Test(timeout = WAIT_MS)
+    fun aFileThatIsStillReadGivesWayToTheNextAndThePageBeforeKeepsItsPictures() {
+        val first = pages.open(byteArrayOf(1), "o")
+        val slow = CompletableFuture.supplyAsync { pages.open(byteArrayOf(), "o") }
+        while (made.size < 2) Thread.sleep(1)
+        assertTrue(made[1].reads.await(WAIT_MS, TimeUnit.MILLISECONDS))
+        assertNotNull(pages.image(picture(first, 0)))
+        val next = pages.open(byteArrayOf(1), "o")
+        assertNull(slow.get())
+        assertNotNull(pages.image(picture(next, 0)))
+        assertEquals(listOf(true, true, false), made.map { it.isClosed })
+    }
+
     private companion object {
+        val BROKEN = byteArrayOf(0)
         const val WAIT_MS = 20_000L
     }
 }
