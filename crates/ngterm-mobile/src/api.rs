@@ -599,6 +599,17 @@ impl MobileCore {
         self.actor.post(Command::UseHostLook(uses_look))
     }
 
+    /// Whether the app draws the images that programs print in a pane ([`crate::rows`] has where they are,
+    /// [`Pane::image`] their pixels); off at first, and a program that asks then learns that it cannot show any. The
+    /// app says so once, before it shows a pane: a pane keeps what its terminal started with.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn show_images(&self, shows: bool) -> Result<(), MobileError> {
+        self.actor.post(Command::ShowImages(shows))
+    }
+
     /// Answers the question `question_id` that `machine_id` holds for the phones on `pane_id`
     /// ([`RemoteSession::question`]). The machine takes one answer.
     ///

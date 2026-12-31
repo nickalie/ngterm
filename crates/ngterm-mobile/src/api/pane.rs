@@ -22,8 +22,9 @@ use ngterm_core::ghostty_config::binds::{KeyAction, Mods, PhysicalKey};
 use ngterm_core::interrupt;
 use ngterm_core::model::StatusKeystroke;
 use ngterm_term::{
-    ClipboardLocation, ColorScheme, CursorDefaults, CursorStyle, GridPoint, GridSize, KeyInput, ModSides, MouseAction,
-    MouseButton, MouseInput, Paste, PasteSource, Rgb, SelectionText, ThemeColors, Wake, Wheel, WheelInput,
+    ClipboardLocation, ColorScheme, CursorDefaults, CursorStyle, GridPoint, GridSize, KeyInput, KittyImageKey,
+    ModSides, MouseAction, MouseButton, MouseInput, Paste, PasteSource, Rgb, SelectionText, ThemeColors, Wake, Wheel,
+    WheelInput,
 };
 
 use crate::actor::Command;
@@ -34,6 +35,7 @@ use crate::chat::input::{
 };
 use crate::chat::matchers::left_arrow_backgrounds;
 use crate::chat::{ChatApproval, ChatQuestion};
+use crate::images::PaneImage;
 use crate::note;
 use crate::pane::PaneRef;
 use crate::sessions::RemoteSession;
@@ -902,6 +904,14 @@ impl Pane {
     pub fn frame(&self, since_seq: u64) -> Result<Vec<u8>, PaneInputError> {
         let snapshot = self.slot.current()?.frame();
         Ok(crate::rows::pack(&snapshot.frame, since_seq, snapshot.stale))
+    }
+
+    /// The pixels of the image that the last [`Self::frame`] lists under `id` and `generation`; `None` when it lists no
+    /// such image. Not for the main thread: it converts and scales the whole image. Ask once for each key.
+    #[must_use]
+    pub fn image(&self, id: u32, generation: u64) -> Option<PaneImage> {
+        let key = KittyImageKey { id, generation };
+        crate::images::pixels(&*self.slot.terminal()?.kitty_image(key)?)
     }
 
     /// The selection's text as a copy takes it (each line's trailing blanks trimmed); `None` with none.

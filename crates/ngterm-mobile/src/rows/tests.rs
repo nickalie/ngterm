@@ -30,8 +30,18 @@ fn size(cols: u16, rows: u16) -> GridSize {
 
 impl Term {
     fn new(cols: u16, rows: u16) -> Self {
-        let (pane, feed, out) =
-            ngterm_term::Pane::stream(&crate::pane::config(size(cols, rows), Arc::new(|| {}))).unwrap();
+        Self::made(&crate::pane::config(size(cols, rows), Arc::new(|| {})))
+    }
+
+    /// A terminal that takes images, as [`crate::MobileCore::show_images`] makes it.
+    fn with_images(cols: u16, rows: u16) -> Self {
+        let mut config = crate::pane::config(size(cols, rows), Arc::new(|| {}));
+        crate::images::show(&mut config);
+        Self::made(&config)
+    }
+
+    fn made(config: &ngterm_term::PaneConfig) -> Self {
+        let (pane, feed, out) = ngterm_term::Pane::stream(config).unwrap();
         Self { pane, feed, out }
     }
 
@@ -116,6 +126,25 @@ struct Decoded {
     cursor_flags: u8,
     changed: Vec<DecodedRow>,
     selection: Vec<(u16, u16, u16)>,
+    images: Option<DecodedImages>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DecodedImages {
+    cell: (u32, u32),
+    /// Id, generation, width and height.
+    images: Vec<(u32, u64, u32, u32)>,
+    placements: Vec<DecodedPlacement>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DecodedPlacement {
+    image: u32,
+    layer: u8,
+    cell: (i32, i32),
+    offset: (u32, u32),
+    size: (u32, u32),
+    source: (u32, u32, u32, u32),
 }
 
 impl Decoded {
@@ -147,6 +176,29 @@ impl Reader<'_> {
 
     fn u32(&mut self) -> u32 {
         u32::from_le_bytes(self.take(4).try_into().unwrap())
+    }
+
+    fn i32(&mut self) -> i32 {
+        i32::from_le_bytes(self.take(4).try_into().unwrap())
+    }
+
+    fn images(&mut self) -> DecodedImages {
+        DecodedImages {
+            cell: (self.u32(), self.u32()),
+            images: (0..self.u32())
+                .map(|_| (self.u32(), self.u64(), self.u32(), self.u32()))
+                .collect(),
+            placements: (0..self.u32())
+                .map(|_| DecodedPlacement {
+                    image: self.u32(),
+                    layer: self.u8(),
+                    cell: (self.i32(), self.i32()),
+                    offset: (self.u32(), self.u32()),
+                    size: (self.u32(), self.u32()),
+                    source: (self.u32(), self.u32(), self.u32(), self.u32()),
+                })
+                .collect(),
+        }
     }
 
     fn u64(&mut self) -> u64 {
@@ -192,7 +244,8 @@ fn decode(buffer: &[u8]) -> Decoded {
     let selection = (0..reader.u16())
         .map(|_| (reader.u16(), reader.u16(), reader.u16()))
         .collect();
-    assert!(reader.0.is_empty(), "bytes past the selection");
+    let images = (flags & FRAME_IMAGES != 0).then(|| reader.images());
+    assert!(reader.0.is_empty(), "bytes past the last section");
     Decoded {
         version,
         flags,
@@ -208,6 +261,7 @@ fn decode(buffer: &[u8]) -> Decoded {
         cursor_flags,
         changed,
         selection,
+        images,
     }
 }
 
@@ -556,6 +610,110 @@ fn the_golden_fixtures_rows() {
     assert_eq!(decoded.row(2).flags, ROW_WRAPPED);
     assert_eq!(summary(2), vec![(0, 12, 0, 0, 0, 0, text("wrapping pas"))]);
     assert_eq!(summary(3), vec![(0, 10, 0, 0, 0, 0, text("t the edge"))]);
+}
+
+/// One 2 x 1 image below the background, one below the text with a source rectangle and an offset, one above the text
+/// that starts over the top edge, and a placeholder cell of a fourth, on a 12 x 4 grid.
+const IMAGES: &[u8] = "\x1b_Ga=t,q=2,f=32,i=1,s=2,v=1;/wAA/wAA//8=\x1b\\\x1b_Ga=t,q=2,f=32,i=2,s=2,v=1;AP8A/wAA//8=\x1b\\\x1b_Ga=t,q=2,f=32,i=3,s=2,v=1;/wD//wAA//8=\x1b\\\x1b_Ga=T,q=2,f=32,i=4,s=1,v=1,U=1,c=1,r=1;////gA==\x1b\\\x1b_Ga=p,q=2,i=3,p=1,c=2,r=3,z=1,C=1\x1b\\\r\n\r\n\r\n\n\x1b[H\x1b_Ga=p,q=2,i=1,p=1,c=2,r=2,z=-1073741825,C=1\x1b\\\x1b[2;4H\x1b_Ga=p,q=2,i=2,p=1,x=1,w=1,h=1,X=3,Y=5,c=2,r=1,z=-1,C=1\x1b\\\x1b[4;1H\x1b[38;5;4m\u{10EEEE}\u{305}\u{305}\x1b[39m text"
+    .as_bytes();
+
+fn images_golden_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/images-golden.bin")
+}
+
+/// `frame` with the ids of its images as their generations: the library counts those for the whole process.
+fn numbered(frame: &Frame) -> Frame {
+    let mut frame = frame.clone();
+    let mut kitty = (*frame.kitty).clone();
+    for image in &mut kitty.images {
+        let image = Arc::make_mut(image);
+        image.key.generation = image.key.id.into();
+    }
+    for placement in &mut kitty.placements {
+        placement.image.generation = placement.image.id.into();
+    }
+    frame.kitty = Arc::new(kitty);
+    frame
+}
+
+/// As [`the_writer_matches_the_golden_fixture`], for the images.
+#[test]
+fn the_writer_matches_the_golden_fixture_of_the_images() {
+    let term = Term::with_images(12, 4);
+    term.feed(IMAGES);
+    let buffer = pack(&numbered(&term.frame()), 0, false);
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::write(images_golden_path(), &buffer).unwrap();
+    }
+    let golden = std::fs::read(images_golden_path()).unwrap();
+    assert!(buffer == golden, "the writer's buffer differs from the golden fixture");
+
+    let decoded = decode(&golden);
+    assert_eq!(decoded.flags, FRAME_FULL | FRAME_IMAGES);
+    let images = decoded.images.unwrap();
+    assert_eq!(images.cell, (8, 16));
+    let ids: Vec<u32> = images.images.iter().map(|image| image.0).collect();
+    assert_eq!(ids, [1, 2, 4, 3], "in the order they are drawn");
+    assert_eq!((images.images[0].2, images.images[0].3), (2, 1));
+    let whole = (0, 0, 2, 1);
+    let placed = |image, layer, cell, offset, size, source| DecodedPlacement {
+        image,
+        layer,
+        cell,
+        offset,
+        size,
+        source,
+    };
+    assert_eq!(
+        images.placements,
+        [
+            placed(0, 0, (0, 0), (0, 0), (16, 32), whole),
+            placed(1, 1, (3, 1), (3, 5), (13, 11), (1, 0, 1, 1)),
+            placed(2, 1, (0, 3), (0, 4), (8, 8), (0, 0, 1, 1)),
+            placed(3, 2, (0, -1), (0, 0), (16, 48), whole),
+        ]
+    );
+    let row = decoded.changed.iter().find(|row| row.index == 3).unwrap();
+    assert_eq!(row.runs.len(), 1, "a placeholder is a blank cell: {row:?}");
+    assert_eq!((row.runs[0].text.as_str(), row.runs[0].foreground), ("  text", 0));
+}
+
+#[test]
+fn a_frame_carries_the_images_only_when_they_changed() {
+    let term = Term::with_images(20, 4);
+    term.feed(b"\x1b_Ga=T,q=2,f=32,i=1,s=1,v=1,c=2,r=2;/wAA/w==\x1b\\");
+    let first = term.pack(0);
+    assert_eq!(first.images.as_ref().unwrap().placements.len(), 1);
+    term.feed(b"text");
+    let text = term.pack(first.seq);
+    assert!(text.seq > first.seq);
+    assert_eq!((text.flags, &text.images), (0, &None));
+    assert_eq!(term.pack(0).images, first.images, "a frame from scratch has them");
+
+    term.feed(b"\r\n\r\n\r\n");
+    let scrolled = term.pack(text.seq).images.unwrap();
+    assert_eq!(scrolled.placements[0].cell, (0, -1));
+    term.feed(b"\r\n\r\n");
+    let off = term.pack(text.seq).images.unwrap();
+    assert_eq!(
+        (off.images.len(), off.placements.len()),
+        (1, 0),
+        "its pixels stay for a scroll back"
+    );
+
+    let seen = term.pack(0).seq;
+    term.feed(b"\x1b_Ga=d,q=2,d=A\x1b\\\x1b_Ga=d,q=2,d=I,i=1\x1b\\.");
+    let deleted = term.pack(seen).images.unwrap();
+    assert!(deleted.images.is_empty() && deleted.placements.is_empty());
+    assert_eq!(term.pack(0).flags, FRAME_FULL, "no image is no section");
+}
+
+#[test]
+fn a_terminal_without_images_packs_what_it_packed_before() {
+    let term = Term::new(12, 4);
+    term.feed(IMAGES);
+    let decoded = term.pack(0);
+    assert_eq!((decoded.flags, decoded.images), (FRAME_FULL, None));
 }
 
 /// What a full-screen `cat` of a large file costs the core per frame the view draws (plan > Task 15's frame budget):

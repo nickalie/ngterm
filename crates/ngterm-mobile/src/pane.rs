@@ -36,7 +36,9 @@
 //!   attach still had to say about it counts.
 //! - **A pane shown with no grid** (0 columns or rows) waits without a terminal and attaches once the view gives it
 //!   one ([`crate::api::Pane::resize`]).
-//! - **Kitty images** are off (`kitty_image_limit` 0): the attach client's probe reports no support.
+//! - **Kitty images** are off (`kitty_image_limit` 0: the attach client's probe reports no support) unless the app
+//!   draws them ([`crate::MobileCore::show_images`], [`crate::images`]). An attach starts with none: the replay of the
+//!   screen has the text only.
 
 mod clipboard;
 mod consent;
@@ -157,8 +159,8 @@ impl From<Vec<MobileEvent>> for Handled {
     }
 }
 
-/// The terminal a shown pane's channel feeds: Kitty images off, its wake noting news for the actor. Its keys take the
-/// program's key modes: an attach to a Windows origin turns [`PaneConfig::legacy_keys`] on ([`Panes::attach`]).
+/// The terminal a shown pane's channel feeds: Kitty images off until [`crate::images::show`], its wake noting news for
+/// the actor. Its keys take the program's key modes: an attach to a Windows origin turns [`PaneConfig::legacy_keys`] on ([`Panes::attach`]).
 pub(crate) fn config(size: GridSize, wake: Wake) -> PaneConfig {
     let mut config = PaneConfig::new(size);
     config.kitty_image_limit = 0;
@@ -328,6 +330,8 @@ pub(crate) struct Panes<C> {
     notes: Notes,
     /// What the shown panes' programs reported since the last take, oldest first; `None` is the end of it.
     progress: Vec<(PaneRef, Option<PaneProgress>)>,
+    /// The app draws images ([`crate::MobileCore::show_images`]).
+    images: bool,
     /// The last attach key, and the last shown pane's id, taken from one counter.
     last_key: u64,
     /// The last clipboard read's or write's id.
@@ -342,9 +346,15 @@ impl<C: Connection> Panes<C> {
             counts: HashMap::new(),
             notes,
             progress: Vec::new(),
+            images: false,
             last_key: 0,
             last_clipboard: 0,
         }
+    }
+
+    /// Whether the terminals made from now on take images.
+    pub(crate) fn show_images(&mut self, shows: bool) {
+        self.images = shows;
     }
 
     /// Shows `target` at `size` on `connection`: a fresh terminal, and its attach. Showing a shown pane hands back its
@@ -741,6 +751,9 @@ impl<C: Connection> Panes<C> {
             let _ = wake_notes.send(Note::News(key));
         });
         let mut config = config(built, wake);
+        if self.images {
+            crate::images::show(&mut config);
+        }
         config.color_scheme = shown.slot.color_scheme();
         config.attach_bridge = ngterm_core::attach_bridge::launch_nonce(&shown.endpoint, &lead).map(str::to_owned);
         // a Windows origin's sshd runs the attach in a pseudoconsole, which drops the other encodings
