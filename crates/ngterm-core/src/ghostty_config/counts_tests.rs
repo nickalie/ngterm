@@ -613,5 +613,16 @@ fn residual_differences_are_the_documented_ones() -> TestResult {
     ] {
         assert_eq!(count(&[("main.conf", &format!("{line}\n"))])?, 0, "{line}");
     }
+    // libghostty refuses each of these, as the bytes are not UTF-8
+    let dir = tempfile::tempdir()?;
+    let main = dir.path().join("main.conf");
+    for line in [
+        &b"clipboard-codepoint-map = U+2022=\xb7\n"[..],
+        b"selection-word-chars = \xb7\n",
+        b"keybind = \xb7=copy_to_clipboard\n",
+    ] {
+        std::fs::write(&main, line)?;
+        assert_eq!(core_messages(&main), [""; 0], "{}", line.escape_ascii());
+    }
     Ok(())
 }
