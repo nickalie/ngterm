@@ -440,6 +440,22 @@ fn link_page_case() -> SourceCheck {
     )
 }
 
+/// A clicked HTML file, of this machine or another one, is read again for each load of its text address.
+fn clicked_page_cases() -> [SourceCheck; 2] {
+    let local = HtmlSource::Document {
+        path: "d.html".to_owned(),
+    };
+    let remote = HtmlSource::Replica {
+        path: "/g.html".to_owned(),
+        content: ReplicaContent::Document,
+    };
+    [local, remote].map(|source| -> SourceCheck {
+        (overlay(source), |spec: &Spec| {
+            assert!(spec.block_network && spec.html.is_some() && spec.text.is_none());
+        })
+    })
+}
+
 #[gpui_kit::test]
 fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
     let engine = pumped(cx);
@@ -449,7 +465,8 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
     let grant = directory.path().to_string_lossy().into_owned();
     let mut scripted = url_overlay();
     scripted.flags.javascript = true;
-    let cases: [SourceCheck; 9] = [
+    let [local, remote] = clicked_page_cases();
+    let cases: [SourceCheck; 10] = [
         (scripted, |spec: &Spec| assert!(spec.javascript && spec.theme.is_some())),
         (
             overlay(HtmlSource::Image {
@@ -488,12 +505,6 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
             },
         ),
         (
-            overlay(HtmlSource::Document {
-                path: "d.html".to_owned(),
-            }),
-            |spec: &Spec| assert!(spec.block_network && spec.html.is_some()),
-        ),
-        (
             overlay(HtmlSource::Replica {
                 path: "/e.html".to_owned(),
                 content: ReplicaContent::Html,
@@ -513,6 +524,8 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
             },
         ),
         link_page_case(),
+        local,
+        remote,
     ];
     for (index, (source, check)) in cases.iter().enumerate() {
         let model = Model::new(source);

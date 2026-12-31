@@ -223,7 +223,7 @@ impl Latest {
 enum NetworkGate {
     /// No filter is needed, or it is in place: the page loads at once.
     Open,
-    /// The filter is being installed; a document read meanwhile loads from its address, `pending`, once it is.
+    /// The filter is being installed; the last load asked for meanwhile, of the address `pending`, starts once it is.
     Waiting { pending: Option<String> },
     /// The filter could not be installed: the page loads nothing.
     Failed,
@@ -238,9 +238,8 @@ impl NetworkGate {
         }
     }
 
-    /// A document was read and loads from `address`: the address when it loads now, `None` while it waits for the
-    /// filter's report.
-    fn document_read(&mut self, address: String) -> Result<Option<String>, &'static str> {
+    /// The page loads from `address`: the address when it loads now, `None` while it waits for the filter's report.
+    fn load_from(&mut self, address: String) -> Result<Option<String>, &'static str> {
         match self {
             Self::Open => Ok(Some(address)),
             Self::Waiting { pending } => {
@@ -251,7 +250,7 @@ impl NetworkGate {
         }
     }
 
-    /// The filter is in place: the gate opens, and gives the address of a document read meanwhile, which loads now.
+    /// The filter is in place: the gate opens, and gives the address asked for meanwhile, which loads now.
     fn installed(&mut self) -> Option<String> {
         let Self::Waiting { pending } = self else {
             return None;
@@ -337,7 +336,8 @@ pub struct Page {
     /// What ngterm's scripts in the page sign their messages with.
     nonce: String,
     grant: Grant,
-    /// The text a file page without a grant shows.
+    /// The document that the app built, which the text protocol serves; an HTML file is read for each load instead
+    /// ([`registry::html_read`]).
     text: Text,
     native: RefCell<Option<Rc<dyn NativeView>>>,
     /// The pump is making the web view.
@@ -1803,7 +1803,7 @@ impl Page {
     /// Loads a document the app reads or built from `address`, once the network filter it waits for is in place.
     fn show(&self, address: String) {
         let Some(native) = self.native() else { return };
-        let load = self.state.borrow_mut().network.document_read(address);
+        let load = self.state.borrow_mut().network.load_from(address);
         match load {
             Ok(Some(address)) => native.load_url(&address),
             Ok(None) => {}
@@ -1811,7 +1811,7 @@ impl Page {
         }
     }
 
-    /// The web view's network filter is in place: the document read while it was installed loads now.
+    /// The web view's network filter is in place: the address asked for while it was installed loads now.
     fn network_filter_installed(&self) {
         let pending = self.state.borrow_mut().network.installed();
         if let (Some(address), Some(native)) = (pending, self.native()) {
@@ -2201,15 +2201,15 @@ mod tests {
         let mut gate = NetworkGate::Waiting { pending: None };
         assert_eq!(gate.installed(), None);
         assert_eq!(gate, NetworkGate::Open);
-        assert_eq!(gate.document_read("a".to_owned()), Ok(Some("a".to_owned())));
+        assert_eq!(gate.load_from("a".to_owned()), Ok(Some("a".to_owned())));
     }
 
     #[test]
     fn a_read_ahead_of_the_filter_loads_once_it_is_in_place() {
         let mut gate = NetworkGate::Waiting { pending: None };
-        assert_eq!(gate.document_read("a".to_owned()), Ok(None));
-        assert_eq!(gate.document_read("b".to_owned()), Ok(None));
-        assert_eq!(gate.installed().as_deref(), Some("b"), "the latest read loads");
+        assert_eq!(gate.load_from("a".to_owned()), Ok(None));
+        assert_eq!(gate.load_from("b".to_owned()), Ok(None));
+        assert_eq!(gate.installed().as_deref(), Some("b"), "the latest address loads");
         assert_eq!(gate, NetworkGate::Open);
         assert_eq!(gate.installed(), None);
     }
@@ -2217,10 +2217,7 @@ mod tests {
     #[test]
     fn a_failed_filter_keeps_the_page_from_loading() {
         let mut gate = NetworkGate::Failed;
-        assert_eq!(
-            gate.document_read("a".to_owned()),
-            Err(errors::NETWORK_FILTER_UNAVAILABLE)
-        );
+        assert_eq!(gate.load_from("a".to_owned()), Err(errors::NETWORK_FILTER_UNAVAILABLE));
         assert_eq!(gate.installed(), None);
         assert_eq!(gate, NetworkGate::Failed);
     }
