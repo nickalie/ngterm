@@ -181,7 +181,7 @@ fn full_spec(stage: &Stage, log: &Log) -> (Spec, Protocols) {
     *grant.root.lock().unwrap() = GrantRoot::new(directory.path());
     let served = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&served);
-    let replica: ReplicaRead = Arc::new(move |app: String, reply: RequestAsyncResponder| {
+    let replica: PageRead = Arc::new(move |app: String, reply: RequestAsyncResponder| {
         seen.lock().unwrap().push(app);
         let response = wry::http::Response::builder()
             .status(200)
@@ -506,7 +506,7 @@ fn a_saved_profile(stage: &Stage) {
 /// reported as a viewer page's script reports one.
 fn a_pdf_page(stage: &Stage) {
     let log = Log::default();
-    let replica: ReplicaRead = Arc::new(|_, reply: RequestAsyncResponder| {
+    let replica: PageRead = Arc::new(|_, reply: RequestAsyncResponder| {
         let response = wry::http::Response::builder()
             .status(200)
             .header("Content-Type", "application/pdf")
