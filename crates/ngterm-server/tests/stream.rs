@@ -417,13 +417,13 @@ fn a_waiting_send_returns_false_once_the_stream_closes() -> TestResult {
 
 #[test]
 fn a_waiting_line_that_the_stream_does_not_write_is_undelivered() -> TestResult {
-    let send = |stream: &LineStream| {
+    let queue = |stream: &LineStream| {
         let (ran, runs) = mpsc::channel();
-        let sent = stream.send_waiting(b"a".to_vec(), Undelivered::new(move || drop(ran.send(()))));
+        let sent = stream.send_waiting(b"a".to_vec(), Undelivered::new(move || ran.send(()).unwrap()));
         (sent, runs)
     };
     let stream = LineStream::new(LIMITS);
-    let (sent, runs) = send(&stream);
+    let (sent, runs) = queue(&stream);
     let (mut peer, opened, runner) = run_on_pair(&stream)?;
     assert_eq!(peer.line()?, "a\n");
     assert!(sent);
@@ -433,9 +433,9 @@ fn a_waiting_line_that_the_stream_does_not_write_is_undelivered() -> TestResult 
     runner.join().map_err(|_| "runner panicked")?;
 
     let closed = LineStream::new(LIMITS);
-    let (queued, dropped) = send(&closed);
+    let (queued, dropped) = queue(&closed);
     closed.shutdown();
-    let (refused, not_taken) = send(&closed);
+    let (refused, not_taken) = queue(&closed);
     assert_eq!((queued, refused), (true, false));
     assert_eq!((dropped.try_recv(), not_taken.try_recv()), (Ok(()), Ok(())));
     Ok(())
