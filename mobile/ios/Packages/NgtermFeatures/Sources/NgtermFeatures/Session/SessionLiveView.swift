@@ -63,6 +63,8 @@ internal struct SessionLiveView: View {
                     isAlone: isSplittable && model.isAlone,
                     isCovered: cover != nil
                 )
+                // without a container of its own, `false` here shows VoiceOver what the panes hide (the focus bar)
+                .accessibilityElement(children: .contain)
                 .accessibilityHidden(cover != nil)
                 .overlay {
                     if let cover {
