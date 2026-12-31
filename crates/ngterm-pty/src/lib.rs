@@ -52,7 +52,7 @@ use std::path::PathBuf;
 
 pub use actor::{
     Actor, ActorConfig, ActorHandle, DEFAULT_INPUT_LIMIT, ExitCallback, ExitReason, REPLY_CAP, ReadCallback, ReadPause,
-    Released, WriteError,
+    Refused, Released, WriteError,
 };
 pub use portable_pty::ExitStatus;
 #[cfg(windows)]

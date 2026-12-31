@@ -17,6 +17,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use crate::{Master, Size, sys};
 
@@ -57,6 +58,15 @@ pub enum WriteError {
     /// The actor stopped, or is quiesced for a handoff.
     #[error("the PTY takes no input")]
     Closed,
+}
+
+/// Input refused by [`ActorHandle::offer_input`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refused {
+    pub error: WriteError,
+    /// When the last reply in the queue was queued, if the input fits as soon as the child has read the replies;
+    /// `None` when it is refused for any other reason.
+    pub behind_replies: Option<Instant>,
 }
 
 /// A switch the actor looks at before each read of the child's output: while it is on, the actor reads nothing and
@@ -203,8 +213,17 @@ impl ActorHandle {
     /// [`WriteError::Backpressure`] while the queue is full; [`WriteError::Closed`] once the actor stopped, or while
     /// it is quiesced.
     pub fn write_input(&self, data: &[u8]) -> Result<(), WriteError> {
+        self.offer_input(data).map_err(|refused| refused.error)
+    }
+
+    /// [`ActorHandle::write_input`], whose refusal says if only the terminal's replies keep `data` out.
+    ///
+    /// # Errors
+    ///
+    /// As [`ActorHandle::write_input`].
+    pub fn offer_input(&self, data: &[u8]) -> Result<(), Refused> {
         let shared = self.shared();
-        shared.outbox().push_input(data, shared.input_limit)?;
+        shared.outbox().offer_input(data, shared.input_limit)?;
         self.wake();
         Ok(())
     }
@@ -332,14 +351,29 @@ pub(crate) enum Gate {
     Closed,
 }
 
+#[derive(Debug)]
+struct Chunk {
+    data: Vec<u8>,
+    reply: bool,
+}
+
+/// Whether a queue of `queued` bytes takes `more`: an empty one takes any size.
+fn admits(queued: usize, more: usize, limit: usize) -> bool {
+    queued == 0 || queued + more <= limit
+}
+
 /// The bytes waiting for the child, input and replies in the order they were queued.
 #[derive(Debug, Default)]
 pub(crate) struct Outbox {
-    chunks: VecDeque<Vec<u8>>,
+    chunks: VecDeque<Chunk>,
     /// Bytes of the front chunk a short write already sent.
     offset: usize,
     /// Bytes queued and not yet written (or handed to Windows' writer).
     bytes: usize,
+    /// How many of `bytes` are replies.
+    replies: usize,
+    /// When the last reply was queued.
+    replied: Option<Instant>,
     pub(crate) gate: Gate,
     /// Windows' writer holds a chunk it is writing.
     #[cfg(any(windows, test))]
@@ -366,11 +400,20 @@ impl Outbox {
         if self.gate != Gate::Open {
             return Err(WriteError::Closed);
         }
-        if self.bytes > 0 && self.bytes + data.len() > limit {
+        if !admits(self.bytes, data.len(), limit) {
             return Err(WriteError::Backpressure);
         }
-        self.push(data);
+        self.push(data, false);
         Ok(())
+    }
+
+    fn offer_input(&mut self, data: &[u8], limit: usize) -> Result<(), Refused> {
+        self.push_input(data, limit).map_err(|error| Refused {
+            error,
+            behind_replies: self
+                .replied
+                .filter(|_| error == WriteError::Backpressure && admits(self.bytes - self.replies, data.len(), limit)),
+        })
     }
 
     fn push_reply(&mut self, data: &[u8], limit: usize) {
@@ -384,13 +427,26 @@ impl Outbox {
             );
             return;
         }
-        self.push(data);
+        self.replies += data.len();
+        self.replied = Some(Instant::now());
+        self.push(data, true);
     }
 
-    fn push(&mut self, data: &[u8]) {
+    fn push(&mut self, data: &[u8], reply: bool) {
         if !data.is_empty() {
             self.bytes += data.len();
-            self.chunks.push_back(data.to_vec());
+            self.chunks.push_back(Chunk {
+                data: data.to_vec(),
+                reply,
+            });
+        }
+    }
+
+    /// `count` bytes of a chunk left the queue.
+    fn sent(&mut self, count: usize, reply: bool) {
+        self.bytes -= count;
+        if reply {
+            self.replies -= count;
         }
     }
 
@@ -408,7 +464,7 @@ impl Outbox {
     /// What is left of the front chunk.
     #[cfg(any(unix, test))]
     pub(crate) fn front(&self) -> Option<&[u8]> {
-        self.chunks.front().map(|chunk| &chunk[self.offset..])
+        self.chunks.front().map(|chunk| &chunk.data[self.offset..])
     }
 
     /// `written` bytes of the front chunk went out.
@@ -417,10 +473,11 @@ impl Outbox {
         let Some(front) = self.chunks.front() else {
             return;
         };
-        let written = written.min(front.len() - self.offset);
+        let (length, reply) = (front.data.len(), front.reply);
+        let written = written.min(length - self.offset);
         self.offset += written;
-        self.bytes -= written;
-        if self.offset == front.len() {
+        self.sent(written, reply);
+        if self.offset == length {
             self.chunks.pop_front();
             self.offset = 0;
         }
@@ -429,11 +486,10 @@ impl Outbox {
     /// The rest of the front chunk, taken out for a blocking write.
     #[cfg(any(windows, test))]
     pub(crate) fn take_front(&mut self) -> Option<Vec<u8>> {
-        let mut chunk = self.chunks.pop_front()?;
-        let offset = std::mem::take(&mut self.offset);
-        self.bytes -= chunk.len() - offset;
-        chunk.drain(..offset);
-        Some(chunk)
+        let Chunk { mut data, reply } = self.chunks.pop_front()?;
+        data.drain(..std::mem::take(&mut self.offset));
+        self.sent(data.len(), reply);
+        Some(data)
     }
 
     /// Drop what is queued.
@@ -441,6 +497,7 @@ impl Outbox {
         self.chunks.clear();
         self.offset = 0;
         self.bytes = 0;
+        self.replies = 0;
     }
 
     /// Stop for good: nothing more is queued or written.
@@ -488,6 +545,44 @@ mod tests {
         assert_eq!(outbox.bytes, 0);
         // an empty queue takes a chunk of any size
         outbox.push_input(&[0; 64], 8).unwrap();
+    }
+
+    /// Whether `outbox` refuses `len` bytes of input and says that only replies keep them out.
+    fn behind_replies(outbox: &mut Outbox, len: usize) -> bool {
+        let refused = outbox.offer_input(&vec![b'i'; len], 8).unwrap_err();
+        assert_eq!(refused.error, WriteError::Backpressure);
+        refused.behind_replies.is_some()
+    }
+
+    #[test]
+    fn a_refusal_says_whether_only_unread_replies_keep_the_input_out() {
+        let mut outbox = Outbox::new(false);
+        outbox.push_reply(b"replies!", 8);
+        assert!(behind_replies(&mut outbox, 1));
+        assert!(behind_replies(&mut outbox, 64), "an empty queue takes any size");
+        // a reply half read still keeps out what does not fit beside the rest of it
+        outbox.advance(4);
+        assert!(behind_replies(&mut outbox, 5));
+        outbox.offer_input(b"1234", 8).unwrap();
+        assert!(behind_replies(&mut outbox, 4));
+        assert!(!behind_replies(&mut outbox, 5), "the input before it keeps it out too");
+        assert_eq!(outbox.take_front().as_deref(), Some(&b"ies!"[..]));
+        assert!(!behind_replies(&mut outbox, 5), "the replies are read");
+    }
+
+    #[test]
+    fn a_refusal_of_a_full_or_closed_outbox_names_no_replies() {
+        let mut outbox = Outbox::new(false);
+        outbox.push_input(b"12345678", 8).unwrap();
+        assert!(!behind_replies(&mut outbox, 1));
+        outbox.push_reply(b"reply", 8);
+        assert!(!behind_replies(&mut outbox, 1));
+        outbox.refuse_input();
+        let closed = Refused {
+            error: WriteError::Closed,
+            behind_replies: None,
+        };
+        assert_eq!(outbox.offer_input(b"x", 8), Err(closed));
     }
 
     #[test]
