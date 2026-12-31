@@ -586,6 +586,32 @@ mod tests {
     }
 
     #[test]
+    fn a_block_leaves_the_state_that_its_single_bytes_leave() {
+        let blocks = (0..BLOCK).flat_map(|at| {
+            (0..=u8::MAX).map(move |byte| {
+                let mut block = [b'A'; BLOCK];
+                block[at] = byte;
+                block
+            })
+        });
+        for before in [b"".as_slice(), b"\x1b_", b"\x1b_G", b"\x1b_x"] {
+            for block in blocks.clone() {
+                let (mut whole, mut single) = (Scanner::default(), Scanner::default());
+                assert_eq!(whole.find(before), None);
+                assert_eq!(whole.find(&block), None);
+                for &byte in before.iter().chain(&block) {
+                    assert_eq!(single.step(byte), None);
+                }
+                assert_eq!(
+                    (whole.state, whole.payload, whole.body, whole.overflow),
+                    (single.state, single.payload, single.body, single.overflow),
+                    "{block:x?} after {before:x?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn blocks_find_what_single_bytes_find() {
         let parts: [&[u8]; 16] = [
             b"\x1b]52;c;?\x07",
