@@ -581,6 +581,9 @@ class PageLimitsDeviceTest {
         val page = device.page("gone", fakePageSetup())
         page.perform(PageCommand.Load("ngterm-page://gone/none.html"))
         PageDevice.await("no failure: ${page.reports()}") { PageReport.Failed("no such file") in page.reports() }
+        // the web view shows its error page after the failure: that one is no page either
+        Thread.sleep(MARGIN_MS)
+        assertEquals("a load after the failure", PageReport.Failed("no such file"), page.reports().last())
         assertTrue(page.broken)
         file("gone", "none.html", "<title>here</title>")
         page.shows(PageCommand.Load("ngterm-page://gone/none.html"))
