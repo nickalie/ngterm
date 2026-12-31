@@ -1573,6 +1573,14 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Register what this element does when it holds back a press of assistive technology on a control behind it
+    /// (ngterm patch 0011). Only the frontmost element that covers the control hears it, and only if it takes the
+    /// pointer, as [`Self::occlude`] makes it do. The control itself does not act.
+    fn on_a11y_press_behind(mut self, listener: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.interactivity().a11y_press_behind_listener = Some(Rc::new(listener));
+        self
+    }
+
     /// Set this element to focusable.
     fn focusable(mut self) -> Self {
         self.interactivity().focusable = true;
@@ -2308,6 +2316,7 @@ pub struct Interactivity {
 
     pub(crate) a11y_action_listeners:
         Vec<(accesskit::Action, crate::window::a11y::A11yActionListener)>,
+    pub(crate) a11y_press_behind_listener: Option<crate::window::a11y::PressBehindListener>,
     pub(crate) a11y_synthetic_children: Option<Box<dyn FnOnce(&mut crate::A11ySubtreeBuilder)>>,
     pub(crate) report_active_descendant_focus: bool,
     pub(crate) override_role: Option<accesskit::Role>,
@@ -2718,6 +2727,15 @@ impl Interactivity {
                                             {
                                                 let node_id = global_id.accesskit_node_id();
                                                 self.paint_a11y_press(node_id, hitbox, window);
+                                            }
+
+                                            if let Some(listener) =
+                                                self.a11y_press_behind_listener.take()
+                                            {
+                                                window
+                                                    .a11y
+                                                    .press_behind_listeners
+                                                    .insert(hitbox.id, listener);
                                             }
 
                                             self.paint_mouse_listeners(

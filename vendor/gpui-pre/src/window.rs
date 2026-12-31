@@ -1202,9 +1202,9 @@ impl Frame {
         hit_test
     }
 
-    /// Whether a hitbox in front of `hitbox` takes the pointer from all of it that shows. While it is scrolled out of
+    /// The frontmost hitbox that takes the pointer from all of `hitbox` that shows. While `hitbox` is scrolled out of
     /// view, that is all of the area it shows in (ngterm patch 0011).
-    pub(crate) fn takes_pointer_from(&self, hitbox: &Hitbox) -> bool {
+    pub(crate) fn layer_over(&self, hitbox: &Hitbox) -> Option<HitboxId> {
         // The layout rounds the edges of a layer and of the area under it apart.
         const ROUNDING: Pixels = px(1.);
         let shown = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
@@ -1218,18 +1218,17 @@ impl Frame {
             .rev()
             .take_while(|front| front.id != hitbox.id)
             .filter(|front| front.behavior != HitboxBehavior::Normal)
-            .map(|front| {
-                front
+            .find(|front| {
+                let front = front
                     .bounds
                     .intersect(&front.content_mask.bounds)
-                    .dilate(ROUNDING)
-            })
-            .any(|front| {
+                    .dilate(ROUNDING);
                 front.left() <= area.left()
                     && front.top() <= area.top()
                     && front.right() >= area.right()
                     && front.bottom() >= area.bottom()
             })
+            .map(|front| front.id)
     }
 
     pub(crate) fn focus_path(&self) -> SmallVec<[FocusId; 8]> {
@@ -7715,8 +7714,11 @@ impl Window {
         );
         if is_press
             && let Some(hitbox) = self.a11y.press_hitboxes.get(&request.target_node)
-            && self.rendered_frame.takes_pointer_from(hitbox)
+            && let Some(layer) = self.rendered_frame.layer_over(hitbox)
         {
+            if let Some(listener) = self.a11y.press_behind_listeners.get(&layer).cloned() {
+                listener(self, cx);
+            }
             return;
         }
 
