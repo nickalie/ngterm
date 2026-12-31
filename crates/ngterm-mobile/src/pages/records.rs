@@ -1,6 +1,6 @@
 //! What the app sees of a page, tells of its web view, and is asked to do with it.
 
-use ngterm_core::html::{HtmlLoadState, HtmlOverlayTheme, theme};
+use ngterm_core::html::{HtmlLoadState, HtmlOverlayTheme, theme, viewer};
 
 /// A page a machine opened, as the app shows it: over a pane, over a whole session, or as a page session.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -52,7 +52,13 @@ impl PageLoad {
             HtmlLoadState::Loading => Self::Loading,
             HtmlLoadState::Loaded => Self::Loaded,
             HtmlLoadState::Failed => Self::Failed {
-                reason: error.unwrap_or("the page could not be loaded").to_owned(),
+                reason: match error {
+                    // the page's machine hears upstream's words, which say nothing to a user
+                    Some(viewer::PROCESS_ENDED) => "the page stopped unexpectedly",
+                    Some(reason) => reason,
+                    None => "the page could not be loaded",
+                }
+                .to_owned(),
             },
         }
     }
