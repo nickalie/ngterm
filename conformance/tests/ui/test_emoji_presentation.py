@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from agterm_conformance.drivers.pixels import LIT
+from agterm_conformance.drivers.pixels import LIT, hex_color
 from agterm_conformance.ghostty_config import configured
 from agterm_conformance.match import assert_ok
 from agterm_conformance.painted_pane import PaintedPane, at, fill, ground, ink
@@ -21,7 +21,9 @@ INTERFACE = "toneless-text.ttf"
 TEXT_FAMILY = "Noto Sans Symbols2"
 # the family of color.ttf, which has no letters
 COLOR_FAMILY = "Noto Color Emoji"
-WHITE, BLACK, RED = (255, 255, 255), (0, 0, 0), (255, 0, 0)
+# the family of condensed-text.ttf, half as wide as the interface font
+NARROW_FAMILY = "Emoji Test Text"
+WHITE, BLACK, RED, BLUE = (255, 255, 255), (0, 0, 0), (255, 0, 0), (0, 0, 255)
 COL, ROW, SPAN = 4, 6, 4
 EMOJI = {"heart": "\u2764\ufe0f", "hand": "\U0001f590\U0001f3fb", "victory hand": "\u270c\U0001f3fb"}
 TEXT = {"text heart": "\u2764\ufe0e"}
@@ -172,3 +174,33 @@ def test_a_first_font_without_letters_leaves_the_text_and_the_cell_to_the_next_o
 
     rest = [next_family] if next_family else []
     cell([COLOR_FAMILY, *rest], cell(rest))
+
+
+def _is_gone(box):
+    assert box is None, f"the panel is still at {box}"
+
+
+@pytest.mark.covers("session.hud.open", "session.hud.close", "config.reload")
+def test_a_first_font_without_letters_leaves_the_size_of_the_hud_to_the_text_font(pane_with):
+    pane = pane_with("condensed-text.ttf", "color.ttf")
+
+    def panel(families, expected=None):
+        with configured(pane.ctl, "".join(f"font-family = {family}\n" for family in families)):
+            pane.show("")
+            assert_ok(pane.ctl.request("session.hud.open", pane.sid, message="m1" * 8, position="center", frame=False,
+                                       color=hex_color(BLUE), textColor=hex_color(WHITE)))
+            seen = [None, None]
+
+            def check(picture):
+                seen[:] = seen[1], picture.bounds(BLUE)
+                assert seen[1] is not None and seen[0] == seen[1], f"the panel is at {seen[0]}, then at {seen[1]}"
+                assert expected in (None, seen[1]), f"{families}: the panel is at {seen[1]}, not at {expected}"
+
+            try:
+                pane.until(f"the panel with {families}", check)
+            finally:
+                pane.ctl.request("session.hud.close", pane.sid)
+            pane.until("no panel", lambda picture: _is_gone(picture.bounds(BLUE)))
+        return seen[1]
+
+    panel([COLOR_FAMILY, NARROW_FAMILY], panel([NARROW_FAMILY]))
