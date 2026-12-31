@@ -5,7 +5,7 @@ import CoreText
 /// (mobile/android's `TerminalPainter`, a row at a time).
 ///
 /// - the ground in the frame's default background, then the images below the grounds, then each run's own background,
-///   also one in the ground's color, which covers those images;
+///   one in the ground's color only where it covers such an image;
 /// - the selection, in the palette's selection color, under the text, which keeps its colors, and under the images
 ///   below the text;
 /// - the text, from the row's ``GlyphCache`` layout: bold and italic pick the face, faint halves the alpha, inverse
@@ -50,7 +50,7 @@ public final class TerminalPainter {
         images.draw(.belowGrounds, of: strip, in: context, pixels: pixels)
         let row = screen.row(index)
         if let row {
-            backgrounds(of: row, under: header, in: context)
+            backgrounds(of: row, under: header, over: strip, in: context)
         }
         if let span = screen.selection(of: index) {
             let left = font.left(span.first)
@@ -70,10 +70,21 @@ public final class TerminalPainter {
         images.draw(.aboveText, of: strip, in: context, pixels: pixels)
     }
 
-    private func backgrounds(of row: TerminalRow, under header: TerminalHeader, in context: CGContext) {
+    private func backgrounds(
+        of row: TerminalRow,
+        under header: TerminalHeader,
+        over strip: ImageStrip,
+        in context: CGContext
+    ) {
+        let covers = strip.placements.contains { $0.layer == .belowGrounds }
         for run in row.runs where run.background != 0 || run.attributes.contains(.inverse) {
+            let ground = RunColors(of: run, under: header).background
+            // with no image to cover, the fill's soft edges would only blend into the grounds beside it
+            guard covers || ground != header.defaultBackground else {
+                continue
+            }
             let left = font.left(run.column)
-            context.setFillColor(.argb(RunColors(of: run, under: header).background))
+            context.setFillColor(.argb(ground))
             context.fill(CGRect(x: left, y: 0, width: font.left(run.end) - left, height: font.cellHeight))
         }
     }
