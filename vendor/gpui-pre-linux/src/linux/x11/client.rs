@@ -1291,8 +1291,6 @@ impl X11Client {
             Event::KeyRelease(event) => {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
-                // before the layout names the key: a layout set since the press can make it a modifier
-                state.held_key.take_if(|held| *held == u32::from(event.detail));
 
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;
@@ -1303,7 +1301,7 @@ impl X11Client {
                     let keystroke = keystroke_from_xkb(&key_event_state, modifiers, code);
                     let keysym = key_event_state.key_get_one_sym(code);
 
-                    if keysym.is_modifier_key() {
+                    if !note_release(&mut state.held_key, code.raw(), keysym.is_modifier_key()) {
                         return Some(());
                     }
 
@@ -3446,6 +3444,12 @@ fn press_repeats(held: &mut Option<u32>, code: u32) -> bool {
     held.replace(code) == Some(code)
 }
 
+/// Takes the key `code` up, and tells whether the window gets the release. The release of a modifier is no key event, but
+/// a layout set since the press can name the `held` key a modifier: it went down as a key and goes up as one.
+fn note_release(held: &mut Option<u32>, code: u32, modifier: bool) -> bool {
+    held.take_if(|held| *held == code).is_some() || !modifier
+}
+
 /// Forgets the key `held` down if a client with a grab gets its release, and tells whether the focus moved.
 fn note_focus(held: &mut Option<u32>, mode: xproto::NotifyMode) -> bool {
     *held = held.filter(|_| mode == xproto::NotifyMode::NORMAL);
@@ -3481,6 +3485,16 @@ mod focus_tests {
         assert!(press_repeats(&mut held, 38), "X11 sends no release between autorepeats");
         assert!(!note_focus(&mut held, xproto::NotifyMode::GRAB), "a grab moves no focus");
         assert!(!press_repeats(&mut held, 38), "the release went to the client with the grab");
+    }
+
+    #[test]
+    fn a_held_key_goes_up_also_when_a_new_layout_names_it_a_modifier() {
+        let mut held = None;
+        assert!(!press_repeats(&mut held, 66));
+        assert!(!note_release(&mut held, 37, true), "Ctrl went up");
+        assert!(note_release(&mut held, 66, true), "Escape that is Caps Lock now");
+        assert!(!note_release(&mut held, 66, true), "a press of Caps Lock made no key event");
+        assert!(note_release(&mut held, 66, false));
     }
 
     #[test]
