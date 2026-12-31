@@ -2976,6 +2976,7 @@ tests/ui/test_selection.py::test_a_selection_in_an_overlay_is_copied_from_the_ov
 tests/ui/test_selection.py::test_a_selection_in_an_overlay_is_copied_from_the_overlay[session]
 tests/ui/test_session_paste_image.py::test_an_image_only_clipboard_pastes_the_path_of_a_png_staged_before_the_reply
 tests/ui/test_session_paste_text_ui.py::test_a_stdin_paste_leaves_the_clipboard_to_the_program_that_copied
+tests/ui/test_settings.py::test_a_press_acts_on_a_button_out_of_view
 tests/ui/test_settings.py::test_a_setting_of_each_tab_explains_itself_below_the_level
 tests/ui/test_settings.py::test_agent_status_tab
 tests/ui/test_settings.py::test_appearance_tab
