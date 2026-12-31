@@ -92,6 +92,9 @@ pub struct Scanner {
     body: Vec<u8>,
     overflow: bool,
     payload: Payload,
+    /// The bytes taken one by one so far.
+    #[cfg(test)]
+    steps: usize,
 }
 
 impl Default for Scanner {
@@ -101,8 +104,23 @@ impl Default for Scanner {
             body: Vec::with_capacity(64),
             overflow: false,
             payload: Payload::Empty,
+            #[cfg(test)]
+            steps: 0,
         }
     }
+}
+
+/// The bytes that a scan looks at together.
+const BLOCK: usize = 32;
+
+/// The length of the blocks at the start of `bytes` whose bytes all `stay`.
+fn blocks(bytes: &[u8], stay: impl Fn(u8) -> bool) -> usize {
+    let (whole, _) = bytes.as_chunks::<BLOCK>();
+    whole
+        .iter()
+        .take_while(|block| block.iter().fold(true, |all, &byte| all & stay(byte)))
+        .count()
+        * BLOCK
 }
 
 const CAN: u8 = 0x18;
@@ -137,12 +155,27 @@ impl Scanner {
     /// Advance over `bytes` until a clipboard read or write commit dispatch byte: returns its offset (the byte is consumed, so
     /// the next call starts after it) and the read, or `None` when `bytes` holds none.
     pub fn find(&mut self, bytes: &[u8]) -> Option<(usize, ReadCandidate)> {
-        for (offset, &byte) in bytes.iter().enumerate() {
-            if let Some(stop) = self.step(byte) {
-                return Some((offset, stop));
+        let mut start = 0;
+        while start < bytes.len() {
+            start += self.unchanged(&bytes[start..]);
+            for (offset, &byte) in bytes.iter().enumerate().skip(start).take(BLOCK) {
+                if let Some(stop) = self.step(byte) {
+                    return Some((offset, stop));
+                }
             }
+            start += BLOCK;
         }
         None
+    }
+
+    /// How many bytes at the start of `bytes`, in whole blocks, leave the scanner as it is: plain text, and the
+    /// payload of a long string, such as a picture.
+    fn unchanged(&self, bytes: &[u8]) -> usize {
+        match self.state {
+            State::Ground => blocks(bytes, |byte| byte != ESC),
+            State::SosPmApc if self.payload != Payload::Empty => blocks(bytes, |byte| matches!(byte, 0x20..=0x7F)),
+            _ => 0,
+        }
     }
 
     /// Whether the candidate came from OSC 5522.
@@ -190,6 +223,10 @@ impl Scanner {
 
     /// One byte; `Some` when it dispatched an OSC that is a clipboard read.
     fn step(&mut self, byte: u8) -> Option<ReadCandidate> {
+        #[cfg(test)]
+        {
+            self.steps += 1;
+        }
         if self.state == State::Osc {
             return self.osc(byte);
         }
@@ -536,6 +573,61 @@ mod tests {
         assert_eq!(reads(b"\x1b]52;\x05c;?\x07").len(), 1);
         // an 8-bit OSC introducer counts outside ground (here: after ESC)
         assert_eq!(reads(b"\x1b\x9d52;c;?\x07").len(), 1);
+    }
+
+    #[test]
+    fn text_and_a_pictures_payload_are_not_taken_byte_by_byte() {
+        let payload = "A".repeat(64 * 1024);
+        for stream in [payload.clone(), format!("\x1b_Gm=1;{payload}\x1b\\")] {
+            let mut scanner = Scanner::default();
+            assert_eq!(scanner.find(stream.as_bytes()), None);
+            assert!(scanner.steps <= 4 * BLOCK, "{} steps", scanner.steps);
+        }
+    }
+
+    #[test]
+    fn blocks_find_what_single_bytes_find() {
+        let parts: [&[u8]; 16] = [
+            b"\x1b]52;c;?\x07",
+            b"\x1b]5522;type=read;dGV4dC9wbGFpbg==\x1b\\",
+            b"\x1b_Ga=T,m=1;",
+            b"\x1b_other",
+            b"\x1bPq",
+            b"\x1b[1;2m",
+            b"\x1b\\",
+            b"\x1b",
+            b"\x18",
+            b"\x05",
+            b"\x9c",
+            b"\x9f",
+            "é漢".as_bytes(),
+            b"short",
+            &[b'A'; BLOCK],
+            &[b'z'; 3 * BLOCK + 7],
+        ];
+        let mut random = 1_u32;
+        for _ in 0..500 {
+            let mut stream = Vec::new();
+            for _ in 0..24 {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                stream.extend_from_slice(parts[usize::try_from(random >> 28).unwrap()]);
+            }
+            let mut single = Scanner::default();
+            let expected: Vec<_> = stream
+                .iter()
+                .enumerate()
+                .filter_map(|(offset, &byte)| single.step(byte).map(|read| (offset, read)))
+                .collect();
+            assert_eq!(reads(&stream), expected);
+            let mut whole = Scanner::default();
+            while let Some((offset, _)) = whole.find(&stream) {
+                stream.drain(..=offset);
+            }
+            assert_eq!(
+                (whole.state, whole.payload, whole.body, whole.overflow),
+                (single.state, single.payload, single.body, single.overflow)
+            );
+        }
     }
 
     #[test]
