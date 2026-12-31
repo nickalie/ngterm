@@ -90,6 +90,7 @@ pub mod theme_files;
 pub mod title_admission;
 pub mod title_throttle;
 pub mod titlebar;
+mod undelivered;
 mod visits;
 pub mod watermark;
 pub mod window_geometry;
@@ -119,4 +120,5 @@ pub use dispatch::{
 pub use error::{ControlError, Noun};
 pub use messages::TakenMail;
 pub use remote::pane_end::PaneNotice;
+pub use undelivered::Undelivered;
 pub use windows::{WindowRequest, WindowSize, WindowState};

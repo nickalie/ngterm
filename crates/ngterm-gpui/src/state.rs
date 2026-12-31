@@ -27,7 +27,7 @@ use ngterm_core::model::{PendingCloseTimer, ProgramEnd, StatusKeystroke};
 use ngterm_core::persist::{DebouncedSave, arm_debounced_saves};
 use ngterm_core::remote::page_serve::{self, BridgeReply, PageChannel, PageServeStream, PageServeWork};
 use ngterm_core::sidebar_actions::SidebarAction;
-use ngterm_core::{CommitTimers, ControlError, Core, Dispatched, PaneReport, PaneSpawn, Resume};
+use ngterm_core::{CommitTimers, ControlError, Core, Dispatched, PaneReport, PaneSpawn, Resume, Undelivered};
 use ngterm_host::MainLoop;
 use ngterm_proto::command::{CatalogCmd, LiveCmd, SessionCmd};
 use ngterm_proto::{Command, Request};
@@ -113,8 +113,8 @@ impl PageChannel for StreamLines {
         self.0.send(line)
     }
 
-    fn send_waiting(&self, line: Vec<u8>) -> bool {
-        self.0.send_waiting(line)
+    fn send_waiting(&self, line: Vec<u8>, undelivered: Undelivered) -> bool {
+        self.0.send_waiting(line, undelivered)
     }
 
     fn shutdown(&self) {
@@ -133,20 +133,26 @@ enum Waiter {
 }
 
 impl Waiter {
-    /// Whether the client closed its connection or its channel, so that no answer reaches it.
+    /// Whether the client closed its connection, its channel or its page, so that no answer reaches it.
     fn is_gone(&self) -> bool {
         match self {
             Self::Socket(sender) => sender.is_gone(),
             Self::PageServe(reply) => reply.is_gone(),
-            Self::Page(_) | Self::ReplicaText => false,
+            Self::Page(token) => !crate::html_overlay::page_waits(*token),
+            Self::ReplicaText => false,
         }
     }
 
-    fn send(self, response: ngterm_proto::Response) {
+    /// Answers; `undelivered` runs if the answer does not reach the client.
+    fn send(self, response: ngterm_proto::Response, undelivered: Undelivered) {
         match self {
-            Self::Socket(sender) => sender.send(response),
-            Self::Page(token) => crate::html_overlay::answer(token, &response),
-            Self::PageServe(reply) => reply.answer(&response),
+            Self::Socket(sender) => sender.send(Reply::from(response).on_undelivered(undelivered)),
+            // its page is there: `is_gone` said so in this turn of the main loop
+            Self::Page(token) => {
+                crate::html_overlay::answer(token, &response);
+                undelivered.written();
+            }
+            Self::PageServe(reply) => reply.answer(&response, undelivered),
             Self::ReplicaText => {}
         }
     }
@@ -1004,7 +1010,7 @@ impl AppState {
         let reply = match dispatched {
             Dispatched::Done(response) if !ngterm_core::settles_after(request.cmd) => {
                 self.landing = Landing::Skip;
-                return self.answered(request.cmd, response);
+                return Reply::from(response).on_undelivered(self.mail_undo());
             }
             // a follower's poll that waits for a listing changes no more than one that answers at once
             waiting @ Dispatched::Pending { .. } if !ngterm_core::settles_after(request.cmd) => {
@@ -1243,15 +1249,17 @@ impl AppState {
         };
         let cmd = call.request.cmd;
         let dispatched = panic::catch_unwind(AssertUnwindSafe(|| self.core.begin(&call.request)));
+        let undelivered = self.mail_undo();
         self.settle();
         match dispatched {
-            Ok(Dispatched::Done(response)) => call.reply.answer(&response),
+            Ok(Dispatched::Done(response)) => call.reply.answer(&response, undelivered),
             Ok(Dispatched::Pending { after, resume }) => {
                 self.schedule(cmd, after, resume, Waiter::PageServe(call.reply));
             }
             Err(_) => {
                 tracing::error!(%cmd, "control handler panicked on a page channel's request");
-                call.reply.answer(&ControlError::HandlerPanicked(cmd).into());
+                call.reply
+                    .answer(&ControlError::HandlerPanicked(cmd).into(), Undelivered::default());
             }
         }
     }
@@ -1367,16 +1375,13 @@ impl AppState {
         }
     }
 
-    /// The answer to a socket's `cmd`. If its client does not get it, the mail that it carries goes back into the mailbox.
-    fn answered(&mut self, cmd: Command, response: ngterm_proto::Response) -> Reply {
-        let reply = Reply::from(response);
-        // mail that a page's read took is not in this answer
-        let taken = ngterm_core::needs_its_client(cmd).then(|| self.core.take_taken_mail());
-        let Some(mail) = taken.flatten() else {
-            return reply;
+    /// Puts the mail that the last step took back into its mailbox, if the answer of that step does not reach its client.
+    fn mail_undo(&mut self) -> Undelivered {
+        let Some(mail) = self.core.take_taken_mail() else {
+            return Undelivered::default();
         };
         let poster = self.poster.clone();
-        reply.on_undelivered(move || {
+        Undelivered::new(move || {
             post(&poster, move |state| {
                 if !state.quitting {
                     state.core.put_back_mail(mail);
@@ -1391,9 +1396,14 @@ impl AppState {
     fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter) {
         if ngterm_core::needs_its_client(cmd) && sender.is_gone() {
             self.landing = Landing::Skip;
+            sender.send(
+                ngterm_proto::Response::failure("the client is gone"),
+                Undelivered::default(),
+            );
             return;
         }
         let step = panic::catch_unwind(AssertUnwindSafe(|| self.core.resume(cmd, resume)));
+        let undelivered = self.mail_undo();
         let (step, settles) = match step {
             Ok((step, settles)) => (Ok(step), settles),
             Err(panic) => (Err(panic), ngterm_core::settles_after(cmd)),
@@ -1404,14 +1414,11 @@ impl AppState {
             self.landing = Landing::Skip;
         }
         match step {
-            Ok(Dispatched::Done(response)) => match sender {
-                Waiter::Socket(sender) => sender.send(self.answered(cmd, response)),
-                sender => sender.send(response),
-            },
+            Ok(Dispatched::Done(response)) => sender.send(response, undelivered),
             Ok(Dispatched::Pending { after, resume }) => self.schedule(cmd, after, resume, sender),
             Err(_) => {
                 tracing::error!(%cmd, "control handler panicked in a deferred step");
-                sender.send(ngterm_proto::Response::from(ControlError::HandlerPanicked(cmd)));
+                sender.send(ControlError::HandlerPanicked(cmd).into(), Undelivered::default());
             }
         }
     }

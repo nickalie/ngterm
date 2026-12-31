@@ -116,7 +116,7 @@ struct Registry {
     /// Why the engine could not empty the saved store, kept for the poll that answers the clear.
     clear_failure: Option<String>,
     /// The page requests waiting on the core's answer, by the token the core is handed.
-    replies: HashMap<u64, ReplyToken>,
+    replies: HashMap<u64, (Uuid, ReplyToken)>,
     next_reply: u64,
     /// The terminal's colors the pages are drawn in.
     colors: TerminalColors,
@@ -1111,13 +1111,22 @@ fn write_clipboard(text: &str, html: Option<&str>, cx: &mut App) {
 
 // MARK: - page requests
 
-/// Keeps a page request's reply until its answer; the token names it.
-pub(super) fn park(reply: ReplyToken) -> u64 {
+/// Keeps the reply of a request of page `page` until its answer; the token names it.
+pub(super) fn park(page: Uuid, reply: ReplyToken) -> u64 {
     with(|registry| {
         registry.next_reply += 1;
         let token = registry.next_reply;
-        registry.replies.insert(token, reply);
+        registry.replies.insert(token, (page, reply));
         token
+    })
+}
+
+/// Whether the page of request `token` is there to take the answer.
+#[must_use]
+pub fn page_waits(token: u64) -> bool {
+    with(|registry| {
+        let waiting = registry.replies.get(&token);
+        waiting.is_some_and(|(page, _)| registry.pages.contains_key(page))
     })
 }
 
@@ -1139,7 +1148,7 @@ pub fn answer_value(token: u64, answer: Result<serde_json::Value, String>) {
 }
 
 fn finish(token: u64, answer: Result<serde_json::Value, String>) {
-    let Some(reply) = with(|registry| registry.replies.remove(&token)) else {
+    let Some((_, reply)) = with(|registry| registry.replies.remove(&token)) else {
         return;
     };
     answer_with(|web| web.reply_script_message(reply, answer.map(|value| value.to_string())));

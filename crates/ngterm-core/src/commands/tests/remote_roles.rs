@@ -82,7 +82,8 @@ impl PageChannel for ChannelQueue {
         true
     }
 
-    fn send_waiting(&self, line: Vec<u8>) -> bool {
+    fn send_waiting(&self, line: Vec<u8>, undelivered: crate::Undelivered) -> bool {
+        undelivered.written();
         self.send(line)
     }
 
@@ -314,7 +315,7 @@ impl Roles {
                     && let Some(call) = self.origin.fixture.core.page_serve_work(work)
                 {
                     let response = self.origin.fixture.core.dispatch(&call.request);
-                    call.reply.answer(&response);
+                    call.reply.answer(&response, crate::Undelivered::default());
                 }
                 self.origin.fixture.core.commit();
             }

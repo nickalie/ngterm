@@ -850,6 +850,7 @@ impl Core {
     /// Runs one step of a waiting `cmd`; also whether the frontend settles after it ([`settles_after`]). A step that only
     /// waits on for a listing changed nothing.
     pub fn resume(&mut self, cmd: Command, resume: Resume) -> (Dispatched, bool) {
+        drop(self.take_taken_mail());
         self.live.listings.take_waited_on();
         let dispatched = resume(self);
         let waited_on = self.live.listings.take_waited_on();
@@ -858,6 +859,7 @@ impl Core {
 
     /// Answers one request, or starts a command that waits on the frontend and hands back its next step.
     pub fn begin(&mut self, request: &Request) -> Dispatched {
+        drop(self.take_taken_mail());
         self.with_attach_intent(request, |core| core.begin_intended(request))
     }
 
