@@ -19,6 +19,8 @@ FONTS = Path(__file__).resolve().parents[3] / "crates/ngterm-gpui/tests/fonts"
 INTERFACE = "toneless-text.ttf"
 # the family of text.ttf
 TEXT_FAMILY = "Noto Sans Symbols2"
+# the family of color.ttf, which has no letters
+COLOR_FAMILY = "Noto Color Emoji"
 WHITE, BLACK, RED = (255, 255, 255), (0, 0, 0), (255, 0, 0)
 COL, ROW, SPAN = 4, 6, 4
 EMOJI = {"heart": "\u2764\ufe0f", "hand": "\U0001f590\U0001f3fb", "victory hand": "\u270c\U0001f3fb"}
@@ -143,3 +145,30 @@ def test_a_text_font_of_the_config_keeps_a_bare_emoji_until_a_reload_drops_it(pa
 
         pane.until("the bare emoji in the font of the config", check)
     all_in_color("the color font after the reload")
+
+
+@pytest.mark.covers("config.reload")
+@pytest.mark.parametrize("next_family", [None, TEXT_FAMILY], ids=["alone", "before-a-text-font"])
+def test_a_first_font_without_letters_leaves_the_text_and_the_cell_to_the_next_one(pane_with, next_family):
+    pane = pane_with("text.ttf", "color.ttf")
+    # the color font has the digit too, for a keycap, and the text font has the heart
+    shown = BARE | {"digit": "1", "letter": "m"}
+
+    def cell(families, expected=None):
+        lines = "".join(f"font-family = {family}\n" for family in families)
+        with configured(pane.ctl, lines):
+            boxes = _show(pane, shown, "")
+            size = pane.grid.cell_width, pane.grid.cell_height
+            assert expected in (None, size), f"{families}: the cell is {size}"
+
+            def check(picture):
+                for name in ("digit", "letter"):
+                    _is_text(picture, boxes[name], name)
+                if COLOR_FAMILY in families:
+                    assert picture.share(RED, boxes["bare heart"]) > 0.2, "heart: the first font does not draw it"
+
+            pane.until(f"the text with {families}", check)
+        return size
+
+    rest = [next_family] if next_family else []
+    cell([COLOR_FAMILY, *rest], cell(rest))
