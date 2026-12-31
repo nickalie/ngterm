@@ -56,6 +56,17 @@ internal struct ImageRowsTests {
         #expect(screen.imageRows.placements(on: 1).isEmpty)
     }
 
+    @Test("a new grid keeps the images that a partial frame does not bring, on the rows it has")
+    internal func newGrid() throws {
+        var screen = TerminalScreen()
+        _ = try Self.changes(&screen, Self.frame(seq: 1, row: 1, rows: 4, full: true))
+        let before = screen.images
+        _ = try Self.changes(&screen, RowBufferWriter(columns: 10, rows: 3, seq: 2, full: false, cursor: nil))
+        #expect(screen.images == before)
+        #expect(screen.imageRows.placements(on: 2).count == 1)
+        #expect(screen.imageRows.placements(on: 3).isEmpty, "a row past the grid")
+    }
+
     @Test("another cell of the terminal draws every row of an image, also one that did not move")
     internal func otherCell() throws {
         var screen = TerminalScreen()
