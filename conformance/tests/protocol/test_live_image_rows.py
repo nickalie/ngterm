@@ -27,13 +27,15 @@ time.sleep(600)
 """
 
 
-def _png():
+def _png(interlaced=False):
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
     side = 8
-    header = struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0)
-    pixels = zlib.compress((b"\0" + b"\x40\x80\xc0" * side) * side)
+    # the columns and rows of each pass: Adam7's seven for this side
+    passes = [(1, 1), (1, 1), (2, 1), (2, 2), (4, 2), (4, 4), (8, 4)] if interlaced else [(side, side)]
+    header = struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, interlaced)
+    pixels = zlib.compress(b"".join((b"\0" + b"\x40\x80\xc0" * columns) * rows for columns, rows in passes))
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
 
 
@@ -46,7 +48,9 @@ def _rows(ctl, sid):
 @pytest.mark.requires("posix-command-line", reason="Windows' pseudoconsole drops a program's Kitty graphics escapes")
 @pytest.mark.covers("session.text", "behavior:restore.live-session-survives-relaunch")
 @pytest.mark.parametrize(
-    ("keys", "data"), [("f=100", _png()), ("f=24,s=1,v=1", b"\x40\x80\xc0")], ids=["png", "rgb"]
+    ("keys", "data"),
+    [("f=100", _png()), ("f=100", _png(interlaced=True)), ("f=24,s=1,v=1", b"\x40\x80\xc0")],
+    ids=["png", "interlaced-png", "rgb"],
 )
 def test_the_text_below_a_picture_stays_in_its_row_after_a_relaunch(launch, tmp_path, keys, data):
     picture, program = tmp_path / "picture", tmp_path / "program.py"
