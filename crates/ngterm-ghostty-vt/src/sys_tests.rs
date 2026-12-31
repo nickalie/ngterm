@@ -16,6 +16,7 @@ fn decoder(bytes: &[u8], output: &mut PngOutput) -> bool {
             false
         }
         b"oversized" => output.oversized(10_001, 1),
+        b"panics" => panic!("a fault of the decoder"),
         b"valid" => {
             assert!(output.start(2, 2) && output.push(&[9; 12]));
             // a second image takes the place of the first
@@ -39,6 +40,11 @@ fn hooks_validate_images_and_deliver_logs_in_an_isolated_process() {
     const DONE: &str = "T_GVT_SYS_HOOKS_DONE";
     if let Ok(case) = std::env::var(CASE) {
         assert!(installed().is_none());
+        if case == "default" {
+            check_default();
+            println!("{DONE} {case}");
+            return;
+        }
         let hooks = if case == "empty" {
             Hooks { png: None, log: None }
         } else {
@@ -61,7 +67,7 @@ fn hooks_validate_images_and_deliver_logs_in_an_isolated_process() {
         println!("{DONE} {case}");
         return;
     }
-    for case in ["empty", "hooks"] {
+    for case in ["empty", "hooks", "default"] {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.args([
             "--exact",
@@ -102,6 +108,28 @@ fn decode(bytes: &[u8]) -> (bool, ffi::GhosttySysImage) {
     (ok, image)
 }
 
+/// A process that installs nothing places a PNG, and the text after it is below it.
+fn check_default() {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 1, 1);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.write_header().unwrap().write_image_data(&[1, 2, 3]).unwrap();
+    let mut terminal = crate::Terminal::new(20, 10).unwrap();
+    terminal.vt_write(
+        format!("\x1b_Ga=T,q=2,i=1,f=100,c=2,r=4;{}\x1b\\", {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD.encode(&png)
+        })
+        .as_bytes(),
+    );
+    assert_eq!(
+        terminal.kitty_graphics().unwrap().image(1).unwrap().pixels.unwrap(),
+        [1, 2, 3, 255]
+    );
+    assert_eq!(terminal.cursor().1, 3);
+    assert!(!install(Hooks { png: None, log: None }), "the default hooks stay");
+}
+
 fn check_images() {
     for bytes in [
         b"missing".as_slice(),
@@ -111,6 +139,7 @@ fn check_images() {
         b"cut short",
         b"given up",
         b"huge",
+        b"panics",
     ] {
         let (ok, image) = decode(bytes);
         assert!(!ok);

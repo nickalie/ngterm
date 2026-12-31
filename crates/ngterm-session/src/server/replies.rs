@@ -24,23 +24,25 @@
 //!   [`DELEGATION_WAIT`], is armed for the dispatch byte, which is fed alone, so Ghostty still parses, validates and
 //!   answers the read; then the held output goes on, scanned again. A pane's helper thread ends a request whose time
 //!   is up.
-//! - **Kitty graphics** (APC G): the server's terminal keeps the protocol on, its storage bounded
-//!   ([`KITTY_STORAGE_LIMIT`]), so it places direct images as the clients do (the cursor moves past them, which the
-//!   protocol turned off would not), with its image media off, so a temporary file or shared memory is read once, by a
-//!   client that shows it. An image sent that way (`t=f`, `t=t`, `t=s`) fails to load on the server's terminal, which
-//!   then places nothing: its cursor stays where the owner's moved away from (with the default `C=0`), so the server
-//!   answers CPR and DSR from there and later snapshots put the cursor there, until the program moves it again. Its
-//!   own APC G answers are dropped, and the owner's terminal answers instead: the terminal stops at the byte that runs
-//!   each terminated command ([`vt::Terminal::vt_write_until`]), and the output up to it is followed by a barrier sent to the owner
-//!   alone ([`ClientEvent::KittyBarrier`](super::clients::ClientEvent), when its [`ReplyMetadata::kitty_graphics`]
-//!   says it shows them), which it completes with what its terminal answered
+//! - **Kitty graphics** (APC G): the server's terminal keeps the protocol on, its storage and the memory that a program
+//!   can make it take bounded ([`vt::Terminal::bounded`] of [`KITTY_STORAGE_LIMIT`]), so it places direct images, PNGs
+//!   too, as the clients do (the cursor moves past them, which the protocol turned off would not). A phone's terminal
+//!   has the same bounds. A desktop's takes larger images, so one of more than that limit moves the desktop's cursor
+//!   and not the server's. The server's terminal has its image media off, so a temporary file or shared memory is read
+//!   once, by a client that shows it. An image sent that way (`t=f`, `t=t`, `t=s`) fails to load on the server's
+//!   terminal, which then places nothing: its cursor stays where the owner's moved away from (with the default `C=0`),
+//!   so the server answers CPR and DSR from there and later snapshots put the cursor there, until the program moves it
+//!   again. Its own APC G answers are dropped, and the owner's terminal answers instead: the terminal stops at the byte
+//!   that runs each terminated command ([`vt::Terminal::vt_write_until`]), and the output up to it is followed by a
+//!   barrier sent to the owner alone ([`ClientEvent::KittyBarrier`](super::clients::ClientEvent), when its
+//!   [`ReplyMetadata::kitty_graphics`] says it shows them), which it completes with what its terminal answered
 //!   ([`AttachClientMessage::KittyComplete`](crate::protocol::AttachClientMessage)), even nothing. The output goes on
 //!   meanwhile; the server's replies to what follows wait behind the barrier, so the program reads the owner's answers
 //!   before the answers to its later queries (Kitty's detection sends a query, then DA1, and takes DA1 coming first as
 //!   no support). A barrier ends empty past [`KITTY_WAIT`], when the owner changes, falls behind, leaves or withdraws
-//!   `kitty_graphics`, or past [`HELD_LIMIT`] or [`BARRIER_LIMIT`]. Binary handoffs retain images and placements
-//!   in the server. Attach/resync use formatter snapshots, which carry no images or glyph registrations, so an image
-//!   is not shown again to a client that attaches later.
+//!   `kitty_graphics`, or past [`HELD_LIMIT`] or [`BARRIER_LIMIT`]. Binary handoffs retain images and placements in the
+//!   server. Attach/resync use formatter snapshots, which carry no images or glyph registrations, so an image is not
+//!   shown again to a client that attaches later.
 //!
 //! Every reply, whichever thread makes it (a read of the PTY, a client's answer or completion, a resize, a deadline),
 //! is queued in the pane's [`Outlet`] under the pane's lock, in that lock's order; one thread, the pane's helper, takes
@@ -134,8 +136,8 @@ pub const PARK_HIGH: usize = 1024 * 1024;
 /// The output held under which a paused PTY is read again.
 pub const PARK_LOW: usize = 256 * 1024;
 /// The Kitty image storage of the server's terminal, per screen: it holds the direct images programs place, for
-/// their place in the grid, and nothing else reads them.
-pub const KITTY_STORAGE_LIMIT: u64 = 64 * 1024 * 1024;
+/// their place in the grid, and nothing else reads them. A phone's pane has the same, so both place the same images.
+pub const KITTY_STORAGE_LIMIT: u64 = vt::SESSION_IMAGE_STORAGE;
 /// How long a Kitty barrier waits for the reply owner's completion before it ends empty (no user is asked: the owner's
 /// terminal answers as it processes the output).
 pub const KITTY_WAIT: Duration = Duration::from_secs(2);
@@ -997,7 +999,7 @@ impl State {
         while !bytes.is_empty() {
             let stop = self
                 .terminal
-                .vt_write_until(bytes, Boundaries::APC_END)
+                .vt_write_more_until(bytes, Boundaries::APC_END)
                 .expect("a live terminal and APC_END satisfy write-until's argument contract");
             let (chunk, rest) = bytes.split_at(stop.consumed);
             let kitty = if stop.reached.contains(Boundaries::APC_END) {
@@ -1025,6 +1027,12 @@ impl State {
             }));
         }
         self.replies.feeding = false;
+        drop(writes);
+        match self.terminal.bound_images() {
+            Ok(false) => {}
+            Ok(true) => tracing::warn!("too many images in a live session: all of them go"),
+            Err(err) => tracing::warn!(%err, "the images of a flood stay"),
+        }
     }
 
     /// `chunk`, just written to the terminal, at the next offset for every client; the revision moves.

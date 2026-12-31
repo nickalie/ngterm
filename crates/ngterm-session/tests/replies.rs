@@ -1075,10 +1075,17 @@ fn a_temporary_file_image_is_read_by_the_owner_alone_and_acknowledged_once() -> 
 #[cfg(unix)]
 #[test]
 fn a_direct_image_moves_the_servers_cursor_as_the_owners_and_is_acknowledged_once() -> TestResult {
-    let dir = tempfile::tempdir()?;
     // 20 x 40 pixels: 2 x 2 cells of the owner's 10 x 20
     let pixels = base64(&[0x80; 20 * 40 * 3]);
-    let query = format!("\x1b_Gf=24,s=20,v=40,t=d,a=T,i=9;{pixels}\x1b\\");
+    direct_image(&format!("f=24,s=20,v=40;{pixels}"))?;
+    direct_image(&format!("f=100;{}", base64(&support::png(20, 40)?)))
+}
+
+/// A program prints a picture of 2 rows, and both terminals and their answers agree on it.
+#[cfg(unix)]
+fn direct_image(picture: &str) -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let query = format!("\r\n\x1b_Gt=d,a=T,i=9,{picture}\x1b\\");
     let gate = tempfile::tempdir()?;
     let spec = probe(&[query.as_bytes()], &gated(gate.path(), 3000));
     let mut config = pane_config("kitty-d", dir.path(), spec);
@@ -1111,6 +1118,8 @@ fn a_direct_image_moves_the_servers_cursor_as_the_owners_and_is_acknowledged_onc
         owner.terminal.cursor(),
         "the server's cursor stands where the owner's does"
     );
+    let placed = pane.with_terminal(|terminal| terminal.kitty_placements());
+    assert_eq!((placed, owner.terminal.kitty_placements()), (1, 1), "{picture:.8}");
     Ok(())
 }
 

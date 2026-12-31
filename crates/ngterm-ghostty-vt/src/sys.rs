@@ -2,9 +2,12 @@
 //!
 //! They are plain global variables in the library, read by every terminal on any thread, so `sys.h` asks for them to
 //! be set once at startup, before any terminal uses them. The wrapper enforces that order: the first of [`install`]
-//! and [`Terminal::new`](crate::Terminal::new) seals the hooks (a terminal created first seals them empty, and a later
-//! [`install`] changes nothing), and either waits while the other is sealing them. No native write of a hook can
-//! therefore overlap a terminal's read of it. Code that wants the hooks calls [`install`] before its first terminal.
+//! and [`Terminal::new`](crate::Terminal::new) seals the hooks (a terminal created first seals the default ones, and a
+//! later [`install`] changes nothing), and either waits while the other is sealing them. No native write of a hook can
+//! therefore overlap a terminal's read of it. Code that wants the log calls [`install`] before its first terminal.
+//!
+//! The PNG decoder is a default hook, as it is in Ghostty's own `sys.zig`: a process that left it out would refuse the
+//! pictures that the others place, and its cursor would stand in another row.
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -130,10 +133,20 @@ pub struct Hooks {
     pub log: Option<LogSink>,
 }
 
+impl Default for Hooks {
+    /// The PNG decoder of this crate, and no log.
+    fn default() -> Self {
+        Self {
+            png: Some(crate::png::decode),
+            log: None,
+        }
+    }
+}
+
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
 
 /// Install `hooks` for the whole process, once. Returns whether this call installed them (`false`: an earlier call
-/// did, and its hooks stay, or a terminal was created first and sealed them empty).
+/// did, and its hooks stay, or a terminal was created first and sealed the default ones).
 pub fn install(hooks: Hooks) -> bool {
     let mut installed = false;
     HOOKS.get_or_init(|| {
@@ -152,12 +165,13 @@ pub fn install(hooks: Hooks) -> bool {
     installed
 }
 
-/// Seal the hooks before the first terminal exists: empty unless [`install`] ran first (waits while it runs).
+/// Seal the hooks before the first terminal exists: the default ones unless [`install`] ran first (waits while it
+/// runs).
 pub(crate) fn seal() {
-    HOOKS.get_or_init(|| Hooks { png: None, log: None });
+    install(Hooks::default());
 }
 
-/// The installed hooks, if any (empty ones when a terminal sealed them first).
+/// The installed hooks, if any (the default ones when a terminal sealed them first).
 #[must_use]
 pub fn installed() -> Option<Hooks> {
     HOOKS.get().copied()
@@ -176,7 +190,9 @@ unsafe extern "C" fn decode_png(
     // SAFETY: the library passes `data_len` readable bytes for the call.
     let png = unsafe { raw_slice(data, data_len) };
     let mut output = PngOutput::new(allocator);
-    if !decode(png, &mut output) {
+    // a panic must not cross into the library: that aborts the process, and with a server all of its sessions
+    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(png, &mut output)));
+    if !decoded.unwrap_or(false) {
         return false;
     }
     // SAFETY: the library passes a valid, zeroed out-pointer for the call.

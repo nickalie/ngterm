@@ -307,6 +307,37 @@ fn the_detach_key_goes_to_the_program_when_turned_off() -> TestResult {
     Ok(())
 }
 
+/// A program that asks for the cursor below a PNG hears the row that the outer terminal shows, and a client that
+/// attaches later has the text in that row too.
+#[cfg(unix)]
+#[test]
+fn the_text_below_a_png_is_in_one_row_for_the_program_and_for_each_client() -> TestResult {
+    use base64::Engine as _;
+    let namespace = Namespace::new()?;
+    let png = base64::engine::general_purpose::STANDARD.encode(support::png(8, 8)?);
+    let script = format!(
+        "stty raw -echo; printf 'above\\r\\n\\033_Ga=T,q=2,f=100,c=20,r=8;{png}\\033\\\\\\r\\n\\033[6n'; \
+         r=$(dd bs=1 count=6 2>/dev/null | tr -d '\\033'); printf 'REPORT%s' \"$r\"; sleep 600"
+    );
+    let row = |client: &binary::Outer| -> TestResult<Option<usize>> {
+        client.expect("REPORT");
+        let mut terminal = ngterm_ghostty_vt::Terminal::new(COLS, ROWS)?;
+        terminal.set_kitty_image_storage_limit(1 << 20)?;
+        terminal.vt_write(&client.output());
+        let text = terminal.format(
+            ngterm_ghostty_vt::Region::Viewport,
+            ngterm_ghostty_vt::FormatOptions::default(),
+        )?;
+        let text = String::from_utf8(text.unwrap_or_default())?;
+        Ok(text.lines().position(|line| line.starts_with("REPORT[10;1")))
+    };
+    let first = namespace.attach(&["picture", "/bin/sh", "-c", &script], &[], &Answers::basic())?;
+    assert_eq!(row(&first)?, Some(9), "{}", first.text());
+    let second = namespace.attach(&["picture"], &[], &Answers::basic())?;
+    assert_eq!(row(&second)?, Some(9), "{}", second.text());
+    Ok(())
+}
+
 /// Escape or an Alt chord and the keys after it, bunched as a slow link hands them over: what only starts like an
 /// answer is typed once the input stays quiet, no answer being due, and a control after it is typed at once.
 #[cfg(unix)]

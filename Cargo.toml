@@ -95,7 +95,7 @@ wmi = { version = "0.18.4", default-features = false }
 rustix = "1.1"
 # `default-features = false` drops the `html` renderer and the CLI's `getopts`: the HUD walks the events itself.
 pulldown-cmark = { version = "0.13", default-features = false }
-# Kitty graphics PNG transmissions, decoded for libghostty-vt's process-global PNG hook (ngterm-term).
+# Kitty graphics PNG transmissions, decoded for libghostty-vt's process-global PNG hook (ngterm-ghostty-vt).
 png = "0.18"
 # ngterm-core's installed identity inside a macOS app bundle, its `Contents/Info.plist` (`identity.rs`), read as
 # upstream reads it.
