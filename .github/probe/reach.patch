@@ -1,0 +1,189 @@
+diff --git a/mobile/ios/NgTerm/AppDelegate.swift b/mobile/ios/NgTerm/AppDelegate.swift
+index c4fa3bb36..24183c98e 100644
+--- a/mobile/ios/NgTerm/AppDelegate.swift
++++ b/mobile/ios/NgTerm/AppDelegate.swift
+@@ -58,6 +58,7 @@ internal final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotific
+         }
+         UNUserNotificationCenter.current().delegate = self
+         #if DEBUG
++            ProbeReach.start()
+             if ProcessInfo.processInfo.arguments.contains(Self.textSizeArgument) {
+                 textSizeWatch = Self.layOutAtTextSizeChanges()
+             }
+diff --git a/mobile/ios/NgTerm/FakePagesWorld.swift b/mobile/ios/NgTerm/FakePagesWorld.swift
+index 2f8dbe401..f8082fa8a 100644
+--- a/mobile/ios/NgTerm/FakePagesWorld.swift
++++ b/mobile/ios/NgTerm/FakePagesWorld.swift
+@@ -22,6 +22,9 @@
+         private static var guide: RemotePage {
+             var page = fakePage(id: guideId, machineId: machineId, sessionId: sessionId, name: guideName)
+             page.navigation = true
++            if ProcessInfo.processInfo.arguments.contains("-ngterm-probe-pane-page") {
++                page.paneId = "P1"
++            }
+             return page
+         }
+ 
+diff --git a/mobile/ios/NgTerm/ProbeReach.swift b/mobile/ios/NgTerm/ProbeReach.swift
+new file mode 100644
+index 000000000..eb5fe317d
+--- /dev/null
++++ b/mobile/ios/NgTerm/ProbeReach.swift
+@@ -0,0 +1,63 @@
++#if DEBUG
++    import UIKit
++
++    /// A probe: writes what the app's windows give VoiceOver, each second, to a file that a UI test reads.
++    @MainActor
++    internal enum ProbeReach {
++        private static let argument = "-ngterm-probe-reach"
++        private static let file = "/tmp/ngterm-reach/now.txt"
++        private static let deepest = 120
++
++        internal static func start() {
++            guard ProcessInfo.processInfo.arguments.contains(argument) else {
++                return
++            }
++            Task {
++                while !Task.isCancelled {
++                    try? await Task.sleep(for: .seconds(1))
++                    let windows = UIApplication.shared.connectedScenes
++                        .compactMap { $0 as? UIWindowScene }
++                        .flatMap(\.windows)
++                    var seen: Set<ObjectIdentifier> = []
++                    let lines = windows.flatMap { walk($0, depth: 0, seen: &seen) }
++                    try? lines.joined(separator: "\n").write(toFile: file, atomically: true, encoding: .utf8)
++                }
++            }
++        }
++
++        // an element ends its branch, as for VoiceOver; what hides its elements ends it too
++        private static func walk(_ object: NSObject, depth: Int, seen: inout Set<ObjectIdentifier>) -> [String] {
++            guard depth < deepest, seen.insert(ObjectIdentifier(object)).inserted else {
++                return []
++            }
++            let view = object as? UIView
++            let isHidden = object.accessibilityElementsHidden || view?.isHidden == true
++            let mark = isHidden ? "HIDDEN" : object.isAccessibilityElement ? "REACH" : "-"
++            let line = String(repeating: " ", count: depth) + mark + " " + words(of: object)
++            if isHidden || object.isAccessibilityElement || line.contains("WKWebView") {
++                return [line]
++            }
++            return [line] + children(of: object).flatMap { walk($0, depth: depth + 1, seen: &seen) }
++        }
++
++        private static func words(of object: NSObject) -> String {
++            let frame = object.accessibilityFrame
++            let name = (object as? any UIAccessibilityIdentification)?.accessibilityIdentifier ?? ""
++            let words = [String(describing: type(of: object)), "id=\(name)", object.accessibilityLabel ?? ""]
++            let value = (object.accessibilityValue ?? "").prefix(40)
++            let size = "x\(frame.minX) y\(frame.minY) w\(frame.width) h\(frame.height)"
++            return (words + [String(value), size]).joined(separator: " | ").replacing("\n", with: " ")
++        }
++
++        private static func children(of object: NSObject) -> [NSObject] {
++            if let elements = object.accessibilityElements {
++                return elements.compactMap { $0 as? NSObject }
++            }
++            let count = object.accessibilityElementCount()
++            if count != NSNotFound, count > 0 {
++                return (0..<count).compactMap { object.accessibilityElement(at: $0) as? NSObject }
++            }
++            return (object as? UIView)?.subviews ?? []
++        }
++    }
++#endif
+diff --git a/mobile/ios/NgTermUITests/ProbeReachTests.swift b/mobile/ios/NgTermUITests/ProbeReachTests.swift
+new file mode 100644
+index 000000000..66526b6a2
+--- /dev/null
++++ b/mobile/ios/NgTermUITests/ProbeReachTests.swift
+@@ -0,0 +1,88 @@
++import XCTest
++
++/// A probe: what VoiceOver reaches under a page, from the elements the app gives it (`ProbeReach`).
++internal final class ProbeReachTests: XCTestCase {
++    private static let folder = "/tmp/ngterm-reach"
++    private static let reads = 60
++    private static let beat: TimeInterval = 0.5
++
++    @MainActor private static var isPad: Bool {
++        UIDevice.current.userInterfaceIdiom == .pad
++    }
++
++    private static func reaches(_ what: String, in dump: String) -> Bool {
++        dump.split(separator: "\n").contains { $0.contains("REACH ") && $0.contains(what) }
++    }
++
++    // the elements as they are now: the file written after this call, kept as `name`
++    @MainActor
++    private func dump(_ name: String) throws -> String {
++        let now = URL(filePath: "\(Self.folder)/now.txt")
++        try? FileManager.default.removeItem(at: now)
++        for _ in 0..<Self.reads where !FileManager.default.fileExists(atPath: now.path) {
++            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "a beat")], timeout: Self.beat)
++        }
++        let text = try String(contentsOf: now, encoding: .utf8)
++        try text.write(toFile: "\(Self.folder)/\(name).txt", atomically: true, encoding: .utf8)
++        let kept = XCTAttachment(string: text)
++        kept.name = name
++        kept.lifetime = .keepAlways
++        add(kept)
++        return text
++    }
++
++    @MainActor
++    private func open(_ arguments: [String]) -> XCUIApplication {
++        try? FileManager.default.createDirectory(atPath: Self.folder, withIntermediateDirectories: true)
++        let probe = ["-ngterm-fake-session", "-ngterm-fake-pages", "-ngterm-probe-reach"]
++        let app = FakeApp.launch(withKey: true, arguments: probe + arguments, for: self)
++        FakeApp.showMachines(in: app)
++        FakeApp.expectRow("split", reads: "Connected", in: app)
++        app.descendants(matching: .any)["machine-row-split"].firstMatch.tap()
++        let row = app.descendants(matching: .any)["session-work"].firstMatch
++        FakeApp.expect(row, "work's row")
++        row.tap()
++        FakeApp.expect(app.webViews.staticTexts["Split a session"].firstMatch, "the page")
++        return app
++    }
++
++    @MainActor
++    internal func testAPageOverTheSession() throws {
++        let app = open([])
++        let covered = try dump("session-page")
++        XCTAssertTrue(Self.reaches("Close page", in: covered), "control: the page's bar is not reached")
++        XCTAssertFalse(Self.reaches("P1 ready", in: covered), "P1 is reached under the page")
++        XCTAssertFalse(Self.reaches("P2 ready", in: covered), "P2 is reached under the page")
++
++        app.buttons["page-hide"].tap()
++        FakeApp.expect(app.buttons["page-show"], "Show in the strip")
++        let hidden = try dump("session-page-hidden")
++        XCTAssertTrue(Self.reaches("P1 ready", in: hidden), "control: P1 is not reached with no page")
++        XCTAssertEqual(Self.reaches("P2 ready", in: hidden), Self.isPad, "control: P2 with no page")
++        XCTAssertFalse(Self.reaches("w3.0 h32.0", in: hidden), "the focus bar is reached")
++        XCTAssertFalse(Self.reaches("w4.0 h32.0", in: hidden), "the focus bar is reached")
++
++        app.buttons["page-show"].tap()
++        FakeApp.expect(app.buttons["page-close"], "the page again")
++        let again = try dump("session-page-again")
++        XCTAssertFalse(Self.reaches("P1 ready", in: again), "P1 is reached under the page shown again")
++    }
++
++    @MainActor
++    internal func testAPageOverOnePane() throws {
++        let app = open(["-ngterm-probe-pane-page"])
++        let covered = try dump("pane-page")
++        XCTAssertTrue(Self.reaches("Close page", in: covered), "control: the page's bar is not reached")
++        XCTAssertFalse(Self.reaches("P1 ready", in: covered), "P1 is reached under its page")
++        XCTAssertEqual(Self.reaches("P2 ready", in: covered), Self.isPad, "P2 beside the page")
++
++        app.buttons["page-hide"].tap()
++        FakeApp.expect(app.buttons["page-show"], "Show in the strip")
++        let hidden = try dump("pane-page-hidden")
++        XCTAssertTrue(Self.reaches("P1 ready", in: hidden), "control: P1 is not reached with no page")
++    }
++
++    deinit {
++        // nothing to release: XCTest owns the app it launched
++    }
++}
