@@ -29,7 +29,7 @@
 //! encoding carries glyph glossary registrations at this pin.
 //!
 //! A rollback ([`Pane::resume`]) undoes the first two, the replies still queued, but does not hold a released program
-//! again; on Unix it also sets the PTY's size again, as the import of a server up to 0.2.18 clears its pixels. A commit
+//! again; on Unix it also sets the PTY's size again, as the import of an older server clears its pixels. A commit
 //! ([`Pane::hand_over`]) releases the PTY and leaves the pane frozen, ending nothing when dropped.
 //!
 //! # The import
@@ -226,7 +226,7 @@ impl Pane {
         }
         #[cfg(unix)]
         if quiesced {
-            // the replacement's import can have cleared the pixels (module docs); a size it left alone signals nothing
+            // the size the PTY still has signals nothing
             self.actor.resize(self.core.lock().pty_size);
         }
         self.thaw();
@@ -1000,10 +1000,10 @@ mod tests {
         assert!(pane.kill(true).unwrap());
     }
 
-    /// A released server sets a PTY it imports to no pixels, before the commit.
+    /// An older server gives a PTY it imports no pixels, before the commit.
     #[cfg(unix)]
     #[test]
-    fn a_rollback_gives_the_pty_back_the_pixels_a_released_server_cleared() {
+    fn a_rollback_gives_the_pty_back_the_pixels_an_older_server_cleared() {
         let namespace = tempfile::tempdir().unwrap();
         let config = PaneConfig {
             metadata: crate::protocol::ReplyMetadata {

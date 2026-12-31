@@ -1497,13 +1497,11 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   server listens on a named pipe named after that directory, owner-only and closed to remote clients, and a client
   refuses a pipe whose server runs as another user. A private state dir gives a private namespace, and with it a
   private server.
-- The PTY of a session has the grid and the pixels of its cells (`TIOCGWINSZ`), in device pixels as in Ghostty. The
-  pixels come from the facts of the client that owns the replies, which also answer `CSI 14 t`. A session that no client
-  has given a cell size starts with zero pixels, and the first client that gives one sends the program a `SIGWINCH`. The
-  last known cell size stays when no client is attached, when the owner does not know its own, and in an update. If
-  the client knows the new cell size when it resizes, a new font size is one message with the grid and the cell size,
-  thus one `SIGWINCH`. In a terminal that gives no window pixels, `ngterm-session attach` must ask for the cell size, and
-  the answer causes a second `SIGWINCH`. ConPTY has no pixels.
+- The PTY of a session has the pixels of its cells (`TIOCGWINSZ`), but ConPTY has none. They and the answer to
+  `CSI 14 t` use one cell size, in device pixels as in Ghostty: the last one that an owner of the replies gave. The pixels
+  are zero until a client gives a cell size, also after an update from an older server that does not send it. A new font
+  size is one message with the grid and the cell size, thus one `SIGWINCH`. It is two from an older client, and from
+  `ngterm-session attach` in a terminal that gives no window pixels, which must ask for the cell size.
 - Started on demand: the first attach that finds no server (a live pane's, or `ngterm-session attach`'s) runs
   `ngterm-session server <namespace>` detached from itself and waits for it to answer; clients that race to start one
   end up on the same server. Detached per OS: a session of its own on Linux; on macOS also made responsible for

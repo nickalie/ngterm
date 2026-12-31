@@ -197,7 +197,7 @@ pub struct PaneState {
     #[serde(default)]
     pub term: Option<String>,
     pub size: GridSize,
-    /// The cell size the PTY and the replies have; zero from a server that sends none, whose PTY has no pixels.
+    /// The cell size of the PTY and the replies; an older server sends none.
     #[serde(default)]
     pub cell_width_px: u32,
     #[serde(default)]
@@ -919,7 +919,7 @@ mod tests {
         let mut value = serde_json::to_value(pane("c", VtEncoding::Binary)).unwrap();
         value.as_object_mut().unwrap().remove("term");
         assert_eq!(serde_json::from_value::<PaneState>(value).unwrap().term, None);
-        // the releases up to 0.2.18 send no cell size
+        // an older server sends no cell size
         let mut value = serde_json::to_value(pane("d", VtEncoding::Binary)).unwrap();
         for field in ["cell_width_px", "cell_height_px"] {
             assert!(value.as_object_mut().unwrap().remove(field).is_some(), "{field}");

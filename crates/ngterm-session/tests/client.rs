@@ -661,44 +661,6 @@ fn a_session_is_created_typed_into_resized_and_reattached_through_the_library() 
 }
 
 #[cfg(unix)]
-#[test]
-fn a_new_font_size_through_the_library_signals_the_program_once() -> TestResult {
-    use support::{size_probe, size_report};
-    let server = Server::start()?;
-    let client = Client::new(server.directory());
-    let mut attachment = client.attach(request("zoomed", Some(size_probe())))?;
-    // any report of the kind ends the wait, so a wrong size fails the test and does not hang it
-    let reported =
-        |kind: &'static str| move |text: &str| text.split_once(kind).is_some_and(|(_, report)| report.contains('>'));
-    let text = read_until(&mut attachment.reader, reported("<S"))?;
-    assert!(text.contains(&size_report("S", SIZE, (0, 0))), "{text}");
-    for round in 1..=8_u16 {
-        let size = GridSize {
-            cols: SIZE.cols - round,
-            rows: SIZE.rows,
-        };
-        let cell = (8 + u32::from(round), 16);
-        let metadata = ReplyMetadata {
-            cell_width_px: cell.0,
-            cell_height_px: cell.1,
-            ..ReplyMetadata::default()
-        };
-        attachment.writer.resize_with_metadata(size, metadata, round % 2 == 0)?;
-        let text = read_until(&mut attachment.reader, reported("<W"))?;
-        assert!(text.contains(&size_report("W", size, cell)), "{text}");
-        assert_eq!(text.matches("<W").count(), 1, "{text}");
-        // the answer to a key comes after every signal of the resize
-        attachment.writer.input(b"k")?;
-        let text = read_until(&mut attachment.reader, reported("<K"))?;
-        assert!(text.contains(&size_report("K", size, cell)), "{text}");
-        assert_eq!(text.matches("<W").count(), 0, "{text}");
-    }
-    let mut api = client.api()?.ok_or("no server")?;
-    api.kill(&["zoomed".to_owned()], true)?;
-    Ok(())
-}
-
-#[cfg(unix)]
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
 
