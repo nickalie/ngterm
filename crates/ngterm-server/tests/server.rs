@@ -862,6 +862,75 @@ fn a_deferred_reply_may_defer_again_and_then_stream() -> TestResult {
     Ok(())
 }
 
+/// What `on_undelivered` did for a reply: `Ok` when its step ran, `Err` when the server let go of it.
+fn undelivered(response: Response, client_reads: bool) -> TestResult<Result<(), mpsc::RecvTimeoutError>> {
+    let (ran, runs) = mpsc::channel();
+    let fixture = start(Some(ran), move |ran: &mut Option<mpsc::Sender<()>>, _: Request| {
+        let ran = ran.take();
+        Reply::from(response.clone()).on_undelivered(move || {
+            if let Some(ran) = ran {
+                let _ = ran.send(());
+            }
+        })
+    })?;
+    let mut client = connect(&fixture.socket)?;
+    client.write_all(VERSION)?;
+    client.write_all(b"\n")?;
+    if client_reads {
+        assert!(read_response(&client)?.ok_or("no reply")?.ok);
+    } else {
+        // the answer comes, and its rest does not fit
+        client.read_exact(&mut [0])?;
+        drop(client);
+    }
+    Ok(runs.recv_timeout(CLIENT_TIMEOUT))
+}
+
+#[test]
+fn a_reply_that_its_client_did_not_get_in_full_is_undelivered() -> TestResult {
+    let big = Response::with_result(json!("x".repeat(BIG_RESPONSE_BYTES)));
+    assert_eq!(undelivered(big.clone(), false)?, Ok(()));
+    let released = Err(mpsc::RecvTimeoutError::Disconnected);
+    assert_eq!(undelivered(big, true)?, released);
+    assert_eq!(undelivered(Response::success(), true)?, released);
+    Ok(())
+}
+
+/// `tree` waits, and `version` answers if the client of the `tree` is gone.
+#[test]
+fn a_deferred_reply_knows_when_its_client_is_gone() -> TestResult {
+    for deferred_twice in [false, true] {
+        let fixture = start(None, move |waiting: &mut Option<ReplySender>, request: Request| {
+            if request.cmd == ngterm_proto::Command::Tree {
+                let (reply, sender) = Reply::deferred();
+                *waiting = Some(if deferred_twice {
+                    let (inner, second) = Reply::deferred();
+                    sender.send(inner);
+                    second
+                } else {
+                    sender
+                });
+                return reply;
+            }
+            Response::with_result(json!(waiting.as_ref().map(ReplySender::is_gone))).into()
+        })?;
+        let until = |expected: Response| -> TestResult {
+            let deadline = Instant::now() + CLIENT_TIMEOUT;
+            while answer(&fixture.socket, VERSION)? != expected {
+                assert!(Instant::now() < deadline, "never {expected:?}");
+                thread::sleep(Duration::from_millis(5));
+            }
+            Ok(())
+        };
+        let mut client = connect(&fixture.socket)?;
+        client.write_all(b"{\"cmd\":\"tree\"}\n")?;
+        until(Response::with_result(json!(false)))?;
+        drop(client);
+        until(Response::with_result(json!(true)))?;
+    }
+    Ok(())
+}
+
 /// The app's state over the core, as a frontend holds it: a request that waits on the network answers later, its next
 /// step a delayed main-loop task (`ngterm-gpui`'s and `ngterm-headless`'s `AppState::handle_request`).
 struct App {

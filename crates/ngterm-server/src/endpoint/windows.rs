@@ -14,6 +14,7 @@ use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::path::Path;
+use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -31,7 +32,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES,
+    PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PeekNamedPipe,
 };
 use windows_sys::Win32::System::Threading::CreateEventW;
 use windows_sys::core::BOOL;
@@ -450,6 +451,13 @@ fn client(pipe: DuplexPipeStream<Bytes>) -> io::Result<Connection> {
 
 /// Nothing: a pipe ends with its last handle.
 pub(super) fn remove(_socket: &Path) {}
+
+/// A look into the pipe fails after the client's last handle closed and its bytes were read.
+pub(super) fn peer_gone(connection: &Connection) -> bool {
+    // SAFETY: the handle is the open pipe end `connection` owns, borrowed for the call; each output is left out.
+    let open = unsafe { PeekNamedPipe(connection.handle(), null_mut(), 0, null_mut(), null_mut(), null_mut()) };
+    open == 0 && is_peer_gone(&io::Error::last_os_error())
+}
 
 /// Two connected ends of a pipe of their own, under a name no one else uses.
 pub(super) fn pair() -> io::Result<(Connection, Connection)> {
