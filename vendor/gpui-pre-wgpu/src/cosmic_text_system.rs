@@ -20,6 +20,7 @@ use swash::{
     scale::{Render, ScaleContext, Source, StrikeWith},
     zeno::{Format, Vector},
 };
+use unicode_properties::{UnicodeEmoji as _, emoji::EmojiStatus};
 use unicode_segmentation::UnicodeSegmentation;
 
 pub struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
@@ -58,7 +59,7 @@ struct CosmicTextSystemState {
     /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
     /// for every font face in a family.
     font_ids_by_family_cache: HashMap<FontKey, SmallVec<[FontId; 4]>>,
-    /// The font of each cluster that asks for a presentation, by the primary font of its run.
+    /// The font of each cluster with a presentation, by the primary font of its run.
     presentation_fonts: HashMap<(FontId, String), Option<FontId>>,
     system_font_fallback: String,
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
@@ -649,16 +650,23 @@ impl CosmicTextSystemState {
             .chain(fallbacks)
             .chain(PlatformFallback.common_fallback().iter().copied())
             .collect_vec();
-        let wants_emoji = presentation == Presentation::Emoji;
+        let configured = 1 + properties.fallback_chain.len();
+        let wants_emoji = presentation != Presentation::Text;
         db.faces()
-            .filter(|face| check_is_known_emoji_font(&face.post_script_name) == wants_emoji)
-            .sorted_by_key(|face| {
+            .filter_map(|face| {
                 let rank = families
                     .iter()
                     .position(|family| face.families.iter().any(|(name, _)| name == family))
                     .unwrap_or(families.len());
+                let any_presentation = presentation == Presentation::EmojiByDefault
+                    && rank < configured
+                    && !is_embedded(face);
+                let is_emoji = check_is_known_emoji_font(&face.post_script_name);
+                (is_emoji == wants_emoji || any_presentation).then_some((rank, face))
+            })
+            .sorted_by_key(|(rank, face)| {
                 (
-                    rank,
+                    *rank,
                     face.style != properties.style,
                     face.weight.0.abs_diff(properties.weight.0),
                     face.stretch
@@ -666,6 +674,7 @@ impl CosmicTextSystemState {
                         .abs_diff(properties.stretch.to_number()),
                 )
             })
+            .map(|(_, face)| face)
             .find(|face| {
                 face_has(db, face.id, |font| {
                     (wants_emoji || !has_color_table(font)) && covers_cluster(font, cluster)
@@ -822,13 +831,23 @@ impl CosmicTextSystemState {
                 };
                 attrs_list.add_span(span.start..span.end, attrs);
             }
-            for (range, presentation) in presentation_clusters(text, offs..run_end) {
-                let cluster = &text[range.clone()];
-                let Some(font_id) =
-                    self.presentation_font(cluster, presentation, run.font_id, &properties)
-                else {
-                    continue;
-                };
+            let clusters = presentation_clusters(text, offs..run_end)
+                .into_iter()
+                .filter_map(|(range, presentation)| {
+                    let cluster = &text[range.clone()];
+                    let font_id =
+                        self.presentation_font(cluster, presentation, run.font_id, &properties)?;
+                    Some((range, font_id))
+                })
+                .coalesce(|(left, left_font), (right, right_font)| {
+                    if left.end == right.start && left_font == right_font {
+                        std::result::Result::Ok((left.start..right.end, left_font))
+                    } else {
+                        Err(((left, left_font), (right, right_font)))
+                    }
+                })
+                .collect_vec();
+            for (range, font_id) in clusters {
                 // cosmic-text finds the face again by its family, weight and style, so these are the face's own
                 if let Some(face) = self.font_match_properties(font_id) {
                     let attrs = face
@@ -1134,21 +1153,45 @@ fn find_best_match(
     Ok(best_index)
 }
 
-/// What a cluster asks its font for, by the character directly after its base (Ghostty's `src/font/shaper/run.zig`).
+/// What a cluster asks its font for, by the character directly after its base (Ghostty's `src/font/shaper/run.zig`),
+/// else by its base (`getIndex` in `src/font/CodepointResolver.zig`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Presentation {
     Text,
     Emoji,
+    /// The color font, unless a font that the user configured has the cluster (`Entry.hasCodepoint` in
+    /// `src/font/Collection.zig`).
+    EmojiByDefault,
 }
 
 impl Presentation {
     fn of_cluster(cluster: &str) -> Option<Self> {
-        match cluster.chars().nth(1)? {
-            '\u{FE0E}' => Some(Self::Text),
-            '\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' => Some(Self::Emoji),
-            _ => None,
+        let mut chars = cluster.chars();
+        let base = chars.next()?;
+        match chars.next() {
+            Some('\u{FE0E}') => Some(Self::Text),
+            Some('\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}') => Some(Self::Emoji),
+            _ => is_emoji_by_default(base).then_some(Self::EmojiByDefault),
         }
     }
+}
+
+/// The Unicode property `Emoji_Presentation`. The search in its table is slow for a screen of text, and all of its
+/// characters are in these ranges.
+fn is_emoji_by_default(ch: char) -> bool {
+    matches!(ch, '\u{231A}'..='\u{23F3}' | '\u{25FD}'..='\u{2B55}' | '\u{1F004}'..)
+        && matches!(
+            ch.emoji_status(),
+            EmojiStatus::EmojiPresentation
+                | EmojiStatus::EmojiPresentationAndModifierBase
+                | EmojiStatus::EmojiPresentationAndEmojiComponent
+                | EmojiStatus::EmojiPresentationAndModifierAndEmojiComponent
+        )
+}
+
+/// A font that the app adds itself (`add_fonts`), and not the user.
+fn is_embedded(face: &cosmic_text::fontdb::FaceInfo) -> bool {
+    matches!(face.source, cosmic_text::fontdb::Source::Binary(_))
 }
 
 /// Without its face in the database, no search of cosmic-text can give a cluster to a font that leaves the cell blank.

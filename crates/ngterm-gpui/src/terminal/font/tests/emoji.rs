@@ -1,6 +1,7 @@
 //! The font of a cluster that asks for an emoji or a text presentation, as Ghostty's `src/font/shaper/run.zig` chooses it
-//! (its tests `shape emoji modifier implies emoji presentation` and `shape emoji modifier without a color font`), in
-//! GPUI's Linux text system (GPUI patch 0003). `tests/fonts/make.py` writes the fonts.
+//! (its tests `shape emoji modifier implies emoji presentation` and `shape emoji modifier without a color font`), and of
+//! one that is an emoji by default (`src/font/CodepointResolver.zig`), in GPUI's Linux text system (GPUI patch 0003).
+//! `tests/fonts/make.py` writes the fonts.
 
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use gpui_wgpu::CosmicTextSystem;
 
 use super::super::super::element::{PlacedGlyph, shape_row, tests::run_of};
 use super::super::super::row_cache::RowLayout;
-use super::super::{DEFAULT_FAMILY, Fonts};
+use super::super::{DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY};
 use super::{app_with, embedded_only};
 
 const TEXT: &[u8] = include_bytes!("../../../../tests/fonts/text.ttf");
@@ -242,32 +243,104 @@ fn a_cluster_is_painted_in_the_colors_of_the_color_font() {
     }
 }
 
-/// The search for system fonts reads the environment, so a child process does it.
+/// Runs `check` in a child process that has `faces` as the fonts of its system: the search for them reads the
+/// environment.
 #[cfg(target_os = "linux")]
-#[test]
-fn an_installed_color_font_that_gpui_cannot_draw_is_not_a_font_of_the_system() {
+fn with_installed(faces: &[&[u8]], test: &str, check: impl FnOnce()) {
     const CHILD: &str = "GPUI_EMOJI_FONT_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        let names = CosmicTextSystem::new(DEFAULT_FAMILY).all_font_names();
-        assert_eq!(names, [OTHER_TEXT_FAMILY]);
+        check();
         return;
     }
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("color.ttf"), COLOR_V1).unwrap();
-    std::fs::write(dir.path().join("text.ttf"), OTHER_TEXT).unwrap();
+    for (ix, face) in faces.iter().enumerate() {
+        std::fs::write(dir.path().join(format!("{ix}.ttf")), face).unwrap();
+    }
     let config = dir.path().join("fonts.conf");
     let fonts = format!("<fontconfig><dir>{}</dir></fontconfig>", dir.path().display());
     std::fs::write(&config, fonts).unwrap();
-    let test =
-        "terminal::font::tests::emoji::an_installed_color_font_that_gpui_cannot_draw_is_not_a_font_of_the_system";
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test])
+        .args(["--exact", &format!("terminal::font::tests::emoji::{test}")])
         .env(CHILD, "1")
         .env("FONTCONFIG_FILE", &config)
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_installed_color_font_that_gpui_cannot_draw_is_not_a_font_of_the_system() {
+    let test = "an_installed_color_font_that_gpui_cannot_draw_is_not_a_font_of_the_system";
+    with_installed(&[COLOR_V1, OTHER_TEXT], test, || {
+        let names = CosmicTextSystem::new(DEFAULT_FAMILY).all_font_names();
+        assert_eq!(names, [OTHER_TEXT_FAMILY]);
+    });
+}
+
+#[test]
+fn an_emoji_by_default_takes_the_color_font_before_a_text_font_that_nobody_configured() {
+    let mut cx = app(&[TEXT, COLOR]);
+    for font in [font(DEFAULT_FAMILY), with_fallback(SYMBOLS_FAMILY)] {
+        for font in styles(&font) {
+            // the text font has the first one, the embedded fonts the second one
+            for emoji in ["\u{1F600}", "\u{26A1}"] {
+                let drawn = shape(&mut cx, &font, emoji);
+                assert!(
+                    drawn_in_color(&drawn),
+                    "{font:?}, {}: {drawn:?}",
+                    emoji.escape_unicode()
+                );
+            }
+            for text in ["1", "\u{26A1}\u{FE0E}", "\u{1F600}\u{FE0E}"] {
+                let drawn = shape(&mut cx, &font, text);
+                assert!(drawn_as_text(&drawn), "{font:?}, {}: {drawn:?}", text.escape_unicode());
+            }
+        }
+    }
+}
+
+#[test]
+fn an_emoji_by_default_that_no_color_font_has_keeps_its_text_font() {
+    for (faces, emoji) in [
+        (&[TEXT, COLOR][..], "\u{2705}"),
+        (&[TEXT], "\u{1F600}"),
+        (&[TEXT], "\u{26A1}"),
+        (&[TEXT, COLOR_V1], "\u{1F600}"),
+    ] {
+        let mut cx = app(faces);
+        for (case, font) in text_font_first(TEXT_FAMILY) {
+            let drawn = shape(&mut cx, &font, emoji);
+            assert!(drawn_as_text(&drawn), "{case}, {}: {drawn:?}", emoji.escape_unicode());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_text_font_that_the_user_configured_draws_an_emoji_by_default() {
+    let test = "a_text_font_that_the_user_configured_draws_an_emoji_by_default";
+    with_installed(&[OTHER_TEXT, BOLD_TEXT, COLOR], test, || {
+        let mut cx = app_with(Arc::new(CosmicTextSystem::new(DEFAULT_FAMILY)));
+        for font in [with_fallback(OTHER_TEXT_FAMILY), font(OTHER_TEXT_FAMILY)] {
+            let heart = shape(&mut cx, &font, "\u{2764}\u{FE0E}");
+            for font in styles(&font) {
+                let drawn = shape(&mut cx, &font, "\u{1F600}");
+                assert!(drawn_as_text(&drawn), "{font:?}: {drawn:?}");
+                assert_eq!(drawn[0].font, heart[0].font, "{font:?}: the configured font");
+                // the configured font has the first character only
+                let sequence = shape(&mut cx, &font, "\u{1F600}\u{200D}\u{26A1}");
+                assert_eq!(
+                    sequence.first().map(|glyph| glyph.color),
+                    Some(true),
+                    "{font:?}: {sequence:?}"
+                );
+            }
+        }
+        let drawn = shape(&mut cx, &font(DEFAULT_FAMILY), "\u{1F600}");
+        assert!(drawn_in_color(&drawn), "nobody configured the text font: {drawn:?}");
+    });
 }
 
 #[test]

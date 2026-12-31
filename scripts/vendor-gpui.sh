@@ -16,7 +16,7 @@
 #                  damaged rectangles) and the Vulkan device opened with VK_EXT_image_drm_format_modifier and
 #                  VK_EXT_queue_family_foreign, which wgpu does not enable itself (0001); the cosmic-text system's
 #                  strikeout metrics read from the face's OS/2 table (0002); the color font for a cluster with an emoji
-#                  selector or a skin tone, a text font for one with the text selector (0003)
+#                  selector or a skin tone and for an emoji by default, a text font for one with the text selector (0003)
 #   gpui-pre-linux the native key behind each key event GPUI dispatches on Wayland and X11 (its XKB keycode, layout
 #                  character and modifiers), which GPUI's `Keystroke` drops, for the terminal's physical-key bindings
 #                  and the Kitty keyboard protocol, and a text/html clipboard offer beside or instead of the text
