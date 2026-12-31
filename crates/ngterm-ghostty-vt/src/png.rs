@@ -1,5 +1,5 @@
 //! The PNG decoder libghostty-vt calls for Kitty graphics PNG transmissions (`f=100`), on the `png` crate. It is here,
-//! under every terminal of ngterm, so a session's server and its viewers place the same pictures.
+//! under every terminal of ngterm, so a session's server decodes the pictures that its viewers decode.
 
 use std::io::Cursor;
 
@@ -20,7 +20,7 @@ pub(crate) fn decode(data: &[u8], output: &mut PngOutput) -> bool {
     if png.width.max(png.height) > MAX_SIDE {
         return output.oversized(png.width, png.height);
     }
-    output.start(png.width, png.height) && png.read(|rgba| output.push(rgba)).is_some()
+    output.start(png.width, png.height) && png.read(output).is_some()
 }
 
 /// A PNG whose header is read. Its pixels come row by row, so the work is what the data holds and not what its header
@@ -45,25 +45,19 @@ impl<'a> Png<'a> {
         fits.then_some(Self { reader, width, height })
     }
 
-    /// Gives `push` the pixels, top to bottom, until it takes no more; `None` unless it took them all.
-    fn read(mut self, mut push: impl FnMut(&[u8]) -> bool) -> Option<()> {
+    /// Writes the pixels into the image that `output` started, until it takes no more; `None` unless it took them all.
+    fn read(mut self, output: &mut PngOutput) -> Option<()> {
         let channels = self.reader.output_color_type().0.samples();
+        let stride = usize::try_from(self.width).ok()?.checked_mul(4)?;
         let mut rgba = Vec::new();
-        let mut push = |row: &[u8]| push(as_rgba(row, channels, &mut rgba));
-        // zeroed by the system page by page, as rows come
-        let mut row = vec![0; self.reader.output_line_size(self.width)?];
-        if !self.reader.info().interlaced {
-            while self.reader.read_row(&mut row).ok()?.is_some() {
-                push(&row).then_some(())?;
+        while let Some(row) = self.reader.next_interlaced_row().ok()? {
+            let pixels = as_rgba(row.data(), channels, &mut rgba);
+            match row.interlace() {
+                InterlaceInfo::Null(_) => output.push(pixels).then_some(())?,
+                InterlaceInfo::Adam7(pass) => png::expand_interlaced_row(output.whole()?, stride, pixels, pass, 32),
             }
-            return Some(());
         }
-        let bits = u8::try_from(channels * 8).ok()?;
-        let mut whole = vec![0; self.reader.output_buffer_size()?];
-        while let Some(InterlaceInfo::Adam7(pass)) = self.reader.read_row(&mut row).ok()? {
-            png::expand_interlaced_row(&mut whole, row.len(), &row, &pass, bits);
-        }
-        whole.chunks_exact(row.len()).all(push).then_some(())
+        Some(())
     }
 }
 
@@ -91,12 +85,11 @@ mod tests {
 
     fn decode(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         let png = Png::open(data)?;
-        let (width, height, mut pixels) = (png.width, png.height, Vec::new());
-        png.read(|rgba| {
-            pixels.extend_from_slice(rgba);
-            true
-        })?;
-        Some((width, height, pixels))
+        let (width, height) = (png.width, png.height);
+        let mut output = PngOutput::new(std::ptr::null());
+        assert!(output.start(width, height));
+        png.read(&mut output)?;
+        Some((width, height, output.whole()?.to_vec()))
     }
 
     fn encode(color: ColorType, width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
@@ -143,13 +136,11 @@ mod tests {
 
     #[test]
     fn no_row_comes_after_one_that_does_not_fit() {
-        let mut rows = 0;
-        let png = encode(ColorType::Rgba, 1, 2, &[1; 8]);
-        let read = Png::open(&png).unwrap().read(|_| {
-            rows += 1;
-            false
-        });
-        assert_eq!((read, rows), (None, 1));
+        let png = encode(ColorType::Rgba, 1, 3, &[1; 12]);
+        let mut output = PngOutput::new(std::ptr::null());
+        assert!(output.start(1, 1));
+        assert!(Png::open(&png).unwrap().read(&mut output).is_none());
+        assert_eq!(output.whole().unwrap(), [1; 4]);
     }
 
     #[test]

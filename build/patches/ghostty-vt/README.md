@@ -216,9 +216,9 @@ Reviewed against the pin and against what ngterm uses (herdr's `vendor/libghostt
   ngterm's `clear_screen` follows Ghostty's `Termio.clearScreen` and is written in Rust as VT sequences at a ground
   point (`ngterm-term` `actions.rs`).
 - **0007 experimental encoded PNG and immutable source retention**: a default-off experiment for forwarding Kitty PNG
-  uploads through a multiplexer without decoding. ngterm decodes and draws images itself (the frontend's PNG decoder
-  through `sys.h`), and the session server's VT runs with image media off (plan Task 16), so nothing would retain or
-  forward the encoded bytes.
+  uploads through a multiplexer without decoding. Each terminal of ngterm, also that of the session server, decodes a
+  PNG itself (the default decoder of `ngterm-ghostty-vt`, through `sys.h`) and keeps only the pixels, so nothing would
+  retain or forward the encoded bytes.
 
 ## 0006 explicit libc description for Wuffs translation
 

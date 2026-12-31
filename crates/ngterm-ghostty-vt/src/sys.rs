@@ -16,7 +16,7 @@ use crate::{ffi, raw_slice};
 
 /// Where a [`PngDecoder`] writes its image: a buffer in the memory of the terminal that asked, so an image too large
 /// for that terminal ([`Terminal::bounded`](crate::Terminal::bounded)) fails before it is decoded. The buffer is
-/// written only as pixels come, so a size that a program only claims costs nothing.
+/// written only once pixels come, so a size that a program only claims costs nothing.
 #[derive(Debug)]
 pub struct PngOutput {
     allocator: *const ffi::GhosttyAllocator,
@@ -26,7 +26,7 @@ pub struct PngOutput {
 }
 
 impl PngOutput {
-    fn new(allocator: *const ffi::GhosttyAllocator) -> Self {
+    pub(crate) fn new(allocator: *const ffi::GhosttyAllocator) -> Self {
         Self {
             allocator,
             image: None,
@@ -38,7 +38,7 @@ impl PngOutput {
     /// call starts over.
     pub fn start(&mut self, width: u32, height: u32) -> bool {
         self.discard();
-        // checked: a panic here would abort the process
+        // checked: a size that wraps would get a buffer that is too small for its image
         let Some(len) = u64::from(width)
             .checked_mul(u64::from(height))
             .and_then(|pixels| pixels.checked_mul(4))
@@ -88,6 +88,19 @@ impl PngOutput {
         unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), end, pixels.len()) };
         self.written += pixels.len();
         true
+    }
+
+    /// The whole image started, for pixels that come out of order; what was not pushed yet is zero, and is then taken
+    /// as given.
+    pub fn whole(&mut self) -> Option<&mut [u8]> {
+        let image = self.image.as_ref()?;
+        // SAFETY: at most `data_len` bytes are written, so this stays in the buffer.
+        let rest = unsafe { image.data.add(self.written) };
+        // SAFETY: the buffer has this many bytes from there.
+        unsafe { std::ptr::write_bytes(rest, 0, image.data_len - self.written) };
+        self.written = image.data_len;
+        // SAFETY: the buffer is not null, all of it is written, and it is borrowed as long as `self` is.
+        Some(unsafe { std::slice::from_raw_parts_mut(image.data, image.data_len) })
     }
 
     /// The image, for the caller to free; `None` when pixels of it are missing.
