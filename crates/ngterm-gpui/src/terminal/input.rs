@@ -488,40 +488,12 @@ impl KeyStroke {
         }
     }
 
-    /// The release of `held`, a key that the program holds down. It has only what the encoder reads.
-    #[must_use]
-    pub fn release_of(held: &ngterm_term::HeldKey) -> Self {
-        let input = held.input();
-        Self {
-            action: input.action,
-            key: input.key,
-            mods: input.mods,
-            consumed: input.consumed,
-            composing: input.composing,
-            text: input.text.to_owned(),
-            unshifted: input.unshifted,
-            command: None,
-            sides: input.sides,
-            without_option: None,
-            keycode: 0,
-            ascii_layout: true,
-            identity: input.identity.unwrap_or_default(),
-            option_as_alt: input.macos_option_as_alt,
-            posted_text: false,
-            win32: input.win32,
-        }
-        .released()
-    }
-
     /// The release of this key.
     #[must_use]
     pub fn released(mut self) -> Self {
+        self.win32 = self.input().released().win32;
         self.action = KeyAction::Release;
         self.composing = false;
-        if let Some(key) = self.win32.as_mut().filter(|_| self.mods.contains(Mods::ALT)) {
-            // Windows gives the release of a key no character while Alt is held
-            key.character = Some(0);
-        }
         self
     }
 

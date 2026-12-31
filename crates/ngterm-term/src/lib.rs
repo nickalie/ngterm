@@ -100,8 +100,7 @@ pub use effects::{
 pub use exit::{ABNORMAL_EXIT_RUNTIME, ExitPolicy};
 pub use gesture::{Autoscroll, CLICK_REPEAT_INTERVAL, Gesture, GestureEvent};
 pub use input::{
-    HeldKey, KeyInput, KeyPosition, ModSides, MouseAction, MouseButton, MouseInput, Padding, Paste, PasteSource,
-    Scroll, Typing,
+    KeyInput, KeyPosition, ModSides, MouseAction, MouseButton, MouseInput, Padding, Paste, PasteSource, Scroll, Typing,
 };
 pub use kitty::{
     KittyFormat, KittyImage, KittyImageKey, KittyLayer, KittyPlacement, KittyView, PlacementRect, SourceRect,
