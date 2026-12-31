@@ -4,11 +4,13 @@ program has the keyboard, and the chord inside the app. The panel hides when it 
 
 import re
 import sys
+import time
 
 import pytest
 from agterm_conformance.match import assert_ok
 from agterm_conformance.other_app import OtherApp
 from agterm_conformance.wait import wait_until
+from agterm_conformance.x11_keyboard import held_down
 
 
 @pytest.fixture(autouse=True)
@@ -176,5 +178,21 @@ def test_the_chord_in_the_quick_terminal_hides_it(ctl, ui):
         ui.press_in_front("ctrl+`")
         _shown(ctl, False)
         ui.absent("quick-terminal")
+    finally:
+        ctl.request("quick", mode="hide")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the keys of the instance's own X display")
+@pytest.mark.covers("ui:quick-terminal", "field:tree.quickVisible")
+def test_a_held_chord_shows_the_quick_terminal_and_leaves_it_shown(ctl, ui):
+    try:
+        with ui.holding("ctrl"), held_down(ui, "grave"):
+            _take_panel(ctl, ui)
+            # the keyboard repeats into the panel after 660 ms, each 40 ms
+            end = time.monotonic() + 1.5
+            while time.monotonic() < end:
+                assert ctl.tree()["tree"]["quickVisible"] is True
+        ui.press_in_front("ctrl+`")
+        _shown(ctl, False)
     finally:
         ctl.request("quick", mode="hide")
