@@ -12,13 +12,17 @@
 //! at `LIBGHOSTTY_VT_REV`, <https://github.com/ghostty-org/ghostty>, MIT, Copyright Mitchell Hashimoto and contributors).
 //! The library resolves placeholders and relative chains; this module copies its geometry without recomputing it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use ngterm_ghostty_vt as vt;
 
 mod animation;
 pub(crate) use animation::Animation;
+
+/// The most placements a pane with [`crate::ImageMemory::Bounded`] keeps: past it all its images go. More than a
+/// screen of one-cell icons, and few enough to walk at each frame.
+pub(crate) const MAX_PLACEMENTS: usize = 16 * 1024;
 
 /// An image's pixel layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -108,6 +112,8 @@ pub struct KittyView {
     /// The images the previous frame's view had and this one has not: their textures can go. A view that skipped
     /// frames compares against what it drew instead.
     pub removed: Vec<KittyImageKey>,
+    /// The pixels of a cell, across and down, that the placements' pixels were resolved with; zero when unknown.
+    pub cell: (u32, u32),
 }
 
 impl KittyView {
@@ -119,6 +125,14 @@ impl KittyView {
     fn is_empty(&self) -> bool {
         self.images.is_empty() && self.placements.is_empty()
     }
+
+    /// Whether a view that drew `previous` draws the same for this one.
+    pub(crate) fn draws_as(&self, previous: &Self) -> bool {
+        self.placements == previous.placements
+            && self.images.len() == previous.images.len()
+            && self.images.iter().zip(&previous.images).all(|(a, b)| a.key == b.key)
+            && (self.cell == previous.cell || self.is_empty())
+    }
 }
 
 /// The pixels of the placed images, copied on the pane's IO thread after each batch that changed the storage (kept
@@ -128,6 +142,8 @@ impl KittyView {
 #[derive(Debug, Default)]
 pub(crate) struct Prefetch {
     generation: u64,
+    /// The placements the storage held at the last update.
+    pub(crate) placements: usize,
     images: HashMap<KittyImageKey, Arc<KittyImage>>,
 }
 
@@ -146,8 +162,10 @@ impl Prefetch {
             return;
         };
         self.generation = generation;
+        self.placements = 0;
         let mut kept = HashMap::new();
         for placement in placements {
+            self.placements += 1;
             let Some(image) = graphics.image(placement.image_id) else {
                 continue;
             };
@@ -184,7 +202,11 @@ pub(crate) fn capture(
         return Ok((!previous.is_empty()).then(|| removed_all(previous)));
     };
     let generation = graphics.generation();
-    if generation == previous.generation && placements_generation == previous.placements_generation {
+    let cell = graphics.cell_pixels();
+    if generation == previous.generation
+        && placements_generation == previous.placements_generation
+        && (cell == previous.cell || previous.is_empty())
+    {
         return Ok(None);
     }
     // Keep ngterm's texture policy: placed images remain cached while offscreen. The storage iterator is used only
@@ -194,6 +216,7 @@ pub(crate) fn capture(
     } else {
         stored_images(&graphics, previous, prefetched)?
     };
+    let keys: HashSet<KittyImageKey> = images.iter().map(|image| image.key).collect();
     let converted = if placements_generation == previous.placements_generation {
         previous.placements.clone()
     } else {
@@ -203,7 +226,7 @@ pub(crate) fn capture(
                 id: placement.image_id,
                 generation: placement.image_generation,
             };
-            if images.iter().any(|image| image.key == key) {
+            if keys.contains(&key) {
                 converted.push(convert(placement, key));
             }
         }
@@ -213,7 +236,7 @@ pub(crate) fn capture(
         .images
         .iter()
         .map(|image| image.key)
-        .filter(|key| images.iter().all(|image| image.key != *key))
+        .filter(|key| !keys.contains(key))
         .collect();
     Ok(Some(KittyView {
         generation,
@@ -221,6 +244,7 @@ pub(crate) fn capture(
         images,
         placements: converted,
         removed,
+        cell,
     }))
 }
 
@@ -229,6 +253,9 @@ fn stored_images(
     previous: &KittyView,
     prefetched: &Prefetch,
 ) -> Result<Vec<Arc<KittyImage>>, vt::Error> {
+    let held: HashMap<KittyImageKey, &Arc<KittyImage>> =
+        previous.images.iter().map(|image| (image.key, image)).collect();
+    let mut seen = HashSet::new();
     let mut images: Vec<Arc<KittyImage>> = Vec::new();
     for placement in graphics.placements()? {
         let Some(image) = graphics.image(placement.image_id) else {
@@ -238,11 +265,12 @@ fn stored_images(
             id: image.id,
             generation: image.generation,
         };
-        if images.iter().any(|image| image.key == key) {
+        if !seen.insert(key) {
             continue;
         }
-        let copied = previous
-            .image(key)
+        let copied = held
+            .get(&key)
+            .copied()
             .or_else(|| prefetched.get(key))
             .cloned()
             .or_else(|| copy(&image, key).map(Arc::new));

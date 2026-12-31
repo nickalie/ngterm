@@ -54,7 +54,7 @@ use crate::search::SearchSlot;
 use crate::session_io::{self, Live};
 use crate::stream::REPLY_CAP;
 use crate::stream::{Gate, Outbound, Stream, StreamFeed, StreamOut};
-use crate::{PaneError, ScrollbackLimits};
+use crate::{KittyImage, KittyImageKey, PaneError, ScrollbackLimits};
 
 /// The most bytes fed to `vt_write` under one hold of the VT lock.
 const VT_SLICE: usize = 64 * 1024;
@@ -78,6 +78,17 @@ pub struct GridSize {
 /// calls [`Pane::frame`] or [`Pane::take_events`].
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// How a pane's terminal takes memory for Kitty images.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ImageMemory {
+    /// As Ghostty does: the storage limit counts the pixels stored.
+    #[default]
+    Library,
+    /// For a device with little memory: also what the terminal decodes before it reads the storage limit is bounded,
+    /// and so are the records of a flood of small images, which ends with all of the pane's images gone.
+    Bounded,
+}
+
 /// How a pane starts.
 #[derive(Clone)]
 pub struct PaneConfig {
@@ -92,6 +103,8 @@ pub struct PaneConfig {
     pub write_limit: usize,
     /// The Kitty image storage per screen in bytes; zero turns the Kitty graphics protocol off.
     pub kitty_image_limit: u64,
+    /// What images may take besides `kitty_image_limit`.
+    pub kitty_image_memory: ImageMemory,
     /// What the end of the program leaves on screen.
     pub exit: ExitPolicy,
     /// Where the program's exit status is written when it ends by itself, before its exit is reported: an overlay
@@ -158,6 +171,7 @@ impl PaneConfig {
             cursor: CursorDefaults::default(),
             write_limit: DEFAULT_WRITE_LIMIT,
             kitty_image_limit: DEFAULT_KITTY_IMAGE_LIMIT,
+            kitty_image_memory: ImageMemory::default(),
             exit: ExitPolicy::default(),
             status_file: None,
             grapheme_clusters: true,
@@ -180,6 +194,7 @@ impl std::fmt::Debug for PaneConfig {
             .field("cursor", &self.cursor)
             .field("write_limit", &self.write_limit)
             .field("kitty_image_limit", &self.kitty_image_limit)
+            .field("kitty_image_memory", &self.kitty_image_memory)
             .field("exit", &self.exit)
             .field("status_file", &self.status_file)
             .field("grapheme_clusters", &self.grapheme_clusters)
@@ -932,6 +947,13 @@ impl Pane {
         frame(&self.shared)
     }
 
+    /// The image `key` of the frame that [`Self::frame`] returned last, with no new capture; `None` when that frame
+    /// does not have it.
+    #[must_use]
+    pub fn kitty_image(&self, key: KittyImageKey) -> Option<Arc<KittyImage>> {
+        lock(&self.shared.published).kitty.image(key).cloned()
+    }
+
     /// Makes the next [`Self::frame`] find a lock busy, as when the IO thread holds one for a moment: it returns the
     /// previous frame marked stale, and nothing wakes the frontend for it.
     #[cfg(any(test, feature = "test-support"))]
@@ -1086,10 +1108,7 @@ fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>)
     let size = config.size;
     // the process-global hooks go in before the first terminal seals them
     crate::init();
-    let mut terminal = vt::Terminal::new(size.cols, size.rows).map_err(PaneError::terminal)?;
-    terminal
-        .resize(size.cols, size.rows, size.cell_width, size.cell_height)
-        .map_err(PaneError::terminal)?;
+    let mut terminal = sized_terminal(config).map_err(PaneError::terminal)?;
     terminal
         .set_scrollback_limits(config.scrollback.engine())
         .map_err(PaneError::terminal)?;
@@ -1172,6 +1191,50 @@ fn kitty_graphics(terminal: &mut vt::Terminal, limit: u64) -> Result<(), vt::Err
     terminal.set_kitty_image_storage_limit(limit)?;
     let temp = std::env::temp_dir();
     terminal.set_kitty_image_media(true, temp.to_str(), true)
+}
+
+fn sized_terminal(config: &PaneConfig) -> Result<vt::Terminal, vt::Error> {
+    let size = config.size;
+    let mut terminal = match image_block_limit(config) {
+        Some(largest) => vt::Terminal::bounded(size.cols, size.rows, largest),
+        None => vt::Terminal::new(size.cols, size.rows),
+    }?;
+    terminal.resize(size.cols, size.rows, size.cell_width, size.cell_height)?;
+    Ok(terminal)
+}
+
+/// The largest block a terminal with [`ImageMemory::Bounded`] may take. An image of the whole limit arrives in a
+/// buffer that grows by halves, so the bound is half as much again.
+fn image_block_limit(config: &PaneConfig) -> Option<usize> {
+    const ROOM: u64 = 1024 * 1024;
+    let limit = config.kitty_image_limit;
+    (config.kitty_image_memory == ImageMemory::Bounded && limit > 0)
+        .then(|| usize::try_from(limit.saturating_add(limit / 2).saturating_add(ROOM)).unwrap_or(usize::MAX))
+}
+
+impl Vt {
+    /// Drops every image when a flood of them takes more than the storage limit accounts for: three times the limit
+    /// holds the pixels of both screens and of an image on its way, so what passes it is the records of very many
+    /// images, which the library does not count.
+    fn bound_images(&mut self) -> Result<(), vt::Error> {
+        let Some(allocated) = self.terminal.allocated() else {
+            return Ok(());
+        };
+        let limit = self.terminal.kitty_image_storage_limit();
+        let most = usize::try_from(limit.saturating_mul(3)).unwrap_or(usize::MAX);
+        if limit == 0 || (allocated <= most && self.kitty.placements <= crate::kitty::MAX_PLACEMENTS) {
+            return Ok(());
+        }
+        tracing::warn!(
+            allocated,
+            placements = self.kitty.placements,
+            "too many images: all of them go"
+        );
+        self.terminal.set_kitty_image_storage_limit(0)?;
+        self.terminal.set_kitty_image_storage_limit(limit)?;
+        self.kitty.update(self.terminal.kitty_graphics());
+        Ok(())
+    }
 }
 
 fn spawn_thread(name: &str, body: impl FnOnce() + Send + 'static) -> Result<JoinHandle<()>, PaneError> {
@@ -1816,6 +1879,9 @@ impl Worker {
             // can still copy pixels on the paint thread under the VT lock.
             let held = &mut *vt;
             held.kitty.update(held.terminal.kitty_graphics());
+            if let Err(err) = held.bound_images() {
+                tracing::warn!(%err, "the images of a flood stay");
+            }
             let colors = vt.terminal.colors();
             if colors != vt.colors {
                 vt.colors = colors.clone();

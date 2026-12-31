@@ -433,6 +433,9 @@ pub struct Frame {
     pub held: bool,
     /// The Kitty images and their placements on this screen.
     pub kitty: Arc<KittyView>,
+    /// The frame that last changed what a view draws of `kitty` (a view's last drawn sequence, as a row's); 0 for no
+    /// image yet.
+    pub kitty_changed: u64,
 }
 
 impl Frame {
@@ -613,6 +616,11 @@ impl Capture {
             .pending_kitty
             .take()
             .map_or_else(|| Arc::clone(&previous.kitty), Arc::new);
+        let kitty_changed = if kitty.draws_as(&previous.kitty) {
+            previous.kitty_changed
+        } else {
+            seq
+        };
         self.kitty = Arc::clone(&kitty);
         self.state.clean();
         self.fresh = false;
@@ -626,6 +634,7 @@ impl Capture {
             mouse_shape,
             held,
             kitty,
+            kitty_changed,
         }))
     }
 }
