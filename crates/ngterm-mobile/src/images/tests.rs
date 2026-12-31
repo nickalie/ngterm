@@ -4,6 +4,9 @@ use ngterm_term::{PlacementRect, SourceRect};
 
 use super::*;
 
+const CELL: (u32, u32) = (10, 20);
+const GRID: (usize, usize) = (8, 4);
+
 fn image(id: u32, format: KittyFormat, (width, height): (u32, u32), pixels: &[u8]) -> KittyImage {
     KittyImage {
         key: KittyImageKey { id, generation: 1 },
@@ -42,6 +45,7 @@ fn view(ids: std::ops::RangeInclusive<u32>, placements: Vec<KittyPlacement>) -> 
             .map(|id| Arc::new(image(id, KittyFormat::Gray, (1, 1), &[0])))
             .collect(),
         placements,
+        cell: CELL,
         ..KittyView::default()
     }
 }
@@ -49,7 +53,7 @@ fn view(ids: std::ops::RangeInclusive<u32>, placements: Vec<KittyPlacement>) -> 
 /// The ids listed, and the id and layer of each placement in the order drawn.
 fn drawn(view: &KittyView) -> (Vec<u32>, Vec<(u32, u8)>) {
     let mut out = Writer::default();
-    section(&mut out, view);
+    section(&mut out, view, GRID);
     let bytes = out.into_bytes();
     let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
     let images = u32_at(8) as usize;
@@ -95,6 +99,32 @@ fn a_flood_keeps_the_frame_small_and_the_top_placements() {
     let (ids, placements) = drawn(&view(1..=many, placements));
     assert_eq!((ids.len(), placements.len()), (MAX_IMAGES, MAX_PLACEMENTS));
     assert_eq!(placements.last(), Some(&(many, 2)));
+}
+
+#[test]
+fn placements_under_many_that_cover_the_grid_are_left_out() {
+    let covering = |id| {
+        let mut covering = placement(id, KittyLayer::BelowText, 0);
+        // from over the top left to past the bottom right: one grid each, whatever their size
+        (covering.rect.column, covering.rect.row, covering.y_offset) = (-3, -2, 5);
+        (covering.rect.pixel_width, covering.rect.pixel_height) = (u32::MAX, u32::MAX);
+        covering
+    };
+    let ids = |placements: Vec<KittyPlacement>| -> Vec<u32> {
+        let (_, placements) = drawn(&view(1..=20, placements));
+        placements.iter().map(|&(id, _)| id).collect()
+    };
+    assert_eq!(ids((1..=20).map(covering).collect()), (13..=20).collect::<Vec<_>>());
+
+    // off the grid, or next to nothing of it: no matter how large
+    let mut beside = covering(1);
+    beside.rect.column = 8;
+    let mut above = covering(2);
+    above.rect.pixel_height = 35;
+    let mut small = vec![beside, above];
+    small.extend((3..=9).map(covering));
+    small.push(placement(10, KittyLayer::AboveText, 0));
+    assert_eq!(ids(small), (1..=10).collect::<Vec<_>>());
 }
 
 #[test]

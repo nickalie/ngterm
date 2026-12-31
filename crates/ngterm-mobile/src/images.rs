@@ -19,6 +19,9 @@ pub const STORAGE_LIMIT: u64 = 64 * 1024 * 1024;
 
 /// The most placements in a frame: more than a phone has cells. Those on top stay.
 pub const MAX_PLACEMENTS: usize = 8 * 1024;
+/// The most that the placements of a frame cover together, in areas of the whole grid: each one costs its pixels to
+/// draw, also under the others. Those on top stay.
+pub const MAX_COVERED_GRIDS: u64 = 8;
 /// The most images a frame lists, those on the screen first.
 pub const MAX_IMAGES: usize = MAX_PLACEMENTS;
 /// The longest side of the pixels handed out: the smallest texture limit of the devices the apps run on.
@@ -48,8 +51,8 @@ pub(crate) fn show(config: &mut PaneConfig) {
     config.kitty_image_memory = ImageMemory::Bounded;
 }
 
-/// Writes the images and placements of `view`.
-pub(crate) fn section(out: &mut Writer, view: &KittyView) {
+/// Writes the images and placements of `view`, on a grid of `grid` columns and rows.
+pub(crate) fn section(out: &mut Writer, view: &KittyView, grid: (usize, usize)) {
     let stored: HashMap<KittyImageKey, &KittyImage> = view.images.iter().map(|image| (image.key, &**image)).collect();
     let mut drawn: Vec<&KittyPlacement> = view
         .placements
@@ -58,6 +61,13 @@ pub(crate) fn section(out: &mut Writer, view: &KittyView) {
         .collect();
     drawn.sort_by_key(|placement| (layer(placement.layer), placement.z, placement.image.id));
     let drawn = &drawn[drawn.len().saturating_sub(MAX_PLACEMENTS)..];
+    let mut room = area(view.cell, grid).saturating_mul(MAX_COVERED_GRIDS);
+    let over = drawn.iter().rposition(|placement| {
+        let left = room.checked_sub(covered(placement, view.cell, grid));
+        room = left.unwrap_or(0);
+        left.is_none()
+    });
+    let drawn = &drawn[over.map_or(0, |last| last + 1)..];
 
     let mut listed: Vec<&KittyImage> = Vec::new();
     let mut indexes: HashMap<KittyImageKey, u32> = HashMap::new();
@@ -116,6 +126,23 @@ fn shows(placement: &KittyPlacement) -> bool {
     .all(|&side| side > 0)
 }
 
+/// The pixels of a grid.
+fn area(cell: (u32, u32), (columns, rows): (usize, usize)) -> u64 {
+    (u64::from(cell.0) * columns as u64).saturating_mul(u64::from(cell.1) * rows as u64)
+}
+
+/// The pixels of the grid that a placement covers.
+fn covered(placement: &KittyPlacement, cell: (u32, u32), (columns, rows): (usize, usize)) -> u64 {
+    let along = |first: i32, offset: u32, size: u32, cell: u32, cells: usize| {
+        let start = i128::from(first) * i128::from(cell) + i128::from(offset);
+        let end = (start + i128::from(size)).min(i128::from(cell) * cells as i128);
+        u64::try_from(end - start.max(0)).unwrap_or(0)
+    };
+    let rect = placement.rect;
+    let across = along(rect.column, placement.x_offset, rect.pixel_width, cell.0, columns);
+    across.saturating_mul(along(rect.row, placement.y_offset, rect.pixel_height, cell.1, rows))
+}
+
 fn layer(layer: KittyLayer) -> u8 {
     match layer {
         KittyLayer::BelowBackground => 0,
@@ -131,7 +158,8 @@ fn count(value: usize) -> u32 {
 /// The size handed out for a `width` x `height` image: within [`MAX_SIDE`] and [`MAX_PIXELS`], its shape kept.
 fn fitted(width: u32, height: u32) -> (u32, u32) {
     let (wide, high) = (u64::from(width), u64::from(height));
-    // the smallest whole divisor that fits: each pixel handed out is then the average of a block of equal size
+    // the smallest whole divisor that fits: each pixel handed out is then the average of a block of nearly equal
+    // size, whose sides differ by one pixel at most
     let mut divisor = 1;
     while wide.div_ceil(divisor) > u64::from(MAX_SIDE)
         || high.div_ceil(divisor) > u64::from(MAX_SIDE)
