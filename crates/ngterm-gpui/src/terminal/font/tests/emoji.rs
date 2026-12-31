@@ -352,9 +352,10 @@ fn a_text_font_that_the_user_configured_draws_an_emoji_by_default() {
 #[test]
 fn only_the_families_of_the_config_count_as_configured() {
     const COLOR_FAMILY: &str = "Noto Color Emoji";
+    const OTHER_COLOR_FAMILY: &str = "Emoji Test Color";
     const EMOJI_TEXT_FAMILY: &str = "Noto Emoji";
     let test = "only_the_families_of_the_config_count_as_configured";
-    let installed = [JETBRAINS_MONO[0], SYMBOLS, EMOJI_TEXT, OTHER_TEXT, COLOR];
+    let installed = [JETBRAINS_MONO[0], SYMBOLS, EMOJI_TEXT, OTHER_TEXT, OTHER_COLOR, COLOR];
     with_installed(&installed, test, || {
         let mut cx = app_with(Arc::new(CosmicTextSystem::new(DEFAULT_FAMILY)));
         let names = cx.text_system().all_font_names();
@@ -371,6 +372,8 @@ fn only_the_families_of_the_config_count_as_configured() {
                 "\u{1F600}",
                 true,
             ),
+            // GPUI cannot paint this one in color
+            (&[DEFAULT_FAMILY, OTHER_COLOR_FAMILY], &[], "\u{1F600}", true),
             // the bold list does not have the font, and the regular one has it
             (
                 &[DEFAULT_FAMILY, OTHER_TEXT_FAMILY],
@@ -378,6 +381,7 @@ fn only_the_families_of_the_config_count_as_configured() {
                 "\u{1F600}",
                 false,
             ),
+            (&[DEFAULT_FAMILY], &[OTHER_TEXT_FAMILY], "\u{26A1}", false),
         ] {
             let list = |families: &[&str]| families.iter().map(|&name| name.to_owned()).collect();
             let config = ngterm_core::ghostty_config::Font {
