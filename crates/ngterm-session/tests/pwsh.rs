@@ -890,3 +890,314 @@ fn foreground_helper() {
     }
     fs::write(record.with_extension("done"), "").unwrap();
 }
+
+/// Probe 2760: how often a Ctrl+C at the end of a program crashes PowerShell, per way the program was started.
+mod measure {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// The directory name the prompt ends with, in every case.
+    const PROMPT: &[u8] = b"wk2760> ";
+    const SIGNATURE: &str = "PipelineProcessor.Stop()";
+
+    const HANDLER: &str = "& { $h = foreach ($a in [System.AppDomain]::CurrentDomain.GetAssemblies()) { \
+        if ($a.GetName().Name -eq 'Microsoft.PowerShell.ConsoleHost') { \
+        $a.GetType('Microsoft.PowerShell.ConsoleHost') } } ; \
+        $inst = $h.GetProperty('SingletonInstance', [System.Reflection.BindingFlags]'NonPublic, Static').GetValue($null) ; \
+        $f = $h.GetField('_breakHandlerThread', [System.Reflection.BindingFlags]'NonPublic, Instance') ; \
+        $x = [System.Linq.Expressions.Expression] ; $e = $x::Parameter([System.Exception], 'e') ; \
+        $field = $x::Field($x::Constant($inst), $f) ; \
+        $mine = $x::AndAlso($x::TypeIs($e, [System.ObjectDisposedException]), \
+        $x::ReferenceEqual($field, $x::Property($null, [System.Threading.Thread], 'CurrentThread'))) ; \
+        $say = $x::Call([System.Console].GetMethod('Write', [type[]]@([string])), $x::Constant('<caught>')) ; \
+        $body = $x::AndAlso($mine, $x::Block([bool], [System.Linq.Expressions.Expression[]]@($say, \
+        $x::Assign($field, $x::Constant($null, [System.Threading.Thread])), $x::Constant($true)))) ; \
+        $l = $x::Lambda([System.Func[System.Exception, bool]], $body, \
+        [System.Linq.Expressions.ParameterExpression[]]@($e)) ; \
+        [System.Runtime.ExceptionServices.ExceptionHandling]::SetUnhandledExceptionHandler($l.Compile()) }";
+
+    const WARM: &str = "& { $t = [psobject].Assembly.GetType('System.Management.Automation.Internal.PipelineProcessor') ; \
+        $p = [System.Activator]::CreateInstance($t, $true) ; \
+        $null = $t.GetMethod('Stop', [System.Reflection.BindingFlags]'NonPublic, Instance').Invoke($p, @()) ; \
+        $p.Dispose() }";
+
+    /// Disposes the running pipeline's stop token as the race does, so the next Ctrl+C always meets it.
+    const FORCED: &str = "function global:Break-Stop { [CmdletBinding()] param() \
+        [System.Threading.CancellationToken].GetField('_source', \
+        [System.Reflection.BindingFlags]'NonPublic,Instance').GetValue($PSCmdlet.PipelineStopToken).Dispose() ; \
+        [System.Console]::Write('<armed>') ; Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 5 } ; Break-Stop";
+
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+    enum Case {
+        /// ngterm's own replay of the program.
+        Replay,
+        /// `pwsh -NoExit -Command <program>`, nothing of ngterm in the shell.
+        PlainCommand,
+        /// The program typed at the integrated prompt.
+        TypedIntegrated,
+        /// The program typed at the prompt of a shell with nothing of ngterm in it.
+        TypedPlain,
+        ReplayHandler,
+        ReplayWarm,
+    }
+    const CASES: [Case; 6] = [
+        Case::Replay,
+        Case::PlainCommand,
+        Case::TypedIntegrated,
+        Case::TypedPlain,
+        Case::ReplayHandler,
+        Case::ReplayWarm,
+    ];
+
+    #[derive(Default, Debug)]
+    struct Tally {
+        tries: u32,
+        crashes: u32,
+        caught: u32,
+        lost: u32,
+        void: u32,
+    }
+
+    enum End {
+        Prompt(usize),
+        Crash,
+        Lost(String),
+    }
+
+    enum Wait {
+        Found(usize),
+        Exited,
+        Late,
+    }
+
+    fn wait_any(client: &mut Client, needles: &[&[u8]], from: usize, limit: Duration) -> Wait {
+        let deadline = Instant::now() + limit;
+        loop {
+            if let Some(end) = needles
+                .iter()
+                .filter_map(|needle| find_end(&client.output, needle, from))
+                .min()
+            {
+                return Wait::Found(end);
+            }
+            if client.exit.is_some() {
+                return Wait::Exited;
+            }
+            if Instant::now() >= deadline {
+                return Wait::Late;
+            }
+            client.receive(Duration::from_millis(50));
+        }
+    }
+
+    fn interrupt(pane: &Pane, client: &mut Client) -> End {
+        let from = client.output.len();
+        if let Err(err) = pane.write(b"\x03") {
+            return End::Lost(format!("no write: {err}"));
+        }
+        let found = wait_any(client, &[PROMPT, b"PS>"], from, Duration::from_secs(20));
+        let text = String::from_utf8_lossy(&client.output).into_owned();
+        match found {
+            Wait::Found(end) if !text.contains(SIGNATURE) => End::Prompt(end),
+            _ if text.contains(SIGNATURE) => End::Crash,
+            Wait::Exited => End::Lost(format!("exited {:?}: {text:?}", client.exit)),
+            _ => End::Lost(format!("no prompt in 20 s: {text:?}")),
+        }
+    }
+
+    /// Types the program at the prompt that ends at `reading`; whether it runs.
+    fn run_typed(pane: &Pane, client: &mut Client, reading: usize, line: &str, record: &Path) -> bool {
+        let _ = fs::remove_file(record);
+        let (probe, rest) = line.split_at(1);
+        let echoed = (0..4).any(|_| {
+            pane.write(probe.as_bytes()).is_ok()
+                && matches!(
+                    wait_any(client, &[probe.as_bytes()], reading, Duration::from_secs(3)),
+                    Wait::Found(_)
+                )
+        });
+        echoed && pane.write(format!("{rest}\r").as_bytes()).is_ok() && runs(client, record)
+    }
+
+    fn runs(client: &mut Client, record: &Path) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !record.exists() {
+            if client.exit.is_some() || Instant::now() >= deadline {
+                return false;
+            }
+            client.receive(Duration::from_millis(10));
+        }
+        true
+    }
+
+    fn count(
+        tallies: &Mutex<BTreeMap<(Case, &'static str), Tally>>,
+        key: (Case, &'static str),
+        end: Option<&End>,
+        caught: bool,
+    ) {
+        let mut tallies = tallies.lock().unwrap();
+        let tally = tallies.entry(key).or_default();
+        let Some(end) = end else {
+            tally.void += 1;
+            return;
+        };
+        tally.tries += 1;
+        tally.caught += u32::from(caught);
+        match end {
+            End::Prompt(_) => {}
+            End::Crash => tally.crashes += 1,
+            End::Lost(what) => {
+                tally.lost += 1;
+                println!("LOST {key:?}: {what}");
+            }
+        }
+    }
+
+    fn one_shell(case: Case, shell: &str, tallies: &Mutex<BTreeMap<(Case, &'static str), Tally>>) -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let resources = staged_resources(dir.path())?;
+        let mut environment = session_environment(dir.path(), &resources)?;
+        let cwd = dir.path().join("wk2760");
+        fs::create_dir_all(&cwd)?;
+        let record = dir.path().join("record.json");
+        let rearm = shell_integration::rearm(LoginShell::Pwsh, &environment).ok_or("no integration to re-arm")?;
+        let mut helper = helper_argv()?;
+        helper.truncate(4);
+        let replayed = replay::render_argv(
+            &helper,
+            &FinalShell {
+                path: shell,
+                kind: LoginShell::Pwsh,
+                rearm: &rearm,
+            },
+        );
+        let line = typed(&helper);
+        let script = match case {
+            Case::Replay => replayed,
+            Case::ReplayHandler => format!("{HANDLER} ; {replayed}"),
+            Case::ReplayWarm => format!("{WARM} ; {replayed}"),
+            Case::PlainCommand => line.clone(),
+            Case::TypedIntegrated => shell_integration::PWSH_LOAD.to_owned(),
+            Case::TypedPlain => String::new(),
+        };
+        if matches!(case, Case::PlainCommand | Case::TypedPlain) {
+            environment.retain(|key, _| !key.starts_with("NGTERM_") && !key.starts_with("GHOSTTY_"));
+        }
+        let mut argv = vec![shell.to_owned(), "-NoLogo".to_owned(), "-NoExit".to_owned()];
+        if !script.is_empty() {
+            argv.extend(["-Command".to_owned(), script]);
+        }
+        let (pane, creator) = Pane::spawn(config("measure", dir.path(), session(argv, &environment, &cwd)))?;
+        let mut client = Client::new(creator);
+        let is_typed = matches!(case, Case::TypedIntegrated | Case::TypedPlain);
+        let running = if is_typed {
+            match wait_any(&mut client, &[PROMPT], 0, Duration::from_secs(40)) {
+                Wait::Found(reading) => run_typed(&pane, &mut client, reading, &line, &record),
+                _ => false,
+            }
+        } else {
+            runs(&mut client, &record)
+        };
+        if running {
+            let mut end = interrupt(&pane, &mut client);
+            let caught = |client: &Client, from| find_end(&client.output, b"<caught>", from).is_some();
+            count(tallies, (case, "first"), Some(&end), caught(&client, 0));
+            for _ in 0..if is_typed { 4 } else { 0 } {
+                let End::Prompt(reading) = end else { break };
+                if !run_typed(&pane, &mut client, reading, &line, &record) {
+                    count(tallies, (case, "later"), None, false);
+                    break;
+                }
+                let from = client.output.len();
+                end = interrupt(&pane, &mut client);
+                count(tallies, (case, "later"), Some(&end), caught(&client, from));
+            }
+        } else {
+            count(tallies, (case, "first"), None, false);
+        }
+        let _ = pane.kill(true);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "probe 2760"]
+    fn measure() -> TestResult {
+        let shell = pwsh()?.ok_or("no pwsh")?;
+        let number = |name: &str, default: u64| {
+            std::env::var(name)
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(default)
+        };
+        let limit = Duration::from_secs(number("MEASURE_SECONDS", 30));
+        let workers = usize::try_from(number("MEASURE_WORKERS", 4))?;
+        let started = Instant::now();
+        let tallies = Mutex::new(BTreeMap::new());
+        std::thread::scope(|scope| {
+            for worker in 0..workers {
+                let (tallies, shell) = (&tallies, &shell);
+                scope.spawn(move || {
+                    for turn in worker.. {
+                        if started.elapsed() >= limit {
+                            break;
+                        }
+                        let case = CASES[turn % CASES.len()];
+                        if let Err(err) = one_shell(case, shell, tallies) {
+                            println!("ERROR {case:?}: {err}");
+                        }
+                    }
+                });
+            }
+        });
+        println!("RESULT workers {workers}, {:?}", started.elapsed());
+        for (key, tally) in tallies.lock().unwrap().iter() {
+            println!("RESULT {key:?}: {tally:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "probe 2760"]
+    fn forced() -> TestResult {
+        let shell = pwsh()?.ok_or("no pwsh")?;
+        for (name, prelude) in [("bare", ""), ("warm", WARM), ("handler", HANDLER)] {
+            let dir = tempfile::tempdir()?;
+            let resources = staged_resources(dir.path())?;
+            let environment = session_environment(dir.path(), &resources)?;
+            let cwd = dir.path().join("wk2760");
+            fs::create_dir_all(&cwd)?;
+            let parts: Vec<&str> = [prelude, shell_integration::PWSH_LOAD, FORCED]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect();
+            let argv = vec![
+                shell.clone(),
+                "-NoLogo".to_owned(),
+                "-NoExit".to_owned(),
+                "-Command".to_owned(),
+                parts.join(" ; "),
+            ];
+            let (pane, creator) = Pane::spawn(config("forced", dir.path(), session(argv, &environment, &cwd)))?;
+            let mut client = Client::new(creator);
+            expect_raw(&mut client, b"<armed>");
+            let end = match interrupt(&pane, &mut client) {
+                End::Prompt(_) => "prompt".to_owned(),
+                End::Crash => "crash".to_owned(),
+                End::Lost(what) => what,
+            };
+            client.receive(Duration::from_secs(1));
+            client.drain();
+            println!(
+                "FORCED {name}: {end}, exit {:?}, pane exit {:?}, caught {}",
+                client.exit,
+                pane.exit_status(),
+                find_end(&client.output, b"<caught>", 0).is_some()
+            );
+            let _ = pane.kill(true);
+        }
+        Ok(())
+    }
+}
