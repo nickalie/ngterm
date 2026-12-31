@@ -120,6 +120,9 @@ class WebPageBrowserTest {
         val stores = mutableListOf<String>()
         val wiped = mutableListOf<String>()
 
+        // what the last web view runs when its process gives no answer
+        var silent: () -> Unit = {}
+
         // the end of a wipe, which a test that sets [slow] tells itself
         var slow = false
         val wipes = mutableListOf<() -> Unit>()
@@ -163,6 +166,13 @@ class WebPageBrowserTest {
         ): () -> Unit {
             scripts += script
             return { scripts -= script }
+        }
+
+        override fun watch(
+            web: WebView,
+            silent: () -> Unit,
+        ) {
+            this.silent = silent
         }
 
         override fun wipe(
@@ -533,6 +543,50 @@ class WebPageBrowserTest {
         browser.close()
         val store = engine.stores.distinct().single()
         assertEquals("the page keeps its data until it closes", listOf(store, store), engine.wiped)
+    }
+
+    private fun settle() = shadowOf(Looper.getMainLooper()).idle()
+
+    @Test
+    fun aProcessThatGivesNoAnswerBeforeTheFirstDocumentIsAnEndedOne() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val first = engine.silent
+        first()
+        assertEquals(PageReport.ProcessEnded, reports().last())
+        assertEquals(listOf(true), broken)
+        assertEquals(0, browser.frame().childCount)
+        browser.perform(PageCommand.Load(file))
+        first()
+        assertEquals("it was the web view before", PageReport.Started, reports().last())
+        val web = browser.web()
+        shows(web, "$own/index.html")
+        engine.silent()
+        assertSame("a page that is busy stays", web, browser.web())
+        assertEquals(1, reports().count { it == PageReport.ProcessEnded })
+    }
+
+    @Test
+    fun aFirstLoadThatIsOverWithNoWordOfHowHasNoProcess() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        chrome(web).onProgressChanged(web, 10)
+        settle()
+        assertSame(web, browser.web())
+        // the web view tells the end of the load first, and then how it ended
+        chrome(web).onProgressChanged(web, 100)
+        refuses(web, "$own/index.html")
+        settle()
+        assertEquals(PageReport.Failed("no such file"), reports().last())
+        assertSame(web, browser.web())
+        browser.perform(PageCommand.Load(file))
+        chrome(web).onProgressChanged(web, 100)
+        settle()
+        assertEquals(PageReport.ProcessEnded, reports().last())
+        assertEquals(0, browser.frame().childCount)
+        client(web).onRenderProcessGone(web, FakeRenderProcessGoneDetail())
+        assertEquals("told once", 1, reports().count { it == PageReport.ProcessEnded })
     }
 
     @Test

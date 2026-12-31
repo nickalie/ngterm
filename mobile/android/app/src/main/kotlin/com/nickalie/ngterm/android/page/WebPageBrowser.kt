@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.nickalie.ngterm.core.ffi.MobileCoreInterface
 import com.nickalie.ngterm.core.ffi.MobileException
@@ -51,6 +52,7 @@ internal class WebPageBrowser(
 ) : PageBrowser {
     private val page = page.id
     private val app = tools.app
+    private val main = ContextCompat.getMainExecutor(app)
     private val words = PageWords(app)
     private val addresses = PageAddresses(setup.scheme, page.id)
     private val rules = setup.contentRules?.let(ContentRules::of)
@@ -153,13 +155,16 @@ internal class WebPageBrowser(
         val pdf = PdfPages(tools.pdf, words)
         val access = PageAccess(page, core, addresses, PageLimits(rules, policy, playlists), pdf)
         web.webViewClient =
-            PageClient(access, loads, words, offer = host::offer, onShown = ::tellShown, onGone = ::processEnded)
+            PageClient(access, loads, words, offer = host::offer, onShown = ::tellShown) { ended(web) }
         web.webChromeClient =
             PageRefusals(
                 onWindow = { address, clicked -> window(access, address, clicked) },
                 onClose = host::close,
                 onTitle = ::tellShown,
+                // the web view's words for that end are on their way
+                onEnd = { main.execute { silent(web) } },
             )
+        tools.engine.watch(web) { silent(web) }
         web.setDownloadListener { address, _, _, _, _ -> loads.download(address) }
         web.setBackgroundColor(background)
         if (setup.handlers.isNotEmpty()) {
@@ -248,7 +253,14 @@ internal class WebPageBrowser(
         report(PageReport.Shown(addresses.toCore(address), title, now.web.canGoBack(), now.web.canGoForward()))
     }
 
-    private fun processEnded() {
+    // a process that ends before the web view knows it well is not told as gone: the load ends with no word of how, or
+    // the process gives no answer
+    private fun silent(web: WebView) {
+        if (loads.waits) ended(web)
+    }
+
+    private fun ended(web: WebView) {
+        if (shown?.web !== web) return
         drop()
         loads.processEnded()
         changeGround()

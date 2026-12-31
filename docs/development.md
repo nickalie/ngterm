@@ -2020,6 +2020,10 @@ them with pages that try to pass them:
 - A web view asks no one before it gives a page the motion sensors. The app itself uses none, so
   `NgtermApplication.getSystemService` gives out no sensor service, and the web view finds no sensors.
 - A web view without these functions shows no page, and the page says why.
+- A process of the web view that ends in the first moments of its start gives no `onRenderProcessGone`. If Android had
+  no connection to it, the one sign is `onRenderProcessUnresponsive`, about 30 seconds after the load. If Chromium did
+  not know its pid, the one sign is a progress of 100 with no word of how the load ended. While no document shows, the
+  app takes each sign for an ended process (`WebPageBrowser.silent`).
 - The system's `PdfRenderer` draws the pages of a PDF file as pictures, in a process with no permissions
   (`PdfService`). Each file has a process of its own. Before Android 10 the open files share one, and a
   page still draws its own file only. The PDF.js of the desktop is a part of WPE WebKit, so the core cannot serve it.

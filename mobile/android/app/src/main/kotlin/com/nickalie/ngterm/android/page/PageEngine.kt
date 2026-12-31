@@ -7,6 +7,7 @@ import android.webkit.ServiceWorkerClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import androidx.core.content.ContextCompat
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebSettingsCompat
@@ -14,6 +15,8 @@ import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import androidx.webkit.WebViewMediaIntegrityApiStatusConfig
+import androidx.webkit.WebViewRenderProcess
+import androidx.webkit.WebViewRenderProcessClient
 import com.nickalie.ngterm.core.ffi.PageCookie
 import java.io.ByteArrayInputStream
 
@@ -52,6 +55,12 @@ internal interface PageEngine {
         web: WebView,
         script: StartScript,
     ): () -> Unit
+
+    /** Runs [silent] on the main thread each time that the process of [web] gives no answer in its time. */
+    fun watch(
+        web: WebView,
+        silent: () -> Unit,
+    )
 
     /** Removes all that a page left in [store], then runs [done]. */
     fun wipe(
@@ -124,6 +133,27 @@ internal object SystemPageEngine : PageEngine {
         web: WebView,
         script: StartScript,
     ): () -> Unit = WebViewCompat.addDocumentStartJavaScript(web, script.source, script.origins)::remove
+
+    override fun watch(
+        web: WebView,
+        silent: () -> Unit,
+    ) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_VIEW_RENDERER_CLIENT_BASIC_USAGE)) return
+        val client =
+            object : WebViewRenderProcessClient() {
+                override fun onRenderProcessUnresponsive(
+                    view: WebView,
+                    renderer: WebViewRenderProcess?,
+                ) = silent()
+
+                override fun onRenderProcessResponsive(
+                    view: WebView,
+                    renderer: WebViewRenderProcess?,
+                ) = Unit
+            }
+        // after the web view's own call, which must not end with the web view gone
+        WebViewCompat.setWebViewRenderProcessClient(web, ContextCompat.getMainExecutor(web.context), client)
+    }
 
     override fun wipe(
         store: String,
