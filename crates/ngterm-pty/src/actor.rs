@@ -64,8 +64,8 @@ pub enum WriteError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refused {
     pub error: WriteError,
-    /// When the last reply in the queue was queued, if the input fits as soon as the child has read the replies;
-    /// `None` when it is refused for any other reason.
+    /// Since when the child has read nothing and left a reply unread, if the input fits as soon as the child has read
+    /// the replies; `None` when it is refused for any other reason. A new reply behind an unread one does not move it.
     pub behind_replies: Option<Instant>,
 }
 
@@ -406,8 +406,8 @@ pub(crate) struct Outbox {
     bytes: usize,
     /// How many of `bytes` are replies.
     replies: usize,
-    /// When the last reply was queued.
-    replied: Option<Instant>,
+    /// When the first of the unread replies was queued, or when the child last read, whichever is later.
+    unread_since: Option<Instant>,
     pub(crate) gate: Gate,
     /// Windows' writer holds a chunk it is writing.
     #[cfg(any(windows, test))]
@@ -449,7 +449,7 @@ impl Outbox {
         self.push_input(data, limit).map_err(|error| Refused {
             error,
             behind_replies: self
-                .replied
+                .unread_since
                 .filter(|_| error == WriteError::Backpressure && admits(self.bytes - self.replies, data.len(), limit)),
         })
     }
@@ -465,8 +465,10 @@ impl Outbox {
             );
             return;
         }
+        if self.replies == 0 {
+            self.unread_since = Some(Instant::now());
+        }
         self.replies += data.len();
-        self.replied = Some(Instant::now());
         self.push(data, false, true);
     }
 
@@ -487,6 +489,7 @@ impl Outbox {
         if reply {
             self.replies -= count;
         }
+        self.unread_since = Some(Instant::now());
     }
 
     /// Something is queued that may be written now.
@@ -607,6 +610,28 @@ mod tests {
         assert!(!behind_replies(&mut outbox, 5), "the input before it keeps it out too");
         assert_eq!(outbox.take_front().unwrap().bytes, b"ies!");
         assert!(!behind_replies(&mut outbox, 5), "the replies are read");
+    }
+
+    #[test]
+    fn a_refusal_says_since_when_the_child_reads_nothing_however_many_replies_follow() {
+        let unread_since = |outbox: &mut Outbox| outbox.offer_input(b"key", 8).unwrap_err().behind_replies.unwrap();
+        let next_tick = |last: Instant| while Instant::now() <= last {};
+        let mut outbox = Outbox::new(false);
+        outbox.push_reply(b"replies!", 8);
+        let first = unread_since(&mut outbox);
+        next_tick(first);
+        outbox.push_reply(b"more", 8);
+        assert_eq!(unread_since(&mut outbox), first);
+        outbox.advance(1);
+        let read = unread_since(&mut outbox);
+        assert!(read > first, "the child read a part");
+        // read to the end, then left alone: the next reply counts from its own time
+        outbox.advance(7);
+        outbox.advance(4);
+        let emptied = Instant::now();
+        next_tick(emptied);
+        outbox.push_reply(b"replies!", 8);
+        assert!(unread_since(&mut outbox) > emptied);
     }
 
     #[test]
