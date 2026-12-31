@@ -1,4 +1,3 @@
-import NgtermCore
 import NgtermCoreFakes
 import Testing
 import UIKit
