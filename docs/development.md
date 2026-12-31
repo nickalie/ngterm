@@ -1982,7 +1982,8 @@ does not call `show_pages` refuses each page, as before.
 - A phone gives a page no files (`--accept-files`), no camera or microphone, no new window and no download.
 
 Android's web view has no content rules, no script worlds and no scheme of its own for a page. The package `page/` of
-the app keeps each limit in another way, and `PageLimitsDeviceTest` proves them with a page that tries to pass them:
+the app keeps each limit in another way. `PageLimitsDeviceTest` and `PageAheadDeviceTest` prove
+them with pages that try to pass them:
 
 - The files of a page have an `https` origin that no name server knows (`PageAddresses`), because the web view gives a
   custom scheme no storage and no scripts.
@@ -1990,6 +1991,10 @@ the app keeps each limit in another way, and `PageLimitsDeviceTest` proves them 
   checks each request that the web view shows it. A Content-Security-Policy (`PagePolicy`) stops what the web view
   does not show: redirects, web sockets, workers and beacons. The policy cannot name one host to leave out. Thus a
   page behind a forward reaches its own server, and other servers over TLS only.
+- The app refuses each request that the web view makes before a navigation (`PageAccess`): a prefetch, a prerender, a
+  speculation rule in the page or in a header, a link hint with a fetch. The web view follows a redirect of such a
+  request and asks neither the app nor the policy, thus the cookie of a forward would go to another port. The browser
+  marks each such request with `Sec-Purpose`, and the app reads no value of it. The navigation itself loads as before.
 - Two things pass both checks on a page whose own scripts run, as in the web views of iOS, macOS and Windows: a link hint
   (`preconnect`) opens a connection and sends nothing on it, and a WebRTC connection sends its own packets. Neither
   carries the cookie of a forward. A document cannot do either: its scripts are off, and the core removes its links.
