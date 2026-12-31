@@ -23,8 +23,9 @@
 //! # The rest of a sequence that was given up
 //!
 //! A pause can cut an answer and be longer than the wait for its end. The start is then typed if it can be a key too
-//! (`ESC`, `ESC [`, `ESC ]`, `ESC _`), or dropped. While that answer is owed ([`InputParser::set_owed`]), the parser
-//! remembers the start. If the next bytes complete exactly that answer, they are the answer and none of them is typed.
+//! (`ESC`, `ESC [` and any longer start of the cell size's answer, `ESC ]`, `ESC _`), or dropped. While that answer is
+//! owed ([`InputParser::set_owed`]), the parser remembers the start. If the next bytes complete exactly that answer,
+//! they are the answer and none of them is typed.
 //! They are held for that until the first byte that does not fit, but only for a short time in all ([`Held::Rest`]), in
 //! which no person types all of them after such a start. In each other case they are typed, and the start is forgotten.
 //! One key can be the exact end of a start that was dropped (`c` after `ESC [ ? 62 ; 22`): if the real end was lost,
@@ -32,10 +33,13 @@
 //!
 //! The program has a typed start already. After `ESC` or the start of a CSI, vim takes the ESC as Escape, but bash, zsh
 //! and Python wait for the rest of a key and take the next key of the user for it. So a NUL follows
-//! (`PENDING_KEY_END`): it ends the key and types nothing in them. `ESC ]` and `ESC _` are whole keys: no NUL follows,
-//! because Python would put it into the line of the user. Fish does not wait, and the NUL types a space there if the
-//! command line is not empty. A program on Windows gets no NUL, because `PSReadLine` completes on it: Git Bash or WSL
-//! there can take the next key for the rest.
+//! (`PENDING_KEY_END`): it ends the key and types nothing in them. Fish does not wait, and the NUL types a space there
+//! if the command line is not empty. A program on Windows gets no NUL, because `PSReadLine` completes on it: Git Bash or
+//! WSL there can take the next key for the rest.
+//!
+//! `ESC ]` and `ESC _` are whole keys in the shells and Python. No NUL follows, because Python would put it into the
+//! line of the user, which then fails. In vim, `]` starts a command after the Escape, so vim takes the next key of the
+//! user for it. No control byte ends that command and does no harm in the other programs.
 //!
 //! # Controls
 //!
