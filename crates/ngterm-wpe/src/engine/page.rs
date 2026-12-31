@@ -74,8 +74,6 @@ pub(crate) struct Page {
     /// The web process is being ended for the fall-back to SHM: its termination is not reported, and the page
     /// reloads.
     falling_back: Cell<bool>,
-    /// A load finished while the web view still loads ([`Page::load_finished`]).
-    unreported_finish: Cell<bool>,
     network: std::cell::RefCell<NetworkBlock>,
     /// The input that must not overtake what came before it ([`super::order`]).
     order: std::cell::RefCell<Order<Delivery>>,
@@ -127,7 +125,6 @@ impl Page {
             dmabuf: Cell::new(display.renders_dmabuf()),
             pressed_at: Rc::new(Cell::new((0, 0))),
             falling_back: Cell::new(false),
-            unreported_finish: Cell::new(false),
             network: std::cell::RefCell::new(if spec.block_network {
                 NetworkBlock::Waiting(None)
             } else {
@@ -464,28 +461,18 @@ impl Page {
     fn connect_loads(self: &Rc<Self>) {
         let page = Rc::downgrade(self);
         self.web_view.connect_local("load-changed", false, move |values| {
-            let page = page.upgrade()?;
-            match enum_arg(values, 1) {
-                webkit::WEBKIT_LOAD_STARTED => {
-                    page.unreported_finish.set(false);
-                    page.load_event(LoadEvent::Started);
-                }
-                webkit::WEBKIT_LOAD_REDIRECTED => page.load_event(LoadEvent::Redirected),
-                webkit::WEBKIT_LOAD_COMMITTED => page.load_event(LoadEvent::Committed),
-                _ => page.load_finished(),
+            let event = match enum_arg(values, 1) {
+                webkit::WEBKIT_LOAD_STARTED => LoadEvent::Started,
+                webkit::WEBKIT_LOAD_REDIRECTED => LoadEvent::Redirected,
+                webkit::WEBKIT_LOAD_COMMITTED => LoadEvent::Committed,
+                _ => LoadEvent::Finished,
+            };
+            if let Some(page) = page.upgrade() {
+                page.send(Event::Load { view: page.id, event });
+                page.report();
             }
             None
         });
-        let page = Rc::downgrade(self);
-        self.web_view
-            .connect_notify_local(Some("is-loading"), move |web_view, _| {
-                if let Some(page) = page.upgrade()
-                    && !web_view.is_loading()
-                    && page.unreported_finish.take()
-                {
-                    page.load_event(LoadEvent::Finished);
-                }
-            });
         let page = Rc::downgrade(self);
         // handled, so WebKit shows no error page of its own
         self.web_view.connect_local("load-failed", false, move |values| {
@@ -515,22 +502,6 @@ impl Page {
                 }
                 None
             });
-    }
-
-    fn load_event(&self, event: LoadEvent) {
-        self.send(Event::Load { view: self.id, event });
-        self.report();
-    }
-
-    /// `WebKit` also finishes a load that a new one replaces, just before the new one starts: the web view still loads
-    /// then, and the new load has its own end. The end is reported late if the new load never starts (a move to an
-    /// anchor).
-    fn load_finished(&self) {
-        if self.web_view.is_loading() {
-            self.unreported_finish.set(true);
-        } else {
-            self.load_event(LoadEvent::Finished);
-        }
     }
 
     fn connect_reports(self: &Rc<Self>) {
