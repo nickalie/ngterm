@@ -365,6 +365,77 @@ fn a_live_pane_round_trips_input_and_resizes_its_session() -> TestResult {
     Ok(())
 }
 
+/// Logs the PTY's size, grid then pixels, at its start and at each SIGWINCH.
+#[cfg(unix)]
+const SIZE_LOG: &str = r#"
+import fcntl, os, signal, struct, sys, termios
+signal.signal(signal.SIGWINCH, lambda *_: None)
+wake, poke = os.pipe()
+os.set_blocking(poke, False)
+signal.set_wakeup_fd(poke)
+while True:
+    size = struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8)))
+    with open(sys.argv[1], "a") as log:
+        print(*size, file=log)
+    os.read(wake, 1)
+"#;
+
+/// The PTY of a live pane and of a plain one has the pixels of the pane's cells, and a new font size, which changes the
+/// grid and the cell, signals the program once.
+#[cfg(unix)]
+#[test]
+fn a_programs_pty_has_the_pixels_of_the_panes_cells_through_a_new_font_size() -> TestResult {
+    let report = |size: GridSize| {
+        let pixels = |cells: u16, cell: u32| u32::from(cells) * cell;
+        format!(
+            "{} {} {} {}\n",
+            size.rows,
+            size.cols,
+            pixels(size.cols, size.cell_width),
+            pixels(size.rows, size.cell_height)
+        )
+    };
+    let live = Live::new()?;
+    let script = live.home.path().join("sizes.py");
+    std::fs::write(&script, SIZE_LOG)?;
+    let logged = |pane: &Pane, name: &str| -> TestResult {
+        let log = live.home.path().join(name);
+        let mut expected = report(SIZE);
+        let mut size = SIZE;
+        for round in 0..6 {
+            let deadline = Instant::now() + PATIENCE;
+            while std::fs::read_to_string(&log).unwrap_or_default() != expected {
+                let got = std::fs::read_to_string(&log).unwrap_or_default();
+                assert!(
+                    expected.starts_with(&got) && Instant::now() < deadline,
+                    "{name}: {got:?}, not {expected:?}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // a second signal of the same change would come within this
+            std::thread::sleep(Duration::from_millis(100));
+            assert_eq!(std::fs::read_to_string(&log)?, expected, "{name}, round {round}");
+            size = GridSize {
+                cols: size.cols - 2,
+                cell_width: size.cell_width + 1,
+                cell_height: size.cell_height + 2,
+                ..size
+            };
+            pane.resize(size)?;
+            expected.push_str(&report(size));
+        }
+        Ok(())
+    };
+    let pane = live.pane(&live.configuration()?)?;
+    wait_frame(&pane, prompt_painted);
+    pane.write(format!("exec python3 '{}' \"$HOME/live.log\"\r", script.display()).as_bytes())?;
+    logged(&pane, "live.log")?;
+    let command = ngterm_term::PaneCommand::new("python3")
+        .arg(&script)
+        .arg(live.home.path().join("plain.log"));
+    logged(&Pane::spawn(&command, &PaneConfig::new(SIZE))?, "plain.log")
+}
+
 #[test]
 fn a_live_sessions_environment_and_directory_are_the_launchs() -> TestResult {
     let live = Live::new()?;

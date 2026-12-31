@@ -197,6 +197,7 @@ enum Message {
         allow_unsafe: bool,
     },
     Resize(wire::GridSize),
+    ResizeWithMetadata(wire::GridSize, ReplyMetadata),
     Metadata(ReplyMetadata),
     ConfigReload(ReplyMetadata),
     Answer {
@@ -386,20 +387,32 @@ impl Live {
         lock(&self.outbox).input
     }
 
-    /// The pane's grid; the session takes it while the pane leads.
-    pub(crate) fn resize(&self, size: GridSize) {
-        self.post(Message::Resize(grid(size)));
+    /// The pane's grid, which the session takes while the pane leads, and its facts when they changed with it (a new
+    /// font size): one message, so the program is signalled once.
+    pub(crate) fn resize(&self, size: GridSize, metadata: &ReplyMetadata) {
+        let size = grid(size);
+        self.post(if self.take_changed(metadata) {
+            Message::ResizeWithMetadata(size, metadata.clone())
+        } else {
+            Message::Resize(size)
+        });
     }
 
     /// The pane's facts now, sent when they changed.
     pub(crate) fn update_metadata(&self, metadata: ReplyMetadata) {
-        let mut last = lock(&self.metadata);
-        if *last == metadata {
-            return;
+        if self.take_changed(&metadata) {
+            self.post(Message::Metadata(metadata));
         }
-        last.clone_from(&metadata);
-        drop(last);
-        self.post(Message::Metadata(metadata));
+    }
+
+    /// Whether `metadata` differs from the facts last sent, taken as sent.
+    fn take_changed(&self, metadata: &ReplyMetadata) -> bool {
+        let mut last = lock(&self.metadata);
+        let changed = *last != *metadata;
+        if changed {
+            last.clone_from(metadata);
+        }
+        changed
     }
 
     /// A config reload is an event even when its facts are identical. Send both together so a changed scheme
@@ -593,6 +606,7 @@ fn send(writer: &AttachWriter, connection: u64, message: Message) -> Result<(), 
             allow_unsafe,
         }),
         Message::Resize(size) => writer.resize(size),
+        Message::ResizeWithMetadata(size, metadata) => writer.resize_with_metadata(size, metadata),
         Message::Metadata(metadata) => writer.metadata(metadata),
         Message::ConfigReload(metadata) => writer.config_reloaded(metadata),
         Message::Answer {
