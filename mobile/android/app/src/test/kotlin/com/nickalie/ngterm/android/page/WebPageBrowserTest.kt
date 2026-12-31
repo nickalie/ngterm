@@ -238,6 +238,17 @@ class WebPageBrowserTest {
     }
 
     @Test
+    fun aRefusedFileFailsOnceWithTheMachinesWords() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        client(web).shouldInterceptRequest(web, FakeRequest("$own/index.html", main = true))
+        shows(web, "$own/index.html")
+        assertEquals(PageReport.Failed("no such file"), reports().last())
+        assertEquals(listOf(true), broken)
+    }
+
+    @Test
     fun aWebViewThatCannotKeepThePagesLimitsShowsNothing() {
         engine.supported = false
         val old = browser()
