@@ -13,6 +13,7 @@
 //! or tasks (`registry`'s pump hands it to the main loop, `outside`).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -676,21 +677,33 @@ fn devtools(
 const OLD_BROWSER: Duration = Duration::from_secs(10);
 const OLD_BROWSER_RETRY: Duration = Duration::from_millis(250);
 
-/// The web view that `attempt` makes in `environment`. Without one, `attempt` starts the browser or joins the running one, and
-/// `WebView2` refuses it while a browser with other switches ([`BROWSER_ARGUMENTS`]) holds the user data folder: it is
-/// made again until that browser has ended.
-fn past_an_old_browser(
-    environment: Option<&ICoreWebView2Environment>,
-    attempt: impl Fn() -> wry::Result<WebView>,
+/// A web view on `store` in window `parent`, the rest of it set by `dress`. Every web view is made here, so each profile
+/// has its preloads off before it loads ([`prepared`]), and the run's first web view, which starts the browser, waits
+/// for one with other switches ([`BROWSER_ARGUMENTS`]) to end: `WebView2` refuses it until then.
+fn web_view(
+    store: &Store,
+    parent: isize,
+    dress: impl Fn(WebViewBuilder<'_>) -> WebViewBuilder<'_>,
 ) -> Result<WebView, String> {
+    let environment = prepared(store)?;
     let deadline = Instant::now() + OLD_BROWSER;
     loop {
-        match attempt() {
+        let mut context = WebContext::new(Some(store.user_data.clone()));
+        let mut builder = dress(WebViewBuilder::new_with_web_context(&mut context))
+            .with_additional_browser_args(BROWSER_ARGUMENTS)
+            .with_focused(false)
+            .with_devtools(false)
+            .with_incognito(store.private)
+            .with_profile_name(store.profile.clone());
+        if let Some(environment) = environment.clone() {
+            builder = builder.with_environment(environment);
+        }
+        match builder.build_as_child(&Parent(parent)) {
             Err(err) if environment.is_none() && other_switches(&err) && Instant::now() < deadline => {
                 tracing::debug!("the browser of another ngterm version still runs");
                 pump_for(OLD_BROWSER_RETRY)?;
             }
-            result => return result.map_err(|err| err.to_string()),
+            made => return made.map_err(|err| err.to_string()),
         }
     }
 }
@@ -735,53 +748,49 @@ fn pump_for(wait: Duration) -> Result<(), String> {
     }
 }
 
-/// The environment for a web view on `store`, whose profile has its preloads off ([`preloading`]).
-///
-/// A browser reads the setting when it loads a profile, and writes the whole file again later. So a profile that this
-/// run's browser may have loaded, which had the setting first, is left alone, and a saved one without the setting gets it
-/// only once the browser is this run's: until then an older ngterm's may still write it. The anchor makes it so.
+thread_local! {
+    /// The folders of the profiles that this run's browser may have loaded.
+    static PREPARED: RefCell<HashSet<PathBuf>> = RefCell::default();
+}
+
+/// Turns preloads off in `store`'s profile ([`preloading`]) before this run's first web view on it, and never later: a
+/// browser reads the setting when it loads the profile, and replaces the whole file at any time after. An older
+/// ngterm's browser may still have a saved profile without the setting, so this run's browser starts first. The
+/// environment for the web view.
 fn prepared(store: &Store) -> Result<Option<ICoreWebView2Environment>, String> {
-    let Store {
-        environment,
-        user_data,
-        profile,
-        private,
-    } = store;
-    if anchors(profile) || !private && preloading::is_off(user_data, profile) {
-        return Ok(environment.clone());
+    let mut environment = store.environment.clone();
+    let folder = store::profile_folder(&store.user_data, &store.profile);
+    if PREPARED.with_borrow(|folders| folders.contains(&folder)) {
+        return Ok(environment);
     }
-    let environment = match environment {
-        None if !private => Some(anchor(&store::page_profile(uuid::Uuid::new_v4()), true, user_data, None)?.1),
-        shared => shared.clone(),
-    };
-    preloading::turn_off(user_data, profile)?;
+    if store.private || !preloading::is_off(&folder) {
+        if !store.private && environment.is_none() {
+            let starter = store::page_profile(uuid::Uuid::new_v4());
+            environment = Some(anchor(&starter, true, &store.user_data, None)?.1);
+        }
+        preloading::turn_off(&folder)?;
+    }
+    PREPARED.with_borrow_mut(|folders| folders.insert(folder));
     Ok(environment)
 }
 
 /// The web view of `spec` (wry's part of it).
 fn build(spec: &Spec) -> Result<WebView, String> {
-    let environment = prepared(&spec.store)?;
-    let view = past_an_old_browser(environment.as_ref(), || web_view(spec, environment.clone()))?;
+    let view = web_view(&spec.store, spec.parent, |builder| dressed(spec, builder))?;
     if spec.zoom.to_bits() != 1.0f64.to_bits() {
         let _ = view.zoom(spec.zoom);
     }
     Ok(view)
 }
 
-fn web_view(spec: &Spec, environment: Option<ICoreWebView2Environment>) -> wry::Result<WebView> {
-    let mut context = WebContext::new(Some(spec.store.user_data.clone()));
+fn dressed<'a>(spec: &Spec, builder: WebViewBuilder<'a>) -> WebViewBuilder<'a> {
     let post = Rc::clone(&spec.post);
-    let mut builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_additional_browser_args(BROWSER_ARGUMENTS)
+    let mut builder = builder
         .with_visible(spec.visible)
-        .with_focused(false)
-        .with_devtools(false)
         .with_hotkeys_zoom(false)
         .with_clipboard(false)
         .with_autoplay(false)
         .with_back_forward_navigation_gestures(false)
-        .with_incognito(spec.store.private)
-        .with_profile_name(spec.store.profile.clone())
         .with_browser_accelerator_keys(false)
         .with_https_scheme(true)
         // no permission is granted: camera, microphone, location, notifications, the clipboard's read
@@ -793,9 +802,6 @@ fn web_view(spec: &Spec, environment: Option<ICoreWebView2Environment>) -> wry::
         })
         // a handler of wry's turns `WebView2`'s own drops off
         .with_drag_drop_handler(drop_handler(spec));
-    if let Some(environment) = environment {
-        builder = builder.with_environment(environment);
-    }
     if !spec.javascript {
         builder = builder.with_javascript_disabled();
     }
@@ -822,7 +828,7 @@ fn web_view(spec: &Spec, environment: Option<ICoreWebView2Environment>) -> wry::
                 replica(scheme::request_app_uri(&request.uri().to_string()), reply);
             });
     }
-    builder.build_as_child(&Parent(spec.parent))
+    builder
 }
 
 /// Reports what is dropped on an accepting page; any other page's drops end here. An image dragged alone is no file
@@ -1096,6 +1102,39 @@ fn wire_requests(
     unsafe { webview.add_WebResourceRequested(&handler, &raw mut token) }
 }
 
+/// A page that blocks the network (a clicked HTML document, a PDF file) answers every HTTP(S) request but its app
+/// protocols' with a 403, whatever asks for it, before its first load. A main-frame link the user clicks is the
+/// navigation policy's, which cancels it before any request.
+///
+/// An HTML document has a CSP that keeps subresources off the network already, and this keeps anything the CSP misses
+/// off it too. `WebView2` shows this filter no WebSocket (the CSP refuses one, and the document runs no script) and no
+/// link hint: Chromium preconnects and resolves names for those past both the CSP and this filter, so the document's
+/// markup has no live `<link>` and its DNS prefetch is off (`document_page::chromium_page`).
+///
+/// A PDF page has no CSP, and the scripts of its file run: only this filter and the navigation policy keep it off the
+/// network.
+fn wire_network_block(webview: &ICoreWebView2, environment: &ICoreWebView2Environment) -> ComResult<()> {
+    filter_every_request(webview)?;
+    let environment = environment.clone();
+    let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        // SAFETY: the event's own arguments, read on its thread.
+        let request = unsafe { args.Request() }?;
+        let uri = string(|out| {
+            // SAFETY: as above.
+            unsafe { request.Uri(out) }
+        })?;
+        if !scheme::is_network(&uri) {
+            return Ok(());
+        }
+        tracing::debug!(uri, "a network request of a page that blocks the network refused");
+        refuse_request(&environment, &args)
+    }));
+    let mut token = 0i64;
+    // SAFETY: a COM registration on the web view's own thread; the handler lives as long as the web view.
+    unsafe { webview.add_WebResourceRequested(&handler, &raw mut token) }
+}
+
 /// Whether `request` has the browser's mark of a load ahead of a navigation; `Purpose`, which a script may set too, is
 /// the mark's name in older runtimes.
 fn loads_ahead(request: &ICoreWebView2WebResourceRequest) -> ComResult<bool> {
@@ -1142,39 +1181,6 @@ fn refuse_request(
         unsafe { environment.CreateWebResourceResponse(None, 403, &HSTRING::from("Forbidden"), &HSTRING::new()) }?;
     // SAFETY: as above.
     unsafe { args.SetResponse(&refusal) }
-}
-
-/// A page that blocks the network (a clicked HTML document, a PDF file) answers every HTTP(S) request but its app
-/// protocols' with a 403, whatever asks for it, before its first load. A main-frame link the user clicks is the
-/// navigation policy's, which cancels it before any request.
-///
-/// An HTML document has a CSP that keeps subresources off the network already, and this keeps anything the CSP misses
-/// off it too. `WebView2` shows this filter no WebSocket (the CSP refuses one, and the document runs no script) and no
-/// link hint: Chromium preconnects and resolves names for those past both the CSP and this filter, so the document's
-/// markup has no live `<link>` and its DNS prefetch is off (`document_page::chromium_page`).
-///
-/// A PDF page has no CSP, and the scripts of its file run: only this filter and the navigation policy keep it off the
-/// network.
-fn wire_network_block(webview: &ICoreWebView2, environment: &ICoreWebView2Environment) -> ComResult<()> {
-    filter_every_request(webview)?;
-    let environment = environment.clone();
-    let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
-        let Some(args) = args else { return Ok(()) };
-        // SAFETY: the event's own arguments, read on its thread.
-        let request = unsafe { args.Request() }?;
-        let uri = string(|out| {
-            // SAFETY: as above.
-            unsafe { request.Uri(out) }
-        })?;
-        if !scheme::is_network(&uri) {
-            return Ok(());
-        }
-        tracing::debug!(uri, "a network request of a page that blocks the network refused");
-        refuse_request(&environment, &args)
-    }));
-    let mut token = 0i64;
-    // SAFETY: a COM registration on the web view's own thread; the handler lives as long as the web view.
-    unsafe { webview.add_WebResourceRequested(&handler, &raw mut token) }
 }
 
 /// What the page shows and asks: its address, history, title, messages, its close and new windows.
@@ -1513,13 +1519,13 @@ pub fn clear_profile(
     store: Store,
     done: Box<dyn FnOnce(Result<(), String>)>,
 ) -> Option<ICoreWebView2Environment> {
-    let store = Store {
-        private: false,
-        ..store
-    };
-    let anchored =
-        prepared(&store).and_then(|environment| anchor(&store.profile, false, &store.user_data, environment.as_ref()));
-    let (webview, environment) = match anchored {
+    let Store {
+        environment,
+        user_data,
+        profile,
+        ..
+    } = store;
+    let (webview, environment) = match anchor(&profile, false, &user_data, environment) {
         Ok(anchor) => anchor,
         Err(err) => {
             done(Err(err));
@@ -1591,7 +1597,7 @@ fn anchor(
     profile: &str,
     private: bool,
     user_data: &Path,
-    environment: Option<&ICoreWebView2Environment>,
+    environment: Option<ICoreWebView2Environment>,
 ) -> Result<(ICoreWebView2, ICoreWebView2Environment), String> {
     let kept = ANCHOR.with_borrow(|anchor| {
         anchor
@@ -1603,32 +1609,23 @@ fn anchor(
         return Ok(kept);
     }
     let parent = host_window()?;
-    let attempt = || {
-        let mut context = WebContext::new(Some(user_data.to_path_buf()));
-        let mut builder = WebViewBuilder::new_with_web_context(&mut context)
-            .with_additional_browser_args(BROWSER_ARGUMENTS)
-            .with_visible(false)
-            .with_focused(false)
-            .with_devtools(false)
-            .with_incognito(private)
-            .with_profile_name(profile)
-            .with_bounds(
-                Bounds {
-                    x: 0.0,
-                    y: 0.0,
-                    width: 1.0,
-                    height: 1.0,
-                }
-                .rect(),
-            );
-        if let Some(environment) = environment.cloned() {
-            builder = builder.with_environment(environment);
-        }
-        builder.build_as_child(&Parent(parent))
+    let store = Store {
+        environment,
+        user_data: user_data.to_path_buf(),
+        profile: profile.to_owned(),
+        private,
+    };
+    let bounds = Bounds {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
     };
     let view = {
         let _anchoring = Anchoring::mark(profile);
-        past_an_old_browser(environment, attempt)?
+        web_view(&store, parent, |builder| {
+            builder.with_visible(false).with_bounds(bounds.rect())
+        })?
     };
     let made = (view.webview(), view.environment());
     let replaced = ANCHOR.replace(Some(Anchor {
@@ -1703,7 +1700,7 @@ fn hold_profile(store: &Store, native: &Native) {
     let Some(profile) = anchor_profile(store, ANCHOR.with_borrow(Option::is_some)) else {
         return;
     };
-    if let Err(err) = anchor(profile, store.private, &store.user_data, Some(&native.environment())) {
+    if let Err(err) = anchor(profile, store.private, &store.user_data, Some(native.environment())) {
         tracing::warn!(err, "WebView2 could not make the anchor");
     }
 }
@@ -1766,22 +1763,27 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_that_a_browser_may_have_loaded_is_not_written() {
+    fn a_profile_is_written_only_before_its_first_web_view() {
         let dir = tempfile::tempdir().unwrap();
-        let page = |profile: &str, private| Store {
-            user_data: dir.path().to_path_buf(),
-            ..store(profile, private)
-        };
-        let file = |profile: &str| store::profile_folder(dir.path(), profile).join("Preferences");
         let set = r#"{ "net": { "network_prediction_options": 2 },  "zoom": 1.5 }"#;
-        std::fs::create_dir_all(file("set").parent().unwrap()).unwrap();
-        std::fs::write(file("set"), set).unwrap();
-        assert_eq!(prepared(&page("set", false)), Ok(None));
-        assert_eq!(std::fs::read_to_string(file("set")).unwrap(), set);
-        let _anchoring = Anchoring::mark("anchored");
-        for private in [true, false] {
-            assert_eq!(prepared(&page("anchored", private)), Ok(None));
-            assert!(!file("anchored").exists(), "private={private}");
+        for private in [false, true] {
+            let store = Store {
+                user_data: dir.path().to_path_buf(),
+                ..store(if private { "page" } else { "saved" }, private)
+            };
+            let folder = store::profile_folder(dir.path(), &store.profile);
+            let file = folder.join("Preferences");
+            if !private {
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(&file, set).unwrap();
+            }
+            assert_eq!(prepared(&store), Ok(None));
+            assert!(preloading::is_off(&folder), "private={private}");
+            assert!(private || std::fs::read_to_string(&file).unwrap() == set);
+            // the browser that loaded the profile replaces its file
+            std::fs::remove_file(&file).unwrap();
+            assert_eq!(prepared(&store), Ok(None));
+            assert!(!file.exists(), "private={private}");
         }
     }
 
