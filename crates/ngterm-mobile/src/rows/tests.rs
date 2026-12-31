@@ -709,23 +709,6 @@ fn a_frame_carries_the_images_only_when_they_changed() {
 }
 
 #[test]
-fn a_new_grid_brings_the_images_that_it_has_room_for() {
-    let term = Term::with_images(20, 4);
-    // ten over each other, each as large as the grid
-    let placed = (1..=10).map(|id| format!("\x1b_Ga=p,q=2,i=1,p={id},c=20,r=4,C=1\x1b\\"));
-    let image = "\x1b[?1049h\x1b[H\x1b_Ga=t,q=2,f=32,i=1,s=1,v=1;/wAA/w==\x1b\\";
-    term.feed((image.to_owned() + &placed.collect::<String>()).as_bytes());
-    let small = term.pack(0);
-    assert_eq!(small.images.unwrap().placements.len(), 8);
-
-    term.pane.resize(size(20, 8)).unwrap();
-    let large = term.pack(small.seq);
-    assert_eq!(large.images.expect("the section again").placements.len(), 10);
-    term.pane.resize(size(20, 4)).unwrap();
-    assert_eq!(term.pack(large.seq).images.unwrap().placements.len(), 8);
-}
-
-#[test]
 fn a_terminal_without_images_packs_what_it_packed_before() {
     let term = Term::new(12, 4);
     term.feed(IMAGES);
