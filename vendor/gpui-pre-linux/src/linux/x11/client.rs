@@ -239,12 +239,7 @@ pub struct X11ClientState {
     pub(crate) pre_edit_text: Option<String>,
     pub(crate) composing: bool,
     pub(crate) pre_key_char_down: Option<Keystroke>,
-    // The key pressed last and not released since (ngterm: the server sends no releases between X11's autorepeats, or
-    // the event pump drops them, so a press of this key again is an autorepeat)
-    pub(crate) held_key: Option<u32>,
-    // The held key when the focus left, until it comes back to a window of the app (ngterm: the server repeats the key
-    // into the window that gets the focus)
-    pub(crate) left_key: Option<u32>,
+    pub(crate) held_key: HeldKey,
     pub(crate) cursor_handle: cursor::Handle,
     pub(crate) cursor_styles: HashMap<xproto::Window, CursorStyle>,
     pub(crate) cursor_cache: HashMap<CursorStyle, Option<xproto::Cursor>>,
@@ -575,8 +570,7 @@ impl X11Connection {
                 compose_state,
                 pre_edit_text: None,
                 pre_key_char_down: None,
-                held_key: None,
-                left_key: None,
+                held_key: HeldKey::Up,
                 composing: false,
 
                 cursor_handle,
@@ -1134,9 +1128,8 @@ impl X11Client {
                 state.keyboard_focused_window = Some(event.event);
                 {
                     let state = &mut *state;
-                    note_focus_in(&mut state.held_key, &mut state.left_key, |code| {
-                        key_is_down(&state.xcb_connection, code)
-                    });
+                    let connection = &state.xcb_connection;
+                    state.held_key.focus_in(event.mode, |code| key_is_down(connection, code));
                 }
                 if let Some(handler) = state.xim_handler.as_mut() {
                     handler.window = event.event;
@@ -1146,11 +1139,9 @@ impl X11Client {
             }
             Event::FocusOut(event) => {
                 let mut state = self.0.borrow_mut();
-                {
-                    let state = &mut *state;
-                    if !note_focus_out(&mut state.held_key, &mut state.left_key, event.mode) {
-                        return Some(());
-                    }
+                state.held_key.focus_out(event.mode);
+                if !focus_moved(event.mode) {
+                    return Some(());
                 }
                 drop(state);
                 let window = self.get_window(event.event)?;
@@ -1288,7 +1279,7 @@ impl X11Client {
                     keystroke
                 };
                 let mut native = native_key(&key_event_state, modifiers, code, &keystroke, composing);
-                native.repeat = press_repeats(&mut state.held_key, code.raw());
+                native.repeat = state.held_key.press(code.raw());
                 drop(state);
                 let _native = NativeScope::enter(Some(NativeInput::Key(native)));
                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
@@ -1317,9 +1308,7 @@ impl X11Client {
                     keystroke
                 };
                 let native = native_key(&key_event_state, modifiers, code, &keystroke, false);
-                if state.held_key == Some(code.raw()) {
-                    state.held_key = None;
-                }
+                state.held_key.release(code.raw());
                 drop(state);
                 let _native = NativeScope::enter(Some(NativeInput::Key(native)));
                 window.handle_input(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
@@ -1706,7 +1695,7 @@ impl X11Client {
     /// ngterm patch: a keymap that only adds or drops layouts keeps the effective layout's name).
     fn handle_keyboard_layout_change(&self, keymap_changed: bool) {
         let mut state = self.0.borrow_mut();
-        state.held_key = None;
+        state.held_key = HeldKey::Up;
         let layout_idx = state.xkb.serialize_layout(STATE_LAYOUT_EFFECTIVE);
         let keymap = state.xkb.get_keymap();
         let layout_name = keymap.layout_get_name(layout_idx);
@@ -3452,26 +3441,45 @@ fn focus_moved(mode: xproto::NotifyMode) -> bool {
     !matches!(mode, xproto::NotifyMode::GRAB | xproto::NotifyMode::UNGRAB)
 }
 
-/// Whether the press of `code` is an autorepeat of the key `held` down; `code` is held down after it.
-fn press_repeats(held: &mut Option<u32>, code: u32) -> bool {
-    held.replace(code) == Some(code)
+/// The key pressed last in a window of the app and not released since (ngterm: the server sends no releases between
+/// X11's autorepeats, or the event pump drops them, so a press of this key again is an autorepeat).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeldKey {
+    Up,
+    /// Down, and a window of the app has the keyboard.
+    Down(u32),
+    /// Down when the focus left the app's window. The server repeats the key into the window that gets the focus.
+    Left(u32),
 }
 
-/// Forgets the key `held` down, as its release goes elsewhere, also to the client with a grab, and tells whether the
-/// focus moved. A focus that moved can come back to a window of the app with the key still down: `left` keeps it.
-fn note_focus_out(held: &mut Option<u32>, left: &mut Option<u32>, mode: xproto::NotifyMode) -> bool {
-    let moved = focus_moved(mode);
-    if let Some(code) = held.take().filter(|_| moved) {
-        *left = Some(code);
+impl HeldKey {
+    /// Whether the press of `code` is an autorepeat; `code` is down after it.
+    fn press(&mut self, code: u32) -> bool {
+        std::mem::replace(self, Self::Down(code)) == Self::Down(code)
     }
-    moved
-}
 
-/// The focus came to a window of the app: the key that it `left` with is `held` again if it stayed down, so the
-/// server's next press of it is an autorepeat.
-fn note_focus_in(held: &mut Option<u32>, left: &mut Option<u32>, is_down: impl FnOnce(u32) -> bool) {
-    if let Some(code) = left.take().filter(|code| is_down(*code)) {
-        *held = Some(code);
+    fn release(&mut self, code: u32) {
+        if *self == Self::Down(code) {
+            *self = Self::Up;
+        }
+    }
+
+    /// A focus that left with no grab can come back with the key still down. A grab takes the key's release.
+    fn focus_out(&mut self, mode: xproto::NotifyMode) {
+        *self = match *self {
+            Self::Down(code) | Self::Left(code) if mode == xproto::NotifyMode::NORMAL => Self::Left(code),
+            _ => Self::Up,
+        };
+    }
+
+    /// The key that the focus left with is down again if it stayed down, but not under a grab, whose client gets the
+    /// key's release.
+    fn focus_in(&mut self, mode: xproto::NotifyMode, is_down: impl FnOnce(u32) -> bool) {
+        *self = match *self {
+            Self::Down(code) if mode == xproto::NotifyMode::NORMAL => Self::Down(code),
+            Self::Left(code) if mode == xproto::NotifyMode::NORMAL && is_down(code) => Self::Down(code),
+            _ => Self::Up,
+        };
     }
 }
 
@@ -3501,26 +3509,35 @@ mod focus_tests {
 
     #[test]
     fn a_key_held_when_another_client_grabs_the_keyboard_is_pressed_anew_after_the_ungrab() {
-        let (mut held, mut left) = (None, None);
-        assert!(!press_repeats(&mut held, 38));
-        assert!(press_repeats(&mut held, 38), "X11 sends no release between autorepeats");
-        assert!(!note_focus_out(&mut held, &mut left, xproto::NotifyMode::GRAB), "a grab moves no focus");
-        assert!(!press_repeats(&mut held, 38), "the release went to the client with the grab");
-        assert!(note_focus_out(&mut held, &mut left, xproto::NotifyMode::NORMAL));
-        assert!(!press_repeats(&mut held, 38));
+        let mut held = HeldKey::Up;
+        assert!(!held.press(38));
+        assert!(held.press(38), "X11 sends no release between autorepeats");
+        held.focus_out(xproto::NotifyMode::GRAB);
+        assert!(!held.press(38), "the release went to the client with the grab");
+        held.release(38);
+        assert!(!held.press(38));
     }
 
     #[test]
     fn a_key_held_while_the_focus_moves_repeats_in_the_next_window_until_it_goes_up() {
         for (stays_down, repeats) in [(true, true), (false, false)] {
-            let (mut held, mut left) = (None, None);
-            assert!(!press_repeats(&mut held, 49));
-            assert!(note_focus_out(&mut held, &mut left, xproto::NotifyMode::NORMAL));
-            assert!(note_focus_out(&mut held, &mut left, xproto::NotifyMode::NORMAL), "a second event of the move");
-            note_focus_in(&mut held, &mut left, |code| code == 49 && stays_down);
-            note_focus_in(&mut held, &mut left, |_| false);
-            assert_eq!(press_repeats(&mut held, 49), repeats, "down: {stays_down}");
+            let mut held = HeldKey::Up;
+            assert!(!held.press(49));
+            held.focus_out(xproto::NotifyMode::NORMAL);
+            held.focus_out(xproto::NotifyMode::NORMAL);
+            held.focus_in(xproto::NotifyMode::NORMAL, |code| code == 49 && stays_down);
+            held.focus_in(xproto::NotifyMode::NORMAL, |_| false);
+            assert_eq!(held.press(49), repeats, "down: {stays_down}");
         }
+    }
+
+    #[test]
+    fn a_key_whose_release_a_grab_takes_when_the_focus_comes_back_is_pressed_anew() {
+        let mut held = HeldKey::Up;
+        assert!(!held.press(49));
+        held.focus_out(xproto::NotifyMode::NORMAL);
+        held.focus_in(xproto::NotifyMode::WHILE_GRABBED, |_| true);
+        assert!(!held.press(49));
     }
 
     #[test]

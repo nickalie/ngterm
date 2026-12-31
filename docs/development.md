@@ -535,7 +535,7 @@ and how this build does it where the OS matters:
   opens the palette and leaves it open. The repeats go to nothing else, also after its modifiers go up. Only the last
   key of a `--repeat` line fires again. The keys that move through a list, and the terminal's own bindings, repeat.
   On X11, where the server repeats a held key into the window that gets the focus, the key stays held if that window
-  is ngterm's too (`note_focus_in` in `vendor/gpui-pre-linux/src/linux/x11/client.rs`).
+  is ngterm's too (`HeldKey` in `vendor/gpui-pre-linux/src/linux/x11/client.rs`).
 - A pane or an overlay that shows "Press any key to close" runs a binding of the terminal and stays, as in Ghostty. It
   closes at a key that has input for a program, also at an autorepeat (`KeyHold` in
   `crates/ngterm-gpui/src/terminal.rs`). A program that ended gets no more input, also if a job that it left still has
