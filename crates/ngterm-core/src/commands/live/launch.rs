@@ -244,11 +244,14 @@ impl Core {
             markers.remove();
         }
         let known = self.daemons_to_keep();
-        let alive = reap(host.as_ref(), known.as_ref(), &decision);
-        if let Some(alive) = &alive {
+        let reaped = reap(host.as_ref(), known.as_ref(), &decision);
+        if let Some(Reaped { alive, .. }) = &reaped {
             tracing::debug!(alive = alive.len(), "live reap");
         }
-        self.live.starts.note_survivors(alive.as_ref());
+        self.live
+            .starts
+            .note_survivors(reaped.as_ref().map(|reaped| &reaped.alive));
+        self.owe_ends(reaped.map(|reaped| reaped.unconfirmed).unwrap_or_default());
         self.live.leaders.borrow_mut().note_lifecycle_change();
     }
 
@@ -413,7 +416,7 @@ pub(crate) fn reap(
     host: &dyn SessionHost,
     known_names: Option<&BTreeSet<String>>,
     decision: &RestoreLaunchDecision,
-) -> Option<BTreeSet<String>> {
+) -> Option<Reaped> {
     if let Some(reason) = &decision.mode_unknown_reason {
         tracing::error!(reason, "skipping the live-session reap: the restore mode is not known");
         return None;
@@ -427,21 +430,30 @@ pub(crate) fn reap(
         .list()
         .inspect_err(|error| tracing::error!(%error, "the live-session list failed during the launch reap"))
         .ok()?;
-    let running = records
+    let alive = records
         .iter()
         .filter(|record| record.clients.is_some())
         .map(|record| record.name.clone())
         .collect();
-    if let Some(names) = names_to_kill(&records, requested, known_names)
-        && !names.is_empty()
-        && !host.kill_batch(&names)
-    {
+    let mut unconfirmed = names_to_kill(&records, requested, known_names).unwrap_or_default();
+    if unconfirmed.is_empty() || host.kill_batch(&unconfirmed) {
+        unconfirmed.clear();
+    } else {
         tracing::error!(
-            names = names.join(","),
+            names = unconfirmed.join(","),
             "the launch reap could not end every orphan daemon"
         );
     }
-    Some(running)
+    Some(Reaped { alive, unconfirmed })
+}
+
+/// What the launch reap found and left.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Reaped {
+    /// The daemons that the listing had alive.
+    alive: BTreeSet<String>,
+    /// The orphans of a kill that failed; some of them can be gone.
+    unconfirmed: Vec<String>,
 }
 
 /// `result`'s configuration, a rejection logged as pane `identity`'s failed live-session configuration.
@@ -475,7 +487,7 @@ mod tests {
         host.set_record(&app_name(3), Some(1), Some(12), None);
         host.set_record("notes", Some(0), Some(13), None);
         let claimed = BTreeSet::from([app_name(1)]);
-        let running = reap(&host, Some(&claimed), &known(RestoreMode::Live)).unwrap();
+        let running = reap(&host, Some(&claimed), &known(RestoreMode::Live)).unwrap().alive;
         assert_eq!(host.kills(), [(app_name(2), true)]);
         // read from the listing before the kill, as upstream's reap: a pacing hint only
         assert_eq!(

@@ -18,7 +18,7 @@ use super::endings::Endings;
 use super::listing::{Listed, Listings};
 
 /// The longest one main-loop listing holds a restart's reply: the session client's own call timeout.
-const LISTING: Duration = Duration::from_secs(3);
+pub(super) const LISTING: Duration = Duration::from_secs(3);
 
 /// Each restart in flight, by pane token, with the time its reply is due once its new terminal is requested.
 pub(crate) type Restarting = Arc<Mutex<HashMap<String, Option<Instant>>>>;
@@ -126,6 +126,10 @@ impl SessionHost for MainLoopHost {
             self.listings.note_ended(names);
         }
         ended
+    }
+
+    fn disown(&self, names: &[String]) {
+        self.inner.disown(names);
     }
 
     fn foreground_job(&self, shell: i32) -> Option<Vec<ProcessRecord>> {

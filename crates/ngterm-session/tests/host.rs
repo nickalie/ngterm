@@ -577,6 +577,18 @@ fn an_attach_ends_its_session_only_if_the_pane_is_gone() -> TestResult {
     Ok(())
 }
 
+/// A pane closed while the server does not answer: no kill goes out, and the attach still ends what it creates.
+#[test]
+fn an_attach_ends_the_session_of_a_disowned_pane() -> TestResult {
+    let (peer, log) = killing_peer(ngterm_session::protocol::KillOutcome::Killed)?;
+    let creating = Creating::begin(Client::new(peer.directory()), NAME);
+    host(peer.directory())?.disown(&[NAME.to_owned()]);
+    assert!(calls(&log).is_empty(), "the server was asked");
+    creating.finish();
+    assert_eq!(calls(&log).len(), 1);
+    Ok(())
+}
+
 #[test]
 fn the_last_opening_or_close_of_a_session_decides_for_all_its_attaches() -> TestResult {
     use ngterm_session::protocol::KillOutcome as Served;
