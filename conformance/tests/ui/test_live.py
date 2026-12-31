@@ -1,10 +1,17 @@
 """A Live pane another client of its session leads (the vocabulary's leading client): its own window covers it until it
-takes the lead back."""
+takes the lead back. An image that a program sizes by the pixels of its PTY, as `kitten icat` does, shows in a Live
+pane."""
+
+import os
+import sys
 
 import pytest
 from agterm_conformance.drivers.base import ElementNotFound
+from agterm_conformance.drivers.pixels import Picture
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.painted_pane import KEYS
 from agterm_conformance.plugin import Ctl, launch_options
+from agterm_conformance.wait import wait_until
 
 # no case types a line of a particular shell: they hold in any login shell Live wraps (`live-any-shell`)
 LIVE = pytest.mark.requires(
@@ -82,4 +89,50 @@ def test_a_click_on_the_cover_takes_the_lead_back(live, ui_for):
         ui.mouse_click(ui.find(cover))
         live.wait_tree(lambda tree: _lead(tree, sid) == "leader", timeout=15)
         ui.absent(cover)
+    assert_ok(live.request("session.close", sid))
+
+
+# An image as wide as half of the PTY's pixels and four rows high, or a refusal when the PTY has none (`kitten icat`'s).
+HALF_WIDTH_IMAGE = f"""
+import base64, fcntl, os, struct, sys, termios
+rows, columns, width, height = struct.unpack("4H", fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8)))
+if not width or not height:
+    sys.exit("no screen size in pixels")
+wide, high = width // 2, height // rows * 4
+data = base64.b64encode(bytes({KEYS[0]!r}) * (wide * high))
+parts = [data[at:at + 4096] for at in range(0, len(data), 4096)]
+for index, part in enumerate(parts):
+    head = f"a=T,f=24,s={{wide}},v={{high}},q=2," if index == 0 else ""
+    more = int(index < len(parts) - 1)
+    os.write(1, b"\\x1b_G" + f"{{head}}m={{more}};".encode() + part + b"\\x1b\\\\")
+print(f"\\r\\nimage {{wide}}x{{high}}")
+sys.stdin.read()
+"""
+
+
+@LIVE
+@pytest.mark.requires("posix-command-line", reason="Windows' pseudoconsole has no pixels")
+@pytest.mark.upstream_bug(
+    "live-pty-without-pixels",
+    reason="PTYProcess.swift sets ws_xpixel and ws_ypixel of a live session's PTY to 0, where Ghostty sets its pixels",
+)
+@pytest.mark.covers("behavior:live.pty-pixels")
+def test_an_image_sized_by_the_pixels_of_the_pty_shows_in_a_live_pane(live, ui_for, tmp_path):
+    if sys.platform == "darwin":
+        pytest.skip("the pixels are read on Linux; a macOS runner's screenshot needs a grant")
+    script = tmp_path / "image.py"
+    script.write_text(HALF_WIDTH_IMAGE, encoding="utf-8")
+    words = [sys.executable, "-I", os.fspath(script)]
+    sid = assert_ok(live.request("session.new", command=" ".join(words), wait=True))["id"]
+    live.wait_mounted(sid, "left")
+    printed = live.wait_text(sid, r"image (\d+)x(\d+)|no screen size in pixels")
+    assert printed.group(1), printed.group(0)
+    size = tuple(map(int, printed.groups()))
+    ui = ui_for(live)
+
+    def shown():
+        bounds = Picture.of_window(ui).solid(KEYS[0])
+        return bounds and (bounds[2] - bounds[0], bounds[3] - bounds[1]) == size
+
+    wait_until(shown, timeout=30)
     assert_ok(live.request("session.close", sid))

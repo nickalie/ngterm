@@ -1,3 +1,4 @@
+import sys
 import time
 from pathlib import Path
 
@@ -23,6 +24,14 @@ def test_pty_process_runs_on_a_sized_terminal(tmp_path: Path) -> None:
         _printed(process, "tty 30 100")
         assert process.process.poll() is None
     assert process.process.returncode is not None
+
+
+def test_pty_process_terminal_has_the_pixels_of_its_cells(tmp_path: Path) -> None:
+    program = tmp_path / "pixels.py"
+    program.write_text("import fcntl, struct, termios\n"
+                       "print(struct.unpack('4H', fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8))))\n")
+    with PtyProcess([sys.executable, "-I", str(program)], {}, columns=100, rows=30, cell=(7, 15)) as process:
+        _printed(process, "(30, 100, 700, 450)")
 
 
 def test_pty_process_drains_output_so_the_program_never_blocks(tmp_path: Path) -> None:

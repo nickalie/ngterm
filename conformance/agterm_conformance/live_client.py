@@ -48,6 +48,7 @@ def leading_client(
     reclaim: str | None = None,
     detach_key: bool = False,
     program: Sequence[str] | None = None,
+    terminal: Mapping[str, Any] | None = None,
 ) -> PtyProcess | PipedProcess:
     """`ngterm-session attach <session>` claiming the lead, so the pane's own client in `instance` follows.
 
@@ -56,7 +57,8 @@ def leading_client(
     lead it takes back as a viewer's reconnect after a dropped link does. With `detach_key` Ctrl+\\ detaches, as it
     does for a person who attaches from a terminal; the app's own viewer sends it to the program. A session that does
     not exist is created to run an explicit `program`. With the default guard the attach creates nothing: it prints the
-    guard's line and exits 1.
+    guard's line and exits 1. `terminal` gives the size of the client's terminal (`PtyProcess`'s `columns`, `rows` and
+    `cell`); the pipes of Windows have none.
     """
     executable, directory = endpoint["executable"], endpoint["socketDirectory"]
     if directory != instance.live_dir:
@@ -87,4 +89,5 @@ def leading_client(
     # Late: POSIX-only, and this module loads on Windows too.
     from agterm_conformance.pty_process import PtyProcess
 
-    return PtyProcess([executable, "attach", session, *(program or ("/bin/sh", "-c", GONE_GUARD))], env)
+    argv = [executable, "attach", session, *(program or ("/bin/sh", "-c", GONE_GUARD))]
+    return PtyProcess(argv, env, **(terminal or {}))
