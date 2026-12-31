@@ -51,8 +51,9 @@
 //!    the client's parser takes the next output where the session's does.
 //!
 //! Skipped cells come back unstyled and empty, as upstream's re-attach writes them: the pinned formatter steps over
-//! them with CUF (Ghostty #14725, which replaced the VT half of patch `0004-formatter-unstyled-blanks`). The
-//! update handoff replays an attach's snapshot too, where the new server cannot read the library's own encoding.
+//! them with CUF (Ghostty #14725, which replaced the VT half of patch `0004-formatter-unstyled-blanks`). In the
+//! scrollback, the first of them can be a space (`history`). The update handoff replays an attach's snapshot
+//! too, where the new server cannot read the library's own encoding.
 //!
 //! # Where to cut
 //!
