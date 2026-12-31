@@ -2436,6 +2436,36 @@ fn a_bridge_request_the_core_cannot_read_is_rejected(cx: &mut TestAppContext) {
     assert!(reply_of(&calls[0])["error"].is_string(), "{calls:?}");
 }
 
+#[gpui_kit::test]
+fn the_requests_of_a_document_end_with_it(cx: &mut TestAppContext) {
+    type End = fn(&Page, &mut App);
+    let ends: [(End, &str); 4] = [
+        (|page, cx| page.report(Report::Committed, cx), "document changed"),
+        (
+            |page, cx| page.report(Report::ProcessFailed { browser: false }, cx),
+            "document changed",
+        ),
+        (|page, _| page.engine_failed("it ended"), "document changed"),
+        (Page::close, "page closed"),
+    ];
+    for (end, reason) in ends {
+        let driven = driven(&url_overlay());
+        registry::add_page(&driven.page);
+        let asked = registry::park(driven.page.id(), 7);
+        let other = registry::park(Uuid::new_v4(), 8);
+        assert!(registry::page_waits(asked));
+        cx.update(|cx| end(&driven.page, cx));
+        let ended = answers(&driven);
+        assert_eq!(ended.len(), 1, "{ended:?}");
+        assert_eq!((&ended[0]["id"], &ended[0]["error"]), (&7.into(), &reason.into()));
+        assert_eq!(
+            (registry::page_waits(asked), registry::page_waits(other)),
+            (false, true)
+        );
+        assert!(!registry::answer(asked, &ngterm_proto::Response::success()));
+    }
+}
+
 #[test]
 fn a_closed_page_refuses_a_bridge_request_with_page_closed() {
     let driven = driven(&url_overlay());

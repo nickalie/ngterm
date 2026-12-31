@@ -742,7 +742,7 @@ impl HeadlessState {
     fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter) {
         if ngterm_core::needs_its_client(cmd) && sender.is_gone() {
             self.unchanged = true;
-            sender.send(Response::failure("the client is gone"), Undelivered::default());
+            sender.send(ControlError::ClientGone.into(), Undelivered::default());
             return;
         }
         let step = panic::catch_unwind(AssertUnwindSafe(|| self.core.resume(cmd, resume)));

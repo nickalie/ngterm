@@ -94,6 +94,10 @@ pub enum ControlError {
     #[error("the app is shutting down")]
     ShuttingDown,
 
+    /// The client closed before its command ran ([`crate::needs_its_client`]), so nobody reads this. Rust build only.
+    #[error("the client is gone")]
+    ClientGone,
+
     /// A result could not be serialized. Rust build only: upstream's `writeResponse` writes nothing at all in that
     /// case.
     #[error("could not encode response")]
@@ -164,6 +168,7 @@ mod tests {
                 "no session to navigate",
             ),
             (ControlError::NoOpenWindow, "no open window"),
+            (ControlError::ClientGone, "the client is gone"),
             (
                 ControlError::BatchNeedsTarget,
                 "session command requires at least one --target",

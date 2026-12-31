@@ -147,10 +147,10 @@ impl Waiter {
     fn send(self, response: ngterm_proto::Response, undelivered: Undelivered) {
         match self {
             Self::Socket(sender) => sender.send(Reply::from(response).on_undelivered(undelivered)),
-            // its page is there: `is_gone` said so in this turn of the main loop
             Self::Page(token) => {
-                crate::html_overlay::answer(token, &response);
-                undelivered.written();
+                if crate::html_overlay::answer(token, &response) {
+                    undelivered.written();
+                }
             }
             Self::PageServe(reply) => reply.answer(&response, undelivered),
             Self::ReplicaText => {}
@@ -1021,17 +1021,22 @@ impl AppState {
     /// Runs a request an HTML page sent through its bridge and answers the page's request `token`, as
     /// [`AppState::handle_request`] answers the socket (upstream's `HtmlBridgeDispatch`, the socket's entry point).
     pub fn handle_page_request(&mut self, request: &Request, token: u64) {
-        // a panic answers `ok:false` as the socket's handler does, rather than unwinding into the main loop
+        self.run_page_request(request, Waiter::Page(token));
+    }
+
+    /// Runs `request` of a page and answers `page`. A panic answers `ok:false` as the socket's handler does, rather than
+    /// unwinding into the main loop.
+    fn run_page_request(&mut self, request: &Request, page: Waiter) {
+        let cmd = request.cmd;
         let dispatched = panic::catch_unwind(AssertUnwindSafe(|| self.core.begin(request)));
+        let undelivered = self.mail_undo();
         self.settle();
         match dispatched {
-            Ok(Dispatched::Done(response)) => crate::html_overlay::answer(token, &response),
-            Ok(Dispatched::Pending { after, resume }) => {
-                self.schedule(request.cmd, after, resume, Waiter::Page(token));
-            }
+            Ok(Dispatched::Done(response)) => page.send(response, undelivered),
+            Ok(Dispatched::Pending { after, resume }) => self.schedule(cmd, after, resume, page),
             Err(_) => {
-                tracing::error!(cmd = %request.cmd, "control handler panicked on a page's request");
-                crate::html_overlay::answer(token, &ControlError::HandlerPanicked(request.cmd).into());
+                tracing::error!(%cmd, "control handler panicked on a page's request");
+                page.send(ControlError::HandlerPanicked(cmd).into(), Undelivered::default());
             }
         }
     }
@@ -1213,21 +1218,7 @@ impl AppState {
             self.settle();
             return;
         };
-        let cmd = call.request.cmd;
-        let dispatched = panic::catch_unwind(AssertUnwindSafe(|| self.core.begin(&call.request)));
-        let undelivered = self.mail_undo();
-        self.settle();
-        match dispatched {
-            Ok(Dispatched::Done(response)) => call.reply.answer(&response, undelivered),
-            Ok(Dispatched::Pending { after, resume }) => {
-                self.schedule(cmd, after, resume, Waiter::PageServe(call.reply));
-            }
-            Err(_) => {
-                tracing::error!(%cmd, "control handler panicked on a page channel's request");
-                call.reply
-                    .answer(&ControlError::HandlerPanicked(cmd).into(), Undelivered::default());
-            }
-        }
+        self.run_page_request(&call.request, Waiter::PageServe(call.reply));
     }
 
     /// Arms the ask and pick `--timeout` deadlines the core asked for since the last arm.
@@ -1362,10 +1353,7 @@ impl AppState {
     fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter) {
         if ngterm_core::needs_its_client(cmd) && sender.is_gone() {
             self.landing = Landing::Skip;
-            sender.send(
-                ngterm_proto::Response::failure("the client is gone"),
-                Undelivered::default(),
-            );
+            sender.send(ControlError::ClientGone.into(), Undelivered::default());
             return;
         }
         let step = panic::catch_unwind(AssertUnwindSafe(|| self.core.resume(cmd, resume)));
