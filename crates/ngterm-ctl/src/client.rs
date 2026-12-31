@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use ngterm_proto::{ControlResult, ControlTree, MAX_REQUEST_LINE_BYTES, Request, Response};
 pub use ngterm_server::Connection;
 
+use crate::outlet::Outlet;
 use crate::socket;
 
 /// `sizeof(sockaddr_un.sun_path)`: a path must be shorter, its NUL included. Windows has no such limit: the pipe's
@@ -231,17 +232,37 @@ pub fn send_all(stream: &Connection, mut data: &[u8]) -> io::Result<()> {
 
 /// Sends `request` as one newline-terminated JSON line to `path` and decodes the one response line.
 pub fn send(path: &Path, request: &Request) -> Result<Reply, ClientError> {
-    exchange(path, request, None)
+    exchange(path, request, None, None)
 }
 
 /// [`send`], giving up once `limit` has passed since the connection was made: the write and every read of the reply
 /// wait at most what is left of it. For a caller that must not hang on an instance whose main loop has stalled (an
 /// agent's hook, which the agent waits on), where a lost reply costs less than the wait.
 pub fn send_within(path: &Path, request: &Request, limit: Duration) -> Result<Reply, ClientError> {
-    exchange(path, request, Some(limit))
+    exchange(path, request, Some(limit), None)
 }
 
-fn exchange(path: &Path, request: &Request, limit: Option<Duration>) -> Result<Reply, ClientError> {
+/// Sends a `request` whose reply goes to `outlet` and nowhere else, such as a read of mail with ack. It fails without
+/// the request if `outlet` is closed. If `outlet` closes before the reply, it hangs up, so that the app keeps the mail.
+/// With a `limit`, it gives up as [`send_within`] does.
+pub fn send_heard(
+    path: &Path,
+    request: &Request,
+    limit: Option<Duration>,
+    outlet: Outlet,
+) -> Result<Reply, ClientError> {
+    if outlet.is_closed() {
+        return Err(ClientError::new("the output is closed"));
+    }
+    exchange(path, request, limit, Some(outlet))
+}
+
+fn exchange(
+    path: &Path,
+    request: &Request,
+    limit: Option<Duration>,
+    outlet: Option<Outlet>,
+) -> Result<Reply, ClientError> {
     let mut data =
         serde_json::to_vec(request).map_err(|error| ClientError::new(format!("could not encode request: {error}")))?;
     // the server rejects a line over the shared cap and closes the connection: say so before writing instead of
@@ -263,12 +284,17 @@ fn exchange(path: &Path, request: &Request, limit: Option<Duration>) -> Result<R
     // main restores SIGPIPE's default action for stdout, so the request goes out with MSG_NOSIGNAL: a write to a
     // hung-up peer (one that rejected the line) is an EPIPE error here, not a silent death
     send_all(&stream, &data).map_err(|error| ClientError::new(format!("write failed: {}", os_message(&error))))?;
-    let raw = match deadline {
-        None => read_line(&mut stream),
-        Some(deadline) => read_line(&mut Bounded {
+    let raw = match (outlet, deadline) {
+        (Some(outlet), deadline) => read_line(&mut Heard {
+            stream: &stream,
+            deadline,
+            is_closed: &|| outlet.is_closed(),
+        }),
+        (None, Some(deadline)) => read_line(&mut Bounded {
             stream: &stream,
             deadline,
         }),
+        (None, None) => read_line(&mut stream),
     };
     let raw = raw.ok_or_else(|| match (limit, deadline) {
         (Some(limit), Some(deadline)) if Instant::now() >= deadline => ClientError::new(format!(
@@ -306,6 +332,37 @@ impl Read for Bounded<'_> {
             return Err(error);
         }
         (&*self.stream).read(buf)
+    }
+}
+
+/// How often a wait for a reply looks at the output that the reply is for.
+const LOOK_INTERVAL: Duration = Duration::from_millis(100);
+
+/// A connection read until `deadline`, or until the output that the bytes are for closed.
+struct Heard<'a> {
+    stream: &'a Connection,
+    deadline: Option<Instant>,
+    is_closed: &'a dyn Fn() -> bool,
+}
+
+impl Read for Heard<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let look = Instant::now() + LOOK_INTERVAL;
+            let result = Bounded {
+                stream: self.stream,
+                deadline: self.deadline.map_or(look, |deadline| deadline.min(look)),
+            }
+            .read(buf);
+            let waits =
+                matches!(&result, Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut));
+            if !waits || self.deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                return result;
+            }
+            if (self.is_closed)() {
+                return Err(ErrorKind::BrokenPipe.into());
+            }
+        }
     }
 }
 
@@ -657,6 +714,54 @@ mod tests {
         assert_eq!(bounded.read(&mut buffer).unwrap_err().kind(), ErrorKind::TimedOut);
         // what was waiting is still there for the next reader
         assert_eq!(read_socket_line(&ours, 16), Some(b"late".to_vec()));
+    }
+
+    #[test]
+    fn a_read_for_an_output_ends_after_the_output_closed() {
+        let (ours, _theirs) = ngterm_server::endpoint::pair().unwrap();
+        let looks = std::cell::Cell::new(0);
+        let mut heard = Heard {
+            stream: &ours,
+            deadline: None,
+            is_closed: &|| {
+                looks.set(looks.get() + 1);
+                looks.get() == 3
+            },
+        };
+        assert_eq!(heard.read(&mut [0; 8]).unwrap_err().kind(), ErrorKind::BrokenPipe);
+        assert_eq!(looks.get(), 3);
+    }
+
+    #[test]
+    fn a_read_for_an_open_output_waits_for_a_late_reply() {
+        let (ours, theirs) = ngterm_server::endpoint::pair().unwrap();
+        // the reply comes at the second look, thus after more than one interval
+        let looks = std::cell::Cell::new(0);
+        let line = read_line(&mut Heard {
+            stream: &ours,
+            deadline: None,
+            is_closed: &|| {
+                looks.set(looks.get() + 1);
+                if looks.get() == 2 {
+                    send_all(&theirs, b"late\n").unwrap();
+                }
+                false
+            },
+        });
+        assert_eq!(line, Some(b"late".to_vec()));
+    }
+
+    #[test]
+    fn a_read_for_an_output_gives_up_at_its_deadline() {
+        let (ours, _theirs) = ngterm_server::endpoint::pair().unwrap();
+        let deadline = Instant::now() + LOOK_INTERVAL * 3 / 2;
+        let line = read_line(&mut Heard {
+            stream: &ours,
+            deadline: Some(deadline),
+            is_closed: &|| false,
+        });
+        assert_eq!(line, None);
+        assert!(Instant::now() >= deadline);
     }
 
     #[test]
