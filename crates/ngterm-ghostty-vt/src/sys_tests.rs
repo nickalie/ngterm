@@ -15,6 +15,7 @@ fn decoder(bytes: &[u8], output: &mut PngOutput) -> bool {
             assert!(output.start(2, 2) && output.push(&[9; 16]));
             false
         }
+        b"oversized" => output.oversized(10_001, 1),
         b"valid" => {
             assert!(output.start(2, 2) && output.push(&[9; 12]));
             // a second image takes the place of the first
@@ -116,6 +117,11 @@ fn check_images() {
         assert!(image.data.is_null());
         assert_eq!((image.width, image.height, image.data_len), (0, 0, 0));
     }
+    let (ok, image) = decode(b"oversized");
+    assert!(ok);
+    assert_eq!((image.width, image.height, image.data_len), (10_001, 1, 4));
+    // SAFETY: as below.
+    unsafe { ffi::ghostty_free(std::ptr::null(), image.data, image.data_len) };
     let (ok, image) = decode(b"valid");
     assert!(ok);
     assert_eq!((image.width, image.height, image.data_len), (2, 1, 8));

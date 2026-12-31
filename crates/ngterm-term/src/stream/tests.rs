@@ -305,10 +305,10 @@ fn a_png_shows_in_the_memory_of_the_pane_and_one_with_no_room_is_refused() {
     a_new_image_shows(&fixture);
 }
 
-#[test]
-fn a_png_that_only_claims_its_size_takes_no_time() {
+/// A PNG of this size with no pixels in it, in base64.
+fn png_header(width: u32, height: u32) -> String {
     let mut png = Vec::new();
-    let mut encoder = png::Encoder::new(&mut png, 8192, 8192);
+    let mut encoder = png::Encoder::new(&mut png, width, height);
     encoder.set_color(png::ColorType::Rgba);
     drop(encoder.write_header().unwrap());
     let idat = png
@@ -317,7 +317,31 @@ fn a_png_that_only_claims_its_size_takes_no_time() {
         .unwrap();
     png.truncate(idat - 4);
     png.extend_from_slice(b"\0\0\0\0IDAT\x35\xaf\x06\x1e");
-    let data = base64(&png);
+    base64(&png)
+}
+
+#[test]
+fn a_png_with_a_side_too_long_is_refused_for_it_before_its_pixels() {
+    let fixture = stream(PaneConfig::new(SIZE));
+    for (id, (width, height), answer) in [
+        (1, (10_001, 1), "dimensions too large"),
+        (2, (1, 10_001), "dimensions too large"),
+        // of a size that fits, so what is missing is the pixels
+        (3, (10_000, 1), "invalid data"),
+    ] {
+        let data = png_header(width, height);
+        assert!(
+            fixture
+                .feed
+                .deliver(format!("\x1b_Ga=t,f=100,i={id};{data}\x1b\\").as_bytes())
+        );
+        fixture.sent_until(format!("i={id};EINVAL: {answer}").as_bytes());
+    }
+}
+
+#[test]
+fn a_png_that_only_claims_its_size_takes_no_time() {
+    let data = png_header(8192, 8192);
     let fixture = stream(PaneConfig::new(SIZE));
     // with a write of all those pixels it is half a minute, all of it in one hold of the terminal
     assert!(
