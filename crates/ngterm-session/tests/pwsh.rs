@@ -148,14 +148,40 @@ fn expect_raw_after(client: &mut Client, needle: &[u8], from: usize) -> usize {
         if let Some(end) = find_end(&client.output, needle, from) {
             return end;
         }
-        assert!(
-            Instant::now() < deadline && client.exit.is_none(),
-            "no {:?} in the output after {from}: {:?}",
-            String::from_utf8_lossy(needle),
-            String::from_utf8_lossy(&client.output)
-        );
-        client.receive(Duration::from_millis(100));
+        receive_until(client, deadline, || {
+            format!("no {:?} in the output after {from}", String::from_utf8_lossy(needle))
+        });
     }
+}
+
+/// Read more of `client`, or fail with what the wait `missing` names once `deadline` passed or the shell ended.
+#[track_caller]
+fn receive_until(client: &mut Client, deadline: Instant, missing: impl Fn() -> String) {
+    assert!(
+        Instant::now() < deadline && client.exit.is_none(),
+        "{}",
+        wait_failure(&missing(), &client.output)
+    );
+    client.receive(Duration::from_millis(100));
+}
+
+/// The message of a wait that ended without what `missing` names. It tells a crash of PowerShell from a loss by ngterm.
+fn wait_failure(missing: &str, output: &[u8]) -> String {
+    let output = String::from_utf8_lossy(output);
+    let crash = stop_crash(&output).map_or_else(String::new, |exception| {
+        format!("PowerShell itself crashed at a Ctrl+C, its known fault PowerShell#28299 ({exception}): ")
+    });
+    format!("{crash}{missing}: {output:?}")
+}
+
+/// The exception that ended PowerShell in `output`, if it is the one of PowerShell#28299: a Ctrl+C stopped a pipeline
+/// that the end of its command disposed at the same time.
+fn stop_crash(output: &str) -> Option<&str> {
+    let (_, crash) = output.split_once("Unhandled exception. ")?;
+    let (exception, stack) = crash.split_once("\r\n")?;
+    let known = exception.starts_with("System.ObjectDisposedException:")
+        && stack.contains("System.Management.Automation.Internal.PipelineProcessor.Stop()");
+    known.then_some(exception)
 }
 
 /// Read `client` until it shows a prompt at or after the offset `from`: the integration's prompt mark, then `text` and
@@ -231,12 +257,7 @@ fn wait_for_prompt(client: &mut Client, count: usize) -> usize {
         if let Some(reading) = reading {
             return reading;
         }
-        assert!(
-            Instant::now() < deadline && client.exit.is_none(),
-            "no prompt {count} reading input: {:?}",
-            String::from_utf8_lossy(output)
-        );
-        client.receive(Duration::from_millis(100));
+        receive_until(client, deadline, || format!("no prompt {count} reading input"));
     }
 }
 
@@ -257,12 +278,7 @@ fn type_from(pane: &Pane, client: &mut Client, reading: usize, line: &str) -> Te
     pane.write(probe.as_bytes())?;
     let deadline = Instant::now() + PATIENCE;
     while find_end(&client.output, probe.as_bytes(), reading).is_none() {
-        assert!(
-            Instant::now() < deadline && client.exit.is_none(),
-            "the line editor never echoed {probe:?}: {:?}",
-            String::from_utf8_lossy(&client.output)
-        );
-        client.receive(Duration::from_millis(100));
+        receive_until(client, deadline, || format!("the line editor never echoed {probe:?}"));
     }
     pane.write(format!("{rest}\r").as_bytes())?;
     Ok(())
@@ -582,6 +598,45 @@ fn an_interrupted_powershell_replay_leaves_the_integrated_prompt() -> TestResult
     );
     pane.kill(true)?;
     Ok(())
+}
+
+/// What the Windows runner of CI job 163719593827 showed of a replay that PowerShell#28299 ended.
+const CRASHED_REPLAY: &str = "\u{1b}[6n\u{1b}[?9001h\u{1b}[?1004h\u{1b}[m\u{1b}]0;C:\\Program Files\\PowerShell\\7\\pwsh.exe\u{7}\u{1b}[?25h\u{1b}]0;Administrator: C:\\Program Files\\PowerShell\\7\\pwsh.exe\u{7}\r\n\
+    running 1 test\r\n\
+    \r\n\
+    \u{1b}[38;5;9mAn error has occurred that was not properly handled. Additional information is shown below. The PowerShell process will exit.\r\n\
+    \u{1b}[mUnhandled exception. System.ObjectDisposedException: The CancellationTokenSource has been disposed.\r\n\
+    \x20  at System.Threading.CancellationTokenSource.Cancel()\r\n\
+    \x20  at System.Management.Automation.Internal.PipelineProcessor.Stop()\r\n\
+    \x20  at System.Management.Automation.Runspaces.PipelineStopper.Stop()\r\n\
+    \x20  at System.Management.Automation.Runspaces.LocalPipeline.StopHelper()\r\n\
+    \x20  at System.Management.Automation.Runspaces.PipelineBase.CoreStop(Boolean syncCall)\r\n\
+    \x20  at Microsoft.PowerShell.Executor.Cancel()\r\n\
+    \x20  at Microsoft.PowerShell.Executor.CancelCurrentExecutor()\r\n\
+    \x20  at Microsoft.PowerShell.ConsoleHost.HandleBreak()\r\n\
+    \x20  at System.Threading.Thread.StartCallback()\r\n\
+    \u{1b}[?9001l\u{1b}[?1004l";
+
+/// A wait that PowerShell's own crash ended names that crash. Each other wait names only what it missed.
+#[test]
+fn a_wait_ended_by_powershells_own_crash_names_it() {
+    let missing = "no prompt 1 reading input";
+    let crashed = wait_failure(missing, CRASHED_REPLAY.as_bytes());
+    assert_eq!(
+        crashed,
+        format!(
+            "PowerShell itself crashed at a Ctrl+C, its known fault PowerShell#28299 (System.ObjectDisposedException: \
+             The CancellationTokenSource has been disposed.): {missing}: {CRASHED_REPLAY:?}"
+        )
+    );
+    let normal = "\r\nrunning 1 test\r\n\x1b]133;D;3\x07\x1b]133;A\x07PS C:\\> \x1b]133;B\x07";
+    let other = CRASHED_REPLAY.replace("PipelineProcessor.Stop()", "PipelineProcessor.Dispose()");
+    for output in [normal, other.as_str()] {
+        assert_eq!(
+            wait_failure(missing, output.as_bytes()),
+            format!("{missing}: {output:?}")
+        );
+    }
 }
 
 /// A Ctrl+C while the prompt is evaluated still leaves the integrated prompt. PowerShell takes a Ctrl+C on a thread of
