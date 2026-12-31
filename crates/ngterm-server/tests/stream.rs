@@ -642,7 +642,8 @@ fn a_zero_write_timeout_closes_the_stream_as_it_runs() -> TestResult {
     Ok(())
 }
 
-/// A peer that hangs up with a line it never read still closes the stream, long before the write timeout would.
+/// A peer that hangs up with a line it never read still closes the stream, long before the write timeout would. The line
+/// is then undelivered.
 #[test]
 fn a_peer_hanging_up_mid_line_closes_the_stream() -> TestResult {
     let stream = LineStream::new(LineStreamLimits {
@@ -650,12 +651,16 @@ fn a_peer_hanging_up_mid_line_closes_the_stream() -> TestResult {
         ..LIMITS
     });
     let (mut peer, opened, runner) = run_on_pair(&stream)?;
+    let (ran, runs) = mpsc::channel();
+    let undelivered = Undelivered::new(move || ran.send(()).unwrap());
     // far more than the connection buffers: the writer blocks with the rest of it queued at the peer
-    assert!(stream.send(vec![b'x'; 4 << 20]));
+    assert!(stream.send_waiting(vec![b'x'; 4 << 20], undelivered));
     let mut first = [0_u8; 1];
     peer.writer.read_exact(&mut first)?;
     assert_eq!(&first, b"x");
+    assert_eq!(runs.try_recv(), Err(mpsc::TryRecvError::Empty));
     drop(peer);
+    runs.recv_timeout(TIMEOUT)?;
     opened.assert_closed_once()?;
     runner.join().map_err(|_| "runner panicked")?;
     Ok(())
