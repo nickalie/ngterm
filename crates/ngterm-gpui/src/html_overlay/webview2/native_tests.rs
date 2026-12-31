@@ -509,6 +509,7 @@ fn browser_child() {
     close_while_loading(parent, &native.environment(), dir.path());
     close_while_a_subresource_stalls(parent, &native.environment(), dir.path());
     network_pages(parent, &native, dir.path(), &reports);
+    nothing_loads_ahead_of_a_navigation(parent, &native.environment(), dir.path());
     script_stops_a_live_sequences_keys(parent, &native.environment(), dir.path());
     an_accepting_page_hears_the_files_that_answer_its_wait(parent, &native.environment(), dir.path());
     pastes_reach_the_host_or_the_field_and_never_the_page(parent, &native.environment(), dir.path());
@@ -1837,6 +1838,65 @@ fn network_pages(parent: isize, blocked: &Native, dir: &Path, blocked_reports: &
     blocked.load_url(&format!("{}blocked", fixture.url));
     take_report(blocked_reports, |r| matches!(r, Report::Completed { http: 403, .. }));
     assert!(!fixture.requests.lock().unwrap().iter().any(|path| path == "/blocked"));
+}
+
+/// A page's rules and link hints load nothing ahead, where a redirect would take the page's cookie to another port past
+/// the navigation policy; what the page shows, its reload, its form and a click on the very link still load.
+fn nothing_loads_ahead_of_a_navigation(parent: isize, environment: &ICoreWebView2Environment, dir: &Path) {
+    use super::super::super::ahead_site::{AHEAD, AheadSite, NEXT_TITLE};
+
+    for javascript in [true, false] {
+        let site = AheadSite::start().unwrap();
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        let mut page = spec(parent, dir, &reports);
+        page.store.environment = Some(environment.clone());
+        page.store.profile = format!("coverage-ahead-{javascript}");
+        page.javascript = javascript;
+        page.block_network = false;
+        page.grant = None;
+        page.text = None;
+        page.zoom = 1.0;
+        page.trusted_document_script = None;
+        page.text_channel = false;
+        // a hidden page loads neither its film nor, by the speculation rules, anything ahead
+        page.visible = true;
+        let own = site.address();
+        page.decide = Rc::new(move |navigation| !navigation.main_frame || navigation.uri.starts_with(&own));
+        let native = Native::create(&page).unwrap();
+        native.load_url(&site.address());
+        take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+        let loaded = Instant::now();
+        pump_until(|| loaded.elapsed() > AHEAD);
+        let own = site.own();
+        for path in ["/rules-prefetch", "/frame", "/picture", "/film"] {
+            assert!(
+                own.iter().any(|r| r.path == path),
+                "{path}, javascript={javascript}: {own:?}"
+            );
+        }
+        assert_eq!(own.iter().any(|r| r.path == "/script"), javascript, "{own:?}");
+        native.reload();
+        take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+        if javascript {
+            main_script(&native, "document.forms[0].submit()");
+            take_report(&reports, |r| matches!(r, Report::Title(title) if title == "form"));
+            reports.borrow_mut().clear();
+            native.go_back();
+            take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+        }
+        for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+            let click = serde_json::json!({"type": kind, "x": 10, "y": 10, "button": "left", "clickCount": 1});
+            native.devtools_now("Input.dispatchMouseEvent", &click).unwrap();
+        }
+        take_report(&reports, |r| matches!(r, Report::Title(title) if title == NEXT_TITLE));
+        let ahead: Vec<_> = site.own().into_iter().filter(|r| r.purpose.is_some()).collect();
+        assert!(ahead.is_empty(), "loads ahead, javascript={javascript}: {ahead:?}");
+        let other = site.other();
+        assert!(
+            other.is_empty(),
+            "another port got requests, javascript={javascript}: {other:?}"
+        );
+    }
 }
 
 fn browser_failures(

@@ -27,13 +27,13 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PHYSICAL_KEY_STATUS, COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
     COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT, COREWEBVIEW2_PROCESS_FAILED_KIND,
     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
-    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT,
-    ICoreWebView2, ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_22, ICoreWebView2ContextMenuItem,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2,
+    ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_22, ICoreWebView2ContextMenuItem,
     ICoreWebView2ContextMenuItemCollection, ICoreWebView2Controller, ICoreWebView2Environment,
     ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
     ICoreWebView2NavigationStartingEventArgs, ICoreWebView2NavigationStartingEventArgs3, ICoreWebView2Profile2,
-    ICoreWebView2Settings7,
+    ICoreWebView2Settings7, ICoreWebView2WebResourceRequest, ICoreWebView2WebResourceRequestedEventArgs,
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
@@ -276,8 +276,7 @@ impl Native {
         let webview = native.webview();
         let main_document = MainDocument::default();
         wire_navigation(&webview, &spec.decide, &spec.post, &main_document).map_err(|err| err.to_string())?;
-        wire_frame_requests(&webview, &native.environment(), &spec.decide, main_document)
-            .map_err(|err| err.to_string())?;
+        wire_requests(&webview, &native.environment(), &spec.decide, main_document).map_err(|err| err.to_string())?;
         if spec.block_network {
             (spec.post)(match wire_network_block(&webview, &native.environment()) {
                 Ok(()) => Report::NetworkFilterInstalled,
@@ -938,32 +937,23 @@ fn wire_navigation(
     unsafe { webview.add_ProcessFailed(&process, &raw mut token) }
 }
 
-/// A frame's document is asked of the policy again when the web view requests it: `WebView2` sends a frame's request
-/// even when `FrameNavigationStarting` cancelled its navigation, so another origin would see a frame the policy
-/// refused (a chromeless page's, any file page's web frame), which the WPE host never asks for. A refused one is
-/// answered here with a 403 and never reaches the network. The main frame's own document, decided at its
-/// `NavigationStarting`, and the app's protocols, which answer only what their page may read, are left alone.
-fn wire_frame_requests(
+/// Refuses what a page would load past the navigation policy, with a 403 that never reaches the network. The app's
+/// protocols, which answer only what their page may read, are left alone.
+///
+/// - A load ahead of a navigation (a prefetch, a prerender), by the mark the browser puts on it, whatever its address:
+///   the browser follows its redirects itself, with the page's cookies, which are bound to no port, so a server could
+///   send a forwarded page's to another port of this machine. A click on the same link still navigates.
+/// - A frame's document the policy refuses: `WebView2` sends a frame's request even when `FrameNavigationStarting`
+///   cancelled its navigation, so another origin would see a frame the policy refused (a chromeless page's, any file
+///   page's web frame), which the WPE host never asks for. The main frame's own document was decided at its
+///   `NavigationStarting`.
+fn wire_requests(
     webview: &ICoreWebView2,
     environment: &ICoreWebView2Environment,
     decide: &Decide,
     main_document: MainDocument,
 ) -> ComResult<()> {
-    let filter = HSTRING::from("*");
-    // frames' requests reach the event only through the newer filter (wry's own protocols use it for that too)
-    if let Ok(newer) = webview.cast::<ICoreWebView2_22>() {
-        // SAFETY: a COM call on the web view's own thread.
-        unsafe {
-            newer.AddWebResourceRequestedFilterWithRequestSourceKinds(
-                &filter,
-                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
-                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT,
-            )
-        }?;
-    } else {
-        // SAFETY: as above.
-        unsafe { webview.AddWebResourceRequestedFilter(&filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT) }?;
-    }
+    filter_every_request(webview)?;
     let (decide, environment) = (Rc::clone(decide), environment.clone());
     let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
@@ -973,8 +963,18 @@ fn wire_frame_requests(
             // SAFETY: as above.
             unsafe { request.Uri(out) }
         })?;
+        if !scheme::is_network(&uri) {
+            return Ok(());
+        }
+        if loads_ahead(&request)? {
+            tracing::debug!(uri, "a page's load ahead of a navigation refused");
+            return refuse_request(&environment, &args);
+        }
+        let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
+        // SAFETY: as above, into a local.
+        unsafe { args.ResourceContext(&raw mut context) }?;
         let main = main_document.borrow().as_deref() == Some(policy::without_fragment(&uri));
-        if main || !scheme::is_network(&uri) {
+        if main || context != COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT {
             return Ok(());
         }
         let navigation = Navigation {
@@ -989,15 +989,58 @@ fn wire_frame_requests(
             return Ok(());
         }
         tracing::debug!(uri = navigation.uri, "a page's frame request refused");
-        // SAFETY: a COM call on the web view's own thread, answering the event's own arguments.
-        let refusal =
-            unsafe { environment.CreateWebResourceResponse(None, 403, &HSTRING::from("Forbidden"), &HSTRING::new()) }?;
-        // SAFETY: as above.
-        unsafe { args.SetResponse(&refusal) }
+        refuse_request(&environment, &args)
     }));
     let mut token = 0i64;
     // SAFETY: a COM registration on the web view's own thread; the handler lives as long as the web view.
     unsafe { webview.add_WebResourceRequested(&handler, &raw mut token) }
+}
+
+/// Whether the browser marked `request` as a load ahead of a navigation; `Purpose` is the mark's older name.
+fn loads_ahead(request: &ICoreWebView2WebResourceRequest) -> ComResult<bool> {
+    // SAFETY: a COM call on the request's own thread.
+    let headers = unsafe { request.Headers() }?;
+    for name in ["Sec-Purpose", "Purpose"] {
+        let marked = flag(|out| {
+            // SAFETY: as above, into the flag it is given.
+            unsafe { headers.Contains(&HSTRING::from(name), out) }
+        })?;
+        if marked {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Raises `WebResourceRequested` for every request of `webview`, at each of its handlers.
+fn filter_every_request(webview: &ICoreWebView2) -> ComResult<()> {
+    let filter = HSTRING::from("*");
+    // workers' and frames' requests reach the event only through the newer filter (wry's own protocols use it too)
+    if let Ok(newer) = webview.cast::<ICoreWebView2_22>() {
+        // SAFETY: a COM call on the web view's own thread.
+        unsafe {
+            newer.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                &filter,
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+            )
+        }
+    } else {
+        // SAFETY: as above.
+        unsafe { webview.AddWebResourceRequestedFilter(&filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL) }
+    }
+}
+
+/// Answers a page's request with a 403, so that it never reaches the network.
+fn refuse_request(
+    environment: &ICoreWebView2Environment,
+    args: &ICoreWebView2WebResourceRequestedEventArgs,
+) -> ComResult<()> {
+    // SAFETY: a COM call on the web view's own thread, answering the event's own arguments.
+    let refusal =
+        unsafe { environment.CreateWebResourceResponse(None, 403, &HSTRING::from("Forbidden"), &HSTRING::new()) }?;
+    // SAFETY: as above.
+    unsafe { args.SetResponse(&refusal) }
 }
 
 /// A page that blocks the network (a clicked HTML document, a PDF file) answers every HTTP(S) request but its app
@@ -1012,21 +1055,7 @@ fn wire_frame_requests(
 /// A PDF page has no CSP, and the scripts of its file run: only this filter and the navigation policy keep it off the
 /// network.
 fn wire_network_block(webview: &ICoreWebView2, environment: &ICoreWebView2Environment) -> ComResult<()> {
-    let filter = HSTRING::from("*");
-    // workers' and frames' requests reach the event only through the newer filter
-    if let Ok(newer) = webview.cast::<ICoreWebView2_22>() {
-        // SAFETY: a COM call on the web view's own thread.
-        unsafe {
-            newer.AddWebResourceRequestedFilterWithRequestSourceKinds(
-                &filter,
-                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
-            )
-        }?;
-    } else {
-        // SAFETY: as above.
-        unsafe { webview.AddWebResourceRequestedFilter(&filter, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL) }?;
-    }
+    filter_every_request(webview)?;
     let environment = environment.clone();
     let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
@@ -1040,11 +1069,7 @@ fn wire_network_block(webview: &ICoreWebView2, environment: &ICoreWebView2Enviro
             return Ok(());
         }
         tracing::debug!(uri, "a network request of a page that blocks the network refused");
-        // SAFETY: a COM call on the web view's own thread, answering the event's own arguments.
-        let refusal =
-            unsafe { environment.CreateWebResourceResponse(None, 403, &HSTRING::from("Forbidden"), &HSTRING::new()) }?;
-        // SAFETY: as above.
-        unsafe { args.SetResponse(&refusal) }
+        refuse_request(&environment, &args)
     }));
     let mut token = 0i64;
     // SAFETY: a COM registration on the web view's own thread; the handler lives as long as the web view.

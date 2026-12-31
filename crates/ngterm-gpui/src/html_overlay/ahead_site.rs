@@ -11,8 +11,7 @@ use std::time::Duration;
 /// How long a page gets to load something ahead: an engine that does takes well under a second.
 pub const AHEAD: Duration = Duration::from_millis(1500);
 
-/// The page's title, and that of the page its link opens.
-pub const TITLE: &str = "ahead";
+/// The title of the page that the page's link opens.
 pub const NEXT_TITLE: &str = "next";
 
 /// What a server got.
@@ -94,12 +93,12 @@ fn rules(action: &str, from: &str, other: &str) -> String {
 /// The page: rules and link hints that load ahead, and what must go on working. Its link fills the top left corner.
 fn page(other: &str) -> String {
     format!(
-        "<!doctype html><title>{TITLE}</title>\
+        "<!doctype html><title>ahead</title>\
          <script type=speculationrules>{}</script><script type=speculationrules>{}</script>\
          <link rel=prefetch href=/302/link-prefetch><link rel=prefetch as=document href=/302/link-prefetch-document>\
          <link rel=prerender href=/302/link-prerender>\
          <a id=next href=/next style='position:fixed;left:0;top:0;width:100px;height:100px'>next</a>\
-         <iframe src=/frame></iframe><img src=/picture><script src=/script></script>{}",
+         <iframe src=/frame></iframe><img src=/picture><script src=/script></script><form action=/form></form>{}",
         rules("prefetch", "page", other),
         rules("prerender", "page", other),
         // WPE without its audio plugins never ends the load of a page with a film
@@ -137,6 +136,7 @@ impl AheadSite {
                 &rules(path.trim_start_matches("/rules-"), "header", &elsewhere),
             ),
             "/next" => reply("200 OK", html, &format!("<title>{NEXT_TITLE}</title>")),
+            "/form" | "/form?" => reply("200 OK", html, "<title>form</title>"),
             "/script" => reply("200 OK", "Content-Type: text/javascript\r\n", ""),
             _ => match path.get(1..4) {
                 Some(status @ ("302" | "307")) => reply(
