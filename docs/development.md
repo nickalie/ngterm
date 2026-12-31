@@ -263,10 +263,13 @@ Linux build unless it names another OS.
   A page session (top-level or a companion) is saved and restored with its page, as upstream's are (#930), through the
   same page entry; a page already open on a desktop origin before a viewer attached stays there;
   a page comes back from its original source, without its in-page state. Rust-only capability `pages-survive`.
-- Another difference from upstream, where such a page becomes empty: a page that loads itself again
-  (`location.reload()`, a link or a form to itself, a refresh) shows its file as the file is now, as after `session
-  overlay reload`. A page without a read grant is built from text at an address that holds nothing, so the app loads
-  its source again in place of the page's own load (`crates/ngterm-core/src/html/source_load.rs`).
+- Another difference from upstream: a page without a read grant that loads itself again (`location.reload()`, a link or
+  a form to itself, a refresh) shows its file as the file is now, as after `session overlay reload`, and keeps the query
+  and the fragment of its address. Upstream builds such a page from text at `about:blank`, which holds nothing, so there
+  it becomes empty. On Linux the app loads the source again in place of the page's own load
+  (`crates/ngterm-core/src/html/source_load.rs`). WebKit keeps no history entry for a document built from text, so
+  `history.state` stays `null` in such a page there, before and after the load. On Windows and macOS the page's text
+  protocol reads the source again for each load that the page starts.
 - No bundled theme of its own: upstream ships its `agterm` theme and starts a fresh install on it; this build ships
   Ghostty's theme catalog only, so a fresh install starts on Ghostty's built-in colors (the "default ghostty" row),
   and a settings file that still names `agterm` (a build from before the rename seeded it) loads on them too.
