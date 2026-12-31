@@ -7,8 +7,8 @@ pub fn user_data_folder(state: &Path) -> PathBuf {
 pub fn saved_profile(id: Uuid) -> String {
     format!("ngterm-{id}")
 }
-pub fn page_profile(id: Uuid) -> String {
-    format!("page-{id}")
+pub fn page_profile() -> String {
+    format!("page-{}", Uuid::new_v4())
 }
 pub fn profile_folder(state: &Path, profile: &str) -> PathBuf {
     state.join(profile)
