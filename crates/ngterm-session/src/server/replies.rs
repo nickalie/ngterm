@@ -53,7 +53,8 @@
 //! is queued in the pane's [`Outlet`] under the pane's lock, in that lock's order; one thread, the pane's helper, takes
 //! them and writes them to the program, so it reads them in the order of its queries. A client's input waits until
 //! the helper wrote the replies made ready before it, so a mode 2031 report the client's new appearance made reaches
-//! the program before the keys the client sent next, as from one terminal (zmx's client wrote both in one stream); input
+//! the program before the keys the client sent next, as from one terminal (zmx's client wrote both in one stream).
+//! Input that fits the PTY's queue but for the replies unread there waits up to 2 s for the program to read them. Input
 //! and pastes sent while replies wait behind a Kitty barrier wait there after them, queued under the pane's lock too,
 //! and the client's reader goes on.
 //!
