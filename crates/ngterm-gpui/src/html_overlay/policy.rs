@@ -19,6 +19,8 @@ use ngterm_core::html::{
     HtmlOverlay, HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind, HtmlSource, markdown_link_path, replica_path,
     replica_url_of, strictly_inside, volume,
 };
+#[cfg(target_os = "linux")]
+use ngterm_wpe_client::TEXT_SCHEME;
 use url::Url;
 
 /// The scheme a granted file page loads through: every read passes the handler, which answers only inside the grant,
@@ -116,9 +118,28 @@ pub fn navigation_proceeds(uri: &str, new_window: bool, allows: impl FnOnce() ->
 }
 
 #[cfg(target_os = "linux")]
-/// A web view address as the app spells it: a granted file as the `file:` URI it stands for.
+/// The address page `page` loads its HTML file's text from: one that the app answers, so that the page can load it again.
+#[must_use]
+pub fn text_uri(page: uuid::Uuid) -> String {
+    format!("{TEXT_SCHEME}://{page}/")
+}
+
+#[cfg(target_os = "linux")]
+/// `uri` when it names the document of a text address, which a form to itself gives a query.
+#[must_use]
+pub fn text_document(uri: &str) -> Option<Url> {
+    let url = Url::parse(uri).ok()?;
+    (url.scheme() == TEXT_SCHEME && url.path() == "/").then_some(url)
+}
+
+#[cfg(target_os = "linux")]
+/// A web view address as the app spells it: a granted file as the `file:` URI it stands for, a page's text as
+/// `about:blank`, its query and its fragment kept.
 #[must_use]
 pub fn app_uri(uri: &str) -> String {
+    if let Some(url) = text_document(uri) {
+        return format!("about:blank{}", &url[url::Position::AfterPath..]);
+    }
     match uri.strip_prefix(GRANT_SCHEME).and_then(|rest| rest.strip_prefix(':')) {
         Some(rest) => format!("file:{rest}"),
         None => uri.to_owned(),
@@ -253,16 +274,10 @@ pub fn granted_file(root: Option<&GrantRoot>, requested: Option<&Path>) -> Resul
 }
 
 /// `uri` without its fragment, as a request names it.
+#[cfg(not(target_os = "linux"))]
 #[must_use]
 pub fn without_fragment(uri: &str) -> &str {
     uri.split_once('#').map_or(uri, |(address, _)| address)
-}
-
-/// `uri` without its query and its fragment.
-#[cfg(not(target_os = "linux"))]
-#[must_use]
-pub fn without_query(uri: &str) -> &str {
-    uri.split(['?', '#']).next().unwrap_or(uri)
 }
 
 /// One thing a page's main-frame load reports.
@@ -900,6 +915,9 @@ mod tests {
         assert_eq!(app_uri(&granted), "file:///site/a%20b.html");
         assert_eq!(app_uri("https://example.com/"), "https://example.com/");
         assert_eq!(app_uri("ngterm-filex:///x"), "ngterm-filex:///x");
+        let text = text_uri(uuid::Uuid::nil());
+        assert_eq!(app_uri(&format!("{text}?page=2#a")), "about:blank?page=2#a");
+        assert_eq!(app_uri(&format!("{text}logo.png")), format!("{text}logo.png"));
         assert_eq!(granted_uri("relative.html"), None);
     }
 

@@ -884,7 +884,7 @@ fn a_document_read_on_a_worker_lands_on_the_page(cx: &mut TestAppContext) {
     let (page, probe) = realized(&source, &model);
     let job = worker_job(&queue, || {});
     run(job, &mut cx.to_async());
-    let shown = page.text().unwrap();
+    let shown = page.text().lock().unwrap().clone().unwrap();
     assert!(shown.contains("Notes"), "{shown}");
     assert_eq!(
         probe.take(),
@@ -931,7 +931,7 @@ fn a_text_page_rebuilds_for_a_new_theme_and_stops_with_its_page(cx: &mut TestApp
     let model = Model::new(&source);
     let (page, probe) = realized(&source, &model);
     settle_until(cx, || probe.take().iter().any(|call| matches!(call, Call::Load(_))));
-    let text = page.text().unwrap();
+    let text = page.text().lock().unwrap().clone().unwrap();
     assert!(text.contains("hello"), "{text}");
     cx.update(|cx| page.report(Report::TextPage("{}".to_owned()), cx));
     assert!(
@@ -1131,7 +1131,7 @@ fn a_text_pages_own_wrap_reaches_the_model_and_a_control_unwrap_reaches_its_rend
     let (page, probe) = realized(&source, &model);
     settle_until(cx, || probe.take().iter().any(|call| matches!(call, Call::Load(_))));
     model.drain();
-    let text = page.text().unwrap();
+    let text = page.text().lock().unwrap().clone().unwrap();
     assert!(!text.contains("data-wrap"), "{text}");
     let load = text
         .split_once(" data-load=\"")
@@ -1283,33 +1283,6 @@ fn a_replica_read_is_served_only_for_its_own_page(cx: &mut TestAppContext) {
     model.drain();
     let answered = slot.lock().unwrap().take().unwrap();
     assert_eq!(answered.status(), 403, "no origin is attached");
-}
-
-#[gpui_kit::test]
-fn a_text_read_is_answered_by_its_page_uncached(cx: &mut TestAppContext) {
-    pumped(cx);
-    let directory = TempDir::new().unwrap();
-    let path = directory.path().join("page.html");
-    std::fs::write(&path, "<p>body</p>").unwrap();
-    let source = overlay(HtmlSource::File {
-        path: path.to_string_lossy().into_owned(),
-        grant_root: None,
-    });
-    let model = Model::new(&source);
-    let (page, _probe) = realized(&source, &model);
-    for (id, status, mime, body) in [
-        (page.id(), 200, "text/html; charset=utf-8", "<p>body</p>"),
-        (Uuid::new_v4(), 404, "text/plain; charset=utf-8", ""),
-    ] {
-        let (reply, slot) = responder();
-        send(Job::TextRead { page: id, reply });
-        settle_until(cx, || slot.lock().unwrap().is_some());
-        let answer = slot.lock().unwrap().take().unwrap();
-        assert_eq!(answer.status(), status);
-        assert_eq!(answer.headers()["Content-Type"], mime);
-        assert_eq!(answer.headers()["Cache-Control"], "no-store");
-        assert_eq!(answer.body().as_slice(), body.as_bytes());
-    }
 }
 
 /// The engine shows a refused read as a document, so the page keeps the reason for its load's end.

@@ -229,6 +229,22 @@ pub(super) fn read_page(source: &HtmlSource) -> Result<Built, String> {
     }
 }
 
+/// The text of an HTML file that a page without a grant shows, as the file is now; `None` for any other source. Its own
+/// markup can load the page again (a script, a refresh, a form), which no other document built from text can, so each
+/// load of its address reads the file.
+pub(super) fn html_text(source: &HtmlSource) -> Option<Result<String, String>> {
+    match source {
+        HtmlSource::File { path, grant_root: None } => {
+            Some(std::fs::read_to_string(path).map_err(|error| error.to_string()))
+        }
+        HtmlSource::Document { path } => Some(ngterm_app::documents::load_document(
+            std::path::Path::new(path),
+            document_page_builder(),
+        )),
+        _ => None,
+    }
+}
+
 fn pdf_file(bytes: Vec<u8>) -> Built {
     Built::Pdf(StagedFile {
         mime_type: pdf_page::MIME.to_owned(),

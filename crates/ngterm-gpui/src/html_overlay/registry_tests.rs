@@ -981,6 +981,76 @@ fn a_replica_link_page_reads_its_linked_files_from_the_origin() {
     );
 }
 
+/// The page's own loads and the app's ask for the same address, so each one gets the file as it is then.
+#[test]
+fn each_load_of_a_text_address_reads_the_pages_html_file_again() {
+    let web = replies();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("page.html").to_string_lossy().into_owned();
+    let (reads, asked) = async_channel::unbounded::<ReplicaRead>();
+    let (linked, answered) = async_channel::unbounded();
+    let opened = |source| {
+        let page = register(&overlay(source), Storage::Ephemeral);
+        realize_waiting();
+        with(|registry| {
+            registry.replica_reads = Some(reads.clone());
+            registry.linked_reads = Some(linked.clone());
+        });
+        page
+    };
+    let request = |page: &Page, uri: String| SchemeRequest {
+        token: SchemeToken::from_raw(4),
+        view: page.view_id(),
+        uri,
+    };
+    let answer = || {
+        let (_, result) = within_seconds(|| answered.try_recv().ok()).expect("an answer");
+        result.map(|resource: PageResource| (resource.mime_type, String::from_utf8(resource.body).unwrap()))
+    };
+    let file = opened(HtmlSource::File {
+        path: path.clone(),
+        grant_root: None,
+    });
+    let own = policy::text_uri(file.id());
+    for (text, place) in [("<p>first</p>", ""), ("<p>second</p>", "?page=2")] {
+        std::fs::write(&path, text).unwrap();
+        serve_text(&request(&file, format!("{own}{place}")));
+        assert_eq!(answer(), Ok(("text/html; charset=utf-8".to_owned(), text.to_owned())));
+    }
+    let clicked = opened(HtmlSource::Document { path: path.clone() });
+    serve_text(&request(&clicked, policy::text_uri(clicked.id())));
+    let (_, html) = answer().unwrap();
+    assert!(
+        html.contains("<p>second</p>") && html.contains("Content-Security-Policy"),
+        "{html}"
+    );
+    std::fs::remove_file(&path).unwrap();
+    serve_text(&request(&file, own.clone()));
+    assert_eq!(answer(), Err(std::fs::read_to_string(&path).unwrap_err().to_string()));
+
+    let replica = opened(HtmlSource::Replica {
+        path: "/nowhere/page.html".to_owned(),
+        content: ReplicaContent::Document,
+    });
+    serve_text(&request(&replica, policy::text_uri(replica.id())));
+    let (id, read, .., origin) = within_seconds(|| asked.try_recv().ok()).expect("a read of the origin");
+    assert_eq!((id, read.as_str()), (replica.id(), "/nowhere/page.html"));
+    origin.send(Ok(b"<p>there</p>".to_vec())).unwrap();
+    assert!(answer().unwrap().1.contains("<p>there</p>"));
+
+    let url = opened(HtmlSource::Url(url::Url::parse("https://example.invalid/").unwrap()));
+    serve_text(&request(&url, policy::text_uri(url.id())));
+    assert_eq!(answer(), Err(policy::NOT_THIS_PAGE.to_owned()));
+    serve_text(&request(&file, policy::text_uri(url.id())));
+    serve_text(&request(&file, format!("{own}logo.png")));
+    let refused = SchemeResponse::Error {
+        kind: SchemeError::Failed,
+        message: policy::NOT_THIS_PAGE.to_owned(),
+    };
+    let resources = web.resources.borrow();
+    assert_eq!(resources.iter().filter(|(_, result)| *result == refused).count(), 2);
+}
+
 /// What `poll` gives within five seconds of a worker's answer, so a missing answer fails rather than hangs.
 fn within_seconds<T>(mut poll: impl FnMut() -> Option<T>) -> Option<T> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

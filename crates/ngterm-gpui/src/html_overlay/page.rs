@@ -17,7 +17,7 @@ use ngterm_core::html::bridge::{
 };
 use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationDecision, HtmlOverlay, HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind,
-    HtmlReloadTarget, HtmlSource, OwnLoad, ReplicaContent, SourceLoad, decide, errors, pdf_page,
+    HtmlReloadTarget, HtmlSource, ReplicaContent, decide, errors, pdf_page,
 };
 use ngterm_wpe_client::{
     Event, Geometry, InjectionTime, Load, MessageHandler, NavigationType, PageState as EngineState, PolicyKind,
@@ -42,9 +42,6 @@ use crate::state::{AppState, Poster, post};
 /// scheme (`media.js`): in the page's own world when its scripts run (it watches the elements they make), in the
 /// bridge's [`WORLD`] when they don't.
 const MEDIA_SCRIPT: &str = include_str!("media.js");
-/// Tells a page that reloaded itself that it did: the engine types the load of its source as a new navigation, and a page
-/// that reloads itself one time reads the type.
-const RELOADED_SCRIPT: &str = include_str!("reloaded.js");
 
 /// The script world the theme runs in, apart from the page's and the bridge's (upstream's `themeWorld`).
 const THEME_WORLD: &str = "ngterm-theme";
@@ -150,10 +147,6 @@ pub(super) struct Page {
     /// The generation of the built document the page asked its engine to load last, until that load ends: a load a newer
     /// generation overtook reports nothing (upstream's `builtNavigations`).
     built_load: Cell<Option<u64>>,
-    /// Whose load a page built from text shows.
-    source_load: RefCell<SourceLoad>,
-    /// The engine page has [`RELOADED_SCRIPT`].
-    tells_reload: Cell<bool>,
     /// An image page's picture or a PDF page's file, served once through the page scheme.
     staged: RefCell<super::documents::FileStage>,
     /// A text page's bridge: the renderer's reports and a log page's follower.
@@ -212,8 +205,6 @@ impl Page {
             preedit: RefCell::new(None),
             document_generation: super::documents::Generation::default(),
             built_load: Cell::new(None),
-            source_load: RefCell::default(),
-            tells_reload: Cell::new(false),
             staged: RefCell::default(),
             files: Files::new(overlay),
             text_bridge: TextPage::new(overlay, me.clone() as Weak<dyn PageChannel>, poster),
@@ -534,9 +525,6 @@ impl Page {
         if overlay.flags.javascript {
             scripts.push(script(RELAY_SCRIPT, InjectionTime::Start, Some(WORLD)));
             scripts.push(script(HELPER_SCRIPT, InjectionTime::Start, None));
-            if self.tells_reload.get() {
-                scripts.push(script(RELOADED_SCRIPT, InjectionTime::Start, None));
-            }
         }
         if self.files.accepts() {
             scripts.push(script(&files_relay_script(), InjectionTime::Start, Some(WORLD)));
@@ -593,12 +581,12 @@ impl Page {
 
     /// One of the engine's events about this page.
     pub(super) fn event(&self, event: &Event, cx: &mut App) {
-        if self.replaced(event) || self.overtaken(event) {
+        if self.overtaken(event) {
             return;
         }
         match event {
             Event::Load { event, .. } => match event {
-                ngterm_wpe_client::LoadEvent::Started => self.started(),
+                ngterm_wpe_client::LoadEvent::Started => self.load_event(&LoadEvent::Started),
                 ngterm_wpe_client::LoadEvent::Committed => self.committed(),
                 ngterm_wpe_client::LoadEvent::Finished => self.load_event(&LoadEvent::Finished),
                 ngterm_wpe_client::LoadEvent::Redirected => {}
@@ -696,32 +684,6 @@ impl Page {
             state.load.handle(event)
         };
         self.report_outcome(outcome);
-    }
-
-    /// A main-frame load started. One that a page built from text started itself shows nothing of the page: its source
-    /// loads again, at the address that the page asked for.
-    fn started(&self) {
-        self.load_event(&LoadEvent::Started);
-        let built = {
-            let state = self.state.borrow();
-            state.active() && state.overlay.text_loaded()
-        };
-        if built && self.source_load.borrow_mut().starts() {
-            self.load_source();
-        }
-    }
-
-    /// Whether `event` ends a load that the page's source replaces.
-    fn replaced(&self, event: &Event) -> bool {
-        let ends = matches!(
-            event,
-            Event::LoadFailed { .. }
-                | Event::Load {
-                    event: ngterm_wpe_client::LoadEvent::Finished,
-                    ..
-                }
-        );
-        ends && self.source_load.borrow().replaces()
     }
 
     /// A failed load; a link page keeps the file it shows when a followed link cannot be read.
@@ -927,14 +889,9 @@ impl Page {
         }
     }
 
-    /// Loads the page's source (upstream's `loadOriginal`): a URL as is, a granted file through the grant's scheme, a
-    /// file without a grant from its text at `about:blank`; a page without its store loads nothing and fails.
+    /// Loads the page's source (upstream's `loadOriginal`): a URL as is, a granted file through the grant's scheme, an
+    /// HTML file without a grant from its text at its text address; a page without its store loads nothing and fails.
     fn load_original(&self) {
-        self.source_load.borrow_mut().begin();
-        self.load_source();
-    }
-
-    fn load_source(&self) {
         let generation = self.document_generation.next();
         let source = {
             let mut state = self.state.borrow_mut();
@@ -963,7 +920,6 @@ impl Page {
             source @ (HtmlSource::Image { .. }
             | HtmlSource::Markdown { .. }
             | HtmlSource::Text { .. }
-            | HtmlSource::Document { .. }
             | HtmlSource::Pdf { .. }) => {
                 registry::read_document(self.id, generation, source);
                 return;
@@ -979,10 +935,12 @@ impl Page {
                     None => return self.fail(format!("not an absolute path: {path}")),
                 }
             }
-            HtmlSource::File { path, grant_root: None } => match std::fs::read_to_string(&path) {
-                Ok(html) => self.document(html),
-                Err(error) => return self.fail(error.to_string()),
-            },
+            HtmlSource::File { grant_root: None, .. }
+            | HtmlSource::Document { .. }
+            | HtmlSource::Replica {
+                content: ReplicaContent::Document,
+                ..
+            } => Load::Uri(policy::text_uri(self.id)),
             // a replica's files come from the machine that opened it: an HTML file or a link page's Markdown files read
             // through the replica scheme, any other page built here from its fetched bytes
             HtmlSource::Replica { .. } if let Some(grant) = links => {
@@ -1004,27 +962,9 @@ impl Page {
             }
             HtmlSource::Unreadable { reason } => return self.fail(reason),
         };
-        self.hand_over(load);
-    }
-
-    /// The load of a document built from text, at the address of the page's own load when it takes that one's place.
-    fn document(&self, html: String) -> Load {
-        let base_uri = self.source_load.borrow().own().map(|own| own.address.clone());
-        Load::Html { html, base_uri }
-    }
-
-    /// Hands `load` to the engine; false when the page has none yet.
-    fn hand_over(&self, load: Load) -> bool {
-        let (Some(web), Some(view)) = (self.web(), self.view.get()) else {
-            return false;
-        };
-        let reloads = self.source_load.borrow().own().is_some_and(|own| own.reload);
-        if self.tells_reload.replace(reloads) != reloads {
-            web.set_scripts(view, self.scripts(&self.overlay()));
+        if let (Some(web), Some(view)) = (self.web(), self.view.get()) {
+            web.load(view, load);
         }
-        self.source_load.borrow_mut().hand_over();
-        web.load(view, load);
-        true
     }
 
     pub(super) fn document_loaded(&self, generation: u64, result: Result<Built, String>) {
@@ -1045,20 +985,21 @@ impl Page {
                 }
                 Built::Pdf(file) => return Ok(Load::Uri(staged(pdf_page::SEGMENT, file)?.into())),
             };
-            Ok(self.document(html))
+            Ok(Load::Html { html, base_uri: None })
         });
         let load = match load {
             Ok(load) => load,
             Err(failure) => return self.fail(failure),
         };
-        if self.hand_over(load) {
+        if let (Some(web), Some(view)) = (self.web(), self.view.get()) {
             self.built_load.set(Some(generation));
+            web.load(view, load);
         }
     }
 
     /// Whether `event` reports the load of a built document a newer generation overtook, which changes nothing: its
-    /// end forgets it. The end of a load that the page started itself over such a document comes to [`Self::replaced`]
-    /// first.
+    /// end forgets it. The engine names no navigation, so a load the page started itself over such a document is taken
+    /// for it until that document's load ends.
     fn overtaken(&self, event: &Event) -> bool {
         let ends = match event {
             Event::Load { event, .. } => *event == ngterm_wpe_client::LoadEvent::Finished,
@@ -1188,9 +1129,6 @@ impl Page {
                 if !proceeds && !*new_window && !clicked {
                     self.state.borrow_mut().load.refused(&policy::app_uri(uri));
                 }
-                if proceeds {
-                    self.asked(uri, *navigation == NavigationType::Reload);
-                }
                 proceeds
             }
             PolicyKind::Response {
@@ -1202,33 +1140,14 @@ impl Page {
         web.decide_policy(request.token, allow);
     }
 
-    /// A navigation to `uri` goes ahead: one to the blank address, where the documents built from text are, can be a load.
-    fn asked(&self, uri: &str, reload: bool) {
-        if !Url::parse(uri).is_ok_and(|url| url.scheme() == "about" && url.path() == "blank") {
-            return;
-        }
-        let moves = {
-            let state = self.state.borrow();
-            let shown = state
-                .committed_url
-                .as_ref()
-                .map(|url| policy::without_fragment(url.as_str()));
-            !reload && uri.contains('#') && shown == Some(policy::without_fragment(uri))
-        };
-        let load = OwnLoad {
-            address: uri.to_owned(),
-            reload,
-        };
-        self.source_load.borrow_mut().asks(load, moves);
-    }
-
     /// A response: nothing is saved to disk (the engine reports an unshowable main resource as interrupted), and the
     /// main frame's address is checked against the policy, which a refused one fails while a load is pending.
     fn decide_response(&self, uri: &str, main: bool, mime_supported: bool, cx: &mut App) -> bool {
         if main {
             self.state.borrow_mut().load.responded();
         }
-        if !mime_supported {
+        // a page's text is its main frame's alone
+        if !mime_supported || !main && policy::text_document(uri).is_some() {
             return false;
         }
         if !main && policy::is_pdf_viewer_frame(uri, &self.state.borrow().overlay) {
@@ -1443,8 +1362,11 @@ impl PageChannel for Page {
     }
 
     fn show_document(&self, html: String) {
-        if self.active() {
-            self.hand_over(self.document(html));
+        if !self.active() {
+            return;
+        }
+        if let (Some(web), Some(view)) = (self.web(), self.view.get()) {
+            web.load(view, Load::Html { html, base_uri: None });
         }
     }
 
@@ -1462,8 +1384,8 @@ impl PageChannel for Page {
 
 #[cfg(test)]
 mod tests {
+    use super::MEDIA_SCRIPT;
     use super::policy::GRANT_SCHEME;
-    use super::{MEDIA_SCRIPT, RELOADED_SCRIPT};
     use ngterm_core::html::REPLICA_SCHEME;
 
     #[test]
@@ -1885,8 +1807,8 @@ mod tests {
     #[gpui_kit::test]
     fn a_later_load_error_lets_the_engine_reason_come_back(cx: &mut TestAppContext) {
         let source = overlay(HtmlSource::File {
-            path: "/nonexistent/ngterm-test/page.html".to_owned(),
-            grant_root: None,
+            path: "relative.html".to_owned(),
+            grant_root: Some("/site".to_owned()),
         });
         let mut model = Model::new(&source);
         let page = Page::new(
@@ -1917,25 +1839,22 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn text_files_reload_from_disk_and_granted_files_use_the_private_scheme(cx: &mut TestAppContext) {
+    fn a_file_without_a_grant_loads_from_its_text_address_and_a_granted_one_from_the_private_scheme(
+        cx: &mut TestAppContext,
+    ) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a b.html");
-        std::fs::write(&path, "<p>first</p>").unwrap();
         let mut source = overlay(HtmlSource::File {
             path: path.to_string_lossy().into_owned(),
             grant_root: None,
         });
         let (page, web) = realized(&source);
-        std::fs::write(&path, "<p>second</p>").unwrap();
         source.reload_revision += 1;
         source.reload_target = HtmlReloadTarget::Current;
         cx.update(|cx| page.apply(&source, false, cx));
         assert_eq!(
             web.recorder.take(),
-            [Call::Load(Load::Html {
-                html: "<p>second</p>".to_owned(),
-                base_uri: None
-            })]
+            [Call::Load(Load::Uri(policy::text_uri(page.id())))]
         );
         let source = overlay(HtmlSource::File {
             path: path.to_string_lossy().into_owned(),
@@ -1952,209 +1871,68 @@ mod tests {
         assert_eq!(page.page_path(), Some(path));
     }
 
-    /// A file page on its text, or with a grant, that shows its loaded document.
-    fn shown_file(granted: bool, cx: &mut TestAppContext) -> (tempfile::TempDir, Rc<Page>, Rc<Recorded>, Model) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("page.html");
-        std::fs::write(&path, "<p>first</p>").unwrap();
-        let mut source = overlay(HtmlSource::File {
-            path: path.to_string_lossy().into_owned(),
-            grant_root: granted.then(|| dir.path().to_string_lossy().into_owned()),
-        });
-        source.flags.javascript = true;
-        let (page, web, model) = model_page(&source);
-        cx.update(|cx| loads(&page, cx));
-        assert!(web.recorder.take().is_empty(), "the app's load is not loaded again");
-        (dir, page, web, model)
-    }
-
-    /// A whole load, as the engine reports it.
-    fn loads(page: &Page, cx: &mut App) {
-        for event in [
-            ngterm_wpe_client::LoadEvent::Started,
-            ngterm_wpe_client::LoadEvent::Committed,
-            ngterm_wpe_client::LoadEvent::Finished,
-        ] {
-            progress(page, event, cx);
-        }
-    }
-
-    /// The engine asks about a navigation, which the page starts or the app does.
-    fn asks(page: &Page, uri: &str, navigation: NavigationType, cx: &mut App) {
-        let request = PolicyRequest {
-            token: PolicyToken::from_raw(1),
-            view: page.view_id().unwrap(),
-            kind: PolicyKind::Navigation {
-                uri: uri.to_owned(),
-                navigation,
-                new_window: false,
-            },
-        };
-        page.event(&Event::Policy(request), cx);
-    }
-
-    /// The documents handed to the engine, and their addresses.
-    fn handed_over(web: &Recorded) -> Vec<(String, Option<String>)> {
-        let loads = web.recorder.take().into_iter().filter_map(|call| match call {
-            Call::Load(Load::Html { html, base_uri }) => Some((html, base_uri)),
-            _ => None,
-        });
-        loads.collect()
-    }
-
     #[gpui_kit::test]
-    fn a_file_page_that_loads_itself_again_loads_its_file_again_at_its_address(cx: &mut TestAppContext) {
-        let (dir, page, web, mut model) = shown_file(false, cx);
-        let tells_reload = || {
-            let scripts = page.scripts(&page.overlay());
-            scripts.iter().any(|script| script.source == RELOADED_SCRIPT)
-        };
-        for (address, navigation) in [
-            ("about:blank", NavigationType::Other),
-            ("about:blank#loaded", NavigationType::Reload),
-            ("about:blank?#loaded", NavigationType::FormSubmitted),
-            ("about:blank?page=2", NavigationType::LinkClicked),
-        ] {
-            let text = format!("<p>{address}</p>");
-            std::fs::write(dir.path().join("page.html"), &text).unwrap();
-            cx.update(|cx| {
-                asks(&page, address, navigation, cx);
-                shows(&page, address, cx);
-                loads(&page, cx);
-            });
-            assert_eq!(handed_over(&web), [(text, Some(address.to_owned()))]);
-            assert_eq!(tells_reload(), navigation == NavigationType::Reload);
-            model.drain();
-            let state = model.overlay().load_state;
-            assert_eq!(state, HtmlLoadState::Loading, "the page's own load shows nothing");
-            cx.update(|cx| {
-                asks(&page, address, NavigationType::Other, cx);
-                loads(&page, cx);
-                asks(&page, "about:blank#part", NavigationType::Other, cx);
-            });
-            assert_eq!(handed_over(&web), []);
-            model.drain();
-            assert_eq!(model.overlay().load_state, HtmlLoadState::Loaded);
-        }
-        let mut reloaded = page.overlay();
-        reloaded.reload_revision += 1;
-        cx.update(|cx| page.apply(&reloaded, true, cx));
-        let app = handed_over(&web);
-        assert!(
-            matches!(app.as_slice(), [(_, None)]),
-            "the app loads its source's own address: {app:?}"
-        );
-    }
-
-    /// The engine drops a load that did not start when the page starts one of its own.
-    #[gpui_kit::test]
-    fn a_file_page_that_loads_itself_in_place_of_a_load_by_the_app_shows_its_file(cx: &mut TestAppContext) {
-        let (_dir, page, web, mut model) = shown_file(false, cx);
-        cx.update(|cx| {
-            page.reload_shown();
-            asks(&page, "about:blank", NavigationType::Other, cx);
-        });
-        assert_eq!(handed_over(&web).len(), 1);
-        cx.update(|cx| {
-            asks(&page, "about:blank", NavigationType::Reload, cx);
-            loads(&page, cx);
-        });
-        assert_eq!(
-            handed_over(&web).len(),
-            1,
-            "the engine loads the blank address, so the file loads again"
-        );
-        cx.update(|cx| {
-            asks(&page, "about:blank", NavigationType::Other, cx);
-            loads(&page, cx);
-        });
-        assert_eq!(handed_over(&web), []);
-        model.drain();
-        assert_eq!(model.overlay().load_state, HtmlLoadState::Loaded);
-    }
-
-    #[gpui_kit::test]
-    fn a_file_page_that_loads_itself_before_its_first_load_ends_loads_once_more(cx: &mut TestAppContext) {
-        let file = tempfile::NamedTempFile::new().unwrap();
+    fn a_relative_granted_file_fails_without_loading_anything(cx: &mut TestAppContext) {
         let (page, web, mut model) = model_page(&overlay(HtmlSource::File {
-            path: file.path().to_string_lossy().into_owned(),
-            grant_root: None,
+            path: "relative.html".to_owned(),
+            grant_root: Some("/site".to_owned()),
         }));
-        let stopped = Event::LoadFailed {
-            view: page.view_id().unwrap(),
-            uri: "about:blank".to_owned(),
-            error: LoadError {
-                kind: LoadErrorKind::Cancelled,
-                message: String::new(),
-            },
-        };
-        cx.update(|cx| {
-            asks(&page, "about:blank", NavigationType::Other, cx);
-            progress(&page, ngterm_wpe_client::LoadEvent::Started, cx);
-            progress(&page, ngterm_wpe_client::LoadEvent::Committed, cx);
-            asks(&page, "about:blank", NavigationType::Reload, cx);
-            page.event(&stopped, cx);
-            loads(&page, cx);
-        });
-        assert_eq!(handed_over(&web).len(), 1);
-        cx.update(|cx| {
-            asks(&page, "about:blank", NavigationType::Other, cx);
-            loads(&page, cx);
-        });
-        assert_eq!(handed_over(&web), []);
-        model.drain();
-        assert_eq!(model.overlay().load_state, HtmlLoadState::Loaded);
-    }
-
-    #[gpui_kit::test]
-    fn a_file_page_that_loads_itself_after_its_file_went_away_fails(cx: &mut TestAppContext) {
-        let (dir, page, web, mut model) = shown_file(false, cx);
-        let path = dir.path().join("page.html");
-        std::fs::remove_file(&path).unwrap();
-        let expected = std::fs::read_to_string(&path).unwrap_err().to_string();
-        cx.update(|cx| loads(&page, cx));
-        assert!(web.recorder.take().is_empty());
         model.drain();
         assert_eq!(model.overlay().load_state, HtmlLoadState::Failed);
-        assert_eq!(model.overlay().load_error.as_deref(), Some(expected.as_str()));
-    }
-
-    #[gpui_kit::test]
-    fn a_granted_file_page_loads_itself_again_in_the_engine(cx: &mut TestAppContext) {
-        let (_dir, page, web, mut model) = shown_file(true, cx);
-        cx.update(|cx| loads(&page, cx));
+        assert_eq!(
+            model.overlay().load_error.as_deref(),
+            Some("not an absolute path: relative.html")
+        );
         assert!(web.recorder.take().is_empty());
-        model.drain();
-        assert_eq!(model.overlay().load_state, HtmlLoadState::Loaded);
+        cx.update(|cx| page.close(cx));
     }
 
     #[gpui_kit::test]
-    fn an_unreadable_or_relative_file_fails_without_loading_anything(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("missing.html");
-        let expected = std::fs::read_to_string(&path).unwrap_err().to_string();
-        for (source, expected) in [
-            (
-                HtmlSource::File {
-                    path: path.to_string_lossy().into_owned(),
-                    grant_root: None,
-                },
-                expected,
-            ),
-            (
-                HtmlSource::File {
-                    path: "relative.html".to_owned(),
-                    grant_root: Some(dir.path().to_string_lossy().into_owned()),
-                },
-                "not an absolute path: relative.html".to_owned(),
-            ),
+    fn a_text_page_may_load_its_own_address_again_in_its_main_frame_alone(cx: &mut TestAppContext) {
+        for source in [
+            HtmlSource::File {
+                path: "/site/page.html".to_owned(),
+                grant_root: None,
+            },
+            HtmlSource::Document {
+                path: "/site/page.html".to_owned(),
+            },
         ] {
-            let (page, web, mut model) = model_page(&overlay(source));
-            model.drain();
-            assert_eq!(model.overlay().load_state, HtmlLoadState::Failed);
-            assert_eq!(model.overlay().load_error.as_deref(), Some(expected.as_str()));
-            assert!(web.recorder.take().is_empty());
-            cx.update(|cx| page.close(cx));
+            let (page, web) = realized(&overlay(source));
+            let own = policy::text_uri(page.id());
+            let answers = |kind: PolicyKind, cx: &mut App| {
+                let token = PolicyToken::from_raw(1);
+                let view = page.view_id().unwrap();
+                page.event(&Event::Policy(PolicyRequest { token, view, kind }), cx);
+                web.policies.borrow_mut().pop().unwrap().1
+            };
+            for (place, allowed) in [
+                ("", true),
+                ("#part", true),
+                ("?page=2#part", true),
+                ("other.html", false),
+            ] {
+                for navigation in [
+                    NavigationType::Reload,
+                    NavigationType::LinkClicked,
+                    NavigationType::Other,
+                ] {
+                    let kind = PolicyKind::Navigation {
+                        uri: format!("{own}{place}"),
+                        navigation,
+                        new_window: false,
+                    };
+                    assert_eq!(cx.update(|cx| answers(kind, cx)), allowed, "{place} {navigation:?}");
+                }
+                for main_frame in [true, false] {
+                    let kind = PolicyKind::Response {
+                        uri: format!("{own}{place}"),
+                        main_frame,
+                        mime_supported: true,
+                    };
+                    assert_eq!(cx.update(|cx| answers(kind, cx)), allowed && main_frame, "{place}");
+                }
+            }
         }
     }
 
