@@ -148,9 +148,9 @@ class AgtermPeerE2eTest {
         // the machine list's menu of its session offers no chat view, and says why
         assertEveryMenuHasNoChatView(SESSION)
 
-        // attached through agterm's zmx, where agterm's own window leads the pane: covered, with Take control
+        // attached through agterm's zmx, where agterm's own window leads the pane: covered, with Take control. The cover
+        // takes the terminal out of the tree, so the terminal is no sign of the attach
         compose.onNodeWithText(SESSION).performClick()
-        awaitTerminal()
         notNowToNotifications()
         val takeControl = text(R.string.session_take_control)
         val offered = runCatching { awaitText(takeControl) }.isSuccess
