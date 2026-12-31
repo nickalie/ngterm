@@ -29,7 +29,8 @@
 //! encoding carries glyph glossary registrations at this pin.
 //!
 //! A rollback ([`Pane::resume`]) undoes the first two, the replies still queued, but does not hold a released program
-//! again; a commit ([`Pane::hand_over`]) releases the PTY and leaves the pane frozen, ending nothing when dropped.
+//! again; on Unix it also sets the PTY's size again, as the import of a server up to 0.2.18 clears its pixels. A commit
+//! ([`Pane::hand_over`]) releases the PTY and leaves the pane frozen, ending nothing when dropped.
 //!
 //! # The import
 //!
@@ -226,6 +227,11 @@ impl Pane {
     pub(crate) fn resume(&self, quiesced: bool) {
         if quiesced && let Err(err) = self.actor.rollback_handoff() {
             tracing::warn!(session = %self.name, %err, "a live session's PTY did not resume after a failed handoff");
+        }
+        #[cfg(unix)]
+        if quiesced {
+            // the replacement's import can have cleared the pixels (module docs); a size it left alone signals nothing
+            self.actor.resize(self.core.lock().pty_size);
         }
         self.thaw();
     }
@@ -892,6 +898,42 @@ mod tests {
         type_line(&pane, &tagged("resumed"));
         let screen = wait_screen(&pane, "got:resumed");
         assert!(screen.contains(PRINTED), "the printed text did not last: {screen}");
+        assert!(pane.kill(true).unwrap());
+    }
+
+    /// A released server sets a PTY it imports to no pixels, before the commit.
+    #[cfg(unix)]
+    #[test]
+    fn a_rollback_gives_the_pty_back_the_pixels_a_released_server_cleared() {
+        let namespace = tempfile::tempdir().unwrap();
+        let config = PaneConfig {
+            metadata: crate::protocol::ReplyMetadata {
+                cell_width_px: 9,
+                cell_height_px: 18,
+                ..Default::default()
+            },
+            ..PaneConfig::new("pixels", namespace.path(), shell(), GridSize { cols: 80, rows: 24 })
+        };
+        let (pane, _creator) = Pane::spawn(config).unwrap();
+        assert!(pane.freeze());
+        pane.quiesce(Duration::from_secs(5)).unwrap();
+        let master = pane.master().unwrap();
+        let pixels = || {
+            let size = rustix::termios::tcgetwinsize(&master).unwrap();
+            (size.ws_xpixel, size.ws_ypixel)
+        };
+        assert_eq!(pixels(), (720, 432));
+        let cut = pane.cut(VtEncoding::Binary).unwrap();
+        let released = PaneState {
+            cell_width_px: 0,
+            cell_height_px: 0,
+            ..cut.state
+        };
+        let taken = taken_over(&pane, &released);
+        drop(Pane::import(&released, &cut.vt, &cut.replies, taken, Limits::default()).unwrap());
+        assert_eq!(pixels(), (0, 0));
+        pane.resume(true);
+        assert_eq!(pixels(), (720, 432));
         assert!(pane.kill(true).unwrap());
     }
 

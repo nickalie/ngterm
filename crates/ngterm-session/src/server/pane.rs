@@ -1834,12 +1834,12 @@ fn run_helper(core: &Core, actor: &ActorHandle) {
                 .map_or_else(|poisoned| poisoned.into_inner().0, |(guard, _)| guard);
             continue;
         }
+        let now = Instant::now();
+        state.expire(now);
         if let Some(size) = state.take_pty_size() {
             // a reply owner that changed where no caller has the actor: a dropped subscription, a read of the PTY
             actor.resize(size);
         }
-        let now = Instant::now();
-        state.expire(now);
         let replies = core.outlet.take();
         let wake = core.unpause(&state);
         if !replies.is_empty() || wake {
