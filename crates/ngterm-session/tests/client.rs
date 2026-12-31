@@ -184,7 +184,15 @@ fn the_stream_relays_output_input_size_and_metadata_both_ways() -> TestResult {
 
 #[test]
 fn a_server_that_does_not_know_the_joint_resize_is_sent_its_two_messages() -> TestResult {
-    let (peer, received) = attach_peer(vec![owner(), begin(1, 0), end(1), Step::Receive, Step::Receive])?;
+    let (peer, received) = attach_peer(vec![
+        owner(),
+        begin(1, 0),
+        end(1),
+        Step::Receive,
+        Step::Receive,
+        Step::Receive,
+        Step::Receive,
+    ])?;
     let sent = request("older", None);
     let Attachment { writer, reader, .. } = Client::new(peer.directory()).attach(sent.clone())?;
     assert_eq!(next_message(&received)?, AttachClientMessage::Attach(sent));
@@ -193,9 +201,14 @@ fn a_server_that_does_not_know_the_joint_resize_is_sent_its_two_messages() -> Te
         cell_height_px: 18,
         ..ReplyMetadata::default()
     };
-    writer.resize_with_metadata(OTHER, metadata.clone())?;
-    assert_eq!(next_message(&received)?, AttachClientMessage::Resize { size: OTHER });
-    assert_eq!(next_message(&received)?, AttachClientMessage::Metadata(metadata));
+    for (reload, facts) in [
+        (false, AttachClientMessage::Metadata(metadata.clone())),
+        (true, AttachClientMessage::ConfigReload(metadata.clone())),
+    ] {
+        writer.resize_with_metadata(OTHER, metadata.clone(), reload)?;
+        assert_eq!(next_message(&received)?, AttachClientMessage::Resize { size: OTHER });
+        assert_eq!(next_message(&received)?, facts);
+    }
     drop(reader);
     Ok(())
 }
@@ -670,7 +683,7 @@ fn a_new_font_size_through_the_library_signals_the_program_once() -> TestResult 
             cell_height_px: cell.1,
             ..ReplyMetadata::default()
         };
-        attachment.writer.resize_with_metadata(size, metadata)?;
+        attachment.writer.resize_with_metadata(size, metadata, round % 2 == 0)?;
         let text = read_until(&mut attachment.reader, reported("<W"))?;
         assert!(text.contains(&size_report("W", size, cell)), "{text}");
         assert_eq!(text.matches("<W").count(), 1, "{text}");

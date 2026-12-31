@@ -114,7 +114,7 @@ fn a_new_font_size_signals_the_program_once_for_its_grid_and_its_cell() -> TestR
             rows: SIZE.rows,
         };
         let size = (8 + u32::from(round), 16 + u32::from(round));
-        pane.resize_client_with(owner, grid, Some(cell(size.0, size.1)));
+        pane.resize_client_with(owner, grid, Some(cell(size.0, size.1)), round % 2 == 0);
         seen.push(report("W", grid, size));
         expect(&pane, &mut seen, grid, size)?;
     }

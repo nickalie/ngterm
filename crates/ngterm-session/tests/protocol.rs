@@ -229,6 +229,11 @@ fn every_attach_client_message_round_trips() {
         AttachClientMessage::Resize { size: size() },
         AttachClientMessage::Metadata(metadata()),
         AttachClientMessage::ConfigReload(metadata()),
+        AttachClientMessage::ResizeWithMetadata {
+            size: size(),
+            metadata: metadata(),
+            reload: true,
+        },
         AttachClientMessage::DelegatedReply {
             id: 3,
             epoch: 2,

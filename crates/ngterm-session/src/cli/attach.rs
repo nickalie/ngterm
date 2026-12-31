@@ -828,7 +828,7 @@ impl<'a> Loop<'a> {
                 let metadata = self.relay.resize(size.grid, size.pixels, Instant::now(), &mut fx);
                 if let Some(writer) = &self.writer {
                     let _ = match metadata {
-                        Some(metadata) => writer.resize_with_metadata(size.grid, metadata),
+                        Some(metadata) => writer.resize_with_metadata(size.grid, metadata, false),
                         None => writer.resize(size.grid),
                     };
                 }
