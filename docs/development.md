@@ -1059,18 +1059,18 @@ Zig 0.17 hashes file inodes, so its object cache misses after an Actions restore
 The finished install store supplies the library across CI runs and across fresh Cargo output directories.
 libghostty-vt builds the same way on macOS and Windows ([macOS and Windows](#macos-and-windows)).
 The patches `scripts/build-ghostty-vt.sh` applies to the pinned source (`build/patches/ghostty-vt/`, in name order,
-with no fuzz) are recorded in [that directory's README](../build/patches/ghostty-vt/README.md): 0005 exposes data
-the library stores as C API the app needs, 0006 changes only its build, 0007 changes only the zsh integration, and the
-others change its logic for a fix or a parity behavior Rust cannot reach from outside, each with its reason, upstream
-status, remove-when condition and verification. A pin bump rebases them all and re-runs every verification, and drops
+with no fuzz) are recorded in [that directory's README](../build/patches/ghostty-vt/README.md): 0005 and 0008 expose
+data the library stores as C API the app needs, 0006 changes only its build, 0007 changes only the zsh integration, and
+the others change its logic for a fix or a parity behavior Rust cannot reach from outside, each with its reason,
+upstream status, remove-when condition and verification. A pin bump rebases them all and re-runs every verification, and drops
 a patch only once the pinned source has its behavior.
 The pin is Ghostty's `vt-1.1.0` tag (`LIBGHOSTTY_VT_REV` holds its commit), built with Zig 0.17.0, whose
 optimize names changed (the build passes `-Doptimize=fast`, Zig 0.16's `ReleaseFast`) and whose `zig build` takes
 the vendored global cache from `ZIG_GLOBAL_CACHE_DIR` only. Its patches: 0002 (hosted Wuffs builds, the
 allocator-stub half), 0003 (the cursor hyperlink across a page replacement), 0004 (skipped cells unstyled, HTML only:
 the VT formatter steps over gaps itself), 0005 (clipboard callback metadata), 0006 (an explicit libc description
-for Wuffs) and 0007 (the hangup report of the zsh integration); 0001, the placement getters, is retired by the
-render-state image API. What the library gives the app: Kitty
+for Wuffs), 0007 (the hangup report of the zsh integration) and 0008 (the number of Kitty placements); 0001, the
+placement getters, is retired by the render-state image API. What the library gives the app: Kitty
 placements, placeholders included, are drawn from that render-state API; animations run on the library's
 `ghostty_kitty_graphics_animation_tick`; the session server cuts its Kitty reply barriers at `vt_write_until`
 boundaries, and cancelled or aborted APCs leave none; binary terminal snapshots carry Kitty images, placements and

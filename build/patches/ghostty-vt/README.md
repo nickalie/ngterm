@@ -6,11 +6,12 @@ its stamp, so a changed patch prepares a new tree and rebuilds the library. Each
 pristine tree (`a/` and `b/` labels), its header saying what it changes and where it comes from. A patch that changes a
 header is followed by `scripts/gen-ghostty-vt-bindings.sh` (its `--check` holds).
 
-At the pin (Ghostty `vt-1.1.0`, Zig 0.17.0, built `-Doptimize=fast`) six patches are carried. 0002 to 0004 change
+At the pin (Ghostty `vt-1.1.0`, Zig 0.17.0, built `-Doptimize=fast`) seven patches are carried. 0002 to 0004 change
 library logic for fixes or parity behavior Rust cannot reach from outside; 0005 only exposes data the library already
 holds (the clipboard callback's effective password and protocol origin) as C API. 0006 forwards an explicit SDK
-description to Wuffs' C translator. 0007 changes only the zsh shell integration, not the library. Each records its reason, upstream status and remove-when verification, in the form of herdr's
-`vendor/libghostty-vt.patches.md`. A gap Rust can fill is filled in Rust, not here.
+description to Wuffs' C translator. 0007 changes only the zsh shell integration, not the library. 0008 only exposes a
+number that the library already holds. Each records its reason, upstream status and remove-when verification, in the
+form of herdr's `vendor/libghostty-vt.patches.md`. A gap Rust can fill is filled in Rust, not here.
 
 Patch 0001 (placement-id namespaces and parent links) was retired at v1.4.0: the official render-state image API
 supersedes its raw getters, which were never upstreamed. The wrapper and renderer now draw only that API's resolved
@@ -300,3 +301,29 @@ remove when: zsh ends by the signal, or Ghostty's integration reports the hangup
 
 verification: `cargo test -p ngterm-term --test hangup`, and the hangup cases of
 `conformance/tests/behaviors/test_agent_restore.py` with zsh as the shell of the panes.
+
+## 0008 number of Kitty placements
+
+status: active, data-only API extension
+
+patch: `build/patches/ghostty-vt/0008-kitty-placement-count.patch`
+
+origin: ngterm; upstream discussion and PR not opened
+
+base: `LIBGHOSTTY_VT_REV` `58deb5fb92503433c9da25047f9e7932b0ef1a2c` (vt-1.1.0)
+
+files:
+
+- `src/terminal/c/terminal.zig`
+- `include/ghostty/vt/terminal.h`
+
+reason: The library visits every placement of a screen when a program adds one, and it sets no limit on their number. A
+phone's pane bounds them (`ImageMemory::Bounded` in `ngterm-term`). The C API lends the image storage of the active
+screen only, so a program could fill the other screen and come back before anyone counts. The new terminal key
+`GHOSTTY_TERMINAL_DATA_KITTY_PLACEMENTS` gives the number on all screens. Its value is the first one that is free at the
+pin: if a later Ghostty uses that value, give the key a new one.
+
+remove when: the C API gives the number of placements of each screen, or the library bounds it.
+
+verification: `scripts/gen-ghostty-vt-bindings.sh --check`, `cargo test -p ngterm-ghostty-vt --test patches placements`
+and `cargo test -p ngterm-term --lib a_flood_of_placements`.

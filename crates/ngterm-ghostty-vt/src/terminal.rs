@@ -174,6 +174,13 @@ impl Terminal {
         bytes
     }
 
+    /// The Kitty placements stored on all screens, where [`Terminal::kitty_graphics`] has those of the active one.
+    #[must_use]
+    pub fn kitty_placements(&self) -> usize {
+        // SAFETY: `self.raw` is live; the key writes a `size_t`, and nothing without Kitty graphics.
+        unsafe { crate::effects::terminal_number(self.raw.ptr(), ffi::GHOSTTY_TERMINAL_DATA_KITTY_PLACEMENTS) }
+    }
+
     /// The current scrollback limits.
     #[must_use]
     pub fn scrollback_limits(&self) -> ScrollbackLimits {

@@ -1,0 +1,55 @@
+Subject: [PATCH] Expose the number of Kitty placements of all screens as data
+
+The image storage that the C API lends is the active screen's. ngterm bounds
+the placements of a phone's pane, and a program can fill the other screen.
+
+--- a/src/terminal/c/terminal.zig
++++ b/src/terminal/c/terminal.zig
+@@ -1990,6 +1990,7 @@
+     memory_usage = 42,
+     mouse_shift_capture = 43,
+     modify_other_keys_state_2 = 44,
++    kitty_placements = 45,
+ 
+     _,
+ 
+@@ -2020,6 +2021,7 @@
+             .scrollback_max_lines,
+             .continuation_max_bytes,
+             .clipboard_write_max_bytes,
++            .kitty_placements,
+             => usize,
+             .width_px, .height_px => u32,
+             .color_foreground,
+@@ -2156,6 +2158,12 @@
+             if (comptime !lib.feature(.kitty_graphics)) return .unsupported;
+             out.* = &t.screens.active.kitty_images;
+         },
++        .kitty_placements => {
++            if (comptime !lib.feature(.kitty_graphics)) return .unsupported;
++            out.* = 0;
++            var it = t.screens.all.iterator();
++            while (it.next()) |entry| out.* += entry.value.*.kitty_images.placements.count();
++        },
+         .selection => out.* = selection_c.CSelection.fromZig(
+             t.screens.active.selection orelse return .no_value,
+         ),
+--- a/include/ghostty/vt/terminal.h
++++ b/include/ghostty/vt/terminal.h
+@@ -3138,6 +3138,16 @@
+    * Output type: bool *
+    */
+   GHOSTTY_TERMINAL_DATA_MODIFY_OTHER_KEYS_STATE_2 = 44,
++
++  /**
++   * The number of Kitty graphics placements stored on all screens, not only
++   * on the active one.
++   *
++   * Returns GHOSTTY_UNSUPPORTED if Kitty graphics are disabled at build time.
++   *
++   * Output type: size_t *
++   */
++  GHOSTTY_TERMINAL_DATA_KITTY_PLACEMENTS = 45,
+   GHOSTTY_TERMINAL_DATA_MAX_VALUE = GHOSTTY_ENUM_MAX_VALUE,
+ } GhosttyTerminalData;
+ 

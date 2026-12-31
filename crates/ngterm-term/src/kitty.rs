@@ -22,8 +22,8 @@ use crate::GridSize;
 mod animation;
 pub(crate) use animation::Animation;
 
-/// The most placements a pane with [`crate::ImageMemory::Bounded`] keeps: past it all its images go. More than a
-/// phone's screen of one-cell icons, and few enough to walk and to draw at each frame.
+/// The most placements a pane with [`crate::ImageMemory::Bounded`] keeps on both screens: past it all its images go.
+/// More than a phone's screen of one-cell icons, and few enough to walk for each new one and to draw at each frame.
 pub(crate) const MAX_PLACEMENTS: usize = 8 * 1024;
 /// The most blocks of memory such a pane takes, at least one for each image, placed or not, and for each frame of an
 /// animation. The library walks all images for each one that it lets go, so the time that a full storage can take grows
@@ -148,8 +148,6 @@ impl KittyView {
 #[derive(Debug, Default)]
 pub(crate) struct Prefetch {
     generation: u64,
-    /// The placements the storage held at the last update.
-    pub(crate) placements: usize,
     images: HashMap<KittyImageKey, Arc<KittyImage>>,
 }
 
@@ -168,10 +166,8 @@ impl Prefetch {
             return;
         };
         self.generation = generation;
-        self.placements = 0;
         let mut kept = HashMap::new();
         for placement in placements {
-            self.placements += 1;
             let Some(image) = graphics.image(placement.image_id) else {
                 continue;
             };

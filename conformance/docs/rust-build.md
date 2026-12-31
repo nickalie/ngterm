@@ -1068,9 +1068,9 @@ the release workspace without what links WPE WebKit, `ngterm-gpui` with its defa
 (docs/development.md > WPE WebKit; the CI's is Arch's `wpewebkit`). `--stage DIR` runs a tree staged elsewhere instead.
 
 Ghostty pin. `LIBGHOSTTY_VT_REV` is Ghostty's `vt-1.1.0`, built with Zig 0.17.0 (`-Doptimize=fast`) and patched with
-0002, 0003, 0004 (HTML only), 0005, 0006 and 0007 (the zsh integration only) (`build/patches/ghostty-vt/README.md`;
-0001 is retired by the render-state image API). The pin follows the newest `vt-*` tag, a release of the library, not
-the latest release of the Ghostty app.
+0002, 0003, 0004 (HTML only), 0005, 0006, 0007 (the zsh integration only) and 0008
+(`build/patches/ghostty-vt/README.md`; 0001 is retired by the render-state image API). The pin follows the newest
+`vt-*` tag, a release of the library, not the latest release of the Ghostty app.
 The revision is on Ghostty's main between the app releases v1.4.0 and 1.5.0, and the themes, the terminfo, the shell
 integration and the config keys come from it too (docs/development.md > Native dependencies). A triple click selects the
 whole row, with its indentation, where upstream's older libghostty trims the line. What the library gives the build:

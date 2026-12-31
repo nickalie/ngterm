@@ -114,3 +114,18 @@ fn skipped_cells_close_the_html_style() -> TestResult {
     assert!(html.contains("AB</div>   <div"), "{html:?}");
     Ok(())
 }
+
+/// 0008: the placements of the screen that does not show count too.
+#[test]
+fn placements_of_both_screens_are_counted() -> TestResult {
+    let mut terminal = Terminal::new(10, 3)?;
+    terminal.set_kitty_image_storage_limit(1000)?;
+    assert_eq!(terminal.kitty_placements(), 0);
+    let shown = "\x1b_Ga=T,q=2,f=32,i=1,s=1,v=1;/wAA/w==\x1b\\";
+    let again = "\x1b_Ga=p,q=2,i=1\x1b\\";
+    terminal.vt_write(format!("{shown}{again}\x1b[?1049h{shown}").as_bytes());
+    assert_eq!(terminal.kitty_placements(), 3);
+    let active = terminal.kitty_graphics().ok_or("built without Kitty graphics")?;
+    assert_eq!(active.placements()?.len(), 1);
+    Ok(())
+}
