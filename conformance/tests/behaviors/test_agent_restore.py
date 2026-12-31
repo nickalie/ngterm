@@ -1213,6 +1213,23 @@ def test_a_typed_program_that_ended_long_before_the_hangup_of_its_shell_stays_en
         machine.at_shell(ended)
         wait_until(lambda: machine.running(before), timeout=30)
         assert machine.running(before) == [(busy, "left", "typed", "-")]
+        # the restored program ends too, whose start came with other marks than that of a typed one
+        witness, _ = machine.shell()
+        machine.type_program(witness)
+        machine.saves_typed(busy, witness)
+        machine.show(busy)
+        assert_ok(machine.ctl.request("session.type", busy, text="quit\n"))
+        busy_pid = machine.shell_pid(busy)
+        time.sleep(6)
+        assert machine.saved()[busy.upper()].get("foregroundCommand"), "an autosave came first"
+        machine.end([busy_pid], signal.SIGHUP)
+        wait_until(lambda: busy not in machine.rows(), timeout=4)
+        before = machine.reboot(signal.SIGTERM, server_last=True)
+        for sid in (busy, witness):
+            machine.show(sid)
+        machine.at_shell(busy)
+        wait_until(lambda: machine.running(before), timeout=30)
+        assert machine.running(before) == [(witness, "left", "typed", "-")]
 
 
 @pytest.fixture(params=["zsh", "bash"])

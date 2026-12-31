@@ -67,10 +67,10 @@ pub struct CommandLine {
     pub end: Option<CommandEnd>,
     /// The shell reported [`HANGUP_REPORT`], and no start and no exit code came after it.
     pub hung_up: bool,
-    /// The first end of the line before, past lines that Ctrl-Z can have ended: this line can be the `fg` of their program.
-    /// `None` if there was no report.
-    pub previous_end: Option<Instant>,
-    /// The start came with the text of the line, as from fish 4, which reports the code 0 for Ctrl-Z.
+    /// The earliest start of a program of this line: `started`, or that of the first of the lines directly before that
+    /// Ctrl-Z can have ended, because this line can be the `fg` of their program.
+    pub program_since: Option<Instant>,
+    /// The start came with the text of the line, as from fish 4.0.1 and later, which report the code 0 for Ctrl-Z.
     pub with_text: bool,
     pub first_end: FirstEnd,
 }
@@ -88,6 +88,10 @@ const HANGUP_CODE: i32 = 129;
 /// 128 and the numbers of the signals that stop a program and let it go on, on Linux and on macOS. None of them ends one.
 const STOP_CODES: RangeInclusive<i32> = 145..=150;
 
+/// More than a program can seem to start too early against the marks: a process table tells the start in steps of up to
+/// 16 ms, and a mark gets its time when the app reads it.
+const START_ERROR: Duration = Duration::from_millis(50);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandEnd {
     pub at: Instant,
@@ -102,10 +106,10 @@ impl CommandLine {
         if self.started.is_some() && self.end.is_none() {
             return;
         }
-        let ended = self.end.filter(|end| !self.can_be_stop(*end));
+        let stopped = self.end.filter(|end| self.can_be_stop(*end)).and(self.program_since);
         *self = Self {
             started: Some(at),
-            previous_end: ended.map(|end| end.at).or(self.previous_end),
+            program_since: Some(stopped.unwrap_or(at)),
             with_text,
             ..Self::default()
         };
@@ -127,13 +131,15 @@ impl CommandLine {
     }
 
     /// The end of the program that started at `program` and ran when this copy was made, if the marks prove one. The end of
-    /// this line is that of its own program only: one that started before the line before ended has a shell in it that sent
-    /// this line, and one that started after the end is of a later line. A program can still run after an end with no code,
-    /// which is the prompt of a shell in it, and after Ctrl-Z if a later line `followed`, which can be `fg`.
+    /// this line is that of its own program only. One that started before the line has a shell in it that sent this line, or
+    /// this line is the `fg` of an older job. One that started at the end or after it is of a later line. A program can
+    /// still run after an end with no code, which is the prompt of a shell in it, and after Ctrl-Z if a later line
+    /// `followed`, which can be `fg`.
     #[must_use]
     pub fn program_end(&self, program: Instant, followed: bool) -> Option<CommandEnd> {
         let end = *self.first_end.0.get()?;
-        let own = self.previous_end? <= program && program <= end.at;
+        let latest = program + START_ERROR;
+        let own = self.program_since? <= latest && latest <= end.at;
         (own && end.code.is_some() && !(followed && self.can_be_stop(end))).then_some(end)
     }
 
@@ -482,8 +488,9 @@ pub trait ProcessTable {
     /// The ids of process `pid`; `None` when it is gone or cannot be read.
     fn stat(&self, pid: i32) -> Option<ProcessStat>;
 
-    /// When process `pid` started; `None` when it is gone or cannot be read. On Linux and macOS, sleep of the system since
-    /// then makes it too early: [`Instant`] does not count sleep there.
+    /// When process `pid` started, up to one step of the system's clock (16 ms) too early. `None` when it is gone or cannot
+    /// be read. On Linux and macOS, sleep of the system since then makes it too early: [`Instant`] does not count sleep
+    /// there. On macOS and Windows, a change of the system clock since then moves it by that change.
     fn started(&self, pid: i32) -> Option<Instant>;
 
     /// Every live member of process group `pgrp`; empty when none can be read.
