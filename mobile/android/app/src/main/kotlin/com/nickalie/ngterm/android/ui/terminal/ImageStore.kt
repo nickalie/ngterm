@@ -9,13 +9,19 @@ import java.nio.ByteBuffer
 import kotlin.coroutines.CoroutineContext
 
 /**
- * The bitmaps of the images on a pane's screen, used on the main thread only. [load] takes them from the pane, off the
- * main thread; the painter asks for them with [bitmap]. It holds those of the screen shown, and others while they fit
- * in [budget] bytes: a flood of images leaves some of them undrawn, never the app out of memory.
+ * The bitmaps of the images on a pane's screen, used on the main thread only. [show] says which images that are, and
+ * [load] takes them from the pane, off the main thread; the painter asks for them with [bitmap]. It holds those of the
+ * screen shown, and others while they fit in [budget] bytes: a flood of images leaves some of them undrawn, never the
+ * app out of memory.
  */
 class ImageStore(
     private val budget: Long = BUDGET_BYTES,
 ) {
+    private var now = ScreenImages.None
+
+    /** The images of [now] that the next [load] takes; a new list each time [now] or what is held changes. */
+    private var waiting = emptyList<TerminalImage>()
+
     private val held = HashMap<ImageKey, Held>()
 
     /** The newest key held of each image id. */
@@ -47,8 +53,19 @@ class ImageStore(
     private fun before(image: TerminalImage): Held? =
         newest[image.key.id]?.let(held::get)?.takeIf { it.image.sameSize(image) }
 
+    /** Whether an image of the screen waits for a [load]. */
+    val wants: Boolean get() = waiting.isNotEmpty()
+
+    /** Takes [images] as the screen's. The ones it has already, as most frames bring none, cost nothing. */
+    fun show(images: ScreenImages) {
+        if (images === now) return
+        now = images
+        keep()
+        waiting = next()
+    }
+
     /** Lets go of every image that [now] no longer lists, but for one whose new pixels are not here yet. */
-    fun keep(now: ScreenImages) {
+    private fun keep() {
         val kept = now.images.mapTo(HashSet()) { it.key }
         refused.retainAll(kept)
         val ids = kept.mapTo(HashSet()) { it.id }
@@ -60,16 +77,17 @@ class ImageStore(
         newest.values.retainAll(held.keys)
     }
 
-    /** Lets go of everything: a hidden pane holds no pixels. */
+    /** Lets go of every bitmap, also of those a [load] is reading: a hidden pane holds no pixels. */
     fun clear() {
         held.clear()
         newest.clear()
         refused.clear()
         loaded.clear()
+        waiting = next()
     }
 
     /** The images of [now] to load next, as many as one [load] takes; none when the screen has all that it can. */
-    private fun next(now: ScreenImages): List<TerminalImage> {
+    private fun next(): List<TerminalImage> {
         var room = budget - now.shown.sumOf { held[it.key]?.bytes ?: 0L }
         var slots = MAX_BITMAPS - now.shown.count { it.key in held }
         var batch = MAX_IMAGE_BYTES
@@ -87,22 +105,25 @@ class ImageStore(
             }
     }
 
-    /** Whether an image of [now] waits for a [load]. */
-    fun wants(now: ScreenImages): Boolean = next(now).isNotEmpty()
-
     /**
-     * Loads images of [now] from [pane], one large one or several small, their bitmaps made on [context]; whether the
-     * screen changed.
+     * Loads images of the screen from [pane], one large one or several small, their bitmaps made on [context]; whether
+     * the screen changed.
      */
     suspend fun load(
         pane: PaneInterface,
-        now: ScreenImages,
         context: CoroutineContext,
     ): Boolean {
-        val wanted = next(now)
+        val wanted = waiting
         if (wanted.isEmpty()) return false
         val bitmaps = withContext(context) { wanted.map { read(pane, it.key) } }
-        for ((image, bitmap) in wanted.zip(bitmaps)) {
+        // not after a clear while they were read: the store holds nothing then, and these wait again
+        val takes = waiting === wanted
+        if (takes) take(wanted.zip(bitmaps))
+        return takes && bitmaps.any { it != null }
+    }
+
+    private fun take(read: List<Pair<TerminalImage, Bitmap?>>) {
+        for ((image, bitmap) in read) {
             loaded[image.key.id] = ++loads
             if (bitmap == null) {
                 refused += image.key
@@ -111,13 +132,13 @@ class ImageStore(
                 newest[image.key.id] = image.key
             }
         }
-        keep(now)
-        makeRoom(now)
-        return bitmaps.any { it != null }
+        keep()
+        makeRoom()
+        waiting = next()
     }
 
     /** Lets go of images off the screen, the longest held first, until the rest fits. */
-    private fun makeRoom(now: ScreenImages) {
+    private fun makeRoom() {
         var over = bytes - budget
         var many = held.size - MAX_BITMAPS
         val shown = now.shown.mapTo(HashSet()) { it.key }

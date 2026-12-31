@@ -51,11 +51,11 @@ class TerminalPainter(
         val header = screen.header ?: return
         fill.color = header.defaultBackground
         canvas.drawRect(0f, 0f, size.width, size.height, fill)
-        images.draw(canvas, screen.images, ImageLayer.BelowBackground, bitmaps)
+        images.draw(canvas, screen, ImageLayer.BelowBackground, bitmaps)
         val rows = (0 until screen.rowCount).mapNotNull(screen::row)
         for (row in rows) backgrounds(canvas, row, header)
         selection(canvas, screen.selection, look.selectionColor)
-        images.draw(canvas, screen.images, ImageLayer.BelowText, bitmaps)
+        images.draw(canvas, screen, ImageLayer.BelowText, bitmaps)
         for (row in rows) text(canvas, row, header)
         for (row in rows) {
             for (run in row.runs) {
@@ -63,7 +63,7 @@ class TerminalPainter(
             }
         }
         if (look.cursorOn) cursor(canvas, screen, header, look.focused)
-        images.draw(canvas, screen.images, ImageLayer.AboveText, bitmaps)
+        images.draw(canvas, screen, ImageLayer.AboveText, bitmaps)
     }
 
     private fun backgrounds(

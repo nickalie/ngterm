@@ -81,6 +81,19 @@ class TerminalPainterTest {
     }
 
     @Test
+    fun anImageIsCutAtTheEdgesOfTheGrid() {
+        val image = FakeImage(1, 1, 1, 1)
+        val placement = FakePlacement(image, 1, 2, 1, size = 90 to 90)
+        val at =
+            drawn(
+                RowBufferWriter(3, 2, cursor = null).images(10 to 20, listOf(image), listOf(placement)),
+                mapOf(1 to RED),
+            )
+        val ground = RowBufferWriter.GHOSTTY_BACKGROUND
+        assertEquals(listOf(RED, ground, ground), listOf(at(2.5f, 1.5f), at(3.5f, 1.5f), at(2.5f, 2.5f)))
+    }
+
+    @Test
     fun onlyThePartAskedForIsDrawnAlsoOfAPictureThatCameSmaller() {
         // 8 x 4, its right half blue, handed out at half the size
         val image = FakeImage(1, 1, 8, 4)
@@ -92,7 +105,7 @@ class TerminalPainterTest {
             val frame = writer().images(10 to 20, listOf(image), listOf(placement)).bytes()
             screen.apply(RowBufferReader.read(frame))
             val picture = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
-            ImagePainter(font).draw(Canvas(picture), screen.images, ImageLayer.AboveText) { small }
+            ImagePainter(font).draw(Canvas(picture), screen, ImageLayer.AboveText) { small }
             listOf(1.5f, 2.5f).map { picture.getPixel((it * font.cellWidth).toInt(), font.cellHeight) }
         }
         assertEquals(listOf(RED, BLUE), drawn(listOf(0, 0, 8, 4)))
