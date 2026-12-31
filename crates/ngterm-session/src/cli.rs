@@ -58,7 +58,7 @@ use crate::server::lead::is_nonce;
 use crate::server::pane::{DIRECTORY_VARIABLE, MANAGED_VARIABLES, SESSION_VARIABLE};
 use crate::server::{EXIT_FAILED, EXIT_USAGE};
 
-mod attach;
+pub(crate) mod attach;
 
 pub use attach::{Origin, Outcome, Prepared, REATTACH_WAIT, attach_again, attach_first, prepare, reattach_failure};
 

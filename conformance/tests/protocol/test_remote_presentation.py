@@ -569,3 +569,15 @@ test_a_rename_while_the_origin_is_not_connected_is_refused_below_the_level = por
 test_a_viewer_that_does_not_present_the_session_cannot_rename_it_below_the_level = ported_ahead(
     test_a_viewer_that_does_not_present_the_session_cannot_rename_it
 )
+
+
+@BOTH_ORIGINS
+@pytest.mark.parametrize("again", range(80))
+def test_cut_natural(remote_origin, launch, again):
+    test_a_relaunch_shows_the_attached_rows_in_their_places_before_the_origin_answers(remote_origin, launch)
+
+
+@BOTH_ORIGINS
+@pytest.mark.parametrize("again", range(5))
+def test_cut_forced(remote_origin, launch, again):
+    test_a_relaunch_shows_the_attached_rows_in_their_places_before_the_origin_answers(remote_origin, launch)
