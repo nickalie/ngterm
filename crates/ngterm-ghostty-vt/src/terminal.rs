@@ -1,6 +1,7 @@
 //! [`Terminal`]: an owned `GhosttyTerminal`.
 
 use crate::effects::{CALLBACKS, EffectsSlot};
+use crate::memory::Bounded;
 use crate::snapshot::PendingHistory;
 use crate::write::{Boundaries, WriteStop};
 use crate::{
@@ -35,6 +36,8 @@ pub struct Terminal {
     raw: Handle<ffi::GhosttyTerminalImpl>,
     effects: Option<EffectsSlot>,
     grants: std::sync::Arc<std::sync::Mutex<crate::ClipboardGrants>>,
+    // after the terminal, which frees its memory through it
+    memory: Option<Bounded>,
 }
 
 // SAFETY: libghostty-vt creates no threads and keeps no thread-local state (`grep threadlocal src/terminal` is empty
@@ -51,18 +54,41 @@ impl Terminal {
     ///
     /// [`Error::InvalidValue`] for a zero dimension, [`Error::OutOfMemory`] when the allocation fails.
     pub fn new(cols: u16, rows: u16) -> Result<Self, Error> {
+        Self::create(cols, rows, None)
+    }
+
+    /// As [`Terminal::new`], in a device's memory: the library gets no block of more than `largest` bytes, so what
+    /// would need one (an image that a program sends, before the library reads its storage limit) fails with
+    /// `ENOMEM`, and [`Terminal::allocated`] tells what the library holds. The text's pages are not in either.
+    ///
+    /// # Errors
+    ///
+    /// As [`Terminal::new`].
+    pub fn bounded(cols: u16, rows: u16, largest: usize) -> Result<Self, Error> {
+        Self::create(cols, rows, Some(Bounded::new(largest)))
+    }
+
+    /// The bytes that a [`Terminal::bounded`] holds; `None` for any other.
+    #[must_use]
+    pub fn allocated(&self) -> Option<usize> {
+        self.memory.as_ref().map(Bounded::used)
+    }
+
+    fn create(cols: u16, rows: u16, memory: Option<Bounded>) -> Result<Self, Error> {
         // the process-global hooks must be final before any terminal can read them (`sys` docs)
         crate::sys::seal();
         let mut raw: ffi::GhosttyTerminal = std::ptr::null_mut();
-        // SAFETY: a null allocator selects the library's default one; `raw` is a valid out-pointer that the call
-        // fills on success only.
-        let result = unsafe { ffi::ghostty_terminal_new(std::ptr::null(), &raw mut raw, cols, rows) };
+        let allocator = memory.as_ref().map_or(std::ptr::null(), Bounded::as_ptr);
+        // SAFETY: a null allocator selects the library's default one, and a bounded one outlives the terminal (field
+        // order); `raw` is a valid out-pointer that the call fills on success only.
+        let result = unsafe { ffi::ghostty_terminal_new(allocator, &raw mut raw, cols, rows) };
         Error::check(result)?;
         Ok(Self {
             history: None,
             raw: Handle::new(raw, ffi::ghostty_terminal_free)?,
             effects: None,
             grants: std::sync::Arc::default(),
+            memory,
         })
     }
 
@@ -129,6 +155,21 @@ impl Terminal {
             )
         };
         Error::check(result)
+    }
+
+    /// The Kitty image storage limit in bytes; zero when the protocol is off.
+    #[must_use]
+    pub fn kitty_image_storage_limit(&self) -> u64 {
+        let mut bytes: u64 = 0;
+        // SAFETY: `self.raw` is live; the key writes a `uint64_t`, and nothing when it has no value.
+        unsafe {
+            ffi::ghostty_terminal_get(
+                self.raw.ptr(),
+                ffi::GHOSTTY_TERMINAL_DATA_KITTY_IMAGE_STORAGE_LIMIT,
+                (&raw mut bytes).cast(),
+            )
+        };
+        bytes
     }
 
     /// The current scrollback limits.
@@ -636,6 +677,7 @@ impl Terminal {
             raw: Handle::new(raw, ffi::ghostty_terminal_free)?,
             effects: None,
             grants: std::sync::Arc::default(),
+            memory: None,
         })
     }
 

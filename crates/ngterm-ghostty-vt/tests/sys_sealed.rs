@@ -2,10 +2,10 @@
 //! the native globals while terminals may be reading them (its own test binary: the hooks are process-wide).
 
 use ngterm_ghostty_vt::Terminal;
-use ngterm_ghostty_vt::sys::{self, DecodedImage, Hooks};
+use ngterm_ghostty_vt::sys::{self, Hooks, PngOutput};
 
-fn decode(_: &[u8]) -> Option<DecodedImage> {
-    None
+fn decode(_: &[u8], _: &mut PngOutput) -> bool {
+    false
 }
 
 #[test]

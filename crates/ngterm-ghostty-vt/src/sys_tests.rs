@@ -5,26 +5,28 @@ use super::*;
 
 static LOGS: Mutex<Vec<(LogLevel, String, String)>> = Mutex::new(Vec::new());
 
-fn decoder(bytes: &[u8]) -> Option<DecodedImage> {
-    let rgba = match bytes {
-        b"empty" => Vec::new(),
-        b"short" => vec![1, 2, 3],
-        b"valid" => vec![1, 2, 3, 255],
-        // (2^31 - 2^16 + 1) * (2^31 + 2^16 + 1) * 4 = 2^64 + 4: the size overflows u64 and, wrapped, matches 4 bytes.
-        b"huge" => {
-            return Some(DecodedImage {
-                width: (1 << 31) - (1 << 16) + 1,
-                height: (1 << 31) + (1 << 16) + 1,
-                rgba: vec![1, 2, 3, 255],
-            });
+fn decoder(bytes: &[u8], output: &mut PngOutput) -> bool {
+    match bytes {
+        b"empty" => output.image(0, 1).is_some(),
+        b"no pixels" => true,
+        b"given up" => {
+            output.image(2, 2).unwrap().fill(9);
+            false
         }
-        _ => return None,
-    };
-    Some(DecodedImage {
-        width: 1,
-        height: 1,
-        rgba,
-    })
+        b"valid" => {
+            output.image(2, 2).unwrap().fill(9);
+            // a second image takes the place of the first, zeroed again
+            let pixels = output.image(1, 1).unwrap();
+            assert_eq!(pixels, [0; 4]);
+            pixels.copy_from_slice(&[1, 2, 3, 255]);
+            true
+        }
+        // (2^31 - 2^16 + 1) * (2^31 + 2^16 + 1) * 4 = 2^64 + 4: the size overflows u64 and, wrapped, is 4 bytes.
+        b"huge" => output
+            .image((1 << 31) - (1 << 16) + 1, (1 << 31) + (1 << 16) + 1)
+            .is_some(),
+        _ => false,
+    }
 }
 
 fn sink(level: LogLevel, scope: &str, message: &str) {
@@ -101,7 +103,7 @@ fn decode(bytes: &[u8]) -> (bool, ffi::GhosttySysImage) {
 }
 
 fn check_images() {
-    for bytes in [b"missing".as_slice(), b"empty", b"short", b"huge"] {
+    for bytes in [b"missing".as_slice(), b"empty", b"no pixels", b"given up", b"huge"] {
         let (ok, image) = decode(bytes);
         assert!(!ok);
         assert!(image.data.is_null());

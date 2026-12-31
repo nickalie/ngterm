@@ -794,7 +794,7 @@ unsafe extern "C" fn render_hold(terminal: ffi::GhosttyTerminal, userdata: *mut 
 /// # Safety
 ///
 /// `terminal` must be live and `data` a key whose output type is `T`.
-unsafe fn terminal_number<T: Default>(terminal: ffi::GhosttyTerminal, data: ffi::GhosttyTerminalData) -> T {
+pub(crate) unsafe fn terminal_number<T: Default>(terminal: ffi::GhosttyTerminal, data: ffi::GhosttyTerminalData) -> T {
     let mut value = T::default();
     // SAFETY: the caller's contract; `value` is a valid out-pointer of the key's type.
     unsafe { ffi::ghostty_terminal_get(terminal, data, (&raw mut value).cast()) };

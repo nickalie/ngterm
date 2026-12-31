@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ngterm_ghostty_vt::sys::{self, DecodedImage, Hooks, LogLevel};
+use ngterm_ghostty_vt::sys::{self, Hooks, LogLevel, PngOutput};
 use ngterm_ghostty_vt::{Effects, Terminal};
 
 /// Every effect left at its default; installing it turns the clipboard write path (and its base64 warning) on.
@@ -15,14 +15,16 @@ impl Effects for Defaults {}
 static DECODES: AtomicUsize = AtomicUsize::new(0);
 static WARNINGS: AtomicUsize = AtomicUsize::new(0);
 
-fn decode(png: &[u8]) -> Option<DecodedImage> {
+fn decode(png: &[u8], output: &mut PngOutput) -> bool {
     DECODES.fetch_add(1, Ordering::SeqCst);
     // not a real decoder: any payload starting with the PNG signature becomes one red 1x1 pixel
-    png.starts_with(b"\x89PNG").then(|| DecodedImage {
-        width: 1,
-        height: 1,
-        rgba: vec![255, 0, 0, 255],
-    })
+    if !png.starts_with(b"\x89PNG") {
+        return false;
+    }
+    output
+        .image(1, 1)
+        .map(|pixels| pixels.copy_from_slice(&[255, 0, 0, 255]))
+        .is_some()
 }
 
 fn log(level: LogLevel, _scope: &str, _message: &str) {

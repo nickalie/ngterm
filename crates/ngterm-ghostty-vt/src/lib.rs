@@ -66,6 +66,7 @@ mod gesture;
 mod grid;
 mod key;
 mod kitty;
+mod memory;
 mod mouse;
 mod paste;
 mod render;
