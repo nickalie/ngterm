@@ -642,8 +642,8 @@ impl CosmicTextSystemState {
         font
     }
 
-    /// The families come in the order of any other text: the primary one, its fallbacks, those of cosmic-text, the
-    /// rest. In a family, the face nearest to the style of the run comes first.
+    /// The primary family comes first, then its fallbacks (also one without an `m`, which other text skips), those of
+    /// cosmic-text, the rest. In a family, the face nearest to the style of the run comes first.
     fn presentation_face(
         &self,
         cluster: &str,
@@ -657,21 +657,26 @@ impl CosmicTextSystemState {
             .chain(fallbacks.iter().map(String::as_str))
             .chain(PlatformFallback.common_fallback().iter().copied())
             .collect_vec();
-        let wants_emoji = presentation != Presentation::Text;
+        let is_configured = |rank: usize, face: &cosmic_text::fontdb::FaceInfo| {
+            rank <= fallbacks.len()
+                && !app_families.iter().any(|name| name == families[rank])
+                && !is_embedded(face)
+        };
         db.faces()
             .filter_map(|face| {
                 let rank = families
                     .iter()
                     .position(|family| face.families.iter().any(|(name, _)| name == family))
                     .unwrap_or(families.len());
-                let any_presentation = presentation == Presentation::EmojiByDefault
-                    && rank <= fallbacks.len()
-                    && !app_families.iter().any(|name| name == families[rank])
-                    && !is_embedded(face);
                 let is_emoji = check_is_known_emoji_font(&face.post_script_name);
-                (is_emoji == wants_emoji || any_presentation).then_some((rank, face))
+                let is_candidate = match presentation {
+                    Presentation::Text => !is_emoji,
+                    Presentation::Emoji => is_emoji,
+                    Presentation::EmojiByDefault => is_emoji || is_configured(rank, face),
+                };
+                is_candidate.then_some((rank, is_emoji, face))
             })
-            .sorted_by_key(|(rank, face)| {
+            .sorted_by_key(|(rank, _, face)| {
                 (
                     *rank,
                     face.style != properties.style,
@@ -681,13 +686,13 @@ impl CosmicTextSystemState {
                         .abs_diff(properties.stretch.to_number()),
                 )
             })
-            .map(|(_, face)| face)
-            .find(|face| {
+            .find(|(_, is_emoji, face)| {
                 face_has(db, face.id, |font| {
-                    (wants_emoji || !has_color_table(font)) && covers_cluster(font, cluster)
+                    // GPUI paints only a known emoji font in color, and the text form of another color font can be blank
+                    (*is_emoji || !has_color_table(font)) && covers_cluster(font, cluster)
                 }) && is_found_by_its_values(db, face)
             })
-            .map(|face| face.id)
+            .map(|(_, _, face)| face.id)
     }
 
     #[profiling::function]
