@@ -749,7 +749,8 @@ fn pump_for(wait: Duration) -> Result<(), String> {
 }
 
 thread_local! {
-    /// The folders of the profiles that this run's browser may have loaded.
+    /// The folders of the profiles that this run's browser may have loaded. A removed one never comes back
+    /// ([`store::page_profile`]).
     static PREPARED: RefCell<HashSet<PathBuf>> = RefCell::default();
 }
 
@@ -765,7 +766,7 @@ fn prepared(store: &Store) -> Result<Option<ICoreWebView2Environment>, String> {
     }
     if store.private || !preloading::is_off(&folder) {
         if !store.private && environment.is_none() {
-            let starter = store::page_profile(uuid::Uuid::new_v4());
+            let starter = store::page_profile();
             environment = Some(anchor(&starter, true, &store.user_data, None)?.1);
         }
         preloading::turn_off(&folder)?;
@@ -1741,7 +1742,7 @@ mod tests {
 
     #[test]
     fn the_anchor_takes_the_pages_own_profile_and_an_in_memory_one_only_once() {
-        let page = store::page_profile(uuid::Uuid::new_v4());
+        let page = store::page_profile();
         assert_eq!(anchor_profile(&store(&page, true), false), Some(page.as_str()));
         assert_eq!(anchor_profile(&store(&page, true), true), None);
         let saved = store::saved_profile(uuid::Uuid::new_v4());
@@ -1750,14 +1751,14 @@ mod tests {
 
     #[test]
     fn a_profile_counts_as_anchored_while_its_anchor_is_made() {
-        let page = store::page_profile(uuid::Uuid::new_v4());
+        let page = store::page_profile();
         assert!(!anchors(&page));
         let anchoring = Anchoring::mark(&page);
         assert!(
             anchors(&page),
             "a page closed while its anchor is made must keep its folder"
         );
-        assert!(!anchors(&store::page_profile(uuid::Uuid::new_v4())));
+        assert!(!anchors(&store::page_profile()));
         drop(anchoring);
         assert!(!anchors(&page));
     }

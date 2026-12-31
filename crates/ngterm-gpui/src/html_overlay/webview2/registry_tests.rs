@@ -291,7 +291,7 @@ fn a_mounted_page_is_made_by_the_pump_placed_and_loaded(cx: &mut TestAppContext)
     let spec = engine.spec(0);
     assert_eq!(spec.parent, 7);
     assert!(spec.store.private);
-    assert_eq!(spec.store.profile, store::page_profile(source.id));
+    assert!(spec.store.profile.starts_with("page-"));
     assert_eq!(spec.store.user_data, store::user_data_folder(directory.path()));
     assert_eq!(spec.bounds, None, "never drawn yet");
     assert!(!spec.visible);
@@ -752,6 +752,25 @@ fn the_pump_moves_the_native_window_and_buries_released_web_views(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn a_private_page_opened_again_gets_a_profile_that_no_page_had(cx: &mut TestAppContext) {
+    let engine = pumped(cx);
+    let directory = TempDir::new().unwrap();
+    state_dir_at(directory.path());
+    engine.windows_have(7);
+    let source = url_overlay();
+    let cx = window_of(cx);
+    cx.update(|window, cx| mount(&source, None, window, cx)).unwrap();
+    settle_until(cx, || engine.made() == 1);
+    let closed = with(|registry| registry.pages.remove(&source.id)).unwrap();
+    let folder = closed.private_folder().unwrap();
+    std::fs::create_dir_all(&folder).unwrap();
+    cx.update(|_, cx| closed.close(cx));
+    cx.update(|window, cx| mount(&source, None, window, cx)).unwrap();
+    settle_until(cx, || engine.made() == 2 && folder_is_gone(&folder));
+    assert_ne!(engine.spec(1).store.profile, engine.spec(0).store.profile);
+}
+
+#[gpui_kit::test]
 fn a_web_view_made_for_a_closed_page_is_buried_with_its_folder(cx: &mut TestAppContext) {
     pumped(cx);
     let directory = TempDir::new().unwrap();
@@ -759,7 +778,7 @@ fn a_web_view_made_for_a_closed_page_is_buried_with_its_folder(cx: &mut TestAppC
     let source = url_overlay();
     let model = Model::new(&source);
     let page = page_of(&source, Storage::Ephemeral, &model);
-    let folder = page_profile_folder(page.id()).unwrap();
+    let folder = page_profile_folder(page.private_profile()).unwrap();
     assert_eq!(page.private_folder().as_deref(), Some(folder.as_path()));
     std::fs::create_dir_all(&folder).unwrap();
     cx.update(|cx| page.close(cx));
@@ -776,7 +795,7 @@ fn a_new_environment_sweeps_the_folders_closed_pages_left_only_once() {
     let directory = TempDir::new().unwrap();
     state_dir_at(directory.path());
     let user_data = store::user_data_folder(directory.path());
-    let left = store::profile_folder(&user_data, &store::page_profile(Uuid::new_v4()));
+    let left = store::profile_folder(&user_data, &store::page_profile());
     std::fs::create_dir_all(&left).unwrap();
     let store = store_for("profile".to_owned(), true).unwrap();
     assert_eq!(

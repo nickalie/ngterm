@@ -39,7 +39,7 @@ use super::super::text_page::{self, PageChannel, TextPage};
 use super::native::{Bounds, Grant, Navigation, Report, Text};
 use super::native_view::{self, NativeView};
 use super::view::PageView;
-use super::{bridge, registry, scheme};
+use super::{bridge, registry, scheme, store};
 use crate::modal::{Alert, AlertButton, AlertSpec};
 use crate::state::{AppState, Poster, post};
 
@@ -332,6 +332,8 @@ pub struct Page {
     /// The machine its session runs on, for one shown here for another machine (the session's `remote_host`).
     origin_host: RefCell<Option<String>>,
     storage: Storage,
+    /// The profile of a page that keeps no store.
+    private_profile: String,
     /// What ngterm's scripts in the page sign their messages with.
     nonce: String,
     grant: Grant,
@@ -394,6 +396,7 @@ impl Page {
             poster: poster.clone(),
             origin_host: RefCell::new(None),
             storage,
+            private_profile: store::page_profile(),
             nonce: bridge::nonce(),
             grant: Grant::default(),
             text: Text::default(),
@@ -468,6 +471,10 @@ impl Page {
 
     pub fn storage(&self) -> &Storage {
         &self.storage
+    }
+
+    pub fn private_profile(&self) -> &str {
+        &self.private_profile
     }
 
     pub fn uses_saved_store(&self) -> bool {
@@ -707,7 +714,7 @@ impl Page {
     /// The in-memory profile's folder this page leaves behind, removed after it.
     pub fn private_folder(&self) -> Option<PathBuf> {
         (self.storage == Storage::Ephemeral)
-            .then(|| registry::page_profile_folder(self.id))
+            .then(|| registry::page_profile_folder(&self.private_profile))
             .flatten()
     }
 

@@ -5,10 +5,14 @@ use uuid::Uuid;
 use super::*;
 
 #[test]
-fn profiles_are_named_by_kind_and_id() {
-    let id = Uuid::nil();
-    assert_eq!(saved_profile(id), "ngterm-00000000-0000-0000-0000-000000000000");
-    assert_eq!(page_profile(id), "page-00000000-0000-0000-0000-000000000000");
+fn profiles_are_named_by_kind() {
+    assert_eq!(
+        saved_profile(Uuid::nil()),
+        "ngterm-00000000-0000-0000-0000-000000000000"
+    );
+    let page = page_profile();
+    assert!(page.starts_with("page-"));
+    assert_ne!(page_profile(), page);
 }
 
 #[test]

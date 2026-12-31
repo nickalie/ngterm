@@ -23,10 +23,11 @@ pub fn saved_profile(id: Uuid) -> String {
     format!("ngterm-{}", id.hyphenated())
 }
 
-/// Page `page`'s in-memory profile name.
+/// A name for one page's in-memory profile. No two pages get the same one, a page opened again included: the folder of a
+/// closed page's profile goes a while after it ([`remove_later`]).
 #[must_use]
-pub fn page_profile(page: Uuid) -> String {
-    format!("{PAGE_PREFIX}{}", page.hyphenated())
+pub fn page_profile() -> String {
+    format!("{PAGE_PREFIX}{}", Uuid::new_v4().hyphenated())
 }
 
 const PAGE_PREFIX: &str = "page-";
@@ -94,7 +95,7 @@ mod tests {
         let data = user_data_folder(state);
         assert_eq!(data, state.join("browser").join("webview2"));
         let saved = saved_profile(Uuid::nil());
-        let page = page_profile(Uuid::new_v4());
+        let page = page_profile();
         assert!(valid_profile_name(&saved) && valid_profile_name(&page));
         assert_ne!(
             saved_profile(Uuid::new_v4()),
@@ -110,7 +111,7 @@ mod tests {
     #[test]
     fn only_the_pages_profile_folders_are_swept() {
         let dir = tempfile::tempdir().unwrap();
-        let page = profile_folder(dir.path(), &page_profile(Uuid::new_v4()));
+        let page = profile_folder(dir.path(), &page_profile());
         let saved = profile_folder(dir.path(), &saved_profile(Uuid::new_v4()));
         for folder in [&page, &saved] {
             std::fs::create_dir_all(folder).unwrap();

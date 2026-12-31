@@ -519,7 +519,7 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         Storage::Saved => {
             with(|registry| registry.saved.clone()).ok_or_else(|| errors::PERSISTENT_UNAVAILABLE.to_owned())?
         }
-        Storage::Ephemeral => store::page_profile(page.id()),
+        Storage::Ephemeral => page.private_profile().to_owned(),
     };
     let store = store_for(profile, *page.storage() == Storage::Ephemeral)?;
     let placement = page.wanted();
@@ -593,15 +593,14 @@ pub fn bury(native: Rc<dyn NativeView>, folder: Option<PathBuf>) {
     send(Job::Bury);
 }
 
-/// Where page `id`'s in-memory profile keeps its folder; none while the anchor holds it (the next start sweeps it).
-pub fn page_profile_folder(id: Uuid) -> Option<PathBuf> {
+/// Where a page's in-memory profile `profile` keeps its folder; none while the anchor holds it (the next start sweeps it).
+pub fn page_profile_folder(profile: &str) -> Option<PathBuf> {
     let state_dir = with(|registry| registry.state_dir.clone())?;
-    let profile = store::page_profile(id);
     #[cfg(windows)]
-    if native::anchors(&profile) {
+    if native::anchors(profile) {
         return None;
     }
-    Some(store::profile_folder(&store::user_data_folder(&state_dir), &profile))
+    Some(store::profile_folder(&store::user_data_folder(&state_dir), profile))
 }
 
 /// Whether a layer the app draws covers `window` (`set_covered`).
