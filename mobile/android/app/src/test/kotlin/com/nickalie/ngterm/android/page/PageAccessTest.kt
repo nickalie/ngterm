@@ -25,6 +25,8 @@ import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 
 /** What a page may read, and where it may go: each request and each navigation as the web view asks for it. */
 @RunWith(AndroidJUnit4::class)
@@ -140,6 +142,53 @@ class PageAccessTest {
         assertEquals("this device cannot read the PDF file", access.refusal("$own/b.pdf"))
         // a page that embeds one gets the file
         assertEquals("application/pdf", access.answer(FakeRequest("$own/a.pdf"))?.mimeType)
+    }
+
+    // a file that a second read of its address replaces: [reached] when it is read, and it goes on when it is closed
+    private class ReplacedPdf : PdfFile by FakePdf {
+        val reached = CountDownLatch(1)
+        private val closed = CountDownLatch(1)
+
+        override fun read(bytes: ByteArray): List<PdfSize> {
+            reached.countDown()
+            closed.await()
+            return emptyList()
+        }
+
+        override fun close() = closed.countDown()
+    }
+
+    @Test(timeout = WAIT_MS)
+    fun aReadThatAnotherReplacedLeavesNoRefusalForIt() {
+        core.pages.files["ngterm-page://p/a.pdf"] = PageFile("application/pdf", byteArrayOf(1))
+        val replaced = ReplacedPdf()
+        val files = ArrayDeque(listOf(replaced, FakePdf))
+        val access = PageAccess("p", core, addresses, PageLimits(null, null, null), PdfPages(files::removeFirst, words))
+        val request = FakeRequest("$own/a.pdf", main = true)
+        val first = CompletableFuture.supplyAsync { access.answer(request) }
+        replaced.reached.await()
+        assertEquals(200, access.answer(request)?.statusCode)
+        assertEquals(NO_CONTENT, first.get()?.statusCode)
+        assertNull("the file shows", access.refusal("$own/a.pdf"))
+    }
+
+    @Test(timeout = WAIT_MS)
+    fun aReadThatComesAfterTheOneThatReplacedItTakesNothing() {
+        core.pages.files["ngterm-page://p/a.pdf"] = PageFile("application/pdf", byteArrayOf(1))
+        val access = access()
+        val request = FakeRequest("$own/a.pdf", main = true)
+        // the machine answers the first read last
+        val held = CompletableDeferred<Unit>()
+        core.holds["pageResource"] = held
+        val first = CompletableFuture.supplyAsync { access.answer(request) }
+        while (reads().isEmpty()) Thread.sleep(1)
+        while ("pageResource" in core.holds) Thread.sleep(1)
+        val html = access.answer(request).text()
+        held.complete(Unit)
+        assertEquals(NO_CONTENT, first.get()?.statusCode)
+        val picture = checkNotNull(Regex("""src="([^"]+/0)"""").find(html)).groupValues[1]
+        assertEquals("the file still gives its pictures", "image/png", access.answer(FakeRequest(picture))?.mimeType)
+        assertNull(access.refusal("$own/a.pdf"))
     }
 
     @Test
@@ -320,5 +369,6 @@ class PageAccessTest {
 
     private companion object {
         const val NO_CONTENT = 204
+        const val WAIT_MS = 20_000L
     }
 }
