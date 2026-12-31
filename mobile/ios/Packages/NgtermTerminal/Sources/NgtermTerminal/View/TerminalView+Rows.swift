@@ -58,6 +58,11 @@ extension TerminalView {
         textInput.layer.displayIfNeeded()
     }
 
+    /// Runs the display link while a frame waits and no image loads.
+    internal func runLink() {
+        link?.isPaused = !framePending || images.load != nil
+    }
+
     /// Marks `rows` for drawing.
     internal func redraw(rows: some Sequence<Int>) {
         for index in rows where rowLayers.indices.contains(index) {

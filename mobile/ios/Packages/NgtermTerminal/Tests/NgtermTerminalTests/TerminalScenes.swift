@@ -1,3 +1,4 @@
+import NgtermCore
 import NgtermCoreFakes
 import Testing
 
@@ -12,6 +13,7 @@ internal enum TerminalScenes {
 
     private static let defaultColumns = 40
     private static let defaultRows = 12
+    private static let pictureSide = 64
     private static let names = ["blk", "red", "grn", "yel", "blu", "mag", "cyn", "wht"]
     // libghostty-vt's built-in 16 colors, the terminal's before the view gives it a palette
     internal static let ghosttyANSI: [UInt32] = [
@@ -22,6 +24,7 @@ internal enum TerminalScenes {
     /// A fake pane drawing `scene` at whatever grid and colors it was given.
     internal static func pane(_ scene: @escaping Scene) -> FakePane {
         let pane = FakePane()
+        pane.images = { key in ramp(key.id) }
         pane.frames = { [weak pane] _ in
             let size = pane?.sizes.last
             let drawn = TerminalScene(
@@ -155,6 +158,42 @@ internal enum TerminalScenes {
             .select(1, first: 8, last: scene.columns - 1)
             .select(2, first: 0, last: scene.columns - 1)
             .select(3, first: 0, last: 11)
+    }
+
+    // a ramp from the top left to the bottom right in the color whose bits `id` has (4 red, 2 green, 1 blue), clear in
+    // its last eighth
+    private static func ramp(_ id: UInt32) -> PaneImage {
+        ImageFixtures.image(pictureSide, pictureSide) { column, row in
+            guard column < pictureSide * 7 / 8 else {
+                return 0
+            }
+            let level = UInt32(64 + (column + row) * 191 / (2 * pictureSide))
+            return (0..<3).reduce(0xFF) { color, bit in color | (id >> bit & 1) * level << (8 * (bit + 1)) }
+        }
+    }
+
+    /// An image in each layer (4, red, below the grounds; 2, green, below the text; 1, blue, above it), a small one in
+    /// a line of text (6), and one that starts over the top edge (5).
+    internal static func images(_ scene: TerminalScene) -> RowBufferWriter {
+        let side = UInt32(pictureSide)
+        let held = [4, 2, 1, 6, 5].map { FakeImage(id: $0, width: side, height: side) }
+        return scene.writer(cursor: FakeCursor(column: 0, row: 11))
+            .row(3, FakeRun(0, "below a ground"), FakeRun(15, "set", background: scene.ansi(4)))
+            .row(4, FakeRun(0, "own"), FakeRun(4, "same ground", background: scene.ground))
+            .text(6, "below the text of this row")
+            .text(8, "above the text of this row")
+            .text(10, "$ status    done")
+            .images(
+                cell: (10, 20),
+                held: held,
+                placements: [
+                    FakePlacement(held[0], layer: 0, cell: (2, 3), size: (160, 50)),
+                    FakePlacement(held[1], layer: 1, cell: (2, 5), size: (160, 40), offset: (0, 10)),
+                    FakePlacement(held[4], layer: 1, cell: (0, -2), size: (80, 80)),
+                    FakePlacement(held[2], layer: 2, cell: (12, 8), size: (60, 30)),
+                    FakePlacement(held[3], layer: 2, cell: (9, 10), size: (20, 20)),
+                ]
+            )
     }
 
     /// A prompt with the cursor in `style` (0 block, 1 bar, 2 underline, 3 hollow block) on a colored character.

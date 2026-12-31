@@ -3,8 +3,8 @@ import Foundation
 /// Reads the packed row buffer `Pane.frame` returns, as crates/ngterm-mobile/src/rows.rs's module docs lay it out
 /// (version 1, magic `NGRB`, little-endian).
 ///
-/// Its test decodes the Rust writer's golden fixture (crates/ngterm-mobile/tests/fixtures/rows-golden.bin), which keeps
-/// the two in step, as it does Android's reader (mobile/android's `RowBufferReader`).
+/// Its test decodes the Rust writer's golden fixtures (crates/ngterm-mobile/tests/fixtures/rows-golden.bin and
+/// images-golden.bin), which keep the two in step, as they do Android's reader (mobile/android's `RowBufferReader`).
 public enum RowBufferReader {
     /// The layout's version this reader follows.
     public static let version: UInt16 = 1
@@ -16,11 +16,12 @@ public enum RowBufferReader {
     private static let spanBytes = 6
     private static let frameFull: UInt16 = 1 << 0
     private static let frameStale: UInt16 = 1 << 1
+    private static let frameImages: UInt16 = 1 << 2
     private static let rowWrapped: UInt8 = 1 << 0
 
     /// Decodes `data`.
     ///
-    /// - Throws: ``MalformedFrame`` for another magic or version, or a buffer cut short.
+    /// - Throws: ``MalformedFrame`` for another magic or version, a buffer cut short, or images that don't add up.
     public static func read(_ data: Data) throws(MalformedFrame) -> FrameUpdate {
         let result = data.withUnsafeBytes { bytes in
             Result { () throws(MalformedFrame) in
@@ -32,7 +33,7 @@ public enum RowBufferReader {
     }
 
     private static func read(_ reader: inout ByteReader) throws(MalformedFrame) -> FrameUpdate {
-        let header = try header(&reader)
+        let (header, bringsImages) = try header(&reader)
         let rowCount = try reader.u16()
         var rows: [TerminalRow] = []
         rows.reserveCapacity(rowCount)
@@ -46,11 +47,14 @@ public enum RowBufferReader {
         for _ in 0..<spans {
             selection.append(SelectedSpan(row: try reader.u16(), first: try reader.u16(), last: try reader.u16()))
         }
-        return FrameUpdate(header: header, rows: rows, selection: selection)
+        let images = bringsImages ? try ImageSection.read(&reader) : nil
+        return FrameUpdate(header: header, rows: rows, selection: selection, images: images)
     }
 
-    // the header up to the row count that ends it
-    private static func header(_ reader: inout ByteReader) throws(MalformedFrame) -> TerminalHeader {
+    // the header up to the row count that ends it, and whether the images end the buffer
+    private static func header(
+        _ reader: inout ByteReader
+    ) throws(MalformedFrame) -> (header: TerminalHeader, bringsImages: Bool) {
         try reader.need(headerBytes)
         guard Array(try reader.bytes(magic.count)) == magic else {
             throw MalformedFrame.notARowBuffer
@@ -68,7 +72,7 @@ public enum RowBufferReader {
         let row = try reader.u16()
         let shape = CursorShape(style: try reader.u8())
         let cursor = TerminalCursor(column: column, row: row, shape: shape, flags: try reader.u8())
-        return TerminalHeader(
+        let header = TerminalHeader(
             seq: seq,
             full: flags & frameFull != 0,
             stale: flags & frameStale != 0,
@@ -77,6 +81,7 @@ public enum RowBufferReader {
             cursorColor: cursorColor,
             cursor: cursor
         )
+        return (header, flags & frameImages != 0)
     }
 
     private static func row(_ reader: inout ByteReader) throws(MalformedFrame) -> TerminalRow {

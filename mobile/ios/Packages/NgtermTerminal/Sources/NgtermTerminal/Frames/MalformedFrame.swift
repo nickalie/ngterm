@@ -4,6 +4,8 @@ public enum MalformedFrame: Error, Hashable, CustomStringConvertible {
     case cutShort
     /// It doesn't start with the magic `NGRB`.
     case notARowBuffer
+    /// It places an image that it does not list.
+    case unknownImage
     /// It is another version of the layout than this reader's.
     case version(UInt16)
 
@@ -15,6 +17,9 @@ public enum MalformedFrame: Error, Hashable, CustomStringConvertible {
 
         case .notARowBuffer:
             "not a row buffer"
+
+        case .unknownImage:
+            "a placement of no image"
 
         case .version(let version):
             "row buffer version \(version), not \(RowBufferReader.version)"

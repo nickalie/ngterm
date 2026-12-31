@@ -303,6 +303,15 @@ compact (iPhone, Slide Over)     regular (iPad, Stage Manager large)
   machine's color, style and blink (Motion).
 - **Selection:** the palette's selection color behind the text, which keeps its own colors (the palettes promise their
   text 4.5:1 on it, `ContrastTests`).
+- **Images** that a program prints (Kitty graphics) are part of the screen, so they get no frame, no rounded corner, no
+  shadow and no fade: they stand on their cells as Ghostty draws them, below the cells' grounds, below the text or above
+  it. The selection's fill goes under those below the text. They scale with the cell (a pinch, a rotation, the split,
+  a pane that another device leads), scroll with their row and are cut at the pane's edge. A cell with a ground of its
+  own covers an image below the grounds, also when that ground is the terminal's. Until the pixels are here the place
+  shows the ground, never a spinner or a placeholder: the text comes first, and most images follow in the next frame.
+  New pixels of an image take the place of the old ones with no blank between, so an animation does not blink. An image
+  too large for the pane's memory is not drawn, and the text goes on without it. A row that a flood of images covers
+  more than 16 times draws those on top only.
 - **Motion:** none of its own but a machine's cursor. New rows show at once (no implicit animations), and the terminal
   draws only while output comes: its display link pauses when no frame waits.
 
@@ -439,7 +448,9 @@ iOS's own: the keyboard's accessory, on the keyboard's own ground, not a Materia
   session view gives them somewhere to go). Copy and paste are the system's ⌘C and ⌘V, in its Edit menu.
 - **VoiceOver** reads a terminal ("Terminal", a text input) line by line, as a page: each row is a line framed on its
   row, the page down to its last row with text (`UIAccessibilityReadingContent`). The selected pane says its cursor's
-  line as it changes, at most once a second (a faster change is said once the second is up, as it stands then).
+  line as it changes, at most once a second (a faster change is said once the second is up, as it stands then). While
+  the screen shows images its value starts with how many ("2 images on the screen"): the protocol carries no words for
+  an image, so there is nothing more to say of one.
 
 ## Screens
 
