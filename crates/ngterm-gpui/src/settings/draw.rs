@@ -642,13 +642,7 @@ fn toggle(
         })
         .aria_disabled(!enabled)
         .when_some(press, |frame, (edits, set)| {
-            let (pressed, change) = (edits.clone(), Rc::clone(&set));
-            frame
-                .on_click(move |_, _, _| edits.send(set(!on)))
-                // without it GPUI presses the pointer at the switch, which hits something else once it is scrolled away
-                .on_a11y_action(gpui_kit::accesskit::Action::Click, move |_, _, _| {
-                    pressed.send(change(!on));
-                })
+            frame.on_click(move |_, _, _| edits.send(set(!on)))
         })
         .debug_selector(move || selector.clone())
         .child(
