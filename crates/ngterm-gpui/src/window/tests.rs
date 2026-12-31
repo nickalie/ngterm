@@ -387,6 +387,7 @@ struct Shell<'a> {
     window: Uuid,
     cx: &'a mut gpui_kit::VisualTestContext,
     _state_dir: tempfile::TempDir,
+    _end: crate::terminal::QuitAtEnd,
 }
 
 /// Workspace "workspace 1" with sessions "u" and "var" (selected); closing a session asks first.
@@ -443,6 +444,7 @@ fn shell_with(cx: &mut TestAppContext, launcher: crate::pane::Launcher) -> Shell
             config_with: Rc::new(|_: &str| TerminalConfig::default()),
         },
     ));
+    let end = crate::terminal::QuitAtEnd(cx.clone());
     let (view, cx) = cx.add_window_view(move |root, cx| {
         let deck = cx.new(|_| Deck::new(window, env));
         WindowView::new(window, deck, weak, 0, root, cx)
@@ -456,6 +458,7 @@ fn shell_with(cx: &mut TestAppContext, launcher: crate::pane::Launcher) -> Shell
         window,
         cx,
         _state_dir: state_dir,
+        _end: end,
     };
     shell.settle();
     shell

@@ -942,9 +942,14 @@ mod tests {
         }
     }
 
-    /// A live [`shared_pane`] whose terminals run, the holder's managed and the other a lead mirror; the wrap's
-    /// resources dir with it.
-    fn running_live_pane(cx: &mut gpui_kit::TestAppContext) -> (SharedPane, tempfile::TempDir) {
+    /// What a [`running_live_pane`] needs until its test ends: the wrap's resources dir, and the end of the app.
+    struct Resources {
+        _dir: tempfile::TempDir,
+        _end: crate::terminal::QuitAtEnd,
+    }
+
+    /// A live [`shared_pane`] whose terminals run, the holder's managed and the other a lead mirror.
+    fn running_live_pane(cx: &mut gpui_kit::TestAppContext) -> (SharedPane, Resources) {
         running_live_pane_on(cx, live_core_over)
     }
 
@@ -952,7 +957,7 @@ mod tests {
     fn running_live_pane_on(
         cx: &mut gpui_kit::TestAppContext,
         core: fn(ngterm_core::model::WindowLibrary, &std::path::Path) -> Core,
-    ) -> (SharedPane, tempfile::TempDir) {
+    ) -> (SharedPane, Resources) {
         let resources = tempfile::tempdir().unwrap();
         let integration = resources.path().join("shell-integration/zsh");
         std::fs::create_dir_all(&integration).unwrap();
@@ -964,6 +969,11 @@ mod tests {
         until_realized(&mut pane, cx);
         assert_eq!(mirrors(&pane, cx), [false, true]);
         assert_eq!(nonces(&pane).len(), 2);
+        let end = crate::terminal::QuitAtEnd(cx.clone());
+        let resources = Resources {
+            _dir: resources,
+            _end: end,
+        };
         (pane, resources)
     }
 
