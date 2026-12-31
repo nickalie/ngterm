@@ -275,7 +275,8 @@ fn send_queued(shared: &Shared, pane: &Pane, queued: &mut Vec<KeyStroke>) {
     send(shared, pane, queued.drain(..).filter(holds));
 }
 
-/// The only place where a key of the keyboard goes to the program.
+/// Sends a key event of the keyboard to the program. Only a release in place of a real one goes past here
+/// ([`TerminalView::end_presses`]).
 fn encode(pane: &Pane, key: &KeyStroke) {
     if let Err(err) = pane.key(&key.input()) {
         tracing::warn!(target: "ngterm::surface", %err, "a key did not reach the terminal");
@@ -437,16 +438,14 @@ impl TerminalView {
 
     /// A key went up while this view held the keyboard.
     pub(super) fn key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::keymap_dispatch::key_up(event, window, cx) {
-            // the keymap took the press, or it went down somewhere else: its release never reaches the program
-            return;
-        }
+        // the quick terminal's window has no key-up listener of its own for the key monitor
+        let _ = crate::keymap_dispatch::key_up(event, window, cx);
         let stroke = KeyStroke::new(&event.keystroke, &super::input::current_source(&event.keystroke), true);
         self.release(&stroke);
     }
 
-    /// A key release no keymap took. The program gets it only for a key that it holds, whatever the binds, a held question
-    /// and read-only mode say. A half-typed sequence gets it too, as the press can wait there ([`send_queued`]).
+    /// A key release. The program gets it only for a key that it holds, whatever the app's keymap, the binds, a held
+    /// question and read-only mode say. A half-typed sequence gets it too, as the press can wait there ([`send_queued`]).
     fn release(&mut self, stroke: &KeyStroke) {
         self.keys.handed_back.take_if(|key| *key == stroke.identity);
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {

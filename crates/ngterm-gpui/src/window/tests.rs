@@ -2032,10 +2032,8 @@ fn a_key_held_to_close_the_add_phone_dialog_does_no_more(cx: &mut TestAppContext
     }
 }
 
-/// The program asked for each press, repeat and release of a key.
-#[gpui_kit::test]
-#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn the_escape_that_closes_settings_never_reaches_the_terminal(cx: &mut TestAppContext) {
+/// A window whose shown program asked for each press, repeat and release of a key.
+fn recording_shell(cx: &mut TestAppContext) -> (Shell<'_>, Entity<crate::terminal::TerminalView>) {
     cx.executor().allow_parking();
     let mut s = shell_with(
         cx,
@@ -2047,6 +2045,42 @@ fn the_escape_that_closes_settings_never_reaches_the_terminal(cx: &mut TestAppCo
     s.with_keys();
     let (view, _) = s.start_terminal();
     s.wait_for(&view, "ready");
+    (s, view)
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_that_the_program_holds_goes_up_after_the_app_took_the_key(cx: &mut TestAppContext) {
+    // Ctrl goes down while Tab is held, so an autorepeat starts a walk through the sessions, which Escape ends
+    let walk = ([("tab", false), ("ctrl-tab", true)], "escape", "^[[9u^[[9;5:3u");
+    // macOS sent no release of the letter while Command was down, and its next press is a chord of the app
+    let chord = (
+        [("s", false), ("ctrl-shift-s", false)],
+        "ctrl-shift-s",
+        "^[[115u^[[115;6:3u",
+    );
+    for (presses, for_the_app, expected) in [walk, chord] {
+        let (mut s, view) = recording_shell(cx);
+        for (key, is_held) in presses {
+            key_down(s.cx, key, is_held);
+        }
+        key_up(s.cx, presses[1].0);
+        settings_press(s.cx, for_the_app);
+        s.settle();
+        assert!(s.terminal_focused());
+        settings_press(s.cx, "x");
+        let shown = s.wait_for(&view, "[120;1:3u");
+        assert_eq!(
+            shown.trim().trim_start_matches("ready"),
+            format!("{expected}^[[120u^[[120;1:3u")
+        );
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn the_escape_that_closes_settings_never_reaches_the_terminal(cx: &mut TestAppContext) {
+    let (mut s, view) = recording_shell(cx);
     s.open_settings();
     settings_press(s.cx, "escape");
     s.settle();
