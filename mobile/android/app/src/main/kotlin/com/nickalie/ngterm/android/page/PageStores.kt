@@ -10,11 +10,12 @@ import java.util.UUID
  * The browser stores of the pages, one for each and named by it alone. The web view has no store in memory, and it
  * deletes a store's directory only in a process that has not used it: a page's data goes as the page closes, and its
  * empty store, or the whole one of an app that the system ended, at the app's next start. [marker] is there once a
- * page had a store, so that a start with nothing to remove does not load the web view.
+ * page had a store, so that a start with nothing to remove does not load the web view. [name] names a new page's.
  */
 internal class PageStores(
     private val marker: File,
     private val profiles: Profiles,
+    private val name: () -> String = { UUID.randomUUID().toString() },
 ) {
     /** The web view's stores by name. */
     interface Profiles {
@@ -29,7 +30,7 @@ internal class PageStores(
     fun next(): String {
         marker.parentFile?.mkdirs()
         marker.createNewFile()
-        return PREFIX + UUID.randomUUID()
+        return PREFIX + name()
     }
 
     /** Removes the stores of an earlier process; call it before this one opens a page. */

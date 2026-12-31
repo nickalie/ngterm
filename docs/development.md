@@ -2445,7 +2445,7 @@ does not call `show_pages` refuses each page, as before.
 - A phone gives a page no files (`--accept-files`), no camera or microphone, no new window and no download.
 
 Android's web view has no content rules, no script worlds and no scheme of its own for a page. The package `page/` of
-the app keeps each limit in another way. `PageLimitsDeviceTest` and `PageAheadDeviceTest` prove
+the app keeps each limit in another way. `PageLimitsDeviceTest`, `PageAheadDeviceTest` and `PageStoreDeviceTest` prove
 them with pages that try to pass them:
 
 - The files of a page have an `https` origin that no name server knows (`PageAddresses`), because the web view gives a
@@ -2475,7 +2475,9 @@ them with pages that try to pass them:
   page may call the bridge.
 - Each page has a profile of its own, on the disk, because a web view has none in memory. The app removes its data when
   the page closes. The data of a page whose app process ended stays until the next start of the app, which removes the
-  profiles that are left (`PageStores`).
+  profiles that are left (`PageStores`). A new profile can have the directory of an earlier one: Chromium writes the
+  name of a profile to the disk some seconds late, and an app that ended before that loses the name. Thus the app
+  empties the store of a new page, and loads nothing before the web view says that the store is empty.
 - The cookie of a forward is `SameSite=None`, because a web view else sends it with no POST from another site, and a
   sign-in that ends with one gets the 403 of the forward.
 - A web view asks no one before it gives a page the motion sensors. The app itself uses none, so

@@ -112,6 +112,10 @@ class WebPageBrowserTest {
         var cookieIn: (() -> Unit)? = null
         val stores = mutableListOf<String>()
         val wiped = mutableListOf<String>()
+
+        // the end of a wipe, which a test that sets [slow] tells itself
+        var slow = false
+        val wipes = mutableListOf<() -> Unit>()
         val cookies = mutableListOf<Pair<String, PageCookie>>()
         val scripts = mutableListOf<StartScript>()
         val listened = mutableListOf<String>()
@@ -154,8 +158,12 @@ class WebPageBrowserTest {
             return { scripts -= script }
         }
 
-        override fun wipe(store: String) {
+        override fun wipe(
+            store: String,
+            done: () -> Unit,
+        ) {
             wiped += store
+            if (slow) wipes += done else done()
         }
     }
 
@@ -235,6 +243,36 @@ class WebPageBrowserTest {
         assertEquals("http://127.0.0.1:8080/app", shadowOf(web).lastLoadedUrl)
         assertEquals(listOf("https://example.com/"), offers)
         assertTrue(engine.scripts.any { "ws:\\/\\/127.0.0.1:8080" in it.source })
+    }
+
+    @Test
+    fun aPageLoadsNothingBeforeItsStoreIsEmpty() {
+        engine.slow = true
+        val cookie = PageCookie("127.0.0.1", "ngterm-tunnel", "secret")
+        val browser = browser(fakePageSetup(javascript = true, contentRules = "[]", cookie = cookie))
+        browser.perform(PageCommand.Load("http://127.0.0.1:8080/app"))
+        assertEquals(engine.stores, engine.wiped)
+        assertNull(shadowOf(browser.web()).lastLoadedUrl)
+        assertEquals("the wipe would take the cookie too", 0, engine.cookies.size)
+        engine.wipes.single()()
+        assertEquals(1, engine.cookies.size)
+        assertNull(shadowOf(browser.web()).lastLoadedUrl)
+        engine.cookieIn?.invoke()
+        assertEquals("http://127.0.0.1:8080/app", shadowOf(browser.web()).lastLoadedUrl)
+    }
+
+    @Test
+    fun aWebViewThatEndsBeforeItsStoreIsEmptyHoldsNoneOfTheNextOnesCommandsBack() {
+        engine.slow = true
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        client(browser.web()).onRenderProcessGone(browser.web(), FakeRenderProcessGoneDetail())
+        browser.perform(PageCommand.Load("ngterm-page://page-1/b.html"))
+        val web = browser.web()
+        engine.wipes[0]()
+        assertNull("the second wipe is still on its way", shadowOf(web).lastLoadedUrl)
+        engine.wipes[1]()
+        assertEquals("$own/b.html", shadowOf(web).lastLoadedUrl)
     }
 
     @Test
@@ -395,7 +433,8 @@ class WebPageBrowserTest {
         assertEquals(1, engine.stores.toSet().size)
         client(browser.web()).onRenderProcessGone(browser.web(), detail)
         browser.close()
-        assertEquals("what the page kept goes, with no web view left", engine.stores.distinct(), engine.wiped)
+        val store = engine.stores.distinct().single()
+        assertEquals("the page keeps its data until it closes", listOf(store, store), engine.wiped)
     }
 
     @Test
@@ -421,7 +460,7 @@ class WebPageBrowserTest {
         browser.close()
         browser.close()
         assertEquals(0, place.childCount)
-        assertEquals(engine.stores, engine.wiped)
+        assertEquals("once before its load, and once now", engine.stores + engine.stores, engine.wiped)
         assertTrue(shadowOf(web).wasDestroyCalled())
         browser.perform(PageCommand.Load(file))
         client(web).onPageFinished(web, "$own/index.html")
