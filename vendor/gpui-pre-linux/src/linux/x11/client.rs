@@ -1128,6 +1128,7 @@ impl X11Client {
                 window.set_active(true);
                 let mut state = self.0.borrow_mut();
                 state.keyboard_focused_window = Some(event.event);
+                note_focus(&mut state.held_key, event.mode);
                 if let Some(handler) = state.xim_handler.as_mut() {
                     handler.window = event.event;
                 }
@@ -1136,7 +1137,7 @@ impl X11Client {
             }
             Event::FocusOut(event) => {
                 let mut state = self.0.borrow_mut();
-                if !note_focus_out(&mut state.held_key, event.mode) {
+                if !note_focus(&mut state.held_key, event.mode) {
                     return Some(());
                 }
                 drop(state);
@@ -1154,6 +1155,9 @@ impl X11Client {
                 drop(state);
                 self.reset_ime();
                 window.handle_ime_delete();
+            }
+            Event::KeymapNotify(event) => {
+                note_keys_down(&mut self.0.borrow_mut().held_key, &event.keys);
             }
             Event::XkbNewKeyboardNotify(_) | Event::XkbMapNotify(_) => {
                 let mut state = self.0.borrow_mut();
@@ -1287,6 +1291,8 @@ impl X11Client {
             Event::KeyRelease(event) => {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
+                // before the layout names the key: a layout set since the press can make it a modifier
+                state.held_key.take_if(|held| *held == u32::from(event.detail));
 
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;
@@ -1304,9 +1310,6 @@ impl X11Client {
                     keystroke
                 };
                 let native = native_key(&key_event_state, modifiers, code, &keystroke, false);
-                if state.held_key == Some(code.raw()) {
-                    state.held_key = None;
-                }
                 drop(state);
                 let _native = NativeScope::enter(Some(NativeInput::Key(native)));
                 window.handle_input(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
@@ -1693,7 +1696,6 @@ impl X11Client {
     /// ngterm patch: a keymap that only adds or drops layouts keeps the effective layout's name).
     fn handle_keyboard_layout_change(&self, keymap_changed: bool) {
         let mut state = self.0.borrow_mut();
-        state.held_key = None;
         let layout_idx = state.xkb.serialize_layout(STATE_LAYOUT_EFFECTIVE);
         let keymap = state.xkb.get_keymap();
         let layout_name = keymap.layout_get_name(layout_idx);
@@ -3444,11 +3446,20 @@ fn press_repeats(held: &mut Option<u32>, code: u32) -> bool {
     held.replace(code) == Some(code)
 }
 
-/// Forgets the key `held` down, as its release goes elsewhere, also to the client with a grab, and tells whether the
-/// focus moved.
-fn note_focus_out(held: &mut Option<u32>, mode: xproto::NotifyMode) -> bool {
-    *held = None;
+/// Forgets the key `held` down if a client with a grab gets its release, and tells whether the focus moved.
+fn note_focus(held: &mut Option<u32>, mode: xproto::NotifyMode) -> bool {
+    *held = held.filter(|_| mode == xproto::NotifyMode::NORMAL);
     focus_moved(mode)
+}
+
+/// Forgets the key `held` down if it is not in `keys`. The server sends them right after a FocusIn, as they were at that
+/// moment: the autorepeats and the release that wait in the queue came after it.
+fn note_keys_down(held: &mut Option<u32>, keys: &[u8; 31]) {
+    *held = held.filter(|code| {
+        // the event leaves out the first byte of the server's map, the keycodes 0 to 7
+        let byte = (code / 8).checked_sub(1).and_then(|byte| keys.get(byte as usize));
+        byte.is_some_and(|byte| byte & (1 << (code % 8)) != 0)
+    });
 }
 
 #[cfg(test)]
@@ -3468,10 +3479,27 @@ mod focus_tests {
         let mut held = None;
         assert!(!press_repeats(&mut held, 38));
         assert!(press_repeats(&mut held, 38), "X11 sends no release between autorepeats");
-        assert!(!note_focus_out(&mut held, xproto::NotifyMode::GRAB), "a grab moves no focus");
+        assert!(!note_focus(&mut held, xproto::NotifyMode::GRAB), "a grab moves no focus");
         assert!(!press_repeats(&mut held, 38), "the release went to the client with the grab");
-        assert!(note_focus_out(&mut held, xproto::NotifyMode::NORMAL));
-        assert!(!press_repeats(&mut held, 38));
+    }
+
+    #[test]
+    fn a_key_held_while_the_focus_moves_repeats_in_the_next_window_until_it_goes_up() {
+        // grave has the keycode 49
+        let mut grave = [0; 31];
+        grave[5] = 1 << 1;
+        for (mode, keys, repeats) in [
+            (xproto::NotifyMode::NORMAL, grave, true),
+            (xproto::NotifyMode::NORMAL, [0; 31], false),
+            // the client with the grab gets the release
+            (xproto::NotifyMode::WHILE_GRABBED, grave, false),
+        ] {
+            let mut held = Some(49);
+            assert!(note_focus(&mut held, xproto::NotifyMode::NORMAL));
+            assert!(note_focus(&mut held, mode));
+            note_keys_down(&mut held, &keys);
+            assert_eq!(press_repeats(&mut held, 49), repeats, "{mode:?}, keys down: {keys:?}");
+        }
     }
 }
 

@@ -42,7 +42,8 @@ use crate::windows::{ConfigHost, Windows};
 /// `windows-shells`, a pane running PowerShell or `cmd.exe` gets a rerun's replay quoted for it
 /// (`ngterm_core::shell_dialect`). Nor does it claim `osc-answers`: its pseudoconsole drops the OSC answers on their
 /// way to a pane's program. macOS does not claim `private-primary`: a program's primary-selection write goes to the
-/// system pasteboard there. Every OS claims `agent-chat`, the Rust-only agent record and `ngtermctl agent` behind the
+/// system pasteboard there; nor `tab-reaches-every-control`: whether Tab reaches more than the text fields of Settings
+/// is a system setting there. Every OS claims `agent-chat`, the Rust-only agent record and `ngtermctl agent` behind the
 /// Android chat view, which serve no UI, `pages-survive`, the Rust-only parking of a page whose presenter went until
 /// the next one is handed it, `kitty-clipboard`, a program's Kitty clipboard protocol, `agterm-peer`, attaching an
 /// upstream agterm Mac's sessions, and `shell-profiles`, the Rust-only shell profiles a pane runs in place of the login
@@ -63,6 +64,7 @@ pub const CAPABILITIES: &[&str] = &[
     "untitled-panes",
     "osc-answers",
     "private-primary",
+    "tab-reaches-every-control",
     "agent-chat",
     "pages-survive",
     "kitty-clipboard",
@@ -108,6 +110,7 @@ pub const CAPABILITIES: &[&str] = &[
     "cmd-command-line",
     "windows-shells",
     "private-primary",
+    "tab-reaches-every-control",
     "agent-chat",
     "pages-survive",
     "kitty-clipboard",

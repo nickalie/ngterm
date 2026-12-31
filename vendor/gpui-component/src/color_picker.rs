@@ -1,8 +1,8 @@
 use gpui::{
-    Anchor, AnyElement, App, ElementId, Entity, FocusHandle, Focusable, Hsla,
+    Anchor, AnyElement, App, BoxShadow, ElementId, Entity, FocusHandle, Focusable, Hsla,
     InteractiveElement as _, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled, TextAlign, Window, div, hsla,
-    linear_color_stop, linear_gradient, prelude::FluentBuilder as _,
+    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
 };
 use rust_i18n::t;
 
@@ -135,6 +135,7 @@ impl ColorPicker {
         let selected = self.state.read(cx).value() == Some(color);
         let hover_state = self.state.clone();
         let click_state = self.state.clone();
+        let ring = cx.theme().ring;
 
         ColorSwatch::new(id, color)
             .selected(selected)
@@ -145,6 +146,11 @@ impl ColorPicker {
             .border_color(color.darken(0.1))
             .hover(|this| this.border_color(color.darken(0.3)).bg(color.lighten(0.1)))
             .active(|this| this.border_color(color.darken(0.5)).bg(color.darken(0.2)))
+            .focus_visible(|this| {
+                this.shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), ring).spread_radius(px(2.)),
+                ])
+            })
             .on_hover(move |color, entered, window, cx| {
                 if entered {
                     hover_state.update(cx, |state, cx| state.preview_color(color, window, cx));

@@ -230,8 +230,9 @@ pub type Launcher = Rc<dyn Fn(&Launch) -> Spawn>;
 
 /// What a terminal ran: a command (not the login shell). A command's exit is held only when it waits, by its own
 /// launch (`--wait`, a remote pane's ssh) or the config's `wait-after-command` alike, so a held command's end is
-/// reported as held (a Live pane's attach, a remote pane's ssh). A held exit closes on the next key, except on a remote
-/// pane whose origin may still run it ([`post_held_key`]).
+/// reported as held (a Live pane's attach, a remote pane's ssh). A held exit closes on the next key
+/// ([`KeyHold::input_key`](crate::terminal::KeyHold::input_key)), except on a remote pane whose origin may still run it
+/// ([`post_held_key`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Ran {
     pub command: bool,

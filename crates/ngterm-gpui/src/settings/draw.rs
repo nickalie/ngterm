@@ -13,17 +13,18 @@ use gpui_kit::component::slider::Slider;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement,
-    Styled as _, Text, Window, canvas, div, px, svg,
+    AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, FocusHandle, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled as _, Text, Window, canvas, div, px, svg,
 };
 use ngterm_core::chrome::Rgb;
 use ngterm_core::model::StatusShape;
 
 use super::form::{Action, Control, GlyphSlot, Item, Picker, Section, SliderKey};
-use super::{Edits, SettingsView, TITLE, Tab};
+use super::{Edits, PORT_FIELD, SettingsView, TITLE, Tab, keyboard};
 use crate::chrome::button::{Button, help_text};
 use crate::interface_glyph;
+use crate::modal::focus::{FocusRing, Panel};
 use crate::modal::{self, ButtonLook};
 
 /// A leading glyph's size in its slot (a sidebar mask keeps its own 16).
@@ -58,6 +59,10 @@ const TAB_GLYPH: f32 = 20.;
 const HEADER_HEIGHT: f32 = 36.;
 /// The close button's side, and the space balancing it on the title's other side.
 const CLOSE_BUTTON: f32 = 24.;
+/// The corners of a tab, of a button and of the port field.
+const CORNER: f32 = 6.;
+/// The corners of a switch, half its height, as gpui-kit draws it.
+const SWITCH_CORNER: f32 = 10.;
 /// The opacity of secondary text: hints, a path not set, "No issues.", the labels of controls that take no input.
 const DIM: f64 = 0.55;
 
@@ -68,12 +73,41 @@ pub(super) struct Look {
     edits: Edits,
     /// The row whose selectable text has the keyboard.
     selecting: Option<String>,
+    /// What has the keyboard.
+    focused: Option<FocusHandle>,
+    /// The ring of the control that has the keyboard, while the keyboard moved it there.
+    ring: Option<FocusRing>,
 }
 
 impl Look {
     /// The chrome text at `alpha`.
     pub(super) fn ink(&self, alpha: f64) -> Hsla {
         crate::chrome::color(self.colors.foreground, alpha)
+    }
+
+    /// The ring of a button, which knows itself whether it has the keyboard.
+    pub(super) fn ring(&self) -> Option<FocusRing> {
+        self.ring.clone()
+    }
+
+    /// This look for the controls that `panel` scrolls, which scrolls to the one the keyboard moves to.
+    pub(super) fn scrolled_by(&self, panel: &Panel, view: &SettingsView) -> Self {
+        let ring = self.ring.as_ref();
+        Self {
+            ring: ring.map(|_| FocusRing::scrolled_by(&panel.scroll, &view.reveal)),
+            ..self.clone()
+        }
+    }
+
+    fn has_keyboard(&self, stop: &FocusHandle) -> bool {
+        self.focused.as_ref() == Some(stop)
+    }
+
+    /// The ring on the control of `stop`, whose corners have `corner`, while it has the keyboard.
+    fn ring_on(&self, stop: Option<&FocusHandle>, corner: f32) -> Option<AnyElement> {
+        let ring = self.ring.as_ref()?;
+        stop.is_some_and(|stop| self.has_keyboard(stop))
+            .then(|| ring.around(px(corner), px(0.)))
     }
 
     /// The selected-state fill (libadwaita's accent, the app's suggested buttons').
@@ -107,6 +141,8 @@ pub fn panel(view: &SettingsView, window: &Window, cx: &mut Context<SettingsView
         colors: crate::chrome::current(cx),
         edits: view.edits.clone(),
         selecting: view.selecting(window, cx),
+        focused: window.focused(cx),
+        ring: view.keyboard.then(FocusRing::default),
     };
     modal::panel(look.colors)
         .id("settings")
@@ -115,9 +151,11 @@ pub fn panel(view: &SettingsView, window: &Window, cx: &mut Context<SettingsView
         .aria_label(TITLE)
         .debug_selector(|| "settings".to_owned())
         .key_context(super::KEY_CONTEXT)
-        .track_focus(&view.focus)
-        .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
-            if modal::nav_key(&event.keystroke) == Some(modal::NavKey::Cancel) {
+        .track_focus(&view.panel.root)
+        .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+            if view.tab_pressed(event, window, cx) {
+                cx.stop_propagation();
+            } else if modal::nav_key(&event.keystroke) == Some(modal::NavKey::Cancel) {
                 cx.stop_propagation();
                 if !view.close_dialog(cx) {
                     view.dismiss(cx);
@@ -130,9 +168,10 @@ pub fn panel(view: &SettingsView, window: &Window, cx: &mut Context<SettingsView
         .flex()
         .flex_col()
         .text_size(px(TEXT))
+        .child(pointer_watch(cx))
         .child(header(&look, cx))
         .child(tabs(view, &look, cx))
-        .child(page(view, &look))
+        .child(page(view, &look.scrolled_by(&view.panel, view)))
         .children(super::phone_dialog::layer(view, &look, window, cx))
 }
 
@@ -140,8 +179,10 @@ pub fn panel(view: &SettingsView, window: &Window, cx: &mut Context<SettingsView
 fn header(look: &Look, cx: &mut Context<SettingsView>) -> Div {
     let close = Button::new("settings-close")
         .size(px(CLOSE_BUTTON))
-        .rounded(px(6.))
+        .rounded(px(CORNER))
         .cursor_pointer()
+        .in_tab_order()
+        .focus_ring(look.ring())
         .wash(look.ink(1.0))
         .hint("Close", &look.colors)
         .child(glyph(IconName::X, look.ink(0.75), px(14.)))
@@ -165,7 +206,25 @@ fn header(look: &Look, cx: &mut Context<SettingsView>) -> Div {
         .child(close)
 }
 
-/// The tab strip: every tab, the shown one washed.
+/// Hears each press of the pointer in the window: what is drawn over the panel (the Add Phone dialog, a menu, a color
+/// picker) takes the pointer from it.
+fn pointer_watch(cx: &Context<SettingsView>) -> impl IntoElement + use<> {
+    let view = cx.entity().downgrade();
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    let _ = view.update(cx, SettingsView::pointer_pressed);
+                }
+            });
+        },
+    )
+    .absolute()
+}
+
+/// The tab strip: every tab, the shown one washed. It is one stop of the Tab order, the shown tab, and Left and Right
+/// change the tab from there.
 fn tabs(view: &SettingsView, look: &Look, cx: &mut Context<SettingsView>) -> Div {
     let shown = view.tab;
     div()
@@ -177,14 +236,18 @@ fn tabs(view: &SettingsView, look: &Look, cx: &mut Context<SettingsView>) -> Div
         .py(px(6.))
         .border_b_1()
         .border_color(crate::chrome::separator(&look.colors))
+        .on_key_down(cx.listener(SettingsView::tab_row_key))
         .children(view.tabs().map(|tab| {
-            let id = SharedString::from(format!("settings-tab-{}", tab.name()));
+            let id = SharedString::from(keyboard::tab_id(tab));
             let selector = id.to_string();
             let selected = tab == shown;
+            let stop = selected.then_some(&view.tab_row);
+            let ring = look.ring_on(stop, CORNER);
             let wash = look.ink(0.1);
             let hover = look.ink(0.05);
             div()
                 .id(id.clone())
+                .when_some(stop, gpui_kit::InteractiveElement::track_focus)
                 .accessibility_id(id)
                 .role(Role::Tab)
                 .aria_selected(selected)
@@ -196,7 +259,7 @@ fn tabs(view: &SettingsView, look: &Look, cx: &mut Context<SettingsView>) -> Div
                 .gap(px(2.))
                 .px(px(TAB_INSET))
                 .py(px(4.))
-                .rounded(px(6.))
+                .rounded(px(CORNER))
                 .when(selected, |tab| tab.bg(wash))
                 .when(!selected, |tab| tab.hover(move |style| style.bg(hover)))
                 .child(glyph(
@@ -205,7 +268,11 @@ fn tabs(view: &SettingsView, look: &Look, cx: &mut Context<SettingsView>) -> Div
                     px(TAB_GLYPH),
                 ))
                 .child(div().text_size(px(HINT)).child(tab.title()))
-                .on_click(cx.listener(move |view, _, _, cx| view.select(tab, cx)))
+                .children(ring)
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.select(tab, cx);
+                    window.focus(&view.tab_row, cx);
+                }))
         }))
 }
 
@@ -230,7 +297,7 @@ fn page(view: &SettingsView, look: &Look) -> Stateful<Div> {
         .flex_1()
         .min_h(px(0.))
         .overflow_y_scroll()
-        .track_scroll(&view.scroll)
+        .track_scroll(&view.panel.scroll)
         .px(px(20.))
         .py(px(padding))
         .child(
@@ -374,7 +441,10 @@ fn row(item: Item, view: &SettingsView, look: &Look) -> AnyElement {
         }
         Control::Button(action) => return frame(div().child(push_button(action, look).disabled(!enabled))),
         Control::Port => port_field(view, &id, name, look),
-        Control::Toggle { on, set } => toggle(&id, name, on, enabled, set, look).into_any_element(),
+        Control::Toggle { on, set } => {
+            let frame = toggle(&id, name, on, enabled, set, look);
+            stop(frame, view.stop(&id), enabled, SWITCH_CORNER, look).into_any_element()
+        }
         Control::Picker(picker) => div()
             .flex_1()
             .min_w(px(0.))
@@ -400,6 +470,24 @@ fn row(item: Item, view: &SettingsView, look: &Look) -> AnyElement {
             .child(label)
             .child(control),
     )
+}
+
+/// `frame`, a control drawn by gpui-kit, as the stop `focus` of the Tab order: the frame carries the row's id, so the
+/// keyboard is on it and not on the library's part inside, after a press of the pointer too. One that takes no input
+/// is no stop, but keeps the keyboard that it has until Tab moves it on.
+fn stop(frame: Stateful<Div>, focus: Option<&FocusHandle>, enabled: bool, corner: f32, look: &Look) -> Stateful<Div> {
+    let ring = look.ring_on(focus, corner);
+    let focus = focus.filter(|focus| enabled || look.has_keyboard(focus)).cloned();
+    frame
+        .when_some(focus, |frame, focus| {
+            frame
+                .track_focus(&focus.clone().tab_stop(enabled))
+                .capture_any_mouse_down(move |_, window, cx| {
+                    window.focus(&focus, cx);
+                    window.prevent_default();
+                })
+        })
+        .children(ring)
 }
 
 /// `label` with its hover text.
@@ -513,6 +601,7 @@ fn port_field(view: &SettingsView, id: &str, name: Name<'_>, look: &Look) -> Any
     div()
         .debug_selector(move || selector)
         .w(px(PORT_WIDTH))
+        .children(look.ring_on(view.stop(PORT_FIELD), CORNER))
         .child(
             Input::new(&phones.port)
                 .accessibility_id(SharedString::from(id.to_owned()))
@@ -522,7 +611,7 @@ fn port_field(view: &SettingsView, id: &str, name: Name<'_>, look: &Look) -> Any
                 .text_color(look.ink(1.0))
                 .px(px(8.))
                 .py(px(0.))
-                .rounded(px(6.))
+                .rounded(px(CORNER))
                 .border_1()
                 .border_color(look.ink(0.15)),
         )
@@ -531,7 +620,7 @@ fn port_field(view: &SettingsView, id: &str, name: Name<'_>, look: &Look) -> Any
 
 /// A switch, in the accent while on, named `title`. gpui-kit's switch is a switch node with neither the row's id nor a
 /// place for one, so the frame around it is the control the row's id addresses: upstream's checkbox, with its state, its
-/// disabled state and a press that flips it.
+/// disabled state and a press that flips it, by the keyboard and assistive technology. The pointer presses the switch.
 fn toggle(
     id: &str,
     name: Name<'_>,
@@ -553,7 +642,13 @@ fn toggle(
         })
         .aria_disabled(!enabled)
         .when_some(press, |frame, (edits, set)| {
-            frame.on_a11y_action(gpui_kit::accesskit::Action::Click, move |_, _, _| edits.send(set(!on)))
+            let (pressed, change) = (edits.clone(), Rc::clone(&set));
+            frame
+                .on_click(move |_, _, _| edits.send(set(!on)))
+                // without it GPUI presses the pointer at the switch, which hits something else once it is scrolled away
+                .on_a11y_action(gpui_kit::accesskit::Action::Click, move |_, _, _| {
+                    pressed.send(change(!on));
+                })
         })
         .debug_selector(move || selector.clone())
         .child(
@@ -562,7 +657,12 @@ fn toggle(
                 .checked(on)
                 .color(Look::accent())
                 .disabled(!enabled)
-                .on_click(move |checked, _, _| edits.send(set(*checked))),
+                .tab_stop(false)
+                .on_click(move |checked, _, cx| {
+                    // the frame's press is this one
+                    cx.stop_propagation();
+                    edits.send(set(*checked));
+                }),
         )
 }
 
@@ -589,7 +689,7 @@ fn picker_button(id: &str, name: Name<'_>, picker: Picker, enabled: bool, look: 
         .min_w(px(0.))
         .h(px(24.))
         .px(px(8.))
-        .rounded(px(6.))
+        .rounded(px(CORNER))
         .border_1()
         .border_color(look.ink(0.15))
         .wash(ink)
@@ -597,6 +697,7 @@ fn picker_button(id: &str, name: Name<'_>, picker: Picker, enabled: bool, look: 
         .child(face)
         .child(glyph(IconName::ChevronDown, look.ink(0.6), px(12.)))
         .in_tab_order()
+        .focus_ring(look.ring())
         .disabled(!enabled)
         .menu(gpui_kit::Anchor::TopRight, move |menu, _, _| {
             options_menu(menu, &picker, &edits)
@@ -723,10 +824,12 @@ fn step_button(
     Button::new(id)
         .aria_label(label)
         .size(px(24.))
-        .rounded(px(6.))
+        .rounded(px(CORNER))
         .bg(fill)
         .hover_fill(hover)
         .child(glyph(name, ink, px(14.)))
+        .in_tab_order()
+        .focus_ring(look.ring())
         .disabled(!enabled)
         .on_click(move |_, _, _| edits.send(set(to)))
 }
@@ -743,16 +846,21 @@ fn slider(
     let Some(state) = view.slider(key) else {
         return div().into_any_element();
     };
+    let keys = state.clone();
+    let frame = slider_frame((key, value), name, enabled, &look.edits).when(enabled, |frame| {
+        frame.on_key_down(move |event, window, cx| keyboard::slider_key((key, &keys), event, window, cx))
+    });
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(8.))
         .child(
-            slider_frame((key, value), name, enabled, &look.edits)
+            stop(frame, view.stop(key.id()), enabled, CORNER, look)
                 .w(px(SLIDER_WIDTH))
                 .child(
                     Slider::new(state)
+                        .tab_stop(false)
                         .bg(Look::accent())
                         .text_color(crate::chrome::color(Rgb::WHITE, 1.0))
                         .disabled(!enabled),
@@ -928,10 +1036,12 @@ pub(super) fn plain_button(id: impl Into<SharedString>, label: &'static str, loo
         .flex_shrink_0()
         .px(px(10.))
         .py(px(3.))
-        .rounded(px(6.))
+        .rounded(px(CORNER))
         .bg(fill)
         .text_color(ink)
         .hover_fill(hover)
+        .in_tab_order()
+        .focus_ring(look.ring())
         .child(label)
 }
 
@@ -944,15 +1054,19 @@ fn glyph_controls(
     look: &Look,
 ) -> AnyElement {
     let well = view.well(status).map(|state| {
-        let id = format!("settings-status-{}", status.wire_name());
+        let id = super::agent_status::well_id(status);
         let selector = id.clone();
+        let ring = look.ring_on(view.stop(&id), CORNER);
+        let keys = state.clone();
         // the color picker takes no accessibility id of its own: the group around it carries it
         let name = Name { title: "Color", help };
         name.on(div().id(SharedString::from(format!("{id}-group"))))
             .accessibility_id(SharedString::from(id))
             .role(Role::Group)
             .debug_selector(move || selector.clone())
+            .on_key_down(move |event, window, cx| keyboard::well_key(&keys, event, window, cx))
             .child(ColorPicker::new(state).accessibility_label("Color"))
+            .children(ring)
     });
     div()
         .flex()

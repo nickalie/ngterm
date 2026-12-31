@@ -95,6 +95,9 @@ class FakeDriver(Driver):
     def _focus(self, element: Element) -> None:
         self.focused.append(element)
 
+    def _has_focus(self, element: Element) -> bool:
+        return self.focused[-1:] == [element]
+
     def _all_elements(self):
         return self.elements + self.menu_items + self.tabs
 
@@ -291,6 +294,9 @@ def test_set_text_hover_and_focus_resolve_an_id_or_take_an_element() -> None:
     driver.hover(field)
     driver.focus("add-session")
     assert driver.typed == [(field, "needle")] and driver.hovered == driver.focused == [field]
+    assert driver.focused_id() == "add-session"
+    driver.focus(Element(None, "button"))
+    assert driver.focused_id() is None
 
 
 def test_press_validates_every_chord_before_posting_any() -> None:

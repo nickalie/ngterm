@@ -182,7 +182,7 @@ impl PaneEndBook {
     }
 
     /// The end of pane `pane` and its `untold` count while it waits for an origin that told nothing.
-    fn waiting(&self, pane: Uuid) -> Option<(&PaneEnd, u32)> {
+    pub(super) fn waiting(&self, pane: Uuid) -> Option<(&PaneEnd, u32)> {
         let end = self.entries.get(&pane)?;
         match end.meaning {
             Meaning::Unanswered { untold } => Some((end, untold)),

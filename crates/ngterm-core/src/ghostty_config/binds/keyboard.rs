@@ -31,13 +31,6 @@ pub struct KeyEvent<'a> {
     pub unshifted: Option<char>,
 }
 
-impl KeyEvent<'_> {
-    /// `KeyEvent.bindingHash`'s fields: what ties a release to the press a binding consumed.
-    fn identity(&self) -> (PhysicalKey, Option<char>, Mods) {
-        (self.key, self.unshifted, self.mods.binding())
-    }
-}
-
 /// Carries out binding actions on the terminal the key reached (the frontend's side of `performBindingAction`).
 pub trait Performer {
     /// Performs `action` on this terminal; whether it was performed. An action the frontend does not support is not
@@ -113,8 +106,6 @@ pub struct Keyboard {
     sequence: Option<Sequence>,
     /// The active key tables, innermost last, each with whether it ends after one binding (`_once`).
     tables: Vec<(String, bool)>,
-    /// The press a consumed binding took: its release is consumed too.
-    last_trigger: Option<(PhysicalKey, Option<char>, Mods)>,
 }
 
 /// A half-typed sequence: the key table it started in (`None` for the root set) and the triggers typed so far.
@@ -199,16 +190,13 @@ impl Keyboard {
         }
     }
 
-    /// `maybeHandleBinding`: what the binds do with `event`, performing the actions of the binding it fires.
+    /// `maybeHandleBinding`: what the binds do with `event`, performing the actions of the binding it fires. A release
+    /// fires nothing and changes nothing here. Ghostty also consumes the release of a consumed press; here the frontend
+    /// decides each release by the keys that the program holds.
     pub fn handle(&mut self, binds: &Keybinds, event: &KeyEvent<'_>, performer: &mut dyn Performer) -> KeyResult {
         const ENCODE: KeyResult = KeyResult::new(Queued::Keep, KeyEffect::Encode);
         if event.action == KeyAction::Release {
-            let consumed = self.last_trigger == Some(event.identity());
-            return if consumed {
-                KeyResult::new(Queued::Keep, KeyEffect::Consumed)
-            } else {
-                ENCODE
-            };
+            return ENCODE;
         }
         let found = match self.sequence.take() {
             Some(sequence) => match sequence_entry(binds, sequence, event) {
@@ -231,7 +219,7 @@ impl Keyboard {
                 self.sequence = Some(sequence);
                 KeyResult::new(Queued::Keep, KeyEffect::Queue)
             }
-            Entry::Leaf(leaf) => self.fire(binds, &leaf, event, performer),
+            Entry::Leaf(leaf) => self.fire(binds, &leaf, performer),
         }
     }
 
@@ -295,16 +283,9 @@ impl Keyboard {
     }
 
     /// Fires a binding's actions and decides where the key goes.
-    fn fire(
-        &mut self,
-        binds: &Keybinds,
-        leaf: &Leaf,
-        event: &KeyEvent<'_>,
-        performer: &mut dyn Performer,
-    ) -> KeyResult {
+    fn fire(&mut self, binds: &Keybinds, leaf: &Leaf, performer: &mut dyn Performer) -> KeyResult {
         let everywhere = leaf.flags.intersects(BindFlags::ALL | BindFlags::GLOBAL);
         let consumed = everywhere || leaf.flags.contains(BindFlags::CONSUMED);
-        self.last_trigger = None;
         self.sequence = None;
         // every action runs; any one performing counts, and an `all:` binding always does (on this keyboard too)
         let mut done = everywhere;
@@ -326,7 +307,6 @@ impl Keyboard {
             return KeyResult::new(Queued::Flush, KeyEffect::Encode);
         }
         if consumed {
-            self.last_trigger = Some(event.identity());
             return KeyResult::new(Queued::Drop, KeyEffect::Consumed);
         }
         KeyResult::new(Queued::Flush, KeyEffect::Encode)

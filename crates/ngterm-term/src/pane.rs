@@ -79,6 +79,10 @@ pub struct GridSize {
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// How a pane starts.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent choices of the platform and the launch"
+)]
 #[derive(Clone)]
 pub struct PaneConfig {
     /// The expected per-launch nonce, only for viewers of a capability-advertising attach endpoint.
@@ -103,9 +107,15 @@ pub struct PaneConfig {
     pub grapheme_clusters: bool,
     /// The desktop's appearance the terminal answers color scheme queries with ([`Pane::set_color_scheme`]).
     pub color_scheme: ColorScheme,
-    /// Keys always take their legacy encodings, whatever the program asks for ([`vt::KeyEncoder::set_legacy_only`]):
-    /// on by default on Windows, whose pseudoconsole drops the Kitty keyboard protocol's and `modifyOtherKeys`' keys.
+    /// Keys never take the Kitty keyboard protocol's or `modifyOtherKeys`' encodings, whatever the program asks for
+    /// ([`vt::KeyEncoder::set_legacy_only`]): on by default on Windows, whose pseudoconsole drops them. A key is then
+    /// legacy unless [`PaneConfig::win32_input`] sends it as a record.
     pub legacy_keys: bool,
+    /// The keys of a Windows keyboard go as win32-input-mode records while the program's side asks for them (mode
+    /// 9001), as Windows' pseudoconsole does: on by default there. A program that reads key records then gets the key
+    /// itself, with its modifiers and its release. Text, pastes and [`Pane::send`] stay plain bytes, and so does a key
+    /// whose record the pseudoconsole gives to a virtual terminal program as other bytes, or as none (Shift+Enter).
+    pub win32_input: bool,
     /// The pane's input carries an OSC to its program, so a viewer's attach bridge ([`PaneConfig::attach_bridge`]) may
     /// frame its envelopes to the origin as one. Off by default on Windows, whose pseudoconsole drops every OSC from its
     /// input. The bridge frames them as an APC once the origin says it reads one; without both, a paste goes as the
@@ -163,6 +173,7 @@ impl PaneConfig {
             grapheme_clusters: true,
             color_scheme: ColorScheme::default(),
             legacy_keys: cfg!(windows),
+            win32_input: cfg!(windows),
             bridge_osc_input: !cfg!(windows),
             held_input: None,
             wake: None,
@@ -185,6 +196,7 @@ impl std::fmt::Debug for PaneConfig {
             .field("grapheme_clusters", &self.grapheme_clusters)
             .field("color_scheme", &self.color_scheme)
             .field("legacy_keys", &self.legacy_keys)
+            .field("win32_input", &self.win32_input)
             .field("bridge_osc_input", &self.bridge_osc_input)
             .field("held_input", &self.held_input)
             .field("wake", &self.wake.is_some())
@@ -747,20 +759,16 @@ impl Pane {
     /// # Errors
     ///
     /// [`PaneError::Backpressure`] when the queue is full (the child is not reading, or the input waits behind a
-    /// [`HeldInput`]), [`PaneError::Closed`] once the PTY ended or refused a write (the child side is gone).
+    /// [`HeldInput`]), [`PaneError::Closed`] once the program ended, or the PTY ended or refused a write.
     pub fn write(&self, bytes: &[u8]) -> Result<(), PaneError> {
         if self.shared.hold_typeahead(bytes)? {
             return Ok(());
         }
-        match &self.io {
-            #[cfg(feature = "local")]
-            Io::Pty { actor, .. } => actor.write_input(bytes).map_err(PaneError::from),
-            #[cfg(feature = "local")]
-            Io::Live(live) => live.input(bytes),
-            #[cfg(feature = "local")]
-            Io::Painted(_) => Ok(()),
-            Io::Stream(stream) => stream.outbound.input(bytes),
+        #[cfg(feature = "local")]
+        if matches!(self.io, Io::Painted(_)) {
+            return Ok(());
         }
+        self.shared.replies.input(bytes)
     }
 
     /// Resize the VT (reflowing the primary screen) and then the PTY (the child gets `SIGWINCH`; on Windows the
@@ -1121,7 +1129,7 @@ fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>)
         }))
         .map_err(PaneError::terminal)?;
     let colors = terminal.colors();
-    let input = InputState::new(config.legacy_keys).map_err(PaneError::terminal)?;
+    let input = InputState::new(config.legacy_keys, config.win32_input).map_err(PaneError::terminal)?;
     Ok(Shared {
         bridge: Mutex::new(crate::bridge::Peer::expecting(config)),
         vt: Mutex::new(Vt {
@@ -1448,6 +1456,9 @@ pub(crate) fn record_status(shared: &Shared, code: u32) {
 /// the last output, put the exit message on screen ([`ExitPolicy`]), report the exit.
 pub(crate) fn report_exit(shared: &Shared, code: Option<u32>, signal: Option<String>) {
     let runtime = shared.started.elapsed();
+    // a job that the program left can still read the PTY: Ghostty's `Exec.queueWrite` drops the same writes
+    shared.replies.close();
+    lock(&shared.held_input).take();
     shared.wait_eof(EXIT_GRACE);
     let outcome = shared.exit.outcome(code, runtime);
     if outcome.held() {

@@ -2,13 +2,17 @@
 program has the keyboard, and the chord inside the app. The panel hides when it loses the keyboard, and its shell stays
 (upstream's `QuickTerminalController`). `test_quick_panel` has the macOS panel."""
 
+import os
 import re
+import signal
 import sys
+import time
 
 import pytest
 from agterm_conformance.match import assert_ok
 from agterm_conformance.other_app import OtherApp
 from agterm_conformance.wait import wait_until
+from agterm_conformance.x11_keyboard import held_down, second_layout
 
 
 @pytest.fixture(autouse=True)
@@ -176,5 +180,62 @@ def test_the_chord_in_the_quick_terminal_hides_it(ctl, ui):
         ui.press_in_front("ctrl+`")
         _shown(ctl, False)
         ui.absent("quick-terminal")
+    finally:
+        ctl.request("quick", mode="hide")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the keys of the instance's own X display")
+@pytest.mark.covers("ui:quick-terminal", "field:tree.quickVisible")
+def test_a_held_chord_shows_the_quick_terminal_and_leaves_it_shown(ctl, ui):
+    try:
+        with ui.holding("ctrl"), held_down(ui, "grave"):
+            _take_panel(ctl, ui)
+            # the keyboard repeats into the panel after 660 ms, each 40 ms
+            end = time.monotonic() + 1.5
+            while time.monotonic() < end:
+                assert ctl.tree()["tree"]["quickVisible"] is True
+        ui.press_in_front("ctrl+`")
+        _shown(ctl, False)
+    finally:
+        ctl.request("quick", mode="hide")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the keys of the instance's own X display")
+@pytest.mark.covers("ui:quick-terminal", "quick.text", "field:tree.quickVisible")
+def test_a_held_chord_that_goes_up_before_the_app_sees_the_panel_take_the_keyboard_leaves_it_shown(ctl, ui):
+    """An app that is busy finds the change of the keyboard, the repeats and the release in its queue at one time."""
+    try:
+        with ui.holding("ctrl"):
+            try:
+                with held_down(ui, "grave"):
+                    _shown(ctl, True)
+                    panel = ui._window(ui.find("quick-terminal"))
+                    os.kill(ui.instance.process.pid, signal.SIGSTOP)
+                    panel.set_input_focus(ui.X.RevertToParent, ui.X.CurrentTime)
+                    ui.connection.sync()
+                    # the keyboard repeats into the panel after 660 ms, each 40 ms
+                    time.sleep(1.5)
+            finally:
+                os.kill(ui.instance.process.pid, signal.SIGCONT)
+        # the line comes after the held key in the queue
+        _run(ctl, ui, "after-the-hold")
+        _shown(ctl, True)
+    finally:
+        ctl.request("quick", mode="hide")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the keys of the instance's own X display")
+@pytest.mark.covers("ui:quick-terminal", "quick.text", "field:tree.quickVisible")
+def test_a_chord_held_while_the_layout_changes_leaves_the_quick_terminal_shown(ctl, ui):
+    try:
+        with second_layout(ui) as select_layout:
+            with ui.holding("ctrl"), held_down(ui, "grave"):
+                _take_panel(ctl, ui)
+                select_layout(1)
+                # the keyboard repeats after 660 ms, each 40 ms
+                time.sleep(1.5)
+            select_layout(0)
+            _run(ctl, ui, "after-the-hold")
+            _shown(ctl, True)
     finally:
         ctl.request("quick", mode="hide")
