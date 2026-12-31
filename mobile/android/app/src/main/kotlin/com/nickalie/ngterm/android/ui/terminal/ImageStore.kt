@@ -1,6 +1,7 @@
 package com.nickalie.ngterm.android.ui.terminal
 
 import android.graphics.Bitmap
+import androidx.core.graphics.createBitmap
 import com.nickalie.ngterm.core.ffi.PaneImage
 import com.nickalie.ngterm.core.ffi.PaneInterface
 import kotlinx.coroutines.withContext
@@ -160,7 +161,7 @@ class ImageStore(
             val height = image.height.toInt()
             val expected = width.toLong() * height.toLong() * PIXEL_BYTES
             if (width <= 0 || height <= 0 || image.pixels.size.toLong() != expected) return null
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val bitmap = createBitmap(width, height)
             bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(image.pixels))
             // the upload to the graphics processor starts now, not in the frame that first draws it
             bitmap.prepareToDraw()
