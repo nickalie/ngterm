@@ -102,14 +102,19 @@ def _link(target, text):
 
 @pytest.mark.covers("behavior:pane.mouse-selection")
 def test_a_copy_as_html_gives_a_target_to_a_safe_link_alone(ctl, ui, program, clipboard):
-    program.show(f"{at(COL, ROW)}{_link('https://example.com/', 'safe')} {_link('javascript:alert(1)', 'unsafe')}")
-    program.drag((COL, ROW), (COL + len("safe unsafe") - 1, ROW))
-    _wait_selected(ctl, program.sid, "safe unsafe")
+    text = "safe unsafe orange"
+    program.show(f"{at(COL, ROW)}{_link('https://example.com/', 'safe')} {_link('javascript:alert(1)', 'unsafe')} "
+                 "\x1b[38;5;208morange")
+    program.drag((COL, ROW), (COL + len(text) - 1, ROW))
+    _wait_selected(ctl, program.sid, text)
     copied = clipboard(ctl)
     ui.press(COPY)
-    copied.wait_text("safe unsafe")
-    links = re.findall(r'<a href="([^"]*)">([^<]*)</a>', copied.data("text/html").decode())
+    copied.wait_text(text)
+    html = copied.data("text/html").decode()
+    links = re.findall(r'<a href="([^"]*)">([^<]*)</a>', html)
     assert links == [("https://example.com/", "safe"), ("#", "unsafe")]
+    # a document that takes the paste knows no palette, so the color itself must be there
+    assert re.findall(r'color: ([^;]*);[^>]*>orange', html) == ["rgb(255, 135, 0)"], html
 
 
 @pytest.mark.covers("session.overlay.open", "session.overlay.copy", "cli:session overlay copy", "session.copy")
