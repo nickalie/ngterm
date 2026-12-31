@@ -2,11 +2,14 @@
 Each test closes what it opened, since a pending ask or pick holds its window's modal slot."""
 
 import contextlib
+import sys
+import time
 
 import pytest
 from agterm_conformance.match import active_session_id, assert_ok, session_ids
 from agterm_conformance.other_app import OtherApp
 from agterm_conformance.wait import wait_until
+from agterm_conformance.x11_keyboard import held_down
 
 YES_NO = [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
 ITEMS = [{"id": "alpha", "label": "Alpha", "subtitle": "first"}, {"id": "beta", "label": "Beta"}]
@@ -131,6 +134,22 @@ def test_command_palette_opens_from_the_menu_and_escape_closes_it(launch, ui_for
     ui.find("command-palette", role="text-field")
     ui.find("palette-scrim")
     ui.press("escape")
+    ui.absent("command-palette")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the keys of the instance's own X display")
+@pytest.mark.covers("ui:command-palette")
+def test_a_held_palette_chord_opens_the_palette_and_leaves_it_open(launch, ui_for):
+    ctl = launch()
+    ui = ui_for(ctl)
+    (sid,) = session_ids(ctl.tree())
+    ctl.wait_mounted(sid, "left")
+    with ui.holding("ctrl"), ui.holding("shift"), held_down(ui, "p"):
+        ui.find("command-palette", role="text-field")
+        # the keyboard repeats after 660 ms, each 40 ms
+        time.sleep(1.5)
+        ui.find("command-palette", role="text-field")
+    ui.press("ctrl+shift+p")
     ui.absent("command-palette")
 
 

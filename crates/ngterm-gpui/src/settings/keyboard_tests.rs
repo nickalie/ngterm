@@ -25,24 +25,24 @@ fn ready(h: &Harness, cx: &mut VisualTestContext, full_keyboard: fn() -> bool) {
     cx.activate_a11y();
 }
 
-pub(crate) fn key_down(cx: &mut VisualTestContext, key: &'static str, is_held: bool) {
+pub(crate) fn key_down(cx: &mut VisualTestContext, key: &str, is_held: bool) {
     crate::keymap_dispatch::simulate_repeats(is_held);
     cx.simulate_event(KeyDownEvent {
-        keystroke: Keystroke::parse(key).unwrap(),
+        keystroke: crate::parse_keystroke(key),
         is_held,
         prefer_character_input: false,
     });
     cx.run_until_parked();
 }
 
-pub(crate) fn key_up(cx: &mut VisualTestContext, key: &'static str) {
-    let keystroke = Keystroke::parse(key).unwrap();
+pub(crate) fn key_up(cx: &mut VisualTestContext, key: &str) {
+    let keystroke = crate::parse_keystroke(key);
     cx.simulate_event(gpui_kit::KeyUpEvent { keystroke });
     cx.run_until_parked();
 }
 
 /// Presses and releases `key`, and lets the frame it asks for come.
-pub(crate) fn press(cx: &mut VisualTestContext, key: &'static str) {
+pub(crate) fn press(cx: &mut VisualTestContext, key: &str) {
     key_down(cx, key, false);
     key_up(cx, key);
     cx.update(Window::simulate_next_frame);
@@ -64,7 +64,7 @@ fn focused(cx: &mut VisualTestContext) -> String {
 }
 
 /// The controls that `key` moves the keyboard to, from the first one until it comes round to it.
-fn round(cx: &mut VisualTestContext, key: &'static str) -> Vec<String> {
+fn round(cx: &mut VisualTestContext, key: &str) -> Vec<String> {
     press(cx, key);
     let mut seen = vec![focused(cx)];
     loop {
