@@ -161,7 +161,7 @@ impl Queue {
         if self.closed || self.overflowed || data.is_empty() {
             return;
         }
-        // an empty queue takes any read, so a limit below one read cannot overflow a client that keeps up
+        // an empty queue takes any slice, so a limit below one slice cannot overflow a client that keeps up
         if self.bytes > 0 && self.bytes + data.len() > self.limit {
             self.overflow(offset);
             return;
