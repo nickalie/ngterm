@@ -60,8 +60,8 @@ impl Terminal {
     /// As [`Terminal::new`], in a device's memory: the library gets no block of more than `largest` bytes, so what
     /// would need one (an image that a program sends, before the library reads its storage limit) fails with
     /// `ENOMEM`, or `EINVAL` for a PNG, whose hook can only report that it failed. So does each image of one write
-    /// past those that take twice `largest` together. [`Terminal::allocated`] tells what the library holds. The
-    /// text's pages are in none of these.
+    /// past those that take twice `largest` together, where a block of 64 KiB or less is not counted.
+    /// [`Terminal::allocated`] tells what the library holds. The text's pages are in none of these.
     ///
     /// # Errors
     ///
