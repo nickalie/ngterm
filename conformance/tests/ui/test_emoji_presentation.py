@@ -21,6 +21,7 @@ COL, ROW, SPAN = 4, 6, 4
 EMOJI = {"heart": "\u2764\ufe0f", "hand": "\U0001f590\U0001f3fb", "victory hand": "\u270c\U0001f3fb"}
 TEXT = {"text heart": "\u2764\ufe0e"}
 BARE = {"bare heart": "\u2764"}
+# the text form of the second one is in the app's embedded fonts, and not in the text font
 BY_DEFAULT = {"grinning face": "\U0001f600", "high voltage": "\u26a1"}
 # a tone does not join these, so it takes the cells after them
 APART = {"digit": "1\U0001f3fb", "heart before a tone": "\u2764\U0001f3fb"}
