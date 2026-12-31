@@ -20,6 +20,20 @@
 //! a bracketed paste is never given up: the paste goes on until its end. An answer can come cut anywhere: a Windows
 //! console hands the characters of one over as they are parsed, a few per read.
 //!
+//! # The rest of a sequence that was given up
+//!
+//! A pause can cut an answer after a start that is a key too (`ESC`, `ESC [`), and be longer than the wait for a key.
+//! While that answer is owed ([`InputParser::set_owed`]), the parser remembers the start that it gave up. If the next
+//! bytes complete exactly that answer, they are the answer and none of them is typed. They are held for that until the
+//! first byte that does not fit, but only for a short time in all ([`Held::Rest`]), in which no person types them. In
+//! each other case they are typed, and the start is forgotten.
+//!
+//! The program has the start already. Vim takes it as Escape, but bash and zsh wait for the rest of a key and take the
+//! next key of the user for it. So a NUL follows a start that was typed ([`InputParser::free_prefix`]): it ends the key
+//! in both, and types nothing in them, in fish, in Python and in vim.
+//!
+//! # Controls
+//!
 //! No answer holds a control inside it: a C0 byte (but the BEL ending an OSC and the ESC of an ST), DEL, or for a
 //! CSI any byte past its parameters but a final, ends what is held then and there as typed (Escape or an Alt chord
 //! followed by more keys: readline's `M-_` and Enter, vim's Escape, `P` and an arrow), and the control is read on its
@@ -83,6 +97,16 @@ pub(crate) const STRING_LIMIT: usize = 64 * 1024 * 1024;
 /// The header an OSC 52 answer is framed from (module docs).
 const CLIPBOARD_HEADER: &[u8] = b"\x1b]52";
 
+/// Ends the key that a shell waits for after a start that was typed (module docs).
+const PREFIX_END: &[u8] = b"\0";
+
+/// How the cell size's answer starts.
+const CELL_START: &[u8] = b"\x1b[6;";
+/// How the appearance's answer starts.
+const SCHEME_START: &[u8] = b"\x1b[?997;";
+/// How the answers before a fence, and the fence's own, start: DA1, the colours, the OSC 5522 probe, Kitty graphics.
+const FENCED_STARTS: [&[u8]; 5] = [b"\x1b[?", b"\x1b]1", b"\x1b]4;", b"\x1b]5522;", b"\x1b_G"];
+
 /// The end of a bracketed paste.
 const PASTE_END: &[u8] = b"\x1b[201~";
 
@@ -135,6 +159,38 @@ pub enum Token {
     Detach,
 }
 
+/// The answers that the outer terminal owes the client ([`InputParser::set_owed`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Owed {
+    /// A fence's, and those asked for ahead of it.
+    pub fenced: bool,
+    pub cell: bool,
+    pub scheme: bool,
+}
+
+impl Owed {
+    #[must_use]
+    pub fn any(self) -> bool {
+        self.fenced || self.cell || self.scheme
+    }
+
+    /// Whether an owed answer can start with `bytes`.
+    fn starts(self, bytes: &[u8]) -> bool {
+        let fits = |start: &[u8]| start.iter().zip(bytes).all(|(start, byte)| start == byte);
+        (self.cell && fits(CELL_START))
+            || (self.scheme && fits(SCHEME_START))
+            || (self.fenced && FENCED_STARTS.into_iter().any(fits))
+    }
+}
+
+/// The start of an owed answer that was given up (module docs).
+#[derive(Debug)]
+struct GivenUp {
+    start: Vec<u8>,
+    /// The program got it as typed.
+    typed: bool,
+}
+
 /// What a cut sequence held may be, which says how long it waits for its end ([`InputParser::held`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
@@ -145,6 +201,10 @@ pub enum Held {
     /// A CSI without a private prefix so far, a bare `ESC [` included: a key's (an arrow with modifiers, a function key)
     /// or an answer's.
     Csi,
+    /// A CSI that starts as the owed answer of the cell size does, its first `;` included: a key comes whole.
+    CellSize,
+    /// What can be the rest of an owed answer whose start was given up, or typed text (module docs).
+    Rest,
     /// A CSI with a `?`, `>` or `=` prefix: an answer, or a report the outer terminal sends unasked. No key starts so.
     Report,
     /// What the outer terminal's answers start with: an OSC with a number, a Kitty graphics APC (`ESC _ G`) or a bridge
@@ -203,6 +263,11 @@ pub struct InputParser {
     detach_key: bool,
     /// An OSC 52 answer is due ([`InputParser::set_clipboard_due`]).
     clipboard_due: bool,
+    /// See [`InputParser::set_owed`].
+    owed: Owed,
+    given_up: Option<GivenUp>,
+    /// What follows a start that was typed ([`InputParser::free_prefix`]).
+    prefix_end: &'static [u8],
     /// The OSC 52, OSC 5522 or private bridge frame being read.
     clipboard: Option<ClipboardFrame>,
     /// See [`InputParser::read_text_frames`].
@@ -219,6 +284,9 @@ impl InputParser {
             paste: false,
             detach_key,
             clipboard_due: false,
+            owed: Owed::default(),
+            given_up: None,
+            prefix_end: &[],
             clipboard: None,
             frames: None,
             envelope: None,
@@ -236,6 +304,17 @@ impl InputParser {
         self.clipboard_due = due;
     }
 
+    /// The answers owed for the reads from here on: the rest of one whose start was given up is not typed (module docs).
+    pub fn set_owed(&mut self, owed: Owed) {
+        self.owed = owed;
+    }
+
+    /// Whether the program gets a NUL after a start that was typed and whose rest was an answer's (module docs). Not for
+    /// a program on Windows: its console host gives it the start as whole keys, and `PSReadLine` completes on a NUL.
+    pub fn free_prefix(&mut self, on: bool) {
+        self.prefix_end = if on { PREFIX_END } else { &[] };
+    }
+
     /// Whether a cut sequence waits for more input.
     #[must_use]
     pub fn holding(&self) -> bool {
@@ -247,12 +326,17 @@ impl InputParser {
     #[must_use]
     pub fn held(&self) -> Option<Held> {
         let key = self.find_frame(&self.held, self.held.len());
-        if self.paste || self.clipboard.is_some() || self.held.first() != Some(&ESC) || key.is_some() {
+        let starts = self.held.first() == Some(&ESC) || (self.given_up.is_some() && !self.held.is_empty());
+        if self.paste || self.clipboard.is_some() || !starts || key.is_some() {
             return None;
+        }
+        if self.given_up.is_some() {
+            return Some(Held::Rest);
         }
         // what follows the ESC a cut sequence starts with
         Some(match &self.held[1..] {
             [b'[', b'?' | b'>' | b'=', ..] => Held::Report,
+            [b'[', ..] if self.owed.cell && self.held.starts_with(CELL_START) => Held::CellSize,
             [b'[', ..] => Held::Csi,
             [b']', b'0'..=b'9', ..] | [b'_', b'G' | b'0'..=b'9', ..] | [b'P', b'0'..=b'9' | b'>' | b'!', ..] => {
                 Held::Answer
@@ -272,7 +356,7 @@ impl InputParser {
         }
         let mut bytes = std::mem::take(&mut self.held);
         bytes.extend_from_slice(read);
-        let mut at = 0;
+        let mut at = self.rest_run(&bytes, &mut tokens);
         while at < bytes.len() {
             if self.envelope.is_some() {
                 at += self.envelope_run(&bytes[at..], &mut tokens);
@@ -337,6 +421,33 @@ impl InputParser {
             }
         }
         tokens
+    }
+
+    /// The rest of the owed answer whose start was given up, at the front of `bytes`: how many it took. A cut one is held.
+    /// Other bytes are left, and the start is forgotten.
+    fn rest_run(&mut self, bytes: &[u8], tokens: &mut Vec<Token>) -> usize {
+        let Some(given_up) = self.given_up.take() else {
+            return 0;
+        };
+        let whole = [&given_up.start, bytes].concat();
+        if !self.owed.starts(&whole) || self.find_frame(bytes, bytes.len()).is_some() {
+            return 0;
+        }
+        match self.sequence(&whole) {
+            Parsed::Complete(length, Kind::Answer(answer)) => {
+                tokens.push(Token::Answer(answer));
+                if given_up.typed {
+                    push_input(tokens, self.prefix_end);
+                }
+                length - given_up.start.len()
+            }
+            Parsed::Incomplete => {
+                self.held = bytes.to_vec();
+                self.given_up = Some(given_up);
+                bytes.len()
+            }
+            Parsed::Complete(..) => 0,
+        }
     }
 
     /// Where a text frame starts in the first `limit` bytes of `bytes`.
@@ -423,15 +534,20 @@ impl InputParser {
     }
 
     /// The cut sequence held, given up once the input stayed quiet: dropped when it may be an answer and one is due
-    /// (`answer_due`), else input (module docs). A cut end of a bracketed paste or of a framed clipboard answer stays
-    /// held.
+    /// (`answer_due`), else input (module docs). The start of an owed answer is remembered. A cut end of a bracketed
+    /// paste or of a framed clipboard answer stays held.
     pub fn flush(&mut self, answer_due: bool) -> Vec<Token> {
         let mut tokens = Vec::new();
-        match self.held() {
-            None => {}
-            Some(Held::Answer | Held::Report) if answer_due => self.held.clear(),
-            Some(_) => push_input(&mut tokens, &std::mem::take(&mut self.held)),
+        let Some(held) = self.held() else {
+            return tokens;
+        };
+        let start = std::mem::take(&mut self.held);
+        let typed = !(answer_due && matches!(held, Held::Answer | Held::Report));
+        if typed {
+            push_input(&mut tokens, &start);
         }
+        // a rest that was given up is typed text: what follows it is too
+        self.given_up = (held != Held::Rest && self.owed.starts(&start)).then_some(GivenUp { start, typed });
         tokens
     }
 
