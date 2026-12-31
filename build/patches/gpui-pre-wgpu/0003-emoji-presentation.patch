@@ -2,11 +2,29 @@ The font of a cluster that asks for a presentation (Task 7 of docs/plans/2026122
 Ghostty's `src/font/shaper/run.zig` chooses it: U+FE0F or a skin tone directly after the base asks for the color font,
 U+FE0E for a text font. The primary font comes first, then its fallbacks, then the system's fonts. Each must have the
 whole cluster. When none has it, the cluster keeps the font it had without this patch, as does all other text.
+A cluster with none of these characters whose base has the Unicode property Emoji_Presentation takes the color font too
+(`getIndex` in Ghostty's `src/font/CodepointResolver.zig`), unless a font that the user configured has the whole cluster
+(`Entry.hasCodepoint` in `src/font/Collection.zig`). The fonts that the app adds itself do not count as configured.
 A known emoji font with no colors that swash draws (COLR version 1) leaves the font database when the fonts load, so no
 search finds it. cosmic-text gets the found face by its family, weight, style and stretch only, so a face behind another
 one with the same values does not count.
 scripts/vendor-gpui.sh applies this after 0002.
 
+diff -ruN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -138,6 +138,11 @@
+ features = ["hardcoded-data"]
+ default-features = false
+ 
++[dependencies.unicode-properties]
++version = "0.1.3"
++features = ["emoji"]
++default-features = false
++
+ [dependencies.unicode-segmentation]
+ version = "1.10"
+ 
 diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
 --- a/src/cosmic_text_system.rs
 +++ b/src/cosmic_text_system.rs
@@ -22,16 +40,24 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
  };
  use gpui::{
      Bounds, DevicePixels, FallbackFontClass, Font, FontFallbacks, FontFeatures, FontId,
-@@ -57,6 +58,8 @@
+@@ -19,6 +20,7 @@
+     scale::{Render, ScaleContext, Source, StrikeWith},
+     zeno::{Format, Vector},
+ };
++use unicode_properties::{UnicodeEmoji as _, emoji::EmojiStatus};
+ use unicode_segmentation::UnicodeSegmentation;
+ 
+ pub struct CosmicTextSystem(RwLock<CosmicTextSystemState>);
+@@ -57,6 +59,8 @@
      /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
      /// for every font face in a family.
      font_ids_by_family_cache: HashMap<FontKey, SmallVec<[FontId; 4]>>,
-+    /// The font of each cluster that asks for a presentation, by the primary font of its run.
++    /// The font of each cluster with a presentation, by the primary font of its run.
 +    presentation_fonts: HashMap<(FontId, String), Option<FontId>>,
      system_font_fallback: String,
      missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
  }
-@@ -129,7 +132,8 @@
+@@ -129,7 +133,8 @@
      }
  
      pub fn new(system_font_fallback: &str) -> Self {
@@ -41,7 +67,7 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
  
          Self(RwLock::new(CosmicTextSystemState {
              font_system,
-@@ -139,6 +143,7 @@
+@@ -139,6 +144,7 @@
              loaded_fonts: Vec::new(),
              loaded_font_ids_by_key: HashMap::default(),
              font_ids_by_family_cache: HashMap::default(),
@@ -49,7 +75,7 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
              system_font_fallback: system_font_fallback.to_string(),
              missing_glyph_sink: None,
          }))
-@@ -158,6 +163,7 @@
+@@ -158,6 +164,7 @@
              loaded_fonts: Vec::new(),
              loaded_font_ids_by_key: HashMap::default(),
              font_ids_by_family_cache: HashMap::default(),
@@ -57,7 +83,7 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
              system_font_fallback: system_font_fallback.to_string(),
              missing_glyph_sink: None,
          }))
-@@ -337,10 +343,12 @@
+@@ -337,10 +344,12 @@
      #[profiling::function]
      fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
          self.font_ids_by_family_cache.clear();
@@ -70,7 +96,7 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
          Ok(())
      }
  
-@@ -602,6 +610,70 @@
+@@ -602,6 +611,78 @@
          }
      }
  
@@ -113,16 +139,23 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
 +            .chain(fallbacks)
 +            .chain(PlatformFallback.common_fallback().iter().copied())
 +            .collect_vec();
-+        let wants_emoji = presentation == Presentation::Emoji;
++        let configured = 1 + properties.fallback_chain.len();
++        let wants_emoji = presentation != Presentation::Text;
 +        db.faces()
-+            .filter(|face| check_is_known_emoji_font(&face.post_script_name) == wants_emoji)
-+            .sorted_by_key(|face| {
++            .filter_map(|face| {
 +                let rank = families
 +                    .iter()
 +                    .position(|family| face.families.iter().any(|(name, _)| name == family))
 +                    .unwrap_or(families.len());
++                let any_presentation = presentation == Presentation::EmojiByDefault
++                    && rank < configured
++                    && !is_embedded(face);
++                let is_emoji = check_is_known_emoji_font(&face.post_script_name);
++                (is_emoji == wants_emoji || any_presentation).then_some((rank, face))
++            })
++            .sorted_by_key(|(rank, face)| {
 +                (
-+                    rank,
++                    *rank,
 +                    face.style != properties.style,
 +                    face.weight.0.abs_diff(properties.weight.0),
 +                    face.stretch
@@ -130,6 +163,7 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
 +                        .abs_diff(properties.stretch.to_number()),
 +                )
 +            })
++            .map(|(_, face)| face)
 +            .find(|face| {
 +                face_has(db, face.id, |font| {
 +                    (wants_emoji || !has_color_table(font)) && covers_cluster(font, cluster)
@@ -141,17 +175,27 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
      #[profiling::function]
      fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
          if contains_paragraph_separator(text) {
-@@ -750,6 +822,21 @@
+@@ -750,6 +831,31 @@
                  };
                  attrs_list.add_span(span.start..span.end, attrs);
              }
-+            for (range, presentation) in presentation_clusters(text, offs..run_end) {
-+                let cluster = &text[range.clone()];
-+                let Some(font_id) =
-+                    self.presentation_font(cluster, presentation, run.font_id, &properties)
-+                else {
-+                    continue;
-+                };
++            let clusters = presentation_clusters(text, offs..run_end)
++                .into_iter()
++                .filter_map(|(range, presentation)| {
++                    let cluster = &text[range.clone()];
++                    let font_id =
++                        self.presentation_font(cluster, presentation, run.font_id, &properties)?;
++                    Some((range, font_id))
++                })
++                .coalesce(|(left, left_font), (right, right_font)| {
++                    if left.end == right.start && left_font == right_font {
++                        std::result::Result::Ok((left.start..right.end, left_font))
++                    } else {
++                        Err(((left, left_font), (right, right_font)))
++                    }
++                })
++                .collect_vec();
++            for (range, font_id) in clusters {
 +                // cosmic-text finds the face again by its family, weight and style, so these are the face's own
 +                if let Some(face) = self.font_match_properties(font_id) {
 +                    let attrs = face
@@ -163,25 +207,49 @@ diff -ruN a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
              offs = run_end;
          }
  
-@@ -1047,6 +1134,105 @@
+@@ -1047,6 +1153,129 @@
      Ok(best_index)
  }
  
-+/// What a cluster asks its font for, by the character directly after its base (Ghostty's `src/font/shaper/run.zig`).
++/// What a cluster asks its font for, by the character directly after its base (Ghostty's `src/font/shaper/run.zig`),
++/// else by its base (`getIndex` in `src/font/CodepointResolver.zig`).
 +#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 +enum Presentation {
 +    Text,
 +    Emoji,
++    /// The color font, unless a font that the user configured has the cluster (`Entry.hasCodepoint` in
++    /// `src/font/Collection.zig`).
++    EmojiByDefault,
 +}
 +
 +impl Presentation {
 +    fn of_cluster(cluster: &str) -> Option<Self> {
-+        match cluster.chars().nth(1)? {
-+            '\u{FE0E}' => Some(Self::Text),
-+            '\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' => Some(Self::Emoji),
-+            _ => None,
++        let mut chars = cluster.chars();
++        let base = chars.next()?;
++        match chars.next() {
++            Some('\u{FE0E}') => Some(Self::Text),
++            Some('\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}') => Some(Self::Emoji),
++            _ => is_emoji_by_default(base).then_some(Self::EmojiByDefault),
 +        }
 +    }
++}
++
++/// The Unicode property `Emoji_Presentation`. The search in its table is slow for a screen of text, and all of its
++/// characters are in these ranges.
++fn is_emoji_by_default(ch: char) -> bool {
++    matches!(ch, '\u{231A}'..='\u{23F3}' | '\u{25FD}'..='\u{2B55}' | '\u{1F004}'..)
++        && matches!(
++            ch.emoji_status(),
++            EmojiStatus::EmojiPresentation
++                | EmojiStatus::EmojiPresentationAndModifierBase
++                | EmojiStatus::EmojiPresentationAndEmojiComponent
++                | EmojiStatus::EmojiPresentationAndModifierAndEmojiComponent
++        )
++}
++
++/// A font that the app adds itself (`add_fonts`), and not the user.
++fn is_embedded(face: &cosmic_text::fontdb::FaceInfo) -> bool {
++    matches!(face.source, cosmic_text::fontdb::Source::Binary(_))
 +}
 +
 +/// Without its face in the database, no search of cosmic-text can give a cluster to a font that leaves the cell blank.

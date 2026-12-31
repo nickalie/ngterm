@@ -15,8 +15,11 @@ from fontTools.ttLib.tables.otTables import PaintFormat
 
 HERE = Path(__file__).parent
 CHECK_MARK = 0x2714
+# emoji by default: in the text fonts only, in the embedded fonts and the color fonts, in both kinds
+CHECK_BUTTON, HIGH_VOLTAGE, GRINNING = 0x2705, 0x26A1, 0x1F600
 SKIN_TONE = 0x1F3FB
-EMOJI = [0x31, 0x20E3, 0x270C, 0x2764, SKIN_TONE, 0x1F590]
+EMOJI = [0x31, 0x20E3, 0x270C, 0x2764, SKIN_TONE, 0x1F590, GRINNING]
+COLOR = [*EMOJI, HIGH_VOLTAGE]
 WAVING_HAND = 0x1F44B
 D, E, F, R = 0x1F1E9, 0x1F1EA, 0x1F1EB, 0x1F1F7
 PPEM = 8
@@ -100,19 +103,19 @@ def build(
 
 
 # the families are ones cosmic-text falls back to by name on Linux, the text one before the color one
-TEXT = [ord("m"), CHECK_MARK, *EMOJI]
+TEXT = [ord("m"), CHECK_MARK, CHECK_BUTTON, *EMOJI]
 build("text.ttf", "Noto Sans Symbols2", "NotoSansSymbols2-Regular", TEXT)
 build("other-text.ttf", "Emoji Test Text", "EmojiTestText-Regular", TEXT, alternate=0x2764)
 build("condensed-text.ttf", "Emoji Test Text", "EmojiTestText-Condensed", TEXT, width=500)
 build("bold-text.ttf", "Emoji Test Text", "EmojiTestText-Bold", [ord("m")], weight=700)
 build("plain-text.ttf", "Emoji Test Text", "EmojiTestText-Plain", [ord("m")])
 build("toneless-text.ttf", "DejaVu Sans", "DejaVuSans", [code for code in TEXT if code != SKIN_TONE])
-build("color.ttf", "Noto Color Emoji", "NotoColorEmoji", EMOJI, colr=0)
+build("color.ttf", "Noto Color Emoji", "NotoColorEmoji", COLOR, colr=0)
 SEQUENCES = [(WAVING_HAND, SKIN_TONE), (0x270C, SKIN_TONE), (0x31, 0x20E3), (D, E), (D, F), (F, R)]
 build(
-    "color-joined.ttf", "Noto Color Emoji", "NotoColorEmoji", [*EMOJI, WAVING_HAND, D, E, F, R], colr=0, joined=SEQUENCES
+    "color-joined.ttf", "Noto Color Emoji", "NotoColorEmoji", [*COLOR, WAVING_HAND, D, E, F, R], colr=0, joined=SEQUENCES
 )
-build("color-bitmap.ttf", "Noto Color Emoji", "NotoColorEmoji", EMOJI, bitmaps=True)
-build("other-color.ttf", "Emoji Test Color", "EmojiTestColor", EMOJI, bitmaps=True)
+build("color-bitmap.ttf", "Noto Color Emoji", "NotoColorEmoji", COLOR, bitmaps=True)
+build("other-color.ttf", "Emoji Test Color", "EmojiTestColor", COLOR, bitmaps=True)
 # the format that GPUI does not draw: its outlines are empty
-build("color-v1.ttf", "Noto Color Emoji", "NotoColorEmoji", EMOJI, colr=1)
+build("color-v1.ttf", "Noto Color Emoji", "NotoColorEmoji", COLOR, colr=1)
