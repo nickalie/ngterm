@@ -1257,7 +1257,7 @@ mod tests {
             let bytes = snapshot::capture(terminal, snapshot::Kind::Attach).unwrap();
             String::from_utf8_lossy(&bytes).into_owned()
         };
-        let cases: [(bool, &[u8]); 11] = [
+        let cases: [(bool, &[u8]); 15] = [
             (false, b"$ \x1b[?1049hfile"),
             (false, b"$ \x1b[?1049h\x1b[2 qfile\x1b[1;4"),
             (false, b"$ \x1b[?1049h\x1b[5 q\x1b[2;5r\x1b[7mfile\x1b]2;ti"),
@@ -1267,6 +1267,10 @@ mod tests {
             (false, b"$ \x1b[?1049h\x1b]8;;https://example.com\x1b\\fi"),
             (false, b"1\r\n$ \x1b[?1049h\x1b[24;1Hfile"),
             (false, b"\x1b[5 q$ \x1b[?1049h\x1b[2 qfile"),
+            (false, b"$ \x1b[?1049h\x1b[6 q\x1b[?1049l"),
+            (false, b"$ \x1b[?1049h\x1b[2 qfile\x1b[?1049l"),
+            (false, b"$ \x1b[?1049h\x1b[2 q\x1b[0 q\x1b[?1049l"),
+            (false, b"$ \x1b[?1049h\x1b[2 q\x1b[?1049l\x1b[5 q"),
             (true, b"\x1b[6 q$ \x1b[?1049h\x1b[0 qfile"),
             (true, b"\x1b[2 q$ \x1b[?1049h\x1b[0 qfile"),
         ];
