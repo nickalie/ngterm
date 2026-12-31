@@ -566,6 +566,64 @@ fn text_typed_before_a_scratch_has_its_live_session_comes_before_later_text() ->
     Ok(())
 }
 
+/// The session server of `fixture`, stopped, once each session of `ids` runs in it.
+fn stop_server(fixture: &Fixture, ids: &[&str]) -> TestResult<Stopped> {
+    let mut server = Err("no session".into());
+    for id in ids {
+        server = parent_of(shell_of(fixture, &pane_token(fixture, id)?)?);
+    }
+    Ok(Stopped::new(server?))
+}
+
+/// No kill reaches a server that does not answer, so the ends wait until it does. One that is in use again by then
+/// stays: here a pane that was opened again on its own live session.
+#[test]
+fn sessions_closed_while_the_session_server_is_stopped_end_when_it_goes_on() -> TestResult {
+    let fixture = Fixture::start()?;
+    let (closed, closed_job) = fixture.job_session("closed", 6121)?;
+    let (reopened, reopened_job) = fixture.job_session("reopened", 6122)?;
+    let (kept, kept_job) = fixture.job_session("kept", 6123)?;
+    let stopped = stop_server(&fixture, &[&closed, &reopened, &kept])?;
+    fixture.ok(&json!({"cmd": "session.close", "target": reopened}))?;
+    fixture.ok(&json!({"cmd": "recent.open"}))?;
+    fixture.ok(&json!({"cmd": "session.close", "target": closed}))?;
+    assert!(runs(closed_job), "a stopped server ended a session");
+    drop(stopped);
+    ended(closed_job);
+    for job in [reopened_job, kept_job] {
+        assert!(runs(job), "{job} was ended");
+    }
+    let (mut api, name) = live_session(&fixture, &pane_token(&fixture, &reopened)?)?;
+    assert!(api.list()?.iter().any(|record| record.name == name));
+    Ok(())
+}
+
+/// The state files hold no end that waits: the next start finds the session as an orphan, which it leaves for Recent
+/// Closed.
+#[test]
+fn a_session_closed_while_the_server_is_stopped_is_an_orphan_after_a_quit() -> TestResult {
+    let mut fixture = Fixture::start()?;
+    let (closed, job) = fixture.job_session("closed", 6131)?;
+    let name = live_session(&fixture, &pane_token(&fixture, &closed)?)?.1;
+    let stopped = stop_server(&fixture, &[&closed])?;
+    fixture.ok(&json!({"cmd": "session.close", "target": closed}))?;
+    fixture.quit()?;
+    drop(stopped);
+    fixture.launch()?;
+    let listed = fixture.ok(&json!({"cmd": "live.list"}))?;
+    let entries = listed["live"]["entries"].as_array().ok_or("no entries")?;
+    let row = entries
+        .iter()
+        .find(|row| row["daemon"] == json!(name))
+        .ok_or("not listed")?;
+    assert_eq!(row["state"], "orphan", "{row}");
+    assert!(runs(job));
+    fixture.ok(&json!({"cmd": "recent.open"}))?;
+    let shell = shell_of(&fixture, &pane_token(&fixture, &closed)?)?;
+    assert_eq!(json!(shell), row["leaderPID"], "it opens on the live session it had");
+    Ok(())
+}
+
 /// A copy of `session` as `<root>/<name>/bin/ngterm-session`, renamed into place, with `id` staged beside it as
 /// `scripts/stage.sh` stages it, or none, as the release packages carry none; the copy. A child writes it, so no child
 /// another test forks meanwhile holds it open for writing (`fakes::copy_executable`).

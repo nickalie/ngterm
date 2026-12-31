@@ -441,6 +441,34 @@ def test_a_stopped_session_server_holds_only_the_commands_that_list_its_sessions
     assert_ok(live.request("session.close", sid))
 
 
+# upstream has one daemon for each session, so a stopped one holds only its own end, which upstream does not try again
+@pytest.mark.requires("posix-command-line", reason="the case stops the server with SIGSTOP, a POSIX signal")
+@pytest.mark.requires("live-any-shell", reason="only the Rust build has one session server")
+@pytest.mark.covers("session.close", "session.split.close", "live.list")
+def test_a_session_closed_while_the_session_server_is_stopped_ends_when_it_goes_on(live):
+    kept, closed = _live_session(live), _live_session(live, split=True)
+    split = _live_session(live, split=True)
+    rows = _entries(live, closed)
+    ends = [rows["left"], rows["right"], _entries(live, split)["right"]]
+    stays = [_entries(live, kept)["left"], _entries(live, split)["left"]]
+    server = process_tree.parent(stays[0]["leaderPID"])
+    os.kill(server, signal.SIGSTOP)
+    try:
+        assert_ok(live.request("session.close", closed))
+        assert_ok(live.request("session.split.close", split))
+        assert_absent(find_session(live.tree(), split), "hasSplit")
+    finally:
+        os.kill(server, signal.SIGCONT)
+    for row in ends:
+        _gone(live, row["daemon"])
+    response = live.request(live.vocabulary.command("live.list"))
+    listed = {row["daemon"]: row for row in assert_ok(response)[live.vocabulary.result_key]["entries"]}
+    for row in stays:
+        assert listed[row["daemon"]]["leaderPID"] == row["leaderPID"]
+    for sid in (kept, split):
+        assert_ok(live.request("session.close", sid))
+
+
 def _pane_id(live, sid):
     return next(s for s in find_session(live.tree(), sid)["surfaces"] if s["kind"] == "left")["paneID"]
 
