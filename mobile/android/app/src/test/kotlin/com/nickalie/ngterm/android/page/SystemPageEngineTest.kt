@@ -10,6 +10,7 @@ import android.webkit.ServiceWorkerController
 import android.webkit.ServiceWorkerWebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
+import android.webkit.WebViewRenderProcessClient
 import androidx.test.core.app.ApplicationProvider
 import androidx.webkit.internal.WebViewGlueCommunicator
 import androidx.webkit.internal.WebViewProviderFactory
@@ -36,6 +37,7 @@ import org.robolectric.shadows.ShadowWebView
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 import java.util.concurrent.Callable
+import java.util.concurrent.Executor
 
 /** What [SystemPageEngine] and [SystemProfiles] ask of the web view, through AndroidX's library as it is. */
 @RunWith(RobolectricTestRunner::class)
@@ -95,6 +97,36 @@ class SystemPageEngineTest {
         val remove = SystemPageEngine.addScript(web, StartScript("let a", setOf("https://a.invalid")))
         remove()
         assertEquals(listOf("script let a https://a.invalid", "removed"), said)
+    }
+
+    /** A web view that keeps who hears of its process. */
+    @Implements(WebView::class)
+    class WatchedWebView : ShadowWebView() {
+        @Implementation
+        fun setWebViewRenderProcessClient(
+            executor: Executor,
+            client: WebViewRenderProcessClient,
+        ) {
+            told = executor to client
+        }
+
+        companion object {
+            var told: Pair<Executor, WebViewRenderProcessClient>? = null
+        }
+    }
+
+    @Test
+    @Config(shadows = [WatchedWebView::class])
+    fun aProcessThatGivesNoAnswerIsToldAfterTheWebViewsOwnCall() {
+        var silent = 0
+        SystemPageEngine.watch(web) { silent += 1 }
+        val (executor, client) = checkNotNull(WatchedWebView.told)
+        executor.execute { client.onRenderProcessUnresponsive(web, null) }
+        assertEquals(0, silent)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(1, silent)
+        client.onRenderProcessResponsive(web, null)
+        assertEquals(1, silent)
     }
 
     @Test
