@@ -275,7 +275,7 @@ impl Phones {
     /// Opens the Add Phone dialog with a code for the first address. It is up from the click, so no edit of the page comes
     /// between the click and the code.
     fn add(&mut self, cx: &mut Context<Self>) {
-        // assistive technology can press the button behind the dialog, whose code must keep its owner
+        // a second press can come before the dialog covers the button: the code must keep its owner
         if self.adding.is_some() {
             return;
         }
