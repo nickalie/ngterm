@@ -1300,3 +1300,37 @@ def test_the_commands_of_a_shell_in_a_program_do_not_end_that_program(marking_ma
         wait_until(lambda: len(machine.running(before)) >= 3, timeout=30)
     expected = [(waiting, "left", "remote", "-"), (working, "left", "remote", "-"), (witness, "left", "typed", "-")]
     assert machine.running(before) == sorted(expected)
+
+
+@pytest.mark.covers("session.restore", "session.split")
+def test_a_program_that_fg_continued_comes_back_and_the_ended_one_beside_it_does_not(marking_machine):
+    machine = marking_machine
+    sid, left_pid = machine.shell()
+    right_pid = machine.split_shell(sid)
+    for pane in ("left", "right"):
+        machine.type_program(sid, pane)
+
+    def saved():
+        row = machine.saved()[sid.upper()]
+        return row.get("foregroundCommand") and row.get("splitForegroundCommand")
+
+    def type_right(text):
+        assert_ok(machine.ctl.request("session.type", sid, text=text, pane="right"))
+
+    wait_until(saved, timeout=30)
+    assert_ok(machine.ctl.request("session.type", sid, text="quit\n", pane="left"))
+    machine.at_shell(sid, "left")
+    type_right("\x1a")
+    machine.at_shell(sid, "right")
+    type_right("fg\n")
+    wait_until(lambda: find_session(machine.ctl.tree(), sid).get("splitForeground"), timeout=10)
+    # past the limit within which the end counts as the shutdown
+    time.sleep(6)
+    assert saved(), "an autosave came first"
+    machine.end([left_pid, right_pid], signal.SIGHUP)
+    wait_until(lambda: sid not in machine.rows(), timeout=4)
+    before = machine.reboot(signal.SIGTERM, server_last=True)
+    machine.show(sid)
+    machine.at_shell(sid, "left")
+    wait_until(lambda: machine.running(before), timeout=30)
+    assert machine.running(before) == [(sid, "right", "typed", "-")]
