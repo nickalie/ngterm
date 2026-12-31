@@ -43,7 +43,7 @@ pub enum DecisionTarget {
 /// belongs; any other navigation as a subframe's, which admits what an iframe may load, the main frame being pinned
 /// when its response arrives. `about:blank` is the exception: the documents the app hands over as a string load there,
 /// with no response to pin them on, and the policy admits it in any frame but a text page's subframes, which a text
-/// page cannot have (its text is inert data), so it is judged as the main frame's. An HTML file's text address reads
+/// page cannot have (its text is inert data), so it is judged as the main frame's. A page's own text address reads
 /// as `about:blank` too ([`app_uri`]); its response is judged again. Only a navigation or a new window counts as
 /// clicked.
 #[must_use]
@@ -126,25 +126,32 @@ pub fn text_uri(page: uuid::Uuid) -> String {
 }
 
 #[cfg(target_os = "linux")]
-/// `uri` when it names the document of a text address, which a form to itself gives a query.
+/// `uri` when it names the document of page `page`'s text address, which a form to itself gives a query.
 #[must_use]
-pub fn text_document(uri: &str) -> Option<Url> {
+pub fn text_document(uri: &str, page: uuid::Uuid) -> Option<Url> {
     let url = Url::parse(uri).ok()?;
-    (url.scheme() == TEXT_SCHEME && url.path() == "/").then_some(url)
+    let own = url.host_str() == Some(page.to_string().as_str());
+    (own && url.scheme() == TEXT_SCHEME && url.path() == "/").then_some(url)
 }
 
 #[cfg(target_os = "linux")]
-/// A web view address as the app spells it: a granted file as the `file:` URI it stands for, a page's text as
-/// `about:blank`, its query and its fragment kept.
+/// An address in the web view of `overlay`'s page as the app spells it: a granted file as the `file:` URI it stands
+/// for, the page's own text as `about:blank`, its query and its fragment kept. Any other text address stays as it is,
+/// which the policy refuses.
 #[must_use]
-pub fn app_uri(uri: &str) -> String {
-    if let Some(url) = text_document(uri) {
-        return format!("about:blank{}", &url[url::Position::AfterPath..]);
+pub fn app_uri(uri: &str, overlay: &HtmlOverlay) -> String {
+    let text = text_document(uri, overlay.id).filter(|_| super::documents::shows_html_text(&overlay.source));
+    match text {
+        Some(url) => format!("about:blank{}", &url[url::Position::AfterPath..]),
+        None => granted_file_uri(uri).unwrap_or_else(|| uri.to_owned()),
     }
-    match uri.strip_prefix(GRANT_SCHEME).and_then(|rest| rest.strip_prefix(':')) {
-        Some(rest) => format!("file:{rest}"),
-        None => uri.to_owned(),
-    }
+}
+
+#[cfg(target_os = "linux")]
+/// The `file:` URI that `uri`, an address of [`GRANT_SCHEME`], stands for.
+fn granted_file_uri(uri: &str) -> Option<String> {
+    let rest = uri.strip_prefix(GRANT_SCHEME)?.strip_prefix(':')?;
+    Some(format!("file:{rest}"))
 }
 
 #[cfg(target_os = "linux")]
@@ -698,7 +705,9 @@ pub fn failure_event(error: &ngterm_wpe_client::LoadError) -> LoadEvent {
 /// it sits inside the grant, else the refusal (the GTK build's scheme handler).
 #[must_use]
 pub fn serve_granted(root: Option<&GrantRoot>, uri: &str) -> ngterm_wpe_client::SchemeResponse {
-    let requested = Url::parse(&app_uri(uri)).ok().and_then(|url| url.to_file_path().ok());
+    let requested = granted_file_uri(uri)
+        .and_then(|file| Url::parse(&file).ok())
+        .and_then(|url| url.to_file_path().ok());
     match granted_file(root, requested.as_deref()) {
         Ok(path) => ngterm_wpe_client::SchemeResponse::File(path),
         Err(message) => ngterm_wpe_client::SchemeResponse::Error {
@@ -913,13 +922,52 @@ mod tests {
     fn a_granted_file_reads_back_as_its_file_uri() {
         let granted = granted_uri("/site/a b.html").unwrap();
         assert_eq!(granted, "ngterm-file:///site/a%20b.html");
-        assert_eq!(app_uri(&granted), "file:///site/a%20b.html");
-        assert_eq!(app_uri("https://example.com/"), "https://example.com/");
-        assert_eq!(app_uri("ngterm-filex:///x"), "ngterm-filex:///x");
-        let text = text_uri(uuid::Uuid::nil());
-        assert_eq!(app_uri(&format!("{text}?page=2#a")), "about:blank?page=2#a");
-        assert_eq!(app_uri(&format!("{text}logo.png")), format!("{text}logo.png"));
+        let page = file_page(Some("/site"), HtmlPageFlags::default());
+        assert_eq!(app_uri(&granted, &page), "file:///site/a%20b.html");
+        for uri in ["https://example.com/", "ngterm-filex:///x"] {
+            assert_eq!(app_uri(uri, &page), uri);
+        }
         assert_eq!(granted_uri("relative.html"), None);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn only_a_text_page_s_own_address_reads_as_a_blank_page() {
+        let text = file_page(None, HtmlPageFlags::default());
+        let own = text_uri(text.id);
+        assert_eq!(app_uri(&own, &text), "about:blank");
+        assert_eq!(app_uri(&format!("{own}?page=2#a"), &text), "about:blank?page=2#a");
+        let markdown = HtmlSource::Markdown {
+            path: "/site/README.md".to_owned(),
+        };
+        let others = [
+            file_page(Some("/site"), HtmlPageFlags::default()),
+            url_page(HtmlPageFlags::default()),
+            HtmlOverlay::new(markdown, HtmlPageFlags::default()),
+        ];
+        let mut refused = vec![
+            (&text, format!("{own}logo.png")),
+            (&text, text_uri(uuid::Uuid::new_v4())),
+            (&text, format!("{}?page=2", text_uri(uuid::Uuid::new_v4()))),
+        ];
+        refused.extend(others.iter().map(|page| (page, text_uri(page.id))));
+        for (page, uri) in refused {
+            assert_eq!(app_uri(&uri, page), uri, "{:?}", page.source);
+            for (target, clicked) in [
+                (DecisionTarget::Frame, false),
+                (DecisionTarget::Frame, true),
+                (DecisionTarget::NewWindow, true),
+                (DecisionTarget::MainResponse, false),
+                (DecisionTarget::SubframeResponse, false),
+            ] {
+                let action = page_navigation_action(url(&uri), target, clicked, page);
+                assert_eq!(
+                    decide(&action, page),
+                    HtmlNavigationDecision::Cancel,
+                    "{uri} {target:?}"
+                );
+            }
+        }
     }
 
     #[test]

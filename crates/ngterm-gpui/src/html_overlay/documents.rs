@@ -231,7 +231,6 @@ pub(super) fn read_page(source: &HtmlSource) -> Result<Built, String> {
 
 /// Whether `source` is an HTML file shown from its text ([`html_text`]): its own markup can load the page again (a
 /// script, a refresh, a form), so the app answers each load of its text address with the file as it is then.
-#[cfg(any(target_os = "macos", windows))]
 pub(super) fn shows_html_text(source: &HtmlSource) -> bool {
     matches!(
         source,
