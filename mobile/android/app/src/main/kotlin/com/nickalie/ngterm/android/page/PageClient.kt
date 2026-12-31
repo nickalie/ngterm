@@ -48,7 +48,11 @@ internal class PageClient(
     override fun shouldInterceptRequest(
         view: WebView,
         request: WebResourceRequest,
-    ): WebResourceResponse? = access.answer(request)
+    ): WebResourceResponse? {
+        val answer = access.answer(request)
+        if (request.isForMainFrame && answer?.mimeType == DOCUMENT) loads.comes()
+        return answer
+    }
 
     override fun onPageStarted(
         view: WebView,
@@ -100,5 +104,10 @@ internal class PageClient(
     ): Boolean {
         onGone()
         return true
+    }
+
+    private companion object {
+        // a refused file has another type
+        const val DOCUMENT = "text/html"
     }
 }
