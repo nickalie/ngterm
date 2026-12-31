@@ -1119,12 +1119,6 @@ pub(super) fn park(page: Uuid, reply: ReplyToken) -> u64 {
     })
 }
 
-/// Whether the document that sent request `token` is there to take the answer.
-#[must_use]
-pub fn page_waits(token: u64) -> bool {
-    with(|registry| registry.replies.contains_key(&token))
-}
-
 /// Takes the requests of page `page` that wait, when the document that sent them is gone.
 pub(super) fn take_requests(page: Uuid) -> Vec<ReplyToken> {
     with(|registry| {

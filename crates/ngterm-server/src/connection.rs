@@ -192,8 +192,6 @@ fn deliver(stream: Arc<Connection>, reply: Reply, pending: Vec<u8>, deadlines: &
     let written = write_response(&stream, &response, deadlines);
     if written {
         undelivered.written();
-    } else {
-        drop(undelivered);
     }
     let Some(owner) = owner else {
         return;

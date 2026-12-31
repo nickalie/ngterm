@@ -2452,17 +2452,14 @@ fn the_requests_of_a_document_end_with_it(cx: &mut TestAppContext) {
         let driven = driven(&url_overlay());
         registry::add_page(&driven.page);
         let asked = registry::park(driven.page.id(), 7);
-        let other = registry::park(Uuid::new_v4(), 8);
-        assert!(registry::page_waits(asked));
+        let other_page = Uuid::new_v4();
+        registry::park(other_page, 8);
         cx.update(|cx| end(&driven.page, cx));
         let ended = answers(&driven);
         assert_eq!(ended.len(), 1, "{ended:?}");
         assert_eq!((&ended[0]["id"], &ended[0]["error"]), (&7.into(), &reason.into()));
-        assert_eq!(
-            (registry::page_waits(asked), registry::page_waits(other)),
-            (false, true)
-        );
         assert!(!registry::answer(asked, &ngterm_proto::Response::success()));
+        assert_eq!(registry::take_requests(other_page), [8]);
     }
 }
 

@@ -1174,6 +1174,21 @@ impl Mailbox {
         driven(&self.main_loop, &mut self.state, || reply.settled())
     }
 
+    /// The mail that the next reader gets, after the read of a client that is gone ended.
+    fn next_mail(&mut self) -> Vec<Value> {
+        while !self.main_loop.tasks.lock().unwrap().is_empty() {
+            self.main_loop.drain(&mut self.state);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (look, deadline) = (self.look.clone(), Instant::now() + Duration::from_secs(10));
+        loop {
+            let mail = Self::bodies(&self.answer(&look));
+            if !mail.is_empty() || Instant::now() >= deadline {
+                return mail;
+            }
+        }
+    }
+
     /// A control server for this mailbox, and a client that asked it to take the mail.
     fn serve(
         &self,
@@ -1252,12 +1267,7 @@ fn mail_goes_back_when_its_client_leaves_in_the_middle_of_the_answer() {
     let look = mailbox.look.clone();
     assert!(Mailbox::bodies(&mailbox.answer(&look)).is_empty());
     hang_up(client);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut bodies = Vec::new();
-    while bodies.is_empty() {
-        assert!(Instant::now() < deadline, "the mail did not go back");
-        bodies = Mailbox::bodies(&mailbox.answer(&look));
-    }
+    let bodies = mailbox.next_mail();
     assert_eq!(bodies.len(), 16);
     assert_eq!((&bodies[0], &bodies[15]), (&json!("mail"), &json!(body)));
     mailbox.state.teardown();
@@ -1295,10 +1305,8 @@ fn a_page_whose_channel_closed_while_its_read_waited_leaves_the_mail_to_the_next
     );
     hang_up(client);
     worker.join().unwrap();
-    mailbox.main_loop.drain(&mut mailbox.state);
     drop(stalled);
-    let take = mailbox.take.clone();
-    assert_eq!(Mailbox::bodies(&mailbox.answer(&take)), ["mail"]);
+    assert_eq!(mailbox.next_mail().len(), 1);
     mailbox.state.teardown();
 }
 

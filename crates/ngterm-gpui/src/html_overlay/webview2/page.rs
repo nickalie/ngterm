@@ -20,7 +20,6 @@ use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity};
-use ngterm_core::html::bridge::DOCUMENT_CHANGED;
 use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationAction, HtmlNavigationDecision, HtmlNavigationTarget, HtmlOverlay,
     HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind, HtmlReloadTarget, HtmlSource, ReplicaContent, decide, errors,
@@ -658,7 +657,7 @@ impl Page {
     /// The page could not get a web view, or the engine ended: the page fails with the reason, for good; a page that
     /// already failed keeps its own reason.
     pub fn engine_failed(&self, failure: &str) {
-        self.document_ended();
+        files::document_ended(self);
         {
             let mut state = self.state.borrow_mut();
             if state.storage_failure.is_some() {
@@ -997,7 +996,7 @@ impl Page {
             } => self.completed(id, success, status, http),
             Report::ProcessFailed { browser: true } => registry::engine_ended(),
             Report::ProcessFailed { browser: false } => {
-                self.document_ended();
+                files::document_ended(self);
                 let mut state = self.state.borrow_mut();
                 state.shown_url = None;
                 if let Some(latest) = state.latest.as_mut() {
@@ -1241,7 +1240,7 @@ impl Page {
             state.load.handle(&LoadEvent::Committed);
             state.shown_url = web;
         }
-        self.document_ended();
+        files::document_ended(self);
         self.report_page();
     }
 
@@ -1388,19 +1387,6 @@ impl Page {
     }
 
     // MARK: - the bridge and the user's input
-
-    /// The document that the page showed is gone: its wait for files and its requests end with it.
-    fn document_ended(&self) {
-        files::reject(self, self.files.document_changed());
-        self.end_requests(DOCUMENT_CHANGED);
-    }
-
-    /// Rejects each request that waits for its answer, because the document that sent it is gone.
-    fn end_requests(&self, reason: &str) {
-        for request in registry::take_requests(self.id) {
-            self.answer_wait(request, Err(reason.to_owned()));
-        }
-    }
 
     fn message(&self, raw: &str, cx: &mut App) {
         match bridge::parse(raw, &self.nonce) {
@@ -2000,8 +1986,7 @@ impl Page {
         if let Some(page) = &self.text_bridge {
             page.stop();
         }
-        files::reject(self, self.files.close());
-        self.end_requests(files::CLOSED);
+        files::closed(self);
         if let Some(native) = self.native.take() {
             registry::bury(native, self.private_folder());
         }
@@ -2032,6 +2017,10 @@ impl FilePage for Page {
 
     fn answer_wait(&self, wait: Self::Wait, answer: Result<serde_json::Value, String>) {
         self.reply(wait, answer);
+    }
+
+    fn take_requests(&self) -> Vec<Self::Wait> {
+        registry::take_requests(self.id)
     }
 }
 

@@ -118,14 +118,6 @@ enum Waiter {
 }
 
 impl Waiter {
-    /// Whether the client closed its connection or its channel, so that no answer reaches it.
-    fn is_gone(&self) -> bool {
-        match self {
-            Self::Socket(sender) => sender.is_gone(),
-            Self::PageServe(reply) => reply.is_gone(),
-        }
-    }
-
     /// Answers; `undelivered` runs if the answer does not reach the client.
     fn send(self, response: Response, undelivered: Undelivered) {
         match self {
@@ -740,7 +732,11 @@ impl HeadlessState {
     /// One step of a waiting command; a panic in it answers `ok:false` as a handler's panic does. A step that only waits on
     /// for a listing settles nothing.
     fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter) {
-        if ngterm_core::needs_its_client(cmd) && sender.is_gone() {
+        // the mail stays for a next reader that already waits; for a page that is gone, `mail_undo` puts it back
+        if let Waiter::Socket(client) = &sender
+            && ngterm_core::needs_its_client(cmd)
+            && client.is_gone()
+        {
             self.unchanged = true;
             sender.send(ControlError::ClientGone.into(), Undelivered::default());
             return;
