@@ -312,9 +312,9 @@ fn role_under(leader: Option<ClientId>, id: ClientId) -> LeadRole {
 }
 
 /// Whether `data` holds what a person typed, not only what a terminal reports by itself: a printable character, Return,
-/// line feed, tab or backspace, a key the Kitty keyboard protocol or a `~` sequence encodes (a Kitty key release alone
-/// is not), or a modified arrow key. A mouse or focus report stops the look at once, as zmx's does; a cursor position
-/// or other report, a plain arrow key and SS3 keys alone are not typing.
+/// line feed, tab or backspace, a key the Kitty keyboard protocol, a win32-input-mode record or a `~` sequence encodes
+/// (a key release alone is not), or a modified arrow key. A mouse or focus report stops the look at once, as zmx's
+/// does; a cursor position or other report, a plain arrow key and SS3 keys alone are not typing.
 #[must_use]
 pub fn is_user_input(data: &[u8]) -> bool {
     let mut parser = Parser::default();
@@ -329,6 +329,13 @@ pub fn is_user_input(data: &[u8]) -> bool {
                 return true;
             }
             at += 2 + kitty.consumed;
+            continue;
+        }
+        if let Some(record) = data[at..].strip_prefix(b"\x1b[").and_then(win32_record) {
+            if record.down {
+                return true;
+            }
+            at += 2 + record.consumed;
             continue;
         }
         match parser.next(data[at]) {
@@ -366,6 +373,13 @@ pub fn is_leader_use(data: &[u8]) -> bool {
                         return true;
                     }
                     at += 2 + kitty.consumed;
+                    continue;
+                }
+                if let Some(record) = win32_record(body) {
+                    if record.down {
+                        return true;
+                    }
+                    at += 2 + record.consumed;
                     continue;
                 }
                 match csi_use(body) {
@@ -488,6 +502,28 @@ fn kitty_csi_u(bytes: &[u8]) -> Option<KittyKey> {
     Some(KittyKey {
         event,
         consumed: at + 1,
+    })
+}
+
+/// A win32-input-mode key record: `CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`. zmx knows none, as it runs no pseudoconsole.
+struct Win32Record {
+    down: bool,
+    /// The bytes after `CSI` it takes, its `_` included.
+    consumed: usize,
+}
+
+/// The key record `bytes` (what follows `CSI`) start with.
+fn win32_record(bytes: &[u8]) -> Option<Win32Record> {
+    let end = bytes
+        .iter()
+        .position(|byte| !(byte.is_ascii_digit() || *byte == b';'))?;
+    if bytes[end] != b'_' {
+        return None;
+    }
+    let down = bytes[..end].split(|byte| *byte == b';').nth(3)?;
+    Some(Win32Record {
+        down: down.iter().any(|digit| *digit != b'0'),
+        consumed: end + 1,
     })
 }
 
@@ -1130,6 +1166,20 @@ mod tests {
         ] {
             assert!(!is_user_input(report.as_bytes()), "{report:?}");
         }
+    }
+
+    #[test]
+    fn a_win32_key_record_is_input_and_its_release_alone_is_not() {
+        let (press, release) = ("\x1b[65;30;97;1;0;1_", "\x1b[65;30;97;0;0;1_");
+        for used in [press.to_owned(), format!("{release}{press}"), format!("{release}x")] {
+            assert!(is_user_input(used.as_bytes()), "{used:?}");
+            assert!(is_leader_use(used.as_bytes()), "{used:?}");
+        }
+        for unused in [release.to_owned(), release.repeat(2), "\x1b[0;0;0;0;0;1_".to_owned()] {
+            assert!(!is_user_input(unused.as_bytes()), "{unused:?}");
+            assert!(!is_leader_use(unused.as_bytes()), "{unused:?}");
+        }
+        assert!(!is_user_input(b"\x1b[1;2_"), "no record");
     }
 
     // upstream's isLeaderUse test (0008-reclaim-dropped-lead.patch, src/util.zig)

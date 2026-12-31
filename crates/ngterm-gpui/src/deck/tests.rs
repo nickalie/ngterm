@@ -28,7 +28,7 @@ use ngterm_term::{Launch, Pane, PaneCommand, PaneConfig};
 
 use super::*;
 use crate::pane::tests::{idle_command, three_sessions};
-use crate::terminal::Spawn;
+use crate::terminal::{QuitAtEnd, Spawn};
 
 const DEADLINE: Duration = Duration::from_secs(20);
 /// How long [`Harness::quiet`] waits with nothing posted.
@@ -186,6 +186,7 @@ struct Harness<'a> {
     launches: Arc<Mutex<Vec<Launch>>>,
     state_dir: tempfile::TempDir,
     cx: &'a mut VisualTestContext,
+    _end: QuitAtEnd,
 }
 
 fn core_of(library: WindowLibrary) -> Core {
@@ -238,6 +239,7 @@ fn harness_with(
             config_with: Rc::new(config_with),
         },
     ));
+    let end = QuitAtEnd(cx.clone());
     let (deck, cx) = cx.add_window_view(|_, _| Deck::new(window, env));
     cx.simulate_scale_factor_change(1.0);
     cx.simulate_resize(size(px(803.), px(600.)));
@@ -253,6 +255,7 @@ fn harness_with(
         launches,
         state_dir,
         cx,
+        _end: end,
     }
 }
 
@@ -1211,7 +1214,12 @@ fn a_held_exit_closes_its_pane_on_the_next_key(cx: &mut TestAppContext) {
         "a held exit takes a paste, as upstream's surface"
     );
     h.turn();
-    assert!(h.state.core.library().store(window).unwrap().session(session).is_some());
+    h.cx.simulate_keystrokes("ctrl-shift-v");
+    h.turn();
+    assert!(
+        h.state.core.library().store(window).unwrap().session(session).is_some(),
+        "a binding does its action and leaves the pane"
+    );
     h.cx.simulate_keystrokes("x");
     h.turn();
     assert!(

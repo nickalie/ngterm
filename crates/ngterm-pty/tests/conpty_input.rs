@@ -3,8 +3,9 @@
 //! it (`ngterm_core::attach_bridge::APC_PREFIX`). The program is this test binary itself ([`input_probe`]), whose
 //! console input is in virtual terminal mode, as ssh's is.
 //!
-//! And that each Esc reaches the program after a resize (`ngterm_pty`'s Windows actor, module docs): [`key_probe`]
-//! logs each key it reads, as records (PowerShell, Claude Code) or as virtual terminal input (ssh, vim, WSL).
+//! And that each Esc reaches the program after a resize and after a key record (`ngterm_pty`'s Windows actor, module
+//! docs): [`key_probe`] logs each key it reads, as records (PowerShell, Claude Code) or as virtual terminal input (ssh,
+//! vim, WSL).
 #![cfg(windows)]
 
 use std::sync::mpsc;
@@ -252,6 +253,26 @@ impl KeyPane {
         self.child.killer().kill_tree()?;
         Ok(())
     }
+}
+
+#[test]
+fn after_a_key_record_a_program_gets_each_bare_key_with_no_resize() -> TestResult {
+    let pane = KeyPane::start(0)?;
+    let mut expected = vec!["ready"];
+    let inputs: [Typed<'_>; 5] = [
+        (b"\x1b[65;30;97;1;0;1_\x1b[65;30;97;0;0;1_", &["61"]),
+        (b"\x1b", &["1b"]),
+        (b"\x1b[", &["alt+5b"]),
+        (b"\x1b\x7f", &["alt+08"]),
+        (b"\x1b\x1b", &["1b", "1b"]),
+    ];
+    for (input, keys) in inputs {
+        pane.handle.write_input(input)?;
+        expected.extend(keys);
+        pane.expect(&format!("{input:?}"), &expected);
+    }
+    pane.child.killer().kill_tree()?;
+    Ok(())
 }
 
 #[test]

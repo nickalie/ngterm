@@ -758,10 +758,6 @@ fn agterms_physical_edit_chords_work_on_any_layout_and_always_consume() {
             "{key} {unshifted}"
         );
         assert_eq!(terminal.performed, [expected]);
-        assert_eq!(
-            keyboard.handle(&binds, &release(&event), &mut terminal),
-            result(Queued::Keep, KeyEffect::Consumed)
-        );
     }
 }
 
@@ -798,28 +794,24 @@ fn keys_are_looked_up_by_position_then_character_then_unshifted_then_catch_all()
 }
 
 #[test]
-fn a_release_is_consumed_only_after_its_press_fired() {
-    let binds = with_lines(&["ctrl+a=text:x"]);
+fn a_repeat_fires_again_and_a_release_fires_nothing() {
+    let binds = with_lines(&["ctrl+a=text:x", "ctrl+b>c=text:y"]);
     let mut keyboard = Keyboard::default();
     let mut terminal = Terminal::capable();
-    let unbound = latin('b', Mods::CTRL);
-    assert_eq!(keyboard.handle(&binds, &release(&unbound), &mut terminal), ENCODE);
     let bound = latin('a', Mods::CTRL);
     keyboard.handle(&binds, &bound, &mut terminal);
     let repeat = KeyEvent {
         action: KeyAction::Repeat,
         ..bound
     };
-    assert_eq!(
-        keyboard.handle(&binds, &repeat, &mut terminal),
-        CONSUMED,
-        "a repeat fires again"
-    );
-    assert_eq!(
-        keyboard.handle(&binds, &release(&bound), &mut terminal).effect,
-        KeyEffect::Consumed
-    );
-    assert_eq!(keyboard.handle(&binds, &release(&unbound), &mut terminal), ENCODE);
+    assert_eq!(keyboard.handle(&binds, &repeat, &mut terminal), CONSUMED);
+    assert_eq!(keyboard.handle(&binds, &release(&bound), &mut terminal), ENCODE);
+    assert_eq!(terminal.performed, [action("text:x"), action("text:x")]);
+
+    let leader = latin('b', Mods::CTRL);
+    keyboard.handle(&binds, &leader, &mut terminal);
+    assert_eq!(keyboard.handle(&binds, &release(&leader), &mut terminal), ENCODE);
+    assert!(keyboard.in_sequence());
 }
 
 #[test]

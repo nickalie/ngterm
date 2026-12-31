@@ -7,7 +7,8 @@
 //! and its release carry [`NativeInput::Key`]; anything else (a test's simulated key, a replayed pending keystroke)
 //! carries nothing. A listener reads it with [`current_native_input`] while handling the event, and should check that
 //! the record's keystroke is the event's. Every translation asks `ToUnicode` not to change the keyboard's state
-//! (flag 4), as GPUI's own does, so a pending dead key stays pending.
+//! (flag 4), as GPUI's own does, so a pending dead key stays pending until a key takes its accent: `TranslateMessage`
+//! sees to that for a press the app leaves to the system, [`drop_pending_accent`] for one the app takes.
 
 use std::cell::RefCell;
 
@@ -15,7 +16,7 @@ use gpui::{Keystroke, Modifiers, PlatformInput};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardState, MAPVK_VSC_TO_VK, MapVirtualKeyW, ToUnicode, VK_CAPITAL, VK_CONTROL, VK_LCONTROL,
-    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 
 use crate::current_modifiers;
@@ -30,6 +31,9 @@ pub struct NativeKey {
     pub virtual_key: u16,
     /// The modifiers held, Shift included.
     pub modifiers: Modifiers,
+    /// Which of the held Shift, Control, Alt and Windows modifiers are the right-hand key alone. AltGr is the right Alt
+    /// with a left Control.
+    pub right: Modifiers,
     /// The modifiers the layout used up producing the key's character: Shift where it changes what the key types,
     /// Control and Alt for an AltGr character.
     pub consumed: Modifiers,
@@ -40,6 +44,9 @@ pub struct NativeKey {
     /// What the key types under the layout before Ctrl transformations (an AltGr character included); empty for a dead
     /// key.
     pub text: String,
+    /// What the key types with the modifiers held, control characters included, after the accent of a pending dead key
+    /// that does not combine with it; empty for a dead key. A console's key record carries a character of it.
+    pub typed: String,
     /// The key is a dead key waiting for the next one.
     pub composing: bool,
     /// An autorepeat of a held key.
@@ -126,6 +133,13 @@ fn native_key(virtual_key: u16, lparam: u32, keystroke: &Keystroke, repeat: bool
         scan_code,
         virtual_key,
         modifiers,
+        right: Modifiers {
+            shift: right_alone(&state, VK_LSHIFT.0, VK_RSHIFT.0),
+            control: right_alone(&state, VK_LCONTROL.0, VK_RCONTROL.0),
+            alt: right_alone(&state, VK_LMENU.0, VK_RMENU.0),
+            platform: right_alone(&state, VK_LWIN.0, VK_RWIN.0),
+            function: false,
+        },
         consumed: Modifiers {
             shift: modifiers.shift && shifted.printable().is_some() && shifted.text != base.text,
             control: alt_gr,
@@ -139,6 +153,7 @@ fn native_key(virtual_key: u16, lparam: u32, keystroke: &Keystroke, repeat: bool
         }),
         ascii_layout: ascii_layout(),
         text,
+        typed: if composing { String::new() } else { typed.text },
         composing,
         repeat,
         // SAFETY: plain reads of the lock keys' toggle state.
@@ -147,6 +162,10 @@ fn native_key(virtual_key: u16, lparam: u32, keystroke: &Keystroke, repeat: bool
         num_lock: unsafe { GetKeyState(i32::from(VK_NUMLOCK.0)) } & 1 != 0,
         keystroke: keystroke.clone(),
     }
+}
+
+fn right_alone(state: &[u8; 256], left: u16, right: u16) -> bool {
+    state[usize::from(left)] & 0x80 == 0 && state[usize::from(right)] & 0x80 != 0
 }
 
 fn cleared(state: &[u8; 256], keys: &[u16]) -> [u8; 256] {
@@ -180,6 +199,14 @@ fn translate(virtual_key: u16, scan: u32, state: &[u8; 256]) -> Translation {
         text: String::from_utf16_lossy(&buffer[..length]),
         dead: written < 0,
     }
+}
+
+/// Ends the pending dead key, if any: a Space translated without flag 4 takes its accent along and leaves no state.
+pub(crate) fn drop_pending_accent() {
+    const SPACE_SCAN: u32 = 0x39;
+    let mut buffer = [0u16; 8];
+    // SAFETY: valid buffers for the call.
+    unsafe { ToUnicode(u32::from(VK_SPACE.0), SPACE_SCAN, Some(&[0; 256]), &mut buffer, 0) };
 }
 
 /// Whether the current layout types an ASCII letter at one of the Latin positions.

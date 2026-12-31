@@ -26,7 +26,7 @@ use ngterm_term::{GridPoint, Pane, PaneCommand, PaneConfig, SelectionText};
 use super::input::{self, KeyStroke, NativeKey, Source};
 use super::links::{self, LinkKind};
 use super::tests::run_queued;
-use super::{Terminal, TerminalConfig, TerminalEvent, TerminalSpec, TerminalView, ViewRole};
+use super::{KeyHold, Terminal, TerminalConfig, TerminalEvent, TerminalSpec, TerminalView, ViewRole};
 use crate::keymap_dispatch::{self, Fired, KeyOrigin};
 
 const DEADLINE: Duration = Duration::from_secs(20);
@@ -66,6 +66,41 @@ fn a_native_key_is_its_physical_key_with_the_layouts_character() {
     ] {
         assert_eq!(input::physical_key(code).name(), name, "{code}");
     }
+}
+
+#[test]
+fn a_windows_key_carries_its_record_to_the_terminal() {
+    // AltGr+Q on a German keyboard, then the Up arrow
+    let altgr_q = input::win32_key(0x51, 0x10, "@");
+    let native = NativeKey {
+        keycode: 24,
+        modifiers: Modifiers {
+            control: true,
+            alt: true,
+            ..Modifiers::default()
+        },
+        text: "@".into(),
+        sides: ngterm_term::ModSides::ALT,
+        win32: altgr_q,
+        ..NativeKey::default()
+    };
+    let stroke = |release| KeyStroke::new(&keystroke("q"), &Source::Native(native.clone()), release);
+    let press = stroke(false);
+    assert_eq!(press.input().win32, altgr_q);
+    assert_eq!(press.input().sides, ngterm_term::ModSides::ALT);
+    let release = stroke(true).input().win32.map(|key| (key.virtual_key, key.character));
+    assert_eq!(release, Some((0x51, Some(0))), "a release under Alt types nothing");
+    let up = input::win32_key(0x26, 0xe048, "").map(|key| (key.scan_code, key.extended));
+    assert_eq!(up, Some((0x48, true)));
+    assert_eq!(input::win32_key(0xe5, 0x1e, ""), None, "the input method's key");
+}
+
+#[test]
+fn a_pending_dead_key_does_not_give_its_accent_to_the_record_of_enter() {
+    let character = |typed| input::win32_key(0x0d, 0x1c, typed).and_then(|key| key.character);
+    assert_eq!(character("~\r"), Some(13));
+    assert_eq!(character("\r"), Some(13));
+    assert_eq!(character(""), Some(0));
 }
 
 #[test]
@@ -520,6 +555,7 @@ struct Fixture<'a> {
     events: Events,
     cx: &'a mut VisualTestContext,
     dir: tempfile::TempDir,
+    _end: super::QuitAtEnd,
 }
 
 impl Fixture<'_> {
@@ -645,6 +681,7 @@ fn fixture_host<'a>(
         live: false,
         font_size: None,
     };
+    let end = super::QuitAtEnd(cx.clone());
     let terminal = cx.new(|cx| Terminal::new(spec, config, spawn, cx));
     let events: Events = Rc::default();
     let seen = Rc::clone(&events);
@@ -663,6 +700,7 @@ fn fixture_host<'a>(
         events,
         cx,
         dir,
+        _end: end,
     };
     fixture.wait_painted("ready");
     fixture
@@ -718,7 +756,7 @@ fn a_paste_chord_on_a_covered_pane_refuses_and_keeps_the_lead(cx: &mut TestAppCo
     let takeovers = Rc::new(std::cell::Cell::new(0));
     let counted = Rc::clone(&takeovers);
     shared.set_lead_covered(true);
-    shared.hold_keys(Some(Rc::new(move || counted.set(counted.get() + 1))));
+    shared.hold_keys(Some(KeyHold::every_key(move || counted.set(counted.get() + 1))));
     for chord in ["ctrl-shift-v", "ctrl-v"] {
         f.events.borrow_mut().clear();
         f.type_keys(chord);
@@ -737,7 +775,7 @@ fn a_paste_chord_on_a_covered_pane_refuses_and_keeps_the_lead(cx: &mut TestAppCo
 
 /// Holds a question on the terminal of `shared` at each call, as the core and the window's sync do; `handed_back` counts
 /// those that went back.
-fn holder(shared: &Rc<super::Shared>, handed_back: &Rc<std::cell::Cell<u32>>) -> impl Fn() + use<> {
+pub(super) fn holder(shared: &Rc<super::Shared>, handed_back: &Rc<std::cell::Cell<u32>>) -> impl Fn() + use<> {
     let book = Rc::new(std::cell::Cell::new(false));
     let (held, counted) = (Rc::clone(&book), Rc::clone(handed_back));
     shared.on_hand_back(Rc::new(move |_| {
@@ -802,7 +840,7 @@ fn the_first_key_on_a_pane_that_holds_a_question_hands_it_back_and_never_reaches
     hold();
     press(&mut f, "super-j", false);
     assert_eq!(handed_back.get(), 1, "a chord with Command is the app's");
-    shared.hold_keys(Some(Rc::new(|| {})));
+    shared.hold_keys(Some(KeyHold::every_key(|| {})));
     press(&mut f, "j", false);
     assert_eq!(handed_back.get(), 1, "a cover takes its key first");
 }
@@ -942,7 +980,7 @@ fn on_macos_the_key_that_hands_a_question_back_goes_to_no_input_method(cx: &mut 
 
     holder(&shared, &Rc::default())();
     assert_eq!(input_method_first(&mut f), !cfg!(target_os = "macos"));
-    shared.hold_keys(Some(Rc::new(|| {})));
+    shared.hold_keys(Some(KeyHold::every_key(|| {})));
     assert!(input_method_first(&mut f), "a cover takes its key first");
     shared.hold_keys(None);
 
@@ -985,7 +1023,7 @@ fn text_of_an_input_method_hands_a_held_question_back_and_reaches_the_program(cx
 
     hold();
     mark(&mut f, "");
-    shared.hold_keys(Some(Rc::new(|| {})));
+    shared.hold_keys(Some(KeyHold::every_key(|| {})));
     mark(&mut f, "に");
     assert_eq!(
         handed_back.get(),
@@ -1002,7 +1040,7 @@ fn text_of_an_input_method_hands_a_held_question_back_and_reaches_the_program(cx
 
     hold();
     commit(&mut f, "");
-    shared.hold_keys(Some(Rc::new(|| {})));
+    shared.hold_keys(Some(KeyHold::every_key(|| {})));
     commit(&mut f, "covered");
     assert_eq!(handed_back.get(), 2, "no text, then a cover that takes its key first");
     shared.hold_keys(None);
@@ -1031,7 +1069,7 @@ fn a_ctrl_v_binding_that_lets_the_key_through_refuses_on_a_covered_remote_pane(c
     let takeovers = Rc::new(std::cell::Cell::new(0));
     let counted = Rc::clone(&takeovers);
     shared.set_lead_covered(true);
-    shared.hold_keys(Some(Rc::new(move || counted.set(counted.get() + 1))));
+    shared.hold_keys(Some(KeyHold::every_key(move || counted.set(counted.get() + 1))));
     for (bind, refuses) in [
         ("unconsumed:ctrl+v=text:x", true),
         ("performable:ctrl+v=copy_to_clipboard", true),
@@ -3333,4 +3371,52 @@ fn a_view_under_a_hud_with_the_pointer_shows_no_target_and_one_drawn_above_draws
     });
     assert_eq!(label_node(&mut f), None, "another layer draws it");
     assert_eq!(link_label(&mut f).as_deref(), Some("https://example.com/p"));
+}
+
+/// Ghostty's `Surface.keyCallback`: the bindings operate over an exit that waits for a key, and a key that encodes
+/// closes it.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_held_exit_takes_a_key_only_where_it_has_input_for_the_program(cx: &mut TestAppContext) {
+    use ngterm_core::ghostty_config::binds::KeyAction;
+
+    let binds = "keybind = ctrl+g=text:one\nkeybind = ctrl+j=ignore\nkeybind = ctrl+b>c=clear_screen\n\
+                 keybind = unconsumed:ctrl+k=scroll_to_bottom\nkeybind = performable:ctrl+l=copy_to_clipboard\n\
+                 keybind = ctrl+shift+k=clear_screen\n";
+    let mut f = fixture_host(cx, ECHO, config(binds), Some("remote".to_owned()));
+    f.cx.write_to_clipboard(ClipboardItem::new_string("never-pasted".into()));
+    f.focus();
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let closed = Rc::new(std::cell::Cell::new(0));
+    let counted = Rc::clone(&closed);
+    shared.hold_keys(Some(KeyHold::input_key(move || counted.set(counted.get() + 1))));
+
+    for keys in ["ctrl-shift-k", "ctrl-g", "ctrl-j", "ctrl-b c"] {
+        f.type_keys(keys);
+        assert_eq!(closed.get(), 0, "{keys} is a binding");
+    }
+    let shift = NativeKey {
+        keycode: 50,
+        ..NativeKey::default()
+    };
+    let press = |f: &mut Fixture<'_>, stroke: KeyStroke| {
+        let view = f.view.clone();
+        f.cx.update(|window, cx| view.update(cx, |view, cx| view.key_down(&stroke, window, cx)))
+    };
+    assert!(press(
+        &mut f,
+        KeyStroke::new(&keystroke("shift"), &Source::Native(shift), false)
+    ));
+    assert_eq!(closed.get(), 0, "a modifier alone");
+
+    for (count, keys) in (1..).zip(["a", "ctrl-k", "ctrl-l", "ctrl-b x", "ctrl-v", "escape"]) {
+        f.type_keys(keys);
+        assert_eq!(closed.get(), count, "{keys} has input");
+    }
+    let mut repeat = KeyStroke::new(&keystroke("a"), &Source::Keystroke, false);
+    repeat.action = KeyAction::Repeat;
+    assert!(press(&mut f, repeat));
+    assert_eq!(closed.get(), 7, "a key that was down when the program ended");
+    run_queued(&f.terminal, f.cx);
+    assert!(!f.painted().contains("never-pasted"));
 }

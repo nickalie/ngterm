@@ -11,6 +11,8 @@ fn look() -> Look {
         colors: crate::chrome::default_colors(),
         edits: Edits::new(crate::state::detached_poster()),
         selecting: None,
+        focused: None,
+        ring: None,
     }
 }
 

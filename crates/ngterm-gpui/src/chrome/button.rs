@@ -5,7 +5,8 @@
 //! A [`Button`] carries a button's accessibility (its role, its id, its name), its debug selector, a press that stays
 //! the button's (no window move, no row click or drag, no focus change behind it), the chrome's hover and pressed
 //! washes ([`Button::wash`]) or fills of the caller's, a toggled state, a dimmed and inert disabled state, and a hover
-//! text in a hint of its own. It opens a dropdown menu of the library's on a press ([`Button::menu`]).
+//! text in a hint of its own. It opens a dropdown menu of the library's on a press ([`Button::menu`]). In a panel of
+//! controls Tab reaches it ([`Button::in_tab_order`]), and Enter and Space press it.
 //!
 //! The library's own `Button` is not used: its tooltips go through an overlay of the library's window root, which
 //! ngterm's windows do not have, and its ghost hover is a wash flattened over the window body, which reads as almost
@@ -25,6 +26,7 @@ use gpui_kit::{
 use ngterm_core::chrome::ChromeColors;
 
 use super::{DIVIDER_ALPHA, color};
+use crate::modal::focus::FocusRing;
 
 /// The chrome text's opacity over a hovered button (the title bar's buttons' `0.12`).
 pub const HOVER: f32 = 0.12;
@@ -97,7 +99,7 @@ enum Keyboard {
     Takes,
     /// A press leaves it where it is (a field or a page behind keeps it).
     Keeps,
-    /// A menu button Tab reaches too.
+    /// Tab reaches the button too.
     TabStop,
 }
 
@@ -112,6 +114,7 @@ pub struct Button {
     toggled: Option<bool>,
     open: bool,
     keyboard: Keyboard,
+    ring: Option<FocusRing>,
     on_click: Option<Click>,
     menu: Option<Menu>,
 }
@@ -146,6 +149,7 @@ impl Button {
             toggled: None,
             open: false,
             keyboard: Keyboard::Takes,
+            ring: None,
             on_click: None,
             menu: None,
         }
@@ -231,13 +235,45 @@ impl Button {
         self
     }
 
-    /// A menu button Tab reaches (Settings' pickers). Every menu button takes the keyboard focus, so assistive
-    /// technology can move to it, and Enter or Space opens its menu while it holds it; one outside the Tab order is
-    /// reached by a press only, which leaves the keyboard where it was otherwise (a terminal keeps Tab).
+    /// A button Tab reaches (Settings' controls), pressed by Enter or Space while it holds the keyboard. Every menu
+    /// button takes the keyboard focus, so assistive technology can move to it, and Enter or Space opens its menu while
+    /// it holds it; one outside the Tab order is reached by a press only, which leaves the keyboard where it was
+    /// otherwise (a terminal keeps Tab).
     #[must_use]
     pub fn in_tab_order(mut self) -> Self {
         self.keyboard = Keyboard::TabStop;
         self
+    }
+
+    /// The ring that shows while the button has the keyboard; `None` while its panel shows no ring.
+    #[must_use]
+    pub fn focus_ring(mut self, ring: Option<FocusRing>) -> Self {
+        self.ring = ring;
+        self
+    }
+
+    /// The button's own focus, kept by its element id; none without an id.
+    fn own_focus(&mut self, window: &mut Window, cx: &mut App) -> Option<FocusHandle> {
+        let id = self.interactivity().element_id.clone()?;
+        let state = window.use_keyed_state(id, cx, |_, cx| cx.focus_handle());
+        Some(state.read(cx).clone())
+    }
+
+    /// The button without a menu, as a stop of the Tab order when it is one. A button that its own press disabled keeps
+    /// the keyboard until Tab moves it on.
+    fn plain(mut self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+        let focus = (self.keyboard == Keyboard::TabStop)
+            .then(|| self.own_focus(window, cx))
+            .flatten()
+            .filter(|focus| !self.disabled || focus.is_focused(window));
+        let (enabled, ring) = (!self.disabled, self.ring.take());
+        let button = self.element(true);
+        match focus {
+            Some(focus) => {
+                ringed(button, ring.filter(|_| focus.is_focused(window)), window).track_focus(&focus.tab_stop(enabled))
+            }
+            None => button,
+        }
     }
 
     /// What hears the menu ([`Self::menu`]) open (`true`) and close.
@@ -273,6 +309,7 @@ impl Button {
             toggled,
             open,
             keyboard,
+            ring: _,
             on_click,
             menu: _,
         } = self;
@@ -317,6 +354,16 @@ impl Button {
             })
         })
     }
+}
+
+/// `button` with `ring` around it, along its own border and corners.
+fn ringed(mut button: Stateful<Div>, ring: Option<FocusRing>, window: &Window) -> Stateful<Div> {
+    let Some(ring) = ring else { return button };
+    let rem = window.rem_size();
+    let style = button.style();
+    let length = |length: Option<gpui_kit::AbsoluteLength>| length.map_or(px(0.), |length| length.to_pixels(rem));
+    let (radius, border) = (length(style.corner_radii.top_left), length(style.border_widths.top));
+    button.child(ring.around(radius, border))
 }
 
 /// The accessibility actions that press a menu's trigger as Enter does: AT-SPI's click and UIA's invoke (both Click),
@@ -428,9 +475,17 @@ struct Trigger {
 }
 
 impl RenderOnce for Trigger {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let Self { button, focus, returns } = self;
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self {
+            mut button,
+            focus,
+            returns,
+        } = self;
         let (hover, open) = (button.hover, button.open);
+        let ring = button
+            .ring
+            .take()
+            .filter(|_| focus.as_ref().is_some_and(|focus| focus.is_focused(window)));
         // its popover stays: an open menu holds the keyboard, and only its close gives it back
         if button.disabled && !open {
             return button.element(true);
@@ -440,7 +495,7 @@ impl RenderOnce for Trigger {
         // assistive technology's press opens the menu as Enter does on the focused trigger
         let press = focus.clone();
         let pointer = focus.clone().filter(|_| returns);
-        menu_button(button.element(false), open, press, returns)
+        menu_button(ringed(button.element(false), ring, window), open, press, returns)
             // as the event bubbles: a context menu gave the keyboard back while it captured the press, and this runs
             // before the press's own focus move
             .when_some(pointer, |button, trigger| {
@@ -511,7 +566,7 @@ impl KeptPopup {
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Some(menu) = self.menu.take() else {
-            return self.element(true).into_any_element();
+            return self.plain(window, cx).into_any_element();
         };
         let kept = self
             .interactivity()
@@ -521,14 +576,7 @@ impl RenderOnce for Button {
         let build: Rc<MenuBuilder> = Rc::new(menu.build);
         let (record, first) = (kept.clone(), Rc::clone(&build));
         let in_tab_order = self.keyboard == Keyboard::TabStop;
-        let id = self.interactivity().element_id.clone();
-        let focus = id.clone().map(|id| {
-            window
-                .use_keyed_state(id, cx, |_, cx| cx.focus_handle())
-                .read(cx)
-                .clone()
-                .tab_stop(in_tab_order)
-        });
+        let focus = self.own_focus(window, cx).map(|focus| focus.tab_stop(in_tab_order));
         let trigger = Trigger {
             button: self,
             focus: focus.clone(),

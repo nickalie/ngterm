@@ -36,9 +36,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, DismissEvent, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyUpEvent, ModifiersChangedEvent, MouseButton, ParentElement as _, Render,
-    Styled as _, Subscription, Window, div, px, size,
+    AnyElement, AnyView, App, AppContext as _, Context, DismissEvent, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyUpEvent, ModifiersChangedEvent, MouseButton, ParentElement as _, Render, Styled as _, Subscription,
+    Window, div, px, size,
 };
 use ngterm_core::model::{AppStore, Session, WindowLibrary};
 use ngterm_core::title_throttle::{TITLE_WRITE_INTERVAL, TitleStep, TitleThrottle};
@@ -48,7 +48,7 @@ use uuid::Uuid;
 
 use crate::ask_dialog::{AskDialog, AskOpening, AskOwner};
 use crate::deck::{AnchorTarget, Deck};
-use crate::keymap_dispatch::KeyOrigin;
+use crate::keymap_dispatch::{KeyOrigin, Taken};
 use crate::modal::Metrics;
 use crate::palette::{Palette, PaletteView};
 use crate::picker::Picker;
@@ -624,10 +624,13 @@ impl WindowView {
             });
             // whatever held the keyboard over the popup and left the window with nothing focused (a GUI ask, a
             // picker or the palette that closed, a control of a page no longer drawn, a menu that closed) hands it
-            // back to the front holder, at worst the popup: never the terminal under it, never nothing
+            // back to the front holder, in the popup to the control that had it or one near it
+            // ([`SettingsView::focus_target`]): never the terminal under it, never nothing
             let lost = cx.on_focus_lost(window, |this, window, cx| {
                 if this.settings.is_some() {
                     this.focus_terminal(window, cx);
+                    // this runs inside a draw, which takes no refresh: the next one shows who has the keyboard
+                    cx.defer_in(window, |_, window, _| window.refresh());
                 }
             });
             self.set_layer(Layer::Settings, Some(view.clone().into()), cx);
@@ -642,7 +645,7 @@ impl WindowView {
     /// Gives the keyboard to the Settings popup when it is up.
     pub fn focus_settings(&self, window: &mut Window, cx: &mut App) {
         if let Some(view) = self.settings() {
-            let focus = view.read(cx).focus_handle(cx);
+            let focus = view.read(cx).focus_target(window);
             window.focus(&focus, cx);
         }
     }
@@ -688,21 +691,21 @@ impl WindowView {
         &self.switcher
     }
 
-    /// The window's own key handling (module docs); whether it took the press.
-    fn key_down(&mut self, stroke: &KeyStroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// The window's own key handling (module docs); how it took the press.
+    fn key_down(&mut self, stroke: &KeyStroke, window: &mut Window, cx: &mut Context<Self>) -> Option<Taken> {
         if self.settings_holds_keyboard(window, cx) {
             // the popup keeps every key, Ctrl+Tab's too
-            return false;
+            return None;
         }
         if let Some(key) = crate::session_switcher::switch_key(stroke)
             && self.switcher.update(cx, |switcher, cx| switcher.press(key, cx))
         {
-            return true;
+            return Some(Taken::Key);
         }
         if self.takes_search_chord(stroke, cx) {
             crate::keymap_dispatch::end_sequence(stroke);
             self.search_field.update(cx, |field, cx| field.focus(window, cx));
-            return true;
+            return Some(Taken::Chord);
         }
         let focused = |handle: FocusHandle, window: &Window| handle.is_focused(window);
         if let Some(picker) = self
@@ -710,11 +713,9 @@ impl WindowView {
             .clone()
             .filter(|picker| focused(picker.read(cx).focus_handle(cx), window))
         {
-            let Some(key) = crate::picker::pick_key(stroke) else {
-                return false;
-            };
+            let key = crate::picker::pick_key(stroke)?;
             picker.update(cx, |picker, cx| picker.key(key, cx));
-            return true;
+            return Some(Taken::Key);
         }
         if let Some(palette) = self
             .palette
@@ -723,36 +724,30 @@ impl WindowView {
         {
             if let Some(key) = crate::picker::pick_key(stroke) {
                 palette.update(cx, |palette, cx| palette.key(key, cx));
-                return true;
+                return Some(Taken::Key);
             }
             // a launcher's chord reaches its action from the field: the same chord closes or switches the palette
-            let Some(action) =
-                crate::keymap_dispatch::menu_action(stroke).filter(|action| crate::palette::LAUNCHERS.contains(action))
-            else {
-                return false;
-            };
+            let action = crate::keymap_dispatch::menu_action(stroke)
+                .filter(|action| crate::palette::LAUNCHERS.contains(action))?;
             palette.update(cx, |palette, cx| palette.launcher(action, cx));
-            return true;
+            return Some(Taken::Chord);
         }
         if focused(self.search_field.read(cx).focus_handle(cx), window) {
-            let Some(key) = crate::sidebar_search::field_key(stroke) else {
-                return false;
-            };
+            let key = crate::sidebar_search::field_key(stroke)?;
             self.search_field.update(cx, |field, cx| field.key(key, window, cx));
-            return true;
+            return Some(Taken::Key);
         }
         if focused(self.search.read(cx).focus_handle(cx), window) {
             // Find's own chord closes the bar from its field, as the menu item's toggle does
             let find =
                 crate::keymap_dispatch::menu_action(stroke) == Some(ngterm_core::keymap::BuiltinAction::ToggleSearch);
-            let Some(input) = crate::search::field_key(stroke).or(find.then_some(crate::search::SearchInput::Close))
-            else {
-                return false;
-            };
+            let (input, taken) = crate::search::field_key(stroke)
+                .map(|input| (input, Taken::Key))
+                .or(find.then_some((crate::search::SearchInput::Close, Taken::Chord)))?;
             self.search.update(cx, |bar, _| bar.send(input));
-            return true;
+            return Some(taken);
         }
-        false
+        None
     }
 
     /// Whether `stroke` is Search Sessions…'s chord and the field is on screen with nothing modal up: the window gives
@@ -942,7 +937,7 @@ impl WindowView {
                 let popovers = self.popovers.read(cx);
                 popovers.is_open().then(|| popovers.focus_handle().clone())
             })
-            .or_else(|| self.settings().map(|view| view.read(cx).focus_handle(cx)));
+            .or_else(|| self.settings().map(|view| view.read(cx).focus_target(window)));
         if let Some(handle) = held.or_else(|| self.deck.read(cx).focus_target(cx)) {
             window.focus(&handle, cx);
         }
@@ -1180,8 +1175,9 @@ impl Render for WindowView {
         div()
             .id("window")
             .capture_key_up(|event: &KeyUpEvent, window, cx| {
-                // a release of a press the keymap took is the keymap's: no terminal reports it
-                if crate::keymap_dispatch::key_up(event, window, cx) {
+                // a release of a press the keymap took is the keymap's, but a terminal asks its pane about each release
+                let taken = crate::keymap_dispatch::key_up(event, window, cx);
+                if taken && crate::terminal::with_keyboard(window).is_none() {
                     cx.stop_propagation();
                 }
             })
@@ -1235,12 +1231,10 @@ fn render_settings(view: &AnyView, window: &Window, cx: &Context<WindowView>) ->
         .into_any_element()
 }
 
-/// The window's own keys (module docs), which the key monitor runs first: whether the ngterm window `window` took the
+/// The window's own keys (module docs), which the key monitor runs first: how the ngterm window `window` took the
 /// press. A window that is no ngterm window (the quick terminal's panel) takes none.
-pub fn intercept_key(stroke: &KeyStroke, window: &mut Window, cx: &mut App) -> bool {
-    let Some(Some(view)) = window.root::<WindowView>() else {
-        return false;
-    };
+pub fn intercept_key(stroke: &KeyStroke, window: &mut Window, cx: &mut App) -> Option<Taken> {
+    let view = window.root::<WindowView>()??;
     view.update(cx, |view, cx| view.key_down(stroke, window, cx))
 }
 
