@@ -13,6 +13,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /** What keeps a page off what it may not reach: the core's [rules], the [policy] made of them, and its [playlists]. */
 internal class PageLimits(
@@ -36,6 +37,9 @@ internal class PageAccess(
 ) {
     // why the machine refused a file, by its address: the web view's own words for that failure say nothing
     private val refusals = ConcurrentHashMap<String, String>()
+
+    // the number of the main frame's last read: one before it can still go on, but its load was replaced
+    private val reads = AtomicInteger()
 
     @Volatile private var document = Document(0, "")
 
@@ -121,31 +125,36 @@ internal class PageAccess(
         address: String,
         main: Boolean,
     ): WebResourceResponse {
-        try {
+        val number = if (main) reads.incrementAndGet() else 0
+        val last = { number == reads.get() }
+        return try {
             val read = runBlocking { core.pageResource(page, addresses.toCore(address)) }
-            if (main) refusals -= address
-            return if (main && read.mimeType.startsWith(PDF)) pictures(address, read) else file(read)
+            if (main && last()) refusals -= address
+            if (main && read.mimeType.startsWith(PDF)) pictures(address, read, last) else file(read)
         } catch (error: PageException.Refused) {
-            return if (main) fileRefused(address, error.reason) else failed()
+            if (main) fileRefused(address, error.reason, last) else failed()
         }
     }
 
-    // the web view shows no PDF file: its pages' pictures stand for it
+    // the web view shows no PDF file: its pages' pictures stand for it. Only the [last] read may close the file before
     private fun pictures(
         address: String,
         read: PageFile,
+        last: () -> Boolean,
     ): WebResourceResponse {
         if (address == opened) isPdf = true
-        val document = pdf.open(read.bytes, addresses.origin) ?: return fileRefused(address, pdf.unreadable)
-        return file(PageFile(HTML, document.toByteArray()))
+        val document = if (last()) pdf.open(read.bytes, addresses.origin) else null
+        return document?.let { file(PageFile(HTML, it.toByteArray())) } ?: fileRefused(address, pdf.unreadable, last)
     }
 
-    // the main frame keeps the document that it shows. An answer that breaks as it is read would take it away
+    // the main frame keeps the document that it shows. An answer that breaks as it is read would take it away. Only the
+    // [last] read leaves its [reason], which the next load of the address would else take for its own
     private fun fileRefused(
         address: String,
         reason: String,
+        last: () -> Boolean,
     ): WebResourceResponse {
-        refusals[address] = reason
+        if (last()) refusals[address] = reason
         return refused()
     }
 
