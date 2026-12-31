@@ -152,3 +152,27 @@ def test_a_page_without_script_that_refreshes_itself_shows_its_file_again(ctl):
         _titled(ctl, sid, "second")
     finally:
         ctl.request("session.close", sid)
+
+
+@BLANK
+@pytest.mark.covers("session.overlay.open", "session.overlay.reload", "field:tree.session.htmlOverlays")
+def test_a_page_whose_file_is_gone_when_it_loads_itself_fails_until_the_file_is_back(ctl):
+    path = ctl.instance.root / f"gone-{uuid.uuid4()}.html"
+    path.write_text('<!doctype html><title>first</title><meta http-equiv="refresh" content="1">', encoding="utf-8")
+    sid = _session(ctl)
+
+    def failed(tree):
+        (page,) = find_session(tree, sid)["htmlOverlays"]
+        assert page["state"] == "failed" and page.get("error"), page
+        return True
+
+    try:
+        assert_ok(ctl.request("session.overlay.open", sid, html=str(path)))
+        _titled(ctl, sid, "first")
+        path.unlink()
+        ctl.wait_tree(failed, timeout=20.0)
+        path.write_text("<!doctype html><title>second</title>", encoding="utf-8")
+        assert_ok(ctl.request("session.overlay.reload", sid))
+        _titled(ctl, sid, "second")
+    finally:
+        ctl.request("session.close", sid)
