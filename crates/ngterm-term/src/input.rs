@@ -682,8 +682,9 @@ impl Pane {
         lock(&self.shared().vt).input.held(input).is_some()
     }
 
-    /// Whether a program would get input from the key of `input` now ([`Pane::key`]); sends nothing. A modifier alone
-    /// and a key with no encoding have none.
+    /// Whether a program would get input from the key of `input` now ([`Pane::key`]). Sends nothing, and leaves the
+    /// record of the pressed keys as it is. The keyboard modes of the terminal decide: a modifier alone has input only
+    /// under the Kitty protocol's report of all keys, or as a key record.
     #[must_use]
     pub fn encodes_key(&self, input: &KeyInput<'_>) -> bool {
         let mut vt = lock(&self.shared().vt);
