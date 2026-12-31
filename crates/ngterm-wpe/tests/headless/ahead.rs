@@ -1,5 +1,6 @@
-//! A page that asks for addresses ahead of a navigation reaches no other port of its host. `WebKit` prefetches only from
-//! the page's own origin, over https, and checks each redirect again, so the app adds no rule of its own on Linux.
+//! A page over plain HTTP that asks for addresses ahead of a navigation loads none of them, so none reaches another port
+//! of its host, and the app adds no rule of its own on Linux. `WebKit` prefetches only over HTTPS: its checks of the
+//! origin and of each redirect, which hold an HTTPS page, do not run here.
 
 use ngterm_wpe::{Load, Settings};
 
