@@ -1359,8 +1359,8 @@ to F12, the arrows also in the application cursor key mode.
 - The release of a key goes as a record only after its last press went as a record. A key that a binding took sends
   nothing, so it keeps the selection and the scroll position.
 - The pane has the one record of the keys that its program saw go down, for each keyboard mode (`Pane::holds_key`). A
-  key in it goes up for the program one time, also in read-only mode and when a binding or a held question takes the
-  key. Any other release does not go to the program.
+  key in it goes up for the program one time, also in read-only mode and when the app's keymap, a binding or a held
+  question takes the key. Any other release does not go to the program.
 - A half-typed sequence keeps its keys and their releases. When it breaks, an autorepeat or a release goes only if the
   program holds the key at that time.
 - A key goes up without its real release (`Pane::release_held`) when the pane loses the keyboard, and before a new press
