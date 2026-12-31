@@ -2236,6 +2236,42 @@ mod tests {
         assert_eq!(web.replies.borrow().last().unwrap().1, Err("page closed".to_owned()));
     }
 
+    #[test]
+    fn a_page_that_got_its_mail_does_not_get_it_again() {
+        let (page, web, mut model) = model_page(&url_overlay());
+        model.state.attach(model.poster());
+        let store = model.state.core.library_mut().store_mut(model.window).unwrap();
+        let session = store.session_mut(model.session).unwrap();
+        let identity = session.pane_identity;
+        session
+            .surface
+            .replace(Box::new(ngterm_host::fakes::FakeSurface::new(identity.to_string())));
+        let mailbox = format!("{}:{identity}", model.session).to_uppercase();
+        let send = serde_json::json!({"cmd": "msg.send", "args": {"body": "mail", "recipients": [mailbox]}});
+        let accepted = model.state.core.dispatch(&serde_json::from_value(send).unwrap());
+        assert!(accepted.ok, "{accepted:?}");
+        let read = serde_json::json!({"cmd": "msg.read", "args": {"identity": mailbox, "ack": true}}).to_string();
+        let mut bodies = |token| {
+            page.bridge_message(&ScriptMessage {
+                token: ReplyToken::from_raw(token),
+                view: page.view_id().unwrap(),
+                handler: HANDLER_NAME.to_owned(),
+                body: Some(read.clone()),
+            });
+            model.drain();
+            let (answered, reply) = web.replies.borrow().last().unwrap().clone();
+            assert_eq!(answered, ReplyToken::from_raw(token));
+            let answer: serde_json::Value = serde_json::from_str(&reply.unwrap()).unwrap();
+            let messages = answer["messages"].as_array().unwrap();
+            messages
+                .iter()
+                .map(|message| message["body"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(bodies(51), ["mail"]);
+        assert!(bodies(52).is_empty());
+    }
+
     fn escape_report(page: &Page) -> ScriptMessage {
         ScriptMessage {
             token: ReplyToken::from_raw(41),
