@@ -52,7 +52,7 @@ internal class PageAccess(
     }
 
     /** Why the machine refused the file at [address], in its words; `null` when that is not why it failed. */
-    fun refusal(address: String): String? = refusals.remove(address)
+    fun refusal(address: String): String? = refusals.remove(address.substringBefore('#'))
 
     /** What the core says of a navigation to [address], which the user [clicked] for or not. */
     fun decide(
@@ -115,10 +115,10 @@ internal class PageAccess(
     ): WebResourceResponse {
         try {
             val read = runBlocking { core.pageResource(page, addresses.toCore(address)) }
+            if (main) refusals -= address
             return if (main && read.mimeType.startsWith(PDF)) pictures(address, read) else file(read)
         } catch (error: PageException.Refused) {
-            if (main) refusals[address] = error.reason
-            return failed()
+            return if (main) unshown(address, error.reason) else failed()
         }
     }
 
@@ -127,9 +127,18 @@ internal class PageAccess(
         address: String,
         read: PageFile,
     ): WebResourceResponse {
-        val document = pdf.open(read.bytes, addresses.origin)
-        if (document == null) refusals[address] = pdf.unreadable
-        return document?.let { file(PageFile(HTML, it.toByteArray())) } ?: failed()
+        val document = pdf.open(read.bytes, addresses.origin) ?: return unshown(address, pdf.unreadable)
+        return file(PageFile(HTML, document.toByteArray()))
+    }
+
+    // the main frame gets an empty document in the place of a file that failed for [reason]. An answer that breaks as
+    // it is read breaks too late: the web view has the document by then, and loads an error page as one more after it
+    private fun unshown(
+        address: String,
+        reason: String,
+    ): WebResourceResponse {
+        refusals[address] = reason
+        return answered(NOT_FOUND, "Not Found", "text/html", "<!doctype html>")
     }
 
     private fun file(file: PageFile): WebResourceResponse {
@@ -150,6 +159,7 @@ internal class PageAccess(
         const val OK = 200
         const val NO_CONTENT = 204
         const val FORBIDDEN = 403
+        const val NOT_FOUND = 404
         val CHARSET = Regex("""charset="?([\w-]+)""", RegexOption.IGNORE_CASE)
 
         // a frame's document is what a browser asks for with this type first

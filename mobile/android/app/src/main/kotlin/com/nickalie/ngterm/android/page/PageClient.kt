@@ -54,7 +54,10 @@ internal class PageClient(
         view: WebView,
         url: String,
         favicon: Bitmap?,
-    ) = loads.arrived(url)
+    ) {
+        loads.arrived(url)
+        access.refusal(url)?.let(loads::failed)
+    }
 
     override fun doUpdateVisitedHistory(
         view: WebView,
@@ -79,7 +82,7 @@ internal class PageClient(
         error: WebResourceError,
     ) {
         if (!request.isForMainFrame) return
-        loads.failed(access.refusal(request.url.toString()) ?: words.failure(error.errorCode))
+        loads.failed(words.failure(error.errorCode))
     }
 
     override fun onReceivedSslError(
