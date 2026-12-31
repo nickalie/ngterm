@@ -17,7 +17,7 @@ use ngterm_core::command_restore::PaneInput;
 use ngterm_core::ghostty_config::binds::{Mods, PhysicalKey};
 use ngterm_core::ghostty_config::{GhosttyConfig, Loader};
 use ngterm_core::shell_profiles::ShellProfile;
-use ngterm_term::{ExitStatus, Host, KeyInput, Launch, Pane, PaneConfig, PaneEvent, TextRegion};
+use ngterm_term::{ExitStatus, Host, KeyInput, Launch, Pane, PaneConfig, PaneError, PaneEvent, TextRegion};
 use support::{DEADLINE, SIZE, TestResult, wait_events, wait_file, wait_text};
 
 /// The names of the inherited `NGTERM_*`/`AGTERM_*` variables, which no test pane may see.
@@ -210,6 +210,26 @@ fn a_plain_pane_runs_its_command_in_its_directory_with_its_environment() -> Test
         "{text}"
     );
     assert!(!pane.frame().frame.cursor.visible);
+    Ok(())
+}
+
+/// Ghostty's `Exec.queueWrite` drops what comes after the program's end.
+#[test]
+fn a_job_that_an_ended_program_left_gets_no_input_of_its_pane() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut waited = launch(Some(
+        "exec 3<&0; (trap '' HUP; while [ ! -e release-job ]; do sleep 0.02; done) <&3 & sleep 0.3",
+    ));
+    waited.working_directory = Some(dir.path().to_path_buf());
+    waited.wait_after_command = true;
+    let pane = Pane::launch(&waited, &host("/bin/sh", None), &PaneConfig::new(SIZE))?;
+    assert!(exit_of(&pane).held);
+    let key = KeyInput::press(PhysicalKey::new("key_b").ok_or("no key")?, Mods::CTRL, "");
+    assert!(pane.encodes_key(&key));
+    assert_eq!(pane.key(&key), Err(PaneError::Closed));
+    assert!(!pane.holds_key(&key), "no program saw it go down");
+    assert_eq!(pane.send(b"one"), Err(PaneError::Closed));
+    std::fs::write(dir.path().join("release-job"), "")?;
     Ok(())
 }
 
