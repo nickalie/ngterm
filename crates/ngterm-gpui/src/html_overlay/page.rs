@@ -770,10 +770,15 @@ impl Page {
         }
     }
 
+    /// An address in the web view as the app spells it.
+    fn app_uri(&self, uri: &str) -> String {
+        policy::app_uri(uri, &self.state.borrow().overlay)
+    }
+
     /// The engine's address as the app spells it.
     fn web_url(&self) -> Option<Url> {
         let uri = self.state.borrow().engine.uri.clone()?;
-        Url::parse(&policy::app_uri(&uri)).ok()
+        Url::parse(&self.app_uri(&uri)).ok()
     }
 
     /// The engine reported what the page shows: a new address is a URL change (upstream's `urlChanged`), anything
@@ -1127,7 +1132,8 @@ impl Page {
                 };
                 let proceeds = policy::navigation_proceeds(uri, *new_window, || self.allows(uri, target, clicked, cx));
                 if !proceeds && !*new_window && !clicked {
-                    self.state.borrow_mut().load.refused(&policy::app_uri(uri));
+                    let refused = self.app_uri(uri);
+                    self.state.borrow_mut().load.refused(&refused);
                 }
                 proceeds
             }
@@ -1147,7 +1153,7 @@ impl Page {
             self.state.borrow_mut().load.responded();
         }
         // a page's text is its main frame's alone
-        if !mime_supported || !main && policy::text_document(uri).is_some() {
+        if !mime_supported || !main && policy::text_document(uri, self.id).is_some() {
             return false;
         }
         if !main && policy::is_pdf_viewer_frame(uri, &self.state.borrow().overlay) {
@@ -1162,7 +1168,8 @@ impl Page {
             return true;
         }
         if main && self.active() {
-            let outcome = self.state.borrow_mut().load.blocked(&policy::app_uri(uri));
+            let blocked = self.app_uri(uri);
+            let outcome = self.state.borrow_mut().load.blocked(&blocked);
             self.report_outcome(outcome);
         }
         false
@@ -1170,7 +1177,7 @@ impl Page {
 
     /// Whether the shared policy allows `uri`; a hand-off it offers is asked about.
     fn allows(&self, uri: &str, target: DecisionTarget, clicked: bool, cx: &mut App) -> bool {
-        let Ok(url) = Url::parse(&policy::app_uri(uri)) else {
+        let Ok(url) = Url::parse(&self.app_uri(uri)) else {
             return false;
         };
         let decision = {
@@ -1933,6 +1940,53 @@ mod tests {
                     assert_eq!(cx.update(|cx| answers(kind, cx)), allowed && main_frame, "{place}");
                 }
             }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_move_to_a_text_address_that_is_not_the_page_s_own_leaves_the_page_loaded(cx: &mut TestAppContext) {
+        let file = |grant_root: Option<&str>| HtmlSource::File {
+            path: "/site/page.html".to_owned(),
+            grant_root: grant_root.map(str::to_owned),
+        };
+        let other = policy::text_uri(uuid::Uuid::new_v4());
+        for (source, own) in [
+            (overlay(file(None)), false),
+            (overlay(file(Some("/site"))), false),
+            (overlay(file(Some("/site"))), true),
+            (url_overlay(), false),
+            (url_overlay(), true),
+        ] {
+            let (page, web, mut model) = model_page(&source);
+            cx.update(|cx| {
+                progress(&page, ngterm_wpe_client::LoadEvent::Started, cx);
+                progress(&page, ngterm_wpe_client::LoadEvent::Committed, cx);
+                progress(&page, ngterm_wpe_client::LoadEvent::Finished, cx);
+            });
+            let uri = if own {
+                policy::text_uri(page.id())
+            } else {
+                other.clone()
+            };
+            for navigation in [
+                NavigationType::Other,
+                NavigationType::LinkClicked,
+                NavigationType::FormSubmitted,
+            ] {
+                let token = PolicyToken::from_raw(1);
+                let view = page.view_id().unwrap();
+                let kind = PolicyKind::Navigation {
+                    uri: uri.clone(),
+                    navigation,
+                    new_window: false,
+                };
+                cx.update(|cx| page.event(&Event::Policy(PolicyRequest { token, view, kind }), cx));
+                let (_, allowed) = web.policies.borrow_mut().pop().unwrap();
+                assert!(!allowed, "{navigation:?} {:?} own {own}", source.source);
+            }
+            model.drain();
+            assert_eq!(model.overlay().load_state, HtmlLoadState::Loaded);
+            cx.update(|cx| page.close(cx));
         }
     }
 

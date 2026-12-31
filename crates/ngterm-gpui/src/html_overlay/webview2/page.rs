@@ -266,6 +266,19 @@ impl PageState {
         self.life != Life::Released
     }
 
+    /// Whether `uri` is the address of this page's own text. Any other text address is another page's or a site's.
+    fn own_text(&self, uri: &str) -> bool {
+        self.overlay.text_loaded() && scheme::text_page(uri) == Some(self.overlay.id)
+    }
+
+    /// The address of a refused navigation as the app spells it: only the page's own text reads as `about:blank`.
+    fn refused_uri(&self, uri: &str) -> String {
+        if scheme::is_text_address(uri) && !self.own_text(uri) {
+            return uri.to_owned();
+        }
+        scheme::app_uri(uri)
+    }
+
     /// The file on the machine that opened this page that `url` names, when this is a Markdown link page shown for
     /// that machine.
     fn replica_link(&self, url: &Url) -> Option<String> {
@@ -805,15 +818,14 @@ impl Page {
     /// the page it names) or does not parse. A link page's link that its source cannot read is not part of it:
     /// [`Self::allows`] checks that.
     fn decision(&self, navigation: &Navigation, target: HtmlNavigationTarget) -> Option<(HtmlNavigationDecision, Url)> {
-        // a page's text is its main frame's alone
-        let text = scheme::is_text_address(&navigation.uri);
-        let own = target != HtmlNavigationTarget::Subframe && scheme::text_page(&navigation.uri) == Some(self.id);
-        if navigation.uri.starts_with("file:") || text && !own {
+        if navigation.uri.starts_with("file:") {
             return None;
         }
         let url = app_url(&navigation.uri)?;
         let state = self.state.try_borrow().ok()?;
-        if !state.active() || text && !state.overlay.text_loaded() {
+        // a page's text is its main frame's alone
+        let own = target != HtmlNavigationTarget::Subframe && state.own_text(&navigation.uri);
+        if !state.active() || scheme::is_text_address(&navigation.uri) && !own {
             return None;
         }
         let user = self.clicked(navigation, &state.overlay);
@@ -1100,7 +1112,8 @@ impl Page {
             if (!self.clicked(navigation, &state.overlay) || navigation.redirect)
                 && state.overlay.markdown_links.is_none()
             {
-                state.load.refused(&scheme::app_uri(&navigation.uri));
+                let refused = state.refused_uri(&navigation.uri);
+                state.load.refused(&refused);
             }
             let reason = Self::refusal(&mut state, navigation);
             state.load.handle(&LoadEvent::Interrupted(reason))

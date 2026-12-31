@@ -248,6 +248,32 @@ fn a_file_page_named_by_a_relative_path_fails() {
     );
 }
 
+#[gpui_kit::test]
+fn a_move_to_the_text_of_another_page_is_refused_under_its_own_address(cx: &mut TestAppContext) {
+    let other = scheme::text_address(uuid::Uuid::new_v4());
+    let (file, _file) = file_overlay("<p>text page</p>");
+    for source in [file, url_overlay()] {
+        let moves = |driven: &Driven, uri: &str, id| {
+            let navigation = navigation(uri, true, false, false, id);
+            let allowed = driven.page.allows(&navigation);
+            (Report::Navigation { navigation, allowed }, allowed)
+        };
+        let mut loading = realized(&source);
+        let (report, allowed) = moves(&loading, &other, 4);
+        loading.report(report, cx);
+        let blocked = (HtmlLoadState::Failed, Some(format!("navigation blocked: {other}")));
+        assert_eq!((allowed, loading.load()), (false, blocked));
+
+        let mut shown = realized(&source);
+        start_navigations(&mut shown, &[5], cx);
+        shown.report(Report::Committed, cx);
+        completes(&shown, 5, 200, cx);
+        let (report, allowed) = moves(&shown, &other, 6);
+        shown.report(report, cx);
+        assert_eq!((allowed, shown.load()), (false, (HtmlLoadState::Loaded, None)));
+    }
+}
+
 #[test]
 fn a_file_page_without_a_grant_loads_only_its_text_address() {
     let (source, _file) = file_overlay("<p>text page</p>");

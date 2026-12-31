@@ -1270,9 +1270,10 @@ fn serve_replica(request: &SchemeRequest) {
 /// a text address.
 fn serve_text(request: &SchemeRequest) {
     let token = request.token;
-    let page = request.view.and_then(page_of_view).filter(|page| {
-        policy::text_document(&request.uri).is_some_and(|url| url.host_str() == Some(page.id().to_string().as_str()))
-    });
+    let page = request
+        .view
+        .and_then(page_of_view)
+        .filter(|page| policy::text_document(&request.uri, page.id()).is_some());
     let (Some(page), Some(answers), Some(reads)) = (
         page,
         with(|registry| registry.linked_reads.clone()),
