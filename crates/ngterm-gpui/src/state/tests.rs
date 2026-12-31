@@ -2478,21 +2478,32 @@ fn open_served_page(
     (page, token)
 }
 
-#[test]
-fn a_page_channel_runs_bridge_requests_and_returns_their_wire_reply() {
-    use std::io::{BufRead as _, Write as _};
-    let (mut state, session, presenter, dir) = presented_state();
-    let (main_loop, _held) = record(&mut state);
-    let (_, token) = open_served_page(&mut state, session, &presenter, dir.path());
+/// Opens a page on `session` and its channel: the end that the presenter's helper holds, and the thread of the other end.
+fn open_page_channel(
+    state: &mut AppState,
+    session: Uuid,
+    presenter: &Presenter,
+    dir: &std::path::Path,
+) -> (ngterm_server::Connection, std::thread::JoinHandle<()>) {
+    let (_, token) = open_served_page(state, session, presenter, dir);
     let mut reply = state.handle_request(&Request {
         target: Some(token),
         ..Request::new(Command::Session(SessionCmd::OverlayPageServe))
     });
     assert!(reply.response.ok, "{:?}", reply.response);
-    let (server, mut peer) = ngterm_server::endpoint::pair().unwrap();
+    let (server, peer) = ngterm_server::endpoint::pair().unwrap();
     peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let owner = reply.stream.take().unwrap();
     let worker = std::thread::spawn(move || owner.adopt(server, Vec::new()));
+    (peer, worker)
+}
+
+#[test]
+fn a_page_channel_runs_bridge_requests_and_returns_their_wire_reply() {
+    use std::io::{BufRead as _, Write as _};
+    let (mut state, session, presenter, dir) = presented_state();
+    let (main_loop, _held) = record(&mut state);
+    let (mut peer, worker) = open_page_channel(&mut state, session, &presenter, dir.path());
     let frame = serde_json::json!({"kind":"bridge", "id":1, "request":r#"{"cmd":"session.rename","args":{"name":"from page"}}"#});
     writeln!(peer, "{frame}").unwrap();
     run_until(&mut state, &main_loop, |state| {
@@ -3987,9 +3998,12 @@ struct Mailbox {
     main_loop: Arc<RecordingLoop<AppState>>,
     held: Arc<dyn MainLoop<AppState>>,
     host: Arc<ngterm_host::fakes::FakeSessionHost>,
+    send: Request,
     take: Request,
     look: Request,
-    _dir: tempfile::TempDir,
+    session: Uuid,
+    presenter: Presenter,
+    dir: tempfile::TempDir,
 }
 
 impl Mailbox {
@@ -4000,7 +4014,7 @@ impl Mailbox {
             ..Request::new(Command::Msg(cmd))
         };
         let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
-        let (mut state, session, _presenter, dir) = presented_state_on(Arc::clone(&host));
+        let (mut state, session, presenter, dir) = presented_state_on(Arc::clone(&host));
         let store = state.core.library_mut().store_for_session_mut(session).unwrap();
         let pane = store.session(session).unwrap().pane_identity;
         let address = format!("{session}:{pane}").to_uppercase();
@@ -4021,9 +4035,34 @@ impl Mailbox {
             main_loop,
             held,
             host,
+            send,
             take: request(MsgCmd::Read, serde_json::json!({"identity": address, "ack": true})),
             look: request(MsgCmd::Read, serde_json::json!({"identity": address})),
-            _dir: dir,
+            session,
+            presenter,
+            dir,
+        }
+    }
+
+    /// The channel of a page whose script asked to take the mail, as the presenter's helper holds it.
+    fn take_from_page(&mut self) -> (ngterm_server::Connection, std::thread::JoinHandle<()>) {
+        use std::io::Write as _;
+        let (state, dir) = (&mut self.state, self.dir.path());
+        let (mut peer, worker) = open_page_channel(state, self.session, &self.presenter, dir);
+        self.main_loop.take();
+        let request = serde_json::to_string(&self.take).unwrap();
+        let frame = serde_json::json!({"kind": "bridge", "id": 1, "request": request});
+        writeln!(peer, "{frame}").unwrap();
+        self.drain_some();
+        (peer, worker)
+    }
+
+    /// Runs what waits on the main loop, after something came.
+    fn drain_some(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.drain() == 0 {
+            assert!(Instant::now() < deadline, "the request did not come");
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -4090,11 +4129,7 @@ fn a_read_whose_client_left_while_it_waited_leaves_the_mail_to_the_next_one() {
     let mut line = serde_json::to_vec(&mailbox.take).unwrap();
     line.push(b'\n');
     client.write_all(&line).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while mailbox.drain() == 0 {
-        assert!(Instant::now() < deadline, "the request did not come");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    mailbox.drain_some();
     assert!(
         !mailbox.main_loop.posted.lock().unwrap().is_empty(),
         "the read waits for a listing"
@@ -4105,6 +4140,49 @@ fn a_read_whose_client_left_while_it_waited_leaves_the_mail_to_the_next_one() {
     drop(stalled);
     let take = mailbox.take.clone();
     assert_eq!(Mailbox::bodies(&mailbox.answer(&take)), ["mail"]);
+}
+
+#[test]
+fn a_page_that_closed_while_its_read_waited_leaves_the_mail_to_the_next_one() {
+    for on_another_machine in [true, false] {
+        let mut mailbox = Mailbox::new(false);
+        let host = Arc::clone(&mailbox.host);
+        let stalled = host.hold_lists();
+        let take = mailbox.take.clone();
+        if on_another_machine {
+            let (peer, worker) = mailbox.take_from_page();
+            drop(peer);
+            worker.join().unwrap();
+        } else {
+            // no page here has this request
+            mailbox.state.handle_page_request(&take, u64::MAX);
+        }
+        assert!(mailbox.drain() > 0, "the read waits for a listing");
+        drop(stalled);
+        assert_eq!(
+            Mailbox::bodies(&mailbox.answer(&take)),
+            ["mail"],
+            "on another machine: {on_another_machine}"
+        );
+    }
+}
+
+#[test]
+fn mail_goes_back_when_its_answer_is_too_large_for_the_channel_of_the_page() {
+    use std::io::BufRead as _;
+    let mut mailbox = Mailbox::new(true);
+    mailbox.send.args.as_mut().unwrap().body = Some("x".repeat(64 * 1024));
+    let (send, look) = (mailbox.send.clone(), mailbox.look.clone());
+    for _ in 0..4 {
+        assert!(mailbox.answer(&send).response.ok);
+    }
+    let (peer, worker) = mailbox.take_from_page();
+    let mut line = String::new();
+    std::io::BufReader::new(peer).read_line(&mut line).unwrap();
+    assert!(line.contains("answer too large for the channel"), "{line}");
+    worker.join().unwrap();
+    mailbox.drain();
+    assert_eq!(Mailbox::bodies(&mailbox.answer(&look)).len(), 5);
 }
 
 #[test]

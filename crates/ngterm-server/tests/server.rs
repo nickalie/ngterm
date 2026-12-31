@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use ngterm_core::paths::ownership_lock_path;
 use ngterm_core::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
-use ngterm_core::{Core, CoreConfig, CoreState, Dispatched, Resume, decode_request};
+use ngterm_core::{Core, CoreConfig, CoreState, Dispatched, Resume, Undelivered, decode_request};
 use ngterm_host::MainLoop;
 use ngterm_host::fakes::FakeMainLoop;
 use ngterm_proto::{AppIdentity, MAX_REQUEST_LINE_BYTES, Request, Response, VersionResult};
@@ -867,11 +867,11 @@ fn undelivered(response: Response, client_reads: bool) -> TestResult<Result<(), 
     let (ran, runs) = mpsc::channel();
     let fixture = start(Some(ran), move |ran: &mut Option<mpsc::Sender<()>>, _: Request| {
         let ran = ran.take();
-        Reply::from(response.clone()).on_undelivered(move || {
+        Reply::from(response.clone()).on_undelivered(Undelivered::new(move || {
             if let Some(ran) = ran {
                 let _ = ran.send(());
             }
-        })
+        }))
     })?;
     let mut client = connect(&fixture.socket)?;
     client.write_all(VERSION)?;

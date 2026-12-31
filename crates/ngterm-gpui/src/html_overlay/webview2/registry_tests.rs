@@ -1212,9 +1212,11 @@ fn a_parked_request_is_answered_once_with_its_id() {
     let first = park(page.id(), 11);
     let second = park(page.id(), 12);
     assert_ne!(first, second);
+    assert!(page_waits(first));
     answer(second, &Response::with_result(serde_json::json!({"value": 3})));
     reject(first, "refused");
     reject(first, "again");
+    assert!(!page_waits(first), "it is answered");
     let calls = probe.take();
     assert_eq!(calls.len(), 2, "{calls:?}");
     let replies: Vec<serde_json::Value> = calls
@@ -1229,6 +1231,7 @@ fn a_parked_request_is_answered_once_with_its_id() {
     assert_eq!(replies[1]["id"], 11);
     assert_eq!(replies[1]["error"], "refused");
     let left = park(Uuid::new_v4(), 13);
+    assert!(!page_waits(left));
     reject(left, "its page is gone");
     assert!(probe.take().is_empty());
 }

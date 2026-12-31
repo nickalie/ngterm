@@ -694,6 +694,44 @@ fn a_command_past_its_limit_starts_no_listing() {
     stall.answer(Ok(Vec::new()));
 }
 
+/// The answer to a refused read holds no mail, so the mail of an earlier read is not put back for it.
+#[test]
+fn a_step_that_refuses_a_read_has_no_mail_to_put_back() {
+    let mut live = live();
+    let split = unshown_split(&mut live);
+    let (session, pane) = open_live_session(&mut live);
+    let shown = format!("{}:{}", wire(session), wire(pane));
+    let take = |core: &mut Core| {
+        let send = request(Command::Msg(MsgCmd::Send), None, |a| {
+            (a.body, a.recipients) = (Some("hello".to_owned()), Some(vec![shown.clone()]));
+        });
+        assert!(core.dispatch(&send).ok);
+        let read = core.dispatch(&read_of(&shown));
+        assert_eq!(bodies(&read), ["hello"]);
+    };
+
+    take(live.core());
+    let mut refused = read_of(&shown);
+    refused.args.as_mut().unwrap().op_id = Some("op".to_owned());
+    assert!(!live.core().dispatch(&refused).ok);
+    assert!(live.core().take_taken_mail().is_none(), "a refusal at once");
+
+    let stall = stall(&mut live);
+    let mailbox = format!("{}:{}", wire(live.session), wire(split));
+    let mut waits = live.core().begin(&read_of(&mailbox));
+    stall.answer(Ok(Vec::new()));
+    landed(live.core(), 1);
+    take(live.core());
+    while let Dispatched::Pending { resume, .. } = waits {
+        waits = live.core().resume(Command::Msg(MsgCmd::Read), resume).0;
+    }
+    assert!(
+        matches!(waits, Dispatched::Done(Response { ok: false, .. })),
+        "{waits:?}"
+    );
+    assert!(live.core().take_taken_mail().is_none(), "a refusal after a wait");
+}
+
 /// A hook that reads mail stops after 5 s. Mail that a later answer removed would be lost.
 #[test]
 fn a_read_of_mail_that_waits_too_long_fails_and_leaves_the_mail() {

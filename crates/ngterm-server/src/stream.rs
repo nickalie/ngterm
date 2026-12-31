@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak, mp
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use ngterm_core::ControlError;
+use ngterm_core::{ControlError, Undelivered};
 use ngterm_proto::Response;
 
 use crate::endpoint::{self, Connection};
@@ -36,24 +36,7 @@ pub struct Reply {
     pub response: Response,
     pub stream: Option<Box<dyn StreamOwner>>,
     deferred: Option<(mpsc::Receiver<Reply>, Client)>,
-    pub(crate) undelivered: Option<Undelivered>,
-}
-
-/// Runs its step when it is dropped, unless the reply was written ([`Undelivered::written`]).
-pub(crate) struct Undelivered(Option<Box<dyn FnOnce() + Send>>);
-
-impl Undelivered {
-    pub(crate) fn written(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for Undelivered {
-    fn drop(&mut self) {
-        if let Some(step) = self.0.take() {
-            step();
-        }
-    }
+    pub(crate) undelivered: Undelivered,
 }
 
 /// The connection that a reply answers, for the main loop's question if it is still there. Its own thread holds the
@@ -112,10 +95,11 @@ impl Reply {
         }
     }
 
-    /// Runs `step` on some thread if this reply is not written in full: its client closed the connection or took too long.
+    /// Runs `undelivered` on some thread if this reply is not written in full: its client closed the connection or took too
+    /// long.
     #[must_use]
-    pub fn on_undelivered(mut self, step: impl FnOnce() + Send + 'static) -> Self {
-        self.undelivered = Some(Undelivered(Some(Box::new(step))));
+    pub fn on_undelivered(mut self, undelivered: Undelivered) -> Self {
+        self.undelivered = undelivered;
         self
     }
 
@@ -145,7 +129,7 @@ impl From<Response> for Reply {
             response,
             stream: None,
             deferred: None,
-            undelivered: None,
+            undelivered: Undelivered::default(),
         }
     }
 }
@@ -160,7 +144,7 @@ impl fmt::Debug for Reply {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Reply")
             .field("response", &self.response)
-            .field("undelivered", &self.undelivered.is_some())
+            .field("undelivered", &self.undelivered)
             .field("streams", &self.stream.is_some())
             .field("deferred", &self.deferred.is_some())
             .finish()
@@ -265,7 +249,7 @@ struct Shared {
 
 #[derive(Debug, Default)]
 struct State {
-    queue: VecDeque<Vec<u8>>,
+    queue: VecDeque<(Vec<u8>, Undelivered)>,
     closing: bool,
     /// The queue ends with the stream's last line ([`LineStream::send_final`]): once it is written, the stream closes.
     finishing: bool,
@@ -304,7 +288,7 @@ impl LineStream {
             return false;
         }
         line.push(b'\n');
-        state.queue.push_back(line);
+        state.queue.push_back((line, Undelivered::default()));
         self.shared.wake.notify_all();
         true
     }
@@ -319,7 +303,7 @@ impl LineStream {
             return false;
         }
         line.push(b'\n');
-        state.queue.push_back(line);
+        state.queue.push_back((line, Undelivered::default()));
         state.finishing = true;
         self.shared.wake.notify_all();
         true
@@ -328,8 +312,9 @@ impl LineStream {
     /// Queues one line, without its newline, waiting while the queue is full (upstream's `sendWaiting`). False once the
     /// stream is closing. It blocks its thread, so only a producer off the main loop uses it, one that must not outrun
     /// the peer (a page channel's file transfers); the write timeout still drops a peer that stopped reading.
+    /// `undelivered` runs if the line is not written in full.
     #[must_use = "a refused line means the stream is closing"]
-    pub fn send_waiting(&self, mut line: Vec<u8>) -> bool {
+    pub fn send_waiting(&self, mut line: Vec<u8>, undelivered: Undelivered) -> bool {
         let shared = &self.shared;
         let mut state = shared.lock();
         while !state.closing && state.queue.len() >= shared.limits.max_pending_lines {
@@ -339,7 +324,7 @@ impl LineStream {
             return false;
         }
         line.push(b'\n');
-        state.queue.push_back(line);
+        state.queue.push_back((line, undelivered));
         shared.wake.notify_all();
         true
     }
@@ -414,7 +399,7 @@ impl Shared {
             return;
         }
         state.closing = true;
-        state.queue.clear();
+        let unwritten = std::mem::take(&mut state.queue);
         self.wake.notify_all();
         // non-blocking; under the lock so the duplicate cannot be dropped in between
         if let Some(control) = &state.control
@@ -422,6 +407,9 @@ impl Shared {
         {
             tracing::debug!(%error, "control stream: shutdown(2) failed");
         }
+        // first the lock: the step of an undelivered line can take other locks
+        drop(state);
+        drop(unwritten);
     }
 
     /// Sets stream timing on the socket (reads never time out, writes are bounded) and keeps a duplicate for
@@ -494,12 +482,13 @@ impl Shared {
     }
 
     fn write_loop(&self, socket: &Connection) {
-        while let Some(line) = self.next_line() {
+        while let Some((line, undelivered)) = self.next_line() {
             if let Err(error) = send_all(socket, &line) {
                 tracing::info!(%error, "control stream write failed or timed out; closing");
                 self.shutdown();
                 return;
             }
+            undelivered.written();
             if self.finished() {
                 self.finish();
                 return;
@@ -515,7 +504,7 @@ impl Shared {
 
     /// The next line to write, waiting for one; `None` once the stream is closing. Taking it makes room, which wakes a
     /// producer waiting for some.
-    fn next_line(&self) -> Option<Vec<u8>> {
+    fn next_line(&self) -> Option<(Vec<u8>, Undelivered)> {
         let mut state = self.lock();
         while state.queue.is_empty() && !state.closing {
             state = self.wake.wait(state).unwrap_or_else(PoisonError::into_inner);

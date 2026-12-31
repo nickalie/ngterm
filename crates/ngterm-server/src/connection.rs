@@ -190,18 +190,17 @@ fn deliver(stream: Arc<Connection>, reply: Reply, pending: Vec<u8>, deadlines: &
         ..
     } = reply;
     let written = write_response(&stream, &response, deadlines);
-    match undelivered {
-        Some(step) if written => step.written(),
-        step => drop(step),
+    if written {
+        undelivered.written();
+    } else {
+        drop(undelivered);
     }
     let Some(owner) = owner else {
         return;
     };
     let ready = response.ok && written && clear_timeouts(&stream);
-    // the main loop can look at the connection at this moment
-    let stream = Arc::try_unwrap(stream).or_else(|shared| shared.try_clone());
-    match stream {
-        Ok(stream) if ready => owner.adopt(stream, pending),
+    match Arc::into_inner(stream) {
+        Some(stream) if ready => owner.adopt(stream, pending),
         _ => owner.abandon(),
     }
 }
