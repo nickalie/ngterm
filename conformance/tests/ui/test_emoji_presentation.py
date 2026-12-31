@@ -10,12 +10,15 @@ from pathlib import Path
 
 import pytest
 from agterm_conformance.drivers.pixels import LIT
+from agterm_conformance.ghostty_config import configured
 from agterm_conformance.match import assert_ok
 from agterm_conformance.painted_pane import PaintedPane, at, fill, ground, ink
 
 FONTS = Path(__file__).resolve().parents[3] / "crates/ngterm-gpui/tests/fonts"
 # GPUI does not start without a font for the interface, and DejaVu Sans, the family of this one, is on its list
 INTERFACE = "toneless-text.ttf"
+# the family of text.ttf
+TEXT_FAMILY = "Noto Sans Symbols2"
 WHITE, BLACK, RED = (255, 255, 255), (0, 0, 0), (255, 0, 0)
 COL, ROW, SPAN = 4, 6, 4
 EMOJI = {"heart": "\u2764\ufe0f", "hand": "\U0001f590\U0001f3fb", "victory hand": "\u270c\U0001f3fb"}
@@ -113,3 +116,30 @@ def test_a_bare_emoji_takes_the_color_font_and_a_bare_heart_the_text_font(pane_w
             _is_text(picture, boxes[name], name)
 
     pane.until("each character in its default presentation", check)
+
+
+@pytest.mark.covers("config.reload")
+def test_a_text_font_of_the_config_keeps_a_bare_emoji_until_a_reload_drops_it(pane_with):
+    pane = pane_with("text.ttf", "color.ttf")
+    name = "grinning face"
+    shown = {name: BY_DEFAULT[name], "heart": EMOJI["heart"]}
+
+    def all_in_color(what):
+        boxes = _show(pane, shown, "")
+
+        def check(picture):
+            for cluster, box in boxes.items():
+                assert picture.share(RED, box) > 0.2, f"{cluster}: the color font does not draw it"
+
+        pane.until(what, check)
+
+    all_in_color("the color font with no font in the config")
+    with configured(pane.ctl, f"font-family = {TEXT_FAMILY}\n"):
+        boxes = _show(pane, shown, "")
+
+        def check(picture):
+            _is_text(picture, boxes[name], name)
+            assert picture.share(RED, boxes["heart"]) > 0.2, "heart: the color font does not draw it"
+
+        pane.until("the bare emoji in the font of the config", check)
+    all_in_color("the color font after the reload")
