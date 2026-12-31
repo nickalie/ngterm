@@ -139,8 +139,7 @@ impl CosmicTextSystem {
     }
 
     pub fn new(system_font_fallback: &str) -> Self {
-        let mut font_system = FontSystem::new();
-        remove_undrawable_emoji_faces(font_system.db_mut());
+        let font_system = without_undrawable_emoji_faces(FontSystem::new());
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
@@ -382,7 +381,9 @@ impl CosmicTextSystemState {
         for bytes in fonts {
             db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)));
         }
-        remove_undrawable_emoji_faces(db);
+        for id in undrawable_emoji_faces(db) {
+            db.remove_face(id);
+        }
         Ok(())
     }
 
@@ -399,52 +400,6 @@ impl CosmicTextSystemState {
             fallbacks.cloned(),
         );
 
-        // recurse with `fallbacks = None` so a fallback family cannot pull in
-        // another chain. missing fallback families are dropped so a typo in
-        // settings still lets the primary family load.
-        let mut before_primary = 0;
-        let user_fallback_chain: Arc<[(FontId, SharedString)]> = match fallbacks {
-            Some(fallbacks) if !fallbacks.fallback_list().is_empty() => {
-                let mut chain: Vec<(FontId, SharedString)> = Vec::new();
-                for (rank, fallback_name) in fallbacks.fallback_list().iter().enumerate() {
-                    let is_before_primary = rank < fallbacks.before_primary();
-                    let fb_key = FontKey::new(
-                        SharedString::from(fallback_name.clone()),
-                        features.clone(),
-                        None,
-                    );
-                    let fb_ids = if let Some(cached) = self.font_ids_by_family_cache.get(&fb_key) {
-                        cached.clone()
-                    } else {
-                        let loaded = self.load_family(fallback_name, features, None)?;
-                        self.font_ids_by_family_cache.insert(fb_key, loaded.clone());
-                        loaded
-                    };
-                    let fb_id = match fb_ids.first() {
-                        Some(&fb_id) => fb_id,
-                        None if fallbacks.app_families().contains(fallback_name) => continue,
-                        None => {
-                            match self.load_face_without_letters(fallback_name, is_before_primary) {
-                                Some(fb_id) => fb_id,
-                                None => continue,
-                            }
-                        }
-                    };
-                    let db_id = self.loaded_fonts[fb_id.0].font.id();
-                    if let Some(face) = self.font_system.db().face(db_id)
-                        && let Some(family) = face.families.first()
-                    {
-                        chain.push((fb_id, SharedString::from(family.0.clone())));
-                        if is_before_primary {
-                            before_primary = chain.len();
-                        }
-                    }
-                }
-                Arc::from(chain)
-            }
-            _ => Arc::from(Vec::new()),
-        };
-
         let name = gpui::font_name_with_fallbacks(name, &self.system_font_fallback);
 
         let families = self
@@ -459,12 +414,14 @@ impl CosmicTextSystemState {
 
         let mut loaded_font_ids = SmallVec::new();
         for (database_id, postscript_name) in families {
+            let (user_fallback_chain, before_primary) =
+                self.user_fallback_chain(database_id, features, fallbacks)?;
             let key = LoadedFontKey {
                 database_id,
                 font: loaded_font_key.clone(),
             };
             if let Some(&font_id) = self.loaded_font_ids_by_key.get(&key) {
-                self.loaded_fonts[font_id.0].user_fallback_chain = Arc::clone(&user_fallback_chain);
+                self.loaded_fonts[font_id.0].user_fallback_chain = user_fallback_chain;
                 self.loaded_fonts[font_id.0].before_primary = before_primary;
                 loaded_font_ids.push(font_id);
                 continue;
@@ -501,7 +458,7 @@ impl CosmicTextSystemState {
                 font,
                 features: cosmic_features.clone(),
                 is_known_emoji_font: check_is_known_emoji_font(&postscript_name),
-                user_fallback_chain: Arc::clone(&user_fallback_chain),
+                user_fallback_chain,
                 before_primary,
                 fallbacks: fallbacks.cloned().unwrap_or_default(),
             });
@@ -511,26 +468,88 @@ impl CosmicTextSystemState {
         Ok(loaded_font_ids)
     }
 
-    /// The face of an installed family that cannot be a primary font. An embedded one stays behind the fonts of the
-    /// user. The glyphs of a color font can cover the next cell, and GPUI leaves those of an unknown one blank.
-    fn load_face_without_letters(&mut self, family: &str, with_color: bool) -> Option<FontId> {
+    /// The fallbacks for the face `primary`, and the number of the first ones that come before it.
+    fn user_fallback_chain(
+        &mut self,
+        primary: cosmic_text::fontdb::ID,
+        features: &FontFeatures,
+        fallbacks: Option<&FontFallbacks>,
+    ) -> Result<(Arc<[(FontId, SharedString)]>, usize)> {
+        let mut chain: Vec<(FontId, SharedString)> = Vec::new();
+        let mut before_primary = 0;
+        let Some(fallbacks) = fallbacks else {
+            return Ok((Arc::from(chain), before_primary));
+        };
+        // recurse with `fallbacks = None` so a fallback family cannot pull in
+        // another chain. missing fallback families are dropped so a typo in
+        // settings still lets the primary family load.
+        for (rank, fallback_name) in fallbacks.fallback_list().iter().enumerate() {
+            let is_before_primary = rank < fallbacks.before_primary();
+            let fb_key = FontKey::new(
+                SharedString::from(fallback_name.clone()),
+                features.clone(),
+                None,
+            );
+            let fb_ids = if let Some(cached) = self.font_ids_by_family_cache.get(&fb_key) {
+                cached.clone()
+            } else {
+                let loaded = self.load_family(fallback_name, features, None)?;
+                self.font_ids_by_family_cache.insert(fb_key, loaded.clone());
+                loaded
+            };
+            let fb_id = match fb_ids.first() {
+                Some(&fb_id) => fb_id,
+                None if fallbacks.app_families().contains(fallback_name) => continue,
+                None => {
+                    match self.load_face_without_letters(fallback_name, primary, is_before_primary)
+                    {
+                        Some(fb_id) => fb_id,
+                        None => continue,
+                    }
+                }
+            };
+            let db_id = self.loaded_fonts[fb_id.0].font.id();
+            if let Some(face) = self.font_system.db().face(db_id)
+                && let Some(family) = face.families.first()
+            {
+                chain.push((fb_id, SharedString::from(family.0.clone())));
+                if is_before_primary {
+                    before_primary = chain.len();
+                }
+            }
+        }
+        Ok((Arc::from(chain), before_primary))
+    }
+
+    /// The face nearest to `primary` in an installed family that cannot be a primary font. An embedded one stays behind
+    /// the fonts of the user. The glyphs of a color font can cover the next cell, and GPUI leaves those of an unknown one
+    /// blank.
+    fn load_face_without_letters(
+        &mut self,
+        family: &str,
+        primary: cosmic_text::fontdb::ID,
+        with_color: bool,
+    ) -> Option<FontId> {
         let db = self.font_system.db();
+        let primary = db.face(primary)?;
         let id = db
             .faces()
-            .filter(|face| face.families.first().is_some_and(|(name, _)| name == family))
-            .filter(|face| !is_embedded(face) && is_found_by_its_values(db, face))
             .filter(|face| {
-                if check_is_known_emoji_font(&face.post_script_name) {
+                face.families
+                    .first()
+                    .is_some_and(|(name, _)| name == family)
+            })
+            .filter(|face| !is_embedded(face))
+            .sorted_by_key(|face| {
+                style_distance(face, primary.style, primary.weight, primary.stretch)
+            })
+            .find(|face| {
+                let is_drawable = if check_is_known_emoji_font(&face.post_script_name) {
                     with_color
                 } else {
                     face_has(db, face.id, |font| !has_color_table(font))
-                }
-            })
-            .min_by_key(|face| {
-                (
-                    face.style != Style::Normal,
-                    face.weight.0.abs_diff(Weight::NORMAL.0),
-                )
+                };
+                is_drawable && is_found_by_its_values(db, face)
             })?
             .id;
         self.font_id_for_cosmic_id(id).ok()
@@ -712,7 +731,8 @@ impl CosmicTextSystemState {
     }
 
     /// The primary family comes after the fallbacks that go before it, then the other fallbacks (also one that is not in
-    /// the chain), those of cosmic-text, the rest. In a family, the face nearest to the style of the run comes first.
+    /// the chain), those of cosmic-text, the rest. An embedded face never comes before the primary family. In a family,
+    /// the face nearest to the style of the run comes first.
     fn presentation_face(
         &self,
         cluster: &str,
@@ -729,6 +749,7 @@ impl CosmicTextSystemState {
             .map(String::as_str)
             .chain([&*properties.primary_family_name])
             .chain(after_primary.iter().map(String::as_str))
+            .chain(before_primary.iter().map(String::as_str))
             .chain(PlatformFallback.common_fallback().iter().copied())
             .collect_vec();
         let is_configured = |rank: usize, face: &cosmic_text::fontdb::FaceInfo| {
@@ -738,9 +759,13 @@ impl CosmicTextSystemState {
         };
         db.faces()
             .filter_map(|face| {
-                let rank = families
-                    .iter()
-                    .position(|family| face.families.iter().any(|(name, _)| name == family))
+                let first_rank = if is_embedded(face) {
+                    before_primary.len()
+                } else {
+                    0
+                };
+                let rank = (first_rank..families.len())
+                    .find(|&rank| face.families.iter().any(|(name, _)| name == families[rank]))
                     .unwrap_or(families.len());
                 let is_emoji = check_is_known_emoji_font(&face.post_script_name);
                 let is_candidate = match presentation {
@@ -753,11 +778,12 @@ impl CosmicTextSystemState {
             .sorted_by_key(|(rank, _, face)| {
                 (
                     *rank,
-                    face.style != properties.style,
-                    face.weight.0.abs_diff(properties.weight.0),
-                    face.stretch
-                        .to_number()
-                        .abs_diff(properties.stretch.to_number()),
+                    style_distance(
+                        face,
+                        properties.style,
+                        properties.weight,
+                        properties.stretch,
+                    ),
                 )
             })
             .find(|(_, is_emoji, face)| {
@@ -1291,17 +1317,46 @@ fn is_embedded(face: &cosmic_text::fontdb::FaceInfo) -> bool {
     matches!(face.source, cosmic_text::fontdb::Source::Binary(_))
 }
 
+/// How far a face is from a style. The nearest face has the lowest value.
+fn style_distance(
+    face: &cosmic_text::fontdb::FaceInfo,
+    style: Style,
+    weight: Weight,
+    stretch: Stretch,
+) -> (bool, u16, u16) {
+    (
+        face.style != style,
+        face.weight.0.abs_diff(weight.0),
+        face.stretch.to_number().abs_diff(stretch.to_number()),
+    )
+}
+
 /// Without its face in the database, no search of cosmic-text can give a cluster to a font that leaves the cell blank.
-fn remove_undrawable_emoji_faces(db: &mut cosmic_text::fontdb::Database) {
-    let undrawable = db
-        .faces()
+fn undrawable_emoji_faces(db: &cosmic_text::fontdb::Database) -> Vec<cosmic_text::fontdb::ID> {
+    db.faces()
         .filter(|face| check_is_known_emoji_font(&face.post_script_name))
         .filter(|face| !face_has(db, face.id, has_drawable_color))
         .map(|face| face.id)
-        .collect_vec();
-    for id in undrawable {
-        db.remove_face(id);
+        .collect_vec()
+}
+
+/// A new database, because an embedded font would take the place of a removed face, before the installed fonts.
+fn without_undrawable_emoji_faces(font_system: FontSystem) -> FontSystem {
+    let undrawable = undrawable_emoji_faces(font_system.db());
+    if undrawable.is_empty() {
+        return font_system;
     }
+    let (locale, all) = font_system.into_locale_and_db();
+    let mut db = cosmic_text::fontdb::Database::new();
+    db.set_serif_family(all.family_name(&Family::Serif));
+    db.set_sans_serif_family(all.family_name(&Family::SansSerif));
+    db.set_monospace_family(all.family_name(&Family::Monospace));
+    db.set_cursive_family(all.family_name(&Family::Cursive));
+    db.set_fantasy_family(all.family_name(&Family::Fantasy));
+    for face in all.faces().filter(|face| !undrawable.contains(&face.id)) {
+        db.push_face_info(face.clone());
+    }
+    FontSystem::new_with_locale_and_db(locale, db)
 }
 
 fn face_has(

@@ -25,7 +25,7 @@ const COLOR_BITMAP: &[u8] = include_bytes!("../../../../tests/fonts/color-bitmap
 /// The color font with one glyph for each of some sequences, and with regional indicators and a waving hand.
 const COLOR_JOINED: &[u8] = include_bytes!("../../../../tests/fonts/color-joined.ttf");
 /// The color font in the format that GPUI does not draw (`COLR` version 1).
-const COLOR_V1: &[u8] = include_bytes!("../../../../tests/fonts/color-v1.ttf");
+pub(super) const COLOR_V1: &[u8] = include_bytes!("../../../../tests/fonts/color-v1.ttf");
 /// The text font under a name cosmic-text does not fall back to by itself.
 pub(super) const OTHER_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/other-text.ttf");
 /// A text font with no skin tone, under a name cosmic-text falls back to before the color font.
@@ -66,7 +66,7 @@ fn app(faces: &[&'static [u8]]) -> TestAppContext {
     cx
 }
 
-fn layout(cx: &mut TestAppContext, font: &Font, text: &str) -> Arc<LineLayout> {
+pub(super) fn layout(cx: &mut TestAppContext, font: &Font, text: &str) -> Arc<LineLayout> {
     let run = TextRun {
         len: text.len(),
         font: font.clone(),
@@ -248,8 +248,8 @@ fn a_cluster_is_painted_in_the_colors_of_the_color_font() {
     }
 }
 
-/// Runs `check` in a child process that has `faces` as the fonts of its system: the search for them reads the
-/// environment.
+/// Runs `check` in a child process that has `faces`, in their order, as the fonts of its system: the search for them
+/// reads the environment.
 #[cfg(target_os = "linux")]
 pub(super) fn with_installed(faces: &[&[u8]], test: &str, check: impl FnOnce()) {
     const CHILD: &str = "GPUI_EMOJI_FONT_CHILD";
@@ -258,12 +258,16 @@ pub(super) fn with_installed(faces: &[&[u8]], test: &str, check: impl FnOnce()) 
         return;
     }
     let dir = tempfile::tempdir().unwrap();
+    // the files of one directory have no fixed order
+    let mut dirs = String::new();
     for (ix, face) in faces.iter().enumerate() {
-        std::fs::write(dir.path().join(format!("{ix}.ttf")), face).unwrap();
+        let face_dir = dir.path().join(ix.to_string());
+        std::fs::create_dir(&face_dir).unwrap();
+        std::fs::write(face_dir.join("face.ttf"), face).unwrap();
+        dirs.extend(["<dir>", &face_dir.display().to_string(), "</dir>"]);
     }
     let config = dir.path().join("fonts.conf");
-    let fonts = format!("<fontconfig><dir>{}</dir></fontconfig>", dir.path().display());
-    std::fs::write(&config, fonts).unwrap();
+    std::fs::write(&config, format!("<fontconfig>{dirs}</fontconfig>")).unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &format!("terminal::font::tests::{test}")])
         .env(CHILD, "1")
