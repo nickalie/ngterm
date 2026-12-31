@@ -14,6 +14,7 @@ data class PageActions(
     val onSearch: (OpenPage) -> Unit = {},
     val onOfferAnswered: (OpenPage) -> Unit = {},
     val onFilesNoteRead: (OpenPage) -> Unit = {},
+    val onDownloadNoteRead: (OpenPage) -> Unit = {},
     val onOpen: (SessionKey) -> Unit = {},
     val onLeave: (SessionKey) -> Unit = {},
 ) {
@@ -30,6 +31,7 @@ data class PageActions(
             onSearch = pages::search,
             onOfferAnswered = pages::offerAnswered,
             onFilesNoteRead = pages::filesNoteRead,
+            onDownloadNoteRead = pages::downloadNoteRead,
             onOpen = pages::open,
             onLeave = onLeave,
         )

@@ -37,6 +37,9 @@ interface PageHost {
 
     /** Whether the page's content is gone from the screen (its load failed, or its process ended). */
     fun broken(broken: Boolean)
+
+    /** The page that shows wanted a file to download, which it does not get. */
+    fun downloadRefused()
 }
 
 /** Makes what draws a page with its setup alone. */

@@ -10,7 +10,8 @@ import org.junit.Test
 class PageLoadsTest {
     private val reports = mutableListOf<PageReport>()
     private val broken = mutableListOf<Boolean>()
-    private val loads = PageLoads(reports::add, broken::add)
+    private var downloads = 0
+    private val loads = PageLoads(reports::add, broken::add) { downloads += 1 }
 
     private fun load(address: String) {
         loads.begin(address)
@@ -93,11 +94,28 @@ class PageLoadsTest {
         loads.download("https://a/zip")
         loads.finished("https://a/zip")
         assertEquals(listOf(PageReport.Started, PageReport.Responded(shows = false)), reports)
+        assertEquals("the failure says it", 0, downloads)
         reports.clear()
         // a download of a page that shows goes nowhere, and the page stays
         load("https://a/")
         loads.download("https://a/zip")
         assertEquals(whole, reports)
+        assertEquals(1, downloads)
+    }
+
+    @Test
+    fun aDownloadThatTheUserTapsOnAPageThatShowsIsToldAndLeavesIt() {
+        load("https://a/")
+        reports.clear()
+        loads.begin("https://a/zip")
+        loads.download("https://a/zip")
+        assertEquals(listOf(PageReport.Started, PageReport.Responded(shows = false)), reports)
+        assertEquals(1, downloads)
+        assertFalse(loads.broken)
+        // nothing shows any more
+        loads.processEnded()
+        loads.download("https://a/zip")
+        assertEquals(1, downloads)
     }
 
     @Test

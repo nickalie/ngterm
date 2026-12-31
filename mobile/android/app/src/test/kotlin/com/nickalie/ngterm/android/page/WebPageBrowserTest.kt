@@ -71,6 +71,7 @@ class WebPageBrowserTest {
     private val offers = mutableListOf<String>()
     private val broken = mutableListOf<Boolean>()
     private var closes = 0
+    private var downloads = 0
     private val host =
         object : PageHost {
             override fun offer(address: String) {
@@ -83,6 +84,10 @@ class WebPageBrowserTest {
 
             override fun broken(broken: Boolean) {
                 this@WebPageBrowserTest.broken += broken
+            }
+
+            override fun downloadRefused() {
+                downloads += 1
             }
         }
     private val file = "ngterm-page://page-1/index.html"
@@ -414,6 +419,12 @@ class WebPageBrowserTest {
         val web = browser.web()
         shadowOf(web).downloadListener.onDownloadStart("https://a.example/zip", "", "", "application/zip", 1)
         assertEquals(PageReport.Responded(shows = false), reports().last())
+        assertEquals(0, downloads)
+        browser.perform(PageCommand.Load("https://a.example/"))
+        shows(web, "https://a.example/")
+        shadowOf(web).downloadListener.onDownloadStart("https://a.example/zip", "", "", "application/zip", 1)
+        assertEquals(PageReport.Finished, reports().last())
+        assertEquals(1, downloads)
     }
 
     @Test

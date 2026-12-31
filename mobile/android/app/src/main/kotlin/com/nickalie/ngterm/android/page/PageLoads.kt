@@ -5,18 +5,22 @@ import com.nickalie.ngterm.core.ffi.PageReport
 /**
  * How the main frame's loads go, as the core reads them, from what Android's web view tells. The web view starts a
  * document only as it commits it, tells the end of a load that failed too, and then shows an error page of its own in
- * the place of what was there ([onBroken]).
+ * the place of what was there ([onBroken]). [onDownload] runs when a page that shows wants a file to download.
  */
 @Suppress("TooManyFunctions") // a function for each thing the web view tells of a load
 internal class PageLoads(
     private val report: (PageReport) -> Unit,
     private val onBroken: (Boolean) -> Unit,
+    private val onDownload: () -> Unit,
 ) {
     private enum class Step { Asked, Arrived, Shown }
 
     // the load on its way, and how far it is; none once it ended
     private var address: String? = null
     private var step = Step.Asked
+
+    // whether a document of the page shows, which a load that ends in nothing leaves
+    private var shows = false
 
     /** Whether the web view shows its own error page. */
     var broken = false
@@ -45,6 +49,7 @@ internal class PageLoads(
     fun visited() {
         if (address == null || step != Step.Arrived) return
         step = Step.Shown
+        shows = true
         breaks(false)
         report(PageReport.Committed)
     }
@@ -82,8 +87,9 @@ internal class PageLoads(
         report(PageReport.Interrupted("the page sent nothing to show"))
     }
 
-    /** [address] is a file to download: a page gets none. */
+    /** [address] is a file to download: a page gets none, and one that shows stays as it is. */
     fun download(address: String) {
+        if (shows) onDownload()
         if (this.address != address || step == Step.Shown) return
         this.address = null
         report(PageReport.Responded(shows = false))
@@ -97,6 +103,7 @@ internal class PageLoads(
     }
 
     private fun breaks(now: Boolean) {
+        if (now) shows = false
         if (broken == now) return
         broken = now
         onBroken(now)

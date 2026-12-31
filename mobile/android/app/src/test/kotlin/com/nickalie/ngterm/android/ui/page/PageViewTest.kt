@@ -430,6 +430,17 @@ class PageViewTest : SessionViewFixture() {
     }
 
     @Test
+    fun aDownloadOfAPageThatShowsIsRefusedInWords() {
+        openSession()
+        open()
+        compose.runOnUiThread { browser().host.downloadRefused() }
+        compose.onNodeWithText("The download was refused").assertExists()
+        press("Dismiss")
+        assertFalse(shows("The download was refused"))
+        compose.onNodeWithTag("page-guide.html").assertExists()
+    }
+
+    @Test
     fun aPageSessionOpensReconnectsAndIsLeft() {
         openSession()
         val rows = listOf(fakeSession("s1", name = "docs-site"), fakeSession("s3", name = "docs").copy(page = "url"))
