@@ -75,6 +75,9 @@ internal class PageLoads(
     /** Whether [address] is the load on its way. */
     fun isLoading(address: String): Boolean = this.address == address
 
+    /** Whether nothing shows, and the document of the load on its way did not come. */
+    val waits: Boolean get() = address != null && step == Step.Asked && !shows
+
     /** The load on its way failed for [reason]. */
     fun failed(reason: String) {
         if (address == null) return

@@ -137,6 +137,19 @@ class PageLoadsTest {
     }
 
     @Test
+    fun aLoadWaitsUntilItsDocumentComesOrAPageShows() {
+        assertFalse("no load", loads.waits)
+        loads.begin("https://a/")
+        assertTrue(loads.waits)
+        loads.arrived("https://a/")
+        assertFalse(loads.waits)
+        loads.visited()
+        loads.finished("https://a/")
+        loads.begin("https://b/")
+        assertFalse("the page before shows", loads.waits)
+    }
+
+    @Test
     fun anEndedProcessTakesWhatShowed() {
         load("https://a/")
         loads.processEnded()
