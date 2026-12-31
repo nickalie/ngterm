@@ -513,6 +513,40 @@ fn a_held_palette_chord_neither_closes_the_palette_nor_types_into_it(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn a_held_chord_that_switches_the_palette_does_not_close_it(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    s.register();
+    open_palette(&mut s, PaletteMode::Sessions);
+    let chord = s.state.core.keymap().equivalent(BuiltinAction::CommandPalette);
+    let chord = keystroke(chord.expect("Command Palette has a chord"));
+    key_down(s.cx, &chord, false);
+    s.settle();
+    s.repeat(&chord);
+    assert_eq!(s.state.core.palette_mode(), Some(PaletteMode::Actions));
+}
+
+#[gpui_kit::test]
+fn a_held_search_chord_types_nothing_into_the_sidebars_field(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    s.register();
+    key_down(s.cx, "ctrl-alt-shift-f", false);
+    s.settle();
+    assert!(s.search_field_holds());
+    // the modifiers went up first
+    crate::keymap_dispatch::simulate_repeats(true);
+    s.cx.simulate_keystrokes("f f");
+    s.settle();
+    assert_eq!(s.sidebar_search(), "");
+    crate::keymap_dispatch::simulate_repeats(false);
+    key_up(s.cx, "f");
+    s.cx.simulate_keystrokes("f");
+    s.settle();
+    assert_eq!(s.sidebar_search(), "f", "a fresh press types");
+}
+
+#[gpui_kit::test]
 fn an_arrow_held_in_the_palette_goes_on_through_its_rows(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.with_keys();
