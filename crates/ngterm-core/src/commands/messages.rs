@@ -13,7 +13,9 @@ use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::live::probe::DaemonProbes;
-use crate::messages::{MAX_BATCH, MessageAddress, MessagePane, MessagePaneError, MessageRecipient, validate_body};
+use crate::messages::{
+    MAX_BATCH, MessageAddress, MessagePane, MessagePaneError, MessageRecipient, TakenMail, validate_body,
+};
 use crate::model::AppStore;
 use crate::pane_env::uuid_string;
 use crate::persist::parse_uuid_string;
@@ -126,6 +128,7 @@ fn answer(core: &mut Core, command: MsgCmd, args: &Args, named: &Named) -> Outco
     match command {
         MsgCmd::Send => send(core, args, named),
         MsgCmd::Read => {
+            drop(core.take_taken_mail());
             let reader = require_identity(core, named, "msg.read")?;
             let except = message_ids(args.ids.as_deref().unwrap_or_default())?;
             Ok(core
@@ -269,6 +272,16 @@ fn recipients(
 }
 
 impl Core {
+    /// The mail that the last `msg.read` took out, if it took some: the frontend keeps it until the answer is written.
+    pub fn take_taken_mail(&mut self) -> Option<TakenMail> {
+        self.library.messages.take_taken()
+    }
+
+    /// Undoes a `msg.read` whose answer reached nobody. Commit afterwards: the viewers get the counts again.
+    pub fn put_back_mail(&mut self, taken: TakenMail) {
+        self.library.messages.put_back(taken);
+    }
+
     /// Gives the tree's surface with no terminal token the identity of a pane mail reaches (upstream's daemon-based
     /// `paneID` fallback): a split or scratch hidden since a Live relaunch, while its live session runs. The counts are
     /// read after the probe, as it can drop the mail of a live session that ended or was replaced (upstream's

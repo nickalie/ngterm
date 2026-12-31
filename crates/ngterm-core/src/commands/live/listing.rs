@@ -43,8 +43,8 @@ const LONGEST_PAUSE: Duration = Duration::from_millis(50);
 pub(crate) struct ListingWait(pub(crate) Duration);
 
 impl Default for ListingWait {
-    /// Longer than one listing takes to time out (3 s), and shorter than a hook waits for its answer (5 s): mail that a
-    /// later answer took from the mailbox would reach nobody.
+    /// Longer than one listing takes to time out (3 s), and shorter than a hook waits for its answer (5 s), as a later
+    /// answer finds no client.
     fn default() -> Self {
         Self(Duration::from_secs(4))
     }

@@ -134,9 +134,48 @@ pub(crate) struct MessageBus(Rc<RefCell<Mailboxes>>);
 
 #[derive(Debug, Default)]
 struct Mailboxes {
-    boxes: HashMap<Uuid, VecDeque<BusMessage>>,
+    boxes: HashMap<Uuid, Mailbox>,
     /// The leader pid of the live session a pane's mail was queued for (upstream's `daemonGenerations`).
     generations: HashMap<Uuid, i32>,
+    /// Counts the mailboxes and the messages: each gets its own number, in their order.
+    numbers: u64,
+    /// What the last read took out.
+    taken: Option<TakenMail>,
+}
+
+#[derive(Debug)]
+struct Mailbox {
+    /// Tells it from an earlier mailbox of the same pane, whose mail went with that pane's program.
+    number: u64,
+    mail: VecDeque<Queued>,
+}
+
+/// A message with its number, which is its place in the mailbox.
+#[derive(Debug, Clone)]
+struct Queued(u64, BusMessage);
+
+/// The mail that a `msg.read` with ack took out: [`Core::put_back_mail`](crate::Core::put_back_mail) undoes the read when
+/// its answer reaches nobody.
+#[derive(Debug)]
+pub struct TakenMail {
+    pane: Uuid,
+    mailbox: u64,
+    mail: Vec<Queued>,
+}
+
+impl Mailboxes {
+    fn number(&mut self) -> u64 {
+        self.numbers += 1;
+        self.numbers
+    }
+
+    fn open(&mut self, pane: Uuid) -> &mut Mailbox {
+        let number = self.number();
+        self.boxes.entry(pane).or_insert_with(|| Mailbox {
+            number,
+            mail: VecDeque::new(),
+        })
+    }
 }
 
 impl MessageBus {
@@ -152,10 +191,10 @@ impl MessageBus {
         let mut delivered = Vec::new();
         let mut rejected = Vec::new();
         let mut mailboxes = self.0.borrow_mut();
-        let boxes = &mut mailboxes.boxes;
         for recipient in recipients {
-            let mailbox = boxes.entry(recipient.pane).or_default();
-            let bytes: usize = mailbox.iter().map(|message| message.body.len()).sum();
+            let number = mailboxes.number();
+            let mailbox = &mut mailboxes.open(recipient.pane).mail;
+            let bytes: usize = mailbox.iter().map(|Queued(_, message)| message.body.len()).sum();
             if mailbox.len() >= MAX_MESSAGES || bytes + body.len() > MAX_MAILBOX_BYTES {
                 rejected.push(MessageRejection {
                     address: recipient.address.clone(),
@@ -164,13 +203,14 @@ impl MessageBus {
                 });
                 continue;
             }
-            mailbox.push_back(BusMessage {
+            let message = BusMessage {
                 id: id.clone(),
                 from: from.map(str::to_owned),
                 to: recipient.address.clone(),
                 ts: now,
                 body: body.to_owned(),
-            });
+            };
+            mailbox.push_back(Queued(number, message));
             delivered.push(recipient.address.clone());
         }
         Ok(ControlResult {
@@ -185,24 +225,50 @@ impl MessageBus {
     pub(crate) fn read(&self, pane: Uuid, limit: usize, ack: bool, except: &[Uuid]) -> ControlResult {
         let except: HashSet<Uuid> = except.iter().copied().collect();
         let mut mailboxes = self.0.borrow_mut();
-        let boxes = &mut mailboxes.boxes;
-        let mailbox = boxes.entry(pane).or_default();
-        let messages: Vec<BusMessage> = mailbox
+        let mailbox = mailboxes.open(pane);
+        let batch: Vec<Queued> = mailbox
+            .mail
             .iter()
-            .filter(|message| !names(&except, message))
+            .filter(|Queued(_, message)| !names(&except, message))
             .take(limit.min(MAX_BATCH))
             .cloned()
             .collect();
-        let remaining = mailbox.len() - messages.len();
+        let remaining = mailbox.mail.len() - batch.len();
+        let messages: Vec<BusMessage> = batch.iter().map(|Queued(_, message)| message.clone()).collect();
         let acked = ack.then(|| messages.iter().map(|message| message.id.clone()).collect());
-        if ack {
-            mailbox.retain(|message| !messages.iter().any(|taken| taken.id == message.id));
+        let mut taken = None;
+        if ack && !batch.is_empty() {
+            mailbox
+                .mail
+                .retain(|Queued(number, _)| !batch.iter().any(|Queued(taken, _)| taken == number));
+            taken = Some(TakenMail {
+                pane,
+                mailbox: mailbox.number,
+                mail: batch,
+            });
         }
+        mailboxes.taken = taken;
         ControlResult {
             messages: Some(messages),
             remaining: Some(remaining),
             acked,
             ..ControlResult::default()
+        }
+    }
+
+    /// What the last read took out, one time.
+    pub(crate) fn take_taken(&self) -> Option<TakenMail> {
+        self.0.borrow_mut().taken.take()
+    }
+
+    /// Puts `taken` back in its old place. The limits of a mailbox are for a send: this mail is `delivered`, so it goes back
+    /// into a full mailbox too. Mail of a mailbox that was dropped in the meantime stays dropped.
+    pub(crate) fn put_back(&self, taken: TakenMail) {
+        let mut mailboxes = self.0.borrow_mut();
+        let mailbox = mailboxes.boxes.get_mut(&taken.pane);
+        if let Some(mailbox) = mailbox.filter(|mailbox| mailbox.number == taken.mailbox) {
+            mailbox.mail.extend(taken.mail);
+            mailbox.mail.make_contiguous().sort_by_key(|Queued(number, _)| *number);
         }
     }
 
@@ -214,7 +280,7 @@ impl MessageBus {
             return Vec::new();
         };
         let mut removed = Vec::new();
-        mailbox.retain(|message| {
+        mailbox.mail.retain(|Queued(_, message)| {
             let remove = names(&wanted, message);
             if remove {
                 removed.push(message.id.clone());
@@ -225,7 +291,7 @@ impl MessageBus {
     }
 
     pub(crate) fn pending(&self, pane: Uuid) -> usize {
-        self.0.borrow().boxes.get(&pane).map_or(0, VecDeque::len)
+        self.0.borrow().boxes.get(&pane).map_or(0, |mailbox| mailbox.mail.len())
     }
 
     /// Drops the pane's mailbox with the live-session generation it was kept for.

@@ -113,7 +113,10 @@ pub use commands::recent::NO_RECENT_ITEMS;
 pub use commands::relaunch::{EXIT_CAPTURE_BUDGET, EXIT_LISTING_TIMEOUT, PaneSpawn};
 pub use commands::surface::POLL_INTERVAL;
 pub use commands::update::{CheckAnswer, UpdateHost, host_name as update_host_name};
-pub use dispatch::{CommitTimers, Core, CoreConfig, CoreState, Dispatched, Resume, decode_request, settles_after};
+pub use dispatch::{
+    CommitTimers, Core, CoreConfig, CoreState, Dispatched, Resume, decode_request, needs_its_client, settles_after,
+};
 pub use error::{ControlError, Noun};
+pub use messages::TakenMail;
 pub use remote::pane_end::PaneNotice;
 pub use windows::{WindowRequest, WindowSize, WindowState};

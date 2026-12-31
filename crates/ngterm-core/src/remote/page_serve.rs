@@ -623,6 +623,12 @@ pub struct BridgeReply {
 }
 
 impl BridgeReply {
+    /// Whether the channel closed, so that no answer reaches the page.
+    #[must_use]
+    pub fn is_gone(&self) -> bool {
+        self.stream.ending.load(Ordering::SeqCst) || self.stream.lock_workers().replies.is_none()
+    }
+
     /// Sends `response`, raw, as the request's reply.
     pub fn answer(mut self, response: &Response) {
         self.answered = true;
