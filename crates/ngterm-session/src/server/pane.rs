@@ -103,7 +103,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use ngterm_ghostty_vt as vt;
 use ngterm_pty::{
-    Actor, ActorConfig, ActorHandle, Child, ExitReason, Gate, Killer, ReadPause, Size, Spawned, WriteError,
+    Actor, ActorConfig, ActorHandle, Child, ExitReason, Gate, Killer, ReadPause, Refused, Size, Spawned, WriteError,
 };
 
 use super::clients::{ClientId, Clients, DEFAULT_QUEUE_LIMIT, ResyncBudget, Subscription};
@@ -167,7 +167,8 @@ const _: () = assert!(KILL_LIMIT.as_millis() <= TERMINATION_LIMIT.as_millis());
 const HELPER_IDLE: Duration = Duration::from_secs(60);
 /// How often a client's input waiting for the replies before it looks whether a handoff froze the helper.
 const REPLIES_WRITTEN_POLL: Duration = Duration::from_millis(20);
-/// How long input refused behind the replies written just before it waits for the program to read them.
+/// How long input that only the replies in the PTY's queue keep out waits for the program to read them, from the last
+/// reply when that was queued before the input came: a program that reads nothing holds up no later input.
 const REPLIES_DRAIN_WAIT: Duration = Duration::from_secs(2);
 
 /// The pane ids of this process, for the PTY threads' names and to tell a session from a later one of its name.
@@ -932,8 +933,8 @@ impl Pane {
     }
 
     /// Queue a client's `data` for the program after every reply made ready before it: behind the replies that wait
-    /// for a Kitty barrier, else after the helper wrote those ready, through the PTY's admission rules. Lets go of
-    /// the pane's lock.
+    /// for a Kitty barrier, else after the helper wrote those ready, through the PTY's admission rules
+    /// ([`Pane::write_after_replies`]). Lets go of the pane's lock.
     fn send_input(&self, state: MutexGuard<'_, State>, data: &[u8]) -> Result<(), WriteError> {
         if self.core.hold_input(&state, data) {
             self.release(state);
@@ -948,20 +949,26 @@ impl Pane {
         if let Some(target) = replies {
             self.core.await_replies_written(target);
         }
-        self.write_after(data, replies.is_some())
+        self.write_after_replies(data)
     }
 
-    /// Queue `data` through the PTY's admission rules; while the replies written just before it fill the input
-    /// queue, wait up to [`REPLIES_DRAIN_WAIT`] for the program to read them.
-    fn write_after(&self, data: &[u8], after_replies: bool) -> Result<(), WriteError> {
-        let deadline = Instant::now() + REPLIES_DRAIN_WAIT;
+    /// Queue `data` through the PTY's admission rules; while only replies keep it out of the input queue, wait for the
+    /// program to read them ([`REPLIES_DRAIN_WAIT`]), whenever the helper wrote them.
+    fn write_after_replies(&self, data: &[u8]) -> Result<(), WriteError> {
+        let came = Instant::now();
         loop {
-            match self.actor.write_input(data) {
-                Err(WriteError::Backpressure) if after_replies && Instant::now() < deadline => {
-                    std::thread::sleep(REPLIES_WRITTEN_POLL);
-                }
-                result => return result,
+            let refused = match self.actor.offer_input(data) {
+                Ok(()) => return Ok(()),
+                Err(refused) => refused,
+            };
+            if !replies_may_drain(refused, came, Instant::now()) {
+                return Err(refused.error);
             }
+            #[cfg(test)]
+            if let Some(hook) = tests::BEHIND_REPLIES.with(std::cell::Cell::take) {
+                hook(&self.core);
+            }
+            std::thread::sleep(REPLIES_WRITTEN_POLL);
         }
     }
 
@@ -1804,6 +1811,13 @@ fn start_threads(id: u64, master: ngterm_pty::Master, child: Child, core: &Arc<C
     Ok(actor)
 }
 
+/// Whether input that came at `came` and was `refused` still waits at `now` for the program to read the replies.
+fn replies_may_drain(refused: Refused, came: Instant, now: Instant) -> bool {
+    refused
+        .behind_replies
+        .is_some_and(|replied| now < replied.min(came) + REPLIES_DRAIN_WAIT)
+}
+
 /// The replies' helper thread ([`run_helper`]), until the session's end.
 fn start_helper(id: u64, core: &Arc<Core>, actor: &ActorHandle) -> io::Result<()> {
     let core = Arc::clone(core);
@@ -2024,6 +2038,11 @@ impl Panes {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::io::Read as _;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt as _;
+
     use super::*;
     use crate::protocol::ColorScheme;
     use crate::server::clients::ClientEvent;
@@ -2505,63 +2524,172 @@ mod tests {
     thread_local! {
         /// Runs once in [`Pane::send_input`] on this thread, after it let go of the pane's lock.
         pub(super) static AFTER_RELEASE: std::cell::Cell<Option<Hook>> = const { std::cell::Cell::new(None) };
+        /// Runs once in [`Pane::write_after_replies`] on this thread, when input starts to wait for the program to
+        /// read the replies.
+        pub(super) static BEHIND_REPLIES: std::cell::Cell<Option<Hook>> = const { std::cell::Cell::new(None) };
     }
 
-    /// Input too large to fit beside the replies made ready before it waits for the program to read them, also when
-    /// the helper writes those replies before the input looks for them.
+    #[test]
+    fn input_waits_for_the_replies_from_the_last_one_or_from_its_own_arrival() {
+        let left_unread = Instant::now();
+        let came = left_unread + REPLIES_DRAIN_WAIT;
+        let last_moment = came + REPLIES_DRAIN_WAIT.saturating_sub(Duration::from_millis(1));
+        let behind = |replied| Refused {
+            error: WriteError::Backpressure,
+            behind_replies: replied,
+        };
+        // queued just before the input, or while it waits: the whole wait
+        for replied in [came, came + REPLIES_DRAIN_WAIT / 2] {
+            assert!(replies_may_drain(behind(Some(replied)), came, last_moment));
+            assert!(!replies_may_drain(
+                behind(Some(replied)),
+                came,
+                came + REPLIES_DRAIN_WAIT
+            ));
+        }
+        // the program left them unread for the whole wait before the input came
+        assert!(!replies_may_drain(behind(Some(left_unread)), came, came));
+        assert!(!replies_may_drain(behind(None), came, came));
+    }
+
+    /// Input that fits the PTY's queue alone, not beside a reply.
+    #[cfg(unix)]
+    const LARGE_INPUT: usize = ngterm_pty::DEFAULT_INPUT_LIMIT;
+    /// A reply past the tty's own buffer, so a part of it stays in the PTY's queue until the program reads.
+    #[cfg(unix)]
+    const LARGE_REPLY: usize = 64 * 1024;
+
+    /// A pane whose program reads nothing: the test reads its terminal in its place, at the moment it chooses.
+    #[cfg(unix)]
+    struct Unread {
+        pane: Pane,
+        creator: Attached,
+        tty: std::fs::File,
+        _dir: tempfile::TempDir,
+    }
+
+    #[cfg(unix)]
+    impl Unread {
+        fn new() -> Self {
+            const PATIENCE: Duration = Duration::from_secs(10);
+            let dir = tempfile::tempdir().unwrap();
+            let script = "stty raw -echo; printf 'armed %s.\\r\\n' \"$(tty)\"; exec sleep 60";
+            let spec = SessionSpec {
+                argv: ["/bin/sh", "-c", script].map(str::to_owned).to_vec(),
+                env: std::env::vars().filter(|(key, _)| key == "PATH").collect(),
+                cwd: None,
+                tracked_env: Vec::new(),
+                hold: None,
+            };
+            let config = PaneConfig::new("drain", dir.path(), spec, GridSize { cols: 80, rows: 24 });
+            let (pane, creator) = Pane::spawn(config).unwrap();
+            let deadline = Instant::now() + PATIENCE;
+            let mut state = pane.core.lock();
+            let path = loop {
+                if let Some(path) = tty_of(&mut state) {
+                    break path;
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                assert!(!left.is_zero(), "the program never armed");
+                state = pane.core.changed.wait_timeout(state, left).unwrap().0;
+            };
+            drop(state);
+            let tty = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOCTTY)
+                .open(path)
+                .unwrap();
+            Self {
+                pane,
+                creator,
+                tty,
+                _dir: dir,
+            }
+        }
+
+        fn input(&self, data: &[u8]) -> Result<bool, WriteError> {
+            self.pane.input(self.creator.subscription.id(), data)
+        }
+
+        /// Make a large reply ready and wait until the helper wrote it.
+        fn write_reply(&self) {
+            let mut state = self.pane.core.lock();
+            let written = state.hold.batches_written;
+            self.pane.core.outlet.push(&vec![b'R'; LARGE_REPLY]);
+            self.pane.core.timer.notify_all();
+            while state.hold.batches_written == written {
+                state = self.pane.core.changed.wait(state).unwrap();
+            }
+        }
+
+        /// Have the program read the reply when the input starts to wait for that.
+        fn read_reply_when_input_waits(&self) {
+            let tty = self.tty.try_clone().unwrap();
+            BEHIND_REPLIES.with(|hook| hook.set(Some(Box::new(move |_| expect_bytes(&tty, b'R', LARGE_REPLY)))));
+        }
+    }
+
+    /// The path of the terminal that the program of [`Unread`] printed.
+    #[cfg(unix)]
+    fn tty_of(state: &mut State) -> Option<String> {
+        let screen = crate::server::api::read_screen(&mut state.terminal, state.revision, true).ok()?;
+        let (_, rest) = screen.text.split_once("armed ")?;
+        rest.split_once('.').map(|(path, _)| path.to_owned())
+    }
+
+    /// The next `count` bytes that the program reads are all `byte`.
+    #[cfg(unix)]
+    fn expect_bytes(mut tty: &std::fs::File, byte: u8, count: usize) {
+        let mut read = vec![0; count];
+        tty.read_exact(&mut read).unwrap();
+        assert!(read.iter().all(|got| *got == byte), "other bytes among the {byte:#x}");
+    }
+
+    /// Input too large to fit beside the replies waits for the program to read them, also when the helper wrote them
+    /// before the input came.
+    #[cfg(unix)]
+    #[test]
+    fn input_waits_for_the_replies_the_helper_wrote_before_it_came() {
+        let unread = Unread::new();
+        unread.write_reply();
+        unread.read_reply_when_input_waits();
+        assert_eq!(unread.input(&vec![b'P'; LARGE_INPUT]), Ok(true));
+        expect_bytes(&unread.tty, b'P', LARGE_INPUT);
+    }
+
+    /// The same when the helper writes the replies after the input came and before it looks for them.
     #[cfg(unix)]
     #[test]
     fn input_waits_for_the_replies_the_helper_wrote_before_it_looked() {
-        const REPLY: usize = 64 * 1024;
-        const PATIENCE: Duration = Duration::from_secs(10);
-        let dir = tempfile::tempdir().unwrap();
-        let read = dir.path().join("read");
-        let total = REPLY + ngterm_pty::DEFAULT_INPUT_LIMIT;
-        // a reply past the tty's buffer stays queued in the actor until the program reads, a second after "armed"
-        let script = format!(
-            "stty raw -echo; printf 'armed\\r\\n'; sleep 1; head -c {total} > '{}'; sleep 10",
-            read.display()
-        );
-        let spec = SessionSpec {
-            argv: vec!["/bin/sh".to_owned(), "-c".to_owned(), script],
-            env: std::env::vars().filter(|(key, _)| key == "PATH").collect(),
-            cwd: None,
-            tracked_env: Vec::new(),
-            hold: None,
-        };
-        let config = PaneConfig::new("drain", dir.path(), spec, GridSize { cols: 80, rows: 24 });
-        let (pane, creator) = Pane::spawn(config).unwrap();
-        let deadline = Instant::now() + PATIENCE;
-        while !pane
-            .observe(|terminal, revision| crate::server::api::read_screen(terminal, revision, true))
-            .and_then(Result::ok)
-            .is_some_and(|screen| screen.text.contains("armed"))
-        {
-            assert!(Instant::now() < deadline, "the program never armed");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let written = {
-            let state = pane.core.lock();
-            pane.core.outlet.push(&vec![b'R'; REPLY]);
-            state.hold.batches_written
-        };
+        let unread = Unread::new();
+        unread.read_reply_when_input_waits();
+        let core = &unread.pane.core;
+        let state = core.lock();
+        core.outlet.push(&vec![b'R'; LARGE_REPLY]);
+        let written = state.hold.batches_written;
         AFTER_RELEASE.with(|hook| {
             hook.set(Some(Box::new(move |core: &Core| {
                 let mut state = core.lock();
                 while state.hold.batches_written == written {
+                    core.timer.notify_all();
                     state = core.changed.wait(state).unwrap();
                 }
             })));
         });
-        let input = vec![b'P'; ngterm_pty::DEFAULT_INPUT_LIMIT];
-        assert_eq!(pane.input(creator.subscription.id(), &input), Ok(true));
-        while std::fs::metadata(&read).map_or(0, |meta| meta.len()) < total as u64 {
-            assert!(
-                Instant::now() < deadline + PATIENCE,
-                "the program read less than the reply and the input"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        assert_eq!(unread.pane.send_input(state, &vec![b'P'; LARGE_INPUT]), Ok(()));
+        expect_bytes(&unread.tty, b'P', LARGE_INPUT);
+    }
+
+    /// Input that the input before it keeps out is refused at once, also with an unread reply in the queue.
+    #[cfg(unix)]
+    #[test]
+    fn input_behind_unread_input_is_refused_without_a_wait() {
+        let unread = Unread::new();
+        assert_eq!(unread.input(&vec![b'P'; 2 * LARGE_INPUT]), Ok(true));
+        BEHIND_REPLIES.with(|hook| hook.set(Some(Box::new(|_| panic!("the input waited")))));
+        assert_eq!(unread.input(b"k"), Err(WriteError::Backpressure));
+        unread.write_reply();
+        assert_eq!(unread.input(b"k"), Err(WriteError::Backpressure));
     }
 }
 
