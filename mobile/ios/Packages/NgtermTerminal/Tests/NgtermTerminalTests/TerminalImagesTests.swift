@@ -133,6 +133,7 @@ internal struct TerminalImagesTests {
             await bench.read()
             #expect(bench.view.images.bytes > 0)
             #expect(!bench.view.framePending)
+            #expect(try bench.corner() == ImageFixtures.red)
             center.post(name: name, object: nil)
             #expect(bench.view.images.bytes == 0)
             #expect(bench.view.framePending, "the next frame loads them")
