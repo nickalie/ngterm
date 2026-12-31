@@ -1962,10 +1962,17 @@ module, whose docs hold the format, the rotation and the privacy rules) and the 
 sheet) and Clear logs. The log lives in the app's no-backup files and holds no typed text, terminal output, chat
 messages, keys, passphrases or host key fingerprints.
 
-Not in v1: HTML pages and program overlays (refused, as a viewer that can't show them refuses them), Kitty images
-(the pane reports no support), passwords and jump hosts (public-key auth to the machine itself only), Nerd Font
-symbols, a GPU renderer (the terminal is drawn on a Compose canvas), editing the layout from the phone, and Play Store
-publishing. A Windows machine can't be reached, as from Attach Remote.
+The Android app draws the images that a program prints in a pane (the Kitty graphics protocol). The core keeps up to
+64 MiB of them for each screen, as the session's server does, and bounds what it decodes (`crates/ngterm-mobile`'s
+`images` module); a frame lists them and where they are, and the app asks for the pixels of each one once. The iOS app
+draws none yet, so the core reports no support there (`MobileCore::show_images`). A pane that attaches (shown again,
+back after a lost link, or after Take control) starts with no image: the replay of its screen has the text only. A
+program that hands an image over as a file or as shared memory reaches the viewer on its own machine only.
+
+Not in v1: HTML pages and program overlays (refused, as a viewer that can't show them refuses them), passwords and jump
+hosts (public-key auth to the machine itself only), Nerd Font symbols, a GPU renderer (the terminal is drawn on a
+Compose canvas), editing the layout from the phone, and Play Store publishing. A Windows machine can't be reached, as
+from Attach Remote.
 
 ### Agent chat view
 
