@@ -1,13 +1,13 @@
 ---
 worth: later
-where: crates/ngterm-term/src/pane.rs:1745
+where: crates/ngterm-term/src/pane.rs:1743
 added: 2026-12-31
 ---
 # A flood of composed animation frames, or of line feeds under images, holds the terminal for a long time
 
 `write_vt` feeds up to 64 KiB of output in one hold of the VT lock. A Kitty command that composes two frames of an image
 (`a=c`) is about 22 bytes, and the library then blends all the pixels of the image. The budget for each write in
-`crates/ngterm-ghostty-vt/src/memory.rs` counts new blocks of memory. A composition takes none, so nothing stops it.
+`crates/ngterm-ghostty-vt/src/memory.rs` counts the memory that it takes. A composition takes none, so nothing stops it.
 
 Measured on 2026-12-31 on a Linux host with a debug build: 200 such commands on an image of 2048x2048 held the lock for
 9 s. One slice of 64 KiB holds about 2,900 of them. `Pane::resize` waits for that lock, and the Android app calls it on
