@@ -167,8 +167,9 @@ const _: () = assert!(KILL_LIMIT.as_millis() <= TERMINATION_LIMIT.as_millis());
 const HELPER_IDLE: Duration = Duration::from_secs(60);
 /// How often a client's input waiting for the replies before it looks whether a handoff froze the helper.
 const REPLIES_WRITTEN_POLL: Duration = Duration::from_millis(20);
-/// How long input that only the replies in the PTY's queue keep out waits for the program to read them, from the last
-/// reply when that was queued before the input came: a program that reads nothing holds up no later input.
+/// How long input that only the replies in the PTY's queue keep out waits for the program to read them, less the time
+/// the program had already read nothing when the input came: one that never reads holds up input only this long after
+/// the first reply it left unread, however many replies follow.
 const REPLIES_DRAIN_WAIT: Duration = Duration::from_secs(2);
 
 /// The pane ids of this process, for the PTY threads' names and to tell a session from a later one of its name.
@@ -1815,7 +1816,7 @@ fn start_threads(id: u64, master: ngterm_pty::Master, child: Child, core: &Arc<C
 fn replies_may_drain(refused: Refused, came: Instant, now: Instant) -> bool {
     refused
         .behind_replies
-        .is_some_and(|replied| now < replied.min(came) + REPLIES_DRAIN_WAIT)
+        .is_some_and(|unread_since| now < unread_since.min(came) + REPLIES_DRAIN_WAIT)
 }
 
 /// The replies' helper thread ([`run_helper`]), until the session's end.
@@ -2530,22 +2531,18 @@ mod tests {
     }
 
     #[test]
-    fn input_waits_for_the_replies_from_the_last_one_or_from_its_own_arrival() {
+    fn input_waits_for_the_replies_from_the_last_read_or_from_its_own_arrival() {
         let left_unread = Instant::now();
         let came = left_unread + REPLIES_DRAIN_WAIT;
         let last_moment = came + REPLIES_DRAIN_WAIT.saturating_sub(Duration::from_millis(1));
-        let behind = |replied| Refused {
+        let behind = |unread_since| Refused {
             error: WriteError::Backpressure,
-            behind_replies: replied,
+            behind_replies: unread_since,
         };
-        // queued just before the input, or while it waits: the whole wait
-        for replied in [came, came + REPLIES_DRAIN_WAIT / 2] {
-            assert!(replies_may_drain(behind(Some(replied)), came, last_moment));
-            assert!(!replies_may_drain(
-                behind(Some(replied)),
-                came,
-                came + REPLIES_DRAIN_WAIT
-            ));
+        // the program read just before the input came, or while it waits: the whole wait
+        for read in [came, came + REPLIES_DRAIN_WAIT / 2] {
+            assert!(replies_may_drain(behind(Some(read)), came, last_moment));
+            assert!(!replies_may_drain(behind(Some(read)), came, came + REPLIES_DRAIN_WAIT));
         }
         // the program left them unread for the whole wait before the input came
         assert!(!replies_may_drain(behind(Some(left_unread)), came, came));
