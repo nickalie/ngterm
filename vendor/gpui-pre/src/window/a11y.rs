@@ -119,6 +119,9 @@ pub(crate) const ROOT_NODE_ID: NodeId = NodeId(0);
 pub(crate) type A11yActionListener =
     Box<dyn FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static>;
 
+/// What a layer does when it holds back a press on a control behind it (ngterm patch 0011).
+pub(crate) type PressBehindListener = std::rc::Rc<dyn Fn(&mut Window, &mut App) + 'static>;
+
 /// Per-window accessibility state.
 ///
 /// Manages the AccessKit tree that is built each frame and the mappings
@@ -152,6 +155,8 @@ pub(crate) struct A11y {
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     /// The hitbox of each node that has one, which tells if the pointer can press the node (ngterm patch 0011).
     pub(crate) press_hitboxes: FxHashMap<NodeId, Hitbox>,
+    /// What a layer does when it holds back a press on a control behind it (ngterm patch 0011).
+    pub(crate) press_behind_listeners: FxHashMap<HitboxId, PressBehindListener>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
@@ -181,6 +186,7 @@ impl A11y {
             hidden_depth: 0,
             focus_ids: FxHashMap::default(),
             press_hitboxes: FxHashMap::default(),
+            press_behind_listeners: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
@@ -294,6 +300,7 @@ impl A11y {
     pub(crate) fn begin_frame(&mut self) {
         self.focus_ids.clear();
         self.press_hitboxes.clear();
+        self.press_behind_listeners.clear();
         self.action_listeners.clear();
         self.nodes.begin_frame(self.window_title.as_ref());
     }

@@ -400,6 +400,7 @@ impl Render for Popovers {
             }
             list.push(self.render_row(open.kind, index, row, colors, cx));
         }
+        let this = cx.weak_entity();
         let viewport = window.viewport_size();
         let left = (f32::from(open.anchor.x) - WIDTH / 2.)
             .min(f32::from(viewport.width) - WIDTH - MARGIN)
@@ -409,6 +410,9 @@ impl Render for Popovers {
             .absolute()
             .inset_0()
             .occlude()
+            .on_a11y_press_behind(move |_, cx| {
+                let _ = this.update(cx, Self::close);
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|popovers, _, _, cx| {
