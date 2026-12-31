@@ -75,6 +75,7 @@ internal class PageClient(
         view: WebView,
         url: String,
     ) {
+        if (loads.endedBefore(url)) return
         access.refusal(url)?.let { loads.refused(url, it) }
         onShown()
         loads.finished(url)
