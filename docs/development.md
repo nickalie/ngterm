@@ -1156,9 +1156,11 @@ open menu closes, unless it holds the control. A control with a `Click` action o
 only that action: no `on_mouse_down_out` hears it, so another open menu stays. A control that is only scrolled out of
 view acts. A control that announces itself disabled does not, nor does one whose shown part is all under an element that
 takes the pointer (`occlude`), as every dialog's layer does. Thus a new control needs no `Click` action of its own, and
-a new dialog needs only the layer. A press that a layer holds back does not close Settings, the picker or the palette,
-though a click outside them does. Only the titlebar's popovers close on it: their layer registers
-`on_a11y_press_behind`, which GPUI calls on the frontmost layer that holds the press back.
+a new dialog needs only the layer. The role and the listener must be on the same element: a listener around the control,
+or in it, announces no press. A sidebar row's pointer clicks stay on the whole row, so its name has a listener that acts
+only on a click of the keyboard (`ClickEvent::is_keyboard`). A press that a layer holds back does not close Settings,
+the picker or the palette, though a click outside them does. Only the titlebar's popovers close on it: their layer
+registers `on_a11y_press_behind`, which GPUI calls on the frontmost layer that holds the press back.
 
 ### macOS and Windows
 

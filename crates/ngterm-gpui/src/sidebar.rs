@@ -493,6 +493,35 @@ impl Sidebar {
         }
     }
 
+    /// Whether a press of assistive technology on `row` does something: a click on a workspace row folds it only while
+    /// the setting lets it, and never under a search, which shows every row it keeps open.
+    fn takes_press(&self, row: &SidebarRow) -> bool {
+        !row.is_workspace() || (self.context.row_click_expands && !self.searching())
+    }
+
+    /// A press of assistive technology on row `id`: a single click, with no second one to wait for.
+    fn row_pressed(&mut self, id: Uuid) {
+        let Some(row) = self.row(id).filter(|row| self.takes_press(row)) else {
+            return;
+        };
+        if row.is_workspace() {
+            self.cancel_toggle();
+            self.toggle(id);
+        } else {
+            self.session_clicked(id, Modifiers::default());
+        }
+    }
+
+    /// Assistive technology opens (`open`) or folds row `id`, as its disclosure does; a rename in progress commits, as
+    /// on a press of the pointer there.
+    fn fold_requested(&mut self, id: Uuid, open: bool, cx: &mut Context<Self>) {
+        self.finish_rename(true, cx);
+        self.cancel_toggle();
+        if self.row(id).and_then(SidebarRow::expanded) == Some(!open) {
+            self.toggle(id);
+        }
+    }
+
     /// A click on workspace row `id`'s icon, each click of a double-click too: folds or opens it at once, whatever the
     /// row-click setting, and never renames (upstream's `clickHitsWorkspaceIcon`, #952).
     fn icon_clicked(&mut self, id: Uuid) {

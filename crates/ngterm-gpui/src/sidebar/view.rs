@@ -62,6 +62,12 @@ const CONTEXT_ALPHA: f32 = 0.5;
 /// The ring around the match the search field's Return opens: its fill and its line, in the foreground.
 const CURSOR_FILL: f64 = 0.06;
 const CURSOR_LINE: f64 = 0.45;
+/// What assistive technology asks of a row that folds, and whether the row opens. UIA has no other press for a workspace
+/// row.
+const FOLDS: [(gpui_kit::accesskit::Action, bool); 2] = [
+    (gpui_kit::accesskit::Action::Expand, true),
+    (gpui_kit::accesskit::Action::Collapse, false),
+];
 /// The search field's padding atop the column while the toolbar is hidden.
 const COLUMN_FIELD_PADDING: f32 = 8.;
 
@@ -431,10 +437,7 @@ impl Sidebar {
         // a companion's name is the row's value, so its role goes in the label (upstream's accessibility label)
         let companion = matches!(row.group(), RowGroup::Companion { .. });
         let tooltip = name_tooltip(row, truncated);
-        div()
-            .id(row_id)
-            .accessibility_id(row_id)
-            .role(gpui_kit::Role::TreeItem)
+        self.accessible_name(row, row_id, cx)
             .when(companion, |name| {
                 name.aria_label("companion")
                     .aria_value(label.clone())
@@ -470,6 +473,40 @@ impl Sidebar {
                 name.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
             })
             .into_any_element()
+    }
+
+    /// The node of row `row` for assistive technology: its state, and its press. The pointer's clicks are the whole
+    /// row's ([`Self::row_element`]), so the name hears only the press.
+    fn accessible_name(
+        &self,
+        row: &SidebarRow,
+        row_id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let id = row.id;
+        // a search shows every workspace it keeps open, with nothing to fold
+        let expanded = row.expanded().filter(|_| !row.is_workspace() || !self.searching());
+        div()
+            .id(row_id)
+            .accessibility_id(row_id)
+            .role(gpui_kit::Role::TreeItem)
+            .when_some(row.selected(), gpui_kit::StatefulInteractiveElement::aria_selected)
+            .when_some(expanded, |name, expanded| {
+                let name = name.aria_expanded(expanded);
+                FOLDS.into_iter().fold(name, |name, (action, open)| {
+                    let sidebar = cx.entity().downgrade();
+                    name.on_a11y_action(action, move |_, _, cx| {
+                        let _ = sidebar.update(cx, |this, cx| this.fold_requested(id, open, cx));
+                    })
+                })
+            })
+            .when(self.takes_press(row), |name| {
+                name.on_click(cx.listener(move |this, event: &ClickEvent, _, _| {
+                    if event.is_keyboard() {
+                        this.row_pressed(id);
+                    }
+                }))
+            })
     }
 
     /// A workspace row's disclosure, or a parent row's: opens or folds the row (a parent's companions) at once,
