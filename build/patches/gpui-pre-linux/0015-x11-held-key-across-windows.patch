@@ -3,7 +3,8 @@ key at FocusOut, so the first repeat in the next window of the app read as a new
 the quick terminal fired again. The client now keeps the key over a change of the focus with no grab, if the server's
 KeymapNotify after the FocusIn has it down. A query at that point would tell of a later moment than the events that wait
 in the queue. Under a grab, such as a hotkey's, the release of the key goes to the client with the grab. A change of the
-layout, which a desktop with a layout for each window makes as the focus moves, also leaves the key held.
+layout, which a desktop with a layout for each window makes as the focus moves, also leaves the key held. The new layout
+can name the held key a modifier, whose releases are no key events: the window still gets the release of the held key.
 
 diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
 --- a/src/linux/x11/client.rs
@@ -35,16 +36,15 @@ diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
              Event::XkbNewKeyboardNotify(_) | Event::XkbMapNotify(_) => {
                  let mut state = self.0.borrow_mut();
                  let xkb_state = {
-@@ -1287,6 +1291,8 @@
-             Event::KeyRelease(event) => {
-                 let window = self.get_window(event.event)?;
-                 let mut state = self.0.borrow_mut();
-+                // before the layout names the key: a layout set since the press can make it a modifier
-+                state.held_key.take_if(|held| *held == u32::from(event.detail));
+@@ -1297,16 +1301,13 @@
+                     let keystroke = keystroke_from_xkb(&key_event_state, modifiers, code);
+                     let keysym = key_event_state.key_get_one_sym(code);
  
-                 let modifiers = modifiers_from_state(event.state);
-                 state.modifiers = modifiers;
-@@ -1304,9 +1310,6 @@
+-                    if keysym.is_modifier_key() {
++                    if !note_release(&mut state.held_key, code.raw(), keysym.is_modifier_key()) {
+                         return Some(());
+                     }
+ 
                      keystroke
                  };
                  let native = native_key(&key_event_state, modifiers, code, &keystroke, false);
@@ -54,7 +54,7 @@ diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
                  drop(state);
                  let _native = NativeScope::enter(Some(NativeInput::Key(native)));
                  window.handle_input(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
-@@ -1693,7 +1696,6 @@
+@@ -1693,7 +1694,6 @@
      /// ngterm patch: a keymap that only adds or drops layouts keeps the effective layout's name).
      fn handle_keyboard_layout_change(&self, keymap_changed: bool) {
          let mut state = self.0.borrow_mut();
@@ -62,7 +62,7 @@ diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
          let layout_idx = state.xkb.serialize_layout(STATE_LAYOUT_EFFECTIVE);
          let keymap = state.xkb.get_keymap();
          let layout_name = keymap.layout_get_name(layout_idx);
-@@ -3444,13 +3446,22 @@
+@@ -3444,13 +3444,28 @@
      held.replace(code) == Some(code)
  }
  
@@ -70,6 +70,12 @@ diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
 -/// focus moved.
 -fn note_focus_out(held: &mut Option<u32>, mode: xproto::NotifyMode) -> bool {
 -    *held = None;
++/// Takes the key `code` up, and tells whether the window gets the release. The release of a modifier is no key event, but
++/// a layout set since the press can name the `held` key a modifier: it went down as a key and goes up as one.
++fn note_release(held: &mut Option<u32>, code: u32, modifier: bool) -> bool {
++    held.take_if(|held| *held == code).is_some() || !modifier
++}
++
 +/// Forgets the key `held` down if a client with a grab gets its release, and tells whether the focus moved.
 +fn note_focus(held: &mut Option<u32>, mode: xproto::NotifyMode) -> bool {
 +    *held = held.filter(|_| mode == xproto::NotifyMode::NORMAL);
@@ -89,7 +95,7 @@ diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
  #[cfg(test)]
  mod focus_tests {
      use super::*;
-@@ -3468,10 +3479,27 @@
+@@ -3468,10 +3483,37 @@
          let mut held = None;
          assert!(!press_repeats(&mut held, 38));
          assert!(press_repeats(&mut held, 38), "X11 sends no release between autorepeats");
@@ -98,6 +104,16 @@ diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
          assert!(!press_repeats(&mut held, 38), "the release went to the client with the grab");
 -        assert!(note_focus_out(&mut held, xproto::NotifyMode::NORMAL));
 -        assert!(!press_repeats(&mut held, 38));
++    }
++
++    #[test]
++    fn a_held_key_goes_up_also_when_a_new_layout_names_it_a_modifier() {
++        let mut held = None;
++        assert!(!press_repeats(&mut held, 66));
++        assert!(!note_release(&mut held, 37, true), "Ctrl went up");
++        assert!(note_release(&mut held, 66, true), "Escape that is Caps Lock now");
++        assert!(!note_release(&mut held, 66, true), "a press of Caps Lock made no key event");
++        assert!(note_release(&mut held, 66, false));
 +    }
 +
 +    #[test]
