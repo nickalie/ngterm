@@ -197,6 +197,35 @@ internal struct ImageStoreTests {
         #expect(Self.held(store, next) == [1, 3])
     }
 
+    @Test("of two images that change together, the one whose new pixels have room does not blink")
+    internal func roomForOneOfTwo() throws {
+        let small = Self.large / 2
+        let mebibyte = 1_048_576
+        // the image that loads first has room, then the one that loads last, which is smaller
+        let cases: [(sides: [UInt32], budget: Int, stays: UInt32)] = [
+            ([Self.large, Self.large], 32 * mebibyte, 1),
+            ([Self.large, small], 24 * mebibyte, 2),
+        ]
+        for (sides, budget, stays) in cases {
+            let store = ImageStore(budget: budget)
+            store.show(try Self.screen([Self.image(1, side: sides[0]), Self.image(2, side: sides[1])]))
+            #expect(Self.load(store, Self.whole(sides[0])) == [1])
+            #expect(Self.load(store, Self.whole(sides[1])) == [2])
+            let next = try Self.screen([
+                Self.image(1, generation: 2, side: sides[0]),
+                Self.image(2, generation: 2, side: sides[1]),
+                Self.image(3, side: Self.large),
+            ])
+            store.show(next)
+            #expect(Self.load(store, Self.whole(Self.large)) == [3])
+            #expect(Self.held(store, next) == [stays, 3], "its old pixels stand for the new ones")
+            #expect(Self.load(store, Self.whole(sides[Int(stays) - 1])) == [stays])
+            #expect(Self.held(store, next) == [stays, 3])
+            #expect(store.wanted.isEmpty)
+            #expect(store.bytes <= budget)
+        }
+    }
+
     @Test("a trim lets go of the pixels that the screen does not draw, which load again when they are back")
     internal func trim() throws {
         let store = Self.store()
