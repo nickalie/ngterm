@@ -20,14 +20,14 @@ class PdfPagesTest {
     private val pages =
         PdfPages({ File().also { made += it } }, PageWords(ApplicationProvider.getApplicationContext<Context>()))
 
-    // a file of the pages that [bytes] count; one of no bytes opens only as it is closed, and [BROKEN] has no page
+    // a file of the pages that [bytes] count; [SLOW] gives its page only as it is closed, and [BROKEN] has none
     private class File : PdfFile {
         val reads = CountDownLatch(1)
         val closed = CountDownLatch(1)
 
         override fun read(bytes: ByteArray): List<PdfSize> {
             reads.countDown()
-            if (bytes.isEmpty()) closed.await()
+            if (bytes.contentEquals(SLOW)) closed.await()
             return if (bytes.contentEquals(BROKEN)) emptyList() else List(bytes.size) { PdfSize(1, 1) }
         }
 
@@ -48,7 +48,7 @@ class PdfPagesTest {
 
     @Test(timeout = WAIT_MS)
     fun aPageClosesWhileItsFileOpens() {
-        val opened = CompletableFuture.supplyAsync { pages.open(byteArrayOf(), "o") }
+        val opened = CompletableFuture.supplyAsync { pages.open(SLOW, "o") }
         while (made.isEmpty()) Thread.sleep(1)
         assertTrue(made.single().reads.await(WAIT_MS, TimeUnit.MILLISECONDS))
         pages.close()
@@ -92,7 +92,7 @@ class PdfPagesTest {
     @Test(timeout = WAIT_MS)
     fun aFileThatIsStillReadGivesWayToTheNextAndThePageBeforeKeepsItsPictures() {
         val first = pages.open(byteArrayOf(1), "o")
-        val slow = CompletableFuture.supplyAsync { pages.open(byteArrayOf(), "o") }
+        val slow = CompletableFuture.supplyAsync { pages.open(SLOW, "o") }
         while (made.size < 2) Thread.sleep(1)
         assertTrue(made[1].reads.await(WAIT_MS, TimeUnit.MILLISECONDS))
         assertNotNull(pages.image(picture(first, 0)))
@@ -104,6 +104,7 @@ class PdfPagesTest {
 
     private companion object {
         val BROKEN = byteArrayOf(0)
+        val SLOW = byteArrayOf(2)
         const val WAIT_MS = 20_000L
     }
 }
