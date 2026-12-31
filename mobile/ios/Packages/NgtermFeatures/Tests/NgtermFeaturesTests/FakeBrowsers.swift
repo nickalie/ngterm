@@ -1,7 +1,5 @@
 import NgtermCore
 
-@testable import NgtermFeatures
-
 /// Makes the ``FakeBrowser`` of each page of a ``TestGraph``, and keeps them by the page's id.
 @MainActor
 internal final class FakeBrowsers {

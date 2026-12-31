@@ -1,5 +1,3 @@
-import Foundation
-
 /// The core's calls about the pages that a machine opened: over an attached session, over one of its panes, or as a
 /// session of their own.
 ///
