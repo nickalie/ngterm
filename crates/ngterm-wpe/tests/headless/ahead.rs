@@ -21,6 +21,9 @@ pub fn own_port_only(h: &Harness, _: &Context) -> Outcome {
         ensure(own.iter().any(|request| request.path == "/rules-prefetch"), || {
             format!("the page's rules never loaded, javascript={javascript}: {own:?}")
         })?;
+        ensure(!own.iter().any(|request| ahead(&request.path)), || {
+            format!("an address loaded ahead over plain HTTP, javascript={javascript}: {own:?}")
+        })?;
         ensure(other.is_empty(), || {
             format!("a load ahead reached another port, javascript={javascript}: {other:?}")
         })?;
@@ -30,4 +33,9 @@ pub fn own_port_only(h: &Harness, _: &Context) -> Outcome {
         h.forget(view);
     }
     Ok(())
+}
+
+/// Whether `path` is an address of the page's own server that only its rules and link hints name before the click.
+fn ahead(path: &str) -> bool {
+    path == "/next" || path.starts_with("/302/") || path.starts_with("/307/")
 }
