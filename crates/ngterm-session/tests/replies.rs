@@ -690,13 +690,16 @@ fn config_reload_reports_for_the_owner_alone_even_with_identical_metadata() -> T
     );
     pane.config_reloaded(u64::MAX, metadata()); // detached clients cannot report either
     pane.config_reloaded(owner, metadata());
+    // facts that came with a grid report only as a reload's
+    pane.resize_client_with(owner, SIZE, Some(metadata()), false);
+    pane.resize_client_with(owner, SIZE, Some(metadata()), true);
     go(gate.path(), 1)?;
     let got = replies(&server_expects(&pane, "PROBE-DONE"));
     assert_eq!(got[0], b"\x1b[0n");
     assert_eq!(
         got[1],
-        [DARK_REPORT, b"\x1b[0n"].concat(),
-        "one owner report before the DSR"
+        [DARK_REPORT, DARK_REPORT, b"\x1b[0n"].concat(),
+        "one report for each reload of the owner, before the DSR"
     );
     Ok(())
 }

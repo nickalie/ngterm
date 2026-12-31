@@ -1023,12 +1023,12 @@ impl Pane {
     /// The client `id`'s grid is now `size`: the session takes it while the client leads, or once it takes the lead
     /// of an unowned session by resizing (an unmanaged client); otherwise it is only held, for when the client leads.
     pub fn resize_client(&self, id: ClientId, size: GridSize) {
-        self.resize_client_with(id, size, None);
+        self.resize_client_with(id, size, None, false);
     }
 
-    /// [`Pane::resize_client`] of a client whose facts for the replies changed with its grid ([`Pane::set_metadata`]):
-    /// the program is signalled once for both.
-    pub fn resize_client_with(&self, id: ClientId, size: GridSize, metadata: Option<ReplyMetadata>) {
+    /// [`Pane::resize_client`] of a client whose facts for the replies changed with its grid ([`Pane::set_metadata`],
+    /// or [`Pane::config_reloaded`] with `reload`): the program is signalled once for both.
+    pub fn resize_client_with(&self, id: ClientId, size: GridSize, metadata: Option<ReplyMetadata>, reload: bool) {
         let mut state = self.core.lock();
         if state.exit.is_some() {
             return;
@@ -1036,8 +1036,10 @@ impl Pane {
         state.prune();
         let change = state.lead.resize(id, size);
         self.apply_locked(&mut state, &change);
-        if let Some(metadata) = metadata {
-            state.remember(id, metadata);
+        match metadata {
+            Some(metadata) if reload => state.reload_config(id, metadata),
+            Some(metadata) => state.remember(id, metadata),
+            None => {}
         }
         self.release(state);
     }

@@ -786,18 +786,27 @@ impl AttachWriter {
         self.send(&AttachClientMessage::Resize { size })
     }
 
-    /// [`AttachWriter::resize`] and [`AttachWriter::metadata`] of one change: one message, so the program is signalled
-    /// once, or both to a server that does not know it.
+    /// [`AttachWriter::resize`] and [`AttachWriter::metadata`] (with `reload`, [`AttachWriter::config_reloaded`]) of one
+    /// change: one message, so the program is signalled once, or both to a server that does not know it.
     ///
     /// # Errors
     ///
     /// The write failed.
-    pub fn resize_with_metadata(&self, size: GridSize, metadata: ReplyMetadata) -> Result<(), ClientError> {
+    pub fn resize_with_metadata(
+        &self,
+        size: GridSize,
+        metadata: ReplyMetadata,
+        reload: bool,
+    ) -> Result<(), ClientError> {
         if self.shared.resizes_with_metadata {
-            return self.send(&AttachClientMessage::ResizeWithMetadata { size, metadata });
+            return self.send(&AttachClientMessage::ResizeWithMetadata { size, metadata, reload });
         }
         self.resize(size)?;
-        self.metadata(metadata)
+        if reload {
+            self.config_reloaded(metadata)
+        } else {
+            self.metadata(metadata)
+        }
     }
 
     /// The client's facts for the replies the server gives on its behalf, replacing the earlier ones whole.

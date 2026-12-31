@@ -636,6 +636,8 @@ enum Turn {
     Refuse,
     /// Takes the request, sends these messages, then closes.
     Answer(Vec<wire::AttachServerMessage>),
+    /// Takes the request and all that follows it, until the client detaches.
+    Listen,
 }
 
 /// A fake session server in a private namespace: one [`Turn`] for each attach connection, the last one repeated; also
@@ -764,7 +766,8 @@ impl FakeScript {
         };
         let attach = hello.role == wire::Role::Attach;
         let turn = if attach { self.next_turn() } else { Turn::Drop };
-        let mut welcomed = welcome(&hello, frame.protocol, "fake", &[]);
+        let capabilities = [wire::CAPABILITY_RESIZE_WITH_METADATA.to_owned()];
+        let mut welcomed = welcome(&hello, frame.protocol, "fake", &capabilities);
         if matches!(turn, Turn::Refuse) {
             welcomed.error = Some(wire::ControlError::new(
                 wire::ErrorCode::ProtocolMismatch,
@@ -786,7 +789,11 @@ impl FakeScript {
             return;
         }
         self.taken.fetch_add(1, Ordering::SeqCst);
-        let Turn::Answer(answer) = turn else { return };
+        let answer = match turn {
+            Turn::Answer(answer) => answer,
+            Turn::Listen => return self.listen(&mut stream),
+            Turn::Drop | Turn::Refuse => return,
+        };
         if let Ok(frame) = read_frame(&mut stream) {
             lock(&self.requests).push(frame.message(wire::PROTOCOL_VERSION).unwrap());
             for message in answer {
@@ -796,6 +803,20 @@ impl FakeScript {
             }
         }
         ngterm_session::endpoint::close(&stream);
+    }
+
+    fn listen(&self, stream: &mut ngterm_session::endpoint::Stream) {
+        for message in showing("ready") {
+            wire::write_message(&mut &*stream, &message).unwrap();
+        }
+        while let Ok(frame) = wire::read_frame(stream) {
+            let message = frame.message(wire::PROTOCOL_VERSION).unwrap();
+            if message == wire::AttachClientMessage::Detach {
+                break;
+            }
+            lock(&self.requests).push(message);
+        }
+        ngterm_session::endpoint::close(stream);
     }
 }
 
@@ -1060,35 +1081,56 @@ fn a_refused_pane_keeps_only_the_newest_facts_for_its_next_connection() {
 }
 
 /// An attach gives the session the newest grid and cell size, so none of those queued while no connection was there may
-/// follow it: each would signal the program.
+/// follow it: each would signal the program. A config reload among them still reports its scheme.
 #[test]
 fn a_new_connection_is_sent_only_the_newest_facts_of_the_time_without_one() {
-    let server = FakeServer::start([Turn::Answer(showing("ready"))]);
-    let request = AttachRequest {
-        name: "dropped".to_owned(),
-        create: None,
-        size: grid(SIZE),
-        managed: None,
-        metadata: ReplyMetadata::default(),
-    };
-    let Attachment { writer, .. } = Client::new(&server.directory).attach(request).unwrap();
-    let live = Live::new(ReadPause::new(), 1024, true);
-    live.update_metadata(cell(8));
-    live.input(b"typed").unwrap();
-    live.resize(GridSize { cols: 70, ..SIZE }, &cell(8));
-    live.resize(GridSize { cols: 71, ..SIZE }, &cell(10));
-    let size = GridSize { cols: 72, ..SIZE };
-    live.resize(size, &cell(10));
-    live.install(1, writer);
-    let newest = Facts {
-        size: Some(grid(size)),
-        metadata: Some(cell(10)),
-        reload: false,
-    };
-    assert_eq!(
-        format!("{:?}", lock(&live.outbox).queue),
-        format!("{:?}", [Message::Facts(newest), Message::Input(b"typed".to_vec())])
-    );
+    for reload in [false, true] {
+        let server = FakeServer::start([Turn::Listen]);
+        let request = AttachRequest {
+            name: "dropped".to_owned(),
+            create: None,
+            size: grid(SIZE),
+            managed: None,
+            metadata: ReplyMetadata::default(),
+        };
+        let attach = wire::AttachClientMessage::Attach(request.clone());
+        let Attachment { writer, reader, .. } = Client::new(&server.directory).attach(request).unwrap();
+        let live = Arc::new(Live::new(ReadPause::new(), 1024, true));
+        live.update_metadata(cell(8));
+        live.input(b"typed").unwrap();
+        live.resize(GridSize { cols: 70, ..SIZE }, &cell(8));
+        if reload {
+            live.config_reloaded(cell(8));
+        }
+        live.resize(GridSize { cols: 71, ..SIZE }, &cell(10));
+        let size = GridSize { cols: 72, ..SIZE };
+        live.resize(size, &cell(10));
+        live.install(1, writer);
+        let sender = {
+            let live = Arc::clone(&live);
+            std::thread::spawn(move || live.send_loop())
+        };
+        let expected = [
+            attach,
+            wire::AttachClientMessage::ResizeWithMetadata {
+                size: grid(size),
+                metadata: cell(10),
+                reload,
+            },
+            wire::AttachClientMessage::Input {
+                data: b"typed".to_vec(),
+            },
+        ];
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while lock(&server.script.requests).last() != expected.last() {
+            assert!(Instant::now() < deadline, "{:?}", lock(&server.script.requests));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(*lock(&server.script.requests), expected);
+        live.leave();
+        sender.join().unwrap();
+        drop(reader);
+    }
 }
 
 fn cell(width: u32) -> ReplyMetadata {

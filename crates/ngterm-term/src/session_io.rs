@@ -12,9 +12,10 @@
 //!   slow client); the other events that must follow the output fed before them (a snapshot's end, a reply ownership
 //!   change, a Kitty barrier, a delegated request, a role report) go through the mailbox too, and the IO worker
 //!   handles them ([`handle`]). `pane-live-out` sends what the pane queues ([`Live::input`] within the pane's write
-//!   limit, never blocking the caller) in order. A connection that ends without the session's exit (a server
-//!   stopping, or handing its sessions to a new build) is attached again as the CLI attaches ([`attach_again`]), under
-//!   the lead the pane held, its terminal reset first ([`snapshot::RESYNC_RESET`]).
+//!   limit, never blocking the caller) in order, the facts joined for a new connection first ([`Outbox::join_facts`]).
+//!   A connection that ends without the session's exit (a server stopping, or handing its sessions to a new build) is
+//!   attached again as the CLI attaches ([`attach_again`]), under the lead the pane held, its terminal reset first
+//!   ([`snapshot::RESYNC_RESET`]).
 //! - **Replies**: the server answers the program's queries; the pane's terminal answers none but Kitty graphics
 //!   commands, whose answers complete the server's barriers ([`crate::outlet::ReplyOutlet`]). The pane is the reply owner
 //!   when the server makes it one: it sends its facts (theme colours, cell size, colour scheme, Kitty graphics) with
@@ -186,7 +187,7 @@ impl RoleHold {
     }
 }
 
-/// What the pane sends the server, in order.
+/// What the pane sends the server, in order but for the facts a new connection gets first ([`Outbox::join_facts`]).
 #[derive(Debug)]
 enum Message {
     Input(Vec<u8>),
@@ -209,12 +210,13 @@ enum Message {
     },
 }
 
-/// What the pane tells the session of itself: its grid, its facts for the replies, or both when one change made both.
+/// What the pane tells the session of itself: its grid, its facts for the replies, or both when one change made both or
+/// [`Outbox::join_facts`] joined them.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Facts {
     size: Option<wire::GridSize>,
     metadata: Option<ReplyMetadata>,
-    /// The metadata is a config reload's.
+    /// A config reload is among the changes: the session reports the colour scheme even when it is unchanged.
     reload: bool,
 }
 
@@ -227,15 +229,11 @@ impl Facts {
 
     fn send(self, writer: &AttachWriter) -> Result<(), ClientError> {
         match (self.size, self.metadata) {
-            (Some(size), Some(metadata)) if !self.reload => writer.resize_with_metadata(size, metadata),
-            (size, metadata) => {
-                size.map_or(Ok(()), |size| writer.resize(size))?;
-                match metadata {
-                    Some(metadata) if self.reload => writer.config_reloaded(metadata),
-                    Some(metadata) => writer.metadata(metadata),
-                    None => Ok(()),
-                }
-            }
+            (Some(size), Some(metadata)) => writer.resize_with_metadata(size, metadata, self.reload),
+            (Some(size), None) => writer.resize(size),
+            (None, Some(metadata)) if self.reload => writer.config_reloaded(metadata),
+            (None, Some(metadata)) => writer.metadata(metadata),
+            (None, None) => Ok(()),
         }
     }
 }
@@ -254,8 +252,8 @@ struct Outbox {
 }
 
 impl Outbox {
-    /// The facts queued while no connection was there become one message with the newest of each: the attach gives the
-    /// session the newest ones, so an older one would change its size back.
+    /// The facts queued while no connection was there become one message with the newest of each, in front of the input
+    /// queued before them: the attach gives the session the newest ones, so an older one would change its size back.
     fn join_facts(&mut self) {
         let mut joined: Option<Facts> = None;
         self.queue.retain_mut(|message| {

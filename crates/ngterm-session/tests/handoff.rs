@@ -410,6 +410,7 @@ fn a_handoff_keeps_the_pixels_and_signals_the_program_nothing() -> TestResult {
     let resize = AttachClientMessage::ResizeWithMetadata {
         size: grid,
         metadata: facts(9, 18),
+        reload: false,
     };
     write_message(&mut &*client.stream, &resize)?;
     client.expect(&size_report("W", grid, (9, 18)))?;

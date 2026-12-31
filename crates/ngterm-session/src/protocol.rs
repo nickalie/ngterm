@@ -1072,8 +1072,13 @@ pub enum AttachClientMessage {
     /// while it owns replies and mode 2031 is on, report the colour scheme once, even when the facts are unchanged.
     ConfigReload(ReplyMetadata),
     /// [`AttachClientMessage::Resize`] and [`AttachClientMessage::Metadata`] of one change (a new font size), so the
-    /// program is signalled once; only to a server with [`CAPABILITY_RESIZE_WITH_METADATA`].
-    ResizeWithMetadata { size: GridSize, metadata: ReplyMetadata },
+    /// program is signalled once; with `reload`, the facts are an [`AttachClientMessage::ConfigReload`]'s. Only to a
+    /// server with [`CAPABILITY_RESIZE_WITH_METADATA`].
+    ResizeWithMetadata {
+        size: GridSize,
+        metadata: ReplyMetadata,
+        reload: bool,
+    },
 }
 
 /// Attach to the session `name`.
