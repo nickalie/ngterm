@@ -870,6 +870,17 @@ fn a_pane_takes_images_only_for_an_app_that_draws_them() {
         thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(pane.image(id, generation), None, "a hidden pane holds none");
+
+    let again = fixture.show();
+    let (answer, key) = asked_for_images(&mut fixture, &again);
+    assert!(
+        answer.contains("_Gi=7;OK"),
+        "the new terminal takes images too: {answer:?}"
+    );
+    let (id, renewed) = key.expect("the image that came after the attach");
+    assert_ne!(renewed, generation, "new pixels, a new key");
+    assert_eq!(again.image(id, generation), None, "nothing stays of the attach before");
+    assert!(again.image(id, renewed).is_some());
 }
 
 #[test]
