@@ -27,6 +27,9 @@ internal class PageLoads(
     private var address: String? = null
     private var step = Step.Asked
 
+    // how many loads of the same address the one on its way replaced: the end of each comes before its own
+    private var replaced = 0
+
     // the load that ended with no word of how, until the web view says more of it
     private var doubted: String? = null
 
@@ -44,6 +47,7 @@ internal class PageLoads(
 
     /** A load of [address] begins: the app's, or a navigation that the core allowed. */
     fun begin(address: String) {
+        replaced = if (this.address == address && step == Step.Asked) replaced + 1 else 0
         this.address = address
         step = Step.Asked
         refused = null
@@ -103,6 +107,16 @@ internal class PageLoads(
         this.address = null
         if (shows) refused = Refused(address, inHistory = !asked) else breaks(true)
         report(PageReport.Failed(reason))
+    }
+
+    /**
+     * Whether the end of [address] that the web view tells now is of a load that the one on its way replaced. Each such
+     * load has one end, at once or just before the end of the last one: ask one time for each.
+     */
+    fun endedBefore(address: String): Boolean {
+        if (replaced == 0 || step != Step.Asked || !isLoading(address)) return false
+        replaced -= 1
+        return true
     }
 
     /** The web view is done with [address], which it may never have shown (an empty answer). */
