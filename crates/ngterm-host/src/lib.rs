@@ -135,6 +135,12 @@ impl CommandLine {
         let _ = self.first_end.0.set(end);
     }
 
+    /// Whether this line ended, also after this copy was made.
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        self.first_end.0.get().is_some()
+    }
+
     /// The end of the program that started at `program` and ran when this copy was made, if the marks prove one. The end of
     /// this line is that of its own program only. One that started before the line, or not after `inner_prompt`, has a shell
     /// in it that sent this line, or this line is the `fg` of an older job. One that started at the end or after it is of a

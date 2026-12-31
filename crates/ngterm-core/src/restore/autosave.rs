@@ -1,9 +1,10 @@
 //! The programs of the panes saved while the app runs, for the exit that reaches no quit capture: a crash, a force quit,
 //! a power loss (upstream's `Ghostty/ForegroundAutosave.swift`).
 //!
-//! A pass has three steps, so the process reads stay off the main thread. [`Core::foreground_sample_job`] lists what to
-//! read, [`SampleJob::read`] reads it on any thread, and [`Core::record_foreground_samples`] fills the slots and writes
-//! the windows that changed.
+//! A pass has four steps, so the process reads stay off the main thread. [`Core::foreground_sample_job`] lists what to
+//! read, and [`SampleJob::read`] reads it on any thread. After [`SETTLE_TIME`], [`ForegroundSamples::settled`] drops the
+//! pairs of program and command line that are in doubt. [`Core::record_foreground_samples`] fills the slots and writes the
+//! windows that changed.
 //!
 //! Nobody asks for a sample, so it takes less than the other captures: only a program that runs in the directory where
 //! the next launch starts its pane. A pane that a lazy restore did not start yet keeps the command it waits with.
@@ -24,6 +25,10 @@ use crate::live::lifecycle::leaders;
 
 /// The time between two passes.
 pub const AUTOSAVE_INTERVAL: Duration = Duration::from_mins(5);
+
+/// How late the app can read the end of a command line and [`ForegroundSamples::settled`] still sees it. Less than the
+/// shortest time between two passes, because a new pass overtakes one that waits.
+pub const SETTLE_TIME: Duration = Duration::from_millis(500);
 
 /// The variable with which a UI test shortens [`AUTOSAVE_INTERVAL`], in seconds.
 pub const UI_TEST_SECONDS: &str = "NGTERM_UITEST_AUTOSAVE_SECONDS";
@@ -93,7 +98,9 @@ pub(crate) struct PaneSample {
     pub(crate) pane: Uuid,
     pub(crate) directory: String,
     pub(crate) reading: Reading,
-    /// When the process that leads the foreground started.
+    /// The foreground group that was read.
+    pub(crate) group: Option<i32>,
+    /// When the process that leads the foreground started, `None` too if `line` can be the one before its own.
     pub(crate) started: Option<Instant>,
     pub(crate) line: CommandLine,
 }
@@ -123,9 +130,9 @@ impl SampleJob {
                      source,
                      line,
                  }| {
-                    let mut started = None;
+                    let (mut foreground, mut started) = (None, None);
                     let mut program = |group| {
-                        started = table.started(group);
+                        (foreground, started) = (Some(group), table.started(group));
                         reader.command_running_in(group, &directory)
                     };
                     let reading = match source {
@@ -142,6 +149,7 @@ impl SampleJob {
                         pane,
                         directory,
                         reading,
+                        group: foreground,
                         started,
                         line,
                     }
@@ -169,5 +177,20 @@ impl SampleJob {
                 BTreeMap::new()
             }
         }
+    }
+}
+
+impl ForegroundSamples {
+    /// These samples, [`SETTLE_TIME`] after the read. A program that still runs after the end of its command line is that
+    /// of a later line: the app read the end late. No end counts for that program.
+    #[must_use]
+    pub fn settled(mut self, table: &dyn ProcessTable) -> Self {
+        for sample in &mut self.panes {
+            let runs = |group| !table.group(group).is_empty();
+            if sample.line.has_ended() && sample.group.is_some_and(runs) {
+                sample.started = None;
+            }
+        }
+        self
     }
 }
