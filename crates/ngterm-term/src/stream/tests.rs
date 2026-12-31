@@ -104,6 +104,41 @@ fn a_frame_tells_when_the_images_changed_and_the_pane_gives_their_pixels() {
     assert!(resized.kitty_changed > second.kitty_changed);
 }
 
+#[test]
+fn a_new_grid_changes_what_shows_of_the_images_and_of_none_nothing() {
+    let fixture = small(1 << 20);
+    assert!(
+        fixture
+            .feed
+            .deliver(b"\x1b_Ga=T,q=2,f=32,i=1,s=1,v=1,C=1;/wAA/w==\x1b\\one")
+    );
+    fixture.screen_until("one");
+    let mut before = fixture.paint();
+    let taller = GridSize {
+        rows: SIZE.rows + 1,
+        ..SIZE
+    };
+    let wider = GridSize {
+        cols: SIZE.cols + 1,
+        ..taller
+    };
+    for grid in [taller, wider] {
+        fixture.pane.resize(grid).unwrap();
+        let resized = fixture.paint();
+        assert_eq!(resized.kitty.placements, before.kitty.placements);
+        assert!(resized.kitty_changed > before.seq, "the new grid cuts them elsewhere");
+        before = resized;
+    }
+
+    assert!(fixture.feed.deliver(b"\x1b_Ga=d,q=2,d=A\x1b\\\r\ntwo"));
+    fixture.screen_until("two");
+    let none = fixture.paint();
+    fixture.pane.resize(SIZE).unwrap();
+    let resized = fixture.paint();
+    assert!(resized.seq > none.seq);
+    assert_eq!(resized.kitty_changed, none.kitty_changed, "a grid cuts no image");
+}
+
 /// Sends one command for each number up to `count`, in batches, then waits for them.
 fn flood(fixture: &Fixture, count: u32, command: impl Fn(u32) -> String) {
     let flood: String = (1..=count).map(command).collect();

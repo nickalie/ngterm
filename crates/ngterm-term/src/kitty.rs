@@ -126,11 +126,11 @@ impl KittyView {
         self.images.iter().find(|image| image.key == key)
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.images.is_empty() && self.placements.is_empty()
     }
 
-    /// Whether a view that drew `previous` draws the same for this one.
+    /// Whether a view that drew `previous` draws the same for this one on the same grid.
     pub(crate) fn draws_as(&self, previous: &Self) -> bool {
         self.placements == previous.placements
             && self.images.len() == previous.images.len()
