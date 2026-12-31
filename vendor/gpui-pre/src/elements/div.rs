@@ -2722,20 +2722,19 @@ impl Interactivity {
                                                 );
                                             }
 
-                                            if window.a11y.is_active()
-                                                && let Some(global_id) = global_id
-                                            {
-                                                let node_id = global_id.accesskit_node_id();
-                                                self.paint_a11y_press(node_id, hitbox, window);
-                                            }
-
-                                            if let Some(listener) =
-                                                self.a11y_press_behind_listener.take()
-                                            {
-                                                window
-                                                    .a11y
-                                                    .press_behind_listeners
-                                                    .insert(hitbox.id, listener);
+                                            if window.a11y.is_active() {
+                                                if let Some(global_id) = global_id {
+                                                    let node_id = global_id.accesskit_node_id();
+                                                    self.paint_a11y_press(node_id, hitbox, window);
+                                                }
+                                                if let Some(listener) =
+                                                    self.a11y_press_behind_listener.take()
+                                                {
+                                                    window
+                                                        .a11y
+                                                        .press_behind_listeners
+                                                        .insert(hitbox.id, listener);
+                                                }
                                             }
 
                                             self.paint_mouse_listeners(

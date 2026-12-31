@@ -48,30 +48,29 @@ diff -ruN a/src/elements/div.rs b/src/elements/div.rs
      pub(crate) a11y_synthetic_children: Option<Box<dyn FnOnce(&mut crate::A11ySubtreeBuilder)>>,
      pub(crate) report_active_descendant_focus: bool,
      pub(crate) override_role: Option<accesskit::Role>,
-@@ -2713,6 +2722,22 @@
+@@ -2713,6 +2722,21 @@
                                                  );
                                              }
  
-+                                            if window.a11y.is_active()
-+                                                && let Some(global_id) = global_id
-+                                            {
-+                                                let node_id = global_id.accesskit_node_id();
-+                                                self.paint_a11y_press(node_id, hitbox, window);
-+                                            }
-+
-+                                            if let Some(listener) =
-+                                                self.a11y_press_behind_listener.take()
-+                                            {
-+                                                window
-+                                                    .a11y
-+                                                    .press_behind_listeners
-+                                                    .insert(hitbox.id, listener);
++                                            if window.a11y.is_active() {
++                                                if let Some(global_id) = global_id {
++                                                    let node_id = global_id.accesskit_node_id();
++                                                    self.paint_a11y_press(node_id, hitbox, window);
++                                                }
++                                                if let Some(listener) =
++                                                    self.a11y_press_behind_listener.take()
++                                                {
++                                                    window
++                                                        .a11y
++                                                        .press_behind_listeners
++                                                        .insert(hitbox.id, listener);
++                                                }
 +                                            }
 +
                                              self.paint_mouse_listeners(
                                                  hitbox,
                                                  element_state.as_mut(),
-@@ -2882,6 +2907,39 @@
+@@ -2882,6 +2906,39 @@
          }
      }
  
@@ -111,7 +110,7 @@ diff -ruN a/src/elements/div.rs b/src/elements/div.rs
      fn paint_mouse_listeners(
          &mut self,
          hitbox: &Hitbox,
-@@ -3731,7 +3789,7 @@
+@@ -3731,7 +3788,7 @@
          if let Some(count) = self.aria.column_count {
              node.set_column_count(count);
          }
