@@ -137,6 +137,19 @@ impl AheadSite {
             ),
             "/next" => reply("200 OK", html, &format!("<title>{NEXT_TITLE}</title>")),
             "/form" | "/form?" => reply("200 OK", html, "<title>form</title>"),
+            "/many" => {
+                use std::fmt::Write as _;
+                let mut body = String::from("<title>many</title>");
+                for at in 0..400 {
+                    let _ = write!(body, "<img src=/tiny?{at}>");
+                }
+                reply("200 OK", &format!("{html}Cache-Control: no-store\r\n"), &body)
+            }
+            path if path.starts_with("/tiny") => reply(
+                "200 OK",
+                "Content-Type: image/svg+xml\r\nCache-Control: no-store\r\n",
+                "<svg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/>",
+            ),
             "/script" => reply("200 OK", "Content-Type: text/javascript\r\n", ""),
             _ => match path.get(1..4) {
                 Some(status @ ("302" | "307")) => reply(

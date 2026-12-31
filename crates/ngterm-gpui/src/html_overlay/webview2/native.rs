@@ -966,7 +966,14 @@ fn wire_requests(
         if !scheme::is_network(&uri) {
             return Ok(());
         }
-        if loads_ahead(&request)? {
+        let probe_off = std::env::var_os("PROBE_OFF").is_some();
+        if std::env::var_os("PROBE_LOG").is_some() && loads_ahead(&request)? {
+            let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
+            // SAFETY: probe.
+            unsafe { args.ResourceContext(&raw mut context) }?;
+            println!("MARKED {uri} context={}", context.0);
+        }
+        if !probe_off && loads_ahead(&request)? {
             tracing::debug!(uri, "a page's load ahead of a navigation refused");
             return refuse_request(&environment, &args);
         }
@@ -1015,6 +1022,18 @@ fn loads_ahead(request: &ICoreWebView2WebResourceRequest) -> ComResult<bool> {
 /// Raises `WebResourceRequested` for every request of `webview`, at each of its handlers.
 fn filter_every_request(webview: &ICoreWebView2) -> ComResult<()> {
     let filter = HSTRING::from("*");
+    if std::env::var_os("PROBE_DOCUMENTS").is_some() {
+        // SAFETY: probe.
+        return unsafe {
+            webview
+                .cast::<ICoreWebView2_22>()?
+                .AddWebResourceRequestedFilterWithRequestSourceKinds(
+                    &filter,
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
+                    COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+                )
+        };
+    }
     // workers' and frames' requests reach the event only through the newer filter (wry's own protocols use it too)
     if let Ok(newer) = webview.cast::<ICoreWebView2_22>() {
         // SAFETY: a COM call on the web view's own thread.

@@ -2005,3 +2005,117 @@ fn invalid_specifications(parent: isize, environment: &ICoreWebView2Environment,
         "the clear reports why it could not start"
     );
 }
+
+// PROBE 2751: never on the team branch
+
+const PROBE: &str = "html_overlay::webview2::native::native_tests::ahead_probe_child";
+
+#[test]
+fn ahead_probe() {
+    for (name, env) in [
+        ("visible-private-off", vec![("PROBE_OFF", "1")]),
+        ("visible-saved-off", vec![("PROBE_OFF", "1"), ("PROBE_SAVED", "1")]),
+        ("visible-private-on", vec![]),
+        ("time-every-1", vec![("PROBE_TIME", "1")]),
+        ("time-documents-1", vec![("PROBE_TIME", "1"), ("PROBE_DOCUMENTS", "1")]),
+        ("time-every-2", vec![("PROBE_TIME", "1")]),
+        ("time-documents-2", vec![("PROBE_TIME", "1"), ("PROBE_DOCUMENTS", "1")]),
+    ] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", PROBE, "--ignored", "--nocapture", "--test-threads=1"])
+            .env("W_GPUI_SYSTEM_CHILD", PROBE)
+            .env("PROBE_LOG", "1")
+            .envs(env)
+            .output()
+            .unwrap();
+        println!(
+            "===== {name} {}\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+#[ignore = "run by ahead_probe"]
+fn ahead_probe_child() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow, WS_VISIBLE};
+
+    use super::super::super::ahead_site::{AheadSite, NEXT_TITLE};
+    if !crate::system_window::tests::is_child(PROBE) {
+        return;
+    }
+    // SAFETY: probe.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let dir = tempfile::tempdir().unwrap();
+    let window = test_window(
+        "ngterm-probe-parent",
+        Some(DefWindowProcW),
+        WS_POPUP | WS_VISIBLE,
+        std::ptr::null_mut(),
+    );
+    // SAFETY: probe.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::MoveWindow(window, 20, 20, 640, 480, 1);
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+    }
+    let parent = window.expose_provenance().cast_signed();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut page = spec(parent, dir.path(), &reports);
+    page.block_network = false;
+    page.grant = None;
+    page.text = None;
+    page.zoom = 1.0;
+    page.trusted_document_script = None;
+    page.text_channel = false;
+    page.visible = true;
+    if std::env::var_os("PROBE_SAVED").is_some() {
+        page.store.private = false;
+    }
+    if std::env::var_os("PROBE_TIME").is_some() {
+        let site = AheadSite::start().unwrap();
+        let native = Native::create(&page).unwrap();
+        let many = format!("{}many", site.address());
+        let mut times = Vec::new();
+        for _ in 0..6 {
+            reports.borrow_mut().clear();
+            let started = Instant::now();
+            native.load_url(&many);
+            take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+            times.push(started.elapsed().as_millis());
+        }
+        println!("TIME {times:?} requests {}", site.own().len());
+        std::process::exit(0);
+    }
+    let site = AheadSite::start().unwrap();
+    let own = site.address();
+    page.decide = Rc::new(move |navigation| !navigation.main_frame || navigation.uri.starts_with(&own));
+    let native = Native::create(&page).unwrap();
+    native.load_url(&site.address());
+    take_report(&reports, |r| matches!(r, Report::Completed { .. }));
+    main_script(
+        &native,
+        "chrome.webview.postMessage('visible:' + document.visibilityState + ':' + HTMLScriptElement.supports('speculationrules'));
+         for (const as of ['image','script','style','font','fetch','audio','video','track','worker']) {
+           const link = document.createElement('link'); link.rel = 'prefetch'; link.as = as; link.href = '/302/as-' + as;
+           document.head.append(link);
+         }",
+    );
+    let state = take_report(
+        &reports,
+        |r| matches!(r, Report::Message(m) if m.starts_with("visible:")),
+    );
+    println!("STATE {state:?}");
+    let started = Instant::now();
+    pump_until(|| started.elapsed() > Duration::from_secs(5));
+    for (who, seen) in [("OWN", site.own()), ("OTHER", site.other())] {
+        for r in seen {
+            println!("{who} {} cookie={} purpose={:?}", r.path, r.cookie.is_some(), r.purpose);
+        }
+    }
+    main_script(&native, "document.getElementById('next').click()");
+    take_report(&reports, |r| matches!(r, Report::Title(title) if title == NEXT_TITLE));
+    println!("CLICKED {:?}", site.own().iter().rev().find(|r| r.path == "/next"));
+    std::process::exit(0);
+}
