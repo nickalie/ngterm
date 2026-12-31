@@ -13,6 +13,8 @@ use super::{
 
 /// Why the replica scheme's handler refuses a read: it names another page, or the page is no replica.
 pub const NOT_THIS_PAGE: &str = "not a file of this page";
+/// Why a page failed whose web process ended.
+pub const PROCESS_ENDED: &str = "web content process terminated";
 
 /// The file on the machine that opened page `page`, spelled as that machine spells `origin` (the page's file, or a
 /// link page's grant root), that a replica-scheme read of `uri` asks for; `None` for an address that names another page (upstream's
@@ -130,7 +132,7 @@ impl LoadTracker {
             LoadEvent::Failed(message) => self.fail(message.clone()),
             LoadEvent::Terminated => {
                 self.committed = false;
-                self.fail("web content process terminated".to_owned())
+                self.fail(PROCESS_ENDED.to_owned())
             }
         }
     }
