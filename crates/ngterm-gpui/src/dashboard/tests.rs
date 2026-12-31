@@ -449,6 +449,33 @@ fn a_blinking_chip_pulses_in_the_grid(cx: &mut gpui_kit::TestAppContext) {
     assert!(washes(cx).is_empty(), "a steady status draws no wash");
 }
 
+/// Runs what a click of `member`'s cell posted: the highlight at once, then the enter after the flash.
+fn assert_enters(open: &Posted, state: &mut AppState, window: Uuid, member: DashboardMember) {
+    let now = std::mem::take(&mut *open.now.lock().unwrap());
+    assert_eq!(now.len(), 1, "the highlight");
+    for task in now {
+        task(state);
+    }
+    assert_eq!(highlighted(state, window), Some(member));
+    assert!(
+        state.core.dashboard(window).is_some(),
+        "highlighting keeps the grid open"
+    );
+    let mut later = std::mem::take(&mut *open.later.lock().unwrap());
+    assert_eq!(later.len(), 1, "the enter");
+    let (delay, task) = later.pop().unwrap();
+    assert_eq!(delay, CLICK_ENTER_DELAY);
+    task(state);
+    assert!(
+        state.core.dashboard(window).is_none(),
+        "the delayed task enters the cell"
+    );
+    assert_eq!(
+        state.core.library().store(window).unwrap().selected_session_id(),
+        Some(member.session)
+    );
+}
+
 /// A click highlights its member in its window immediately and enters that member only after the flash.
 #[gpui_kit::test]
 fn a_click_posts_its_highlight_and_its_delayed_enter(cx: &mut gpui_kit::TestAppContext) {
@@ -471,29 +498,7 @@ fn a_click_posts_its_highlight_and_its_delayed_enter(cx: &mut gpui_kit::TestAppC
     let at = cx.debug_bounds("dashboard-cell-1").unwrap().center();
     cx.simulate_click(at, Modifiers::default());
     cx.run_until_parked();
-    let now = std::mem::take(&mut *open.now.lock().unwrap());
-    assert_eq!(now.len(), 1, "the highlight");
-    for task in now {
-        task(&mut state);
-    }
-    assert_eq!(highlighted(&state, window), Some(member));
-    assert!(
-        state.core.dashboard(window).is_some(),
-        "highlighting keeps the grid open"
-    );
-    let mut later = std::mem::take(&mut *open.later.lock().unwrap());
-    assert_eq!(later.len(), 1, "the enter");
-    let (delay, task) = later.pop().unwrap();
-    assert_eq!(delay, CLICK_ENTER_DELAY);
-    task(&mut state);
-    assert!(
-        state.core.dashboard(window).is_none(),
-        "the delayed task enters the cell"
-    );
-    assert_eq!(
-        state.core.library().store(window).unwrap().selected_session_id(),
-        Some(member.session)
-    );
+    assert_enters(&open, &mut state, window, member);
 }
 
 /// A closing loop accepts only the highlight; a gone loop accepts nothing.
@@ -636,15 +641,19 @@ fn a_press_of_assistive_technology_on_a_cell_is_a_click(cx: &mut gpui_kit::TestA
         (false, true, false),
         (false, false, true),
     ] {
-        let program = DashboardCover::Program { command: None };
-        let mut cell = chrome_cell(covered.then_some(program));
-        cell.highlighted = highlighted;
+        let (mut state, window) = dashboard_state();
+        let model = GridModel::of(&state.core, window).unwrap();
+        let member = model.members[1];
+        state.dashboard_click(window, model.members[usize::from(highlighted)]);
+        let mut cells = model.cells(state.core.library().store(window), state.core.settings());
+        cells[1].highlighted = highlighted;
+        cells[1].cover = covered.then_some(DashboardCover::Program { command: None });
         let open = std::sync::Arc::new(Posted::default());
         let poster: Poster = std::sync::Arc::downgrade(&open) as Poster;
         let (_, cx) = cx.add_window_view(move |_, _| GridView {
-            cells: vec![chrome_cell(None), cell],
+            cells,
             poster,
-            window: Uuid::nil(),
+            window,
             animate: true,
             layer,
         });
@@ -664,9 +673,11 @@ fn a_press_of_assistive_technology_on_a_cell_is_a_click(cx: &mut gpui_kit::TestA
             target_node: cells[1].0,
             data: None,
         });
-        let expected = usize::from(!layer);
-        let what = format!("highlighted {highlighted}, covered {covered}, layer {layer}");
-        assert_eq!(open.now.lock().unwrap().len(), expected, "{what}");
-        assert_eq!(open.later.lock().unwrap().len(), expected, "{what}");
+        if layer {
+            assert!(open.now.lock().unwrap().is_empty(), "the layer holds the press back");
+            assert!(open.later.lock().unwrap().is_empty());
+        } else {
+            assert_enters(&open, &mut state, window, member);
+        }
     }
 }
