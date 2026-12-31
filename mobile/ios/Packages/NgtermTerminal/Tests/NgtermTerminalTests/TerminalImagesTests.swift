@@ -17,12 +17,15 @@ internal struct TerminalImagesTests {
         let pane: FakePane
         let view: TerminalView
         let shown: Locked<[FakeImage]>
+        // the first seq of a terminal that took the place of the last one
+        let replaced = Locked<UInt64?>(nil)
 
         init(_ images: [FakeImage] = [TerminalImagesTests.image()]) {
             let held = Locked(images)
             shown = held
-            pane = FakePane { since in
-                RowBufferWriter(columns: 10, rows: 4, seq: since + 1, full: since == 0, cursor: nil)
+            pane = FakePane { [replaced] since in
+                let seq = replaced.value ?? since + 1
+                return RowBufferWriter(columns: 10, rows: 4, seq: seq, full: since == 0 || since > seq, cursor: nil)
                     .text(0, "text")
                     .images(
                         cell: (10, 20),
@@ -150,6 +153,26 @@ internal struct TerminalImagesTests {
         await bench.read()
         #expect(try bench.corner() == ImageFixtures.green)
         #expect(bench.pane.imagesAsked.count == 2)
+    }
+
+    @Test("the pixels of the last terminal do not stand for a fresh one's, whose first frame can come before its event")
+    internal func freshTerminalWithNoPixels() async throws {
+        for isEventFirst in [true, false] {
+            let bench = Bench()
+            await bench.read()
+            await bench.read()
+            #expect(try bench.corner() == ImageFixtures.red)
+            bench.pane.images = nil
+            bench.shown.value = [Self.image(generation: isEventFirst ? 2 : 1)]
+            bench.replaced.value = 1
+            if isEventFirst {
+                bench.view.attached()
+            }
+            await bench.read()
+            #expect(bench.pane.imagesAsked.count == 2)
+            #expect(try bench.corner() != ImageFixtures.red)
+            #expect(bench.view.images.bytes == 0)
+        }
     }
 
     @Test("a terminal that leaves its window holds no pixels, and drops those on their way")
