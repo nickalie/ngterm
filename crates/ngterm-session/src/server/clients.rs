@@ -64,7 +64,7 @@ impl Default for ResyncBudget {
     }
 }
 
-/// The most output one [`ClientEvent::Output`] carries once queued reads are merged (well under the wire's frame
+/// Queued pieces of output are merged into one [`ClientEvent::Output`] up to this size (well under the wire's frame
 /// size, `crate::protocol::MAX_FRAME_SIZE`).
 pub const MERGE_LIMIT: usize = 64 * 1024;
 
@@ -161,7 +161,7 @@ impl Queue {
         if self.closed || self.overflowed || data.is_empty() {
             return;
         }
-        // an empty queue takes any slice, so a limit below one slice cannot overflow a client that keeps up
+        // an empty queue takes a piece of output of any size
         if self.bytes > 0 && self.bytes + data.len() > self.limit {
             self.overflow(offset);
             return;
@@ -746,7 +746,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_queue_takes_a_read_larger_than_its_limit() {
+    fn an_empty_queue_takes_a_piece_larger_than_its_limit() {
         let mut clients = Clients::new(4);
         let client = clients.attach(1);
         clients.output(0, b"a long read");

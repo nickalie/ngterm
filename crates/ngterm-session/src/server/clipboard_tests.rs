@@ -341,7 +341,6 @@ fn checked_read_answer(kitty: bool, request: DelegatedRequest) -> Answer {
 fn clipboard_writes_wait_for_an_overflowed_owner_to_resync() {
     let (core, owner) = core(ReplyMetadata::default());
     let owner_id = owner.subscription.id();
-    // Two queued reads overflow even though an empty queue accepts a read larger than its limit.
     core.read(&vec![b'x'; super::super::clients::DEFAULT_QUEUE_LIMIT]);
     core.read(b"overflow");
     assert_eq!(core.lock().clients.overflowed(owner_id), Some(true));
