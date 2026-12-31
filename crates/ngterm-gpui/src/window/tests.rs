@@ -9,6 +9,7 @@ use ngterm_proto::AppIdentity;
 use ngterm_proto::command::WindowCmd;
 
 use super::*;
+use crate::chrome::button::tests::press_id;
 use crate::deck::DeckEnv;
 use crate::pane::PaneContext;
 use crate::settings::keyboard::tests::{key_down, key_up, press as settings_press, ring as settings_ring};
@@ -1820,6 +1821,74 @@ fn the_add_phone_dialog_keeps_the_keyboard_when_its_focused_control_goes(cx: &mu
     s.settle();
     assert!(s.cx.debug_bounds("settings-phones-dialog").is_none());
     assert!(s.settings_held(), "the popup has the keyboard back");
+}
+
+/// The button's place is on the dimmed layer around the popup, where a press of the pointer closes it.
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_on_a_button_out_of_view_keeps_settings_open(cx: &mut TestAppContext) {
+    use ngterm_core::model::{AgentStatus, StatusShape};
+    use ngterm_core::settings_model::{AgentStatusChange, SettingsChange};
+
+    const MARGIN: gpui_kit::Pixels = px(16.);
+    let id = "settings-status-reset";
+    let mut s = shell(cx);
+    s.state
+        .core
+        .change_settings(SettingsChange::AgentStatus(AgentStatusChange::Shape {
+            status: AgentStatus::Blocked,
+            shape: StatusShape::Diamond,
+        }));
+    s.open_settings();
+    s.click("settings-tab-agent-status");
+    s.settle();
+    let (panel, button) = (s.cx.debug_bounds("settings").unwrap(), s.cx.debug_bounds(id).unwrap());
+    let height = MARGIN + (button.center().y - panel.top()) + MARGIN / 2.;
+    s.cx.simulate_resize(size(px(800.), height));
+    s.settle();
+    s.cx.activate_a11y();
+    let (panel, place) = (
+        s.cx.debug_bounds("settings").unwrap(),
+        s.cx.debug_bounds(id).unwrap().center(),
+    );
+    assert!(
+        place.y > panel.bottom() && place.y < height,
+        "{place:?} under {panel:?}"
+    );
+    press_id(s.cx, id);
+    s.settle();
+    assert_eq!(s.state.core.settings().blocked_status_shape, None);
+    assert!(!s.settings_closed());
+}
+
+#[gpui_kit::test]
+fn nothing_under_a_dialog_takes_a_press_of_assistive_technology(cx: &mut TestAppContext) {
+    let host = crate::settings::phones::tests::Host::new();
+    cx.update(|cx| host.install(cx));
+    let mut s = shell(cx);
+    s.open_settings();
+    s.click("settings-tab-phones");
+    s.settle();
+    s.cx.activate_a11y();
+    press_id(s.cx, "app-menu-button");
+    s.settle();
+    assert!(s.cx.debug_bounds("app-menu-item-settings").is_none(), "no menu opens");
+    assert!(!s.settings_closed());
+
+    press_id(s.cx, "settings-phones-add");
+    s.settle();
+    assert!(s.cx.debug_bounds("settings-phones-dialog").is_some());
+    for id in ["settings-close", "settings-tab-general"] {
+        press_id(s.cx, id);
+        s.settle();
+        assert!(!s.settings_closed(), "{id}");
+        assert!(s.cx.debug_bounds("settings-phones-dialog").is_some(), "{id}");
+    }
+    press_id(s.cx, "settings-phones-cancel");
+    s.settle();
+    assert!(s.cx.debug_bounds("settings-phones-dialog").is_none());
+    press_id(s.cx, "settings-close");
+    s.settle();
+    assert!(s.settings_closed());
 }
 
 #[gpui_kit::test]

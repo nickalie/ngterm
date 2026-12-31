@@ -1135,7 +1135,7 @@ Some GPUI dependencies are patched in the tree rather than built: `vendor/calloo
 `vendor/gpui-pre{,-wgpu,-linux,-windows}` (GPUI's dmabuf external surfaces for the HTML overlays, the font metrics
 accessors and the coverage masks the terminal's sprites paint with, the native key behind each key event on Linux and
 Windows, the HTML clipboard offer, a file drag that counts as mouse input and its position and list on X11, per-MIME clipboard access, the retry while another
-program holds the Windows clipboard, xdg-output geometry and X11 window state) are verified crates.io sources plus `build/patches/<crate>`, recreated by
+program holds the Windows clipboard, xdg-output geometry and X11 window state, a press of assistive technology that acts on its own control) are verified crates.io sources plus `build/patches/<crate>`, recreated by
 `scripts/vendor-calloop.sh` and `scripts/vendor-gpui.sh` (`--check` compares, as CI does; `vendor-gpui.sh --diff`
 turns edits under `vendor/` back into the patch files). `vendor/portable-pty` (the PTY and child under `ngterm-pty`:
 ConPTY from kernel32 only, herdr's fixes for malformed Windows environments and directories on `PATH`, the child
@@ -1147,6 +1147,13 @@ role), through `scripts/vendor-accesskit-atspi.sh`, and `vendor/accesskit_window
 mapping: a highlighted menu item keeps its Invoke pattern), through `scripts/vendor-accesskit-windows.sh`, and
 `vendor/gpui-component` (gpui-kit's widgets: a disabled menu item reports its disabled state to assistive
 technology, a color swatch shows that it has the keyboard), through `scripts/vendor-gpui-component.sh`.
+
+A press of assistive technology (AT-SPI, UIA, VoiceOver) differs from GPUI's (`build/patches/gpui-pre/0011`). GPUI
+presses the pointer at the center of the control, also when the control is out of view or something covers it, so the
+press can reach another control. Here `on_click` hears the press itself, as a click of the keyboard: it has no position
+and no modifiers. A control that is only scrolled out of view acts. A control that announces itself disabled does not,
+nor does one whose shown part is all under an element that takes the pointer (`occlude`), as every dialog's layer does.
+Thus a new control needs no `Click` action of its own, and a new dialog needs only the layer.
 
 ### macOS and Windows
 

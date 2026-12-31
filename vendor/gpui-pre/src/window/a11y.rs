@@ -102,7 +102,7 @@ use crate::*;
 
 pub(crate) mod debug;
 
-use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
+use crate::{App, FocusId, SharedString, Window};
 use accesskit::{Action, NodeId, TreeUpdate};
 use collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -150,7 +150,8 @@ pub(crate) struct A11y {
     /// descendants publish no node, as nothing of them is on screen.
     hidden_depth: usize,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
-    pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    /// The hitbox of each node that has one, which tells if the pointer can press the node (ngterm patch 0011).
+    pub(crate) press_hitboxes: FxHashMap<NodeId, Hitbox>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
@@ -179,7 +180,7 @@ impl A11y {
             nodes: A11yNodeBuilder::new(),
             hidden_depth: 0,
             focus_ids: FxHashMap::default(),
-            node_bounds: FxHashMap::default(),
+            press_hitboxes: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
@@ -292,7 +293,7 @@ impl A11y {
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
         self.focus_ids.clear();
-        self.node_bounds.clear();
+        self.press_hitboxes.clear();
         self.action_listeners.clear();
         self.nodes.begin_frame(self.window_title.as_ref());
     }

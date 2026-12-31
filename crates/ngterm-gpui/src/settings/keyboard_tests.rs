@@ -6,6 +6,7 @@ use ngterm_core::persist::AppSettings;
 use ngterm_core::settings_model::{AppearanceChange, SettingsChange};
 
 use super::*;
+use crate::chrome::button::tests::{press_id, press_node};
 use crate::settings::phones::tests::{Host, phones};
 use crate::settings::tests::{A11yNodes, Harness, bounds, click, harness};
 
@@ -232,29 +233,64 @@ fn a_press_of_the_pointer_flips_a_switch_once_and_leaves_it_the_keyboard(cx: &mu
     assert!(h.settings().right_click_paste.unwrap_or(true));
 }
 
-/// GPUI's own answer to such a press is the pointer at the control's place, which is outside the popup here.
-#[gpui_kit::test]
-fn a_press_of_assistive_technology_flips_a_switch_that_is_scrolled_away(cx: &mut TestAppContext) {
-    use gpui_kit::accesskit::{Action, ActionRequest, TreeId};
-    let (mut h, cx) = popup(cx, Tab::General, AppSettings::default());
+/// A popup on `tab`, so low that the control `id` is out of view.
+fn low_popup<'a>(
+    cx: &'a mut TestAppContext,
+    tab: Tab,
+    settings: AppSettings,
+    id: &'static str,
+) -> (Harness, &'a mut VisualTestContext) {
+    let (h, cx) = popup(cx, tab, settings);
     cx.simulate_resize(size(px(540.), px(300.)));
     cx.run_until_parked();
-    let id = "settings-auto-update";
     assert!(bounds(cx, id).top() > px(300.));
-    let tree = cx.a11y_tree_update().unwrap();
-    let (target_node, _) = tree
-        .nodes
-        .iter()
-        .find(|(_, node)| node.author_id() == Some(id))
-        .unwrap();
-    cx.a11y_action(ActionRequest {
-        action: Action::Click,
-        target_tree: TreeId::ROOT,
-        target_node: *target_node,
-        data: None,
-    });
+    (h, cx)
+}
+
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_flips_a_switch_that_is_scrolled_away(cx: &mut TestAppContext) {
+    let id = "settings-auto-update";
+    let (mut h, cx) = low_popup(cx, Tab::General, AppSettings::default(), id);
+    press_id(cx, id);
     h.settle(cx);
     assert_eq!(h.settings().auto_update, Some(false));
+}
+
+/// The page neither scrolls to the button nor gives it the keyboard: a click does not either.
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_runs_a_button_that_is_scrolled_away(cx: &mut TestAppContext) {
+    let id = "settings-status-reset";
+    let settings = AppSettings {
+        blocked_status_shape: Some("diamond".to_owned()),
+        ..AppSettings::default()
+    };
+    let (mut h, cx) = low_popup(cx, Tab::AgentStatus, settings, id);
+    let (place, keyboard) = (bounds(cx, id), focused(cx));
+    press_id(cx, id);
+    h.settle(cx);
+    assert_eq!(h.settings().blocked_status_shape, None);
+    assert_eq!((bounds(cx, id), focused(cx)), (place, keyboard));
+}
+
+/// gpui-kit draws the rows of a menu, and a long menu goes on past the edge of a low window.
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_picks_a_menu_row_that_is_out_of_view(cx: &mut TestAppContext) {
+    let height = 300.;
+    let (mut h, cx) = popup(cx, Tab::Notifications, AppSettings::default());
+    cx.simulate_resize(size(px(540.), px(height)));
+    cx.run_until_parked();
+    press_id(cx, "settings-notification-sound");
+    h.settle(cx);
+    let last = *ngterm_core::model::STANDARD_SOUND_NAMES.last().unwrap();
+    let is_row =
+        |node: &gpui_kit::accesskit::Node| node.role() == gpui_kit::Role::MenuItem && node.label() == Some(last);
+    let tree = cx.a11y_tree_update().unwrap();
+    let (_, row) = tree.nodes.iter().find(|(_, node)| is_row(node)).unwrap();
+    let scale = cx.update(|window, _| f64::from(window.scale_factor()));
+    assert!(row.bounds().unwrap().y0 > f64::from(height) * scale);
+    press_node(cx, last, is_row);
+    h.settle(cx);
+    assert_eq!(h.settings().notification_sound_name.as_deref(), Some(last));
 }
 
 #[gpui_kit::test]
