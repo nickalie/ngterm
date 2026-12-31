@@ -35,7 +35,39 @@ internal struct SettingsWindowTests {
         await model.rotate()
         #expect(model.keys.count == 2)
         try await AppWindow.until("its public half") { AppWindow.titles(in: window).contains("Public key") }
-        #expect(model.newKey == nil, "it doesn't open again")
+        try await AppWindow.until("it doesn't open again") { model.newKey == nil }
+    }
+
+    @Test("a key made on the page of another opens its public half in place of it")
+    internal func newKeyOverAPage() async throws {
+        let model = SettingsModel(graph: Self.graph())
+        let (window, host) = try AppWindow.show(SettingsView(model: model, coreVersion: "0.4.0"))
+        defer { window.isHidden = true }
+        await model.rotate()
+        try await AppWindow.until("the first key's page") { model.newKey == nil }
+
+        await model.rotate()
+        #expect(model.keys.count == 3)
+        try await AppWindow.until("the second key's page") { model.newKey == nil }
+        #expect(AppWindow.titles(in: window).last == "Public key")
+        #expect(AppWindow.stack(in: host)?.viewControllers.count == 2)
+    }
+
+    @Test("a key made while a page goes opens its public half after it")
+    internal func newKeyAsAPageGoes() async throws {
+        let model = SettingsModel(graph: Self.graph())
+        let (window, host) = try AppWindow.show(SettingsView(model: model, coreVersion: "0.4.0"))
+        defer { window.isHidden = true }
+        await model.rotate()
+        try await AppWindow.until("the first key's page") { model.newKey == nil }
+
+        let stack = try #require(AppWindow.stack(in: host))
+        #expect(stack.popViewController(animated: true) != nil)
+        await model.rotate()
+        #expect(model.keys.count == 3)
+        try await AppWindow.until("the second key's page") { model.newKey == nil }
+        #expect(AppWindow.titles(in: window).last == "Public key")
+        #expect(stack.viewControllers.count == 2)
     }
 
     @Test("a device with no passcode is told to set one, and unlocks nothing")
