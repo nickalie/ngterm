@@ -392,6 +392,8 @@
   <string name="page_reconnecting_body">Trying again. The page shows what it last loaded.</string>
   <string name="page_files_title">This page asks for files</string>
   <string name="page_files_body">You can\'t add files to a page on this device. Add them on a computer.</string>
+  <string name="page_download_title">The download was refused</string>
+  <string name="page_download_body">You can\'t download files from a page on this device. Download them on a computer.</string>
   <string name="page_offer_title">Open in the browser?</string>
   <string name="page_offer_open">Open</string>
   <string name="page_session_opening">Reading this page from %1$s.</string>

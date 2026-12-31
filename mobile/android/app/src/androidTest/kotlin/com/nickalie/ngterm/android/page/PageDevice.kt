@@ -59,6 +59,8 @@ internal class PageDevice : ExternalResource() {
         @Volatile var closes = 0
 
         @Volatile var broken = false
+
+        @Volatile var downloads = 0
         val browser =
             WebPageBrowser(
                 fakePage(id),
@@ -79,6 +81,10 @@ internal class PageDevice : ExternalResource() {
 
         override fun broken(broken: Boolean) {
             this.broken = broken
+        }
+
+        override fun downloadRefused() {
+            downloads += 1
         }
 
         /** Puts a finger on the page at [x] and [y], in its own pixels, and takes it off as a [tap] or not. */
