@@ -5,8 +5,8 @@
 //! step of each walk over the images. An allocator that refuses a large block and counts the rest bounds them.
 //!
 //! A decode costs time too, also of an image that is not kept, and one write can hold hundreds of images that are a
-//! hundred bytes each and open to the largest size. Each decode first takes a block for its pixels, so what one write
-//! may take in new blocks bounds them together.
+//! hundred bytes each and open to the largest size. Each decode takes a block for its pixels, at once or as they come,
+//! so what one write may take in new blocks and in larger ones bounds them together.
 
 use std::alloc::Layout;
 use std::ffi::c_void;
@@ -23,13 +23,13 @@ pub struct Allocated {
     pub blocks: usize,
 }
 
-/// A block this small is not counted in a write's: the bytes of the command that asks for it bound its work.
+/// A block up to this size is not counted in a write's: the bytes of the command that asks for it bound its work.
 const SMALL: usize = 64 * 1024;
 
 #[derive(Debug)]
 struct Budget {
     largest: usize,
-    /// What the write now running may still take in new blocks.
+    /// What the write now running may still take.
     left: AtomicUsize,
     bytes: AtomicUsize,
     blocks: AtomicUsize,
@@ -81,7 +81,7 @@ impl Bounded {
         unsafe { &*self.budget }
     }
 
-    /// A new write starts: it may take new blocks again.
+    /// A new write starts: it may take memory again.
     pub(crate) fn start_write(&self) {
         let budget = self.budget();
         budget.left.store(per_write(budget.largest), Ordering::Relaxed);
@@ -105,20 +105,20 @@ impl Drop for Bounded {
     }
 }
 
-/// What one write may take in new blocks: the largest image, which a PNG takes twice, as the decoder's pixels and as
+/// What one write may take: the largest image, which a PNG takes twice, as the decoder's pixels and as
 /// the library's copy.
 fn per_write(largest: usize) -> usize {
     largest.saturating_mul(2)
 }
 
 impl Budget {
-    /// Whether a new block of `len` bytes is within the bounds; it is then counted as taken by the write.
-    fn takes(&self, len: usize) -> bool {
+    /// Whether a block may have `len` bytes, `more` than it had; they are then counted as taken by the write.
+    fn takes(&self, len: usize, more: usize) -> bool {
         len <= self.largest
             && (len <= SMALL
                 || self
                     .left
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(len))
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(more))
                     .is_ok())
     }
 }
@@ -133,7 +133,7 @@ fn layout(len: usize, alignment: u8) -> Option<Layout> {
 unsafe extern "C" fn alloc(ctx: *mut c_void, len: usize, alignment: u8, _ret_addr: usize) -> *mut c_void {
     // SAFETY: the context is the live budget that `Bounded::new` put there.
     let budget = unsafe { &*ctx.cast::<Budget>() };
-    let Some(layout) = layout(len, alignment).filter(|_| budget.takes(len)) else {
+    let Some(layout) = layout(len, alignment).filter(|_| budget.takes(len, len)) else {
         return std::ptr::null_mut();
     };
     // SAFETY: the layout is not empty.
@@ -157,7 +157,7 @@ unsafe extern "C" fn remap(
     let budget = unsafe { &*ctx.cast::<Budget>() };
     let (Some(old), Some(_)) = (
         layout(memory_len, alignment),
-        layout(new_len, alignment).filter(|_| new_len <= budget.largest),
+        layout(new_len, alignment).filter(|_| budget.takes(new_len, new_len.saturating_sub(memory_len))),
     ) else {
         return std::ptr::null_mut();
     };
@@ -188,6 +188,11 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     const LARGEST: usize = 1 << 20;
+    /// In zlib.
+    const HUNDRED_THOUSAND_ZEROS: &str = concat!(
+        "eNrtwTEBAAAAwqD1T20ND6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAVwOGrwAB",
+    );
 
     struct Replies(Arc<Mutex<Vec<u8>>>);
 
@@ -223,18 +228,25 @@ mod tests {
     #[test]
     fn the_images_of_one_write_are_decoded_only_while_they_fit_together() {
         let (mut terminal, replies) = terminal(100 * 1024 * 1024);
-        // 500 x 500 RGBA in a few bytes of zlib, whose wrong size is found only after the decode
-        let query = |id: u32| format!("\x1b_Ga=q,i={id},s=500,v=500,f=32,o=z;eNpjAAAAAQAB\x1b\\");
-        let flood = (1..=9).map(query).collect::<String>() + "\x1b";
-        for _ in 0..2 {
-            terminal.vt_write(flood.as_bytes());
-            let answers = replied(&replies);
-            let refused = |id: u32| answers.contains(&format!("i={id};ENOMEM"));
-            assert_eq!([1, 2, 3, 9].map(refused), [false, false, true, true], "{answers:?}");
-            // the flood ends with the first byte of this one
-            assert!(terminal.vt_write_until_ground(&query(10).as_bytes()[1..]).is_some());
-            let answer = replied(&replies);
-            assert!(answer.contains("i=10;EINVAL"), "{answer:?}");
+        // a wrong size, which is found only after the decode: more than the data, whose block is large at once, and
+        // less, whose block doubles from 64 KiB to 128
+        for (size, data, fit) in [(500, "eNpjAAAAAQAB", 2), (1, HUNDRED_THOUSAND_ZEROS, 32)] {
+            let query = |id: u32| format!("\x1b_Ga=q,i={id},s={size},v={size},f=32,o=z;{data}\x1b\\");
+            let flood = (1..=40).map(query).collect::<String>() + "\x1b";
+            for _ in 0..2 {
+                terminal.vt_write(flood.as_bytes());
+                let answers = replied(&replies);
+                let refused = |id: u32| answers.contains(&format!("i={id};ENOMEM"));
+                assert_eq!(
+                    [1, fit, fit + 1, 40].map(refused),
+                    [false, false, true, true],
+                    "{answers:?}"
+                );
+                // the flood ends with the first byte of this one
+                assert!(terminal.vt_write_until_ground(&query(50).as_bytes()[1..]).is_some());
+                let answer = replied(&replies);
+                assert!(answer.contains("i=50;EINVAL"), "{answer:?}");
+            }
         }
     }
 

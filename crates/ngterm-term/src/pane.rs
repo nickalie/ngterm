@@ -84,9 +84,10 @@ pub enum ImageMemory {
     /// As Ghostty does: the storage limit counts the pixels stored.
     #[default]
     Library,
-    /// For a device with little memory: also what the terminal decodes before it reads the storage limit is bounded,
-    /// and so are the number of images and placements and the memory of all that they need. A flood that passes one of
-    /// these bounds ends with all of the pane's images gone.
+    /// For a device with little memory. An image that decodes to more than the terminal may take, alone or with the
+    /// others of one write, is refused, and the images before it stay. The number of images and placements and the
+    /// memory of all that they need are bounded too, and a flood that passes one of these bounds ends with all of the
+    /// pane's images gone.
     Bounded,
 }
 
