@@ -397,10 +397,8 @@ class Machine:
             self.end(servers, sig)
         llvm_profiles.record_lost(instance.process.pid, instance.process.args[0], "a test ended the machine")
         self.adapter.reap_leftovers(instance)
-        # what the hooks left behind ends with the machine: the clear of the Codex hook waits 2s for that
-        time.sleep(3)
-        # the shell of a killed agent can start the next command of its line before the server ends
-        self.end(self.pids()[len(agents) :], signal.SIGKILL)
+        # the clear of the Codex hook runs 2s longer, and the shell of a killed agent can start its next command
+        wait_until(self.nothing_runs, timeout=20)
         before = len(self.pids())
         # a reboot empties a TMPDIR in memory
         for left in (self.directory / "tmp").iterdir():
@@ -414,6 +412,20 @@ class Machine:
         else:
             self.ctl = Ctl(relaunch_headless(self.adapter, instance, self.program))
         return before
+
+    def nothing_runs(self):
+        """No session server and no process of a pane runs, as after the end of the machine."""
+        instance = self.ctl.instance
+        # where macOS hides the environment of a process, its command line has a file or a conversation of the test
+        names = {f"{instance.variable('SOCKET')}={instance.socket}"}
+        names.update(line.split()[1] for line in _lines(self.directory / "running"))
+        names.discard("-")
+        files = f"{self.directory}/"
+        # twice: a process has no words for a moment while it starts a program
+        for _ in range(2):
+            left = [words for *_, words in base.processes() if any(w in names or w.startswith(files) for w in words)]
+            assert not left and not self.servers(), [" ".join(words)[:200] for words in left]
+        return True
 
     def pids(self):
         return [int(line.split()[2]) for line in _lines(self.directory / "running")]
