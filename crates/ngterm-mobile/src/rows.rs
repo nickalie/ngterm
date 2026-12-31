@@ -180,7 +180,7 @@ pub fn pack(frame: &Frame, since: u64, stale: bool) -> Vec<u8> {
     }
     selection(&mut out, frame);
     if images {
-        crate::images::section(&mut out, kitty, (usize::from(frame.cols), frame.rows.len()));
+        crate::images::section(&mut out, kitty);
     }
     out.0
 }

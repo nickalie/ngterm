@@ -73,7 +73,7 @@ fn a_frame_tells_when_the_images_changed_and_the_pane_gives_their_pixels() {
     );
     fixture.screen_until("one");
     let first = fixture.paint();
-    assert_eq!(first.kitty.cell, (SIZE.cell_width, SIZE.cell_height));
+    assert_eq!(first.kitty.grid, SIZE);
     let key = first.kitty.images[0].key;
     assert_eq!(&*fixture.pane.kitty_image(key).unwrap().pixels, &[255, 0, 0, 255]);
 
@@ -83,7 +83,6 @@ fn a_frame_tells_when_the_images_changed_and_the_pane_gives_their_pixels() {
     assert!(text.seq > first.kitty_changed);
     assert_eq!(text.kitty_changed, first.kitty_changed, "text alone changes no image");
 
-    // no size in cells, so the pixels of the placement stay the same and only the cell under them differs
     assert!(
         fixture
             .feed
@@ -93,20 +92,12 @@ fn a_frame_tells_when_the_images_changed_and_the_pane_gives_their_pixels() {
     let second = fixture.paint();
     assert!(second.kitty_changed > text.seq);
     assert!(fixture.pane.kitty_image(key).is_none(), "the frame has no such image");
-    let denser = GridSize {
-        cell_width: SIZE.cell_width * 2,
-        cell_height: SIZE.cell_height * 2,
-        ..SIZE
-    };
-    fixture.pane.resize(denser).unwrap();
-    let resized = fixture.paint();
-    assert_eq!(resized.kitty.cell, (denser.cell_width, denser.cell_height));
-    assert!(resized.kitty_changed > second.kitty_changed);
 }
 
 #[test]
 fn a_new_grid_changes_what_shows_of_the_images_and_of_none_nothing() {
     let fixture = small(1 << 20);
+    // no size in cells, so the placement stays the same and only the grid under it differs
     assert!(
         fixture
             .feed
@@ -114,18 +105,24 @@ fn a_new_grid_changes_what_shows_of_the_images_and_of_none_nothing() {
     );
     fixture.screen_until("one");
     let mut before = fixture.paint();
+    let denser = GridSize {
+        cell_width: SIZE.cell_width * 2,
+        cell_height: SIZE.cell_height * 2,
+        ..SIZE
+    };
     let taller = GridSize {
         rows: SIZE.rows + 1,
-        ..SIZE
+        ..denser
     };
     let wider = GridSize {
         cols: SIZE.cols + 1,
         ..taller
     };
-    for grid in [taller, wider] {
+    for grid in [denser, taller, wider] {
         fixture.pane.resize(grid).unwrap();
         let resized = fixture.paint();
         assert_eq!(resized.kitty.placements, before.kitty.placements);
+        assert_eq!(resized.kitty.grid, grid);
         assert!(resized.kitty_changed > before.seq, "the new grid cuts them elsewhere");
         before = resized;
     }
@@ -133,6 +130,13 @@ fn a_new_grid_changes_what_shows_of_the_images_and_of_none_nothing() {
     assert!(fixture.feed.deliver(b"\x1b_Ga=d,q=2,d=A\x1b\\\r\ntwo"));
     fixture.screen_until("two");
     let none = fixture.paint();
+    // stored, and placed nowhere
+    assert!(
+        fixture
+            .feed
+            .deliver(b"\x1b_Ga=t,q=2,f=32,i=2,s=1,v=1;/wAA/w==\x1b\\\r\nthree")
+    );
+    fixture.screen_until("three");
     fixture.pane.resize(SIZE).unwrap();
     let resized = fixture.paint();
     assert!(resized.seq > none.seq);

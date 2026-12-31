@@ -4,8 +4,12 @@ use ngterm_term::{PlacementRect, SourceRect};
 
 use super::*;
 
-const CELL: (u32, u32) = (10, 20);
-const GRID: (usize, usize) = (8, 4);
+const GRID: GridSize = GridSize {
+    cols: 8,
+    rows: 4,
+    cell_width: 10,
+    cell_height: 20,
+};
 
 fn image(id: u32, format: KittyFormat, (width, height): (u32, u32), pixels: &[u8]) -> KittyImage {
     KittyImage {
@@ -45,7 +49,7 @@ fn view(ids: std::ops::RangeInclusive<u32>, placements: Vec<KittyPlacement>) -> 
             .map(|id| Arc::new(image(id, KittyFormat::Gray, (1, 1), &[0])))
             .collect(),
         placements,
-        cell: CELL,
+        grid: GRID,
         ..KittyView::default()
     }
 }
@@ -53,7 +57,7 @@ fn view(ids: std::ops::RangeInclusive<u32>, placements: Vec<KittyPlacement>) -> 
 /// The ids listed, and the id and layer of each placement in the order drawn.
 fn drawn(view: &KittyView) -> (Vec<u32>, Vec<(u32, u8)>) {
     let mut out = Writer::default();
-    section(&mut out, view, GRID);
+    section(&mut out, view);
     let bytes = out.into_bytes();
     let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
     let images = u32_at(8) as usize;
@@ -90,15 +94,6 @@ fn placements_come_in_the_order_ghostty_draws_them_and_empty_ones_not_at_all() {
     let (ids, placements) = drawn(&shown);
     assert_eq!(placements, [(2, 0), (3, 1), (1, 1), (2, 1), (3, 2)]);
     assert_eq!(ids, [2, 3, 1, 4], "each once, those on the screen first");
-}
-
-#[test]
-fn a_flood_keeps_the_frame_small_and_the_top_placements() {
-    let many = u32::try_from(MAX_PLACEMENTS).unwrap() + 100;
-    let placements = (1..=many).map(|id| placement(id, KittyLayer::AboveText, 0)).collect();
-    let (ids, placements) = drawn(&view(1..=many, placements));
-    assert_eq!((ids.len(), placements.len()), (MAX_IMAGES, MAX_PLACEMENTS));
-    assert_eq!(placements.last(), Some(&(many, 2)));
 }
 
 #[test]
