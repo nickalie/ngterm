@@ -574,6 +574,10 @@ class PageLimitsDeviceTest {
         page.perform(PageCommand.Load("ngterm-page://pdf/b.pdf"))
         val failed = PageReport.Failed("this device cannot read the PDF file")
         PageDevice.await("no failure: ${page.reports()}") { failed in page.reports() }
+        // and the page that shows stays
+        Thread.sleep(MARGIN_MS)
+        assertFalse(page.broken)
+        assertEquals("2", page.ask("document.images.length"))
     }
 
     @Test
