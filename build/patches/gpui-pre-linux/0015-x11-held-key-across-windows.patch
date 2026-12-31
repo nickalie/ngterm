@@ -1,53 +1,100 @@
 On X11 the server continues the autorepeat of a held key into the window that gets the focus. The client forgot the held
 key at FocusOut, so the first repeat in the next window of the app read as a new press: a chord that opened a window or
-the quick terminal fired again. The client now keeps the key over a change of the focus with no grab, if QueryKeymap says
-at FocusIn that it is still down. Under a grab, such as a hotkey's, its release goes to the client with the grab.
+the quick terminal fired again. The client now keeps the key over a change of the focus with no grab, if the server's
+KeymapNotify after the FocusIn has it down. A query at that point would tell of a later moment than the events that wait
+in the queue. Under a grab, such as a hotkey's, the release of the key goes to the client with the grab. A change of the
+layout, which a desktop with a layout for each window makes as the focus moves, also leaves the key held.
 
 diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
 --- a/src/linux/x11/client.rs
 +++ b/src/linux/x11/client.rs
-@@ -1128,6 +1128,9 @@
+@@ -1128,6 +1128,7 @@
                  window.set_active(true);
                  let mut state = self.0.borrow_mut();
                  state.keyboard_focused_window = Some(event.event);
-+                state.held_key = held_at_focus_in(state.held_key, event.mode, |code| {
-+                    key_is_down(&state.xcb_connection, code)
-+                });
++                note_focus(&mut state.held_key, event.mode);
                  if let Some(handler) = state.xim_handler.as_mut() {
                      handler.window = event.event;
                  }
-@@ -3444,13 +3447,25 @@
+@@ -1136,7 +1137,7 @@
+             }
+             Event::FocusOut(event) => {
+                 let mut state = self.0.borrow_mut();
+-                if !note_focus_out(&mut state.held_key, event.mode) {
++                if !note_focus(&mut state.held_key, event.mode) {
+                     return Some(());
+                 }
+                 drop(state);
+@@ -1155,6 +1156,9 @@
+                 self.reset_ime();
+                 window.handle_ime_delete();
+             }
++            Event::KeymapNotify(event) => {
++                note_keys_down(&mut self.0.borrow_mut().held_key, &event.keys);
++            }
+             Event::XkbNewKeyboardNotify(_) | Event::XkbMapNotify(_) => {
+                 let mut state = self.0.borrow_mut();
+                 let xkb_state = {
+@@ -1287,6 +1291,8 @@
+             Event::KeyRelease(event) => {
+                 let window = self.get_window(event.event)?;
+                 let mut state = self.0.borrow_mut();
++                // before the layout names the key: a layout set since the press can make it a modifier
++                state.held_key.take_if(|held| *held == u32::from(event.detail));
+ 
+                 let modifiers = modifiers_from_state(event.state);
+                 state.modifiers = modifiers;
+@@ -1304,9 +1310,6 @@
+                     keystroke
+                 };
+                 let native = native_key(&key_event_state, modifiers, code, &keystroke, false);
+-                if state.held_key == Some(code.raw()) {
+-                    state.held_key = None;
+-                }
+                 drop(state);
+                 let _native = NativeScope::enter(Some(NativeInput::Key(native)));
+                 window.handle_input(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
+@@ -1693,7 +1696,6 @@
+     /// ngterm patch: a keymap that only adds or drops layouts keeps the effective layout's name).
+     fn handle_keyboard_layout_change(&self, keymap_changed: bool) {
+         let mut state = self.0.borrow_mut();
+-        state.held_key = None;
+         let layout_idx = state.xkb.serialize_layout(STATE_LAYOUT_EFFECTIVE);
+         let keymap = state.xkb.get_keymap();
+         let layout_name = keymap.layout_get_name(layout_idx);
+@@ -3444,13 +3446,22 @@
      held.replace(code) == Some(code)
  }
  
 -/// Forgets the key `held` down, as its release goes elsewhere, also to the client with a grab, and tells whether the
 -/// focus moved.
-+/// Forgets the key `held` down if a client with a grab gets its release, and tells whether the focus moved.
- fn note_focus_out(held: &mut Option<u32>, mode: xproto::NotifyMode) -> bool {
+-fn note_focus_out(held: &mut Option<u32>, mode: xproto::NotifyMode) -> bool {
 -    *held = None;
++/// Forgets the key `held` down if a client with a grab gets its release, and tells whether the focus moved.
++fn note_focus(held: &mut Option<u32>, mode: xproto::NotifyMode) -> bool {
 +    *held = held.filter(|_| mode == xproto::NotifyMode::NORMAL);
      focus_moved(mode)
  }
  
-+/// The key `held` down when the focus left, if it still is: the server repeats it into the window that gets the focus.
-+/// Under a grab, its release goes to the client with the grab.
-+fn held_at_focus_in(held: Option<u32>, mode: xproto::NotifyMode, is_down: impl Fn(u32) -> bool) -> Option<u32> {
-+    held.filter(|&code| mode == xproto::NotifyMode::NORMAL && is_down(code))
-+}
-+
-+/// Whether the keyboard has the key `code` down now.
-+fn key_is_down(connection: &XCBConnection, code: u32) -> bool {
-+    let keys = connection.query_keymap().ok().and_then(|cookie| cookie.reply().ok());
-+    keys.and_then(|reply| reply.keys.get(code as usize / 8).copied())
-+        .is_some_and(|byte| byte & (1 << (code % 8)) != 0)
++/// Forgets the key `held` down if it is not in `keys`. The server sends them right after a FocusIn, as they were at that
++/// moment: the autorepeats and the release that wait in the queue came after it.
++fn note_keys_down(held: &mut Option<u32>, keys: &[u8; 31]) {
++    *held = held.filter(|code| {
++        // the event leaves out the first byte of the server's map, the keycodes 0 to 7
++        let byte = (code / 8).checked_sub(1).and_then(|byte| keys.get(byte as usize));
++        byte.is_some_and(|byte| byte & (1 << (code % 8)) != 0)
++    });
 +}
 +
  #[cfg(test)]
  mod focus_tests {
      use super::*;
-@@ -3470,8 +3485,21 @@
+@@ -3468,10 +3479,27 @@
+         let mut held = None;
+         assert!(!press_repeats(&mut held, 38));
          assert!(press_repeats(&mut held, 38), "X11 sends no release between autorepeats");
-         assert!(!note_focus_out(&mut held, xproto::NotifyMode::GRAB), "a grab moves no focus");
+-        assert!(!note_focus_out(&mut held, xproto::NotifyMode::GRAB), "a grab moves no focus");
++        assert!(!note_focus(&mut held, xproto::NotifyMode::GRAB), "a grab moves no focus");
          assert!(!press_repeats(&mut held, 38), "the release went to the client with the grab");
 -        assert!(note_focus_out(&mut held, xproto::NotifyMode::NORMAL));
 -        assert!(!press_repeats(&mut held, 38));
@@ -55,17 +102,32 @@ diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
 +
 +    #[test]
 +    fn a_key_held_while_the_focus_moves_repeats_in_the_next_window_until_it_goes_up() {
-+        for (mode, stays_down, repeats) in [
-+            (xproto::NotifyMode::NORMAL, true, true),
-+            (xproto::NotifyMode::NORMAL, false, false),
++        // grave has the keycode 49
++        let mut grave = [0; 31];
++        grave[5] = 1 << 1;
++        for (mode, keys, repeats) in [
++            (xproto::NotifyMode::NORMAL, grave, true),
++            (xproto::NotifyMode::NORMAL, [0; 31], false),
 +            // the client with the grab gets the release
-+            (xproto::NotifyMode::WHILE_GRABBED, true, false),
++            (xproto::NotifyMode::WHILE_GRABBED, grave, false),
 +        ] {
 +            let mut held = Some(49);
-+            assert!(note_focus_out(&mut held, xproto::NotifyMode::NORMAL));
-+            held = held_at_focus_in(held, mode, |code| code == 49 && stays_down);
-+            assert_eq!(press_repeats(&mut held, 49), repeats, "{mode:?}, down: {stays_down}");
++            assert!(note_focus(&mut held, xproto::NotifyMode::NORMAL));
++            assert!(note_focus(&mut held, mode));
++            note_keys_down(&mut held, &keys);
++            assert_eq!(press_repeats(&mut held, 49), repeats, "{mode:?}, keys down: {keys:?}");
 +        }
      }
  }
  
+diff -ruN a/src/linux/x11/window.rs b/src/linux/x11/window.rs
+--- a/src/linux/x11/window.rs
++++ b/src/linux/x11/window.rs
+@@ -522,6 +522,7 @@
+                 xproto::EventMask::EXPOSURE
+                     | xproto::EventMask::STRUCTURE_NOTIFY
+                     | xproto::EventMask::FOCUS_CHANGE
++                    | xproto::EventMask::KEYMAP_STATE
+                     | xproto::EventMask::KEY_PRESS
+                     | xproto::EventMask::KEY_RELEASE
+                     | xproto::EventMask::PROPERTY_CHANGE
