@@ -140,8 +140,8 @@ pub enum PaneError {
     /// The write queue is full: the child is not reading its input.
     #[error("the pane's input queue is full")]
     Backpressure,
-    /// The PTY ended or refused a write: the child side is gone.
-    #[error("the pane's pty is closed")]
+    /// The program ended, or the PTY ended or refused a write.
+    #[error("the pane's program ended or its pty is closed")]
     Closed,
 }
 

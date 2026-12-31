@@ -397,8 +397,7 @@ impl Shared {
         self.replies.push_reply(bytes);
     }
 
-    /// Queue input for the program (see [`ReplyOutlet::input`]).
-    pub(crate) fn input(&self, bytes: &[u8]) -> Result<(), PaneError> {
+    pub(crate) fn bridge_input(&self, bytes: &[u8]) -> Result<(), PaneError> {
         self.replies.input(bytes)
     }
 
@@ -446,13 +445,6 @@ impl Shared {
     #[cfg(all(target_os = "linux", feature = "local"))]
     pub(crate) fn published_frame(&self) -> Arc<Frame> {
         Arc::clone(&lock(&self.published))
-    }
-
-    /// The program ended: nothing goes to its PTY any more, as Ghostty's `Exec.queueWrite` has it, also while a job
-    /// that it left holds the PTY open.
-    fn end_input(&self) {
-        self.replies.close();
-        lock(&self.held_input).take();
     }
 
     fn mark_eof(&self) {
@@ -767,8 +759,7 @@ impl Pane {
     /// # Errors
     ///
     /// [`PaneError::Backpressure`] when the queue is full (the child is not reading, or the input waits behind a
-    /// [`HeldInput`]), [`PaneError::Closed`] once the program ended (Ghostty's `Exec.queueWrite` drops the write), or
-    /// the PTY ended or refused a write (the child side is gone).
+    /// [`HeldInput`]), [`PaneError::Closed`] once the program ended, or the PTY ended or refused a write.
     pub fn write(&self, bytes: &[u8]) -> Result<(), PaneError> {
         if self.shared.hold_typeahead(bytes)? {
             return Ok(());
@@ -777,7 +768,7 @@ impl Pane {
         if matches!(self.io, Io::Painted(_)) {
             return Ok(());
         }
-        self.shared.input(bytes)
+        self.shared.replies.input(bytes)
     }
 
     /// Resize the VT (reflowing the primary screen) and then the PTY (the child gets `SIGWINCH`; on Windows the
@@ -1099,23 +1090,23 @@ impl Drop for Pane {
     }
 }
 
-/// A terminal of the size and the settings of `config`.
-fn configured_terminal(config: &PaneConfig) -> Result<vt::Terminal, vt::Error> {
+fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>) -> Result<Shared, PaneError> {
     let size = config.size;
     // the process-global hooks go in before the first terminal seals them
     crate::init();
-    let mut terminal = vt::Terminal::new(size.cols, size.rows)?;
-    terminal.resize(size.cols, size.rows, size.cell_width, size.cell_height)?;
-    terminal.set_scrollback_limits(config.scrollback.engine())?;
-    config.colors.apply(&mut terminal)?;
-    config.cursor.apply(&mut terminal)?;
-    terminal.set_mode_default(vt::Mode::GRAPHEME_CLUSTER, config.grapheme_clusters)?;
-    kitty_graphics(&mut terminal, config.kitty_image_limit)?;
-    Ok(terminal)
-}
-
-fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>) -> Result<Shared, PaneError> {
-    let mut terminal = configured_terminal(config).map_err(PaneError::terminal)?;
+    let mut terminal = vt::Terminal::new(size.cols, size.rows).map_err(PaneError::terminal)?;
+    terminal
+        .resize(size.cols, size.rows, size.cell_width, size.cell_height)
+        .map_err(PaneError::terminal)?;
+    terminal
+        .set_scrollback_limits(config.scrollback.engine())
+        .map_err(PaneError::terminal)?;
+    config.colors.apply(&mut terminal).map_err(PaneError::terminal)?;
+    config.cursor.apply(&mut terminal).map_err(PaneError::terminal)?;
+    terminal
+        .set_mode_default(vt::Mode::GRAPHEME_CLUSTER, config.grapheme_clusters)
+        .map_err(PaneError::terminal)?;
+    kitty_graphics(&mut terminal, config.kitty_image_limit).map_err(PaneError::terminal)?;
     let capture = Arc::new(Mutex::new(Capture::new().map_err(PaneError::terminal)?));
     let armed: ArmedSlot = Arc::default();
     let writes = Arc::default();
@@ -1144,7 +1135,7 @@ fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>)
         vt: Mutex::new(Vt {
             terminal,
             input,
-            size: config.size,
+            size,
             cleared_selection: false,
             colors,
             gesture: None,
@@ -1465,7 +1456,9 @@ pub(crate) fn record_status(shared: &Shared, code: u32) {
 /// the last output, put the exit message on screen ([`ExitPolicy`]), report the exit.
 pub(crate) fn report_exit(shared: &Shared, code: Option<u32>, signal: Option<String>) {
     let runtime = shared.started.elapsed();
-    shared.end_input();
+    // a job that the program left can still read the PTY: Ghostty's `Exec.queueWrite` drops the same writes
+    shared.replies.close();
+    lock(&shared.held_input).take();
     shared.wait_eof(EXIT_GRACE);
     let outcome = shared.exit.outcome(code, runtime);
     if outcome.held() {

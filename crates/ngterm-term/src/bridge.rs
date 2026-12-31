@@ -354,7 +354,7 @@ impl Worker {
         let bytes = Peer::encode(apc_input, &envelope);
         let status = if bytes.len() > ngterm_core::attach_bridge::LIMIT {
             Some(wire::ClipboardStatus::InvalidData)
-        } else if self.shared.input(&bytes).is_err() {
+        } else if self.shared.bridge_input(&bytes).is_err() {
             Some(wire::ClipboardStatus::Busy)
         } else {
             None
