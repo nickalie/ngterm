@@ -7681,6 +7681,28 @@ impl Window {
             .push((action, Box::new(listener)));
     }
 
+    /// Tells each element that `hitbox` is outside of about a press on it: an open menu closes, as on a press of the
+    /// pointer. A control out of view counts as at the nearest edge of its scroll area (ngterm patch 0011).
+    pub(crate) fn press_outside_of_others(&mut self, hitbox: &Hitbox, cx: &mut App) {
+        let area = hitbox.content_mask.bounds;
+        let position = hitbox
+            .bounds
+            .center()
+            .clamp(&area.origin, &area.bottom_right());
+        let event = crate::MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        for (bounds, listener) in self.a11y.press_outside_listeners.clone() {
+            if !bounds.contains(&position) {
+                listener(&event, self, cx);
+            }
+        }
+    }
+
     /// Presses and releases the pointer at the center of `hitbox`, if the pointer reaches nothing before `hitbox`
     /// there (ngterm patch 0011).
     pub(crate) fn press_pointer_on(&mut self, hitbox: &Hitbox, cx: &mut App) {
