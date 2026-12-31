@@ -158,6 +158,8 @@ class TerminalState(
             val since = if (restart.getAndSet(false)) 0L else screen.seq
             val update = read(since) ?: continue
             screen.apply(update)
+            // a fresh terminal's image is another picture, also under the id and in the size of one before
+            if (update.header.full) images.clear()
             images.show(screen.images)
             imagesShown = screen.images.shown.size
             drawn++
