@@ -452,6 +452,46 @@ fn a_pane_holds_each_key_that_its_program_saw_go_down_in_each_keyboard_mode() ->
 }
 
 #[test]
+fn a_key_held_over_a_layout_change_repeats_and_goes_up_as_the_key_that_went_down() -> TestResult {
+    let x = KeyInput {
+        identity: Some(53),
+        ..press("key_x", Mods::empty(), "x")
+    };
+    let che = KeyInput {
+        identity: Some(53),
+        ..press("key_x", Mods::empty(), "\u{447}")
+    };
+    let [native_x, native_che] = [(x, 88, Some(120)), (che, 88, Some(0x447))].map(|(key, virtual_key, character)| {
+        let native = windows_key(key, virtual_key, 45, 0);
+        KeyInput {
+            win32: native.win32.map(|win32| Win32Key { character, ..win32 }),
+            ..native
+        }
+    });
+    let kitty = "\x1b[120u\x1b[120;1:2u\x1b[120;1:3u\x1b[1095::120u\x1b[1095::120;1:3u";
+    let records = "\x1b[88;45;120;1;0;1_\x1b[88;45;120;1;0;1_\x1b[88;45;120;0;0;1_\
+                   \x1b[88;45;1095;1;0;1_\x1b[88;45;1095;0;0;1_";
+    for (modes, config, x, che, sent) in [
+        ("", PaneConfig::new(SIZE), x, che, "xx\u{447}"),
+        ("\\033[>15u", PaneConfig::new(SIZE), x, che, kitty),
+        ("\\033[?9001h", win32_config(), native_x, native_che, records),
+    ] {
+        let fixture = recorder_with(modes, &config)?;
+        let repeat = KeyInput {
+            action: KeyAction::Repeat,
+            ..che
+        };
+        for key in [x, repeat, released(che), che, released(che)] {
+            fixture.pane.key(&key)?;
+        }
+        assert!(!fixture.pane.holds_key(&x), "{modes}");
+        let got = received(&fixture, sent.as_bytes());
+        assert_eq!(String::from_utf8_lossy(&got), sent, "{modes}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_pane_knows_which_keys_have_input_and_sends_none_for_the_question() -> TestResult {
     let a = press("key_a", Mods::empty(), "a");
     let repeat = KeyInput {

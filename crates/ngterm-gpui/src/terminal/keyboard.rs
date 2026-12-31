@@ -14,7 +14,8 @@
 //!   go down ([`Pane::holds_key`]), and it alone decides: a key in it goes up for the program one time, and any other
 //!   release is not for the program. The encoder reports a release only under the Kitty protocol's event reporting and
 //!   win32-input-mode. A key goes up without its real release ([`Pane::release_held`]) when the view loses the keyboard
-//!   or goes with its window, and before a new press of the key (macOS sends no release while Command is down).
+//!   or goes with its window, and before a new press of the key (macOS sends no release while Command is down). The key
+//!   repeats and goes up as the key that went down, also when a layout set since gives it another character.
 //! - The input method: the owner view is GPUI's input handler while focused. A composition is the terminal's preedit
 //!   (drawn at the cursor, never sent); a commit is typed, never pasted: one press of a key with no position that
 //!   carries the text ([`Pane::type_text`]), as upstream's `insertText` and Ghostty's committed text do. Windows
