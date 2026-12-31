@@ -54,6 +54,98 @@ fn kitty_animation_wakes_and_captures_new_pixels_without_output_even_after_eof()
     assert!(fixture.paint().kitty.images.is_empty());
 }
 
+/// A pane for a device with little memory, `limit` bytes of images in it.
+fn small(limit: u64) -> Fixture {
+    stream(PaneConfig {
+        kitty_image_limit: limit,
+        kitty_image_memory: crate::ImageMemory::Bounded,
+        ..PaneConfig::new(SIZE)
+    })
+}
+
+#[test]
+fn a_frame_tells_when_the_images_changed_and_the_pane_gives_their_pixels() {
+    let fixture = small(1 << 20);
+    assert!(
+        fixture
+            .feed
+            .deliver(b"\x1b_Ga=T,q=2,f=32,i=1,s=1,v=1,c=2,r=1,C=1;/wAA/w==\x1b\\one")
+    );
+    fixture.screen_until("one");
+    let first = fixture.paint();
+    assert_eq!(first.kitty.cell, (SIZE.cell_width, SIZE.cell_height));
+    let key = first.kitty.images[0].key;
+    assert_eq!(&*fixture.pane.kitty_image(key).unwrap().pixels, &[255, 0, 0, 255]);
+
+    assert!(fixture.feed.deliver(b"\r\ntwo"));
+    fixture.screen_until("two");
+    let text = fixture.paint();
+    assert!(text.seq > first.kitty_changed);
+    assert_eq!(text.kitty_changed, first.kitty_changed, "text alone changes no image");
+
+    // no size in cells, so the pixels of the placement stay the same and only the cell under them differs
+    assert!(
+        fixture
+            .feed
+            .deliver(b"\x1b_Ga=d,q=2,d=A\x1b\\\x1b_Ga=T,q=2,f=32,i=2,s=1,v=1,C=1;/wAA/w==\x1b\\three")
+    );
+    fixture.screen_until("three");
+    let second = fixture.paint();
+    assert!(second.kitty_changed > text.seq);
+    assert!(fixture.pane.kitty_image(key).is_none(), "the frame has no such image");
+    let denser = GridSize {
+        cell_width: SIZE.cell_width * 2,
+        cell_height: SIZE.cell_height * 2,
+        ..SIZE
+    };
+    fixture.pane.resize(denser).unwrap();
+    let resized = fixture.paint();
+    assert_eq!(resized.kitty.cell, (denser.cell_width, denser.cell_height));
+    assert!(resized.kitty_changed > second.kitty_changed);
+}
+
+#[test]
+fn a_flood_of_small_images_ends_with_none_and_the_pane_goes_on() {
+    let fixture = small(1 << 20);
+    let mut flood = Vec::new();
+    for id in 1..=20_000 {
+        flood.extend_from_slice(format!("\x1b[H\x1b_Ga=T,q=2,f=32,i={id},s=1,v=1,C=1;/wAA/w==\x1b\\").as_bytes());
+    }
+    for part in flood.chunks(64 * 1024) {
+        assert!(fixture.feed.deliver(part));
+    }
+    assert!(fixture.feed.deliver(b"after"));
+    fixture.screen_until("after");
+    assert!(fixture.paint().kitty.placements.len() <= crate::kitty::MAX_PLACEMENTS);
+    assert!(lock(&fixture.pane.shared().vt).terminal.allocated().unwrap() < 4 << 20);
+
+    assert!(
+        fixture
+            .feed
+            .deliver(b"\x1b[2J\x1b_Ga=d,q=2,d=A\x1b\\\x1b[H\x1b_Ga=T,q=2,f=32,i=1,s=1,v=1;/wAA/w==\x1b\\last")
+    );
+    fixture.screen_until("last");
+    assert_eq!(fixture.paint().kitty.images.len(), 1, "a new image shows");
+}
+
+#[test]
+fn an_image_over_the_limit_shows_nothing_and_the_program_learns_it() {
+    let fixture = small(1 << 20);
+    // 1024 x 1024 RGBA, in parts: four times the limit
+    let part = "AAAA".repeat(1024);
+    let mut image = format!("\x1b_Ga=T,f=32,i=1,s=1024,v=1024,m=1;{part}\x1b\\").into_bytes();
+    for _ in 0..1400 {
+        image.extend_from_slice(format!("\x1b_Gm=1;{part}\x1b\\").as_bytes());
+    }
+    image.extend_from_slice(b"\x1b_Gm=0;\x1b\\after");
+    for bytes in image.chunks(64 * 1024) {
+        assert!(fixture.feed.deliver(bytes));
+    }
+    fixture.sent_until(b"ENOMEM");
+    fixture.screen_until("after");
+    assert!(fixture.paint().kitty.images.is_empty());
+}
+
 struct Fixture {
     pane: Pane,
     feed: StreamFeed,

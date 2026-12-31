@@ -78,6 +78,7 @@ fn view(images: Vec<Arc<KittyImage>>, placements: Vec<KittyPlacement>) -> KittyV
         images,
         placements,
         removed: Vec::new(),
+        cell: CELLS.engine,
     }
 }
 
