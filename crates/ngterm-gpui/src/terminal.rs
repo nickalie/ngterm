@@ -659,8 +659,8 @@ impl Shared {
 
     /// A selection was made (`select_all`, and the mouse's selection in Task 14): Ghostty's `setSelectionAndCopy`
     /// copies it per `copy-on-select`: not at all, to the selection clipboard, to the system clipboard, or to both; the
-    /// text as `copy_to_clipboard` formats it (`clipboard-trim-trailing-spaces`, `clipboard-codepoint-map`; the plain
-    /// part of Ghostty's mixed copy, GPUI's clipboard taking text only). An empty selection copies nothing.
+    /// text as `copy_to_clipboard` formats it (`clipboard-trim-trailing-spaces`, `clipboard-codepoint-map`), but
+    /// only the plain part of Ghostty's `mixed` copy. An empty selection copies nothing.
     pub fn copy_on_select(&self) {
         let config = self.config();
         let locations: &[ClipboardLocation] = match config.copy_on_select {

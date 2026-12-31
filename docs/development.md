@@ -1458,7 +1458,8 @@ Ghostty's own default copies nothing on select on macOS and Windows; ngterm's bu
 `copy-on-select = primary` there, for upstream's behavior. A program's OSC 52 write to the primary selection (`p`)
 goes to the system clipboard on macOS, as upstream's, and to the selection clipboard on Linux and Windows.
 
-A copy is Ghostty's (`copySelectionToClipboards`; `crates/ngterm-ghostty-vt/src/copy.rs`):
+A copy is Ghostty's (`copySelectionToClipboards`; `crates/ngterm-ghostty-vt/src/copy.rs`, whose module doc has the
+small differences), but `copy-on-select` copies plain text only, where Ghostty makes a `mixed` copy:
 
 - VT text and HTML have the colors of the terminal at the time of the copy. Each palette color is RGB. VT text starts
   with OSC 10 and OSC 11, and HTML has the same two colors as its style, but not in a `mixed` copy.
