@@ -16,6 +16,7 @@ mod origin_path;
 pub mod outcomes;
 pub mod pdf_page;
 pub mod profile;
+mod source_load;
 pub mod text_page;
 pub mod theme;
 mod volume;
@@ -25,6 +26,7 @@ mod page_tests;
 
 pub use navigation::{HtmlNavigationAction, HtmlNavigationDecision, HtmlNavigationTarget, HtmlOrigin, decide};
 pub use outcomes::HtmlPageOutcomes;
+pub use source_load::SourceLoad;
 pub use theme::HtmlOverlayTheme;
 pub use volume::{strictly_inside, volume};
 

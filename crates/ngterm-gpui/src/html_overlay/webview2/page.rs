@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::{AnyWindowHandle, App, Entity, WeakEntity};
 use ngterm_core::html::{
     HtmlLoadState, HtmlNavigation, HtmlNavigationAction, HtmlNavigationDecision, HtmlNavigationTarget, HtmlOverlay,
-    HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind, HtmlReloadTarget, HtmlSource, ReplicaContent, decide, errors,
-    pdf_page,
+    HtmlOverlayTheme, HtmlPageInfo, HtmlPageKind, HtmlReloadTarget, HtmlSource, ReplicaContent, SourceLoad, decide,
+    errors, pdf_page,
 };
 use ngterm_core::paste_transfer::{PasteOffer, PasteUrl};
 use url::Url;
@@ -121,6 +121,10 @@ struct PageState {
     link_document: Option<(String, String)>,
     /// The load of a read link that waits for the end of its held navigation: that navigation and the link's address.
     link_load: Option<(u64, String)>,
+    /// Whose load the page's text document is.
+    source_load: SourceLoad,
+    /// The page's own load of its text document, refused as the source loads again in its place.
+    source_again: Option<u64>,
 }
 
 /// How a main-frame navigation ended, as `WebView2` reports it.
@@ -417,6 +421,8 @@ impl Page {
                 link_read: None,
                 link_document: None,
                 link_load: None,
+                source_load: SourceLoad::default(),
+                source_again: None,
             }),
             native: RefCell::new(None),
             building: Cell::new(false),
@@ -842,7 +848,7 @@ impl Page {
 
     /// Whether `navigation` goes ahead, answered at once (module docs).
     pub fn allows(&self, navigation: &Navigation) -> bool {
-        let allowed = self.decides(navigation);
+        let allowed = self.decides(navigation) && !self.loads_source_again(navigation);
         if allowed && navigation.main_frame && !navigation.redirect {
             self.link_superseded(navigation);
         }
@@ -868,6 +874,35 @@ impl Page {
                 && self.link_readable(navigation, &url)
                 && !self.holds_for_origin(navigation, &url)
         })
+    }
+
+    /// Whether the page started `navigation` to load its text document again. The text protocol holds what the app last
+    /// read, and an image page's picture is served once, so the source loads in its place.
+    fn loads_source_again(&self, navigation: &Navigation) -> bool {
+        if !navigation.main_frame
+            || navigation.redirect
+            || policy::without_fragment(&navigation.uri) != scheme::text_address(self.id)
+        {
+            return false;
+        }
+        let Ok(mut state) = self.state.try_borrow_mut() else {
+            return false;
+        };
+        if app_url(&navigation.uri).is_some_and(|url| state.moves_in_document(&url, navigation))
+            || !state.source_load.starts()
+        {
+            return false;
+        }
+        state.source_again = Some(navigation.id);
+        true
+    }
+
+    /// The page's own load `id` of its text document is over: the source loads.
+    fn load_source_again(&self, id: u64) {
+        let again = self.state.borrow_mut().source_again.take_if(|own| *own == id);
+        if again.is_some() {
+            self.load_original();
+        }
     }
 
     /// Whether a followed link of a page shown for another machine waits for that machine's read
@@ -1085,6 +1120,14 @@ impl Page {
             }
             // its end, a cancellation, is this refusal's
             state.refused = Some(navigation.id);
+            if state.source_again == Some(navigation.id) {
+                drop(state);
+                // `WebView2` drops a load that starts before the cancelled navigation ended
+                if cfg!(not(windows)) {
+                    self.load_source_again(navigation.id);
+                }
+                return;
+            }
             // a link page's refused link leaves the file it shows in place
             if (!self.clicked(navigation, &state.overlay) || navigation.redirect)
                 && state.overlay.markdown_links.is_none()
@@ -1153,6 +1196,7 @@ impl Page {
     /// not a success leaves that document in place rather than failing the load.
     fn completed(&self, id: u64, success: bool, status: i32, http: i32) {
         self.load_read_link(id);
+        self.load_source_again(id);
         let end = End { success, status, http };
         let settled = {
             let mut state = self.state.borrow_mut();
@@ -1804,7 +1848,7 @@ impl Page {
         let Some(native) = self.native() else { return };
         let load = self.state.borrow_mut().network.document_read(address);
         match load {
-            Ok(Some(address)) => native.load_url(&address),
+            Ok(Some(address)) => self.hand_over(&native, &address),
             Ok(None) => {}
             Err(failure) => self.fail(failure.to_owned()),
         }
@@ -1814,8 +1858,14 @@ impl Page {
     fn network_filter_installed(&self) {
         let pending = self.state.borrow_mut().network.installed();
         if let (Some(address), Some(native)) = (pending, self.native()) {
-            native.load_url(&address);
+            self.hand_over(&native, &address);
         }
+    }
+
+    /// Loads the page's built document from `address`.
+    fn hand_over(&self, native: &Rc<dyn NativeView>, address: &str) {
+        self.state.borrow_mut().source_load.hand_over();
+        native.load_url(address);
     }
 
     pub fn set_zoom(&self, zoom: f64) {

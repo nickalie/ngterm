@@ -265,6 +265,68 @@ fn a_file_page_without_a_grant_serves_its_text_and_loads_only_that() {
     assert!(driven.page.allows(&own), "its own load");
 }
 
+/// The page's own load `navigation` of its text document is refused and over.
+fn loads_itself(driven: &Driven, navigation: Navigation, cx: &mut TestAppContext) {
+    let id = navigation.id;
+    holds(driven, navigation, cx);
+    if cfg!(windows) {
+        assert!(driven.view.take().is_empty(), "the refused navigation did not end yet");
+        driven.report(cancelled(id), cx);
+    }
+}
+
+#[gpui_kit::test]
+fn a_file_page_that_loads_itself_again_loads_its_file_again(cx: &mut TestAppContext) {
+    let (source, file) = file_overlay("<p>first</p>");
+    let mut driven = driven(&source);
+    let address = scheme::text_address(driven.page.id());
+    goes_ahead(&driven, navigation(&address, true, true, false, 1), cx);
+    completes(&driven, 1, 200, cx);
+    for (id, own) in [
+        (2, reload_of(&address, 2)),
+        (4, navigation(&address, true, false, false, 4)),
+        (6, navigation(&address, true, true, false, 6)),
+    ] {
+        let text = format!("<p>read {id}</p>");
+        std::fs::write(file.path(), &text).unwrap();
+        loads_itself(&driven, own, cx);
+        assert_eq!(driven.view.take(), [Call::Load(address.clone())]);
+        assert_eq!(driven.page.text().lock().unwrap().as_deref(), Some(text.as_str()));
+        goes_ahead(&driven, navigation(&address, true, true, false, id + 1), cx);
+        completes(&driven, id + 1, 200, cx);
+        assert_eq!(driven.load(), (HtmlLoadState::Loaded, None));
+        assert!(driven.view.take().is_empty(), "the app's load is not loaded again");
+    }
+}
+
+#[gpui_kit::test]
+fn a_file_page_that_loads_itself_after_its_file_went_away_fails(cx: &mut TestAppContext) {
+    let (source, file) = file_overlay("<p>first</p>");
+    let mut driven = driven(&source);
+    let address = scheme::text_address(driven.page.id());
+    goes_ahead(&driven, navigation(&address, true, true, false, 1), cx);
+    completes(&driven, 1, 200, cx);
+    let path = file.path().to_owned();
+    file.close().unwrap();
+    let expected = std::fs::read_to_string(path).unwrap_err().to_string();
+    loads_itself(&driven, reload_of(&address, 2), cx);
+    assert!(driven.view.take().is_empty());
+    assert_eq!(driven.load(), (HtmlLoadState::Failed, Some(expected)));
+}
+
+#[gpui_kit::test]
+fn a_move_or_a_frame_in_a_file_page_loads_nothing_again(cx: &mut TestAppContext) {
+    let (source, _file) = file_overlay("<p>first</p>");
+    let driven = driven(&source);
+    let address = scheme::text_address(driven.page.id());
+    goes_ahead(&driven, navigation(&address, true, true, false, 1), cx);
+    completes(&driven, 1, 200, cx);
+    let anchor = format!("{address}#part");
+    assert!(driven.page.allows(&navigation(&anchor, true, false, false, 2)));
+    assert!(driven.page.allows(&navigation("about:blank", false, false, false, 2)));
+    assert!(driven.view.take().is_empty());
+}
+
 #[test]
 fn a_file_page_whose_file_cannot_be_read_fails_with_the_system_error() {
     let directory = TempDir::new().unwrap();
