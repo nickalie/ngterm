@@ -79,6 +79,8 @@ public typealias PaneColorScheme = NgtermCoreBindings.PaneColorScheme
 public typealias PaneColors = NgtermCoreBindings.PaneColors
 /// How a shown pane's attach ended.
 public typealias PaneEnd = NgtermCoreBindings.PaneEnd
+/// The pixels of an image on a pane's screen: 8-bit RGBA, premultiplied, rows top to bottom with no padding.
+public typealias PaneImage = NgtermCoreBindings.PaneImage
 /// Why a pane refused input.
 public typealias PaneInputError = NgtermCoreBindings.PaneInputError
 /// A key for a pane, with its modifiers and the text it produces.

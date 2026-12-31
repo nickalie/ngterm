@@ -35,6 +35,10 @@ public protocol MobileCoreClient: AnyObject, Sendable {
     /// first. They arrive as ``MobileEvent/sessionLook(machineId:sessionId:look:)``.
     func useHostLook(_ usesLook: Bool) throws
 
+    /// Whether the app draws the images that programs print in a pane; off at first, and a program that asks then
+    /// learns that it cannot show any. Said once, before the first pane shows: a pane keeps what it started with.
+    func showImages(_ shows: Bool) throws
+
     /// Answers the question `questionId` that `machineId` holds for the phones on the pane `paneId`.
     nonisolated(nonsending) func answerQuestion(
         machineId: String,
