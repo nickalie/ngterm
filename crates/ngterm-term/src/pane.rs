@@ -262,7 +262,7 @@ pub(crate) struct Vt {
     pub(crate) word_boundaries: Option<Vec<u32>>,
     /// A `clear_screen` waits for the program's output to reach a ground point ([`crate::actions`]).
     pub(crate) pending_clear: bool,
-    /// The placed Kitty images' pixels, copied on the IO thread after each batch (`kitty::Prefetch`).
+    /// The placed Kitty images' pixels, copied on the IO thread after the batches (`kitty::Prefetch`).
     pub(crate) kitty: crate::kitty::Prefetch,
     /// The terminal's one forward-only animation clock, shared by all its views.
     kitty_animation: crate::kitty::Animation,
@@ -574,6 +574,7 @@ impl Pane {
             scanner: Scanner::default(),
             next_read: 0,
             child_exited: false,
+            unfetched: 0,
         };
         let worker = match spawn_thread("pane-io", move || worker.run()) {
             Ok(worker) => worker,
@@ -618,6 +619,7 @@ impl Pane {
             scanner: Scanner::default(),
             next_read: 0,
             child_exited: false,
+            unfetched: 0,
         };
         let worker = spawn_thread("pane-io", move || worker.run())?;
         let paint_thread = {
@@ -666,6 +668,7 @@ impl Pane {
             scanner: Scanner::default(),
             next_read: 0,
             child_exited: false,
+            unfetched: 0,
         };
         let worker = spawn_thread("pane-io", move || worker.run())?;
         let feed = StreamFeed {
@@ -1391,6 +1394,7 @@ impl Parts {
             scanner: Scanner::default(),
             next_read: 0,
             child_exited: false,
+            unfetched: 0,
         };
         let worker = match spawn_thread("pane-io", move || worker.run()) {
             Ok(worker) => worker,
@@ -1590,6 +1594,8 @@ pub(crate) struct Worker {
     /// Nobody answers any more (the child exited, or the embedder detached the pane): every later read or write is
     /// denied without asking.
     child_exited: bool,
+    /// The output fed since the last prefetch of Kitty pixels.
+    unfetched: usize,
 }
 
 impl Worker {
@@ -1853,13 +1859,20 @@ impl Worker {
     }
 
     /// After a batch: report color changes, count it, wake the frontend.
-    fn after_batch(&self, filled: usize) {
+    fn after_batch(&mut self, filled: usize) {
         if filled > 0 {
+            self.unfetched += filled;
+            // The prefetch walks all placements, and in a live pane each Kitty command is an output of its own: those
+            // that wait together share a walk.
+            let prefetch = self.unfetched >= VT_SLICE || !self.shared.mailbox.has_output();
             let mut vt = lock(&self.shared.vt);
-            // Prefetch new Kitty pixels for captures; a capture's animation tick or a mid-batch paint
+            // Prefetch new Kitty pixels for captures; a capture's animation tick or a paint before the prefetch
             // can still copy pixels on the paint thread under the VT lock.
             let held = &mut *vt;
-            held.kitty.update(held.terminal.kitty_graphics());
+            if prefetch {
+                self.unfetched = 0;
+                held.kitty.update(held.terminal.kitty_graphics());
+            }
             if let Err(err) = held.bound_images() {
                 tracing::warn!(%err, "the images of a flood stay");
             }
@@ -1881,6 +1894,9 @@ mod resize_tests;
 
 #[cfg(test)]
 mod animation_tests;
+
+#[cfg(all(test, feature = "local"))]
+mod prefetch_tests;
 
 #[cfg(test)]
 #[cfg(feature = "local")]

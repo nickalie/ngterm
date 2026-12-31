@@ -3,9 +3,9 @@
 //! The view is captured with the frame, under the VT lock (the library's image handles die on the terminal's next
 //! mutation). Placements are converted only when the render state's placements generation changes; otherwise the
 //! previous view's placements are reused. An image's pixels are copied only when its `(id, generation)` is new — an
-//! unchanged image is shared with the previous view. The pane's IO thread prefetches new pixels after each batch
-//! ([`Prefetch`]), so a paint that captures them (on the frontend's main thread) only shares them. An image a paint
-//! catches in the middle of a batch, or an animation frame advanced by the capture's tick, is copied on the paint
+//! unchanged image is shared with the previous view. The pane's IO thread prefetches new pixels when no more
+//! output waits, and at least once for each write slice ([`Prefetch`]), so a paint that captures them (on the
+//! frontend's main thread) only shares them. An image a paint catches before that, or an animation frame advanced by the capture's tick, is copied on the paint
 //! thread under the VT lock.
 //!
 //! Placement geometry comes exclusively from Ghostty's render-state image API (`render.h`, `src/terminal/render.zig`
@@ -133,14 +133,17 @@ impl KittyView {
     }
 }
 
-/// The pixels of the placed images, copied on the pane's IO thread after each batch that changed the storage (kept
-/// with the terminal, under the VT lock). A capture shares these when available; images caught mid-batch and animation
+/// The pixels of the placed images, copied on the pane's IO thread after the batches that changed the storage (kept
+/// with the terminal, under the VT lock). A capture shares these when available; images caught before and animation
 /// frames advanced by the capture's tick are copied on the paint thread. A later batch can prefetch an animation
 /// frame already held by a captured view.
 #[derive(Debug, Default)]
 pub(crate) struct Prefetch {
     generation: u64,
     images: HashMap<KittyImageKey, Arc<KittyImage>>,
+    /// The walks over all placements so far.
+    #[cfg(test)]
+    pub(crate) walks: usize,
 }
 
 impl Prefetch {
@@ -158,6 +161,10 @@ impl Prefetch {
             return;
         };
         self.generation = generation;
+        #[cfg(test)]
+        {
+            self.walks += 1;
+        }
         let mut kept = HashMap::new();
         for placement in placements {
             let Some(image) = graphics.image(placement.image_id) else {
@@ -180,6 +187,11 @@ impl Prefetch {
 
     fn get(&self, key: KittyImageKey) -> Option<&Arc<KittyImage>> {
         self.images.get(&key)
+    }
+
+    #[cfg(all(test, feature = "local"))]
+    pub(crate) fn len(&self) -> usize {
+        self.images.len()
     }
 }
 
