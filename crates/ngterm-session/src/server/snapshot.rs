@@ -70,7 +70,7 @@ use ngterm_ghostty_vt::{
 mod cursor;
 mod history;
 
-pub use cursor::{mark_crossed as mark_crossed_cursor, mark_default as mark_default_cursor};
+pub use cursor::{mark_default as mark_default_cursor, restore_marked};
 
 /// The longest unfinished sequence the session's terminal keeps for a snapshot: the largest default buffer of the
 /// library's APC protocols (`apc.Protocol.maxDefaultBytes`, 65 MiB for a Kitty image), the limit the library's own
