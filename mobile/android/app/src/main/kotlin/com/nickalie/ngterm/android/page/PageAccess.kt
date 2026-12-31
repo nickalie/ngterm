@@ -23,8 +23,9 @@ internal class PageLimits(
 
 /**
  * What the page [page] may read and where it may go: the core's answers, which this class only asks for. It serves
- * the page's own files, keeps its [limits], and has each navigation decided before anything loads. The web view asks on
- * threads of its own; [decide] also runs on the main thread, for at most [DECIDE_MS].
+ * the page's own files, keeps its [limits], and has each navigation decided before anything loads; nothing loads ahead
+ * of a navigation. The web view asks on threads of its own; [decide] also runs on the main thread, for at most
+ * [DECIDE_MS].
  */
 internal class PageAccess(
     private val page: String,
@@ -73,6 +74,7 @@ internal class PageAccess(
     fun answer(request: WebResourceRequest): WebResourceResponse? {
         val address = request.url.toString()
         return when {
+            request.isAhead -> refusedAhead()
             addresses.isOwn(address) -> own(address.substringBefore('#'), request.isForMainFrame)
             limits.rules?.blocks(address) == true -> refused()
             !mayGo(request, address) -> refused()
@@ -147,22 +149,30 @@ internal class PageAccess(
         const val HTML = "text/html; charset=utf-8"
         const val OK = 200
         const val NO_CONTENT = 204
+        const val FORBIDDEN = 403
         val CHARSET = Regex("""charset="?([\w-]+)""", RegexOption.IGNORE_CASE)
 
         // a frame's document is what a browser asks for with this type first
         val WebResourceRequest.wantsDocument: Boolean
             get() = requestHeaders["Accept"]?.startsWith("text/html") == true
 
+        // the browser marks each request that it makes before the user goes anywhere, and no page can take the mark off
+        val WebResourceRequest.isAhead: Boolean
+            get() = requestHeaders.keys.any { it.equals("Sec-Purpose", true) || it.equals("Purpose", true) }
+
+        fun answered(
+            status: Int,
+            words: String,
+            type: String = "text/plain",
+            body: String = "",
+        ) = WebResourceResponse(type, null, status, words, emptyMap(), ByteArrayInputStream(body.toByteArray()))
+
         // an answer with nothing in it leaves a frame as it is, and shows no error page
-        fun refused() =
-            WebResourceResponse(
-                "text/plain",
-                null,
-                NO_CONTENT,
-                "Refused",
-                emptyMap(),
-                ByteArrayInputStream(byteArrayOf()),
-            )
+        fun refused() = answered(NO_CONTENT, "Refused")
+
+        // the web view follows a redirect of such a request and asks neither the app nor the page's policy, so none
+        // goes out. An answer that is no success is not kept: the navigation itself, when it comes, asks again
+        fun refusedAhead() = answered(FORBIDDEN, "Refused")
 
         // the web view fails a load whose answer it cannot read, as it does with one that the network broke
         fun failed() = WebResourceResponse("text/plain", null, Broken)

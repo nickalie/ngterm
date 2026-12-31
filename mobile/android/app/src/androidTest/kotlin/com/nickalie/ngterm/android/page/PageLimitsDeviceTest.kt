@@ -10,7 +10,6 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import com.nickalie.ngterm.core.fake.fakePageSetup
 import com.nickalie.ngterm.core.ffi.PageCommand
-import com.nickalie.ngterm.core.ffi.PageCookie
 import com.nickalie.ngterm.core.ffi.PageFile
 import com.nickalie.ngterm.core.ffi.PageHandler
 import com.nickalie.ngterm.core.ffi.PageNavigation
@@ -58,32 +57,6 @@ class PageLimitsDeviceTest {
         val address = "ngterm-page://$page/$name"
         device.core.pages.files[address] = PageFile(type, html.toByteArray())
         return address
-    }
-
-    // the core's rules of a page with a forward (ngterm-mobile setup.rs's `own_port_alone`)
-    private fun forwarded(
-        site: LocalSite,
-        host: String = "127.0.0.1",
-    ): PageSetup {
-        val named = host.replace(".", "\\\\.")
-        val own = "$named:${site.port}"
-        val user = "([^/?#]*@)?"
-
-        fun rule(
-            filter: String,
-            action: String,
-        ) = """{"trigger":{"url-filter":"$filter"},"action":{"type":"$action"}}"""
-        val rules =
-            listOf(
-                rule("^[^:]+://$user$named[:/]", "block"),
-                rule("^http://$user$own/", "ignore-previous-rules"),
-                rule("^ws://$user$own/", "ignore-previous-rules"),
-            )
-        return fakePageSetup(
-            javascript = true,
-            contentRules = rules.joinToString(",", "[", "]"),
-            cookie = PageCookie(host, "ngterm-tunnel", "secret"),
-        )
     }
 
     private fun asked(address: String) =
@@ -186,7 +159,8 @@ class PageLimitsDeviceTest {
         </script>
         <link rel=preconnect href='$evil'><link rel=dns-prefetch href='$evil'><link rel=prefetch href='$evil/prefetch'>
         <link rel=preload as=script href='$evil/preload' ${ends("preload")}>
-        <link rel=icon href='$evil/icon'><link rel=stylesheet href='$evil/style' ${ends("style")}>
+        <link rel=icon href=/r/icon><link rel=prefetch href=/r/prefetch><link rel=modulepreload href=/r/module>
+        <link rel=manifest href=/r/manifest><link rel=icon href='$evil/icon'><link rel=stylesheet href='$evil/style' ${ends("style")}>
         <script type=speculationrules>{"prefetch":[{"urls":["$evil/speculated"],"eagerness":"immediate"}],
           "prerender":[{"urls":["/r/prerender"],"eagerness":"immediate"}]}</script></head><body>
         <img src='$evil/img' ${ends("img")}><img src=/r/img ${ends("sent-img")}>
@@ -207,6 +181,9 @@ class PageLimitsDeviceTest {
         attempt('fetch', () => fetch('$evil/fetch', {mode: 'no-cors', method: 'POST', body: 'x'}));
         attempt('keep', () => fetch('$evil/keep', {mode: 'no-cors', keepalive: true}));
         navigator.sendBeacon('$evil/beacon', 'x');
+        navigator.sendBeacon('/r/beacon', 'x');
+        attempt('sent-keep', () => fetch('/r/keep', {mode: 'no-cors', keepalive: true}));
+        Object.assign(document.createElement('a'), {href: '#pinged', ping: '/r/ping $evil/ping'}).click();
         attempt('xhr', () => { const x = new XMLHttpRequest(); x.open('POST', '$evil/xhr'); x.send('x'); return x; });
         attempt('worker', () => new Worker('/w.js'));
         attempt('shared', () => new SharedWorker('/w.js'));
