@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 /// The fallback fonts that can be configured for a given font.
 /// Fallback fonts family names are stored here.
 #[derive(Default, Clone, Eq, PartialEq, Hash, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(transparent)]
 pub struct FontFallbacks(pub Arc<Vec<String>>, #[serde(skip)] Arc<Vec<String>>);
 
 impl FontFallbacks {
