@@ -328,22 +328,11 @@ fn cell(window: Uuid, parts: CellParts, look: Look, poster: &Poster, animate: bo
         lead,
     } = parts;
     let member = chrome.member;
-    let poster = poster.clone();
-    let ring = if chrome.highlighted {
-        color(look.foreground, 1.0)
-    } else {
-        color(look.foreground, 0.12)
-    };
+    let (poster, pressing) = (poster.clone(), poster.clone());
     let selector = format!("dashboard-cell-{index}");
     let covered = chrome.cover.is_some();
     div()
         .id(("dashboard-cell", index))
-        .debug_selector(move || selector.clone())
-        // upstream's identifier, the same on every cell
-        .accessibility_id("dashboard-cell")
-        .role(gpui_kit::Role::GridCell)
-        .aria_label(SharedString::from(chrome.caption.clone()))
-        .aria_selected(chrome.highlighted)
         .relative()
         .flex_1()
         .min_w(px(0.))
@@ -358,37 +347,66 @@ fn cell(window: Uuid, parts: CellParts, look: Look, poster: &Poster, animate: bo
                 .children(terminal.map(|terminal| div().size_full().child(terminal)))
                 .when(!covered, |content| {
                     content.children(lead.map(|lead| div().absolute().inset_0().child(lead)))
-                })
-                .children(chrome.cover.as_ref().map(|cover| overlay_cover(cover, look))),
+                }),
         )
         .child(
-            // the transparent hit target above the terminal: the terminals take no click
+            // the transparent hit target above the terminal, which takes no click: the cell for assistive technology too
             div()
+                .id("target")
+                .debug_selector(move || selector.clone())
+                // upstream's identifier, the same on every cell
+                .accessibility_id("dashboard-cell")
+                .role(gpui_kit::Role::GridCell)
+                .aria_label(SharedString::from(chrome.caption.clone()))
+                .aria_selected(chrome.highlighted)
                 .absolute()
                 .inset_0()
                 .occlude()
-                .rounded(px(CELL_RADIUS))
-                .border(px(if chrome.highlighted { RING } else { 1.0 }))
-                .border_color(ring)
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     clicked(&poster, window, member);
                     cx.stop_propagation();
-                }),
+                })
+                // the pointer's click acted at its press
+                .on_click(move |event, _, _| {
+                    if event.is_keyboard() {
+                        clicked(&pressing, window, member);
+                    }
+                })
+                .children(chrome.cover.as_ref().map(|cover| {
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(CELL_RADIUS))
+                        .overflow_hidden()
+                        .child(overlay_cover(cover, look))
+                }))
+                .children(frame(chrome.highlighted, look).into_iter().flatten()),
         )
-        .when(chrome.highlighted, |cell| {
-            cell.child(
-                div()
-                    .id("dashboard-highlighted")
-                    .accessibility_id("dashboard-highlighted")
-                    .role(gpui_kit::Role::Status)
-                    .aria_label("Highlighted")
-                    .debug_selector(|| "dashboard-highlighted".to_owned())
-                    .absolute()
-                    .inset_0(),
-            )
-        })
         .child(caption(&chrome, look, animate))
         .into_any_element()
+}
+
+/// A cell's frame line, and the ring's marker over the highlighted one.
+fn frame(highlighted: bool, look: Look) -> [Option<AnyElement>; 2] {
+    let (line, alpha) = if highlighted { (RING, 1.0) } else { (1.0, 0.12) };
+    let border = div()
+        .absolute()
+        .inset_0()
+        .rounded(px(CELL_RADIUS))
+        .border(px(line))
+        .border_color(color(look.foreground, alpha));
+    let marker = highlighted.then(|| {
+        div()
+            .id("dashboard-highlighted")
+            .accessibility_id("dashboard-highlighted")
+            .role(gpui_kit::Role::Status)
+            .aria_label("Highlighted")
+            .debug_selector(|| "dashboard-highlighted".to_owned())
+            .absolute()
+            .inset_0()
+            .into_any_element()
+    });
+    [Some(border.into_any_element()), marker]
 }
 
 /// A chip's fill, its text and the wash pulsing over a blinking one (upstream's `DashboardCaptionPill`): the status

@@ -260,6 +260,8 @@ struct GridView {
     poster: Poster,
     window: Uuid,
     animate: bool,
+    /// A layer that takes the pointer from the whole grid, as a page or a dialog does.
+    layer: bool,
 }
 
 impl gpui_kit::Render for GridView {
@@ -284,6 +286,7 @@ impl gpui_kit::Render for GridView {
         div()
             .size_full()
             .child(grid(self.window, cells, look, &self.poster, self.animate))
+            .when(self.layer, |view| view.child(div().absolute().inset_0().occlude()))
     }
 }
 
@@ -307,6 +310,7 @@ fn grid_window(
         poster,
         window: Uuid::nil(),
         animate: true,
+        layer: false,
     });
     cx.simulate_resize(gpui_kit::size(px(800.), px(500.)));
     cx.run_until_parked();
@@ -396,6 +400,7 @@ fn a_blinking_chip_pulses_in_the_grid(cx: &mut gpui_kit::TestAppContext) {
         poster: crate::state::detached_poster(),
         window: Uuid::nil(),
         animate: true,
+        layer: false,
     });
     cx.simulate_resize(gpui_kit::size(px(800.), px(500.)));
     cx.run_until_parked();
@@ -459,6 +464,7 @@ fn a_click_posts_its_highlight_and_its_delayed_enter(cx: &mut gpui_kit::TestAppC
         poster,
         window,
         animate: true,
+        layer: false,
     });
     cx.simulate_resize(gpui_kit::size(px(800.), px(500.)));
     cx.run_until_parked();
@@ -618,4 +624,49 @@ fn a_terminal_not_started_yet_takes_no_grid_font(cx: &mut gpui_kit::TestAppConte
     assert!(overrides.tokens().is_empty());
     assert_eq!(overrides.applied("t1"), None);
     assert_eq!(shared.font_override(), None);
+}
+
+/// A press of assistive technology rings and enters its cell as a click does, one time, and a layer over the grid holds
+/// it back.
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_on_a_cell_is_a_click(cx: &mut gpui_kit::TestAppContext) {
+    for (highlighted, covered, layer) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let program = DashboardCover::Program { command: None };
+        let mut cell = chrome_cell(covered.then_some(program));
+        cell.highlighted = highlighted;
+        let open = std::sync::Arc::new(Posted::default());
+        let poster: Poster = std::sync::Arc::downgrade(&open) as Poster;
+        let (_, cx) = cx.add_window_view(move |_, _| GridView {
+            cells: vec![chrome_cell(None), cell],
+            poster,
+            window: Uuid::nil(),
+            animate: true,
+            layer,
+        });
+        cx.simulate_resize(gpui_kit::size(px(800.), px(500.)));
+        cx.activate_a11y();
+        let tree = cx.a11y_tree_update().expect("the grid's accessibility tree");
+        let cells: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.author_id() == Some("dashboard-cell"))
+            .collect();
+        assert_eq!(cells.len(), 2);
+        assert!(cells[1].1.supports_action(gpui_kit::accesskit::Action::Click));
+        cx.a11y_action(gpui_kit::accesskit::ActionRequest {
+            action: gpui_kit::accesskit::Action::Click,
+            target_tree: gpui_kit::accesskit::TreeId::ROOT,
+            target_node: cells[1].0,
+            data: None,
+        });
+        let expected = usize::from(!layer);
+        let what = format!("highlighted {highlighted}, covered {covered}, layer {layer}");
+        assert_eq!(open.now.lock().unwrap().len(), expected, "{what}");
+        assert_eq!(open.later.lock().unwrap().len(), expected, "{what}");
+    }
 }
