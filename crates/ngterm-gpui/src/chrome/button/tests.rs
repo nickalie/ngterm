@@ -344,6 +344,23 @@ fn a_layer_hears_of_the_press_that_it_holds_back(cx: &mut TestAppContext) {
     }
 }
 
+/// Each frame makes a new listener. With no assistive technology, the window keeps none of the frames before.
+#[gpui_kit::test]
+fn a_layer_that_no_assistive_technology_watches_leaves_nothing_behind(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let probe = probe(false, Over::Popover);
+    let heard = Rc::clone(&probe.heard);
+    let (view, cx) = cx.add_window_view(move |_, _| probe);
+    let mut held = || {
+        for _ in 0..4 {
+            view.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        Rc::strong_count(&heard)
+    };
+    assert_eq!(held(), held());
+}
+
 #[gpui_kit::test]
 fn a_disabled_button_takes_no_press_of_assistive_technology(cx: &mut TestAppContext) {
     for (away, over) in [(false, Over::Nothing), (true, Over::Nothing), (false, Over::Button)] {
