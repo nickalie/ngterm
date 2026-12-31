@@ -679,6 +679,26 @@ fn a_call_the_frontend_drops_answers_control_unavailable() {
     );
 }
 
+#[test]
+fn a_call_knows_when_its_channel_closed() {
+    for connection_closed in [false, true] {
+        let mut served = Served::new();
+        let page = served.open_file(true);
+        let channel = served.channel(&page);
+        let work = channel
+            .stream
+            .take(br#"{"id":4,"kind":"bridge","request":"{\"cmd\":\"msg.read\"}"}"#);
+        let call = served.origin.fixture().core.page_serve_work(work.unwrap()).unwrap();
+        assert!(!call.reply.is_gone());
+        if connection_closed {
+            served.close(&channel);
+        } else {
+            assert!(served.origin.overlay(SessionCmd::OverlayClose, |_| {}).ok);
+        }
+        assert!(call.reply.is_gone());
+    }
+}
+
 /// Upstream's `testABridgeRequestForAPageThatEndedIsRefused`.
 #[test]
 fn a_bridge_request_for_a_page_that_ended_is_refused() {

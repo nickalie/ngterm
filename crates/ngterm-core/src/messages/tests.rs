@@ -202,3 +202,82 @@ fn mailbox_count_and_utf8_byte_caps_refuse_only_the_full_recipient() {
     assert_eq!(bus.pending(b), 1);
     assert!(send(&bus, "empty", &[]).delivered.unwrap().is_empty());
 }
+
+fn bodies(bus: &MessageBus, pane: Uuid) -> Vec<String> {
+    let mail = bus.read(pane, MAX_BATCH, false, &[]).messages.unwrap();
+    mail.into_iter().map(|message| message.body).collect()
+}
+
+#[test]
+fn mail_whose_answers_reached_nobody_goes_back_in_the_old_order() {
+    let bus = MessageBus::default();
+    let pane = Uuid::new_v4();
+    let take = |limit| {
+        bus.read(pane, limit, true, &[]);
+        bus.take_taken()
+    };
+    for body in ["0", "1", "2", "3", "4"] {
+        send(&bus, body, &[pane]);
+    }
+    let first = take(2).unwrap();
+    assert!(take(1).is_some(), "a reader that got its answer");
+    let third = take(1).unwrap();
+    send(&bus, "5", &[pane]);
+    bus.put_back(third);
+    bus.put_back(first);
+    assert_eq!(bodies(&bus, pane), ["0", "1", "3", "4", "5"]);
+}
+
+#[test]
+fn only_a_read_that_removed_mail_has_mail_to_put_back() {
+    let bus = MessageBus::default();
+    let pane = Uuid::new_v4();
+    bus.read(pane, 32, true, &[]);
+    assert!(bus.take_taken().is_none(), "an empty mailbox");
+    send(&bus, "mail", &[pane]);
+    bus.read(pane, 32, false, &[]);
+    assert!(bus.take_taken().is_none(), "a read with no ack");
+    bus.read(pane, 32, true, &[]);
+    assert!(bus.take_taken().is_some());
+    assert!(bus.take_taken().is_none(), "it is given one time");
+}
+
+#[test]
+fn a_full_mailbox_takes_its_mail_back_and_refuses_the_next_send() {
+    let bus = MessageBus::default();
+    let pane = Uuid::new_v4();
+    for n in 0..MAX_MESSAGES {
+        send(&bus, &n.to_string(), &[pane]);
+    }
+    bus.read(pane, MAX_BATCH, true, &[]);
+    let taken = bus.take_taken().unwrap();
+    for _ in 0..MAX_BATCH {
+        assert_eq!(send(&bus, "later", &[pane]).delivered.unwrap().len(), 1);
+    }
+    bus.put_back(taken);
+    assert_eq!(bus.pending(pane), MAX_MESSAGES + MAX_BATCH);
+    assert_eq!(bodies(&bus, pane)[0], "0");
+    assert_eq!(
+        send(&bus, "refused", &[pane]).rejected.unwrap()[0].reason,
+        MessageRejectionReason::MailboxFull
+    );
+}
+
+#[test]
+fn mail_of_a_mailbox_that_was_dropped_does_not_come_back() {
+    for drop_mailbox in [MessageBus::dispose, MessageBus::drop_mail] {
+        for new_mail in [false, true] {
+            let bus = MessageBus::default();
+            let pane = Uuid::new_v4();
+            send(&bus, "for the old program", &[pane]);
+            bus.read(pane, 32, true, &[]);
+            let taken = bus.take_taken().unwrap();
+            drop_mailbox(&bus, pane);
+            if new_mail {
+                send(&bus, "new", &[pane]);
+            }
+            bus.put_back(taken);
+            assert_eq!(bus.pending(pane), usize::from(new_mail));
+        }
+    }
+}

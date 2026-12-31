@@ -1128,7 +1128,7 @@ fn a_command_that_waits_again_keeps_its_place_and_holds_nobody() {
 }
 
 /// The older send waits for the split. The younger one names only a pane with a terminal here, which needs no listing. A read
-/// of that mailbox does not wait: a client that gave up in the wait would take the mail with it.
+/// of that mailbox does not wait.
 #[test]
 fn a_send_that_needs_no_listing_stays_behind_an_older_one_for_its_mailbox() {
     let mut live = live();
