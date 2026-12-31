@@ -10,7 +10,7 @@
 #                  element, and a test window's accessibility a test can turn on (E2E coverage Task 7, 0006);
 #                  platform IME coordinate push recording in tests (0007); an accessibility action a test sends to
 #                  its window, as AT-SPI or UIA does (0008); a file drag from the system as mouse input, so that a
-#                  drop after a key press reaches its target (0009)
+#                  drop after a key press reaches its target (0009); the painted shadows of a frame, for tests (0010)
 #   gpui-pre-wgpu  the renderer's side of external surfaces (dmabufs imported through wgpu-hal Vulkan, acquired from
 #                  the foreign queue family and copied on the GPU into a texture of its own; CPU pixels uploaded by
 #                  damaged rectangles) and the Vulkan device opened with VK_EXT_image_drm_format_modifier and
@@ -41,7 +41,9 @@
 #                  Kitty keyboard protocol (Task 4 of docs/plans/20261029-windows-support.md, 0001); `zoom`
 #                  restoring a maximized window, as GPUI's other platforms toggle it (Task 8, 0002);
 #                  `start_window_move` and `show_window_menu` for the app's own title bar over the hidden system one
-#                  (0003); the clipboard opened again for a short time while another program holds it (0004)
+#                  (0003); the clipboard opened again for a short time while another program holds it (0004); the side
+#                  of each held modifier and the character of a console key record on the native key (0005); the
+#                  accent of a pending dead key dropped when the app takes the next key (0006)
 #   gpui-pre-macos the platform lock released for a menu item whose tag names no action, which deadlocked the main
 #                  thread on ngterm's own AppKit menu bar (0001); a pop-up window without a title bar opened as a
 #                  borderless panel with a shadow, the quick terminal's (0002), at the floating level (0003)

@@ -162,6 +162,7 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
 
 - `click` is the accessibility press; `press` posts key chords, `type_text` any printable text through the OS's text
   input; `text`, `set_text`, `focus`, `hover`, `menu`, `menu_item` and `tab` read, write and open what they name;
+  `focused_id` reads the id of the element that has the keyboard, and is `None` when that element has no id;
   `choose` presses an open menu's item and waits for its menu to close, so pointer input after it reaches the app;
   `dismiss` closes the open menu that holds an item with Escape and waits for it to close, as `choose` does;
   `refresh_menu` brings the items of a main menu up to date before a test reads their state. On `ax` it brings the app
@@ -193,6 +194,12 @@ compare a full window with a stored picture.
 
 A test of input, a selection or a program's question uses `recording_program.RecordingProgram`: a raw program that writes
 what the test gives it, keeps each byte that it reads, and finds its cells on the window for the pointer.
+
+`ui.press` names a key by its character. A test of a key by its position uses the keyboard of the system:
+
+- `windows_keyboard.WindowsKeyboard` sends scan codes, holds keys down and changes the layout of the window (Windows);
+- `key_record_program.KeyRecordProgram` keeps each key record that the console gives to it (Windows);
+- `x11_keyboard` holds a key down and presses a dead key (Linux on X11).
 
 Three helpers stand in for the rest of the desktop:
 

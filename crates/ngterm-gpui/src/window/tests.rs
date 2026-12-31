@@ -11,6 +11,7 @@ use ngterm_proto::command::WindowCmd;
 use super::*;
 use crate::deck::DeckEnv;
 use crate::pane::PaneContext;
+use crate::settings::keyboard::tests::{key_down, key_up, press as settings_press, ring as settings_ring};
 use crate::terminal::TerminalConfig;
 
 #[test]
@@ -1620,7 +1621,52 @@ fn a_translucent_window_paints_its_backing_at_the_opacity_and_no_opaque_chrome(c
 
 // MARK: - the Settings popup
 
+/// Runs `command` in each terminal.
+fn launcher_of(command: fn() -> ngterm_term::PaneCommand) -> crate::pane::Launcher {
+    Rc::new(move |_: &ngterm_term::Launch| -> crate::terminal::Spawn {
+        let command = command();
+        Box::new(move |config: ngterm_term::PaneConfig| ngterm_term::Pane::spawn(&command, &config))
+    })
+}
+
 impl Shell<'_> {
+    /// Starts the program of the terminal shown.
+    fn start_terminal(&mut self) -> (Entity<crate::terminal::TerminalView>, Rc<crate::terminal::Shared>) {
+        let deck = self.view.read_with(self.cx, |view, _| view.deck().clone());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            self.settle();
+            for grant in self.state.take_spawns() {
+                deck.read_with(self.cx, |deck, _| deck.launch(&grant));
+            }
+            crate::terminal::run_frame(self.cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let shown = deck.read_with(self.cx, |deck, _| {
+                let pane = deck.shown_terminal()?;
+                Some((pane.view.clone(), Rc::clone(pane.shared())))
+            });
+            if let Some(shown) = shown.filter(|(_, shared)| shared.pane().is_some()) {
+                return shown;
+            }
+            assert!(std::time::Instant::now() < deadline, "the shown terminal to start");
+        }
+    }
+
+    /// Waits until the terminal `view` shows `text`, and gives all that it shows, its rows joined: a long line wraps.
+    fn wait_for(&mut self, view: &Entity<crate::terminal::TerminalView>, text: &str) -> String {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            self.settle();
+            crate::terminal::run_frame(self.cx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let painted = view.read_with(self.cx, |view, _| view.painted().map(|frame| frame.lines().concat()));
+            if let Some(painted) = painted.filter(|painted| painted.contains(text)) {
+                return painted;
+            }
+            assert!(std::time::Instant::now() < deadline, "{text} to show");
+        }
+    }
+
     /// Opens the Settings popup over the window, as the landing of Settings… does.
     fn open_settings(&mut self) {
         let opening = self.cx.update(|_, cx| crate::settings::Opening::of(&self.state, cx));
@@ -1639,6 +1685,51 @@ impl Shell<'_> {
             return false;
         };
         self.cx.update(|window, cx| view.read(cx).holds_keyboard(window, cx))
+    }
+
+    /// Hands the popup what the core holds now, as the windows' sync does.
+    fn sync_settings(&mut self) {
+        let snapshot = crate::settings::Snapshot::of(&self.state.core, self.state.applied_dark());
+        self.view
+            .update_in(self.cx, |view, window, cx| view.sync_settings(snapshot, window, cx));
+        self.settle();
+    }
+
+    /// Moves the keyboard to the popup's control `id` with Tab, whatever the system of the test says.
+    fn tab_to(&mut self, id: &'static str) {
+        let view = self.settings().expect("the popup is up");
+        view.update(self.cx, |view, _| view.full_keyboard = || true);
+        for _ in 0..80 {
+            settings_press(self.cx, "tab");
+            if self.has_ring(id) {
+                return;
+            }
+        }
+        panic!("Tab never reaches {id}");
+    }
+
+    /// Presses `key`, and holds it down while it repeats.
+    fn hold(&mut self, key: &'static str) {
+        for is_held in [false, true, true] {
+            key_down(self.cx, key, is_held);
+            self.settle();
+        }
+        key_up(self.cx, key);
+        self.settle();
+    }
+
+    fn right_click_pastes(&self) -> Option<bool> {
+        self.state.core.settings().right_click_paste
+    }
+
+    /// Whether the ring is around the popup's control `id`.
+    fn has_ring(&mut self, id: &'static str) -> bool {
+        let control = self.cx.debug_bounds(id).expect("the control is drawn");
+        settings_ring(self.cx).is_some_and(|ring| {
+            ring.contains(&control.origin)
+                && ring.contains(&control.bottom_right())
+                && ring.size.width - control.size.width <= px(8.)
+        })
     }
 
     fn settings_closed(&mut self) -> bool {
@@ -1814,9 +1905,7 @@ fn the_settings_popup_follows_the_core_gives_way_to_an_alert_and_goes_with_its_w
     s.state
         .core
         .change_settings(SettingsChange::General(GeneralChange::ConfirmCloseSession(false)));
-    let snapshot = crate::settings::Snapshot::of(&s.state.core, s.state.applied_dark());
-    s.view
-        .update_in(s.cx, |view, window, cx| view.sync_settings(snapshot, window, cx));
+    s.sync_settings();
     let shown = s
         .settings()
         .unwrap()
@@ -1844,6 +1933,203 @@ fn the_settings_popup_follows_the_core_gives_way_to_an_alert_and_goes_with_its_w
     view.update_in(s.cx, |view, window, _| view.close(window));
     s.cx.run_until_parked();
     assert!(popup.upgrade().is_none(), "gone with its window");
+}
+
+/// A control that Tab moved to, and that something took the keyboard from.
+#[gpui_kit::test]
+fn the_control_that_had_the_keyboard_gets_it_back_from_an_alert_and_an_ask(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.open_settings();
+    let control = "settings-link-open-mode";
+    s.tab_to(control);
+
+    let answers = Rc::default();
+    open_prompt(&mut s, &answers);
+    assert!(s.alert_open() && !s.settings_held());
+    s.cx.simulate_keystrokes("escape");
+    s.settle();
+    assert!(s.has_ring(control), "after an alert");
+
+    let dialog = open_gui_ask(&mut s);
+    assert!(ask_held(&mut s, &dialog));
+    s.cx.simulate_keystrokes("escape");
+    s.settle();
+    assert!(s.has_ring(control), "after an ask");
+    settings_press(s.cx, "shift-tab");
+    assert!(s.has_ring("settings-right-click-paste"), "Tab goes on from there");
+}
+
+#[gpui_kit::test]
+fn the_tab_that_the_arrows_show_gets_the_keyboard_back_from_an_alert(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.open_settings();
+    s.tab_to("settings-tab-general");
+    key_down(s.cx, "right", false);
+    open_prompt(&mut s, &Rc::default());
+    s.cx.simulate_keystrokes("escape");
+    s.settle();
+    assert!(s.has_ring("settings-tab-appearance"));
+}
+
+#[gpui_kit::test]
+fn a_key_held_to_answer_an_alert_or_an_ask_stops_there(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    s.open_settings();
+    let control = "settings-right-click-paste";
+    s.tab_to(control);
+    for (key, ask) in [("enter", false), ("space", false), ("enter", true)] {
+        let before = s.right_click_pastes();
+        if ask {
+            open_gui_ask(&mut s);
+        } else {
+            open_prompt(&mut s, &Rc::default());
+        }
+        assert!(!s.settings_held());
+        s.hold(key);
+        assert!(s.has_ring(control), "{key} answered, ask: {ask}");
+        assert_eq!(s.right_click_pastes(), before, "{key}, ask: {ask}");
+        settings_press(s.cx, key);
+        s.settle();
+        s.sync_settings();
+        assert_ne!(
+            s.right_click_pastes(),
+            before,
+            "the next {key} is the control's, ask: {ask}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_key_held_to_close_the_add_phone_dialog_does_no_more(cx: &mut TestAppContext) {
+    for (key, done) in [
+        ("enter", None),
+        ("enter", Some("settings-phones-done")),
+        ("escape", None),
+    ] {
+        let host = crate::settings::phones::tests::Host::new();
+        cx.update(|cx| host.install(cx));
+        let mut s = shell(cx);
+        s.with_keys();
+        s.open_settings();
+        s.click("settings-tab-phones");
+        s.settle();
+        s.tab_to("settings-phones-add");
+        settings_press(s.cx, "space");
+        s.settle();
+        host.scan("Pocket");
+        crate::settings::phones::tests::pass(s.cx, std::time::Duration::from_secs(1));
+        s.settle();
+        if let Some(done) = done {
+            s.tab_to(done);
+        }
+        s.hold(key);
+        assert!(
+            s.cx.debug_bounds("settings-phones-dialog").is_none(),
+            "{key} on {done:?}"
+        );
+        assert!(s.has_ring("settings-phones-add"), "{key} on {done:?}");
+    }
+}
+
+/// A window whose shown program asked for each press, repeat and release of a key.
+fn recording_shell(cx: &mut TestAppContext) -> (Shell<'_>, Entity<crate::terminal::TerminalView>) {
+    cx.executor().allow_parking();
+    let mut s = shell_with(
+        cx,
+        launcher_of(|| {
+            let script = "stty raw -echo; printf '\\033[>11uready'; exec cat -v";
+            ngterm_term::PaneCommand::new("/bin/sh").arg("-c").arg(script)
+        }),
+    );
+    s.with_keys();
+    let (view, _) = s.start_terminal();
+    s.wait_for(&view, "ready");
+    (s, view)
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_that_the_program_holds_goes_up_after_the_app_took_the_key(cx: &mut TestAppContext) {
+    // Ctrl goes down while Tab is held, so an autorepeat starts a walk through the sessions, which Escape ends
+    let walk = ([("tab", false), ("ctrl-tab", true)], "escape", "^[[9u^[[9;5:3u");
+    // macOS sent no release of the letter while Command was down, and its next press is a chord of the app
+    let chord = (
+        [("s", false), ("ctrl-shift-s", false)],
+        "ctrl-shift-s",
+        "^[[115u^[[115;6:3u",
+    );
+    for (presses, for_the_app, expected) in [walk, chord] {
+        let (mut s, view) = recording_shell(cx);
+        for (key, is_held) in presses {
+            key_down(s.cx, key, is_held);
+        }
+        key_up(s.cx, presses[1].0);
+        settings_press(s.cx, for_the_app);
+        s.settle();
+        assert!(s.terminal_focused());
+        settings_press(s.cx, "x");
+        let shown = s.wait_for(&view, "[120;1:3u");
+        assert_eq!(
+            shown.trim().trim_start_matches("ready"),
+            format!("{expected}^[[120u^[[120;1:3u")
+        );
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn the_escape_that_closes_settings_never_reaches_the_terminal(cx: &mut TestAppContext) {
+    let (mut s, view) = recording_shell(cx);
+    s.open_settings();
+    settings_press(s.cx, "escape");
+    s.settle();
+    s.open_settings();
+    s.hold("escape");
+    assert!(s.settings_closed() && s.terminal_focused());
+
+    settings_press(s.cx, "escape");
+    settings_press(s.cx, "x");
+    let shown = s.wait_for(&view, "[120;1:3u");
+    let typed = shown.trim().trim_start_matches("ready");
+    assert_eq!(
+        typed, "^[[27u^[[27;1:3u^[[120u^[[120;1:3u",
+        "only what went down in the terminal"
+    );
+}
+
+#[gpui_kit::test]
+fn return_presses_a_control_after_the_palette_took_one(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    open_palette(&mut s, ngterm_core::palette::PaletteMode::Sessions);
+    settings_press(s.cx, "enter");
+    s.settle();
+    s.open_settings();
+    s.tab_to("settings-right-click-paste");
+    let before = s.right_click_pastes();
+    settings_press(s.cx, "enter");
+    s.settle();
+    assert_ne!(s.right_click_pastes(), before);
+}
+
+#[gpui_kit::test]
+fn a_button_that_its_own_press_removes_gives_the_keyboard_to_the_one_before_it(cx: &mut TestAppContext) {
+    use ngterm_core::settings_model::SettingsChange;
+    let mut s = shell(cx);
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path().to_str().unwrap().to_owned();
+    s.state
+        .core
+        .change_settings(SettingsChange::ConfigDirectory(Some(directory)));
+    s.open_settings();
+    s.click("settings-tab-key-mapping");
+    s.tab_to("settings-keymap-default");
+    settings_press(s.cx, "space");
+    s.settle();
+    s.sync_settings();
+    assert!(s.cx.debug_bounds("settings-keymap-default").is_none());
+    assert!(s.has_ring("settings-keymap-choose"));
 }
 
 /// The library's widgets inside the popup paint in the chrome's colors: a picker's dropdown over a dark chrome is
@@ -1964,6 +2250,7 @@ fn a_control_gone_with_its_page_leaves_the_keyboard_on_the_settings_popup(cx: &m
     assert!(s.terminal_focused());
 }
 
+mod held_keys;
 mod overlay_visibility;
 
 #[gpui_kit::test]
@@ -2661,51 +2948,11 @@ fn a_sync_before_the_typed_text_lands_does_not_rewind_the_field(cx: &mut TestApp
 #[gpui_kit::test]
 fn releasing_the_link_modifier_clears_the_label_of_a_terminal_without_the_keyboard(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    let launcher: crate::pane::Launcher = Rc::new(|_: &ngterm_term::Launch| -> crate::terminal::Spawn {
-        let command = crate::pane::tests::idle_command();
-        Box::new(move |config: ngterm_term::PaneConfig| ngterm_term::Pane::spawn(&command, &config))
-    });
-    let mut s = shell_with(cx, launcher);
-    let deck = s.view.read_with(s.cx, |view, _| view.deck().clone());
-    let terminal = || {
-        let deck = deck.clone();
-        move |cx: &gpui_kit::App| {
-            deck.read(cx)
-                .shown_terminal()
-                .map(|pane| (pane.view.clone(), Rc::clone(pane.shared())))
-        }
-    };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let (view, shared) = loop {
-        s.settle();
-        for grant in s.state.take_spawns() {
-            deck.read_with(s.cx, |deck, _| deck.launch(&grant));
-        }
-        crate::terminal::run_frame(s.cx);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        if let Some(found) =
-            s.cx.update(|_, cx| terminal()(cx))
-                .filter(|(_, shared)| shared.pane().is_some())
-        {
-            break found;
-        }
-        assert!(std::time::Instant::now() < deadline, "the shown terminal to start");
-    };
+    let mut s = shell_with(cx, launcher_of(crate::pane::tests::idle_command));
+    let (view, shared) = s.start_terminal();
     let link = "https://example.com/w";
     shared.pane().unwrap().write(format!("{link}\n").as_bytes()).unwrap();
-    loop {
-        s.settle();
-        crate::terminal::run_frame(s.cx);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        let painted = view.read_with(s.cx, |view, _| {
-            view.painted()
-                .is_some_and(|frame| frame.lines().join("\n").contains(link))
-        });
-        if painted {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "the link to show");
-    }
+    s.wait_for(&view, link);
     let origin = s.cx.debug_bounds("deck").expect("the deck is laid out").origin;
     let (cell_x, cell_y) = shared.cell_size();
     let modifiers = gpui_kit::Modifiers {

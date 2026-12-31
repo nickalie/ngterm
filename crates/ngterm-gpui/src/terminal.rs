@@ -80,7 +80,9 @@ pub use clipboard::{ClipboardPrompts, REMEMBER, prompt_alert, prompt_text};
 pub use colors::{CellPaint, Mark, Palette, Pick};
 pub use element::{Layer as PaintLayer, PlacedGlyph, ShapedRow, TerminalElement};
 pub use font::{DEFAULT_FAMILIES, DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY, register_embedded as register_embedded_fonts};
-pub use keyboard::{key_down, typing_surface};
+#[cfg(test)]
+pub(crate) use keyboard::tests::windows_key;
+pub use keyboard::{key_down, typing_surface, with_keyboard};
 pub use links::{Link, LinkKind, follow_link, link_open_mode, sync_link_open_mode};
 pub use metrics::{CellMetrics, DEFAULT_DPI, FaceMetrics, Geometry, Padding, cell_metrics, points_to_px};
 pub use mouse::{cursor_style, scroll_multiplier};
@@ -915,20 +917,7 @@ impl Shared {
             return;
         };
         let config = self.config();
-        let wake = self.wake.clone();
-        let pane_config = PaneConfig {
-            scrollback: config.scrollback,
-            colors: config.theme.clone(),
-            cursor: config.cursor,
-            kitty_image_limit: config.kitty_image_limit,
-            grapheme_clusters: config.grapheme_width_method == ghostty_config::GraphemeWidthMethod::Unicode,
-            color_scheme: config.color_scheme,
-            wake: Some(Arc::new(move || {
-                let _ = wake.try_send(());
-            })),
-            ..PaneConfig::new(laid.grid)
-        };
-        match spawn(pane_config) {
+        match spawn(self.pane_config(PaneConfig::new(laid.grid))) {
             Ok(pane) => {
                 pane.set_padding(engine_padding(laid.padding));
                 // the pane's reporting setting starts from the config; `toggle_mouse_reporting` flips it from there
@@ -944,6 +933,26 @@ impl Shared {
                 tracing::error!(target: "ngterm::surface", key = self.key, %err, "could not create the terminal surface");
                 self.queue(Effect::Emit(TerminalEvent::SpawnFailed(err.to_string())));
             }
+        }
+    }
+
+    /// The pane's configuration over `platform`, the defaults of this OS.
+    fn pane_config(&self, platform: PaneConfig) -> PaneConfig {
+        let config = self.config();
+        let wake = self.wake.clone();
+        PaneConfig {
+            scrollback: config.scrollback,
+            colors: config.theme.clone(),
+            cursor: config.cursor,
+            kitty_image_limit: config.kitty_image_limit,
+            grapheme_clusters: config.grapheme_width_method == ghostty_config::GraphemeWidthMethod::Unicode,
+            color_scheme: config.color_scheme,
+            wake: Some(Arc::new(move || {
+                let _ = wake.try_send(());
+            })),
+            // an origin's keys pass two console hosts, whose way for records is not known yet
+            win32_input: platform.win32_input && self.spec.remote_host.is_none(),
+            ..platform
         }
     }
 

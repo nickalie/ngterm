@@ -98,7 +98,7 @@ pub use effects::{
 pub use exit::{ABNORMAL_EXIT_RUNTIME, ExitPolicy};
 pub use gesture::{Autoscroll, CLICK_REPEAT_INTERVAL, Gesture, GestureEvent};
 pub use input::{
-    KeyInput, ModSides, MouseAction, MouseButton, MouseInput, Padding, Paste, PasteSource, Scroll, Typing,
+    KeyInput, KeyPosition, ModSides, MouseAction, MouseButton, MouseInput, Padding, Paste, PasteSource, Scroll, Typing,
 };
 pub use kitty::{
     KittyFormat, KittyImage, KittyImageKey, KittyLayer, KittyPlacement, KittyView, PlacementRect, SourceRect,
@@ -120,7 +120,7 @@ pub use search::{Highlight, SearchState, SearchStep};
 pub use selection::{GridPoint, PointSpace, SelectionRange, SelectionText};
 pub use stream::{Outgoing, StreamFeed, StreamOut};
 pub use text::TextRegion;
-pub use vt::ReadScope;
+pub use vt::{ReadScope, Win32Key};
 pub use wheel::{Wheel, WheelInput};
 
 use ngterm_ghostty_vt as vt;

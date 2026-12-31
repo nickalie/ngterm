@@ -49,7 +49,8 @@ impl Pane {
     pub fn reset(&self) {
         let shared = self.shared();
         let mut vt = lock(&shared.vt);
-        vt.terminal.reset();
+        let Vt { terminal, input, .. } = &mut *vt;
+        input.reset(terminal);
         vt.changed();
         drop(vt);
         shared.touch_capture();

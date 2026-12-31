@@ -30,6 +30,8 @@ pub(crate) struct Fixture<'a> {
     pub(crate) view: Entity<TerminalView>,
     pub(crate) events: Rc<RefCell<Vec<TerminalEvent>>>,
     pub(crate) cx: &'a mut VisualTestContext,
+    /// The keys come from a Windows keyboard.
+    pub(crate) windows_keys: bool,
     _dir: tempfile::TempDir,
 }
 
@@ -40,6 +42,17 @@ impl<'a> Fixture<'a> {
 
     /// [`Self::new`] for a terminal of `spec` (a remote pane's).
     pub(crate) fn with_spec(cx: &'a mut TestAppContext, spec: TerminalSpec, script: &str, extra: &str) -> Self {
+        Self::with_pane(cx, spec, script, extra, |config| config)
+    }
+
+    /// [`Self::with_spec`] with the pane's own configuration changed by `adapt`.
+    pub(crate) fn with_pane(
+        cx: &'a mut TestAppContext,
+        spec: TerminalSpec,
+        script: &str,
+        extra: &str,
+        adapt: fn(PaneConfig) -> PaneConfig,
+    ) -> Self {
         cx.executor().allow_parking();
         let dir = tempfile::tempdir().unwrap();
         let mut command = PaneCommand::new("/bin/sh").arg("-c").arg(script).cwd(dir.path());
@@ -48,7 +61,7 @@ impl<'a> Fixture<'a> {
                 command = command.env_remove(key);
             }
         }
-        let spawn: super::super::Spawn = Box::new(move |config: PaneConfig| Pane::spawn(&command, &config));
+        let spawn: super::super::Spawn = Box::new(move |config: PaneConfig| Pane::spawn(&command, &adapt(config)));
         // settle the test platform's initial scale before the child can draw a full screen
         let terminal = cx.new(|cx| Terminal::gated(spec, config(extra), Box::new(|| {}), cx));
         let events = Rc::new(RefCell::new(Vec::new()));
@@ -72,6 +85,7 @@ impl<'a> Fixture<'a> {
             view,
             events,
             cx,
+            windows_keys: true,
             _dir: dir,
         };
         fixture.wait("ready");

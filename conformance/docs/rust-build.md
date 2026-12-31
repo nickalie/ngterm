@@ -138,6 +138,7 @@ share is asserted directly, with no capability.
 | `sidebar-min-width` | yes | `sidebar.width` narrows the sidebar down to the 160-point floor and reads that back |
 | `settings-tabs-fit` | yes | each Settings tab fits its window, so the wheel scrolls none (upstream's settings rules) |
 | `settings-help-on-label` | yes | the hover help of a setting can be on its label alone, not on its control |
+| `tab-reaches-every-control` |  | Tab moves the keyboard through every control of the Settings popup; macOS lets it reach the text fields alone until the user turns on "Keyboard navigation" in System Settings |
 | `open-menu-takes-the-click` | yes | an open menu is modal: a click beside it only closes it, so a test closes it before the next click or menu command |
 | `hidden-split-holds-focus` |  | `session.focus` on a hidden split reads back as `splitFocused`; upstream's shown left pane takes the focus back while its window is key |
 | `posix-command-line` | yes | a command line (an overlay's program, a scratch pane's command, a hook, a custom command) runs through `/bin/sh -c`, so a test's POSIX line runs as written; Windows runs it through `cmd.exe` |
@@ -167,6 +168,8 @@ never ahead of it. It claims (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`, plus t
   pasteboard;
 - `private-clipboard`: on Linux, whose clipboard is its own display's; not on macOS or Windows, where a program's
   clipboard write goes to the clipboard the desktop shares with the user's session;
+- `tab-reaches-every-control`: on Linux and Windows; not on macOS, where the popup follows the system's "Keyboard
+  navigation" (`crates/ngterm-gpui/src/settings/keyboard.rs`), which is off on a new account;
 - `cmd-command-line`: on Windows, where a command line (an overlay's program, a scratch pane's command, a hook, a
   custom command) is `cmd`'s (below);
 - `windows-shells`: on Windows, where a pane's shell may be PowerShell or `cmd.exe` and a rerun restore types its

@@ -36,9 +36,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, DismissEvent, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, KeyUpEvent, ModifiersChangedEvent, MouseButton, ParentElement as _, Render,
-    Styled as _, Subscription, Window, div, px, size,
+    AnyElement, AnyView, App, AppContext as _, Context, DismissEvent, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyUpEvent, ModifiersChangedEvent, MouseButton, ParentElement as _, Render, Styled as _, Subscription,
+    Window, div, px, size,
 };
 use ngterm_core::model::{AppStore, Session, WindowLibrary};
 use ngterm_core::title_throttle::{TITLE_WRITE_INTERVAL, TitleStep, TitleThrottle};
@@ -624,10 +624,13 @@ impl WindowView {
             });
             // whatever held the keyboard over the popup and left the window with nothing focused (a GUI ask, a
             // picker or the palette that closed, a control of a page no longer drawn, a menu that closed) hands it
-            // back to the front holder, at worst the popup: never the terminal under it, never nothing
+            // back to the front holder, in the popup to the control that had it or one near it
+            // ([`SettingsView::focus_target`]): never the terminal under it, never nothing
             let lost = cx.on_focus_lost(window, |this, window, cx| {
                 if this.settings.is_some() {
                     this.focus_terminal(window, cx);
+                    // this runs inside a draw, which takes no refresh: the next one shows who has the keyboard
+                    cx.defer_in(window, |_, window, _| window.refresh());
                 }
             });
             self.set_layer(Layer::Settings, Some(view.clone().into()), cx);
@@ -642,7 +645,7 @@ impl WindowView {
     /// Gives the keyboard to the Settings popup when it is up.
     pub fn focus_settings(&self, window: &mut Window, cx: &mut App) {
         if let Some(view) = self.settings() {
-            let focus = view.read(cx).focus_handle(cx);
+            let focus = view.read(cx).focus_target(window);
             window.focus(&focus, cx);
         }
     }
@@ -942,7 +945,7 @@ impl WindowView {
                 let popovers = self.popovers.read(cx);
                 popovers.is_open().then(|| popovers.focus_handle().clone())
             })
-            .or_else(|| self.settings().map(|view| view.read(cx).focus_handle(cx)));
+            .or_else(|| self.settings().map(|view| view.read(cx).focus_target(window)));
         if let Some(handle) = held.or_else(|| self.deck.read(cx).focus_target(cx)) {
             window.focus(&handle, cx);
         }
@@ -1180,8 +1183,9 @@ impl Render for WindowView {
         div()
             .id("window")
             .capture_key_up(|event: &KeyUpEvent, window, cx| {
-                // a release of a press the keymap took is the keymap's: no terminal reports it
-                if crate::keymap_dispatch::key_up(event, window, cx) {
+                // a release of a press the keymap took is the keymap's, but a terminal asks its pane about each release
+                let taken = crate::keymap_dispatch::key_up(event, window, cx);
+                if taken && crate::terminal::with_keyboard(window).is_none() {
                     cx.stop_propagation();
                 }
             })

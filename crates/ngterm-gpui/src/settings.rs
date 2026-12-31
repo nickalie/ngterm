@@ -7,12 +7,12 @@
 //! Upstream's Settings scene is a window of its own; here, at the user's request, it is a modal popup inside the ngterm
 //! window it was opened from (a separate window drifts off to a tiling compositor's next column): the window
 //! (`crate::window`) draws it centered over a dimmed layer that takes every click, sized like upstream's 540x710 window
-//! and shrinking to fit a smaller one ([`panel_size`]). It holds the window's keyboard while it is up (the key monitor
-//! leaves its [`KEY_CONTEXT`] alone, as it does an alert's); Escape, its close button and a click outside it close it,
-//! and the keyboard goes back to the window's terminal. There is one at a time in the app, as there is one Settings
-//! window upstream: asking for it again while it is up brings its window to the front with the popup holding the
-//! keyboard; a new one opens over the window whose app menu asked (the frontmost one when that window is no longer
-//! on screen). It goes with its window.
+//! and shrinking to fit a smaller one ([`panel_size`]). It holds the window's keyboard while it is up (its
+//! [`KEY_CONTEXT`] keeps the keys from the keymap and the terminal, `crate::keymap_dispatch`); Escape, its close button
+//! and a click outside it close it, and the keyboard goes back to the window's terminal. There is one at a time in the
+//! app, as there is one Settings window upstream: asking for it again while it is up brings its window to the front
+//! with the popup holding the keyboard; a new one opens over the window whose app menu asked (the frontmost one when
+//! that window is no longer on screen). It goes with its window. Tab reaches its controls ([`keyboard`]).
 //!
 //! The core owns every setting: a control's edit is one [`SettingsChange`] (or a core call, the two Reloads) posted to
 //! the main loop through [`Edits`], which the core validates, writes to `settings.json` and applies. The windows' sync
@@ -32,6 +32,7 @@ pub mod form;
 mod general;
 mod interface;
 mod key_mapping;
+pub(crate) mod keyboard;
 mod notifications;
 mod phone_dialog;
 pub mod phones;
@@ -46,7 +47,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::{
     App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement,
-    Pixels, Render, Rgba, ScrollHandle, Size, Subscription, WeakEntity, Window, px, size,
+    Pixels, Render, Rgba, Size, Subscription, WeakEntity, Window, px, size,
 };
 use ngterm_core::Core;
 use ngterm_core::keymap::KeymapDiagnostic;
@@ -56,6 +57,7 @@ use ngterm_core::phones::{PairingSshd, PhoneDesk};
 use ngterm_core::settings_model::{PairingSshdChange, SettingsChange};
 
 pub use self::form::{Action, Control, Item, Picker, Run, Section, SliderKey};
+use crate::modal::focus::Panel;
 use crate::state::{self, AppState, Poster};
 
 /// The popup's size (upstream's Settings window, `.frame(width: 540, height: 710)` since #865).
@@ -64,8 +66,12 @@ pub const PANEL_SIZE: (f32, f32) = (540.0, 710.0);
 pub const PANEL_MARGIN: f32 = 16.0;
 /// The popup's title.
 pub const TITLE: &str = "Settings";
-/// The key context the popup holds the keyboard in, which the key monitor leaves alone.
+/// The key context the popup holds the keyboard in: the key monitor (`crate::keymap_dispatch`) leaves it each key that
+/// goes down there.
 pub const KEY_CONTEXT: &str = "NgtermSettings";
+
+/// The element id of the Phones page's port field.
+const PORT_FIELD: &str = "settings-phones-sshd-port";
 
 /// The popup's size in a window whose content is `viewport`: upstream's window size, shrunk to leave the margin on
 /// every side of a smaller window.
@@ -383,7 +389,7 @@ pub const GLYPH_STATUSES: [AgentStatus; 3] = [AgentStatus::Active, AgentStatus::
 
 /// The popup's view: the tabs and the shown page over the last snapshot.
 pub struct SettingsView {
-    focus: FocusHandle,
+    panel: Panel,
     edits: Edits,
     snapshot: Snapshot,
     catalogs: Catalogs,
@@ -394,7 +400,16 @@ pub struct SettingsView {
     /// The paths and the diagnostics as text the user selects and copies (upstream's `.textSelection(.enabled)`), by
     /// their rows' ids.
     selectables: std::collections::HashMap<String, crate::selectable::Selectable>,
-    scroll: ScrollHandle,
+    /// The focus of the row of tabs, which the shown tab takes.
+    tab_row: FocusHandle,
+    /// The focus of each other control that is no button, by element id.
+    stops: std::collections::HashMap<String, FocusHandle>,
+    /// The keyboard moved the focus last, not the pointer: the control that has it shows its ring.
+    keyboard: bool,
+    /// The control the keyboard moved to is to be brought into view at the next layout.
+    reveal: Rc<Cell<bool>>,
+    /// Whether Tab reaches every control now ([`keyboard::full_keyboard_access`]).
+    pub(crate) full_keyboard: fn() -> bool,
     phones: Option<PhonesPart>,
     _subscriptions: Vec<Subscription>,
 }
@@ -405,9 +420,8 @@ struct PhonesPart {
     port: Entity<InputState>,
     /// The field's last text, until the core holds it: an older one must not come back over newer typing.
     sent_port: Option<String>,
-    /// Holds the keyboard while the Add Phone dialog is up.
-    dialog: FocusHandle,
-    dialog_shown: bool,
+    /// The Add Phone dialog while it is up.
+    dialog: Option<Panel>,
 }
 
 impl SettingsView {
@@ -444,7 +458,7 @@ impl SettingsView {
                 (key, state)
             })
             .collect();
-        let wells = GLYPH_STATUSES
+        let wells: Vec<_> = GLYPH_STATUSES
             .into_iter()
             .map(|status| {
                 let rgb = agent_status::glyph_rgb(&snapshot.settings, status);
@@ -460,8 +474,9 @@ impl SettingsView {
                 (status, state)
             })
             .collect();
+        let stops = Self::first_stops(&wells, phones.as_ref(), cx);
         Self {
-            focus: cx.focus_handle(),
+            panel: Panel::new(cx),
             edits,
             snapshot,
             catalogs,
@@ -469,10 +484,27 @@ impl SettingsView {
             sliders,
             wells,
             selectables: std::collections::HashMap::new(),
-            scroll: ScrollHandle::new(),
+            tab_row: cx.focus_handle().tab_stop(true),
+            stops,
+            keyboard: false,
+            reveal: Rc::default(),
+            full_keyboard: keyboard::full_keyboard_access,
             phones,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The focus of the controls that come with one of their own.
+    fn first_stops(
+        wells: &[(AgentStatus, Entity<ColorPickerState>)],
+        phones: Option<&PhonesPart>,
+        cx: &App,
+    ) -> std::collections::HashMap<String, FocusHandle> {
+        let wells = wells
+            .iter()
+            .map(|(status, state)| (agent_status::well_id(*status), state.focus_handle(cx)));
+        let port = phones.map(|phones| (PORT_FIELD.to_owned(), phones.port.focus_handle(cx)));
+        wells.chain(port).collect()
     }
 
     fn phones_part(
@@ -508,18 +540,17 @@ impl SettingsView {
             state,
             port,
             sent_port: None,
-            dialog: cx.focus_handle(),
-            dialog_shown: false,
+            dialog: None,
         }
     }
 
-    /// Gives the keyboard to the Add Phone dialog as it opens, and back to the popup as it closes.
+    /// Gives the keyboard to the Add Phone dialog as it opens, and back to the control that had it as it closes.
     fn focus_dialog(&mut self, shown: bool, window: &mut Window, cx: &mut App) {
         if let Some(phones) = &mut self.phones
-            && phones.dialog_shown != shown
+            && phones.dialog.is_some() != shown
         {
-            phones.dialog_shown = shown;
-            window.focus(&self.focus_handle(cx), cx);
+            phones.dialog = shown.then(|| Panel::new(cx));
+            window.focus(&self.focus_target(window), cx);
         }
     }
 
@@ -589,7 +620,7 @@ impl SettingsView {
     /// Whether the popup, or a control in it, holds `window`'s keyboard.
     #[must_use]
     pub fn holds_keyboard(&self, window: &Window, cx: &App) -> bool {
-        self.focus.contains_focused(window, cx)
+        self.panel.root.contains_focused(window, cx)
     }
 
     /// The snapshot the controls show.
@@ -675,7 +706,7 @@ impl SettingsView {
     pub fn select(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.tab = tab;
-            self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
+            self.panel.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
             if tab == Tab::Phones {
                 self.select_sshd(cx);
             }
@@ -726,14 +757,15 @@ impl EventEmitter<DismissEvent> for SettingsView {}
 
 impl Focusable for SettingsView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        let dialog = self.phones.as_ref().filter(|phones| phones.dialog_shown);
-        dialog.map_or(&self.focus, |phones| &phones.dialog).clone()
+        self.front().root.clone()
     }
 }
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_selectables(window, cx);
+        self.sync_stops(cx);
+        self.sync_held(window, cx);
         draw::panel(self, window, cx)
     }
 }

@@ -8,12 +8,17 @@ A test sets each mode with `show`, which waits until the window draws what comes
 on a path of its own, and can come before a mode that the program only wrote."""
 
 import sys
+import time
 
 import pytest
-from agterm_conformance.match import assert_ok
+from agterm_conformance.ghostty_config import configured
+from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.recording_program import RecordingProgram
+from agterm_conformance.wait import wait_until
+from agterm_conformance.x11_keyboard import dead_acute, held_down
 
 WINDOWS = sys.platform == "win32"
+X11 = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the keys of the instance's own X display")
 KITTY = pytest.mark.skipif(WINDOWS, reason="the pseudoconsole drops the Kitty keyboard protocol")
 
 
@@ -118,6 +123,105 @@ def test_a_program_reads_the_kitty_events_that_it_asked_for(program, case):
     assert program.received().partition(b"\x1b[27u")[0] == expected
 
 
+def _open_ask(ctl):
+    buttons = [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]
+    return assert_ok(ctl.request("ask.open", title="Ship it?", buttons=buttons, style="gui"))["id"]
+
+
+def _open_app_menu(ui):
+    ui.mouse_click(ui._elements("app-menu-button")[0])
+    ui.menu_item("File")
+
+
+def _open_viewer_page(ctl, ui):
+    path = ctl.instance.root / "held.md"
+    path.write_text("# Held\n", encoding="utf-8")
+    assert_ok(ctl.request("session.overlay.open", markdownFile=str(path)))
+
+    def loaded(tree):
+        pages = [page for sid in session_ids(tree) for page in find_session(tree, sid).get("htmlOverlays") or []]
+        assert [page["state"] for page in pages] == ["loaded"], pages
+        return True
+
+    ctl.wait_tree(loaded)
+    # a click on the page puts the keyboard on it
+    ui.mouse_click("htmlOverlay.page", offset=(0.5, 0.8))
+
+
+# What Escape closes: how it opens, and an element of it. The items of the app menu have no id.
+CLOSED_BY_ESCAPE = {
+    "settings": (lambda ctl, ui: ui.menu("ngterm", "Settings…"), "settings-right-click-paste"),
+    "rename": (lambda ctl, ui: ui.menu("File", "Rename Session"), "edit-field"),
+    "ask": (lambda ctl, ui: _open_ask(ctl), "ask-dialog"),
+    "app-menu": (lambda ctl, ui: _open_app_menu(ui), None),
+    "viewer-page": (_open_viewer_page, "htmlOverlay.page"),
+}
+# The time that a key stays down after it closed one of them: its repeats start after about half a second.
+REPEATS = 1.5
+
+
+@pytest.mark.covers(
+    "session.new", "ask.open", "session.overlay.open", "behavior:pane.typing", "ui:settings-right-click-paste",
+    "ui:edit-field", "ui:ask-dialog", "ui:htmlOverlay.page",
+)
+@pytest.mark.parametrize("closed", CLOSED_BY_ESCAPE)
+def test_an_escape_that_closes_a_popup_and_stays_down_does_not_reach_the_program(ctl, program, closed):
+    """Not its repeats, and not its release. The next press of the same key does."""
+    ui = program.ui
+    if ui.name != "atspi":
+        pytest.skip("a key held down on the instance's own X server")
+    opens, shown = CLOSED_BY_ESCAPE[closed]
+    program.show("\x1b[>11u")
+    opens(ctl, ui)
+    if shown:
+        ui.find(shown)
+    before = len(program.received())
+    with held_down(ui, "Escape"):
+        if shown:
+            ui.absent(shown)
+        time.sleep(REPEATS)
+    ui.press("escape")
+    program.wait_received(rb"\x1b\[27u\x1b\[27;1:3u")
+    assert program.received()[before:] == b"\x1b[27u\x1b[27;1:3u"
+
+
+@pytest.mark.covers("session.new", "ask.open", "ask.cancel", "behavior:pane.typing", "ui:ask-dialog")
+def test_a_key_held_in_a_terminal_goes_up_once_for_its_program_when_an_ask_opens(ctl, program):
+    """When the ask takes the keyboard, as in Ghostty, and not again when the key goes up there."""
+    ui = program.ui
+    if ui.name != "atspi":
+        pytest.skip("a key held down on the instance's own X server")
+    program.show("\x1b[>11u")
+    with held_down(ui, "x"):
+        program.wait_received(rb"\x1b\[120u")
+        ask = _open_ask(ctl)
+        ui.find("ask-dialog")
+        program.wait_received(rb"\x1b\[120;1:3u")
+    assert_ok(ctl.request("ask.cancel", ask))
+    ui.absent("ask-dialog")
+    ui.press("escape")
+    program.wait_received(rb"\x1b\[27;1:3u")
+    after_press = program.received().partition(b"\x1b[120;1:3u")[2]
+    assert after_press == b"\x1b[27u\x1b[27;1:3u"
+
+
+@pytest.mark.covers("session.new", "ask.open", "ask.result", "behavior:pane.typing", "ui:ask-dialog")
+def test_a_return_held_in_a_terminal_does_not_answer_the_ask_that_opens(ctl, program):
+    """The next press answers it."""
+    ui = program.ui
+    if ui.name != "atspi":
+        pytest.skip("a key held down on the instance's own X server")
+    program.show("ready")
+    with held_down(ui, "Return"):
+        program.wait_received(rb"\r{3}")
+        ask = _open_ask(ctl)
+        ui.find("ask-dialog")
+        time.sleep(REPEATS)
+        assert assert_ok(ctl.request("ask.result", ask))["ask"]["result"] == "pending"
+    ui.press("return")
+    wait_until(lambda: assert_ok(ctl.request("ask.result", ask))["ask"].get("id") == "yes")
+
+
 @KITTY
 @pytest.mark.covers("session.new", "behavior:pane.typing")
 def test_a_program_that_pops_the_kitty_flags_reads_the_legacy_bytes_again(program):
@@ -133,3 +237,37 @@ def test_modify_other_keys_reports_the_modifiers_of_a_letter(program):
     expected = {"ctrl+a": b"\x1b[27;5;97~", "alt+b": b"\x1b[27;3;98~", "a": b"a"}
     program.show("\x1b[>4;2m")
     assert program.keys_read(expected) == expected
+
+
+@pytest.mark.covers("config.reload", "behavior:pane.binding-actions", "behavior:pane.typing")
+def test_a_sequence_of_two_keys_reaches_the_program_whole_or_not_at_all(ctl, program):
+    program.write("ready")
+    with configured(ctl, "keybind = ctrl+b>c=scroll_to_bottom\n"):
+        program.ui.press("ctrl+b", "c")
+        assert program.received_before_key("x") == b""
+        program.ui.press("ctrl+b", "1")
+        assert program.received_before_key("y") == b"x\x021"
+
+
+@X11
+@pytest.mark.covers("behavior:pane.typing")
+def test_a_key_that_stays_down_repeats_until_it_goes_up(program):
+    program.write("ready")
+    with held_down(program.ui, "a"):
+        program.wait_received(b"aaaa")
+    typed = program.received_before_key("x")
+    assert set(typed) == set(b"a")
+    assert program.received_before_key("y") == typed + b"x"
+
+
+@X11
+@pytest.mark.covers("behavior:pane.typing")
+def test_a_dead_key_puts_its_accent_on_the_next_letter_only(program):
+    program.write("ready")
+    with dead_acute(program.ui) as dead:
+        for _ in range(2):
+            with held_down(program.ui, dead):
+                pass
+            program.ui.press("e", "e")
+        # the app reads the keymap late: F9 stays the dead key until the program has the text
+        assert program.received_before_key("x") == "éeée".encode()

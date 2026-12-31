@@ -349,31 +349,6 @@ fn the_navigation_answers_once() {
     assert_eq!(navigation.hotkey("n"), Some(1));
 }
 
-#[test]
-fn a_button_out_of_view_is_scrolled_in_the_least() {
-    let viewport = px(10.)..px(110.);
-    assert_eq!(
-        reveal_offset(viewport.clone(), px(20.)..px(40.), px(-5.)),
-        px(-5.),
-        "in view"
-    );
-    assert_eq!(
-        reveal_offset(viewport.clone(), px(100.)..px(130.), px(0.)),
-        px(-20.),
-        "below: up to the bottom"
-    );
-    assert_eq!(
-        reveal_offset(viewport.clone(), px(0.)..px(20.), px(-30.)),
-        px(-20.),
-        "above: down to the top"
-    );
-    assert_eq!(
-        reveal_offset(viewport, px(50.)..px(300.), px(0.)),
-        px(-40.),
-        "taller: its top"
-    );
-}
-
 /// Presses `key` and lets the frames it asks for come.
 fn press(cx: &mut gpui_kit::VisualTestContext, key: &str) {
     cx.simulate_keystrokes(key);

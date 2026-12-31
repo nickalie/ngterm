@@ -281,9 +281,10 @@ impl QuickView {
         }
     }
 
-    /// The window went: the panel closed it, or the compositor did (its output went away), which hides the panel as a
-    /// dismissal, its shell kept.
+    /// The window went, with no blur for its terminal: the panel closed it (a hide or a reopen), or the compositor did
+    /// (its output went away), which hides the panel as a dismissal, its shell kept.
     fn released(&mut self, handle: AnyWindowHandle, cx: &mut gpui_kit::App) {
+        self.terminal.update(cx, |terminal, _| terminal.release_keys());
         keymap_dispatch::unregister_window(handle);
         if self.links.closing.get() {
             return;
