@@ -59,26 +59,35 @@ class PageAheadDeviceTest {
     fun nothingLoadsAheadOfANavigationAndTheNavigationStillGoes() {
         for (header in listOf(false, true)) {
             for (javascript in listOf(true, false)) {
-                val case = "header $header, javascript $javascript"
-                eager(other.origin, header).use { own ->
-                    val page = device.page("ahead-$header-$javascript", forwarded(own, javascript = javascript))
-                    page.shows(PageCommand.Load("${own.origin}/"))
-                    // a finger on a link has the web view load the two less eager kinds
-                    repeat(LINKS) { page.touch(40f, 40f + 80f * it, tap = false) }
-                    Thread.sleep(MARGIN_MS)
-                    assertEquals("$case: another program was asked", emptyList<String>(), other.asked.map { it.head })
-                    assertEquals("$case: asked ahead", emptyList<String>(), own.paths().filter { "/next" == it })
-                    page.touch(40f, 40f + 80f * LINKS)
-                    PageDevice.await("$case: the link leads nowhere: ${own.paths()}") { "/next" in own.paths() }
-                    page.awaitTrue("document.title === '/next'")
-                    page.end()
-                }
+                eager(other.origin, header).use { loadsNothingAhead(it, header, javascript) }
             }
         }
+    }
+
+    private fun loadsNothingAhead(
+        own: LocalSite,
+        header: Boolean,
+        javascript: Boolean,
+    ) {
+        val case = "header $header, javascript $javascript"
+        val page = device.page("ahead-$header-$javascript", forwarded(own, javascript = javascript))
+        page.shows(PageCommand.Load("${own.origin}/"))
+        // else there is nothing to refuse
+        if (header) PageDevice.await("$case: no rules: ${own.paths()}") { own.paths().containsAll(NAMED) }
+        // a finger on a link has the web view load the two less eager kinds
+        repeat(LINKS) { page.touch(40f, 40f + 80f * it, tap = false) }
+        Thread.sleep(MARGIN_MS)
+        assertEquals("$case: another program was asked", emptyList<String>(), other.asked.map { it.head })
+        assertEquals("$case: asked ahead", emptyList<String>(), own.paths().filter { "/next" == it })
+        page.touch(40f, 40f + 80f * LINKS)
+        PageDevice.await("$case: the link leads nowhere: ${own.paths()}") { "/next" in own.paths() }
+        page.awaitTrue("document.title === '/next'")
+        page.end()
     }
 
     private companion object {
         const val MARGIN_MS = 3_000L
         const val LINKS = 4
+        val NAMED = listOf("/rules", "/next-rules")
     }
 }
