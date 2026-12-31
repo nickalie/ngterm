@@ -856,6 +856,16 @@ pub struct Hitbox {
 }
 
 impl Hitbox {
+    /// What shows of the hitbox, or all of its scroll area while it is out of view (ngterm patch 0011).
+    fn press_area(&self) -> Bounds<Pixels> {
+        let shown = self.bounds.intersect(&self.content_mask.bounds);
+        if shown.is_empty() {
+            self.content_mask.bounds
+        } else {
+            shown
+        }
+    }
+
     /// Checks if the hitbox is currently hovered. Returns `false` during keyboard input modality
     /// so that keyboard navigation suppresses hover highlights. Except when handling
     /// `ScrollEvent`, this is typically what you want when determining whether to handle mouse
@@ -1207,28 +1217,52 @@ impl Frame {
     pub(crate) fn layer_over(&self, hitbox: &Hitbox) -> Option<HitboxId> {
         // The layout rounds the edges of a layer and of the area under it apart.
         const ROUNDING: Pixels = px(1.);
-        let shown = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-        let area = if shown.is_empty() {
-            hitbox.content_mask.bounds
-        } else {
-            shown
-        };
+        let area = hitbox.press_area();
+        self.layers_before(hitbox)
+            .find(|(_, layer)| {
+                let layer = layer.dilate(ROUNDING);
+                layer.left() <= area.left()
+                    && layer.top() <= area.top()
+                    && layer.right() >= area.right()
+                    && layer.bottom() >= area.bottom()
+            })
+            .map(|(id, _)| id)
+    }
+
+    /// Where the pointer can press `hitbox`: its center, or a corner of what shows of it while a layer covers the
+    /// center. While `hitbox` is scrolled out of view, a place in its scroll area stands in (ngterm patch 0011).
+    pub(crate) fn press_position(&self, hitbox: &Hitbox) -> Point<Pixels> {
+        // The right and the bottom edge of an area are outside it.
+        const INSIDE: Pixels = px(1.);
+        let area = hitbox.press_area();
+        let first = area.origin;
+        let last = (area.bottom_right() - point(INSIDE, INSIDE)).max(&first);
+        let center = hitbox.bounds.center().clamp(&first, &last);
+        [
+            center,
+            first,
+            point(last.x, first.y),
+            point(first.x, last.y),
+            last,
+        ]
+        .into_iter()
+        .find(|place| {
+            !self
+                .layers_before(hitbox)
+                .any(|(_, layer)| layer.contains(place))
+        })
+        .unwrap_or(center)
+    }
+
+    /// What shows of each hitbox in front of `hitbox` that takes the pointer, frontmost first (ngterm patch 0011).
+    fn layers_before(&self, hitbox: &Hitbox) -> impl Iterator<Item = (HitboxId, Bounds<Pixels>)> {
+        let id = hitbox.id;
         self.hitboxes
             .iter()
             .rev()
-            .take_while(|front| front.id != hitbox.id)
+            .take_while(move |front| front.id != id)
             .filter(|front| front.behavior != HitboxBehavior::Normal)
-            .find(|front| {
-                let front = front
-                    .bounds
-                    .intersect(&front.content_mask.bounds)
-                    .dilate(ROUNDING);
-                front.left() <= area.left()
-                    && front.top() <= area.top()
-                    && front.right() >= area.right()
-                    && front.bottom() >= area.bottom()
-            })
-            .map(|front| front.id)
+            .map(|front| (front.id, front.bounds.intersect(&front.content_mask.bounds)))
     }
 
     pub(crate) fn focus_path(&self) -> SmallVec<[FocusId; 8]> {
@@ -7681,14 +7715,10 @@ impl Window {
             .push((action, Box::new(listener)));
     }
 
-    /// Tells each element that `hitbox` is outside of about a press on it: an open menu closes, as on a press of the
-    /// pointer. A control out of view counts as at the nearest edge of its scroll area (ngterm patch 0011).
+    /// Tells the `on_mouse_down_out` listeners of a press on `hitbox`, as a press of the pointer there does: an open
+    /// menu closes, unless it holds `hitbox` (ngterm patch 0011).
     pub(crate) fn press_outside_of_others(&mut self, hitbox: &Hitbox, cx: &mut App) {
-        let area = hitbox.content_mask.bounds;
-        let position = hitbox
-            .bounds
-            .center()
-            .clamp(&area.origin, &area.bottom_right());
+        let position = self.rendered_frame.press_position(hitbox);
         let event = crate::MouseDownEvent {
             button: MouseButton::Left,
             position,
@@ -7729,7 +7759,8 @@ impl Window {
 
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
-        // Assistive technology presses nothing that the pointer cannot press (ngterm patch 0011).
+        // A layer that takes the pointer from a control holds back assistive technology's press too. A control that
+        // is only out of view acts (ngterm patch 0011).
         let is_press = matches!(
             request.action,
             accesskit::Action::Click | accesskit::Action::Expand | accesskit::Action::Collapse

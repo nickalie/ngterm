@@ -157,7 +157,7 @@ pub(crate) struct A11y {
     /// descendants publish no node, as nothing of them is on screen.
     hidden_depth: usize,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
-    /// The hitbox of each node that has one, which tells if the pointer can press the node (ngterm patch 0011).
+    /// The hitbox of each node that has one, which tells if a layer holds back a press on it (ngterm patch 0011).
     pub(crate) press_hitboxes: FxHashMap<NodeId, Hitbox>,
     /// What a layer does when it holds back a press on a control behind it (ngterm patch 0011).
     pub(crate) press_behind_listeners: FxHashMap<HitboxId, PressBehindListener>,
