@@ -27,6 +27,9 @@
 //!   1 in libghostty (a bare key still counts when the type needs a value). `keybind` is ported ([`binds`]) and
 //!   counts as libghostty counts it (a `chain=` with nothing before it to extend counts when the line is applied,
 //!   [`GhosttyConfig::apply`]);
+//! - count and value: bytes of a config file that are not valid UTF-8 become U+FFFD before a line is read. A
+//!   `clipboard-codepoint-map` text, `selection-word-chars` or the key of a `keybind` with such bytes thus counts 0 here
+//!   and applies with U+FFFD, where libghostty counts 1 and refuses the line;
 //! - message only: an include, theme or path that cannot be read for a reason other than its absence counts once as
 //!   in libghostty, its I/O error named after the closest Zig error;
 //! - value only: a relative path set by a theme file stays relative (libghostty makes it absolute against the first
