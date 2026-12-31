@@ -533,12 +533,11 @@ fn an_answer_that_comes_after_the_fence_is_never_typed_wherever_a_pause_cuts_it(
     assert_eq!(typed, []);
 }
 
-/// A client whose probe has no answer yet, in front of a program whose pending key it frees.
+/// A client whose probe has no answer yet.
 fn probed() -> Sim {
     let mut sim = Sim::new(true);
     sim.relay = Relay::new(None, GridSize { cols: 80, rows: 24 }, None);
     sim.relay.start(true, sim.now, &mut Effects::default());
-    sim.keys.parser.free_prefix(true);
     sim
 }
 
@@ -551,6 +550,9 @@ fn escaped() -> Sim {
     sim.typed.clear();
     sim
 }
+
+/// What a program gets after the start of an answer that was typed: a shell on Unix waits for the rest of a key.
+const FREED: &[u8] = if cfg!(windows) { b"" } else { b"\0" };
 
 /// Pauses that give up what can be a key, and what can be a cut answer.
 const LONG_PAUSES: [Duration; 2] = [OWED_KEY_QUIET.saturating_add(Duration::from_millis(10)), PAUSES[1]];
@@ -580,7 +582,7 @@ fn the_rest_of_an_owed_answer_is_never_typed_after_its_start_was_given_up() {
                 sim.read(part);
                 sim.idle(Duration::from_millis(20));
             }
-            let freed: &[u8] = if start.is_empty() { b"" } else { b"\0" };
+            let freed = if start.is_empty() { b"".as_slice() } else { FREED };
             assert_eq!(sim.typed, freed, "{what}");
             sim.read(b"ls\r");
             assert_eq!(&sim.typed[freed.len()..], b"ls\r", "{what}");
@@ -596,18 +598,10 @@ fn an_answer_whose_start_was_given_up_still_tells_its_fact() {
         sim.idle(LONG_PAUSES[0]);
         sim.read(&whole[1..]);
     }
-    assert_eq!(sim.typed, b"\x1b\0\x1b\0");
+    assert_eq!(sim.typed, [b"\x1b".as_slice(), FREED, b"\x1b", FREED].concat());
     let facts = sim.relay.metadata();
     assert_eq!((facts.cell_width_px, facts.cell_height_px), (10, 21));
     assert_eq!(facts.color_scheme, Some(ColorScheme::Light));
-}
-
-#[test]
-fn a_program_on_windows_gets_no_nul_after_the_start_of_an_answer() {
-    let mut sim = escaped();
-    sim.keys.parser.free_prefix(false);
-    sim.read(b"[6;21;10t");
-    assert_eq!(sim.typed, b"");
 }
 
 #[test]
@@ -622,12 +616,13 @@ fn each_answer_owed_after_resizes_can_lose_its_start() {
         sim.idle(LONG_PAUSES[0]);
         sim.read(b"[6;21;10t");
     }
-    assert_eq!(sim.typed, b"\x1b\x1b");
+    let twice = [b"\x1b".as_slice(), FREED, b"\x1b", FREED].concat();
+    assert_eq!(sim.typed, twice);
     // both came: the same text is the user's again
     sim.read(b"\x1b");
     sim.idle(LONG_PAUSES[0]);
     sim.read(b"[6;21;10t");
-    assert_eq!(sim.typed, b"\x1b\x1b\x1b[6;21;10t");
+    assert_eq!(sim.typed, [twice.as_slice(), b"\x1b[6;21;10t"].concat());
 }
 
 #[test]
