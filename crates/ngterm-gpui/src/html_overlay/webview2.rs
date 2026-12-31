@@ -14,7 +14,7 @@
 //!   `<state>/browser/webview2`.
 //! - Files (`scheme`): a granted file page loads through a protocol of its own that serves only files inside its
 //!   grant, a replica through one that reads from the machine that opened it, a file page without a grant its text
-//!   through one that serves that text alone, read back as the `about:blank` it loads at on Linux.
+//!   through one that serves that text alone, read back as the `about:blank` that upstream loads it at.
 //! - The bridge (`bridge`): ngterm's scripts in the page's world from one closure, their messages signed with a nonce
 //!   page code never sees, replies posted back as web messages; on a page with its JavaScript off, in a named world
 //!   of their own, over a CDP binding.

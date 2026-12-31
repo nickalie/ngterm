@@ -6,10 +6,10 @@
 //! segment after `UNC`, Windows' own spelling of a share's path, which no drive path's first segment `X:` is), a
 //! replica's file as `https://ngterm-page.<page id>/path`, the text of a file page without a grant as
 //! `https://ngterm-text.<page id>/`. Every address the web view reports is read back in the app's spelling (a granted
-//! file's `file:` URI, a replica's `ngterm-page:` one, the text's `about:blank`, where the WPE host and upstream load
-//! it) before the shared navigation policy or the model sees it, as the WPE host reads its grant scheme back
-//! (`policy::app_uri`). A URL page registers none of the protocols, so those names reach nothing of the app's from it,
-//! and the policy refuses them as the file addresses they read as.
+//! file's `file:` URI, a replica's `ngterm-page:` one, the text's `about:blank`, where upstream loads it) before the
+//! shared navigation policy or the model sees it, as the WPE host reads its schemes back (`policy::app_uri`). A URL page
+//! registers none of the protocols, so those names reach nothing of the app's from it, and the policy refuses them as the
+//! file addresses they read as.
 //!
 //! The text loads through a protocol rather than `NavigateToString`: a string's document never reported its title
 //! (granted and URL pages did, through the same events: the page report waits on an address, and a string's stays
@@ -35,10 +35,16 @@ pub fn text_address(page: Uuid) -> String {
 }
 
 /// Whether `engine` is an address under a text protocol's host other than its document's: nothing is served there
-/// (the WPE host's `about:blank` document resolves no relative address either).
+/// (nor on the WPE host).
 #[must_use]
 pub fn is_text_resource(engine: &str) -> bool {
-    text_rest(engine).is_some_and(|rest| !is_text_document(rest))
+    text_rest(engine).is_some_and(|rest| !names_document(rest))
+}
+
+/// Whether `engine` is the address of a page's text.
+#[must_use]
+pub fn is_text_document(engine: &str) -> bool {
+    text_rest(engine).is_some_and(names_document)
 }
 
 /// What follows `https://ngterm-text.` in `engine`.
@@ -47,11 +53,10 @@ fn text_rest(engine: &str) -> Option<&str> {
 }
 
 /// Whether `rest`, a text address after its scheme and protocol name, names the document: `<page id>/`, maybe with
-/// a fragment.
-fn is_text_document(rest: &str) -> bool {
-    super::super::policy::without_fragment(rest)
-        .split_once('/')
-        .is_some_and(|(host, path)| !host.is_empty() && path.is_empty())
+/// a query (a form to itself) and a fragment.
+fn names_document(rest: &str) -> bool {
+    rest.split_once('/')
+        .is_some_and(|(host, path)| !host.is_empty() && (path.is_empty() || path.starts_with(['?', '#'])))
 }
 
 /// The address `WebView2` loads granted file `path` from; `None` for a path that is not absolute. A share's file
@@ -129,7 +134,7 @@ fn engine_address(url: &Url) -> Option<String> {
 #[must_use]
 pub fn app_uri(engine: &str) -> String {
     if let Some((_, place)) = text_rest(engine)
-        .filter(|rest| is_text_document(super::super::policy::without_query(rest)))
+        .filter(|rest| names_document(rest))
         .and_then(|rest| rest.split_once('/'))
     {
         return format!("about:blank{place}");
@@ -177,9 +182,7 @@ pub const TEXT_PROTOCOL: &str = "ngterm-text";
 /// document.
 #[must_use]
 pub fn requests_text_document(request: &str) -> bool {
-    strip_prefix_ignoring_case(request, &format!("{TEXT_PROTOCOL}://"))
-        .map(|rest| rest.split_once('?').map_or(rest, |(address, _)| address))
-        .is_some_and(is_text_document)
+    strip_prefix_ignoring_case(request, &format!("{TEXT_PROTOCOL}://")).is_some_and(names_document)
 }
 
 fn strip_prefix_ignoring_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
@@ -394,10 +397,10 @@ mod tests {
         assert_eq!(app_uri(&address), "about:blank");
         assert_eq!(app_uri(&format!("{address}#part")), "about:blank#part");
         assert_eq!(app_uri(&format!("{address}?x=1#part")), "about:blank?x=1#part");
-        assert!(is_text_resource(&format!("{address}?x=1")));
-        assert!(!is_text_resource(&address));
+        assert!(!is_text_resource(&address) && !is_text_resource(&format!("{address}?x=1")));
+        assert!(is_text_document(&format!("{address}?x=1")));
         let other = format!("{address}other.html");
-        assert!(is_text_resource(&other));
+        assert!(is_text_resource(&other) && !is_text_document(&other));
         assert_eq!(app_uri(&other), other, "only the document reads as about:blank");
         assert!(!is_text_resource("https://example.com/"));
         let request = format!("ngterm-text://{}", page.hyphenated());

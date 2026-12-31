@@ -299,10 +299,8 @@ Linux build unless it names another OS.
 - Another difference from upstream: a page without a read grant that loads itself again (`location.reload()`, a link or
   a form to itself, a refresh) shows its file as the file is now, as after `session overlay reload`, and keeps the query
   and the fragment of its address. Upstream builds such a page from text at `about:blank`, which holds nothing, so there
-  it becomes empty. On Linux the app loads the source again in place of the page's own load
-  (`crates/ngterm-core/src/html/source_load.rs`). WebKit keeps no history entry for a document built from text, so
-  `history.state` stays `null` in such a page there, before and after the load. On Windows and macOS the page's text
-  protocol reads the source again for each load that the page starts.
+  it becomes empty. Here such a page has an address of its own (`ngterm-text`) that the app answers with the file, read
+  again for each load. The engine does each load, and the app does not tell the page's own loads from its own.
 - No bundled theme of its own: upstream ships its `agterm` theme and starts a fresh install on it; this build ships
   Ghostty's theme catalog only, so a fresh install starts on Ghostty's built-in colors (the "default ghostty" row),
   and a settings file that still names `agterm` (a build from before the rename seeded it) loads on them too.

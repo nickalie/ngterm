@@ -6,7 +6,7 @@ use ngterm_core::html::bridge::{FILES_HANDLER_NAME, WORLD, files_relay_script, f
 use ngterm_wpe::{
     Backend, Button, Event, FrameContent, Geometry, Host, HostConfig, InjectionTime, Input, Key, Load, LoadErrorKind,
     LoadEvent, MessageHandler, Modifiers, NavigationType, Pointer, PointerKind, PolicyKind, SchemeError,
-    SchemeResponse, Scroll, SessionSpec, Settings, StartError, UserScript, ViewSpec, fourcc,
+    SchemeResponse, Scroll, SessionSpec, Settings, StartError, TEXT_SCHEME, UserScript, ViewSpec, fourcc,
 };
 
 use crate::support::{Harness, Outcome, SCHEME, Server, ensure, page};
@@ -385,6 +385,21 @@ fn schemes(h: &Harness, context: &Context) -> Outcome {
     h.host.finish_scheme_request(request.token, SchemeResponse::File(file));
     h.finished(view)?;
     h.title(view, "file page")?;
+
+    let uri = format!("{TEXT_SCHEME}://page/");
+    h.host.load(view, Load::Uri(uri.clone()));
+    let request = h.scheme_request(|request| request.uri == uri)?;
+    let page = "<script>let store = 'a store'; try { localStorage } catch { store = 'no store' } \
+                document.title = `${origin}, ${store}`</script>";
+    h.host.finish_scheme_request(
+        request.token,
+        SchemeResponse::Bytes {
+            data: page.as_bytes().to_vec(),
+            mime: "text/html".to_owned(),
+        },
+    );
+    h.finished(view)?;
+    h.title(view, "null, no store")?;
 
     let uri = format!("{SCHEME}://page/denied.html");
     h.host.load(view, Load::Uri(uri.clone()));

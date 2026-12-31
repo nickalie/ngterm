@@ -7,16 +7,14 @@ pub fn text_address(page: Uuid) -> String {
     format!("{TEXT_PROTOCOL}://{page}/")
 }
 pub fn is_text_resource(uri: &str) -> bool {
-    uri.starts_with("ngterm-text:") && text_document(uri).is_none_or(|url| url.query().is_some())
+    uri.starts_with("ngterm-text:") && !requests_text_document(uri)
 }
-/// Whether a request asks for the document, which a form to itself gives a query.
 pub fn requests_text_document(uri: &str) -> bool {
-    text_document(uri).is_some()
+    is_text_document(uri)
 }
-fn text_document(uri: &str) -> Option<url::Url> {
-    url::Url::parse(uri)
-        .ok()
-        .filter(|url| url.scheme() == TEXT_PROTOCOL && url.path() == "/")
+/// Whether `uri` is the address of a page's text, which a form to itself gives a query.
+pub fn is_text_document(uri: &str) -> bool {
+    url::Url::parse(uri).is_ok_and(|url| url.scheme() == TEXT_PROTOCOL && url.path() == "/")
 }
 pub fn granted_address(path: &str) -> Option<String> {
     let file = url::Url::from_file_path(path).ok()?;
@@ -42,8 +40,11 @@ pub fn app_uri(engine: &str) -> String {
     if let Some(rest) = engine.strip_prefix("ngterm-file://localhost") {
         return format!("file://{rest}");
     }
-    if let Some(url) = text_document(engine) {
-        return format!("about:blank{}", &url[url::Position::AfterPath..]);
+    if requests_text_document(engine) {
+        return url::Url::parse(engine)
+            .ok()
+            .map(|url| format!("about:blank{}", &url[url::Position::AfterPath..]))
+            .unwrap_or_default();
     }
     engine.into()
 }
@@ -82,10 +83,10 @@ mod tests {
         assert!(requests_text_document(&document));
         assert!(requests_text_document(&format!("{document}#line-3")));
         assert!(!is_text_resource(&document));
-        let (picture, form) = (format!("{document}logo.png"), format!("{document}?page=2"));
-        assert!(!requests_text_document(&picture));
-        assert!(requests_text_document(&form));
-        assert!(is_text_resource(&picture) && is_text_resource(&form));
+        let form = format!("{document}?page=2");
+        assert!(requests_text_document(&form) && !is_text_resource(&form));
+        let picture = format!("{document}logo.png");
+        assert!(!requests_text_document(&picture) && is_text_resource(&picture));
     }
 
     #[test]

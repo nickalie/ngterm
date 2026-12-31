@@ -35,10 +35,11 @@ use ngterm_update::web_engine::Progress;
 use ngterm_wpe_client::worker::WorkerEnd;
 use ngterm_wpe_client::{
     BufferFormat, DmaBufTarget, Event, FrameMode, HostConfig, ReplyToken, SchemeError, SchemeRequest, SchemeResponse,
-    SchemeToken, SessionId, SessionSpec, ViewId,
+    SchemeToken, SessionId, SessionSpec, TEXT_SCHEME, ViewId,
 };
 use uuid::Uuid;
 
+use super::documents::Built;
 use super::engine::{Engine, Web};
 use super::engine_wait::{Throttle, Unavailable, Wait};
 use super::page::{Page, Storage};
@@ -179,7 +180,7 @@ fn page(id: Uuid) -> Option<Rc<Page>> {
     with(|registry| registry.pages.get(&id).cloned())
 }
 
-type DocumentLoad = (Uuid, u64, Result<super::documents::Built, String>);
+type DocumentLoad = (Uuid, u64, Result<Built, String>);
 
 /// A bounded read a content replica's worker asks the main thread for: the page, the file's path on its origin, the
 /// read's cap and failures, and where the answer goes back to the worker.
@@ -249,7 +250,7 @@ fn replica_read((page, path, limit, failures, answer): ReplicaRead) {
     );
 }
 
-pub(super) fn document_loaded(id: Uuid, generation: u64, result: Result<super::documents::Built, String>) {
+pub(super) fn document_loaded(id: Uuid, generation: u64, result: Result<Built, String>) {
     if let Some(page) = page(id) {
         page.document_loaded(generation, result);
     }
@@ -430,7 +431,7 @@ fn engine() -> Result<Rc<dyn Web>, String> {
     };
     let config = HostConfig {
         frames,
-        schemes: vec![GRANT_SCHEME.to_owned(), REPLICA_SCHEME.to_owned()],
+        schemes: [GRANT_SCHEME, REPLICA_SCHEME, TEXT_SCHEME].map(str::to_owned).to_vec(),
     };
     let failed = |failure: String| {
         tracing::error!(failure);
@@ -1029,6 +1030,7 @@ pub(super) fn dispatch(event: &Event, cx: &mut App) {
             None => answer_with(|web| web.reply_script_message(message.token, Err("page closed".to_owned()))),
         },
         Event::SchemeRequest(request) if policy::is_replica_uri(&request.uri) => serve_replica(request),
+        Event::SchemeRequest(request) if request.uri.starts_with(TEXT_SCHEME) => serve_text(request),
         Event::SchemeRequest(request) => {
             let root = request.view.and_then(page_of_view).and_then(|page| page.grant_root());
             let response = if request.view.is_some() {
@@ -1262,6 +1264,40 @@ fn serve_replica(request: &SchemeRequest) {
             );
         }),
     }
+}
+
+/// Serves the document of a page that shows an HTML file's text, read again for each load on a worker; nothing else has
+/// a text address.
+fn serve_text(request: &SchemeRequest) {
+    let token = request.token;
+    let page = request.view.and_then(page_of_view).filter(|page| {
+        policy::text_document(&request.uri).is_some_and(|url| url.host_str() == Some(page.id().to_string().as_str()))
+    });
+    let (Some(page), Some(answers), Some(reads)) = (
+        page,
+        with(|registry| registry.linked_reads.clone()),
+        with(|registry| registry.replica_reads.clone()),
+    ) else {
+        return answer_resource(token, Err(policy::NOT_THIS_PAGE.to_owned()));
+    };
+    let (id, source) = (page.id(), page.overlay().source);
+    std::thread::spawn(move || {
+        let html = super::documents::html_text(&source).unwrap_or_else(|| match source {
+            HtmlSource::Replica {
+                path,
+                content: content @ ReplicaContent::Document,
+            } => match super::documents::build_replica_page(&path, content, &mut origin_reader(id, &reads))? {
+                Built::Html(html) => Ok(html),
+                _ => Err(policy::NOT_THIS_PAGE.to_owned()),
+            },
+            _ => Err(policy::NOT_THIS_PAGE.to_owned()),
+        });
+        let result = html.map(|html| PageResource {
+            mime_type: "text/html; charset=utf-8".to_owned(),
+            body: html.into_bytes(),
+        });
+        let _ = answers.send_blocking((token, result));
+    });
 }
 
 /// Serves a link page's read of `path` (upstream's `MarkdownPageSource.linkSource`): the document built on a worker,

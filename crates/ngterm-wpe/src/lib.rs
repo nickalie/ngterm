@@ -54,7 +54,8 @@ use ngterm_wpe_platform_sys as platform_sys;
 use ngterm_wpe_sys as webkit_sys;
 
 pub use config::{
-    BufferFormat, ConfigError, DmaBufTarget, FrameMode, HostConfig, MODIFIER_INVALID, MODIFIER_LINEAR, fourcc,
+    BufferFormat, ConfigError, DmaBufTarget, FrameMode, HostConfig, MODIFIER_INVALID, MODIFIER_LINEAR, TEXT_SCHEME,
+    fourcc,
 };
 pub use event::{
     Area, ContextMenu, EditingCommand, Event, LoadError, LoadErrorKind, LoadEvent, MenuToken, NavigationType,

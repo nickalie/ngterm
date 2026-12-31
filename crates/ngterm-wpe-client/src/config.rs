@@ -48,6 +48,9 @@ pub enum FrameMode {
     Shm,
 }
 
+/// The one scheme of [`HostConfig::schemes`] whose documents have no origin, as a document at `about:blank` has none.
+pub const TEXT_SCHEME: &str = "ngterm-text";
+
 /// What the engine starts with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostConfig {

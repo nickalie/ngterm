@@ -36,7 +36,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use ngterm_wpe::{
-    Backend, BufferFormat, DmaBufTarget, FrameMode, Host, HostConfig, MODIFIER_LINEAR, StartError, fourcc,
+    Backend, BufferFormat, DmaBufTarget, FrameMode, Host, HostConfig, MODIFIER_LINEAR, StartError, TEXT_SCHEME, fourcc,
 };
 
 use crate::cases::{CASES, Context};
@@ -258,7 +258,7 @@ fn cases_in(frames: FrameMode, backend: Backend, filter: Option<&str>) -> Result
     let harness = Harness::start(
         HostConfig {
             frames,
-            schemes: vec![SCHEME.to_owned()],
+            schemes: vec![SCHEME.to_owned(), TEXT_SCHEME.to_owned()],
         },
         backend,
     )?;
