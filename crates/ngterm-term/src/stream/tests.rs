@@ -105,8 +105,17 @@ fn a_frame_tells_when_the_images_changed_and_the_pane_gives_their_pixels() {
 }
 
 #[test]
-fn a_flood_of_small_images_ends_with_none_and_the_pane_goes_on() {
-    let fixture = small(1 << 20);
+fn a_flood_of_small_images_is_bounded_by_its_memory_and_the_pane_goes_on() {
+    flooded(1 << 20);
+}
+
+#[test]
+fn a_flood_of_small_images_is_bounded_by_its_count_and_the_pane_goes_on() {
+    flooded(8 << 20);
+}
+
+fn flooded(limit: u64) {
+    let fixture = small(limit);
     let mut flood = Vec::new();
     for id in 1..=20_000 {
         flood.extend_from_slice(format!("\x1b[H\x1b_Ga=T,q=2,f=32,i={id},s=1,v=1,C=1;/wAA/w==\x1b\\").as_bytes());
@@ -116,8 +125,10 @@ fn a_flood_of_small_images_ends_with_none_and_the_pane_goes_on() {
     }
     assert!(fixture.feed.deliver(b"after"));
     fixture.screen_until("after");
-    assert!(fixture.paint().kitty.placements.len() <= crate::kitty::MAX_PLACEMENTS);
-    assert!(lock(&fixture.pane.shared().vt).terminal.allocated().unwrap() < 4 << 20);
+    let shown = fixture.paint().kitty.images.len();
+    assert!(shown <= crate::kitty::MAX_PLACEMENTS, "{shown} images");
+    let allocated = lock(&fixture.pane.shared().vt).terminal.allocated().unwrap();
+    assert!(allocated as u64 <= 3 * limit, "{allocated} bytes");
 
     assert!(
         fixture
