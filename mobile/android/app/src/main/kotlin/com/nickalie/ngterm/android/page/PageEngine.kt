@@ -53,8 +53,11 @@ internal interface PageEngine {
         script: StartScript,
     ): () -> Unit
 
-    /** Removes all that the page left in [store]. */
-    fun wipe(store: String)
+    /** Removes all that a page left in [store], then runs [done]. */
+    fun wipe(
+        store: String,
+        done: () -> Unit = {},
+    )
 }
 
 /** [PageEngine] over AndroidX's web view library. */
@@ -122,9 +125,10 @@ internal object SystemPageEngine : PageEngine {
         script: StartScript,
     ): () -> Unit = WebViewCompat.addDocumentStartJavaScript(web, script.source, script.origins)::remove
 
-    override fun wipe(store: String) {
-        WebStorageCompat.deleteBrowsingData(ProfileStore.getInstance().getOrCreateProfile(store).webStorage) {}
-    }
+    override fun wipe(
+        store: String,
+        done: () -> Unit,
+    ) = WebStorageCompat.deleteBrowsingData(ProfileStore.getInstance().getOrCreateProfile(store).webStorage, done)
 
     private fun manager(store: String): CookieManager =
         ProfileStore.getInstance().getOrCreateProfile(store).cookieManager

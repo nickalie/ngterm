@@ -38,6 +38,7 @@ internal class PageTools(
  * whose web view cannot keep a page's limits shows none of it, and says so. Nothing here writes to the log. Use it on
  * the main thread; [scope] runs there too.
  */
+@Suppress("TooManyFunctions") // a function for each step of a page's life
 internal class WebPageBrowser(
     page: RemotePage,
     private val setup: PageSetup,
@@ -57,6 +58,9 @@ internal class WebPageBrowser(
     // the page's browser store, once a web view had it: the page may leave data there until it closes
     private var store: String? = null
 
+    // whether nothing of an earlier page is in that store
+    private var emptied = false
+
     private var background = groundOf(page)
     private val context = MutableContextWrapper(app.onGround(background))
     private val frame = FrameLayout(context)
@@ -65,7 +69,7 @@ internal class WebPageBrowser(
     private var shown: Shown? = null
     private var scripts = setup.scripts
 
-    // the commands that came while the page's cookie was on its way into the store
+    // the commands that came while the page's store was not ready
     private var waiting: MutableList<PageCommand>? = null
     private var closed = false
 
@@ -159,17 +163,35 @@ internal class WebPageBrowser(
         )
         val made = Shown(web, access, policy, pdf)
         addScripts(made)
-        val cookie = setup.cookie
-        if (cookie != null && forward != null) {
-            waiting = mutableListOf()
-            tools.engine.setCookie(store, forward, cookie) {
-                // the cookie is in place: what waited goes on
-                val waited = waiting.orEmpty()
+        prepare(store, forward)
+        return made
+    }
+
+    // empties [store] and puts the cookie of the page at [forward] into it, while the page's commands wait. A new store
+    // is not always empty: the web view names its directory by a number, which it takes again for another page when the
+    // app ended before that number was on the disk
+    private fun prepare(
+        store: String,
+        forward: String?,
+    ) {
+        val held = mutableListOf<PageCommand>()
+        waiting = held
+        val ready = {
+            if (waiting === held) {
                 waiting = null
-                waited.forEach(::perform)
+                held.forEach(::perform)
             }
         }
-        return made
+        val filled = {
+            emptied = true
+            val cookie = setup.cookie
+            if (cookie != null && forward != null) {
+                tools.engine.setCookie(store, forward, cookie, ready)
+            } else {
+                ready()
+            }
+        }
+        if (emptied) filled() else tools.engine.wipe(store, filled)
     }
 
     private fun addScripts(to: Shown) {

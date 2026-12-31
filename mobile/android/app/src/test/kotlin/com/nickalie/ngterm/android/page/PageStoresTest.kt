@@ -32,6 +32,7 @@ class PageStoresTest {
     fun eachPageHasAStoreOfItsOwn() {
         val stores = PageStores(File(dir.root, "new/pages"), Kept(mutableListOf()))
         assertNotEquals(stores.next(), stores.next())
+        assertEquals("page-a", PageStores(File(dir.root, "pages"), Kept(mutableListOf())) { "a" }.next())
     }
 
     @Test
