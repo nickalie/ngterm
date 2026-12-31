@@ -359,7 +359,12 @@ fn a_reload_shows_the_page_again() {
     page.reload(HtmlReloadTarget::Original);
     assert_eq!(commands(&mut page), [PageCommand::Reload, load]);
     page.report(PageReport::ProcessEnded);
-    assert!(matches!(page.record().load, PageLoad::Failed { .. }));
+    let reason = "the page stopped unexpectedly".to_owned();
+    assert_eq!(page.record().load, PageLoad::Failed { reason });
+    let Some(Body::PageState(told)) = page.due_state() else {
+        panic!("the machine hears nothing");
+    };
+    assert_eq!(told.error.as_deref(), Some("web content process terminated"));
 }
 
 #[test]
