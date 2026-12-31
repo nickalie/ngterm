@@ -26,7 +26,7 @@ mod page_tests;
 
 pub use navigation::{HtmlNavigationAction, HtmlNavigationDecision, HtmlNavigationTarget, HtmlOrigin, decide};
 pub use outcomes::HtmlPageOutcomes;
-pub use source_load::SourceLoad;
+pub use source_load::{OwnLoad, SourceLoad};
 pub use theme::HtmlOverlayTheme;
 pub use volume::{strictly_inside, volume};
 
