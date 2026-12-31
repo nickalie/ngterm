@@ -67,11 +67,14 @@ pub const INPUT_QUIET: Duration = Duration::from_millis(50);
 
 /// [`INPUT_QUIET`] while the outer terminal is answering the client: the start of an answer looks like Escape or an Alt
 /// chord until its third byte. A key is given up sooner when the next answer comes, as every answer starts with an ESC.
+/// A longer pause there types only that start: if the exact rest of an owed answer follows, it is taken as the answer
+/// (`attach_tty::input`). What can be that rest waits this long in all, from its first byte, and is then typed.
 pub const OWED_KEY_QUIET: Duration = Duration::from_millis(250);
 
 /// How long a cut sequence that may be an answer of the outer terminal waits for its end while one of its shape is due:
 /// a pause inside an answer (a slow link) is no key. A cut CSI waits so while the outer terminal is answering the
-/// client, as of when the input came, and is then taken as typed. A cut OSC, APC or DCS waits so while any answer is
+/// client, as of when the input came, and is then taken as typed; one that starts as the owed cell size does
+/// (`ESC [ 6 ;`) waits until that answer is not owed any more. A cut OSC, APC or DCS waits so while any answer is
 /// awaited, a clipboard read's too, and is then dropped. A cut CSI with a private prefix waits so at all times, as no
 /// key starts so and the terminal reports a new appearance unasked, and is dropped when either holds. Otherwise each
 /// waits [`INPUT_QUIET`] and is taken as typed. A framed OSC 52 answer waits for its end however long it takes
@@ -597,6 +600,7 @@ impl<'a> Loop<'a> {
         relay.report_roles_in_bridge(cfg!(windows));
         relay.read_key_records(cfg!(windows));
         let mut keys = Keys::new(detach_key);
+        keys.parser.free_prefix(!cfg!(windows));
         keys.parser
             .read_text_frames(session.bridge_nonce.as_deref().map(TextChannel::new));
         let ending = Arc::new(Ending {
@@ -1048,6 +1052,8 @@ fn steps(relay: &mut Relay, tokens: Vec<Token>, now: Instant) -> Vec<Step> {
 struct Keys {
     parser: InputParser,
     input_at: Option<Instant>,
+    /// When the first byte held since nothing was held came.
+    held_since: Option<Instant>,
 }
 
 impl Keys {
@@ -1055,6 +1061,7 @@ impl Keys {
         Self {
             parser: InputParser::new(detach_key),
             input_at: None,
+            held_since: None,
         }
     }
 
@@ -1062,6 +1069,10 @@ impl Keys {
     /// packets retain framing once their complete prefixes arrive (`attach_tty::input`).
     fn read(&mut self, bytes: &[u8], now: Instant, relay: &Relay) -> Vec<Token> {
         self.input_at = Some(now);
+        if !self.parser.holding() {
+            self.held_since = Some(now);
+        }
+        self.parser.set_owed(relay.owed(now));
         self.parser.set_clipboard_due(relay.clipboard_asked());
         self.parser.feed(bytes)
     }
@@ -1076,6 +1087,11 @@ impl Keys {
         let (wait, dropped) = match held {
             Held::Key if answering => (OWED_KEY_QUIET, false),
             Held::Csi if answering => (ANSWER_QUIET, false),
+            Held::CellSize => {
+                let quiet = input_at + ANSWER_QUIET;
+                return Some((relay.cell_owed_until().map_or(quiet, |until| until.max(quiet)), false));
+            }
+            Held::Rest => return Some((self.held_since? + OWED_KEY_QUIET, false)),
             Held::Report => (ANSWER_QUIET, answering || relay.awaiting()),
             Held::Answer if relay.awaiting() => (ANSWER_QUIET, true),
             Held::Key | Held::Typed | Held::Csi | Held::Answer => (INPUT_QUIET, false),

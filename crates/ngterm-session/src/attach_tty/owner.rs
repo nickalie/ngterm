@@ -65,7 +65,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use super::filter::OutputFilter;
-use super::input::{Answer, Dynamic};
+use super::input::{Answer, Dynamic, Owed as OwedAnswers};
 use crate::client::{Barrier, Delegated};
 use crate::protocol::{ColorScheme, DelegatedReply, DelegatedRequest, GridSize, LeadRole, ReplyMetadata, Rgb};
 use crate::server::lead::{role_report, role_title};
@@ -190,10 +190,6 @@ impl Owed {
         if self.cells == 0 {
             self.cell = None;
         }
-    }
-
-    fn any(&self, at: Instant) -> bool {
-        [self.cell, self.scheme].into_iter().flatten().any(|until| at < until)
     }
 }
 
@@ -403,7 +399,24 @@ impl Relay {
     /// come with no wait for the user.
     #[must_use]
     pub fn answering(&self, at: Instant) -> bool {
-        (!self.fences.is_empty() && self.owed.fence.is_some_and(|until| at < until)) || self.owed.any(at)
+        self.owed(at).any()
+    }
+
+    /// The answers that [`Relay::answering`] is about.
+    #[must_use]
+    pub fn owed(&self, at: Instant) -> OwedAnswers {
+        let owed = |until: Option<Instant>| until.is_some_and(|until| at < until);
+        OwedAnswers {
+            fenced: !self.fences.is_empty() && owed(self.owed.fence),
+            cell: owed(self.owed.cell),
+            scheme: owed(self.owed.scheme),
+        }
+    }
+
+    /// Until when the cell size asked for may still come; `None` when it is not owed.
+    #[must_use]
+    pub fn cell_owed_until(&self) -> Option<Instant> {
+        self.owed.cell
     }
 
     /// Whether a clipboard read was asked of the outer terminal and its answer has not come, whether or not the read
