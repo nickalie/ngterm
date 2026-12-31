@@ -14,28 +14,58 @@ use super::store;
 /// `NetworkPredictionOptions::kDisabled` of Chromium.
 const NEVER: u64 = 2;
 
-/// Turns the setting off for `profile` of the environment at `user_data`. A profile that has it off stays untouched,
-/// so a profile that the browser has loaded is only read.
+/// The file of a profile's settings.
+const FILE: &str = "Preferences";
+
+/// Whether `profile` of the environment at `user_data` has the setting off.
+pub fn is_off(user_data: &Path, profile: &str) -> bool {
+    std::fs::read(store::profile_folder(user_data, profile).join(FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|preferences| preferences["net"]["network_prediction_options"] == NEVER)
+}
+
+/// Turns the setting off for `profile` of the environment at `user_data`, which no browser may have loaded: a browser
+/// replaces the file with its own settings at any time.
 pub fn turn_off(user_data: &Path, profile: &str) -> Result<(), String> {
     write_setting(&store::profile_folder(user_data, profile))
         .map_err(|err| format!("the page's profile could not turn preloads off: {err}"))
 }
 
 fn write_setting(folder: &Path) -> std::io::Result<()> {
-    let path = folder.join("Preferences");
+    let path = folder.join(FILE);
     let mut preferences = match std::fs::read(&path) {
-        // the browser drops a damaged file too
+        // the browser starts from no settings after a damaged file too
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Value::Null,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => interrupted_write(folder),
         Err(err) => return Err(err),
     };
-    if preferences["net"]["network_prediction_options"] == NEVER {
-        return Ok(());
-    }
     let net = member(&mut preferences, "net");
     *member(net, "network_prediction_options") = json!(NEVER);
     std::fs::create_dir_all(folder)?;
     write_atomic(&path, preferences.to_string().as_bytes())
+}
+
+/// The settings that a browser which ended while it replaced the file left in its newest temporary one. The browser
+/// restores them itself only while the file is missing.
+fn interrupted_write(folder: &Path) -> Value {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Value::Null;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with(FILE) && name.ends_with(".tmp")
+        })
+        .filter_map(|entry| {
+            let written = entry.metadata().and_then(|data| data.modified()).ok()?;
+            let settings = serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+            Some((written, settings))
+        })
+        .max_by_key(|(written, _)| *written)
+        .map_or(Value::Null, |(_, settings)| settings)
 }
 
 /// The member `name` of `value`, which becomes an object if it is none.
@@ -51,7 +81,7 @@ mod tests {
     use super::*;
 
     fn preferences(user_data: &Path) -> std::path::PathBuf {
-        store::profile_folder(user_data, "saved").join("Preferences")
+        store::profile_folder(user_data, "saved").join(FILE)
     }
 
     fn read(user_data: &Path) -> Value {
@@ -83,13 +113,48 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_with_preloads_off_is_only_read() {
+    fn only_a_profile_with_the_setting_off_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!is_off(dir.path(), "saved"), "no file");
+        turn_off(dir.path(), "saved").unwrap();
+        assert!(is_off(dir.path(), "saved"));
+        for on in ["{", "{}", "{\"net\": {\"network_prediction_options\": 0}}"] {
+            std::fs::write(preferences(dir.path()), on).unwrap();
+            assert!(!is_off(dir.path(), "saved"), "{on}");
+        }
+    }
+
+    #[test]
+    fn a_write_that_a_browser_did_not_end_keeps_its_newest_settings() {
         let dir = tempfile::tempdir().unwrap();
         turn_off(dir.path(), "saved").unwrap();
-        let spaced = "{ \"net\": { \"network_prediction_options\": 2 } }";
-        std::fs::write(preferences(dir.path()), spaced).unwrap();
+        let path = preferences(dir.path());
+        std::fs::remove_file(&path).unwrap();
+        let folder = path.parent().unwrap();
+        let now = std::time::SystemTime::now();
+        for (name, text, age) in [
+            (
+                "Preferences11111111-1111-4111-8111-111111111111.tmp",
+                "{\"zoom\": 1}",
+                9,
+            ),
+            (
+                "Preferences22222222-2222-4222-8222-222222222222.tmp",
+                "{\"zoom\": 2}",
+                5,
+            ),
+            ("Preferences33333333-3333-4333-8333-333333333333.tmp", "{\"zoom", 1),
+            ("Other44444444-4444-4444-8444-444444444444.tmp", "{\"zoom\": 4}", 1),
+        ] {
+            std::fs::write(folder.join(name), text).unwrap();
+            let file = std::fs::File::options().write(true).open(folder.join(name)).unwrap();
+            file.set_modified(now - std::time::Duration::from_secs(age)).unwrap();
+        }
         turn_off(dir.path(), "saved").unwrap();
-        assert_eq!(std::fs::read_to_string(preferences(dir.path())).unwrap(), spaced);
+        assert_eq!(
+            read(dir.path()),
+            json!({"net": {"network_prediction_options": 2}, "zoom": 2})
+        );
     }
 
     #[test]

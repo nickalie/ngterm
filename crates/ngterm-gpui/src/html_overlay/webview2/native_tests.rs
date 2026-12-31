@@ -8,8 +8,8 @@ use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetWindowThreadProcessId,
-    HWND_MESSAGE, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostMessageW, RegisterClassW, TranslateMessage, WM_APP,
-    WM_KILLFOCUS, WNDCLASSW, WNDPROC, WS_POPUP,
+    HWND_MESSAGE, KillTimer, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostMessageW, RegisterClassW, SetTimer,
+    TranslateMessage, WM_APP, WM_KILLFOCUS, WNDCLASSW, WNDPROC, WS_POPUP,
 };
 
 use super::*;
@@ -122,6 +122,11 @@ fn the_browser_outlives_the_last_page_in_an_isolated_process() {
     crate::system_window::tests::run_child("html_overlay::webview2::native::native_tests::last_page_child");
 }
 
+#[test]
+fn a_saved_page_waits_for_the_browser_of_another_version_in_an_isolated_process() {
+    crate::system_window::tests::run_child("html_overlay::webview2::native::native_tests::old_browser_child");
+}
+
 /// How long the browser is watched past its last page: `WebView2` ends an unheld browser within this.
 const BROWSER_WATCH: Duration = Duration::from_secs(5);
 
@@ -201,7 +206,82 @@ fn last_page_child() {
     profiles_released(dir);
 }
 
+/// Just after an update the browser of the older ngterm, with other switches, still has the saved profile loaded: the page
+/// opens once that browser has ended, and the profile then has preloads off and the settings the older browser wrote.
+#[test]
+#[ignore = "run by a_saved_page_waits_for_the_browser_of_another_version_in_an_isolated_process"]
+fn old_browser_child() {
+    if !crate::system_window::tests::is_child("html_overlay::webview2::native::native_tests::old_browser_child") {
+        return;
+    }
+    // SAFETY: the browser owns this child test thread's STA and leaves it after every COM object is dropped.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let dir = tempfile::tempdir().unwrap();
+    let parent = host_window().unwrap();
+    let mut context = WebContext::new(Some(dir.path().to_path_buf()));
+    let old = WebViewBuilder::new_with_web_context(&mut context)
+        .with_additional_browser_args("--disable-features=PaintHolding")
+        .with_visible(false)
+        .with_focused(false)
+        .with_profile_name("coverage-updated")
+        .build_as_child(&Parent(parent))
+        .unwrap();
+    let mut old_pid = 0;
+    // SAFETY: reading the live web view's browser pid on its owning thread.
+    unsafe { old.webview().BrowserProcessId(&raw mut old_pid) }.unwrap();
+    OLD_VIEW.set(Some(old));
+    // SAFETY: a thread timer whose callback closes the older web view while the new page waits.
+    let timer = unsafe { SetTimer(std::ptr::null_mut(), 0, 1000, Some(close_old_view)) };
+    assert_ne!(timer, 0);
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut saved = spec(parent, dir.path(), &reports);
+    saved.store.private = false;
+    saved.store.profile = "coverage-updated".into();
+    let native = Native::create(&saved).unwrap();
+    assert!(
+        OLD_VIEW.with_borrow(Option::is_none),
+        "the page did not wait for the older browser"
+    );
+    assert_ne!(browser_pid(&native), old_pid);
+    native.keep_profile();
+    let file = store::profile_folder(dir.path(), "coverage-updated").join("Preferences");
+    let settings = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).ok()?).ok();
+    let mut found = None;
+    pump_until(|| {
+        found = settings();
+        found.is_some()
+    });
+    let found = found.unwrap();
+    assert_eq!(found["net"]["network_prediction_options"], 2, "{found}");
+    assert!(found["profile"].is_object(), "the older browser's settings: {found}");
+    // SAFETY: opening only this test's browser, for the wait below.
+    let browser = unsafe { windows_sys::Win32::System::Threading::OpenProcess(0x0010_0000, 0, browser_pid(&native)) };
+    assert!(!browser.is_null());
+    drop((native, saved));
+    drop(ANCHOR.take());
+    let host = std::ptr::with_exposed_provenance_mut(HOST.replace(0).cast_unsigned());
+    // SAFETY: destroys only the hidden window made above, after its web views were dropped.
+    assert_ne!(unsafe { DestroyWindow(host) }, 0);
+    pump_until(|| {
+        // SAFETY: the process handle opened above, polled without blocking the message loop.
+        (unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(browser, 0) }) == 0
+    });
+    // SAFETY: the process handle opened above is closed exactly once.
+    unsafe { windows_sys::Win32::Foundation::CloseHandle(browser) };
+    // SAFETY: balances this thread's successful apartment initialization.
+    unsafe { CoUninitialize() };
+    profiles_released(dir);
+}
+
+unsafe extern "system" fn close_old_view(_: HWND, _: u32, timer: usize, _: u32) {
+    // SAFETY: the thread timer this callback was set for.
+    unsafe { KillTimer(std::ptr::null_mut(), timer) };
+    drop(OLD_VIEW.take());
+}
+
 thread_local! {
+    /// The older ngterm's web view of [`old_browser_child`].
+    static OLD_VIEW: RefCell<Option<WebView>> = const { RefCell::new(None) };
     /// Whether the first page's profile counted as anchored before the anchor was kept, when [`record_anchoring`] ran.
     static ANCHORED_WHILE_MADE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     /// The process of each window that took the focus from the parent, when [`record_focus_loss`] ran.
@@ -1865,7 +1945,7 @@ fn nothing_loads_ahead_of_a_navigation(environment: &ICoreWebView2Environment, d
     };
     loads_nothing_ahead(parent, store("coverage-ahead", true), true);
     loads_nothing_ahead(parent, store("coverage-ahead-still", true), false);
-    // the clear makes the profile's anchor before its first page, and empties the profile's settings with its data
+    // the clear makes the profile's anchor before its first page, and must leave the setting as it is
     let saved = store("coverage-ahead-saved", false);
     let result = Rc::new(RefCell::new(None));
     let done = Rc::clone(&result);
