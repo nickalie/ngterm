@@ -71,13 +71,13 @@ use gpui_kit::{
     Subscription, Task, TextSystem, Window, div, px,
 };
 use ngterm_core::ghostty_config::binds::{Keybinds, SplitFocus};
-use ngterm_core::ghostty_config::{self, CopyOnSelect, GhosttyConfig};
+use ngterm_core::ghostty_config::{self, CodepointReplacement, CopyOnSelect, GhosttyConfig};
 use ngterm_core::keymap::SurfaceOwner;
 use ngterm_core::remote::frames::PresentationAppearance;
 use ngterm_core::split_focus::SplitPlace;
 use ngterm_term::{
-    ClipboardLocation, ColorScheme, CursorDefaults, FormatRegion, Frame, GridSize, Pane, PaneConfig, PaneError,
-    PaneEvent, PasteSource, ScrollbackLimits, TextFormat, ThemeColors,
+    ClipboardLocation, CodepointMap, ColorScheme, CursorDefaults, Frame, GridSize, Pane, PaneConfig, PaneError,
+    PaneEvent, PasteSource, Replacement, ScrollbackLimits, TextFormat, ThemeColors,
 };
 
 pub use clipboard::{ClipboardPrompts, REMEMBER, prompt_alert, prompt_text};
@@ -144,6 +144,8 @@ pub struct TerminalConfig {
     pub background_image: ghostty_config::BackgroundImage,
     /// `clipboard-trim-trailing-spaces`: copies drop trailing whitespace.
     pub copy_trim: bool,
+    /// `clipboard-codepoint-map`: what copies replace; written files and control reads keep the text.
+    pub copy_codepoints: Arc<CodepointMap>,
     /// `selection-clear-on-copy`.
     pub clear_selection_on_copy: bool,
     /// `copy-on-select`: where a selection made is copied ([`Shared::copy_on_select`]).
@@ -203,6 +205,7 @@ impl TerminalConfig {
             clipboard: config.clipboard.clone(),
             background_image: config.background_image.clone(),
             copy_trim: config.clipboard.trim_trailing_spaces,
+            copy_codepoints: Arc::new(copy_codepoints(&config.clipboard)),
             clear_selection_on_copy: config.selection.clear_on_copy,
             copy_on_select: config.copy_on_select,
             color_scheme: ColorScheme::Light,
@@ -221,6 +224,18 @@ impl TerminalConfig {
         self.color_scheme = scheme_of_side(dark);
         self
     }
+}
+
+fn copy_codepoints(clipboard: &ghostty_config::Clipboard) -> CodepointMap {
+    let mut map = CodepointMap::default();
+    for mapping in &clipboard.codepoint_map {
+        let replacement = match &mapping.replacement {
+            CodepointReplacement::Codepoint(codepoint) => Replacement::Codepoint(*codepoint),
+            CodepointReplacement::Text(text) => Replacement::Text(text.clone()),
+        };
+        map.add(mapping.first, mapping.last, replacement);
+    }
+    map
 }
 
 /// The color scheme of the `dark` side of the desktop's appearance, or the light one.
@@ -694,8 +709,8 @@ impl Shared {
 
     /// A selection was made (`select_all`, and the mouse's selection in Task 14): Ghostty's `setSelectionAndCopy`
     /// copies it per `copy-on-select`: not at all, to the selection clipboard, to the system clipboard, or to both; the
-    /// text as `copy_to_clipboard` formats it (`clipboard-trim-trailing-spaces`; the plain part of Ghostty's mixed
-    /// copy, GPUI's clipboard taking text only). An empty selection copies nothing.
+    /// text as `copy_to_clipboard` formats it (`clipboard-trim-trailing-spaces`, `clipboard-codepoint-map`; the plain
+    /// part of Ghostty's mixed copy, GPUI's clipboard taking text only). An empty selection copies nothing.
     pub fn copy_on_select(&self) {
         let config = self.config();
         let locations: &[ClipboardLocation] = match config.copy_on_select {
@@ -708,7 +723,7 @@ impl Shared {
             return;
         };
         let Some(text) = pane
-            .format(FormatRegion::Selection, TextFormat::Plain, config.copy_trim)
+            .copy_selection(TextFormat::Plain, config.copy_trim, &config.copy_codepoints)
             .filter(|text| !text.is_empty())
         else {
             return;
