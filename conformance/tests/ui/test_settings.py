@@ -640,6 +640,27 @@ def test_status_shape_picker_offers_the_checkmark(seeded, ui_for, adapter):
     wait_until(lambda: "completedStatusShape" not in _settings(seeded))
 
 
+LOW_WINDOW = 300
+
+
+@pytest.mark.covers("ui:settings-status-reset", "ui:settings-status-shape-{status}")
+def test_a_press_acts_on_a_button_out_of_view(launch, ui_for, adapter):
+    """The accessibility press acts on the button itself, not on what is at its place, and Settings stays open. A tab
+    that fits its window (`settings-tabs-fit`) has no button out of view."""
+    ctl = launch(settings={"completedStatusShape": "diamond"})
+    ui = ui_for(ctl)
+    assert_ok(ctl.request("window.resize", width=900, height=LOW_WINDOW))
+    _open(ui, "Agent Status")
+    reset = "settings-status-reset"
+    ui.find(reset, role="button")
+    if not adapter.has("settings-tabs-fit"):
+        tab = ui.tab("Agent Status")
+        wait_until(lambda: ui.frame(reset)[1] > ui.frame(tab)[1] + LOW_WINDOW)
+    ui.click(reset)
+    wait_until(lambda: "completedStatusShape" not in _settings(ctl))
+    ui.find(reset, role="button")
+
+
 # How long a wheel turn gets to move the tab before it counts as dropped.
 WHEEL_MOVES = 1.0
 TURNS_THAT_MOVE_NOTHING = 4
