@@ -10,8 +10,9 @@
 //!
 //! - At the width of the session, the rows are the session's, also when each wrap scrolls the screen, as at the bottom of
 //!   a client's: the row that scrolls in takes the background of the pen.
-//! - At the width of the client, and with clusters, the rows can end elsewhere, but no character is lost: a step over
-//!   skipped cells (CUF) ends the wrap that is due at the right edge, and the next character then goes over the last one.
+//! - At the width of the client, and with clusters, the rows can end elsewhere. A step over skipped cells (CUF) that
+//!   starts at the right edge there ends the wrap that is due, and the next character then goes over the last one. Such a
+//!   step is written as spaces ([`fill`]), also in the rows as laid out, so no character is lost.
 //!
 //! A line that starts in the history and ends on the visible screen is written whole, on the blank screen after the
 //! history. Line feeds then move its first rows into the client's scrollback, and the visible rows (item 5) go over the
@@ -20,12 +21,12 @@
 
 use std::ops::Range;
 
-use ngterm_ghostty_vt::{
-    Error, Format, FormatExtras, FormatOptions, Mode, Point, PointTag, Region, ScrollbackLimits, Terminal,
-};
+use ngterm_ghostty_vt::{Error, FormatExtras, Mode, Point, PointTag, Region, ScrollbackLimits, Terminal};
 
 use super::{SnapshotError, failed, format, replay};
 use crate::protocol::GridSize;
+
+const ESC: u8 = 0x1b;
 
 /// How many rows are examined at once, more when one line has more.
 const PART: usize = 64;
@@ -38,7 +39,9 @@ pub(super) fn write(terminal: &mut Terminal, client: GridSize, out: &mut Vec<u8>
     let border = history.border(terminal)?;
     let above = border.as_ref().map_or(history.rows, |border| border.above);
     if above > 0 {
-        history.lines(terminal, 0..above, out)?;
+        let mut lines = Vec::new();
+        history.lines(terminal, 0..above, &mut lines)?;
+        out.extend(history.filled(terminal, lines)?);
         scroll(client.rows.saturating_sub(1), out);
     }
     if let Some(border) = border {
@@ -79,13 +82,6 @@ impl Layout {
         terminal.set_scrollback_limits(ScrollbackLimits::default())?;
         terminal.set_mode(Mode::GRAPHEME_CLUSTER, self.clusters)?;
         Ok(terminal)
-    }
-
-    /// The characters that a terminal keeps of `text`, without the blanks.
-    fn characters(self, text: &[u8]) -> Result<Vec<u8>, SnapshotError> {
-        let mut terminal = self.terminal().map_err(failed)?;
-        terminal.vt_write(text);
-        characters(&mut terminal, Region::Screen)
     }
 }
 
@@ -145,9 +141,7 @@ impl History {
     fn part(&self, terminal: &mut Terminal, rows: Range<usize>, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
         if self.wraps[rows.clone()].contains(&true) {
             let joined = text(terminal, &rows, true)?;
-            if let Some(last) = last_row(terminal, &rows, &joined, false)?
-                && self.keeps(terminal, &rows, &joined)?
-            {
+            if let Some(last) = last_row(terminal, &rows, &joined, false)? {
                 push(&joined, rows.len() - last, out);
                 return Ok(());
             }
@@ -164,21 +158,26 @@ impl History {
         Ok(())
     }
 
-    /// Whether the client keeps each character of `joined`, which is `rows`.
-    fn keeps(&self, terminal: &mut Terminal, rows: &Range<usize>, joined: &[u8]) -> Result<bool, SnapshotError> {
+    /// `text`, the rows of the history of `terminal`, for each way that the client can lay it out ([`fill`]).
+    fn filled(&self, terminal: &Terminal, text: Vec<u8>) -> Result<Vec<u8>, SnapshotError> {
         let cols = self.client.cols;
         let without_clusters = (cols != terminal.cols()).then_some(false);
-        let with_clusters = (!joined.is_ascii()).then_some(true);
-        if without_clusters.or(with_clusters).is_none() || !steps(joined) {
-            return Ok(true);
+        let with_clusters = (!text.is_ascii()).then_some(true);
+        let mut layouts = without_clusters.into_iter().chain(with_clusters).peekable();
+        if layouts.peek().is_none() || !steps(&text) {
+            return Ok(text);
         }
-        let expected = characters(terminal, region(terminal, rows))?;
-        for clusters in without_clusters.into_iter().chain(with_clusters) {
-            if (Layout { cols, clusters }).characters(joined)? != expected {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        let clients = layouts.map(|clusters| {
+            let mut client = Layout { cols, clusters }.terminal()?;
+            // only its cursor counts
+            client.set_scrollback_limits(ScrollbackLimits {
+                max_bytes: Some(0),
+                max_lines: Some(0),
+            })?;
+            Ok(client)
+        });
+        let mut clients = clients.collect::<Result<Vec<_>, _>>().map_err(failed)?;
+        Ok(fill(&text, &mut clients))
     }
 
     /// The first row of the line that has `row`, at least `start`.
@@ -219,23 +218,73 @@ fn last_row(
         .filter(|last| *last < rows.len()))
 }
 
-/// Whether `text`, from the formatter, steps over cells (CUF).
-fn steps(text: &[u8]) -> bool {
-    text.split(|byte| *byte == 0x1b)
-        .filter_map(|sequence| sequence.strip_prefix(b"["))
-        .any(|sequence| sequence.iter().find(|byte| !byte.is_ascii_digit()) == Some(&b'C'))
+/// The number and the last byte of the CSI sequence that `text` starts with, its ESC cut off.
+fn sequence(text: &[u8]) -> Option<(usize, u8)> {
+    let parameters = text.strip_prefix(b"[")?;
+    let end = parameters
+        .iter()
+        .position(|byte| !matches!(byte, b'0'..=b'9' | b';' | b':'))?;
+    let number = std::str::from_utf8(&parameters[..end]).ok()?.parse().unwrap_or(0);
+    Some((number, parameters[end]))
 }
 
-fn characters(terminal: &mut Terminal, region: Region) -> Result<Vec<u8>, SnapshotError> {
-    let options = FormatOptions {
-        format: Format::Plain,
-        unwrap: true,
-        trim: true,
-        extras: FormatExtras::empty(),
-    };
-    let mut text = terminal.format(region, options).map_err(failed)?.unwrap_or_default();
-    text.retain(|byte| !matches!(byte, b' ' | b'\n'));
-    Ok(text)
+/// Whether `text`, from the formatter, steps over cells (CUF).
+fn steps(text: &[u8]) -> bool {
+    text.split(|byte| *byte == ESC)
+        .skip(1)
+        .any(|part| matches!(sequence(part), Some((_, b'C'))))
+}
+
+/// `text`, from the formatter, with spaces in place of each step that starts in the last column of one of `clients`,
+/// blank terminals. The formatter steps over blank cells (CUF), and over a background that it erased them to (ECH, CUF).
+fn fill(text: &[u8], clients: &mut [Terminal]) -> Vec<u8> {
+    let mut parts = text.split(|byte| *byte == ESC);
+    let mut out = parts.next().unwrap_or_default().to_vec();
+    let mut taken = 0;
+    // the styles since the last reset
+    let mut pen = Vec::new();
+    let mut erase: Option<&[u8]> = None;
+    for part in parts {
+        match sequence(part) {
+            Some((_, b'X')) => {
+                erase = Some(part);
+                continue;
+            }
+            Some((cells, b'C')) => {
+                for client in &mut *clients {
+                    client.vt_write(&out[taken..]);
+                }
+                taken = out.len();
+                let erased = erase.take();
+                if clients.iter().any(|client| client.cursor().0 + 1 >= client.cols()) {
+                    let spaces = std::iter::repeat_n(b' ', cells);
+                    if erased.is_some() {
+                        // the pen is the background
+                        out.extend(spaces);
+                    } else {
+                        out.extend_from_slice(b"\x1b[0m");
+                        out.extend(spaces);
+                        out.extend_from_slice(&pen);
+                    }
+                    out.extend(part.iter().skip_while(|byte| **byte != b'C').skip(1));
+                    continue;
+                }
+                if let Some(erased) = erased {
+                    out.push(ESC);
+                    out.extend_from_slice(erased);
+                }
+            }
+            Some((_, b'm')) if part.starts_with(b"[0m") => pen.clear(),
+            Some((_, b'm')) => {
+                pen.push(ESC);
+                pen.extend(part.iter().take_while(|byte| **byte != b'm').chain(b"m"));
+            }
+            _ => {}
+        }
+        out.push(ESC);
+        out.extend_from_slice(part);
+    }
+    out
 }
 
 fn region(terminal: &Terminal, rows: &Range<usize>) -> Region {
@@ -259,6 +308,7 @@ mod tests {
     use super::super::{Kind, active, capture, capture_for, mark_default_cursor, repaint};
     use super::*;
     use crate::server::pane::SCROLLBACK_LIMITS;
+    use ngterm_ghostty_vt::{Format, FormatOptions};
 
     const GRID: GridSize = GridSize { cols: 40, rows: 6 };
     const WIDTHS: [u16; 6] = [100, 41, 39, 23, 7, 40];
@@ -514,9 +564,11 @@ mod tests {
         for (line, clusters) in [
             (format!("{letters}\ty"), false),
             (format!("{letters}\x1b[44m\x1b[K\x1b[0m"), false),
+            (format!("{}\ty", &letters[..20]), false),
+            (format!("{}\x1b[44m\x1b[K\x1b[0m", &letters[..20]), false),
             (format!("{wide}{0}{0}\x1b[Cy{letters}", &letters[..38]), true),
         ] {
-            for cols in GRID.cols..=60 {
+            for cols in 2..=60 {
                 let grid = GridSize { cols, ..GRID };
                 let output = format!("{line}\r\n{}$ ", numbered(9));
                 let mut session = terminal(GRID, output.as_bytes());
@@ -526,9 +578,33 @@ mod tests {
                 assert_eq!(text(&mut taken), text(&mut session), "{line:?}, {cols} columns");
                 if cols == 60 && !clusters {
                     assert!(wraps(&taken).iter().all(|wraps| !wraps));
-                    assert!(read(&mut taken, Format::Plain, false).contains(&letters), "{line:?}");
+                    let start = line.split(['\t', '\x1b']).next().unwrap();
+                    assert!(read(&mut taken, Format::Plain, false).contains(start), "{line:?}");
                 }
             }
+        }
+    }
+
+    /// The cells of a step that begins at the edge of the client look as the session's do.
+    #[test]
+    fn a_step_at_the_edge_of_a_client_has_the_look_of_its_cells() {
+        let letters = "abcdefghij".repeat(2);
+        for (line, spaces) in [
+            (
+                format!("\x1b[1;4m{letters}\x1b[6Cy\x1b[0m"),
+                format!("\x1b[1;4m{letters}\x1b[0m      \x1b[1;4my\x1b[0m"),
+            ),
+            (
+                format!("{letters}\x1b[44m\x1b[6X\x1b[6C\x1b[0my"),
+                format!("{letters}\x1b[44m      \x1b[0my"),
+            ),
+        ] {
+            let grid = GridSize { cols: 20, ..GRID };
+            let [mut session, mut spaced] = [(GRID, &line), (grid, &spaces)]
+                .map(|(grid, line)| terminal(grid, format!("{line}\r\n{}$ ", numbered(9)).as_bytes()));
+            let mut taken = terminal(grid, &capture_for(&mut session, Kind::Attach, grid).unwrap());
+            let [shown, expected] = [&mut taken, &mut spaced].map(|terminal| read(terminal, Format::Vt, false));
+            assert_eq!(shown, expected, "{line:?}");
         }
     }
 
