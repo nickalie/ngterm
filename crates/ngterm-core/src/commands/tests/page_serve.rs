@@ -5,7 +5,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use ngterm_proto::command::SessionCmd;
@@ -16,12 +16,13 @@ use uuid::Uuid;
 use super::remote_leads::claimant;
 use super::remote_page::Origin;
 use super::{args, failure, wire};
+use crate::Undelivered;
 use crate::html::HtmlSource;
 use crate::remote::PAGE_CLAIM_WINDOW;
 use crate::remote::hub::SUPPORTED_KINDS;
 use crate::remote::page_serve::{
-    BUSY, CANCELLED, CONTROL_UNAVAILABLE, MAX_PENDING_LINES, PageChannel, PageServeFrame, PageServeStream,
-    RESOURCE_LIMIT, ServedPage, decode, encode,
+    BUSY, CANCELLED, CONTROL_UNAVAILABLE, MAX_FRAME_BYTES, MAX_PENDING_LINES, PageChannel, PageServeFrame,
+    PageServeStream, RESOURCE_LIMIT, ServedPage, decode, encode,
 };
 
 /// How long a test waits for the file or reply thread before it fails.
@@ -31,7 +32,7 @@ const HUGE: usize = 8 * 1024 * 1024;
 
 #[derive(Default)]
 struct Queue {
-    lines: VecDeque<Vec<u8>>,
+    lines: VecDeque<(Vec<u8>, Undelivered)>,
     closed: bool,
     shutdowns: usize,
 }
@@ -62,7 +63,8 @@ impl FakeChannel {
         let deadline = Instant::now() + PATIENCE;
         let mut queue = self.lock();
         loop {
-            if let Some(line) = queue.lines.pop_front() {
+            if let Some((line, undelivered)) = queue.lines.pop_front() {
+                undelivered.written();
                 self.changed.notify_all();
                 return Some(decode(&line).unwrap());
             }
@@ -114,12 +116,12 @@ impl PageChannel for FakeChannel {
         if queue.closed || queue.lines.len() >= self.capacity {
             return false;
         }
-        queue.lines.push_back(line);
+        queue.lines.push_back((line, Undelivered::default()));
         self.changed.notify_all();
         true
     }
 
-    fn send_waiting(&self, line: Vec<u8>) -> bool {
+    fn send_waiting(&self, line: Vec<u8>, undelivered: Undelivered) -> bool {
         let mut queue = self.lock();
         while !queue.closed && queue.lines.len() >= self.capacity {
             queue = self.changed.wait(queue).unwrap_or_else(PoisonError::into_inner);
@@ -127,7 +129,7 @@ impl PageChannel for FakeChannel {
         if queue.closed {
             return false;
         }
-        queue.lines.push_back(line);
+        queue.lines.push_back((line, undelivered));
         self.changed.notify_all();
         true
     }
@@ -202,7 +204,7 @@ impl Served {
             let core = &mut self.origin.fixture().core;
             if let Some(call) = core.page_serve_work(work) {
                 let response = core.dispatch(&call.request);
-                call.reply.answer(&response);
+                call.reply.answer(&response, Undelivered::default());
             }
             core.commit();
         }
@@ -568,7 +570,7 @@ fn shutting_down_with_pipelined_requests_closes_the_channel() {
         .lock()
         .lines
         .iter()
-        .filter(|line| matches!(decode(line), Ok(PageServeFrame::Failure { error, .. }) if error == BUSY))
+        .filter(|(line, _)| matches!(decode(line), Ok(PageServeFrame::Failure { error, .. }) if error == BUSY))
         .count();
     assert_eq!(busy, RESOURCE_LIMIT * 2);
     channel.stream.shutdown();
@@ -697,6 +699,45 @@ fn a_call_knows_when_its_channel_closed() {
         }
         assert!(call.reply.is_gone());
     }
+}
+
+/// The first frame that the page gets, and whether the answer counts as not delivered.
+fn answered(response: &ngterm_proto::Response, connection_closed: bool) -> (Option<PageServeFrame>, bool) {
+    let mut served = Served::new();
+    let page = served.open_file(true);
+    let channel = served.channel(&page);
+    let work = channel
+        .stream
+        .take(br#"{"id":4,"kind":"bridge","request":"{\"cmd\":\"msg.read\"}"}"#);
+    let call = served.origin.fixture().core.page_serve_work(work.unwrap()).unwrap();
+    if connection_closed {
+        served.close(&channel);
+    }
+    let (ran, runs) = mpsc::channel();
+    let undelivered = Undelivered::new(move || ran.send(()).unwrap());
+    call.reply.answer(response, undelivered);
+    let frame = (!connection_closed).then(|| channel.fake.frame().unwrap());
+    (frame, runs.recv_timeout(PATIENCE).is_ok())
+}
+
+#[test]
+fn an_answer_that_the_page_does_not_get_is_undelivered() {
+    let small = ngterm_proto::Response::success();
+    let big = ngterm_proto::Response::with_result(json!("x".repeat(MAX_FRAME_BYTES)));
+    let (frame, undelivered) = answered(&small, false);
+    assert!(matches!(frame, Some(PageServeFrame::Reply { id: 4, .. })), "{frame:?}");
+    assert!(!undelivered);
+    assert_eq!(
+        answered(&big, false),
+        (
+            Some(PageServeFrame::Failure {
+                id: 4,
+                error: "answer too large for the channel".to_owned()
+            }),
+            true
+        )
+    );
+    assert_eq!(answered(&small, true), (None, true));
 }
 
 /// Upstream's `testABridgeRequestForAPageThatEndedIsRefused`.

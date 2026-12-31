@@ -838,6 +838,15 @@ pub fn park(page: Uuid, request: u64) -> u64 {
     })
 }
 
+/// Whether the page of request `token` is there to take the answer.
+#[must_use]
+pub fn page_waits(token: u64) -> bool {
+    with(|registry| {
+        let waiting = registry.replies.get(&token);
+        waiting.is_some_and(|(page, _)| registry.pages.contains_key(page))
+    })
+}
+
 /// Answers the page request `token` with `response` (upstream's `HtmlOverlayBridge.reply`).
 pub fn answer(token: u64, response: &Response) {
     finish(token, bridge::reply(response));

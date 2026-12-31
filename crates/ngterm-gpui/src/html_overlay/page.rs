@@ -656,7 +656,7 @@ impl Page {
             web.reply_script_message(message.token, Err("invalid request".to_owned()));
             return;
         };
-        let token = registry::park(message.token);
+        let token = registry::park(self.id, message.token);
         let id = self.id;
         // a page shown for another machine acts there: its request goes as sent, and that machine fills the defaults
         if ngterm_core::html::bridge::relays_to_origin(&self.overlay(), &body) {

@@ -475,17 +475,21 @@ fn a_job_stream_delivers_context_and_reports_the_helpers_exit() {
     pump(&main_loop, &mut state);
 }
 
+/// Opens a page on `session` and its channel: the end that the presenter's helper holds, and the thread of the other end.
 #[cfg(unix)]
-#[test]
-fn page_channels_answer_bridge_calls_and_park_on_disconnect() {
-    use std::io::{BufRead as _, BufReader, Write as _};
-    let (mut state, main_loop, session, lines, _, dir) = presented();
-    let file = dir.path().join("index.html");
+fn open_page_channel(
+    state: &mut HeadlessState,
+    main_loop: &Loop,
+    session: Uuid,
+    lines: &Lines,
+    dir: &Path,
+) -> (ngterm_server::Connection, std::thread::JoinHandle<()>) {
+    let file = dir.join("index.html");
     std::fs::write(&file, "<p>hello</p>").unwrap();
     let opened = state.handle_request(&session_request(
         SessionCmd::OverlayOpen,
         session,
-        json!({"html":file,"javascript":true,"cwd":dir.path()}),
+        json!({"html":file,"javascript":true,"cwd":dir}),
     ));
     assert!(opened.response.ok, "{opened:?}");
     let token = lines.last("page.request")["page"]["token"].as_str().unwrap().to_owned();
@@ -495,10 +499,20 @@ fn page_channels_answer_bridge_calls_and_park_on_disconnect() {
         args: None,
     });
     assert!(reply.response.ok, "{reply:?}");
-    let (server, mut client) = ngterm_server::endpoint::pair().unwrap();
+    let (server, client) = ngterm_server::endpoint::pair().unwrap();
     client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let worker = std::thread::spawn(move || reply.stream.unwrap().adopt(server, Vec::new()));
-    main_loop.drain(&mut state);
+    main_loop.drain(state);
+    (client, worker)
+}
+
+#[cfg(unix)]
+#[test]
+fn page_channels_answer_bridge_calls_and_park_on_disconnect() {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    let (mut state, main_loop, session, lines, _, dir) = presented();
+    let (mut client, worker) = open_page_channel(&mut state, &main_loop, session, &lines, dir.path());
+    let file = dir.path().join("index.html");
     let frame = ngterm_core::remote::page_serve::PageServeFrame::Bridge {
         id: 1,
         request: "{\"cmd\":\"tree\"}".into(),
@@ -1104,7 +1118,9 @@ struct Mailbox {
     send: Request,
     take: Request,
     look: Request,
-    _dir: tempfile::TempDir,
+    session: Uuid,
+    lines: Lines,
+    dir: tempfile::TempDir,
 }
 
 #[cfg(unix)]
@@ -1112,7 +1128,7 @@ impl Mailbox {
     fn new(terminal: bool) -> Self {
         use ngterm_proto::command::MsgCmd;
         let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
-        let (mut state, main_loop, session, _lines, _serial, dir) = presented_on(Arc::clone(&host));
+        let (mut state, main_loop, session, lines, _serial, dir) = presented_on(Arc::clone(&host));
         let store = state.core.library_mut().store_for_session_mut(session).unwrap();
         let pane = store.session(session).unwrap().pane_identity;
         let address = format!("{session}:{pane}").to_uppercase();
@@ -1131,8 +1147,26 @@ impl Mailbox {
             send,
             take: mail_request(MsgCmd::Read, json!({"identity": address, "ack": true})),
             look: mail_request(MsgCmd::Read, json!({"identity": address})),
-            _dir: dir,
+            session,
+            lines,
+            dir,
         }
+    }
+
+    /// The channel of a page whose script asked to take the mail, as the presenter's helper holds it.
+    fn take_from_page(&mut self) -> (ngterm_server::Connection, std::thread::JoinHandle<()>) {
+        use std::io::Write as _;
+        let (state, dir) = (&mut self.state, self.dir.path());
+        let (mut client, worker) = open_page_channel(state, &self.main_loop, self.session, &self.lines, dir);
+        self.main_loop.tasks.lock().unwrap().clear();
+        let frame = ngterm_core::remote::page_serve::PageServeFrame::Bridge {
+            id: 1,
+            request: serde_json::to_string(&self.take).unwrap(),
+        };
+        let line = ngterm_core::remote::page_serve::encode(&frame).unwrap();
+        client.write_all(&line).unwrap();
+        pump(&self.main_loop, &mut self.state);
+        (client, worker)
     }
 
     fn answer(&mut self, request: &Request) -> Reply {
@@ -1245,6 +1279,50 @@ fn a_read_whose_client_left_while_it_waited_leaves_the_mail_to_the_next_one() {
     drop(stalled);
     let take = mailbox.take.clone();
     assert_eq!(Mailbox::bodies(&mailbox.answer(&take)), ["mail"]);
+    mailbox.state.teardown();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_page_whose_channel_closed_while_its_read_waited_leaves_the_mail_to_the_next_one() {
+    let mut mailbox = Mailbox::new(false);
+    let host = Arc::clone(&mailbox.host);
+    let stalled = host.hold_lists();
+    let (client, worker) = mailbox.take_from_page();
+    assert!(
+        !mailbox.main_loop.tasks.lock().unwrap().is_empty(),
+        "the read waits for a listing"
+    );
+    hang_up(client);
+    worker.join().unwrap();
+    mailbox.main_loop.drain(&mut mailbox.state);
+    drop(stalled);
+    let take = mailbox.take.clone();
+    assert_eq!(Mailbox::bodies(&mailbox.answer(&take)), ["mail"]);
+    mailbox.state.teardown();
+}
+
+#[cfg(unix)]
+#[test]
+fn mail_goes_back_when_its_answer_is_too_large_for_the_channel_of_the_page() {
+    use std::io::{BufRead as _, BufReader};
+    let mut mailbox = Mailbox::new(true);
+    mailbox.send.args.as_mut().unwrap().body = Some("x".repeat(64 * 1024));
+    let send = mailbox.send.clone();
+    for _ in 0..4 {
+        assert!(mailbox.answer(&send).response.ok);
+    }
+    let (client, worker) = mailbox.take_from_page();
+    let mut line = String::new();
+    BufReader::new(client.try_clone().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(line.contains("answer too large for the channel"), "{line}");
+    let look = mailbox.look.clone();
+    mailbox.main_loop.drain(&mut mailbox.state);
+    assert_eq!(Mailbox::bodies(&mailbox.answer(&look)).len(), 5);
+    hang_up(client);
+    worker.join().unwrap();
     mailbox.state.teardown();
 }
 

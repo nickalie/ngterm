@@ -128,7 +128,6 @@ fn answer(core: &mut Core, command: MsgCmd, args: &Args, named: &Named) -> Outco
     match command {
         MsgCmd::Send => send(core, args, named),
         MsgCmd::Read => {
-            drop(core.take_taken_mail());
             let reader = require_identity(core, named, "msg.read")?;
             let except = message_ids(args.ids.as_deref().unwrap_or_default())?;
             Ok(core
@@ -272,7 +271,8 @@ fn recipients(
 }
 
 impl Core {
-    /// The mail that the last `msg.read` took out, if it took some: the frontend keeps it until the answer is written.
+    /// The mail that the last step ([`Core::begin`], [`Core::resume`]) took out, if it took some: the frontend keeps it
+    /// until the answer of that step is written.
     pub fn take_taken_mail(&mut self) -> Option<TakenMail> {
         self.library.messages.take_taken()
     }

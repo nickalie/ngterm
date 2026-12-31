@@ -37,13 +37,13 @@ use uuid::Uuid;
 
 use super::companion_page::{CompanionPageRuntime, CompanionPageServing};
 use super::frames::{self, FrameError};
-use crate::Core;
 use crate::bounded_file::FileStamp;
 use crate::html::bridge::{self, HtmlBridgePage};
 use crate::html::markdown_page::MarkdownLinkGrant;
 use crate::html::text_page::{self, TextLog};
 use crate::html::{self, HtmlSource};
 use crate::pane_env::uuid_string;
+use crate::{Core, Undelivered};
 
 /// The largest chunk body a transfer sends, and the largest one either side accepts (upstream's `maxChunkBytes`).
 pub const MAX_CHUNK_BYTES: usize = 64 * 1024;
@@ -469,8 +469,9 @@ pub trait PageChannel: Send + Sync {
     /// Queues one line; false when the connection is closing or its queue is full. Never blocks.
     fn send(&self, line: Vec<u8>) -> bool;
     /// Queues one line, waiting while the queue is full; false once the connection is closing. It blocks its thread,
-    /// so only a producer off the main loop uses it, one that must not outrun the peer.
-    fn send_waiting(&self, line: Vec<u8>) -> bool;
+    /// so only a producer off the main loop uses it, one that must not outrun the peer. `undelivered` goes with the line
+    /// until it is written.
+    fn send_waiting(&self, line: Vec<u8>, undelivered: Undelivered) -> bool;
     /// Closes the connection; idempotent.
     fn shutdown(&self);
 }
@@ -537,7 +538,7 @@ impl FileJob {
 #[derive(Default)]
 struct Workers {
     files: Option<Sender<FileJob>>,
-    replies: Option<Sender<PageServeFrame>>,
+    replies: Option<Sender<(PageServeFrame, Undelivered)>>,
 }
 
 /// The channel of one page this machine handed to the presenter (upstream's `PageServeStream`): it serves the page's
@@ -629,21 +630,24 @@ impl BridgeReply {
         self.stream.ending.load(Ordering::SeqCst) || self.stream.lock_workers().replies.is_none()
     }
 
-    /// Sends `response`, raw, as the request's reply.
-    pub fn answer(mut self, response: &Response) {
+    /// Sends `response`, raw, as the request's reply. `undelivered` goes with it: a failure in its place, or a channel that
+    /// closes first, does not deliver it.
+    pub fn answer(mut self, response: &Response, undelivered: Undelivered) {
         self.answered = true;
-        let frame = match serde_json::to_string(response) {
-            Ok(response) => PageServeFrame::Reply { id: self.id, response },
-            Err(_) => failure(self.id, UNENCODABLE),
-        };
-        self.stream.reply(frame);
+        match serde_json::to_string(response) {
+            Ok(response) => {
+                let reply = PageServeFrame::Reply { id: self.id, response };
+                self.stream.reply(reply, undelivered);
+            }
+            Err(_) => self.stream.fail(self.id, UNENCODABLE),
+        }
     }
 }
 
 impl Drop for BridgeReply {
     fn drop(&mut self) {
         if !self.answered {
-            self.stream.reply(failure(self.id, CONTROL_UNAVAILABLE));
+            self.stream.fail(self.id, CONTROL_UNAVAILABLE);
         }
     }
 }
@@ -870,20 +874,22 @@ impl PageServeStream {
 
     /// Queues `frame` for the reply thread, which frees the bridge slot once it is written; with the channel closed
     /// the slot is freed at once.
-    fn reply(&self, frame: PageServeFrame) {
-        let queued = self
-            .lock_workers()
-            .replies
-            .as_ref()
-            .is_some_and(|replies| replies.send(frame).is_ok());
+    fn reply(&self, frame: PageServeFrame, undelivered: Undelivered) {
+        let replies = self.lock_workers().replies.clone();
+        let queued = replies.is_some_and(|replies| replies.send((frame, undelivered)).is_ok());
         if !queued {
             self.bridges.release();
         }
     }
 
-    fn send_replies(&self, jobs: &Receiver<PageServeFrame>) {
-        for frame in jobs {
-            self.send_waiting(&frame);
+    /// Ends bridge request `id` with `error`.
+    fn fail(&self, id: i64, error: &str) {
+        self.reply(failure(id, error), Undelivered::default());
+    }
+
+    fn send_replies(&self, jobs: &Receiver<(PageServeFrame, Undelivered)>) {
+        for (frame, undelivered) in jobs {
+            self.send_tracked(&frame, undelivered);
             self.bridges.release();
         }
     }
@@ -1074,8 +1080,18 @@ impl PageServeStream {
     /// Sends `frame`, waiting for room; false once the channel is closing. A frame too large for one line goes back as
     /// a failure, so the page learns why and the channel stays.
     fn send_waiting(&self, frame: &PageServeFrame) -> bool {
-        let line = encode(frame).or_else(|_| encode(&failure(frame.id(), ANSWER_TOO_LARGE)));
-        line.is_ok_and(|line| self.channel.send_waiting(without_newline(line)))
+        self.send_tracked(frame, Undelivered::default())
+    }
+
+    /// [`Self::send_waiting`] for a frame that `undelivered` goes with.
+    fn send_tracked(&self, frame: &PageServeFrame, undelivered: Undelivered) -> bool {
+        if let Ok(line) = encode(frame) {
+            return self.channel.send_waiting(without_newline(line), undelivered);
+        }
+        // before the failure goes out: its reader can ask again at once
+        drop(undelivered);
+        encode(&failure(frame.id(), ANSWER_TOO_LARGE))
+            .is_ok_and(|line| self.channel.send_waiting(without_newline(line), Undelivered::default()))
     }
 }
 
@@ -1217,11 +1233,11 @@ impl Core {
 
     fn page_serve_bridge(&mut self, stream: Arc<PageServeStream>, id: i64, request: &str) -> Option<PageServeCall> {
         if stream.companion.is_some() && matches!(stream.source, HtmlSource::Url(_)) {
-            stream.reply(failure(id, URL_NO_BRIDGE));
+            stream.fail(id, URL_NO_BRIDGE);
             return None;
         }
         if !matches!(stream.source, HtmlSource::File { .. } | HtmlSource::Url(_)) {
-            stream.reply(failure(id, NO_BRIDGE));
+            stream.fail(id, NO_BRIDGE);
             return None;
         }
         let place = match &stream.companion {
@@ -1229,7 +1245,7 @@ impl Core {
             None => self.remote_page_place(stream.page),
         };
         let Some(place) = place else {
-            stream.reply(failure(id, PAGE_CLOSED));
+            stream.fail(id, PAGE_CLOSED);
             return None;
         };
         let origin = HtmlBridgePage {
@@ -1239,7 +1255,7 @@ impl Core {
         };
         match bridge::request(request.as_bytes(), &origin) {
             Ok(request) if request.cmd == Command::Session(SessionCmd::CloseChecked) => {
-                stream.reply(failure(id, NO_CHECKED_CLOSE));
+                stream.fail(id, NO_CHECKED_CLOSE);
                 None
             }
             Ok(request) => Some(PageServeCall {
@@ -1251,7 +1267,7 @@ impl Core {
                 },
             }),
             Err(refusal) => {
-                stream.reply(failure(id, &refusal.message));
+                stream.fail(id, &refusal.message);
                 None
             }
         }

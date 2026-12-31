@@ -731,8 +731,8 @@ fn a_failed_download_names_its_reason_and_reports_no_install() {
 #[test]
 fn parked_replies_are_answered_once_with_their_original_tokens() {
     let web = replies();
-    let first = park(ReplyToken::from_raw(91));
-    let second = park(ReplyToken::from_raw(92));
+    let first = park(Uuid::new_v4(), ReplyToken::from_raw(91));
+    let second = park(Uuid::new_v4(), ReplyToken::from_raw(92));
     assert_ne!(first, second);
     answer_value(second, Ok(serde_json::json!({"unknown": [1, true]})));
     reject(first, "permission denied");
@@ -745,12 +745,26 @@ fn parked_replies_are_answered_once_with_their_original_tokens() {
             (ReplyToken::from_raw(91), Err("permission denied".to_owned()))
         ]
     );
-    let third = park(ReplyToken::from_raw(93));
+    let third = park(Uuid::new_v4(), ReplyToken::from_raw(93));
     answer(third, &Response::with_result(serde_json::json!({"value": 3})));
     assert_eq!(web.replies.borrow().last().unwrap().1, Ok("{\"value\":3}".to_owned()));
     shutdown();
-    reject(park(ReplyToken::from_raw(94)), "gone");
+    reject(park(Uuid::new_v4(), ReplyToken::from_raw(94)), "gone");
     assert_eq!(web.replies.borrow().len(), 3);
+}
+
+#[test]
+fn a_page_waits_for_its_answer_until_it_closes_or_gets_it() {
+    let _web = replies();
+    let page = register(&url_overlay(), Storage::Ephemeral);
+    let first = park(page.id(), ReplyToken::from_raw(1));
+    let second = park(page.id(), ReplyToken::from_raw(2));
+    assert!(page_waits(first));
+    answer(first, &Response::success());
+    assert!(!page_waits(first), "it is answered");
+    assert!(page_waits(second));
+    with(|registry| registry.pages.remove(&page.id()));
+    assert!(!page_waits(second), "its page closed");
 }
 
 #[gpui_kit::test]
@@ -1085,7 +1099,7 @@ fn the_core_link_answers_requests_after_the_origin_has_gone() {
     let link = replica_link().unwrap();
     let id = Uuid::new_v4();
     link.fetch(id, "/a.html".to_owned(), SchemeToken::from_raw(21));
-    link.bridge(id, "{}".to_owned(), park(ReplyToken::from_raw(22)));
+    link.bridge(id, "{}".to_owned(), park(id, ReplyToken::from_raw(22)));
     model.drain();
     assert_eq!(
         *web.replies.borrow(),
