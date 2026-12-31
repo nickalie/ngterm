@@ -28,7 +28,8 @@ import kotlinx.coroutines.launch
 /**
  * A page that a machine opened, as the app shows it: what the core last said of it ([page]), what draws it
  * ([browser]), the address that the user may open in the browser until they answered ([offer]), whether they have read
- * that the page takes no files here ([filesNoteRead]), and whether its content is gone from the screen ([broken]).
+ * that the page takes no files here ([filesNoteRead]), whether its content is gone from the screen ([broken]), and
+ * whether it wanted a file to download, until they have read that it gets none ([downloadRefused]).
  */
 data class OpenPage(
     val page: RemotePage,
@@ -36,6 +37,7 @@ data class OpenPage(
     val offer: String? = null,
     val filesNoteRead: Boolean = false,
     val broken: Boolean = false,
+    val downloadRefused: Boolean = false,
 ) {
     /** The page's id at the core. */
     val id: String get() = page.id
@@ -194,6 +196,9 @@ class Pages(
     /** The user has read that [page] takes no files here. */
     fun filesNoteRead(page: OpenPage) = change(page.id) { it.copy(filesNoteRead = true) }
 
+    /** The user has read that [page] gets no download. */
+    fun downloadNoteRead(page: OpenPage) = change(page.id) { it.copy(downloadRefused = false) }
+
     private fun take(event: MobileEvent) {
         when (event) {
             is MobileEvent.PageOpened -> opened(event.page, event.setup)
@@ -284,6 +289,8 @@ class Pages(
         }
 
         override fun broken(broken: Boolean) = change(pageId) { it.copy(broken = broken) }
+
+        override fun downloadRefused() = change(pageId) { it.copy(downloadRefused = true) }
     }
 }
 

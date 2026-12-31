@@ -52,7 +52,7 @@ internal class WebPageBrowser(
     private val words = PageWords(app)
     private val addresses = PageAddresses(setup.scheme, page.id)
     private val rules = setup.contentRules?.let(ContentRules::of)
-    private val loads = PageLoads(::report, host::broken)
+    private val loads = PageLoads(::report, host::broken, host::downloadRefused)
     private val messages = PageMessages(page.id, setup.handlers, addresses.origin, core, scope, ::report)
 
     // the page's browser store, once a web view had it: the page may leave data there until it closes

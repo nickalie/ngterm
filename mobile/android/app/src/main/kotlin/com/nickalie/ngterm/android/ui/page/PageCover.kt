@@ -48,11 +48,11 @@ import com.nickalie.ngterm.core.ffi.PageLoad
 /**
  * A page over what it covers: its bar, what the user must know of it, and its content. While it has nothing to show,
  * its place says that it loads, or why it did not with Retry; a load that failed and left the content says so in a
- * banner. A page that asks for files says that a phone cannot give it any. An address that the page may not open
- * itself is offered to the browser, and nothing opens unasked. [reconnecting] is the machine's name while the page's
- * connection is away and the core tries again. A page over the selected pane, or over all of them ([selected]), takes
- * the keyboard from the terminal under it; one over another pane leaves it to the pane that has it. Back goes a step
- * back in a page that can, before it leaves the page.
+ * banner. A page that asks for files, or wants one to download, says that a phone has none for it. An address that the
+ * page may not open itself is offered to the browser, and nothing opens unasked. [reconnecting] is the machine's name
+ * while the page's connection is away and the core tries again. A page over the selected pane, or over all of them
+ * ([selected]), takes the keyboard from the terminal under it; one over another pane leaves it to the pane that has it.
+ * Back goes a step back in a page that can, before it leaves the page.
  */
 @Composable
 fun PageCover(
@@ -174,6 +174,15 @@ private fun Notes(
             place,
             onDismiss = { actions.onFilesNoteRead(open) },
             note = stringResource(R.string.page_files_body),
+        )
+    }
+    if (open.downloadRefused && open.shows) {
+        Banner(
+            StatusTone.Attention,
+            stringResource(R.string.page_download_title),
+            place,
+            onDismiss = { actions.onDownloadNoteRead(open) },
+            note = stringResource(R.string.page_download_body),
         )
     }
 }

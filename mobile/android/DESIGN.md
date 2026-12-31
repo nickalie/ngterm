@@ -841,6 +841,9 @@ Markdown file, an image, a text file, a log or a PDF file. The words are those o
   **Show**. The page stays loaded. The strip steps aside under 320dp of height, as the HUD does.
 - **Files:** a page that asks for files says so once, in a `Banner` in the Attention tone: "This page asks for files",
   "You can't add files to a page on this device. Add them on a computer."
+- **Downloads:** a page that shows and wants a file to download stays as it is, and a `Banner` in the Attention tone
+  says "The download was refused", "You can't download files from a page on this device. Download them on a computer."
+  The user dismisses it. A page whose first address is a download fails with its reason, as each load does.
 - **Links:** an address that the page may not open itself is offered in a `ConfirmDialog`: "Open in the browser?", the
   whole address, **Open** and Cancel. Nothing opens without that tap.
 - **Back** goes a step back in a page that has one, then to the list. The page stays loaded in the list.
