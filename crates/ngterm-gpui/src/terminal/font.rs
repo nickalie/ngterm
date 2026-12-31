@@ -85,10 +85,10 @@ impl Fonts {
     #[must_use]
     pub fn resolve(config: &ghostty_config::Font, installed: &dyn Fn(&str) -> bool) -> Self {
         let features = features(&config.feature);
-        let regular = family_font(&config.family, installed, &features);
+        let regular = family_font(&config.family, &[], installed, &features);
         let styled = |families: &[String], weight: FontWeight, style: FontStyle| {
             let base = if families.iter().any(|family| installed(family)) {
-                family_font(families, installed, &features)
+                family_font(families, &config.family, installed, &features)
             } else {
                 // an unset or missing style family is the regular family in that style, as in Ghostty
                 regular.clone()
@@ -116,12 +116,25 @@ impl Fonts {
 }
 
 /// The first installed of `families` (else of [`DEFAULT_FAMILIES`]) with every other installed family and then the
-/// symbols font as fallbacks.
-fn family_font(families: &[String], installed: &dyn Fn(&str) -> bool, features: &FontFeatures) -> Font {
+/// symbols font as fallbacks. A style with its own `families` has the `regular` ones after the default family, as
+/// Ghostty's `CodepointResolver.getIndex` tries the regular style last.
+fn family_font(
+    families: &[String],
+    regular: &[String],
+    installed: &dyn Fn(&str) -> bool,
+    features: &FontFeatures,
+) -> Font {
+    let app_families = DEFAULT_FAMILIES
+        .iter()
+        .chain([&SYMBOLS_FAMILY])
+        .map(|family| (*family).to_owned())
+        .filter(|family| !families.contains(family) && !regular.contains(family))
+        .collect();
     let candidates: Vec<String> = families
         .iter()
         .cloned()
         .chain(DEFAULT_FAMILIES.iter().map(|family| (*family).to_owned()))
+        .chain(regular.iter().cloned())
         .collect();
     let primary = candidates.iter().position(|family| installed(family)).unwrap_or(0);
     let family = candidates[primary].clone();
@@ -134,7 +147,8 @@ fn family_font(families: &[String], installed: &dyn Fn(&str) -> bool, features: 
     tracing::debug!(target: "ngterm::surface", %family, ?fallbacks, "terminal font");
     Font {
         features: features.clone(),
-        fallbacks: (!fallbacks.is_empty()).then(|| FontFallbacks::from_fonts(fallbacks)),
+        fallbacks: (!fallbacks.is_empty())
+            .then(|| FontFallbacks::from_fonts(fallbacks).with_app_families(app_families)),
         ..font(family)
     }
 }

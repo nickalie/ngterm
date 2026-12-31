@@ -72,6 +72,8 @@ struct LoadedFont {
     /// resolved at load time so `layout_line` shares one chain across faces.
     /// `Arc` keeps clone cheap on the per-run hot path.
     user_fallback_chain: Arc<[(FontId, SharedString)]>,
+    /// The families as the font asks for them: the chain has no family without an `m`, such as an emoji font.
+    fallbacks: FontFallbacks,
 }
 
 struct FontMatchProperties {
@@ -81,6 +83,7 @@ struct FontMatchProperties {
     weight: Weight,
     features: CosmicFontFeatures,
     fallback_chain: Arc<[(FontId, SharedString)]>,
+    fallbacks: FontFallbacks,
 }
 
 impl FontMatchProperties {
@@ -322,6 +325,7 @@ impl CosmicTextSystemState {
             weight: face.weight,
             features: loaded_font.features.clone(),
             fallback_chain: Arc::clone(&loaded_font.user_fallback_chain),
+            fallbacks: loaded_font.fallbacks.clone(),
         })
     }
 
@@ -456,6 +460,7 @@ impl CosmicTextSystemState {
                 features: cosmic_features.clone(),
                 is_known_emoji_font: check_is_known_emoji_font(&postscript_name),
                 user_fallback_chain: Arc::clone(&user_fallback_chain),
+                fallbacks: fallbacks.cloned().unwrap_or_default(),
             });
             self.loaded_font_ids_by_key.insert(key, font_id);
         }
@@ -605,6 +610,7 @@ impl CosmicTextSystemState {
                 features: CosmicFontFeatures::new(),
                 is_known_emoji_font: check_is_known_emoji_font(&face.post_script_name),
                 user_fallback_chain: Arc::from(Vec::new()),
+                fallbacks: FontFallbacks::default(),
             });
 
             Ok(font_id)
@@ -645,12 +651,12 @@ impl CosmicTextSystemState {
         properties: &FontMatchProperties,
     ) -> Option<cosmic_text::fontdb::ID> {
         let db = self.font_system.db();
-        let fallbacks = properties.fallback_chain.iter().map(|(_, name)| &**name);
+        let fallbacks = properties.fallbacks.fallback_list();
+        let app_families = properties.fallbacks.app_families();
         let families = std::iter::once(&*properties.primary_family_name)
-            .chain(fallbacks)
+            .chain(fallbacks.iter().map(String::as_str))
             .chain(PlatformFallback.common_fallback().iter().copied())
             .collect_vec();
-        let configured = 1 + properties.fallback_chain.len();
         let wants_emoji = presentation != Presentation::Text;
         db.faces()
             .filter_map(|face| {
@@ -659,7 +665,8 @@ impl CosmicTextSystemState {
                     .position(|family| face.families.iter().any(|(name, _)| name == family))
                     .unwrap_or(families.len());
                 let any_presentation = presentation == Presentation::EmojiByDefault
-                    && rank < configured
+                    && rank <= fallbacks.len()
+                    && !app_families.iter().any(|name| name == families[rank])
                     && !is_embedded(face);
                 let is_emoji = check_is_known_emoji_font(&face.post_script_name);
                 (is_emoji == wants_emoji || any_presentation).then_some((rank, face))
@@ -1189,7 +1196,7 @@ fn is_emoji_by_default(ch: char) -> bool {
         )
 }
 
-/// A font that the app adds itself (`add_fonts`), and not the user.
+/// A font that the app brings (`add_fonts`). It is not the font of the user, also if the user configured its family.
 fn is_embedded(face: &cosmic_text::fontdb::FaceInfo) -> bool {
     matches!(face.source, cosmic_text::fontdb::Source::Binary(_))
 }
