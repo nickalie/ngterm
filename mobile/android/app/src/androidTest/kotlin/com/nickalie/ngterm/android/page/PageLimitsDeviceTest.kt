@@ -620,6 +620,29 @@ class PageLimitsDeviceTest {
     }
 
     @Test
+    fun aRetryShowsARefusedFileThatCame() {
+        file("again", "a.html", "<title>a</title><a href=b.html>b</a>")
+        val page = device.page("again", fakePageSetup())
+        page.shows(PageCommand.Load("ngterm-page://again/a.html"))
+        failsAndLeaves(page, "a") { page.ask("document.links[0].click()") }
+        failsAndLeaves(page, "a") { page.retries() }
+        file("again", "b.html", "<title>b</title>")
+        page.retries()
+        page.awaitTrue("document.title === 'b'")
+        val first = device.core.pages.files.remove("ngterm-page://again/a.html")
+        failsAndLeaves(page, "b") { page.perform(PageCommand.Back) }
+        device.core.pages.files["ngterm-page://again/a.html"] = checkNotNull(first)
+        page.retries()
+        page.awaitTrue("document.title === 'a'")
+        // it was a step back, not a new document after b
+        PageDevice.await("no step ahead: ${page.reports()}") {
+            page.reports().last { it is PageReport.Shown }.let { it is PageReport.Shown && it.canGoForward }
+        }
+    }
+
+    private fun PageDevice.Page.retries() = device.onMain { assertTrue("nothing to retry", browser.retry()) }
+
+    @Test
     fun aDocumentKeepsItsLightOrDarkUntilTheNextOneComes() {
         val asks = "matchMedia('(prefers-color-scheme: dark)').matches"
         val html = "<title>a</title><script>window.atStart = $asks</script>"

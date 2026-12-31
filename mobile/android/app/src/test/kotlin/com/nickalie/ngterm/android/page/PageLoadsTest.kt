@@ -3,6 +3,7 @@ package com.nickalie.ngterm.android.page
 import com.nickalie.ngterm.core.ffi.PageReport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -116,6 +117,23 @@ class PageLoadsTest {
         loads.processEnded()
         loads.download("https://a/zip")
         assertEquals(1, downloads)
+    }
+
+    @Test
+    fun aRefusedFileIsKnownUntilTheNextLoad() {
+        loads.refused("https://a/", "gone")
+        assertNull("nothing shows", loads.refused)
+        load("https://a/")
+        loads.begin("https://b/")
+        loads.refused("https://b/", "gone")
+        assertEquals(Refused("https://b/", inHistory = false), loads.refused)
+        loads.refused("https://c/", "gone")
+        assertEquals(Refused("https://c/", inHistory = true), loads.refused)
+        loads.begin("https://a/")
+        assertNull(loads.refused)
+        loads.refused("https://a/", "gone")
+        loads.processEnded()
+        assertNull(loads.refused)
     }
 
     @Test
