@@ -25,6 +25,9 @@ pub fn is_off(folder: &Path) -> bool {
 
 /// Turns the setting off for the profile in `folder`, which no browser may have loaded (`native`'s `prepared`).
 pub fn turn_off(folder: &Path) -> Result<(), String> {
+    if std::env::var_os("PROBE_NO_SETTING").is_some() {
+        return Ok(());
+    }
     write_setting(folder).map_err(|err| format!("the page's profile could not turn preloads off: {err}"))
 }
 
