@@ -346,8 +346,6 @@ pub(crate) struct Shared {
     /// [`PaneConfig::status_file`], taken by whichever comes first: the child's own end, which writes it, or the
     /// pane's drop, which hangs the child up and so drops it.
     status_file: Mutex<Option<PathBuf>>,
-    /// The program ended: the pane takes no more input for it, also while a job that it left holds the PTY open.
-    ended: AtomicBool,
     started: Instant,
     /// Set once the IO worker fed the last of the output (or stopped); after EOF it still services animation wakes.
     eof: (Mutex<bool>, Condvar),
@@ -399,7 +397,8 @@ impl Shared {
         self.replies.push_reply(bytes);
     }
 
-    pub(crate) fn bridge_input(&self, bytes: &[u8]) -> Result<(), PaneError> {
+    /// Queue input for the program (see [`ReplyOutlet::input`]).
+    pub(crate) fn input(&self, bytes: &[u8]) -> Result<(), PaneError> {
         self.replies.input(bytes)
     }
 
@@ -447,6 +446,13 @@ impl Shared {
     #[cfg(all(target_os = "linux", feature = "local"))]
     pub(crate) fn published_frame(&self) -> Arc<Frame> {
         Arc::clone(&lock(&self.published))
+    }
+
+    /// The program ended: nothing goes to its PTY any more, as Ghostty's `Exec.queueWrite` has it, also while a job
+    /// that it left holds the PTY open.
+    fn end_input(&self) {
+        self.replies.close();
+        lock(&self.held_input).take();
     }
 
     fn mark_eof(&self) {
@@ -764,21 +770,14 @@ impl Pane {
     /// [`HeldInput`]), [`PaneError::Closed`] once the program ended (Ghostty's `Exec.queueWrite` drops the write), or
     /// the PTY ended or refused a write (the child side is gone).
     pub fn write(&self, bytes: &[u8]) -> Result<(), PaneError> {
-        if self.shared.ended.load(Ordering::Acquire) {
-            return Err(PaneError::Closed);
-        }
         if self.shared.hold_typeahead(bytes)? {
             return Ok(());
         }
-        match &self.io {
-            #[cfg(feature = "local")]
-            Io::Pty { actor, .. } => actor.write_input(bytes).map_err(PaneError::from),
-            #[cfg(feature = "local")]
-            Io::Live(live) => live.input(bytes),
-            #[cfg(feature = "local")]
-            Io::Painted(_) => Ok(()),
-            Io::Stream(stream) => stream.outbound.input(bytes),
+        #[cfg(feature = "local")]
+        if matches!(self.io, Io::Painted(_)) {
+            return Ok(());
         }
+        self.shared.input(bytes)
     }
 
     /// Resize the VT (reflowing the primary screen) and then the PTY (the child gets `SIGWINCH`; on Windows the
@@ -1177,7 +1176,6 @@ fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>)
         write_limit: config.write_limit,
         exit: config.exit.clone(),
         status_file: Mutex::new(config.status_file.clone()),
-        ended: AtomicBool::new(false),
         started: Instant::now(),
         eof: (Mutex::new(false), Condvar::new()),
         #[cfg(any(test, feature = "test-support"))]
@@ -1467,7 +1465,7 @@ pub(crate) fn record_status(shared: &Shared, code: u32) {
 /// the last output, put the exit message on screen ([`ExitPolicy`]), report the exit.
 pub(crate) fn report_exit(shared: &Shared, code: Option<u32>, signal: Option<String>) {
     let runtime = shared.started.elapsed();
-    shared.ended.store(true, Ordering::Release);
+    shared.end_input();
     shared.wait_eof(EXIT_GRACE);
     let outcome = shared.exit.outcome(code, runtime);
     if outcome.held() {
