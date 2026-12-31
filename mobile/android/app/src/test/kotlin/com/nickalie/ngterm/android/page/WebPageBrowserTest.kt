@@ -345,6 +345,40 @@ class WebPageBrowserTest {
     }
 
     @Test
+    fun aRetryAsksForTheRefusedFileOfALinkAgain() {
+        val browser = browser()
+        assertFalse("nothing was refused", browser.retry())
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        shows(web, "$own/index.html")
+        assertFalse(browser.retry())
+        client(web).shouldOverrideUrlLoading(web, FakeRequest("$own/gone.html", main = true, gesture = true))
+        refuses(web, "$own/gone.html")
+        assertTrue(browser.retry())
+        assertEquals("$own/gone.html", shadowOf(web).lastLoadedUrl)
+        assertEquals(PageReport.Started, reports().last())
+        assertFalse("it is on its way", browser.retry())
+    }
+
+    @Test
+    fun aRetryOfARefusedStepGoesThatStepAndOneOfAReloadIsTheCores() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        val shadow = shadowOf(web)
+        listOf("a", "b", "c").forEach { shadow.pushEntryToHistory("$own/$it.html") }
+        shows(web, "$own/c.html")
+        val loaded = shadow.lastLoadedUrl
+        refuses(web, "$own/a.html")
+        assertTrue(browser.retry())
+        assertEquals("$own/a.html", web.copyBackForwardList().currentItem?.url)
+        assertEquals("a new step would drop those ahead", loaded, shadow.lastLoadedUrl)
+        shows(web, "$own/a.html")
+        refuses(web, "$own/a.html")
+        assertFalse(browser.retry())
+    }
+
+    @Test
     fun aWebViewThatCannotKeepThePagesLimitsShowsNothing() {
         engine.supported = false
         val old = browser()
