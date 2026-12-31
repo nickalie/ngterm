@@ -2,6 +2,7 @@ package com.nickalie.ngterm.android.page
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.net.http.SslCertificate
 import android.net.http.SslError
@@ -30,6 +31,7 @@ import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.PageCommand
 import com.nickalie.ngterm.core.ffi.PageCookie
+import com.nickalie.ngterm.core.ffi.PageFile
 import com.nickalie.ngterm.core.ffi.PageHandler
 import com.nickalie.ngterm.core.ffi.PageNavigation
 import com.nickalie.ngterm.core.ffi.PageReport
@@ -555,6 +557,54 @@ class WebPageBrowserTest {
         assertTrue(light())
         browser.detach()
         assertTrue(light())
+    }
+
+    // the setup of a page that has its colors from the core
+    private val colored =
+        fakePageSetup(scripts = listOf(PageScript("'color-scheme: dark'", null, false, false)))
+
+    private fun ground(browser: WebPageBrowser): Int {
+        shadowOf(Looper.getMainLooper()).idle()
+        val frame = (browser.frame().background as ColorDrawable).color
+        if (browser.frame().childCount > 0) assertEquals(frame, shadowOf(browser.web()).backgroundColor)
+        return frame
+    }
+
+    @Test
+    fun aDocumentKeepsItsGroundUntilTheNextOneComes() {
+        val browser = browser(colored)
+        browser.wear(Color.WHITE)
+        assertEquals("nothing shows yet", Color.WHITE, ground(browser))
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        shows(web, "$own/index.html")
+        browser.wear(Color.BLACK)
+        refuses(web, "$own/index.html")
+        assertEquals("the text of the old theme still shows", Color.WHITE, ground(browser))
+        // the new ground is there before the document, whose scripts can ask for it at once
+        core.pages.files[file] = PageFile("text/html", byteArrayOf())
+        client(web).shouldInterceptRequest(web, FakeRequest("$own/index.html", main = true))
+        assertEquals(Color.BLACK, ground(browser))
+        shows(web, "$own/index.html")
+        browser.wear(Color.WHITE)
+        // a document that did not come from the app
+        client(web).onPageStarted(web, "https://a.example/", null)
+        assertEquals(Color.WHITE, ground(browser))
+    }
+
+    @Test
+    fun aPageThatEndedOrHasColorsOfItsOwnTakesANewGroundAtOnce() {
+        val ended = browser(colored)
+        ended.perform(PageCommand.Load(file))
+        shows(ended.web(), "$own/index.html")
+        ended.wear(Color.WHITE)
+        client(ended.web()).onRenderProcessGone(ended.web(), FakeRenderProcessGoneDetail())
+        assertEquals(Color.WHITE, ground(ended))
+        val other = browser()
+        other.perform(PageCommand.Load(file))
+        shows(other.web(), "$own/index.html")
+        other.wear(Color.WHITE)
+        assertEquals("the core does not load it again", Color.WHITE, ground(other))
     }
 
     @Test

@@ -14,7 +14,10 @@ interface PageBrowser {
     /** Does [command]. */
     fun perform(command: PageCommand)
 
-    /** Draws the ground under the page in [background], an opaque color. */
+    /**
+     * Draws the ground under the page in [background], an opaque color. A document that has its colors from the app
+     * keeps the ground that it came with, and the next one gets this.
+     */
     fun wear(background: Int)
 
     /** The page's view, to put into the screen of [context]. It is the same view each time: it loads nothing again. */
