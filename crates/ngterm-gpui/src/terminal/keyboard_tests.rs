@@ -687,7 +687,7 @@ fn a_leader_pressed_after_the_keyboard_is_back_has_its_own_release(cx: &mut Test
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_key_whose_release_never_came_goes_up_before_its_next_press(cx: &mut TestAppContext) {
-    let [a_down, a_up] = A;
+    let ([a_down, a_up], leader_down) = (A, LEADER[0]);
     for keys in [Keys::Records, Keys::Kitty, Keys::Legacy] {
         let mut f = pane_with(cx, keys, "", "keybind = ctrl+a>c=copy_to_clipboard\n");
         let read = |strokes: &[_], legacy: &str| match keys {
@@ -701,23 +701,13 @@ fn a_key_whose_release_never_came_goes_up_before_its_next_press(cx: &mut TestApp
         assert_got(&mut f, &sent);
         drive(&mut f, &[a_down, a_down, a_up]);
         sent += &read(&[A, A].concat(), "aa");
+        // the second press of the leader breaks the sequence
+        drive(&mut f, &[&[leader_down], LEADER.as_slice(), &X].concat());
+        sent += &read(
+            &[&[leader_down, ('a', true, false)], LEADER.as_slice(), &X].concat(),
+            "^A^Ax",
+        );
         assert_got(&mut f, &sent);
-    }
-}
-
-#[gpui_kit::test]
-#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_leader_whose_release_never_came_goes_up_before_its_next_press(cx: &mut TestAppContext) {
-    let ([leader_down, leader_up], ctrl_a_up) = (LEADER, ('a', true, false));
-    for keys in [Keys::Records, Keys::Kitty] {
-        let mut f = pane_with(cx, keys, "", "keybind = ctrl+a>c=copy_to_clipboard\n");
-        drive(&mut f, &[leader_down]);
-        assert_got(&mut f, "");
-        // the second press breaks the sequence
-        drive(&mut f, &[leader_down, leader_up]);
-        drive(&mut f, &X);
-        let sent = [&[leader_down, ctrl_a_up], LEADER.as_slice(), &X].concat();
-        assert_got(&mut f, &read_as(keys, &sent));
     }
 }
 

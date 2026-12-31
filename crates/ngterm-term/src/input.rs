@@ -50,7 +50,7 @@ pub struct KeyInput<'a> {
     /// The character the key types with no modifier, under the layout (the Kitty protocol's key code).
     pub unshifted: Option<char>,
     /// What the frontend names the key by, the same for its press and its release; `None` for input that no key made.
-    /// The pane holds no key without a [`KeyInput::position`] ([`Pane::held_keys`]).
+    /// The pane holds no key without a [`KeyInput::position`] ([`Pane::holds_key`]).
     pub identity: Option<u32>,
     /// The key as Windows reported it, which its win32-input-mode record carries ([`PaneConfig::win32_input`]); `None`
     /// for input that no key of a Windows keyboard made, which goes as bytes.
@@ -91,6 +91,22 @@ impl<'a> KeyInput<'a> {
         match self.win32 {
             Some(native) => Some(KeyPosition::Windows(self.key, native.scan_code, native.extended)),
             None => self.identity.map(KeyPosition::Other),
+        }
+    }
+
+    /// The release of this key.
+    #[must_use]
+    pub fn released(self) -> Self {
+        let mut win32 = self.win32;
+        if let Some(key) = win32.as_mut().filter(|_| self.mods.contains(Mods::ALT)) {
+            // Windows gives the release of a key no character while Alt is held
+            key.character = Some(0);
+        }
+        Self {
+            action: KeyAction::Release,
+            composing: false,
+            win32,
+            ..self
         }
     }
 
@@ -149,23 +165,13 @@ pub enum KeyPosition {
     Other(u32),
 }
 
-/// A key that the program saw go down and did not see go up, as its last press or repeat was ([`Pane::held_keys`]).
-#[derive(Debug, Clone)]
-pub struct HeldKey {
+/// A key that the program saw go down and did not see go up, as its last press or repeat was.
+#[derive(Clone)]
+struct HeldKey {
     input: KeyInput<'static>,
     text: String,
     /// The program holds it by a win32-input-mode record: only then its release follows as one.
     record: bool,
-}
-
-impl HeldKey {
-    #[must_use]
-    pub fn input(&self) -> KeyInput<'_> {
-        KeyInput {
-            text: &self.text,
-            ..self.input
-        }
-    }
 }
 
 /// win32-input-mode.
@@ -567,27 +573,26 @@ impl Pane {
         self.key_held(lock(&self.shared().vt), input)
     }
 
-    /// Send the release `input` of a key whose real release did not come here. As [`Pane::key`], but the user did not
-    /// type now, so the selection and the scroll position stay.
-    ///
-    /// # Errors
-    ///
-    /// As [`Pane::key`].
-    pub fn end_press(&self, input: &KeyInput<'_>) -> Result<bool, PaneError> {
-        self.send_key(&mut lock(&self.shared().vt), input)
-    }
-
-    /// Whether the key of `input` is one of [`Pane::held_keys`].
+    /// Whether the program saw the key of `input` go down and did not see it go up, in each keyboard mode.
     #[must_use]
     pub fn holds_key(&self, input: &KeyInput<'_>) -> bool {
         lock(&self.shared().vt).input.held(input).is_some()
     }
 
-    /// The keys that the program saw go down and did not see go up, in each keyboard mode, in the order of their last
-    /// press or repeat. A frontend that loses the keyboard sends their releases, as the real ones go elsewhere.
-    #[must_use]
-    pub fn held_keys(&self) -> Vec<HeldKey> {
-        lock(&self.shared().vt).input.held.clone()
+    /// Send the release of each key that the program holds ([`Pane::holds_key`]), or only of the key at `only`, when the
+    /// real one does not come here. The user did not type now, so the selection and the scroll position stay.
+    ///
+    /// # Errors
+    ///
+    /// As [`Pane::key`].
+    pub fn release_held(&self, only: Option<KeyPosition>) -> Result<(), PaneError> {
+        let mut vt = lock(&self.shared().vt);
+        for HeldKey { input, text, .. } in vt.input.held.clone() {
+            if only.is_none() || input.position() == only {
+                self.send_key(&mut vt, &KeyInput { text: &text, ..input }.released())?;
+            }
+        }
+        Ok(())
     }
 
     /// [`Pane::key`], only while the program's screen is still the one read at `generation`
@@ -748,7 +753,7 @@ impl Pane {
     }
 
     /// The pane gained or lost keyboard focus: a program in focus-reporting mode (1004) gets `CSI I` / `CSI O`.
-    /// Whether a report was sent. The keys that are down stay so ([`Pane::held_keys`]).
+    /// Whether a report was sent. The keys that are down stay so ([`Pane::holds_key`]).
     ///
     /// # Errors
     ///
