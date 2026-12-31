@@ -12,42 +12,75 @@ use std::sync::OnceLock;
 use crate::{ffi, raw_slice};
 
 /// Where a [`PngDecoder`] writes its image: a buffer in the memory of the terminal that asked, so an image too large
-/// for that terminal ([`Terminal::bounded`](crate::Terminal::bounded)) fails before it is decoded.
+/// for that terminal ([`Terminal::bounded`](crate::Terminal::bounded)) fails before it is decoded. The buffer is
+/// written only as pixels come, so a size that a program only claims costs nothing.
 #[derive(Debug)]
 pub struct PngOutput {
     allocator: *const ffi::GhosttyAllocator,
     image: Option<ffi::GhosttySysImage>,
+    /// The bytes of `image` written so far, from its start.
+    written: usize,
 }
 
 impl PngOutput {
-    /// The pixels of a `width` x `height` image to fill, zeroed: 8-bit RGBA, rows top to bottom, no padding
-    /// (`width * height * 4` bytes). `None` when the terminal has no room for it. A second call starts over.
-    pub fn image(&mut self, width: u32, height: u32) -> Option<&mut [u8]> {
+    fn new(allocator: *const ffi::GhosttyAllocator) -> Self {
+        Self {
+            allocator,
+            image: None,
+            written: 0,
+        }
+    }
+
+    /// Starts a `width` x `height` image, which [`Self::push`] fills; whether the terminal has room for it. A second
+    /// call starts over.
+    pub fn start(&mut self, width: u32, height: u32) -> bool {
         self.discard();
         // checked: a panic here would abort the process
-        let len = u64::from(width)
+        let Some(len) = u64::from(width)
             .checked_mul(u64::from(height))
             .and_then(|pixels| pixels.checked_mul(4))
             .and_then(|bytes| usize::try_from(bytes).ok())
-            .filter(|len| (1..=isize::MAX.unsigned_abs()).contains(len))?;
+            .filter(|len| (1..=isize::MAX.unsigned_abs()).contains(len))
+        else {
+            return false;
+        };
         // SAFETY: the allocator the library passed for this image; a null result (over its limit) is a failure.
         let data = unsafe { ffi::ghostty_alloc(self.allocator, len) };
         if data.is_null() {
-            return None;
+            return false;
         }
-        // SAFETY: `data` holds `len` writable bytes just allocated.
-        unsafe { data.write_bytes(0, len) };
         self.image = Some(ffi::GhosttySysImage {
             width,
             height,
             data,
             data_len: len,
         });
-        // SAFETY: `len` initialized bytes that `self` owns, borrowed for as long as `self` is.
-        Some(unsafe { std::slice::from_raw_parts_mut(data, len) })
+        true
+    }
+
+    /// Adds the next pixels: 8-bit RGBA, rows top to bottom, no padding. Whether they fit the image started.
+    pub fn push(&mut self, pixels: &[u8]) -> bool {
+        let Some(image) = &self.image else {
+            return false;
+        };
+        if pixels.len() > image.data_len - self.written {
+            return false;
+        }
+        // SAFETY: at most `data_len` bytes are written, so this stays in the buffer.
+        let end = unsafe { image.data.add(self.written) };
+        // SAFETY: the buffer has room for them from there, and is memory of its own.
+        unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr(), end, pixels.len()) };
+        self.written += pixels.len();
+        true
+    }
+
+    /// The image, for the caller to free; `None` when pixels of it are missing.
+    fn finish(mut self) -> Option<ffi::GhosttySysImage> {
+        self.image.take_if(|image| image.data_len == self.written)
     }
 
     fn discard(&mut self) {
+        self.written = 0;
         if let Some(image) = self.image.take() {
             // SAFETY: the buffer came from this allocator with this length and was never handed over.
             unsafe { ffi::ghostty_free(self.allocator, image.data, image.data_len) };
@@ -70,7 +103,7 @@ pub enum LogLevel {
     Debug,
 }
 
-/// Decodes PNG bytes into [`PngOutput::image`]; whether it did.
+/// Decodes PNG bytes into a [`PngOutput`]; whether it did.
 pub type PngDecoder = fn(&[u8], &mut PngOutput) -> bool;
 
 /// Receives `(level, scope, message)`, from any thread.
@@ -129,16 +162,17 @@ unsafe extern "C" fn decode_png(
     };
     // SAFETY: the library passes `data_len` readable bytes for the call.
     let png = unsafe { raw_slice(data, data_len) };
-    let mut output = PngOutput { allocator, image: None };
+    let mut output = PngOutput::new(allocator);
     if !decode(png, &mut output) {
         return false;
     }
     // SAFETY: the library passes a valid, zeroed out-pointer for the call.
-    let (Some(image), Some(out)) = (output.image, unsafe { out.as_mut() }) else {
+    let Some(out) = (unsafe { out.as_mut() }) else {
         return false;
     };
-    // handed over: the library frees it
-    output.image = None;
+    let Some(image) = output.finish() else {
+        return false;
+    };
     *out = image;
     true
 }
