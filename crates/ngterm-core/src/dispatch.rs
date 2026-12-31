@@ -231,6 +231,13 @@ pub fn settles_after(cmd: Command) -> bool {
     !matches!(cmd, Command::Events(EventsCmd::Read) | Command::Msg(MsgCmd::Read))
 }
 
+/// Whether `cmd` runs only while its client waits for the answer. A `msg.read` with ack takes mail out of the mailbox, and
+/// the answer is then the only copy.
+#[must_use]
+pub fn needs_its_client(cmd: Command) -> bool {
+    matches!(cmd, Command::Msg(MsgCmd::Read))
+}
+
 /// Decodes one request line (newline excluded), as upstream's `handleConnection` decodes a `ControlRequest`
 /// (`agterm/Control/ControlServer.swift`).
 ///
