@@ -9,6 +9,7 @@
     /// ``RowBufferWriter``'s bytes) for the seq asked, and throws ``PaneInputError/Closed`` while it is `nil`;
     /// ``resize(size:)`` and ``setColors(colors:scheme:)`` are kept in ``sizes``, and in ``colors`` and
     /// ``colorSchemes``, ``setCursor(style:blink:)`` in ``cursors``, and each seq asked in ``asked``;
+    /// ``image(id:generation:)`` answers with ``images``, and keeps each key asked in ``imagesAsked``;
     /// ``sessionLink(at:)`` answers the session ``links`` holds for the cell. As the real terminal wakes (and the core
     /// reports a dirty pane) after a resize, new colors, a new cursor or a selection change, those call ``onWake``.
     /// Every method may be called from any thread.
@@ -28,9 +29,13 @@
     public final class FakePane: PaneClient {
         /// What packs a frame: the bytes for the frame after the seq given.
         public typealias Frames = @Sendable (UInt64) -> Data
+        /// What answers for the pixels of an image.
+        public typealias Images = @Sendable (FakeImageKey) -> PaneImage?
 
         private struct State {
             var frames: Frames?
+            var images: Images?
+            var imagesAsked: [FakeImageKey] = []
             var onWake: (@Sendable () -> Void)?
             var onInput: (@Sendable (FakeInput) -> Void)?
             var tracking = false
@@ -60,6 +65,17 @@
         public var frames: Frames? {
             get { state.withLock { $0.frames } }
             set { state.withLock { $0.frames = newValue } }
+        }
+
+        /// What answers for the pixels of its images; `nil` has none.
+        public var images: Images? {
+            get { state.withLock { $0.images } }
+            set { state.withLock { $0.images = newValue } }
+        }
+
+        /// The images whose pixels were asked for, in order.
+        public var imagesAsked: [FakeImageKey] {
+            state.withLock { $0.imagesAsked }
         }
 
         /// Runs after a resize, new colors and a selection change: a test points it at the view's dirty mark.
@@ -235,6 +251,16 @@
                 throw PaneInputError.Closed
             }
             return packer(sinceSeq)
+        }
+
+        /// What ``images`` answers for the image `id` of `generation`.
+        public func image(id: UInt32, generation: UInt64) -> PaneImage? {
+            let key = FakeImageKey(id: id, generation: generation)
+            let answer = state.withLock { state in
+                state.imagesAsked.append(key)
+                return state.images
+            }
+            return answer?(key)
         }
 
         /// Takes the key: sent.

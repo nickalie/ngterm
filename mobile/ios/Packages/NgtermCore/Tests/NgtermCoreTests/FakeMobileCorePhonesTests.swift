@@ -97,11 +97,13 @@ internal struct FakeMobileCorePhonesTests {
         try core.followWindows(true)
         try core.setDevice(.iphone)
         try core.useHostLook(true)
+        try core.showImages(true)
         #expect(
             core.calls == [
                 FakeCall("followWindows", [true]),
                 FakeCall("setDevice", [PhoneDevice.iphone]),
                 FakeCall("useHostLook", [true]),
+                FakeCall("showImages", [true]),
             ]
         )
     }

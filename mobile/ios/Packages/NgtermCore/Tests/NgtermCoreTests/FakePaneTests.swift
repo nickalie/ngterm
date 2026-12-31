@@ -20,6 +20,18 @@ internal struct FakePaneTests {
         #expect(pane.id() == "P1")
     }
 
+    @Test("an image's pixels come from what the pane holds for its key, and each key asked is kept")
+    internal func images() {
+        let pane = FakePane()
+        let key = FakeImageKey(id: 3, generation: 5)
+        #expect(pane.image(id: 3, generation: 5) == nil)
+        let red = PaneImage(width: 1, height: 1, pixels: Data([255, 0, 0, 255]))
+        pane.images = { asked in asked == key ? red : nil }
+        #expect(pane.image(id: 3, generation: 5) == red)
+        #expect(pane.image(id: 3, generation: 6) == nil)
+        #expect(pane.imagesAsked == [key, key, FakeImageKey(id: 3, generation: 6)])
+    }
+
     @Test("a resize, new colors, a new cursor and a selection change wake the view, and are kept")
     internal func changesWakeTheView() throws {
         let woken = Counter()

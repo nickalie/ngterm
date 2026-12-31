@@ -17,6 +17,10 @@ public protocol PaneClient: AnyObject, Sendable {
     /// ``MobileEvent/paneAttached(pane:)``.
     func frame(sinceSeq: UInt64) throws -> Data
 
+    /// The pixels of the image that the last ``frame(sinceSeq:)`` lists under `id` and `generation`; `nil` when it
+    /// lists no such image. Not for the main thread: it converts and scales the whole image. Ask once for each key.
+    func image(id: UInt32, generation: UInt64) -> PaneImage?
+
     /// The pane's identity in its session, as the session's layout names it.
     func id() -> String
 

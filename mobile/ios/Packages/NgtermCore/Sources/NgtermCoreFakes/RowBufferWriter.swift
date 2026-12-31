@@ -15,6 +15,7 @@
         private static let version: UInt16 = 1
         private static let frameFull: UInt16 = 1
         private static let frameStale: UInt16 = 2
+        private static let frameImages: UInt16 = 4
         private static let cursorInView: UInt8 = 1
         private static let cursorVisible: UInt8 = 2
         private static let cursorBlinking: UInt8 = 4
@@ -32,6 +33,11 @@
         private var cursorColor: UInt32 = 0
         private var records: [Int: (wrapped: Bool, runs: [FakeRun])] = [:]
         private var selection: [Int: (first: Int, last: Int)] = [:]
+        private var images: Data?
+
+        private var frameFlags: UInt16 {
+            (full ? Self.frameFull : 0) | (stale ? Self.frameStale : 0) | (images == nil ? 0 : Self.frameImages)
+        }
 
         private var cursorFlags: UInt8 {
             guard let cursor else {
@@ -123,11 +129,45 @@
             return writer
         }
 
+        /// The frame brings its images: those `held` by the terminal, and `placements` of them on a cell of `cell`
+        /// pixels.
+        public func images(
+            cell: (width: UInt32, height: UInt32),
+            held: [FakeImage],
+            placements: [FakePlacement]
+        ) -> Self {
+            var section = Data()
+            Self.put(cell.width, into: &section)
+            Self.put(cell.height, into: &section)
+            Self.put(UInt32(held.count), into: &section)
+            for image in held {
+                Self.put(image.key.id, into: &section)
+                Self.put(image.key.generation, into: &section)
+                Self.put(image.width, into: &section)
+                Self.put(image.height, into: &section)
+            }
+            Self.put(UInt32(placements.count), into: &section)
+            for placement in placements {
+                // an image that is not held is past the list's end, as no real frame has it
+                Self.put(UInt32(held.firstIndex(of: placement.image) ?? held.count), into: &section)
+                Self.put(placement.layer, into: &section)
+                Self.put(placement.column, into: &section)
+                Self.put(placement.row, into: &section)
+                for value in [placement.offset, placement.size, placement.sourceOrigin, placement.sourceSize] {
+                    Self.put(value.width, into: &section)
+                    Self.put(value.height, into: &section)
+                }
+            }
+            var writer = self
+            writer.images = section
+            return writer
+        }
+
         /// The packed frame.
         public func bytes() -> Data {
             var data = Self.magic
             Self.put(Self.version, into: &data)
-            Self.put((full ? Self.frameFull : 0) | (stale ? Self.frameStale : 0), into: &data)
+            Self.put(frameFlags, into: &data)
             Self.put(seq, into: &data)
             Self.put(columns, into: &data)
             Self.put(rows, into: &data)
@@ -152,6 +192,9 @@
                 Self.put(index, into: &data)
                 Self.put(span.first, into: &data)
                 Self.put(span.last, into: &data)
+            }
+            if let images {
+                data.append(images)
             }
             return data
         }

@@ -18,7 +18,8 @@
 # 7. write the outputs into the packages' Generated/ directories, which are gitignored (SwiftPM paths can't leave a
 #    package's root), replacing only the files whose content changed, so an unchanged core rebuilds nothing in Xcode:
 #    - mobile/ios/Packages/NgtermCore/Generated/: NgtermCoreFFI.xcframework, NgtermCoreBindings/ (the bindings'
-#      Swift) and Fixtures/rows-golden.bin (crates/ngterm-mobile/tests/fixtures/, the row buffer's shared golden);
+#      Swift) and Fixtures/{rows,images}-golden.bin (crates/ngterm-mobile/tests/fixtures/, the row buffer's
+#      shared goldens);
 #    - mobile/ios/Packages/NgtermDesign/Generated/Fonts/: the mono fonts shared with Android, from their one source,
 #      mobile/android/app/src/main/res/font/ (JetBrains Mono, Atkinson Hyperlegible Mono), with their OFL texts from
 #      mobile/android/licenses/, so the app ships each font's license beside it;
@@ -318,7 +319,7 @@ if ((!PREBUILT_CORE)); then
   sync_dir "$STAGING/swift" "$CORE_GENERATED/NgtermCoreBindings"
 fi
 mkdir -p "$STAGING/fixtures"
-cp crates/ngterm-mobile/tests/fixtures/rows-golden.bin "$STAGING/fixtures/"
+cp crates/ngterm-mobile/tests/fixtures/{rows,images}-golden.bin "$STAGING/fixtures/"
 sync_dir "$STAGING/fixtures" "$CORE_GENERATED/Fixtures"
 rm -rf "$STAGING/fonts"
 mkdir -p "$STAGING/fonts"
