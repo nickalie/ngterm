@@ -167,15 +167,23 @@ impl KittyGraphics<'_> {
 }
 
 impl KittyGraphics<'_> {
-    /// The pixels of one cell across and down, which the geometry of the placements is in; zero when unknown.
+    /// The columns and rows of the grid that the placements are on.
     #[must_use]
-    pub fn cell_pixels(&self) -> (u32, u32) {
+    pub fn cells(&self) -> (u16, u16) {
         use crate::effects::terminal_number as number;
         // SAFETY: the terminal is live while `self` is, and COLS is a `uint16_t`.
         let cols: u16 = unsafe { number(self.terminal, ffi::GHOSTTY_TERMINAL_DATA_COLS) };
         // SAFETY: as above; ROWS is a `uint16_t`.
         let rows: u16 = unsafe { number(self.terminal, ffi::GHOSTTY_TERMINAL_DATA_ROWS) };
-        // SAFETY: as above; WIDTH_PX is a `uint32_t`.
+        (cols, rows)
+    }
+
+    /// The pixels of one cell across and down, which the geometry of the placements is in; zero when unknown.
+    #[must_use]
+    pub fn cell_pixels(&self) -> (u32, u32) {
+        use crate::effects::terminal_number as number;
+        let (cols, rows) = self.cells();
+        // SAFETY: the terminal is live while `self` is, and WIDTH_PX is a `uint32_t`.
         let width: u32 = unsafe { number(self.terminal, ffi::GHOSTTY_TERMINAL_DATA_WIDTH_PX) };
         // SAFETY: as above; HEIGHT_PX is a `uint32_t`.
         let height: u32 = unsafe { number(self.terminal, ffi::GHOSTTY_TERMINAL_DATA_HEIGHT_PX) };

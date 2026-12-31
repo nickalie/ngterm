@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use ngterm_term::{
-    ImageMemory, KittyFormat, KittyImage, KittyImageKey, KittyLayer, KittyPlacement, KittyView, PaneConfig,
+    GridSize, ImageMemory, KittyFormat, KittyImage, KittyImageKey, KittyLayer, KittyPlacement, KittyView, PaneConfig,
 };
 
 use crate::rows::Writer;
@@ -17,13 +17,9 @@ use crate::rows::Writer;
 /// one image over the limit is not shown.
 pub const STORAGE_LIMIT: u64 = 64 * 1024 * 1024;
 
-/// The most placements in a frame: more than a phone has cells. Those on top stay.
-pub const MAX_PLACEMENTS: usize = 8 * 1024;
 /// The most that the placements of a frame cover together, in areas of the whole grid: each one costs its pixels to
 /// draw, also under the others. Those on top stay.
 pub const MAX_COVERED_GRIDS: u64 = 8;
-/// The most images a frame lists, those on the screen first.
-pub const MAX_IMAGES: usize = MAX_PLACEMENTS;
 /// The longest side of the pixels handed out: the smallest texture limit of the devices the apps run on.
 pub const MAX_SIDE: u32 = 4096;
 /// The most pixels handed out for one image (16 MiB of them): more than a phone's screen has.
@@ -51,8 +47,9 @@ pub(crate) fn show(config: &mut PaneConfig) {
     config.kitty_image_memory = ImageMemory::Bounded;
 }
 
-/// Writes the images and placements of `view`, on a grid of `grid` columns and rows.
-pub(crate) fn section(out: &mut Writer, view: &KittyView, grid: (usize, usize)) {
+/// Writes the images and placements of `view`. The pane bounds how many there are ([`ImageMemory::Bounded`]), and a
+/// frame has them again when anything of `view` that this reads changed ([`ngterm_term::Frame::kitty_changed`]).
+pub(crate) fn section(out: &mut Writer, view: &KittyView) {
     let stored: HashMap<KittyImageKey, &KittyImage> = view.images.iter().map(|image| (image.key, &**image)).collect();
     let mut drawn: Vec<&KittyPlacement> = view
         .placements
@@ -60,10 +57,9 @@ pub(crate) fn section(out: &mut Writer, view: &KittyView, grid: (usize, usize)) 
         .filter(|placement| stored.contains_key(&placement.image) && shows(placement))
         .collect();
     drawn.sort_by_key(|placement| (layer(placement.layer), placement.z, placement.image.id));
-    let drawn = &drawn[drawn.len().saturating_sub(MAX_PLACEMENTS)..];
-    let mut room = area(view.cell, grid).saturating_mul(MAX_COVERED_GRIDS);
+    let mut room = area(view.grid).saturating_mul(MAX_COVERED_GRIDS);
     let over = drawn.iter().rposition(|placement| {
-        let left = room.checked_sub(covered(placement, view.cell, grid));
+        let left = room.checked_sub(covered(placement, view.grid));
         room = left.unwrap_or(0);
         left.is_none()
     });
@@ -73,17 +69,14 @@ pub(crate) fn section(out: &mut Writer, view: &KittyView, grid: (usize, usize)) 
     let mut indexes: HashMap<KittyImageKey, u32> = HashMap::new();
     let keys = drawn.iter().map(|placement| placement.image);
     for key in keys.chain(view.images.iter().map(|image| image.key)) {
-        if listed.len() == MAX_IMAGES {
-            break;
-        }
         indexes.entry(key).or_insert_with(|| {
             listed.push(stored[&key]);
             count(listed.len() - 1)
         });
     }
 
-    out.u32(view.cell.0);
-    out.u32(view.cell.1);
+    out.u32(view.grid.cell_width);
+    out.u32(view.grid.cell_height);
     out.u32(count(listed.len()));
     for image in listed {
         out.u32(image.key.id);
@@ -127,20 +120,33 @@ fn shows(placement: &KittyPlacement) -> bool {
 }
 
 /// The pixels of a grid.
-fn area(cell: (u32, u32), (columns, rows): (usize, usize)) -> u64 {
-    (u64::from(cell.0) * columns as u64).saturating_mul(u64::from(cell.1) * rows as u64)
+fn area(grid: GridSize) -> u64 {
+    let across = u64::from(grid.cell_width) * u64::from(grid.cols);
+    across.saturating_mul(u64::from(grid.cell_height) * u64::from(grid.rows))
 }
 
 /// The pixels of the grid that a placement covers.
-fn covered(placement: &KittyPlacement, cell: (u32, u32), (columns, rows): (usize, usize)) -> u64 {
-    let along = |first: i32, offset: u32, size: u32, cell: u32, cells: usize| {
+fn covered(placement: &KittyPlacement, grid: GridSize) -> u64 {
+    let GridSize {
+        cols,
+        rows,
+        cell_width,
+        cell_height,
+    } = grid;
+    let along = |first: i32, offset: u32, size: u32, cell: u32, cells: u16| {
         let start = i128::from(first) * i128::from(cell) + i128::from(offset);
-        let end = (start + i128::from(size)).min(i128::from(cell) * cells as i128);
+        let end = (start + i128::from(size)).min(i128::from(cell) * i128::from(cells));
         u64::try_from(end - start.max(0)).unwrap_or(0)
     };
     let rect = placement.rect;
-    let across = along(rect.column, placement.x_offset, rect.pixel_width, cell.0, columns);
-    across.saturating_mul(along(rect.row, placement.y_offset, rect.pixel_height, cell.1, rows))
+    let across = along(rect.column, placement.x_offset, rect.pixel_width, cell_width, cols);
+    across.saturating_mul(along(
+        rect.row,
+        placement.y_offset,
+        rect.pixel_height,
+        cell_height,
+        rows,
+    ))
 }
 
 fn layer(layer: KittyLayer) -> u8 {

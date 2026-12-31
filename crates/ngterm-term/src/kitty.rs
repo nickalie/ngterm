@@ -17,12 +17,14 @@ use std::sync::Arc;
 
 use ngterm_ghostty_vt as vt;
 
+use crate::GridSize;
+
 mod animation;
 pub(crate) use animation::Animation;
 
 /// The most placements a pane with [`crate::ImageMemory::Bounded`] keeps: past it all its images go. More than a
-/// screen of one-cell icons, and few enough to walk at each frame.
-pub(crate) const MAX_PLACEMENTS: usize = 16 * 1024;
+/// phone's screen of one-cell icons, and few enough to walk and to draw at each frame.
+pub(crate) const MAX_PLACEMENTS: usize = 8 * 1024;
 /// The most blocks of memory such a pane takes, at least one for each image, placed or not, and for each frame of an
 /// animation. The library walks all images for each one that it lets go, so the time that a full storage can take grows
 /// with the square of their number: with four times as many it is seconds.
@@ -116,8 +118,8 @@ pub struct KittyView {
     /// The images the previous frame's view had and this one has not: their textures can go. A view that skipped
     /// frames compares against what it drew instead.
     pub removed: Vec<KittyImageKey>,
-    /// The pixels of a cell, across and down, that the placements' pixels were resolved with; zero when unknown.
-    pub cell: (u32, u32),
+    /// The grid that the placements are on, which cuts them; that of an older frame while there is no image.
+    pub grid: GridSize,
 }
 
 impl KittyView {
@@ -130,12 +132,12 @@ impl KittyView {
         self.images.is_empty() && self.placements.is_empty()
     }
 
-    /// Whether a view that drew `previous` draws the same for this one on the same grid.
+    /// Whether a view that drew `previous` draws the same for this one.
     pub(crate) fn draws_as(&self, previous: &Self) -> bool {
         self.placements == previous.placements
             && self.images.len() == previous.images.len()
             && self.images.iter().zip(&previous.images).all(|(a, b)| a.key == b.key)
-            && (self.cell == previous.cell || self.is_empty())
+            && (self.grid == previous.grid || self.is_empty())
     }
 }
 
@@ -206,10 +208,17 @@ pub(crate) fn capture(
         return Ok((!previous.is_empty()).then(|| removed_all(previous)));
     };
     let generation = graphics.generation();
-    let cell = graphics.cell_pixels();
+    let (cols, rows) = graphics.cells();
+    let (cell_width, cell_height) = graphics.cell_pixels();
+    let grid = GridSize {
+        cols,
+        rows,
+        cell_width,
+        cell_height,
+    };
     if generation == previous.generation
         && placements_generation == previous.placements_generation
-        && (cell == previous.cell || previous.is_empty())
+        && (grid == previous.grid || previous.is_empty())
     {
         return Ok(None);
     }
@@ -248,7 +257,7 @@ pub(crate) fn capture(
         images,
         placements: converted,
         removed,
-        cell,
+        grid,
     }))
 }
 

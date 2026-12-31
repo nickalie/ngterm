@@ -66,7 +66,7 @@ pub const DEFAULT_WRITE_LIMIT: usize = 1024 * 1024;
 pub const DEFAULT_KITTY_IMAGE_LIMIT: u64 = 320_000_000;
 
 /// A pane's grid: cells and the pixel size of one cell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct GridSize {
     pub cols: u16,
     pub rows: u16,

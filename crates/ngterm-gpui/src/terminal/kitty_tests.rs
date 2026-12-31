@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{AppContext as _, Bounds, Entity, RenderImage, TestAppContext, VisualTestContext, point, px, size};
 use ngterm_term::{
-    KittyFormat, KittyImage, KittyImageKey, KittyLayer, KittyPlacement, KittyView, Pane, PaneCommand, PaneConfig,
-    PlacementRect, SourceRect,
+    GridSize, KittyFormat, KittyImage, KittyImageKey, KittyLayer, KittyPlacement, KittyView, Pane, PaneCommand,
+    PaneConfig, PlacementRect, SourceRect,
 };
 
 use super::kitty::textures;
@@ -78,7 +78,7 @@ fn view(images: Vec<Arc<KittyImage>>, placements: Vec<KittyPlacement>) -> KittyV
         images,
         placements,
         removed: Vec::new(),
-        cell: CELLS.engine,
+        grid: GridSize::default(),
     }
 }
 

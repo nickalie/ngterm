@@ -612,19 +612,10 @@ impl Capture {
                 None => Arc::new(build_row(&mut row, id, seq, &colors.palette)?),
             });
         }
-        let (kitty, alike) = match self.pending_kitty.take() {
-            None => (Arc::clone(&previous.kitty), true),
-            Some(view) => {
-                let alike = view.draws_as(&previous.kitty);
-                (Arc::new(view), alike)
-            }
-        };
-        // the grid cuts the images, so the same ones on another grid draw another picture
-        let same_grid = (cols, rows.len()) == (previous.cols, previous.rows.len());
-        let kitty_changed = if alike && (same_grid || kitty.is_empty()) {
-            previous.kitty_changed
-        } else {
-            seq
+        let (kitty, kitty_changed) = match self.pending_kitty.take() {
+            Some(view) if !view.draws_as(&previous.kitty) => (Arc::new(view), seq),
+            Some(view) => (Arc::new(view), previous.kitty_changed),
+            None => (Arc::clone(&previous.kitty), previous.kitty_changed),
         };
         self.kitty = Arc::clone(&kitty);
         self.state.clean();
