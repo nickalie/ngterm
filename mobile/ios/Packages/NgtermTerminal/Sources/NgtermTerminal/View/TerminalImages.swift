@@ -51,6 +51,11 @@ internal final class TerminalImages {
 
     /// The view took `update`: its images are the screen's now, and those with no pixels yet load.
     internal func took(_ update: FrameUpdate, on screen: TerminalScreen) {
+        if update.header.full {
+            // a fresh terminal's image is another picture, also under a key of the last one's: its first frame can be
+            // here before `PaneAttached`
+            store.clear()
+        }
         if update.header.full || update.images != nil {
             store.show(screen.images)
         }
