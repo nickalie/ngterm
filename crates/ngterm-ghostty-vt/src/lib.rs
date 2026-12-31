@@ -8,7 +8,7 @@
 //! - [`Effects`]: the callbacks a terminal runs synchronously inside [`Terminal::vt_write`] (replies to the PTY,
 //!   title, pwd, bell, notifications, progress, program status, clipboard, synchronized output), installed with
 //!   [`Terminal::set_effects`].
-//! - [`sys`]: the process-global hooks (PNG decoder, log), installed once at startup.
+//! - [`sys`]: the process-global hooks (PNG decoder, log); the decoder needs no installation.
 //! - Input: [`KeyEncoder`] and [`MouseEncoder`] turn key and pointer events into what the program asked for
 //!   (legacy, Kitty keyboard protocol, the mouse tracking modes), [`encode_focus`] the focus reports,
 //!   [`Terminal::paste`] frames a paste (bracketed or not, unsafe text refused until confirmed).
@@ -69,6 +69,7 @@ mod kitty;
 mod memory;
 mod mouse;
 mod paste;
+mod png;
 mod render;
 mod render_images;
 mod scan;

@@ -32,7 +32,6 @@ ngterm-session = { workspace = true, optional = true }
 # the OSC 5522 classifier decodes metadata and MIME lists as Ghostty does (strict, padded)
 base64.workspace = true
 bitflags.workspace = true
-png.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
@@ -46,6 +45,7 @@ windows-sys = { workspace = true, features = ["Win32_System_WindowsProgramming"]
 
 [dev-dependencies]
 ngterm-host = { workspace = true, features = ["fakes"] }
+png.workspace = true
 tempfile.workspace = true
 uuid.workspace = true
 

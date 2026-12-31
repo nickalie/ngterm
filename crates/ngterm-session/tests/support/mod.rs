@@ -125,6 +125,15 @@ pub fn wait_for_exit(pid: u32, what: &str) {
     wait_for(what, || process_runs(pid).unwrap_or(true), |running| !running);
 }
 
+/// A gray PNG of `width` x `height`.
+pub fn png(width: u32, height: u32) -> TestResult<Vec<u8>> {
+    let mut png = Vec::new();
+    let encoder = png::Encoder::new(&mut png, width, height);
+    let pixels = vec![0x80; width as usize * height as usize];
+    encoder.write_header()?.write_image_data(&pixels)?;
+    Ok(png)
+}
+
 /// The test's environment without the live ngterm's variables.
 pub fn environment() -> Vec<(String, String)> {
     std::env::vars()

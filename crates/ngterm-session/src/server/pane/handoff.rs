@@ -438,9 +438,10 @@ fn imported_terminal(
                 max_continuation_bytes: Some(limits.continuation_limit),
                 retain_continuation: true,
                 compress_history: false,
-                kitty_image_storage_limit: Some(KITTY_STORAGE_LIMIT),
+                kitty_image_storage_limit: None,
             };
-            let mut terminal = vt::Terminal::decode_snapshot(vt, options).map_err(vt_error)?;
+            let mut terminal =
+                vt::Terminal::decode_bounded_snapshot(vt, options, KITTY_STORAGE_LIMIT).map_err(vt_error)?;
             if (terminal.cols(), terminal.rows()) != (size.cols, size.rows) {
                 terminal.resize(size.cols, size.rows, 0, 0).map_err(vt_error)?;
             }
@@ -660,6 +661,43 @@ mod tests {
         let placements = graphics.placements().unwrap();
         assert_eq!(placements.len(), 6);
         assert!(placements.iter().any(|p| p.image_id == 1 && p.placement_id == 2));
+    }
+
+    /// A PNG that is half way when the server changes is placed by the new server, whose terminal has the bounds of the
+    /// old one.
+    #[test]
+    fn a_png_on_its_way_crosses_and_moves_the_cursor_of_the_bounded_import() {
+        use crate::protocol::ReplyMetadata;
+        let size = GridSize { cols: 80, rows: 24 };
+        let (core, _creator) = super::super::tests::core(ReplyMetadata::default());
+        let mut state = core.lock();
+        let png = super::super::tests::png(8, 8);
+        let (first, rest) = png.split_at(40);
+        state
+            .terminal
+            .vt_write(format!("\x1b_Ga=T,q=2,f=100,i=1,c=20,r=8,m=1;{first}\x1b\\").as_bytes());
+        let bytes = state.terminal.encode_snapshot().unwrap();
+        let manifest = PaneState {
+            clipboard_alias_key: None,
+            name: "png".to_owned(),
+            pid: 0,
+            created_at: 0,
+            tracked_env: Vec::new(),
+            term: None,
+            size,
+            offset: 0,
+            revision: 0,
+            vt: VtEncoding::Binary,
+            vt_len: bytes.len() as u64,
+            replies_len: 0,
+        };
+        let limits = Limits::default();
+        let mut imported =
+            imported_terminal(&manifest, &bytes, size, limits, &core.outlet, &mut state.replies).unwrap();
+        assert!(imported.allocated().is_some(), "bounded");
+        imported.vt_write(format!("\x1b_Gm=0;{rest}\x1b\\").as_bytes());
+        assert_eq!(imported.kitty_graphics().unwrap().placements().unwrap().len(), 1);
+        assert_eq!(imported.cursor(), (20, 7));
     }
 
     /// The cursor, and whether it blinks, that a viewer with a steady bar of its own draws at the attach to a session

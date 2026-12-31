@@ -45,8 +45,8 @@
 //! - The engine boundary: no libghostty-vt type appears in this crate's public API, so the VT engine can be swapped
 //!   without touching the frontend.
 //!
-//! [`init`] installs libghostty-vt's process-global hooks (the PNG decoder for Kitty graphics, the log sink into
-//! `tracing`); every pane's constructor calls it, so a frontend need not.
+//! [`init`] installs libghostty-vt's process-global log sink into `tracing` beside its PNG decoder; every pane's
+//! constructor calls it, so a frontend need not.
 
 mod actions;
 #[cfg(feature = "screen-read")]
@@ -71,7 +71,6 @@ mod outlet;
 mod painted;
 mod pane;
 mod placeholder;
-mod png;
 #[cfg(feature = "local")]
 mod pty;
 pub mod pwd;
@@ -186,12 +185,12 @@ impl ScrollbackLimits {
     }
 }
 
-/// Install libghostty-vt's process-global hooks once: the PNG decoder (Kitty graphics) and the log sink (`tracing`,
-/// target `ngterm_term::ghostty`).
+/// Install libghostty-vt's process-global hooks once: the default ones and the log sink (`tracing`, target
+/// `ngterm_term::ghostty`).
 pub fn init() {
     vt::sys::install(vt::sys::Hooks {
-        png: Some(png::decode),
         log: Some(log),
+        ..vt::sys::Hooks::default()
     });
 }
 

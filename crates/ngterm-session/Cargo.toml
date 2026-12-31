@@ -79,6 +79,8 @@ wmi.workspace = true
 ngterm-host = { workspace = true, features = ["fakes"] }
 # The remote attach line the CLI tests run (`ngterm-core::remote::ssh`) takes the endpoint's wire type.
 ngterm-proto.workspace = true
+# The pictures the tests' programs print.
+png.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]

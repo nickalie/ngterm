@@ -5515,6 +5515,7 @@ dependencies = [
  "bitflags 2.13.2",
  "libc",
  "ngterm-ghostty-vt-sys",
+ "png 0.18.1",
  "tempfile",
 ]
 
@@ -5693,6 +5694,7 @@ dependencies = [
  "ngterm-proto",
  "ngterm-pty",
  "plist",
+ "png 0.18.1",
  "postcard",
  "rustix",
  "serde",

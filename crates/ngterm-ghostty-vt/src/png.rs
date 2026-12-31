@@ -1,9 +1,11 @@
-//! The PNG decoder libghostty-vt calls for Kitty graphics PNG transmissions (`f=100`), on the `png` crate.
+//! The PNG decoder libghostty-vt calls for Kitty graphics PNG transmissions (`f=100`), on the `png` crate. It is here,
+//! under every terminal of ngterm, so a session's server and its viewers place the same pictures.
 
 use std::io::Cursor;
 
-use ngterm_ghostty_vt::sys::PngOutput;
 use png::{InterlaceInfo, Transformations};
+
+use crate::sys::PngOutput;
 
 /// The largest image decoded (pixels); the library also caps what it stores.
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;

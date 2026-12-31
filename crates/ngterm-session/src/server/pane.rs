@@ -417,7 +417,10 @@ impl State {
 impl Core {
     fn lock(&self) -> MutexGuard<'_, State> {
         // a panic inside the terminal's callbacks leaves the state as the last full read made it
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        // what one hold of the lock feeds is one write: its images hold the pane up together
+        state.terminal.start_write();
+        state
     }
 
     /// Feed a read of the PTY to the terminal and the clients, up to a clipboard read the reply owner is to answer
@@ -1650,8 +1653,9 @@ fn prune_on_drop(core: &Arc<Core>, subscription: &mut Subscription) {
 
 /// The server's terminal for a session of `size`: its replies into `outlet` ([`ServerEffects`]), answering with
 /// `facts` and as the terminfo entry `term` (the program's `TERM`, XTGETTCAP's `TN`); Kitty images placed but not
-/// loaded from files, temporary files or shared memory, in at most [`KITTY_STORAGE_LIMIT`]; the continuation its
-/// snapshots need tracked up to `continuation_limit` bytes; [`UNCHOSEN_CURSOR`] where no program chose a cursor.
+/// loaded from files, temporary files or shared memory, in at most [`KITTY_STORAGE_LIMIT`] and with no more memory than
+/// that takes, since any program may send them to the server of all sessions; the continuation its snapshots need
+/// tracked up to `continuation_limit` bytes; [`UNCHOSEN_CURSOR`] where no program chose a cursor.
 fn server_terminal(
     size: GridSize,
     continuation_limit: usize,
@@ -1659,7 +1663,7 @@ fn server_terminal(
     facts: &Facts,
     term: Option<&str>,
 ) -> io::Result<vt::Terminal> {
-    let mut terminal = vt::Terminal::new(size.cols, size.rows).map_err(vt_error)?;
+    let mut terminal = vt::Terminal::bounded(size.cols, size.rows, KITTY_STORAGE_LIMIT).map_err(vt_error)?;
     terminal.set_continuation_limit(continuation_limit).map_err(vt_error)?;
     configure(&mut terminal, size, outlet, facts, term)?;
     Ok(terminal)
@@ -2010,6 +2014,53 @@ mod tests {
         let mut config = PaneConfig::new("unit", "unit", spec, GridSize { cols: 80, rows: 24 });
         config.metadata = metadata;
         new_core(&config, config.size, None).unwrap()
+    }
+
+    /// A black PNG of `width` x `height`, one bit for each pixel, in base64.
+    pub(super) fn png(width: u32, height: u32) -> String {
+        use base64::Engine as _;
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, width, height);
+        encoder.set_depth(png::BitDepth::One);
+        let pixels = vec![0; width.div_ceil(8) as usize * height as usize];
+        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+        base64::engine::general_purpose::STANDARD.encode(&png)
+    }
+
+    #[test]
+    fn the_pngs_of_one_read_are_decoded_only_while_they_fit_together() {
+        let (core, _creator) = core(ReplyMetadata::default());
+        let stored = |core: &Core| {
+            let mut state = core.lock();
+            let graphics = state.terminal.kitty_graphics().unwrap();
+            [1, 2, 3].map(|id| graphics.image(id).is_some())
+        };
+        // 64 MB of pixels each, the most that is stored, from less than 4 KB
+        let png = png(4000, 4000);
+        let print = |id: u32| format!("\x1b_Ga=T,q=2,f=100,i={id},c=20,r=2;{png}\x1b\\");
+        core.read((print(1) + &print(2)).as_bytes());
+        assert_eq!(stored(&core), [true, false, false]);
+        assert_eq!(core.lock().terminal.cursor().1, 1, "the one refused moves nothing");
+        core.read(print(3).as_bytes());
+        assert_eq!(
+            stored(&core),
+            [false, false, true],
+            "the next read may take memory again"
+        );
+        assert_eq!(core.lock().terminal.cursor().1, 2);
+    }
+
+    #[test]
+    fn a_flood_of_images_in_a_session_is_bounded() {
+        let (core, _creator) = core(ReplyMetadata::default());
+        for read in 0..5_u32 {
+            let images: Vec<_> = (1..=1_000)
+                .map(|id| format!("\x1b_Ga=t,q=2,i={},s=1,v=1,f=32;AQIDBA==\x1b\\", read * 1_000 + id))
+                .collect();
+            core.read(images.concat().as_bytes());
+        }
+        let blocks = core.lock().terminal.allocated().unwrap().blocks;
+        assert!(blocks <= vt::MAX_IMAGE_BLOCKS, "{blocks}");
     }
 
     const HELD_PATIENCE: Duration = Duration::from_secs(60);
