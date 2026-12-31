@@ -44,6 +44,9 @@ impl FilePage for Page {
     fn answer_wait(&self, wait: u32, answer: Result<Value, String>) {
         self.answers.borrow_mut().push((wait, answer));
     }
+    fn take_requests(&self) -> Vec<u32> {
+        Vec::new()
+    }
 }
 
 /// An ssh that answers `reply` to each transfer.
