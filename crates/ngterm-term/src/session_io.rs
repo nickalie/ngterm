@@ -11,8 +11,8 @@
 //!   the pane's mailbox, pausing while the mailbox is past its high mark (the server then resyncs the pane, as any
 //!   slow client); the other events that must follow the output fed before them (a snapshot's end, a reply ownership
 //!   change, a Kitty barrier, a delegated request, a role report) go through the mailbox too, and the IO worker
-//!   handles them ([`handle`]). `pane-live-out` sends what the pane queues ([`Live::input`] within the pane's write
-//!   limit, never blocking the caller) in order. A connection that ends without the session's exit (a server
+//!   handles them ([`handle`]). `pane-live-out` sends the pane's newest grid and facts first, then what it queues
+//!   ([`Live::input`] within the pane's write limit, never blocking the caller) in order. A connection that ends without the session's exit (a server
 //!   stopping, or handing its sessions to a new build) is attached again as the CLI attaches ([`attach_again`]), under
 //!   the lead the pane held, its terminal reset first ([`snapshot::RESYNC_RESET`]).
 //! - **Replies**: the server answers the program's queries; the pane's terminal answers none but Kitty graphics
@@ -579,8 +579,8 @@ impl Live {
         false
     }
 
-    /// The `pane-live-out` thread: the queue in order, each message on the connection current when it is sent; an
-    /// answer for an earlier connection is dropped.
+    /// The `pane-live-out` thread: the newest facts first, then the queue in order, each message on the connection
+    /// current when it is sent; an answer for an earlier connection is dropped.
     pub(crate) fn send_loop(&self) {
         while let Some((message, connection, writer)) = self.next_message() {
             if let Err(error) = send(&writer, connection, message) {
