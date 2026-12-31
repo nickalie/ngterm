@@ -14,12 +14,12 @@
 //!   launch environment on top of the server's;
 //! - the output is fanned out raw to the attached clients, every read tagged with its offset in the session's
 //!   output stream, under the lock that feeds the terminal (the pane's one serialization point);
-//! - the shutdown signals the child's process group through `ngterm-pty`'s [`Killer`] and, on Unix, every other
-//!   process of its session (herdr's session process list, [`crate::job::session_members`]), so a job-controlling
-//!   shell's jobs in groups of their own are reached too; on Windows the child's job, its whole tree. A hangup, then
-//!   a kill after the pane's grace ([`PaneConfig::kill_grace`]) or once the child, the PTY and the session's other processes ended (herdr's
-//!   terminate step dropped), the child left unreaped meanwhile, so its group and its session, which its id names,
-//!   are still reached once it exited and cannot be reused;
+//! - the shutdown follows upstream's rule, not herdr's, which ends the whole session: on Unix a hangup goes to the
+//!   child's process group, through `ngterm-pty`'s [`Killer`], and to its terminal's foreground job, as a closed
+//!   terminal sends it. After the pane's grace ([`PaneConfig::kill_grace`]), or when the child, its group and the PTY
+//!   ended (herdr's terminate step dropped), a kill goes to the child's group only. Background jobs in groups of their
+//!   own (`nohup`, `disown`) get no signal. The child is left unreaped meanwhile, so its id still names its group. On
+//!   Windows the child's job ends, its whole tree;
 //! - a kill reports whether the program ended, in place of herdr's grace after the kill: its exit seen within
 //!   [`TERMINATION_LIMIT`] of the first signal (a plain hangup on Unix, which the program may ignore, within
 //!   [`KILL_LIMIT`]), then its end recorded, which waits for the PTY from the exit, so a slow exit (a loaded Windows
@@ -108,6 +108,7 @@ use super::replies::{
     Answer, DELEGATION_WAIT, Facts, KITTY_STORAGE_LIMIT, KITTY_WAIT, Outlet, PARK_LOW, Replies, ServerEffects,
 };
 use super::snapshot::{self, Kind, SnapshotError};
+use crate::job::{Hangup, Signal, Sweeper};
 use crate::protocol::{DelegatedReply, ExitStatus, GridSize, LeadRole, Managed, ReplyMetadata, SessionSpec};
 
 /// The variable naming a session in its program's environment.
@@ -140,9 +141,8 @@ pub const KILL_LIMIT: Duration = Duration::from_millis(1500);
 pub const TERMINATION_LIMIT: Duration = Duration::from_secs(5);
 /// How long an attach or a resync waits for a cut its snapshot can be taken at.
 pub const SNAPSHOT_WAIT: Duration = Duration::from_secs(2);
-/// How often a kill's grace looks at what of the program's session lives on (herdr's poll).
-#[cfg(unix)]
-const SESSION_POLL: Duration = Duration::from_millis(20);
+/// How often a kill's grace looks at what of the program's process group lives on (herdr's poll).
+const GROUP_POLL: Duration = Duration::from_millis(20);
 /// How long the waiter holds off reaping the program for a kill under way, which holds it for the hangup, at most
 /// [`PaneConfig::kill_grace`] and the kill; past it the program is reaped, and the kill then signals nothing.
 const REAP_HOLD_LIMIT: Duration = Duration::from_secs(5);
@@ -336,8 +336,7 @@ pub(super) struct State {
     /// Counts the changes of the terminal's screen: reads, resizes and prints ([`Pane::revision`]).
     pub(super) revision: u64,
     pub(super) size: GridSize,
-    /// The PTY actor stopped.
-    pty_ended: bool,
+    pty: Pty,
     /// The program exited; it is not reaped before [`State::reaping`].
     exited: bool,
     /// The kills under way that need the program unreaped, so its process group can still be signalled.
@@ -356,6 +355,16 @@ pub(super) struct State {
     pub(super) recovery: Recovery,
     /// The program held before it runs ([`SessionSpec::hold`]) until another client than its creator leads.
     held: Option<Held>,
+}
+
+/// What the end of the program still waits for from its PTY.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pty {
+    Open,
+    /// A forced kill waits for it no longer ([`Core::leave_pty`]).
+    Left,
+    /// The PTY actor stopped.
+    Ended,
 }
 
 /// A program held before it runs, and the client whose lead does not let it run: its creator.
@@ -483,7 +492,7 @@ impl Core {
     }
 
     fn pty_ended(&self) {
-        self.lock().pty_ended = true;
+        self.lock().pty = Pty::Ended;
         self.changed.notify_all();
     }
 
@@ -511,6 +520,17 @@ impl Core {
         }
         state.reap_holds += 1;
         true
+    }
+
+    /// The grace of a forced kill is over: if the program exited in it, its last output had that time to be read, so
+    /// its waiter waits no longer for a PTY that a surviving job holds open. On Windows the kill ends every holder.
+    fn leave_pty(&self) {
+        let mut state = self.lock();
+        if cfg!(unix) && state.exited && state.pty == Pty::Open {
+            state.pty = Pty::Left;
+        }
+        drop(state);
+        self.changed.notify_all();
     }
 
     fn release_reap(&self) {
@@ -1232,13 +1252,14 @@ impl Pane {
         self.exit_status()
     }
 
-    /// End the session's program and its tree. Without `force`, a hangup to its process group, so a program or a
-    /// member of its group that ignores it lives on; with `force`, [`Pane::end_tree`]'s hangup and then kill of the
-    /// whole group and of every other process of its session, which ends those too. On Windows either ends the
-    /// program's job, its whole tree, at once.
+    /// End the session's program. Without `force`, a hangup to its process group, so a program or a member of its
+    /// group that ignores it lives on. With `force`, the hangup and then the kill of [`Pane::end_program`], which end
+    /// the group and hang up the terminal's foreground job. No background job of the shell gets a signal. On Windows
+    /// either ends the program's job, its whole tree, at once.
     /// Whether the program ended: its exit seen within [`TERMINATION_LIMIT`] of the first signal ([`KILL_LIMIT`] for
     /// a plain kill on Unix, which the program may ignore), and its end recorded after it, once the PTY ended or
-    /// [`EXIT_GRACE`] after the exit, however late the exit came.
+    /// [`EXIT_GRACE`] after the exit, however late the exit came. A surviving job that holds the PTY holds up a forced
+    /// kill for its grace, or for up to [`EXIT_GRACE`] after the exit when the exit is not seen in the grace.
     ///
     /// # Errors
     ///
@@ -1251,7 +1272,7 @@ impl Pane {
         let deadline = Instant::now() + if certain { TERMINATION_LIMIT } else { KILL_LIMIT };
         if still_the_program(self) {
             if force {
-                self.end_tree()?;
+                self.end_program()?;
             } else {
                 self.killer.hang_up()?;
             }
@@ -1259,42 +1280,52 @@ impl Pane {
         Ok(self.ends_by(deadline))
     }
 
-    /// herdr's `shutdown_pane_processes`: a hangup to the program's process group and the rest of its session, up
-    /// to [`PaneConfig::kill_grace`] for the program, the PTY and the session's other processes to end (so a job that handles
-    /// the hangup has the grace to, though it let go of the PTY or the tty was revoked, as macOS does when the
-    /// session's leader exits), then a kill of both, which ends a process that ignores the hangup, in the program's
-    /// group or in one of its own (a job-controlling shell's `nohup` or `disown`ed job). A stopped member of the
-    /// foreground job is continued once the program exited, so it has that grace too. The program is held
-    /// unreaped for up to [`REAP_HOLD_LIMIT`], so its group and its session, both named by its id, are still reached
-    /// once it exited.
+    /// herdr's `shutdown_pane_processes` with upstream's reach (module docs): a hangup to the program's process group
+    /// and to its terminal's foreground job, up to [`PaneConfig::kill_grace`] for the program, its group and the PTY to
+    /// end, then a kill of the group. The foreground job gets only the hangup, so one that ignores it survives: a
+    /// restart, which replaces the program, ends it itself. A stopped member of that job is continued after the program
+    /// exited. The program is held unreaped for up to [`REAP_HOLD_LIMIT`], so its id still names its group.
     /// Nothing once it is being reaped: its id may be reused by then.
     ///
     /// # Errors
     ///
     /// As [`Pane::kill`]; the kill is sent even when the hangup fails.
-    fn end_tree(&self) -> io::Result<()> {
+    fn end_program(&self) -> io::Result<()> {
+        let jobs = Sweeper::live();
+        // read before the hangup: the terminal names its foreground group only while the program runs
+        let mut left = foreground_left(&jobs, self.pid);
         if !still_the_program(self) || !self.core.hold_reap() {
             return Ok(());
         }
-        // read before the hangup: the terminal names its foreground group only while the program runs
-        let left = foreground_left(self.pid);
+        let program = left.as_ref().map(|left| left.shell);
         let hung_up = self.killer.hang_up();
-        signal_session(self.pid, crate::job::Signal::HangUp);
+        if let Some(left) = &left {
+            jobs.send(Signal::HangUp, &left.job);
+        }
         if hung_up.is_ok() {
             let deadline = Instant::now() + self.kill_grace;
-            if let Some(left) = left
-                && self.core.wait_for(self.kill_grace, |state| state.exited)
-            {
-                // what is still stopped, the kill below ends
-                let _ = crate::job::Sweeper::live().continue_stopped(&left);
+            if self.core.wait_for(self.kill_grace, |state| state.exited) {
+                left.take_if(|left| jobs.continue_stopped(left));
             }
             let rest = deadline.saturating_duration_since(Instant::now());
-            self.core.wait_for(rest, |state| state.exited && state.pty_ended);
-            wait_for_session(self.pid, deadline);
+            self.core
+                .wait_for(rest, |state| state.exited && state.pty == Pty::Ended);
+            // a member that handles the hangup has the grace to, also when it let go of the PTY
+            while Instant::now() < deadline && program.is_some_and(|program| jobs.group_outlives(&program)) {
+                std::thread::sleep(GROUP_POLL);
+            }
         }
-        let killed = self.killer.kill_tree();
-        signal_session(self.pid, crate::job::Signal::Kill);
+        self.core.leave_pty();
+        // nothing holds the id of an adopted program that ended, so its group must still be there
+        let killed = if program.is_none_or(|program| jobs.is_running(&[program])) {
+            self.killer.kill_tree()
+        } else {
+            Ok(())
+        };
         self.core.release_reap();
+        if let Some(left) = left {
+            jobs.continue_later(left);
+        }
         hung_up.and(killed)
     }
 
@@ -1327,7 +1358,7 @@ impl Pane {
 }
 
 impl Drop for Pane {
-    /// A pane let go of while its program runs ends it and its tree ([`Pane::end_tree`]). The waiter's clone of the
+    /// A pane let go of while its program runs ends it ([`Pane::end_program`]). The waiter's clone of the
     /// actor keeps reading the PTY until the program's end is recorded, so its last output still reaches the clients.
     fn drop(&mut self) {
         // a pane handed over runs in the new server, or was not the new server's yet (an import that never committed)
@@ -1335,17 +1366,17 @@ impl Drop for Pane {
             return;
         }
         if self.exit_status().is_none()
-            && let Err(err) = self.end_tree()
+            && let Err(err) = self.end_program()
         {
             tracing::warn!(session = %self.name, %err, "ending a dropped session's program failed");
         }
     }
 }
 
-/// Whether `pane`'s pid still names its program, so its group and session may be signalled: always for a child of
-/// this server, which holds it unreaped (and on Windows, whose job names the tree); for a program an update handoff
-/// brought over on Unix, only while the process of that pid has the program's start time (best effort: nothing holds
-/// the pid between this look and the signal).
+/// Whether `pane`'s pid still names its program, so its group and its terminal's foreground job may be signalled:
+/// always for a child of this server, which holds it unreaped (and on Windows, whose job names the tree); for a program
+/// an update handoff brought over on Unix, only while the process of that pid has the program's start time (best
+/// effort: nothing holds the pid between this look and the signal).
 fn still_the_program(pane: &Pane) -> bool {
     #[cfg(unix)]
     {
@@ -1358,56 +1389,14 @@ fn still_the_program(pane: &Pane) -> bool {
     }
 }
 
-/// The foreground job of the terminal the program `pid` leads, which a hangup of the program leaves. Nothing on
-/// Windows, whose job ends the tree at once.
-#[cfg(unix)]
-fn foreground_left(pid: u32) -> Option<crate::job::Hangup> {
-    crate::job::Sweeper::live().hangup(i32::try_from(pid).ok()?)
-}
-
-#[cfg(windows)]
-fn foreground_left(_pid: u32) -> Option<crate::job::Hangup> {
-    None
-}
-
-/// `signal` to every process of the session the program `pid` leads (ngterm-pty starts it in a session of its own,
-/// so the session's id is its pid), read afresh, so a process the hangup reparented or one forked meanwhile is
-/// reached. Only while [`Pane::end_tree`] holds the program unreaped: its pid, and so the session's id, cannot be
-/// reused meanwhile. Best effort, as herdr's: a member gone by the signal is passed over, and an unreadable table
-/// leaves only the group's signal. Nothing on Windows, whose job holds the tree.
-#[cfg(unix)]
-fn signal_session(pid: u32, signal: crate::job::Signal) {
-    let Ok(session) = i32::try_from(pid) else {
-        return;
-    };
-    for record in crate::job::session_members(session).unwrap_or_default() {
-        crate::job::signal(signal, &record);
+/// The program `pid` with the foreground job of its terminal, which a hangup of the program's group does not reach.
+/// `None` when the process table cannot be read, and on Windows, whose job ends the tree at once.
+fn foreground_left(jobs: &Sweeper, pid: u32) -> Option<Hangup> {
+    if cfg!(windows) {
+        return None;
     }
+    jobs.hangup(i32::try_from(pid).ok()?)
 }
-
-#[cfg(windows)]
-fn signal_session(_pid: u32, _signal: crate::job::Signal) {}
-
-/// Until `deadline`, while a process of the session the program `pid` leads, other than the program, lives on
-/// (herdr's `wait_for_processes_to_exit`, which counts a zombie as alive too), read afresh each [`SESSION_POLL`].
-/// A session with no other process, or a deadline already past, costs at most one read and no wait. Under
-/// [`Pane::end_tree`]'s hold, as [`signal_session`]; an unreadable table ends the wait. Nothing on Windows, whose
-/// job holds the tree.
-#[cfg(unix)]
-fn wait_for_session(pid: u32, deadline: Instant) {
-    let Ok(session) = i32::try_from(pid) else {
-        return;
-    };
-    let lives_on = || {
-        crate::job::session_members(session).is_some_and(|members| members.iter().any(|member| member.pid != session))
-    };
-    while Instant::now() < deadline && lives_on() {
-        std::thread::sleep(SESSION_POLL);
-    }
-}
-
-#[cfg(windows)]
-fn wait_for_session(_pid: u32, _deadline: Instant) {}
 
 /// The program of `spec` with the environment `env` as its whole environment.
 fn command(spec: &SessionSpec, env: &[(String, String)]) -> io::Result<ngterm_pty::Command> {
@@ -1575,7 +1564,7 @@ fn assemble(parts: Parts, timer: Arc<Condvar>, outlet: Arc<Outlet>) -> Arc<Core>
             offset: parts.offset,
             revision: parts.revision,
             size: parts.size,
-            pty_ended: false,
+            pty: Pty::Open,
             exited: false,
             reap_holds: 0,
             reaping: false,
@@ -1709,9 +1698,9 @@ fn start_actor(id: u64, master: ngterm_pty::Master, core: &Arc<Core>, quiesced: 
     Actor::spawn(config)
 }
 
-/// The child's waiter: its exit, then the PTY's end (within [`EXIT_GRACE`]), then, once no kill holds it, its
-/// reaping, then the end recorded for the clients. The child stays unreaped until then, so a kill still reaches the
-/// members of its process group that outlived it.
+/// The child's waiter: its exit, then the PTY's end (within [`EXIT_GRACE`], or a forced kill's grace), then, once no
+/// kill holds it, its reaping, then the end recorded for the clients. The child stays unreaped until then, so a kill
+/// still reaches the members of its process group that outlived it.
 fn start_waiter(id: u64, mut child: Child, core: &Arc<Core>, actor: &ActorHandle) -> io::Result<()> {
     let core = Arc::clone(core);
     // a clone keeps the actor running until the end is recorded, even once the pane is dropped
@@ -1723,7 +1712,7 @@ fn start_waiter(id: u64, mut child: Child, core: &Arc<Core>, actor: &ActorHandle
                 core.hold_for_handoff();
                 core.child_exited(&actor);
                 actor.child_exited();
-                core.wait_for(EXIT_GRACE, |state| state.pty_ended);
+                core.wait_for(EXIT_GRACE, |state| state.pty != Pty::Open);
                 core.begin_reap();
                 child.wait()
             });

@@ -962,6 +962,7 @@ impl AppState {
     /// connection's thread waits for the deferred reply. A follower's poll settles nothing and leaves the windows
     /// alone ([`ngterm_core::settles_after`]).
     pub fn handle_request(&mut self, request: &Request) -> Reply {
+        let ends = self.core.pane_ends_started();
         let dispatched = self.core.begin(request);
         let reply = match dispatched {
             Dispatched::Done(response) if !ngterm_core::settles_after(request.cmd) => {
@@ -971,7 +972,7 @@ impl AppState {
             // a follower's poll that waits for a listing changes no more than one that answers at once
             waiting @ Dispatched::Pending { .. } if !ngterm_core::settles_after(request.cmd) => {
                 self.landing = Landing::Skip;
-                return self.reply(request, waiting);
+                return self.reply(request, ends, waiting);
             }
             Dispatched::Done(response) if request.cmd == Command::Session(SessionCmd::OverlayJobRun) && response.ok => {
                 self.job_stream(response)
@@ -989,21 +990,42 @@ impl AppState {
             }
             other => {
                 self.settle();
-                return self.reply(request, other);
+                return self.reply(request, ends, other);
             }
         };
         self.settle();
         reply
     }
 
-    /// The reply of a dispatched request: its answer, or a deferred one its next step sends.
-    fn reply(&self, request: &Request, dispatched: Dispatched) -> Reply {
-        match dispatched {
-            Dispatched::Done(response) => response.into(),
-            Dispatched::Pending { after, resume } => {
+    /// The reply of a request's settled step: its answer, or a deferred one that a later step or the end of a removed
+    /// pane sends.
+    fn reply(&self, request: &Request, ends: u64, step: Dispatched) -> Reply {
+        match step {
+            Dispatched::Done(response) if !self.core.pane_ends_run(ends) => response.into(),
+            step => {
                 let (reply, sender) = Reply::deferred();
-                self.schedule(request.cmd, after, resume, Waiter::Socket(sender));
+                self.answer(request.cmd, ends, step, Waiter::Socket(sender), Undelivered::default());
                 reply
+            }
+        }
+    }
+
+    /// Answers `waiter` with a request's settled step, or schedules the next one. An answer waits for the ends of the
+    /// panes that the step removed, as counted since `ends`; `undelivered` runs if it does not reach the client.
+    fn answer(&self, cmd: Command, ends: u64, step: Dispatched, waiter: Waiter, undelivered: Undelivered) {
+        match step {
+            Dispatched::Done(response) if !self.core.pane_ends_run(ends) => waiter.send(response, undelivered),
+            Dispatched::Done(response) => {
+                let poster = self.poster.clone();
+                self.core.after_pane_ends(ends, move || match waiter {
+                    // the pages are the main thread's
+                    Waiter::Page(_) => post(&poster, move |_| waiter.send(response, undelivered)),
+                    waiter => waiter.send(response, undelivered),
+                });
+            }
+            Dispatched::Pending { after, resume } => {
+                let held = self.core.pane_ends_run(ends).then_some(ends);
+                self.schedule(cmd, after, resume, waiter, held);
             }
         }
     }
@@ -1018,17 +1040,15 @@ impl AppState {
     /// unwinding into the main loop.
     fn run_page_request(&mut self, request: &Request, page: Waiter) {
         let cmd = request.cmd;
+        let ends = self.core.pane_ends_started();
         let dispatched = panic::catch_unwind(AssertUnwindSafe(|| self.core.begin(request)));
         let undelivered = self.mail_undo();
         self.settle();
-        match dispatched {
-            Ok(Dispatched::Done(response)) => page.send(response, undelivered),
-            Ok(Dispatched::Pending { after, resume }) => self.schedule(cmd, after, resume, page),
-            Err(_) => {
-                tracing::error!(%cmd, "control handler panicked on a page's request");
-                page.send(ControlError::HandlerPanicked(cmd).into(), Undelivered::default());
-            }
-        }
+        let step = dispatched.unwrap_or_else(|_| {
+            tracing::error!(%cmd, "control handler panicked on a page's request");
+            Dispatched::Done(ControlError::HandlerPanicked(cmd).into())
+        });
+        self.answer(cmd, ends, step, page, undelivered);
     }
 
     /// Input reached a page: auto-follow waits for the user, as for typing in a terminal.
@@ -1258,6 +1278,7 @@ impl AppState {
                 after,
                 resume,
                 Waiter::ReplicaText,
+                None,
             );
         }
     }
@@ -1312,11 +1333,11 @@ impl AppState {
     /// Runs `resume` after `after`; a closed loop drops it. A socket waiter's dropped sender then answers "shutting
     /// down"; a page's bridge request gets no answer here, and the engine answers it "page closed" when the quit closes
     /// the page.
-    fn schedule(&self, cmd: Command, after: Duration, resume: Resume, sender: Waiter) {
+    fn schedule(&self, cmd: Command, after: Duration, resume: Resume, sender: Waiter, held: Option<u64>) {
         let Some(main_loop) = self.poster.upgrade() else {
             return;
         };
-        let task = Box::new(move |state: &mut Self| state.resume(cmd, resume, sender));
+        let task = Box::new(move |state: &mut Self| state.resume(cmd, resume, sender, held));
         if main_loop.post_after(after, task).is_err() {
             tracing::debug!(%cmd, "deferred reply dropped: the loop is closed");
         }
@@ -1339,8 +1360,9 @@ impl AppState {
     }
 
     /// One step of a waiting command; a panic in it answers `ok:false` as a handler's panic does. A step that only waits on
-    /// for a listing settles nothing.
-    fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter) {
+    /// for a listing settles nothing. `held` counts the ends from an earlier step that removed a pane whose end the
+    /// answer still waits for.
+    fn resume(&mut self, cmd: Command, resume: Resume, sender: Waiter, held: Option<u64>) {
         // the mail stays for a next reader that already waits; for a page that is gone, `mail_undo` puts it back
         if let Waiter::Socket(client) = &sender
             && ngterm_core::needs_its_client(cmd)
@@ -1350,25 +1372,20 @@ impl AppState {
             sender.send(ControlError::ClientGone.into(), Undelivered::default());
             return;
         }
+        let ends = held.unwrap_or_else(|| self.core.pane_ends_started());
         let step = panic::catch_unwind(AssertUnwindSafe(|| self.core.resume(cmd, resume)));
         let undelivered = self.mail_undo();
-        let (step, settles) = match step {
-            Ok((step, settles)) => (Ok(step), settles),
-            Err(panic) => (Err(panic), ngterm_core::settles_after(cmd)),
-        };
+        let (step, settles) = step.unwrap_or_else(|_| {
+            tracing::error!(%cmd, "control handler panicked in a deferred step");
+            let failed = Dispatched::Done(ControlError::HandlerPanicked(cmd).into());
+            (failed, ngterm_core::settles_after(cmd))
+        });
         if settles {
             self.settle();
         } else {
             self.landing = Landing::Skip;
         }
-        match step {
-            Ok(Dispatched::Done(response)) => sender.send(response, undelivered),
-            Ok(Dispatched::Pending { after, resume }) => self.schedule(cmd, after, resume, sender),
-            Err(_) => {
-                tracing::error!(%cmd, "control handler panicked in a deferred step");
-                sender.send(ControlError::HandlerPanicked(cmd).into(), Undelivered::default());
-            }
-        }
+        self.answer(cmd, ends, step, sender, undelivered);
     }
 
     /// Quits the app a moment after a command asked for it (`live.reset`), so the command's reply is written first

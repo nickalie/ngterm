@@ -1083,6 +1083,7 @@ fn the_end_of_a_restart_rereads_the_panes() {
     live.fixture.core.live.restart_waits = crate::commands::restart_follow::RestartWaits {
         shell: short,
         follow: short,
+        ..Default::default()
     };
     // no new shell shows up: the restart fails once it holds the pane, and so does its follow
     let restart = live.fixture.core.begin(&request).finish_now(&mut live.fixture.core);

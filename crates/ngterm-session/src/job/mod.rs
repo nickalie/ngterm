@@ -9,18 +9,19 @@
 //! - [`foreground_job`] picks a shell's job from a table: on Unix the members of its terminal's foreground process
 //!   group when the shell is not in it ([`group_job`]); on Windows, which has no job control, the shell's live
 //!   descendants ([`descendant_job`], herdr's process snapshot). Both rules are pure and tested on every OS.
-//! - [`session_members`] reads, on Unix, every process of a session, which a live pane's forced end signals.
 //! - [`signal`] sends a [`Signal`] to a [`ProcessRecord`]: `SIGHUP`, `SIGCONT` or `SIGKILL` to its pid on Unix; on
 //!   Windows a hangup and a kill both terminate the process, since a console that goes away ends what it ran as well,
 //!   and only once the handle opened to end it names the process the record was taken of (its creation time).
 //! - [`Sweeper`] puts them together for the session hosts: the job captured before a kill, signalled after it, and
-//!   matched on pid AND start time, so a recycled pid is never signalled.
+//!   matched on pid AND start time, so a recycled pid is never signalled. What joined the process group of the job
+//!   after that read is of the job too. [`still_running`] is the one rule for that, also for the group a pane's program
+//!   leads.
 //! - A stopped process that catches `SIGHUP` keeps it pending until it is continued, so once the shell ended, the
 //!   job's members still stopped are continued (upstream's `ProcessResume`). Not before: a job continued while its
 //!   terminal still lives can be stopped by it again. Windows has no job-control stop, so nothing is continued there.
 //!
 //! herdr: `src/platform/{linux,macos,windows}.rs` (`foreground_job`, `process_start_token`, `snapshot_processes`,
-//! `descendant_entries`, `process_creation_time`, `session_processes`, `signal_processes`) at `HERDR_REV` (`build/pins.env`), licensed under
+//! `descendant_entries`, `process_creation_time`, `signal_processes`) at `HERDR_REV` (`build/pins.env`), licensed under
 //! the Apache License 2.0, modified: one table read for a whole sweep in place of per-pid reads, the descendant walk
 //! guarded by creation times (a child never predates its parent, so a recycled parent pid adopts nothing), and a
 //! Windows termination opened with `PROCESS_TERMINATE`.
@@ -74,8 +75,8 @@ pub struct ProcessEntry {
     pub activity: Activity,
 }
 
-/// A shell's foreground job read before the shell's kill, with the shell's own record, whose end the job's resumption
-/// waits for (upstream's `Hangup`).
+/// A shell's foreground job read before the shell's kill (empty when it has none), with the shell's own record, whose
+/// end the job's resumption waits for (upstream's `Hangup`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hangup {
     pub shell: ProcessRecord,
@@ -99,17 +100,6 @@ pub fn read_table() -> Option<Vec<ProcessEntry>> {
     sys::read_table()
 }
 
-/// Every process of the session `session` (a session leader's pid), on Unix: what [`signal`] reaches a session's
-/// processes through when they sit in process groups of their own (a job-controlling shell's jobs), as herdr's
-/// `session_processes` does for its pane shutdown. Linux reads every `/proc` stat line's session, macOS asks `getsid`
-/// of every process `sysctl(KERN_PROC_ALL)` lists. `None` when the table cannot be read. Windows has no sessions:
-/// a pane's tree is its job there.
-#[cfg(unix)]
-#[must_use]
-pub fn session_members(session: i32) -> Option<Vec<ProcessRecord>> {
-    sys::session_members(session)
-}
-
 /// Sends `signal` to the process of `record`, best effort: a process gone meanwhile, or one this user may not signal,
 /// is left alone.
 pub fn signal(signal: Signal, record: &ProcessRecord) {
@@ -127,26 +117,52 @@ pub fn foreground_job(shell: i32, table: &[ProcessEntry]) -> Vec<ProcessRecord> 
     }
 }
 
-/// The foreground job of `shell` with the shell's record; `None` when it has no job or is not in `table`.
+/// The foreground job of `shell` with the shell's record; `None` when it is not in `table`.
 #[must_use]
 pub fn hangup(shell: i32, table: &[ProcessEntry]) -> Option<Hangup> {
     let record = table.iter().find(|entry| entry.record.pid == shell)?.record;
-    let job = foreground_job(shell, table);
-    (!job.is_empty()).then_some(Hangup { shell: record, job })
+    Some(Hangup {
+        shell: record,
+        job: foreground_job(shell, table),
+    })
 }
 
-/// The members of `hangup`'s job that `table` shows stopped, matched on pid and start time; `None` while its shell
-/// still runs.
+/// The members of `hangup`'s job that `table` shows stopped ([`still_running`]); `None` while its shell still runs.
 #[must_use]
 pub fn stopped_survivors(hangup: &Hangup, table: &[ProcessEntry]) -> Option<Vec<ProcessRecord>> {
-    let with = |wanted: fn(Activity) -> bool| -> Vec<ProcessEntry> {
-        table.iter().filter(|entry| wanted(entry.activity)).copied().collect()
-    };
-    let alive = with(|activity| activity != Activity::Ended);
+    let alive: Vec<ProcessEntry> = table
+        .iter()
+        .filter(|entry| entry.activity != Activity::Ended)
+        .copied()
+        .collect();
     if !survivors(&[hangup.shell], &alive).is_empty() {
         return None;
     }
-    Some(survivors(&hangup.job, &with(|activity| activity == Activity::Stopped)))
+    let mut left = still_running(&hangup.job, table);
+    left.retain(|entry| entry.activity == Activity::Stopped);
+    Some(left.into_iter().map(|entry| entry.record).collect())
+}
+
+/// What of `job` is in `table`: its processes, matched on pid and start time, and what else runs in their process
+/// groups, whenever it started, as a child that a member started on the hangup. The system gives no process the id of a
+/// group that has a member, so a process with that id that is not of `job` tells that the group is a later one.
+#[must_use]
+pub fn still_running(job: &[ProcessRecord], table: &[ProcessEntry]) -> Vec<ProcessEntry> {
+    let left = survivors(job, table);
+    let known = |entry: &ProcessEntry| left.iter().any(|record| record.pid == entry.record.pid);
+    let reused = |group: i32| table.iter().any(|entry| entry.record.pid == group && !known(entry));
+    let joined = |entry: &ProcessEntry| {
+        let group = entry.record.group;
+        entry.activity != Activity::Ended
+            && group > 1
+            && job.iter().any(|record| record.group == group)
+            && !reused(group)
+    };
+    table
+        .iter()
+        .filter(|entry| known(entry) || joined(entry))
+        .copied()
+        .collect()
 }
 
 /// The Unix rule: the members of the terminal's foreground process group when `shell` is not in it, the job the
@@ -221,8 +237,8 @@ impl Sweeper {
         (self.table)().map(|table| foreground_job(shell, &table))
     }
 
-    /// One shell's foreground job with the shell's record, for [`Sweeper::hang_up`]; `None` without a job, or when the
-    /// table cannot be read.
+    /// One shell's foreground job with the shell's record, for [`Sweeper::hang_up`]; `None` when the shell is gone or
+    /// the table cannot be read.
     #[must_use]
     pub fn hangup(&self, shell: i32) -> Option<Hangup> {
         (self.table)().and_then(|table| hangup(shell, &table))
@@ -253,6 +269,9 @@ impl Sweeper {
     /// [`Sweeper::continue_stopped`] on a thread of its own, once the shell ended within [`RESUME_LIMIT`]; a job whose
     /// shell outlives that is left alone. A process that exits meanwhile takes the wait with it, as upstream's quit.
     pub fn continue_later(&self, hangup: Hangup) {
+        if hangup.job.is_empty() {
+            return;
+        }
         let sweeper = self.clone();
         let started = std::thread::Builder::new()
             .name("ngterm-job-resume".to_owned())
@@ -269,19 +288,31 @@ impl Sweeper {
         }
     }
 
-    /// Whether any process of `job` still runs; an unreadable table counts as running.
+    /// Whether any process of `job` is [`still_running`]; an unreadable table counts as running. A table is no snapshot:
+    /// the system lists the processes, then each one is read. A member that starts a child after the list and ends
+    /// before its read leaves neither in the table, so only a second table without a member tells that the job ended.
     #[must_use]
     pub fn is_running(&self, job: &[ProcessRecord]) -> bool {
-        (self.table)().map_or(!job.is_empty(), |table| !survivors(job, &table).is_empty())
+        let seen = || (self.table)().is_none_or(|table| !still_running(job, &table).is_empty());
+        !job.is_empty() && (seen() || seen())
     }
 
-    /// Sends `signal` to every process of `job` still running; nothing when the table cannot be read.
+    /// Whether anything but `leader` runs in the process group it leads; an unreadable table shows nothing.
+    #[must_use]
+    pub fn group_outlives(&self, leader: &ProcessRecord) -> bool {
+        let table = (self.table)().unwrap_or_default();
+        still_running(&[*leader], &table)
+            .iter()
+            .any(|entry| entry.record.pid != leader.pid)
+    }
+
+    /// Sends `signal` to every process of `job` [`still_running`]; nothing when the table cannot be read.
     pub fn send(&self, signal: Signal, job: &[ProcessRecord]) {
         let Some(table) = (self.table)() else {
             return;
         };
-        for record in survivors(job, &table) {
-            (self.signal)(signal, &record);
+        for entry in still_running(job, &table) {
+            (self.signal)(signal, &entry.record);
         }
     }
 }

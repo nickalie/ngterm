@@ -822,7 +822,7 @@ impl Core {
 
     /// The quit path: makes every pending close final, then writes every open window and the index (upstream's
     /// `applicationWillTerminate` save), and the catalog's operation table if it is unsaved, after its windows when it
-    /// waits for them. Whether every write landed.
+    /// waits for them. Then waits for the kills of removed panes under way. Whether every write landed.
     pub fn save_all(&mut self) -> bool {
         self.cancel_all_modals();
         self.library.finalize_all_pending_closes();
@@ -832,6 +832,7 @@ impl Core {
         let _ = self.commit();
         let windows = self.save_windows();
         let operations = self.save_waiting_operations();
+        self.finish_pane_ends();
         windows && operations
     }
 

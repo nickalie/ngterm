@@ -36,9 +36,9 @@ use crate::restore::capture::ForegroundReader;
 
 /// How long the old shell may take to show up in the listing.
 const SHELL_WAIT: Duration = Duration::from_secs(5);
-/// How long the old program has to act on the hangup before it is killed, and then to die of that.
-const HANGUP_GRACE: Duration = Duration::from_secs(1);
-const KILL_GRACE: Duration = Duration::from_millis(500);
+/// How long the old program has to act on the hangup before it is killed; [`super::restart_follow::RestartWaits::kill`]
+/// is the time it then has to end.
+pub(crate) const HANGUP_GRACE: Duration = Duration::from_secs(1);
 /// The pause between probes.
 const POLL: Duration = Duration::from_millis(100);
 
@@ -222,7 +222,7 @@ fn end_old_shell(core: &mut Core, job: Job, old: i32) -> Dispatched {
         program,
         replay,
         deadline: Instant::now(),
-        killed: false,
+        kills: 0,
     };
     poll_kill(core, job, ending, result, previous)
 }
@@ -268,8 +268,8 @@ struct Ending {
     program: Vec<ProcessRecord>,
     replay: Option<Launch>,
     deadline: Instant,
-    /// The old program outlived the hangup grace and was killed.
-    killed: bool,
+    /// How many kills went to the old program, which outlived the hangup grace.
+    kills: u32,
 }
 
 fn await_program_end(core: &mut Core, job: Job, mut ending: Ending) -> Dispatched {
@@ -277,22 +277,28 @@ fn await_program_end(core: &mut Core, job: Job, mut ending: Ending) -> Dispatche
     if !running {
         return rebuild(core, job, &ending);
     }
-    if Instant::now() < ending.deadline {
-        return later(move |core| await_program_end(core, job, ending));
+    let now = Instant::now();
+    let expired = now >= ending.deadline;
+    if expired && ending.kills > 1 {
+        close_ended_pane(core, &job);
+        return failure(format!(
+            "the old shell ended (pid {}) but its program is still running; nothing was started and the pane was \
+             closed",
+            ending.old
+        ));
     }
-    if !ending.killed {
+    if expired || ending.kills > 0 {
+        // the grace counts from the second kill: a main loop that stood still can use up the time after the first
+        if ending.kills < 2 {
+            ending.deadline = now + core.live.restart_waits.kill;
+        }
+        ending.kills += 1;
         if let Some(host) = core.live.host() {
+            // at each poll: a member can start a process between the read of the table and the signals
             host.end_job(&ending.program);
         }
-        ending.killed = true;
-        ending.deadline = Instant::now() + KILL_GRACE;
-        return later(move |core| await_program_end(core, job, ending));
     }
-    close_ended_pane(core, &job);
-    failure(format!(
-        "the old shell ended (pid {}) but its program is still running; nothing was started and the pane was closed",
-        ending.old
-    ))
+    later(move |core| await_program_end(core, job, ending))
 }
 
 fn rebuild(core: &mut Core, mut job: Job, ending: &Ending) -> Dispatched {

@@ -22,10 +22,11 @@ use crate::Core;
 /// The pause between two listings of a follow.
 const FOLLOW_POLL: Duration = Duration::from_millis(100);
 
-/// How long a restart waits for its new shell, both counted from the launch: before the reply, and before its
-/// viewers are told (upstream's `restartWaits`).
+/// How long a restart waits: for the end of a killed old program, counted from the second kill, and for its new shell,
+/// both counted from the launch: before the reply, and before its viewers are told (upstream's `restartWaits`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RestartWaits {
+    pub(crate) kill: Duration,
     pub(crate) shell: Duration,
     pub(crate) follow: Duration,
 }
@@ -33,6 +34,8 @@ pub(crate) struct RestartWaits {
 impl Default for RestartWaits {
     fn default() -> Self {
         Self {
+            // upstream waits 0.5 s, in which the kernel does not free some GB of memory
+            kill: Duration::from_secs(5),
             shell: Duration::from_secs(10),
             follow: Duration::from_secs(60),
         }

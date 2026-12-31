@@ -206,6 +206,11 @@ impl RequestCommand for Prune {
                   undo, and Reopen Closed Item brings the session back with a fresh shell rather than the process that \
                   was running.\n\
                   \n\
+                  On macOS and Linux the pane's shell ends and its foreground program is hung up, as when a terminal \
+                  closes. A program that ignores the hangup is not ended, and a background, nohup or disowned job of \
+                  the shell gets no signal. The shell can hang up its own jobs when it exits, as interactive bash, \
+                  zsh and fish do; nohup or disown keeps a job from that. On Windows every program of the pane ends.\n\
+                  \n\
                   Killing the daemon of the pane you are typing in can kill this ngtermctl before it reads the reply, \
                   the same way \"session close\" on your own session can.\n\
                   \n\

@@ -112,6 +112,12 @@ impl Live {
         &mut self.fixture.core
     }
 
+    /// Every kill the host got, also those of the panes that the last commit removed.
+    pub(super) fn kills(&self) -> Vec<(String, bool)> {
+        self.fixture.core.finish_pane_ends();
+        self.host.kills()
+    }
+
     /// Adds a shown split whose terminal is live, and returns its identity.
     pub(super) fn split(&mut self) -> Uuid {
         let session = self.session;
@@ -260,7 +266,7 @@ fn a_closed_remote_window_keeps_the_prune_and_the_reap_working_and_logs_nothing(
         live.host.set_record(&orphan, Some(0), Some(11), None);
         live.core().run_live_launch();
     });
-    let killed: Vec<String> = live.host.kills().into_iter().map(|(name, _)| name).collect();
+    let killed: Vec<String> = live.kills().into_iter().map(|(name, _)| name).collect();
     assert_eq!(killed, [orphan.clone(), orphan]);
     assert!(!log.contains("claim walk"), "{log}");
 }
@@ -317,13 +323,14 @@ fn a_closed_local_window_without_a_readable_file_blocks_the_prune_and_the_reap()
         assert_eq!(row["state"], json!("unknown"), "{name}");
         assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok, "{name}");
         live.core().run_live_launch();
-        assert!(live.host.kills().is_empty(), "{name}");
+        assert!(live.kills().is_empty(), "{name}");
     }
 }
 
 /// Opens the library from the state directory again, as the next launch does, and runs that launch's live steps.
 fn relaunch(live: &mut Live, state: &Path) {
     let core = live.core();
+    core.finish_pane_ends();
     let mut persistence = crate::persist::LibraryPersistence::new(state);
     core.library = persistence.bootstrap("/home/u");
     core.persistence = Some(persistence);
@@ -346,13 +353,13 @@ fn a_window_that_lost_its_saved_tree_blocks_the_reap_and_the_prune_until_it_is_d
         for launch in 1..=3 {
             relaunch(&mut live, state.path());
             assert!(live.core().library().is_open(window), "{name}");
-            assert!(live.host.kills().is_empty(), "{name}: launch {launch}");
+            assert!(live.kills().is_empty(), "{name}: launch {launch}");
             save_over(&mut live, window, &file);
         }
         live.core().close_window(window);
         live.core().commit();
         assert!(!live.send(LiveCmd::Prune, None, |_| {}).ok, "{name}: closed");
-        assert!(live.host.kills().is_empty(), "{name}");
+        assert!(live.kills().is_empty(), "{name}");
         live.core().remove_window(window);
         live.core().commit();
         assert!(complete(&mut live), "{name}: deleted");
@@ -401,7 +408,7 @@ fn assert_deletion_frees(live: &mut Live, state: &Path, window: Uuid, daemon: &s
     relaunch(live, state);
     assert!(complete(live), "{name}: the launch after it");
     assert!(
-        live.host.kills().iter().any(|(killed, _)| killed == daemon),
+        live.kills().iter().any(|(killed, _)| killed == daemon),
         "{name}: deleted"
     );
 }
@@ -412,7 +419,7 @@ fn ended_with_an_orphan(live: &mut Live, state: &Path, name: &str) -> Vec<String
     live.host.set_record(&orphan, Some(0), Some(11), None);
     relaunch(live, state);
     assert!(complete(live), "{name}");
-    let ended: Vec<String> = live.host.kills().into_iter().map(|(killed, _)| killed).collect();
+    let ended: Vec<String> = live.kills().into_iter().map(|(killed, _)| killed).collect();
     assert!(ended.contains(&orphan), "{name}: {ended:?}");
     ended
 }
@@ -420,7 +427,7 @@ fn ended_with_an_orphan(live: &mut Live, state: &Path, name: &str) -> Vec<String
 /// The next launch ends nothing and lists unindexed window `window` as a closed one, until its deletion.
 fn assert_unindexed_blocks_until_deleted(live: &mut Live, state: &Path, window: Uuid, daemon: &str, name: &str) {
     relaunch(live, state);
-    assert!(live.host.kills().is_empty(), "{name}");
+    assert!(live.kills().is_empty(), "{name}");
     assert!(!complete(live), "{name}");
     assert!(!live.core().library().is_open(window), "{name}");
     assert_deletion_frees(live, state, window, daemon, name);
@@ -438,7 +445,7 @@ fn a_session_newer_than_a_failed_last_save_survives_the_next_launches() {
         drop(guard);
         for launch in 1..=3 {
             relaunch(&mut live, state.path());
-            assert!(live.host.kills().is_empty(), "{name}: launch {launch}");
+            assert!(live.kills().is_empty(), "{name}: launch {launch}");
             assert!(!complete(&mut live), "{name}: launch {launch}");
             live.core().open_window(window);
             assert!(live.core().save_all(), "{name}: launch {launch}");
@@ -579,7 +586,7 @@ fn a_failed_save_the_disk_could_not_record_is_recorded_with_the_next_write() {
         assert!(write(live.core()), "{name}");
         relaunch(&mut live, state.path());
         assert!(!complete(&mut live), "{name}");
-        assert!(live.host.kills().is_empty(), "{name}");
+        assert!(live.kills().is_empty(), "{name}");
     }
 }
 
@@ -680,7 +687,7 @@ fn prune_kills_only_detached_orphans_and_reports_each() {
         })
     );
     // never forced, and never the claimed pane's or an attached one
-    assert_eq!(live.host.kills(), [(orphan, false), (stale, false)]);
+    assert_eq!(live.kills(), [(orphan, false), (stale, false)]);
 }
 
 /// Closes the live session for good, with a split, a scratch-less companion and another workspace's session, and lists
@@ -700,6 +707,7 @@ fn closed_with_their_daemons_running(live: &mut Live) -> Vec<String> {
     assert!(store.close_session(session).is_some());
     assert!(store.remove_workspace(workspace).is_some());
     live.core().commit();
+    live.core().finish_pane_ends();
     let daemons = [left, split, companion, other].map(daemon_name).to_vec();
     for daemon in &daemons {
         live.host.set_record(daemon, Some(0), Some(11), None);
@@ -708,7 +716,7 @@ fn closed_with_their_daemons_running(live: &mut Live) -> Vec<String> {
 }
 
 fn killed(live: &Live) -> std::collections::BTreeSet<String> {
-    live.host.kills().into_iter().map(|(name, _)| name).collect()
+    live.kills().into_iter().map(|(name, _)| name).collect()
 }
 
 /// A row that an update lost sits in Recent Closed while its program runs on: the next launch and a prune leave it, so
@@ -717,7 +725,7 @@ fn killed(live: &Live) -> std::collections::BTreeSet<String> {
 fn the_reap_and_the_prune_keep_the_sessions_that_recent_closed_reopens() {
     let (mut live, state) = persisted();
     closed_with_their_daemons_running(&mut live);
-    let before = live.host.kills().len();
+    let before = live.kills().len();
     relaunch(&mut live, state.path());
     let orphan = daemon_name(Uuid::from_u128(1));
     live.host.set_record(&orphan, Some(0), Some(12), None);
@@ -729,7 +737,7 @@ fn the_reap_and_the_prune_keep_the_sessions_that_recent_closed_reopens() {
         result(&live.send(LiveCmd::Prune, None, |_| {})),
         json!({"text": "no orphan daemons; kept 4 that Recent Closed can reopen", "affected": 0})
     );
-    assert_eq!(live.host.kills()[before..], [(orphan, false)]);
+    assert_eq!(live.kills()[before..], [(orphan, false)]);
 
     let entry = live
         .core()
@@ -837,7 +845,7 @@ fn an_unreadable_recent_closed_list_blocks_the_reap_and_the_prune() {
                 .is_some_and(|error| error.starts_with("could not read the recent closed list")),
             "{name}: {refused:?}"
         );
-        assert!(live.host.kills().is_empty(), "{name}");
+        assert!(live.kills().is_empty(), "{name}");
     }
 }
 
@@ -905,7 +913,7 @@ fn kill_refuses_in_upstream_s_order() {
         (a.pane, a.force) = (Some("left".to_owned()), Some(true));
     });
     assert_eq!(absent, failure(&format!("{} is not running", daemon_name(live.left))));
-    assert!(live.host.kills().is_empty());
+    assert!(live.kills().is_empty());
 }
 
 #[test]
@@ -926,7 +934,7 @@ fn a_confirmed_kill_closes_the_split_and_is_not_finalized_twice() {
     let session = live.fixture.store().session(live.session).unwrap();
     assert!(!session.split.exists && session.split_pane_identity.is_none());
     // the forced kill only: the split's removal does not ask the host to kill a name that is gone
-    assert_eq!(live.host.kills(), [(daemon, true)]);
+    assert_eq!(live.kills(), [(daemon, true)]);
 }
 
 /// Upstream's `zmx.kill.pane` cases: the pinned form checks its token after the kill refusals and before any kill.
@@ -961,13 +969,13 @@ fn a_pinned_kill_requires_its_token_and_refuses_one_that_is_no_longer_that_pane(
         pinned(&mut live, Some(&left)),
         failure(&format!("pane {left} is no longer the right pane; nothing was killed"))
     );
-    assert!(live.host.kills().is_empty());
+    assert!(live.kills().is_empty());
     let response = pinned(&mut live, Some(&uuid_string(split)));
     assert_eq!(
         result(&response),
         json!({"id": sid, "text": format!("killed {daemon}"), "pane": "right"})
     );
-    assert_eq!(live.host.kills(), [(daemon, true)]);
+    assert_eq!(live.kills(), [(daemon, true)]);
 }
 
 #[test]
@@ -995,13 +1003,13 @@ fn a_killed_parent_respawns_and_its_new_daemon_ends_with_the_session() {
     let session = live.fixture.store().session(parent).unwrap();
     assert_eq!((session.primary_respawns(), session.pane_identity), (1, live.left));
     assert!(!session.surface.is_present(), "the frontend mounts the fresh terminal");
-    assert_eq!(live.host.kills(), [(daemon.clone(), true)]);
+    assert_eq!(live.kills(), [(daemon.clone(), true)]);
 
     // the respawned shell runs a new daemon under the same name, which the parent's close ends like any other
     let companion = live.fixture.store().session(companion).unwrap().pane_identity;
     live.fixture.store_mut().unwrap().close_session(parent);
     let _ = live.core().commit();
-    let names: Vec<String> = live.host.kills().into_iter().map(|(name, _)| name).collect();
+    let names: Vec<String> = live.kills().into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, [daemon.clone(), daemon_name(companion), daemon]);
 }
 
@@ -1080,10 +1088,10 @@ fn a_soft_closed_session_ends_its_daemons_only_once_the_close_is_final() {
     assert!(live.fixture.store_mut().unwrap().soft_close_session(session));
     // a soft close holds the daemons for its undo window; making it final ends both
     let _ = live.core().commit();
-    assert!(live.host.kills().is_empty(), "killed inside the undo window");
+    assert!(live.kills().is_empty(), "killed inside the undo window");
     live.core().library_mut().finalize_all_pending_closes();
     let _ = live.core().commit();
-    let mut killed: Vec<(String, bool)> = live.host.kills();
+    let mut killed: Vec<(String, bool)> = live.kills();
     killed.sort();
     let mut expected = vec![(daemon_name(live.left), true), (daemon_name(split), true)];
     expected.sort();
@@ -1097,7 +1105,7 @@ fn a_hard_closed_session_ends_its_daemons_at_once() {
     // one target closes for good
     assert!(live.fixture.session(SessionCmd::Close, Some(&sid), Args::default()).ok);
     let _ = live.core().commit();
-    assert_eq!(live.host.kills(), [(daemon_name(live.left), true)]);
+    assert_eq!(live.kills(), [(daemon_name(live.left), true)]);
 }
 
 #[test]
@@ -1111,7 +1119,7 @@ fn a_closed_split_ends_only_its_daemon() {
             .ok
     );
     let _ = live.core().commit();
-    assert_eq!(live.host.kills(), [(daemon_name(split), true)]);
+    assert_eq!(live.kills(), [(daemon_name(split), true)]);
 }
 
 // MARK: - live seeds
@@ -1304,7 +1312,7 @@ fn a_confirmed_kill_of_a_dormant_hidden_split_leaves_the_session() {
     assert!(response.ok, "{response:?}");
     let _ = live.core().commit();
     assert!(live.fixture.store().session(dormant).is_some());
-    assert_eq!(live.host.kills(), [(daemon, true)], "only the split's daemon");
+    assert_eq!(live.kills(), [(daemon, true)], "only the split's daemon");
 }
 
 /// The settings as each launch finds them, through the store and the decision to the reap.
@@ -1351,7 +1359,7 @@ fn a_launch_that_cannot_tell_its_restore_mode_ends_no_live_session() {
         } else {
             vec![(daemon, true)]
         };
-        assert_eq!(live.host.kills(), expected, "{name}");
+        assert_eq!(live.kills(), expected, "{name}");
         match skipped {
             Some(reason) => assert!(
                 log.contains("skipping the live-session reap") && log.contains(reason),
@@ -2045,7 +2053,7 @@ fn a_restart_ends_the_old_shell_and_rebuilds_the_pane_on_its_daemon() {
             "restart": {"paneID": token, "oldPid": 100, "newPid": 200}
         })
     );
-    assert_eq!(live.host.kills(), [(daemon_name(live.left), true)]);
+    assert_eq!(live.kills(), [(daemon_name(live.left), true)]);
     assert_eq!(live.host.ended(), [job]);
     assert!(live.core().live.claimed_exits.is_empty());
 }
@@ -2341,6 +2349,7 @@ fn main_loop_listings_during_a_restart_s_wait_take_no_longer_than_the_reply_has_
     live.core().live.restart_waits = crate::commands::restart_follow::RestartWaits {
         shell: SHORT_WAIT,
         follow: SHORT_WAIT,
+        ..Default::default()
     };
     let dispatched = begin_restart(&mut live);
     let host = Arc::clone(&live.host);
@@ -2510,7 +2519,7 @@ fn overlapping_restarts_wait_for_the_previous_kill_and_replacement() {
     assert_eq!(result(&second)["restart"]["oldPid"], 200);
     assert_eq!(result(&second)["restart"]["newPid"], 300);
     assert_eq!(
-        live.host.kills(),
+        live.kills(),
         [(daemon_name(live.left), true), (daemon_name(live.left), true)]
     );
     assert_restart_idle(live.core());
@@ -2590,13 +2599,16 @@ struct Quirks {
     unreadable_table: bool,
     /// The kill worker dies before it answers.
     dying_kill: bool,
-    /// The old program outlives its hangup and its kill.
-    stubborn_job: bool,
+    /// How many kills the old program outlives, which ignores its hangup too.
+    kills_missed: usize,
+    /// How long the main loop stands still after each kill that the old program outlives.
+    stall: std::time::Duration,
 }
 
 struct QuirkyHost {
     inner: Arc<FakeSessionHost>,
     quirks: Quirks,
+    kills_sent: std::sync::atomic::AtomicUsize,
 }
 
 impl SessionHost for QuirkyHost {
@@ -2633,8 +2645,11 @@ impl SessionHost for QuirkyHost {
     }
 
     fn end_job(&self, job: &[ProcessRecord]) {
-        if !self.quirks.stubborn_job {
+        let sent = self.kills_sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if sent >= self.quirks.kills_missed {
             self.inner.end_job(job);
+        } else {
+            std::thread::sleep(self.quirks.stall);
         }
     }
 
@@ -2653,10 +2668,25 @@ fn quirky_live(quirks: Quirks) -> Live {
     let host = Arc::new(QuirkyHost {
         inner: Arc::clone(&live.host),
         quirks,
+        kills_sent: std::sync::atomic::AtomicUsize::new(0),
     });
     install(&mut live.fixture.core, &host, live.resources.path(), RestoreMode::Live);
     live.host.set_record(&daemon_name(live.left), Some(1), Some(100), None);
     live
+}
+
+/// [`live`] whose session host cannot read the process table.
+pub(super) fn live_with_unreadable_table() -> Live {
+    quirky_live(Quirks {
+        unreadable_table: true,
+        ..Quirks::default()
+    })
+}
+
+const SHORT_KILL: std::time::Duration = std::time::Duration::from_millis(500);
+
+fn shorten_kill_wait(live: &mut Live) {
+    live.core().live.restart_waits.kill = SHORT_KILL;
 }
 
 /// Runs a restart of the main pane with `exit` to its answer, `between` before each pending step.
@@ -2685,7 +2715,7 @@ fn a_restart_without_a_usable_wrap_is_refused_before_anything_ends() {
     std::fs::remove_file(live.resources.path().join("shell-integration/zsh/.zshenv")).unwrap();
     let response = run_restart(&mut live, |_, _| {});
     assert_eq!(response, failure("live sessions are unavailable for this pane"));
-    assert!(live.host.kills().is_empty());
+    assert!(live.kills().is_empty());
 }
 
 /// A pane that moved while the restart waited for its old shell is left alone.
@@ -2711,23 +2741,20 @@ fn a_pane_that_moved_before_its_old_shell_showed_up_is_not_restarted() {
         response,
         failure("the pane changed before the restart; nothing was started")
     );
-    assert!(live.host.kills().is_empty());
+    assert!(live.kills().is_empty());
     assert!(live.core().live.restarting.lock().unwrap().is_empty());
 }
 
 /// Without the process table the old program could not be awaited, so nothing is ended.
 #[test]
 fn a_restart_that_cannot_read_the_process_table_ends_nothing() {
-    let mut live = quirky_live(Quirks {
-        unreadable_table: true,
-        ..Quirks::default()
-    });
+    let mut live = live_with_unreadable_table();
     let response = run_restart(&mut live, |_, _| {});
     assert_eq!(
         response,
         failure("the process table cannot be read, so the old program could not be tracked; nothing was changed")
     );
-    assert!(live.host.kills().is_empty());
+    assert!(live.kills().is_empty());
     assert_restart_idle(live.core());
 }
 
@@ -2751,9 +2778,10 @@ fn a_kill_worker_that_dies_fails_the_restart_and_releases_the_pane() {
 #[test]
 fn an_old_program_that_will_not_die_closes_the_pane() {
     let mut live = quirky_live(Quirks {
-        stubborn_job: true,
+        kills_missed: usize::MAX,
         ..Quirks::default()
     });
+    shorten_kill_wait(&mut live);
     let job = ProcessRecord {
         pid: 101,
         started: 7,
@@ -2780,6 +2808,70 @@ fn an_old_program_that_will_not_die_closes_the_pane() {
     );
 }
 
+/// The old program can start a process between the read of the table and the kill, so the kill is sent again, also when
+/// the main loop stood still for the full grace of the first one.
+#[test]
+fn a_restart_kills_again_what_its_first_kill_missed() {
+    let mut live = quirky_live(Quirks {
+        kills_missed: 1,
+        stall: SHORT_KILL,
+        ..Quirks::default()
+    });
+    shorten_kill_wait(&mut live);
+    let job = ProcessRecord {
+        pid: 101,
+        started: 7,
+        group: 101,
+        foreground: 101,
+    };
+    live.host.set_job(100, vec![job]);
+    let host = Arc::clone(&live.host);
+    let daemon = daemon_name(live.left);
+    let response = run_restart(&mut live, |core, _| {
+        if !core.take_pane_replacements().is_empty() {
+            host.set_record(&daemon, Some(1), Some(200), None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    });
+    assert_eq!(result(&response)["restart"]["newPid"], 200);
+    assert_eq!(live.host.ended(), [job]);
+}
+
+/// The kernel frees the memory of a killed program before the program is gone, which can take longer than the 0.5 s
+/// that upstream waits.
+#[test]
+fn a_restart_waits_for_a_killed_program_that_ends_slowly() {
+    let mut live = quirky_live(Quirks {
+        kills_missed: usize::MAX,
+        ..Quirks::default()
+    });
+    let job = ProcessRecord {
+        pid: 101,
+        started: 7,
+        group: 101,
+        foreground: 101,
+    };
+    live.host.set_job(100, vec![job]);
+    let host = Arc::clone(&live.host);
+    let daemon = daemon_name(live.left);
+    let begun = std::time::Instant::now();
+    let response = run_restart(&mut live, |core, _| {
+        // the hangup grace of 1 s, then 1.5 s for the end
+        if begun.elapsed() > std::time::Duration::from_millis(2500) {
+            host.finish_job_process(101);
+        }
+        if !core.take_pane_replacements().is_empty() {
+            assert!(
+                !host.job_running(&[job]),
+                "the new shell started beside the old program"
+            );
+            host.set_record(&daemon, Some(1), Some(200), None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    });
+    assert_eq!(result(&response)["restart"]["newPid"], 200);
+}
+
 /// A wrap that breaks while the old program ends leaves the pane unbuildable: it is closed rather than left dead.
 #[test]
 fn a_pane_that_cannot_be_rebuilt_after_the_kill_is_closed() {
@@ -2799,7 +2891,7 @@ fn a_pane_that_cannot_be_rebuilt_after_the_kill_is_closed() {
         response,
         failure("the old shell ended (pid 100) and the pane could not be rebuilt; it was closed")
     );
-    assert_eq!(live.host.kills(), [(daemon_name(live.left), true)]);
+    assert_eq!(live.kills(), [(daemon_name(live.left), true)]);
     assert!(live.core().take_pane_replacements().is_empty());
     let session = live.session;
     assert!(
@@ -3154,7 +3246,7 @@ fn a_restart_refuses_before_killing_when_the_program_cannot_be_tracked_or_replay
             "no replayable foreground program: zsh holds the pane; pass --command to name the line. nothing was changed"
         )
     );
-    assert!(live.host.kills().is_empty());
+    assert!(live.kills().is_empty());
 }
 
 // MARK: - session.restart replay (upstream's `ControlServerRestartTests` replay cases)
@@ -3237,7 +3329,7 @@ fn a_replay_launches_the_program_s_argv_in_the_directory_it_runs_in() {
             "restart": {"paneID": token, "oldPid": 100, "newPid": 200, "replayedArgv": ["/bin/sleep", "300"]}
         })
     );
-    assert_eq!(live.host.kills(), [(daemon_name(live.left), true)]);
+    assert_eq!(live.kills(), [(daemon_name(live.left), true)]);
     let [launch] = launched.as_slice() else {
         panic!("{launched:?}")
     };
@@ -3267,7 +3359,7 @@ fn a_shell_started_as_a_job_is_replayed_like_any_program() {
         result(&response)["restart"]["replayedArgv"],
         json!(["/bin/sh", "-c", "read line"])
     );
-    assert_eq!(live.host.kills(), [(daemon_name(live.left), true)]);
+    assert_eq!(live.kills(), [(daemon_name(live.left), true)]);
     assert_eq!(launched.len(), 1);
 }
 
@@ -3282,7 +3374,7 @@ fn assert_replay_refused(live: &mut Live, table: FakeProcessTable, error: &str) 
         panic!("a refused replay waited")
     };
     assert_eq!(response, failure(error));
-    assert!(live.host.kills().is_empty(), "{:?}", live.host.kills());
+    assert!(live.kills().is_empty(), "{:?}", live.kills());
     assert!(live.core().take_pane_replacements().is_empty());
     assert!(live.core().live.claimed_exits.is_empty());
     let token = uuid_string(live.left);
@@ -3851,7 +3943,7 @@ fn finalized_panes_are_forgotten_even_when_the_daemon_kill_fails() {
     assert!(live.fixture.session(SessionCmd::Close, Some(&sid), Args::default()).ok);
     let _ = live.core().commit();
     assert_eq!(live.core().pane_lead(&token), None);
-    assert_eq!(live.host.kills(), [(daemon.clone(), true)]);
+    assert_eq!(live.kills(), [(daemon.clone(), true)]);
     assert!(live.host.session(&daemon).is_some());
 }
 

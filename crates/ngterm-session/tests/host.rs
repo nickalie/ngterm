@@ -946,6 +946,102 @@ fn a_real_shells_foreground_job_is_read_waited_for_and_ended() -> TestResult {
     Ok(())
 }
 
+/// An app that quits right after a close leaves its kill to the server, also when that ends the server's last session.
+#[cfg(unix)]
+#[test]
+fn a_kill_of_the_last_session_is_done_when_its_client_leaves_before_the_answer() -> TestResult {
+    use ngterm_session::endpoint::Endpoint;
+    use ngterm_session::protocol::{ApiCall, Hello, Role, write_message};
+    use ngterm_session::server::spawn::connect_existing;
+
+    let server = Server::start()?;
+    let host = host(server.directory())?;
+    create_detached(
+        &server,
+        "ngterm-last",
+        support::script("trap '' HUP; echo ready; while :; do sleep 1; done"),
+    )?;
+    let program = u32::try_from(listed(&host, "ngterm-last")?.leader_pid.ok_or("no program")?)?;
+    let deadline = Instant::now() + PATIENCE;
+    while !host.screen("ngterm-last", false)?.text.contains("ready") {
+        assert!(Instant::now() < deadline, "the program did not start");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let hello = Hello {
+        role: Role::Api,
+        build: "client-test".to_owned(),
+        capabilities: Vec::new(),
+    };
+    let mut stream = connect_existing(&Endpoint::new(server.directory()), &hello, PATIENCE)?
+        .ok_or("no server")?
+        .stream;
+    write_message(
+        &mut stream,
+        &ApiCall {
+            id: 1,
+            request: ApiRequest::Kill {
+                names: vec!["ngterm-last".to_owned()],
+                force: true,
+            },
+        },
+    )?;
+    drop((stream, host));
+    support::wait_for_exit(program, "the program of the killed session");
+    assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
+/// A foreground program that starts another one on the hangup and exits: the restart waits for that one too, and ends
+/// it, though it was not there when the job was read.
+#[cfg(unix)]
+#[test]
+fn a_program_that_the_job_starts_on_the_hangup_is_waited_for_and_ended() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let (script, ready, late) = (
+        root.path().join("job.sh"),
+        root.path().join("ready"),
+        root.path().join("late"),
+    );
+    std::fs::write(
+        &script,
+        format!(
+            "trap 'trap \"\" HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo $! >\"{late}.part\"; mv \"{late}.part\" \
+             \"{late}\"; exit 0' HUP\n: >\"{ready}\"\nwhile :; do sleep 0.05; done\n",
+            late = late.display(),
+            ready = ready.display()
+        ),
+    )?;
+    let server = Server::start()?;
+    let host = host(server.directory())?;
+    create_detached(&server, "ngterm-late", job_control_shell())?;
+    let shell = listed(&host, "ngterm-late")?.leader_pid.ok_or("no shell")?;
+    host.type_input("ngterm-late", format!("sh '{}'\r", script.display()).as_bytes())?;
+    support::wait_for("the program's trap", || ready.exists(), |set| *set);
+    let job = running_job(&host, shell);
+
+    assert_eq!(host.kill("ngterm-late", true), KillOutcome::Killed);
+    support::wait_for("the late program", || late.exists(), |started| *started);
+    let started: i32 = std::fs::read_to_string(&late)?.trim().parse()?;
+    let reap = Reap(started);
+    assert!(job.iter().all(|process| process.pid != started), "{job:?}");
+    support::wait_for(
+        "the end of the members that were read",
+        || ngterm_session::job::read_table().unwrap_or_default(),
+        |table| {
+            let ended = |process: &ProcessRecord| table.iter().all(|entry| entry.record.pid != process.pid);
+            job.iter().all(ended)
+        },
+    );
+    assert!(host.job_running(&job), "the late program is not of the job");
+    host.end_job(&job);
+    support::wait_for("the late program's end", || host.job_running(&job), |running| !running);
+    // its pid may be another process's by now
+    std::mem::forget(reap);
+    drop(host);
+    assert_eq!(server.stopped()?, StopReason::Idle);
+    Ok(())
+}
+
 /// The interactive shell whose typed jobs each get a process group of their own, as a pane's programs do.
 #[cfg(unix)]
 fn job_control_shell() -> SessionSpec {
@@ -1044,6 +1140,10 @@ fn a_stopped_session_leaves_the_others_leaders_and_jobs_readable() -> TestResult
 #[cfg(unix)]
 const ORPHANED_JOB: &str = "T_ORPHANED_JOB";
 
+/// Set when [`orphaned_job_helper_leads_a_terminal`] is to ignore the hangup.
+#[cfg(unix)]
+const IGNORES_HANGUP: &str = "T_IGNORES_HANGUP";
+
 /// Not a test of its own: the program of [`kill_with_a_stopped_job`]'s session. It gives its terminal's foreground to
 /// a job whose parent is gone. The kernel continues a stopped job only as its group becomes orphaned, so a stop of
 /// this one lasts past the program's end, as the stop in upstream's #1160 did.
@@ -1064,11 +1164,15 @@ fn orphaned_job_helper_leads_a_terminal() {
         .unwrap();
     let group = libc::pid_t::try_from(parent.id()).unwrap();
     parent.wait().unwrap();
+    if std::env::var_os(IGNORES_HANGUP).is_some() {
+        // only now: the job would inherit it, and its trap would then have no effect
+        // SAFETY: `signal` takes no memory, and `SIG_IGN` runs no handler.
+        assert_ne!(unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) }, libc::SIG_ERR);
+    }
     // SAFETY: `tcsetpgrp` takes no memory; the group is this session's, held by the job.
     assert_eq!(unsafe { libc::tcsetpgrp(0, group) }, 0);
-    loop {
-        thread::sleep(PATIENCE);
-    }
+    // longer than the test, which ends this process; without that it ends by itself, also if it ignores the hangup
+    thread::sleep(PATIENCE * 4);
 }
 
 /// Ends the job when the test does, however it ends.
@@ -1083,9 +1187,20 @@ impl Drop for Reap {
     }
 }
 
+/// How [`kill_with_a_stopped_job`] ends its session.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StoppedJobKill {
+    Plain,
+    /// Forced; the leader ends on the hangup.
+    Forced,
+    /// Forced; the leader ignores the hangup, so only the kill after the grace ends it.
+    ForcedAfterGrace,
+}
+
 /// Kills a session whose foreground job is stopped and catches `SIGHUP`: the job gets to run its handler.
 #[cfg(unix)]
-fn kill_with_a_stopped_job(force: bool) -> TestResult {
+fn kill_with_a_stopped_job(how: StoppedJobKill) -> TestResult {
     let root = tempfile::tempdir()?;
     let (script, ready) = (root.path().join("job.sh"), root.path().join("ready"));
     let hung_up = root.path().join("hup");
@@ -1097,8 +1212,12 @@ fn kill_with_a_stopped_job(force: bool) -> TestResult {
             ready.display()
         ),
     )?;
-    // a forced kill's grace that outlasts the trap, so the kill never races it
-    let server = Server::start_with(|config| config.kill_grace = PATIENCE)?;
+    let server = Server::start_with(|config| {
+        if how == StoppedJobKill::Forced {
+            // the leader's exit is then always seen within the grace, also on a slow machine
+            config.kill_grace = PATIENCE;
+        }
+    })?;
     let host = host(server.directory())?;
     let executable = std::env::current_exe()?;
     let mut leader = spec(&[
@@ -1110,6 +1229,9 @@ fn kill_with_a_stopped_job(force: bool) -> TestResult {
     leader
         .env
         .push((ORPHANED_JOB.to_owned(), script.to_string_lossy().into_owned()));
+    if how == StoppedJobKill::ForcedAfterGrace {
+        leader.env.push((IGNORES_HANGUP.to_owned(), "1".to_owned()));
+    }
     create_detached(&server, "ngterm-stopped-job", leader)?;
     let shell = listed(&host, "ngterm-stopped-job")?.leader_pid.ok_or("no leader")?;
     support::wait_for("the job's trap", || ready.exists(), |set| *set);
@@ -1129,6 +1251,7 @@ fn kill_with_a_stopped_job(force: bool) -> TestResult {
         },
     );
 
+    let force = how != StoppedJobKill::Plain;
     assert_eq!(host.kill("ngterm-stopped-job", force), KillOutcome::Killed);
     support::wait_for("the job's hangup handler", || hung_up.exists(), |ran| *ran);
     support::wait_for("the job's end", || host.job_running(&job), |running| !running);
@@ -1143,14 +1266,21 @@ fn kill_with_a_stopped_job(force: bool) -> TestResult {
 #[cfg(unix)]
 #[test]
 fn a_kill_continues_the_stopped_job_its_shell_left() -> TestResult {
-    kill_with_a_stopped_job(false)
+    kill_with_a_stopped_job(StoppedJobKill::Plain)
 }
 
-/// The same within the grace before a forced kill ends the whole session.
+/// The same for a forced kill, which hangs the job up with the shell.
 #[cfg(unix)]
 #[test]
 fn a_forced_kill_lets_a_stopped_job_act_on_the_hangup() -> TestResult {
-    kill_with_a_stopped_job(true)
+    kill_with_a_stopped_job(StoppedJobKill::Forced)
+}
+
+/// The same when the shell outlives the grace: the job is continued after the kill of the shell.
+#[cfg(unix)]
+#[test]
+fn a_forced_kill_continues_the_stopped_job_of_a_shell_that_ignores_the_hangup() -> TestResult {
+    kill_with_a_stopped_job(StoppedJobKill::ForcedAfterGrace)
 }
 
 #[cfg(unix)]

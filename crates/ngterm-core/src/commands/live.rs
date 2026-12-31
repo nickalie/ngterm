@@ -5,6 +5,7 @@
 //!
 //! - the runtime (here): what the frontend installed, the launch reap's findings, the pane finalizer that ends a
 //!   removed pane's daemon, and the requests a command leaves for the frontend (a pane replaced in place, a quit);
+//! - [`endings`]: the kills of removed panes' daemons, off the main loop;
 //! - [`claims`]: every pane expecting a daemon, open, pending-close, closed and unindexed windows alike;
 //! - [`inventory`]: `live.list`, `live.prune`, `live.kill`, `live.screen`;
 //! - [`lead`]: the lead book fed by the panes' role reports, the covered panes' reads and typing through the daemon,
@@ -18,6 +19,7 @@
 //! - [`scratch`]: the server's scratch as a live session of its own, its seed and its end.
 
 mod claims;
+mod endings;
 mod inventory;
 pub(crate) mod launch;
 mod lead;
@@ -102,6 +104,8 @@ pub struct PaneReplacement {
 #[derive(Default)]
 pub(crate) struct LiveRuntime {
     host: Option<Arc<dyn SessionHost>>,
+    /// The installed host itself, for [`endings`]: `host` hides the daemons whose kill runs.
+    daemons: Option<Arc<dyn SessionHost>>,
     endpoint: Option<ControlLiveEndpoint>,
     wrap: Option<Inputs>,
     markers: Option<MarkerStore>,
@@ -132,6 +136,8 @@ pub(crate) struct LiveRuntime {
     /// Restarts holding a pane until their final reply, independently of the old terminal's exit claim, with the time
     /// each reply is due once its new terminal is requested.
     pub(crate) restarting: main_loop_host::Restarting,
+    /// The kills of removed panes' daemons under way.
+    endings: endings::Endings,
     /// Each pane's restart holds, which list it running in the origin catalog while its shell is replaced.
     pub(crate) restart_holds: super::restart_follow::RestartHolds,
     /// Each pane's restart still looking for its new shell past the reply.
@@ -186,10 +192,12 @@ impl Core {
     /// Installs the live-session host and the wrap inputs, before the first terminal (upstream's `restoredRuntime`).
     pub fn install_live_sessions(&mut self, install: LiveInstall) {
         self.live.markers = Some(MarkerStore::new(&install.state_dir));
+        self.live.daemons = Some(Arc::clone(&install.host));
         self.live.host = Some(Arc::new(main_loop_host::MainLoopHost::new(
             install.host,
             Arc::clone(&self.live.restarting),
             Arc::clone(&self.live.listings),
+            self.live.endings.clone(),
         )));
         self.live.endpoint = Some(install.endpoint);
         self.live.wrap = Some(install.wrap);
@@ -270,7 +278,7 @@ impl Core {
 
     /// Ends the daemons of pane identities the model removed for good (upstream's `paneFinalizer`), with their lead
     /// state and mailbox; a pane a command already finalized is skipped once, and one another window still holds is
-    /// left whole. Runs on every commit.
+    /// left whole. Runs on every commit, and waits for no end ([`endings`]).
     pub(crate) fn finalize_panes(&mut self, mut panes: Vec<Uuid>) {
         if panes.is_empty() {
             return;
@@ -296,15 +304,7 @@ impl Core {
             .map(daemon_name)
             .collect();
         self.live.leaders.borrow_mut().note_lifecycle_change();
-        let Some(host) = self.live.host.clone() else {
-            return;
-        };
-        if !names.is_empty() && !host.kill_batch(&names) {
-            tracing::warn!(
-                names = names.join(","),
-                "the removed panes' daemons could not all be ended"
-            );
-        }
+        self.end_daemons(&names);
     }
 
     /// Pane `pane`'s shell respawned under the same identity (a parent's, `crate::model::companions`): the exited

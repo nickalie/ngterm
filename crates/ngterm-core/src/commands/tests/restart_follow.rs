@@ -22,7 +22,11 @@ const SHORT: Duration = Duration::from_millis(50);
 /// A live pane whose restart answers unverified: the new shell is not listed within the reply's wait.
 fn unverified(follow: Duration) -> (Live, Viewer) {
     let mut live = live();
-    live.core().live.restart_waits = RestartWaits { shell: SHORT, follow };
+    live.core().live.restart_waits = RestartWaits {
+        shell: SHORT,
+        follow,
+        ..RestartWaits::default()
+    };
     let session = live.session;
     let (_, viewer) = subscribe_listing(live.core(), session, "mirror", &OLDER_KINDS);
     let dispatched = begin_restart(&mut live);
@@ -222,6 +226,7 @@ fn a_session_parked_in_undo_during_the_reply_wait_keeps_its_follow() {
     live.core().live.restart_waits = RestartWaits {
         shell: Duration::from_millis(200),
         follow: Duration::from_secs(60),
+        ..RestartWaits::default()
     };
     let session = live.session;
     let (_, viewer) = subscribe_listing(live.core(), session, "mirror", &OLDER_KINDS);
@@ -287,6 +292,7 @@ fn respawn_during_the_reply_wait(listed_in_the_wait: bool) {
     live.core().live.restart_waits = RestartWaits {
         shell: Duration::from_millis(200),
         follow: Duration::from_secs(60),
+        ..RestartWaits::default()
     };
     add_companion(&mut live);
     let (session, token) = (live.session, wire(live.left));

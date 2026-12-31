@@ -266,6 +266,9 @@ Linux build unless it names another OS.
 - No bundled theme of its own: upstream ships its `agterm` theme and starts a fresh install on it; this build ships
   Ghostty's theme catalog only, so a fresh install starts on Ghostty's built-in colors (the "default ghostty" row),
   and a settings file that still names `agterm` (a build from before the rename seeded it) loads on them too.
+- A restart waits up to 5 s for the end of an old program that it killed, where upstream waits 0.5 s and then closes
+  the pane: a program with some GB of memory needs longer to end ([Live sessions](#live-sessions)). A close ends
+  its live sessions on a thread of its own, where upstream runs `zmx kill` on the main thread.
 - One behavior differs from upstream by choice: restore is lazy. A launch (or a window reopened from its
   file) spawns only each window's selected session and the rows attached from other machines, which attach at once as
   upstream's do; every other restored session starts its shell, re-runs its
@@ -1514,6 +1517,28 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   outside the GUI login (over ssh) does not remove those of the GUI domain.
 - Stopped by itself: never while a session lives, and a few seconds after it holds no session and no client.
   Sessions end with their programs, or through `ngtermctl live kill` and `live reset`.
+- What the end of a session ends (`Pane::kill` in `crates/ngterm-session/src/server/pane.rs`), as upstream: on macOS and
+  Linux the process group of the shell gets SIGHUP. A forced end (a close, `session restart`, `live kill`, `live reset`)
+  sends that group SIGKILL after a grace of 250 ms. `live prune` and `ngterm-session kill` without `--force` do not: a
+  shell that ignores the hangup survives them, and they report it as not killed. The foreground job of the terminal gets
+  SIGHUP only, and SIGCONT after the shell ended if it is stopped. Thus a foreground program that ignores the hangup
+  survives a close. `session restart` replaces the program, so it waits one second and ends what is left of that job
+  with SIGKILL before the new shell starts (`ngterm-core`'s `restart_live`), also what a member started after the
+  hangup in the same process group. It then waits up to 5 s for the end of the job, because the kernel first frees the
+  memory of a killed program (upstream waits 0.5 s). Background, `nohup` and `disown`ed jobs in groups of their own
+  get no signal. A shell that hangs up its own jobs at its exit, as interactive bash, zsh and fish do, still does so.
+  A job that holds the PTY delays the end for a short time only: for the grace of a forced end, or for up to one
+  second after the exit of the shell if the end is not forced or the exit was not seen in the grace. Then the server
+  closes its side of the PTY. On Windows the job object of the pane ends every program in it. A pane with no live
+  session does the same, but with no SIGKILL: it sends the hangup and closes its PTY.
+- The main loop does not wait for that end: the kill of a closed pane has a thread of its own (`ngterm-core`'s
+  `commands::live::endings`). The answer of a control request waits for the kills that the request started, and
+  then up to one second for the foreground programs of the closed panes, which a kill only hangs up. If these
+  programs cannot be read, the answer waits for the full second. Thus a script can use the port of a closed server
+  after the answer. Only a program that ignores the hangup, or needs longer to end, can still hold its port. Other
+  requests get their answers in that time. A close from the UI, and the end of an undo time, wait for nothing. While
+  the kill runs, no listing shows the pane. A quit waits for it and for each answer that waits, and a pane that starts
+  again under the same name waits for the kill.
 - The app's live panes attach in process through the server's client library: the session's snapshot, then its raw
   output, into the pane's own libghostty-vt terminal. `ngterm-session attach` is the attach contract's terminal
   client (the `NGTERM_LIVE_*` variables), which the remote path and a terminal outside the app run;

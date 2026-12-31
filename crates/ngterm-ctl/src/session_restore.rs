@@ -157,7 +157,13 @@ impl RequestCommand for Restore {
                   not happen.\n\
                   \n\
                   Works only in Live sessions mode, for a local pane. A hidden split and a pane in a background window \
-                  are restarted like any other. A background or disowned job of the old shell is not ended.\n\
+                  are restarted like any other.\n\
+                  \n\
+                  The new shell starts only after the old foreground program ended: a program that ignores the hangup \
+                  is killed after one second. If it still runs five seconds later, the pane closes with an error. On \
+                  macOS and Linux a background, nohup or disowned job of the old shell gets no signal. The shell can \
+                  hang up its own jobs when it exits, as interactive bash, zsh and fish do; nohup or disown keeps a \
+                  job from that. On Windows every program of the old shell ends with it.\n\
                   \n\
                   COMMAND is one shell line of at most 4096 bytes."
 )]
