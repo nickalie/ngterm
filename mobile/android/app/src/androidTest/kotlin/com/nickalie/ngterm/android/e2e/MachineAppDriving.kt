@@ -22,8 +22,9 @@ internal fun SessionLinkDriver.armARelaunchOfTheMachinesApp(
         "qa-start.sh",
         "p=\"\$w/bin:\$w/stage/bin:/usr/bin:/bin\"\n" +
             "env -i NGTERM_STATE_DIR=\"\$w/s\" HOME=\"\$w/home\" PATH=\"\$p\" SHELL=/bin/bash USER=\"\$USER\" " +
-            "LOGNAME=\"\$USER\" LANG=C.UTF-8 nohup \"\$w/stage/bin/ngterm-headless\" --skip-agent-setup " +
-            "</dev/null >>\"\$w/headless.log\" 2>&1 &\n" +
+            // without it the app knows no paired phone, and holds no question for the tests that follow
+            "NGTERM_SSH_FIXTURE=\"\$w/pair\" LOGNAME=\"\$USER\" LANG=C.UTF-8 " +
+            "nohup \"\$w/stage/bin/ngterm-headless\" --skip-agent-setup </dev/null >>\"\$w/headless.log\" 2>&1 &\n" +
             "echo \$! >\"\$w/headless.pid\"\n",
     )
     write("qa-away.sh", whileAway)
