@@ -15,6 +15,9 @@ use super::form::{Control, Section, SliderKey};
 use super::{PORT_FIELD, SettingsView, Tab, narrow};
 use crate::modal::{self, focus::Panel};
 
+/// The key context of an open menu (gpui-kit's popup menu).
+const MENU_CONTEXT: &str = "PopupMenu";
+
 /// Whether Tab reaches every control, or the text fields alone.
 pub(super) fn full_keyboard_access() -> bool {
     #[cfg(target_os = "macos")]
@@ -124,7 +127,11 @@ impl SettingsView {
         let Some(forward) = tab_key(&event.keystroke) else {
             return false;
         };
-        if crate::chrome::button::menu_has_keyboard(window) {
+        if window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains(MENU_CONTEXT))
+        {
             return true;
         }
         let picker = self.open_picker(cx);
