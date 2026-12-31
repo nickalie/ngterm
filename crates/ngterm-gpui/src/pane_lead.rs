@@ -32,7 +32,8 @@ pub const TAKEOVER_HINT: &str = "Press any key or click to use it here";
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PaneCover {
     pub cover: Option<LeadCover>,
-    /// Key presses go to the core rather than the terminal: covered, or waiting to be attached again.
+    /// Key presses go to the core rather than the terminal: covered, or waiting to be attached again or for the
+    /// origin's word on its end.
     pub holds_keys: bool,
     /// The panel of a remote pane whose attach ended: reconnecting or ended.
     pub notice: Option<PaneNotice>,

@@ -1125,6 +1125,27 @@ fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut Test
     click_asks_nothing(&mut h, &clicks.take);
 }
 
+/// The panel of a cover offers any key, also one that a binding of the terminal has.
+#[gpui_kit::test]
+fn a_bound_chord_on_a_covered_pane_takes_it_over(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, ..) = covered_live_pane(cx, resources.path());
+    h.cx.simulate_keystrokes("shift-pageup");
+    h.turn();
+    assert_eq!(h.state.core.take_pane_replacements().len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_bound_chord_closes_a_held_exit_that_a_cover_hides(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
+    end_held(&mut h, session, &token);
+    assert!(shared.lead_covered() && shared.holds_keys());
+    h.cx.simulate_keystrokes("shift-pageup");
+    h.turn();
+    assert!(h.store().session(session).is_none());
+}
+
 /// A lead mirror (the pane's copy in a second window) shares the pane's cover: the core cannot tell which client leads,
 /// so it holds its keys, and a key takes the pane over as on the pane's other terminal.
 #[gpui_kit::test]
@@ -1190,14 +1211,8 @@ fn a_drop_on_a_covered_pane_shows_the_refusal_and_keeps_the_lead(cx: &mut TestAp
     });
 }
 
-#[gpui_kit::test]
-fn a_held_exit_closes_its_pane_on_the_next_key(cx: &mut TestAppContext) {
-    let (library, window, ids) = three_sessions();
-    let mut h = harness(cx, core_of(library), window);
-    let session = ids[0];
-    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
-    let token = h.token(session, StatusPane::Left);
-    let shared = h.shared(session, &token);
+/// The terminal of the pane `token` reports that its program ended with 1 and holds the exit.
+fn end_held(h: &mut Harness<'_>, session: Uuid, token: &str) {
     let status = ngterm_term::ExitStatus {
         code: 1,
         unknown: false,
@@ -1206,8 +1221,19 @@ fn a_held_exit_closes_its_pane_on_the_next_key(cx: &mut TestAppContext) {
     };
     h.deck.update_in(h.cx, |deck, window, cx| {
         let event = TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(status));
-        deck.terminal_event(session, &token, &event, window, cx);
+        deck.terminal_event(session, token, &event, window, cx);
     });
+}
+
+#[gpui_kit::test]
+fn a_held_exit_closes_its_pane_on_the_next_key(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    let token = h.token(session, StatusPane::Left);
+    let shared = h.shared(session, &token);
+    end_held(&mut h, session, &token);
     assert!(shared.holds_keys(), "a held exit waits for a key");
     assert!(
         !shared.lead_covered(),
@@ -1392,16 +1418,7 @@ fn a_key_closes_no_remote_pane_until_its_origin_settled_what_its_exit_means(cx: 
         .store_mut(window)
         .unwrap()
         .bind_remote(binding, session);
-    let status = ngterm_term::ExitStatus {
-        code: 1,
-        unknown: false,
-        signal: None,
-        held: true,
-    };
-    h.deck.update_in(h.cx, |deck, window, cx| {
-        let event = TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(status));
-        deck.terminal_event(session, &token, &event, window, cx);
-    });
+    end_held(&mut h, session, &token);
     h.turn();
     h.cx.simulate_keystrokes("x");
     h.turn();
@@ -1417,9 +1434,10 @@ fn a_key_closes_no_remote_pane_until_its_origin_settled_what_its_exit_means(cx: 
     });
     let asked = runner.0.load(Ordering::Relaxed);
     h.state.core.remote_tick(Instant::now());
-    h.cx.simulate_keystrokes("x");
     h.turn();
-    h.until("the key to ask the origin again", |h| {
+    h.cx.simulate_keystrokes("shift-pageup");
+    h.turn();
+    h.until("a chord with a binding to ask the origin again", |h| {
         h.state.core.remote_tick(Instant::now());
         runner.0.load(Ordering::Relaxed) > asked
     });

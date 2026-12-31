@@ -729,10 +729,11 @@ struct Route {
 
 impl Route {
     /// The program ending closes the overlay it belongs to (by generation, so a replacement or a moved pane overlay
-    /// is found); a held end (`--wait`) reports the hold and closes on the next key, as libghostty's prompt did. Typing
-    /// is user activity for auto-follow; a clicked link goes through the link policy as a program overlay's. A paste's
-    /// copy and failure go to the session's row, as a pane's do: a panel over it, but no progress panel and a banner
-    /// for a failure while the overlay's program holds the session-wide slot.
+    /// is found); a held end (`--wait`) reports the hold and closes on the next key with input for
+    /// a program ([`KeyHold::input_key`]), as libghostty's prompt did. Typing is user activity for auto-follow; a
+    /// clicked link goes through the link policy as a program overlay's. A paste's copy and failure go to the session's
+    /// row, as a pane's do: a panel over it, but no progress panel and a banner for a failure while the overlay's
+    /// program holds the session-wide slot.
     fn event(&self, event: &TerminalEvent) {
         let (session, generation, pane) = (self.session, self.generation, self.pane);
         match event {
