@@ -306,7 +306,7 @@ compact (iPhone, Slide Over)     regular (iPad, Stage Manager large)
 - **Images** that a program prints (Kitty graphics) are part of the screen, so they get no frame, no rounded corner, no
   shadow and no fade: they stand on their cells as Ghostty draws them, below the cells' grounds, below the text or above
   it. The selection's fill goes under those below the text. They scale with the cell (a pinch, a rotation, the split,
-  a pane that another device leads), scroll with their row and are cut at the pane's edge. A cell with a ground of its
+  a pane that another device leads), scroll with their row and are cut at the grid's edges. A cell with a ground of its
   own covers an image below the grounds, also when that ground is the terminal's. Until the pixels are here the place
   shows the ground, never a spinner or a placeholder: the text comes first, and most images follow in the next frame.
   New pixels of an image take the place of the old ones with no blank between, so an animation does not blink. An image

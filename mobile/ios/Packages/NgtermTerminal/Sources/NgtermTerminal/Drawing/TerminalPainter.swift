@@ -46,7 +46,7 @@ public final class TerminalPainter {
         }
         context.setFillColor(.argb(header.defaultBackground))
         context.fill(CGRect(x: 0, y: 0, width: width, height: font.cellHeight))
-        let strip = ImageStrip(row: index, width: width, images: screen.imageRows)
+        let strip = ImageStrip(row: index, columns: screen.columns, images: screen.imageRows)
         images.draw(.belowGrounds, of: strip, in: context, pixels: pixels)
         let row = screen.row(index)
         if let row {
