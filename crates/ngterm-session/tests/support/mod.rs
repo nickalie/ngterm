@@ -144,6 +144,45 @@ pub fn environment() -> Vec<(String, String)> {
         .collect()
 }
 
+/// Reports the PTY's size and the answer to `CSI 14 t` at its start and after each SIGWINCH, numbered, once a byte is
+/// typed too (reported as `K`).
+const SIZE_PROBE: &str = r#"
+import fcntl, os, select, signal, struct, termios, tty
+signal.signal(signal.SIGWINCH, lambda *_: None)
+wake, poke = os.pipe()
+os.set_blocking(poke, False)
+signal.set_wakeup_fd(poke)
+tty.setraw(0)
+def report(kind):
+    rows, cols, width, height = struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8)))
+    os.write(1, b"\x1b[14t")
+    answer = b""
+    while not answer.endswith(b"t"):
+        answer += os.read(0, 1)
+    _, high, wide = answer[2:-1].split(b";")
+    line = f"<{kind} {cols}x{rows} {width}x{height} {int(wide)}x{int(high)}>\r\n"
+    os.write(1, line.encode())
+report("S")
+while True:
+    ready, _, _ = select.select([0, wake], [], [])
+    if wake in ready:
+        for _ in os.read(wake, 1):
+            report("W")
+    elif os.read(0, 1) == b"k":
+        report("K")
+"#;
+
+/// [`SIZE_PROBE`] as a session's program (Unix).
+pub fn size_probe() -> SessionSpec {
+    spec(&["python3", "-c", SIZE_PROBE])
+}
+
+/// A report of [`SIZE_PROBE`] of `kind` at `grid` with cells of `cell`, the PTY and `CSI 14 t` alike.
+pub fn size_report(kind: &str, grid: GridSize, (width, height): (u32, u32)) -> String {
+    let pixels = format!("{}x{}", u32::from(grid.cols) * width, u32::from(grid.rows) * height);
+    format!("<{kind} {}x{} {pixels} {pixels}>", grid.cols, grid.rows)
+}
+
 pub fn spec(argv: &[&str]) -> SessionSpec {
     SessionSpec {
         argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),

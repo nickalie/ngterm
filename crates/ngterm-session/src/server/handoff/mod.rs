@@ -197,6 +197,11 @@ pub struct PaneState {
     #[serde(default)]
     pub term: Option<String>,
     pub size: GridSize,
+    /// The cell size the PTY and the replies have; zero from a server that sends none, whose PTY has no pixels.
+    #[serde(default)]
+    pub cell_width_px: u32,
+    #[serde(default)]
+    pub cell_height_px: u32,
     /// The output offset the cut stands at.
     pub offset: u64,
     pub revision: u64,
@@ -844,6 +849,8 @@ mod tests {
             tracked_env: vec![("PWD".to_owned(), "/tmp".to_owned())],
             term: Some("xterm-ghostty".to_owned()),
             size: GridSize { cols: 80, rows: 24 },
+            cell_width_px: 9,
+            cell_height_px: 18,
             offset: 1234,
             revision: 7,
             vt,

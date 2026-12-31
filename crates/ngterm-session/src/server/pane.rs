@@ -337,6 +337,8 @@ pub(super) struct State {
     /// Counts the changes of the terminal's screen: reads, resizes and prints ([`Pane::revision`]).
     pub(super) revision: u64,
     pub(super) size: GridSize,
+    /// The size the PTY has ([`State::take_pty_size`]).
+    pty_size: Size,
     /// The PTY actor stopped.
     pty_ended: bool,
     /// The program exited; it is not reaped before [`State::reaping`].
@@ -390,6 +392,16 @@ struct Hold {
 }
 
 impl State {
+    /// The size the PTY is to have now, taken as set, when it differs from the one it has; none while a handoff holds
+    /// the pane.
+    fn take_pty_size(&mut self) -> Option<Size> {
+        if self.exit.is_some() || self.hold.frozen {
+            return None;
+        }
+        let size = pty_size(self.size, self.replies.facts());
+        (std::mem::replace(&mut self.pty_size, size) != size).then_some(size)
+    }
+
     /// The hold, taken once a client other than the program's creator leads (its size already applied).
     fn take_led_hold(&mut self) -> Option<Held> {
         let creator = self.held.as_ref()?.creator;
@@ -643,7 +655,7 @@ impl Pane {
         let command = command(&config.spec, &env)?;
         let term = lookup(&env, "TERM").map(str::to_owned);
         let (core, creator) = new_core(&config, size, term.as_deref())?;
-        let pty_size = Size::cells(size.rows, size.cols);
+        let pty_size = core.lock().pty_size;
         let (Spawned { master, child }, gate) = match config.spec.hold {
             Some(_) => {
                 let runner = config.held_runner.as_deref().ok_or_else(|| {
@@ -864,6 +876,7 @@ impl Pane {
         state.fell_behind(id);
         let change = state.lead.detach(id);
         state.tell(&change.notices);
+        self.release(state);
         attached
     }
 
@@ -1010,13 +1023,23 @@ impl Pane {
     /// The client `id`'s grid is now `size`: the session takes it while the client leads, or once it takes the lead
     /// of an unowned session by resizing (an unmanaged client); otherwise it is only held, for when the client leads.
     pub fn resize_client(&self, id: ClientId, size: GridSize) {
+        self.resize_client_with(id, size, None);
+    }
+
+    /// [`Pane::resize_client`] of a client whose facts for the replies changed with its grid ([`Pane::set_metadata`]):
+    /// the program is signalled once for both.
+    pub fn resize_client_with(&self, id: ClientId, size: GridSize, metadata: Option<ReplyMetadata>) {
         let mut state = self.core.lock();
         if state.exit.is_some() {
             return;
         }
         state.prune();
         let change = state.lead.resize(id, size);
-        self.apply(state, &change);
+        self.apply_locked(&mut state, &change);
+        if let Some(metadata) = metadata {
+            state.remember(id, metadata);
+        }
+        self.release(state);
     }
 
     /// The clients attached.
@@ -1055,7 +1078,8 @@ impl Pane {
         self.release(state);
     }
 
-    /// [`Pane::resize`] under the pane's lock, already held.
+    /// [`Pane::resize`] under the pane's lock, already held; the PTY takes the size once it is let go of
+    /// ([`Pane::release`]), with the cell size of a reply owner that changes with it.
     fn resize_locked(&self, state: &mut State, size: GridSize) {
         let size = GridSize {
             cols: size.cols.max(1),
@@ -1069,19 +1093,13 @@ impl Pane {
         if let Err(err) = state.terminal.resize(size.cols, size.rows, width, height) {
             tracing::warn!(session = %self.name, %err, "resizing the session's terminal failed");
         }
-        self.actor.resize(Size::cells(size.rows, size.cols));
         state.size = size;
         state.revision = state.revision.wrapping_add(1);
         let offset = state.offset;
         state.clients.resized(offset, size);
     }
 
-    /// Apply a leadership change under the pane's lock (the leader's size, then the role reports) and let go of it.
-    fn apply(&self, mut state: MutexGuard<'_, State>, change: &Change) {
-        self.apply_locked(&mut state, change);
-        self.release(state);
-    }
-
+    /// Apply a leadership change under the pane's lock: the leader's size, then the role reports.
     fn apply_locked(&self, state: &mut State, change: &Change) {
         if let Some(size) = change.resize {
             self.resize_locked(state, size);
@@ -1089,11 +1107,15 @@ impl Pane {
         state.tell(&change.notices);
     }
 
-    /// Let go of the pane's lock; have the helper thread write the replies made ready under it (a size report the
-    /// program asked for, in-band resize notifications, a clipboard read answered, a reply owner's Kitty answers), in
-    /// order with every other reply; read the PTY again once the output held behind a clipboard read went through;
-    /// and let a held program run once a client other than its creator leads ([`State::take_led_hold`]).
+    /// Let go of the pane's lock, the PTY's size set first when the grid or the cell size changed; have the helper
+    /// thread write the replies made ready under it (a size report the program asked for, in-band resize notifications,
+    /// a clipboard read answered, a reply owner's Kitty answers), in order with every other reply; read the PTY again
+    /// once the output held behind a clipboard read went through; and let a held program run once a client other than
+    /// its creator leads ([`State::take_led_hold`]).
     fn release(&self, mut state: MutexGuard<'_, State>) {
+        if let Some(size) = state.take_pty_size() {
+            self.actor.resize(size);
+        }
         let wake = self.core.unpause(&state);
         let due = state.take_led_hold();
         drop(state);
@@ -1576,6 +1598,7 @@ struct Parts {
 
 /// A pane's shared state from `parts`, its replies' helper woken by `timer` and its replies queued in `outlet`.
 fn assemble(parts: Parts, timer: Arc<Condvar>, outlet: Arc<Outlet>) -> Arc<Core> {
+    let pty_size = pty_size(parts.size, parts.replies.facts());
     Arc::new(Core {
         state: Mutex::new(State {
             terminal: parts.terminal,
@@ -1585,6 +1608,7 @@ fn assemble(parts: Parts, timer: Arc<Condvar>, outlet: Arc<Outlet>) -> Arc<Core>
             offset: parts.offset,
             revision: parts.revision,
             size: parts.size,
+            pty_size,
             pty_ended: false,
             exited: false,
             reap_holds: 0,
@@ -1604,6 +1628,20 @@ fn assemble(parts: Parts, timer: Arc<Condvar>, outlet: Arc<Outlet>) -> Arc<Core>
         outlet,
         pause: ReadPause::new(),
     })
+}
+
+/// The PTY's size for a session of `grid` that answers with `facts`, so `TIOCGWINSZ` and `CSI 14 t` agree.
+fn pty_size(grid: GridSize, facts: &Facts) -> Size {
+    let cells = Size::cells(grid.rows, grid.cols);
+    if cfg!(windows) {
+        // ConPTY has no pixels, and every resize makes conhost repaint
+        return cells;
+    }
+    Size {
+        cell_width: facts.cell_width_px,
+        cell_height: facts.cell_height_px,
+        ..cells
+    }
 }
 
 /// The snapshot of the session `state` holds ([`snapshot::capture`]) of the `kind` given; empty while the session has
@@ -1807,6 +1845,10 @@ fn run_helper(core: &Core, actor: &ActorHandle) {
             // a handoff's cut: nothing is written or ended until a thaw wakes it
             state = Core::wait(&core.timer, state, HELPER_IDLE);
             continue;
+        }
+        if let Some(size) = state.take_pty_size() {
+            // a reply owner that changed where no caller has the actor: a dropped subscription, a read of the PTY
+            actor.resize(size);
         }
         let now = Instant::now();
         state.expire(now);

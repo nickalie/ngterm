@@ -635,18 +635,22 @@ fn the_cell_size_follows_the_window_and_is_sent_when_it_changes() {
     );
     let now = Instant::now();
     let mut fx = Effects::default();
-    relay.resize(GridSize { cols: 100, rows: 50 }, Some((1000, 1000)), now, &mut fx);
-    relay.resize(GridSize { cols: 100, rows: 50 }, Some((1000, 1000)), now, &mut fx);
-    let sent = metadata_sent(&fx);
-    assert_eq!(sent.len(), 1);
-    assert_eq!((sent[0].cell_width_px, sent[0].cell_height_px), (10, 20));
+    let grid = GridSize { cols: 100, rows: 50 };
+    let changed = relay.resize(grid, Some((1000, 1000)), now, &mut fx);
+    assert_eq!(
+        changed.map(|metadata| (metadata.cell_width_px, metadata.cell_height_px)),
+        Some((10, 20)),
+        "sent with the grid"
+    );
+    assert_eq!(relay.resize(grid, Some((1000, 1000)), now, &mut fx), None);
+    assert!(metadata_sent(&fx).is_empty(), "and not a second time");
     // without the window's pixels the cell is asked for again
     let mut fx = Effects::default();
-    relay.resize(GridSize { cols: 50, rows: 25 }, None, now, &mut fx);
+    let _ = relay.resize(GridSize { cols: 50, rows: 25 }, None, now, &mut fx);
     assert_eq!(fx.stdout, b"\x1b[16t");
     assert!(relay.answering(now));
     assert!(!relay.answering(now + PROBE_GIVE_UP), "a terminal that answers none");
-    relay.resize(GridSize { cols: 50, rows: 25 }, None, now, &mut fx);
+    let _ = relay.resize(GridSize { cols: 50, rows: 25 }, None, now, &mut fx);
     relay.answer(Answer::CellSize { width: 20, height: 40 }, now, &mut fx);
     assert!(relay.answering(now), "the second query's answer is still due");
     assert_eq!(

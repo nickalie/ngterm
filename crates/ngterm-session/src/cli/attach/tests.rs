@@ -421,7 +421,7 @@ fn a_cell_size_answer_after_resizes_is_never_typed_wherever_a_pause_cuts_it() {
         let typed = typed_at_each_cut(whole, 1..whole.len(), |sim| {
             let mut fx = Effects::default();
             for cols in [100, 120].into_iter().take(resizes) {
-                sim.relay.resize(GridSize { cols, rows: 30 }, None, sim.now, &mut fx);
+                let _ = sim.relay.resize(GridSize { cols, rows: 30 }, None, sim.now, &mut fx);
             }
             sim.effects(fx);
             // the earlier queries answered: the last one's is still due
