@@ -20,6 +20,7 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
     private var sessionLink: (@MainActor (RemoteSession) -> Void)?
     private var readsAloud = false
     private var takesInput = true
+    private var isRead = true
 
     /// The terminal of `pane`, told of new frames through `feed`.
     ///
@@ -89,6 +90,13 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
         return copy
     }
 
+    /// The same terminal, an element that VoiceOver reaches when `isRead` (as it is by default): not one under a cover.
+    public func readByVoiceOver(_ isRead: Bool) -> Self {
+        var copy = self
+        copy.isRead = isRead
+        return copy
+    }
+
     /// The terminal view, joined to the feed.
     public func makeUIView(context _: Context) -> TerminalView {
         let view = TerminalView(pane: pane, palette: palette, textSize: textSize, faces: faces, keyboard: keyboard)
@@ -122,6 +130,7 @@ public struct TerminalViewRepresentable: UIViewRepresentable {
         view.onSessionLink = sessionLink
         view.readsAloud = readsAloud
         view.blink.takesInput = takesInput
+        view.isAccessibilityElement = isRead
         view.keyboard.duringViewUpdate {
             view.drawsFocused = focused
         }
