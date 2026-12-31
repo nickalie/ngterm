@@ -1202,6 +1202,36 @@ impl Frame {
         hit_test
     }
 
+    /// Whether a hitbox in front of `hitbox` takes the pointer from all of it that shows. While it is scrolled out of
+    /// view, that is all of the area it shows in (ngterm patch 0011).
+    pub(crate) fn takes_pointer_from(&self, hitbox: &Hitbox) -> bool {
+        // The layout rounds the edges of a layer and of the area under it apart.
+        const ROUNDING: Pixels = px(1.);
+        let shown = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+        let area = if shown.is_empty() {
+            hitbox.content_mask.bounds
+        } else {
+            shown
+        };
+        self.hitboxes
+            .iter()
+            .rev()
+            .take_while(|front| front.id != hitbox.id)
+            .filter(|front| front.behavior != HitboxBehavior::Normal)
+            .map(|front| {
+                front
+                    .bounds
+                    .intersect(&front.content_mask.bounds)
+                    .dilate(ROUNDING)
+            })
+            .any(|front| {
+                front.left() <= area.left()
+                    && front.top() <= area.top()
+                    && front.right() >= area.right()
+                    && front.bottom() >= area.bottom()
+            })
+    }
+
     pub(crate) fn focus_path(&self) -> SmallVec<[FocusId; 8]> {
         self.focus
             .map(|focus_id| self.dispatch_tree.focus_path(focus_id))
@@ -7652,8 +7682,44 @@ impl Window {
             .push((action, Box::new(listener)));
     }
 
+    /// Presses and releases the pointer at the center of `hitbox`, if the pointer reaches nothing before `hitbox`
+    /// there (ngterm patch 0011).
+    pub(crate) fn press_pointer_on(&mut self, hitbox: &Hitbox, cx: &mut App) {
+        let position = hitbox.bounds.center();
+        if self.rendered_frame.hit_test(position).ids.first() != Some(&hitbox.id) {
+            return;
+        }
+        let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        let mouse_up = PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        });
+        self.dispatch_event(mouse_down, cx);
+        self.dispatch_event(mouse_up, cx);
+    }
+
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn handle_a11y_action(&mut self, request: accesskit::ActionRequest, cx: &mut App) {
+        // Assistive technology presses nothing that the pointer cannot press (ngterm patch 0011).
+        let is_press = matches!(
+            request.action,
+            accesskit::Action::Click | accesskit::Action::Expand | accesskit::Action::Collapse
+        );
+        if is_press
+            && let Some(hitbox) = self.a11y.press_hitboxes.get(&request.target_node)
+            && self.rendered_frame.takes_pointer_from(hitbox)
+        {
+            return;
+        }
+
         // Take listeners out temporarily so the closures can borrow Window
         // mutably, then restore them afterward.
         if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
@@ -7675,26 +7741,6 @@ impl Window {
 
         // Fall back to built-in action handling.
         match request.action {
-            accesskit::Action::Click => {
-                if let Some(bounds) = self.a11y.node_bounds.get(&request.target_node).copied() {
-                    let center = bounds.center();
-                    let mouse_down = PlatformInput::MouseDown(crate::MouseDownEvent {
-                        button: MouseButton::Left,
-                        position: center,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                        first_mouse: false,
-                    });
-                    let mouse_up = PlatformInput::MouseUp(MouseUpEvent {
-                        button: MouseButton::Left,
-                        position: center,
-                        modifiers: Modifiers::default(),
-                        click_count: 1,
-                    });
-                    self.dispatch_event(mouse_down, cx);
-                    self.dispatch_event(mouse_up, cx);
-                }
-            }
             accesskit::Action::Focus => {
                 if let Some(focus_id) = self.a11y.focus_ids.get(&request.target_node).copied()
                     && let Some(handle) = FocusHandle::for_id(focus_id, &cx.focus_handles)

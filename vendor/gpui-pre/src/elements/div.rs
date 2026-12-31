@@ -2713,6 +2713,13 @@ impl Interactivity {
                                                 );
                                             }
 
+                                            if window.a11y.is_active()
+                                                && let Some(global_id) = global_id
+                                            {
+                                                let node_id = global_id.accesskit_node_id();
+                                                self.paint_a11y_press(node_id, hitbox, window);
+                                            }
+
                                             self.paint_mouse_listeners(
                                                 hitbox,
                                                 element_state.as_mut(),
@@ -2879,6 +2886,39 @@ impl Interactivity {
                 }),
                 render_debug_text,
             )
+        }
+    }
+
+    /// Answers a press of assistive technology on this element's node (ngterm patch 0011). The click listeners hear
+    /// the click that Enter makes on a focused element. An element that only hears the pointer gets a press of it.
+    /// A disabled element, and one with a `Click` action of its own, gets neither.
+    fn paint_a11y_press(&self, node_id: accesskit::NodeId, hitbox: &Hitbox, window: &mut Window) {
+        window.a11y.press_hitboxes.insert(node_id, hitbox.clone());
+        let own_press = self
+            .a11y_action_listeners
+            .iter()
+            .any(|(action, _)| *action == accesskit::Action::Click);
+        if self.aria.disabled || own_press {
+            return;
+        }
+
+        if !self.click_listeners.is_empty() {
+            let click_listeners = self.click_listeners.clone();
+            let bounds = hitbox.bounds;
+            window.on_a11y_action(node_id, accesskit::Action::Click, move |_, window, cx| {
+                let click_event = ClickEvent::Keyboard(KeyboardClickEvent {
+                    button: KeyboardButton::Enter,
+                    bounds,
+                });
+                for listener in &click_listeners {
+                    listener(&click_event, window, cx);
+                }
+            });
+        } else if !self.mouse_down_listeners.is_empty() || !self.mouse_up_listeners.is_empty() {
+            let hitbox = hitbox.clone();
+            window.on_a11y_action(node_id, accesskit::Action::Click, move |_, window, cx| {
+                window.press_pointer_on(&hitbox, cx);
+            });
         }
     }
 
@@ -3731,7 +3771,7 @@ impl Interactivity {
         if let Some(count) = self.aria.column_count {
             node.set_column_count(count);
         }
-        if !self.click_listeners.is_empty() {
+        if !self.click_listeners.is_empty() && !self.aria.disabled {
             node.add_action(accesskit::Action::Click);
         }
         if self.tracked_focus_handle.is_some() || self.focusable {

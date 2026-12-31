@@ -651,4 +651,4 @@ impl ParentElement for Button {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
