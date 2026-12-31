@@ -158,12 +158,12 @@ class TerminalState(
             val since = if (restart.getAndSet(false)) 0L else screen.seq
             val update = read(since) ?: continue
             screen.apply(update)
-            images.keep(screen.images)
+            images.show(screen.images)
             imagesShown = screen.images.shown.size
             drawn++
             // after the text, and before the next frame, which could no longer have the image
-            if (images.load(pane, screen.images, frameContext)) drawn++
-            if (images.wants(screen.images)) wakes.trySend(Unit)
+            if (images.load(pane, frameContext)) drawn++
+            if (images.wants) wakes.trySend(Unit)
             if (update.header.stale) {
                 // the terminal was busy: the frame made last came instead, so ask again shortly
                 delay(STALE_RETRY_MS)
@@ -297,9 +297,10 @@ fun TerminalView(
     }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     LaunchedEffect(state) { state.run() }
+    TrimImagesWithMemory(state)
     LaunchedEffect(state, viewSize, font) { gridFor(viewSize, font)?.let(state::resize) }
     val description = stringResource(R.string.terminal_description)
-    val pictures = rememberSpokenImages(state)
+    val pictures = spokenImages(state)
     val spoken = if (readAloud) rememberSpokenText(state) else null
     val blinks = palette.host != null && focused && takesInput && LocalWindowInfo.current.isWindowFocused
     val cursorOn by rememberCursorOn(state, blinks)

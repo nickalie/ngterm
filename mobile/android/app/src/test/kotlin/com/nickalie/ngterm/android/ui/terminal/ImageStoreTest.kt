@@ -36,8 +36,8 @@ class ImageStoreTest {
     ) = screenImages(shown.toList() + others, shown.map { FakePlacement(it, 1, 0, 0, 10 to 10) })
 
     private fun ImageStore.take(now: ScreenImages): Boolean {
-        keep(now)
-        return runBlocking { load(pane, now, EmptyCoroutineContext) }
+        show(now)
+        return runBlocking { load(pane, EmptyCoroutineContext) }
     }
 
     private fun ImageStore.has(
@@ -49,26 +49,42 @@ class ImageStoreTest {
     fun anImageIsAskedForOnceAndGoesWithItsKey() {
         val store = ImageStore()
         val both = screen(image(1), image(2))
-        assertTrue(store.wants(both))
+        assertFalse(store.wants)
+        store.show(both)
+        assertTrue(store.wants)
         assertTrue(store.take(both))
         assertEquals(listOf(1u to 1uL, 2u to 1uL), pane.imagesAsked)
         val red = store.bitmap(both.images[0])!!
         assertEquals(RED, red.getPixel(0, 0))
-        assertFalse(store.wants(both))
+        assertFalse(store.wants)
         assertFalse(store.take(both))
         assertEquals(2, pane.imagesAsked.size)
 
         // scrolled off, but the terminal still holds it
         val one = screen(image(1), others = listOf(image(2)))
-        store.keep(one)
+        store.show(one)
         assertTrue(store.has(one, 2))
-        store.keep(screen(image(1)))
+        store.show(screen(image(1)))
         assertFalse(store.has(one, 2))
         assertSame(red, store.bitmap(one.images[0]))
 
         store.clear()
         assertEquals(0L, store.bytes)
-        assertTrue(store.wants(one))
+        assertTrue(store.wants)
+    }
+
+    @Test
+    fun bitmapsReadWhileTheStoreIsClearedGoTooAndLoadAgain() {
+        val store = ImageStore()
+        val now = screen(image(1))
+        pane.images = { _, _ -> solidImage(SIDE, SIDE, RED).also { store.clear() } }
+        assertFalse(store.take(now))
+        assertEquals(0L, store.bytes)
+        assertNull(store.bitmap(now.images[0]))
+        assertTrue(store.wants)
+        pane.images = { _, _ -> solidImage(SIDE, SIDE, RED) }
+        assertTrue(store.take(now))
+        assertTrue(store.has(now, 1))
     }
 
     @Test
@@ -76,7 +92,7 @@ class ImageStoreTest {
         val store = ImageStore()
         store.take(screen(image(1)))
         val next = screen(image(1, generation = 2))
-        store.keep(next)
+        store.show(next)
         assertNotNull("an animation does not blink", store.bitmap(next.images[0]))
         val larger = screen(image(1, generation = 2, side = 2 * SIDE))
         assertNull("another size is another picture", store.bitmap(larger.images[0]))
@@ -111,7 +127,7 @@ class ImageStoreTest {
 
         val flood = screen(*all.toTypedArray())
         store.take(flood)
-        assertFalse("nothing more fits", store.wants(flood))
+        assertFalse("nothing more fits", store.wants)
         assertEquals(2 * IMAGE_BYTES, store.bytes)
     }
 
@@ -121,7 +137,7 @@ class ImageStoreTest {
         val flood = screen(*(1..ImageStore.MAX_BITMAPS + 10).map { image(it, side = 1) }.toTypedArray())
         store.take(flood)
         assertEquals(ImageStore.MAX_BITMAPS, pane.imagesAsked.size)
-        assertFalse(store.wants(flood))
+        assertFalse(store.wants)
     }
 
     @Test
@@ -132,7 +148,7 @@ class ImageStoreTest {
             val store = ImageStore()
             val now = screen(image(index + 1))
             assertFalse(store.take(now))
-            assertFalse(store.wants(now))
+            assertFalse(store.wants)
             assertNull(store.bitmap(now.images[0]))
         }
         pane.images = { _, _ -> throw OutOfMemoryError() }
