@@ -4168,6 +4168,16 @@ fn a_page_that_closed_while_its_read_waited_leaves_the_mail_to_the_next_one() {
 }
 
 #[test]
+fn mail_goes_back_when_the_page_that_asked_is_gone_before_its_answer() {
+    let mut mailbox = Mailbox::new(true);
+    let (take, look) = (mailbox.take.clone(), mailbox.look.clone());
+    // no page here has this request
+    mailbox.state.handle_page_request(&take, u64::MAX);
+    assert_eq!(mailbox.drain(), 1, "the mail goes back on the main loop");
+    assert_eq!(Mailbox::bodies(&mailbox.answer(&look)), ["mail"]);
+}
+
+#[test]
 fn mail_goes_back_when_its_answer_is_too_large_for_the_channel_of_the_page() {
     use std::io::BufRead as _;
     let mut mailbox = Mailbox::new(true);

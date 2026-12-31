@@ -746,25 +746,13 @@ fn parked_replies_are_answered_once_with_their_original_tokens() {
         ]
     );
     let third = park(Uuid::new_v4(), ReplyToken::from_raw(93));
-    answer(third, &Response::with_result(serde_json::json!({"value": 3})));
+    assert!(page_waits(third));
+    assert!(answer(third, &Response::with_result(serde_json::json!({"value": 3}))));
+    assert!(!page_waits(third), "it is answered");
     assert_eq!(web.replies.borrow().last().unwrap().1, Ok("{\"value\":3}".to_owned()));
     shutdown();
     reject(park(Uuid::new_v4(), ReplyToken::from_raw(94)), "gone");
     assert_eq!(web.replies.borrow().len(), 3);
-}
-
-#[test]
-fn a_page_waits_for_its_answer_until_it_closes_or_gets_it() {
-    let _web = replies();
-    let page = register(&url_overlay(), Storage::Ephemeral);
-    let first = park(page.id(), ReplyToken::from_raw(1));
-    let second = park(page.id(), ReplyToken::from_raw(2));
-    assert!(page_waits(first));
-    answer(first, &Response::success());
-    assert!(!page_waits(first), "it is answered");
-    assert!(page_waits(second));
-    with(|registry| registry.pages.remove(&page.id()));
-    assert!(!page_waits(second), "its page closed");
 }
 
 #[gpui_kit::test]

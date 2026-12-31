@@ -78,7 +78,7 @@ impl<S: 'static> Hop<S> {
         let handler = Arc::clone(&self.handler);
         let task: MainTask<S> = Box::new(move |state: &mut S| {
             let reply = if needs_its_client(request.cmd) && client.is_gone() {
-                Response::failure("the client is gone").into()
+                ControlError::ClientGone.into()
             } else {
                 run_guarded(handler.as_ref(), state, request)
             };

@@ -1121,19 +1121,25 @@ pub(super) fn park(page: Uuid, reply: ReplyToken) -> u64 {
     })
 }
 
-/// Whether the page of request `token` is there to take the answer.
+/// Whether the document that sent request `token` is there to take the answer.
 #[must_use]
 pub fn page_waits(token: u64) -> bool {
+    with(|registry| registry.replies.contains_key(&token))
+}
+
+/// Takes the requests of page `page` that wait, when the document that sent them is gone.
+pub(super) fn take_requests(page: Uuid) -> Vec<ReplyToken> {
     with(|registry| {
-        let waiting = registry.replies.get(&token);
-        waiting.is_some_and(|(page, _)| registry.pages.contains_key(page))
+        let ended = registry.replies.extract_if(|_, (asker, _)| *asker == page);
+        ended.map(|(_, (_, request))| request).collect()
     })
 }
 
 /// Answers the page request `token` with `response` (upstream's `HtmlOverlayBridge.reply`): its result as a JSON value,
-/// or its error for a refused request.
-pub fn answer(token: u64, response: &Response) {
-    finish(token, bridge::reply(response));
+/// or its error for a refused request. Whether the document that asked was there to take it.
+#[must_use]
+pub fn answer(token: u64, response: &Response) -> bool {
+    finish(token, bridge::reply(response))
 }
 
 /// Rejects the page request `token` with `message`.
@@ -1147,11 +1153,12 @@ pub fn answer_value(token: u64, answer: Result<serde_json::Value, String>) {
     finish(token, answer);
 }
 
-fn finish(token: u64, answer: Result<serde_json::Value, String>) {
+fn finish(token: u64, answer: Result<serde_json::Value, String>) -> bool {
     let Some((_, reply)) = with(|registry| registry.replies.remove(&token)) else {
-        return;
+        return false;
     };
     answer_with(|web| web.reply_script_message(reply, answer.map(|value| value.to_string())));
+    true
 }
 
 // MARK: - pages shown for another machine
