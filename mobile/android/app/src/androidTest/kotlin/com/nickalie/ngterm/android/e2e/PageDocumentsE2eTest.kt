@@ -13,7 +13,8 @@ import org.junit.runner.RunWith
 /**
  * The documents that a real machine opens over a session on the phone: a Markdown file, a log that grows, a picture
  * and a PDF file. Each shows what its file holds, the log shows its new lines with no new load, and the terminal shows
- * again after the last page closes. A link to a file that is not there leaves the Markdown file on the screen.
+ * again after the last page closes. A link to a file that is not there leaves the Markdown file on the screen, and a
+ * link to one that is there shows it.
  *
  * Against a real ngterm machine, as [SessionLinkDriver] says; a class of its own, so it runs in an app process of
  * its own.
@@ -37,6 +38,9 @@ class PageDocumentsE2eTest {
             Thread.sleep(MARGIN_MS)
             awaitShown("plan.md")
             awaitInPage("document.querySelector('h1').innerText", "\"Plan\"")
+            // a page whose links go nowhere would pass the lines above
+            askPage("document.links[1].click()")
+            awaitInPage("document.querySelector('h1').innerText", "\"C\"")
             closePage()
 
             awaitShown("run.log")
@@ -76,7 +80,7 @@ class PageDocumentsE2eTest {
         const val MACHINE_SCRIPT =
             WAIT_FOR_PAGES +
                 "d=\$(mktemp -d); cd \"\$d\"\n" +
-                "printf '# Plan\\n\\n| A |\\n|---|\\n| A1 |\\n\\n[b](b.md)\\n' >plan.md\n" +
+                "printf '# Plan\\n\\n| A |\\n|---|\\n| A1 |\\n\\n[b](b.md) [c](c.md)\\n' >plan.md; echo '# C' >c.md\n" +
                 "echo R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7 | base64 -d >dot.gif\n" +
                 "printf '%%PDF-1.4\\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\\n" +
                 "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\\n" +
