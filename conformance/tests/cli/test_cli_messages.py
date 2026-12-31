@@ -1,8 +1,11 @@
 """The bundled message CLI's observable send/read/ack records."""
 
+import os
+import subprocess
 import uuid
 
 import pytest
+from agterm_conformance import clock, llvm_profiles
 from agterm_conformance.match import assert_ok, find_session
 
 pytestmark = pytest.mark.since("0.40.0")
@@ -87,6 +90,33 @@ def test_read_wait_timeout(cli, ctl):
         assert_ok(ctl.request("session.close", sid))
 
 
+@pytest.mark.requires("live-any-shell", reason="upstream reads on for a closed output, and nobody gets the mail")
+@pytest.mark.covers("cli:msg read")
+def test_a_wait_whose_output_closed_ends_and_leaves_the_mail(cli, ctl):
+    sid, address = _pane(ctl)
+    reader, writer = os.pipe()
+    try:
+        argv = cli.argv("msg", "read", "--as", address, "--wait", "--ack")
+        waiting = subprocess.Popen(
+            argv, env=llvm_profiles.with_profile(cli.instance.env), cwd=cli.instance.home,
+            stdin=subprocess.DEVNULL, stdout=writer, stderr=subprocess.DEVNULL,
+        )
+        try:
+            os.close(writer)
+            os.close(reader)
+            assert clock.wait_process(waiting, 20) != 0
+        finally:
+            waiting.kill()
+            waiting.wait()
+        sent = cli("msg", "send", "after the end", "--to", address)
+        assert (sent.returncode, sent.stderr) == (0, "")
+        read = cli("msg", "read", "--as", address, "--ack")
+        sender = cli.vocabulary.text("outside ngterm")
+        assert read.stdout == f"{sent.stdout.rstrip()} from {sender}\nafter the end\n"
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
 @pytest.mark.covers("cli:msg read")
 @pytest.mark.parametrize("acked", [None, [], ["00000000-0000-4000-8000-000000000000"]])
 def test_read_ack_requires_confirmation(cli, acked):
@@ -94,7 +124,7 @@ def test_read_ack_requires_confirmation(cli, acked):
     import dataclasses
     import json
     import threading
-    from agterm_conformance import clock, transport
+    from agterm_conformance import transport
 
     path = cli.instance.root / f"m{uuid.uuid4().hex[:6]}.sock"
     server = transport.Listener(path)
