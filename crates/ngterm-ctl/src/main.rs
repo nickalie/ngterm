@@ -22,6 +22,7 @@ mod messages;
 mod modal;
 mod notify;
 mod origin_run;
+mod outlet;
 mod output;
 mod overlay_job;
 mod overlay_page;

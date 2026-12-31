@@ -383,6 +383,7 @@ fn a_live_waiter_stops_when_its_parent_or_claim_changes() {
         claim: Some(&claim),
         parent: parent_pid(),
         agent: None,
+        outlet: Outlet::Stderr,
     };
     assert!(waiter.current());
     fs::write(&claim.path, "another waiter").unwrap();
