@@ -19,7 +19,8 @@
 //!   page code never sees, replies posted back as web messages; on a page with its JavaScript off, in a named world
 //!   of their own, over a CDP binding.
 //! - What a page may not do (`native`): new windows, script dialogs, permissions, downloads, dropped and pasted files,
-//!   file choosers, devtools, the browser's accelerator keys and its menu's save, print, share and inspect items.
+//!   file choosers, devtools, the browser's accelerator keys and its menu's save, print, share and inspect items, and
+//!   loads ahead of a navigation (with `preloading`).
 //! - The runtime (`runtime`): checked at the start; without it every page is refused with where to get it.
 //!
 //! What `ngterm-wpe` holds that has no `WebView2` meaning: frames and their buffers (dmabuf and SHM, their formats,
@@ -39,6 +40,7 @@ mod native;
 mod native_view;
 mod outside;
 mod page;
+mod preloading;
 mod registry;
 mod runtime;
 mod scheme;
