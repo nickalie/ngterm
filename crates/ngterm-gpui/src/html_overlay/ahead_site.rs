@@ -1,6 +1,6 @@
 //! A page that asks its engine to load addresses ahead of a navigation, for the tests of each engine (this crate's on
-//! macOS and Windows, `ngterm-wpe`'s on Linux). One local server serves the page and sets its cookie. A second one, on
-//! another port of the same host, records what reaches it: a cookie is bound to no port, so each request that the engine
+//! Windows, `ngterm-wpe`'s on Linux). One local server serves the page and sets its cookie. A second one, on another
+//! port of the same host, records what reaches it: a cookie is bound to no port, so each request that the engine
 //! sends there carries the page's.
 
 use std::io::{BufRead as _, BufReader, Write as _};
