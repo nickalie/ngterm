@@ -814,8 +814,7 @@ impl Pane {
             }
             #[cfg(feature = "local")]
             Io::Live(live) => {
-                live.resize(size);
-                self.update_metadata();
+                live.resize(size, &live.metadata_of(&self.shared, self.color_scheme()));
             }
             #[cfg(feature = "local")]
             Io::Painted(painted) => painted.resized(),

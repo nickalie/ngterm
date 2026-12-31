@@ -315,18 +315,30 @@ fn facts_are_sent_only_when_they_change_and_an_unknown_answer_is_dropped() {
     assert_eq!(*lock(&live.metadata), facts);
     live.answer(7, ClipboardAnswer::Denied);
     assert_eq!(lock(&live.outbox).queue.len(), 1, "no read 7 waits");
-    live.resize(GridSize {
+    let size = GridSize {
         cols: 80,
         rows: 24,
         cell_width: 8,
         cell_height: 16,
-    });
+    };
+    live.resize(size, &facts);
+    let zoomed = ReplyMetadata {
+        cell_width_px: 10,
+        ..facts
+    };
+    live.resize(size, &zoomed);
+    live.update_metadata(zoomed);
     let queued: Vec<String> = lock(&live.outbox)
         .queue
         .iter()
         .map(|message| format!("{message:?}"))
         .collect();
-    assert!(queued[1].starts_with("Resize"), "{queued:?}");
+    assert!(queued[1].starts_with("Resize("), "{queued:?}");
+    assert!(
+        queued[2].starts_with("ResizeWithMetadata("),
+        "a new font size is one message: {queued:?}"
+    );
+    assert_eq!(queued.len(), 3, "{queued:?}");
 }
 
 #[test]
@@ -360,12 +372,15 @@ fn a_live_outlet_keeps_kitty_answers_and_sends_the_panes_own_input() {
 fn nothing_is_queued_once_the_pane_left() {
     let live = Live::new(ReadPause::new(), 1024, true);
     live.leave();
-    live.resize(GridSize {
-        cols: 80,
-        rows: 24,
-        cell_width: 8,
-        cell_height: 16,
-    });
+    live.resize(
+        GridSize {
+            cols: 80,
+            rows: 24,
+            cell_width: 8,
+            cell_height: 16,
+        },
+        &ReplyMetadata::default(),
+    );
     live.program_input(b"\x0c");
     live.update_metadata(ReplyMetadata {
         cell_width_px: 9,
@@ -1022,7 +1037,7 @@ fn a_refused_pane_keeps_only_the_newest_facts_for_its_next_connection() {
     assert_eq!(live.input(b"x"), Err(PaneError::Closed));
     live.program_input(b"\x0c");
     for cols in [70, 71, 72] {
-        live.resize(GridSize { cols, ..SIZE });
+        live.resize(GridSize { cols, ..SIZE }, &ReplyMetadata::default());
     }
     let queue = std::mem::take(&mut lock(&live.outbox).queue);
     assert!(
