@@ -4,14 +4,20 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{TestAppContext, TestDispatcher, TextRun, px};
+use gpui_kit::{FontFallbacks, TestAppContext, TestDispatcher, TextRun, px};
+use gpui_wgpu::CosmicTextSystem;
 
 use super::super::metrics::{self, CellMetrics};
 use super::{DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY, embedded_faces, register_embedded};
 
+mod emoji;
+
 /// A test app whose text system knows only the embedded fonts.
 fn embedded_only() -> TestAppContext {
-    let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(DEFAULT_FAMILY));
+    app_with(Arc::new(CosmicTextSystem::new_without_system_fonts(DEFAULT_FAMILY)))
+}
+
+fn app_with(text_system: Arc<CosmicTextSystem>) -> TestAppContext {
     let cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system);
     register_embedded(cx.text_system());
     cx
@@ -57,6 +63,28 @@ fn the_default_face_is_the_embedded_jetbrains_mono_with_the_symbols_fallback() {
     let regular = text.resolve_font(&fonts.regular);
     let bold = text.resolve_font(&fonts.bold);
     assert_ne!(regular, bold);
+}
+
+#[test]
+fn a_style_with_its_own_families_falls_back_to_the_regular_ones_after_the_default_family() {
+    let config = ngterm_core::ghostty_config::Font {
+        family: vec!["Hack".into(), "DejaVu Sans".into()],
+        family_bold: vec!["Hack".into()],
+        ..ngterm_core::ghostty_config::Font::default()
+    };
+    let fonts = Fonts::resolve(&config, &|_| true);
+    let fallbacks = fonts.bold.fallbacks.as_ref().map(|f| f.fallback_list().to_vec());
+    let expected = [DEFAULT_FAMILY, "DejaVu Sans", SYMBOLS_FAMILY].map(str::to_owned);
+    assert_eq!(fallbacks, Some(expected.to_vec()));
+}
+
+#[test]
+fn the_families_of_the_app_do_not_change_the_saved_form_of_a_fallback_list() {
+    let fallbacks = FontFallbacks::from_fonts(vec!["Hack".into()]).with_app_families(vec![SYMBOLS_FAMILY.into()]);
+    let saved = serde_json::json!(["Hack"]);
+    assert_eq!(serde_json::to_value(&fallbacks).unwrap(), saved);
+    let read: FontFallbacks = serde_json::from_value(saved).unwrap();
+    assert_eq!(read, FontFallbacks::from_fonts(vec!["Hack".into()]));
 }
 
 #[test]
