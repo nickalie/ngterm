@@ -3,6 +3,7 @@ Every test leaves the shared instance's flags, focus set and sidebar mode as it 
 
 import pytest
 from agterm_conformance.match import (
+    active_session_id,
     assert_absent,
     assert_error,
     assert_ok,
@@ -10,6 +11,7 @@ from agterm_conformance.match import (
     session_ids,
     sessions,
     workspace_ids,
+    workspaces,
 )
 from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import wait_until
@@ -39,6 +41,34 @@ def test_rows_carry_the_names_the_tree_reads(ctl, ui):
     assert ui.all("session-icon") and ui.all("workspace-icon")
     assert_ok(ctl.request("workspace.delete", wid))
     wait_until(lambda: "ui-rows-session" not in _texts(ui, "session-row"))
+
+
+@pytest.mark.covers("ui:session-row", "ui:workspace-row", "field:tree.workspace.collapsed")
+def test_a_press_on_a_row_selects_a_session_and_folds_a_workspace(adapter, ctl, ui):
+    """The accessibility press does what one click does. Where the names take none (`sidebar-names-take-no-press`), the
+    pointer clicks them."""
+    wid = assert_ok(ctl.request("workspace.new", name="ui-press-ws"))["id"]
+    first, second = (_new(ctl, workspace=wid) for _ in range(2))
+    for sid, name in ((first, "ui-press-first"), (second, "ui-press-second")):
+        assert_ok(ctl.request("session.rename", sid, name=name))
+
+    def press(ui_id, name):
+        row = wait_until(lambda: next((row for row in ui.all(ui_id) if ui.text(row) == name), None))
+        (ui.mouse_click if adapter.has("sidebar-names-take-no-press") else ui.click)(row)
+
+    def collapsed(tree):
+        return next(node for node in workspaces(tree) if node["id"] == wid).get("collapsed", False)
+
+    try:
+        for sid, name in ((first, "ui-press-first"), (second, "ui-press-second")):
+            press("session-row", name)
+            ctl.wait_tree(lambda tree, sid=sid: active_session_id(tree) == sid)
+        for folded in (True, False):
+            press("workspace-row", "ui-press-ws")
+            ctl.wait_tree(lambda tree, folded=folded: collapsed(tree) is folded)
+        assert not ui.all("edit-field"), "two presses are no double click"
+    finally:
+        assert_ok(ctl.request("workspace.delete", wid))
 
 
 @pytest.mark.covers("ui:add-session")
