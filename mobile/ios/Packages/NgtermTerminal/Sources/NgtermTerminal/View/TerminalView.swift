@@ -215,7 +215,7 @@ public final class TerminalView: UIView {
     internal let noKeyboard = UIView(frame: .zero)
 
     /// The images on its screen.
-    internal lazy var images = TerminalImages(view: self, center: .default)
+    internal lazy var images = TerminalImages(view: self, center: .default, budget: ImageStore.budgetBytes)
 
     private var glyphs: GlyphCache
     private var painter: TerminalPainter
