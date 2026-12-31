@@ -602,10 +602,12 @@ fn a_key_goes_up_before_the_report_that_the_focus_left(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_windows_key_with_alt_goes_up_with_no_character_when_the_view_loses_the_keyboard(cx: &mut TestAppContext) {
-    let mut f = windows_pane(cx, "");
+    // Option types text on macOS, where Ghostty's encoder reports it as AltGr
+    let mut f = windows_pane(cx, "macos-option-as-alt = true\n");
     focus(&mut f);
     let mut stroke = windows_letter('x', false, false);
     stroke.mods |= Mods::ALT;
+    stroke.without_option = Some("x".into());
     let view = f.view.clone();
     f.cx.update(|window, cx| view.update(cx, |view, cx| view.key_down(&stroke, window, cx)));
     leave(&mut f);
