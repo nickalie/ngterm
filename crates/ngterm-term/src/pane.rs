@@ -85,7 +85,8 @@ pub enum ImageMemory {
     #[default]
     Library,
     /// For a device with little memory: also what the terminal decodes before it reads the storage limit is bounded,
-    /// and so are the records of a flood of small images, which ends with all of the pane's images gone.
+    /// and so are the number of images and placements and the memory of all that they need. A flood that passes one of
+    /// these bounds ends with all of the pane's images gone.
     Bounded,
 }
 
@@ -1195,38 +1196,46 @@ fn kitty_graphics(terminal: &mut vt::Terminal, limit: u64) -> Result<(), vt::Err
 
 fn sized_terminal(config: &PaneConfig) -> Result<vt::Terminal, vt::Error> {
     let size = config.size;
-    let mut terminal = match image_block_limit(config) {
-        Some(largest) => vt::Terminal::bounded(size.cols, size.rows, largest),
-        None => vt::Terminal::new(size.cols, size.rows),
+    let limit = config.kitty_image_limit;
+    let mut terminal = if config.kitty_image_memory == ImageMemory::Bounded && limit > 0 {
+        vt::Terminal::bounded(size.cols, size.rows, image_block_limit(limit))
+    } else {
+        vt::Terminal::new(size.cols, size.rows)
     }?;
     terminal.resize(size.cols, size.rows, size.cell_width, size.cell_height)?;
     Ok(terminal)
 }
 
-/// The largest block a terminal with [`ImageMemory::Bounded`] may take. An image of the whole limit arrives in a
-/// buffer that grows by halves, so the bound is half as much again.
-fn image_block_limit(config: &PaneConfig) -> Option<usize> {
+/// The largest block a terminal with [`ImageMemory::Bounded`] and `limit` bytes of storage may take. An image of the
+/// whole limit arrives in a buffer that grows by halves, so the bound is half as much again.
+fn image_block_limit(limit: u64) -> usize {
     const ROOM: u64 = 1024 * 1024;
-    let limit = config.kitty_image_limit;
-    (config.kitty_image_memory == ImageMemory::Bounded && limit > 0)
-        .then(|| usize::try_from(limit.saturating_add(limit / 2).saturating_add(ROOM)).unwrap_or(usize::MAX))
+    usize::try_from(limit.saturating_add(limit / 2).saturating_add(ROOM)).unwrap_or(usize::MAX)
+}
+
+/// The most bytes a terminal with [`ImageMemory::Bounded`] and `limit` bytes of storage keeps after a batch: the
+/// pixels of both screens, and an image on its way.
+fn image_memory_limit(limit: u64) -> usize {
+    let screens = usize::try_from(limit.saturating_mul(2)).unwrap_or(usize::MAX);
+    screens.saturating_add(image_block_limit(limit))
 }
 
 impl Vt {
-    /// Drops every image when a flood of them takes more than the storage limit accounts for: three times the limit
-    /// holds the pixels of both screens and of an image on its way, so what passes it is the records of very many
-    /// images, which the library does not count.
+    /// Drops every image when a flood of them takes more than the storage limit accounts for: the library
+    /// counts the pixels that each screen stores, neither the images and placements nor an upload that does not end.
     fn bound_images(&mut self) -> Result<(), vt::Error> {
         let Some(allocated) = self.terminal.allocated() else {
             return Ok(());
         };
         let limit = self.terminal.kitty_image_storage_limit();
-        let most = usize::try_from(limit.saturating_mul(3)).unwrap_or(usize::MAX);
-        if limit == 0 || (allocated <= most && self.kitty.placements <= crate::kitty::MAX_PLACEMENTS) {
+        let bounded = allocated.bytes <= image_memory_limit(limit)
+            && allocated.blocks <= crate::kitty::MAX_BLOCKS
+            && self.kitty.placements <= crate::kitty::MAX_PLACEMENTS;
+        if limit == 0 || bounded {
             return Ok(());
         }
         tracing::warn!(
-            allocated,
+            ?allocated,
             placements = self.kitty.placements,
             "too many images: all of them go"
         );

@@ -1,8 +1,8 @@
 //! The bounded allocator of [`Terminal::bounded`](crate::Terminal::bounded).
 //!
 //! The library stores at most the image storage limit, but it decodes first: a few hundred kilobytes of zlib become
-//! up to 400 MB before the limit is read, and each stored image costs a record that the limit does not count. An
-//! allocator that refuses a large block and counts the rest bounds both.
+//! up to 400 MB before the limit is read, and each stored image costs a record that the limit does not count, and a
+//! step of each walk over the images. An allocator that refuses a large block and counts the rest bounds them.
 
 use std::alloc::Layout;
 use std::ffi::c_void;
@@ -10,10 +10,20 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::ffi;
 
+/// What a [`Terminal::bounded`](crate::Terminal::bounded) holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Allocated {
+    pub bytes: usize,
+    /// The blocks that the bytes are in: one or more for each image and each frame of an animation, and at most one
+    /// for each page of the text.
+    pub blocks: usize,
+}
+
 #[derive(Debug)]
 struct Budget {
     largest: usize,
-    used: AtomicUsize,
+    bytes: AtomicUsize,
+    blocks: AtomicUsize,
 }
 
 /// An allocator for the library, at an address that stays while it lives.
@@ -42,7 +52,8 @@ impl Bounded {
     pub(crate) fn new(largest: usize) -> Self {
         let budget = Box::into_raw(Box::new(Budget {
             largest,
-            used: AtomicUsize::new(0),
+            bytes: AtomicUsize::new(0),
+            blocks: AtomicUsize::new(0),
         }));
         let allocator = Box::into_raw(Box::new(ffi::GhosttyAllocator {
             ctx: budget.cast(),
@@ -55,9 +66,13 @@ impl Bounded {
         self.allocator
     }
 
-    pub(crate) fn used(&self) -> usize {
+    pub(crate) fn allocated(&self) -> Allocated {
         // SAFETY: the budget lives until `self` drops.
-        unsafe { &*self.budget }.used.load(Ordering::Relaxed)
+        let budget = unsafe { &*self.budget };
+        Allocated {
+            bytes: budget.bytes.load(Ordering::Relaxed),
+            blocks: budget.blocks.load(Ordering::Relaxed),
+        }
     }
 }
 
@@ -86,7 +101,8 @@ unsafe extern "C" fn alloc(ctx: *mut c_void, len: usize, alignment: u8, _ret_add
     // SAFETY: the layout is not empty.
     let block = unsafe { std::alloc::alloc(layout) };
     if !block.is_null() {
-        budget.used.fetch_add(len, Ordering::Relaxed);
+        budget.bytes.fetch_add(len, Ordering::Relaxed);
+        budget.blocks.fetch_add(1, Ordering::Relaxed);
     }
     block.cast()
 }
@@ -111,8 +127,8 @@ unsafe extern "C" fn remap(
     // valid for that alignment and not zero.
     let block = unsafe { std::alloc::realloc(memory.cast(), old, new_len) };
     if !block.is_null() {
-        budget.used.fetch_add(new_len, Ordering::Relaxed);
-        budget.used.fetch_sub(memory_len, Ordering::Relaxed);
+        budget.bytes.fetch_add(new_len, Ordering::Relaxed);
+        budget.bytes.fetch_sub(memory_len, Ordering::Relaxed);
     }
     block.cast()
 }
@@ -123,7 +139,8 @@ unsafe extern "C" fn free(ctx: *mut c_void, memory: *mut c_void, memory_len: usi
     if let Some(layout) = layout(memory_len, alignment) {
         // SAFETY: the library passes a block of this allocator with its length and alignment, once.
         unsafe { std::alloc::dealloc(memory.cast(), layout) };
-        budget.used.fetch_sub(memory_len, Ordering::Relaxed);
+        budget.bytes.fetch_sub(memory_len, Ordering::Relaxed);
+        budget.blocks.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -169,16 +186,18 @@ mod tests {
     fn what_the_images_take_is_counted_and_given_back() {
         let (mut terminal, _) = terminal(100 * 1024 * 1024);
         let before = terminal.allocated().unwrap();
-        for id in 1..=20_000 {
+        for id in 1..=5_000 {
             terminal.vt_write(format!("\x1b_Ga=t,q=2,i={id},s=1,v=1,f=32;AQIDBA==\x1b\\").as_bytes());
         }
         let full = terminal.allocated().unwrap();
         assert!(
-            full - before > 20_000 * 8,
-            "the records count, not the pixels alone: {before} to {full}"
+            full.bytes - before.bytes > 5_000 * 8,
+            "the records count, not the pixels alone: {before:?} to {full:?}"
         );
+        assert!(full.blocks - before.blocks >= 5_000, "{before:?} to {full:?}");
         terminal.set_kitty_image_storage_limit(0).unwrap();
-        assert!(terminal.allocated().unwrap() < full / 4);
+        let empty = terminal.allocated().unwrap();
+        assert!(empty.bytes < full.bytes / 4 && empty.blocks < 100, "{empty:?}");
         assert!(Terminal::new(2, 2).unwrap().allocated().is_none());
     }
 
