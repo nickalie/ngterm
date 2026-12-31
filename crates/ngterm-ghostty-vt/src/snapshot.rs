@@ -11,6 +11,7 @@
 //! borrows the terminal it returned until FINISH, so the terminal owns it meanwhile (and drops it first): it cannot
 //! outlive the terminal or restore into another one.
 
+use crate::memory::{Bounded, largest_block};
 use crate::{Error, Handle, Terminal, ffi, raw_slice};
 
 /// How a snapshot is decoded (`GhosttySnapshotDecoderOption`).
@@ -138,13 +139,37 @@ impl Terminal {
     /// input over [`SnapshotOptions::max_continuation_bytes`], [`Error::OutOfMemory`] when the state cannot be
     /// allocated.
     pub fn decode_snapshot(bytes: &[u8], options: SnapshotOptions) -> Result<Self, Error> {
-        let decoder = decoder(bytes, options)?;
+        Self::decode(bytes, options, None)
+    }
+
+    /// [`Terminal::decode_snapshot`] into a [`Terminal::bounded`] of `images` bytes of storage, in place of the limit
+    /// in `options`. The bounds start after the decode, so no state of the snapshot is refused for them;
+    /// [`Terminal::bound_images`] then lets go of what is over them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Terminal::decode_snapshot`].
+    pub fn decode_bounded_snapshot(bytes: &[u8], options: SnapshotOptions, images: u64) -> Result<Self, Error> {
+        let options = SnapshotOptions {
+            kitty_image_storage_limit: Some(images),
+            ..options
+        };
+        let terminal = Self::decode(bytes, options, Some(Bounded::new(usize::MAX)))?;
+        if let Some(memory) = &terminal.memory {
+            memory.limit(largest_block(images));
+        }
+        Ok(terminal)
+    }
+
+    fn decode(bytes: &[u8], options: SnapshotOptions, memory: Option<Bounded>) -> Result<Self, Error> {
+        let allocator = memory.as_ref().map_or(std::ptr::null(), Bounded::as_ptr);
+        let decoder = decoder(bytes, options, allocator)?;
         let mut raw: ffi::GhosttyTerminal = std::ptr::null_mut();
         // SAFETY: the decoder is live and has not started; `raw` is a valid out-pointer, set to null on every error.
         Error::check(unsafe { ffi::ghostty_snapshot_decoder_decode(decoder.ptr(), &raw mut raw) })?;
         // FINISH validated: the decoder no longer borrows the terminal or the bytes
         drop(decoder);
-        Self::from_raw(raw)
+        Self::from_raw(raw, memory)
     }
 
     /// Decode a snapshot through its READY marker into a new terminal (no effects installed), ready to render and to
@@ -156,11 +181,11 @@ impl Terminal {
     pub fn restore_snapshot(bytes: Vec<u8>, options: SnapshotOptions) -> Result<Self, Error> {
         let source = bytes.into_boxed_slice();
         // the boxed bytes stay where they are when the box moves into the terminal below
-        let decoder = decoder(&source, options)?;
+        let decoder = decoder(&source, options, std::ptr::null())?;
         let mut raw: ffi::GhosttyTerminal = std::ptr::null_mut();
         // SAFETY: the decoder is live and has not started; `raw` is a valid out-pointer, set to null on every error.
         Error::check(unsafe { ffi::ghostty_snapshot_decoder_ready(decoder.ptr(), &raw mut raw) })?;
-        let mut terminal = Self::from_raw(raw)?;
+        let mut terminal = Self::from_raw(raw, None)?;
         terminal.history = Some(PendingHistory {
             decoder,
             _source: source,
@@ -269,14 +294,20 @@ impl Terminal {
     }
 }
 
-/// A decoder over `bytes` with `options` applied, the process-global hooks sealed first (it creates a terminal).
-fn decoder(bytes: &[u8], options: SnapshotOptions) -> Result<Handle<ffi::GhosttySnapshotDecoderImpl>, Error> {
+/// A decoder over `bytes` with `options` applied, the process-global hooks sealed first (it creates a terminal). It and
+/// that terminal are in the memory of `allocator`, which outlives both; null is the library's default.
+fn decoder(
+    bytes: &[u8],
+    options: SnapshotOptions,
+    allocator: *const ffi::GhosttyAllocator,
+) -> Result<Handle<ffi::GhosttySnapshotDecoderImpl>, Error> {
     crate::sys::seal();
     let mut raw: ffi::GhosttySnapshotDecoder = std::ptr::null_mut();
-    // SAFETY: a null allocator selects the default one; the bytes stay valid and unchanged for the decoder's life (the
-    // callers free it before the bytes, or keep both together); `raw` is a valid out-pointer.
+    // SAFETY: a null allocator selects the default one, and another one outlives the decoder; the bytes stay valid and
+    // unchanged for the decoder's life (the callers free it before the bytes, or keep both together); `raw` is a valid
+    // out-pointer.
     Error::check(unsafe {
-        ffi::ghostty_snapshot_decoder_new_buf(std::ptr::null(), &raw mut raw, bytes.as_ptr(), bytes.len())
+        ffi::ghostty_snapshot_decoder_new_buf(allocator, &raw mut raw, bytes.as_ptr(), bytes.len())
     })?;
     let decoder = Handle::new(raw, ffi::ghostty_snapshot_decoder_free)?;
     if let Some(max) = options.max_continuation_bytes {

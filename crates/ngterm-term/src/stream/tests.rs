@@ -175,7 +175,7 @@ fn a_flood_of_images_with_no_placement_is_bounded_and_the_pane_goes_on() {
         format!("\x1b_Ga=t,q=2,i={id},s=1,v=1,f=24;AAAA\x1b\\")
     });
     let held = allocated(&fixture);
-    assert!(held.blocks <= crate::kitty::MAX_BLOCKS + batch, "{held:?}");
+    assert!(held.blocks <= ngterm_ghostty_vt::MAX_IMAGE_BLOCKS + batch, "{held:?}");
     a_new_image_shows(&fixture);
 }
 
@@ -185,7 +185,7 @@ fn a_flood_of_placements_of_one_image_is_bounded_and_the_pane_goes_on() {
     assert!(fixture.feed.deliver(b"\x1b_Ga=t,q=2,f=32,i=1,s=1,v=1;/wAA/w==\x1b\\"));
     flood(&fixture, 20_000, |id| format!("\x1b_Ga=p,q=2,i=1,p={id},C=1\x1b\\"));
     let shown = fixture.paint().kitty.placements.len();
-    assert!(shown <= crate::kitty::MAX_PLACEMENTS, "{shown} placements");
+    assert!(shown <= ngterm_ghostty_vt::MAX_IMAGE_PLACEMENTS, "{shown} placements");
     a_new_image_shows(&fixture);
 }
 
@@ -207,7 +207,7 @@ fn a_flood_of_placements_on_the_screen_that_does_not_show_is_bounded_too() {
         fixture.screen_until(&batch);
         most = most.max(lock(&fixture.pane.shared().vt).terminal.kitty_placements());
     }
-    let bound = crate::kitty::MAX_PLACEMENTS;
+    let bound = ngterm_ghostty_vt::MAX_IMAGE_PLACEMENTS;
     assert!((bound - BATCH..=bound + BATCH).contains(&most), "{most} placements");
     a_new_image_shows(&fixture);
 }

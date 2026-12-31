@@ -13,9 +13,8 @@ use ngterm_term::{
 use crate::rows::Writer;
 
 /// What the images of one screen of a pane may take: as much as the session's server keeps for them, so the phone
-/// holds each image that the machine holds, and a screenshot of a 4K display (32 MiB) fits. The oldest go first, and
-/// one image over the limit is not shown.
-pub const STORAGE_LIMIT: u64 = 64 * 1024 * 1024;
+/// holds each image that the machine holds. The oldest go first, and one image over the limit is not shown.
+pub const STORAGE_LIMIT: u64 = ngterm_term::SESSION_IMAGE_STORAGE;
 
 /// The most that the placements of a frame cover together, in areas of the whole grid: each one costs its pixels to
 /// draw, also under the others. Those on top stay.
