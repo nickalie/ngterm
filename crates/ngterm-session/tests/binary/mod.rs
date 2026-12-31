@@ -335,7 +335,11 @@ impl Outer {
     }
 
     pub fn resize(&self, rows: u16, cols: u16) {
-        self.handle.resize(Size::cells(rows, cols));
+        self.resize_with_pixels(Size::cells(rows, cols));
+    }
+
+    pub fn resize_with_pixels(&self, size: Size) {
+        self.handle.resize(size);
     }
 
     /// The client's exit status once it ended, without a wait.

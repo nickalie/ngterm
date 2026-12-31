@@ -159,6 +159,40 @@ fn attach_round_trips_resizes_detaches_and_reattaches_to_its_snapshot() -> TestR
     Ok(())
 }
 
+/// A new font size of a terminal that gives its window's pixels signals the program once for the grid and the cell.
+#[cfg(unix)]
+#[test]
+fn an_attach_whose_terminal_changes_its_font_size_signals_the_program_once() -> TestResult {
+    use support::{size_probe, size_report};
+    let namespace = Namespace::new()?;
+    let args: Vec<String> = std::iter::once("zoomed".to_owned()).chain(size_probe().argv).collect();
+    let outer = namespace.attach(&args, &[], &Answers::basic())?;
+    let size = |rows, cols, cell_width, cell_height| ngterm_pty::Size {
+        rows,
+        cols,
+        cell_width,
+        cell_height,
+    };
+    // the probe's own answer is over once a change of the pixels alone arrived
+    outer.expect("<S");
+    outer.resize_with_pixels(size(ROWS, COLS, 7, 15));
+    let grid = GridSize { cols: COLS, rows: ROWS };
+    outer.expect(&size_report("W", grid, (7, 15)));
+    for round in 1..=8_u16 {
+        let (cols, cell) = (COLS - round, (7 + u32::from(round), 15));
+        let grid = GridSize { cols, rows: ROWS };
+        let signals = outer.text().matches("<W").count();
+        outer.resize_with_pixels(size(ROWS, cols, cell.0, cell.1));
+        outer.expect(&size_report("W", grid, cell));
+        // the answer to a key comes after every signal of the resize
+        outer.write(b"k")?;
+        outer.expect(&size_report("K", grid, cell));
+        let text = outer.text();
+        assert_eq!(text.matches("<W").count(), signals + 1, "round {round}: {text}");
+    }
+    Ok(())
+}
+
 /// Another terminal that attaches under a full-screen program paints that program first and never the screen under it,
 /// which it shows when the program ends.
 #[cfg(unix)]

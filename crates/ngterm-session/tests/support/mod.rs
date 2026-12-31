@@ -135,8 +135,8 @@ pub fn environment() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Reports the PTY's size and the answer to `CSI 14 t` at its start and after each SIGWINCH, numbered, once a byte is
-/// typed too (reported as `K`).
+/// Reports the PTY's size and the answer to `CSI 14 t` at its start (`S`), after each SIGWINCH (`W`) and for each `k`
+/// typed (`K`).
 const SIZE_PROBE: &str = r#"
 import fcntl, os, select, signal, struct, termios, tty
 signal.signal(signal.SIGWINCH, lambda *_: None)
