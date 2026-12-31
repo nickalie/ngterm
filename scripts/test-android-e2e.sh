@@ -5,7 +5,9 @@
 # scratch directory under cargo's target dir, starts the instance in a private state dir and home there (every
 # NGTERM_* stripped, so nothing it starts can reach an ngterm the script was started from), makes a throwaway host key
 # and client key, and runs the instrumented tests through scripts/build-android.sh with the machine's address, user and
-# client key as instrumentation arguments (the tests import the key and add the machine as a person does).
+# client key as instrumentation arguments (the tests import the key and add the machine as a person does). One machine
+# serves all the tests: after each test the script ends the sessions that the test made, so the next one finds its own
+# rows on the first screen of the list.
 #
 # The machine's PATH also holds `e2e-claude`: the mobile e2e's stand-in Claude Code in its standalone form
 # (crates/ngterm-mobile/tests/support/fake_agent.py --standalone, on the system's python3), which a test starts in a
@@ -489,6 +491,36 @@ read -r PAIR_PORT DESK_PORT <"$WORK/pair/ports" || die "the pairing desk never a
 "$ADB" shell mkdir -p "$DEVICE_EVIDENCE"
 "$ADB" logcat -c || true
 
+# the ids of the sessions of the machine, one on each line
+machine_sessions() {
+  "${PRIVATE[@]}" "$WORK/stage/bin/ngtermctl" tree --json --socket "$SOCKET" 2>/dev/null | python3 -I -c '
+import json, sys
+def ids(node):
+    if isinstance(node, list):
+        return [one for each in node for one in ids(each)]
+    if not isinstance(node, dict):
+        return []
+    return [each["id"] for each in node.get("sessions") or []] + ids(list(node.values()))
+print(*ids(json.load(sys.stdin)), sep="\n")' 2>/dev/null
+}
+# ends the sessions that the test $1 left on the machine: all but those that it had before the first test
+end_sessions() {
+  local i id listed left=unknown
+  for ((i = 0; i < 100; i++)); do
+    if listed="$(machine_sessions)"; then
+      left="$(grep -vxF -e "$FIRST_SESSIONS" <<<"$listed" || true)"
+      [[ -n "$left" ]] || return 0
+      for id in $left; do
+        "${PRIVATE[@]}" "$WORK/stage/bin/ngtermctl" session close --target "$id" --socket "$SOCKET" \
+          >/dev/null 2>&1 || true
+      done
+    fi
+    sleep 0.1
+  done
+  die "the sessions of $1 are still on the machine: ${left//$'\n'/ }"
+}
+FIRST_SESSIONS="$(machine_sessions)" || die "the machine does not list its sessions: $WORK/headless.log"
+
 # each test (by default each class of the package) in an instrumentation run of its own: a run installs the app anew,
 # so every test starts from a fresh process, as each signs in from a fresh install and the app's stores keep what they
 # read in memory for the process's life
@@ -509,5 +541,6 @@ for test in "${TESTS[@]}"; do
     -Pandroid.testInstrumentationRunnerArguments.e2eDeskPort="$DESK_PORT" \
     -Pandroid.testInstrumentationRunnerArguments.e2eUser="$USER_NAME" \
     -Pandroid.testInstrumentationRunnerArguments.e2eKey="$(base64 -w0 "$WORK/client_ed25519")"
+  end_sessions "$test"
 done
 echo "→ android e2e passed" >&2
