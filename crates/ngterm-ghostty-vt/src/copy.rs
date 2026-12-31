@@ -5,8 +5,9 @@
 //! `src/terminal/formatter.zig` and `src/terminal/style.zig`.
 //!
 //! Two differences stay, as the output does not show what they need. Ghostty repeats OSC 10 and OSC 11, with the same
-//! colors, at each page of its memory; here they come once, first. An entry for U+0020 also takes a gap the program
-//! skipped over where the formatter writes it as spaces (HTML, untrimmed plain text, a gap at a soft wrap in VT).
+//! colors, at each page of its memory; here they come once, first. An entry for U+0020 also takes cells without
+//! text where the formatter writes them as spaces: a gap the program skipped over (HTML, untrimmed plain text, a gap at
+//! a soft wrap in VT), and cells it erased with a background color (HTML).
 
 use std::fmt::Write as _;
 

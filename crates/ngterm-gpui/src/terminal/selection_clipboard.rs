@@ -449,7 +449,6 @@ fn read_selection(_: &App) -> Option<ClipboardItem> {
 
 #[cfg(target_os = "macos")]
 fn write_selection(item: &ClipboardItem, _: &mut App) {
-    // text only, as the terminal's other copies (GPUI's clipboard item carries the text a selection formats to)
     if let Some(text) = item.text() {
         macos::write(&store_pasteboard(), &text);
     }
