@@ -21,13 +21,14 @@
 //! resize its giver did not lead. Only a console host that asked for win32-input-mode gets the key-up, as only it
 //! reads the sequence.
 //!
-//! After the console host parsed one win32-input-mode sequence (the key-up is one), it takes a write that ends inside
-//! a possible sequence for one cut in two: it holds the bytes, and the program does not get the key
-//! (`StateMachine::ProcessString` in microsoft/terminal, src/terminal/parser). Esc, Alt+[, Alt+O and Alt+Backspace
-//! are such ends, also with control characters after them. Thus from the first key-up on, no write ends in a bare key
-//! that the console host can hold: [`free_held_keys`] sends these keys as win32-input-mode. A key with a printable
-//! character after it in the same write stays bare, as its bytes are also those of a sequence. If such bytes leave a
-//! sequence open, the next Esc loses them in each form, but arrives itself only as win32-input-mode.
+//! After the console host parsed one win32-input-mode sequence (the key-up is one, and each key of a pane in that mode,
+//! `ngterm_term::PaneConfig::win32_input`), it takes a write that ends inside a possible sequence for one cut in two:
+//! it holds the bytes, and the program does not get the key (`StateMachine::ProcessString` in microsoft/terminal,
+//! src/terminal/parser). Esc, Alt+[, Alt+O and Alt+Backspace are such ends, also with control characters after them.
+//! Thus from the first such sequence on, no write ends in a bare key that the console host can hold: [`free_held_keys`]
+//! sends these keys as win32-input-mode. A key with a printable character after it in the same write stays bare, as its
+//! bytes are also those of a sequence. If such bytes leave a sequence open, the next Esc loses them in each form, but
+//! arrives itself only as win32-input-mode.
 //!
 //! A program that reads VT input gets the bare bytes. A program that reads key records gets the same character with
 //! Alt, but with the key code of the US layout and with no records of the Alt and Shift keys. Alt+Esc goes as two Esc,
@@ -199,6 +200,20 @@ fn held_key(after_esc: &[u8]) -> Option<Vec<u8>> {
     };
     let event = |down: u8| format!("\x1b[{key};{scan};{unit};{down};{state};1_").into_bytes();
     Some([&event(1), &event(0), controls].concat())
+}
+
+/// Whether `chunk` holds a win32-input-mode sequence, `CSI Vk ; Sc ; Uc ; Kd ; Cs ; Rc _`.
+fn holds_key_record(chunk: &[u8]) -> bool {
+    chunk
+        .windows(2)
+        .enumerate()
+        .filter(|(_, start)| *start == b"\x1b[")
+        .any(|(at, _)| {
+            let mut end = chunk[at + 2..]
+                .iter()
+                .skip_while(|byte| byte.is_ascii_digit() || **byte == b';');
+            end.next() == Some(&b'_')
+        })
 }
 
 /// `chunk` with each [`held_key`] at its end as win32-input-mode.
@@ -778,16 +793,17 @@ fn next_chunk(shared: &Shared) -> Option<Vec<u8>> {
     }
 }
 
-/// Write the outbox into the console's input pipe, a chunk at a time, until it closes or a write fails; a chunk
-/// after a resize leads with [`Inner::resize_lead`], and each chunk from the first lead on goes through
+/// Write the outbox into the console's input pipe, a chunk at a time, until it closes or a write fails; a chunk after a
+/// resize leads with [`Inner::resize_lead`], and each chunk from the first lead or key record on goes through
 /// [`free_held_keys`].
 fn write_loop(shared: &Shared, inner: &Inner) {
-    let mut sent_key_up = false;
+    let mut sent_record = false;
     while let Some(chunk) = next_chunk(shared) {
         let mut writer = &inner.input;
         let lead = inner.resize_lead();
-        sent_key_up |= !lead.is_empty();
-        let chunk = if sent_key_up { free_held_keys(&chunk) } else { chunk };
+        sent_record =
+            sent_record || !lead.is_empty() || (inner.win32_input.load(Ordering::Acquire) && holds_key_record(&chunk));
+        let chunk = if sent_record { free_held_keys(&chunk) } else { chunk };
         let result = writer
             .write_all(&lead)
             .and_then(|()| writer.write_all(&chunk))
@@ -1471,6 +1487,38 @@ mod tests {
     }
 
     #[test]
+    fn an_esc_goes_as_a_win32_key_after_the_first_key_record() {
+        let (actor, pipes) = win32_input_actor();
+        let record = b"\x1b[65;30;97;1;0;1_";
+        for (chunk, written) in [
+            (&b"\x1b[A\x1b"[..], &b"\x1b[A\x1b"[..]),
+            (record, record),
+            (b"\x1b", ESC_KEY),
+            (b"\x1b\x1b", &ESC_KEY.repeat(2)),
+        ] {
+            actor.handle.write_input(chunk).expect("queued");
+            assert_eq!(pipes.written(written.len()), written, "{chunk:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_record_is_found_anywhere_in_a_chunk() {
+        for chunk in [&b"\x1b[65;30;97;1;0;1_"[..], b"a\x1b[A\x1b[0;0;0;0;0;1_b"] {
+            assert!(holds_key_record(chunk), "{chunk:?}");
+        }
+        for chunk in [
+            &b""[..],
+            b"\x1b[",
+            b"\x1b[65;30",
+            b"\x1b[?1;2_",
+            b"\x1b_e30=\x1b\\",
+            b"65;30;97;1;0;1_",
+        ] {
+            assert!(!holds_key_record(chunk), "{chunk:?}");
+        }
+    }
+
+    #[test]
     fn an_esc_goes_as_a_win32_key_to_a_handed_over_console() {
         let (mut master, pipes) = piped_master();
         master.win32_input_mode = true;
@@ -1487,6 +1535,9 @@ mod tests {
         actor.handle.write_input(b"\x1b").expect("queued");
         actor.handle.write_input(b"\x1b[").expect("queued");
         assert_eq!(pipes.written(3), b"\x1b\x1b[");
+        actor.handle.write_input(b"\x1b[1;1;1;1;0;1_").expect("queued");
+        actor.handle.write_input(b"\x1b").expect("queued");
+        assert_eq!(pipes.written(15), b"\x1b[1;1;1;1;0;1_\x1b");
     }
 
     #[test]

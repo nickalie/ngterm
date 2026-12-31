@@ -3089,7 +3089,7 @@ fn a_stopped_key_keeps_its_physical_identity(cx: &mut TestAppContext) {
         ("NumpadEnter", "NumpadEnter", "Enter"),
         ("", "Enter", "NumpadEnter"),
     ] {
-        crate::keymap_dispatch::keyboard_left();
+        crate::keymap_dispatch::forget_keys();
         let driven = driven(&url_overlay());
         let visual = under_monitor(&driven, cx, "command \"enter\" ctrl+a>return true\n", &["ctrl-a"]);
         let report = stopped_key(&driven.page, 0x0D, false, false, ("Enter", code));

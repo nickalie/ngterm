@@ -7,7 +7,7 @@
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme as _, Size};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Entity, Focusable as _, Hsla, InteractiveElement as _, IntoElement,
+    AnyElement, App, AppContext as _, Entity, FocusHandle, Focusable as _, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Role, SharedString, Styled as _, Window, div, px,
 };
 
@@ -59,9 +59,15 @@ impl Selectable {
     /// Whether it has the keyboard.
     #[must_use]
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus_handle(cx).is_focused(window)
+    }
+
+    /// The focus of its field, which gpui-kit puts in the Tab order.
+    #[must_use]
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self {
-            Self::Line(state) => state.focus_handle(cx).is_focused(window),
-            Self::Lines(state) => state.focus_handle(cx).is_focused(window),
+            Self::Line(state) => state.focus_handle(cx),
+            Self::Lines(state) => state.focus_handle(cx),
         }
     }
 

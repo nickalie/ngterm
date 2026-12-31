@@ -1,5 +1,5 @@
-//! Where the terminal's replies to the program leave the pane: the PTY actor's outbox, a live pane's session, or a
-//! stream pane's outbound queue ([`crate::stream`]).
+//! Where the terminal's replies and the pane's input for the program leave the pane: the PTY actor's outbox, a live
+//! pane's session, or a stream pane's outbound queue ([`crate::stream`]).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -14,10 +14,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Where the terminal's replies to the program go: the PTY actor's outbox, in the order they are made (never
-/// refused; the actor drops them past its hard cap, `ngterm_pty::REPLY_CAP`). Replies made before the actor runs
-/// (a terminal driven without a PTY) wait here, and none are taken once the pane closed it. A live pane's terminal
-/// answers the program nothing but Kitty graphics commands, the server answering the rest
+/// Where the terminal's replies and the pane's input for the program go: the PTY actor's outbox, in the order they are
+/// made (a reply is never refused; the actor drops it past its hard cap, `ngterm_pty::REPLY_CAP`). Replies made before
+/// the actor runs (a terminal driven without a PTY) wait here. Nothing is taken once the program ended or the pane
+/// went. A live pane's terminal answers the program nothing but Kitty graphics commands, the server answering the rest
 /// (`crate::session_io`): those answers are kept for the server's next barrier. A stream pane's replies join its
 /// outbound queue, in order with the program's input.
 ///
@@ -71,7 +71,7 @@ impl ReplyOutlet {
         }
     }
 
-    /// Queue a bridge envelope as input, allowing a whole envelope on an empty queue and reporting refusal.
+    /// Queue input for the program, allowing a piece of any size on an empty queue and reporting refusal.
     pub(crate) fn input(&self, data: &[u8]) -> Result<(), crate::PaneError> {
         let state = lock(&self.state);
         match &*state {
@@ -150,7 +150,7 @@ impl ReplyOutlet {
         }
     }
 
-    /// Take no more replies, and let go of the actor.
+    /// Take no more replies and no more input, and let go of the actor.
     pub(crate) fn close(&self) {
         *lock(&self.state) = Outlet::Closed;
     }

@@ -36,6 +36,7 @@ const DIM: f64 = 0.6;
 /// The dialog over the popup, while it is up.
 pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App) -> Option<AnyElement> {
     let part = view.phones.as_ref()?;
+    let panel = part.dialog.as_ref()?;
     let phones = part.state.read(cx);
     let adding = phones.adding()?;
     let remaining = match &adding.step {
@@ -44,12 +45,14 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
     };
     let actions = Actions(part.state.downgrade());
     let low = window.viewport_size().height < px(LOW);
+    let inner = look.scrolled_by(panel, view);
     let content = match &adding.step {
         Step::Added(name) => vec![added(name)],
-        _ => code_view(adding, remaining, &actions, look, (low, window.scale_factor())),
+        _ => code_view(adding, remaining, &actions, &inner, (low, window.scale_factor())),
     };
     let done = matches!(adding.step, Step::Added(_));
     let closing = actions.clone();
+    let dialog = panel.root.clone();
     let card = modal::panel(look.colors)
         .id("settings-phones-dialog")
         .accessibility_id("settings-phones-dialog")
@@ -66,8 +69,8 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
         .gap(px(14.))
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             // a focused button takes its own Return
-            if done && window.focused(cx).is_some() && modal::nav_key(&event.keystroke) == Some(modal::NavKey::Activate)
-            {
+            let returns = modal::nav_key(&event.keystroke) == Some(modal::NavKey::Activate);
+            if done && returns && dialog.is_focused(window) {
                 cx.stop_propagation();
                 closing.run(cx, Phones::close);
             }
@@ -81,6 +84,7 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
                 .w_full()
                 .min_h(px(0.))
                 .overflow_y_scroll()
+                .track_scroll(&panel.scroll)
                 .flex()
                 .flex_col()
                 .items_center()
@@ -88,7 +92,7 @@ pub(super) fn layer(view: &SettingsView, look: &Look, window: &Window, cx: &App)
                 .children(content),
         )
         .child(buttons(adding, &actions, look).flex_none())
-        .focus_trap("settings-phones-trap", &part.dialog);
+        .focus_trap("settings-phones-trap", &panel.root);
     Some(
         div()
             .absolute()
@@ -279,6 +283,7 @@ fn endpoint(adding: &AddPhone, actions: &Actions, look: &Look) -> Div {
         .child(div().min_w(px(0.)).truncate().text_color(ink).child(shown))
         .child(glyph(IconName::ChevronDown, look.ink(DIM), px(12.)))
         .in_tab_order()
+        .focus_ring(look.ring())
         .disabled(adding.addresses.is_empty())
         .menu(gpui_kit::Anchor::TopLeft, move |list, _, _| {
             addresses.iter().enumerate().fold(list, |list, (index, address)| {

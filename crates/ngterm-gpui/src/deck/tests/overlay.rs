@@ -304,11 +304,13 @@ fn an_overlays_progress_shows_on_the_row_until_its_program_ends(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn a_held_program_waits_for_a_key_before_its_overlay_closes(cx: &mut TestAppContext) {
-    let (mut h, session, _) = overlay_harness(cx);
+    let (library, window, ids) = three_sessions();
+    let (mut h, session) = (harness(cx, core_of(library), window), ids[0]);
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
     h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
-        args.command = Some("exec cat".to_owned());
+        args.command = Some("idle".to_owned());
     });
-    h.turn();
+    h.until("the program to start", |h| program_realized(h, session));
     let shared = h.deck.read_with(h.cx, |deck, _| {
         Rc::clone(deck.page(session).unwrap().overlays().program().unwrap().shared())
     });
@@ -326,9 +328,48 @@ fn a_held_program_waits_for_a_key_before_its_overlay_closes(cx: &mut TestAppCont
     });
     h.turn();
     assert!(shared.holds_keys(), "a held end waits for a key");
+    h.cx.simulate_keystrokes("ctrl-shift-v");
+    h.turn();
     assert!(h.session(session).overlay.active, "the overlay stays up meanwhile");
     h.cx.simulate_keystrokes("q");
     h.until("the key to close it", |h| !h.session(session).overlay.active);
+}
+
+/// Only the end of a program holds the keys, so a held end always has a pane, which tells a key with input from a chord.
+#[gpui_kit::test]
+fn a_program_that_did_not_start_holds_no_key(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let gone = Rc::new(std::cell::Cell::new(false));
+    let failures = Rc::new(std::cell::Cell::new(0));
+    let (is_gone, failed) = (Rc::clone(&gone), Rc::clone(&failures));
+    let launcher: pane::Launcher = Rc::new(move |_: &Launch| -> Spawn {
+        let (is_gone, failed) = (is_gone.get(), Rc::clone(&failed));
+        Box::new(move |config: PaneConfig| {
+            if !is_gone {
+                return Pane::spawn(&idle_command(), &config);
+            }
+            failed.set(failed.get() + 1);
+            Pane::spawn(&PaneCommand::new("/no/such/program"), &config)
+        })
+    });
+    let mut h = harness_with(cx, core_of(library), window, Arc::default(), launcher);
+    let session = ids[0];
+    h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
+    gone.set(true);
+    h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
+        args.command = Some("idle".to_owned());
+        args.wait = Some(true);
+    });
+    h.until("the start to fail", |_| failures.get() == 1);
+    h.turn();
+    assert!(!program_realized(&h, session));
+    let shared = h.deck.read_with(h.cx, |deck, _| {
+        Rc::clone(deck.page(session).unwrap().overlays().program().unwrap().shared())
+    });
+    assert!(!shared.holds_keys());
+    h.cx.simulate_keystrokes("ctrl-shift-v q");
+    h.turn();
+    assert!(h.session(session).overlay.active);
 }
 
 #[gpui_kit::test]

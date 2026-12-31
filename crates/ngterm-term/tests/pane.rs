@@ -15,9 +15,10 @@ mod redraw;
 
 use std::time::{Duration, Instant};
 
+use ngterm_core::ghostty_config::binds::{Mods, PhysicalKey};
 use ngterm_term::{
     ClipboardAnswer, ClipboardContent, ClipboardLocation, ClipboardWrite, ColorScheme, Frame, GridSize, HeldInput,
-    Pane, PaneCommand, PaneConfig, PaneError, PaneEvent, Progress, ReadScope, Rgb,
+    KeyInput, Pane, PaneCommand, PaneConfig, PaneError, PaneEvent, Progress, ReadScope, Rgb,
 };
 use support::{Fixture, SIZE, TestResult, spawn, spawn_with, wait_events, wait_file, wait_file_containing, wait_text};
 
@@ -395,6 +396,43 @@ fn writing_to_a_held_pane_whose_child_is_gone_reports_closed() {
     let fixture = holding("exit 0", Duration::from_secs(60)).unwrap();
     wait_events(&fixture.pane, exited);
     assert_eq!(fixture.pane.write(b"x"), Err(PaneError::Closed));
+    let key = KeyInput::press(PhysicalKey::new("key_b").unwrap(), Mods::CTRL, "");
+    assert_eq!(fixture.pane.key(&key), Err(PaneError::Closed));
+    assert!(!fixture.pane.holds_key(&key), "no program saw it go down");
+}
+
+/// Typed input, the held input, the form feed of a clear, the terminal's answers and its color scheme report. macOS
+/// revokes the terminal when its session leader ends, so no job has it there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_job_that_an_ended_program_left_reads_nothing_that_its_pane_sends() {
+    let fixture = holding(
+        r#"stty raw -echo min 0 time 5
+        exec 3<&0
+        trap '' HUP
+        (
+            while [ ! -e "$DIR/ask" ]; do sleep 0.02; done
+            printf '\033[?2031h\033[?2004h\033[c\033]133;A\007asked'
+            while [ ! -e "$DIR/read" ]; do sleep 0.02; done
+            cat <&3 > "$DIR/got"
+            : > "$DIR/done"
+        ) &"#,
+        Duration::from_secs(60),
+    )
+    .unwrap();
+    fixture.pane.write(b"early").unwrap();
+    wait_events(&fixture.pane, exited);
+    assert_eq!(fixture.pane.write(b"late"), Err(PaneError::Closed));
+    std::fs::write(fixture.path("ask"), "").unwrap();
+    wait_text(&fixture.pane, "asked");
+    assert!(fixture.pane.clear_screen());
+    for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+        fixture.pane.set_color_scheme(scheme);
+    }
+    std::fs::write(fixture.path("read"), "").unwrap();
+    wait_file(&fixture.path("done"), 0);
+    let got = std::fs::read(fixture.path("got")).unwrap();
+    assert_eq!(got, b"", "{}", String::from_utf8_lossy(&got));
 }
 
 #[test]

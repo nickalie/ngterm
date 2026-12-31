@@ -729,7 +729,7 @@ struct Route {
 
 impl Route {
     /// The program ending closes the overlay it belongs to (by generation, so a replacement or a moved pane overlay
-    /// is found); a held end (`--wait`) reports the hold and closes on the next key, as libghostty's prompt did. Typing
+    /// is found); a held end (`--wait`) reports the hold and closes on the next key ([`KeyHold::input_key`]). Typing
     /// is user activity for auto-follow; a clicked link goes through the link policy as a program overlay's. A paste's
     /// copy and failure go to the session's row, as a pane's do: a panel over it, but no progress panel and a banner
     /// for a failure while the overlay's program holds the session-wide slot.
@@ -784,7 +784,7 @@ impl Route {
         }
     }
 
-    /// Holds the terminal's keys: the next press closes the overlay.
+    /// Holds the terminal's keys: the next press with input closes the overlay.
     fn hold_until_key(&self) {
         let Some(shared) = self.shared.upgrade() else {
             return;
@@ -792,7 +792,7 @@ impl Route {
         self.held.set(true);
         let (poster, held) = (self.poster.clone(), Rc::clone(&self.held));
         let (session, generation, pane) = (self.session, self.generation, self.pane);
-        let close_on_key: KeyHold = Rc::new(move || {
+        let close_on_key = KeyHold::input_key(move || {
             if held.replace(false) {
                 post_exit(&poster, session, generation, pane);
             }

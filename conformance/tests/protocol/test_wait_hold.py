@@ -1,14 +1,21 @@
 """A `--wait` pane keeps its exit hold through a change of its colors during the run (upstream #1083, `exitConfig`):
-a theme, a background or a config reload replaces the surface's config upstream, and the hold is part of it."""
+a theme, a background or a config reload replaces the surface's config upstream, and the hold is part of it.
+A pane that waits gives no input to a job that its program left."""
 
+import contextlib
+import os
 import re
+import shlex
+import signal
 import sys
+import time
 import uuid
 
 import pytest
 from agterm_conformance import clock
 from agterm_conformance.command_line import CommandLines
 from agterm_conformance.match import assert_ok, find_session, session_ids
+from agterm_conformance.wait import wait_until
 
 pytestmark = pytest.mark.since("0.44.1")
 
@@ -139,3 +146,41 @@ def test_a_wait_overlay_holds_on_the_exit_prompt_after_its_colors_change(launch,
     assert "Press any key to close the terminal." in text, text
     assert "failed to launch" not in text, text
     assert find_session(ctl.tree(), sid)["overlay"] is True
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="macOS revokes the terminal of an ended program")
+@pytest.mark.requires("posix-command-line", reason="the program is a script of a POSIX shell")
+@pytest.mark.since("0.45.0")
+@pytest.mark.covers("session.new", "session.type", "session.paste.text")
+def test_a_job_that_an_ended_program_left_reads_no_more_input(launch, tmp_path):
+    """Ghostty's `Exec.queueWrite` drops a write after the program's end, also if a job still reads the terminal."""
+    # a live session closes its terminal at the program's end, which ends the job
+    ctl = launch(settings={"restoreMode": "none"})
+    _, gate = _gate(ctl)
+    got, job, program = tmp_path / "got", tmp_path / "job", tmp_path / "program.sh"
+    program.write_text(
+        f"""stty raw -echo
+trap '' HUP
+exec 3<&0
+cat <&3 >{shlex.quote(str(got))} &
+echo $! >{shlex.quote(str(job))}
+while [ ! -e {shlex.quote(str(gate))} ]; do sleep 0.1; done
+"""
+    )
+    sid = assert_ok(ctl.request("session.new", command=f"sh {shlex.quote(str(program))}", wait=True))["id"]
+    ctl.wait_mounted(sid, "left")
+    pid = int(wait_until(lambda: job.exists() and job.read_text().strip()))
+    try:
+        assert_ok(ctl.request("session.type", sid, text="before"))
+        wait_until(lambda: got.read_text() == "before")
+        gate.touch()
+        ctl.wait_text(sid, HELD_PROMPT, all=True)
+        assert_ok(ctl.request("session.type", sid, text="typed"))
+        assert_ok(ctl.request("session.paste.text", sid, text="pasted"))
+        time.sleep(0.5)
+        # fails if the job is gone, which would read nothing in any build
+        os.kill(pid, 0)
+        assert got.read_text() == "before"
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)

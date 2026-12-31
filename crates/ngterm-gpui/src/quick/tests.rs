@@ -17,6 +17,7 @@ use ngterm_term::{Launch, Pane, PaneCommand, PaneConfig};
 
 use super::*;
 use crate::deck::Watermarks;
+use crate::settings::keyboard::tests::{key_down, key_up, press};
 use crate::terminal::{Spawn, TerminalConfig};
 
 const DEADLINE: Duration = Duration::from_secs(20);
@@ -418,11 +419,15 @@ fn script_command(script: &str) -> PaneCommand {
 }
 
 /// Starts `command` whatever the launch asked.
-fn quiet_launcher(launches: Arc<Mutex<Vec<Launch>>>, command: PaneCommand) -> crate::pane::Launcher {
+fn quiet_launcher(
+    launches: Arc<Mutex<Vec<Launch>>>,
+    command: PaneCommand,
+    adapt: fn(PaneConfig) -> PaneConfig,
+) -> crate::pane::Launcher {
     Rc::new(move |launch: &Launch| -> Spawn {
         launches.lock().unwrap().push(launch.clone());
         let command = command.clone();
-        Box::new(move |config: PaneConfig| Pane::spawn(&command, &config))
+        Box::new(move |config: PaneConfig| Pane::spawn(&command, &adapt(config)))
     })
 }
 
@@ -448,6 +453,11 @@ fn harness_running<'a>(cx: &'a mut TestAppContext, script: &str) -> Harness<'a> 
 }
 
 fn harness_with(cx: &mut TestAppContext, command: PaneCommand) -> Harness<'_> {
+    harness_adapted(cx, command, |config| config)
+}
+
+/// [`harness_with`] with the pane's own configuration changed by `adapt`.
+fn harness_adapted(cx: &mut TestAppContext, command: PaneCommand, adapt: fn(PaneConfig) -> PaneConfig) -> Harness<'_> {
     // the pane's thread wakes its pump from outside the test scheduler
     cx.executor().allow_parking();
     let (library, _, _) = crate::pane::tests::three_sessions();
@@ -472,7 +482,7 @@ fn harness_with(cx: &mut TestAppContext, command: PaneCommand) -> Harness<'_> {
             socket: "/tmp/ngterm-test.sock".to_owned(),
             program_version: "1.2.3".to_owned(),
         },
-        quiet_launcher(Arc::clone(&launches), command),
+        quiet_launcher(Arc::clone(&launches), command, adapt),
         TerminalConfig::default(),
         Arc::downgrade(&main_loop),
         Watermarks {
@@ -779,6 +789,150 @@ fn a_hide_reports_the_focus_leaving_and_the_next_show_its_return(cx: &mut TestAp
     h.activate();
     h.until("the focus-in report", |h| h.reports().ends_with("^[[O^[[I"));
     assert_eq!(h.reports().matches("^[[O").count(), 1, "{}", h.reports());
+}
+
+/// How a panel's window goes while a key is down in it.
+type Leave = (&'static str, fn(&mut Harness<'_>));
+
+/// The panel hides itself.
+const HIDE: Leave = ("a hide", |h| {
+    h.state.core.toggle_quick_terminal();
+    h.turn();
+});
+
+/// The compositor closes the panel with its output.
+const CLOSE: Leave = ("a close by the compositor", |h| {
+    let closed = h.window();
+    h.cx.update(|cx| closed.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    h.turn();
+});
+
+/// The panel on screen with the keyboard, its program one that shows each press, repeat and release that it gets.
+fn recording_panel(cx: &mut TestAppContext, host: QuickHost) -> Harness<'_> {
+    let mut h = harness_running(cx, "stty raw -echo; printf '\\033[>11uready'; exec cat -v");
+    h.panel.host = Some(host);
+    h.state.core.toggle_quick_terminal();
+    h.turn();
+    h.activate();
+    h.until("the program to ask for the events of a key", |h| {
+        h.quick_text().is_some_and(|text| text.contains("ready"))
+    });
+    h.until("the view to take the keyboard", Harness::terminal_focused);
+    h
+}
+
+/// Presses and releases `y` in the panel; what the program got up to its release.
+fn typed_with_y(h: &mut Harness<'_>) -> String {
+    press(&mut h.visual(), "y");
+    h.until("the release of y", |h| h.reports().ends_with("^[[121;1:3u"));
+    h.reports()
+}
+
+const Y: &str = "^[[121u^[[121;1:3u";
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_held_as_the_panel_goes_is_released_once_for_its_program(cx: &mut TestAppContext) {
+    for (name, leave) in [HIDE, CLOSE] {
+        for other_app in [false, true] {
+            let mut h = recording_panel(cx, QuickHost::Window);
+            key_down(&mut h.visual(), "x", false);
+            leave(&mut h);
+            assert!(h.panel.window().is_none(), "{name}");
+            h.until("the release", |h| h.reports() == "^[[120u^[[120;1:3u");
+            if other_app {
+                h.pass_leave_check();
+            }
+
+            // the key goes up in the next window of the panel
+            h.state.core.toggle_quick_terminal();
+            h.turn();
+            h.activate();
+            h.until("the new view to take the keyboard", Harness::terminal_focused);
+            key_up(&mut h.visual(), "x");
+            assert_eq!(
+                typed_with_y(&mut h),
+                format!("^[[120u^[[120;1:3u{Y}"),
+                "{name}, {other_app}"
+            );
+        }
+    }
+}
+
+/// A hide reports first that the focus left. That report must not make the pane forget the key.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_windows_key_held_as_the_panel_goes_goes_up_once_for_its_program(cx: &mut TestAppContext) {
+    const X: &str = "^[[88;45;120;1;0;1_^[[88;45;120;0;0;1_";
+    const C: &str = "^[[67;46;99;1;0;1_^[[67;46;99;0;0;1_";
+    let script = "stty raw -echo; printf '\\033[?9001hready'; exec cat -v";
+    let key = |h: &mut Harness<'_>, key, down| {
+        h.visual()
+            .update(|window, cx| crate::terminal::windows_key(key, down, window, cx));
+    };
+    for (name, leave) in [HIDE, CLOSE] {
+        let mut h = harness_adapted(cx, script_command(script), |config| PaneConfig {
+            legacy_keys: true,
+            win32_input: true,
+            ..config
+        });
+        h.state.core.toggle_quick_terminal();
+        h.turn();
+        h.activate();
+        h.until("the console host to ask for records", |h| {
+            h.quick_text().is_some_and(|text| text.contains("ready"))
+        });
+        h.until("the view to take the keyboard", Harness::terminal_focused);
+        key(&mut h, 'x', true);
+        leave(&mut h);
+        h.until("the release", |h| h.reports().replace('\n', "") == X);
+
+        h.state.core.toggle_quick_terminal();
+        h.turn();
+        h.activate();
+        h.until("the new view to take the keyboard", Harness::terminal_focused);
+        key(&mut h, 'x', false);
+        key(&mut h, 'c', true);
+        key(&mut h, 'c', false);
+        h.until("the release of c", |h| h.reports().ends_with("67;46;99;0;0;1_"));
+        assert_eq!(h.reports().replace('\n', ""), [X, C].concat(), "{name}");
+    }
+}
+
+/// The first window released the key for the program. The test platform accepts layer options but never asks a real
+/// compositor for a surface.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_key_held_as_a_layer_panel_opens_again_for_its_zoom_stays_up_for_its_program(cx: &mut TestAppContext) {
+    for repeats in [false, true] {
+        let mut h = recording_panel(cx, QuickHost::LayerShell);
+        let first = h.window();
+        key_down(&mut h.visual(), "x", false);
+        let zoomed = h.state.handle_request(&ngterm_proto::Request {
+            cmd: ngterm_proto::Command::Surface(ngterm_proto::command::SurfaceCmd::Zoom),
+            target: Some("quick".to_owned()),
+            args: Some(ngterm_proto::Args {
+                mode: Some("show".to_owned()),
+                ..ngterm_proto::Args::default()
+            }),
+        });
+        drop(zoomed);
+        h.state.settle();
+        h.turn();
+        assert_ne!(h.window(), first, "the zoom opens a new window");
+        h.activate();
+        h.until("the new view to take the keyboard", Harness::terminal_focused);
+        if repeats {
+            key_down(&mut h.visual(), "x", true);
+        }
+        key_up(&mut h.visual(), "x");
+        assert_eq!(
+            typed_with_y(&mut h),
+            format!("^[[120u^[[120;1:3u{Y}"),
+            "repeats: {repeats}"
+        );
+    }
 }
 
 #[gpui_kit::test]
