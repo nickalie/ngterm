@@ -84,7 +84,8 @@
 //!   that list; `u8` layer (0 below the cell backgrounds, 1 below the text, 2 above it); `i32` column and `i32` row of
 //!   its first cell (negative when that is off the screen); `u32` x and `u32` y offset from there, `u32` width and
 //!   `u32` height, in those cell pixels; `u32` x, `u32` y, `u32` width and `u32` height of the part of the image that
-//!   fills it, in the listed size of the image.
+//!   fills it, in the listed size of the image. A view cuts them at the edges of the grid. Placements that very many
+//!   others are on top of are left out.
 //!
 //! A cell of a Unicode placeholder is a blank cell: the placements already hold what it shows.
 //!
@@ -179,7 +180,7 @@ pub fn pack(frame: &Frame, since: u64, stale: bool) -> Vec<u8> {
     }
     selection(&mut out, frame);
     if images {
-        crate::images::section(&mut out, kitty);
+        crate::images::section(&mut out, kitty, (usize::from(frame.cols), frame.rows.len()));
     }
     out.0
 }
