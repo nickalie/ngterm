@@ -89,6 +89,21 @@ class PageAccessTest {
     }
 
     @Test
+    fun nothingLoadsAheadOfANavigation() {
+        core.pages.files["ngterm-page://p/a.html"] = PageFile("text/html", "<p>a".toByteArray())
+        val access = access()
+        val marks = listOf("Sec-Purpose" to "prefetch;prerender", "sec-purpose" to "", "Purpose" to "prefetch")
+        for (mark in marks) {
+            for (address in listOf("https://yes.example/", "$own/a.html")) {
+                val ahead = access.answer(FakeRequest(address, headers = mapOf(mark)))
+                assertEquals("$mark $address", 403, ahead?.statusCode)
+            }
+        }
+        assertEquals(emptyList<Any?>(), core.calls.map { it.method })
+        assertNull(access.answer(FakeRequest("https://yes.example/", main = true)))
+    }
+
+    @Test
     fun aDocumentOfTheCoreIsAtAnAddressThatShowsNowhere() {
         val access = access()
         val first = access.show("""<img src="ngterm-page://p/a.png">""")

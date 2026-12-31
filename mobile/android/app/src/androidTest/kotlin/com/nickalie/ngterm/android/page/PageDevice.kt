@@ -1,6 +1,9 @@
 package com.nickalie.ngterm.android.page
 
 import android.annotation.SuppressLint
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -10,8 +13,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewCompat
 import com.nickalie.ngterm.core.fake.FakeMobileCore
 import com.nickalie.ngterm.core.fake.fakePage
+import com.nickalie.ngterm.core.fake.fakePageSetup
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.PageCommand
+import com.nickalie.ngterm.core.ffi.PageCookie
 import com.nickalie.ngterm.core.ffi.PageReport
 import com.nickalie.ngterm.core.ffi.PageSetup
 import kotlinx.coroutines.CoroutineScope
@@ -66,6 +71,28 @@ internal class PageDevice : ExternalResource() {
 
         override fun broken(broken: Boolean) {
             this.broken = broken
+        }
+
+        /** Puts a finger on the page at [x] and [y], in its own pixels, and takes it off as a [tap] or not. */
+        fun touch(
+            x: Float,
+            y: Float,
+            tap: Boolean = true,
+        ) {
+            val since = SystemClock.uptimeMillis()
+            val end = if (tap) MotionEvent.ACTION_UP else MotionEvent.ACTION_CANCEL
+            for (action in listOf(MotionEvent.ACTION_DOWN, end)) {
+                instrumentation.runOnMainSync {
+                    val scale = web().resources.displayMetrics.density
+                    val event =
+                        MotionEvent.obtain(since, SystemClock.uptimeMillis(), action, x * scale, y * scale, 0)
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    web().dispatchTouchEvent(event)
+                    event.recycle()
+                }
+                // the web view tells a tap from a hold and from a glance by the time
+                Thread.sleep(if (tap) TAP_MS else HOLD_MS)
+            }
         }
 
         fun perform(command: PageCommand) = instrumentation.runOnMainSync { browser.perform(command) }
@@ -133,12 +160,13 @@ internal class PageDevice : ExternalResource() {
         return page
     }
 
-    /** What [script] gives at [address] in a plain web view on the browser store [store]. */
+    /** What [script] gives at [address] in a plain web view on the browser store [store], once [enough] takes it. */
     @SuppressLint("SetJavaScriptEnabled")
     fun ask(
         store: String,
         address: String,
         script: String,
+        enough: (String) -> Boolean = { true },
     ): String {
         val answer = ArrayBlockingQueue<String>(1)
         lateinit var web: WebView
@@ -156,8 +184,16 @@ internal class PageDevice : ExternalResource() {
                 }
             web.loadUrl(address)
         }
-        return checkNotNull(answer.poll(WAIT_MS, TimeUnit.MILLISECONDS)) { "no answer to $script" }
-            .also { onMain(web::destroy) }
+        val next = { checkNotNull(answer.poll(WAIT_MS, TimeUnit.MILLISECONDS)) { "no answer to $script" } }
+        var last = next()
+        val deadline = System.currentTimeMillis() + WAIT_MS
+        while (!enough(last) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(POLL_MS)
+            onMain { web.evaluateJavascript(script) { answer += it ?: "null" } }
+            last = next()
+        }
+        onMain(web::destroy)
+        return last
     }
 
     fun onMain(work: () -> Unit) = instrumentation.runOnMainSync(work)
@@ -165,6 +201,8 @@ internal class PageDevice : ExternalResource() {
     companion object {
         const val WAIT_MS = 20_000L
         private const val POLL_MS = 50L
+        private const val TAP_MS = 80L
+        private const val HOLD_MS = 400L
 
         /**
          * A page's script that counts its attempts: `begin(name)` and `end(name)` for each, or `attempt(name, run)`
@@ -201,4 +239,31 @@ internal class PageDevice : ExternalResource() {
             }
         }
     }
+}
+
+/** The setup of a page of [site], with the core's rules for a forward (ngterm-mobile setup.rs's `own_port_alone`). */
+internal fun forwarded(
+    site: LocalSite,
+    host: String = "127.0.0.1",
+    javascript: Boolean = true,
+): PageSetup {
+    val named = host.replace(".", "\\\\.")
+    val own = "$named:${site.port}"
+    val user = "([^/?#]*@)?"
+
+    fun rule(
+        filter: String,
+        action: String,
+    ) = """{"trigger":{"url-filter":"$filter"},"action":{"type":"$action"}}"""
+    val rules =
+        listOf(
+            rule("^[^:]+://$user$named[:/]", "block"),
+            rule("^http://$user$own/", "ignore-previous-rules"),
+            rule("^ws://$user$own/", "ignore-previous-rules"),
+        )
+    return fakePageSetup(
+        javascript = javascript,
+        contentRules = rules.joinToString(",", "[", "]"),
+        cookie = PageCookie(host, "ngterm-tunnel", "secret"),
+    )
 }
