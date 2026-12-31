@@ -114,7 +114,8 @@ fn a_shell_hung_up_only_if_no_command_line_started_or_ended_after_that_report() 
 }
 
 /// The marks that reach a copy of a command line, and those before it: `C` starts a line, `Ct` tells its text too, `D0`
-/// ends it with the code 0, `A` tells no code. At `P`, the program starts, and the process table tells 10 ms too early.
+/// ends it with the code 0, `A` tells no code. At `P`, the program starts, and the process table tells 10 ms too early. A
+/// mark comes 100 ms after the one before, or 10 ms with `~`.
 #[test]
 fn a_copy_of_a_command_line_gets_the_end_of_its_own_program() {
     let start = Instant::now();
@@ -137,6 +138,12 @@ fn a_copy_of_a_command_line_gets_the_end_of_its_own_program() {
         ("P C", "D0 A", None),
         ("P", "D0 A", None),
         ("P", "D148 A C D0 A", None),
+        ("A C P ~A ~C", "D0 A", None),
+        ("A C P ~A ~C ~D0 ~C", "D0 A", None),
+        ("A C ~A ~C P", "D0 A", None),
+        ("A C A ~C P", "D0 A", None),
+        ("A C A C P", "D0 A", Some(0)),
+        ("A ~C P", "D0 A", Some(0)),
     ] {
         let (mut line, mut at, mut program) = (CommandLine::default(), start, start);
         let mut send = |line: &mut CommandLine, marks: &str| {
@@ -145,7 +152,8 @@ fn a_copy_of_a_command_line_gets_the_end_of_its_own_program() {
                     program = at.checked_sub(Duration::from_millis(10)).unwrap();
                     continue;
                 }
-                at += Duration::from_millis(100);
+                let (step, mark) = mark.strip_prefix('~').map_or((100, mark), |mark| (10, mark));
+                at += Duration::from_millis(step);
                 match mark {
                     "C" | "Ct" => line.start(at, mark == "Ct"),
                     end => line.finish(CommandEnd {

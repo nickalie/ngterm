@@ -70,6 +70,9 @@ pub struct CommandLine {
     /// The earliest start of a program of this line: `started`, or that of the first of the lines directly before that
     /// Ctrl-Z can have ended, because this line can be the `fg` of their program.
     pub program_since: Option<Instant>,
+    /// The last prompt with no exit code that ended a line before. A shell in a program can draw it, so a program that
+    /// started before it can have sent this line.
+    pub inner_prompt: Option<Instant>,
     /// The start came with the text of the line, as from fish 4.0.1 and later, which report the code 0 for Ctrl-Z.
     pub with_text: bool,
     pub first_end: FirstEnd,
@@ -107,9 +110,11 @@ impl CommandLine {
             return;
         }
         let stopped = self.end.filter(|end| self.can_be_stop(*end)).and(self.program_since);
+        let prompt = self.end.filter(|end| self.started.is_some() && end.code.is_none());
         *self = Self {
             started: Some(at),
             program_since: Some(stopped.unwrap_or(at)),
+            inner_prompt: prompt.map(|end| end.at).or(self.inner_prompt),
             with_text,
             ..Self::default()
         };
@@ -131,16 +136,17 @@ impl CommandLine {
     }
 
     /// The end of the program that started at `program` and ran when this copy was made, if the marks prove one. The end of
-    /// this line is that of its own program only. One that started before the line has a shell in it that sent this line, or
-    /// this line is the `fg` of an older job. One that started at the end or after it is of a later line. A program can
-    /// still run after an end with no code, which is the prompt of a shell in it, and after Ctrl-Z if a later line
-    /// `followed`, which can be `fg`.
+    /// this line is that of its own program only. One that started before the line, or not after `inner_prompt`, has a shell
+    /// in it that sent this line, or this line is the `fg` of an older job. One that started at the end or after it is of a
+    /// later line. A program can still run after an end with no code, which is the prompt of a shell in it, and after Ctrl-Z
+    /// if a later line `followed`, which can be `fg`.
     #[must_use]
     pub fn program_end(&self, program: Instant, followed: bool) -> Option<CommandEnd> {
         let end = *self.first_end.0.get()?;
         let latest = program + START_ERROR;
         let own = self.program_since? <= latest && latest <= end.at;
-        (own && end.code.is_some() && !(followed && self.can_be_stop(end))).then_some(end)
+        let outer = self.inner_prompt.is_some_and(|prompt| program <= prompt);
+        (own && !outer && end.code.is_some() && !(followed && self.can_be_stop(end))).then_some(end)
     }
 
     fn can_be_stop(&self, end: CommandEnd) -> bool {
