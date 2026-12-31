@@ -348,7 +348,8 @@ fn reference(facts: &Facts, query: &[u8]) -> TestResult<Vec<u8>> {
     outlet.set_scheme(facts.color_scheme);
     let mut terminal = vt::Terminal::new(SIZE.cols, SIZE.rows)?;
     terminal.set_terminfo_name(Some(TERM))?;
-    facts.apply(&mut terminal, None, SIZE.cols, SIZE.rows)?;
+    facts.apply(&mut terminal, None)?;
+    terminal.resize(SIZE.cols, SIZE.rows, facts.cell_width_px, facts.cell_height_px)?;
     terminal.set_effects(Box::new(ServerEffects::new(Arc::clone(&outlet))))?;
     terminal.vt_write(query);
     Ok(outlet.take().concat())

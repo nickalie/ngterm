@@ -108,6 +108,25 @@ fn a_reattach_shows_the_scrollback_then_the_screen_with_the_cursor_in_place() ->
     Ok(())
 }
 
+// Unix only: on Windows the pseudoconsole repaints after the resize.
+#[cfg(unix)]
+#[test]
+fn a_new_leaders_snapshot_has_its_grid() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let program = script("printf '%0100d\\nprompt> ' 7; read x");
+    let (pane, creator) = Pane::spawn(config("narrow", dir.path(), program))?;
+    let mut wide = Client::new(creator);
+    wide.expect("prompt>");
+    let grid = ngterm_session::protocol::GridSize { cols: 40, rows: 10 };
+    let mut narrow = Client::join(&pane, grid, Some(&managed("narrow", true)))?;
+    narrow.receive(PATIENCE);
+    let shown = assert_converged(&pane, &mut narrow)?;
+    assert_eq!(shown.cursor, (8, 3), "after the prompt, below the line in three rows");
+    type_line(&pane, "")?;
+    narrow.finish();
+    Ok(())
+}
+
 #[test]
 fn a_session_with_no_output_yet_sends_an_empty_snapshot() -> TestResult {
     let dir = tempfile::tempdir()?;
