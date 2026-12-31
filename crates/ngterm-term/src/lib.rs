@@ -89,6 +89,8 @@ pub use actions::{FormatRegion, SelectionAdjust, TextFormat};
 pub use active::ActiveScreen;
 /// Native clipboard write completion statuses from the terminal protocol.
 pub use ngterm_ghostty_vt::ClipboardWriteResult;
+/// The image storage of the server of a live session, for a viewer that must place the same images.
+pub use ngterm_ghostty_vt::SESSION_IMAGE_STORAGE;
 
 pub use effects::{
     ClipboardAnswer, ClipboardContent, ClipboardLocation, ClipboardPermissionScope, ClipboardReadRequest,

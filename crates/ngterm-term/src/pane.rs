@@ -1199,7 +1199,7 @@ fn sized_terminal(config: &PaneConfig) -> Result<vt::Terminal, vt::Error> {
     let size = config.size;
     let limit = config.kitty_image_limit;
     let mut terminal = if config.kitty_image_memory == ImageMemory::Bounded && limit > 0 {
-        vt::Terminal::bounded(size.cols, size.rows, image_block_limit(limit))
+        vt::Terminal::bounded(size.cols, size.rows, limit)
     } else {
         vt::Terminal::new(size.cols, size.rows)
     }?;
@@ -1207,39 +1207,13 @@ fn sized_terminal(config: &PaneConfig) -> Result<vt::Terminal, vt::Error> {
     Ok(terminal)
 }
 
-/// The largest block a terminal with [`ImageMemory::Bounded`] and `limit` bytes of storage may take. An image of the
-/// whole limit arrives in a buffer that grows by halves, so the bound is half as much again.
-fn image_block_limit(limit: u64) -> usize {
-    const ROOM: u64 = 1024 * 1024;
-    usize::try_from(limit.saturating_add(limit / 2).saturating_add(ROOM)).unwrap_or(usize::MAX)
-}
-
-/// The most bytes a terminal with [`ImageMemory::Bounded`] and `limit` bytes of storage keeps after a batch: the
-/// pixels of both screens, and an image on its way.
-fn image_memory_limit(limit: u64) -> usize {
-    let screens = usize::try_from(limit.saturating_mul(2)).unwrap_or(usize::MAX);
-    screens.saturating_add(image_block_limit(limit))
-}
-
 impl Vt {
-    /// Drops every image when a flood of them takes more than the storage limit accounts for: the library
-    /// counts the pixels that each screen stores, neither the images and placements nor an upload that does not end.
+    /// Drops every image when a flood of them takes too much ([`vt::Terminal::bound_images`]).
     fn bound_images(&mut self) -> Result<(), vt::Error> {
-        let Some(allocated) = self.terminal.allocated() else {
-            return Ok(());
-        };
-        let limit = self.terminal.kitty_image_storage_limit();
-        let placements = self.terminal.kitty_placements();
-        let bounded = allocated.bytes <= image_memory_limit(limit)
-            && allocated.blocks <= crate::kitty::MAX_BLOCKS
-            && placements <= crate::kitty::MAX_PLACEMENTS;
-        if limit == 0 || bounded {
-            return Ok(());
+        if self.terminal.bound_images()? {
+            tracing::warn!("too many images: all of them go");
+            self.kitty.update(self.terminal.kitty_graphics());
         }
-        tracing::warn!(?allocated, placements, "too many images: all of them go");
-        self.terminal.set_kitty_image_storage_limit(0)?;
-        self.terminal.set_kitty_image_storage_limit(limit)?;
-        self.kitty.update(self.terminal.kitty_graphics());
         Ok(())
     }
 }

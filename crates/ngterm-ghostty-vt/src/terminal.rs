@@ -1,7 +1,7 @@
 //! [`Terminal`]: an owned `GhosttyTerminal`.
 
 use crate::effects::{CALLBACKS, EffectsSlot};
-use crate::memory::{Allocated, Bounded};
+use crate::memory::{Allocated, Bounded, largest_block};
 use crate::snapshot::PendingHistory;
 use crate::write::{Boundaries, WriteStop};
 use crate::{
@@ -37,7 +37,7 @@ pub struct Terminal {
     effects: Option<EffectsSlot>,
     grants: std::sync::Arc<std::sync::Mutex<crate::ClipboardGrants>>,
     // after the terminal, which frees its memory through it
-    memory: Option<Bounded>,
+    pub(crate) memory: Option<Bounded>,
 }
 
 // SAFETY: libghostty-vt creates no threads and keeps no thread-local state (`grep threadlocal src/terminal` is empty
@@ -57,17 +57,21 @@ impl Terminal {
         Self::create(cols, rows, None)
     }
 
-    /// As [`Terminal::new`], in a device's memory: the library gets no block of more than `largest` bytes, so what
-    /// would need one (an image that a program sends, before the library reads its storage limit) fails with
+    /// As [`Terminal::new`], with `images` bytes of Kitty image storage per screen, for a program that is not trusted
+    /// with the memory of this process: the library gets no block much larger than one image of the whole storage, so
+    /// what would need one (an image that a program sends, before the library reads its storage limit) fails with
     /// `ENOMEM`, or `EINVAL` for a PNG, whose hook can only report that it failed. So does each image of one write
-    /// past those that take twice `largest` together, where a block of 64 KiB or less is not counted.
-    /// [`Terminal::allocated`] tells what the library holds. The text's pages are in none of these.
+    /// ([`Terminal::start_write`]) past those that take two such blocks together, where a block of 64 KiB or less is
+    /// not counted. [`Terminal::allocated`] tells what the library holds, and [`Terminal::bound_images`] bounds it
+    /// after a write. The text's pages are in none of these.
     ///
     /// # Errors
     ///
     /// As [`Terminal::new`].
-    pub fn bounded(cols: u16, rows: u16, largest: usize) -> Result<Self, Error> {
-        Self::create(cols, rows, Some(Bounded::new(largest)))
+    pub fn bounded(cols: u16, rows: u16, images: u64) -> Result<Self, Error> {
+        let mut terminal = Self::create(cols, rows, Some(Bounded::new(largest_block(images))))?;
+        terminal.set_kitty_image_storage_limit(images)?;
+        Ok(terminal)
     }
 
     /// What a [`Terminal::bounded`] holds; `None` for any other.
@@ -76,7 +80,7 @@ impl Terminal {
         self.memory.as_ref().map(Bounded::allocated)
     }
 
-    fn create(cols: u16, rows: u16, memory: Option<Bounded>) -> Result<Self, Error> {
+    pub(crate) fn create(cols: u16, rows: u16, memory: Option<Bounded>) -> Result<Self, Error> {
         // the process-global hooks must be final before any terminal can read them (`sys` docs)
         crate::sys::seal();
         let mut raw: ffi::GhosttyTerminal = std::ptr::null_mut();
@@ -453,7 +457,10 @@ impl Terminal {
         unsafe { ffi::ghostty_terminal_vt_write(self.raw.ptr(), bytes.as_ptr(), bytes.len()) };
     }
 
-    fn start_write(&self) {
+    /// A new write starts, whose images may take memory again ([`Terminal::bounded`]); nothing for any other terminal.
+    /// [`Terminal::vt_write`] and [`Terminal::vt_write_until`] start one each. Output fed in parts under one hold of a
+    /// lock is one write: this starts it, and [`Terminal::vt_write_more_until`] feeds the parts.
+    pub fn start_write(&self) {
         if let Some(memory) = &self.memory {
             memory.start_write();
         }
@@ -467,6 +474,15 @@ impl Terminal {
     /// [`Error::InvalidValue`] for an empty boundary set; no bytes are consumed.
     pub fn vt_write_until(&mut self, bytes: &[u8], boundaries: Boundaries) -> Result<WriteStop, Error> {
         self.start_write();
+        self.vt_write_more_until(bytes, boundaries)
+    }
+
+    /// [`Terminal::vt_write_until`] as a part of the write that [`Terminal::start_write`] started.
+    ///
+    /// # Errors
+    ///
+    /// As [`Terminal::vt_write_until`].
+    pub fn vt_write_more_until(&mut self, bytes: &[u8], boundaries: Boundaries) -> Result<WriteStop, Error> {
         // SAFETY: the out-struct contains integers and C enums; zero is valid for each field.
         let mut stop: ffi::GhosttyTerminalWriteStop = unsafe { std::mem::zeroed() };
         stop.size = std::mem::size_of::<ffi::GhosttyTerminalWriteStop>();
@@ -688,13 +704,14 @@ impl Terminal {
 
     /// Own a terminal the library created (a decoded snapshot), with no effects and no pending history. The caller
     /// sealed the process-global hooks before the library created it, as [`Terminal::new`] does.
-    pub(crate) fn from_raw(raw: ffi::GhosttyTerminal) -> Result<Self, Error> {
+    /// Takes over `raw`, allocated in `memory` when it is given.
+    pub(crate) fn from_raw(raw: ffi::GhosttyTerminal, memory: Option<Bounded>) -> Result<Self, Error> {
         Ok(Self {
             history: None,
             raw: Handle::new(raw, ffi::ghostty_terminal_free)?,
             effects: None,
             grants: std::sync::Arc::default(),
-            memory: None,
+            memory,
         })
     }
 

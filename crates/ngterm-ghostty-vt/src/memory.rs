@@ -7,12 +7,15 @@
 //! A decode costs time too, also of an image that is not kept, and one write can hold hundreds of images that are a
 //! hundred bytes each and open to the largest size. Each decode takes a block for its pixels, at once or as they come,
 //! so what one write may take in new blocks and in larger ones bounds them together.
+//!
+//! The server of a session and a viewer with little memory both use this terminal, so they refuse the same images: one
+//! that only one of them placed would leave their cursors in different rows.
 
 use std::alloc::Layout;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::ffi;
+use crate::{Error, Terminal, ffi};
 
 /// What a [`Terminal::bounded`](crate::Terminal::bounded) holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,12 +26,61 @@ pub struct Allocated {
     pub blocks: usize,
 }
 
+/// The Kitty image storage, per screen, of a live session's server and of each viewer in a [`Terminal::bounded`]. A
+/// screenshot of a 4K display (32 MiB) fits.
+pub const SESSION_IMAGE_STORAGE: u64 = 64 * 1024 * 1024;
+/// The most placements a [`Terminal::bounded`] keeps on both screens after [`Terminal::bound_images`]. More than a
+/// screen of one-cell icons, and few enough to walk for each new one and to draw at each frame.
+pub const MAX_IMAGE_PLACEMENTS: usize = 8 * 1024;
+/// The most blocks of memory it then has, at least one for each image, placed or not, and for each frame of an
+/// animation. The library walks all images for each one that it lets go, so the time that a full storage can take grows
+/// with the square of their number: with four times as many it is seconds.
+pub const MAX_IMAGE_BLOCKS: usize = 4 * 1024;
+
+/// The largest block that a terminal with `limit` bytes of image storage may take. An image of the whole limit arrives
+/// in a buffer that grows by halves, so the bound is half as much again.
+pub(crate) fn largest_block(limit: u64) -> usize {
+    const ROOM: u64 = 1024 * 1024;
+    usize::try_from(limit.saturating_add(limit / 2).saturating_add(ROOM)).unwrap_or(usize::MAX)
+}
+
+/// The most bytes it keeps: the pixels of both screens, and an image on its way.
+fn most_bytes(limit: u64) -> usize {
+    let screens = usize::try_from(limit.saturating_mul(2)).unwrap_or(usize::MAX);
+    screens.saturating_add(largest_block(limit))
+}
+
+impl Terminal {
+    /// Drops every image of a [`Terminal::bounded`] when a flood of them takes more than the storage limit accounts
+    /// for; whether it did. The library counts the pixels that each screen stores, neither the images and placements
+    /// nor an upload that does not end. Nothing for any other terminal.
+    ///
+    /// # Errors
+    ///
+    /// The library's result when it refuses the limit.
+    pub fn bound_images(&mut self) -> Result<bool, Error> {
+        let limit = self.kitty_image_storage_limit();
+        let Some(allocated) = self.allocated().filter(|_| limit > 0) else {
+            return Ok(false);
+        };
+        if allocated.bytes <= most_bytes(limit)
+            && allocated.blocks <= MAX_IMAGE_BLOCKS
+            && self.kitty_placements() <= MAX_IMAGE_PLACEMENTS
+        {
+            return Ok(false);
+        }
+        self.set_kitty_image_storage_limit(0)?;
+        self.set_kitty_image_storage_limit(limit)?;
+        Ok(true)
+    }
+}
+
 /// A block up to this size is not counted in a write's: the bytes of the command that asks for it bound its work.
 const SMALL: usize = 64 * 1024;
 
 #[derive(Debug)]
 struct Budget {
-    largest: usize,
+    largest: AtomicUsize,
     /// What the write now running may still take.
     left: AtomicUsize,
     bytes: AtomicUsize,
@@ -60,7 +112,7 @@ impl Bounded {
     /// Refuses each block of more than `largest` bytes.
     pub(crate) fn new(largest: usize) -> Self {
         let budget = Box::into_raw(Box::new(Budget {
-            largest,
+            largest: AtomicUsize::new(largest),
             left: AtomicUsize::new(per_write(largest)),
             bytes: AtomicUsize::new(0),
             blocks: AtomicUsize::new(0),
@@ -84,7 +136,14 @@ impl Bounded {
     /// A new write starts: it may take memory again.
     pub(crate) fn start_write(&self) {
         let budget = self.budget();
-        budget.left.store(per_write(budget.largest), Ordering::Relaxed);
+        let largest = budget.largest.load(Ordering::Relaxed);
+        budget.left.store(per_write(largest), Ordering::Relaxed);
+    }
+
+    /// Refuses each new block of more than `largest` bytes from now on.
+    pub(crate) fn limit(&self, largest: usize) {
+        self.budget().largest.store(largest, Ordering::Relaxed);
+        self.start_write();
     }
 
     pub(crate) fn allocated(&self) -> Allocated {
@@ -114,7 +173,7 @@ fn per_write(largest: usize) -> usize {
 impl Budget {
     /// Whether a block may have `len` bytes, `more` than it had; they are then counted as taken by the write.
     fn takes(&self, len: usize, more: usize) -> bool {
-        len <= self.largest
+        len <= self.largest.load(Ordering::Relaxed)
             && (len <= SMALL
                 || self
                     .left
@@ -184,6 +243,7 @@ unsafe extern "C" fn free(ctx: *mut c_void, memory: *mut c_void, memory_len: usi
 
 #[cfg(test)]
 mod tests {
+    use super::Bounded;
     use crate::{Effects, Terminal};
     use std::sync::{Arc, Mutex};
 
@@ -203,7 +263,7 @@ mod tests {
     }
 
     fn terminal(limit: u64) -> (Terminal, Arc<Mutex<Vec<u8>>>) {
-        let mut terminal = Terminal::bounded(20, 5, LARGEST).unwrap();
+        let mut terminal = Terminal::create(20, 5, Some(Bounded::new(LARGEST))).unwrap();
         let replies = Arc::default();
         terminal.set_effects(Box::new(Replies(Arc::clone(&replies)))).unwrap();
         terminal.set_kitty_image_storage_limit(limit).unwrap();
@@ -248,6 +308,76 @@ mod tests {
                 assert!(answer.contains("i=50;EINVAL"), "{answer:?}");
             }
         }
+    }
+
+    #[test]
+    fn output_fed_in_parts_is_one_write() {
+        let (mut terminal, replies) = terminal(100 * 1024 * 1024);
+        let query = |id: u32| format!("\x1b_Ga=q,i={id},s=500,v=500,f=32,o=z;eNpjAAAAAQAB\x1b\\");
+        let refused = |terminal: &mut Terminal, id: u32| {
+            let stop = terminal
+                .vt_write_more_until(query(id).as_bytes(), crate::Boundaries::DCS_START)
+                .unwrap();
+            assert_eq!(stop.consumed, query(id).len());
+            replied(&replies).contains(&format!("i={id};ENOMEM"))
+        };
+        for _ in 0..2 {
+            terminal.start_write();
+            assert_eq!([1, 2, 3].map(|id| refused(&mut terminal, id)), [false, false, true]);
+        }
+    }
+
+    #[test]
+    fn a_flood_drops_the_images_and_the_next_one_stays() {
+        const LIMIT: u64 = 1 << 20;
+        let mut terminal = Terminal::bounded(20, 5, LIMIT).unwrap();
+        let image = |id: usize| format!("\x1b_Ga=t,q=2,i={id},s=1,v=1,f=32;AQIDBA==\x1b\\");
+        for id in 1..=super::MAX_IMAGE_BLOCKS / 4 {
+            terminal.vt_write(image(id).as_bytes());
+        }
+        assert!(!terminal.bound_images().unwrap());
+        assert!(terminal.kitty_graphics().unwrap().image(1).is_some());
+        for id in 1..=super::MAX_IMAGE_BLOCKS + 1 {
+            terminal.vt_write(image(id).as_bytes());
+        }
+        assert!(terminal.bound_images().unwrap());
+        assert!(terminal.kitty_graphics().unwrap().image(1).is_none());
+
+        terminal.vt_write(image(1).as_bytes());
+        terminal.vt_write(
+            "\x1b_Ga=p,q=2,i=1,C=1\x1b\\"
+                .repeat(super::MAX_IMAGE_PLACEMENTS + 1)
+                .as_bytes(),
+        );
+        assert!(terminal.bound_images().unwrap());
+        assert_eq!(terminal.kitty_placements(), 0);
+        terminal.vt_write(image(2).as_bytes());
+        assert!(!terminal.bound_images().unwrap());
+        assert!(terminal.kitty_graphics().unwrap().image(2).is_some());
+        assert!(!Terminal::new(2, 2).unwrap().bound_images().unwrap());
+    }
+
+    #[test]
+    fn a_decoded_snapshot_keeps_what_it_has_and_takes_no_more_than_the_bounds() {
+        const LIMIT: u64 = 64 * 1024;
+        // an upload that did not end, larger than the bounds: 4 MiB
+        let part = "AQID".repeat(1024);
+        let mut source = Terminal::new(20, 5).unwrap();
+        source.vt_write(b"\x1b_Ga=t,q=2,i=1,s=1,v=1,f=32;AQIDBA==\x1b\\");
+        source.vt_write(format!("\x1b_Ga=t,q=2,i=2,s=1024,v=1024,f=32,m=1;{part}\x1b\\").as_bytes());
+        source.vt_write(format!("\x1b_Gm=1;{part}\x1b\\").repeat(1365).as_bytes());
+        let snapshot = source.encode_snapshot().unwrap();
+        let mut terminal =
+            Terminal::decode_bounded_snapshot(&snapshot, crate::SnapshotOptions::default(), LIMIT).unwrap();
+        assert_eq!(terminal.kitty_image_storage_limit(), LIMIT);
+        assert!(terminal.kitty_graphics().unwrap().image(1).is_some());
+        assert!(terminal.bound_images().unwrap(), "{:?}", terminal.allocated());
+        assert!(terminal.allocated().unwrap().bytes < 1 << 20);
+        let replies = Arc::default();
+        terminal.set_effects(Box::new(Replies(Arc::clone(&replies)))).unwrap();
+        terminal.vt_write(b"\x1b_Ga=t,i=3,s=600,v=600,f=32,o=z;eNpjAAAAAQAB\x1b\\");
+        let refused = replied(&replies);
+        assert!(refused.contains("i=3;ENOMEM"), "{refused:?}");
     }
 
     #[test]
