@@ -200,7 +200,7 @@ by themselves.
 | `UnderWayLabel` | what is under way in a status's place: a mini spinner and its word ("Ending", "Duplicating") in `statusWord`, `secondaryText`; read as the word |
 | `StatePanel` | what a screen shows instead of content, on `ContentUnavailableView`, scrolling when it doesn't fit (the largest text sizes): `.loading`, `.empty`, `.error`, `.offline`, each with the one action that moves on and at most one quieter one under it; the glyph (`idle` unless the state has a tone) is decorative, and the title is a heading of its own |
 | `Banner` | a strip about the whole screen while it stays usable: glyph, message, note, optional action and dismiss; the text wraps and the actions go under it when they don't fit beside it; announced to VoiceOver when it appears |
-| `Cover` | a veil (a system material) over a pane that can't be used as it is: glyph or spinner, title (a heading), what it means, the action that fixes it; it takes every touch, and `covered(by:)` hides the pane under it from VoiceOver |
+| `Cover` | a veil (a system material) over a pane that can't be used as it is: glyph or spinner, title (a heading), what it means, the action that fixes it; it takes every touch, and `covered(by:)` hides the pane under it from VoiceOver. A condition hides a view with `hiddenFromVoiceOver(when:)`, never with `accessibilityHidden(false)`, which can show what a view inside it hides |
 | `confirmingDestructive` | the system's confirmation dialog before what can't be undone; its destructive button repeats the action's words |
 | `prominentAction()` | the filled button: the tint, with `onTint` for its label |
 | `ngtermTheme()` | the tint and the fonts on a view tree |

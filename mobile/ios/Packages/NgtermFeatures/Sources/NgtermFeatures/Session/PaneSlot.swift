@@ -11,7 +11,8 @@ import SwiftUI
 /// A turn of the pane to its terminal (`SessionModel.showTerminal(of:)`) draws that terminal focused at once, before
 /// the view changes.
 ///
-/// A page over the pane covers all of it (``PageCover``), and the pane takes no keyboard under it.
+/// A page over the pane covers all of it (``PageCover``), and the pane takes no keyboard under it. Under a page,
+/// over the pane or over the whole session (`isCovered`), VoiceOver reaches nothing of the pane.
 ///
 /// The selected one (`isFocused`) draws its cursor as it is, the others' go hollow, and only it says its cursor's
 /// line to VoiceOver. A touch on it, or its taking the focus, selects it; `swipe` takes a finger's sideways swipe (a
@@ -51,6 +52,8 @@ internal struct PaneSlot: View {
     internal let spot: PaneSpot
     internal let isFocused: Bool
     internal let actions: Actions
+    /// Whether a page covers the whole session, and this pane with it.
+    internal var isCovered = false
 
     internal var body: some View {
         GeometryReader { geometry in
@@ -61,30 +64,26 @@ internal struct PaneSlot: View {
                 if let shown = spot.shown {
                     // one terminal in both views, so the chat view's coming finds the keyboard handed over to it
                     let isChat = spot.isChatView
-                    let isCovered = isChat || page != nil
+                    let isUnder = isChat || isUnderPage
                     let cover = isChat ? nil : veil(size: size)
-                    terminal(shown, isChat: isCovered)
+                    terminal(shown, isChat: isUnder, isRead: !isUnder && cover == nil)
                         .opacity(isChat ? 0 : 1)
-                        .allowsHitTesting(!isCovered)
-                        .accessibilityHidden(isCovered || cover != nil)
-                        .overlay {
-                            if let cover {
-                                cover
-                            }
-                        }
+                        .allowsHitTesting(!isUnder)
+                        .covered(by: cover, isHidden: isUnder)
                     if isChat {
                         chatContent
-                            .covered(by: veil(size: size))
-                            .accessibilityHidden(page != nil)
+                            .covered(by: veil(size: size), isHidden: isUnderPage)
                     }
                 }
                 if spot.shown == nil, let veil = veil(size: size) {
                     veil
+                        .hiddenFromVoiceOver(when: isUnderPage)
                 } else if spot.shown == nil, spot.isChatView {
                     ChatLoading(machine: actions.machine)
                         .background(ChatGrounds.chat)
+                        .hiddenFromVoiceOver(when: isUnderPage)
                 }
-                if let notice, page == nil {
+                if let notice, !isUnderPage {
                     PaneNoticePanel(kind: notice, onRetry: retryNow, onClose: actions.model.detach)
                 }
                 pageCover
@@ -104,11 +103,17 @@ internal struct PaneSlot: View {
         actions.model.graph.pages.page(over: spot.ref)
     }
 
+    // whether a page covers the pane: its own, or the whole session's
+    private var isUnderPage: Bool {
+        isCovered || page != nil
+    }
+
     @ViewBuilder private var pageCover: some View {
         if let page {
             PageCover(shown: page, pages: actions.model.graph.pages)
                 // its grounds run into the safe area, where only half of the navigation bar would take their color
                 .clipped()
+                .hiddenFromVoiceOver(when: isCovered)
                 .id(page.id)
         }
     }
@@ -165,8 +170,8 @@ internal struct PaneSlot: View {
 
     // the pane's terminal; under a chat (`isChat`) it is drawn unfocused and takes no keyboard, except as the pane
     // turns to it (`SessionModel.showTerminal(of:)`): it then takes the prompt field's keyboard and is drawn focused
-    // before the view changes
-    private func terminal(_ shown: ShownPane, isChat: Bool) -> some View {
+    // before the view changes; `isRead` is whether VoiceOver reaches it
+    private func terminal(_ shown: ShownPane, isChat: Bool, isRead: Bool) -> some View {
         let paneId = spot.id
         let select = actions.select
         let look = actions.look
@@ -186,6 +191,7 @@ internal struct PaneSlot: View {
         .onSelect { select(paneId) }
         .onSwipe(isChat ? nil : actions.swipe)
         .onSessionLink(opensLink)
+        .readByVoiceOver(isRead)
         .readsAloud(!isChat && isFocused && spot.cover?.veils != true)
         .id(spot.ref)
     }
