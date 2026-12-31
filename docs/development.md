@@ -563,8 +563,10 @@ and how this build does it where the OS matters:
   aliases, or broadcasts with `--all` and optional `--workspace`. Only local panes receive mail: a realized pane, or a hidden split whose live session runs (v0.45).
   `--as` overrides the pane's complete
   `NGTERM_SESSION_ID`/`NGTERM_PANE_ID` pair. Mail stays with its pane through swaps, is not saved, and is discarded
-  when that pane closes or restarts. Reads repeat until acknowledged; `read --ack` consumes one bounded batch,
-  `read --wait --timeout SEC` exits 124 on timeout. The tree reports nonzero `pendingMessages`; `message` events omit bodies.
+  when that pane closes or restarts. `delivered` says that the mailbox took the message, not that a program read it.
+  Reads repeat until acknowledged; `read --ack` consumes one bounded batch. It takes mail only for a client that is
+  still there, and puts it back in its old place, also into a full mailbox, if the answer cannot be written (upstream
+  loses that mail). `read --wait --timeout SEC` exits 124 on timeout. The tree reports nonzero `pendingMessages`; `message` events omit bodies.
   Across machines (v0.43): attached and remote-window rows show the origin's unread counts, and a session node
   reports `scratchPaneID` and `scratchPendingMessages` for its server scratch. A send from this machine to the panes
   of a remote row is refused with the detail `remote session`.
