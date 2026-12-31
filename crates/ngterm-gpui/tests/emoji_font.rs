@@ -1,7 +1,7 @@
 //! CoreText and DirectWrite choose the font of an emoji cluster for the whole cluster, as Ghostty's
 //! `src/font/shaper/run.zig` does: the base character has a text form in other system fonts, and the cluster still comes
-//! from the color font. So does a bare emoji. The Linux form is `src/terminal/font/tests/emoji.rs`. It runs without a
-//! harness because GPUI's macOS platform wants the main thread.
+//! from the color font. So does a bare emoji that the primary font does not have. The Linux form is
+//! `src/terminal/font/tests/emoji.rs`. It runs without a harness because GPUI's macOS platform wants the main thread.
 
 #[cfg(not(any(target_os = "macos", windows)))]
 fn main() {}
