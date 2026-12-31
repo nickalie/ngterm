@@ -18,8 +18,8 @@ use super::super::{DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY};
 use super::super::{JETBRAINS_MONO, SYMBOLS};
 use super::{app_with, embedded_only};
 
-const TEXT: &[u8] = include_bytes!("../../../../tests/fonts/text.ttf");
-const COLOR: &[u8] = include_bytes!("../../../../tests/fonts/color.ttf");
+pub(super) const TEXT: &[u8] = include_bytes!("../../../../tests/fonts/text.ttf");
+pub(super) const COLOR: &[u8] = include_bytes!("../../../../tests/fonts/color.ttf");
 /// The color font with bitmaps (`CBDT`) and no `COLR` table.
 const COLOR_BITMAP: &[u8] = include_bytes!("../../../../tests/fonts/color-bitmap.ttf");
 /// The color font with one glyph for each of some sequences, and with regional indicators and a waving hand.
@@ -27,7 +27,7 @@ const COLOR_JOINED: &[u8] = include_bytes!("../../../../tests/fonts/color-joined
 /// The color font in the format that GPUI does not draw (`COLR` version 1).
 const COLOR_V1: &[u8] = include_bytes!("../../../../tests/fonts/color-v1.ttf");
 /// The text font under a name cosmic-text does not fall back to by itself.
-const OTHER_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/other-text.ttf");
+pub(super) const OTHER_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/other-text.ttf");
 /// A text font with no skin tone, under a name cosmic-text falls back to before the color font.
 const TONELESS_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/toneless-text.ttf");
 /// A condensed face of the family of `OTHER_TEXT`.
@@ -37,11 +37,11 @@ const BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/bold-text.ttf")
 /// A face with the family, weight, style and width of `OTHER_TEXT`, and no emoji character.
 const PLAIN_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/plain-text.ttf");
 /// A color font that is not Noto Color Emoji.
-const OTHER_COLOR: &[u8] = include_bytes!("../../../../tests/fonts/other-color.ttf");
+pub(super) const OTHER_COLOR: &[u8] = include_bytes!("../../../../tests/fonts/other-color.ttf");
 /// A text font of emoji characters with no Latin letter.
 #[cfg(target_os = "linux")]
-const EMOJI_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/emoji-text.ttf");
-const OTHER_TEXT_FAMILY: &str = "Emoji Test Text";
+pub(super) const EMOJI_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/emoji-text.ttf");
+pub(super) const OTHER_TEXT_FAMILY: &str = "Emoji Test Text";
 const TEXT_FAMILY: &str = "Noto Sans Symbols2";
 const TONELESS_TEXT_FAMILY: &str = "DejaVu Sans";
 
@@ -51,10 +51,10 @@ const EMOJI: [&str; 3] = ["\u{1F590}\u{1F3FB}", "\u{270C}\u{1F3FB}", "\u{2764}\u
 
 /// One glyph as the text system shaped it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Drawn {
+pub(super) struct Drawn {
     byte: usize,
-    font: FontId,
-    glyph: u32,
+    pub(super) font: FontId,
+    pub(super) glyph: u32,
     color: bool,
 }
 
@@ -79,7 +79,7 @@ fn layout(cx: &mut TestAppContext, font: &Font, text: &str) -> Arc<LineLayout> {
     cx.update(|window, _| window.text_system().layout_line(text, px(16.0), &[run], None))
 }
 
-fn shape(cx: &mut TestAppContext, font: &Font, text: &str) -> Vec<Drawn> {
+pub(super) fn shape(cx: &mut TestAppContext, font: &Font, text: &str) -> Vec<Drawn> {
     layout(cx, font, text)
         .runs
         .iter()
@@ -164,11 +164,11 @@ fn text_font_first_for_bare_text(family: &'static str) -> impl Iterator<Item = (
         .filter(|(case, _)| cfg!(target_os = "linux") || *case != "no list")
 }
 
-fn drawn_in_color(drawn: &[Drawn]) -> bool {
+pub(super) fn drawn_in_color(drawn: &[Drawn]) -> bool {
     !drawn.is_empty() && drawn.iter().all(|glyph| glyph.color && glyph.glyph != 0)
 }
 
-fn drawn_as_text(drawn: &[Drawn]) -> bool {
+pub(super) fn drawn_as_text(drawn: &[Drawn]) -> bool {
     !drawn.is_empty() && drawn.iter().all(|glyph| !glyph.color && glyph.glyph != 0)
 }
 
@@ -251,7 +251,7 @@ fn a_cluster_is_painted_in_the_colors_of_the_color_font() {
 /// Runs `check` in a child process that has `faces` as the fonts of its system: the search for them reads the
 /// environment.
 #[cfg(target_os = "linux")]
-fn with_installed(faces: &[&[u8]], test: &str, check: impl FnOnce()) {
+pub(super) fn with_installed(faces: &[&[u8]], test: &str, check: impl FnOnce()) {
     const CHILD: &str = "GPUI_EMOJI_FONT_CHILD";
     if std::env::var_os(CHILD).is_some() {
         check();
@@ -265,7 +265,7 @@ fn with_installed(faces: &[&[u8]], test: &str, check: impl FnOnce()) {
     let fonts = format!("<fontconfig><dir>{}</dir></fontconfig>", dir.path().display());
     std::fs::write(&config, fonts).unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &format!("terminal::font::tests::emoji::{test}")])
+        .args(["--exact", &format!("terminal::font::tests::{test}")])
         .env(CHILD, "1")
         .env("FONTCONFIG_FILE", &config)
         .output()
@@ -274,10 +274,16 @@ fn with_installed(faces: &[&[u8]], test: &str, check: impl FnOnce()) {
     assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
 }
 
+/// An app with the fonts of its system.
+#[cfg(target_os = "linux")]
+pub(super) fn installed_app() -> TestAppContext {
+    app_with(Arc::new(CosmicTextSystem::new(DEFAULT_FAMILY)))
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn an_installed_color_font_that_gpui_cannot_draw_is_not_a_font_of_the_system() {
-    let test = "an_installed_color_font_that_gpui_cannot_draw_is_not_a_font_of_the_system";
+    let test = "emoji::an_installed_color_font_that_gpui_cannot_draw_is_not_a_font_of_the_system";
     with_installed(&[COLOR_V1, OTHER_TEXT], test, || {
         let names = CosmicTextSystem::new(DEFAULT_FAMILY).all_font_names();
         assert_eq!(names, [OTHER_TEXT_FAMILY]);
@@ -325,9 +331,9 @@ fn an_emoji_by_default_that_no_color_font_has_keeps_its_text_font() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_text_font_that_the_user_configured_draws_an_emoji_by_default() {
-    let test = "a_text_font_that_the_user_configured_draws_an_emoji_by_default";
+    let test = "emoji::a_text_font_that_the_user_configured_draws_an_emoji_by_default";
     with_installed(&[TEXT, OTHER_TEXT, BOLD_TEXT, COLOR], test, || {
-        let mut cx = app_with(Arc::new(CosmicTextSystem::new(DEFAULT_FAMILY)));
+        let mut cx = installed_app();
         for font in [with_fallback(OTHER_TEXT_FAMILY), font(OTHER_TEXT_FAMILY)] {
             let heart = shape(&mut cx, &font, "\u{2764}\u{FE0E}");
             for font in styles(&font) {
@@ -354,11 +360,10 @@ fn only_the_families_of_the_config_count_as_configured() {
     const COLOR_FAMILY: &str = "Noto Color Emoji";
     const OTHER_COLOR_FAMILY: &str = "Emoji Test Color";
     const EMOJI_TEXT_FAMILY: &str = "Noto Emoji";
-    let test = "only_the_families_of_the_config_count_as_configured";
+    let test = "emoji::only_the_families_of_the_config_count_as_configured";
     let installed = [JETBRAINS_MONO[0], SYMBOLS, EMOJI_TEXT, OTHER_TEXT, OTHER_COLOR, COLOR];
     with_installed(&installed, test, || {
-        let mut cx = app_with(Arc::new(CosmicTextSystem::new(DEFAULT_FAMILY)));
-        let names = cx.text_system().all_font_names();
+        let mut cx = installed_app();
         for (family, family_bold, emoji, in_color) in [
             // the installed default font and symbols font have this one
             (&[][..], &[][..], "\u{26A1}", true),
@@ -389,7 +394,7 @@ fn only_the_families_of_the_config_count_as_configured() {
                 family_bold: list(family_bold),
                 ..Default::default()
             };
-            let fonts = Fonts::resolve(&config, &|family| names.iter().any(|name| name == family));
+            let fonts = Fonts::of(&config, cx.text_system());
             for font in [&fonts.regular, &fonts.bold, &fonts.italic] {
                 let drawn = shape(&mut cx, font, emoji);
                 let as_expected = if in_color {

@@ -54,10 +54,7 @@ pub fn cell_estimator(text: Arc<TextSystem>) -> ngterm_core::CellEstimator {
         if let Some(family) = family.filter(|family| !family.trim().is_empty()) {
             font.family = vec![family.to_owned()];
         }
-        let installed = text.all_font_names();
-        let fonts = crate::terminal::Fonts::resolve(&font, &|name| {
-            installed.binary_search_by(|known| known.as_str().cmp(name)).is_ok()
-        });
+        let fonts = crate::terminal::Fonts::of(&font, &text);
         let font_id = text.resolve_font(&fonts.regular);
         #[expect(clippy::cast_possible_truncation, reason = "a point size fits an f32")]
         let metrics = crate::terminal::cell_metrics(&text, font_id, size as f32, 1.0);
