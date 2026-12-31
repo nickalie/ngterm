@@ -99,7 +99,9 @@ class SystemPageEngineTest {
 
     @Test
     fun aWipeRemovesTheDataOfThatStoreAndASweepTheStoreItself() {
-        SystemPageEngine.wipe("page-1")
+        var ended = false
+        SystemPageEngine.wipe("page-1") { ended = true }
+        assertTrue(ended)
         assertEquals(listOf("getOrCreateProfile page-1", "deleteBrowsingData"), said)
         val profiles = SystemProfiles(app)
         ShadowWebView.setCurrentWebViewPackage(PackageInfo().apply { packageName = "web.view" })
@@ -173,7 +175,11 @@ class SystemPageEngineTest {
             Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java), side(answer)) as T
 
         val storage =
-            side { name, _ -> said.add(name).let { null } }
+            side { name, args ->
+                said += name
+                args.filterIsInstance<Runnable>().forEach(Runnable::run)
+                null
+            }
 
         val profile =
             side { name, _ ->

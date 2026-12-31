@@ -26,6 +26,7 @@ import kotlinx.coroutines.cancel
 import org.junit.Assert.assertTrue
 import org.junit.rules.ExternalResource
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
@@ -39,7 +40,14 @@ internal class PageDevice : ExternalResource() {
     private val pages = CopyOnWriteArrayList<Page>()
 
     val core = FakeMobileCore()
-    val stores = PageStores(File(app.noBackupFilesDir, "pages-device-test"), SystemProfiles(app))
+
+    /** The name of the next page's store, when a test must know it. */
+    var nextStore: String? = null
+
+    val stores =
+        PageStores(File(app.noBackupFilesDir, "pages-device-test"), SystemProfiles(app)) {
+            nextStore ?: UUID.randomUUID().toString()
+        }
 
     /** A page with its web view, and what it told the app. */
     inner class Page(
