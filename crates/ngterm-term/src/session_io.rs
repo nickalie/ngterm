@@ -12,10 +12,9 @@
 //!   slow client); the other events that must follow the output fed before them (a snapshot's end, a reply ownership
 //!   change, a Kitty barrier, a delegated request, a role report) go through the mailbox too, and the IO worker
 //!   handles them ([`handle`]). `pane-live-out` sends what the pane queues ([`Live::input`] within the pane's write
-//!   limit, never blocking the caller) in order, the facts joined for a new connection first ([`Outbox::join_facts`]).
-//!   A connection that ends without the session's exit (a server stopping, or handing its sessions to a new build) is
-//!   attached again as the CLI attaches ([`attach_again`]), under the lead the pane held, its terminal reset first
-//!   ([`snapshot::RESYNC_RESET`]).
+//!   limit, never blocking the caller) in order. A connection that ends without the session's exit (a server
+//!   stopping, or handing its sessions to a new build) is attached again as the CLI attaches ([`attach_again`]), under
+//!   the lead the pane held, its terminal reset first ([`snapshot::RESYNC_RESET`]).
 //! - **Replies**: the server answers the program's queries; the pane's terminal answers none but Kitty graphics
 //!   commands, whose answers complete the server's barriers ([`crate::outlet::ReplyOutlet`]). The pane is the reply owner
 //!   when the server makes it one: it sends its facts (theme colours, cell size, colour scheme, Kitty graphics) with
@@ -187,7 +186,7 @@ impl RoleHold {
     }
 }
 
-/// What the pane sends the server, in order but for the facts a new connection gets first ([`Outbox::join_facts`]).
+/// What the pane sends the server: its newest facts first, the rest in order.
 #[derive(Debug)]
 enum Message {
     Input(Vec<u8>),
@@ -210,8 +209,7 @@ enum Message {
     },
 }
 
-/// What the pane tells the session of itself: its grid, its facts for the replies, or both when one change made both or
-/// [`Outbox::join_facts`] joined them.
+/// What the session is still to be told of the pane: its grid and its facts for the replies, where they changed.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Facts {
     size: Option<wire::GridSize>,
@@ -240,6 +238,9 @@ impl Facts {
 
 #[derive(Debug, Default)]
 struct Outbox {
+    /// Only the newest grid and cell size, as each one sent signals the program; sent before the queue, as the resize of
+    /// a PTY passes its input.
+    facts: Option<Facts>,
     queue: VecDeque<Message>,
     /// Input bytes queued.
     input: usize,
@@ -252,24 +253,13 @@ struct Outbox {
 }
 
 impl Outbox {
-    /// The facts queued while no connection was there become one message with the newest of each, in front of the input
-    /// queued before them: the attach gives the session the newest ones, so an older one would change its size back.
-    fn join_facts(&mut self) {
-        let mut joined: Option<Facts> = None;
-        self.queue.retain_mut(|message| {
-            let Message::Facts(facts) = message else { return true };
-            joined.get_or_insert_default().update(std::mem::take(facts));
-            false
-        });
-        if let Some(joined) = joined {
-            self.queue.push_front(Message::Facts(joined));
-        }
-    }
-
-    /// The first message queued and the current connection, while there is one.
+    /// The next message and the current connection, while there is one.
     fn take(&mut self) -> Option<(Message, u64, AttachWriter)> {
         let (connection, writer) = self.writer.clone()?;
-        let message = self.queue.pop_front()?;
+        let message = match self.facts.take() {
+            Some(facts) => Message::Facts(facts),
+            None => self.queue.pop_front()?,
+        };
         let bytes = match &message {
             Message::Input(data) => data.len(),
             Message::Paste { contents, .. } => contents.iter().map(|content| content.data.len()).sum(),
@@ -342,18 +332,21 @@ impl Live {
 
     fn post(&self, message: Message) {
         let mut outbox = lock(&self.outbox);
-        if outbox.closed {
-            return;
-        }
-        if outbox.refused {
-            // input is refused, and an answer is for a connection that ended
-            if matches!(message, Message::Facts(_)) {
-                outbox.queue.push_back(message);
-                outbox.join_facts();
-            }
+        // a refused pane takes no input, and its answers are for a connection that ended
+        if outbox.closed || outbox.refused {
             return;
         }
         outbox.queue.push_back(message);
+        drop(outbox);
+        self.outbox_changed.notify_all();
+    }
+
+    fn tell(&self, newer: Facts) {
+        let mut outbox = lock(&self.outbox);
+        if outbox.closed {
+            return;
+        }
+        outbox.facts.get_or_insert_default().update(newer);
         drop(outbox);
         self.outbox_changed.notify_all();
     }
@@ -424,20 +417,20 @@ impl Live {
     /// The pane's grid, which the session takes while the pane leads, and its facts when they changed with it (a new
     /// font size): one message, so the program is signalled once.
     pub(crate) fn resize(&self, size: GridSize, metadata: &ReplyMetadata) {
-        self.post(Message::Facts(Facts {
+        self.tell(Facts {
             size: Some(grid(size)),
             metadata: self.take_changed(metadata).then(|| metadata.clone()),
             reload: false,
-        }));
+        });
     }
 
     /// The pane's facts now, sent when they changed.
     pub(crate) fn update_metadata(&self, metadata: ReplyMetadata) {
         if self.take_changed(&metadata) {
-            self.post(Message::Facts(Facts {
+            self.tell(Facts {
                 metadata: Some(metadata),
                 ..Facts::default()
-            }));
+            });
         }
     }
 
@@ -455,11 +448,11 @@ impl Live {
     /// produces one report at the server, and keep the facts for a later reconnect.
     pub(crate) fn config_reloaded(&self, metadata: ReplyMetadata) {
         lock(&self.metadata).clone_from(&metadata);
-        self.post(Message::Facts(Facts {
+        self.tell(Facts {
             metadata: Some(metadata),
             reload: true,
             ..Facts::default()
-        }));
+        });
     }
 
     pub(crate) fn set_kitty_graphics(&self, shown: bool) {
@@ -548,7 +541,6 @@ impl Live {
             return;
         }
         outbox.refused = false;
-        outbox.join_facts();
         outbox.writer = Some((connection, writer));
         drop(outbox);
         self.outbox_changed.notify_all();
@@ -565,9 +557,7 @@ impl Live {
         let mut outbox = lock(&self.outbox);
         outbox.refused = true;
         outbox.input = 0;
-        outbox
-            .queue
-            .retain(|message| !matches!(message, Message::Input(_) | Message::Paste { .. }));
+        outbox.queue.clear();
     }
 
     /// A refused pane's wait before it attaches again; false once the pane left.
@@ -907,7 +897,12 @@ impl Reader {
             create,
             size: grid(size),
             managed,
-            metadata: lock(&self.live.metadata).clone(),
+            metadata: ReplyMetadata {
+                // the grid's own, even while a new font size is on its way to `Live::metadata`
+                cell_width_px: size.cell_width,
+                cell_height_px: size.cell_height,
+                ..lock(&self.live.metadata).clone()
+            },
         }
     }
 
