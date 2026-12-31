@@ -105,6 +105,8 @@ internal struct PaneSlot: View {
     @ViewBuilder private var pageCover: some View {
         if let page {
             PageCover(shown: page, pages: actions.model.graph.pages)
+                // its grounds run into the safe area, where only half of the navigation bar would take their color
+                .clipped()
                 .id(page.id)
         }
     }
