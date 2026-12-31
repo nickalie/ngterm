@@ -140,7 +140,11 @@ pub const CASES: &[(&str, Case)] = &[
     ("frames_arrive_in_the_configured_mode_and_follow_the_geometry", frames),
     ("a_running_page_falls_back_to_shm_and_goes_on_drawing", fallback),
     ("scheme_pages_are_served_by_the_consumer", schemes),
-    ("a_page_finishes_when_its_last_load_ends", last_load),
+    (
+        "a_load_that_the_page_replaces_ends_before_the_new_one_starts",
+        moved_load,
+    ),
+    ("a_page_that_stops_the_app_s_reload_ends_its_load", stopped_reload),
     (
         "a_page_finishes_when_a_move_to_an_anchor_overtakes_its_end",
         anchor_during_load,
@@ -450,33 +454,58 @@ fn loads_until_read(h: &Harness, view: ViewId, uri: &str) -> Result<(SchemeReque
     }
 }
 
-fn last_load(h: &Harness, _: &Context) -> Outcome {
+/// Answers a read of the cases' scheme with `html`.
+fn serve_html(h: &Harness, request: &SchemeRequest, html: &str) {
+    h.host.finish_scheme_request(
+        request.token,
+        SchemeResponse::Bytes {
+            data: html.as_bytes().to_vec(),
+            mime: "text/html".to_owned(),
+        },
+    );
+}
+
+/// A page whose own move replaces its load: the old load ends before the move starts, so the app does not read the move
+/// as its own load, which a refusal fails.
+fn moved_load(h: &Harness, _: &Context) -> Outcome {
     let view = h.view(h.ephemeral(), Settings::overlay(true));
     let uri = format!("{SCHEME}://page/slow.html");
-    let answer = |request: &SchemeRequest, page: &str| {
-        h.host.finish_scheme_request(
-            request.token,
-            SchemeResponse::Bytes {
-                data: page.as_bytes().to_vec(),
-                mime: "text/html".to_owned(),
-            },
-        );
-    };
     h.host.load(view, Load::Uri(uri.clone()));
-    loads_until_read(h, view, &uri)?;
-    h.host.load(view, Load::Uri(uri.clone()));
+    let (request, _) = loads_until_read(h, view, &uri)?;
+    serve_html(h, &request, "<img src='slow.png'><script>location.reload()</script>");
     let (request, reports) = loads_until_read(h, view, &uri)?;
-    ensure(reports == ["Cancelled", "Started"], || {
-        format!("a load that the app replaces reports {reports:?}")
-    })?;
-    answer(&request, "<img src='slow.png'><script>location.reload()</script>");
-    let (request, reports) = loads_until_read(h, view, &uri)?;
-    ensure(reports == ["Committed", "Cancelled", "Started"], || {
+    ensure(reports == ["Committed", "Cancelled", "Finished", "Started"], || {
         format!("a load that the page replaces reports {reports:?}")
     })?;
-    answer(&request, "<title>the last load</title>");
+    serve_html(h, &request, "<title>the last load</title>");
     h.finished(view)?;
     h.title(view, "the last load")?;
+    h.host.close_view(view);
+    Ok(())
+}
+
+/// A page's `stop()` also cancels the app's load that waits for its policy answer. That load reports nothing, so the end
+/// of the load before it is the only one.
+fn stopped_reload(h: &Harness, _: &Context) -> Outcome {
+    let view = h.view(h.ephemeral(), Settings::overlay(true));
+    let uri = format!("{SCHEME}://page/slow.html");
+    h.host.load(view, Load::Uri(uri.clone()));
+    let (request, _) = loads_until_read(h, view, &uri)?;
+    serve_html(h, &request, "<img src='slow.png'>");
+    loads_until_read(h, view, &format!("{SCHEME}://page/slow.png"))?;
+    h.host.load(view, Load::Uri(uri.clone()));
+    h.policy(
+        view,
+        |kind| matches!(kind, PolicyKind::Navigation { uri: asked, .. } if *asked == uri),
+    )?;
+    h.evaluate(view, "stop()", None)?;
+    h.wait_for("the end of the stopped load", |event| match event {
+        Event::Load {
+            view: id,
+            event: LoadEvent::Finished,
+        } if *id == view => Some(()),
+        _ => None,
+    })?;
     h.host.close_view(view);
     Ok(())
 }
@@ -492,15 +521,12 @@ fn anchor_during_load(h: &Harness, _: &Context) -> Outcome {
     let uri = format!("{SCHEME}://page/anchor.html");
     h.host.load(view, Load::Uri(uri.clone()));
     let request = h.scheme_request(|request| request.uri == uri)?;
-    h.host.finish_scheme_request(
-        request.token,
-        SchemeResponse::Bytes {
-            data: b"<p id='part'>part</p><script>onload = () => { \
-                    window.webkit.messageHandlers.ngterm.postMessage('shown'); \
-                    const end = performance.now() + 500; while (performance.now() < end); }</script>"
-                .to_vec(),
-            mime: "text/html".to_owned(),
-        },
+    serve_html(
+        h,
+        &request,
+        "<p id='part'>part</p><script>onload = () => { \
+         window.webkit.messageHandlers.ngterm.postMessage('shown'); \
+         const end = performance.now() + 500; while (performance.now() < end); }</script>",
     );
     let shown = h.script_message(view)?;
     h.host.load(view, Load::Uri(format!("{uri}#part")));
