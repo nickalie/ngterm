@@ -66,6 +66,19 @@ fn the_default_face_is_the_embedded_jetbrains_mono_with_the_symbols_fallback() {
 }
 
 #[test]
+fn a_style_with_its_own_families_falls_back_to_the_regular_ones_after_the_default_family() {
+    let config = ngterm_core::ghostty_config::Font {
+        family: vec!["Hack".into(), "DejaVu Sans".into()],
+        family_bold: vec!["Hack".into()],
+        ..ngterm_core::ghostty_config::Font::default()
+    };
+    let fonts = Fonts::resolve(&config, &|_| true);
+    let fallbacks = fonts.bold.fallbacks.as_ref().map(|f| f.fallback_list().to_vec());
+    let expected = [DEFAULT_FAMILY, "DejaVu Sans", SYMBOLS_FAMILY].map(str::to_owned);
+    assert_eq!(fallbacks, Some(expected.to_vec()));
+}
+
+#[test]
 fn jetbrains_mono_measures_as_ghostty_measures_it() {
     let cx = embedded_only();
     let text = cx.text_system().clone();
