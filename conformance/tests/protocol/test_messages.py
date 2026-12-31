@@ -69,6 +69,24 @@ def test_read_ack_is_atomic_and_bounded(ctl):
         assert_ok(ctl.request("session.close", sid))
 
 
+@pytest.mark.requires("live-any-shell", reason="upstream takes the mail out, and nobody gets it")
+@pytest.mark.covers("msg.read")
+def test_a_read_whose_client_hung_up_leaves_the_mail(ctl):
+    sid, pid = _pane(ctl)
+    address = f"{sid}:{pid}"
+    try:
+        for body in ("first", "second"):
+            assert_ok(ctl.request("msg.send", body=body, recipients=[address]))
+        take = {"cmd": "msg.read", "args": {"identity": address, "ack": True}}
+        # several, so that the app has read one of them before the next request
+        ctl.instance.client().send_and_hang_up_each([take] * 20)
+        assert _surface(ctl, sid, pid)["pendingMessages"] == 2
+        batch = assert_ok(ctl.request("msg.read", identity=address, ack=True))
+        assert [message["body"] for message in batch["messages"]] == ["first", "second"]
+    finally:
+        assert_ok(ctl.request("session.close", sid))
+
+
 @pytest.mark.covers("event:message")
 def test_message_event_has_recipient_location_and_no_body(ctl):
     sender, sender_pane = _pane(ctl)
