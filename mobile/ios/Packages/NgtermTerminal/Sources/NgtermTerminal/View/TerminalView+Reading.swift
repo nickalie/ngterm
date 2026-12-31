@@ -3,6 +3,29 @@ import UIKit
 // VoiceOver reads the terminal line by line, as it reads a book's page: each row of the screen is a line, framed on
 // its row, and the page is the screen's text down to its last row with text.
 extension TerminalView: UIAccessibilityReadingContent {
+    /// The screen as VoiceOver says it: how many images it shows, if any, then its text, line by line.
+    internal var spokenScreen: String? {
+        let text = accessibilityPageContent()
+        guard let spokenImages else {
+            return text
+        }
+        return [spokenImages, text ?? ""].joined(separator: "\n")
+    }
+
+    // the protocol of the images has no words for one, so there is nothing more to say than how many
+    private var spokenImages: String? {
+        switch screen.images.shown.count {
+        case 0:
+            nil
+
+        case 1:
+            String(localized: "1 image on the screen")
+
+        case let count:
+            String(localized: "\(count) images on the screen")
+        }
+    }
+
     /// The row under `point` (in the view's own coordinates, as UIKit gives it), or `NSNotFound` off the screen's rows.
     public func accessibilityLineNumber(for point: CGPoint) -> Int {
         guard bounds.contains(point), font.cellHeight > 0 else {
