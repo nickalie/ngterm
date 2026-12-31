@@ -220,7 +220,17 @@ fn read_input<E: From<TtyEvent>>(events: &Sender<E>) {
         match stdin.read(&mut buf) {
             Ok(0) => break,
             Ok(read) => {
-                if events.send(TtyEvent::Input(buf[..read].to_vec()).into()).is_err() {
+                let mut buf = &buf[..read];
+                let cell = buf.windows(4).position(|bytes| bytes == b"\x1b[6;");
+                if let Some(at) = cell.filter(|_| std::path::Path::new("/home/origin/cut-pause").exists()) {
+                    crate::cli::attach::diag("FORCED a pause of 600 ms after the ESC");
+                    if events.send(TtyEvent::Input(buf[..=at].to_vec()).into()).is_err() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(600));
+                    buf = &buf[at + 1..];
+                }
+                if events.send(TtyEvent::Input(buf.to_vec()).into()).is_err() {
                     return;
                 }
             }

@@ -1046,6 +1046,17 @@ fn steps(relay: &mut Relay, tokens: Vec<Token>, now: Instant) -> Vec<Step> {
     steps
 }
 
+/// The probe's line in the log of the guest.
+pub(crate) fn diag(line: &str) {
+    use std::io::Write as _;
+    if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open("/home/origin/cuts.log") {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |at| at.as_millis());
+        let _ = writeln!(log, "CUTDIAG {at} pid={} {line}", std::process::id());
+    }
+}
+
 /// The outer terminal's input on its way to the session: the parser, and when the input last came, which a cut
 /// sequence held waits from.
 #[derive(Debug)]
@@ -1068,6 +1079,16 @@ impl Keys {
     /// Tokens read at `now`: OSC 52 is framed while a read is asked; native OSC 5522 and private bridge
     /// packets retain framing once their complete prefixes arrive (`attach_tty::input`).
     fn read(&mut self, bytes: &[u8], now: Instant, relay: &Relay) -> Vec<Token> {
+        let gap = self
+            .input_at
+            .map_or(0, |at| now.saturating_duration_since(at).as_micros());
+        let shown = String::from_utf8_lossy(&bytes[..bytes.len().min(60)]);
+        diag(&format!(
+            "READ gap_us={gap} len={} answering={} held={:?} {shown:?}",
+            bytes.len(),
+            relay.answering(now),
+            self.parser.held()
+        ));
         self.input_at = Some(now);
         if !self.parser.holding() {
             self.held_since = Some(now);
@@ -1106,7 +1127,12 @@ impl Keys {
     /// The cut sequence held given up at `now` if its quiet is over: taken as typed, or dropped as a cut answer.
     fn due(&mut self, now: Instant, relay: &Relay) -> Vec<Token> {
         match self.give_up(relay) {
-            Some((quiet, dropped)) if now >= quiet => self.parser.flush(dropped),
+            Some((quiet, dropped)) if now >= quiet => {
+                let held = self.parser.held();
+                let given_up = self.parser.flush(dropped);
+                diag(&format!("GAVE UP {held:?} dropped={dropped} {given_up:?}"));
+                given_up
+            }
             _ => Vec::new(),
         }
     }
