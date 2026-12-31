@@ -32,6 +32,7 @@ pub enum LoadEvent {
     Started,
     Redirected,
     Committed,
+    /// The main frame loads no more: a load that a new one replaces ends with [`Event::LoadFailed`] alone.
     Finished,
 }
 

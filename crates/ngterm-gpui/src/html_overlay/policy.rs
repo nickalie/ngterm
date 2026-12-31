@@ -314,19 +314,6 @@ pub struct LoadTracker {
     committed: bool,
     explicit: bool,
     provisional: Provisional,
-    replaced: Replaced,
-}
-
-/// The load that a load of the app takes the place of, whose end `WebKitGTK` reports first, twice: cancelled, then
-/// finished. That end is not the new load's.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum Replaced {
-    /// No load of the app waits for its start.
-    #[default]
-    None,
-    /// The app's load did not start yet: a cancelled load is the one before it.
-    Awaited,
-    Cancelled,
 }
 
 /// A pending load before its main response, and the frame navigation the policy refused meanwhile, read as the load's
@@ -350,7 +337,6 @@ impl LoadTracker {
         self.pending = true;
         self.explicit = true;
         self.provisional = Provisional::Open;
-        self.replaced = Replaced::Awaited;
     }
 
     /// Whether the web process still shows a document (upstream's `committed`).
@@ -380,21 +366,11 @@ impl LoadTracker {
             LoadEvent::Started => {
                 self.pending = true;
                 self.provisional = Provisional::Open;
-                self.replaced = Replaced::None;
                 LoadOutcome::Loading
             }
             LoadEvent::Committed => {
                 self.committed = true;
                 self.provisional = Provisional::None;
-                LoadOutcome::None
-            }
-            // no other engine finishes a load it cancelled
-            LoadEvent::Cancelled if cfg!(target_os = "linux") && self.replaced == Replaced::Awaited => {
-                self.replaced = Replaced::Cancelled;
-                LoadOutcome::None
-            }
-            LoadEvent::Finished if self.replaced == Replaced::Cancelled => {
-                self.replaced = Replaced::Awaited;
                 LoadOutcome::None
             }
             // `WebKitGTK` also finishes a load it reported failed: the failure stands
@@ -459,7 +435,6 @@ impl LoadTracker {
         self.pending = false;
         self.explicit = false;
         self.provisional = Provisional::None;
-        self.replaced = Replaced::None;
     }
 }
 
@@ -996,23 +971,6 @@ mod tests {
             "the failure stands"
         );
         assert_eq!(failed.handle(&LoadEvent::Cancelled), LoadOutcome::None);
-    }
-
-    /// `WebKitGTK` cancels and finishes the load that a new one of the app replaces before the new one starts.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn the_end_of_a_replaced_load_does_not_end_the_apps_new_one() {
-        let mut load = LoadTracker::default();
-        load.begin();
-        load.handle(&LoadEvent::Started);
-        load.begin();
-        load.begin();
-        for _ in 0..2 {
-            assert_eq!(load.handle(&LoadEvent::Cancelled), LoadOutcome::None);
-            assert_eq!(load.handle(&LoadEvent::Finished), LoadOutcome::None, "the old load's");
-        }
-        assert_eq!(load.handle(&LoadEvent::Started), LoadOutcome::Loading);
-        assert_eq!(load.handle(&LoadEvent::Finished), LoadOutcome::Loaded);
     }
 
     #[test]

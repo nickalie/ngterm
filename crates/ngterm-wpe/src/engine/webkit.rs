@@ -171,6 +171,13 @@ impl WebView {
         unsafe { webkit::webkit_web_view_stop_loading(self.raw()) };
     }
 
+    /// Whether a load is in flight, or one of the app's waits for its start.
+    pub(crate) fn is_loading(&self) -> bool {
+        // SAFETY: a live web view.
+        let loading = unsafe { webkit::webkit_web_view_is_loading(self.raw()) };
+        loading != glib::ffi::GFALSE
+    }
+
     /// Ends the web process the view renders through (`web-process-terminated` follows, by API); the next load
     /// starts a new one.
     pub(crate) fn terminate_web_process(&self) {
