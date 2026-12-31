@@ -6,7 +6,7 @@ use super::super::input::{KeyStroke, NativeKey, Source, win32_key, xkb_keycode};
 use super::super::input_tests::holder;
 use super::super::surface::tests::{ECHO, Fixture, config};
 use super::super::tests::run_queued;
-use super::super::{Terminal, TerminalConfig, TerminalSpec, ViewRole};
+use super::super::{KeyHold, Terminal, TerminalConfig, TerminalSpec, ViewRole};
 use super::*;
 use ngterm_term::{GridPoint, GridSize, PaneConfig};
 
@@ -161,7 +161,8 @@ fn committed_text_runs_the_key_hold_instead_of_reaching_the_program(cx: &mut Tes
     let view = f.view.clone();
     let held = Rc::new(std::cell::Cell::new(0));
     let count = Rc::clone(&held);
-    f.shared().hold_keys(Some(Rc::new(move || count.set(count.get() + 1))));
+    f.shared()
+        .hold_keys(Some(KeyHold::every_key(move || count.set(count.get() + 1))));
     f.cx.update(|window, cx| view.update(cx, |view, cx| view.replace_text_in_range(None, "held", window, cx)));
     assert_eq!(held.get(), 1);
     f.shared().set_readonly(true);

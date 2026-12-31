@@ -8,6 +8,9 @@
 //!   the input method composes, or a key for a terminal with no pane, goes back to the window. Ghostty's app,
 //!   window and tab actions, and its split actions except `goto_split` (the deck moves the pane focus), stay
 //!   unperformed, as libghostty's apprt callbacks left them in the GTK build.
+//! - A terminal that holds its keys ([`Shared::hold_keys`]) sends none. A cover takes every key first. A held exit
+//!   ("Press any key to close") closes only at a key that no binding keeps and that has input for a program, so a chord
+//!   does its action there and a modifier alone does nothing, as in Ghostty. An autorepeat closes it too.
 //! - Releases come through the view's key-up listener. The pane keeps the one record of the keys that the program saw
 //!   go down ([`Pane::holds_key`]), and it alone decides: a key in it goes up for the program one time, and any other
 //!   release is not for the program. The encoder reports a release only under the Kitty protocol's event reporting and
@@ -193,6 +196,13 @@ impl KeyPerformer<'_> {
     }
 
     fn encode(&mut self) {
+        let shared = self.surface.shared();
+        if shared.holds_keys() {
+            if self.pane.encodes_key(&self.stroke.input()) {
+                shared.takes_input();
+            }
+            return;
+        }
         if !self.hands_back(can_hand_back(self.stroke)) {
             send(self.surface.shared(), self.pane, [self.stroke.clone()]);
         }
@@ -340,12 +350,12 @@ impl TerminalView {
             self.shared.queue(super::Effect::Paste(ClipboardLocation::Standard));
             return KeyTaker::Terminal;
         }
-        // a lead cover's takeover and a held exit's close run instead of the program's key
-        if self.shared.held_key() {
+        if self.shared.takes_every_key() {
             return KeyTaker::Terminal;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
-            return KeyTaker::Window;
+            let held = self.shared.takes_input();
+            return if held { KeyTaker::Terminal } else { KeyTaker::Window };
         };
         // a key that types something ends a composition the platform left on screen (a completed dead key)
         if !stroke.text.is_empty() && self.shared.preedit().is_some() {
@@ -373,7 +383,7 @@ impl TerminalView {
             Queued::Drop => performer.queued.clear(),
         }
         match result.effect {
-            KeyEffect::Encode if remote_ctrl_v(&self.shared, stroke) => {
+            KeyEffect::Encode if remote_ctrl_v(&self.shared, stroke) && !self.shared.holds_keys() => {
                 self.shared.queue(super::Effect::Paste(ClipboardLocation::Standard));
             }
             KeyEffect::Encode => performer.encode(),
@@ -609,7 +619,7 @@ impl TerminalView {
     }
 
     fn send_text(&self, text: &str) {
-        if text.is_empty() || self.shared.held_key() || self.shared.is_readonly() {
+        if text.is_empty() || self.shared.takes_input() || self.shared.is_readonly() {
             return;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {

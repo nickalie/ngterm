@@ -452,6 +452,34 @@ fn a_pane_holds_each_key_that_its_program_saw_go_down_in_each_keyboard_mode() ->
 }
 
 #[test]
+fn a_pane_knows_which_keys_have_input_and_sends_none_for_the_question() -> TestResult {
+    let a = press("key_a", Mods::empty(), "a");
+    let repeat = KeyInput {
+        action: KeyAction::Repeat,
+        ..a
+    };
+    let release = KeyInput {
+        action: KeyAction::Release,
+        ..a
+    };
+    let composing = KeyInput { composing: true, ..a };
+    let shift = press("shift_left", Mods::SHIFT, "");
+    let ctrl_c = press("key_c", Mods::CTRL, "c");
+    let keys = [a, repeat, ctrl_c, release, composing, shift];
+    for (modes, expected) in [
+        ("", [true, true, true, false, false, false]),
+        ("\\033[>11u", [true, true, true, true, false, true]),
+    ] {
+        let fixture = recorder(modes)?;
+        assert_eq!(keys.map(|key| fixture.pane.encodes_key(&key)), expected, "{modes}");
+        assert!(!fixture.pane.holds_key(&a), "{modes}");
+        fixture.pane.type_text("end")?;
+        assert_eq!(received(&fixture, b"end"), b"end", "{modes}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_reset_keeps_the_console_hosts_requests() -> TestResult {
     let modes = "\\033[?9001h\\033[?1004h";
     let fixture = recorder_with(modes, &win32_config())?;

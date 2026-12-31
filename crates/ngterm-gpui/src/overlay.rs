@@ -784,7 +784,7 @@ impl Route {
         }
     }
 
-    /// Holds the terminal's keys: the next press closes the overlay.
+    /// Holds the terminal's keys: the next press with input closes the overlay.
     fn hold_until_key(&self) {
         let Some(shared) = self.shared.upgrade() else {
             return;
@@ -792,7 +792,7 @@ impl Route {
         self.held.set(true);
         let (poster, held) = (self.poster.clone(), Rc::clone(&self.held));
         let (session, generation, pane) = (self.session, self.generation, self.pane);
-        let close_on_key: KeyHold = Rc::new(move || {
+        let close_on_key = KeyHold::input_key(move || {
             if held.replace(false) {
                 post_exit(&poster, session, generation, pane);
             }
