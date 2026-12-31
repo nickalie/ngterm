@@ -1476,10 +1476,10 @@ fn a_queued_press_does_not_reclaim_a_key_a_newer_press_left_to_the_page() {
     assert!(!super::takes(&windows_page_stroke("shift-f5", true)));
 }
 
-/// Focus leaving ngterm forgets ownership, and an autorepeat the pump delivers afterwards does not bring it back.
+/// Another application had the keyboard while the chord stayed down: the page gets none of its autorepeats.
 #[test]
 #[cfg(all(feature = "html", windows))]
-fn a_queued_autorepeat_stays_forgotten_after_the_keyboard_leaves() {
+fn a_chord_held_in_a_page_stays_the_keymaps_after_the_keyboard_leaves() {
     load_monitor("command \"x\" f5 true\n");
     let now = Instant::now();
     assert!(matches!(windows_page_press("f5", false, now), Press::Fired(_)));
@@ -1487,7 +1487,9 @@ fn a_queued_autorepeat_stays_forgotten_after_the_keyboard_leaves() {
     assert!(super::takes(&repeated));
     super::keyboard_left();
     assert_eq!(dispatch_windows_page(repeated.clone(), now), Press::Consumed);
-    assert!(!super::takes(&repeated));
+    assert!(super::takes(&repeated));
+    assert_eq!(dispatch_windows_page(repeated, now), Press::Consumed);
+    assert!(matches!(windows_page_press("f5", false, now), Press::Fired(_)));
 }
 
 /// The keyboard's first autorepeat can reach the callback before the pump has dispatched its fresh press.

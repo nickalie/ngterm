@@ -900,11 +900,12 @@ fn a_windows_key_held_as_the_panel_goes_goes_up_once_for_its_program(cx: &mut Te
     }
 }
 
-/// The test platform accepts layer options but never asks a real compositor for a surface.
+/// The first window released the key for the program. The test platform accepts layer options but never asks a real
+/// compositor for a surface.
 #[cfg(target_os = "linux")]
 #[gpui_kit::test]
-fn a_key_held_as_a_layer_panel_opens_again_for_its_zoom_goes_on_in_the_new_window(cx: &mut TestAppContext) {
-    for (repeats, more) in [(false, ""), (true, "^[[120;1:2u^[[120;1:3u")] {
+fn a_key_held_as_a_layer_panel_opens_again_for_its_zoom_stays_up_for_its_program(cx: &mut TestAppContext) {
+    for repeats in [false, true] {
         let mut h = recording_panel(cx, QuickHost::LayerShell);
         let first = h.window();
         key_down(&mut h.visual(), "x", false);
@@ -926,7 +927,11 @@ fn a_key_held_as_a_layer_panel_opens_again_for_its_zoom_goes_on_in_the_new_windo
             key_down(&mut h.visual(), "x", true);
         }
         key_up(&mut h.visual(), "x");
-        assert_eq!(typed_with_y(&mut h), format!("^[[120u^[[120;1:3u{more}{Y}"));
+        assert_eq!(
+            typed_with_y(&mut h),
+            format!("^[[120u^[[120;1:3u{Y}"),
+            "repeats: {repeats}"
+        );
     }
 }
 

@@ -24,7 +24,8 @@
 //! A key stays with what had the keyboard when it went down ([`Holder`]). Held on while the keyboard moves, it reaches
 //! no other terminal and no other page, also not with its release, and it answers, closes and presses nothing in the
 //! part of the app that gets the keyboard ([`acts_in_app`]). A terminal that loses the keyboard releases its keys for
-//! its program itself (`crate::terminal`). A native web view (macOS, Windows) that gets the keyboard is the exception:
+//! its program itself (`crate::terminal`), so they are nobody's until their next press ([`terminal_left`]), also when
+//! the terminal has the keyboard back. A native web view (macOS, Windows) that gets the keyboard is the exception:
 //! its keys do not come through here, so it gets the repeats and the release of a key held in the app. Whether the
 //! keymap gets a key is a separate question ([`keeps_from_keymap`]): its chords operate over an ask, a menu, a popover
 //! and the dashboard, and a chord held there stays the keymap's.
@@ -40,10 +41,12 @@
 //! listener, or is stood in for right after the press when a web view holds the key (`release_dispatched`). A page's
 //! queued report keeps the physical identity and autorepeat flag its callback saw, for its synchronous dispatch
 //! (`dispatch_page_key`): the native event current by then may be a later autorepeat of the same key.
-//! [`keyboard_left`] forgets ownership when no ngterm window holds the keyboard any more. The leader and repeat
-//! timeouts are deadlines checked at the next key, which is when they matter. Matched chords fire as main-loop tasks
-//! (`AppState::keymap_fired`); a custom command carries the terminal typed in, read now (its selection included), as
-//! the keyboard may move before the task runs.
+//! When no ngterm window holds the keyboard any more ([`keyboard_left`]), a key that is down can go up unseen. A held
+//! chord stays the keymap's and a key of the app is nobody's, both until the next press, which always starts the key
+//! again. A page keeps its key, as in a browser. A key that is first seen as an autorepeat went down in another
+//! application, and what has the keyboard takes it. The leader and repeat timeouts are deadlines checked at the next
+//! key, which is when they matter. Matched chords fire as main-loop tasks (`AppState::keymap_fired`); a custom command
+//! carries the terminal typed in, read now (its selection included), as the keyboard may move before the task runs.
 //!
 //! | Page key | Monitor behavior |
 //! |---|---|
@@ -51,6 +54,7 @@
 //! | Owned autorepeat, even when several callbacks precede dispatch | Consumed without firing again |
 //! | Owned repeat tail | Fires again and suspends its repeat timeout while held |
 //! | Owned key repeating after focus moves to a terminal | Consumed under the same physical identity |
+//! | Held chord repeating after another application had the keyboard | Consumed without firing again |
 //! | Report queued ahead of a press the page keeps | Acts first; the press then ends the sequence and stays the page's |
 //! | Leader tail asked about while its prefix is still queued | Taken, and fires when the pump reaches it |
 //! | Press queued ahead of its own autorepeat | Fires once, and the autorepeat is consumed |
@@ -116,6 +120,8 @@ enum Holder {
     App(WeakFocusHandle),
     /// Nothing that has the keyboard: the press was a chord of the keymap.
     Keymap,
+    /// Nothing until the next press: what had the key lost the keyboard, and a program got its release.
+    Released,
 }
 
 /// How a part of the window used a press that it took before the keymap.
@@ -144,7 +150,7 @@ impl Holder {
     /// can be one that went down in another application: a terminal and a page take it.
     fn is_foreign(&self, down: Option<&Self>) -> bool {
         match self {
-            Self::Nothing | Self::Keymap => false,
+            Self::Nothing | Self::Keymap | Self::Released => false,
             Self::App(_) => down != Some(self),
             Self::Terminal(_) | Self::Page(_) => down.is_some_and(|down| *down != Self::Nothing && down != self),
         }
@@ -330,10 +336,15 @@ pub fn key_up(event: &KeyUpEvent, window: &mut Window, cx: &mut App) -> bool {
     })
 }
 
-/// No ngterm window holds the keyboard: releases now land elsewhere, so the consumed keys are forgotten and a repeat
-/// window closes; a half-typed leader keeps its own timeout.
+/// No ngterm window holds the keyboard: releases now land elsewhere, so a repeat window closes and the keys that are
+/// down act no more until their next press (module docs); a half-typed leader keeps its own timeout.
 pub fn keyboard_left() {
     ROUTER.with_borrow_mut(Router::keyboard_left);
+}
+
+/// Terminal `key` lost the keyboard and released its keys for its program: it gets nothing more of them.
+pub fn terminal_left(key: u64) {
+    ROUTER.with_borrow_mut(|router| router.let_go(|holder| *holder == Holder::Terminal(key)));
 }
 
 /// Whether `active`, the window holding the keyboard, is one under the monitor.
@@ -960,7 +971,9 @@ impl Router {
     /// Whether the keymap took the press of the key `identity`, released or not.
     #[cfg(all(feature = "html", any(windows, target_os = "macos")))]
     fn owns(&self, identity: u32) -> bool {
-        self.consumed.contains(&identity) || self.released.contains(&identity)
+        self.consumed.contains(&identity)
+            || self.released.contains(&identity)
+            || self.down.get(&identity) == Some(&Holder::Keymap)
     }
 
     /// Whether a fresh press in a page is taken after the queued reports act, ending a live sequence behind them if
@@ -1232,7 +1245,11 @@ impl Router {
         // an autorepeat of a press the keymap did not take is not the keymap's either (upstream's `handleKeyEvent`):
         // the matcher never sees it, so it neither fires nor ends a sequence
         if repeat {
-            return Press::Passed;
+            return if self.holds_chord(stroke) {
+                Press::Consumed
+            } else {
+                Press::Passed
+            };
         }
         if stroke.is_escape() {
             let armed = engine.is_armed();
@@ -1382,10 +1399,19 @@ impl Router {
         self.page_presses.clear();
         self.consumed.clear();
         self.released.clear();
-        self.down.clear();
+        // the releases of a native web view's keys never come here, so its keys can be up for long
+        self.down.retain(|_, holder| !matches!(holder, Holder::Page(_)));
+        self.let_go(|holder| *holder != Holder::Keymap);
         self.held_repeat = None;
         if self.engine.as_ref().is_some_and(CustomCommandEngine::is_repeating) {
             self.reset();
+        }
+    }
+
+    /// The keys that are down and whose holder is `gone` belong to nothing until their next press.
+    fn let_go(&mut self, gone: impl Fn(&Holder) -> bool) {
+        for holder in self.down.values_mut().filter(|holder| gone(holder)) {
+            *holder = Holder::Released;
         }
     }
 

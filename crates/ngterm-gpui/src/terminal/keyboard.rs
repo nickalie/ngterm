@@ -485,9 +485,10 @@ impl TerminalView {
     }
 
     /// The view loses the keyboard, or goes with its window: each key goes up (Ghostty's `Surface.focusCallback`). The
-    /// real release then finds no key that is down.
+    /// real release then finds no key that is down, and the program gets no autorepeat of a key that went up.
     pub(crate) fn release_keys(&mut self) {
         self.end_presses(None);
+        crate::keymap_dispatch::terminal_left(self.shared.key());
     }
 
     /// What the owner view keeps up with each render: its focus subscriptions, the focus report, and GPUI's cursor
