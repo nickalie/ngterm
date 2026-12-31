@@ -1347,6 +1347,18 @@ impl Shell<'_> {
         let bar = self.view.read_with(self.cx, |view, _| view.titlebar().clone());
         bar.read_with(self.cx, |bar, _| bar.menu_open())
     }
+
+    /// The menus that the published accessibility tree shows, submenus too.
+    fn menus_drawn(&mut self) -> usize {
+        let tree = self
+            .cx
+            .a11y_tree_update()
+            .expect("the window sent its accessibility tree");
+        tree.nodes
+            .iter()
+            .filter(|(_, node)| node.role() == gpui_kit::Role::Menu)
+            .count()
+    }
 }
 
 #[gpui_kit::test]
@@ -1922,45 +1934,45 @@ fn a_press_of_assistive_technology_behind_a_popover_only_closes_it(cx: &mut Test
     }
 }
 
-/// A menu does not hear the press, and an open one keeps the keyboard from the terminal after the popover closes.
+/// A menu does not hear the press, and an open one keeps the keyboard from the terminal after the popover closes. A
+/// press can open a menu over another one, so more than one can be open.
 #[gpui_kit::test]
-fn a_popover_opened_by_assistive_technology_closes_an_open_menu(cx: &mut TestAppContext) {
+fn a_popover_opened_by_assistive_technology_closes_each_open_menu(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.cx.activate_a11y();
-    for (menu, row) in [
-        ("app menu", "app-menu-item-settings"),
-        ("submenu", "app-menu-item-settings"),
-        ("row menu", "row:var"),
+    for menus in [
+        &["app-menu-button"][..],
+        &["app-menu-button", "submenu"],
+        &["row menu"],
+        &["add-session"],
+        &["app-menu-button", "add-session"],
+        &["row menu", "app-menu-button"],
     ] {
-        if menu == "row menu" {
-            s.open_var_row_menu();
-        } else {
-            press_id(s.cx, "app-menu-button");
+        for menu in menus {
+            match *menu {
+                "submenu" => s.cx.simulate_keystrokes("down right"),
+                "row menu" => {
+                    s.open_var_row_menu();
+                }
+                button => press_id(s.cx, button),
+            }
             s.settle();
-            assert!(s.menu_open() && s.cx.debug_bounds(row).is_some(), "{menu} is open");
         }
-        if menu == "submenu" {
-            s.cx.simulate_keystrokes("down right");
-            s.settle();
-        }
+        assert_eq!(s.menus_drawn(), menus.len(), "{menus:?} are open");
         press_id(s.cx, "recent-sessions-button");
         s.settle();
-        let sidebar = s.view.read_with(s.cx, |view, _| view.sidebar().clone());
-        assert!(
-            !s.menu_open() && !sidebar.read_with(s.cx, |sidebar, _| sidebar.menu_open()),
-            "{menu} is closed"
-        );
+        assert_eq!(s.menus_drawn(), 0, "{menus:?} are closed");
         assert!(
             s.view.read_with(s.cx, |view, _| view.has_layer(Layer::Popover)),
-            "{menu}"
+            "{menus:?}"
         );
         s.cx.simulate_keystrokes("escape");
         s.settle();
         assert!(
             !s.view.read_with(s.cx, |view, _| view.has_layer(Layer::Popover)),
-            "{menu}"
+            "{menus:?}"
         );
-        assert!(s.terminal_focused(), "{menu}: the terminal has the keyboard back");
+        assert!(s.terminal_focused(), "{menus:?}: the terminal has the keyboard back");
     }
 }
 

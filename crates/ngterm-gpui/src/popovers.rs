@@ -170,9 +170,9 @@ impl Popovers {
         let reopened = self.open.is_some();
         self.open = Some(Open { kind, anchor });
         self.highlighted = None;
-        // a menu closes on a press of the pointer outside it, but hears no press of assistive technology
-        crate::chrome::button::close_menu(window, cx);
         window.focus(&self.focus, cx);
+        // a menu closes on a press of the pointer outside it, but hears no press of assistive technology
+        crate::chrome::button::close_menus(window, cx);
         if !reopened {
             let id = self.window;
             post(&self.poster, move |state: &mut AppState| {
