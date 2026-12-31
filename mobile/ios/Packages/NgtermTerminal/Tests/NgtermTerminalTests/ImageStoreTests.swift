@@ -12,6 +12,7 @@ import Testing
 internal struct ImageStoreTests {
     private static let side: UInt32 = 2
     private static let bytes = 16
+    private static let bytesOfPixel = 4
     // as large as one load takes
     private static let large: UInt32 = 2_048
 
@@ -33,6 +34,11 @@ internal struct ImageStoreTests {
 
     private static func pixels(_ color: UInt32 = ImageFixtures.red) -> ImagePixels? {
         ImagePixels(ImageFixtures.solid(Int(side), Int(side), color))
+    }
+
+    // the pixels of an image of `side`, which take the memory that they do in the app
+    private static func whole(_ side: UInt32) -> ImagePixels? {
+        ImagePixels(PaneImage(width: side, height: side, pixels: Data(count: Int(side * side) * bytesOfPixel)))
     }
 
     // loads what `store` wants, each image as `pixels`; the ids it asked for
@@ -133,6 +139,79 @@ internal struct ImageStoreTests {
         Self.load(store)
         #expect(store.wanted.isEmpty, "nothing more fits")
         #expect(store.bytes == 2 * Self.bytes)
+    }
+
+    @Test("an image counts as the pixels that the core hands out for its size")
+    internal func scaledDown() throws {
+        // the sizes that images.rs's `fitted` gives
+        let sizes: [(width: UInt32, height: UInt32, pixels: Int)] = [
+            (2, 3, 6),
+            (2_048, 2_048, 2_048 * 2_048),
+            (4_096, 1_024, 4_096 * 1_024),
+            (4_097, 1, 2_049),
+            (3_840, 2_160, 1_920 * 1_080),
+            (2_100, 2_100, 1_050 * 1_050),
+            (4_097, 4_096, 1_366 * 1_366),
+            (10_000, 10_000, 2_000 * 2_000),
+        ]
+        for size in sizes {
+            let screen = try Self.screen([FakeImage(id: 1, width: size.width, height: size.height)])
+            let fits = ImageStore(budget: size.pixels * Self.bytesOfPixel)
+            fits.show(screen)
+            #expect(fits.wanted.count == 1, "\(size)")
+            let small = ImageStore(budget: size.pixels * Self.bytesOfPixel - 1)
+            small.show(screen)
+            #expect(small.wanted.isEmpty, "\(size)")
+        }
+    }
+
+    @Test("the old pixels of an image go when the new ones have no room, and its rows draw again")
+    internal func noRoomForNewPixels() throws {
+        let store = Self.store(images: 2)
+        store.show(try Self.screen([Self.image(1), Self.image(2)]))
+        Self.load(store)
+        let next = try Self.screen([Self.image(1, generation: 2), Self.image(2), Self.image(3)])
+        store.show(next)
+        #expect(Self.held(store, next) == [1, 2])
+        let wanted = store.wanted
+        #expect(wanted.map(\.key.id) == [3], "the one that never loaded comes first")
+        let changed = store.take([Self.pixels()], of: wanted)
+        #expect(changed.map(\.id).sorted() == [1, 3])
+        #expect(Self.held(store, next) == [2, 3])
+        #expect(store.wanted.isEmpty)
+    }
+
+    @Test("an image off the screen makes room before the old pixels of one on it, which would blink")
+    internal func oldPixelsStayLonger() throws {
+        let pixels = try #require(Self.whole(Self.large))
+        let store = ImageStore(budget: 2 * pixels.bytes)
+        let images = (1...3).map { Self.image($0, side: Self.large) }
+        store.show(try Self.screen(Array(images[0...1])))
+        #expect(Self.load(store, pixels) == [1])
+        #expect(Self.load(store, pixels) == [2])
+        let next = try Self.screen([Self.image(1, generation: 2, side: Self.large), images[2]], others: [images[1]])
+        store.show(next)
+        #expect(Self.load(store, pixels) == [3])
+        #expect(Self.held(store, next) == [1, 3])
+        #expect(Self.load(store, pixels) == [1])
+        #expect(Self.held(store, next) == [1, 3])
+    }
+
+    @Test("a trim lets go of the pixels that the screen does not draw, which load again when they are back")
+    internal func trim() throws {
+        let store = Self.store()
+        store.show(try Self.screen([Self.image(1), Self.image(2)]))
+        Self.load(store)
+        let next = try Self.screen([Self.image(1, generation: 2)], others: [Self.image(2)])
+        store.show(next)
+        store.trim()
+        #expect(Self.held(store, next) == [1], "the old pixels stand for the new ones")
+        #expect(store.bytes == Self.bytes)
+        #expect(Self.load(store) == [1])
+        store.trim()
+        #expect(store.wanted.isEmpty)
+        store.show(try Self.screen([Self.image(1, generation: 2), Self.image(2)]))
+        #expect(store.wanted.map(\.key.id) == [2])
     }
 
     @Test("a flood of small images holds a bounded number of them")

@@ -9,29 +9,36 @@ import UIKit
 @MainActor
 @Suite("the images on a terminal")
 internal struct TerminalImagesTests {
-    // a terminal of 10 × 4 cells whose image fills its first four columns and rows, red in its first generation and
-    // blue after
+    // a terminal of 10 × 4 cells: image 1 fills the first four columns of the first row, image 2 those of the second,
+    // each red in its first generation and blue after; as the core does, a frame brings them only after a change
     @MainActor
     private struct Bench {
         let pane: FakePane
         let view: TerminalView
         let shown: Locked<[FakeImage]>
+        // the images that the terminal holds off the screen
+        let hidden = Locked<[FakeImage]>([])
         // the first seq of a terminal that took the place of the last one
         let replaced = Locked<UInt64?>(nil)
 
         init(_ images: [FakeImage] = [TerminalImagesTests.image()]) {
             let held = Locked(images)
             shown = held
-            pane = FakePane { [replaced] since in
+            let sent = Locked<[[FakeImage]]>([[], []])
+            pane = FakePane { [replaced, hidden] since in
                 let seq = replaced.value ?? since + 1
-                return RowBufferWriter(columns: 10, rows: 4, seq: seq, full: since == 0 || since > seq, cursor: nil)
-                    .text(0, "text")
-                    .images(
-                        cell: (10, 20),
-                        held: held.value,
-                        placements: held.value.map { FakePlacement($0, layer: 2, cell: (0, 0), size: (40, 80)) }
-                    )
-                    .bytes()
+                let full = since == 0 || since > seq
+                let frame = RowBufferWriter(columns: 10, rows: 4, seq: seq, full: full, cursor: nil).text(0, "text")
+                let now = [held.value, hidden.value]
+                let last = full ? [[], []] : sent.value
+                sent.value = now
+                guard now != last else {
+                    return frame.bytes()
+                }
+                let placements = held.value.map { image in
+                    FakePlacement(image, layer: 2, cell: (0, Int32(image.key.id) - 1), size: (40, 20))
+                }
+                return frame.images(cell: (10, 20), held: now.flatMap(\.self), placements: placements).bytes()
             }
             pane.images = { key in
                 ImageFixtures.solid(1, 1, key.generation == 1 ? ImageFixtures.red : ImageFixtures.blue)
@@ -48,8 +55,8 @@ internal struct TerminalImagesTests {
             await view.images.load?.value
         }
 
-        // the color of the terminal's top left, as `0xRRGGBBAA`
-        func corner() throws -> UInt32 {
+        // the color of the left end of row `row`, as `0xRRGGBBAA`
+        func corner(_ row: Int = 0) throws -> UInt32 {
             view.displayNow()
             let context = try #require(
                 CGContext(
@@ -62,8 +69,8 @@ internal struct TerminalImagesTests {
                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
                 )
             )
-            // the pixel two points in from the view's top left, y down
-            context.translateBy(x: -2, y: 3)
+            // the pixel two points in from the row's top left, y down
+            context.translateBy(x: -2, y: view.font.top(row) + 3)
             context.scaleBy(x: 1, y: -1)
             view.layer.render(in: context)
             let bytes = try #require(context.data).assumingMemoryBound(to: UInt8.self)
@@ -71,8 +78,8 @@ internal struct TerminalImagesTests {
         }
     }
 
-    private static func image(generation: UInt64 = 1) -> FakeImage {
-        FakeImage(id: 1, width: 1, height: 1, generation: generation)
+    private static func image(_ id: UInt32 = 1, generation: UInt64 = 1, side: UInt32 = 1) -> FakeImage {
+        FakeImage(id: id, width: side, height: side, generation: generation)
     }
 
     @Test("an image shows after its pixels load, once for each key, and goes with its key")
@@ -122,25 +129,75 @@ internal struct TerminalImagesTests {
         #expect(bench.pane.imagesAsked.count == 1)
     }
 
-    @Test("a memory warning and an app that leaves the screen let go of the pixels, and the next frame loads them")
-    internal func memory() async throws {
-        for name in [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification] {
-            let bench = Bench()
-            // its own center: the others' images stay
-            let center = NotificationCenter()
-            bench.view.images = TerminalImages(view: bench.view, center: center)
-            await bench.read()
-            #expect(bench.view.images.bytes > 0)
-            #expect(!bench.view.framePending)
-            #expect(try bench.corner() == ImageFixtures.red)
-            center.post(name: name, object: nil)
-            #expect(bench.view.images.bytes == 0)
-            #expect(bench.view.framePending, "the next frame loads them")
-            #expect(try bench.corner() == ImageFixtures.red, "the rows keep what they drew")
-            await bench.read()
-            #expect(try bench.corner() == ImageFixtures.red)
-            #expect(bench.pane.imagesAsked.count == 2)
-        }
+    @Test("images past what one load takes follow with the next frame, which lists no image")
+    internal func secondLoad() async throws {
+        let bench = Bench([Self.image(1, side: 2_048), Self.image(2, side: 2_048)])
+        await bench.read()
+        #expect(try bench.corner(0) == ImageFixtures.red)
+        #expect(try bench.corner(1) != ImageFixtures.red)
+        #expect(bench.view.framePending, "it asks for the next frame itself")
+        await bench.read()
+        #expect(try bench.corner(1) == ImageFixtures.red)
+        #expect(bench.pane.imagesAsked.map(\.id) == [1, 2])
+        #expect(!bench.view.framePending)
+    }
+
+    @Test("the old picture of an image goes from its row when the new one has no room")
+    internal func noRoomForNewPixels() async throws {
+        let bench = Bench([Self.image(1), Self.image(2)])
+        bench.view.images = TerminalImages(view: bench.view, center: NotificationCenter(), budget: 8)
+        await bench.read()
+        bench.shown.value = [Self.image(1, generation: 2), Self.image(2), Self.image(3)]
+        bench.view.dirty()
+        bench.view.drawFrame()
+        #expect(try bench.corner(0) == ImageFixtures.red, "the old pixels stand for the new ones")
+        await bench.view.images.load?.value
+        #expect(try bench.corner(0) != ImageFixtures.red)
+        #expect(try bench.corner(1) == ImageFixtures.red)
+        #expect(try bench.corner(2) == ImageFixtures.red)
+    }
+
+    @Test("an app that leaves the screen lets go of the pixels, and the next frame loads them")
+    internal func background() async throws {
+        let bench = Bench()
+        // its own center: the others' images stay
+        let center = NotificationCenter()
+        bench.view.images = TerminalImages(view: bench.view, center: center, budget: ImageStore.budgetBytes)
+        await bench.read()
+        #expect(bench.view.images.bytes > 0)
+        #expect(!bench.view.framePending)
+        #expect(try bench.corner() == ImageFixtures.red)
+        center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(bench.view.images.bytes == 0)
+        #expect(bench.view.framePending, "the next frame loads them")
+        #expect(try bench.corner() == ImageFixtures.red, "the rows keep what they drew")
+        await bench.read()
+        #expect(bench.view.images.bytes > 0)
+        #expect(try bench.corner() == ImageFixtures.red)
+        #expect(bench.pane.imagesAsked.count == 2)
+    }
+
+    @Test("a memory warning lets go of the images off the screen only: the others would load again at once")
+    internal func memoryWarning() async throws {
+        let bench = Bench([Self.image(1), Self.image(2)])
+        let center = NotificationCenter()
+        bench.view.images = TerminalImages(view: bench.view, center: center, budget: ImageStore.budgetBytes)
+        await bench.read()
+        bench.shown.value = [Self.image(1)]
+        bench.hidden.value = [Self.image(2)]
+        await bench.read()
+        #expect(bench.view.images.bytes == 8, "the terminal still holds both")
+        center.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #expect(bench.view.images.bytes == 4)
+        #expect(!bench.view.framePending, "nothing to load")
+        bench.view.redrawAll()
+        #expect(try bench.corner() == ImageFixtures.red)
+
+        bench.shown.value = [Self.image(1), Self.image(2)]
+        bench.hidden.value = []
+        await bench.read()
+        #expect(try bench.corner(1) == ImageFixtures.red)
+        #expect(bench.pane.imagesAsked.map(\.id) == [1, 2, 2])
     }
 
     @Test("a fresh terminal's image is asked for, also under a key that the last terminal had")
@@ -203,7 +260,7 @@ internal struct TerminalImagesTests {
         await bench.read()
         #expect(bench.view.accessibilityValue == "1 image on the screen\ntext")
         #expect(bench.view.accessibilityPageContent() == "text", "a line stays a row")
-        bench.shown.value = [Self.image(), FakeImage(id: 2, width: 1, height: 1)]
+        bench.shown.value = [Self.image(1), Self.image(2)]
         await bench.read()
         #expect(bench.view.accessibilityValue == "2 images on the screen\ntext")
     }

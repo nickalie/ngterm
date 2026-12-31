@@ -5,12 +5,13 @@ import UIKit
 ///
 /// Their pixels load off the main thread, one time for each, after the text of their frame. No frame is read until
 /// they are here: the core has the pixels of the frame read last only. They go when the pane has a fresh terminal, when
-/// the view leaves its window, when the app leaves the screen, and when iOS asks for memory.
+/// the view leaves its window and when the app leaves the screen. When iOS asks for memory, those that the screen does
+/// not draw go: the others would load again at once.
 @preconcurrency
 @MainActor
 internal final class TerminalImages {
     private weak var view: TerminalView?
-    private let store = ImageStore(budget: ImageStore.budgetBytes)
+    private let store: ImageStore
     private let center: NotificationCenter
     private var observers: [any NSObjectProtocol] = []
 
@@ -22,18 +23,13 @@ internal final class TerminalImages {
         store.bytes
     }
 
-    /// The images of the screen of `view`, with the app's notifications from `center`.
-    internal init(view: TerminalView, center: NotificationCenter) {
+    /// The images of the screen of `view`, at most `budget` bytes of them, with the app's notifications from `center`.
+    internal init(view: TerminalView, center: NotificationCenter, budget: Int) {
         self.view = view
         self.center = center
-        for name in [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification] {
-            let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.release()
-                }
-            }
-            observers.append(observer)
-        }
+        store = ImageStore(budget: budget)
+        observe(UIApplication.didReceiveMemoryWarningNotification) { $0.store.trim() }
+        observe(UIApplication.didEnterBackgroundNotification) { $0.release() }
     }
 
     // asks `pane` for the pixels of `images`, which it converts and scales as it is asked
@@ -42,6 +38,17 @@ internal final class TerminalImages {
         images.map { image in
             pane.image(id: image.key.id, generation: image.key.generation).flatMap(ImagePixels.init)
         }
+    }
+
+    private func observe(_ name: Notification.Name, _ act: @escaping @MainActor (TerminalImages) -> Void) {
+        let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if let self {
+                    act(self)
+                }
+            }
+        }
+        observers.append(observer)
     }
 
     /// The pixels to draw for `image`; `nil` while there are none.
@@ -84,9 +91,9 @@ internal final class TerminalImages {
 
     private func take(_ pixels: [ImagePixels?], of loaded: [TerminalImage]) {
         load = nil
-        let fresh = store.take(pixels, of: loaded)
+        let changed = store.take(pixels, of: loaded)
         if let view {
-            view.redraw(rows: view.screen.imageRows.showing(fresh))
+            view.redraw(rows: view.screen.imageRows.showing(changed))
         }
         goOn()
     }
