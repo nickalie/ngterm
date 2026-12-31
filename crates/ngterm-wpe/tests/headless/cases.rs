@@ -5,8 +5,8 @@ use std::time::Duration;
 use ngterm_core::html::bridge::{FILES_HANDLER_NAME, WORLD, files_relay_script, files_wait_script};
 use ngterm_wpe::{
     Backend, Button, Event, FrameContent, Geometry, Host, HostConfig, InjectionTime, Input, Key, Load, LoadErrorKind,
-    LoadEvent, MessageHandler, Modifiers, NavigationType, Pointer, PointerKind, PolicyKind, SchemeError,
-    SchemeResponse, Scroll, SessionSpec, Settings, StartError, TEXT_SCHEME, UserScript, ViewSpec, fourcc,
+    LoadEvent, MessageHandler, Modifiers, NavigationType, Pointer, PointerKind, PolicyKind, SchemeError, SchemeRequest,
+    SchemeResponse, Scroll, SessionSpec, Settings, StartError, TEXT_SCHEME, UserScript, ViewId, ViewSpec, fourcc,
 };
 
 use crate::support::{Harness, Outcome, SCHEME, Server, ensure, page};
@@ -139,7 +139,11 @@ pub const CASES: &[(&str, Case)] = &[
     ("frames_arrive_in_the_configured_mode_and_follow_the_geometry", frames),
     ("a_running_page_falls_back_to_shm_and_goes_on_drawing", fallback),
     ("scheme_pages_are_served_by_the_consumer", schemes),
-    ("a_replaced_load_ends_before_the_new_one_starts", replaced_load),
+    ("a_page_finishes_when_its_last_load_ends", last_load),
+    (
+        "a_page_finishes_when_a_move_to_an_anchor_overtakes_its_end",
+        anchor_during_load,
+    ),
     (
         "a_scheme_site_loads_its_stylesheet_image_modules_fetch_and_history",
         scheme_site,
@@ -423,40 +427,84 @@ fn schemes(h: &Harness, context: &Context) -> Outcome {
     Ok(())
 }
 
-/// The app tells the end of a replaced load from the end of its new load by this order (`LoadTracker`).
-fn replaced_load(h: &Harness, _: &Context) -> Outcome {
+/// What `view`'s loads report until the page scheme is asked for `uri`; a read of anything else stays open.
+fn loads_until_read(h: &Harness, view: ViewId, uri: &str) -> Result<(SchemeRequest, Vec<String>), String> {
+    let mut reports = Vec::new();
+    loop {
+        let request = h.wait_for(&format!("the read of {uri}"), |event| match event {
+            Event::SchemeRequest(request) => Some(request.clone()),
+            Event::Load { view: id, event } if *id == view => {
+                reports.push(format!("{event:?}"));
+                None
+            }
+            Event::LoadFailed { view: id, error, .. } if *id == view => {
+                reports.push(format!("{:?}", error.kind));
+                None
+            }
+            _ => None,
+        })?;
+        if request.uri == uri {
+            return Ok((request, reports));
+        }
+    }
+}
+
+fn last_load(h: &Harness, _: &Context) -> Outcome {
     let view = h.view(h.ephemeral(), Settings::overlay(true));
     let uri = format!("{SCHEME}://page/slow.html");
-    h.host.load(view, Load::Uri(uri.clone()));
-    let replaced = h.scheme_request(|request| request.uri == uri)?;
-    h.host.load(view, Load::Uri(uri.clone()));
-    let mut order = Vec::new();
-    let request = h.wait_for("the new load's read", |event| match event {
-        Event::SchemeRequest(request) if request.uri == uri => Some(request.clone()),
-        Event::Load { view: id, event } if *id == view => {
-            order.push(format!("{event:?}"));
-            None
-        }
-        Event::LoadFailed { view: id, error, .. } if *id == view => {
-            order.push(format!("{:?}", error.kind));
-            None
-        }
-        _ => None,
-    })?;
-    ensure(order == ["Cancelled", "Finished", "Started"], || {
-        format!("a replaced load ends as {order:?}")
-    })?;
-    for token in [replaced.token, request.token] {
+    let answer = |request: &SchemeRequest, page: &str| {
         h.host.finish_scheme_request(
-            token,
+            request.token,
             SchemeResponse::Bytes {
-                data: b"<title>the new load</title>".to_vec(),
+                data: page.as_bytes().to_vec(),
                 mime: "text/html".to_owned(),
             },
         );
-    }
+    };
+    h.host.load(view, Load::Uri(uri.clone()));
+    loads_until_read(h, view, &uri)?;
+    h.host.load(view, Load::Uri(uri.clone()));
+    let (request, reports) = loads_until_read(h, view, &uri)?;
+    ensure(reports == ["Cancelled", "Started"], || {
+        format!("a load that the app replaces reports {reports:?}")
+    })?;
+    answer(&request, "<img src='slow.png'><script>location.reload()</script>");
+    let (request, reports) = loads_until_read(h, view, &uri)?;
+    ensure(reports == ["Committed", "Cancelled", "Started"], || {
+        format!("a load that the page replaces reports {reports:?}")
+    })?;
+    answer(&request, "<title>the last load</title>");
     h.finished(view)?;
-    h.title(view, "the new load")?;
+    h.title(view, "the last load")?;
+    h.host.close_view(view);
+    Ok(())
+}
+
+/// A move to an anchor has no end of its own, so the load that ends while the move is on its way still finishes. The
+/// page stays in its `load` handler until the move is behind that end.
+fn anchor_during_load(h: &Harness, _: &Context) -> Outcome {
+    let handler = MessageHandler {
+        name: "ngterm".to_owned(),
+        world: None,
+    };
+    let view = h.bridged_view(h.ephemeral(), Settings::overlay(true), handler, Vec::new());
+    let uri = format!("{SCHEME}://page/anchor.html");
+    h.host.load(view, Load::Uri(uri.clone()));
+    let request = h.scheme_request(|request| request.uri == uri)?;
+    h.host.finish_scheme_request(
+        request.token,
+        SchemeResponse::Bytes {
+            data: b"<p id='part'>part</p><script>onload = () => { \
+                    window.webkit.messageHandlers.ngterm.postMessage('shown'); \
+                    const end = performance.now() + 500; while (performance.now() < end); }</script>"
+                .to_vec(),
+            mime: "text/html".to_owned(),
+        },
+    );
+    let shown = h.script_message(view)?;
+    h.host.load(view, Load::Uri(format!("{uri}#part")));
+    h.host.reply_script_message(shown.token, Ok("null".to_owned()));
+    h.finished(view)?;
     h.host.close_view(view);
     Ok(())
 }
