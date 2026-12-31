@@ -21,10 +21,7 @@ fn decode(png: &[u8], output: &mut PngOutput) -> bool {
     if !png.starts_with(b"\x89PNG") {
         return false;
     }
-    output
-        .image(1, 1)
-        .map(|pixels| pixels.copy_from_slice(&[255, 0, 0, 255]))
-        .is_some()
+    output.start(1, 1) && output.push(&[255, 0, 0, 255])
 }
 
 fn log(level: LogLevel, _scope: &str, _message: &str) {

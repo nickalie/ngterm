@@ -7,24 +7,23 @@ static LOGS: Mutex<Vec<(LogLevel, String, String)>> = Mutex::new(Vec::new());
 
 fn decoder(bytes: &[u8], output: &mut PngOutput) -> bool {
     match bytes {
-        b"empty" => output.image(0, 1).is_some(),
-        b"no pixels" => true,
+        b"empty" => output.start(0, 1),
+        b"no image" => !output.push(&[9; 4]),
+        b"no pixels" => output.start(1, 1),
+        b"cut short" => output.start(2, 1) && output.push(&[9; 4]),
         b"given up" => {
-            output.image(2, 2).unwrap().fill(9);
+            assert!(output.start(2, 2) && output.push(&[9; 16]));
             false
         }
         b"valid" => {
-            output.image(2, 2).unwrap().fill(9);
-            // a second image takes the place of the first, zeroed again
-            let pixels = output.image(1, 1).unwrap();
-            assert_eq!(pixels, [0; 4]);
-            pixels.copy_from_slice(&[1, 2, 3, 255]);
-            true
+            assert!(output.start(2, 2) && output.push(&[9; 12]));
+            // a second image takes the place of the first
+            assert!(output.start(2, 1));
+            assert!(output.push(&[1, 2, 3, 255]) && !output.push(&[9; 5]));
+            output.push(&[4, 5, 6, 255])
         }
         // (2^31 - 2^16 + 1) * (2^31 + 2^16 + 1) * 4 = 2^64 + 4: the size overflows u64 and, wrapped, is 4 bytes.
-        b"huge" => output
-            .image((1 << 31) - (1 << 16) + 1, (1 << 31) + (1 << 16) + 1)
-            .is_some(),
+        b"huge" => output.start((1 << 31) - (1 << 16) + 1, (1 << 31) + (1 << 16) + 1),
         _ => false,
     }
 }
@@ -103,7 +102,15 @@ fn decode(bytes: &[u8]) -> (bool, ffi::GhosttySysImage) {
 }
 
 fn check_images() {
-    for bytes in [b"missing".as_slice(), b"empty", b"no pixels", b"given up", b"huge"] {
+    for bytes in [
+        b"missing".as_slice(),
+        b"empty",
+        b"no image",
+        b"no pixels",
+        b"cut short",
+        b"given up",
+        b"huge",
+    ] {
         let (ok, image) = decode(bytes);
         assert!(!ok);
         assert!(image.data.is_null());
@@ -111,10 +118,10 @@ fn check_images() {
     }
     let (ok, image) = decode(b"valid");
     assert!(ok);
-    assert_eq!((image.width, image.height, image.data_len), (1, 1, 4));
+    assert_eq!((image.width, image.height, image.data_len), (2, 1, 8));
     // SAFETY: the successful decoder returned `data_len` bytes allocated by the default allocator.
     let rgba = unsafe { std::slice::from_raw_parts(image.data, image.data_len) };
-    assert_eq!(rgba, [1, 2, 3, 255]);
+    assert_eq!(rgba, [1, 2, 3, 255, 4, 5, 6, 255]);
     // SAFETY: this image is owned here and was allocated by the default allocator with `data_len` bytes.
     unsafe { ffi::ghostty_free(std::ptr::null(), image.data, image.data_len) };
 }
