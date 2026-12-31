@@ -32,7 +32,8 @@ impl Outlet {
 }
 
 /// The failure of a read of mail that prints to standard output. If that output is closed, the process ends here as
-/// each command does that writes to it: by SIGPIPE on Unix, by the panic of `println!` on Windows.
+/// each command does that writes to it. On Unix, SIGPIPE ends it if the write gives EPIPE, as for a pipe with no reader.
+/// After each other error (EIO of a terminal that hung up), and on Windows, the panic of `println!` ends it.
 pub fn failure(error: ClientError) -> Failure {
     if Outlet::Stdout.is_closed() {
         println!();

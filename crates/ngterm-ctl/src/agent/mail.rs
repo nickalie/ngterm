@@ -318,7 +318,8 @@ trait Waiting {
     fn current(&mut self) -> bool;
 }
 
-/// Waits until a read takes mail, returning it; `None` once the waiter is superseded or its agent, pane or app gone.
+/// Waits until a read takes mail, returning it; `None` once the waiter is superseded, its agent, pane or app is gone, or
+/// the other end of its output is closed.
 fn wait_for_mail(waiting: &mut dyn Waiting) -> Option<Vec<BusMessage>> {
     poll_mail(waiting, FIRST_READ_DELAY, taken)
 }
