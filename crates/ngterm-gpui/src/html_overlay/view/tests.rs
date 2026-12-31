@@ -660,6 +660,134 @@ fn a_click_on_the_menu_of_a_page_that_hid_pastes_nothing(cx: &mut TestAppContext
     assert_eq!(harness.web.take(), [Call::Visible(false)]);
 }
 
+/// The rows of the popup in the tree the window last sent to assistive technology.
+fn published_popup(cx: &mut VisualTestContext) -> Vec<gpui_kit::accesskit::Node> {
+    use gpui_kit::accesskit::Role;
+
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let tree = cx.a11y_tree_update().expect("the page's accessibility tree");
+    let (_, popup) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| matches!(node.role(), Role::ListBox | Role::Menu))
+        .expect("the popup is published");
+    let node = |id| {
+        tree.nodes
+            .iter()
+            .find(|(known, _)| known == id)
+            .map(|(_, node)| node.clone())
+    };
+    popup.children().iter().filter_map(node).collect()
+}
+
+/// A `<select>`'s rows tell assistive technology their choice and their state, and its press picks one, out of view too.
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_picks_a_popup_row(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::{Action, Role};
+
+    let (harness, cx) = harness(cx);
+    let view = harness.view(cx);
+    cx.activate_a11y();
+    let item = |label: &str, kind, enabled| OptionItem {
+        label: label.to_owned(),
+        tooltip: None,
+        kind,
+        enabled,
+        selected: label == "one",
+    };
+    let mut items = vec![
+        item("one", OptionKind::Option, true),
+        item("group", OptionKind::GroupLabel, true),
+        item("two", OptionKind::GroupChild, false),
+    ];
+    items.extend((0..40).map(|_| item("more", OptionKind::Option, true)));
+    items.push(item("last", OptionKind::Option, true));
+    let last = u32::try_from(items.len() - 1).unwrap();
+    harness.focus_page(cx);
+    Harness::dispatch(
+        &Event::OptionMenu(OptionMenu {
+            token: MenuToken::from_raw(7),
+            view,
+            area: Area {
+                x: 10,
+                y: 10,
+                width: 120,
+                height: 24,
+            },
+            items,
+        }),
+        cx,
+    );
+    let rows = published_popup(cx);
+    let told: Vec<_> = rows[..4]
+        .iter()
+        .map(|row| {
+            (
+                row.role(),
+                row.label().unwrap_or_default(),
+                row.is_selected(),
+                row.is_disabled(),
+                row.supports_action(Action::Click),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (Role::ListBoxOption, "one", Some(true), false, true),
+            (Role::Label, "group", None, false, false),
+            (Role::ListBoxOption, "two", Some(false), true, false),
+            (Role::ListBoxOption, "more", Some(false), false, true),
+        ]
+    );
+    harness.web.take();
+    crate::chrome::button::tests::press_node(cx, "two", |node| node.label() == Some("two"));
+    assert_eq!(harness.web.take(), [], "a disabled row takes no press");
+    crate::chrome::button::tests::press_node(cx, "last", |node| node.label() == Some("last"));
+    assert_eq!(harness.web.take(), [Call::Choose(MenuToken::from_raw(7), Some(last))]);
+}
+
+#[gpui_kit::test]
+fn a_press_of_assistive_technology_runs_a_context_menu_row(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::{Action, Role};
+
+    let (harness, cx) = harness(cx);
+    let view = harness.view(cx);
+    cx.activate_a11y();
+    harness.focus_page(cx);
+    Harness::dispatch(
+        &Event::ContextMenu(ContextMenu {
+            view,
+            x: 20,
+            y: 20,
+            link: None,
+            image: None,
+            media: None,
+            editable: true,
+            selection: false,
+        }),
+        cx,
+    );
+    let rows = published_popup(cx);
+    let told: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            assert_eq!(row.role(), Role::MenuItem);
+            let press = row.supports_action(Action::Click);
+            assert_eq!(press, !row.is_disabled());
+            (row.label().unwrap_or_default(), press)
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [("Cut", false), ("Copy", false), ("Paste", true), ("Select All", true)]
+    );
+    harness.web.take();
+    crate::chrome::button::tests::press_node(cx, "Select All", |node| node.label() == Some("Select All"));
+    assert_eq!(harness.web.take(), [Call::Editing(EditingCommand::SelectAll)]);
+}
+
 #[gpui_kit::test]
 fn a_released_page_closes_its_engine_page(cx: &mut TestAppContext) {
     let (harness, cx) = harness(cx);

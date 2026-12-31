@@ -7,7 +7,7 @@
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
+    AnyElement, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, anchored, deferred, div, point, px,
 };
 use ngterm_wpe_client::{ContextMenu, EditingCommand, MenuToken, OptionKind, OptionMenu};
@@ -35,6 +35,8 @@ pub struct Row {
     pub indented: bool,
     /// An `<optgroup>`'s heading, never picked.
     pub heading: bool,
+    /// Whether a `<select>`'s row is its current choice; `None` in a context menu.
+    pub chosen: Option<bool>,
     pub action: Action,
 }
 
@@ -67,6 +69,7 @@ impl Menu {
                 enabled: item.enabled && item.kind != OptionKind::GroupLabel,
                 indented: item.kind == OptionKind::GroupChild,
                 heading: item.kind == OptionKind::GroupLabel,
+                chosen: Some(item.selected),
                 action: Action::Reload,
             })
             .collect();
@@ -146,6 +149,7 @@ fn context_items(menu: &ContextMenu, can_go_back: bool, can_go_forward: bool) ->
         enabled,
         indented: false,
         heading: false,
+        chosen: None,
         action,
     };
     let mut items = Vec::new();
@@ -192,6 +196,10 @@ pub fn element(menu: &Menu, bounds: Bounds<Pixels>, colors: &PanelColors, cx: &m
         .collect();
     let panel = div()
         .id("html-popup")
+        .role(match menu {
+            Menu::Options { .. } => Role::ListBox,
+            Menu::Context { .. } => Role::Menu,
+        })
         .debug_selector(|| "html-popup".to_owned())
         .occlude()
         .min_w(px(width.max(120.)))
@@ -228,8 +236,22 @@ fn row_element(
     cx: &mut Context<PageView>,
 ) -> AnyElement {
     let enabled = row.enabled;
-    div()
-        .id(SharedString::from(format!("html-popup-row-{index}")))
+    let label = SharedString::from(row.label.clone());
+    let base = div().id(SharedString::from(format!("html-popup-row-{index}")));
+    let named = if row.heading {
+        // a label's text is its value (AccessKit's label from value)
+        base.role(Role::Label).aria_value(label.clone())
+    } else {
+        base.role(if row.chosen.is_some() {
+            Role::ListBoxOption
+        } else {
+            Role::MenuItem
+        })
+        .aria_disabled(!enabled)
+        .when_some(row.chosen, gpui_kit::StatefulInteractiveElement::aria_selected)
+    };
+    named
+        .aria_label(label.clone())
         .debug_selector(move || format!("html-popup-row-{index}"))
         .px(px(if row.indented { 22. } else { 10. }))
         .py(px(3.))
@@ -241,7 +263,7 @@ fn row_element(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |view, _, _, cx| view.pick(index, cx)))
         })
-        .child(SharedString::from(row.label.clone()))
+        .child(label)
         .into_any_element()
 }
 
