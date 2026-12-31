@@ -22,17 +22,20 @@
 //!
 //! # The rest of a sequence that was given up
 //!
-//! A pause can cut an answer and be longer than the wait for its end. The start is then typed if it is a key too (`ESC`,
-//! `ESC [`), or dropped. While that answer is owed ([`InputParser::set_owed`]), the parser remembers the start. If the
-//! next bytes complete exactly that answer, they are the answer and none of them is typed. They are held for that until
-//! the first byte that does not fit, but only for a short time in all ([`Held::Rest`]), in which no person types all of
-//! them after `ESC` or `ESC [`. In each other case they are typed, and the start is forgotten. One key can be the exact
-//! end of a start that was dropped (`c` after `ESC [ ? 62 ; 22`): if the real end was lost, that key is taken for it.
+//! A pause can cut an answer and be longer than the wait for its end. The start is then typed if it can be a key too
+//! (`ESC`, `ESC [`, `ESC ]`, `ESC _`), or dropped. While that answer is owed ([`InputParser::set_owed`]), the parser
+//! remembers the start. If the next bytes complete exactly that answer, they are the answer and none of them is typed.
+//! They are held for that until the first byte that does not fit, but only for a short time in all ([`Held::Rest`]), in
+//! which no person types all of them after such a start. In each other case they are typed, and the start is forgotten.
+//! One key can be the exact end of a start that was dropped (`c` after `ESC [ ? 62 ; 22`): if the real end was lost,
+//! that key is taken for it.
 //!
-//! The program has a typed start already. Vim takes it as Escape, but bash, zsh and Python wait for the rest of a key
-//! and take the next key of the user for it. So a NUL follows (`PENDING_KEY_END`): it ends the key and types nothing in
-//! them. Fish does not wait, and the NUL types a space there if the command line is not empty. A program on Windows gets
-//! no NUL, because `PSReadLine` completes on it: Git Bash or WSL there can take the next key for the rest.
+//! The program has a typed start already. After `ESC` or the start of a CSI, vim takes the ESC as Escape, but bash, zsh
+//! and Python wait for the rest of a key and take the next key of the user for it. So a NUL follows
+//! (`PENDING_KEY_END`): it ends the key and types nothing in them. `ESC ]` and `ESC _` are whole keys: no NUL follows,
+//! because Python would put it into the line of the user. Fish does not wait, and the NUL types a space there if the
+//! command line is not empty. A program on Windows gets no NUL, because `PSReadLine` completes on it: Git Bash or WSL
+//! there can take the next key for the rest.
 //!
 //! # Controls
 //!
@@ -99,7 +102,7 @@ pub(crate) const STRING_LIMIT: usize = 64 * 1024 * 1024;
 /// The header an OSC 52 answer is framed from (module docs).
 const CLIPBOARD_HEADER: &[u8] = b"\x1b]52";
 
-/// What the program gets after a start that was typed and whose rest was an answer's (module docs).
+/// What the program gets after a start that left a key open and whose rest was an answer's (module docs).
 const PENDING_KEY_END: &[u8] = if cfg!(windows) { b"" } else { b"\0" };
 
 /// How the cell size's answer starts.
@@ -189,8 +192,8 @@ impl Owed {
 #[derive(Debug)]
 struct GivenUp {
     start: Vec<u8>,
-    /// The program got it as typed.
-    typed: bool,
+    /// The program got it as typed, and waits for the rest of a key.
+    key_open: bool,
 }
 
 /// What a cut sequence held may be, which says how long it waits for its end ([`InputParser::held`]).
@@ -430,7 +433,7 @@ impl InputParser {
         match self.sequence(&whole) {
             Parsed::Complete(length, Kind::Answer(answer)) => {
                 tokens.push(Token::Answer(answer));
-                if given_up.typed {
+                if given_up.key_open {
                     push_input(tokens, PENDING_KEY_END);
                 }
                 length - given_up.start.len()
@@ -540,8 +543,9 @@ impl InputParser {
         if typed {
             push_input(&mut tokens, &start);
         }
+        let key_open = typed && matches!(start.as_slice(), [ESC] | [ESC, b'[', ..]);
         // a rest that was given up is typed text: what follows it is too
-        self.given_up = (held != Held::Rest && self.owed.starts(&start)).then_some(GivenUp { start, typed });
+        self.given_up = (held != Held::Rest && self.owed.starts(&start)).then_some(GivenUp { start, key_open });
         tokens
     }
 

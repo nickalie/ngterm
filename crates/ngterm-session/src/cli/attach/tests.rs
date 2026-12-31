@@ -551,7 +551,7 @@ fn escaped() -> Sim {
     sim
 }
 
-/// What a program gets after the start of an answer that was typed: a shell on Unix waits for the rest of a key.
+/// What a program gets after a typed `ESC` or start of a CSI: a shell on Unix waits for the rest of a key.
 const FREED: &[u8] = if cfg!(windows) { b"" } else { b"\0" };
 
 /// Pauses that give up what can be a key, and what can be a cut answer.
@@ -582,7 +582,11 @@ fn the_rest_of_an_owed_answer_is_never_typed_after_its_start_was_given_up() {
                 sim.read(part);
                 sim.idle(Duration::from_millis(20));
             }
-            let freed = if start.is_empty() { b"".as_slice() } else { FREED };
+            // `ESC ]` and `ESC _` are whole keys
+            let freed = match start.as_slice() {
+                [] | [_, b']' | b'_'] => b"",
+                _ => FREED,
+            };
             assert_eq!(sim.typed, freed, "{what}");
             sim.read(b"ls\r");
             assert_eq!(&sim.typed[freed.len()..], b"ls\r", "{what}");
