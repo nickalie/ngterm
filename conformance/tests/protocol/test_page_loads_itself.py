@@ -59,6 +59,7 @@ if (SEEN) document.title = "loaded itself once"; else { MARK; }
 GUARDS = {
     "fragment": ("location.hash === '#seen'", "location.hash = 'seen'; location.reload()"),
     "query": ("location.search === '?seen'", "location.search = '?seen'"),
+    "state": ("history.state?.seen", "history.replaceState({ seen: true }, ''); location.reload()"),
     "type": ("typed()", "location.reload()"),
 }
 
