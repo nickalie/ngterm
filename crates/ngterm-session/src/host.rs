@@ -292,6 +292,10 @@ impl SessionHost for ServerHost {
         }
     }
 
+    fn disown(&self, names: &[String]) {
+        creating::kill(self.client.endpoint().directory(), names);
+    }
+
     fn screen(&self, name: &str, all: bool) -> Result<LiveScreen, HostError> {
         match self.call_standing_in(name, |name| ApiRequest::Screen { name, all }) {
             Ok(Some(ApiResponse::Screen(screen))) => Ok(screen.into()),

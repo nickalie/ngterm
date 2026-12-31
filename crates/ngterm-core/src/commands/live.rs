@@ -304,7 +304,7 @@ impl Core {
             .map(daemon_name)
             .collect();
         self.live.leaders.borrow_mut().note_lifecycle_change();
-        self.end_daemons(&names);
+        self.end_daemons(names);
     }
 
     /// Pane `pane`'s shell respawned under the same identity (a parent's, `crate::model::companions`): the exited

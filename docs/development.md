@@ -1759,6 +1759,16 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   requests get their answers in that time. A close from the UI, and the end of an undo time, wait for nothing. While
   the kill runs, no listing shows the pane. A quit waits for it and for each answer that waits, and a pane that starts
   again under the same name waits for the kill.
+- A session server that does not answer (a stopped process, a host that hangs) loses no end that the app decided. The
+  kill thread lists the sessions first. If that listing gets no answer in 3 s, no kill goes out, the command answers as
+  usual, and the app records the end as owed. The thread keeps one listing open, which the server answers when it goes
+  on. Then the main loop makes the kill, unless the session is in use again: a pane has it, for example after an undo or
+  a reopen, it is newer than the close, or a client is still attached after one second. A pane that opens again in the
+  stall takes its end back. A kill that the server answers with a failure gets one more try. The kills of the launch
+  reap and of the scratches of a previous run follow the same rule. The record is only in memory: a quit does not wait
+  for the server, and the next launch treats the session as each other orphan. It ends the session, or keeps it if a
+  Recent Closed entry can open it again. `live prune` and `live kill` with no answer decide nothing and report an error.
+  Upstream logs a kill that got no answer and leaves the session to the reap of the next launch.
 - The app's live panes attach in process through the server's client library: the session's snapshot, then its raw
   output, into the pane's own libghostty-vt terminal. `ngterm-session attach` is the attach contract's terminal
   client (the `NGTERM_LIVE_*` variables), which the remote path and a terminal outside the app run;

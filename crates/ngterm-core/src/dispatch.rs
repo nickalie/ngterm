@@ -733,6 +733,7 @@ impl Core {
             )
         };
         self.finalize_panes(finalized);
+        self.carry_out_owed_ends();
         self.end_released_waits();
         self.sync_agent_records();
         let rows = crate::remote::row_changes(&events);

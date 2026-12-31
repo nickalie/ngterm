@@ -383,6 +383,10 @@ pub trait SessionHost: Send + Sync {
     /// is diagnostic only: a batch failing part-way has already reached some daemons.
     fn kill_batch(&self, names: &[String]) -> bool;
 
+    /// Gives the daemons of `names` up with no call to them: an attach of this process that has yet to create one ends
+    /// it. For panes that are gone while the host does not answer.
+    fn disown(&self, _names: &[String]) {}
+
     /// The foreground job of the terminal the shell `shell` leads, for a caller that waits for it to end; empty when
     /// the shell holds its own foreground. `None` when the process table cannot be read: a caller waiting for the job
     /// must not take that for "no job".
