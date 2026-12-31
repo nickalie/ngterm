@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ngterm_host::KillOutcome;
 use ngterm_proto::command::{LiveCmd, RecentCmd, SessionCmd};
@@ -12,8 +12,10 @@ use ngterm_proto::{Args, Command, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::catalog_origin::{land, posting};
 use super::live::{Live, block_kills, live, live_with_unreadable_table};
 use super::{args, logged, wire};
+use crate::Core;
 use crate::live::{daemon_name, scratch_daemon_name};
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -327,4 +329,192 @@ fn a_close_that_can_be_undone_answers_at_once() {
     let answer = answered(&mut live, SessionCmd::Close, |a| a.undoable = Some(true));
     assert!(answer.try_recv().is_ok());
     assert!(live.kills().is_empty());
+}
+
+/// The longest that the main loop may stand still for an end that the session server does not answer.
+const AT_ONCE: Duration = Duration::from_secs(1);
+
+type InTheStall = dyn Fn(&mut Live);
+
+/// A closed pane whose daemon had no client left, its close answered while the session server was stopped, then what
+/// the test does in the stall, and the commit after the server went on.
+fn close_in_a_stall(in_the_stall: impl FnOnce(&mut Live)) -> Live {
+    let mut live = live();
+    let posted = posting(&mut live);
+    let daemon = daemon_name(live.left);
+    live.host.set_record(&daemon, Some(0), Some(100), None);
+    let host = Arc::clone(&live.host);
+    let stalled = host.hold_lists();
+    let asked = Instant::now();
+    let answer = answered(&mut live, SessionCmd::Close, |_| {});
+    assert!(asked.elapsed() < AT_ONCE, "the close held the main loop");
+    answer.recv_timeout(PATIENCE).expect("the close did not answer");
+    in_the_stall(&mut live);
+    assert!(live.host.kills().is_empty(), "a kill went to a stopped server");
+    drop(stalled);
+    land(&mut live, &posted);
+    live.core().commit();
+    live.core().finish_pane_ends();
+    live
+}
+
+#[test]
+fn a_session_closed_in_a_stall_ends_when_the_server_goes_on() {
+    let mut live = close_in_a_stall(|_| {});
+    let daemon = daemon_name(live.left);
+    assert_eq!(live.host.kills(), [(daemon.clone(), true)]);
+    assert!(live.host.session(&daemon).is_none());
+    live.core().commit();
+    live.core().finish_pane_ends();
+    assert_eq!(live.host.kills().len(), 1, "one end, one kill");
+}
+
+#[test]
+fn an_owed_end_leaves_a_session_that_is_in_use_again() {
+    let reopen = |live: &mut Live| {
+        let reopened = live
+            .fixture
+            .send(Command::Recent(RecentCmd::Open), None, Args::default());
+        assert!(reopened.ok, "{reopened:?}");
+        let (left, asked) = (live.left, Instant::now());
+        assert!(live.core().wrap_configuration(left, None).is_some());
+        assert!(asked.elapsed() < AT_ONCE, "the pane waited for the stopped server");
+        live.core().commit();
+    };
+    let newer = |live: &mut Live| {
+        let later = SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + Duration::from_mins(1);
+        let daemon = daemon_name(live.left);
+        live.host.set_record(&daemon, Some(0), Some(200), Some(later.as_secs()));
+    };
+    let attached = |live: &mut Live| {
+        let daemon = daemon_name(live.left);
+        live.host.set_record(&daemon, Some(1), Some(100), None);
+    };
+    let uses: [(&str, &InTheStall); 3] = [
+        ("a pane that was opened again", &reopen),
+        ("a new session of the same name", &newer),
+        ("a client of another app", &attached),
+    ];
+    for (what, take) in uses {
+        let live = close_in_a_stall(take);
+        assert!(live.host.kills().is_empty(), "{what}");
+        assert!(live.host.session(&daemon_name(live.left)).is_some(), "{what}");
+    }
+}
+
+/// The server lists the session before it reads that the closed pane's own client left.
+#[test]
+fn an_owed_end_waits_for_the_client_of_the_closed_pane_to_leave() {
+    let live = close_in_a_stall(|live| {
+        let (host, daemon) = (Arc::clone(&live.host), daemon_name(live.left));
+        host.set_record(&daemon, Some(1), Some(100), None);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            host.set_record(&daemon, Some(0), Some(100), None);
+        });
+    });
+    assert_eq!(live.host.kills(), [(daemon_name(live.left), true)]);
+}
+
+/// The first listing of the end still waits, so the end is not owed yet.
+#[test]
+fn a_pane_opened_again_at_once_in_a_stall_takes_its_end_back() {
+    let mut live = live();
+    let daemon = daemon_name(live.left);
+    live.host.set_record(&daemon, Some(0), Some(100), None);
+    let host = Arc::clone(&live.host);
+    let stalled = host.hold_lists();
+    let answer = answered(&mut live, SessionCmd::Close, |_| {});
+    let reopened = live
+        .fixture
+        .send(Command::Recent(RecentCmd::Open), None, Args::default());
+    assert!(reopened.ok, "{reopened:?}");
+    let (left, asked) = (live.left, Instant::now());
+    assert!(live.core().wrap_configuration(left, None).is_some());
+    assert!(asked.elapsed() < AT_ONCE, "the pane waited for the stopped server");
+    drop(stalled);
+    answer.recv_timeout(PATIENCE).unwrap();
+    live.core().commit();
+    live.core().finish_pane_ends();
+    assert!(live.host.kills().is_empty());
+}
+
+#[test]
+fn a_scratch_dropped_in_a_stall_ends_when_the_server_goes_on() {
+    let mut live = live();
+    let posted = posting(&mut live);
+    let scratch = Uuid::new_v4();
+    let daemon = scratch_daemon_name(scratch);
+    live.host.set_record(&daemon, Some(0), Some(100), None);
+    let host = Arc::clone(&live.host);
+    let stalled = host.hold_lists();
+    live.core().end_scratch(scratch);
+    live.core().finish_pane_ends();
+    assert!(live.host.kills().is_empty());
+    drop(stalled);
+    land(&mut live, &posted);
+    live.core().commit();
+    live.core().finish_pane_ends();
+    assert_eq!(live.host.kills(), [(daemon, true)]);
+}
+
+/// The next launch has the orphan then.
+#[test]
+fn a_quit_waits_for_no_stopped_server() {
+    let mut live = live();
+    let daemon = daemon_name(live.left);
+    live.host.set_record(&daemon, Some(0), Some(100), None);
+    let host = Arc::clone(&live.host);
+    let _stalled = host.hold_lists();
+    let answer = answered(&mut live, SessionCmd::Close, |_| {});
+    let asked = Instant::now();
+    live.core().finish_pane_ends();
+    assert!(asked.elapsed() < PATIENCE, "{:?}", asked.elapsed());
+    assert!(answer.try_recv().is_ok(), "the quit went on with no answer sent");
+    assert!(live.host.kills().is_empty());
+}
+
+/// Commits until `daemon` is gone.
+fn await_end(live: &mut Live, daemon: &str) {
+    let asked = Instant::now();
+    while live.host.session(daemon).is_some() {
+        assert!(asked.elapsed() < PATIENCE, "{daemon} runs on");
+        live.core().commit();
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_kill_that_fails_once_is_tried_again() {
+    let mut live = live();
+    let daemon = daemon_name(live.left);
+    live.host.set_record(&daemon, Some(0), Some(100), None);
+    live.host
+        .set_kill_outcome(&daemon, Some(KillOutcome::Failed("busy".to_owned())));
+    close(&mut live);
+    live.core().finish_pane_ends();
+    assert_eq!(live.host.kills().len(), 1);
+    live.host.set_kill_outcome(&daemon, None);
+    await_end(&mut live, &daemon);
+    assert_eq!(live.host.kills().len(), 2);
+}
+
+#[test]
+fn a_start_ends_the_orphans_whose_first_kill_failed() {
+    let orphans = [daemon_name(Uuid::new_v4()), scratch_daemon_name(Uuid::new_v4())];
+    for (orphan, at_start) in orphans
+        .iter()
+        .zip([(|core| core.run_live_launch()) as fn(&mut Core), |core| {
+            assert!(core.end_previous_scratches().is_empty());
+        }])
+    {
+        let mut live = live();
+        live.host.set_record(orphan, Some(0), Some(100), None);
+        live.host
+            .set_kill_outcome(orphan, Some(KillOutcome::Failed("no answer".to_owned())));
+        at_start(live.core());
+        assert_eq!(live.host.kills(), [(orphan.clone(), true)]);
+        live.host.set_kill_outcome(orphan, None);
+        await_end(&mut live, orphan);
+    }
 }

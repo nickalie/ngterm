@@ -4,21 +4,58 @@
 //! ([`Core::wrap_configuration`]), and so does the quit ([`Core::finish_pane_ends`]). The answer of a request waits for
 //! the ends that the request started, off the main loop too ([`Core::after_pane_ends`]): for the kills, then up to
 //! [`HANGUP_GRACE`] for the foreground jobs, which a kill only hangs up. The last end sends it.
+//!
+//! An end that a stalled session server did not confirm stays recorded as owed. Its thread keeps a listing open, which
+//! the server answers when it goes on, and the next commit then carries the end out ([`Core::carry_out_owed_ends`]).
+//! The name alone does not say that it is still the same session, so an owed end is dropped if by then a pane claims
+//! the session, the session is newer than the decision to end it, or somebody is attached to it. No answer and no quit
+//! waits for an owed end: after a quit, the reap of the next launch finds the session as an orphan.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ngterm_host::{ProcessRecord, SessionHost};
+use ngterm_host::{HostError, LiveSessionRecord, ProcessRecord, SessionHost};
 
 use crate::Core;
+use crate::commands::process::CorePoster;
 use crate::commands::restart_live::HANGUP_GRACE;
+use crate::live::{daemon_name, scratch_daemon_name};
 
 use super::listing::Listings;
+use super::main_loop_host::LISTING;
 
-/// The pause between two looks at a job that ends.
+/// The pause between two looks at a job that ends, or at a client that leaves.
 const POLL: Duration = Duration::from_millis(20);
+/// How long a pane that starts waits for the first answer of the server to an end of its name. A server that answers
+/// needs a few milliseconds.
+const FIRST_ANSWER: Duration = Duration::from_millis(250);
+/// How long one listing waits for a stalled server.
+const STALL: Duration = Duration::from_mins(10);
+/// How often an end is tried whose kill the server answers with a failure.
+const TRIES: u32 = 2;
+
+/// The decision to end one daemon.
+#[derive(Debug, Clone)]
+struct End {
+    name: String,
+    /// When it was decided, in whole seconds since the epoch, as [`LiveSessionRecord::created_at`].
+    decided_at: u64,
+    /// The kills that failed.
+    failed: u32,
+}
+
+impl End {
+    fn now(name: String) -> Self {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        Self {
+            name,
+            decided_at: now.as_secs(),
+            failed: 0,
+        }
+    }
+}
 
 #[derive(Default, Clone)]
 pub(crate) struct Endings(Arc<(Mutex<Kills>, Condvar)>);
@@ -27,9 +64,28 @@ pub(crate) struct Endings(Arc<(Mutex<Kills>, Condvar)>);
 struct Kills {
     /// How many kills started so far, which numbers the next one.
     started: u64,
-    /// The names that each kill ends, by its number: none while only a foreground job still ends.
-    running: BTreeMap<u64, Vec<String>>,
+    /// The ends that each kill makes, by its number: none while only a foreground job still ends.
+    running: BTreeMap<u64, Kill>,
     answers: Vec<HeldAnswer>,
+    /// The ends that the server did not confirm, by name.
+    owed: BTreeMap<String, End>,
+    /// A thread waits for the server to answer again.
+    waiting: bool,
+    /// The owed ends whose session the server listed after it went on, for the next commit.
+    due: Vec<(End, LiveSessionRecord)>,
+}
+
+#[derive(Default)]
+struct Kill {
+    ends: Vec<End>,
+    /// The kill is on its way to the server, so nothing takes it back.
+    sent: bool,
+}
+
+impl Kill {
+    fn ends(&self, name: &str) -> bool {
+        self.ends.iter().any(|end| end.name == name)
+    }
 }
 
 struct HeldAnswer {
@@ -42,6 +98,16 @@ impl Kills {
     fn any_runs(&self, kills: &Range<u64>) -> bool {
         self.running.range(kills.clone()).next().is_some()
     }
+
+    fn take_ends(&mut self, kill: u64) -> Vec<End> {
+        let kill = self.running.get_mut(&kill);
+        kill.map(|kill| std::mem::take(&mut kill.ends)).unwrap_or_default()
+    }
+
+    fn owe(&mut self, ends: impl IntoIterator<Item = End>) {
+        let owed = ends.into_iter().map(|end| (end.name.clone(), end));
+        self.owed.extend(owed);
+    }
 }
 
 /// One kill under way; its drop, also in a panic, ends the waits for it.
@@ -50,37 +116,158 @@ struct Ending {
     kill: u64,
 }
 
-impl Endings {
-    /// Ends the daemons `names` through `host` with no wait for them, and tells `listings`; a failed kill is logged.
-    fn start(&self, host: &Arc<dyn SessionHost>, listings: &Arc<Listings>, names: &[String]) {
-        if names.is_empty() {
+/// What the thread of an end works with.
+#[derive(Clone)]
+struct Worker {
+    endings: Endings,
+    host: Arc<dyn SessionHost>,
+    listings: Arc<Listings>,
+    /// Runs the main loop, whose commit carries out the due ends. Without one they wait for the next commit.
+    poster: Option<CorePoster>,
+}
+
+impl Worker {
+    /// Makes `ends` with no wait for them; a failed kill is logged.
+    fn start(self, ends: Vec<End>) {
+        if ends.is_empty() {
             return;
         }
-        let ending = self.begin(names);
-        let (worker_host, worker_names) = (Arc::clone(host), names.to_vec());
-        let worker_listings = Arc::clone(listings);
-        let log = tracing::dispatcher::get_default(Clone::clone);
-        let started = std::thread::Builder::new()
-            .name("ngterm.pane-end".to_owned())
-            .spawn(move || {
-                tracing::dispatcher::with_default(&log, || {
-                    let jobs = foreground_jobs(worker_host.as_ref(), &worker_names);
-                    kill(worker_host.as_ref(), &worker_listings, &worker_names);
-                    ending.killed();
-                    wait_for_jobs(worker_host.as_ref(), jobs.as_deref());
-                });
-            });
+        let names = names_of(&ends);
+        let ending = self.endings.begin(ends);
+        let worker = self.clone();
+        let started = spawn(move || {
+            worker.end(&ending);
+            // no answer waits for a server that does not answer
+            drop(ending);
+            worker.wait_for_server();
+        });
         if let Err(error) = started {
             tracing::warn!(%error, "no thread to end the removed panes' daemons; the main loop waits for them");
-            kill(host.as_ref(), listings, names);
+            self.kill(&names);
         }
     }
 
-    fn begin(&self, names: &[String]) -> Ending {
+    fn end(&self, ending: &Ending) {
+        let asked = Instant::now();
+        let listed = self.host.list_within(LISTING);
+        if listed.is_err() && ran_out(asked, LISTING) {
+            // no kill goes out: it could reach the server after a pane opened the session again
+            let names = ending.owe(self.host.as_ref());
+            tracing::warn!(
+                names = names.join(","),
+                "the session server does not answer: the removed panes' daemons end when it goes on"
+            );
+            return;
+        }
+        let ends = ending.send();
+        let names = names_of(&ends);
+        if names.is_empty() {
+            return;
+        }
+        let jobs = listed
+            .ok()
+            .and_then(|records| foreground_jobs(self.host.as_ref(), &records, &names));
+        if !self.kill(&names) {
+            let failed = ends.into_iter().map(|end| End {
+                failed: end.failed + 1,
+                ..end
+            });
+            self.endings.kills().owe(failed.filter(|end| end.failed < TRIES));
+        }
+        ending.killed();
+        wait_for_jobs(self.host.as_ref(), jobs.as_deref());
+    }
+
+    /// Whether each daemon of `names` ended.
+    fn kill(&self, names: &[String]) -> bool {
+        let ended = self.host.kill_batch(names);
+        if ended {
+            // a listing that started before the kill can land after it
+            self.listings.note_ended(names);
+        } else {
+            tracing::warn!(
+                names = names.join(","),
+                "the removed panes' daemons could not all be ended"
+            );
+        }
+        ended
+    }
+
+    /// While ends are owed: waits for a listing, which a stalled server answers when it goes on, and hands the ends to
+    /// the main loop. One thread waits for all of them. A server that breaks two listings in a row gets no third, and
+    /// the thread of the next failed end asks it again.
+    fn wait_for_server(&self) {
+        if !self.endings.start_waiting() {
+            return;
+        }
+        let mut broken = false;
+        while let Some(owed) = self.endings.owed() {
+            let asked = Instant::now();
+            match self.list_once_left(&owed) {
+                Ok(records) => {
+                    broken = false;
+                    self.endings.land(&owed, records);
+                    self.commit_soon();
+                }
+                Err(_) if ran_out(asked, STALL) => {}
+                Err(_) if !broken => broken = true,
+                Err(error) => {
+                    tracing::warn!(%error, "the owed ends of removed panes' daemons wait: the session list is broken");
+                    self.endings.stop_waiting();
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The sessions once no client is attached to one of `names`, or after [`HANGUP_GRACE`]: the server can answer
+    /// before it reads that the client of the closed pane left.
+    fn list_once_left(&self, names: &BTreeSet<String>) -> Result<Vec<LiveSessionRecord>, HostError> {
+        let mut records = self.host.list_within(STALL)?;
+        let until = Instant::now() + HANGUP_GRACE;
+        let used = |record: &LiveSessionRecord| names.contains(&record.name) && is_used(record);
+        while records.iter().any(used) && Instant::now() < until {
+            std::thread::sleep(POLL);
+            records = self.host.list_within(STALL)?;
+        }
+        Ok(records)
+    }
+
+    fn commit_soon(&self) {
+        if let Some(poster) = &self.poster {
+            poster(Box::new(|_: &mut Core| {}));
+        }
+    }
+}
+
+fn spawn(work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    let log = tracing::dispatcher::get_default(Clone::clone);
+    std::thread::Builder::new()
+        .name("ngterm.pane-end".to_owned())
+        .spawn(move || tracing::dispatcher::with_default(&log, work))
+        .map(drop)
+}
+
+/// Whether a listing that failed did so for want of an answer: a broken one fails in milliseconds.
+fn ran_out(asked: Instant, limit: Duration) -> bool {
+    asked.elapsed() >= limit / 2
+}
+
+fn names_of(ends: &[End]) -> Vec<String> {
+    ends.iter().map(|end| end.name.clone()).collect()
+}
+
+/// Whether a client is attached, or can be.
+fn is_used(record: &LiveSessionRecord) -> bool {
+    record.clients != Some(0)
+}
+
+impl Endings {
+    fn begin(&self, ends: Vec<End>) -> Ending {
         let mut kills = self.kills();
         let kill = kills.started;
         kills.started += 1;
-        kills.running.insert(kill, names.to_vec());
+        kills.running.insert(kill, Kill { ends, sent: false });
         drop(kills);
         Ending {
             endings: self.clone(),
@@ -90,12 +277,28 @@ impl Endings {
 
     /// The names whose kill runs now.
     pub(super) fn names(&self) -> HashSet<String> {
-        self.kills().running.values().flatten().cloned().collect()
+        let kills = self.kills();
+        let ends = kills.running.values().flat_map(|kill| &kill.ends);
+        ends.map(|end| end.name.clone()).collect()
     }
 
-    /// Waits until no kill of `name` runs. The host bounds each kill.
+    /// Waits until no kill of `name` runs, which the host bounds. While the server does not answer, no kill is out yet:
+    /// then the pane that starts takes the end back.
     pub(super) fn wait_for(&self, name: &str) {
-        self.wait_while(|kills| kills.running.values().flatten().any(|running| running == name));
+        let changed = &self.0.1;
+        let unsent = |kills: &mut Kills| kills.running.values().any(|kill| !kill.sent && kill.ends(name));
+        let mut kills = changed
+            .wait_timeout_while(self.kills(), FIRST_ANSWER, unsent)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+        for kill in kills.running.values_mut().filter(|kill| !kill.sent) {
+            kill.ends.retain(|end| end.name != name);
+        }
+        drop(
+            changed
+                .wait_while(kills, |kills| kills.running.values().any(|kill| kill.ends(name)))
+                .unwrap_or_else(PoisonError::into_inner),
+        );
     }
 
     fn wait_while(&self, waits: impl Fn(&Kills) -> bool) {
@@ -111,12 +314,65 @@ impl Endings {
     fn kills(&self) -> MutexGuard<'_, Kills> {
         self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Makes the caller the thread that waits for the server; false if none has to, or one does.
+    fn start_waiting(&self) -> bool {
+        let mut kills = self.kills();
+        let starts = !kills.waiting && !kills.owed.is_empty();
+        kills.waiting |= starts;
+        starts
+    }
+
+    /// The names of the owed ends. With none left, the thread that waits stops: an end owed later finds no such thread.
+    fn owed(&self) -> Option<BTreeSet<String>> {
+        let mut kills = self.kills();
+        kills.waiting = !kills.owed.is_empty();
+        kills.waiting.then(|| kills.owed.keys().cloned().collect())
+    }
+
+    fn stop_waiting(&self) {
+        self.kills().waiting = false;
+    }
+
+    /// The server listed `records` after the ends `asked` were owed: each one that is still listed is due now.
+    fn land(&self, asked: &BTreeSet<String>, records: Vec<LiveSessionRecord>) {
+        let mut kills = self.kills();
+        let mut ends: Vec<End> = asked.iter().filter_map(|name| kills.owed.remove(name)).collect();
+        for record in records {
+            if let Some(at) = ends.iter().position(|end| end.name == record.name) {
+                kills.due.push((ends.swap_remove(at), record));
+            }
+        }
+    }
 }
 
 impl Ending {
+    /// The ends left to make: from here on nothing takes one back.
+    fn send(&self) -> Vec<End> {
+        let mut kills = self.endings.kills();
+        let ends = kills.running.get_mut(&self.kill).map(|kill| {
+            kill.sent = true;
+            kill.ends.clone()
+        });
+        drop(kills);
+        self.endings.0.1.notify_all();
+        ends.unwrap_or_default()
+    }
+
+    /// Moves the ends left to make to the owed ones; their names. `host` disowns them under the lock, so that a pane
+    /// which starts under one of the names does so before, and took its end back, or after.
+    fn owe(&self, host: &dyn SessionHost) -> Vec<String> {
+        let mut kills = self.endings.kills();
+        let ends = kills.take_ends(self.kill);
+        let names = names_of(&ends);
+        host.disown(&names);
+        kills.owe(ends);
+        names
+    }
+
     /// The daemons are gone: from here on only an answer waits, for the foreground jobs.
     fn killed(&self) {
-        self.endings.kills().running.insert(self.kill, Vec::new());
+        self.endings.kills().take_ends(self.kill);
         self.endings.0.1.notify_all();
     }
 }
@@ -139,28 +395,20 @@ impl Drop for Ending {
     }
 }
 
-/// The foreground jobs of the daemons `names`, read before their kill: a terminal names its job only while the shell
-/// runs. `None` when they cannot be read, which is not "no job".
-fn foreground_jobs(host: &dyn SessionHost, names: &[String]) -> Option<Vec<ProcessRecord>> {
+/// The foreground jobs of the daemons `names` in `records`, read before their kill: a terminal names its job only while
+/// the shell runs. `None` when they cannot be read, which is not "no job".
+fn foreground_jobs(
+    host: &dyn SessionHost,
+    records: &[LiveSessionRecord],
+    names: &[String],
+) -> Option<Vec<ProcessRecord>> {
     let mut jobs = Vec::new();
-    for record in host.list().ok()? {
+    for record in records {
         if let Some(shell) = record.leader_pid.filter(|_| names.contains(&record.name)) {
             jobs.extend(host.foreground_job(shell)?);
         }
     }
     Some(jobs)
-}
-
-fn kill(host: &dyn SessionHost, listings: &Listings, names: &[String]) {
-    if host.kill_batch(names) {
-        // a listing that started before the kill can land after it
-        listings.note_ended(names);
-    } else {
-        tracing::warn!(
-            names = names.join(","),
-            "the removed panes' daemons could not all be ended"
-        );
-    }
 }
 
 /// A program that ignores the hangup survives, so the wait has a limit. Unknown jobs (`None`) take all of it.
@@ -174,10 +422,66 @@ fn wait_for_jobs(host: &dyn SessionHost, jobs: Option<&[ProcessRecord]>) {
 
 impl Core {
     /// Ends the daemons `names` of removed panes with no wait for them; nothing without a session host.
-    pub(super) fn end_daemons(&self, names: &[String]) {
-        if let Some(host) = &self.live.daemons {
-            self.live.endings.start(host, &self.live.listings, names);
+    pub(super) fn end_daemons(&self, names: Vec<String>) {
+        if let Some(worker) = self.end_worker() {
+            worker.start(names.into_iter().map(End::now).collect());
         }
+    }
+
+    /// Records the ends of the daemons `names`, whose kill on the main loop failed, and tries them again when the
+    /// session server answers.
+    pub(super) fn owe_ends(&self, names: Vec<String>) {
+        let Some(worker) = self.end_worker().filter(|_| !names.is_empty()) else {
+            return;
+        };
+        let ends = names.into_iter().map(End::now);
+        worker.endings.kills().owe(ends.map(|end| End { failed: 1, ..end }));
+        if let Err(error) = spawn(move || worker.wait_for_server()) {
+            tracing::warn!(%error, "no thread to wait for the session server");
+        }
+    }
+
+    fn end_worker(&self) -> Option<Worker> {
+        Some(Worker {
+            endings: self.live.endings.clone(),
+            host: Arc::clone(self.live.daemons.as_ref()?),
+            listings: Arc::clone(&self.live.listings),
+            poster: self.processes.host.as_ref().map(|host| Arc::clone(&host.poster)),
+        })
+    }
+
+    /// Carries out the owed ends whose session the server listed after a stall. It drops the end of a session that is
+    /// in use again: one that a pane claims, as after a reopen, one that is newer than the decision, or one with a
+    /// client. Runs on every commit.
+    pub(crate) fn carry_out_owed_ends(&mut self) {
+        let due = std::mem::take(&mut self.live.endings.kills().due);
+        if due.is_empty() {
+            return;
+        }
+        let claimed = self.claimed_daemons();
+        let (ends, kept): (Vec<_>, Vec<_>) = due.into_iter().partition(|(end, record)| {
+            let newer = record.created_at.is_some_and(|created_at| created_at > end.decided_at);
+            !newer && !is_used(record) && !claimed.contains(&end.name)
+        });
+        for (end, record) in kept {
+            tracing::info!(name = end.name, clients = ?record.clients, "a live session to end is in use again and stays");
+        }
+        self.live.leaders.borrow_mut().note_lifecycle_change();
+        if let Some(worker) = self.end_worker() {
+            worker.start(ends.into_iter().map(|(end, _)| end).collect());
+        }
+    }
+
+    /// The daemon of each pane that a window holds, and of each server scratch.
+    fn claimed_daemons(&self) -> HashSet<String> {
+        let sessions = self.library.all_open_sessions();
+        let scratches = sessions.iter().filter_map(|session| session.scratch_identity);
+        let panes = self.held_panes().panes;
+        panes
+            .into_iter()
+            .map(daemon_name)
+            .chain(scratches.map(scratch_daemon_name))
+            .collect()
     }
 
     /// Waits until each removed pane's daemon ended or its kill failed, and each answer that waits for an end is sent.
@@ -186,7 +490,7 @@ impl Core {
     pub fn finish_pane_ends(&self) {
         self.live
             .endings
-            .wait_while(|kills| !kills.answers.is_empty() || kills.running.values().any(|names| !names.is_empty()));
+            .wait_while(|kills| !kills.answers.is_empty() || kills.running.values().any(|kill| !kill.ends.is_empty()));
     }
 
     /// How many kills of removed panes started so far. A frontend reads it before each step of a request, for

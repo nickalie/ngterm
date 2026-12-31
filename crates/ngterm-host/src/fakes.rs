@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread::{self, JoinHandle, ThreadId};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{
     ExitHandler, HostError, KillOutcome, LaunchSpec, LaunchedProcess, LiveScreen, LiveSessionRecord, MainLoop,
@@ -449,8 +449,8 @@ pub struct FakeSessionHost {
     available: bool,
     sessions: Mutex<BTreeMap<String, FakeLiveSession>>,
     list_error: Mutex<Option<String>>,
-    /// Held while the listings must not answer.
-    list_gate: Mutex<()>,
+    /// While set, no listing answers before this time ([`FakeSessionHost::hold_lists`]).
+    lists_held: (Mutex<Option<Instant>>, Condvar),
     /// The error a screen read of a name gives while the daemon stays listed.
     screen_errors: Mutex<BTreeMap<String, String>>,
     /// The timeout of every [`SessionHost::list_within`], in order.
@@ -467,6 +467,17 @@ pub struct FakeSessionHost {
     running: Mutex<Vec<crate::ProcessRecord>>,
     /// The job processes ended by [`SessionHost::end_job`].
     ended: Mutex<Vec<crate::ProcessRecord>>,
+}
+
+/// The listings of a [`FakeSessionHost`] answer again when this is dropped.
+#[must_use]
+pub struct HeldLists<'a>(&'a FakeSessionHost);
+
+impl Drop for HeldLists<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.lists_held.0) = None;
+        self.0.lists_held.1.notify_all();
+    }
 }
 
 impl Default for FakeSessionHost {
@@ -491,7 +502,7 @@ impl FakeSessionHost {
             available: true,
             sessions: Mutex::default(),
             list_error: Mutex::default(),
-            list_gate: Mutex::default(),
+            lists_held: (Mutex::default(), Condvar::new()),
             screen_errors: Mutex::default(),
             bounded_listings: Mutex::default(),
             kills: Mutex::default(),
@@ -503,9 +514,33 @@ impl FakeSessionHost {
         }
     }
 
-    /// Holds each listing off this thread until the guard goes, as a stopped session server does.
-    pub fn hold_lists(&self) -> MutexGuard<'_, ()> {
-        lock(&self.list_gate)
+    /// Holds each listing until the guard goes, as a stopped session server does, and for ten seconds
+    /// at most: a test whose own thread waits for a listing fails and does not hang.
+    pub fn hold_lists(&self) -> HeldLists<'_> {
+        *lock(&self.lists_held.0) = Some(Instant::now() + Self::LONGEST_HOLD);
+        HeldLists(self)
+    }
+
+    /// Whether the listings answer within `timeout`.
+    fn lists_answer(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut held = lock(&self.lists_held.0);
+        while let Some(until) = *held {
+            let now = Instant::now();
+            if now >= until {
+                return true;
+            }
+            if now >= deadline {
+                return false;
+            }
+            held = self
+                .lists_held
+                .1
+                .wait_timeout(held, until.min(deadline) - now)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        true
     }
 
     /// A host whose binary is not staged: nothing can be listed or run.
@@ -670,7 +705,7 @@ impl SessionHost for FakeSessionHost {
 
     fn list(&self) -> Result<Vec<LiveSessionRecord>, HostError> {
         self.require_available()?;
-        drop(lock(&self.list_gate));
+        self.lists_answer(Self::LONGEST_HOLD);
         if let Some(message) = lock(&self.list_error).clone() {
             return Err(HostError(message));
         }
@@ -679,6 +714,9 @@ impl SessionHost for FakeSessionHost {
 
     fn list_within(&self, timeout: Duration) -> Result<Vec<LiveSessionRecord>, HostError> {
         lock(&self.bounded_listings).push(timeout);
+        if !self.lists_answer(timeout) {
+            return Err(HostError("the session server did not answer in time".to_owned()));
+        }
         self.list()
     }
 

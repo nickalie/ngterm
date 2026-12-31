@@ -90,7 +90,7 @@ impl Core {
     /// As for a closed pane, nothing waits for the end; a failed kill is logged, and the next server start ends the
     /// daemon.
     pub fn end_scratch(&self, identity: Uuid) {
-        self.end_daemons(&[scratch_daemon_name(identity)]);
+        self.end_daemons(vec![scratch_daemon_name(identity)]);
     }
 
     /// Ends every listed scratch daemon (upstream's `endUnownedScratches` at a start): a scratch never outlives the
@@ -107,18 +107,19 @@ impl Core {
                 return Vec::new();
             }
         };
-        records
+        let (ended, failed) = records
             .into_iter()
             .map(|record| record.name)
             .filter(|name| is_scratch_daemon_name(name))
-            .filter(|name| match host.kill(name, true) {
+            .partition(|name| match host.kill(name, true) {
                 KillOutcome::Killed | KillOutcome::StaleSocket => true,
                 outcome @ KillOutcome::Failed(_) => {
                     tracing::warn!(name, ?outcome, "could not end a previous run's scratch");
                     false
                 }
-            })
-            .collect()
+            });
+        self.owe_ends(failed);
+        ended
     }
 }
 
