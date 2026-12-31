@@ -1766,6 +1766,26 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_that_a_browser_may_have_loaded_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = |profile: &str, private| Store {
+            user_data: dir.path().to_path_buf(),
+            ..store(profile, private)
+        };
+        let file = |profile: &str| store::profile_folder(dir.path(), profile).join("Preferences");
+        let set = r#"{ "net": { "network_prediction_options": 2 },  "zoom": 1.5 }"#;
+        std::fs::create_dir_all(file("set").parent().unwrap()).unwrap();
+        std::fs::write(file("set"), set).unwrap();
+        assert_eq!(prepared(&page("set", false)), Ok(None));
+        assert_eq!(std::fs::read_to_string(file("set")).unwrap(), set);
+        let _anchoring = Anchoring::mark("anchored");
+        for private in [true, false] {
+            assert_eq!(prepared(&page("anchored", private)), Ok(None));
+            assert!(!file("anchored").exists(), "private={private}");
+        }
+    }
+
+    #[test]
     fn the_browser_switches_copy_the_defaults_of_the_locked_wry() {
         let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock")).unwrap();
         let mut lines = lock.lines().skip_while(|line| *line != "name = \"wry\"");
