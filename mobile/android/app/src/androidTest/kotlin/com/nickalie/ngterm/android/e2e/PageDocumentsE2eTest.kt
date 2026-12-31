@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 /**
  * The documents that a real machine opens over a session on the phone: a Markdown file, a log that grows, a picture
  * and a PDF file. Each shows what its file holds, the log shows its new lines with no new load, and the terminal shows
- * again after the last page closes.
+ * again after the last page closes. A link to a file that is not there leaves the Markdown file on the screen.
  *
  * Against a real ngterm machine, as [SessionLinkDriver] says; a class of its own, so it runs in an app process of
  * its own.
@@ -33,6 +33,10 @@ class PageDocumentsE2eTest {
 
             awaitShown("plan.md")
             awaitInPage("document.querySelector('h1').innerText + document.querySelector('td').innerText", "\"PlanA1\"")
+            askPage("document.links[0].click()")
+            Thread.sleep(MARGIN_MS)
+            awaitShown("plan.md")
+            awaitInPage("document.querySelector('h1').innerText", "\"Plan\"")
             closePage()
 
             awaitShown("run.log")
@@ -63,6 +67,7 @@ class PageDocumentsE2eTest {
     }
 
     private companion object {
+        const val MARGIN_MS = 3_000L
         const val PICTURE = "document.images.length > 0 && document.images[0].naturalWidth > 0"
         const val LAST_ROW = "Math.max(...[...document.body.innerText.matchAll(/row-(\\d+)/g)].map((row) => +row[1]))"
 
@@ -72,7 +77,7 @@ class PageDocumentsE2eTest {
         const val MACHINE_SCRIPT =
             WAIT_FOR_PAGES +
                 "d=\$(mktemp -d); cd \"\$d\"\n" +
-                "printf '# Plan\\n\\n| A |\\n|---|\\n| A1 |\\n' >plan.md\n" +
+                "printf '# Plan\\n\\n| A |\\n|---|\\n| A1 |\\n\\n[b](b.md)\\n' >plan.md\n" +
                 "echo R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7 | base64 -d >dot.gif\n" +
                 "printf '%%PDF-1.4\\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\\n" +
                 "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\\n" +
@@ -81,7 +86,7 @@ class PageDocumentsE2eTest {
                 "o() { ngtermctl session overlay open \"\$@\" --target \"\$NGTERM_SESSION_ID\"; }\n" +
                 "grow() { n=0; while n=\$((n+1)); echo row-\$n >>run.log; [ \$n -lt 2 ] || has run.log; " +
                 "do sleep 1; done; }\n" +
-                "o --markdown \"\$d/plan.md\"; shown plan.md; gone plan.md\n" +
+                "o --markdown \"\$d/plan.md\" --navigation; shown plan.md; gone plan.md\n" +
                 "echo row-0 >run.log; o --text \"\$d/run.log\" --follow-file; grow\n" +
                 "o --image \"\$d/dot.gif\"; shown dot.gif; gone dot.gif\n" +
                 "o --pdf \"\$d/plan.pdf\"; shown plan.pdf; gone plan.pdf\n" +

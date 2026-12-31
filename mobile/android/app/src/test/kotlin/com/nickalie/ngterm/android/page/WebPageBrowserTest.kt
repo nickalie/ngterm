@@ -311,10 +311,35 @@ class WebPageBrowserTest {
         val browser = browser()
         browser.perform(PageCommand.Load(file))
         val web = browser.web()
-        client(web).shouldInterceptRequest(web, FakeRequest("$own/index.html", main = true))
-        shows(web, "$own/index.html")
-        assertEquals(PageReport.Failed("no such file"), reports().last())
+        refuses(web, "$own/index.html")
+        assertEquals(listOf(PageReport.Started, PageReport.Failed("no such file")), reports())
         assertEquals(listOf(true), broken)
+    }
+
+    // the web view's own calls for a file that the machine refuses: no document arrives
+    private fun refuses(
+        web: WebView,
+        address: String,
+    ) {
+        client(web).shouldInterceptRequest(web, FakeRequest(address, main = true))
+        client(web).onPageFinished(web, address)
+    }
+
+    @Test
+    fun aRefusedFileThatALinkLeadsToLeavesThePageThatShows() {
+        val browser = browser()
+        browser.perform(PageCommand.Load(file))
+        val web = browser.web()
+        shows(web, "$own/index.html")
+        val whole = reports().size
+        client(web).shouldOverrideUrlLoading(web, FakeRequest("$own/gone.md", main = true, gesture = true))
+        refuses(web, "$own/gone.md")
+        val failed = listOf(PageReport.Started, PageReport.Failed("no such file"))
+        assertEquals(failed, reports().drop(whole).filter { it !is PageReport.Shown })
+        // a step back tells of no load first
+        refuses(web, "$own/older.md")
+        assertEquals(failed + failed, reports().drop(whole).filter { it !is PageReport.Shown })
+        assertEquals("the page still shows", emptyList<Boolean>(), broken)
     }
 
     @Test
