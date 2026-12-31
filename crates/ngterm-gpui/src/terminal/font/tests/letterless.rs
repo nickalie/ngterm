@@ -2,16 +2,25 @@
 //! text and gives the cell, and each family keeps its place for the characters that it has (GPUI patches 0012 of
 //! gpui-pre and 0004 of gpui-pre-wgpu).
 
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
+
+#[cfg(target_os = "linux")]
+use gpui_kit::px;
 use gpui_kit::{Font, TestAppContext};
+#[cfg(target_os = "linux")]
+use gpui_wgpu::CosmicTextSystem;
 use ngterm_core::ghostty_config;
 
 use super::super::super::metrics::{self, CellMetrics};
 use super::super::{DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY};
+#[cfg(target_os = "linux")]
+use super::app_with;
 use super::embedded_only;
 #[cfg(target_os = "linux")]
 use super::emoji::{
-    COLOR, EMOJI_TEXT, OTHER_COLOR, OTHER_TEXT, OTHER_TEXT_FAMILY, TEXT, drawn_as_text, drawn_in_color, installed_app,
-    shape, with_installed,
+    COLOR, COLOR_V1, EMOJI_TEXT, OTHER_COLOR, OTHER_TEXT, OTHER_TEXT_FAMILY, TEXT, drawn_as_text, drawn_in_color,
+    installed_app, layout, shape, with_installed,
 };
 
 #[cfg(target_os = "linux")]
@@ -23,6 +32,12 @@ const OTHER_COLOR_FAMILY: &str = "Emoji Test Color";
 /// A bold face with a heart, in a family that cosmic-text falls back to by itself.
 #[cfg(target_os = "linux")]
 const SYSTEM_BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/system-bold-text.ttf");
+/// The bold face of the family of `EMOJI_TEXT`.
+#[cfg(target_os = "linux")]
+const EMOJI_BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/emoji-bold-text.ttf");
+/// A condensed face of the family of `EMOJI_TEXT`.
+#[cfg(target_os = "linux")]
+const EMOJI_CONDENSED_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/emoji-condensed-text.ttf");
 /// A lock, which only the symbols font has.
 #[cfg(target_os = "linux")]
 const LOCK: &str = "\u{f023}";
@@ -170,6 +185,38 @@ fn a_family_with_one_face_draws_its_characters_in_each_style() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_family_without_letters_draws_each_style_with_its_nearest_face() {
+    let test = "letterless::a_family_without_letters_draws_each_style_with_its_nearest_face";
+    with_installed(&[EMOJI_CONDENSED_TEXT, EMOJI_TEXT, EMOJI_BOLD_TEXT], test, || {
+        let system = Arc::new(CosmicTextSystem::new(DEFAULT_FAMILY));
+        let mut cx = app_with(system.clone());
+        for families in [&[EMOJI_TEXT_FAMILY][..], &[DEFAULT_FAMILY, EMOJI_TEXT_FAMILY]] {
+            let fonts = fonts(&cx, families);
+            for font in styles(&fonts) {
+                let heart = shape(&mut cx, font, "\u{2764}");
+                assert!(drawn_as_text(&heart), "{font:?}: {heart:?}");
+                let (weight, _) = system.font_weight_and_style(heart[0].font).unwrap();
+                assert_eq!(weight, font.weight, "{font:?}");
+                let width = layout(&mut cx, font, "\u{2764}").width;
+                assert_eq!(width, px(16.0), "{font:?}: the face of normal width");
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_installed_symbols_font_keeps_its_place_after_an_undrawable_color_font() {
+    let test = "letterless::an_installed_symbols_font_keeps_its_place_after_an_undrawable_color_font";
+    with_installed(&[COLOR_V1, super::super::SYMBOLS], test, || {
+        let mut cx = installed_app();
+        let fonts = fonts(&cx, &[SYMBOLS_FAMILY]);
+        check_own_characters(&mut cx, &fonts, &[LOCK, "\u{26A1}", BRANCH], false);
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_family_without_letters_after_the_text_font_comes_before_the_next_one() {
     let test = "letterless::a_family_without_letters_after_the_text_font_comes_before_the_next_one";
     with_installed(&[OTHER_TEXT, EMOJI_TEXT], test, || {
@@ -196,7 +243,7 @@ fn a_symbols_font_that_is_not_installed_stays_behind_the_text_font() {
         for (font, usual) in styles(&icons).into_iter().zip(styles(&usual)) {
             let branch = shape(&mut cx, font, BRANCH);
             assert_eq!(branch[0].font, cx.text_system().resolve_font(font), "{font:?}");
-            for text in ["\u{26A1}", LOCK] {
+            for text in ["\u{26A1}", "\u{26A1}\u{FE0E}", LOCK] {
                 let glyphs =
                     |drawn: Vec<super::emoji::Drawn>| drawn.iter().map(|glyph| glyph.glyph).collect::<Vec<_>>();
                 let expected = shape(&mut cx, usual, text);

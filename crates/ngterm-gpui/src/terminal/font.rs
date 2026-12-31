@@ -5,9 +5,10 @@
 //! app's text system at start ([`register_embedded`]): `JetBrains Mono`, the grid's font when `font-family` is unset or
 //! none of its families is installed or has letters, and `Symbols Nerd Font Mono`, every family's symbol fallback (Nerd
 //! Font icons, the lock cursor). The first configured family that has letters draws the text and gives the cell; the
-//! other ones are fallbacks in their order, and one before it still comes first for a character that it has; GPUI's text
-//! system falls back further on its own. Ghostty measures the cell from the first family in each case
-//! (`updateMetrics` in `src/font/Collection.zig`).
+//! other ones are fallbacks in their order; GPUI's text system falls back further on its own. On Linux, an installed
+//! family before the one of the text comes first for a character that it has, but not for ASCII, and not if it is a color
+//! font that GPUI cannot paint. On macOS and Windows, the font of the text comes first for each character that it has.
+//! Ghostty measures the cell from the first family in each case (`updateMetrics` in `src/font/Collection.zig`).
 //!
 //! Ghostty embeds the variable `JetBrains Mono` faces and sets the bold weight as a variation; GPUI loads every face at
 //! its default instance (`get_font(id, Weight::NORMAL)`), so this build embeds the same release's static Regular,
