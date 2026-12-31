@@ -392,6 +392,14 @@ class PageViewTest : SessionViewFixture() {
         compose.onNodeWithText("Retry").performClick()
         compose.waitForIdle()
         assertEquals(2, browser().commands.size)
+        // a refused file is asked for again, and the page that shows stays as it is
+        browser().refused = true
+        compose.onNodeWithText("Retry").performClick()
+        compose.waitForIdle()
+        assertEquals(1, browser().retries)
+        assertEquals(2, browser().commands.size)
+        press("Reload page")
+        assertEquals("the bar loads what shows", 3, browser().commands.size)
         compose.runOnUiThread { browser().host.broken(true) }
         compose.onNodeWithText("guide.html couldn't be loaded").assertExists()
     }

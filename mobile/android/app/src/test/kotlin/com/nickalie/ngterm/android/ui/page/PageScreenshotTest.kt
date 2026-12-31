@@ -76,6 +76,8 @@ class PageScreenshotTest(
 
         override fun wear(background: Int) = Unit
 
+        override fun retry() = false
+
         override fun attach(context: Context): View =
             TextView(context).also {
                 it.text = "Install the server\n\nCopy the program to the machine and start it."

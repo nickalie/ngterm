@@ -134,7 +134,7 @@ private fun Standing(
             ErrorState(
                 title = stringResource(R.string.page_failed_title, open.page.name),
                 body = sentence(load.reason),
-                action = PanelAction(stringResource(R.string.action_retry), onClick = { actions.onReload(open) }),
+                action = PanelAction(stringResource(R.string.action_retry), onClick = { actions.onRetry(open) }),
             )
         } else {
             Opening(stringResource(R.string.page_loading, open.page.name))
@@ -163,7 +163,7 @@ private fun Notes(
             StatusTone.Error,
             stringResource(R.string.page_failed_banner),
             place,
-            action = SectionAction(stringResource(R.string.action_retry)) { actions.onReload(open) },
+            action = SectionAction(stringResource(R.string.action_retry)) { actions.onRetry(open) },
             note = sentence(load.reason),
         )
     }
