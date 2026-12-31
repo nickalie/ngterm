@@ -551,7 +551,8 @@ The [parity notes](../../docs/development.md#parity) describe the user-facing ad
 
 - `msg.send/read/ack`: process-local pane mailboxes, one delivery per resolved pane, reader-scoped acknowledgement,
   bounded atomic read-and-ack and body-free `message` events. A read-and-ack whose client is gone leaves the mail in
-  the mailbox (ngterm's own: upstream removes it). The tree omits `pendingMessages` at zero. Mail follows
+  the mailbox (ngterm's own: upstream removes it). `ngtermctl msg read` whose output has no other end takes no
+  mail and ends as a write to a broken pipe does (ngterm's own too). The tree omits `pendingMessages` at zero. Mail follows
   pane identity and is discarded on close, respawn and restart; persistence and undo never restore it.
 - `session.info`: ephemeral `info`, `infoMarkdown` and `infoHideAfter`, all omitted when clear. A successful positive
   expiry refreshes its deadline; leaving it out cancels an old deadline. Rejections preserve the previous line and

@@ -2178,7 +2178,9 @@ is drawn on screen.
   returned batch in the same mailbox operation and answers `acked` with its ids; the CLI prints nothing
   and fails unless `acked` names exactly the returned messages. The mail leaves the mailbox only for a client that
   waits for the answer. If the client closed its connection, or the answer cannot be written in full, the mail stays
-  in its old place for the next read. A program that ends after it got the answer does not get the mail again. `--wait` repeats the same read every 250 ms until a message arrives;
+  in its old place for the next read. A program that ends after it got the answer does not get the mail again.
+  The CLI also looks at its own output: when the other end of that pipe or socket closes, for example because ssh
+  ended, it stops and takes no mail. `--wait` repeats the same read every 250 ms until a message arrives;
   `--timeout` exits 124.
 - `ngtermctl msg ack ID... [--as SESSION:PANE-ID]` (`msg.ack`) removes ids from the caller's mailbox and
   answers `acked` with those actually removed; unknown or already removed ids are not an error.
