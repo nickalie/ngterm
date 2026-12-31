@@ -301,7 +301,8 @@ pub fn window_of(origin: KeyOrigin) -> Option<AnyWindowHandle> {
 }
 
 /// A key went up in an ngterm window: its consumed press and an open repeat window let go. Whether the keymap took
-/// the press, or it went down somewhere else: no terminal and no page must report the release.
+/// the press, or it went down somewhere else: no page must report the release. A terminal does not read this answer: its
+/// pane knows the keys that the program holds (`ngterm_term::Pane::holds_key`).
 pub fn key_up(event: &KeyUpEvent, window: &mut Window, cx: &mut App) -> bool {
     let stroke = KeyStroke::new(&event.keystroke, &input::current_source(&event.keystroke), true);
     let holder = Holder::of(window, cx);
@@ -701,7 +702,7 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let strays = ROUTER.with_borrow_mut(|router| router.strays(&stroke, holder));
     let held_back = strays && (!in_app || acts_in_app(&event.keystroke, &event.context_stack));
     // the window's own keys first: Ctrl+Tab's switcher, the picker's, palette's and search bar's fields; their release
-    // is theirs too (the switcher's walk leaves the terminal the keyboard, so its key-up listener must not report it)
+    // is theirs too
     if !(replay || held_back && in_app)
         && (crate::window::intercept_key(&stroke, window, cx)
             || crate::ask_dialog::intercept_key(&event.keystroke, &stroke, window, cx))
@@ -1299,7 +1300,7 @@ impl Router {
         self.reset_if_live();
     }
 
-    /// A press taken outside the keymap (the window's own keys): its autorepeats and release stay off the terminal.
+    /// A press taken outside the keymap (the window's own keys): its autorepeats stay off the terminal.
     fn consume(&mut self, identity: u32) {
         self.pressed = Some(identity);
         self.released.remove(&identity);

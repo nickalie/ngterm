@@ -1183,8 +1183,9 @@ impl Render for WindowView {
         div()
             .id("window")
             .capture_key_up(|event: &KeyUpEvent, window, cx| {
-                // a release of a press the keymap took is the keymap's: no terminal reports it
-                if crate::keymap_dispatch::key_up(event, window, cx) {
+                // a release of a press the keymap took is the keymap's, but a terminal asks its pane about each release
+                let taken = crate::keymap_dispatch::key_up(event, window, cx);
+                if taken && crate::terminal::with_keyboard(window).is_none() {
                     cx.stop_propagation();
                 }
             })
