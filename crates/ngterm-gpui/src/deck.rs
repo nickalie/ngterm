@@ -251,8 +251,7 @@ pub struct PaneTerminal {
     pub view: Entity<TerminalView>,
     shared: Rc<Shared>,
     ran: RanCell,
-    /// The pane is covered, or waits for its connection or for its origin's word: every key press goes to the core.
-    /// Else a held exit closes on the next key with input for a program.
+    /// The pane is covered, or waits to be attached again or for its origin's word: [`KeyHold::every_key`].
     cover_holds: Rc<Cell<bool>>,
     /// The pane holds an agent's question for the phones ([`Core::pane_holds_question`]).
     question_held: Cell<bool>,
@@ -2169,8 +2168,8 @@ fn take_lead(state: &mut AppState, session: Uuid, token: &str) {
     }
 }
 
-/// Marks every terminal of `page` holding its keys or not: covered or waiting to be attached again (every key press
-/// asks the core to take the pane over or retry), or its program's exit held (a key press with input closes the pane).
+/// Marks every terminal of `page` holding its keys or not: covered or waiting to be attached again (a key press asks
+/// the core to take the pane over or retry), or its program's exit held (a key press closes the pane).
 fn hold_keys(page: &Page, poster: &Poster) {
     for pane in &page.panes {
         let cover = page.cover(pane.token());
