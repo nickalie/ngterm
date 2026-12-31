@@ -69,6 +69,12 @@ pub(crate) fn wake(socket: &Path) -> io::Result<Connection> {
     sys::connect_unchecked(socket)
 }
 
+/// Whether the other end of `connection` closed, seen without a wait and without a read. A client that only ended its own
+/// writes still reads its answer, and is there.
+pub(crate) fn peer_gone(connection: &Connection) -> bool {
+    sys::peer_gone(connection)
+}
+
 /// Two connected ends of one connection, as [`UnixStream::pair`](std::os::unix::net::UnixStream::pair): a socket
 /// pair on Unix, a pipe of its own, under a fresh name, on Windows. For tests that play both ends.
 ///
@@ -83,3 +89,7 @@ pub fn pair() -> io::Result<(Connection, Connection)> {
 pub(crate) fn remove(socket: &Path) {
     sys::remove(socket);
 }
+
+#[cfg(test)]
+#[path = "endpoint_tests.rs"]
+mod tests;
