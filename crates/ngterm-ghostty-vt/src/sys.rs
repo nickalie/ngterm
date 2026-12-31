@@ -11,12 +11,54 @@ use std::sync::OnceLock;
 
 use crate::{ffi, raw_slice};
 
-/// A decoded image: 8-bit RGBA, rows top to bottom, no padding (`width * height * 4` bytes).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DecodedImage {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
+/// Where a [`PngDecoder`] writes its image: a buffer in the memory of the terminal that asked, so an image too large
+/// for that terminal ([`Terminal::bounded`](crate::Terminal::bounded)) fails before it is decoded.
+#[derive(Debug)]
+pub struct PngOutput {
+    allocator: *const ffi::GhosttyAllocator,
+    image: Option<ffi::GhosttySysImage>,
+}
+
+impl PngOutput {
+    /// The pixels of a `width` x `height` image to fill, zeroed: 8-bit RGBA, rows top to bottom, no padding
+    /// (`width * height * 4` bytes). `None` when the terminal has no room for it. A second call starts over.
+    pub fn image(&mut self, width: u32, height: u32) -> Option<&mut [u8]> {
+        self.discard();
+        // checked: a panic here would abort the process
+        let len = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .filter(|len| (1..=isize::MAX.unsigned_abs()).contains(len))?;
+        // SAFETY: the allocator the library passed for this image; a null result (over its limit) is a failure.
+        let data = unsafe { ffi::ghostty_alloc(self.allocator, len) };
+        if data.is_null() {
+            return None;
+        }
+        // SAFETY: `data` holds `len` writable bytes just allocated.
+        unsafe { data.write_bytes(0, len) };
+        self.image = Some(ffi::GhosttySysImage {
+            width,
+            height,
+            data,
+            data_len: len,
+        });
+        // SAFETY: `len` initialized bytes that `self` owns, borrowed for as long as `self` is.
+        Some(unsafe { std::slice::from_raw_parts_mut(data, len) })
+    }
+
+    fn discard(&mut self) {
+        if let Some(image) = self.image.take() {
+            // SAFETY: the buffer came from this allocator with this length and was never handed over.
+            unsafe { ffi::ghostty_free(self.allocator, image.data, image.data_len) };
+        }
+    }
+}
+
+impl Drop for PngOutput {
+    fn drop(&mut self) {
+        self.discard();
+    }
 }
 
 /// The severity of a library log message.
@@ -28,13 +70,13 @@ pub enum LogLevel {
     Debug,
 }
 
-/// Decodes PNG bytes; `None` on failure.
-pub type PngDecoder = fn(&[u8]) -> Option<DecodedImage>;
+/// Decodes PNG bytes into [`PngOutput::image`]; whether it did.
+pub type PngDecoder = fn(&[u8], &mut PngOutput) -> bool;
 
 /// Receives `(level, scope, message)`, from any thread.
 pub type LogSink = fn(LogLevel, &str, &str);
 
-/// The hooks to install. `png` decodes PNG bytes (`None` on failure); `log` receives `(level, scope, message)` from
+/// The hooks to install. `png` decodes PNG bytes; `log` receives `(level, scope, message)` from
 /// any thread.
 #[derive(Debug, Clone, Copy)]
 pub struct Hooks {
@@ -87,35 +129,17 @@ unsafe extern "C" fn decode_png(
     };
     // SAFETY: the library passes `data_len` readable bytes for the call.
     let png = unsafe { raw_slice(data, data_len) };
-    let Some(image) = decode(png) else {
-        return false;
-    };
-    // Checked: a decoder's dimensions up to `u32::MAX` each overflow `u64` (a panic here would abort the process).
-    let expected = u64::from(image.width)
-        .checked_mul(u64::from(image.height))
-        .and_then(|pixels| pixels.checked_mul(4));
-    if image.rgba.is_empty() || expected.is_none() || u64::try_from(image.rgba.len()).ok() != expected {
+    let mut output = PngOutput { allocator, image: None };
+    if !decode(png, &mut output) {
         return false;
     }
-    // SAFETY: the allocator the library passed for this image; a null result (over its limit) is a failure.
-    let buffer = unsafe { ffi::ghostty_alloc(allocator, image.rgba.len()) };
-    if buffer.is_null() {
-        return false;
-    }
-    // SAFETY: `buffer` holds `rgba.len()` writable bytes just allocated, disjoint from `rgba`.
-    unsafe { std::ptr::copy_nonoverlapping(image.rgba.as_ptr(), buffer, image.rgba.len()) };
     // SAFETY: the library passes a valid, zeroed out-pointer for the call.
-    let Some(out) = (unsafe { out.as_mut() }) else {
-        // SAFETY: the buffer came from this allocator with this length and was never handed over.
-        unsafe { ffi::ghostty_free(allocator, buffer, image.rgba.len()) };
+    let (Some(image), Some(out)) = (output.image, unsafe { out.as_mut() }) else {
         return false;
     };
-    *out = ffi::GhosttySysImage {
-        width: image.width,
-        height: image.height,
-        data: buffer,
-        data_len: image.rgba.len(),
-    };
+    // handed over: the library frees it
+    output.image = None;
+    *out = image;
     true
 }
 
