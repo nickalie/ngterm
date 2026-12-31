@@ -205,6 +205,29 @@ struct HeldKey {
     record: bool,
 }
 
+impl HeldKey {
+    /// Whether a layout set since the press names the key of `key` as another one.
+    fn is_renamed(&self, key: &KeyInput<'_>) -> bool {
+        key.action != KeyAction::Press && key.unshifted != self.input.unshifted
+    }
+
+    /// The autorepeat or the release `key` of this key, as the program knows the key.
+    fn event<'a>(&'a self, key: &KeyInput<'a>) -> KeyInput<'a> {
+        let known = KeyInput {
+            consumed: self.input.consumed,
+            text: &self.text,
+            unshifted: self.input.unshifted,
+            win32: self.input.win32,
+            ..*key
+        };
+        if key.action == KeyAction::Release {
+            known.released()
+        } else {
+            known
+        }
+    }
+}
+
 /// win32-input-mode.
 const WIN32_INPUT: vt::Mode = vt::Mode::dec(9001);
 /// The focus reports.
@@ -738,14 +761,17 @@ impl Pane {
         Ok(typed)
     }
 
-    /// Sends a key and keeps the record of the pressed keys; what [`Pane::key`] says of it.
+    /// Sends a key and keeps the record of the pressed keys; what [`Pane::key`] says of it. A key that the program holds
+    /// repeats and goes up as the key that went down, whatever a layout set since names it.
     fn send_key(&self, vt: &mut Vt, input: &KeyInput<'_>) -> Result<bool, PaneError> {
         let Vt {
             terminal, input: state, ..
         } = vt;
-        let Encoded { bytes, typed, record } = state.encode_key(terminal, input).map_err(PaneError::terminal)?;
+        let renamed = state.held(input).filter(|held| held.is_renamed(input)).cloned();
+        let input = renamed.as_ref().map_or(*input, |held| held.event(input));
+        let Encoded { bytes, typed, record } = state.encode_key(terminal, &input).map_err(PaneError::terminal)?;
         let sent = self.queue(&bytes)?;
-        state.track(input, sent, record);
+        state.track(&input, sent, record);
         Ok(typed)
     }
 

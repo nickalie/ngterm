@@ -1373,6 +1373,8 @@ to F12, the arrows also in the application cursor key mode.
   question takes the key. Any other release does not go to the program.
 - A half-typed sequence keeps its keys and their releases. When it breaks, an autorepeat or a release goes only if the
   program holds the key at that time.
+- A held key repeats and goes up as the key that its program saw go down, also when a layout set since names it as
+  another key. The next press has the name from the new layout.
 - A key goes up without its real release (`Pane::release_held`) when the pane loses the keyboard, and before a new press
   of the key, because its last release then never came. This is no typing: it keeps the selection and the scroll
   position.
