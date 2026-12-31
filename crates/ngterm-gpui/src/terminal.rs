@@ -266,8 +266,8 @@ enum HeldKeys {
 }
 
 impl KeyHold {
-    /// Takes every key ahead of the terminal's bindings: a cover, or a pane that waits for its connection (upstream's
-    /// `PaneLead.consumes`).
+    /// Takes every key ahead of the terminal's bindings, but not the paste chord of [`Shared::hold_keys`]: a cover, or
+    /// a pane that waits for its connection (upstream's `PaneLead.consumes`).
     #[must_use]
     pub fn every_key(run: impl Fn() + 'static) -> Self {
         let (keys, run) = (HeldKeys::Every, Rc::new(run));

@@ -8,9 +8,8 @@
 //!   the input method composes, or a key for a terminal with no pane, goes back to the window. Ghostty's app,
 //!   window and tab actions, and its split actions except `goto_split` (the deck moves the pane focus), stay
 //!   unperformed, as libghostty's apprt callbacks left them in the GTK build.
-//! - A terminal that holds its keys ([`Shared::hold_keys`]) sends none. A cover takes every key first. A held exit
-//!   ("Press any key to close") closes only at a key that no binding keeps and that has input for a program, so a chord
-//!   does its action there and a modifier alone does nothing, as in Ghostty. An autorepeat closes it too.
+//! - A terminal that holds its keys ([`super::KeyHold`]) sends none. A cover takes them before the bindings. A held
+//!   exit closes at a key that no binding keeps and that has input for a program, also at an autorepeat, as in Ghostty.
 //! - Releases come through the view's key-up listener. The pane keeps the one record of the keys that the program saw
 //!   go down ([`Pane::holds_key`]), and it alone decides: a key in it goes up for the program one time, and any other
 //!   release is not for the program. The encoder reports a release only under the Kitty protocol's event reporting and
@@ -354,8 +353,7 @@ impl TerminalView {
             return KeyTaker::Terminal;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
-            let held = self.shared.takes_input();
-            return if held { KeyTaker::Terminal } else { KeyTaker::Window };
+            return KeyTaker::Window;
         };
         // a key that types something ends a composition the platform left on screen (a completed dead key)
         if !stroke.text.is_empty() && self.shared.preedit().is_some() {
