@@ -612,14 +612,10 @@ impl Capture {
                 None => Arc::new(build_row(&mut row, id, seq, &colors.palette)?),
             });
         }
-        let kitty = self
-            .pending_kitty
-            .take()
-            .map_or_else(|| Arc::clone(&previous.kitty), Arc::new);
-        let kitty_changed = if kitty.draws_as(&previous.kitty) {
-            previous.kitty_changed
-        } else {
-            seq
+        let (kitty, kitty_changed) = match self.pending_kitty.take() {
+            None => (Arc::clone(&previous.kitty), previous.kitty_changed),
+            Some(view) if view.draws_as(&previous.kitty) => (Arc::new(view), previous.kitty_changed),
+            Some(view) => (Arc::new(view), seq),
         };
         self.kitty = Arc::clone(&kitty);
         self.state.clean();
