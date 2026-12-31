@@ -19,7 +19,8 @@
     /// after it: its question shows only once the first is answered; and, when asked, a machine `split`
     /// (`split.lan`) is saved already, with a session `work` of two panes side by side (``FakeSessionWorld``), whose
     /// origin asks a question as it is attached, and whose first pane runs Claude Code (``FakeChatWorld``), each when
-    /// asked too, its first Duplicate failing when asked; and, when asked, each Duplicate held until the test's cue
+    /// asked too, its first Duplicate failing when asked, its first pane showing an image when asked
+    /// (``FakeImageWorld``); and, when asked, each Duplicate held until the test's cue
     /// (``FakeCues/Cue/duplicateLands``); and, when asked, every listing of sessions held until the test's cue
     /// (``FakeCues/Cue/listingLands``); and, when asked, a Mac running agterm, `studio` (``FakeAgtermWorld``); and,
     /// when asked, a Mac running agterm beside ngterm, `duo` (``FakeAgtermWorld/seedBeside(_:core:keyId:)``); and, when
@@ -91,6 +92,9 @@
                     companion: arguments.contains(CoreChoice.fakeCompanionArgument),
                     chatCue: arguments.contains(CoreChoice.fakeChatArgument) ? cue : nil
                 )
+                if arguments.contains(CoreChoice.fakeImageArgument) {
+                    FakeImageWorld.seed(core)
+                }
                 if arguments.contains(CoreChoice.fakeSessionEndArgument) {
                     FakeSessionWorld.script(core, cue: cue)
                 }

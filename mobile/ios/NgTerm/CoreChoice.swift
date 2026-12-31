@@ -32,6 +32,9 @@ internal struct CoreChoice {
     internal static let fakeChatArgument = "-ngterm-fake-chat"
     /// With the fake session, the launch argument that lists a companion of it.
     internal static let fakeCompanionArgument = "-ngterm-fake-companion"
+    /// With the fake session, the launch argument that has the program in its first pane print an image
+    /// (``FakeImageWorld``).
+    internal static let fakeImageArgument = "-ngterm-fake-image"
     /// With the fake core, the launch argument that saves a Mac running agterm with one session
     /// (``FakeAgtermWorld``).
     internal static let fakeAgtermArgument = "-ngterm-fake-agterm"
