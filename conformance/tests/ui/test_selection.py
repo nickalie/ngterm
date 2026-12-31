@@ -9,6 +9,7 @@ import re
 import sys
 
 import pytest
+from agterm_conformance.ghostty_config import configured
 from agterm_conformance.match import assert_error, assert_ok
 from agterm_conformance.painted_pane import at
 from agterm_conformance.recording_program import RecordingProgram
@@ -115,6 +116,23 @@ def test_a_copy_as_html_gives_a_target_to_a_safe_link_alone(ctl, ui, program, cl
     assert links == [("https://example.com/", "safe"), ("#", "unsafe")]
     # a document that takes the paste knows no palette, so the color itself must be there
     assert re.findall(r'color: ([^;]*);[^>]*>orange', html) == ["rgb(255, 135, 0)"], html
+
+
+@pytest.mark.covers("behavior:pane.mouse-selection")
+def test_a_codepoint_map_changes_the_copied_text_alone(ctl, ui, program, clipboard):
+    text = "a\u2500b\u2502c"
+    program.show(f"{at(COL, ROW)}{text}")
+    program.drag((COL, ROW), (COL + len(text) - 1, ROW))
+    _wait_selected(ctl, program.sid, text)
+    copied = clipboard(ctl)
+    with configured(ctl, "clipboard-codepoint-map = U+2500-U+2502=<->\nclipboard-codepoint-map = U+2502=U+007C\n"):
+        ui.press(COPY)
+        copied.wait_text("a<->b|c")
+        assert ">a&lt;-&gt;b|c<" in copied.data("text/html").decode()
+        # a control command reads the screen, not what a copy makes of it
+        _wait_selected(ctl, program.sid, text)
+    ui.press(COPY)
+    copied.wait_text(text)
 
 
 @pytest.mark.covers("session.overlay.open", "session.overlay.copy", "cli:session overlay copy", "session.copy")
