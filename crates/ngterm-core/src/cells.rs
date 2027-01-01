@@ -21,13 +21,13 @@ pub fn count(text: &str) -> usize {
     if text.is_ascii() {
         return text.len();
     }
-    clusters(text).iter().map(|cluster| cluster.cells).sum()
+    clusters(text).map(|cluster| cluster.cells).sum()
 }
 
 /// The cells of the widest character of `text`.
 #[must_use]
 pub fn widest(text: &str) -> usize {
-    clusters(text).iter().map(|cluster| cluster.cells).max().unwrap_or(0)
+    clusters(text).map(|cluster| cluster.cells).max().unwrap_or(0)
 }
 
 /// The start of `text` that fits a row of `cells`, no cluster in part. Its first cluster is there even when it is
@@ -36,7 +36,6 @@ pub fn widest(text: &str) -> usize {
 pub fn row(text: &str, cells: usize) -> &str {
     let mut used = 0;
     let end = clusters(text)
-        .iter()
         .enumerate()
         .take_while(|(index, cluster)| {
             used += cluster.cells;
@@ -50,33 +49,34 @@ pub fn row(text: &str, cells: usize) -> &str {
 /// `text` as the terminal breaks it up: each character joins the cell before the cursor or starts the next one. That is
 /// by grapheme cluster, but a skin tone is its own cluster unless it follows an emoji that takes one. A character that
 /// the terminal drops stays with the cluster before it.
-#[must_use]
-pub fn clusters(text: &str) -> Vec<Cluster<'_>> {
-    let mut out = Vec::new();
+pub fn clusters(text: &str) -> impl Iterator<Item = Cluster<'_>> {
+    let mut scalars = text.char_indices();
     let mut start = 0;
     let mut open: Option<Open> = None;
-    for (at, scalar) in text.char_indices() {
-        if open.as_mut().is_some_and(|cluster| cluster.takes(scalar)) {
-            continue;
+    std::iter::from_fn(move || {
+        for (at, scalar) in scalars.by_ref() {
+            if open.as_mut().is_some_and(|cluster| cluster.takes(scalar)) {
+                continue;
+            }
+            // one with no cell of its own is dropped
+            if width(scalar) > 0
+                && let Some(ended) = open.replace(Open::new(scalar))
+            {
+                let text = &text[start..at];
+                start = at;
+                return Some(Cluster {
+                    text,
+                    cells: ended.cells,
+                });
+            }
         }
-        // one with no cell of its own is dropped
-        if width(scalar) > 0
-            && let Some(ended) = open.replace(Open::new(scalar))
-        {
-            out.push(Cluster {
-                text: &text[start..at],
-                cells: ended.cells,
-            });
-            start = at;
-        }
-    }
-    if !text.is_empty() {
-        out.push(Cluster {
-            text: &text[start..],
-            cells: open.map_or(0, |last| last.cells),
-        });
-    }
-    out
+        let rest = &text[start..];
+        start = text.len();
+        (!rest.is_empty()).then(|| Cluster {
+            text: rest,
+            cells: open.take().map_or(0, |last| last.cells),
+        })
+    })
 }
 
 /// The cluster at the cursor.
@@ -254,10 +254,7 @@ mod tests {
     #[test]
     fn a_text_breaks_up_into_what_the_terminal_draws() {
         let text = "a\u{200b}日\u{261d}\u{fe0f}\u{1f3fd}\u{200d}\u{1f467}\u{600}1";
-        let parts: Vec<(&str, usize)> = clusters(text)
-            .iter()
-            .map(|cluster| (cluster.text, cluster.cells))
-            .collect();
+        let parts: Vec<(&str, usize)> = clusters(text).map(|cluster| (cluster.text, cluster.cells)).collect();
 
         assert_eq!(
             parts,
