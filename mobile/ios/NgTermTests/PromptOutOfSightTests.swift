@@ -13,6 +13,29 @@ import UIKit
 @MainActor
 @Suite("the sheet over a session out of sight")
 internal struct PromptOutOfSightTests {
+    // names its column in the window's views
+    private final class ColumnView: UIView {
+        var column: NavigationSplitViewColumn?
+
+        deinit {
+            // nothing to release
+        }
+    }
+
+    private struct ColumnMark: UIViewRepresentable {
+        let column: NavigationSplitViewColumn
+
+        func makeUIView(context _: Context) -> ColumnView {
+            let view = ColumnView()
+            view.column = column
+            return view
+        }
+
+        func updateUIView(_: ColumnView, context _: Context) {
+            // a mark keeps its column
+        }
+    }
+
     // `work` attached and on screen in the app's frame
     @MainActor
     private struct Shown {
@@ -32,14 +55,22 @@ internal struct PromptOutOfSightTests {
         func leave() async throws {
             scaffold.compactColumn = .content
             try await AppWindow.until("the session goes out of sight") { graph.asks.onScreen.isEmpty }
+            try await rest(on: .content)
             scaffold.compactColumn = .sidebar
+            try await rest(on: .sidebar)
         }
 
         func comeBack() async throws {
             _ = scaffold.open(SessionWindowID(AppWindow.work))
             try await AppWindow.until("the session on screen") { graph.asks.onScreen == [AppWindow.work] }
-            try await AppWindow.until("the end of the step") {
-                AppWindow.stack(in: host)?.transitionCoordinator == nil
+            try await rest(on: .detail)
+        }
+
+        // a step back before the end of the step to the session can leave its view with no word of its disappearance
+        func rest(on column: NavigationSplitViewColumn) async throws {
+            try await AppWindow.until("the end of the step to \(column)") {
+                AppWindow.views(ColumnView.self, in: window).map(\.column) == [column]
+                    && AppWindow.stacks(in: host).allSatisfy { $0.transitionCoordinator == nil }
             }
         }
     }
@@ -55,11 +86,11 @@ internal struct PromptOutOfSightTests {
         let session = SessionModel(graph: graph, key: AppWindow.work)
         let scaffold = ScaffoldModel(windows: SessionWindows())
         let view = AppScaffold(model: scaffold) {
-            Color.clear
+            ColumnMark(column: .sidebar)
         } sessions: { _ in
-            Color.clear
+            ColumnMark(column: .content)
         } session: { _ in
-            Color.clear.sessionPrompts(graph, of: session)
+            ColumnMark(column: .detail).sessionPrompts(graph, of: session)
         } settings: {
             EmptyView()
         } onboarding: {
@@ -69,6 +100,7 @@ internal struct PromptOutOfSightTests {
         window.traitOverrides.horizontalSizeClass = .compact
         try await AppWindow.until("the compact frame") { scaffold.isCompact }
         let shown = Shown(graph: graph, core: core, session: session, scaffold: scaffold, window: window, host: host)
+        try await shown.rest(on: .sidebar)
         try await shown.comeBack()
         return shown
     }
