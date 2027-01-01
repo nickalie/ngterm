@@ -88,7 +88,7 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
         let target: PageTarget = action.targetFrame.map { $0.isMainFrame ? .mainFrame : .subframe } ?? .newWindow
         if target == .mainFrame, followed == url {
             followed = nil
-            loads.allows(action)
+            loads.allows(action, in: web)
             return .allow
         }
         let isFollowed = action.navigationType == .linkActivated
@@ -104,7 +104,7 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
                 return .allow
             }
             guard isFollowed, leavesSite(url, of: web) else {
-                loads.allows(action)
+                loads.allows(action, in: web)
                 return .allow
             }
             // the system would let an app that claims the address take a followed link: load it here instead
