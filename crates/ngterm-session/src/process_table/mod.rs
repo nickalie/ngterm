@@ -188,9 +188,10 @@ impl ConsoleMember {
 ///   `Start-Process -NoNewWindow`, a prompt helper. This needs a shell that signs its reports, the PowerShell of a live
 ///   pane.
 ///
-/// The parent of an MSYS program is an MSYS fork that is gone, so nothing tells who started it. It counts only in a pane
-/// with an MSYS shell, when no program is known to be the shell's. Each other shell is the parent of what it runs, so a
-/// program with no parent there is what an ended program left.
+/// The parent of an MSYS program is an MSYS fork that is gone, so nothing tells who started it. It counts only when no
+/// program is known to be the shell's, and only after the start of an MSYS shell in the foreground: `shell`, or one that
+/// the user typed in it. Each other shell is the parent of what it runs, so a program with no parent there is what an
+/// ended program left.
 ///
 /// `None` when `shell` is not among `members`.
 #[must_use]
@@ -209,62 +210,78 @@ fn foreground_program<'a>(
     if !on_a_console || root.group.is_none() || is_command_wrapper(argv) {
         return None;
     }
-    let mut programs: Vec<Started<'a>> = Vec::new();
-    for started in members
+    let origins: Vec<Origin<'a>> = members
         .iter()
-        .filter_map(|member| started_program(member, root, members))
-    {
-        let program = started.program;
-        let known = programs.iter().any(|other| other.program.pid == program.pid);
-        if !known && !program.is_apart_from(root) && line.can_hold_foreground(program.started) {
-            programs.push(started);
+        .filter_map(|member| Origin::of(member, root, members))
+        .collect();
+    let msys_shells = origins.iter().filter(|origin| {
+        origin.program.is_none()
+            && origin.is_known(root)
+            && origin.member.is_msys_shell()
+            && !origin.member.is_apart_from(root)
+    });
+    let forks_since = msys_shells
+        .map(|origin| origin.member.started)
+        .chain(root.is_msys_shell().then_some(root.started))
+        .min();
+
+    let mut known: Vec<&'a ConsoleMember> = Vec::new();
+    let mut forked: Vec<&'a ConsoleMember> = Vec::new();
+    for origin in &origins {
+        let Some(program) = origin.program else { continue };
+        let found = if origin.is_known(root) {
+            &mut known
+        } else if forks_since.is_some_and(|since| since <= origin.top.started) {
+            &mut forked
+        } else {
+            continue;
+        };
+        let is_new = found.iter().all(|other| other.pid != program.pid);
+        if is_new && !program.is_apart_from(root) && line.can_hold_foreground(program.started) {
+            found.push(program);
         }
     }
-    let forks = root.is_msys_shell()
-        || members
-            .iter()
-            .any(|member| member.is_idle_shell() && member.is_msys_shell());
-    if !forks || programs.iter().any(|started| started.by_shell) {
-        programs.retain(|started| started.by_shell);
-    }
+    let programs = if known.is_empty() { forked } else { known };
     let [only] = programs.as_slice() else {
         return None;
     };
-    let readable = only.program.argv.as_ref().is_some_and(|argv| !argv.is_empty());
-    (readable && only.program.console.is_some() && only.program.group.is_some()).then_some(only.program)
+    let readable = only.argv.as_ref().is_some_and(|argv| !argv.is_empty());
+    (readable && only.console.is_some() && only.group.is_some()).then_some(only)
 }
 
-/// A program of a pane, and if the processes between it and the pane's shell still show that the shell started it.
-struct Started<'a> {
-    program: &'a ConsoleMember,
-    by_shell: bool,
-}
-
-/// The program that `member` belongs to: of it and the processes above it, below `root`, the highest that is no idle
-/// shell. `None` for idle shells alone, for `root`, and for a process older than `root`, whose pid the parent of `root`
-/// once had.
-fn started_program<'a>(
+/// Where a process below the shell of a pane comes from, as far as its parents still show it.
+struct Origin<'a> {
     member: &'a ConsoleMember,
-    root: &ConsoleMember,
-    members: &'a [ConsoleMember],
-) -> Option<Started<'a>> {
-    let mut program = None;
-    let mut by_shell = false;
-    let mut next = Some(member);
-    // two members with one start time can name each other as parent
-    for _ in 0..members.len() {
-        let Some(process) = next.filter(|process| process.pid != root.pid && process.started >= root.started) else {
-            break;
-        };
-        if !process.is_idle_shell() {
-            program = Some(process);
+    /// The program that `member` belongs to: of it and the processes above it, the highest that is no idle shell.
+    program: Option<&'a ConsoleMember>,
+    /// The highest process above `member`, or `member` itself.
+    top: &'a ConsoleMember,
+}
+
+impl<'a> Origin<'a> {
+    /// `None` for `root`, and for a process older than `root`, whose pid the parent of `root` once had.
+    fn of(member: &'a ConsoleMember, root: &ConsoleMember, members: &'a [ConsoleMember]) -> Option<Self> {
+        let is_below = |process: &&ConsoleMember| process.pid != root.pid && process.started >= root.started;
+        let mut top = Some(member).filter(is_below)?;
+        let mut program = None;
+        // two members with one start time can name each other as parent
+        for _ in 0..members.len() {
+            if !top.is_idle_shell() {
+                program = Some(top);
+            }
+            let parent = members
+                .iter()
+                .find(|parent| parent.pid == top.parent && parent.started <= top.started);
+            let Some(parent) = parent.filter(is_below) else { break };
+            top = parent;
         }
-        by_shell = process.parent == root.pid;
-        next = members
-            .iter()
-            .find(|parent| parent.pid == process.parent && parent.started <= process.started);
+        Some(Self { member, program, top })
     }
-    program.map(|program| Started { program, by_shell })
+
+    /// Whether its processes still show that the shell `root` started it.
+    fn is_known(&self, root: &ConsoleMember) -> bool {
+        self.top.parent == root.pid
+    }
 }
 
 #[cfg(test)]

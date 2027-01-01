@@ -263,6 +263,51 @@ fn a_program_that_an_ended_program_left_is_in_the_background() {
     }
 }
 
+/// Only an MSYS shell that the user typed on the pane's console starts programs there whose parent is gone.
+#[test]
+fn an_msys_shell_elsewhere_gives_the_foreground_to_no_program_that_an_ended_one_left() {
+    let clock = Clock::now();
+    let none = CommandLine::default();
+    for shell in [CMD, PWSH] {
+        let shell = clock.process(SHELL, 1, shell);
+        let left = clock.process(21, 999, &["postgres.exe"]);
+        let typed = clock.process(20, SHELL, BASH);
+
+        let orphan = clock.process(20, 999, BASH);
+        let child = clock.process(21, 20, &["node", "server.js"]);
+        assert_eq!(foreground(&[shell.clone(), orphan, child], &none), SHELL);
+
+        let window = ConsoleMember {
+            console: Some(4004),
+            ..typed.clone()
+        };
+        let background = ConsoleMember {
+            group: Some(20),
+            ..typed.clone()
+        };
+        let hidden = ConsoleMember {
+            console: Some(4004),
+            ..clock.process(19, SHELL, &["agent.exe"])
+        };
+        let tool = ConsoleMember {
+            parent: 19,
+            ..typed.clone()
+        };
+        let other = clock.process(20, SHELL, PWSH);
+        for elsewhere in [vec![window], vec![background], vec![hidden, tool], vec![other]] {
+            let pane = [&[shell.clone(), left.clone()], &elsewhere[..]].concat();
+            assert_eq!(foreground(&pane, &none), SHELL, "{elsewhere:?}");
+        }
+        assert_eq!(foreground(&[shell.clone(), left.clone(), typed], &none), 21);
+
+        let later = clock.process(30, SHELL, BASH);
+        let pane = [shell, left, later];
+        assert_eq!(foreground(&pane, &none), SHELL, "older than the MSYS shell");
+        let man = clock.process(40, 998, &["man", "ls"]);
+        assert_eq!(foreground(&[&pane[..], &[man]].concat(), &none), 40);
+    }
+}
+
 #[test]
 fn a_fact_that_cannot_be_read_leaves_the_foreground_to_the_shell() {
     let clock = Clock::now();
