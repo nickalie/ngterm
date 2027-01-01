@@ -1,12 +1,12 @@
 //! A failed custom command's HUD text (upstream's `CommandFailure.swift`): the panel's first line from the command's
 //! name and failure reason, and its detail from the tail of what the command wrote to stderr.
 //!
-//! The runner posts the panel without the control dispatcher's text validation, so every string here is already
-//! stripped of escape sequences and control characters and capped at [`HudSpec::MAX_TEXT_LENGTH`].
+//! The panel opens through the control dispatcher, which refuses a text with a control character or over
+//! [`HudSpec::MAX_TEXT_LENGTH`]. Every string here is already [`one_line`] and capped, or no panel would show.
 
+use crate::clusters;
 use crate::hud::{HudSpec, text_length};
-use crate::model::naming::sanitized;
-use crate::terminal_text::stripping_escapes;
+use crate::terminal_text::{is_line_break, one_line};
 
 /// How much of stderr is retained, in bytes: only the last line is shown, and a command writing megabytes must not
 /// grow the buffer with it.
@@ -18,9 +18,9 @@ pub const TAIL_LIMIT: usize = 16 * 1024;
 #[must_use]
 pub fn detail(tail: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(tail);
-    text.split(is_newline)
+    text.split(is_line_break)
         .rev()
-        .map(cleaned)
+        .map(one_line)
         .find(|line| !line.is_empty())
         .map(capped)
 }
@@ -30,14 +30,14 @@ pub fn detail(tail: &[u8]) -> Option<String> {
 #[must_use]
 pub fn message(name: &str, reason: &str) -> String {
     const SEPARATOR: &str = ": ";
-    let reason = cleaned(reason);
+    let reason = one_line(reason);
     let used = text_length(&format!("{reason}{SEPARATOR}"));
     if used >= HudSpec::MAX_TEXT_LENGTH {
         return capped(reason);
     }
     let room = HudSpec::MAX_TEXT_LENGTH - used;
-    let mut name = cleaned(name);
-    while text_length(&name) > room && name.pop().is_some() {}
+    let mut name = one_line(name);
+    while text_length(&name) > room && clusters::pop(&mut name) {}
     if name.is_empty() {
         reason
     } else {
@@ -45,21 +45,8 @@ pub fn message(name: &str, reason: &str) -> String {
     }
 }
 
-fn is_newline(c: char) -> bool {
-    matches!(
-        c,
-        '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
-    )
-}
-
-/// Escape sequences dropped, then control characters, then surrounding blanks: an unstripped CSI would paint
-/// outside the panel, and stripping C0 alone leaves the `[31m` an escape trails behind.
-fn cleaned(text: &str) -> String {
-    super::keybind::trim_blank(&sanitized(&stripping_escapes(text))).to_owned()
-}
-
-/// Truncates to what a HUD accepts, measured in [`text_length`]'s unit, one scalar at a time.
+/// Truncates to what a HUD accepts, measured in [`text_length`]'s unit, one grapheme cluster at a time.
 fn capped(mut text: String) -> String {
-    while text_length(&text) > HudSpec::MAX_TEXT_LENGTH && text.pop().is_some() {}
+    while text_length(&text) > HudSpec::MAX_TEXT_LENGTH && clusters::pop(&mut text) {}
     text
 }

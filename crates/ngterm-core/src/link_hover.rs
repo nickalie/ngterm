@@ -5,10 +5,10 @@
 //! characters that could reorder or hide part of it are replaced before display.
 
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
-use unicode_segmentation::UnicodeSegmentation as _;
 use uuid::Uuid;
 
 use crate::Core;
+use crate::clusters;
 use crate::link_policy::{self, ClickOrigin};
 use crate::model::StatusPane;
 use crate::remote::peer::RemotePeer;
@@ -43,15 +43,8 @@ fn unsafe_char(c: char) -> bool {
 }
 
 fn truncated(text: &str) -> String {
-    let clusters: Vec<&str> = text.graphemes(true).collect();
-    if clusters.len() <= MAX_LENGTH {
-        return text.to_owned();
-    }
     let head = (MAX_LENGTH - 1) / 2;
-    let tail = MAX_LENGTH - 1 - head;
-    [&clusters[..head], &["…"], &clusters[clusters.len() - tail..]]
-        .concat()
-        .concat()
+    clusters::middle(text, head, MAX_LENGTH - 1 - head)
 }
 
 /// Whether `url` is a session link in a form some pane may print ([`PaneClick::session_link`]), whose session only
@@ -136,6 +129,8 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
+    use unicode_segmentation::UnicodeSegmentation as _;
+
     use super::*;
 
     #[test]

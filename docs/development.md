@@ -282,6 +282,19 @@ Linux build unless it names another OS.
   running in the session server, so the tree still reports it `backedByLive`. Sessions made at runtime start at
   once, shown or not. With no other unshown session that spawns, upstream's launch spawn pacer has nothing to pace,
   and the build has none.
+- Some texts differ from upstream by choice, so that a small pane and an error of more than one line stay readable:
+  - A plain HUD wraps at the width of the widest panel that its pane permits, at most 60 columns, as a markdown HUD does
+    (capability `hud-fits-pane`). Upstream always wraps it at 60, and a narrower panel breaks the rows inside a word. A
+    resized pane wraps the message again.
+  - A panel is at most 80% of its pane high. A plain HUD with more rows shows the first ones, and the last line
+    counts the others ("… 3 more"), as upstream does for a markdown HUD only. Upstream writes the other rows of a
+    plain one over each other on the last line.
+  - A markdown HUD shows at least one column and one row of its text. Upstream's is blank in a panel with no room beside
+    its padding.
+  - A line break or a tab inside the reason of a failure (`CommandFailure.cleaned`) is one space, so two lines of ssh do
+    not join ("peerConnection reset"). Upstream drops both. `ngterm-core`'s `terminal_text::one_line` does this for a
+    reason inside a sentence and for the text of an app banner. The strip of a pane that waits for its host shows the last line of ssh as upstream does.
+    `ngtermctl` prints a whole answer of ssh with its lines.
 - In the restore modes that capture commands (`rerun` and `live`), the app saves each pane's running command every 5
   minutes as well as at the quit, so a crash or a power loss keeps it (upstream v0.47,
   `crates/ngterm-core/src/restore/autosave.rs`). It reads the processes on a thread of its own and writes only a
@@ -1121,8 +1134,9 @@ images with Ghostty's license.
 Some GPUI dependencies are patched in the tree rather than built: `vendor/calloop` and
 `vendor/gpui-pre{,-wgpu,-linux,-windows}` (GPUI's dmabuf external surfaces for the HTML overlays, the font metrics
 accessors and the coverage masks the terminal's sprites paint with, the native key behind each key event on Linux and
-Windows, the HTML clipboard offer, a file drag that counts as mouse input and its position and list on X11, per-MIME clipboard access, the retry while another
-program holds the Windows clipboard, xdg-output geometry and X11 window state) are verified crates.io sources plus `build/patches/<crate>`, recreated by
+Windows, the HTML clipboard offer, a file drag that counts as mouse input and its position and list on X11, a line cut
+or wrapped only between grapheme clusters, per-MIME clipboard access, the retry while another program holds the Windows
+clipboard, xdg-output geometry and X11 window state) are verified crates.io sources plus `build/patches/<crate>`, recreated by
 `scripts/vendor-calloop.sh` and `scripts/vendor-gpui.sh` (`--check` compares, as CI does; `vendor-gpui.sh --diff`
 turns edits under `vendor/` back into the patch files). `vendor/portable-pty` (the PTY and child under `ngterm-pty`:
 ConPTY from kernel32 only, herdr's fixes for malformed Windows environments and directories on `PATH`, the child

@@ -712,6 +712,76 @@ fn a_narrowed_pane_rewraps_a_markdown_hud_and_grows_it_by_the_added_row() {
     );
 }
 
+/// The rows of the body the painter reads, below its header.
+fn painted_rows(fixture: &Fixture, id: Uuid) -> Vec<String> {
+    let body = std::fs::read_to_string(body_file(fixture, id)).unwrap();
+    body.lines().skip(1).map(str::to_owned).collect()
+}
+
+#[test]
+fn a_plain_hud_wraps_at_its_pane_on_open_on_update_and_when_the_pane_changes() {
+    let (a, b) = ("a".repeat(20), "b".repeat(20));
+    let one_row = vec![format!("{a} {b}")];
+    let two_rows = vec![a.clone(), b.clone()];
+    let (mut fixture, _dir, id) = open_measured(|args| args.message = Some(one_row[0].clone()));
+    let points = slot(&fixture, id).height_points.unwrap();
+    assert_eq!(painted_rows(&fixture, id), one_row);
+
+    assert!(left_pane(&mut fixture, id, 400.0, 1000.0));
+    assert_eq!(painted_rows(&fixture, id), two_rows, "a narrower pane");
+    assert_eq!(slot(&fixture, id).height_points, Some(points + CELL.1));
+
+    let update = hud(&mut fixture, SessionCmd::HudUpdate, id, |args| {
+        args.message = Some(format!("{b} {a}"));
+        args.pane = Some("left".into());
+    });
+    assert!(update.ok, "{update:?}");
+    assert_eq!(painted_rows(&fixture, id), [b.clone(), a.clone()], "an update");
+
+    assert!(left_pane(&mut fixture, id, 1600.0, 1000.0));
+    assert_eq!(painted_rows(&fixture, id), [format!("{b} {a}")], "a wider pane");
+    assert_eq!(slot(&fixture, id).height_points, Some(points));
+
+    let resize = hud(&mut fixture, SessionCmd::OverlayResize, id, |args| {
+        args.size_percent = Some(20);
+    });
+    assert!(resize.ok, "{resize:?}");
+    assert_eq!(painted_rows(&fixture, id), [b, a], "a forced width");
+}
+
+#[test]
+fn a_hud_is_cut_while_its_pane_is_too_low_and_whole_when_it_is_higher_again() {
+    let whole: Vec<String> = (0..4).map(|row| format!("{row}{}", "w".repeat(59))).collect();
+    let (mut fixture, _dir, id) = open_measured(|args| args.message = Some(whole.join(" ")));
+    assert_eq!(painted_rows(&fixture, id), whole);
+
+    assert!(left_pane(&mut fixture, id, 1600.0, CELL.1 * 4.0));
+    let low = painted_rows(&fixture, id);
+    let (last, first) = low.split_last().unwrap();
+    assert!(low.len() < whole.len(), "{low:?}");
+    assert_eq!(first, &whole[..first.len()]);
+    assert!(
+        last.contains(&format!("… {} more", whole.len() - first.len())),
+        "{last:?}"
+    );
+
+    assert!(left_pane(&mut fixture, id, 1600.0, 1000.0));
+    assert_eq!(painted_rows(&fixture, id), whole);
+}
+
+#[test]
+fn a_session_wide_plain_hud_wraps_at_the_detail_area_not_at_a_pane() {
+    let (mut fixture, _dir) = hud_fixture();
+    fixture.core.set_cell_estimator(Box::new(|_, _| CELL));
+    let id = fixture.sessions[0];
+    split_session(&mut fixture, id);
+    left_pane(&mut fixture, id, 400.0, 1000.0);
+    let message = format!("{} {}", "a".repeat(20), "b".repeat(20));
+    assert!(open(&mut fixture, id, &message).ok);
+
+    assert_eq!(painted_rows(&fixture, id), [message], "both panes give it 804 points");
+}
+
 #[test]
 fn a_width_forced_by_resize_holds_through_a_geometry_change_until_the_next_update() {
     let (mut fixture, _dir, id) = open_measured(|a| a.message = Some("working on it".into()));

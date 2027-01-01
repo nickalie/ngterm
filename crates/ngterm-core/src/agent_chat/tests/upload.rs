@@ -6,6 +6,7 @@ use std::io::{self, Cursor, Read};
 use std::time::{Duration, SystemTime};
 
 use crate::agent_chat::upload::{KEEP_FOR, UPLOAD_CAP, UploadError, prune, safe_name, store, uploads_dir};
+use crate::clusters::tests::{CLUSTERS, whole};
 
 fn now() -> SystemTime {
     // early 2027
@@ -122,4 +123,13 @@ fn an_upload_is_its_owners_alone_and_a_wider_uploads_directory_is_narrowed() {
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     store(&dir, "again.txt", 1, &mut Cursor::new(b"a"), now()).unwrap();
     assert_eq!(mode(&dir), 0o700);
+}
+
+#[test]
+fn a_long_name_ends_in_a_whole_cluster_before_its_extension() {
+    for cluster in CLUSTERS {
+        let name = safe_name(&format!("{}.png", cluster.repeat(60)));
+        assert!(whole(name.strip_suffix(".png").unwrap(), cluster) > 3, "{name}");
+        assert!(name.len() <= 120, "{name}");
+    }
 }

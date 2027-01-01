@@ -10,6 +10,7 @@ use ngterm_proto::{ControlRemoteSession, ControlRemoteTree, ControlResult, Respo
 
 use super::frames;
 use super::tree::{self, RemoteCommandResult, TREE_DEADLINE};
+use crate::terminal_text::one_line;
 
 /// How long a line run on the origin (`restore mode`, `session new`, `session close`, a companion's create) may take
 /// once connected (upstream's `remoteCompanionDeadline`).
@@ -65,11 +66,11 @@ pub fn reply_of(result: &RemoteCommandResult) -> Option<Response<ControlResult>>
 /// The text after "gave no answer": what ssh said, if anything.
 #[must_use]
 pub fn no_answer(result: &RemoteCommandResult, host: &str, rest: &str) -> String {
-    let stderr = result.stderr.trim();
-    if stderr.is_empty() {
+    let said = one_line(&result.stderr);
+    if said.is_empty() {
         format!("{host} gave no answer; {rest}")
     } else {
-        format!("{host} gave no answer ({stderr}); {rest}")
+        format!("{host} gave no answer ({said}); {rest}")
     }
 }
 
@@ -185,6 +186,7 @@ pub fn origin_created(result: &RemoteCommandResult, host: &str, noun: &str) -> R
 /// The failure of a `noun` created on `host` but not attached here.
 #[must_use]
 pub fn unattached(noun: &str, created: &str, host: &str, reason: &str) -> String {
+    let reason = one_line(reason);
     format!(
         "created {noun} {created} on {host} but could not attach it: {reason}; `ngtermctl live attach {host} \
          {created}` attaches it"

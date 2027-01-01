@@ -83,6 +83,7 @@ fn the_style_follows_the_slot() {
         file: PathBuf::from("/tmp/x"),
         height_percent: 12,
         height_points: Some(48.0),
+        grid: ngterm_core::hud::Grid::default(),
         font_size: None,
         resized_width_percent: None,
     });
@@ -116,6 +117,7 @@ fn caption(position: HudPosition, size_percent: i64, sticky: bool, frame: bool) 
             file: PathBuf::from("/tmp/x"),
             height_percent: 10,
             height_points: Some(48.0),
+            grid: ngterm_core::hud::Grid::default(),
             font_size: None,
             resized_width_percent: None,
         }),
@@ -570,6 +572,76 @@ fn settled_panel_link(h: &mut PanelHarness<'_>) -> (Entity<TerminalView>, gpui_k
         )
     });
     (view, at)
+}
+
+/// The grid (columns, rows) in the header of the live HUD's body.
+fn header_grid(h: &PanelHarness<'_>) -> (usize, usize) {
+    let slot = &h.state.core.library().held_session(h.session).unwrap().overlay;
+    let body = std::fs::read_to_string(&slot.hud.as_ref().unwrap().file).unwrap();
+    let mut fields = body.split(' ').map(|field| field.parse().unwrap());
+    (fields.next().unwrap(), fields.next().unwrap())
+}
+
+/// The cells (across, down) of the panel's terminal that the painted panel has room for.
+fn panel_room(h: &PanelHarness<'_>) -> Option<(f64, f64)> {
+    h.deck.read_with(h.cx, |deck, cx| {
+        let panel = deck.page(h.session)?.hud().panel()?;
+        let size = panel.hover.area.borrow().as_ref()?.0.size;
+        let cell = panel.terminal.read(cx).shared().cell_size();
+        Some((f64::from(size.width) / cell.0, f64::from(size.height) / cell.1))
+    })
+}
+
+#[gpui_kit::test]
+fn the_panel_holds_the_grid_its_rows_were_cut_to_at_each_size_and_scale(cx: &mut gpui_kit::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = panel_harness(dir.path(), cx);
+    let row = "w".repeat(50);
+    let tall = [row.as_str(); 5].join(" ");
+    for (message, frame, size_percent) in [
+        (tall.as_str(), true, None),
+        (&format!("{row} {row}"), false, None),
+        ("a panel of few columns", true, Some(10)),
+    ] {
+        let response = h.state.core.dispatch(&ngterm_proto::Request {
+            cmd: ngterm_proto::Command::Session(ngterm_proto::command::SessionCmd::HudOpen),
+            target: Some(h.session.to_string()),
+            args: Some(ngterm_proto::Args {
+                message: Some(message.to_owned()),
+                frame: Some(frame),
+                size_percent,
+                ..ngterm_proto::Args::default()
+            }),
+        });
+        assert!(response.ok, "{response:?}");
+        for scale in [1.0, 1.1, 1.25, 1.5, 1.75, 2.0] {
+            h.cx.simulate_scale_factor_change(scale);
+            for height in [60., 97., 130., 163., 211., 304.] {
+                h.cx.simulate_resize(gpui_kit::size(px(200. + height), px(height)));
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                loop {
+                    h.turn();
+                    let (_, view) = h.panel();
+                    let drawn = view.read_with(h.cx, |view, _| {
+                        view.painted().map(|frame| (usize::from(frame.cols), frame.rows.len()))
+                    });
+                    let header = header_grid(&h);
+                    let room = panel_room(&h);
+                    #[expect(clippy::cast_precision_loss, reason = "a panel's grid fits f64")]
+                    let fits = room.is_some_and(|room| header.0 as f64 <= room.0 && header.1 as f64 <= room.1);
+                    if h.posted.0.lock().unwrap().is_empty() && drawn == Some(header) && fits {
+                        break;
+                    }
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "{message:?} {height} high at {scale}: painted for {header:?}, drawn in {drawn:?}, room for {room:?}"
+                    );
+                }
+            }
+        }
+    }
+    let (terminal, _) = h.panel();
+    terminal.read_with(h.cx, |terminal, _| terminal.shared().teardown());
 }
 
 #[gpui_kit::test]

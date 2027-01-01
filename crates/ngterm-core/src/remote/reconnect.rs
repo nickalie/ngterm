@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use ngterm_proto::tree::ControlReconnect;
 use uuid::Uuid;
 
+use crate::clusters;
+
 /// The cap of the first failures in a row.
 const FIRST_CAP: Duration = Duration::from_secs(30);
 /// The cap once a link kept failing: a laptop asleep for the night is not retried every thirty seconds, and never
@@ -60,7 +62,7 @@ impl RemoteLinkNotice {
 /// A pane that loses the link again this soon after attaching keeps its backoff, so a host that answers the probe but
 /// fails the attach is not retried every second.
 pub const SETTLE: Duration = Duration::from_secs(60);
-/// The longest reason a waiting pane shows, in characters.
+/// The longest reason a waiting pane shows, in grapheme clusters (upstream's Swift `Character`s).
 pub const REASON_LIMIT: usize = 200;
 
 /// One pane waiting to be attached again.
@@ -308,15 +310,11 @@ fn countdown(left: Duration) -> String {
 /// `reason(fromStderr:)`).
 fn reason(stderr: &str) -> Option<String> {
     let last = stderr
-        .split(['\n', '\r', '\u{0b}', '\u{0c}', '\u{85}', '\u{2028}', '\u{2029}'])
+        .split(crate::terminal_text::is_line_break)
         .map(crate::model::naming::sanitized)
         .rfind(|line| !line.chars().all(char::is_whitespace))?;
-    Some(
-        last.trim_matches(|ch: char| ch == ' ' || ch == '\t')
-            .chars()
-            .take(REASON_LIMIT)
-            .collect(),
-    )
+    let line = last.trim_matches(|ch: char| ch == ' ' || ch == '\t');
+    Some(clusters::first(line, REASON_LIMIT).unwrap_or(line).to_owned())
 }
 
 #[cfg(test)]
@@ -466,6 +464,14 @@ mod tests {
                 reason: None
             })
         );
+    }
+
+    #[test]
+    fn a_capped_reason_ends_in_a_whole_cluster() {
+        for cluster in clusters::tests::CLUSTERS {
+            let shown = reason(&cluster.repeat(REASON_LIMIT + 1)).unwrap();
+            assert_eq!(clusters::tests::whole(&shown, cluster), REASON_LIMIT);
+        }
     }
 
     #[test]

@@ -132,6 +132,7 @@ share is asserted directly, with no capability.
 | `e2e-web-engine` |  | Rust-only, Linux: a build with `e2e-feed` whose pages download their web engine: a launch can give it a web engine fixture (`launch(web_engine=...)`) |
 | `viewer-opens-urls` |  | Rust-only, Linux: a program in a session of a remote origin opens a web address through the opener a pane gets (`BROWSER`, and an `xdg-open` last on `PATH`), which runs `browser.open`, and the viewer that leads the session opens it in its own browser, a loopback address through a forward to the origin |
 | `hud-text` |  | Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen (`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message |
+| `hud-fits-pane` |  | Rust-only: a plain HUD wraps at the text columns of the widest panel its pane permits, at most 60, so a narrow pane shows each word whole; upstream wraps at 60 columns in any pane |
 | `phone-fixture` |  | Rust-only: `NGTERM_SSH_FIXTURE` gives `ngtermctl phone` and Settings > Phones a directory in place of the user's home and sshd's own, so a test pairs a phone with a private sshd; upstream's release CLI reads no such variable and would edit the account's keys file |
 | `window-geometry` | yes | window x/y position is settable through `window.move`, read back as `geometry` and restored |
 | `window-minimize` | yes | `window.minimize` and `window.new --minimized` take effect and read back as `minimized` |
@@ -200,6 +201,7 @@ never ahead of it. It claims (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`, plus t
   Rust-only extension (below);
 - `e2e-web-engine`: only in those stages on Linux, a web engine fixture, a Rust-only extension (below);
 - `hud-text`: on every OS, `session.hud.text`, the read-back of a HUD's painted text, a Rust-only extension (below);
+- `hud-fits-pane`: on every OS, a plain HUD's rows wrapped at the width of its panel, a Rust-only extension (below);
 - `viewer-opens-urls`: on Linux, a program's web address opened in the browser of the viewer that leads its session, a
   Rust-only extension (below).
 
@@ -253,10 +255,10 @@ ghostty config sets `copy-on-select = false`.
 A Rust-only extension is a capability the reference does not claim, so its tests (`requires` on it) skip as
 `unsupported` on the reference and the reference discipline holds them to nothing there: the Rust CI validates them
 instead, with `--must-pass` on the capability in every job whose host can claim it.
-Today there are eighteen: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
+Today there are nineteen: `live-any-shell`, `agent-chat`, `pages-survive`, `kitty-clipboard`, `agterm-peer`,
 `shell-profiles`, `web-worker-faults`, `sidebar-search`, `auto-follow-skips-ended`, `live-attach-no-select`,
 `split-focus-survives-relaunch`, `live-attach-one-row`, `own-updater`, `e2e-feed`, `e2e-web-engine`, `hud-text`,
-`viewer-opens-urls` and `phone-fixture`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
+`hud-fits-pane`, `viewer-opens-urls` and `phone-fixture`. `live-any-shell`: a Live pane runs its shell in its live session (the password database's login
 shell, or the one ghostty `command` names in its place), zsh and fish as upstream, bash and PowerShell as well, each
 started with its shell integration the way libghostty starts a shell it spawns itself (`ZDOTDIR` for zsh, `ENV` in
 POSIX mode for bash, `XDG_DATA_DIRS` for fish, the integration's root merged in front of the pane's own value as
@@ -447,6 +449,13 @@ test that opens or updates a HUD can thus wait until the panel shows its message
 the painter's frame of that message is never left to timing. Its test is `test_hud_text_reads_the_painted_panel` in
 `tests/protocol/test_hud.py`, and the other tests there wait on it where the build claims it. The build claims it on
 every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs run with `--must-pass hud-text`.
+
+`hud-fits-pane`: upstream wraps a plain message and its detail at 60 columns in any pane (`HudLayout.wrapColumns`), and
+only a markdown message at the width of its panel. A panel is at most 80% of its pane, so in a pane of less than about
+82 columns the terminal breaks upstream's rows inside a word, and the next row can write over the rest. This build
+wraps both kinds at the text columns of the widest panel that the pane permits, a plain message at 60 at most, so a
+wide pane gives upstream's rows. Its test is `tests/ui/test_hud_narrow_pane_ui.py`. The build claims it on every OS
+(`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs run with `--must-pass hud-fits-pane`.
 
 `phone-fixture`: `NGTERM_SSH_FIXTURE` keeps `ngtermctl phone` off the account's own keys file, which upstream's release
 CLI would edit. Its tests are in `tests/cli/test_phone_cli.py` and `tests/ui/test_phones_settings_ui.py`. They also run

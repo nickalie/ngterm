@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use super::stripping_escapes;
+use super::{one_line, stripping_escapes};
 
 /// Upstream's `strippingEscapesDropsEverySequenceAndKeepsTheText`.
 const CASES: &[(&str, &str)] = &[
@@ -48,4 +48,24 @@ fn a_sequence_keeps_the_text_around_it_whole_characters_included() {
 #[test]
 fn text_with_no_escape_is_borrowed() {
     assert!(matches!(stripping_escapes("plain [31m"), Cow::Borrowed("plain [31m")));
+}
+
+#[test]
+fn one_line_makes_each_run_of_line_breaks_one_space() {
+    for (text, expected) in [
+        ("one two", "one two"),
+        ("one\ntwo", "one two"),
+        ("one\r\ntwo\r\n", "one two"),
+        ("one\r\n\r\n  \n\u{b}\u{c}two", "one two"),
+        ("one\u{85}two\u{2028}three\u{2029}four", "one two three four"),
+        ("one \n  two", "one two"),
+        ("one\n\u{1b}[0m\n\u{7}\ntwo", "one two"),
+        ("one\ttwo", "one two"),
+        ("one  two", "one  two"),
+        ("\u{1b}[31mone\u{1b}[0m\u{7}two", "onetwo"),
+        ("\u{9b}one\u{7f}\u{80}two\u{9f}", "onetwo"),
+        ("\r\n \t", ""),
+    ] {
+        assert_eq!(one_line(text), expected, "{text:?}");
+    }
 }

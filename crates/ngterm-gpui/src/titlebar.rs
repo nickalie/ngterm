@@ -47,6 +47,7 @@ use gpui_kit::{
 use ngterm_core::Core;
 use ngterm_core::app_actions::ActionEffect;
 use ngterm_core::chrome::{ChromeColors, Rgb};
+use ngterm_core::clusters;
 use ngterm_core::keymap::{BuiltinAction, Chord, Modifiers};
 use ngterm_core::model::AgentStatus;
 use ngterm_core::persist::settings::ToolbarMode;
@@ -500,20 +501,13 @@ struct Button {
     hint: String,
 }
 
-/// `host` cut in the middle past `limit` characters, so an ssh target keeps both its ends (the GTK build's
+/// `host` cut in the middle past `limit` grapheme clusters, so an ssh target keeps both its ends (the GTK build's
 /// `max_width_chars(30)` with middle ellipsizing).
 #[must_use]
 pub fn middle_ellipsis(host: &str, limit: usize) -> String {
-    let count = host.chars().count();
-    if count <= limit || limit < 3 {
-        return host.to_owned();
-    }
-    let keep = limit - 1;
+    let keep = limit.saturating_sub(1);
     let head = keep.div_ceil(2);
-    let tail = keep - head;
-    let start: String = host.chars().take(head).collect();
-    let end: String = host.chars().skip(count - tail).collect();
-    format!("{start}…{end}")
+    clusters::middle(host, head, keep - head)
 }
 
 /// `composition` with its long texts cut to what a line across the whole window can show.

@@ -37,12 +37,14 @@ const NOT_REALIZED: &str = "hud not realized";
 /// A placement over a pane the deck does not lay out (upstream's `PaneOverlayError.paneNotVisible`).
 pub(crate) const PANE_NOT_VISIBLE: &str = "pane not visible";
 
-/// The terminal's padding inside the panel, per side (upstream's `ControlServer.windowPadding`); the panel's surface
-/// is given exactly this padding, so the grid the painter centers in owes it.
+/// The padding a panel is measured with around its grid, per side, in the frontend's logical pixels (upstream's
+/// `ControlServer.windowPadding`). The panel's terminal takes that grid ([`crate::model::HudState::grid`]), and the
+/// padding is what the grid leaves.
 pub const WINDOW_PADDING: (f64, f64) = (8.0, 6.0);
 
-/// A cell of a font family (`None` for the default monospace) at a point size, width and height in points, for a
-/// session no terminal draws yet (upstream's `ControlServer.cellSize(family:size:)`).
+/// A cell of a font family (`None` for the default monospace) at a point size, width and height in the frontend's
+/// logical pixels (upstream's points), for a session no terminal draws yet (upstream's
+/// `ControlServer.cellSize(family:size:)`).
 pub type CellEstimator = Box<dyn Fn(Option<&str>, f64) -> (f64, f64)>;
 
 /// One armed auto-hide: the HUD of `session` comes down after `delay` unless an open, update or close superseded it.
@@ -500,12 +502,12 @@ impl Core {
 
 /// Writes the live HUD's body atomically (a temp file renamed over it: the painter re-reads it with no locking), its
 /// grid the one the panel took (upstream's `writeHudBody`). False with no HUD up or a refused write.
-fn write_body(store: &AppStore, session: Uuid, pane: &PaneMetrics) -> bool {
-    let Some(slot) = store.session(session).map(|found| &found.overlay) else {
+fn write_body(store: &mut AppStore, session: Uuid, pane: &PaneMetrics) -> bool {
+    let Some(slot) = store.session_mut(session).map(|found| &mut found.overlay) else {
         return false;
     };
-    let (Some(hud_state), Some(spec), Some(size)) =
-        (slot.hud.as_ref(), slot.effective_hud_spec(), slot.hud_panel_size())
+    let (Some(spec), Some(size), Some(hud_state)) =
+        (slot.effective_hud_spec(), slot.hud_panel_size(), slot.hud.as_mut())
     else {
         return false;
     };
@@ -518,6 +520,7 @@ fn write_body(store: &AppStore, session: Uuid, pane: &PaneMetrics) -> bool {
         let _ = std::fs::remove_file(&staging);
         return false;
     }
+    hud_state.grid = grid;
     true
 }
 

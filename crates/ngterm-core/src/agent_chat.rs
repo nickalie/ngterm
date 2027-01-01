@@ -46,6 +46,8 @@ use serde_json::Value;
 
 use event::{LINE_CAP, MALFORMED, OVERSIZED};
 
+use crate::clusters;
+
 /// Turns an agent's transcript lines into chat events.
 pub trait TranscriptParser {
     /// The events one line makes. `line` is the line without its newline, `cursor` its byte offset in the file. A
@@ -101,13 +103,12 @@ fn unknown(cursor: u64, entry: &str) -> ChatEvent {
     }
 }
 
-/// `text` cut to at most `cap` bytes on a character boundary, and whether it was cut.
+/// `text` cut to at most `cap` bytes between two grapheme clusters, and whether it was cut.
 fn cap(text: &str, cap: usize) -> (String, bool) {
     if text.len() <= cap {
         return (text.to_owned(), false);
     }
-    let end = text.floor_char_boundary(cap);
-    (text[..end].to_owned(), true)
+    (clusters::within_bytes(text, cap).to_owned(), true)
 }
 
 /// The first line of `text`, cut to [`event::TITLE_CAP`] bytes.

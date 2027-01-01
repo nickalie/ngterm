@@ -73,7 +73,7 @@ pub fn cell_estimator(text: Arc<TextSystem>) -> ngterm_core::CellEstimator {
 pub struct PanelStyle {
     /// The pane fraction the panel takes across.
     pub width_fraction: f64,
-    /// The pane fraction it takes down, when no height in points was measured.
+    /// The pane fraction it takes down, when no height in pixels was measured.
     pub height_fraction: f64,
     /// The measured height, which wins over the fraction.
     pub height_points: Option<f64>,
@@ -148,8 +148,8 @@ pub struct HudPlacement {
 }
 
 /// The panel's own config: its background at the window's `opacity` (baked in at open, upstream's
-/// `applyOverlayBackgroundColor`), and the padding it was measured with, pinned against the user's `window-padding-*`
-/// (upstream's `hudPaddingConfig`).
+/// `applyOverlayBackgroundColor`), and a balanced padding, pinned against the user's `window-padding-*` (upstream's
+/// `hudPaddingConfig`).
 #[must_use]
 pub fn config_overlay(background: Option<&str>, opacity: f64) -> String {
     let color = background.map(|hex| BackgroundWatermark {
@@ -371,14 +371,19 @@ pub fn sync_page(
     let laid_out = plan.is_some_and(|plan| scope.is_none_or(|slot| plan.shows(slot)));
     layer.placement = Some(HudPlacement { style, scope });
     layer.visible = shown && laid_out;
-    if let Some(panel) = &layer.panel {
+    if let Some((panel, hud)) = layer.panel.as_ref().zip(session.overlay.hud.as_ref()) {
         let visible = layer.visible;
-        panel.view.update(cx, |view, cx| view.set_shown(visible, cx));
+        let cells = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
+        let grid = (cells(hud.grid.columns), cells(hud.grid.rows));
+        panel.view.update(cx, |view, cx| {
+            view.set_grid(grid, cx);
+            view.set_shown(visible, cx);
+        });
     }
 }
 
 /// The panel's terminal: the painter over the HUD's body file, run in process (no program, so no environment or
-/// directory), at the HUD's font size, padded as the panel was measured, on the HUD's own background.
+/// directory), at the HUD's font size, with the HUD's own background and padding ([`config_overlay`]).
 fn spawn(session: &Session, generation: u64, hud: &HudContext<'_>, cx: &mut Context<crate::deck::Deck>) -> HudPanel {
     let slot = &session.overlay;
     let state = slot.hud.as_ref();

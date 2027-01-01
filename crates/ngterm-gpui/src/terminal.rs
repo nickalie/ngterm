@@ -370,6 +370,8 @@ pub struct Shared {
     scale: Cell<f32>,
     metrics: Cell<Option<(u32, u32, u64, CellMetrics)>>,
     laid: Cell<Option<Laid>>,
+    /// The grid (columns, rows) the owner gives the terminal in place of the one that fits its view.
+    grid: Cell<Option<(u16, u16)>>,
     effects: RefCell<Vec<Effect>>,
     wake: async_channel::Sender<()>,
     /// The first frame was drawn (logged once).
@@ -1033,6 +1035,7 @@ impl Terminal {
             scale: Cell::new(1.0),
             metrics: Cell::new(None),
             laid: Cell::new(None),
+            grid: Cell::new(None),
             effects: RefCell::new(Vec::new()),
             wake,
             drew: Cell::new(false),
@@ -1346,6 +1349,13 @@ impl TerminalView {
             if shown {
                 self.link_follows_output(cx);
             }
+            cx.notify();
+        }
+    }
+
+    /// Gives the terminal `grid` (columns, rows) at any size of the view.
+    pub fn set_grid(&mut self, grid: (u16, u16), cx: &mut Context<Self>) {
+        if self.shared.grid.replace(Some(grid)) != Some(grid) {
             cx.notify();
         }
     }

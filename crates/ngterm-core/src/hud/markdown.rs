@@ -11,7 +11,8 @@ use bitflags::bitflags;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use unicode_normalization::UnicodeNormalization;
 
-use super::layout::{MAX_COLUMNS, cell_count};
+use super::layout::{MAX_COLUMNS, cell_count, row_end};
+use crate::clusters;
 use crate::link_policy::{self, LinkDisposition};
 
 bitflags! {
@@ -687,8 +688,9 @@ pub fn rows(lines: &[Line], width: usize) -> Vec<Vec<Run>> {
         .collect()
 }
 
-/// Clips `rows` to a `columns` x `limit` budget. A row too wide keeps `columns - 1` cells and ends in `…`; too many
-/// rows keep `limit - 1` and end in a dimmed `… N more`, N counting every hidden row.
+/// Clips `rows` to a `columns` x `limit` budget. A row too wide keeps the whole grapheme clusters that fit
+/// `columns - 1` cells and ends in `…`; too many rows keep `limit - 1` and end in a dimmed `… N more`, N counting every
+/// hidden row.
 #[must_use]
 pub fn fitted(rows: &[Vec<Run>], columns: usize, limit: usize) -> Vec<Vec<Run>> {
     if limit == 0 || columns == 0 {
@@ -703,7 +705,7 @@ pub fn fitted(rows: &[Vec<Run>], columns: usize, limit: usize) -> Vec<Vec<Run>> 
     kept.iter().map(|row| clipped(row, columns)).collect()
 }
 
-/// `row` cut to `columns` cells, ending in `…` when it had to be cut.
+/// `row` cut to at most `columns` cells, ending in `…` when it had to be cut.
 #[must_use]
 pub fn clipped(row: &[Run], columns: usize) -> Vec<Run> {
     if width(row) <= columns {
@@ -712,7 +714,9 @@ pub fn clipped(row: &[Run], columns: usize) -> Vec<Run> {
     if columns == 0 {
         return Vec::new();
     }
-    let mut out = merged(cells(row).into_iter().take(columns - 1));
+    let text: String = row.iter().map(|run| run.text.as_str()).collect();
+    let kept = cell_count(clusters::within_chars(&text, columns - 1));
+    let mut out = merged(cells(row).into_iter().take(kept));
     out.push(Run::new(ELLIPSIS, Style::empty()));
     out
 }
@@ -818,11 +822,21 @@ fn wrapped(line: &Line, width: usize) -> Vec<Vec<Run>> {
     }
 }
 
+/// How many of `cells` a row of `limit` holds, without a part of a grapheme cluster ([`row_end`]).
+fn row_cells(cells: &[Cell<'_>], limit: usize) -> usize {
+    if cells.len() <= limit {
+        return cells.len();
+    }
+    // the cell after the row tells if a cluster goes on
+    let text: String = cells[..=limit].iter().map(|cell| cell.scalar).collect();
+    cell_count(&text[..row_end(&text, limit)])
+}
+
 fn hard_wrapped<'a>(cells: &[Cell<'a>], limits: Limits) -> Vec<Vec<Cell<'a>>> {
     let mut rows: Vec<Vec<Cell<'a>>> = Vec::new();
     let mut rest = cells;
     loop {
-        let (row, tail) = rest.split_at(limits.at(rows.len()).min(rest.len()));
+        let (row, tail) = rest.split_at(row_cells(rest, limits.at(rows.len())));
         rows.push(row.to_vec());
         rest = tail;
         if rest.is_empty() {
@@ -853,7 +867,7 @@ fn word_wrapped<'a>(cells: &[Cell<'a>], limits: Limits) -> Vec<Vec<Cell<'a>>> {
             rows.push(std::mem::take(&mut current));
         }
         while word.len() > limits.at(rows.len()) {
-            let (row, tail) = word.split_at(limits.at(rows.len()));
+            let (row, tail) = word.split_at(row_cells(word, limits.at(rows.len())));
             rows.push(row.to_vec());
             word = tail;
         }

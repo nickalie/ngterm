@@ -1,11 +1,15 @@
 //! Ported from upstream's `HudTests` (the spec, vocabulary and layout halves; the JSON coding tests belong to the
 //! protocol layer).
 
+use unicode_normalization::UnicodeNormalization as _;
+
 use super::layout::{
     HORIZONTAL_PADDING, NO_TEXT_COLOR, SPINNER_WIDTH, VERTICAL_PADDING, body_lines, cell_count, height_percent,
     height_points, markdown_body, width_percent, wrap, wrap_columns,
 };
+use super::painter::Painter;
 use super::*;
+use crate::clusters::tests::{CLUSTERS, whole};
 
 fn spec(message: &str) -> HudSpec {
     HudSpec::new(message)
@@ -228,7 +232,10 @@ fn embedded_newlines_become_hard_breaks_with_no_blank_lines() {
         ..spec("one\n\ntwo three")
     };
 
-    assert_eq!(body_lines(&broken), ["one", "two three", "", "four", "five"]);
+    assert_eq!(
+        body_lines(&broken, MAX_COLUMNS),
+        ["one", "two three", "", "four", "five"]
+    );
     assert_eq!(boxed(&broken).rows, 5 + VERTICAL_PADDING * 2);
 }
 
@@ -314,7 +321,7 @@ fn the_header_carries_the_panels_own_grid() {
     assert_eq!(painted, grid(22, 3));
     assert_eq!(measured, grid(22, 3));
     assert!(rendered_body(&message, painted, 4242).starts_with("22 3 0 4242 0.5 - 0\n"));
-    assert_eq!((painted.rows - body_lines(&message).len()) / 2, 1);
+    assert_eq!((painted.rows - body_lines(&message, MAX_COLUMNS).len()) / 2, 1);
 }
 
 #[test]
@@ -346,15 +353,62 @@ fn paint_grid_falls_back_to_the_box_without_a_measured_pane() {
         paint_grid(&working, &HudPanelSize::new(80, 10), &unmeasured),
         boxed(&working)
     );
+}
+
+#[test]
+fn a_panel_with_no_whole_cell_has_the_one_cell_of_its_terminal() {
     let tiny = padded(8.0, 18.0, 30.0, 30.0);
-    assert_eq!(panel_grid(&HudPanelSize::new(40, 40), &tiny), None);
+    assert_eq!(panel_grid(&HudPanelSize::new(40, 40), &tiny), Some(grid(1, 1)));
+
+    let low = padded(8.0, 18.0, 800.0, 30.0);
+    assert_eq!(
+        painted(&spec("the first\nthe last"), &low).1,
+        ["\u{1B}[2m… 2 more\u{1B}[22m"]
+    );
+    for message in [spec("one"), markdown("one")] {
+        assert_eq!(painted(&message, &low).1, ["one"]);
+    }
+}
+
+#[test]
+fn a_panel_of_few_columns_shows_its_text_and_a_spinner_only_beside_it() {
+    let glyph = HudSpinner::Dot.frames()[0];
+    for message in [spec("busy"), markdown("busy")] {
+        for spinner in [None, Some(HudSpinner::Dot)] {
+            let hud = HudSpec {
+                spinner,
+                ..message.clone()
+            };
+            for columns in 1..=10 {
+                let frame = Painter::new()
+                    .tick(&rendered_body(&hud, grid(columns, 9), 1))
+                    .output
+                    .unwrap();
+
+                let spins = spinner.is_some() && columns > SPINNER_WIDTH;
+                assert_eq!(frame.contains(glyph), spins, "{hud:?} in {columns}");
+                let rows: Vec<String> = frame
+                    .split("\u{1B}[E")
+                    .map(|row| crate::terminal_text::stripping_escapes(row).into_owned())
+                    .collect();
+                for row in &rows {
+                    assert!(cell_count(row) <= columns, "{row:?} in {columns}");
+                }
+                assert_eq!(
+                    rows.concat().replace([' ', '\u{A0}'], "").replace(glyph, ""),
+                    "busy",
+                    "{columns}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
 fn width_is_counted_in_the_unit_the_helper_counts() {
     let decomposed = "cafe\u{0301} au lait";
 
-    let lines = body_lines(&spec(decomposed));
+    let lines = body_lines(&spec(decomposed), MAX_COLUMNS);
 
     assert_eq!(lines.len(), 1);
     assert_eq!(cell_count(&lines[0]), 12);
@@ -439,6 +493,14 @@ fn a_markdown_table_wider_than_the_panel_is_still_clipped() {
 }
 
 #[test]
+fn a_markdown_table_wider_than_a_row_of_text_is_whole_in_a_panel_that_has_room() {
+    let cell = "x".repeat(MAX_COLUMNS + 10);
+    let body = markdown_body(&markdown(&format!("| {cell} |\n|---|\n| y |")), grid(100, 9));
+
+    assert!(body.lines.iter().any(|line| line.contains(&cell)), "{:?}", body.lines);
+}
+
+#[test]
 fn a_markdown_message_is_measured_and_wrapped_at_the_width_the_pane_allows() {
     let pane = PaneMetrics::new(8.0, 18.0, 400.0, 800.0);
     let linked = markdown("aaaa bbbb cccc dddd eeee ffff gggg [the link](http://x) hhhh iiii jjjj");
@@ -472,10 +534,10 @@ fn a_one_row_spinning_markdown_body_shows_only_the_marker() {
 }
 
 #[test]
-fn an_empty_markdown_budget_still_writes_a_markdown_block_width() {
-    let body = markdown_body(&markdown("a"), grid(4, 2));
+fn an_empty_markdown_message_still_writes_a_markdown_block_width() {
+    let body = markdown_body(&markdown(""), grid(4, 2));
 
-    assert!(body.lines.is_empty());
+    assert!(body.lines.concat().is_empty());
     assert_eq!(body.block_width, 1);
 }
 
@@ -757,4 +819,270 @@ fn pane_frames_merge_only_what_the_other_has() {
     assert_eq!(frames.pane(false), Some(frame(1.0)));
     assert_eq!(frames.pane(true), Some(frame(3.0)));
     assert_eq!(frames.detail, Some(frame(4.0)));
+}
+
+#[test]
+fn a_long_word_is_split_between_clusters_and_a_cluster_wider_than_the_row_inside_itself() {
+    for cluster in CLUSTERS {
+        let composed: String = cluster.nfc().collect();
+        let size = cell_count(&composed);
+        let word = format!("x{}", cluster.repeat(30));
+        for columns in size + 1..MAX_COLUMNS {
+            let rows = wrap(&word, columns);
+            assert_eq!(rows.concat(), format!("x{}", composed.repeat(30)));
+            for row in &rows {
+                whole(row.trim_start_matches('x'), &composed);
+                assert!(cell_count(row) <= columns, "{row} in {columns}");
+            }
+        }
+    }
+    let family = CLUSTERS[1];
+    assert_eq!(wrap(family, 3).concat(), family);
+    assert_eq!(wrap(family, 3).len(), 2);
+}
+
+/// The body a plain `spec` gets in `pane`, as the painter reads it: the grid of its header and its rows.
+fn painted(spec: &HudSpec, pane: &PaneMetrics) -> (Grid, Vec<String>) {
+    let size = panel_size(spec, pane);
+    let taken = HudPanelSize {
+        width_percent: clamp_size_percent_for(size.width_percent, spec),
+        ..size
+    };
+    let grid = paint_grid(spec, &taken, pane);
+    let rows = rendered_body(spec, grid, 1)
+        .lines()
+        .skip(1)
+        .map(str::to_owned)
+        .collect();
+    (grid, rows)
+}
+
+/// A measured pane `columns` cells wide, tall enough for any message.
+fn pane_of(columns: u32) -> PaneMetrics {
+    padded(8.0, 18.0, f64::from(columns) * 8.0, 4000.0)
+}
+
+const LONG: &str = "Attach Remote: not attached: hint-gone (unavailable on origin); if a split is hidden there, show it and \
+                    attach that companion on its own";
+
+#[test]
+fn a_plain_message_keeps_each_word_whole_in_a_panel_narrower_than_its_row() {
+    let detailed = HudSpec {
+        detail: Some("Restore sessions to Live sessions and restart ngterm".to_owned()),
+        ..spec(LONG)
+    };
+    let text = format!("{LONG} {}", detailed.detail.as_deref().unwrap());
+
+    for columns in 30..=100 {
+        let (grid, rows) = painted(&detailed, &pane_of(columns));
+
+        for row in &rows {
+            assert!(
+                cell_count(row) <= grid.columns - HORIZONTAL_PADDING * 2,
+                "{row:?} in {grid:?}"
+            );
+        }
+        assert_eq!(
+            rows.join(" ").split_whitespace().collect::<Vec<_>>(),
+            text.split(' ').collect::<Vec<_>>()
+        );
+        assert_eq!(grid.rows, rows.len() + VERTICAL_PADDING * 2, "{columns}");
+    }
+}
+
+#[test]
+fn a_pane_wide_enough_for_the_longest_row_changes_no_row() {
+    let message = vec!["word"; 30].join(" ");
+    let expected = [["word"; 12].join(" "), ["word"; 12].join(" "), ["word"; 6].join(" ")];
+
+    for columns in 84..300 {
+        assert_eq!(painted(&spec(&message), &pane_of(columns)).1, expected, "{columns}");
+    }
+    let wide = HudSpec {
+        size_percent: Some(MAX_SIZE_PERCENT),
+        ..spec(&message)
+    };
+    assert_eq!(
+        painted(&wide, &pane_of(300)).1,
+        expected,
+        "a caller's width widens the panel alone"
+    );
+}
+
+#[test]
+fn a_plain_message_wraps_at_the_width_the_caller_gave_its_panel() {
+    let sized = HudSpec {
+        size_percent: Some(20),
+        ..spec("one two three four five six seven")
+    };
+
+    // 20% of 100 cells, less the terminal's padding and the frame's
+    assert_eq!(
+        painted(&sized, &pane_of(100)),
+        (
+            grid(18, 5),
+            vec![
+                "one two three".to_owned(),
+                "four five six".to_owned(),
+                "seven".to_owned()
+            ]
+        )
+    );
+}
+
+#[test]
+fn a_spinner_takes_its_cells_from_the_rows_of_a_narrow_panel() {
+    let message = vec!["word"; 20].join(" ");
+    for columns in 30..=100 {
+        let spinning = HudSpec {
+            spinner: Some(HudSpinner::Bar),
+            ..spec(&message)
+        };
+
+        let (grid, rows) = painted(&spinning, &pane_of(columns));
+
+        let widest = rows.iter().map(|row| cell_count(row)).max().unwrap();
+        assert!(
+            widest + SPINNER_WIDTH + HORIZONTAL_PADDING * 2 <= grid.columns,
+            "{columns}"
+        );
+        assert_eq!(grid.rows, rows.len() + VERTICAL_PADDING * 2, "{columns}");
+    }
+}
+
+#[test]
+fn a_word_longer_than_a_narrow_row_is_split_and_a_run_of_spaces_is_one() {
+    let (grid, rows) = painted(&spec(&format!("to  {}   it   now", "x".repeat(50))), &pane_of(40));
+
+    assert_eq!(grid.columns, 30);
+    assert_eq!(
+        rows,
+        ["to".to_owned(), "x".repeat(26), "x".repeat(24), "it now".to_owned()]
+    );
+}
+
+#[test]
+fn a_narrow_row_ends_between_clusters() {
+    for cluster in CLUSTERS {
+        let composed: String = cluster.nfc().collect();
+        let message = format!("{} tail", cluster.repeat(20));
+        for columns in 30..=60 {
+            let (grid, rows) = painted(&spec(&message), &pane_of(columns));
+
+            let (tail, words) = rows.split_last().unwrap();
+            let words = [words.concat(), tail.trim_end_matches("tail").trim_end().to_owned()].concat();
+            assert_eq!(words, composed.repeat(20), "{columns}");
+            for row in &rows {
+                whole(row.trim_end_matches("tail").trim_end(), &composed);
+                assert!(
+                    cell_count(row) <= grid.columns - HORIZONTAL_PADDING * 2,
+                    "{row} in {grid:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unmeasured_pane_wraps_a_plain_message_at_the_longest_row() {
+    let message = vec!["word"; 20].join(" ");
+    for pane in [PaneMetrics::default(), PaneMetrics::new(8.0, 18.0, 0.0, 0.0)] {
+        let (grid, rows) = painted(&spec(&message), &pane);
+
+        assert_eq!(rows, [["word"; 12].join(" "), ["word"; 8].join(" ")]);
+        assert_eq!(grid, boxed(&spec(&message)));
+    }
+}
+
+#[test]
+fn the_rows_painted_are_the_rows_the_panel_was_measured_for() {
+    let spinning = HudSpec {
+        spinner: Some(HudSpinner::Bar),
+        ..spec(LONG)
+    };
+    for message in [spec(LONG), spinning, markdown(LONG)] {
+        for cell in [7.0, 7.8, 8.4, 9.033_203_125] {
+            for width in 200..1400 {
+                let pane = padded(cell, 18.0, f64::from(width), 4000.0);
+                let measured = box_for(&message, wrap_columns(&message, &pane));
+
+                let (grid, rows) = painted(&message, &pane);
+
+                assert_eq!(
+                    rows.len() + VERTICAL_PADDING * 2,
+                    measured.rows,
+                    "{width} at {cell}: {grid:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_width_a_hair_under_its_whole_cells_keeps_the_last_word_on_its_row() {
+    // 64% of 205 points less the padding is 15.999999999999998 cells of 7.2
+    let (painted, rows) = painted(&spec("eleven cells"), &padded(7.2, 18.0, 205.0, 1000.0));
+
+    assert_eq!((painted, rows), (grid(16, 3), vec!["eleven cells".to_owned()]));
+}
+
+/// A measured pane of `columns` x `rows` cells with no padding.
+fn short_pane(columns: u32, rows: u32) -> PaneMetrics {
+    PaneMetrics::new(8.0, 18.0, f64::from(columns) * 8.0, f64::from(rows) * 18.0)
+}
+
+#[test]
+fn a_plain_body_higher_than_its_panel_shows_its_first_rows_and_counts_the_others() {
+    let detailed = HudSpec {
+        detail: Some("Restore sessions to Live sessions and restart ngterm".to_owned()),
+        ..spec(LONG)
+    };
+    let spinning = HudSpec {
+        spinner: Some(HudSpinner::Dot),
+        ..detailed.clone()
+    };
+    for hud in [&detailed, &spinning] {
+        let (_, whole) = painted(hud, &short_pane(40, 200));
+        let mut cut_panels = 0;
+        for height in 2..40 {
+            let (grid, rows) = painted(hud, &short_pane(40, height));
+            let frame = Painter::new().tick(&rendered_body(hud, grid, 1)).output.unwrap();
+
+            assert!(frame.matches("\x1b[E").count() < grid.rows, "{rows:?} in {grid:?}");
+            if whole.len() <= grid.rows {
+                assert_eq!(rows, whole, "{grid:?}");
+                continue;
+            }
+            cut_panels += 1;
+            let (last, first) = rows.split_last().unwrap();
+            assert_eq!(rows.len(), grid.rows);
+            assert_eq!(first, &whole[..first.len()]);
+            assert_eq!(last, &format!("\x1b[2m… {} more\x1b[22m", whole.len() - first.len()));
+        }
+        assert!(cut_panels > 1);
+    }
+}
+
+#[test]
+fn the_count_of_hidden_rows_is_centered_dimmed_and_cut_inside_a_narrow_panel() {
+    let message = spec("one\ntwo\nthree\nfour");
+    let frame = |columns: usize| {
+        let body = rendered_body(&message, grid(columns, 3), 1);
+        Painter::new().tick(&body).output.unwrap()
+    };
+
+    let wide = frame(20);
+    assert!(
+        wide.ends_with("\x1b[8Ctwo\x1b[E\x1b[6C\x1b[2m… 2 more\x1b[22m\x1b[0m"),
+        "{wide:?}"
+    );
+    let narrow = frame(9);
+    assert!(narrow.ends_with("\x1b[2C\x1b[2m… 2 \x1b[22m…\x1b[0m"), "{narrow:?}");
+}
+
+#[test]
+fn rows_that_need_the_padding_of_a_full_panel_stay_whole() {
+    let body = rendered_body(&spec("one\ntwo\nthree"), grid(20, 3), 1);
+
+    assert_eq!(body.lines().skip(1).collect::<Vec<_>>(), ["one", "two", "three"]);
 }

@@ -1,5 +1,6 @@
 //! Ported from upstream's `CommandFailureTests`.
 
+use crate::clusters::tests::{CLUSTERS, whole};
 use crate::hud::{HudSpec, text_length};
 use crate::keymap::failure::{TAIL_LIMIT, detail, message};
 
@@ -114,6 +115,18 @@ fn message_strips_control_characters_from_the_name() {
     assert_eq!(message("Agent\u{07}Reset", "exit 1"), "AgentReset: exit 1");
 }
 
+/// Upstream's `CommandFailure.cleaned` drops the break, which joins the two lines.
+#[test]
+fn message_keeps_the_lines_of_a_reason_apart() {
+    assert_eq!(
+        message(
+            "Attach Remote",
+            "Connection timed out during banner exchange\r\nConnection to 127.0.0.1 port 56509 timed out\r\n"
+        ),
+        "Attach Remote: Connection timed out during banner exchange Connection to 127.0.0.1 port 56509 timed out"
+    );
+}
+
 #[test]
 fn message_truncates_the_name_and_keeps_the_reason() {
     let message = message(&"n".repeat(400), "exit 1");
@@ -130,4 +143,16 @@ fn message_keeps_the_reason_alone_when_it_fills_the_cap_by_itself() {
     let message = message("probe", &"r".repeat(400));
     assert!(text_length(&message) <= HudSpec::MAX_TEXT_LENGTH);
     assert!(message.starts_with("rrr"));
+}
+
+#[test]
+fn a_capped_text_ends_in_a_whole_cluster() {
+    for cluster in CLUSTERS {
+        let size = text_length(cluster);
+        let detail = detail(cluster.repeat(400).as_bytes()).unwrap();
+        assert_eq!(whole(&detail, cluster), HudSpec::MAX_TEXT_LENGTH / size);
+        let message = message(&cluster.repeat(400), "exit 1");
+        let name = message.strip_suffix(": exit 1").unwrap();
+        assert_eq!(whole(name, cluster), (HudSpec::MAX_TEXT_LENGTH - 8) / size);
+    }
 }

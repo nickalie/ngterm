@@ -481,8 +481,8 @@ pub(super) fn cursor_colors(
     )
 }
 
-/// The owner sizes the grid to its `screen` (device pixels) and gives the pane that size, starting it the first time
-/// (deferred out of prepaint). The padding the grid sits in.
+/// Gives the pane its grid, the owner's ([`TerminalView::set_grid`]) or the one that fits `screen` (device pixels),
+/// starting it the first time (deferred out of prepaint). The padding the grid sits in.
 fn lay_out(
     shared: &Rc<Shared>,
     screen: (u32, u32),
@@ -491,7 +491,11 @@ fn lay_out(
     explicit: Padding,
     cx: &mut App,
 ) -> Padding {
-    let geometry = Geometry::new(screen, metrics, explicit, shared.config().padding.balance);
+    let balance = shared.config().padding.balance;
+    let geometry = match shared.grid.get() {
+        Some(grid) => Geometry::of_grid(grid, screen, metrics, explicit, balance),
+        None => Geometry::new(screen, metrics, explicit, balance),
+    };
     if screen.0 == 0 || screen.1 == 0 {
         return geometry.padding;
     }
