@@ -318,6 +318,7 @@ chmod 755 "$WORK/bin/e2e-claude"
 
 # the machine's look, which a session's shell names, and the ngtermctl of the logins, which sends it
 mkdir -p "$WORK/login-bin"
+# shellcheck disable=SC2016  # the script that printf writes expands $1
 printf '#!/bin/sh\nprintf %%s "$1" >%q.new && mv %q.new %q\n' "$WORK/look" "$WORK/look" "$WORK/look" \
   >"$WORK/bin/e2e-look"
 cat >"$WORK/login-bin/ngtermctl" <<EOF
