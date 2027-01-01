@@ -138,7 +138,7 @@ impl Live {
 /// What a case does to a request's args.
 type Edit = fn(&mut Args);
 
-fn result(response: &Response) -> Value {
+pub(super) fn result(response: &Response) -> Value {
     assert!(response.ok, "{response:?}");
     response.result.clone().unwrap_or(Value::Null)
 }

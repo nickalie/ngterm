@@ -10,7 +10,7 @@ use ngterm_proto::command::{Command, SessionCmd};
 use ngterm_proto::{Request, Response};
 use serde_json::json;
 
-use super::live::{Live, UNVERIFIED, begin_restart, block_kills, drive, finish_restart_as, live};
+use super::live::{Live, UNVERIFIED, begin_restart, block_kills, drive, finish_restart_as, live, result};
 use super::remote::{OLDER_KINDS, Viewer, subscribe_listing};
 use super::{args, wire};
 use crate::commands::restart_follow::RestartWaits;
@@ -22,9 +22,11 @@ const SHORT: Duration = Duration::from_millis(50);
 /// A window that no stop of the test process outlasts.
 const LONG: Duration = Duration::from_secs(3600);
 
-/// A live pane whose restart answers unverified: the new shell is not listed within the reply's wait.
+/// A live pane whose restart answers unverified: the new shell is not listed within the reply's wait. A later restart
+/// gets the wait of [`live`] again.
 fn unverified(follow: Duration) -> (Live, Viewer) {
     let mut live = live();
+    let shell = live.core().live.restart_waits.shell;
     live.core().live.restart_waits = RestartWaits {
         shell: SHORT,
         follow,
@@ -38,6 +40,7 @@ fn unverified(follow: Duration) -> (Live, Viewer) {
         std::thread::sleep(Duration::from_millis(5));
     });
     assert_eq!(response.error.as_deref(), Some(UNVERIFIED));
+    live.core().live.restart_waits.shell = shell;
     (live, viewer)
 }
 
@@ -147,7 +150,7 @@ fn a_later_restart_whose_kill_succeeds_ends_the_first_follow() {
     let request = restart_request(&live);
     let second = live.core().begin(&request);
     let response = finish_restart_as(&mut live, second, 300);
-    assert_eq!(response.result.unwrap()["restart"]["newPid"], 300);
+    assert_eq!(result(&response)["restart"]["newPid"], 300);
     settle(&mut live);
 
     let daemon = daemon_name(live.left);
@@ -279,7 +282,7 @@ fn a_shell_found_while_a_later_restart_kills_it_is_not_published() {
 
     release.send(()).unwrap();
     let response = finish_restart_as(&mut live, second, 300);
-    assert_eq!(response.result.unwrap()["restart"]["newPid"], 300);
+    assert_eq!(result(&response)["restart"]["newPid"], 300);
     settle(&mut live);
 
     let daemon = daemon_name(live.left);
