@@ -6,6 +6,7 @@ keeps it hidden. The alert sound itself has no trace a test can read on every pl
 import uuid
 
 import pytest
+from agterm_conformance.command_line import CommandLines
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
 
@@ -13,6 +14,12 @@ pytestmark = pytest.mark.since("0.45.0")
 
 # How long one typed line waits for the overlay's `cat` before the line is typed again.
 KEYS_ATTEMPT = 1.0
+
+
+@pytest.fixture
+def lines(adapter):
+    return CommandLines.of(adapter, "the overlay's program")
+
 
 def _new(ctl):
     sid = assert_ok(ctl.request("session.new"))["id"]
@@ -32,26 +39,29 @@ def _overlay_text(ctl, sid, marker, timeout=DEFAULT_TIMEOUT, **args):
     return wait_until(shown, timeout)
 
 
-def _typed_line_reaches_the_overlay(ctl, ui, sid):
-    """Types a line until the session overlay's `cat` reads it back, and returns the overlay's text.
+def _typed_line_reaches_the_overlay(ctl, ui, sid, lines):
+    """Types a line until the session overlay's program takes it, and returns the overlay's text. `cat` reads the line
+    back; under `cmd` the console of `more` echoes it once, and has no line kill on Ctrl+U.
 
     The store shows the overlay again before its terminal takes the keyboard (upstream retries `makeFirstResponder`
     on the run loop), so keys typed at once can go to the responder that had the keyboard."""
 
     def read_back():
         typed = f"TYPED-{uuid.uuid4().hex[:8].upper()}"
-        ui.press("ctrl+u")
+        if not lines.cmd:
+            ui.press("ctrl+u")
         ui.type_text(typed)
         ui.press("return")
-        return _overlay_text(ctl, sid, f"{typed}\n{typed}", timeout=KEYS_ATTEMPT)
+        shown = typed if lines.cmd else f"{typed}\n{typed}"
+        return _overlay_text(ctl, sid, shown, timeout=KEYS_ATTEMPT)
 
     return wait_until(read_back)
 
 
-def _cat_overlay(ctl, sid, **args):
-    """A session-wide (or `pane=`) overlay that prints a marker, then echoes what it reads with `cat`."""
+def _cat_overlay(ctl, sid, lines, **args):
+    """A session-wide (or `pane=`) overlay that prints a marker, then echoes what it reads."""
     marker = f"OVL-{uuid.uuid4().hex[:8].upper()}"
-    assert_ok(ctl.request("session.overlay.open", sid, command=f"echo {marker}; exec cat", **args))
+    assert_ok(ctl.request("session.overlay.open", sid, command=lines.then(f"echo {marker}", lines.hold()), **args))
     _overlay_text(ctl, sid, marker, **args)
     return marker
 
@@ -73,10 +83,10 @@ def _close_all(ctl, sid):
     [("Edit Keymap…", "chord"), ("Edit Keymap…", "menu"), ("Edit Hooks…", "menu"), ("Edit ghostty.conf…", "chord")],
 )
 @pytest.mark.covers("session.overlay.text", "field:tree.session.hiddenOverlays", "field:tree.session.overlay")
-def test_an_edit_item_shows_the_hidden_session_overlay_and_gives_it_the_keys(ctl, ui, item, hide):
+def test_an_edit_item_shows_the_hidden_session_overlay_and_gives_it_the_keys(ctl, ui, lines, item, hide):
     sid = _new(ctl)
     try:
-        marker = _cat_overlay(ctl, sid)
+        marker = _cat_overlay(ctl, sid, lines)
         if hide == "chord":
             ui.press(_toggle_overlay_chord(ctl))
         else:
@@ -85,24 +95,24 @@ def test_an_edit_item_shows_the_hidden_session_overlay_and_gives_it_the_keys(ctl
         ui.menu("File", item)
         wait_until(lambda: _hidden(ctl, sid) == [])
         # the same `cat` reads the keys: no editor took the slot
-        assert marker in _typed_line_reaches_the_overlay(ctl, ui, sid)
+        assert marker in _typed_line_reaches_the_overlay(ctl, ui, sid, lines)
         assert find_session(ctl.tree(), sid)["overlay"] is True
     finally:
         _close_all(ctl, sid)
 
 
 @pytest.mark.covers("session.overlay.hide", "field:tree.session.hiddenOverlays", "field:tree.session.paneOverlays")
-def test_an_edit_item_leaves_hidden_pane_overlays_hidden(ctl, ui):
+def test_an_edit_item_leaves_hidden_pane_overlays_hidden(ctl, ui, lines):
     sid = _new(ctl)
     try:
         # the pane overlay first: one opened over the session's program would draw above it
-        _cat_overlay(ctl, sid, pane="left")
-        marker = _cat_overlay(ctl, sid)
+        _cat_overlay(ctl, sid, lines, pane="left")
+        marker = _cat_overlay(ctl, sid, lines)
         assert assert_ok(ctl.request("session.overlay.hide", sid))["text"] == "hidden"
         wait_until(lambda: _hidden(ctl, sid) == ["session", "left"])
         ui.menu("File", "Edit Keymap…")
         wait_until(lambda: _hidden(ctl, sid) == ["left"])
-        assert marker in _typed_line_reaches_the_overlay(ctl, ui, sid)
+        assert marker in _typed_line_reaches_the_overlay(ctl, ui, sid, lines)
         assert _hidden(ctl, sid) == ["left"]
     finally:
         _close_all(ctl, sid)
@@ -111,14 +121,14 @@ def test_an_edit_item_leaves_hidden_pane_overlays_hidden(ctl, ui):
 # Only Edit Hooks… writes its starter on each run in both builds, so only it gives a sign that it ran; the reveal
 # test above covers Edit Keymap… and Edit ghostty.conf….
 @pytest.mark.covers("session.overlay.open", "field:tree.session.hiddenOverlays", "field:tree.session.paneOverlays")
-def test_a_shown_pane_overlay_over_the_hidden_one_keeps_it_hidden(ctl, ui):
+def test_a_shown_pane_overlay_over_the_hidden_one_keeps_it_hidden(ctl, ui, lines):
     sid = _new(ctl)
     starter = ctl.instance.state_dir / "config" / "hooks.conf"
     starter.unlink(missing_ok=True)
     try:
-        marker = _cat_overlay(ctl, sid)
+        marker = _cat_overlay(ctl, sid, lines)
         assert assert_ok(ctl.request("session.overlay.hide", sid))["text"] == "hidden"
-        pane_marker = _cat_overlay(ctl, sid, pane="left")
+        pane_marker = _cat_overlay(ctl, sid, lines, pane="left")
         wait_until(lambda: _hidden(ctl, sid) == ["session"])
         ui.menu("File", "Edit Hooks…")
         # the item ran: it writes its starter file before it tries the slot
