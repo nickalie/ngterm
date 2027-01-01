@@ -1207,7 +1207,7 @@ images with Ghostty's license.
 Some GPUI dependencies are patched in the tree rather than built: `vendor/calloop` and
 `vendor/gpui-pre{,-wgpu,-linux,-windows}` (GPUI's dmabuf external surfaces for the HTML overlays, the font metrics
 accessors and the coverage masks the terminal's sprites paint with, the native key behind each key event on Linux and
-Windows, the HTML clipboard offer, a file drag that counts as mouse input and its position and list on X11, per-MIME clipboard access, the retry while another
+Windows, the HTML clipboard offer and its size limit on X11, a file drag that counts as mouse input and its position and list on X11, per-MIME clipboard access, the retry while another
 program holds the Windows clipboard, the color font of an emoji cluster and the fallback fonts without letters on Linux, xdg-output geometry and X11 window state, a press of assistive technology that acts on its own control) are verified crates.io sources plus `build/patches/<crate>`, recreated by
 `scripts/vendor-calloop.sh` and `scripts/vendor-gpui.sh` (`--check` compares, as CI does; `vendor-gpui.sh --diff`
 turns edits under `vendor/` back into the patch files). `vendor/portable-pty` (the PTY and child under `ngterm-pty`:
@@ -1731,8 +1731,15 @@ primary selection (`p`) goes to the system clipboard on macOS, as upstream's, an
 and Windows.
 
 A copy is Ghostty's (`copySelectionToClipboards`; `crates/ngterm-ghostty-vt/src/copy.rs`, whose module doc has the
-small differences), but `copy-on-select` copies plain text only, where Ghostty makes a `mixed` copy:
+small differences):
 
+- `copy-on-select`, `right-click-action` and `copy_to_clipboard` without a format make a `mixed` copy: the text, and beside it
+  the same text as HTML. Each store above holds both parts. A paste in a terminal, `paste_from_selection` and an OSC 52
+  read take the text alone. A selection without text copies nothing.
+- The HTML of a long text with many colors is several times as large as the text. If `copy-on-select` takes more than
+  1 MiB of text, a background thread makes the HTML, and the copy reaches its clipboards after that. A later write of a
+  terminal wins. If the selection changed in the meantime, the text is copied alone. X11 also gets the text alone if
+  the HTML is above its limit for one request.
 - VT text and HTML have the colors of the terminal at the time of the copy. Each palette color is RGB. VT text starts
   with OSC 10 and OSC 11, and HTML has the same two colors as its style, but not in a `mixed` copy.
 - `clipboard-codepoint-map` applies to each format of `copy_to_clipboard`, to `right-click-action` and to

@@ -1,6 +1,6 @@
 //! Where each of ghostty's clipboard locations lives on this OS (upstream's `GhosttyCallbacks.pasteboard(for:)`,
 //! #792): every read and write of a terminal (`copy-on-select`, a middle-click, `paste_from_selection`, a program's
-//! OSC 52) goes through [`read`] and [`write`].
+//! OSC 52) goes through [`read`] and [`write`], and a copy with HTML through [`write_html`]. A read gives the text alone.
 //!
 //! - Standard is the system clipboard everywhere.
 //! - Selection (`copy-on-select`, OSC 52 `s`) is the selection clipboard: the primary selection on Linux (Wayland's
@@ -97,6 +97,7 @@ pub(super) fn write_mimes(
     contents: Vec<ClipboardContent>,
     cx: &mut App,
 ) -> Result<(), MimeFailure> {
+    claim(location, cx);
     write_through(contents, |contents| match store(location) {
         Store::System => system::write_mimes(contents, cx),
         Store::Selection => selection_mimes::write_mimes(contents, cx),
@@ -135,22 +136,86 @@ pub(crate) fn copy_concealed(text: &str, cx: &mut App) {
     }
 }
 
-/// Puts a copy's `html` on the system clipboard, beside its `text` or alone. A clipboard that refuses it gets the text
-/// (or the markup) as plain text.
-#[cfg(any(windows, test))]
-pub(super) fn write_html(text: Option<String>, html: String, cx: &mut App) {
+/// Puts a copy's `html` on `location`, beside its `text` or alone. A clipboard that refuses it gets the text (or the
+/// markup) as plain text.
+pub(super) fn write_html(location: ClipboardLocation, text: Option<String>, html: String, cx: &mut App) {
+    claim(location, cx);
+    let with_text = text.is_some();
+    let item = ClipboardItem::new_string(text.unwrap_or_else(|| html.clone()));
+    offer_html(location, item, with_text, html, cx);
+}
+
+/// GPUI's own write offers the text, so a program that reads only text finds the same targets as without the HTML.
+#[cfg(target_os = "linux")]
+fn offer_html(location: ClipboardLocation, item: ClipboardItem, with_text: bool, html: String, cx: &mut App) {
+    #[cfg(test)]
+    fake::Fake::of(store(location)).write(html_contents(location, &item, with_text, html.clone()));
+    gpui_linux::with_clipboard_html(gpui_linux::ClipboardHtml { html, with_text }, || {
+        put(location, item, cx);
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn offer_html(location: ClipboardLocation, item: ClipboardItem, with_text: bool, html: String, cx: &mut App) {
+    let contents = html_contents(location, &item, with_text, html);
+    match write_mimes(location, contents, cx) {
+        Ok(()) => {
+            if cfg!(test) && store(location) == Store::System {
+                // a test reads the text of the system clipboard from GPUI's own item
+                put(location, item, cx);
+            }
+        }
+        Err(failure) => {
+            tracing::warn!(?failure, "the clipboard took no HTML");
+            put(location, item, cx);
+        }
+    }
+}
+
+/// The parts of a copy with HTML, the text first, as Ghostty orders them.
+#[cfg(any(test, not(target_os = "linux")))]
+fn html_contents(
+    location: ClipboardLocation,
+    item: &ClipboardItem,
+    with_text: bool,
+    html: String,
+) -> Vec<ClipboardContent> {
     let part = |mime: &str, data: String| ClipboardContent {
         mime: mime.to_owned(),
         data: data.into_bytes(),
     };
-    // Windows programs expect CRLF line ends in CF_UNICODETEXT, as GPUI's own text write gives them
-    let crlf = |text: &String| text.replace("\r\n", "\n").replace('\n', "\r\n");
-    let mut contents: Vec<_> = text.iter().map(|text| part("text/plain", crlf(text))).collect();
-    contents.push(part("text/html", html.clone()));
-    if let Err(failure) = write_mimes(ClipboardLocation::Standard, contents, cx) {
-        tracing::warn!(?failure, "the clipboard took no HTML");
-        cx.write_to_clipboard(ClipboardItem::new_string(text.unwrap_or(html)));
-    }
+    let text = item.text().filter(|_| with_text).map(|text| {
+        if cfg!(windows) && store(location) == Store::System {
+            // Windows programs expect CRLF line ends in CF_UNICODETEXT, as GPUI's own text write gives them; the
+            // buffer inside ngterm keeps the text as a middle-click pastes it
+            text.replace("\r\n", "\n").replace('\n', "\r\n")
+        } else {
+            text
+        }
+    });
+    text.map(|text| part("text/plain", text))
+        .into_iter()
+        .chain([part("text/html", html)])
+        .collect()
+}
+
+/// How often each store was written or claimed, by [`Store`].
+#[derive(Default)]
+struct Claims([u64; 2]);
+
+impl gpui_kit::Global for Claims {}
+
+/// Announces a write to `location` that is still to come; [`holds`] says if it is still the last one.
+pub(super) fn claim(location: ClipboardLocation, cx: &mut App) -> u64 {
+    let claims = &mut cx.default_global::<Claims>().0[store(location) as usize];
+    *claims += 1;
+    *claims
+}
+
+/// Whether nothing in the terminals wrote to `location` since `claim`.
+pub(super) fn holds(location: ClipboardLocation, claim: u64, cx: &App) -> bool {
+    cx.try_global::<Claims>()
+        .is_some_and(|claims| claims.0[store(location) as usize] == claim)
 }
 
 /// What a test's [`copy_concealed`] put on the system clipboard.
@@ -261,6 +326,14 @@ pub(super) mod fake {
     }
 
     impl Fake {
+        #[cfg(target_os = "linux")]
+        pub(in super::super) fn of(store: super::Store) -> Self {
+            match store {
+                super::Store::System => Self::System,
+                super::Store::Selection => Self::Primary,
+            }
+        }
+
         fn index(self) -> usize {
             match self {
                 Self::System => 0,
@@ -410,6 +483,11 @@ pub(super) fn read(location: ClipboardLocation, cx: &App) -> Option<ClipboardIte
 
 /// Puts `item` on `location`.
 pub(super) fn write(location: ClipboardLocation, item: ClipboardItem, cx: &mut App) {
+    claim(location, cx);
+    put(location, item, cx);
+}
+
+fn put(location: ClipboardLocation, item: ClipboardItem, cx: &mut App) {
     match store(location) {
         Store::System => cx.write_to_clipboard(item),
         Store::Selection => write_selection(&item, cx),

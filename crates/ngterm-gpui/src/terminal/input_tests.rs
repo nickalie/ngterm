@@ -23,6 +23,7 @@ use ngterm_core::ghostty_config::{DEFAULTS, Loader};
 use ngterm_core::keymap::{CustomCommand, linux_defaults, parse_keymap};
 use ngterm_core::link_policy::{ClickIntent, ClickOrigin};
 use ngterm_core::persist::settings::LinkOpenMode;
+use ngterm_host::Surface as _;
 use ngterm_term::{GridPoint, Pane, PaneCommand, PaneConfig, SelectionText};
 
 use super::input::{self, KeyStroke, NativeKey, Source};
@@ -3093,6 +3094,173 @@ fn a_mouse_selection_leaves_the_system_clipboard_alone_unless_copy_on_select_say
     assert_eq!(f.selection().as_deref(), Some("ready"));
     assert_eq!(clipboard(&mut f).as_deref(), Some("ready"));
     assert_eq!(primary(&mut f).as_deref(), Some("ready"));
+}
+
+const STANDARD: ngterm_term::ClipboardLocation = ngterm_term::ClipboardLocation::Standard;
+const SELECTION: ngterm_term::ClipboardLocation = ngterm_term::ClipboardLocation::Selection;
+
+/// The text and the HTML that `location` offers another program.
+fn offered(f: &mut Fixture<'_>, location: ngterm_term::ClipboardLocation) -> (Option<String>, Option<String>) {
+    let mut part = |mime: &str| {
+        let read =
+            f.cx.update(|_, cx| super::selection_clipboard::read_mimes(location, &[mime.to_owned()], cx).unwrap());
+        read.into_iter()
+            .next()
+            .map(|part| String::from_utf8(part.data).unwrap())
+    };
+    (part("text/plain"), part("text/html"))
+}
+
+/// Puts text with HTML on both clipboards, for a copy to replace.
+fn seed_clipboards(f: &mut Fixture<'_>) {
+    f.cx.update(|_, cx| {
+        for location in [STANDARD, SELECTION] {
+            super::selection_clipboard::write_html(location, Some("seeded".into()), "<i>seeded</i>".into(), cx);
+        }
+    });
+}
+
+fn is_seeded(offered: &(Option<String>, Option<String>)) -> bool {
+    offered.0.as_deref() == Some("seeded") && offered.1.as_deref() == Some("<i>seeded</i>")
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn copy_on_select_gives_each_location_the_text_and_its_html(cx: &mut TestAppContext) {
+    let colors = "palette = 1=#abcdef\nbackground = #123456\nforeground = #fedcba\n\
+                  clipboard-codepoint-map = U+2500=U+002D\n";
+    let script = "printf 'ready\\r\\n\\033[31mhel\u{2500}lo\\033[0m world\\r\\n'; exec sleep 30";
+    let mut f = fixture(cx, script, config(colors));
+    f.wait_painted("world");
+    let html = "<div style=\"font-family: monospace; white-space: pre;\">\
+                <div style=\"display: inline;color: rgb(171, 205, 239);\">hel-lo</div></div>";
+    for (value, locations) in [
+        ("primary", &[SELECTION][..]),
+        ("clipboard", &[STANDARD]),
+        ("both", &[STANDARD, SELECTION]),
+        ("false", &[]),
+    ] {
+        f.terminal.update(f.cx, |terminal, cx| {
+            terminal.set_config(config(&format!("{colors}copy-on-select = {value}\n")), cx);
+        });
+        seed_clipboards(&mut f);
+        std::thread::sleep(Duration::from_millis(600));
+        f.click(1, 1, Modifiers::default());
+        f.click(1, 1, Modifiers::default());
+        run_queued(&f.terminal, f.cx);
+        assert_eq!(f.selection().as_deref(), Some("hel\u{2500}lo"), "{value}");
+        for location in [STANDARD, SELECTION] {
+            let offered = offered(&mut f, location);
+            if locations.contains(&location) {
+                assert_eq!(
+                    offered,
+                    (Some("hel-lo".into()), Some(html.into())),
+                    "{value}: {location:?}"
+                );
+            } else {
+                assert!(is_seeded(&offered), "{value}: {location:?}: {offered:?}");
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_selection_without_text_copies_nothing(cx: &mut TestAppContext) {
+    let script = "printf 'ready\\r\\n     x'; exec sleep 30";
+    let mut f = fixture(cx, script, config("copy-on-select = both\n"));
+    f.wait_painted("x");
+    seed_clipboards(&mut f);
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let blank = || {
+        let pane = shared.pane().unwrap();
+        pane.select(GridPoint::viewport(0, 1), GridPoint::viewport(2, 1), false)
+            .unwrap();
+    };
+    blank();
+    shared.copy_on_select();
+    run_queued(&f.terminal, f.cx);
+    blank();
+    let mut surface = super::TerminalSurface::new(Rc::clone(&shared));
+    assert!(
+        surface.binding_action("copy_to_clipboard:mixed"),
+        "there is a selection"
+    );
+    run_queued(&f.terminal, f.cx);
+    for location in [STANDARD, SELECTION] {
+        let offered = offered(&mut f, location);
+        assert!(is_seeded(&offered), "{location:?}: {offered:?}");
+    }
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_middle_click_pastes_the_text_of_a_selection_without_its_html(cx: &mut TestAppContext) {
+    let script = "stty -echo -icanon; printf 'ready\\r\\n\\033[31mhello\\033[0m\\r\\n'; exec cat";
+    let mut f = fixture(cx, script, config(""));
+    f.wait_painted("hello");
+    f.click(1, 1, Modifiers::default());
+    f.click(1, 1, Modifiers::default());
+    run_queued(&f.terminal, f.cx);
+    assert!(offered(&mut f, SELECTION).1.is_some_and(|html| html.contains("hello")));
+    f.cx.simulate_mouse_down(Fixture::at(1, 1), MouseButton::Middle, Modifiers::default());
+    f.cx.simulate_mouse_up(Fixture::at(1, 1), MouseButton::Middle, Modifiers::default());
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let mut surface = super::TerminalSurface::new(shared);
+    assert!(surface.binding_action("paste_from_selection"));
+    f.wait_painted("hellohello");
+    let painted = f.painted();
+    assert_eq!(
+        painted.lines().nth(2).map(str::trim_end),
+        Some("hellohello"),
+        "{painted}"
+    );
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_large_selection_is_copied_once_its_html_is_made(cx: &mut TestAppContext) {
+    let line = "0123456789".repeat(6);
+    let script = format!("yes {line} | head -n 20000; printf 'ready'; exec sleep 30");
+    let mut f = fixture(cx, &script, config("copy-on-select = both\n"));
+    f.wait_painted("ready");
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let expected = format!("{}ready", format!("{line}\n").repeat(20000));
+    assert!(expected.len() > super::LARGE_COPY);
+    // not by `assert_eq`, which prints both texts
+    let is_expected = |text: Option<&str>| text == Some(expected.as_str());
+    // the queue runs, but the HTML is not made yet
+    let start = |f: &mut Fixture<'_>| {
+        seed_clipboards(f);
+        assert!(shared.pane().unwrap().select_all().unwrap());
+        shared.copy_on_select();
+        f.terminal.update(f.cx, Terminal::pump);
+        assert!(is_seeded(&offered(f, SELECTION)));
+    };
+    start(&mut f);
+    f.cx.run_until_parked();
+    for location in [STANDARD, SELECTION] {
+        let (text, html) = offered(&mut f, location);
+        assert!(is_expected(text.as_deref()), "{location:?}");
+        // each page of Ghostty's memory has an element of its own, so the text is not in one piece
+        let rows = html.map(|html| (html.matches(&line).count(), html.contains("ready")));
+        assert_eq!(rows, Some((20000, true)), "{location:?}");
+    }
+    // a write that came later stays, on its own location alone
+    start(&mut f);
+    f.cx.update(|_, cx| {
+        super::selection_clipboard::write(SELECTION, ClipboardItem::new_string("newer".into()), cx);
+    });
+    f.cx.run_until_parked();
+    let selection = f.cx.update(|_, cx| super::selection_clipboard::read(SELECTION, cx));
+    assert_eq!(selection.and_then(|item| item.text()).as_deref(), Some("newer"));
+    assert!(is_expected(offered(&mut f, STANDARD).0.as_deref()));
+    // the HTML of another selection does not go beside the text
+    start(&mut f);
+    shared.pane().unwrap().clear_selection().unwrap();
+    f.cx.run_until_parked();
+    let selection = f.cx.update(|_, cx| super::selection_clipboard::read(SELECTION, cx));
+    assert!(is_expected(selection.and_then(|item| item.text()).as_deref()));
 }
 
 #[gpui_kit::test]
