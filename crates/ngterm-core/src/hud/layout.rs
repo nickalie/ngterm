@@ -92,13 +92,13 @@ impl HudPaneFrames {
 pub struct HudPanelSize {
     pub width_percent: i64,
     pub height_percent: i64,
-    /// The height the panel is drawn and painted at, already capped; `None` for an unmeasured pane, which falls back
-    /// to `height_percent`.
+    /// The height the panel is drawn and painted at, in the pixels of [`PaneMetrics`], already capped; `None` for an
+    /// unmeasured pane, which falls back to `height_percent`.
     pub height_points: Option<f64>,
 }
 
 impl HudPanelSize {
-    /// A size with no measured height in points.
+    /// A size with no measured height in pixels.
     #[must_use]
     pub fn new(width_percent: i64, height_percent: i64) -> Self {
         Self {
@@ -156,6 +156,23 @@ fn spinner_gutter(spec: &HudSpec) -> usize {
     if spec.spinner.is_some() { SPINNER_WIDTH } else { 0 }
 }
 
+/// The gutter in a panel `columns` wide: none, and no spinner, where it leaves no column for text.
+fn panel_gutter(columns: usize, spec: &HudSpec) -> usize {
+    if columns > SPINNER_WIDTH {
+        spinner_gutter(spec)
+    } else {
+        0
+    }
+}
+
+/// The columns of a panel `columns` wide beside its padding and the spinner's gutter, at least one (upstream has no
+/// minimum, and its markdown panel is blank there).
+fn free_columns(columns: usize, spec: &HudSpec) -> usize {
+    columns
+        .saturating_sub(HORIZONTAL_PADDING * 2 + panel_gutter(columns, spec))
+        .max(1)
+}
+
 /// The cell box `spec`'s panel needs: the content wrapped at `wrap_columns` plus the frame padding (upstream's
 /// `box(for:wrapColumns:)`, which wraps a plain message at [`MAX_COLUMNS`] in any pane).
 #[must_use]
@@ -211,9 +228,7 @@ pub fn wrap_columns(spec: &HudSpec, pane: &PaneMetrics) -> usize {
 /// [`MAX_COLUMNS`] but for a markdown message at a width the caller set.
 #[must_use]
 pub fn text_columns(columns: usize, spec: &HudSpec) -> usize {
-    let available = columns
-        .saturating_sub(HORIZONTAL_PADDING * 2 + spinner_gutter(spec))
-        .max(1);
+    let available = free_columns(columns, spec);
     if spec.markdown && spec.size_percent.is_some() {
         available
     } else {
@@ -239,7 +254,7 @@ pub fn height_percent(grid: Grid, pane: &PaneMetrics) -> i64 {
     percent(needed, pane.pane_height).map_or(MIN_SIZE_PERCENT, |measured| measured.clamp(1, MAX_SIZE_PERCENT))
 }
 
-/// The same need in points under the same cap: what the panel is laid out and painted at. `None` for an unmeasured
+/// The same need in pixels under the same cap: what the panel is laid out and painted at. `None` for an unmeasured
 /// pane.
 #[must_use]
 pub fn height_points(grid: Grid, pane: &PaneMetrics) -> Option<f64> {
@@ -250,8 +265,8 @@ pub fn height_points(grid: Grid, pane: &PaneMetrics) -> Option<f64> {
     Some(needed.min(pane.pane_height * float(MAX_SIZE_PERCENT) / 100.0))
 }
 
-/// The cell grid the panel itself gets: its width percent of the pane and its height in points (the percent only
-/// when no points were measured), each less the terminal padding, over one cell, and at least one cell, as the terminal
+/// The cell grid the panel itself gets: its width percent of the pane and its height in pixels (the percent only
+/// when no height was measured), each less the terminal padding, over one cell, and at least one cell, as the terminal
 /// has (upstream gives a panel with no whole cell the grid of its content box). `None` for an unmeasured pane.
 #[must_use]
 pub fn panel_grid(size: &HudPanelSize, pane: &PaneMetrics) -> Option<Grid> {
@@ -320,7 +335,7 @@ pub fn rendered_body(spec: &HudSpec, grid: Grid, owner_pid: u32) -> String {
     } else {
         (fitted_lines(spec, grid), 0)
     };
-    let spins = spec.spinner.is_some() && grid.columns > SPINNER_WIDTH;
+    let spins = panel_gutter(grid.columns, spec) > 0;
     let mut out = format!(
         "{} {} {} {owner_pid} {interval} {} {block_width}{frames}\n",
         grid.columns,
@@ -349,14 +364,14 @@ pub fn markdown_rows(spec: &HudSpec, columns: usize) -> Vec<Vec<Run>> {
 }
 
 /// The markdown rows wrapped at `grid` less its padding and the spinner's gutter, clipped to what fits (a panel with no
-/// row beside its padding shows one, where upstream shows none), then every row after the first indented by that gutter
-/// (the painter draws the glyph on the first).
+/// row or column beside its padding shows one, where upstream shows none), then every row after the first indented by
+/// that gutter (the painter draws the glyph on the first).
 #[must_use]
 pub fn markdown_body(spec: &HudSpec, grid: Grid) -> MarkdownBody {
-    let gutter = spinner_gutter(spec);
+    let gutter = panel_gutter(grid.columns, spec);
     let rows = markdown::fitted(
         &markdown_rows(spec, text_columns(grid.columns, spec)),
-        grid.columns.saturating_sub(HORIZONTAL_PADDING * 2 + gutter),
+        free_columns(grid.columns, spec),
         grid.rows.saturating_sub(vertical_padding(spec) * 2).max(1),
     );
     let block_width = (rows.iter().map(|row| markdown::width(row)).max().unwrap_or(0) + gutter).max(1);
