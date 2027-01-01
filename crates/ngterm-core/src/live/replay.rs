@@ -279,7 +279,8 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::live::shell_integration::own_start;
+    use crate::live::shell_integration::own_report;
+    use crate::model::OwnReport;
 
     fn zsh_rearm(integration_dir: &str, inherited_zdotdir: Option<&str>) -> Vec<Rearm> {
         vec![
@@ -1161,10 +1162,10 @@ mod tests {
         );
     }
 
-    /// Only a shell with a line reader reports the start of each later line. Such a start is later than each program of the
-    /// line before, also if the line was in the input already.
+    /// A shell with a line reader signs each start and each prompt. A start is later than each program of the line before,
+    /// also if the line was in the input already. Without a line reader, it signs nothing.
     #[test]
-    fn a_powershell_replay_reports_its_start_only_with_a_line_reader() {
+    fn a_powershell_replay_signs_its_reports_only_with_a_line_reader() {
         let Some(pwsh) = pwsh() else {
             eprintln!("SKIPPED: no pwsh on PATH");
             return;
@@ -1175,14 +1176,13 @@ mod tests {
             integration_script().display().to_string(),
         )];
         // a line tells the time when its program starts
-        let program = "[System.Console]::Write(\"|ngterm:$([System.DateTime]::UtcNow.ToFileTimeUtc())|\")";
+        let program = "[System.Console]::Write(\"`e]ngterm:line=$([System.DateTime]::UtcNow.ToFileTimeUtc())`a\")";
         let replay = render_command_line(program, &pwsh_shell(&rearm, "pwsh"));
-        for (reader, read, reports) in [
-            ("", "", false),
+        for (reader, read) in [
+            ("", ""),
             (
                 "function global:PSConsoleHostReadLine { 'ls' }",
                 "$null = PSConsoleHostReadLine",
-                true,
             ),
         ] {
             // the first prompts are slow, so only the later lines start directly after the one before
@@ -1194,19 +1194,38 @@ mod tests {
             let output = run_pwsh(&pwsh, &script, &dir.path().join("unused"));
             let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
-            let parts: Vec<&str> = stdout.split('|').collect();
-            let mut before = None;
-            for line in parts.as_chunks::<2>().0 {
-                let text = |payload: &str| own_start(payload.strip_prefix("133;C;cmdline_url=")?);
-                let started = osc_payloads(line[0]).into_iter().find_map(text);
-                let program = own_start(line[1]).unwrap();
-                let own = started.is_some_and(|since| before < Some(since) && since < program);
-                assert_eq!(own, reports, "{stdout:?}");
-                let ended = line[0].contains("\u{1b}]133;D;0\u{7}");
-                assert_eq!(ended, reports && before.is_some(), "{stdout:?}");
-                before = Some(program);
+            let payloads = osc_payloads(&stdout);
+            let signed: Vec<OwnReport> = payloads
+                .iter()
+                .filter_map(|payload| own_report(payload.strip_prefix("133;C;cmdline_url=")?))
+                .collect();
+            let programs: Vec<OwnReport> = payloads.iter().filter_map(|payload| own_report(payload)).collect();
+            assert_eq!(programs.len(), 10, "{stdout:?}");
+            let ends = payloads.iter().filter(|payload| **payload == "133;D;0").count();
+            if reader.is_empty() {
+                assert!(signed.is_empty() && ends == 0, "{stdout:?}");
+                continue;
             }
-            assert_eq!(parts.len(), 21, "{stdout:?}");
+            assert_eq!((signed.len(), ends), (19, 9), "{stdout:?}");
+            let time = |report: &OwnReport| match report {
+                OwnReport::Line { since } => Some(*since),
+                OwnReport::Prompt => None,
+            };
+            assert!(
+                signed
+                    .iter()
+                    .skip(1)
+                    .step_by(2)
+                    .all(|report| *report == OwnReport::Prompt)
+            );
+            let starts = signed.iter().step_by(2).zip(&programs);
+            let times: Vec<_> = starts
+                .flat_map(|(start, program)| [time(start), time(program)])
+                .collect();
+            assert!(
+                times[0].is_some() && times.is_sorted_by(|before, after| before < after),
+                "{stdout:?}"
+            );
         }
     }
 

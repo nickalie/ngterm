@@ -28,12 +28,14 @@
 //! shell's own process group, led by the shell (the terminal's session leader), and nothing tells its foreground
 //! program from the others: the foreground reads (`restore::capture`) take that group for the shell, so the restore
 //! capture finds nothing, the `tree` shows the shell and a restart replays nothing, and a Unix PowerShell pane
-//! restores to its prompt. Windows' process table names the shell's newest child as the console's foreground instead,
-//! which they take as it is.
+//! restores to its prompt. Windows' process table names a program from facts of Windows and from the signed reports of
+//! this integration ([`own_report`], `ngterm-session`'s `console_foreground`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+
+use ngterm_host::OwnReport;
 
 use crate::command_restore::basename;
 use crate::paths::{self, Env};
@@ -63,8 +65,6 @@ const PWSH_SCRIPT: &str = "ngterm.ps1";
 pub const PWSH_LOAD: &str = "if ($env:NGTERM_PWSH_INTEGRATION) { try { . ([scriptblock]::Create(\
     [System.IO.File]::ReadAllText($env:NGTERM_PWSH_INTEGRATION))) } catch { \
     Microsoft.PowerShell.Utility\\Write-Warning \"ngterm: the shell integration did not load: $_\" } }";
-/// What the PowerShell integration puts ahead of the time in the text of its start mark (OSC 133;C).
-const PWSH_SIGNATURE: &str = "ngterm:";
 /// PowerShell's flags before the `-Command` that loads the integration: no banner, and an interactive shell once the
 /// command ran. `-Login` (Unix only, where it must come first) makes it a login shell, as the server makes zsh and fish
 /// one; Windows has no login profiles, and Windows PowerShell 5.1 refuses the flag.
@@ -667,11 +667,15 @@ pub fn rearm(shell: LoginShell, environment: &BTreeMap<String, String>) -> Optio
     Some(steps)
 }
 
-/// The time in the `text` of a start mark that the integration of the pane's own PowerShell signed
-/// (`ngterm_host::OwnLine::since`). `None` for the text of another shell, which can be one in a program.
+/// The report that the integration of the pane's own PowerShell put in the `text` of a start mark (OSC 133;C). `None` for
+/// the text of another shell, which can be one in a program.
 #[must_use]
-pub fn own_start(text: &str) -> Option<SystemTime> {
-    filetime(text.strip_prefix(PWSH_SIGNATURE)?.parse().ok()?)
+pub fn own_report(text: &str) -> Option<OwnReport> {
+    if text == "ngterm:prompt" {
+        return Some(OwnReport::Prompt);
+    }
+    let since = filetime(text.strip_prefix("ngterm:line=")?.parse().ok()?)?;
+    Some(OwnReport::Line { since })
 }
 
 /// `time`, a Windows `FILETIME` (steps of 100 ns from 1601), on the system clock.
@@ -1168,19 +1172,25 @@ mod tests {
     }
 
     #[test]
-    fn only_a_signed_start_mark_is_of_the_panes_own_shell() {
+    fn only_a_signed_text_is_a_report_of_the_panes_own_shell() {
         let since = SystemTime::UNIX_EPOCH + Duration::from_millis(1500);
-        assert_eq!(own_start("ngterm:116444736015000000"), Some(since));
+        assert_eq!(
+            own_report("ngterm:line=116444736015000000"),
+            Some(OwnReport::Line { since })
+        );
+        assert_eq!(own_report("ngterm:prompt"), Some(OwnReport::Prompt));
+        let max = format!("ngterm:line={}", u64::MAX);
         for text in [
             "",
             "ls -l",
             "ngterm",
             "ngterm:",
-            "ngterm:-1",
-            "ngterm:1",
-            "ngterm:18446744073709551615",
+            "ngterm:line=",
+            "ngterm:line=-1",
+            "ngterm:line=1",
+            &max,
         ] {
-            assert_eq!(own_start(text), None, "{text:?}");
+            assert_eq!(own_report(text), None, "{text:?}");
         }
     }
 

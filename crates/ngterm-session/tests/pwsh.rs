@@ -241,7 +241,7 @@ fn find_end(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
 }
 
 /// The start of a command line, up to the time that the integration puts in it.
-const START_MARK: &[u8] = b"\x1b]133;C;cmdline_url=ngterm:";
+const START_MARK: &[u8] = b"\x1b]133;C;cmdline_url=ngterm:line=";
 
 /// Read `client` until the shell's `count`th prompt is about to read input: its input mark, and on Unix the cursor
 /// query after it, which .NET sends once it took the terminal out of the cooked mode (no echo, a Return kept a
@@ -480,10 +480,6 @@ fn a_live_powershell_reports_its_directory_reads_its_foreground_and_replays_a_pr
 #[cfg(windows)]
 #[test]
 fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -> TestResult {
-    use std::time::SystemTime;
-
-    use ngterm_host::CommandEnd;
-
     let shell = pwsh()?.ok_or("no pwsh")?;
     let dir = tempfile::tempdir()?;
     let resources = staged_resources(dir.path())?;
@@ -509,34 +505,29 @@ fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -
                 .is_some_and(|argv| argv.len() == 4 && argv[2] == count)
         })
     };
-    let prompt = |client: &mut Client, line: &mut CommandLine, count, code| {
-        wait_for_prompt(client, count);
-        line.finish(CommandEnd {
-            at: Instant::now(),
-            code,
+    // what the last signed report tells the app
+    let reported = |client: &Client| {
+        let output = String::from_utf8_lossy(&client.output);
+        let signed = output.rsplit("\x1b]133;C;cmdline_url=").find_map(|rest| {
+            let (text, _) = rest.split_once('\x07')?;
+            shell_integration::own_report(text)
         });
+        assert!(signed.is_some(), "no signed report");
+        CommandLine {
+            own_report: signed,
+            ..CommandLine::default()
+        }
     };
-    // the start of line `count`, as the app reads it
-    let start = |client: &mut Client, line: &mut CommandLine, count| {
-        let from = (0..count).fold(0, |from, _| expect_raw_after(client, START_MARK, from));
-        let end = expect_raw_after(client, b"\x07", from) - 1;
-        let time = String::from_utf8_lossy(&client.output[from..end]).into_owned();
-        let since = shell_integration::own_start(&format!("ngterm:{time}")).expect("a signed start");
-        line.start_own((Instant::now(), SystemTime::now()), since);
-    };
-    let mut line = CommandLine::default();
-    prompt(&mut client, &mut line, 1, None);
     for (prompts, count, window) in [
         (1, "600", "-WindowStyle Hidden"),
         (2, "601", "-NoNewWindow -RedirectStandardOutput ping.txt"),
     ] {
         let typed = format!("Start-Process ping -ArgumentList '-n {count} 127.0.0.1' {window}");
         type_at_prompt(&pane, &mut client, prompts, &typed)?;
-        start(&mut client, &mut line, prompts);
-        prompt(&mut client, &mut line, prompts + 1, Some(0));
+        wait_for_prompt(&mut client, prompts + 1);
         wait_for(window, || runs(count), |runs| *runs);
         std::thread::sleep(Duration::from_secs(1));
-        assert_eq!(program(&line), None, "{window}");
+        assert_eq!(program(&reported(&client)), None, "{window}");
     }
     assert_eq!(
         program(&CommandLine::default()).as_deref(),
@@ -546,7 +537,9 @@ fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -
     let typed = "Start-Process ping -ArgumentList '-n 603 127.0.0.1' -NoNewWindow -RedirectStandardOutput queue.txt\r\
                  ping -n 602 127.0.0.1 > out.txt";
     type_at_prompt(&pane, &mut client, 3, typed)?;
-    start(&mut client, &mut line, 4);
+    let start = (0..4).fold(0, |from, _| expect_raw_after(&mut client, START_MARK, from));
+    expect_raw_after(&mut client, b"\x07", start);
+    let line = reported(&client);
     wait_for(
         "the typed program in the foreground",
         || program(&line),

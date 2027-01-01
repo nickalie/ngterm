@@ -73,23 +73,21 @@ pub struct CommandLine {
     /// The last prompt with no exit code that ended a line before. A shell in a program can draw it, so a program that
     /// started before it can have sent this line.
     pub inner_prompt: Option<Instant>,
-    /// The last line that the shell of the pane signed ([`CommandLine::start_own`]). `None` if it signed none.
-    pub own_line: Option<OwnLine>,
+    /// The last report that the shell of the pane signed. `None` if it signed none.
+    pub own_report: Option<OwnReport>,
     /// The start came with the text of the line, as from fish 4.0.1 and later, which report the code 0 for Ctrl-Z.
     pub with_text: bool,
     pub first_end: FirstEnd,
 }
 
-/// A line whose start the shell of the pane signed, so no shell in a program sent it.
+/// What the shell of a pane tells about its programs with its signature, so no shell in a program sent it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OwnLine {
-    /// On the system clock, which also tells the start of each process: each program of this line started later, and each
-    /// one of a line before did not.
-    pub since: SystemTime,
-    /// The moment when the app read the start, on both clocks.
-    pub read: (Instant, SystemTime),
-    /// A shell in a program of this line reported too, so no later report shows that this line ended.
-    pub inner_shell: bool,
+pub enum OwnReport {
+    /// The shell is at its prompt.
+    Prompt,
+    /// A line runs. Each of its programs started after `since`, and each program from before the line did not. This is
+    /// the system clock, which also tells the start of each process.
+    Line { since: SystemTime },
 }
 
 /// [`CommandLine::end`] as each copy of the line gets it, also one from before that end, and after later lines.
@@ -120,9 +118,6 @@ impl CommandLine {
     /// The shell reports a start, `with_text` if it told the text of the line. fish 4 with an integration reports a second
     /// start, with no text, for one command line.
     pub fn start(&mut self, at: Instant, with_text: bool) {
-        if let Some(own) = &mut self.own_line {
-            own.inner_shell = true;
-        }
         if self.started.is_some() && self.end.is_none() {
             return;
         }
@@ -132,20 +127,10 @@ impl CommandLine {
             started: Some(at),
             program_since: Some(stopped.unwrap_or(at)),
             inner_prompt: prompt.map(|end| end.at).or(self.inner_prompt),
-            own_line: self.own_line,
+            own_report: self.own_report,
             with_text,
             ..Self::default()
         };
-    }
-
-    /// The shell of the pane reports a start with its signature and [`OwnLine::since`]. The app reads that at `read`.
-    pub fn start_own(&mut self, read: (Instant, SystemTime), since: SystemTime) {
-        self.start(read.0, false);
-        self.own_line = Some(OwnLine {
-            since,
-            read,
-            inner_shell: false,
-        });
     }
 
     /// The shell reports an end or draws a prompt. Only the first report has the exit code of the command line.
@@ -158,9 +143,6 @@ impl CommandLine {
             Some(_) => self.hung_up = false,
             // a zsh that exits can draw its prompt again
             None => {}
-        }
-        if let Some(own) = &mut self.own_line {
-            own.inner_shell |= self.end.is_none() && end.code.is_none();
         }
         let end = *self.end.get_or_insert(end);
         let _ = self.first_end.0.set(end);
@@ -186,19 +168,15 @@ impl CommandLine {
         (own && !outer && end.code.is_some() && !(followed && self.can_be_stop(end))).then_some(end)
     }
 
-    /// Whether a program that started at `program` on the system clock can have the foreground now: only one of the last
-    /// line that the shell of the pane signed, while that line runs. If a shell in the program reports too, the line runs
-    /// until the next signed one. With no signed line, the reports tell nothing: they can all be of a shell in a program.
+    /// Whether a program that started at `program` on the system clock can have the foreground now. Only a signed report
+    /// tells this: each other one can be of a shell in a program.
     #[must_use]
     pub fn can_hold_foreground(&self, program: SystemTime) -> bool {
-        let Some(own) = self.own_line else {
-            return true;
-        };
-        let runs = self.first_end.0.get().is_none_or(|end| {
-            let (read, on_system_clock) = own.read;
-            own.inner_shell && program <= on_system_clock + end.at.saturating_duration_since(read)
-        });
-        runs && own.since < program
+        match self.own_report {
+            None => true,
+            Some(OwnReport::Prompt) => false,
+            Some(OwnReport::Line { since }) => since < program,
+        }
     }
 
     fn can_be_stop(&self, end: CommandEnd) -> bool {
