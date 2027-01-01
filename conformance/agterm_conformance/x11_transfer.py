@@ -12,7 +12,7 @@ does the reader of what the app copied:
   receiver's finish. `case` changes this: "leave" leaves and "early" drops before the source answers the receiver's
   request for the data, and "refuse" refuses that request.
 - `read_clipboard(display, target, selection)` asks the owner of CLIPBOARD, or of another `selection`, for `target`, as
-  a program that pastes does.
+  a program that pastes does. An answer that is a list of atoms (`TARGETS`) has their names, one on each line.
 
 All use python-xlib, which the atspi driver already needs."""
 
@@ -154,7 +154,7 @@ def _own_clipboard(args: Sequence[str]) -> None:
 
 
 def _read_clipboard(args: Sequence[str]) -> None:
-    from Xlib import X, display as xdisplay
+    from Xlib import X, Xatom, display as xdisplay
 
     display = xdisplay.Display()
     window = display.screen().root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
@@ -175,6 +175,8 @@ def _read_clipboard(args: Sequence[str]) -> None:
         if found.property_type == display.intern_atom("INCR"):
             raise SystemExit("the owner sends the data in parts, which this reader does not take")
         value = found.value
+        if found.property_type == Xatom.ATOM:
+            value = "\n".join(display.get_atom_name(atom) for atom in value)
         sys.stdout.buffer.write(value.encode("latin-1") if isinstance(value, str) else bytes(value))
         return
     raise SystemExit("the clipboard's owner did not answer")
