@@ -28,14 +28,19 @@ internal struct PromptOutOfSightTests {
             core.calls.filter { ["answerAsk", "answerPick"].contains($0.method) }
         }
 
+        // two steps back, to the machines
         func leave() async throws {
             scaffold.compactColumn = .content
             try await AppWindow.until("the session goes out of sight") { graph.asks.onScreen.isEmpty }
+            scaffold.compactColumn = .sidebar
         }
 
         func comeBack() async throws {
             _ = scaffold.open(SessionWindowID(AppWindow.work))
             try await AppWindow.until("the session on screen") { graph.asks.onScreen == [AppWindow.work] }
+            try await AppWindow.until("the end of the step") {
+                AppWindow.stack(in: host)?.transitionCoordinator == nil
+            }
         }
     }
 
