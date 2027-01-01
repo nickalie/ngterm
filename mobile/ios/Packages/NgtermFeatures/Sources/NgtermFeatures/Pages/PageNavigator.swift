@@ -53,8 +53,12 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
         return .failed(reason: error.localizedDescription)
     }
 
-    // the entry of `list` nearest to the one that shows whose document is at `url`
+    // the entry of `list` nearest to its current one whose document is at `url`
     private static func step(to url: URL, in list: WKBackForwardList) -> WKBackForwardListItem? {
+        // WebKit moves to an entry before it loads it, and stays there when the load fails
+        if let current = list.currentItem, document(current.url) == document(url) {
+            return current
+        }
         let steps = Array(list.backList.reversed().enumerated()) + Array(list.forwardList.enumerated())
         return steps.filter { document($0.element.url) == document(url) }.min { $0.offset < $1.offset }?.element
     }
