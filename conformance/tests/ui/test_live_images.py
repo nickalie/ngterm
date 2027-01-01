@@ -1,0 +1,339 @@
+"""The images that a program drew in a Live pane before a client attached, in the window of that client: after a
+relaunch of the app, and in a viewer that attaches while the first window still shows the session. The same rows, the
+same cursor and the same pixels are there again, in the history and under a full-screen program too. An image that is
+gone stays away. The attach gives the program no input."""
+
+import base64
+import io
+import os
+import shlex
+import sys
+
+import pytest
+from agterm_conformance.drivers.pixels import Picture
+from agterm_conformance.match import assert_ok, find_session, session_ids
+from agterm_conformance.painted_pane import KEYS, PAINT_TIMEOUT
+from agterm_conformance.plugin import Ctl
+from agterm_conformance.recording_program import RecordingProgram
+from agterm_conformance.remote_origin import ssh_bound_request
+from agterm_conformance.wait import wait_until
+from PIL import Image, ImageChops
+
+PAST, PRESENT, LATER = KEYS
+# an attach over ssh, with room for a loaded host
+SLOW = 30.0
+# the bytes of each part in which `kitten icat` sends an image
+PART = 4096
+# The prompt of sh, bash, zsh and fish, as a user and as root.
+SHELL_PROMPT = r"[$#%>❯]\s*\Z"
+
+pytestmark = [
+    pytest.mark.requires("live-any-shell", reason="an attach of agterm's replays the text of a session, not its images"),
+    pytest.mark.requires("posix-command-line", reason="Windows' pseudoconsole drops a program's Kitty graphics escapes"),
+    pytest.mark.skipif(
+        sys.platform == "darwin",
+        reason="the images are found by their pixels; a macOS runner's screenshot needs a grant",
+    ),
+]
+RELAUNCH = pytest.mark.covers("behavior:restore.live-session-survives-relaunch")
+
+
+def _parts(keys, data):
+    """The commands of one image, as many as its data needs."""
+    payload = base64.b64encode(data).decode()
+    pieces = [payload[at : at + PART] for at in range(0, len(payload), PART)]
+    return [
+        f"\x1b_G{keys + ',' if index == 0 else ''}m={int(index < len(pieces) - 1)};{piece}\x1b\\"
+        for index, piece in enumerate(pieces)
+    ]
+
+
+def _image(color, number, side=20):
+    """An image of one color over 20 columns and 4 rows; the cursor goes to the row below it."""
+    return "".join(_parts(f"a=T,q=2,i={number},f=24,s={side},v={side},c=20,r=4", bytes(color) * side**2)) + "\r\n"
+
+
+def _photo():
+    """A PNG that is different in each pixel, with a border of one color by which the window finds it."""
+    photo = Image.new("RGB", (240, 160), PAST)
+    photo.paste(Image.merge("RGB", [
+        Image.linear_gradient("L").resize((224, 144)),
+        Image.linear_gradient("L").rotate(90).resize((224, 144)),
+        Image.radial_gradient("L").resize((224, 144)),
+    ]), (8, 8))
+    return photo
+
+
+def _start(launch):
+    ctl = launch(settings={"restoreMode": "live"})
+    program = RecordingProgram(ctl, None)
+    sid = assert_ok(ctl.request("session.new", command=program.command))["id"]
+    _wait_live(ctl, sid)
+    return ctl, program, sid
+
+
+def _wait_live(ctl, sid):
+    ctl.wait_mounted(sid, "left")
+    ctl.wait_tree(lambda tree: find_session(tree, sid).get(ctl.vocabulary.backed_key) is True)
+
+
+def _relaunch(launch, ctl, sid):
+    ctl = launch.relaunch(ctl, user_quit=True)
+    _wait_live(ctl, sid)
+    return ctl
+
+
+def _look(ui):
+    """The rows of the window's pane, its cursor, and where each image is."""
+    text, picture = ui.terminal_text(), Picture.of_window(ui)
+    images = {KEYS.index(color): box for color in KEYS if (box := picture.solid(color))}
+    return [line.rstrip() for line in text.lines], text.caret, images
+
+
+def _wait_images(ui, last, *colors):
+    """The look of a pane whose last row of text is `last` and which shows the images of `colors` alone."""
+    expected = {KEYS.index(color) for color in colors}
+
+    def shown():
+        look = _look(ui)
+        rows = [line for line in look[0] if line]
+        assert rows and rows[-1] == last and look[2].keys() == expected, f"the window shows {look}"
+        return look
+
+    return wait_until(shown, PAINT_TIMEOUT)
+
+
+def _wait_look(ui, expected):
+    def same():
+        look = _look(ui)
+        assert look == expected, f"the window shows {look}, not {expected}"
+        return True
+
+    wait_until(same, PAINT_TIMEOUT)
+
+
+def _assert_heard_nothing(program, ui):
+    program.ui = ui
+    assert program.received_before_key() == b"", "the attach gave the program input"
+
+
+@RELAUNCH
+def test_a_photo_at_a_prompt_shows_again_after_a_relaunch(launch, ui_for, tmp_path):
+    photo, png = _photo(), io.BytesIO()
+    photo.save(png, "PNG")
+    # what `kitten icat` writes for a PNG once the terminal said that it takes images
+    parts = _parts("a=T,q=2,f=100,s=240,v=160", png.getvalue())
+    assert len(parts) > 1
+    file = tmp_path / "icat"
+    file.write_text("\x1b7\x1b[?r\x1b8\r" + "".join(parts) + "\r\n", encoding="ascii")
+
+    def photographed(ui):
+        picture = Picture.of_window(ui)
+        box = picture.solid(PAST)
+        assert box, "no photo"
+        seen = picture.image.crop(box)
+        assert seen.size == photo.size, f"the photo is {seen.size}"
+        most = max(high for _, high in ImageChops.difference(seen, photo).getextrema())
+        assert most <= 3, f"a pixel of the photo is {most} off"
+        return box
+
+    ctl = launch(settings={"restoreMode": "live"})
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    _wait_live(ctl, sid)
+    ctl.wait_text(sid, SHELL_PROMPT)
+    assert_ok(ctl.request("session.type", sid, text=f"clear; cat {shlex.quote(os.fspath(file))}\n"))
+    ui = ui_for(ctl)
+    box = wait_until(lambda: photographed(ui), PAINT_TIMEOUT)
+    assert_ok(ctl.request("session.type", sid, text="echo half-typed"))
+    ctl.wait_text(sid, r"echo half-typed\s*\Z")
+    before = wait_until(lambda: (look := _look(ui))[0][look[1][0]].endswith("echo half-typed") and look)
+
+    ctl = _relaunch(launch, ctl, sid)
+    ui = ui_for(ctl)
+    assert wait_until(lambda: photographed(ui), PAINT_TIMEOUT) == box
+    _wait_look(ui, before)
+    # an answer of the terminal would stand between the two halves
+    assert_ok(ctl.request("session.type", sid, text="-command\n"))
+    ctl.wait_text(sid, r"(?m)^half-typed-command\s*$")
+
+
+@RELAUNCH
+def test_an_image_in_the_history_shows_when_a_person_scrolls_to_it_after_a_relaunch(launch, ui_for):
+    ctl, program, sid = _start(launch)
+    lines = "".join(f"row-{number}\r\n" for number in range(100))
+    program.write(f"first\r\n{_image(PAST, 1)}under\r\n{lines}{_image(PRESENT, 2)}last")
+    ui = ui_for(ctl)
+    bottom = _wait_images(ui, "last", PRESENT)
+    ui.scroll(ui.window(), -200)
+    top = wait_until(lambda: (look := _look(ui))[0][0] == "first" and look[2].keys() == {KEYS.index(PAST)} and look,
+                     PAINT_TIMEOUT)
+
+    ctl = _relaunch(launch, ctl, sid)
+    ui = ui_for(ctl)
+    _wait_look(ui, bottom)
+    ui.scroll(ui.window(), -200)
+    _wait_look(ui, top)
+    ui.scroll(ui.window(), 200)
+    _wait_look(ui, bottom)
+    _assert_heard_nothing(program, ui)
+
+
+@RELAUNCH
+@pytest.mark.parametrize("clear", ["\x1b[H\x1b[2J\x1b[3J", "\x1b[H\x1b[2J", "\x1bc"], ids=["clear", "screen", "reset"])
+def test_an_image_of_a_cleared_screen_stays_away_after_a_relaunch(launch, ui_for, clear):
+    ctl, program, sid = _start(launch)
+    program.write(f"{_image(PAST, 1)}old")
+    ui = ui_for(ctl)
+    _wait_images(ui, "old", PAST)
+    program.write(f"{clear}new")
+    before = _wait_images(ui, "new")
+
+    ctl = _relaunch(launch, ctl, sid)
+    ui = ui_for(ctl)
+    # an image that comes after the attach ends the wait for the one that must not come
+    program.write(f"\r\n{_image(PRESENT, 2)}after")
+    after = _wait_images(ui, "after", PRESENT)
+    assert after[0][0] == before[0][0] == "new"
+    _assert_heard_nothing(program, ui)
+
+
+@RELAUNCH
+def test_each_screen_has_its_own_images_after_a_relaunch_under_a_full_screen_program(launch, ui_for):
+    ctl, program, sid = _start(launch)
+    program.write(f"{_image(PAST, 1)}shell")
+    ui = ui_for(ctl)
+    shell = _wait_images(ui, "shell", PAST)
+    program.write(f"\x1b[?1049h\x1b[H{_image(PRESENT, 1)}full screen")
+    full = _wait_images(ui, "full screen", PRESENT)
+
+    ctl = _relaunch(launch, ctl, sid)
+    ui = ui_for(ctl)
+    _wait_look(ui, full)
+    program.write("\x1b[?1049l")
+    _wait_look(ui, shell)
+    program.write(f"\r\n{_image(LATER, 2)}later")
+    _wait_images(ui, "later", PAST, LATER)
+    _assert_heard_nothing(program, ui)
+
+
+@RELAUNCH
+def test_the_program_deletes_one_of_two_images_before_a_relaunch_and_the_other_after_it(launch, ui_for):
+    ctl, program, sid = _start(launch)
+    program.write(f"{_image(PAST, 1)}{_image(PRESENT, 2)}both")
+    ui = ui_for(ctl)
+    _wait_images(ui, "both", PAST, PRESENT)
+    program.write("\x1b_Ga=d,d=I,i=1,q=2\x1b\\\r\none")
+    before = _wait_images(ui, "one", PRESENT)
+
+    ctl = _relaunch(launch, ctl, sid)
+    ui = ui_for(ctl)
+    _wait_look(ui, before)
+    # the id of the program still names its image
+    program.write("\x1b_Ga=d,d=I,i=2,q=2\x1b\\\r\nnone")
+    _wait_images(ui, "none")
+    _assert_heard_nothing(program, ui)
+
+
+@RELAUNCH
+def test_images_that_still_come_survive_a_change_of_the_screen(launch, ui_for):
+    """Three images of 12 MB each take many parts, so the full-screen program starts and ends between them."""
+    ctl, program, sid = _start(launch)
+    large = "".join(_image(color, number, side=2000) for number, color in enumerate((PAST, PRESENT, LATER), 1))
+    program.write(f"{large}shell")
+    ui = ui_for(ctl)
+    shell = _wait_images(ui, "shell", *KEYS)
+
+    ctl = _relaunch(launch, ctl, sid)
+    for _ in range(5):
+        program.write("\x1b[?1049h\x1b[Hfull")
+        program.write("\x1b[?1049l")
+    ui = ui_for(ctl)
+    _wait_look(ui, shell)
+    _assert_heard_nothing(program, ui)
+
+
+@RELAUNCH
+@pytest.mark.parametrize("cursor", ["C=1", "C=0"], ids=["stays", "moves"])
+def test_an_attach_in_the_middle_of_an_image_keeps_the_rows_and_the_other_images(launch, ui_for, cursor):
+    ctl, program, sid = _start(launch)
+    program.write(f"{_image(PAST, 1)}first\r\n")
+    ui = ui_for(ctl)
+    _wait_images(ui, "first", PAST)
+    *head, tail = _parts(f"a=T,q=2,i=2,f=24,s=100,v=100,c=20,r=4,{cursor}", bytes(PRESENT) * 100**2)
+    program.write("".join(head))
+
+    ctl = _relaunch(launch, ctl, sid)
+    ui = ui_for(ctl)
+    _wait_images(ui, "first", PAST)
+    program.write(f"{tail}\r\nlast")
+    _wait_images(ui, "last", PAST)
+    program.write(f"\r\n{_image(LATER, 3)}end")
+    before = _wait_images(ui, "end", PAST, LATER)
+    _assert_heard_nothing(program, ui)
+
+    # the session has the image, so the next attach shows it
+    ctl = _relaunch(launch, ctl, sid)
+    after = _wait_images(ui_for(ctl), "end", *KEYS)
+    assert after[:2] == before[:2]
+
+
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "session.lead")
+def test_a_window_that_follows_after_a_relaunch_shows_the_images_once_it_takes_the_lead(launch, ui_for):
+    """The client that leads has a grid of its own, so the window must wait for its own to have the images."""
+    ctl, program, sid = _start(launch)
+    program.write(f"{_image(PAST, 1)}led")
+    before = _wait_images(ui_for(ctl), "led", PAST)
+    vocabulary = ctl.vocabulary
+    endpoint = assert_ok(ctl.request(vocabulary.command("live.tree")))["remote"]["endpoint"]
+    rows = assert_ok(ctl.request(vocabulary.command("live.list")))[vocabulary.result_key]["entries"]
+    (daemon,) = [row["daemon"] for row in rows if row.get("sessionID") == sid and row["pane"] == "left"]
+
+    def lead(ctl):
+        return next(pane for pane in find_session(ctl.tree(), sid)["surfaces"] if pane["kind"] == "left").get("lead")
+
+    terminal = {"columns": 50, "rows": 15}
+    with vocabulary.leading_client(ctl.instance, endpoint, daemon, terminal=terminal):
+        wait_until(lambda: lead(ctl) == "follower", SLOW)
+        ctl = _relaunch(launch, ctl, sid)
+        wait_until(lambda: lead(ctl) == "follower", SLOW)
+        assert_ok(ctl.request("session.lead", sid))
+        wait_until(lambda: lead(ctl) == "leader", SLOW)
+        ui = ui_for(ctl)
+        _wait_look(ui, before)
+    _assert_heard_nothing(program, ui)
+
+
+@pytest.mark.parametrize("remote_origin", ["instance"], indirect=True)
+@pytest.mark.requires("posix-origin", "desktop-origin", reason="the origin is a desktop app behind a real sshd")
+@pytest.mark.covers("live.attach", "session.text")
+def test_a_viewer_that_attaches_beside_the_first_window_shows_the_images_too(remote_origin, remote_viewer, ui_for):
+    origin, local = Ctl(remote_origin.instance), None
+    program = RecordingProgram(origin, None)
+    sid = assert_ok(origin.request("session.new", command=program.command))["id"]
+    try:
+        _wait_live(origin, sid)
+        origin.wait_response(
+            origin.vocabulary.command("live.tree"),
+            None,
+            lambda response: sid in {row["id"] for row in assert_ok(response)["remote"]["sessions"]},
+        )
+        program.write(f"{_image(PAST, 1)}{_image(PRESENT, 2)}both")
+        _wait_images(ui_for(origin), "both", PAST, PRESENT)
+
+        # another grid than that of the origin's window
+        assert_ok(remote_viewer.request("window.resize", width=900, height=600))
+        local = assert_ok(ssh_bound_request(remote_viewer, "live.attach", sid, host=remote_origin.host))["id"]
+        remote_viewer.wait_mounted(local, "left", timeout=SLOW)
+        viewer = ui_for(remote_viewer)
+        _wait_images(viewer, "both", PAST, PRESENT)
+        program.write(f"\x1b_Ga=d,d=I,i=1,q=2\x1b\\\r\n{_image(LATER, 3)}changed")
+        _wait_images(viewer, "changed", PRESENT, LATER)
+        assert program.received() == b"", "the attach gave the program input"
+
+        assert_ok(origin.request("session.lead", sid))
+        _wait_images(ui_for(origin), "changed", PRESENT, LATER)
+        assert program.received() == b"", "the change of the lead gave the program input"
+    finally:
+        for ctl, row in ((remote_viewer, local), (origin, sid)):
+            if row in session_ids(ctl.tree()):
+                assert_ok(ctl.request("session.close", row))
