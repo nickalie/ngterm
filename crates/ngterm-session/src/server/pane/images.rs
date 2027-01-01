@@ -17,8 +17,8 @@
 //!   it draws reaches the client anyway.
 //! - What a client gets over a link is bounded for the whole attach ([`Images::budget`]). Only what was sent counts: an
 //!   image that waits, also one of the screen that is hidden, takes nothing from the others. An image that does not fit
-//!   when its turn comes is deleted on the client. It stays transparent there if the program changed it since the
-//!   snapshot, or if the snapshot read it from a copy of the terminal ([`Stored::generation`]).
+//!   when its turn comes ([`Queue::take_part`]) is deleted on the client, unless the program changed it since the
+//!   snapshot ([`Stored::generation`]): the client may then have all of it.
 
 use std::collections::VecDeque;
 use std::io::Write as _;
@@ -180,8 +180,6 @@ struct Image {
     bands: VecDeque<Vec<u8>>,
     bytes: usize,
     restarts: u32,
-    /// The image does not fit: the one command deletes it.
-    left_out: bool,
 }
 
 /// Some rows of an image, as the library stores them.
@@ -273,9 +271,8 @@ impl Sender {
         };
         image.bytes += command.len();
         image.bands.push_back(command);
-        if !image.fits(self.left) {
-            queue.image = None;
-        } else if image.row == image.height {
+        // one that is too large already does not fit later
+        if image.row == image.height || image.bytes > self.left {
             queue.held.extend(queue.image.take());
         }
     }
@@ -301,8 +298,8 @@ impl Queue {
         Some(rows)
     }
 
-    /// The next commands, up to `size` bytes, of images that fit in the `left` bytes of the budget; none for images that
-    /// are gone. One whose pixels changed is the next to be read.
+    /// The next commands, up to `size` bytes, of images that fit in the `left` bytes of the budget, and those that delete
+    /// the ones that do not; none for images that are gone. One whose pixels changed is the next to be read.
     fn take_part(&mut self, state: &mut State, size: usize, left: usize) -> Vec<u8> {
         let mut data = Vec::new();
         let Some(graphics) = state.terminal.kitty_graphics() else {
@@ -317,7 +314,10 @@ impl Queue {
                 self.image = image.again(&found);
                 break;
             }
-            if !image.fits(left.saturating_sub(data.len())) {
+            if image.bytes > left.saturating_sub(data.len()) {
+                if image.generation <= image.stored.generation {
+                    data.extend(format!("\x1b_Ga=d,d=I,q=2,i={}\x1b\\", image.stored.id).into_bytes());
+                }
                 continue;
             }
             image.take(size, &mut data);
@@ -346,13 +346,12 @@ impl Image {
             bands: VecDeque::new(),
             bytes: 0,
             restarts,
-            left_out: false,
         }
     }
 
     /// The image read again after its pixels changed to those of `found`; `None` once it is given up.
     fn again(&self, found: &KittyImage<'_>) -> Option<Self> {
-        (self.restarts < RESTARTS && !self.left_out).then(|| Self::new(self.stored, found, self.restarts + 1))
+        (self.restarts < RESTARTS).then(|| Self::new(self.stored, found, self.restarts + 1))
     }
 
     /// The next rows, taken as read; `None` for an image whose pixels are not there.
@@ -385,25 +384,6 @@ impl Image {
             self.bytes = self.bytes.saturating_sub(band.len());
             data.extend(band);
         }
-    }
-
-    /// Whether something of it is to go with `left` bytes: what it has, or the command that deletes it.
-    fn fits(&mut self, left: usize) -> bool {
-        self.bytes <= left || self.leave_out()
-    }
-
-    /// The image does not fit: what is left is to delete the transparent one. False when the program changed it since
-    /// the snapshot, as the client may then have all of it.
-    fn leave_out(&mut self) -> bool {
-        if self.restarts > 0 || self.stored.generation.is_some_and(|stored| stored != self.generation) {
-            return false;
-        }
-        self.row = self.height;
-        let delete = format!("\x1b_Ga=d,d=I,q=2,i={}\x1b\\", self.stored.id).into_bytes();
-        self.bytes = delete.len();
-        self.bands = [delete].into();
-        self.left_out = true;
-        true
     }
 }
 

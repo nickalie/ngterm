@@ -42,9 +42,10 @@ impl Listed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stored {
     pub id: u32,
-    /// The generation of its pixels; `None` without pixels. An image read from a copy of the terminal has a generation of
-    /// that copy, which the session's terminal never has.
-    pub generation: Option<u64>,
+    /// The generation of its pixels, or a later one: that of a copy of the terminal, if the image was read from one.
+    /// Ghostty counts generations up for all terminals of the process, so the image has a higher one only if the program
+    /// changed it since the snapshot.
+    pub generation: u64,
 }
 
 /// What a snapshot writes for the images of one screen.
@@ -170,30 +171,29 @@ fn images(terminal: &mut Terminal, origins: &[KittyOrigin], shown: impl Fn(&Kitt
     let Some(graphics) = terminal.kitty_graphics() else {
         return Vec::new();
     };
-    let mut images: HashMap<u32, (u64, Image)> = HashMap::new();
+    let mut images: HashMap<u32, Image> = HashMap::new();
     for origin in origins {
         let id = origin.placement.image_id;
-        if let Some((_, image)) = images.get_mut(&id) {
+        if let Some(image) = images.get_mut(&id) {
             image.shown |= shown(origin);
         } else if let Some(stored) = graphics.image(id) {
             let image = Image {
                 stored: Stored {
                     id,
-                    generation: stored.pixels.map(|_| stored.generation),
+                    generation: stored.generation,
                 },
                 width: stored.width,
                 height: stored.height,
                 shown: shown(origin),
             };
-            images.insert(id, (stored.generation, image));
+            images.insert(id, image);
         }
     }
     let mut images: Vec<_> = images.into_values().collect();
-    images.sort_by_key(|(generation, image)| std::cmp::Reverse((image.shown, *generation)));
+    images.sort_by_key(|image| std::cmp::Reverse((image.shown, image.stored.generation)));
     let mut room = usize::try_from(KITTY_STORAGE_LIMIT).unwrap_or(usize::MAX);
     images
         .into_iter()
-        .map(|(_, image)| image)
         .take_while(|image| {
             let left = room.checked_sub(image.size());
             room = left.unwrap_or(0);
@@ -294,10 +294,7 @@ mod tests {
 
             let mut terminal = Terminal::bounded(80, 24, KITTY_STORAGE_LIMIT).unwrap();
             let image = Image {
-                stored: Stored {
-                    id: 5,
-                    generation: None,
-                },
+                stored: Stored { id: 5, generation: 0 },
                 width: side,
                 height: side,
                 shown: true,
