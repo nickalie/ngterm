@@ -21,7 +21,7 @@ use crate::events::{ControlEvents, EventRing, PaneFocusTimer, ReadOptions, TreeC
 use crate::identity::InstalledSource;
 use crate::model::PendingCloseTimer;
 use crate::model::{AppStore, WindowLibrary};
-use crate::persist::{AppSettings, DebouncedSave, LibraryPersistence};
+use crate::persist::{AppSettings, DebouncedSave, LibraryPersistence, writer};
 use crate::projection::{TreeContext, control_tree};
 use crate::resolve::Resolver;
 use crate::windows::{WindowRequest, WindowState};
@@ -842,8 +842,9 @@ impl Core {
 
     /// The quit path: makes every pending close final, then writes every open window and the index (upstream's
     /// `applicationWillTerminate` save), and the catalog's operation table if it is unsaved, after its windows when it
-    /// waits for them. The disk gets a short time to take them ([`crate::persist::writer::finish`]). Then waits for the
-    /// kills of removed panes under way. Whether every write landed.
+    /// waits for them. The disk gets a short time to take them ([`crate::persist::writer::QUIT_LIMIT`]); what it
+    /// refuses in that time is written once more. Then waits for the kills of removed panes under way. Whether every
+    /// write landed.
     pub fn save_all(&mut self) -> bool {
         self.cancel_all_modals();
         self.library.finalize_all_pending_closes();
@@ -851,12 +852,21 @@ impl Core {
         self.library.is_terminating = true;
         self.settle_all_operations();
         let _ = self.commit();
-        let windows = self.save_windows();
-        let operations = self.save_waiting_operations();
-        crate::persist::writer::finish(crate::persist::writer::QUIT_LIMIT);
+        let mut written = self.write_state();
+        let deadline = Instant::now() + writer::QUIT_LIMIT;
+        writer::settle(writer::QUIT_LIMIT);
+        if self.mark_late_failures() {
+            written = self.write_state();
+        }
+        writer::finish(deadline.saturating_duration_since(Instant::now()));
         let landed = !self.mark_late_failures();
         self.finish_pane_ends();
-        windows && operations && landed
+        written && landed
+    }
+
+    fn write_state(&mut self) -> bool {
+        let windows = self.save_windows();
+        self.save_waiting_operations() && windows
     }
 
     /// Answers one request. Failures become `ok:false` with the error's text.
