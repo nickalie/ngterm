@@ -907,13 +907,6 @@ void ngterm_web_block_network(void *pointer, void *context,
                         }];
 }
 
-void ngterm_clipboard_html(const char *text, const char *html) {
-  NSPasteboard *board = NSPasteboard.generalPasteboard;
-  [board clearContents];
-  [board setString:@(html) forType:NSPasteboardTypeHTML];
-  if (text)
-    [board setString:@(text) forType:NSPasteboardTypeString];
-}
 void ngterm_web_clear(const unsigned char *uuid, void *context,
                       void (*done)(void *)) {
   if (@available(macOS 14.0, *)) {
