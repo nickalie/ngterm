@@ -22,7 +22,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use gpui_kit::{Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, TextSystem, font};
+use gpui_kit::{Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Styled, TextSystem, font};
 use ngterm_core::ghostty_config;
 
 #[cfg(test)]
@@ -140,6 +140,23 @@ impl Fonts {
     }
 }
 
+/// The mark of a `family` that the user configured, for a text that is not in a terminal: the family keeps its own glyph of
+/// an emoji, as in the terminal. The color font draws an emoji in a font without the mark (GPUI patch 0003 of
+/// gpui-pre-wgpu).
+#[must_use]
+pub fn configured(family: &str) -> FontFallbacks {
+    FontFallbacks::default().with_configured_families(vec![family.to_owned()])
+}
+
+/// Draws the text of `element` in a `family` that the user configured.
+#[must_use]
+pub fn in_configured_family<E: Styled>(mut element: E, family: String) -> E {
+    let style = element.text_style();
+    style.font_fallbacks = Some(configured(&family));
+    style.font_family = Some(family.into());
+    element
+}
+
 /// The first of `families` (then of [`DEFAULT_FAMILIES`]) that is installed and has letters, with every other installed
 /// family and then the symbols font as fallbacks. A style with its own `families` has the `regular` ones after the
 /// default family, as Ghostty's `CodepointResolver.getIndex` tries the regular style last.
@@ -150,12 +167,6 @@ fn family_font(
     has_letters: &dyn Fn(&str) -> bool,
     features: &FontFeatures,
 ) -> Font {
-    let app_families = DEFAULT_FAMILIES
-        .iter()
-        .chain([&SYMBOLS_FAMILY])
-        .map(|family| (*family).to_owned())
-        .filter(|family| !families.contains(family) && !regular.contains(family))
-        .collect();
     let candidates: Vec<&str> = families
         .iter()
         .map(String::as_str)
@@ -180,13 +191,14 @@ fn family_font(
     }
     let before_primary = before_primary.unwrap_or_default();
     tracing::debug!(target: "ngterm::surface", %family, ?fallbacks, before_primary, "terminal font");
+    let configured = families.iter().chain(regular).cloned().collect();
     Font {
         features: features.clone(),
-        fallbacks: (!fallbacks.is_empty()).then(|| {
+        fallbacks: Some(
             FontFallbacks::from_fonts(fallbacks)
-                .with_app_families(app_families)
-                .with_before_primary(before_primary)
-        }),
+                .with_configured_families(configured)
+                .with_before_primary(before_primary),
+        ),
         ..font(family.to_owned())
     }
 }

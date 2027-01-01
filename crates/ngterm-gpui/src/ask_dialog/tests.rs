@@ -546,3 +546,51 @@ fn the_title_and_message_publish_their_text(cx: &mut gpui_kit::TestAppContext) {
         assert_eq!(node.value(), pending.message.as_deref());
     });
 }
+
+/// The family is the one of the terminal, and a font without the mark leaves an emoji to the color font.
+#[test]
+fn a_terminal_ask_names_the_family_of_its_look_as_configured() {
+    let input = AskForm::Input(ngterm_core::model::AskInputForm {
+        value: "typed".to_owned(),
+        ..ngterm_core::model::AskInputForm::new(ngterm_core::model::AskInputMode::Line)
+    });
+    for style in [AskStyle::Terminal, AskStyle::Gui] {
+        let text = std::sync::Arc::new(crate::shaped_fonts::ShapedFonts::default());
+        let mut cx =
+            gpui_kit::TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, text.clone());
+        cx.update(gpui_kit::init);
+        let mut pending = ask(style);
+        pending.form = Some(input.clone());
+        let look = Look {
+            family: Some("Look Sans".to_owned()),
+            size: 13.0,
+            foreground: Rgb::WHITE,
+            background: Rgb::BLACK,
+        };
+        let owner = AskOwner::Session(Uuid::new_v4());
+        let (_dialog, cx) = cx.add_window_view(|window, cx| AskDialog::new(opening(&pending, owner, look), window, cx));
+        cx.run_until_parked();
+        cx.update(gpui_kit::Window::simulate_next_frame);
+        let shaped = text.lines_and_fonts();
+        // also the texts that are only measured, such as the labels of the buttons
+        for (line, font) in shaped.iter().filter(|(_, font)| font.family.as_ref() == "Look Sans") {
+            assert!(font.fallbacks.is_some(), "{style:?}, {line}: {font:?}");
+        }
+        for part in ["Deploy?", "to prod", "typed"] {
+            let fonts: Vec<_> = shaped.iter().filter(|(line, _)| line == part).collect();
+            assert!(!fonts.is_empty(), "{style:?}, {part}: {shaped:?}");
+            for (_, font) in fonts {
+                let configured = font
+                    .fallbacks
+                    .as_ref()
+                    .map(gpui_kit::FontFallbacks::configured_families);
+                if style == AskStyle::Terminal {
+                    assert_eq!(font.family.as_ref(), "Look Sans", "{part}");
+                    assert_eq!(configured, Some(&["Look Sans".to_owned()][..]), "{part}");
+                } else {
+                    assert_eq!(configured, None, "{part}: {font:?}");
+                }
+            }
+        }
+    }
+}

@@ -792,6 +792,7 @@ impl AskDialog {
         if !self.gui()
             && let Some(family) = &self.look.family
         {
+            style.font_fallbacks = Some(crate::terminal::configured_font(family));
             style.font_family = family.clone().into();
         }
         let size = self.text_size();
@@ -1119,7 +1120,7 @@ impl AskDialog {
                 .text_color(crate::chrome::color(ink, 1.0))
                 .border_1()
                 .border_color(crate::chrome::color(self.look.foreground, 0.3))
-                .when_some(self.look.family.clone(), gpui_kit::Styled::font_family)
+                .when_some(self.look.family.clone(), crate::terminal::in_configured_family)
         };
         let content = match &self.ask.form {
             None => self.plain_content(frame, window, cx),

@@ -10,10 +10,10 @@
 #                  element, and a test window's accessibility a test can turn on (E2E coverage Task 7, 0006);
 #                  platform IME coordinate push recording in tests (0007); an accessibility action a test sends to
 #                  its window, as AT-SPI or UIA does (0008); a file drag from the system as mouse input, so that a
-#                  drop after a key press reaches its target (0009); the families of a `FontFallbacks` that the app
-#                  adds itself, so that the text system knows the ones of the user (0010); the fallback fonts that come
-#                  before the primary one, and whether a font has a character itself, for a first family without
-#                  letters (0012)
+#                  drop after a key press reaches its target (0009); the families of a `FontFallbacks` that the user
+#                  configured, so that the text system knows them from the ones of the app (0010); the fallback fonts
+#                  that come before the primary one, and whether a font has a character itself, for a first family
+#                  without letters (0012)
 #   gpui-pre-wgpu  the renderer's side of external surfaces (dmabufs imported through wgpu-hal Vulkan, acquired from
 #                  the foreign queue family and copied on the GPU into a texture of its own; CPU pixels uploaded by
 #                  damaged rectangles) and the Vulkan device opened with VK_EXT_image_drm_format_modifier and
