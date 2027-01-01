@@ -1,6 +1,8 @@
 //! The text a log page shows from the bytes read off its file's end (upstream's `LogTail.swift`): whole lines only, the
 //! last `max_lines` of them, with an unfinished character left for the next read and a copytruncate hole skipped.
 
+use super::text_page::BYTE_ORDER_MARK;
+
 /// The shown text, its line count, whether its first line is the clipped end of a line longer than the read window,
 /// and `start_offset`, the file offset of the text's first byte (upstream's `LogTail.Snapshot`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,7 +20,8 @@ const LINE_FEED: u8 = b'\n';
 /// keeps that line; the partial line ahead of the first LF is dropped, unless nothing follows that LF, when the one
 /// line longer than the window is kept from its first whole character and marked clipped. An unfinished character at
 /// the end is left for the next read, and a run of NUL bytes ahead of the text (a writer still at its old offset after
-/// copytruncate) is skipped. `None` for a NUL byte or invalid UTF-8 in the kept lines, which mark binary data.
+/// copytruncate) is skipped. One byte order mark at the file's start goes too, and `start_offset` is then past it, so a
+/// follower still counts file bytes. `None` for a NUL byte or invalid UTF-8 in the kept lines, which mark binary data.
 #[must_use]
 pub fn snapshot(data: &[u8], offset: u64, max_lines: usize) -> Option<Snapshot> {
     let mut bytes = data;
@@ -38,6 +41,9 @@ pub fn snapshot(data: &[u8], offset: u64, max_lines: usize) -> Option<Snapshot> 
     let hole = bytes.iter().take_while(|byte| **byte == 0).count();
     if hole > 0 && hole < bytes.len() {
         bytes = &bytes[hole..];
+    }
+    if offset == 0 && data.starts_with(BYTE_ORDER_MARK.as_bytes()) {
+        bytes = &bytes[BYTE_ORDER_MARK.len()..];
     }
 
     let feeds: Vec<usize> = bytes

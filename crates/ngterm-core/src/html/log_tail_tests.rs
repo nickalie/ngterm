@@ -129,6 +129,48 @@ const CASES: &[Case] = &[
     ),
     ("NUL marks binary", b"a\n\0b\n", true, 10, None),
     ("invalid UTF-8 marks binary", b"a\n\xFF\xFEb\n", true, 10, None),
+    (
+        "the mark at the file's start goes",
+        b"\xEF\xBB\xBFa\nb\n",
+        true,
+        10,
+        Some(("a\nb\n", 2, false)),
+    ),
+    (
+        "a mark alone is an empty file",
+        b"\xEF\xBB\xBF",
+        true,
+        10,
+        Some(("", 0, false)),
+    ),
+    (
+        "only one mark goes",
+        b"\xEF\xBB\xBF\xEF\xBB\xBFa\n",
+        true,
+        10,
+        Some(("\u{feff}a\n", 1, false)),
+    ),
+    (
+        "a mark that starts a later line stays",
+        b"a\n\xEF\xBB\xBFb\n",
+        true,
+        1,
+        Some(("\u{feff}b\n", 1, false)),
+    ),
+    (
+        "a mark at the start of a window inside the file stays",
+        b"\n\xEF\xBB\xBFa\n",
+        false,
+        10,
+        Some(("\u{feff}a\n", 1, false)),
+    ),
+    (
+        "a mark after a truncation hole is not at the file's start",
+        b"\0\0\xEF\xBB\xBFa\n",
+        true,
+        10,
+        Some(("\u{feff}a\n", 1, false)),
+    ),
     ("a zero cap keeps nothing", b"a\nb\n", true, 0, Some(("", 0, false))),
 ];
 
@@ -161,6 +203,9 @@ const OFFSET_CASES: &[OffsetCase] = &[
         10,
         43,
     ),
+    ("a dropped mark moves the start", b"\xEF\xBB\xBFa\nb\n", 0, 10, 3),
+    ("the line cap counts the dropped mark", b"\xEF\xBB\xBFa\nb\n", 0, 1, 5),
+    ("an unfinished mark leaves the start alone", b"\xEF\xBB", 0, 10, 0),
     ("a dropped NUL hole moves the start", b"\0\0new\n", 0, 10, 2),
 ];
 

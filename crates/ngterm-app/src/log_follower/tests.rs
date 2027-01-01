@@ -7,6 +7,8 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use ngterm_core::html::log_tail;
+
 use super::*;
 
 /// What the follower told the page and the model.
@@ -601,6 +603,18 @@ fn a_shift_counts_crlf_and_a_lone_cr_as_one_break_each() {
     assert_eq!(shift(&crlf, 5, &shot("z\n", 3), 7), dropped(1, false));
     assert_eq!(shift(&crlf, 5, &shot("z\n", 2), 7), dropped(0, true));
     assert_eq!(shift(&progress, 5, &shot("z\n", 9), 11), dropped(3, false));
+}
+
+#[test]
+fn a_shift_of_a_log_with_a_byte_order_mark_counts_only_the_lines_that_left() {
+    let read = |file: &str, tail| log_tail::snapshot(file.as_bytes(), 0, tail).unwrap();
+    let old = read("\u{FEFF}a\nb\n", 2);
+    let appended = read("\u{FEFF}a\nb\nc\n", 3);
+    let evicted = read("\u{FEFF}a\nb\nc\n", 2);
+
+    assert_eq!((old.text.as_str(), evicted.text.as_str()), ("a\nb\n", "b\nc\n"));
+    assert_eq!(shift(&old, 7, &appended, 9), Shift::default());
+    assert_eq!(shift(&old, 7, &evicted, 9), dropped(1, false));
 }
 
 #[test]
