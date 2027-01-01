@@ -134,6 +134,25 @@ def test_command_palette_opens_from_the_menu_and_escape_closes_it(launch, ui_for
     ui.absent("command-palette")
 
 
+@pytest.mark.covers("ui:pick-palette", "ui:pick-scrim", "ui:command-palette", "ui:palette-scrim")
+def test_a_press_on_dismiss_closes_the_picker_and_the_palette(ctl, ui):
+    """The accessibility press, whose element has its center under the panel."""
+    (sid, *_) = session_ids(ctl.tree())
+    ctl.wait_mounted(sid, "left")
+    pick = assert_ok(ctl.request("pick.open", items=ITEMS))["id"]
+    try:
+        ui.find("pick-palette")
+        ui.click("pick-scrim")
+        wait_until(lambda: assert_ok(ctl.request("pick.result", pick))["pick"]["result"] == "cancelled")
+        ui.absent("pick-palette")
+    finally:
+        ctl.request("pick.cancel", pick)
+    ui.menu("Navigate", "Command Palette")
+    ui.find("command-palette", role="text-field")
+    ui.click("palette-scrim")
+    ui.absent("command-palette")
+
+
 @pytest.mark.since("0.39.1")
 @pytest.mark.covers("ui:palette-editor-hint", "ui:command-palette")
 def test_the_view_menu_opens_each_membership_editor_with_its_hint(ctl, ui, palette_hint):
