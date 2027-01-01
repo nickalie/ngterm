@@ -15,9 +15,8 @@ fn picture(id: usize) -> Vec<u8> {
 /// a Kitty command in a live pane.
 fn run(outputs: impl IntoIterator<Item = Vec<u8>>) -> Result<Arc<Shared>, PaneError> {
     crate::init();
-    let (events, _) = mpsc::channel();
     let mailbox = Arc::new(Mailbox::new(ReadPause::new()));
-    let shared = Arc::new(shared(&PaneConfig::new(SIZE), events, mailbox)?);
+    let shared = Arc::new(shared(&PaneConfig::new(SIZE), mailbox)?);
     for (id, output) in (0..).zip(outputs) {
         shared.mailbox.deliver(&output);
         let barrier = ngterm_session::client::Barrier { id, epoch: 0 };

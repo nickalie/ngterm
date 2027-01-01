@@ -67,6 +67,7 @@ impl Pane {
 
     /// Ghostty's `clear_screen`: `false`, nothing done, on the alternate screen; otherwise the clear is performed now,
     /// at the program's output's next ground point, or by the session server (module docs).
+    #[must_use]
     pub fn clear_screen(&self) -> bool {
         if lock(&self.shared().vt).terminal.alternate_screen() {
             return false;
@@ -98,6 +99,7 @@ impl Pane {
     }
 
     /// Ghostty's `adjust_selection`: moves the selection's end and scrolls it into view; `false` with no selection.
+    #[must_use]
     pub fn adjust_selection(&self, adjust: SelectionAdjust) -> bool {
         let shared = self.shared();
         let mut vt = lock(&shared.vt);
@@ -118,6 +120,7 @@ impl Pane {
 
     /// Ghostty's `scroll_to_selection`: the selection's top-left becomes the first visible row; `false` with no
     /// selection.
+    #[must_use]
     pub fn scroll_to_selection(&self) -> bool {
         let shared = self.shared();
         let mut vt = lock(&shared.vt);

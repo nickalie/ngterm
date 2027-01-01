@@ -3,7 +3,6 @@ use super::*;
 #[test]
 fn kitty_animation_capture_never_ticks_a_synchronized_output_hold() {
     crate::init();
-    let (events, _) = mpsc::channel();
     let mailbox = Arc::new(Mailbox::new(ReadPause::new()));
     let config = PaneConfig::new(GridSize {
         cols: 20,
@@ -11,7 +10,7 @@ fn kitty_animation_capture_never_ticks_a_synchronized_output_hold() {
         cell_width: 10,
         cell_height: 20,
     });
-    let shared = shared(&config, events, mailbox).unwrap();
+    let shared = shared(&config, mailbox).unwrap();
     {
         let mut vt = lock(&shared.vt);
         vt.terminal.vt_write(

@@ -1127,7 +1127,7 @@ fn a_live_panes_clipboard_read_is_answered_through_the_pane() -> TestResult {
     let live = Live::new()?;
     let pane = live.pane(&live.configuration()?)?;
     wait_frame(&pane, prompt_painted);
-    pane.take_events();
+    let _ = pane.take_events();
     // the server delegates the read to its reply owner, the pane, which asks its frontend once
     ask(&live, &pane, "\\033]52;c;?\\007", 12)?;
     let events = wait_events(&pane, |events| {
@@ -1167,7 +1167,7 @@ fn a_live_panes_multipart_clipboard_write_is_delegated_once_and_completed_native
     let live = Live::new()?;
     let pane = live.pane(&live.configuration()?)?;
     wait_frame(&pane, prompt_painted);
-    pane.take_events();
+    let _ = pane.take_events();
     let transaction = include_bytes!("../../ngterm-ghostty-vt/tests/data/clipboard/multipart.vt");
     let request: String = transaction
         .iter()
@@ -1504,7 +1504,7 @@ fn clipboard_writes_reach_the_viewer_one_after_another(osc_input: bool) -> TestR
     let live = Live::new()?;
     let (executable, older) = origin_executable(&live);
     let pane = viewer(&live, &executable, osc_input)?;
-    pane.take_events();
+    let _ = pane.take_events();
     // "first" and "second"
     pane.write(&osc52_write("Zmlyc3Q="))?;
     let first = next_write(&pane);
