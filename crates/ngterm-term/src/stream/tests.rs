@@ -614,22 +614,51 @@ fn a_reader_past_the_high_mark_waits_until_the_pane_catches_up() {
     drop(out);
 }
 
+const FLOOD: usize = 12_000;
+
+/// A pane whose worker sleeps behind a queue full of notifications, with the last of [`FLOOD`] and `after` still to
+/// feed: only a take of the frontend wakes it.
+fn stopped_by_a_flood() -> Fixture {
+    let fixture = stream(PaneConfig::new(SIZE));
+    let deadline = Instant::now() + DEADLINE;
+    while !fixture.pane.io_idle() {
+        assert!(Instant::now() < deadline, "the worker never waited for output");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let (sleeps, asleep) = mpsc::channel();
+    fixture.feed.shared.mailbox().signal_wait(sleeps);
+    // one delivery, so the worker's next sleep is the one between two slices of it
+    let mut output = b"\x1b]9;n\x07".repeat(FLOOD);
+    output.extend(b"after");
+    assert!(fixture.feed.deliver(&output));
+    asleep.recv_timeout(DEADLINE).expect("the worker never slept");
+    let fed = fixture.pane.stats().bytes;
+    assert!(
+        0 < fed && fed < output.len() as u64,
+        "the worker stopped after {fed} bytes"
+    );
+    fixture
+}
+
 #[test]
 fn one_take_for_each_wake_gives_a_whole_flood_and_the_output_after_it() {
-    const COUNT: usize = 5000;
-    let fixture = stream(PaneConfig::new(SIZE));
-    // one delivery below the worker's slice, so all of these events wait before the worker looks at the queue again
-    assert!(fixture.feed.deliver(&b"\x1b]9;n\x07".repeat(COUNT)));
-    assert!(fixture.feed.deliver(b"after"));
+    let fixture = stopped_by_a_flood();
     let mut taken = 0;
-    while taken < COUNT {
+    while taken < FLOOD {
         fixture
             .woken
             .recv_timeout(DEADLINE)
             .unwrap_or_else(|_| panic!("no wake for the rest after {taken} events"));
         taken += fixture.pane.take_events().len();
     }
-    assert_eq!(taken, COUNT);
+    assert_eq!(taken, FLOOD);
+    fixture.screen_until("after");
+}
+
+#[test]
+fn one_take_of_all_waiting_events_lets_the_output_after_them_through() {
+    let fixture = stopped_by_a_flood();
+    assert!(fixture.pane.take_waiting_events().len() > crate::events::BATCH);
     fixture.screen_until("after");
 }
 
