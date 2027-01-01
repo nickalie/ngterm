@@ -2022,7 +2022,8 @@ fn loads_nothing_ahead(parent: isize, store: Store, javascript: bool) {
     if javascript {
         main_script(&native, "document.forms[0].submit()");
         take_report(&reports, |r| matches!(r, Report::Title(title) if title == "form"));
-        reports.borrow_mut().clear();
+        // the form's load can end after its title, and its end is not the next load's
+        take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
         native.load_url(&site.address());
         take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
     }
