@@ -142,6 +142,40 @@ pub(super) fn build_replica_page(
     ngterm_core::html::renderer::build_replica_page(path, content, document_page_builder(), read)
 }
 
+/// Whether `source` is an HTML file shown from its text ([`html_text`]): its own markup can load the page again (a
+/// script, a refresh, a form), so the app answers each load of its text address with the file as it is then.
+pub(super) fn shows_html_text(source: &HtmlSource) -> bool {
+    matches!(
+        source,
+        HtmlSource::File { grant_root: None, .. }
+            | HtmlSource::Document { .. }
+            | HtmlSource::Replica {
+                content: ReplicaContent::Document,
+                ..
+            }
+    )
+}
+
+/// The text of the HTML file that `source` shows without a grant, as the file is now; `read` brings a file of the
+/// machine that opened the page. Blocking: a worker's.
+pub(super) fn html_text(source: &HtmlSource, read: &mut OriginRead<'_>) -> Result<String, String> {
+    let built = match source {
+        HtmlSource::File { path, grant_root: None } => {
+            return std::fs::read_to_string(path).map_err(|error| error.to_string());
+        }
+        HtmlSource::Document { .. } => read_page(source)?,
+        HtmlSource::Replica {
+            path,
+            content: content @ ReplicaContent::Document,
+        } => build_replica_page(path, *content, read)?,
+        _ => return Err(super::policy::NOT_THIS_PAGE.to_owned()),
+    };
+    match built {
+        Built::Html(html) => Ok(html),
+        Built::Picture(_) | Built::Pdf(_) => Err(super::policy::NOT_THIS_PAGE.to_owned()),
+    }
+}
+
 /// Why a link page's source refuses a read: the file is not Markdown inside the page's folder once its symlinks are
 /// resolved.
 pub(super) const NOT_A_LINKED_FILE: &str = "not a markdown file in the page's folder";

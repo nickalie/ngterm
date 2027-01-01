@@ -43,6 +43,43 @@ fn a_load_ends_loaded_or_failed() {
 }
 
 #[test]
+fn a_page_that_stops_its_load_ends_it_and_the_reload_that_waits_behind_it() {
+    for reloads in [0, 1] {
+        let mut load = LoadTracker::default();
+        load.begin();
+        load.handle(&LoadEvent::Started);
+        load.handle(&LoadEvent::Committed);
+        for _ in 0..reloads {
+            load.begin();
+        }
+        assert_eq!(load.handle(&LoadEvent::Cancelled), LoadOutcome::None);
+        assert_eq!(load.handle(&LoadEvent::Finished), LoadOutcome::Loaded, "{reloads}");
+    }
+}
+
+/// `WebKitGTK` finishes the load that the page's own move replaces, so the move is no load of the app's.
+#[test]
+fn a_refused_move_of_a_page_that_still_loads_leaves_it_loaded() {
+    let mut load = LoadTracker::default();
+    load.begin();
+    for event in [
+        LoadEvent::Started,
+        LoadEvent::Committed,
+        LoadEvent::Cancelled,
+        LoadEvent::Finished,
+        LoadEvent::Started,
+    ] {
+        load.handle(&event);
+    }
+    load.responded();
+    assert_eq!(load.blocked("https://other.test/"), LoadOutcome::Loaded);
+    assert_eq!(
+        load.handle(&LoadEvent::Interrupted("cancelled".to_owned())),
+        LoadOutcome::None
+    );
+}
+
+#[test]
 fn an_interruption_fails_only_a_load_with_nothing_shown() {
     let interrupted = LoadEvent::Interrupted("Frame load was interrupted".to_owned());
     let mut fresh = LoadTracker::default();

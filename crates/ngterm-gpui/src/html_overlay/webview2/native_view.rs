@@ -108,6 +108,7 @@ mod tests {
                 text_channel: false,
                 grant: None,
                 replica: None,
+                html: None,
                 text: None,
                 block_network: false,
                 accept_files: false,

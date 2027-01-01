@@ -446,6 +446,22 @@ fn link_page_case() -> SourceCheck {
     )
 }
 
+/// A clicked HTML file, of this machine or another one, is read again for each load of its text address.
+fn clicked_page_cases() -> [SourceCheck; 2] {
+    let local = HtmlSource::Document {
+        path: "d.html".to_owned(),
+    };
+    let remote = HtmlSource::Replica {
+        path: "/g.html".to_owned(),
+        content: ReplicaContent::Document,
+    };
+    [local, remote].map(|source| -> SourceCheck {
+        (overlay(source), |spec: &Spec| {
+            assert!(spec.block_network && spec.html.is_some() && spec.text.is_none());
+        })
+    })
+}
+
 #[gpui_kit::test]
 fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
     let engine = pumped(cx);
@@ -455,7 +471,8 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
     let grant = directory.path().to_string_lossy().into_owned();
     let mut scripted = url_overlay();
     scripted.flags.javascript = true;
-    let cases: [SourceCheck; 9] = [
+    let [local, remote] = clicked_page_cases();
+    let cases: [SourceCheck; 10] = [
         (scripted, |spec: &Spec| assert!(spec.javascript && spec.theme.is_some())),
         (
             overlay(HtmlSource::Image {
@@ -481,20 +498,17 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
                 path: "b.html".to_owned(),
                 grant_root: None,
             }),
-            |spec: &Spec| assert!(spec.grant.is_none() && spec.text.is_some()),
+            |spec: &Spec| assert!(spec.grant.is_none() && spec.text.is_none() && spec.html.is_some()),
         ),
         (
             overlay(HtmlSource::Text {
                 path: "c.txt".to_owned(),
                 line: None,
             }),
-            |spec: &Spec| assert!(spec.text_channel && spec.text.is_some() && spec.trusted_document_script.is_some()),
-        ),
-        (
-            overlay(HtmlSource::Document {
-                path: "d.html".to_owned(),
-            }),
-            |spec: &Spec| assert!(spec.block_network),
+            |spec: &Spec| {
+                assert!(spec.text_channel && spec.trusted_document_script.is_some());
+                assert!(spec.text.is_some() && spec.html.is_none());
+            },
         ),
         (
             overlay(HtmlSource::Replica {
@@ -516,6 +530,8 @@ fn each_source_gets_the_web_view_its_page_needs(cx: &mut TestAppContext) {
             },
         ),
         link_page_case(),
+        local,
+        remote,
     ];
     for (index, (source, check)) in cases.iter().enumerate() {
         let model = Model::new(source);
@@ -1289,6 +1305,77 @@ fn a_replica_read_is_served_only_for_its_own_page(cx: &mut TestAppContext) {
     model.drain();
     let answered = slot.lock().unwrap().take().unwrap();
     assert_eq!(answered.status(), 403, "no origin is attached");
+}
+
+/// The page's own loads and the app's ask for the same address, so each one gets the file as it is then.
+#[gpui_kit::test]
+fn each_load_of_a_text_address_reads_the_pages_html_file_again(cx: &mut TestAppContext) {
+    pumped(cx);
+    let directory = TempDir::new().unwrap();
+    let path = directory.path().join("page.html").to_string_lossy().into_owned();
+    let mut model = Model::new(&overlay(HtmlSource::Document { path: path.clone() }));
+    let poster = model.poster();
+    with(|registry| registry.poster = Some(poster));
+    let opened = |source| {
+        let page = page_of(&overlay(source), Storage::Ephemeral, &model);
+        let own = format!("ngterm-text://{}/", page.id());
+        (page, own)
+    };
+    let answer = |page: &Rc<Page>, uri: String, model: &mut Model, cx: &mut TestAppContext| {
+        let (reply, slot) = responder();
+        send(Job::HtmlRead {
+            page: page.id(),
+            uri,
+            reply,
+        });
+        settle_until(cx, || {
+            model.drain();
+            slot.lock().unwrap().is_some()
+        });
+        let answered = slot.lock().unwrap().take().unwrap();
+        assert_eq!(answered.headers()["Cache-Control"], "no-store");
+        (
+            answered.status().as_u16(),
+            String::from_utf8(answered.body().clone()).unwrap(),
+        )
+    };
+    let (file, own) = opened(HtmlSource::File {
+        path: path.clone(),
+        grant_root: None,
+    });
+    let (clicked, clicked_own) = opened(HtmlSource::Document { path: path.clone() });
+    let (replica, replica_own) = opened(HtmlSource::Replica {
+        path: "/nowhere/page.html".to_owned(),
+        content: ReplicaContent::Document,
+    });
+    for (text, place) in [("<p>first</p>", ""), ("<p>second</p>", "?page=2")] {
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(
+            answer(&file, format!("{own}{place}"), &mut model, cx),
+            (200, text.to_owned())
+        );
+    }
+    let (_, html) = answer(&clicked, clicked_own, &mut model, cx);
+    assert!(
+        html.contains("<p>second</p>") && html.contains("Content-Security-Policy"),
+        "{html}"
+    );
+    std::fs::remove_file(&path).unwrap();
+    let missing = std::fs::read_to_string(&path).unwrap_err().to_string();
+    assert_eq!(
+        answer(&file, format!("{own}?page=2"), &mut model, cx),
+        (403, missing.clone())
+    );
+    assert_eq!(
+        *file.grant().refused.lock().unwrap(),
+        Some(("about:blank?page=2".to_owned(), missing))
+    );
+    let (status, reason) = answer(&replica, replica_own, &mut model, cx);
+    assert_eq!(status, 403, "no origin is attached");
+    assert_eq!(
+        *replica.grant().refused.lock().unwrap(),
+        Some(("about:blank".to_owned(), reason))
+    );
 }
 
 /// The engine shows a refused read as a document, so the page keeps the reason for its load's end.

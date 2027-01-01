@@ -770,10 +770,15 @@ impl Page {
         }
     }
 
+    /// An address in the web view as the app spells it.
+    fn app_uri(&self, uri: &str) -> String {
+        policy::app_uri(uri, &self.state.borrow().overlay)
+    }
+
     /// The engine's address as the app spells it.
     fn web_url(&self) -> Option<Url> {
         let uri = self.state.borrow().engine.uri.clone()?;
-        Url::parse(&policy::app_uri(&uri)).ok()
+        Url::parse(&self.app_uri(&uri)).ok()
     }
 
     /// The engine reported what the page shows: a new address is a URL change (upstream's `urlChanged`), anything
@@ -889,8 +894,8 @@ impl Page {
         }
     }
 
-    /// Loads the page's source (upstream's `loadOriginal`): a URL as is, a granted file through the grant's scheme, a
-    /// file without a grant from its text at `about:blank`; a page without its store loads nothing and fails.
+    /// Loads the page's source (upstream's `loadOriginal`): a URL as is, a granted file through the grant's scheme, an
+    /// HTML file without a grant from its text at its text address; a page without its store loads nothing and fails.
     fn load_original(&self) {
         let generation = self.document_generation.next();
         let source = {
@@ -920,7 +925,6 @@ impl Page {
             source @ (HtmlSource::Image { .. }
             | HtmlSource::Markdown { .. }
             | HtmlSource::Text { .. }
-            | HtmlSource::Document { .. }
             | HtmlSource::Pdf { .. }) => {
                 registry::read_document(self.id, generation, source);
                 return;
@@ -936,10 +940,12 @@ impl Page {
                     None => return self.fail(format!("not an absolute path: {path}")),
                 }
             }
-            HtmlSource::File { path, grant_root: None } => match std::fs::read_to_string(&path) {
-                Ok(html) => Load::Html { html, base_uri: None },
-                Err(error) => return self.fail(error.to_string()),
-            },
+            HtmlSource::File { grant_root: None, .. }
+            | HtmlSource::Document { .. }
+            | HtmlSource::Replica {
+                content: ReplicaContent::Document,
+                ..
+            } => Load::Uri(policy::text_uri(self.id)),
             // a replica's files come from the machine that opened it: an HTML file or a link page's Markdown files read
             // through the replica scheme, any other page built here from its fetched bytes
             HtmlSource::Replica { .. } if let Some(grant) = links => {
@@ -1126,7 +1132,8 @@ impl Page {
                 };
                 let proceeds = policy::navigation_proceeds(uri, *new_window, || self.allows(uri, target, clicked, cx));
                 if !proceeds && !*new_window && !clicked {
-                    self.state.borrow_mut().load.refused(&policy::app_uri(uri));
+                    let refused = self.app_uri(uri);
+                    self.state.borrow_mut().load.refused(&refused);
                 }
                 proceeds
             }
@@ -1145,7 +1152,8 @@ impl Page {
         if main {
             self.state.borrow_mut().load.responded();
         }
-        if !mime_supported {
+        // a page's text is its main frame's alone
+        if !mime_supported || !main && policy::text_document(uri, self.id).is_some() {
             return false;
         }
         if !main && policy::is_pdf_viewer_frame(uri, &self.state.borrow().overlay) {
@@ -1160,7 +1168,8 @@ impl Page {
             return true;
         }
         if main && self.active() {
-            let outcome = self.state.borrow_mut().load.blocked(&policy::app_uri(uri));
+            let blocked = self.app_uri(uri);
+            let outcome = self.state.borrow_mut().load.blocked(&blocked);
             self.report_outcome(outcome);
         }
         false
@@ -1168,7 +1177,7 @@ impl Page {
 
     /// Whether the shared policy allows `uri`; a hand-off it offers is asked about.
     fn allows(&self, uri: &str, target: DecisionTarget, clicked: bool, cx: &mut App) -> bool {
-        let Ok(url) = Url::parse(&policy::app_uri(uri)) else {
+        let Ok(url) = Url::parse(&self.app_uri(uri)) else {
             return false;
         };
         let decision = {
@@ -1805,8 +1814,8 @@ mod tests {
     #[gpui_kit::test]
     fn a_later_load_error_lets_the_engine_reason_come_back(cx: &mut TestAppContext) {
         let source = overlay(HtmlSource::File {
-            path: "/nonexistent/ngterm-test/page.html".to_owned(),
-            grant_root: None,
+            path: "relative.html".to_owned(),
+            grant_root: Some("/site".to_owned()),
         });
         let mut model = Model::new(&source);
         let page = Page::new(
@@ -1837,25 +1846,22 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn text_files_reload_from_disk_and_granted_files_use_the_private_scheme(cx: &mut TestAppContext) {
+    fn a_file_without_a_grant_loads_from_its_text_address_and_a_granted_one_from_the_private_scheme(
+        cx: &mut TestAppContext,
+    ) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a b.html");
-        std::fs::write(&path, "<p>first</p>").unwrap();
         let mut source = overlay(HtmlSource::File {
             path: path.to_string_lossy().into_owned(),
             grant_root: None,
         });
         let (page, web) = realized(&source);
-        std::fs::write(&path, "<p>second</p>").unwrap();
         source.reload_revision += 1;
         source.reload_target = HtmlReloadTarget::Current;
         cx.update(|cx| page.apply(&source, false, cx));
         assert_eq!(
             web.recorder.take(),
-            [Call::Load(Load::Html {
-                html: "<p>second</p>".to_owned(),
-                base_uri: None
-            })]
+            [Call::Load(Load::Uri(policy::text_uri(page.id())))]
         );
         let source = overlay(HtmlSource::File {
             path: path.to_string_lossy().into_owned(),
@@ -1873,31 +1879,113 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn an_unreadable_or_relative_file_fails_without_loading_anything(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("missing.html");
-        let expected = std::fs::read_to_string(&path).unwrap_err().to_string();
-        for (source, expected) in [
-            (
-                HtmlSource::File {
-                    path: path.to_string_lossy().into_owned(),
-                    grant_root: None,
-                },
-                expected,
-            ),
-            (
-                HtmlSource::File {
-                    path: "relative.html".to_owned(),
-                    grant_root: Some(dir.path().to_string_lossy().into_owned()),
-                },
-                "not an absolute path: relative.html".to_owned(),
-            ),
+    fn a_relative_granted_file_fails_without_loading_anything(cx: &mut TestAppContext) {
+        let (page, web, mut model) = model_page(&overlay(HtmlSource::File {
+            path: "relative.html".to_owned(),
+            grant_root: Some("/site".to_owned()),
+        }));
+        model.drain();
+        assert_eq!(model.overlay().load_state, HtmlLoadState::Failed);
+        assert_eq!(
+            model.overlay().load_error.as_deref(),
+            Some("not an absolute path: relative.html")
+        );
+        assert!(web.recorder.take().is_empty());
+        cx.update(|cx| page.close(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_text_page_may_load_its_own_address_again_in_its_main_frame_alone(cx: &mut TestAppContext) {
+        for source in [
+            HtmlSource::File {
+                path: "/site/page.html".to_owned(),
+                grant_root: None,
+            },
+            HtmlSource::Document {
+                path: "/site/page.html".to_owned(),
+            },
         ] {
-            let (page, web, mut model) = model_page(&overlay(source));
+            let (page, web) = realized(&overlay(source));
+            let own = policy::text_uri(page.id());
+            let answers = |kind: PolicyKind, cx: &mut App| {
+                let token = PolicyToken::from_raw(1);
+                let view = page.view_id().unwrap();
+                page.event(&Event::Policy(PolicyRequest { token, view, kind }), cx);
+                web.policies.borrow_mut().pop().unwrap().1
+            };
+            for (place, allowed) in [
+                ("", true),
+                ("#part", true),
+                ("?page=2#part", true),
+                ("other.html", false),
+            ] {
+                for navigation in [
+                    NavigationType::Reload,
+                    NavigationType::LinkClicked,
+                    NavigationType::Other,
+                ] {
+                    let kind = PolicyKind::Navigation {
+                        uri: format!("{own}{place}"),
+                        navigation,
+                        new_window: false,
+                    };
+                    assert_eq!(cx.update(|cx| answers(kind, cx)), allowed, "{place} {navigation:?}");
+                }
+                for main_frame in [true, false] {
+                    let kind = PolicyKind::Response {
+                        uri: format!("{own}{place}"),
+                        main_frame,
+                        mime_supported: true,
+                    };
+                    assert_eq!(cx.update(|cx| answers(kind, cx)), allowed && main_frame, "{place}");
+                }
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_move_to_a_text_address_that_is_not_the_page_s_own_leaves_the_page_loaded(cx: &mut TestAppContext) {
+        let file = |grant_root: Option<&str>| HtmlSource::File {
+            path: "/site/page.html".to_owned(),
+            grant_root: grant_root.map(str::to_owned),
+        };
+        let other = policy::text_uri(uuid::Uuid::new_v4());
+        for (source, own) in [
+            (overlay(file(None)), false),
+            (overlay(file(Some("/site"))), false),
+            (overlay(file(Some("/site"))), true),
+            (url_overlay(), false),
+            (url_overlay(), true),
+        ] {
+            let (page, web, mut model) = model_page(&source);
+            cx.update(|cx| {
+                progress(&page, ngterm_wpe_client::LoadEvent::Started, cx);
+                progress(&page, ngterm_wpe_client::LoadEvent::Committed, cx);
+                progress(&page, ngterm_wpe_client::LoadEvent::Finished, cx);
+            });
+            let uri = if own {
+                policy::text_uri(page.id())
+            } else {
+                other.clone()
+            };
+            for navigation in [
+                NavigationType::Other,
+                NavigationType::LinkClicked,
+                NavigationType::FormSubmitted,
+            ] {
+                let token = PolicyToken::from_raw(1);
+                let view = page.view_id().unwrap();
+                let kind = PolicyKind::Navigation {
+                    uri: uri.clone(),
+                    navigation,
+                    new_window: false,
+                };
+                cx.update(|cx| page.event(&Event::Policy(PolicyRequest { token, view, kind }), cx));
+                let (_, allowed) = web.policies.borrow_mut().pop().unwrap();
+                assert!(!allowed, "{navigation:?} {:?} own {own}", source.source);
+            }
             model.drain();
-            assert_eq!(model.overlay().load_state, HtmlLoadState::Failed);
-            assert_eq!(model.overlay().load_error.as_deref(), Some(expected.as_str()));
-            assert!(web.recorder.take().is_empty());
+            assert_eq!(model.overlay().load_state, HtmlLoadState::Loaded);
             cx.update(|cx| page.close(cx));
         }
     }

@@ -35,7 +35,7 @@ use ngterm_update::web_engine::Progress;
 use ngterm_wpe_client::worker::WorkerEnd;
 use ngterm_wpe_client::{
     BufferFormat, DmaBufTarget, Event, FrameMode, HostConfig, ReplyToken, SchemeError, SchemeRequest, SchemeResponse,
-    SchemeToken, SessionId, SessionSpec, ViewId,
+    SchemeToken, SessionId, SessionSpec, TEXT_SCHEME, ViewId,
 };
 use uuid::Uuid;
 
@@ -126,7 +126,8 @@ struct Registry {
     documents: Option<async_channel::Sender<DocumentLoad>>,
     /// Where a content replica's worker asks for a file of its origin's: the pump [`init`] spawned.
     replica_reads: Option<async_channel::Sender<ReplicaRead>>,
-    /// Where a link page's worker answers a read of its page scheme: the pump [`init`] spawned.
+    /// Where a worker answers a scheme read with a document (a link page's file, a page's HTML file): the pump [`init`]
+    /// spawned.
     linked_reads: Option<async_channel::Sender<(SchemeToken, Result<PageResource, String>)>>,
     /// How the pages shown here for another machine reach it: the core's page channels, or a test's stand-in.
     replica: Option<Rc<dyn ReplicaLink>>,
@@ -430,7 +431,7 @@ fn engine() -> Result<Rc<dyn Web>, String> {
     };
     let config = HostConfig {
         frames,
-        schemes: vec![GRANT_SCHEME.to_owned(), REPLICA_SCHEME.to_owned()],
+        schemes: [GRANT_SCHEME, REPLICA_SCHEME, TEXT_SCHEME].map(str::to_owned).to_vec(),
     };
     let failed = |failure: String| {
         tracing::error!(failure);
@@ -1029,6 +1030,7 @@ pub(super) fn dispatch(event: &Event, cx: &mut App) {
             None => answer_with(|web| web.reply_script_message(message.token, Err("page closed".to_owned()))),
         },
         Event::SchemeRequest(request) if policy::is_replica_uri(&request.uri) => serve_replica(request),
+        Event::SchemeRequest(request) if request.uri.starts_with(TEXT_SCHEME) => serve_text(request),
         Event::SchemeRequest(request) => {
             let root = request.view.and_then(page_of_view).and_then(|page| page.grant_root());
             let response = if request.view.is_some() {
@@ -1262,6 +1264,31 @@ fn serve_replica(request: &SchemeRequest) {
             );
         }),
     }
+}
+
+/// Serves the document of a page that shows an HTML file's text, read again for each load on a worker; nothing else has
+/// a text address.
+fn serve_text(request: &SchemeRequest) {
+    let token = request.token;
+    let page = request
+        .view
+        .and_then(page_of_view)
+        .filter(|page| policy::text_document(&request.uri, page.id()).is_some());
+    let (Some(page), Some(answers), Some(reads)) = (
+        page,
+        with(|registry| registry.linked_reads.clone()),
+        with(|registry| registry.replica_reads.clone()),
+    ) else {
+        return answer_resource(token, Err(policy::NOT_THIS_PAGE.to_owned()));
+    };
+    let (id, source) = (page.id(), page.overlay().source);
+    std::thread::spawn(move || {
+        let result = super::documents::html_text(&source, &mut origin_reader(id, &reads)).map(|html| PageResource {
+            mime_type: "text/html; charset=utf-8".to_owned(),
+            body: html.into_bytes(),
+        });
+        let _ = answers.send_blocking((token, result));
+    });
 }
 
 /// Serves a link page's read of `path` (upstream's `MarkdownPageSource.linkSource`): the document built on a worker,

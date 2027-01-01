@@ -180,6 +180,7 @@ impl FakeEngine {
             grant: spec.grant.clone(),
             replica: spec.replica.clone(),
             text: spec.text.clone(),
+            html: spec.html.clone(),
             block_network: spec.block_network,
             accept_files: spec.accept_files,
             pdf: spec.pdf,

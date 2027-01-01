@@ -948,6 +948,15 @@ impl WebContext {
             );
         };
     }
+
+    /// Gives the documents of `scheme` no origin: no store, and no access to another document.
+    pub(crate) fn deny_origin(&self, scheme: &str) {
+        let scheme = c_string(scheme);
+        // SAFETY: a live context, which owns its security manager.
+        let manager = unsafe { webkit::webkit_web_context_get_security_manager(self.to_glib_none().0) };
+        // SAFETY: that manager, and a NUL-terminated scheme it copies.
+        unsafe { webkit::webkit_security_manager_register_uri_scheme_as_no_access(manager, scheme.as_ptr()) };
+    }
 }
 
 /// The error domain and code of `error`, for matching `WebKit`'s quarks.

@@ -55,7 +55,8 @@ pub mod worker;
 pub use source::{EngineSource, RUNTIME_ENV, RUNTIME_LOCK_ENV};
 
 pub use config::{
-    BufferFormat, ConfigError, DmaBufTarget, FrameMode, HostConfig, MODIFIER_INVALID, MODIFIER_LINEAR, fourcc,
+    BufferFormat, ConfigError, DmaBufTarget, FrameMode, HostConfig, MODIFIER_INVALID, MODIFIER_LINEAR, TEXT_SCHEME,
+    fourcc,
 };
 pub use event::{
     Area, ContextMenu, EditingCommand, Event, LoadError, LoadErrorKind, LoadEvent, MenuToken, NavigationType,

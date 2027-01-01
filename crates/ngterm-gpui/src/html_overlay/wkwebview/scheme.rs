@@ -6,11 +6,20 @@ pub const REPLICA_PROTOCOL: &str = ngterm_core::html::REPLICA_SCHEME;
 pub fn text_address(page: Uuid) -> String {
     format!("{TEXT_PROTOCOL}://{page}/")
 }
-pub fn is_text_resource(uri: &str) -> bool {
-    uri.starts_with("ngterm-text:") && !requests_text_document(uri)
+/// Whether `uri` is under the text protocol's name, whatever host and path follow it.
+pub fn is_text_address(uri: &str) -> bool {
+    uri.starts_with("ngterm-text:")
 }
 pub fn requests_text_document(uri: &str) -> bool {
-    url::Url::parse(uri).is_ok_and(|url| url.scheme() == TEXT_PROTOCOL && url.path() == "/" && url.query().is_none())
+    text_page(uri).is_some()
+}
+/// The page whose text `uri` is the address of, which a form to itself gives a query.
+pub fn text_page(uri: &str) -> Option<Uuid> {
+    let url = url::Url::parse(uri).ok()?;
+    let document = url.scheme() == TEXT_PROTOCOL && url.path() == "/";
+    url.host_str()
+        .and_then(|host| Uuid::parse_str(host).ok())
+        .filter(|_| document)
 }
 pub fn granted_address(path: &str) -> Option<String> {
     let file = url::Url::from_file_path(path).ok()?;
@@ -39,8 +48,8 @@ pub fn app_uri(engine: &str) -> String {
     if requests_text_document(engine) {
         return url::Url::parse(engine)
             .ok()
-            .and_then(|url| url.fragment().map(|fragment| format!("about:blank#{fragment}")))
-            .unwrap_or_else(|| "about:blank".into());
+            .map(|url| format!("about:blank{}", &url[url::Position::AfterPath..]))
+            .unwrap_or_default();
     }
     engine.into()
 }
@@ -78,18 +87,19 @@ mod tests {
         assert_eq!(document, "ngterm-text://00000000-0000-0000-0000-000000000000/");
         assert!(requests_text_document(&document));
         assert!(requests_text_document(&format!("{document}#line-3")));
-        assert!(!is_text_resource(&document));
-        for resource in [format!("{document}logo.png"), format!("{document}?page=2")] {
-            assert!(!requests_text_document(&resource), "{resource}");
-            assert!(is_text_resource(&resource), "{resource}");
-        }
+        assert_eq!(text_page(&document), Some(Uuid::nil()));
+        let form = format!("{document}?page=2");
+        assert_eq!(text_page(&form), Some(Uuid::nil()));
+        let picture = format!("{document}logo.png");
+        assert!(!requests_text_document(&picture) && is_text_address(&picture));
+        assert_eq!(text_page("ngterm-text://example.com/?page=2"), None, "no page id");
     }
 
     #[test]
     fn other_addresses_are_no_text_page() {
         for uri in ["https://example.com/", "ngterm-file://localhost/", "not an address"] {
             assert!(!requests_text_document(uri), "{uri}");
-            assert!(!is_text_resource(uri), "{uri}");
+            assert!(!is_text_address(uri), "{uri}");
         }
     }
 
@@ -113,10 +123,11 @@ mod tests {
     }
 
     #[test]
-    fn the_app_sees_a_text_document_as_a_blank_page_keeping_its_fragment() {
+    fn the_app_sees_a_text_document_as_a_blank_page_keeping_its_query_and_fragment() {
         let document = text_address(Uuid::nil());
         assert_eq!(app_uri(&document), "about:blank");
         assert_eq!(app_uri(&format!("{document}#line-3")), "about:blank#line-3");
+        assert_eq!(app_uri(&format!("{document}?page=2#a")), "about:blank?page=2#a");
         assert_eq!(request_app_uri(&format!("{document}#line-3")), "about:blank#line-3");
     }
 
