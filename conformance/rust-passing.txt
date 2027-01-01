@@ -930,6 +930,7 @@ tests/protocol/test_companions.py::test_page_companion_opens_a_page_row_with_no_
 tests/protocol/test_companions.py::test_page_companion_refusals
 tests/protocol/test_companions.py::test_page_session_opens_a_top_level_page_row_after_its_targets_group
 tests/protocol/test_companions.py::test_page_session_refusals
+tests/protocol/test_companions.py::test_page_sessions_that_close_themselves_in_a_row_leave_the_app_answering
 tests/protocol/test_config_browser.py::test_browser_commands_take_no_target_or_window[None-args2-browser.clear]
 tests/protocol/test_config_browser.py::test_browser_commands_take_no_target_or_window[None-args2-browser.links]
 tests/protocol/test_config_browser.py::test_browser_commands_take_no_target_or_window[active-args0-browser.clear]
