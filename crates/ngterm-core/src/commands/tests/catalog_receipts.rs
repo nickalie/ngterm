@@ -5,7 +5,9 @@
 use ngterm_proto::command::{CatalogCmd, LiveCmd, SessionCmd, WorkspaceCmd};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use ngterm_host::fakes::run_alone;
 use ngterm_proto::{AppIdentity, Args, CatalogReceipt, Command, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -1268,16 +1270,16 @@ fn new_workspace(core: &mut Core, op_id: &str) -> Response {
 /// With the state files' writer, the answers that promise a saved state still wait for the disk.
 #[test]
 fn a_receipt_a_pin_and_the_restore_mode_wait_for_the_disk() {
-    ngterm_host::fakes::run_alone(|| {
+    run_alone(|| {
         let dir = tempfile::tempdir().unwrap();
         let (mut core, file) = persistent_served(dir.path());
-        let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let broken = Arc::new(AtomicBool::new(false));
         let breaks = Arc::clone(&broken);
         crate::persist::writer::start_with(
             dir.path(),
             Box::new(move |_| {
                 std::thread::sleep(std::time::Duration::from_millis(30));
-                if breaks.load(std::sync::atomic::Ordering::SeqCst) {
+                if breaks.load(Ordering::SeqCst) {
                     return Err(std::io::Error::other("the disk broke"));
                 }
                 Ok(())
@@ -1291,7 +1293,7 @@ fn a_receipt_a_pin_and_the_restore_mode_wait_for_the_disk() {
         let settings = dir.path().join("settings.json");
         assert!(std::fs::read_to_string(&settings).unwrap().contains("live"));
 
-        broken.store(true, std::sync::atomic::Ordering::SeqCst);
+        broken.store(true, Ordering::SeqCst);
         let window = core.library().active_window_id().unwrap();
         assert!(!core.save_window_checked(window));
         assert!(!core.save_restore_mode(crate::persist::RestoreMode::None));
@@ -1304,7 +1306,7 @@ fn a_receipt_a_pin_and_the_restore_mode_wait_for_the_disk() {
 /// The quit gives a disk that does not answer a short time, then leaves the last state in place.
 #[test]
 fn the_quit_save_does_not_wait_for_a_disk_that_does_not_answer() {
-    ngterm_host::fakes::run_alone(|| {
+    run_alone(|| {
         let dir = tempfile::tempdir().unwrap();
         let (mut core, file) = unsaved_receipt(dir.path());
         crate::persist::writer::start_with(
@@ -1321,5 +1323,140 @@ fn the_quit_save_does_not_wait_for_a_disk_that_does_not_answer() {
         assert!(took < crate::persist::writer::QUIT_LIMIT * 5, "{took:?}");
         assert!(std::fs::read_to_string(&file).unwrap().contains("\"dev\""));
         assert!(on_disk(dir.path()).receipt("ws").is_some());
+    });
+}
+
+/// Starts the state files' writer on a disk that refuses each file whose name `refused` takes, while the flag is set.
+fn start_writer(dir: &Path, refused: impl Fn(&str) -> bool + Send + Sync + 'static) -> Arc<AtomicBool> {
+    let broken = Arc::new(AtomicBool::new(true));
+    let breaks = Arc::clone(&broken);
+    let directories = [dir.to_owned(), dir.join("windows")];
+    crate::persist::writer::start_with(
+        dir,
+        Box::new(move |file| {
+            let length = file.metadata()?.len();
+            // the sync has no name, so the temporary file of the same length gives it
+            let name = directories
+                .iter()
+                .filter_map(|directory| std::fs::read_dir(directory).ok())
+                .flatten()
+                .flatten()
+                .filter(|entry| std::fs::metadata(entry.path()).is_ok_and(|data| data.len() == length))
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .find(|name| name.starts_with('.'))
+                .unwrap_or_default();
+            if breaks.load(Ordering::SeqCst) && refused(&name) {
+                return Err(std::io::Error::other("the disk broke"));
+            }
+            Ok(())
+        }),
+    );
+    broken
+}
+
+fn temporary_of(file: &Path) -> String {
+    format!(".{}.", file.file_name().unwrap().to_string_lossy())
+}
+
+fn receipt_on_disk(dir: &Path, op_id: &str) -> bool {
+    dir.join(OPERATIONS_FILE_NAME).exists() && on_disk(dir).receipt(op_id).is_some()
+}
+
+fn a_window_that_fails_late_holds_the_receipt(second: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, _) = persistent_served(dir.path());
+    let other = core.library_mut().new_window(Some("other"));
+    let _ = core.commit();
+    let mut windows = core.library().open_ids();
+    assert!(windows.len() == 2 && windows.contains(&other));
+    if second {
+        windows.reverse();
+    }
+    let failing = core.persistence.as_ref().unwrap().window_path(windows[0]);
+    let temporary = temporary_of(&failing);
+    let broken = start_writer(dir.path(), move |name| name.starts_with(&temporary));
+    assert!(!new_workspace(&mut core, "ws").ok);
+    assert!(!receipt_on_disk(dir.path(), "ws"));
+    broken.store(false, Ordering::SeqCst);
+    let answer = lookup_core(&mut core, "ws");
+    assert!(answer.ok, "{answer:?}");
+    assert!(receipt_on_disk(dir.path(), "ws"));
+}
+
+/// A receipt vouches for every open window, whichever of them the disk refuses late.
+#[test]
+fn a_receipt_waits_for_the_first_window_that_fails_late() {
+    run_alone(|| a_window_that_fails_late_holds_the_receipt(false));
+}
+
+#[test]
+fn a_receipt_waits_for_the_second_window_that_fails_late() {
+    run_alone(|| a_window_that_fails_late_holds_the_receipt(true));
+}
+
+#[test]
+fn the_quit_leaves_out_a_receipt_whose_window_fails_late() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = unsaved_receipt(dir.path());
+        let temporary = temporary_of(&file);
+        start_writer(dir.path(), move |name| name.starts_with(&temporary));
+        assert!(!core.save_all());
+        assert!(!receipt_on_disk(dir.path(), "ws"));
+    });
+}
+
+/// A full write that the writer took ends the wait of the table for its windows; a late failure of one starts it again.
+#[test]
+fn a_waiting_receipt_waits_again_for_a_window_that_fails_late() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = unsaved_receipt(dir.path());
+        let temporary = temporary_of(&file);
+        let broken = start_writer(dir.path(), move |name| name.starts_with(&temporary));
+        assert!(core.save_windows());
+        assert!(!crate::persist::writer::wait(&file));
+        let _ = core.commit();
+        assert!(!lookup_core(&mut core, "ws").ok);
+        assert!(!receipt_on_disk(dir.path(), "ws"));
+        broken.store(false, Ordering::SeqCst);
+        assert!(lookup_core(&mut core, "ws").ok);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("\"dev\""));
+        assert!(receipt_on_disk(dir.path(), "ws"));
+    });
+}
+
+/// A table with a dropped operation whose save failed late: the operation is on no disk yet.
+fn table_failed_late(dir: &Path) -> (Core, Arc<AtomicBool>) {
+    let (mut core, _) = persistent_served(dir);
+    let window = core.library().active_window_id().unwrap();
+    let session = core.library().store(window).unwrap().sessions().next().unwrap().id();
+    split_and_commit(&mut core, session);
+    let broken = start_writer(dir, |name| name.starts_with(&format!(".{OPERATIONS_FILE_NAME}.")));
+    let epoch = core.remote.respawns.epoch().to_owned();
+    drop(core.begin(&swap_request(session, "dropped", epoch)));
+    core.settle_dropped_operations();
+    assert!(!crate::persist::writer::wait(&dir.join(OPERATIONS_FILE_NAME)));
+    assert!(!receipt_on_disk(dir, "dropped"));
+    (core, broken)
+}
+
+#[test]
+fn the_quit_writes_a_table_that_failed_late_again() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, broken) = table_failed_late(dir.path());
+        broken.store(false, Ordering::SeqCst);
+        assert!(core.save_all());
+        assert!(receipt_on_disk(dir.path(), "dropped"));
+    });
+}
+
+#[test]
+fn the_quit_save_fails_when_a_table_fails_late() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, _broken) = table_failed_late(dir.path());
+        assert!(!core.save_all());
     });
 }

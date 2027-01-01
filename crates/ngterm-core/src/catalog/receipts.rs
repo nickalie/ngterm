@@ -196,15 +196,9 @@ impl Core {
     /// Writes the open windows, then `key`'s table: upstream saves both in one store write, so an entry never reaches
     /// the disk before the model change it vouches for. A desktop window's table is written only while the window is
     /// open: a reopen writes what it kept. It waits for the disk to take both, since a receipt is a durable answer; the
-    /// quit's table follows its windows in the order of the saves instead. Whether both landed.
+    /// quit waits once for all. Whether both landed.
     fn save_operations(&mut self, key: CatalogKey) -> bool {
-        let waits = !self.library.is_terminating;
-        let windows = self.save_windows()
-            && (!waits
-                || self
-                    .persistence
-                    .as_mut()
-                    .is_none_or(|persistence| persistence.wait_for_windows(&self.library)));
+        let windows = self.save_windows();
         let closed = key.is_some_and(|window| !self.library.is_open(window));
         let Some(served) = self.catalog.get_mut(key) else {
             return false;
@@ -214,11 +208,49 @@ impl Core {
             served.unsaved = true;
             return false;
         }
-        served.save() && (!waits || served.landed())
+        self.save_table_after_windows(key) && (self.library.is_terminating || self.table_landed(key))
     }
 
-    /// Writes every open window and the index; whether all landed. A full write that landed ends each table's wait
-    /// for its windows.
+    /// Writes `key`'s table alone, after the saves of its windows that the disk still has to take.
+    fn save_table_after_windows(&mut self, key: CatalogKey) -> bool {
+        let windows = self
+            .persistence
+            .as_ref()
+            .map(|persistence| persistence.full_write_paths(&self.library))
+            .unwrap_or_default();
+        self.catalog.get_mut(key).is_some_and(|served| served.save(windows))
+    }
+
+    /// Waits for the disk to take `key`'s table; whether it did.
+    fn table_landed(&mut self, key: CatalogKey) -> bool {
+        let landed = self.catalog.get(key).is_some_and(Served::landed);
+        if !landed {
+            self.mark_late_failures();
+        }
+        landed
+    }
+
+    /// Marks the windows, the index and the tables whose saves failed after the writer had taken them, so the next write
+    /// takes them again. Whether the writer had a failure.
+    pub(crate) fn mark_late_failures(&mut self) -> bool {
+        let failures = crate::persist::writer::take_failures();
+        if failures.is_empty() {
+            return false;
+        }
+        let windows = self
+            .persistence
+            .as_mut()
+            .is_some_and(|persistence| persistence.mark_late_failures(&self.library, &failures));
+        for key in self.catalog.keys() {
+            if let Some(served) = self.catalog.get_mut(key) {
+                served.mark_late_failures(&failures, windows);
+            }
+        }
+        true
+    }
+
+    /// Writes every open window and the index; whether all were taken. That ends each table's wait for its windows, until
+    /// one of them fails late ([`Self::mark_late_failures`]).
     pub(crate) fn save_windows(&mut self) -> bool {
         self.refresh_saved_leads();
         let windows = self
@@ -251,6 +283,7 @@ impl Core {
     }
 
     fn settle_operations(&mut self, all: bool) {
+        self.mark_late_failures();
         for key in self.catalog.keys() {
             self.settle_operations_of(key, all);
         }
@@ -272,8 +305,10 @@ impl Core {
             served.unsaved |= recorded;
         } else if served.windows_unsaved {
             self.save_operations(key);
-        } else if served.unsaved || recorded {
-            served.save();
+        } else if served.unsaved {
+            self.save_table_after_windows(key);
+        } else if recorded {
+            served.save(Vec::new());
         }
     }
 
@@ -295,7 +330,7 @@ impl Core {
         if served.windows_unsaved {
             self.save_operations(key)
         } else {
-            !served.unsaved || served.save()
+            !served.unsaved || self.save_table_after_windows(key)
         }
     }
 
@@ -309,7 +344,7 @@ impl Core {
     /// Whether the disk holds what memory does, retrying a write that failed: an entry only memory holds is never
     /// handed out as a receipt, since a restart would lose it. A running id has no entry until its command lands.
     fn operations_durable(&mut self, key: CatalogKey) -> bool {
-        self.save_waiting_operations_of(key) && self.catalog.get_mut(key).is_some_and(Served::landed)
+        self.save_waiting_operations_of(key) && self.table_landed(key)
     }
 
     /// The refusal of an operation decided on what `request`'s target no longer has: a page row a command cannot
