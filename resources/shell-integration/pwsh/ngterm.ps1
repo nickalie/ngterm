@@ -64,8 +64,14 @@ $global:__NgtermIntegration = & {
         # the prompt and the line reader this script wraps
         Prompt   = if ($prompt) { $prompt.ScriptBlock } else { $null }
         ReadLine = if ($readLine) { $readLine.ScriptBlock } else { $null }
-        # the line reader of this script, $null without one to wrap
+        # the active line reader that runs the one of this script: that one, or a function of the user's that wraps it;
+        # $null without one to wrap
         Reader   = $null
+        ActiveReader = {
+            $reader = Microsoft.PowerShell.Management\Get-Item -LiteralPath Function:\PSConsoleHostReadLine `
+                -ErrorAction Ignore
+            if ($reader) { $reader.ScriptBlock }
+        }
         # whether a C mark waits for its D
         Running  = $false
         # whether a prompt is due and has not ended: still set when the line reader runs, a Ctrl+C PowerShell took
@@ -132,9 +138,7 @@ $global:__NgtermIntegration = & {
             $bel = [char]7
             # signed too, on a mark that takes a text: none of the shell's programs has the foreground now. Only the line
             # reader of this script signs the next start, and an import of PSReadLine replaces it
-            $reader = Microsoft.PowerShell.Management\Get-Item -LiteralPath Function:\PSConsoleHostReadLine `
-                -ErrorAction Ignore
-            $marks = if ($reader -and [object]::ReferenceEquals($reader.ScriptBlock, $state.Reader)) {
+            $marks = if ($state.Reader -and [object]::ReferenceEquals((& $state.ActiveReader), $state.Reader)) {
                 "$esc]133;C;cmdline_url=ngterm:prompt$bel"
             } else { '' }
             if ($state.Running) {
@@ -212,6 +216,8 @@ function global:prompt {
 if ($global:__NgtermIntegration.ReadLine) {
     function global:PSConsoleHostReadLine {
         $state = $global:__NgtermIntegration
+        # it runs, so what replaced it wraps it
+        $state.Reader = & $state.ActiveReader
         $esc = [char]27
         $bel = [char]7
         # in a remote session (Enter-PSSession) the shell shows the remote prompt, and the local one never runs
@@ -240,8 +246,7 @@ if ($global:__NgtermIntegration.ReadLine) {
         [System.Console]::Write($marks)
         $line
     }
-    $global:__NgtermIntegration.Reader = (Microsoft.PowerShell.Management\Get-Item `
-            -LiteralPath Function:\PSConsoleHostReadLine).ScriptBlock
+    $global:__NgtermIntegration.Reader = & $global:__NgtermIntegration.ActiveReader
 }
 
 # Codex's TUI normally attaches to one background daemon shared by every pane, and the daemon starts hooks with the
