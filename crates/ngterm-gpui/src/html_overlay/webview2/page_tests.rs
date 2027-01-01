@@ -749,6 +749,24 @@ fn the_native_window_is_placed_by_the_pump_alone_and_follows_the_keyboard(cx: &m
     assert!(driven.view.take().is_empty(), "the pump hands it back once");
 }
 
+/// The user goes from a page to another program and comes back: no focus of the window moves, and the page must get the
+/// keys.
+#[gpui_kit::test]
+fn a_shown_page_takes_back_the_keyboard_that_it_reported_lost(cx: &mut TestAppContext) {
+    let driven = driven(&url_overlay());
+    let (element, cx) = mounted(&driven, cx);
+    cx.update(|_, cx| driven.show(cx));
+    cx.run_until_parked();
+    focus_element(&element, cx);
+    driven.page.sync_native();
+    cx.update(|_, cx| driven.page.report(Report::Focus(true), cx));
+    driven.view.take();
+
+    cx.update(|_, cx| driven.page.report(Report::Focus(false), cx));
+    driven.page.sync_native();
+    assert_eq!(driven.view.take(), [Call::Focus]);
+}
+
 #[gpui_kit::test]
 fn a_click_into_the_web_view_gives_its_element_the_windows_keyboard(cx: &mut TestAppContext) {
     let driven = driven(&url_overlay());
