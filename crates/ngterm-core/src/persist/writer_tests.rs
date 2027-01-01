@@ -158,12 +158,16 @@ fn a_mark_goes_with_the_save_that_ends_it_and_no_other_one() {
     let (path, mark) = (dir.path().join("a.json"), dir.path().join("mark"));
     fs::write(&mark, "").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"state".to_vec(), Kind::Unmarks(&mark)).unwrap();
+    writer
+        .save(&path, b"state".to_vec(), Kind::Deletes(std::slice::from_ref(&mark)))
+        .unwrap();
     assert!(matches!(writer.pending(&mark), Some(Pending::Removed)));
     disk.take(broken());
     assert!(!writer.wait(&path));
     assert!(writer.pending(&mark).is_none() && mark.exists());
-    writer.save(&path, b"state".to_vec(), Kind::Unmarks(&mark)).unwrap();
+    writer
+        .save(&path, b"state".to_vec(), Kind::Deletes(std::slice::from_ref(&mark)))
+        .unwrap();
     writer.save(&dir.path().join("b"), b"b".to_vec(), Kind::Plain).unwrap();
     disk.take(Ok(()));
     disk.take(broken());
@@ -177,9 +181,13 @@ fn a_complete_save_keeps_the_mark_when_a_newer_one_lacks_something() {
     let (path, mark) = (dir.path().join("a.json"), dir.path().join("mark"));
     fs::write(&mark, "").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"all".to_vec(), Kind::Unmarks(&mark)).unwrap();
+    writer
+        .save(&path, b"all".to_vec(), Kind::Deletes(std::slice::from_ref(&mark)))
+        .unwrap();
     disk.stuck();
-    writer.save(&path, b"less".to_vec(), Kind::Unmarks(&mark)).unwrap();
+    writer
+        .save(&path, b"less".to_vec(), Kind::Deletes(std::slice::from_ref(&mark)))
+        .unwrap();
     assert!(!writer.lock().vouch(&path, &mark, |bytes| bytes == b"all"));
     disk.done.send(Ok(())).unwrap();
     disk.take(Ok(()));
@@ -270,7 +278,9 @@ fn a_finish_with_no_room_for_a_copy_uses_the_file_whose_sync_does_not_end() {
         let (path, mark) = (dir.path().join("a.json"), dir.path().join("mark"));
         fs::write(&mark, "").unwrap();
         let (writer, disk) = writer(dir.path());
-        writer.save(&path, b"state".to_vec(), Kind::Unmarks(&mark)).unwrap();
+        writer
+            .save(&path, b"state".to_vec(), Kind::Deletes(std::slice::from_ref(&mark)))
+            .unwrap();
         disk.stuck();
         let (_, next) = write_temporary(&path, b"").unwrap();
         let counter = |path: &Path| {
@@ -510,6 +520,70 @@ fn a_closed_window_whose_save_failed_late_reads_as_a_loss_at_once() {
     });
 }
 
+/// The session of a new window runs while the index waits, so the next launch must show the window.
+#[test]
+fn a_crash_before_the_index_lands_keeps_a_new_window_and_its_pane() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut persistence = LibraryPersistence::new(dir.path());
+        let mut library = persistence.bootstrap("/home/user");
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+        let window = library.new_window(Some("new"));
+        persistence.commit(&mut library);
+        let pane = library.store(window).unwrap().sessions().next().unwrap().pane_identity;
+        let (file, index) = (persistence.window_path(window), persistence.index_path());
+
+        disk.take(Ok(()));
+        disk.stuck();
+        assert!(file.exists());
+        let before = left_by_a_crash(dir.path());
+        disk.done.send(broken()).unwrap();
+        assert!(!wait(&index));
+        let refused = left_by_a_crash(dir.path());
+        assert!(persistence.save_index(&library));
+        disk.take(Ok(()));
+        assert!(wait(&index));
+        finish(Duration::from_secs(20));
+        assert_eq!(panes_of_the_next_launch(&before, window), Some((vec![pane], false)));
+        assert_eq!(panes_of_the_next_launch(&refused, window), Some((vec![pane], false)));
+        assert_eq!(panes_of_the_next_launch(&dir, window), Some((vec![pane], true)));
+    });
+}
+
+/// A file without its entry would come back as a lost window, and an entry without its file as an empty one.
+#[test]
+fn a_crash_leaves_a_deleted_window_whole_or_gone() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut persistence = LibraryPersistence::new(dir.path());
+        let mut library = persistence.bootstrap("/home/user");
+        let window = library.new_window(Some("doomed"));
+        persistence.commit(&mut library);
+        let pane = library.store(window).unwrap().sessions().next().unwrap().pane_identity;
+        let (file, index) = (persistence.window_path(window), persistence.index_path());
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+
+        persistence.remove_window(&mut library, window);
+        persistence.commit(&mut library);
+        disk.stuck();
+        let before = left_by_a_crash(dir.path());
+        disk.done.send(broken()).unwrap();
+        assert!(!wait(&index));
+        let refused = left_by_a_crash(dir.path());
+        assert!(persistence.save_index(&library));
+        disk.take(Ok(()));
+        assert!(wait(&index));
+        assert!(!file.exists());
+        finish(Duration::from_secs(20));
+        let whole = Some((vec![pane], true));
+        assert_eq!(panes_of_the_next_launch(&before, window), whole);
+        assert_eq!(panes_of_the_next_launch(&refused, window), whole);
+        assert_eq!(panes_of_the_next_launch(&dir, window), None);
+    });
+}
+
 /// The mark of a deleted window vouches for nothing: nothing deletes it later.
 #[test]
 fn a_deleted_window_leaves_no_mark_when_another_save_fails() {
@@ -529,14 +603,17 @@ fn a_deleted_window_leaves_no_mark_when_another_save_fails() {
         save(&other, b"o".to_vec()).unwrap();
         disk.stuck();
         persistence.remove_window(&mut library, window);
+        persistence.commit(&mut library);
         disk.done.send(broken()).unwrap();
+        disk.take(Ok(()));
+        disk.take(Ok(()));
         assert!(!wait(&other) && wait(&mark));
         assert!(!mark.exists());
     });
 }
 
-/// Whether the next launch reads `window` with a loss when the app crashes now.
-fn lost_after_a_crash(directory: &Path, window: uuid::Uuid) -> bool {
+/// A copy of what a crash now leaves in `directory`.
+fn left_by_a_crash(directory: &Path) -> tempfile::TempDir {
     let left = tempfile::tempdir().unwrap();
     fs::create_dir(left.path().join(WINDOWS_SUBDIRECTORY)).unwrap();
     for name in ["", WINDOWS_SUBDIRECTORY] {
@@ -546,8 +623,33 @@ fn lost_after_a_crash(directory: &Path, window: uuid::Uuid) -> bool {
             }
         }
     }
+    left
+}
+
+/// Whether the next launch reads `window` with a loss when the app crashes now.
+fn lost_after_a_crash(directory: &Path, window: uuid::Uuid) -> bool {
+    let left = left_by_a_crash(directory);
     let saved = LibraryPersistence::new(left.path()).read_window_checked(window);
     saved.unwrap().lost_tree.is_some()
+}
+
+/// The panes of `window` in the next launch on `left`, and whether that launch opened it; `None` when no list shows it.
+/// Call it after [`finish`]: a launch saves before its writer starts, but the writer of a test is that of the process.
+fn panes_of_the_next_launch(left: &tempfile::TempDir, window: uuid::Uuid) -> Option<(Vec<uuid::Uuid>, bool)> {
+    let mut persistence = LibraryPersistence::new(left.path());
+    let mut library = persistence.bootstrap("/home/user");
+    let opened = library.is_open(window);
+    if !persistence.load_window(&mut library, window) {
+        return None;
+    }
+    let store = library.store(window).unwrap();
+    assert_eq!(store.lost_tree, None, "the file holds the whole window");
+    Some((store.sessions().map(|session| session.pane_identity).collect(), opened))
+}
+
+fn set_pane(library: &mut WindowLibrary, window: uuid::Uuid, pane: uuid::Uuid) {
+    let store = library.store_mut(window).unwrap();
+    store.sessions_mut().next().unwrap().pane_identity = pane;
 }
 
 fn save_with_pane(
@@ -556,8 +658,7 @@ fn save_with_pane(
     window: uuid::Uuid,
     pane: uuid::Uuid,
 ) {
-    let store = library.store_mut(window).unwrap();
-    store.sessions_mut().next().unwrap().pane_identity = pane;
+    set_pane(library, window, pane);
     assert!(persistence.save_window(library, window));
     let saved = persistence.read_window_checked(window).unwrap();
     assert_eq!(saved.lost_tree, None, "the app itself sees the save that waits");

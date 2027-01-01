@@ -235,9 +235,9 @@ pub fn save_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     super::writer::save(path, encode_for(path, value)?)
 }
 
-/// [`save_json`] through [`writer::save_and_unmark`](super::writer::save_and_unmark).
-pub(super) fn save_json_and_unmark(path: &Path, value: &impl Serialize, mark: &Path) -> io::Result<()> {
-    super::writer::save_and_unmark(path, encode_for(path, value)?, mark)
+/// [`save_json`] through [`writer::save_and_delete`](super::writer::save_and_delete).
+pub(super) fn save_json_and_delete(path: &Path, value: &impl Serialize, obsolete: &[PathBuf]) -> io::Result<()> {
+    super::writer::save_and_delete(path, encode_for(path, value)?, obsolete)
 }
 
 fn encode_for(path: &Path, value: &impl Serialize) -> io::Result<Vec<u8>> {
