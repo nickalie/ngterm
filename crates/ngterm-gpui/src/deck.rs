@@ -1410,8 +1410,8 @@ impl Deck {
             .into_any_element()
     }
 
-    /// `element` with the lead covers of the terminals a visible `page` shows: the scratch's alone with `scratch`, else
-    /// the panes'.
+    /// `element` with the lead covers of the terminals a visible `page` draws: the scratch's alone with `scratch`, else
+    /// the panes'. Behind a floating program, which has the keyboard, a cover takes no press and offers no takeover.
     fn with_covers(
         &self,
         mut element: PageElement,
@@ -1423,16 +1423,16 @@ impl Deck {
         for (token, cover) in &page.covers {
             let Some(slot) = plan
                 .slot_of(token)
-                .filter(|slot| plan.shows(*slot) && (*slot == Slot::Scratch) == scratch)
+                .filter(|slot| plan.draws(token) && (*slot == Slot::Scratch) == scratch)
             else {
                 continue;
             };
             let Some(terminal) = page.terminal(token) else { continue };
             let handle = terminal.focus_handle(cx);
-            let clicks = cover_clicks(&self.env.poster, page.session, token);
+            let clicks = (!plan.backdrop()).then(|| cover_clicks(&self.env.poster, page.session, token));
             let colors = (self.look.background, self.look.foreground);
             let target = (&handle, drop_into(&terminal.terminal));
-            if let Some(cover) = pane_lead::element(cover, slot, colors, target, Some(clicks)) {
+            if let Some(cover) = pane_lead::element(cover, slot, colors, target, clicks) {
                 element = element.child(cover, Place::Over(slot));
             }
         }
@@ -1640,10 +1640,11 @@ fn separator(divider: Rgb) -> impl IntoElement {
     div().size_full().bg(mute::color(divider, 1.0))
 }
 
-/// A floating program's backdrop: its regions flattened over the page as laid out at paint time.
+/// A floating program's backdrop: its regions flattened over the page as laid out at paint time. It takes the
+/// clicks around the program, and lets a file drop and a scroll through to the session behind it.
 fn backdrop(regions: mute::Regions, opacity: f64, plan: &PanePlan, state: Rc<PageState>) -> impl IntoElement {
     let plan = plan.clone();
-    canvas(
+    let wash = canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
             let (width, height) = state.size.get();
@@ -1652,7 +1653,11 @@ fn backdrop(regions: mute::Regions, opacity: f64, plan: &PanePlan, state: Rc<Pag
             mute::paint_backdrop(window, bounds, &flat, opacity);
         },
     )
-    .size_full()
+    .size_full();
+    div()
+        .size_full()
+        .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+        .child(wash)
 }
 
 /// Brings `page`'s terminal ask in line with `session`'s: a dialog for the ask while it shows on the page (a new one

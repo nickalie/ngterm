@@ -87,7 +87,7 @@ fn role(slot: Slot) -> &'static str {
 /// `foreground`: files dropped on the cover go to `dropped`, as upstream's surface under the cover takes the drop; with
 /// `clicks`, the cover takes the pointer, and a click focuses `terminal` and runs `take`; of the panel, only a
 /// reconnecting card takes a click, which runs `retry`. `clicks` is `None` in a dashboard cell, which owns its keys and
-/// clicks: the cover lets them through and names neither.
+/// clicks, and behind a floating program: the cover lets them through and names neither.
 #[must_use]
 pub fn element(
     cover: &PaneCover,
