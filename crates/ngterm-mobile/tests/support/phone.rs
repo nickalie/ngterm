@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ngterm_mobile::catalog::CatalogState;
+use ngterm_mobile::rows::FRAME_IMAGES;
 use ngterm_mobile::{
     ChatEvent, ChatState, EventSink, HostKeyStore, KeyVault, Machine, MachineState, MobileCore, MobileEvent, Pane,
     PaneEnd, PaneKey, PaneKeyAction, PaneNotice, PaneRole, PaneSize, PeerKind, RemoteAsk, RemoteLayout, RemotePick,
@@ -486,6 +487,35 @@ pub(crate) fn screen_text(buffer: &[u8]) -> String {
     lines.join("\n")
 }
 
+/// The id and the generation of each image of a full row buffer, and how many placements they have.
+pub(crate) fn images(buffer: &[u8]) -> (Vec<(u32, u64)>, u32) {
+    let mut reader = Reader(buffer);
+    reader.skip(6);
+    let flags = reader.u16();
+    if flags & FRAME_IMAGES == 0 {
+        return (Vec::new(), 0);
+    }
+    reader.skip(30);
+    for _ in 0..reader.u16() {
+        reader.skip(3);
+        for _ in 0..reader.u16() {
+            reader.skip(20);
+            let length = usize::try_from(reader.u32()).expect("a run length");
+            reader.skip(length);
+        }
+    }
+    let selected = usize::from(reader.u16());
+    reader.skip(selected * 6 + 8);
+    let images = (0..reader.u32())
+        .map(|_| {
+            let key = (reader.u32(), reader.u64());
+            reader.skip(8);
+            key
+        })
+        .collect();
+    (images, reader.u32())
+}
+
 pub(crate) struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
@@ -505,5 +535,9 @@ impl Reader<'_> {
 
     pub(crate) fn u32(&mut self) -> u32 {
         u32::from_le_bytes(self.take(4).try_into().expect("four bytes"))
+    }
+
+    pub(crate) fn u64(&mut self) -> u64 {
+        u64::from_le_bytes(self.take(8).try_into().expect("eight bytes"))
     }
 }
