@@ -446,16 +446,16 @@ pub fn wrap(text: &str, columns: usize) -> Vec<String> {
         let mut current = String::new();
         for chunk in paragraph.split(' ').filter(|chunk| !chunk.is_empty()) {
             let mut word = chunk;
-            while cells::count(word) > width {
+            loop {
+                let (row, rest) = word.split_at(cells::row(word, width).len());
+                if rest.is_empty() {
+                    break;
+                }
                 if !current.is_empty() {
                     lines.push(std::mem::take(&mut current));
                 }
-                let (row, rest) = word.split_at(cells::row(word, width).len());
                 lines.push(row.to_owned());
                 word = rest;
-            }
-            if word.is_empty() {
-                continue;
             }
             if current.is_empty() {
                 word.clone_into(&mut current);
