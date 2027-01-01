@@ -1,9 +1,11 @@
 """A plain HUD over a narrow split pane (capability `hud-fits-pane`, a Rust-only extension): the panel's rows wrap at the
 width of the panel, thus each word of the message and of the detail is whole on one row. Upstream wraps a plain message
-at 60 columns in any pane, and a narrower panel breaks its rows inside a word. The painted rows are read back with
+at 60 columns in any pane, and a narrower panel breaks its rows inside a word. A Japanese text has rows of the same width
+as a Latin one: upstream counts its characters, which take two cells each. The painted rows are read back with
 `session.hud.text`."""
 
 import textwrap
+import unicodedata
 
 import pytest
 from agterm_conformance.match import assert_ok
@@ -14,6 +16,7 @@ MESSAGE = (
     "56509 timed out); nothing was created"
 )
 DETAIL = "Restore sessions to Live sessions and restart the app"
+JAPANESE = "ホストから応答がありませんでした。何も作成されていません。もう一度お試しください。"
 # upstream's `HudLayout.maxColumns`
 MAX_COLUMNS = 60
 
@@ -59,5 +62,39 @@ def test_a_long_plain_hud_shows_each_word_whole_in_a_narrow_split(ctl):
 
         assert_ok(ctl.request("session.hud.update", sid, message=DETAIL, pane="left"))
         _shows_whole_words(ctl, sid, DETAIL)
+    finally:
+        ctl.request("session.close", sid)
+
+
+def _cells(text):
+    return sum(2 if unicodedata.east_asian_width(character) in "WF" else 1 for character in text)
+
+
+@pytest.mark.requires("hud-fits-pane", reason="upstream counts the characters of a row, not its cells")
+@pytest.mark.requires("hud-text", reason="upstream has no read-back of a HUD's painted text")
+@pytest.mark.covers("session.hud.open")
+def test_a_japanese_text_fills_the_rows_of_a_narrow_hud_as_a_latin_one_does(ctl):
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "right")
+        assert_ok(ctl.request("session.hud.open", sid, message="x" * 80, detail=JAPANESE, pane="left"))
+
+        def painted():
+            response = ctl.request("session.hud.text", sid)
+            text = response.result["text"] if response.ok else ""
+            rows = [row.rstrip() for row in text.split("\n") if row.strip()]
+            latin = [row for row in rows if "x" in row]
+            japanese = [row for row in rows if "x" not in row]
+            assert "".join(row.strip() for row in latin) == "x" * 80, text
+            assert "".join(row.strip() for row in japanese) == JAPANESE, text
+            assert len(latin) > 1 and len(japanese) > 1, text
+            edge = _cells(latin[0])
+            # a wide character that has one cell left goes to the next row
+            assert all(_cells(row) in (edge - 1, edge) for row in japanese[:-1]), text
+            return rows
+
+        wait_until(painted)
     finally:
         ctl.request("session.close", sid)

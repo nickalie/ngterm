@@ -461,7 +461,8 @@ every OS (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs 
 only a markdown message at the width of its panel. A panel is at most 80% of its pane, so in a pane of less than about
 82 columns the terminal breaks upstream's rows inside a word, and the next row can write over the rest. This build
 wraps both kinds at the text columns of the widest panel that the pane permits, a plain message at 60 at most, so a
-wide pane gives upstream's rows. Its test is `tests/ui/test_hud_narrow_pane_ui.py`. The build claims it on every OS
+wide pane gives upstream's rows. It counts the cells of a text, and upstream counts its characters, so a text with wide
+or zero-width ones has other rows in any pane. Its test is `tests/ui/test_hud_narrow_pane_ui.py`. The build claims it on every OS
 (`CAPABILITIES` in `ngterm-gpui`'s `app.rs`), and the three Linux legs run with `--must-pass hud-fits-pane`.
 
 `phone-fixture`: `NGTERM_SSH_FIXTURE` keeps `ngtermctl phone` off the account's own keys file, which upstream's release
