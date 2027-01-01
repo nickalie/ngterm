@@ -40,7 +40,7 @@ internal struct PageGroundTests {
         #expect(ground.shown == Self.dark)
     }
 
-    @Test("a page with no document takes a new ground at once, while its first one comes too")
+    @Test("a page with no document takes a new ground at once, and after a first one that did not show too")
     internal func first() {
         var ground = PageGround(Self.dark, isThemed: true)
         ground.wear(Self.light)
@@ -49,6 +49,30 @@ internal struct PageGroundTests {
         ground.wear(Self.dark)
         ground.stays()
         #expect(ground.shown == Self.dark)
+    }
+
+    @Test("a document that the colors change under while it comes keeps its ground, and says itself which it has")
+    internal func changed() {
+        for var ground in [PageGround(Self.dark, isThemed: true), shown()] {
+            ground.comes()
+            ground.wear(Self.light)
+            #expect(ground.shown == Self.dark)
+            let isUnsure = ground.commits()
+            #expect(isUnsure)
+            #expect(ground.shown == Self.dark)
+            ground.drew(Self.light)
+            #expect(ground.shown == Self.light)
+        }
+    }
+
+    @Test("a page with colors of its own takes a new ground while a document comes")
+    internal func unthemedWhileOneComes() {
+        var ground = shown(isThemed: false)
+        ground.comes()
+        ground.wear(Self.light)
+        #expect(ground.shown == Self.light)
+        ground.stays()
+        #expect(ground.shown == Self.light)
     }
 
     @Test("a page with colors of its own takes a new ground at once")
