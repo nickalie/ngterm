@@ -5693,6 +5693,7 @@ name = "ngterm-session"
 version = "0.2.20"
 dependencies = [
  "base64 0.23.1",
+ "flate2",
  "interprocess",
  "libc",
  "ngterm-core",

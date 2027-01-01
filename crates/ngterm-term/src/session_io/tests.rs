@@ -688,6 +688,7 @@ impl FakeServer {
     fn prepared(&self) -> Prepared {
         Prepared {
             bridge_nonce: None,
+            images: None,
             directory: self.directory.clone(),
             name: "dropped".to_owned(),
             spec: SessionSpec {

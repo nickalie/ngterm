@@ -69,9 +69,9 @@ fn a_connection_must_start_with_attach_and_cannot_attach_twice() {
     let (_root, shared, server, mut client) = pair();
     let connection = shared.register(&server, 0);
     write_message(&mut client, &AttachClientMessage::Detach).unwrap();
-    serve(&server, &shared, &connection).unwrap();
+    serve(&server, &shared, &connection, None).unwrap();
     assert!(shared.panes.is_empty());
-    let (pane, attached) = open(&shared, &request(true)).unwrap();
+    let (pane, attached) = open(&shared, &request(true), false).unwrap();
     let running = Running(pane);
     let error = take_message(
         &running.0,
@@ -93,7 +93,7 @@ fn an_attach_admitted_before_handoff_creates_no_pane() {
     // Advance the generation before the already decoded request can be operated on.
     shared.generation.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     write_message(&mut client, &AttachClientMessage::Attach(request(true))).unwrap();
-    serve(&server, &shared, &connection).unwrap();
+    serve(&server, &shared, &connection, None).unwrap();
     assert!(shared.panes.is_empty());
 }
 
@@ -101,7 +101,7 @@ fn an_attach_admitted_before_handoff_creates_no_pane() {
 fn a_stopping_server_refuses_creation_without_counting_a_session() {
     let (_root, shared, _server, _client) = pair();
     shared.lock().hand_over();
-    let Err(refusal) = open(&shared, &request(true)) else {
+    let Err(refusal) = open(&shared, &request(true), false) else {
         panic!("a stopped server created a pane")
     };
     assert_eq!(
@@ -126,7 +126,7 @@ fn a_pane_without_a_snapshot_cut_is_refused_as_unavailable() {
     running
         .0
         .with_terminal(|terminal| terminal.set_continuation_limit(0).unwrap());
-    let Err(refusal) = open(&shared, &request(false)) else {
+    let Err(refusal) = open(&shared, &request(false), false) else {
         panic!("attached without a consistent cut")
     };
     assert_eq!(refusal.reason, AttachRefusal::Unavailable);
@@ -136,7 +136,7 @@ fn a_pane_without_a_snapshot_cut_is_refused_as_unavailable() {
 #[test]
 fn stale_replies_and_input_from_a_detached_client_leave_the_connection_usable() {
     let (_root, shared, _server, _client) = pair();
-    let (pane, attached) = open(&shared, &request(true)).unwrap();
+    let (pane, attached) = open(&shared, &request(true), false).unwrap();
     let running = Running(pane);
     let id = attached.subscription.id();
     assert!(running.0.detach(id));
@@ -170,7 +170,7 @@ fn stale_replies_and_input_from_a_detached_client_leave_the_connection_usable() 
 fn malformed_frames_on_an_attached_connection_are_reported() {
     let (_root, shared, server, mut client) = pair();
     let connection = shared.register(&server, 0);
-    let (pane, attached) = open(&shared, &request(true)).unwrap();
+    let (pane, attached) = open(&shared, &request(true), false).unwrap();
     let running = Running(pane);
     client.write_all(b"not a frame header at all").unwrap();
     crate::endpoint::close(&client);
@@ -183,10 +183,10 @@ fn malformed_frames_on_an_attached_connection_are_reported() {
 #[test]
 fn a_writer_of_a_closed_client_detaches_its_subscription() {
     let (_root, shared, server, client) = pair();
-    let (pane, attached) = open(&shared, &request(true)).unwrap();
+    let (pane, attached) = open(&shared, &request(true), false).unwrap();
     let running = Running(pane);
     close_client(&server, client);
-    write_events(&server, &running.0, attached.subscription);
+    write_events(&server, &running.0, attached.subscription, Sender::new(None));
     assert_eq!(running.0.clients(), 0);
 }
 
@@ -221,7 +221,7 @@ fn exit_and_overflow_are_sent_only_by_the_writer() {
 #[test]
 fn an_end_hook_forgotten_before_the_end_never_runs() {
     let (_root, shared, _server, _client) = pair();
-    let (pane, _attached) = open(&shared, &request(true)).unwrap();
+    let (pane, _attached) = open(&shared, &request(true), false).unwrap();
     let (ran, heard) = std::sync::mpsc::channel();
     let forgotten = ran.clone();
     let key = pane

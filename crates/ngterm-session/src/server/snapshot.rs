@@ -70,8 +70,10 @@ use ngterm_ghostty_vt::{
 
 mod cursor;
 mod history;
+mod images;
 
 pub use cursor::{mark_default as mark_default_cursor, restore_marked};
+pub use images::{Listed, Stored};
 
 /// The longest unfinished sequence the session's terminal keeps for a snapshot: the largest default buffer of the
 /// library's APC protocols (`apc.Protocol.maxDefaultBytes`, 65 MiB for a Kitty image), the limit the library's own
@@ -145,6 +147,31 @@ pub fn capture(terminal: &mut Terminal, kind: Kind) -> Result<Vec<u8>, SnapshotE
 ///
 /// As [`capture`].
 pub fn capture_for(terminal: &mut Terminal, kind: Kind, client: GridSize) -> Result<Vec<u8>, SnapshotError> {
+    capture_all(terminal, kind, client, None)
+}
+
+/// As [`capture_for`], for a client that shows images: each one of the session is there, transparent, and the list says
+/// whose pixels are to follow.
+///
+/// # Errors
+///
+/// As [`capture`].
+pub fn capture_with_images(
+    terminal: &mut Terminal,
+    kind: Kind,
+    client: GridSize,
+) -> Result<(Vec<u8>, Listed), SnapshotError> {
+    let mut listed = Listed::default();
+    let bytes = capture_all(terminal, kind, client, Some(&mut listed))?;
+    Ok((bytes, listed))
+}
+
+fn capture_all(
+    terminal: &mut Terminal,
+    kind: Kind,
+    client: GridSize,
+    mut listed: Option<&mut Listed>,
+) -> Result<Vec<u8>, SnapshotError> {
     let continuation = match terminal.continuation() {
         Ok(Continuation::Bytes(bytes)) => Some(bytes),
         Ok(Continuation::Unavailable) | Err(_) if kind == Kind::Last => None,
@@ -158,7 +185,7 @@ pub fn capture_for(terminal: &mut Terminal, kind: Kind, client: GridSize) -> Res
     let switch = (terminal.alternate_screen() && continuation.is_some()).then(|| alternate_mode(terminal));
     if let Some(mode) = switch {
         out.extend_from_slice(HOLD);
-        primary_screen(terminal, mode, client, &mut out)?;
+        primary_screen(terminal, mode, client, listed.as_deref_mut(), &mut out)?;
     }
     color_overrides(terminal, &mut out);
     let inserts = terminal.mode(INSERT);
@@ -168,10 +195,21 @@ pub fn capture_for(terminal: &mut Terminal, kind: Kind, client: GridSize) -> Res
         None if terminal.alternate_screen() => {}
         None => left_out.extend(ALTERNATE_MODES.map(Mode::dec)),
     }
+    let shown = images_of(terminal, client, listed.is_some())?;
+    if let Some(listed) = listed {
+        let screen = if terminal.alternate_screen() {
+            &mut listed.alternate
+        } else {
+            &mut listed.primary
+        };
+        screen.clone_from(&shown.listed);
+    }
+    out.extend_from_slice(&shown.stored);
     with_modes(terminal, &left_out, false, |terminal| {
         if switch.is_none() {
-            history::write(terminal, client, &mut out)?;
+            history::write(terminal, client, &shown.history, &mut out)?;
         }
+        out.extend_from_slice(&shown.visible);
         out.extend_from_slice(&visible(terminal, None)?);
         Ok(())
     })?;
@@ -195,6 +233,15 @@ pub fn capture_for(terminal: &mut Terminal, kind: Kind, client: GridSize) -> Res
     }
     out.extend_from_slice(&continuation.unwrap_or_default());
     Ok(out)
+}
+
+/// What the snapshot writes for the images of the screen that `terminal` shows; nothing for a client that shows none.
+fn images_of(terminal: &mut Terminal, client: GridSize, images: bool) -> Result<images::Images, SnapshotError> {
+    if images {
+        images::Images::read(terminal, client)
+    } else {
+        Ok(images::Images::default())
+    }
 }
 
 /// Synchronized output on: the client's terminal keeps the screen it shows while the primary screen is written.
@@ -229,9 +276,15 @@ fn alternate_mode(terminal: &Terminal) -> u16 {
 /// alone, so a copy of the terminal leaves its alternate screen for it. The copy leaves as `CSI ?1049l` does: its
 /// cursor is then the saved one, the only cursor of the primary screen a program can return to (`CSI ?47l` and
 /// `CSI ?1047l` bring the alternate screen's along).
-fn primary_screen(terminal: &Terminal, mode: u16, client: GridSize, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
+fn primary_screen(
+    terminal: &Terminal,
+    mode: u16,
+    client: GridSize,
+    listed: Option<&mut Listed>,
+    out: &mut Vec<u8>,
+) -> Result<(), SnapshotError> {
     let options = SnapshotOptions {
-        kitty_image_storage_limit: Some(0),
+        kitty_image_storage_limit: listed.is_none().then_some(0),
         ..SnapshotOptions::default()
     };
     let bytes = terminal.encode_snapshot().map_err(failed)?;
@@ -243,7 +296,13 @@ fn primary_screen(terminal: &Terminal, mode: u16, client: GridSize, out: &mut Ve
     while primary.restore_history_page().map_err(failed)?.is_some() {}
     // CAN ends the sequence the session's parser stands in
     primary.vt_write(b"\x18\x1b[?1049l");
-    history::write(&mut primary, client, out)?;
+    let shown = images_of(&mut primary, client, listed.is_some())?;
+    out.extend_from_slice(&shown.stored);
+    history::write(&mut primary, client, &shown.history, out)?;
+    out.extend_from_slice(&shown.visible);
+    if let Some(listed) = listed {
+        listed.primary = shown.listed;
+    }
     set_mode(&mut primary, Mode::dec(7), true)?;
     out.extend_from_slice(&joined_or_laid_out(
         &mut primary,

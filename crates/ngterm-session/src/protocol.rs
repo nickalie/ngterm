@@ -111,6 +111,51 @@ pub const CAPABILITY_RESIZE_WITH_METADATA: &str = "attach.resize-with-metadata.v
 /// The capability of a server that takes [`AttachClientMessage::Clear`]; one without it would close the attach.
 pub const CAPABILITY_CLEAR_SCREEN: &str = "clear.screen.v1";
 
+/// The capability of a client on the server's machine whose terminal shows images: it gets those of the session after its
+/// snapshot ([`AttachServerMessage::Images`]). No other client gets the message, so [`PROTOCOL_VERSION`] stays.
+pub const CAPABILITY_IMAGES: &str = "attach.images.v1";
+
+/// As [`CAPABILITY_IMAGES`], of a client that relays to a terminal on another machine: it gets a bounded part of them
+/// ([`Images::budget`]).
+pub const CAPABILITY_IMAGES_REMOTE: &str = "attach.images.remote.v1";
+
+/// Where the terminal of a client that shows images is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Images {
+    /// On the server's machine.
+    Local,
+    /// Behind a link to another machine.
+    Remote,
+}
+
+impl Images {
+    #[must_use]
+    pub fn capability(self) -> &'static str {
+        match self {
+            Self::Local => CAPABILITY_IMAGES,
+            Self::Remote => CAPABILITY_IMAGES_REMOTE,
+        }
+    }
+
+    /// What a client with `capabilities` takes; `None` for one that shows no images, or does not say so.
+    #[must_use]
+    pub fn of(capabilities: &[String]) -> Option<Self> {
+        [Self::Remote, Self::Local]
+            .into_iter()
+            .find(|images| capabilities.iter().any(|name| name == images.capability()))
+    }
+
+    /// The most bytes of images that one attach sends. 16 MiB go over a link of 20 Mbit/s in seven seconds, and hold a
+    /// screen of photos or some hundred screenshots. On one machine all that the session holds costs less than a second.
+    #[must_use]
+    pub fn budget(self) -> usize {
+        match self {
+            Self::Local => usize::MAX,
+            Self::Remote => 16 * 1024 * 1024,
+        }
+    }
+}
+
 /// What a frame's payload is. The numbers are frozen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameKind {
@@ -1087,6 +1132,9 @@ pub enum AttachClientMessage {
     /// reset without the title and the directory). Counts as typing, so a client whose input is dropped clears nothing.
     /// Only to a server with [`CAPABILITY_CLEAR_SCREEN`].
     Clear(Clear),
+    /// The client's terminal took the [`AttachServerMessage::Images`] of `epoch`, and all that came before them. Sent
+    /// once for each of them, an empty one too; the next part waits for it.
+    ImagesTaken { epoch: u64 },
 }
 
 /// Attach to the session `name`.
@@ -1221,6 +1269,11 @@ pub enum AttachServerMessage {
     Exit { status: ExitStatus },
     /// The server is shutting down.
     Shutdown { reason: Option<String> },
+    /// Pixels of the images that the snapshot of `epoch` left transparent, fed to the client's terminal as output. They
+    /// take no place in the output's offsets. The first one has no data: the client answers each with
+    /// [`AttachClientMessage::ImagesTaken`]. Only to a client with [`CAPABILITY_IMAGES`] or
+    /// [`CAPABILITY_IMAGES_REMOTE`].
+    Images { epoch: u64, data: Vec<u8> },
 }
 
 /// A client's role at its session.

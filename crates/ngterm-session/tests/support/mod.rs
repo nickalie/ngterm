@@ -380,6 +380,9 @@ impl Client {
                     ClientEvent::Role { .. }
                     | ClientEvent::Delegated { .. }
                     | ClientEvent::KittyBarrier { .. }
+                    | ClientEvent::ImagesDue { .. }
+                    | ClientEvent::Images { .. }
+                    | ClientEvent::ImagesTaken { .. }
                     | ClientEvent::Overflowed { .. } => {}
                 }
                 self.events.push(event);

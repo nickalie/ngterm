@@ -56,7 +56,7 @@ use crate::endpoint::{self, Endpoint, Stream, is_connection_closed_error};
 use crate::protocol::{
     ApiCall, ApiError, ApiReply, ApiRequest, ApiResponse, AttachClientMessage, AttachRefusal, AttachRequest,
     AttachServerMessage, CAPABILITY_CLEAR_SCREEN, CAPABILITY_RESIZE_WITH_METADATA, Clear, DelegatedReply,
-    DelegatedRequest, ErrorCode, ExitStatus, FramingError, GridSize, Hello, JobProcess, KillResult,
+    DelegatedRequest, ErrorCode, ExitStatus, FramingError, GridSize, Hello, Images, JobProcess, KillResult,
     LIST_AND_KILL_SINCE, LeadRole, PROTOCOL_VERSION, ReplyMetadata, Role, Screen, SessionRecord, Welcome, read_frame,
     write_message, write_message_at,
 };
@@ -133,6 +133,7 @@ pub struct Client {
     build: String,
     timeout: Duration,
     start: Option<StartOptions>,
+    images: Option<Images>,
 }
 
 impl Client {
@@ -144,6 +145,7 @@ impl Client {
             build: crate::build_id::built().to_owned(),
             timeout: DEFAULT_TIMEOUT,
             start: None,
+            images: None,
         }
     }
 
@@ -168,6 +170,14 @@ impl Client {
         self
     }
 
+    /// This client with attaches whose terminal shows `images`: it gets those of the session
+    /// ([`AttachEvent::Images`]).
+    #[must_use]
+    pub fn showing(mut self, images: Option<Images>) -> Self {
+        self.images = images;
+        self
+    }
+
     #[must_use]
     pub fn endpoint(&self) -> &Endpoint {
         &self.endpoint
@@ -179,10 +189,14 @@ impl Client {
     }
 
     fn hello(&self, role: Role) -> Hello {
+        let images = self.images.filter(|_| role == Role::Attach);
         Hello {
             role,
             build: self.build.clone(),
-            capabilities: Vec::new(),
+            capabilities: images
+                .map(|images| images.capability().to_owned())
+                .into_iter()
+                .collect(),
         }
     }
 
@@ -582,6 +596,9 @@ pub enum AttachEvent {
     KittyBarrier(Barrier),
     /// A request only the reply owner answers.
     Delegated(Delegated),
+    /// Pixels of the images of the snapshot of `epoch`, for the client's terminal as output, or none. Once the terminal
+    /// took them, [`AttachWriter::images_taken`] asks for more.
+    Images { epoch: u64, data: Vec<u8> },
     /// The session's program ended; the stream ends.
     Exit(ExitStatus),
     /// The server is shutting down; the stream ends.
@@ -889,6 +906,19 @@ impl AttachWriter {
         Ok(true)
     }
 
+    /// The client's terminal took the [`AttachEvent::Images`] of `epoch`. Nothing is sent when that is no longer the
+    /// stream's epoch.
+    ///
+    /// # Errors
+    ///
+    /// The write failed.
+    pub fn images_taken(&self, epoch: u64) -> Result<(), ClientError> {
+        if epoch != self.epoch() {
+            return Ok(());
+        }
+        self.send(&AttachClientMessage::ImagesTaken { epoch })
+    }
+
     /// Leaves the session running: the server closes the connection, and the reader's stream ends. A write still in
     /// progress after [`DETACH_WAIT`] (a server that stopped reading) is given up: the connection is closed instead
     /// ([`AttachWriter::close`]), which leaves the session running too.
@@ -988,6 +1018,12 @@ impl StreamState {
                     return Ok(None);
                 }
                 AttachEvent::KittyBarrier(Barrier { id, epoch })
+            }
+            AttachServerMessage::Images { epoch, data } => {
+                if !self.current(epoch, "images")? {
+                    return Ok(None);
+                }
+                AttachEvent::Images { epoch, data }
             }
             AttachServerMessage::DelegatedRequest {
                 id,

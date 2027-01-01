@@ -21,6 +21,8 @@
 //! - on an overflow, the client's resync ([`Pane::resync`]): a new snapshot under the next epoch. A client past its
 //!   resync budget, or one no snapshot could be cut for in time, is detached and its connection closed. One that
 //!   overflowed when the session ends is sent the session's last snapshot instead, ahead of its exit;
+//! - for a client that shows images, the pixels of those that a snapshot left transparent, as `Images` messages, while
+//!   no other event waits (`pane/images.rs`);
 //! - the session's exit, after which the server closes the connection in order ([`endpoint::close`]): the client
 //!   reads all that came before, the exit, then the connection's end. A client that has not been sent all that by
 //!   [`EXIT_DRAIN`] after the exit (on Windows: has not read it all) is disconnected then, a deadline every client of
@@ -37,12 +39,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::clients::{ClientEvent, RecvError, Subscription};
+use super::pane::images::{Sender, Step};
 use super::pane::{AttachError, Attached, Pane, PaneConfig, ResyncError, SpawnError};
 use super::{Connection, HANDSHAKE_TIMEOUT, Shared, set_recv_timeout, snapshot};
 use crate::endpoint::{self, Stream};
 use crate::protocol::{
-    AttachClientMessage, AttachRefusal, AttachRequest, AttachServerMessage, FramingError, PROTOCOL_VERSION, read_frame,
-    write_message,
+    AttachClientMessage, AttachRefusal, AttachRequest, AttachServerMessage, FramingError, Images, PROTOCOL_VERSION,
+    read_frame, write_message,
 };
 
 /// How long the writer waits for an event before it looks again; it wakes for every event and for the client's
@@ -71,11 +74,13 @@ impl Refusal {
     }
 }
 
-/// An attach connection after its welcome; its operations run as `connection`'s ([`Connection::operate`]).
+/// An attach connection after its welcome, of a client that shows `images`; its operations run as `connection`'s
+/// ([`Connection::operate`]).
 pub(super) fn serve(
     stream: &Arc<Stream>,
     shared: &Arc<Shared>,
     connection: &Connection<'_>,
+    images: Option<Images>,
 ) -> Result<(), FramingError> {
     set_recv_timeout(stream, Some(HANDSHAKE_TIMEOUT));
     let first = read_frame(&mut &**stream)?.message::<AttachClientMessage>(PROTOCOL_VERSION)?;
@@ -85,7 +90,7 @@ pub(super) fn serve(
         return Ok(());
     };
     // an attach decoded before a handoff began is not served: its client reconnects
-    let Some(opened) = connection.operate(|| open(shared, &request)) else {
+    let Some(opened) = connection.operate(|| open(shared, &request, images.is_some())) else {
         return Ok(());
     };
     let (pane, attached) = match opened {
@@ -107,7 +112,7 @@ pub(super) fn serve(
             .name("ngterm-session-attach-writer".to_owned())
             .spawn(move || {
                 let _writing = writing;
-                write_events(&stream, &pane, attached.subscription);
+                write_events(&stream, &pane, attached.subscription, Sender::new(images));
             })
     };
     let writer = match writer {
@@ -153,11 +158,12 @@ fn disconnect_past_drain(stream: Weak<Stream>, written: Receiver<()>, deadline: 
     }
 }
 
-/// Attach to the session `request` names, creating it when it does not exist and the request carries its spec.
-fn open(shared: &Arc<Shared>, request: &AttachRequest) -> Result<(Arc<Pane>, Attached), Refusal> {
+/// Attach to the session `request` names, creating it when it does not exist and the request carries its spec; the
+/// client gets the session's images when it shows `images`.
+fn open(shared: &Arc<Shared>, request: &AttachRequest, images: bool) -> Result<(Arc<Pane>, Attached), Refusal> {
     for _ in 0..OPEN_ATTEMPTS {
         if let Some(pane) = shared.panes.get(&request.name) {
-            match pane.attach_with(request.size, request.managed.as_ref(), request.metadata.clone()) {
+            match pane.attach_showing(request.size, request.managed.as_ref(), request.metadata.clone(), images) {
                 Ok(attached) => return Ok((pane, attached)),
                 // ended meanwhile: as if it did not exist
                 Err(AttachError::Ended) => {}
@@ -183,6 +189,9 @@ fn open(shared: &Arc<Shared>, request: &AttachRequest) -> Result<(Arc<Pane>, Att
         config.kill_grace = shared.kill_grace;
         match shared.panes.spawn(config) {
             Ok((pane, attached)) => {
+                if images {
+                    pane.want_images(attached.subscription.id());
+                }
                 let ending = Arc::clone(shared);
                 pane.on_end(Box::new(move || ending.session_ended()));
                 return Ok((pane, attached));
@@ -266,6 +275,7 @@ fn take_message(pane: &Pane, id: u64, message: AttachClientMessage) -> Result<bo
                 tracing::debug!(barrier, epoch, "a Kitty completion nothing waits for was dropped");
             }
         }
+        AttachClientMessage::ImagesTaken { epoch } => pane.images_taken(id, epoch),
         AttachClientMessage::Detach => return Ok(false),
         // one attach per connection
         AttachClientMessage::Attach(_) => {
@@ -279,15 +289,21 @@ fn take_message(pane: &Pane, id: u64, message: AttachClientMessage) -> Result<bo
 
 /// Send the client's events until its queue closes, its session's exit is sent or it is dropped; then let go of its
 /// subscription.
-fn write_events(stream: &Stream, pane: &Pane, subscription: Subscription) {
-    write_queue(stream, pane, &subscription);
+fn write_events(stream: &Stream, pane: &Pane, subscription: Subscription, images: Sender) {
+    write_queue(stream, pane, &subscription, images);
     drop(subscription);
 }
 
-fn write_queue(stream: &Stream, pane: &Pane, subscription: &Subscription) {
+fn write_queue(stream: &Stream, pane: &Pane, subscription: &Subscription, mut images: Sender) {
     let id = subscription.id();
     loop {
-        let event = match subscription.recv_timeout(WRITER_IDLE) {
+        // the images go on only while nothing else waits for the client
+        let event = match subscription.try_recv() {
+            Err(RecvError::Timeout) if pane.send_images(id, &mut images) == Step::Again => continue,
+            Err(RecvError::Timeout) => subscription.recv_timeout(WRITER_IDLE),
+            event => event,
+        };
+        let event = match event {
             Ok(event) => event,
             Err(RecvError::Timeout) => continue,
             Err(RecvError::Closed) => return,
@@ -307,6 +323,15 @@ fn write_queue(stream: &Stream, pane: &Pane, subscription: &Subscription) {
                 let _ = send(stream, &AttachServerMessage::Exit { status });
                 endpoint::close(stream);
                 return;
+            }
+            ClientEvent::ImagesDue { epoch, listed } => {
+                images.begin(epoch, listed);
+                let data = Vec::new();
+                send(stream, &AttachServerMessage::Images { epoch, data })
+            }
+            ClientEvent::ImagesTaken { epoch } => {
+                images.taken(epoch, Instant::now());
+                Ok(())
             }
             event => send_event(stream, event),
         };
@@ -359,8 +384,12 @@ fn send_event(stream: &Stream, event: ClientEvent) -> Result<(), FramingError> {
             },
         ),
         ClientEvent::KittyBarrier { id, epoch } => send(stream, &AttachServerMessage::KittyBarrier { id, epoch }),
+        ClientEvent::Images { epoch, data } => send(stream, &AttachServerMessage::Images { epoch, data }),
         // handled by the writer itself
-        ClientEvent::Overflowed { .. } | ClientEvent::Exit(_) => Ok(()),
+        ClientEvent::Overflowed { .. }
+        | ClientEvent::Exit(_)
+        | ClientEvent::ImagesDue { .. }
+        | ClientEvent::ImagesTaken { .. } => Ok(()),
     }
 }
 

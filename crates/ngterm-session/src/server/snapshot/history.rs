@@ -34,14 +34,25 @@ const PART: usize = 64;
 
 /// The scrollback of `terminal`, then what scrolls all of it into the scrollback of a client of the grid `client` and
 /// leaves the cursor home. The screen is then blank, but for the rows of a line that started in the scrollback.
-/// Nothing without a scrollback.
-pub(super) fn write(terminal: &mut Terminal, client: GridSize, out: &mut Vec<u8>) -> Result<(), SnapshotError> {
+/// Nothing without a scrollback. Each of `placed` goes ahead of its row, which starts a line, with the cursor at its start.
+pub(super) fn write(
+    terminal: &mut Terminal,
+    client: GridSize,
+    placed: &[(usize, Vec<u8>)],
+    out: &mut Vec<u8>,
+) -> Result<(), SnapshotError> {
     let history = History::read(terminal, client)?;
     let border = history.border(terminal)?;
     let above = border.as_ref().map_or(history.rows, |border| border.above);
     if above > 0 {
         let mut lines = Vec::new();
-        history.lines(terminal, 0..above, &mut lines)?;
+        let mut start = 0;
+        for (row, bytes) in placed.iter().filter(|(row, _)| *row < above) {
+            history.lines(terminal, start..*row, &mut lines)?;
+            lines.extend_from_slice(bytes);
+            start = *row;
+        }
+        history.lines(terminal, start..above, &mut lines)?;
         if client.cols != terminal.cols() || !lines.is_ascii() {
             lines = spaced(&lines);
         }
@@ -49,6 +60,9 @@ pub(super) fn write(terminal: &mut Terminal, client: GridSize, out: &mut Vec<u8>
         scroll(client.rows.saturating_sub(1), out);
     }
     if let Some(border) = border {
+        for (_, bytes) in placed.iter().filter(|(row, _)| *row == above) {
+            out.extend_from_slice(bytes);
+        }
         out.extend_from_slice(&border.line);
         scroll(client.rows.saturating_sub(border.visible), out);
     }

@@ -76,7 +76,8 @@ use crate::endpoint::{self, Endpoint, Listener, Stream};
 use crate::job::Sweeper;
 use crate::protocol::{
     CAPABILITY_CLEAR_SCREEN, CAPABILITY_HANDOFF_REQUEST, CAPABILITY_RESIZE_WITH_METADATA, Control, ControlError,
-    ErrorCode, FramingError, HandoffResult, Hello, RetireResult, Role, Welcome, read_frame, welcome, write_control,
+    ErrorCode, FramingError, HandoffResult, Hello, Images, RetireResult, Role, Welcome, read_frame, welcome,
+    write_control,
 };
 use clients::ResyncBudget;
 use handoff::Support;
@@ -679,8 +680,12 @@ fn serve_connection(mut stream: Stream, shared: &Arc<Shared>, generation: u64) -
     let identity = &shared.identity;
     set_recv_timeout(&stream, Some(HANDSHAKE_TIMEOUT));
     let frame = read_frame(&mut stream)?;
+    let mut images = None;
     let (welcome, role) = match frame.control() {
-        Ok(Control::Hello(hello)) => (identity.welcome(&hello, frame.protocol), hello.role),
+        Ok(Control::Hello(hello)) => {
+            images = Images::of(&hello.capabilities);
+            (identity.welcome(&hello, frame.protocol), hello.role)
+        }
         Ok(_) => (
             refusal(
                 identity,
@@ -701,7 +706,7 @@ fn serve_connection(mut stream: Stream, shared: &Arc<Shared>, generation: u64) -
             let stream = Arc::new(stream);
             let connection = shared.register(&stream, generation);
             if role == Role::Attach {
-                attach::serve(&stream, shared, &connection)
+                attach::serve(&stream, shared, &connection, images)
             } else {
                 api::serve(&stream, shared, &connection)
             }

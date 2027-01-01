@@ -91,6 +91,7 @@
 //! then forgets the session.
 
 mod handoff;
+pub mod images;
 
 pub use handoff::{Cut, Limits};
 
@@ -826,6 +827,22 @@ impl Pane {
         managed: Option<&Managed>,
         metadata: ReplyMetadata,
     ) -> Result<Attached, AttachError> {
+        self.attach_showing(size, managed, metadata, false)
+    }
+
+    /// [`Pane::attach_with`] of a client that gets the session's images too when it shows `images`: its snapshots have
+    /// them transparent, and [`Pane::send_images`] sends the pixels.
+    ///
+    /// # Errors
+    ///
+    /// As [`Pane::try_attach`].
+    pub fn attach_showing(
+        &self,
+        size: GridSize,
+        managed: Option<&Managed>,
+        metadata: ReplyMetadata,
+        images: bool,
+    ) -> Result<Attached, AttachError> {
         let mut state = self.core.wait_for_cut(self.snapshot_wait)?;
         state.prune();
         let id = NEXT_CLIENT.fetch_add(1, Ordering::Relaxed);
@@ -836,8 +853,8 @@ impl Pane {
         }
         // before the snapshot, which has the new grid
         state.size_terminal();
-        let data = match capture(&mut state, Kind::Attach, id) {
-            Ok(data) => data,
+        let (data, listed) = match capture(&mut state, Kind::Attach, id, images) {
+            Ok(captured) => captured,
             Err(err) => {
                 let undo = state.lead.detach(id);
                 state.tell(&change.notices);
@@ -852,6 +869,10 @@ impl Pane {
         state.introduce(id);
         let (offset, size) = (state.offset, state.size);
         state.clients.snapshot(id, offset, size, data);
+        if images {
+            state.clients.want_images(id);
+            state.clients.images_due(id, listed);
+        }
         let attached = Attached {
             subscription,
             offset,
@@ -898,11 +919,13 @@ impl Pane {
         if state.clients.overflowed(id).is_none() {
             return Err(ResyncError::Detached);
         }
-        match capture(&mut state, Kind::Resync, id) {
-            Ok(mut data) => {
+        let images = state.clients.wants_images(id);
+        match capture(&mut state, Kind::Resync, id, images) {
+            Ok((mut data, listed)) => {
                 recover(&state, id, &mut data);
                 let (offset, size) = (state.offset, state.size);
                 state.clients.snapshot(id, offset, size, data);
+                state.clients.images_due(id, listed);
                 state.resume_clipboards();
                 self.release(state);
                 Ok(())
@@ -1678,14 +1701,25 @@ fn pty_size(grid: GridSize, facts: &Facts) -> Size {
     }
 }
 
-/// The snapshot of the session `state` holds ([`snapshot::capture_for`]) of the `kind` given, for the client `id`; empty
-/// while the session has no output, which its client's terminal already shows.
-fn capture(state: &mut State, kind: Kind, id: ClientId) -> Result<Vec<u8>, SnapshotError> {
+/// The snapshot of the session `state` holds ([`snapshot::capture_for`]) of the `kind` given, for the client `id`, and the
+/// images it left transparent when the client shows `images`; empty while the session has no output, which its client's
+/// terminal already shows.
+fn capture(
+    state: &mut State,
+    kind: Kind,
+    id: ClientId,
+    images: bool,
+) -> Result<(Vec<u8>, snapshot::Listed), SnapshotError> {
     if state.offset == 0 {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     }
     let client = state.lead.size(id).unwrap_or(state.size);
-    snapshot::capture_for(&mut state.terminal, kind, client)
+    if images {
+        snapshot::capture_with_images(&mut state.terminal, kind, client)
+    } else {
+        let data = snapshot::capture_for(&mut state.terminal, kind, client)?;
+        Ok((data, snapshot::Listed::default()))
+    }
 }
 
 /// Queue the session's last snapshot ([`Kind::Last`]) for each client whose queue overflowed and that was not resynced
@@ -1694,8 +1728,9 @@ fn capture(state: &mut State, kind: Kind, id: ClientId) -> Result<Vec<u8>, Snaps
 /// budget.
 fn last_snapshots(state: &mut State) {
     for id in state.clients.overflowed_clients() {
-        match capture(state, Kind::Last, id) {
-            Ok(mut data) => {
+        // nothing follows the last snapshot, so it has no images to fill
+        match capture(state, Kind::Last, id, false) {
+            Ok((mut data, _)) => {
                 let (offset, size) = (state.offset, state.size);
                 recover(state, id, &mut data);
                 state.clients.snapshot(id, offset, size, data);
@@ -2255,7 +2290,7 @@ mod tests {
             for kind in [Kind::Attach, Kind::Resync, Kind::Last] {
                 let mut later = vt::Terminal::new(80, 24).unwrap();
                 let client = creator.subscription.id();
-                later.vt_write(&capture(&mut core.lock(), kind, client).unwrap());
+                later.vt_write(&capture(&mut core.lock(), kind, client, false).unwrap().0);
                 assert_eq!(later.title(), *title, "{kind:?} {case}");
                 assert_eq!(later.pwd(), "file://h/a", "{kind:?} {case}");
             }
@@ -2294,7 +2329,7 @@ mod tests {
             for (id, GridSize { cols, rows }) in [(leader, state.size), (follower, grid)] {
                 let mut client = vt::Terminal::new(cols, rows).unwrap();
                 client.set_scrollback_limits(SCROLLBACK_LIMITS).unwrap();
-                client.vt_write(&capture(&mut state, kind, id).unwrap());
+                client.vt_write(&capture(&mut state, kind, id, false).unwrap().0);
                 let options = vt::FormatOptions {
                     unwrap: true,
                     trim: true,

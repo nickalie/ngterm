@@ -180,6 +180,64 @@ fn a_kitty_fence_goes_after_the_commands_st_and_completes_with_its_answers() {
     assert!(!relay.awaiting());
 }
 
+fn images_taken(fx: &Effects) -> Vec<u64> {
+    fx.outgoing
+        .iter()
+        .filter_map(|outgoing| match outgoing {
+            Outgoing::ImagesTaken(epoch) => Some(*epoch),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn images_go_on_once_a_terminal_that_shows_them_took_the_last_ones() {
+    for (answers, taken) in [(vec![kitty_ok()], vec![3]), (Vec::new(), Vec::new())] {
+        let (mut relay, _) = probed(None, answers);
+        let now = Instant::now();
+        let mut fx = Effects::default();
+        relay.images(3, b"\x1b_Ga=f,i=1;AAAA\x1b\\", now, &mut fx);
+        assert_eq!(fx.stdout, b"\x1b_Ga=f,i=1;AAAA\x1b\\\x1b[c");
+        assert_eq!(images_taken(&fx), [0_u64; 0], "not before the terminal's answer");
+        relay.answer(Answer::PrimaryAttributes, now, &mut fx);
+        assert_eq!(images_taken(&fx), taken);
+    }
+}
+
+#[test]
+fn images_before_the_probes_answer_wait_for_it() {
+    let now = Instant::now();
+    let mut fx = Effects::default();
+    let mut relay = Relay::new(None, GRID, None);
+    relay.start(true, now, &mut fx);
+    relay.images(1, b"", now, &mut fx);
+    relay.answer(kitty_ok(), now, &mut fx);
+    relay.answer(Answer::PrimaryAttributes, now, &mut fx);
+    assert!(!relay.probing());
+    assert_eq!(images_taken(&fx), [0_u64; 0], "that was the probe's");
+    relay.answer(Answer::PrimaryAttributes, now, &mut fx);
+    assert_eq!(images_taken(&fx), [1]);
+}
+
+#[test]
+fn images_ask_for_no_more_without_fences_or_after_the_connection_ended() {
+    let now = Instant::now();
+    let mut fx = Effects::default();
+    let mut relay = Relay::new(None, GRID, None);
+    relay.start(false, now, &mut fx);
+    relay.images(1, b"", now, &mut fx);
+    assert!(!relay.awaiting());
+
+    let (mut relay, _) = probed(None, vec![kitty_ok()]);
+    relay.images(1, b"", now, &mut fx);
+    relay.reattached();
+    relay.images(1, b"", now, &mut fx);
+    relay.answer(Answer::PrimaryAttributes, now, &mut fx);
+    assert_eq!(images_taken(&fx), [0_u64; 0], "the answer to the ended connection's");
+    relay.answer(Answer::PrimaryAttributes, now, &mut fx);
+    assert_eq!(images_taken(&fx), [1]);
+}
+
 fn replies(fx: &Effects) -> Vec<(u64, &DelegatedReply)> {
     fx.outgoing
         .iter()

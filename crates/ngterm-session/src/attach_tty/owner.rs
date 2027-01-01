@@ -163,6 +163,8 @@ enum Fence {
     /// The colours asked for again.
     Refresh,
     Kitty(Barrier),
+    /// Images of this epoch of the connection.
+    Images(u64),
     /// One written for a connection that ended: its answer completes nothing.
     Stale,
 }
@@ -222,6 +224,8 @@ struct OuterRead {
 pub enum Outgoing {
     Answer(Delegated, DelegatedReply),
     Complete(Barrier, Vec<u8>),
+    /// The outer terminal took the images of this epoch.
+    ImagesTaken(u64),
     Metadata(ReplyMetadata),
     /// Metadata with new colours, which the server reports to a program in mode 2031 (module docs).
     ConfigReload(ReplyMetadata),
@@ -589,6 +593,16 @@ impl Relay {
         }
     }
 
+    /// Images of the session of `epoch`, or none: fenced in the outer terminal, whose answer asks for more. An outer
+    /// terminal that answers no fence, or shows no images, gets no more. The first ones may come before the probe's
+    /// answer, which then comes before this fence's.
+    pub fn images(&mut self, epoch: u64, data: &[u8], now: Instant, fx: &mut Effects) {
+        self.output(data, fx);
+        if self.fences_work != Some(false) && self.fences.len() < FENCE_LIMIT {
+            self.queue(FENCE.to_vec(), Some(Fence::Images(epoch)), now, fx);
+        }
+    }
+
     /// A delegated request: a clipboard read relayed to the outer terminal; denied when it answers no fence or another
     /// read is asked of it (module docs).
     pub fn delegated(&mut self, request: Delegated, now: Instant, fx: &mut Effects) {
@@ -790,12 +804,13 @@ impl Relay {
         self.reply_owner = false;
         self.pending.retain(|injection| !injection.clipboard_read);
         for fence in &mut self.fences {
-            if matches!(fence, Fence::Kitty(_)) {
+            if matches!(fence, Fence::Kitty(_) | Fence::Images(_)) {
                 *fence = Fence::Stale;
             }
         }
-        self.pending
-            .retain(|injection| !matches!(injection.fence, Some(Fence::Kitty(_))) && injection.completion.is_none());
+        self.pending.retain(|injection| {
+            !matches!(injection.fence, Some(Fence::Kitty(_) | Fence::Images(_))) && injection.completion.is_none()
+        });
         let _ = self.give_up_read();
         self.role = PendingRole::default();
         self.unqueued();
@@ -976,6 +991,8 @@ impl Relay {
                 let answers = std::mem::take(&mut self.kitty_answers);
                 fx.outgoing.push(Outgoing::Complete(barrier, answers));
             }
+            Fence::Images(epoch) if self.kitty => fx.outgoing.push(Outgoing::ImagesTaken(epoch)),
+            Fence::Images(_) => {}
             // the Kitty answers before it answered the ended connection's commands
             Fence::Stale => self.kitty_answers.clear(),
         }
