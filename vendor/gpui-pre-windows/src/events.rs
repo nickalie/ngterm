@@ -151,7 +151,10 @@ impl WindowsWindowInner {
             WM_SYSKEYUP => self.handle_syskeyup_msg(wparam, lparam),
             WM_KEYUP => self.handle_keyup_msg(wparam, lparam),
             WM_CHAR => self.handle_char_msg(wparam),
-            WM_IME_STARTCOMPOSITION => self.handle_ime_position(handle),
+            WM_IME_STARTCOMPOSITION => {
+                self.draw_before_text();
+                self.handle_ime_position(handle)
+            }
             WM_IME_COMPOSITION => self.handle_ime_composition(handle, lparam),
             WM_SETCURSOR => self.handle_set_cursor(handle, lparam),
             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
@@ -482,6 +485,7 @@ impl WindowsWindowInner {
 
     fn handle_char_msg(&self, wparam: WPARAM) -> Option<isize> {
         let input = self.parse_char_message(wparam)?;
+        self.draw_before_text();
         self.with_input_handler(|input_handler| {
             input_handler.replace_text_in_range(None, &input);
         });
@@ -736,6 +740,7 @@ impl WindowsWindowInner {
 
     fn handle_ime_composition(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
         let ctx = ImeContext::get(handle)?;
+        self.draw_before_text();
         self.handle_ime_composition_inner(*ctx, lparam)
     }
 
@@ -1464,6 +1469,7 @@ impl WindowsWindowInner {
             force_render,
             signal_at,
             signal_source,
+            before_text: false,
         });
 
         self.state.callbacks.request_frame.set(Some(request_frame));
@@ -1534,6 +1540,20 @@ impl WindowsWindowInner {
                     .set(Some(callback));
             }
         }
+    }
+
+    /// Draws what changed since the last frame, so that text goes to the element that has the focus now. Text that no
+    /// key brings (`VK_PACKET`, an input method, a posted `WM_CHAR`) has no key event that draws it, and `WM_PAINT`
+    /// comes only after all input (ngterm patch 0008).
+    fn draw_before_text(&self) {
+        let Some(mut request_frame) = self.state.callbacks.request_frame.take() else {
+            return;
+        };
+        request_frame(RequestFrameOptions {
+            before_text: true,
+            ..Default::default()
+        });
+        self.state.callbacks.request_frame.set(Some(request_frame));
     }
 
     fn with_input_handler<F, R>(&self, f: F) -> Option<R>

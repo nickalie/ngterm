@@ -67,6 +67,8 @@ pub mod terminal;
 pub mod terminal_look;
 pub mod titlebar;
 #[cfg(test)]
+mod typed_text_tests;
+#[cfg(test)]
 mod ui_ids;
 pub mod updater;
 pub mod watermark;

@@ -3752,6 +3752,7 @@ extern "C" fn insert_text(
 
         let text = text.to_str();
         let replacement_range = replacement_range.to_range();
+        draw_before_text(this);
         with_input_handler(this, |input_handler| {
             input_handler.replace_text_in_range(replacement_range, text)
         });
@@ -3775,6 +3776,7 @@ extern "C" fn set_marked_text(
         let selected_range = selected_range.to_range();
         let replacement_range = replacement_range.to_range();
         let text = text.to_str();
+        draw_before_text(this);
         with_input_handler(this, |input_handler| {
             input_handler.replace_and_mark_text_in_range(replacement_range, text, selected_range)
         });
@@ -4097,6 +4099,20 @@ fn drag_event_position(
 ) -> Point<Pixels> {
     let drag_location: NSPoint = unsafe { msg_send![dragging_info, draggingLocation] };
     convert_mouse_position(drag_location, window_state.lock().content_size().height)
+}
+
+/// Draws what changed since the last frame, so that text which no key brings (dictation, the character palette) goes to
+/// the element that has the focus now (ngterm patch 0006).
+fn draw_before_text(window: &AnyObject) {
+    let window_state = unsafe { get_window_state(window) };
+    let Some(mut callback) = window_state.lock().request_frame_callback.take() else {
+        return;
+    };
+    callback(RequestFrameOptions {
+        before_text: true,
+        ..Default::default()
+    });
+    window_state.lock().request_frame_callback = Some(callback);
 }
 
 fn with_input_handler<F, R>(window: &AnyObject, f: F) -> Option<R>
