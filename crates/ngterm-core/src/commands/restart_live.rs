@@ -17,7 +17,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use ngterm_host::{KillOutcome, LiveSessionRecord, ProcessRecord, Surface};
+use ngterm_host::{CommandLine, KillOutcome, LiveSessionRecord, ProcessRecord, Surface};
 use ngterm_proto::{ControlRestartReceipt, ControlResult, Response};
 use uuid::Uuid;
 
@@ -511,7 +511,7 @@ fn replay_launch(core: &Core, job: &Job, old: i32) -> Result<Launch, String> {
             .map(|records| crate::live::lifecycle::leaders(&records)),
     );
     let table = core.restore.table().ok_or_else(unreadable)?;
-    let live = |token: &str| live_foreground_group(&core.live, table, token);
+    let live = |token: &str, line: &CommandLine| live_foreground_group(&core.live, table, token, line);
     let reader = ForegroundReader::new(table, core.restore.shell()).with_live(&live);
     let observed = core
         .library()

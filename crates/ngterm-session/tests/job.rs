@@ -15,7 +15,7 @@ mod support;
 use std::io::Read as _;
 use std::process::Stdio;
 
-use ngterm_host::ProcessTable as _;
+use ngterm_host::{CommandLine, ProcessTable as _};
 use ngterm_pty::{Actor, ActorConfig, ActorHandle, Child, Command, Size, Spawned};
 use ngterm_session::job::{Signal, Sweeper};
 use ngterm_session::process_table::ProcTable;
@@ -134,7 +134,7 @@ fn a_shells_foreground_job_is_found_and_ended() -> TestResult {
         || sweeper.foreground_job(shell.pid()).unwrap_or_default(),
         |job| job.iter().any(|record| table.argv(record.pid).as_ref() == Some(&argv)),
     );
-    let foreground = table.terminal_foreground(shell.pid());
+    let foreground = table.terminal_foreground(shell.pid(), &CommandLine::default());
     let program = job
         .iter()
         .find(|record| table.argv(record.pid).as_ref() == Some(&argv))
@@ -146,10 +146,51 @@ fn a_shells_foreground_job_is_found_and_ended() -> TestResult {
     wait_for("the job's end", || sweeper.is_running(&job), |running| !running);
     wait_for(
         "the shell's foreground back",
-        || table.terminal_foreground(shell.pid()),
+        || table.terminal_foreground(shell.pid(), &CommandLine::default()),
         |group| *group == Some(shell.pid()),
     );
     assert!(sweeper.foreground_job(shell.pid()).is_some_and(|job| job.is_empty()));
+    Ok(())
+}
+
+/// A `cmd.exe` reports no command lines, so only the console and the process group of each program tell that it does not
+/// have the foreground.
+#[cfg(windows)]
+#[test]
+fn a_program_in_the_background_of_a_cmd_never_has_the_foreground() -> TestResult {
+    let shell = Shell::start()?;
+    let table = ProcTable::new();
+    let none = CommandLine::default();
+    let ping = |count: &str| ["-n", count, "127.0.0.1"].map(str::to_owned);
+    let runs = |count: &str| {
+        let job = Sweeper::live().foreground_job(shell.pid()).unwrap_or_default();
+        let wanted = ping(count);
+        job.into_iter()
+            .map(|record| record.pid)
+            .find(|pid| table.argv(*pid).is_some_and(|argv| argv.ends_with(&wanted)))
+    };
+    for (line, count) in [
+        ("start \"\" /min ping -n 600 127.0.0.1", "600"),
+        ("start /b ping -n 601 127.0.0.1 >NUL", "601"),
+    ] {
+        shell.type_line(line)?;
+        wait_for(line, || runs(count), Option::is_some);
+        // it gets its console after it starts
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert_eq!(
+            table.terminal_foreground(shell.pid(), &none),
+            Some(shell.pid()),
+            "{line}"
+        );
+    }
+    shell.type_line("ping -n 602 127.0.0.1 >NUL")?;
+    let program = wait_for("the program", || runs("602"), Option::is_some);
+    wait_for(
+        "the program in the foreground",
+        || table.terminal_foreground(shell.pid(), &none),
+        |group| *group == program,
+    );
+    assert!(runs("600").is_some() && runs("601").is_some());
     Ok(())
 }
 

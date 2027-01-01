@@ -2,6 +2,7 @@
 //! bytes): what a pane runs, its grid as the PTY's size, and what the pane reads of the PTY itself (its foreground
 //! process group and its input modes). The outlet the terminal's replies leave through is [`crate::outlet`]'s.
 
+use ngterm_core::model::CommandLine;
 use ngterm_pty::WriteError;
 
 use crate::{GridSize, PaneError};
@@ -71,7 +72,7 @@ impl Tty {
     /// The PTY's foreground process group (`tcgetpgrp`), the pid of its leader; `None` when the PTY cannot say (the
     /// child side closed).
     #[cfg(unix)]
-    pub(crate) fn foreground_pid(&self) -> Option<u32> {
+    pub(crate) fn foreground_pid(&self, _line: &CommandLine) -> Option<u32> {
         use std::os::fd::AsRawFd;
 
         // SAFETY: `tcgetpgrp` reads the process group of the master this struct owns; no memory is passed.
@@ -80,16 +81,15 @@ impl Tty {
     }
 
     /// What stands in for the foreground process group on Windows, whose pseudoconsole has none: of the processes in
-    /// the program's job (its console's: an MSYS program's parent, an MSYS fork, is gone by the time it runs, so the
-    /// tree of parents would miss it), the oldest program started since the pane's own, else that program (a shell
-    /// at its prompt), or that program when it is `cmd.exe /D /S /C` running a command line, which has no job control
-    /// (`ngterm_session::process_table::console_foreground` has the rule and why). The job was chosen over
-    /// `GetConsoleProcessList`, which only a process attached to the console may call (a helper per read, or the
-    /// app's one console slot) and which orders nothing either. `None` once the program ended.
+    /// the program's job (an MSYS program's parent, an MSYS fork, is gone by the time it runs, so the tree of parents
+    /// misses it), the one program that the facts of Windows and `line`, the last command line that the shell reported,
+    /// show in the foreground, else the pane's own program (`ngterm_session::process_table::console_foreground` has the
+    /// rule). `GetConsoleProcessList` is no source: only a process attached to the console can call it, which takes a
+    /// helper for each read or the app's one console slot. `None` once the program ended.
     #[cfg(windows)]
-    pub(crate) fn foreground_pid(&self) -> Option<u32> {
+    pub(crate) fn foreground_pid(&self, line: &CommandLine) -> Option<u32> {
         let (root, job) = &self.child;
-        ngterm_session::process_table::job_foreground(*root, &job.process_ids()?)
+        ngterm_session::process_table::job_foreground(*root, &job.process_ids()?, line)
     }
 
     /// Canonical input with echo off (`tcgetattr`): the program reads a password. `false` when the PTY cannot say,
@@ -148,7 +148,7 @@ mod tests {
         let tty = Tty {
             master: std::fs::File::open("/dev/null").unwrap().into(),
         };
-        assert_eq!(tty.foreground_pid(), None);
+        assert_eq!(tty.foreground_pid(&CommandLine::default()), None);
         assert!(!tty.password_input());
     }
 

@@ -24,7 +24,7 @@ use std::fs;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use ngterm_host::ProcessTable;
+use ngterm_host::{CommandLine, ProcessTable};
 use uuid::Uuid;
 
 use crate::Core;
@@ -38,7 +38,7 @@ use crate::persist::RestoreMode;
 use crate::projection::session_nodes;
 use crate::remote::ssh::ended_command;
 use crate::restore::capture::{
-    CaptureKind, ForegroundReader, capture_foreground_commands, is_captured, waits_for_terminal,
+    CaptureKind, ForegroundReader, LiveGroup, capture_foreground_commands, is_captured, waits_for_terminal,
 };
 use crate::restore::mode::{RestoreLaunchDecision, captures_on_exit};
 use crate::restore::spawn_plan::{LaunchSeed, LaunchSeedPolicy};
@@ -192,7 +192,7 @@ fn settle_gone(
 fn reader_with_live<'a>(
     table: &'a dyn ProcessTable,
     shell: Option<&'a str>,
-    live: &'a dyn Fn(&str) -> Option<i32>,
+    live: LiveGroup<'a>,
 ) -> ForegroundReader<'a> {
     ForegroundReader::new(table, shell).with_live(live)
 }
@@ -575,7 +575,7 @@ impl Core {
         };
         let shared = table.shared_listing();
         let table = shared.as_deref().unwrap_or(table);
-        let live = |token: &str| cached_foreground_group(runtime, table, token);
+        let live = |token: &str, line: &CommandLine| cached_foreground_group(runtime, table, token, line);
         let reader = reader_with_live(table, restore.shell(), &live);
         let mut captured = 0;
         let mut gone = Vec::new();
@@ -624,7 +624,7 @@ impl Core {
         };
         let shared = table.shared_listing();
         let table = shared.as_deref().unwrap_or(table);
-        let live = |token: &str| live_foreground_group(&self.live, table, token);
+        let live = |token: &str, line: &CommandLine| live_foreground_group(&self.live, table, token, line);
         let reader = reader_with_live(table, self.restore.shell(), &live);
         let read = |slot: &SurfaceSlot| slot.get().and_then(|surface| reader.running_in(surface));
         for (node, session) in session_nodes(store, tree) {
@@ -641,7 +641,7 @@ impl Core {
     /// when no process table is installed, the pane has no terminal, or nothing can be read.
     pub(crate) fn pane_foreground(&self, session: &Session, role: StatusPane) -> Option<PaneForeground> {
         let table = self.restore.table()?;
-        let live = |token: &str| live_foreground_group(&self.live, table, token);
+        let live = |token: &str, line: &CommandLine| live_foreground_group(&self.live, table, token, line);
         let reader = reader_with_live(table, self.restore.shell(), &live);
         session
             .pane_slot(role)

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ngterm_host::{ProcessStat, ProcessTable};
+use ngterm_host::{CommandLine, ProcessStat, ProcessTable};
 
 use crate::procfs;
 use crate::server::upkeep::time_including_sleep;
@@ -111,7 +111,7 @@ impl ProcessTable for ProcTable {
     }
 
     /// The `tpgid` of the stat line; `None` for a process without a terminal.
-    fn terminal_foreground(&self, pid: i32) -> Option<i32> {
+    fn terminal_foreground(&self, pid: i32, _line: &CommandLine) -> Option<i32> {
         procfs::parse_record(&procfs::read(&self.process_file(pid, "stat")).ok()?)
             .map(|record| record.foreground)
             .filter(|group| *group > 0)
@@ -169,8 +169,8 @@ impl ProcessTable for SharedListing<'_> {
         group_in(self.listed.get_or_init(|| self.table.listing()), pgrp)
     }
 
-    fn terminal_foreground(&self, pid: i32) -> Option<i32> {
-        self.table.terminal_foreground(pid)
+    fn terminal_foreground(&self, pid: i32, line: &CommandLine) -> Option<i32> {
+        self.table.terminal_foreground(pid, line)
     }
 
     fn working_directory(&self, pid: i32) -> Option<String> {
@@ -322,10 +322,14 @@ mod tests {
         write(7, &[&b"7 (daemon) S 1 7 7 0 -1 0"[..], tail].concat());
         write(8, b"8 (short) S 1 8");
         let table = ProcTable::at(root.path());
-        assert_eq!(table.terminal_foreground(4242), Some(4300));
-        assert_eq!(table.terminal_foreground(7), None, "no controlling terminal");
-        assert_eq!(table.terminal_foreground(8), None);
-        assert_eq!(table.terminal_foreground(9), None);
+        assert_eq!(table.terminal_foreground(4242, &CommandLine::default()), Some(4300));
+        assert_eq!(
+            table.terminal_foreground(7, &CommandLine::default()),
+            None,
+            "no controlling terminal"
+        );
+        assert_eq!(table.terminal_foreground(8, &CommandLine::default()), None);
+        assert_eq!(table.terminal_foreground(9, &CommandLine::default()), None);
     }
 
     #[test]

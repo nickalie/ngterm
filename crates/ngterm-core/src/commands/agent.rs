@@ -191,7 +191,8 @@ pub(crate) fn status_writer(session: &Session, tag: Option<StatusPane>) -> Optio
 
 /// Whether `foreground` shows that the pane's agent exited: a shell holds the foreground again. A PowerShell on Linux
 /// or macOS has no job control, so it reads as its shell while the agent it started runs in its group
-/// (`restore::capture`'s module docs); on Windows the pane's stand-in is its oldest program, so a shell there is one.
+/// (`restore::capture`'s module docs); on Windows the pane's stand-in is the program that the shell started, so a shell there
+/// runs none, or more than one that the system cannot tell apart.
 pub(super) fn agent_exited(foreground: Option<&PaneForeground>, windows: bool) -> bool {
     match foreground {
         Some(PaneForeground::ForegroundShell(name)) => windows || !is_powershell(name),

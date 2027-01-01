@@ -170,3 +170,55 @@ fn a_copy_of_a_command_line_gets_the_end_of_its_own_program() {
         assert_eq!(end.and_then(|end| end.code), code, "{before} | {after}");
     }
 }
+
+/// The marks of [`a_copy_of_a_command_line_gets_the_end_of_its_own_program`], with the programs `P` (the one asked
+/// about) among them, 100 ms apart.
+#[test]
+fn a_program_can_hold_the_foreground_only_while_its_own_line_runs() {
+    let start = Instant::now();
+    for (marks, holds) in [
+        ("P", true),
+        ("A C P", true),
+        ("C P", true),
+        ("A C P D0", false),
+        ("A C P D0 A C", false),
+        ("A P", false),
+        ("P A", false),
+        ("A C D0 P", false),
+        ("A C P A", true),
+        ("A C P A C D0 A", true),
+        ("A C P A C D0 A C", true),
+        ("A C P A C A C D0", true),
+        ("A C P D0 A C A C D0 A", false),
+        ("A C P D148 A C", true),
+        ("A C P D0 A C A", false),
+        ("A C A P", false),
+    ] {
+        let (mut line, mut at, mut program) = (CommandLine::default(), start, start);
+        for mark in marks.split_whitespace() {
+            at += Duration::from_millis(100);
+            match mark {
+                "C" => line.start(at, false),
+                "P" => program = at,
+                "A" => line.finish(CommandEnd { at, code: None }),
+                _ => line.finish(CommandEnd {
+                    at,
+                    code: mark[1..].parse().ok(),
+                }),
+            }
+        }
+        assert_eq!(line.can_hold_foreground(program), holds, "{marks}");
+    }
+}
+
+#[test]
+fn a_line_runs_from_its_start_to_its_end() {
+    let at = Instant::now();
+    let mut line = CommandLine::default();
+    assert!(!line.is_running());
+    line.start(at, false);
+    let copy = line.clone();
+    assert!(line.is_running());
+    line.finish(CommandEnd { at, code: Some(0) });
+    assert!(!line.is_running() && !copy.is_running());
+}

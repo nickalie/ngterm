@@ -32,8 +32,8 @@
 //! own reads as any job does.
 //!
 //! Windows has no process groups and no terminal foreground: the terminal reports a stand-in process
-//! (`ngterm-session`'s `console_foreground`, the oldest program the pane's console runs), and the process table
-//! models the rest as above, so the same two reads apply. A process the app started onto its pseudoconsole stands in
+//! (`ngterm-session`'s `console_foreground`: the one program that the facts of Windows show in the foreground, else the
+//! shell), and the process table models the rest as above, so the same two reads apply. A process the app started onto its pseudoconsole stands in
 //! for the session leader, and a process with its descendants for its group. A `--command` pane runs its line through
 //! `cmd.exe /D /S /C`, which has no job control: the stand-in is then that wrapper, so the `tree` looks past it
 //! ([`is_command_wrapper`]) and the capture refuses it, as it refuses `/bin/sh -c`.
@@ -41,7 +41,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use ngterm_host::{ProcessTable, Surface};
+use ngterm_host::{CommandLine, ProcessTable, Surface};
 use uuid::Uuid;
 
 use crate::command_restore::{
@@ -50,8 +50,8 @@ use crate::command_restore::{
 use crate::model::{Session, SessionContent, StatusPane};
 use crate::pane_env::uuid_string;
 
-/// A live pane's foreground group by its pane token.
-pub type LiveGroup<'a> = &'a dyn Fn(&str) -> Option<i32>;
+/// A live pane's foreground group by its pane token and the last command line that its shell reported.
+pub type LiveGroup<'a> = &'a dyn Fn(&str, &CommandLine) -> Option<i32>;
 
 /// Reads foreground processes through the frontend's process table.
 pub struct ForegroundReader<'a> {
@@ -86,7 +86,9 @@ impl<'a> ForegroundReader<'a> {
     #[must_use]
     pub fn group_of(&self, surface: &dyn Surface) -> Option<i32> {
         if surface.is_live_session() {
-            return self.live.and_then(|live| live(surface.pane_token()));
+            return self
+                .live
+                .and_then(|live| live(surface.pane_token(), &surface.command_line()));
         }
         foreground_group(surface)
     }
@@ -194,7 +196,7 @@ impl<'a> ForegroundReader<'a> {
             StatusPane::Right => session.split_pane_identity?,
             StatusPane::Scratch => return None,
         };
-        self.live?(&uuid_string(identity))
+        self.live?(&uuid_string(identity), &CommandLine::default())
     }
 
     /// [`ForegroundReader::running`] for a terminal: its foreground group as libghostty reports it.
