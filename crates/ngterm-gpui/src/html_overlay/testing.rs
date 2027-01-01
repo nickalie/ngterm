@@ -83,6 +83,15 @@ pub(crate) fn install() -> Rc<Recorder> {
     web
 }
 
+/// Page `id`'s script called `window.close()`; false when the page has no engine page.
+pub(crate) fn request_close(id: uuid::Uuid, cx: &mut gpui_kit::App) -> bool {
+    let Some(view) = super::registry::page(id).and_then(|page| page.view_id()) else {
+        return false;
+    };
+    super::registry::dispatch(&ngterm_wpe_client::Event::CloseRequested { view }, cx);
+    true
+}
+
 impl Web for Recorder {
     fn create_session(&self, spec: SessionSpec) -> SessionId {
         self.record(Call::CreateSession(spec));

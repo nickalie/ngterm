@@ -980,6 +980,8 @@ impl AppState {
     /// page leaves its slot ([`ngterm_core::Core::close_html_overlay_from_page`]).
     pub fn page_closed_itself(&mut self, page: Uuid, fresh: bool) {
         let Some(effect) = self.core.close_html_overlay_from_page(page, fresh) else {
+            // a landing applies the pages, which repeat this request: one that landed would never end
+            self.landing = Landing::Skip;
             return;
         };
         if let ngterm_core::app_actions::ActionEffect::Frontend(action) = effect {
