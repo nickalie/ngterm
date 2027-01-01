@@ -275,7 +275,8 @@ impl Served {
         self.hub.subscriber_count() > 0 || self.activity_watched()
     }
 
-    /// Writes the table; whether it landed. A failed write keeps the table in memory and marks it unsaved.
+    /// Writes the table, without a wait for the disk ([`Self::landed`]); whether the save was taken. A failed write keeps
+    /// the table in memory and marks it unsaved.
     pub(crate) fn save(&mut self) -> bool {
         let Some(path) = &self.table_path else {
             self.unsaved = false;
@@ -283,18 +284,30 @@ impl Served {
         };
         let written = serde_json::to_vec(&self.table)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| crate::persist::json::write_atomic(path, &bytes));
+            .and_then(|bytes| crate::persist::writer::save(path, bytes));
         if let Err(error) = &written {
             tracing::error!(%error, path = %path.display(), "the catalog's operation table was not saved");
         }
         self.unsaved = written.is_err();
         !self.unsaved
     }
+
+    /// Waits for the disk to take the last [`Self::save`]; whether it did.
+    pub(crate) fn landed(&mut self) -> bool {
+        let Some(path) = &self.table_path else {
+            return !self.unsaved;
+        };
+        if !crate::persist::writer::wait(path) {
+            crate::persist::writer::take_failure(path);
+            self.unsaved = true;
+        }
+        !self.unsaved
+    }
 }
 
 /// The table `path` holds; a missing, unreadable or malformed one reads as empty and keeps the catalog.
 pub(crate) fn load_table(path: &Path) -> CatalogOperationTable {
-    match std::fs::read(path) {
+    match crate::persist::writer::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
             tracing::warn!(%error, path = %path.display(), "the catalog's operation table is malformed; starting empty");
             CatalogOperationTable::default()

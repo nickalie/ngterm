@@ -190,7 +190,7 @@ impl Core {
         if let Some(store) = self.library.store_mut(window) {
             store.schedule_tree_changed();
         }
-        self.save_window_checked(window);
+        self.save_window(window);
     }
 }
 

@@ -69,7 +69,7 @@ impl UsageStore {
     /// The counts on disk.
     #[must_use]
     pub fn load(&self) -> CustomCommandUsage {
-        std::fs::read(&self.path)
+        crate::persist::writer::read(&self.path)
             .ok()
             .and_then(|data| serde_json::from_slice::<CustomCommandUsage>(&data).ok())
             .filter(|usage| usage.version == USAGE_VERSION)
@@ -82,7 +82,7 @@ impl UsageStore {
         usage.record(command);
         let written = serde_json::to_vec_pretty(&usage)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| crate::persist::json::write_atomic(&self.path, &bytes));
+            .and_then(|bytes| crate::persist::writer::save(&self.path, bytes));
         if let Err(err) = written {
             tracing::warn!(%err, "could not save custom command usage");
         }

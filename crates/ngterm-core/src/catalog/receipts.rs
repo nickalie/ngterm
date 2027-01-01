@@ -9,8 +9,8 @@ use ngterm_proto::command::{LiveCmd, RecentCmd, SessionCmd, WorkspaceCmd};
 use ngterm_proto::{CatalogReceipt, Command, Request, Response};
 use serde_json::Value;
 
-use super::CatalogKey;
 use super::operations::{self, CatalogPosition, outcome};
+use super::{CatalogKey, Served};
 use crate::Core;
 use crate::dispatch::Dispatched;
 use crate::resolve::Resolver;
@@ -195,9 +195,16 @@ impl Core {
 
     /// Writes the open windows, then `key`'s table: upstream saves both in one store write, so an entry never reaches
     /// the disk before the model change it vouches for. A desktop window's table is written only while the window is
-    /// open: a reopen writes what it kept. Whether both landed.
+    /// open: a reopen writes what it kept. It waits for the disk to take both, since a receipt is a durable answer; the
+    /// quit's table follows its windows in the order of the saves instead. Whether both landed.
     fn save_operations(&mut self, key: CatalogKey) -> bool {
-        let windows = self.save_windows();
+        let waits = !self.library.is_terminating;
+        let windows = self.save_windows()
+            && (!waits
+                || self
+                    .persistence
+                    .as_mut()
+                    .is_none_or(|persistence| persistence.wait_for_windows(&self.library)));
         let closed = key.is_some_and(|window| !self.library.is_open(window));
         let Some(served) = self.catalog.get_mut(key) else {
             return false;
@@ -207,7 +214,7 @@ impl Core {
             served.unsaved = true;
             return false;
         }
-        served.save()
+        served.save() && (!waits || served.landed())
     }
 
     /// Writes every open window and the index; whether all landed. A full write that landed ends each table's wait
@@ -302,7 +309,7 @@ impl Core {
     /// Whether the disk holds what memory does, retrying a write that failed: an entry only memory holds is never
     /// handed out as a receipt, since a restart would lose it. A running id has no entry until its command lands.
     fn operations_durable(&mut self, key: CatalogKey) -> bool {
-        self.catalog.get(key).is_some() && self.save_waiting_operations_of(key)
+        self.save_waiting_operations_of(key) && self.catalog.get_mut(key).is_some_and(Served::landed)
     }
 
     /// The refusal of an operation decided on what `request`'s target no longer has: a page row a command cannot

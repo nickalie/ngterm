@@ -661,7 +661,7 @@ impl std::fmt::Display for LoadError {
 impl std::error::Error for LoadError {}
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, LoadError> {
-    let data = std::fs::read(path).map_err(LoadError::Io)?;
+    let data = super::writer::read(path).map_err(LoadError::Io)?;
     serde_json::from_slice(&data).map_err(LoadError::Decode)
 }
 

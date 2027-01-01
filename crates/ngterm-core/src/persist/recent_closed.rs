@@ -310,7 +310,7 @@ impl RecentClosedStore {
     ///
     /// The file could not be read or decoded, or is of another version.
     pub(crate) fn try_load_state(&self) -> io::Result<RecentClosedState> {
-        let data = match std::fs::read(&self.path) {
+        let data = match super::writer::read(&self.path) {
             Ok(data) => data,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RecentClosedState::new(Vec::new())),
             Err(error) => return Err(error),
