@@ -861,10 +861,10 @@ impl Core {
 
     /// The page's own `window.close()` (upstream's `HtmlOverlayRegistry.closePageSession`): a page session's page is
     /// its row, so it takes the session close as the strip's Close does, in the page's own window. It waits while a
-    /// picker is pending in that window, the frontend asking again at its next apply. Once handed off, only a `fresh`
-    /// request (a new `window.close()`) asks again: an apply's repeat does nothing, so a cancelled confirmation or an
-    /// undo never asks again by itself. Any other page leaves its slot as [`Core::close_html_overlay`] has it. `None`
-    /// when nothing changed.
+    /// picker or a GUI ask is pending in that window, the frontend asking again at its next apply. Once handed off,
+    /// only a `fresh` request (a new `window.close()`) asks again: an apply's repeat does nothing, so a cancelled
+    /// confirmation or an undo never asks again by itself. Any other page leaves its slot as
+    /// [`Core::close_html_overlay`] has it. `None` when nothing changed.
     pub fn close_html_overlay_from_page(&mut self, id: Uuid, fresh: bool) -> Option<ActionEffect> {
         let Some(slot) = self.page_row_slot(id) else {
             return self.close_html_overlay(id).then_some(ActionEffect::Done);
@@ -872,11 +872,7 @@ impl Core {
         if fresh {
             self.pages.closes_handed_off.remove(&id);
         }
-        let picking = self
-            .modals
-            .controller(slot.window)
-            .is_some_and(|controller| controller.pending().is_some());
-        if picking || !self.pages.closes_handed_off.insert(id) {
+        if self.modal_pending(slot.window) || !self.pages.closes_handed_off.insert(id) {
             return None;
         }
         self.close_page_row(slot)

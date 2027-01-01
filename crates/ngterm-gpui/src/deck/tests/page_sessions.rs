@@ -7,7 +7,7 @@ use ngterm_core::html::{HtmlLoadState, HtmlOverlay, HtmlPageFlags, HtmlSource};
 use ngterm_core::model::PageCompanionOptions;
 use ngterm_core::sidebar_actions::SidebarAction;
 use ngterm_proto::Request;
-use ngterm_proto::command::{PickCmd, SessionCmd};
+use ngterm_proto::command::{AskCmd, PickCmd, SessionCmd};
 
 use super::overlay::overlay_harness;
 use super::*;
@@ -218,37 +218,42 @@ fn page_sessions_that_closed_themselves_leave_the_loop_idle(cx: &mut TestAppCont
     }
 }
 
-/// A close that a pending picker holds back leaves the loop idle, and runs once the picker is gone.
-#[gpui_kit::test]
-fn a_page_sessions_close_waits_for_a_picker_with_the_loop_idle(cx: &mut TestAppContext) {
+/// A close that `open`'s modal holds back leaves the loop idle, and runs once `cancel` ended the modal.
+fn close_waits_for_a_modal(cx: &mut TestAppContext, open: Command, args: serde_json::Value, cancel: Command) {
     cx.update(gpui_kit::init);
     let (mut h, session, _) = overlay_harness(cx);
     page_host(&mut h);
     let (row, page) = chromeless_page_session(&mut h, session);
-    let args = Args {
-        items: Some(vec![
-            serde_json::from_value(serde_json::json!({"id": "a", "label": "Alpha"})).unwrap(),
-        ]),
-        ..Args::default()
-    };
     let opened = h.state.core.dispatch(&Request {
-        cmd: Command::Pick(PickCmd::Open),
+        cmd: open,
         target: None,
-        args: Some(args),
+        args: Some(serde_json::from_value(args).unwrap()),
     });
     assert!(opened.ok, "{opened:?}");
-    let pick = opened.result.unwrap()["id"].as_str().unwrap().to_owned();
+    let modal = opened.result.unwrap()["id"].as_str().unwrap().to_owned();
 
     window_close(&mut h, page);
     run_until_idle(&mut h);
-    assert!(h.store().session(row).is_some(), "the picker holds the close back");
+    assert!(h.store().session(row).is_some(), "the modal holds the close back");
 
-    ask(&h, Command::Pick(PickCmd::Cancel), Some(pick));
+    ask(&h, cancel, Some(modal));
     run_until_idle(&mut h);
     assert!(
         h.store().session(row).is_none(),
-        "the close ran once the picker was gone"
+        "the close ran once the modal was gone"
     );
+}
+
+#[gpui_kit::test]
+fn a_page_sessions_close_waits_for_a_picker_with_the_loop_idle(cx: &mut TestAppContext) {
+    let args = serde_json::json!({"items": [{"id": "a", "label": "Alpha"}]});
+    close_waits_for_a_modal(cx, Command::Pick(PickCmd::Open), args, Command::Pick(PickCmd::Cancel));
+}
+
+#[gpui_kit::test]
+fn a_page_sessions_close_waits_for_a_gui_ask_with_the_loop_idle(cx: &mut TestAppContext) {
+    let args = serde_json::json!({"style": "gui", "title": "Continue?", "buttons": [{"id": "ok", "label": "OK"}]});
+    close_waits_for_a_modal(cx, Command::Ask(AskCmd::Open), args, Command::Ask(AskCmd::Cancel));
 }
 
 /// A page that closes itself after its row was closed waits with the loop idle, and closes once an undo brings it back.
