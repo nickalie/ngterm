@@ -83,7 +83,9 @@
 //! dropped link.
 //!
 //! The test of [`pictures`] prints a picture in the pane: it is there again after a hide and a show, after a lost link
-//! and after Take control, each of which attaches the pane to a new terminal.
+//! and after Take control, each of which attaches the pane to a new terminal. Two more print several: one larger than
+//! what a phone gets for an attach does not come and leaves nothing behind, while the ones around it come, and an
+//! attach in the middle of a picture keeps the one before it.
 //!
 //! Without `sshd` a test skips with a reason, unless `CI` is set: there it fails.
 //!
@@ -404,6 +406,34 @@ fn a_phone_shows_the_picture_that_was_on_the_screen_before_it_attached() {
     phone.connect(world.proxy.port());
     assert_isolated(&world, &phone);
     pictures::a_picture_stays_through_each_attach(&world, &mut phone);
+}
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_picture_past_the_limit_of_a_phone_leaves_nothing_behind_and_the_others_come() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let world = World::start(&binary);
+    let mut phone = Client::new("limit phone", &world);
+    phone.connect(world.proxy.port());
+    assert_isolated(&world, &phone);
+    pictures::a_picture_past_the_limit_leaves_nothing_behind(&world, &mut phone);
+}
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_phone_that_attaches_in_the_middle_of_a_picture_keeps_the_one_before_it() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let world = World::start(&binary);
+    let mut phone = Client::new("middle phone", &world);
+    phone.connect(world.proxy.port());
+    assert_isolated(&world, &phone);
+    pictures::an_attach_in_the_middle_of_a_picture_keeps_the_one_before_it(&world, &mut phone);
 }
 
 #[test]
