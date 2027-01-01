@@ -147,6 +147,7 @@ fn a_code_block_keeps_its_lines_verbatim_and_indented() {
 fn tabs_expand_to_the_next_stop() {
     assert_eq!(expand_tabs("a\tb"), "a   b");
     assert_eq!(expand_tabs("abcd\te"), "abcd    e");
+    assert_eq!(expand_tabs("日\tb\tc"), "日  b   c");
 }
 
 #[test]
@@ -243,13 +244,35 @@ fn a_quoted_table_carries_the_bar_on_every_frame_row() {
 }
 
 #[test]
+fn a_table_pads_its_cells_to_the_columns_they_take() {
+    assert_eq!(
+        plain("| 名前 | x |\n|---|---|\n| ab | 👍🏽 |"),
+        [
+            "┌──────┬────┐",
+            "│ 名前 │ x  │",
+            "├──────┼────┤",
+            "│ ab   │ 👍🏽 │",
+            "└──────┴────┘"
+        ]
+    );
+}
+
+#[test]
+fn text_and_code_wrap_at_the_columns_they_take() {
+    assert_eq!(laid_out("- 日本語の項目", 8), ["• 日本語", "  の項目"]);
+    assert_eq!(laid_out("ab 日本 語", 7), ["ab 日本", "語"]);
+    assert_eq!(laid_out("```\n日本語\n```", 7), ["  日本", "  語"]);
+    assert_eq!(laid_out("日**本**", 1), ["…", "…"]);
+}
+
+#[test]
 fn a_frame_wider_than_the_panel_ends_in_the_ellipsis() {
     let rows = rows(&lines("| alpha | beta |\n|---|---|\n| 1 | 2 |"), 60);
 
     let clipped: Vec<String> = fitted(&rows, 6, 10).iter().map(|row| joined(row)).collect();
 
     assert_eq!(clipped[0], "┌────…");
-    assert!(clipped.iter().all(|row| cell_count(row) == 6));
+    assert!(clipped.iter().all(|row| cells::count(row) == 6));
 }
 
 #[test]
@@ -603,21 +626,27 @@ fn a_row_is_split_and_clipped_between_clusters() {
     // the markdown text is composed before it is laid out
     for cluster in CLUSTERS.map(|cluster| cluster.nfc().collect::<String>()) {
         let cluster = cluster.as_str();
-        let size = cell_count(cluster);
+        let size = cells::count(cluster);
         let text = cluster.repeat(12);
         // the indent of a code row takes 4 cells
-        for width in size + 4..size * 12 {
+        for width in size + 4..size * 12 + 4 {
             for source in [text.clone(), format!("```\n{text}\n```")] {
                 for row in rows(&lines(&source), width) {
                     whole(joined(&row).trim_start(), cluster);
                 }
+            }
+            if width >= size * 12 {
+                continue;
             }
             let shown = joined(&clipped(&[run(&text, none())], width));
             let kept = shown.strip_suffix('…').expect("cut");
             assert_eq!(whole(kept, cluster), (width - 1) / size);
         }
     }
-    assert_eq!(clipped(&[run(CLUSTERS[1], none())], 3), [run("…", none())]);
+    assert_eq!(
+        [1, 2, 3, 4].map(|width| joined(&clipped(&[run("日本", none())], width))),
+        ["…", "…", "日…", "日本"]
+    );
 }
 
 #[test]

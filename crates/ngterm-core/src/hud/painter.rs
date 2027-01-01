@@ -12,14 +12,15 @@
 //! wide, printed verbatim at one shared offset.
 //!
 //! Each tick builds the whole frame — reset, home, erase down, the color, the vertical pad, the block — and an
-//! unchanged frame is not written again, so a spinner-less panel is finished after its first paint. Widths count code
-//! points, as the app counted them (`HudLayout.cellCount`), without the escape codes of a dimmed row. A field the
+//! unchanged frame is not written again, so a spinner-less panel is finished after its first paint. Widths count
+//! the cells of the terminal ([`crate::cells`]), as the app counted them, without the escape codes of a dimmed row. A field the
 //! header gets wrong keeps the built-in default, as the script's `case` filters keep it; the owner pid is the script's
 //! second stop for a hard-killed app, which an in-process painter has no need of.
 
 use std::fmt::Write as _;
 use std::time::Duration;
 
+use crate::cells;
 use crate::terminal_text::stripping_escapes;
 
 /// Hides the cursor while the panel paints.
@@ -106,9 +107,9 @@ fn interval(field: &str) -> Option<Duration> {
     Some(Duration::try_from_secs_f64(seconds).ok()?.max(MIN_INTERVAL))
 }
 
-/// Code points, the unit the app measured the lines in, without the codes that dim the count of the hidden rows.
+/// The cells of a line, without the codes that dim the count of the hidden rows.
 fn width(text: &str) -> i64 {
-    i64::try_from(stripping_escapes(text).chars().count()).unwrap_or(i64::MAX)
+    i64::try_from(cells::count(&stripping_escapes(text))).unwrap_or(i64::MAX)
 }
 
 /// The rows of a block and how many lines they took.

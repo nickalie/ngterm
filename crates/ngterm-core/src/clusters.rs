@@ -18,21 +18,6 @@ pub fn within_bytes(text: &str, max: usize) -> &str {
     &text[..if start > 0 { start } else { end }]
 }
 
-/// The start of `text` that fits `max` characters: empty when its first cluster is longer.
-#[must_use]
-pub fn within_chars(text: &str, max: usize) -> &str {
-    let mut count = 0;
-    let end = text
-        .graphemes(true)
-        .take_while(|cluster| {
-            count += cluster.chars().count();
-            count <= max
-        })
-        .map(str::len)
-        .sum();
-    &text[..end]
-}
-
 /// The first `max` clusters of `text`; `None` when it has no more than these.
 #[must_use]
 pub fn first(text: &str, max: usize) -> Option<&str> {
@@ -83,22 +68,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_limit_in_bytes_or_characters_keeps_the_whole_clusters_that_fit() {
+    fn a_limit_in_bytes_keeps_the_whole_clusters_that_fit() {
         for cluster in CLUSTERS {
             let text = cluster.repeat(9);
-            let chars = cluster.chars().count();
             for max in cluster.len()..text.len() + 3 {
                 assert_eq!(
                     whole(within_bytes(&text, max), cluster),
                     (max / cluster.len()).min(9),
                     "{max} bytes"
-                );
-            }
-            for max in 0..chars * 9 + 3 {
-                assert_eq!(
-                    whole(within_chars(&text, max), cluster),
-                    (max / chars).min(9),
-                    "{max} characters"
                 );
             }
         }
@@ -109,7 +86,6 @@ pub(crate) mod tests {
         let stacked = format!("n{}", "\u{301}".repeat(9));
         assert_eq!(within_bytes(&stacked, 6), "n\u{301}\u{301}");
         assert_eq!(within_bytes(&stacked, 0), "");
-        assert_eq!(within_chars(&stacked, 6), "");
     }
 
     #[test]

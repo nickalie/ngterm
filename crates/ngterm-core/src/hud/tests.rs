@@ -4,11 +4,12 @@
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::layout::{
-    HORIZONTAL_PADDING, NO_TEXT_COLOR, SPINNER_WIDTH, VERTICAL_PADDING, body_lines, cell_count, height_percent,
-    height_points, markdown_body, width_percent, wrap, wrap_columns,
+    HORIZONTAL_PADDING, NO_TEXT_COLOR, SPINNER_WIDTH, VERTICAL_PADDING, body_lines, height_percent, height_points,
+    markdown_body, width_percent, wrap, wrap_columns,
 };
 use super::painter::Painter;
 use super::*;
+use crate::cells;
 use crate::clusters::tests::{CLUSTERS, whole};
 
 fn spec(message: &str) -> HudSpec {
@@ -142,7 +143,7 @@ fn word_wrap_keeps_words_whole_up_to_max_columns() {
     let lines = wrap(&message, MAX_COLUMNS);
 
     assert_eq!(lines, [["word"; 12].join(" "), ["word"; 8].join(" ")]);
-    assert!(lines.iter().all(|line| cell_count(line) <= MAX_COLUMNS));
+    assert!(lines.iter().all(|line| cells::count(line) <= MAX_COLUMNS));
 }
 
 #[test]
@@ -201,7 +202,7 @@ fn every_frame_is_one_spaceless_scalar() {
     for style in HudSpinner::ALL {
         assert!(!style.frames().is_empty());
         for frame in style.frames() {
-            assert_eq!(cell_count(frame), 1, "{} frame {frame:?}", style.wire_name());
+            assert_eq!(cells::count(frame), 1, "{} frame {frame:?}", style.wire_name());
             assert!(
                 !frame.contains(' '),
                 "{} frame {frame:?} would split",
@@ -392,7 +393,7 @@ fn a_panel_of_few_columns_shows_its_text_and_a_spinner_only_beside_it() {
                     .map(|row| crate::terminal_text::stripping_escapes(row).into_owned())
                     .collect();
                 for row in &rows {
-                    assert!(cell_count(row) <= columns, "{row:?} in {columns}");
+                    assert!(cells::count(row) <= columns, "{row:?} in {columns}");
                 }
                 assert_eq!(
                     rows.concat().replace([' ', '\u{A0}'], "").replace(glyph, ""),
@@ -405,23 +406,33 @@ fn a_panel_of_few_columns_shows_its_text_and_a_spinner_only_beside_it() {
 }
 
 #[test]
-fn width_is_counted_in_the_unit_the_helper_counts() {
+fn a_combining_accent_takes_no_cell() {
     let decomposed = "cafe\u{0301} au lait";
 
     let lines = body_lines(&spec(decomposed), MAX_COLUMNS);
 
     assert_eq!(lines.len(), 1);
-    assert_eq!(cell_count(&lines[0]), 12);
+    assert_eq!(cells::count(&lines[0]), 12);
     assert_eq!(boxed(&spec(decomposed)).columns, 12 + HORIZONTAL_PADDING * 2);
     assert_eq!(text_length(decomposed), 12);
 }
 
 #[test]
-fn a_zwj_sequence_is_measured_in_code_points_not_clusters() {
+fn a_box_is_as_wide_as_the_cells_of_its_text_and_the_limit_counts_characters() {
     let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F466}";
+    for message in [spec(family), markdown(family)] {
+        assert_eq!(boxed(&message).columns, 2 + HORIZONTAL_PADDING * 2);
+    }
+    assert_eq!(text_length(family), 5);
 
-    assert_eq!(cell_count(family), 5);
-    assert_eq!(boxed(&spec(family)).columns, 5 + HORIZONTAL_PADDING * 2);
+    let spinning = HudSpec {
+        spinner: Some(HudSpinner::Bar),
+        ..spec("接続中")
+    };
+    assert_eq!(boxed(&spinning).columns, SPINNER_WIDTH + 6 + HORIZONTAL_PADDING * 2);
+    assert_eq!(text_length("接続中"), 3);
+    // 18 columns with the padding of the terminal, of 100
+    assert_eq!(panel_size(&spec("接続しています"), &pane_of(100)).width_percent, 20);
 }
 
 #[test]
@@ -822,23 +833,121 @@ fn pane_frames_merge_only_what_the_other_has() {
 }
 
 #[test]
-fn a_long_word_is_split_between_clusters_and_a_cluster_wider_than_the_row_inside_itself() {
+fn a_long_word_is_split_between_clusters() {
     for cluster in CLUSTERS {
         let composed: String = cluster.nfc().collect();
-        let size = cell_count(&composed);
+        let size = cells::count(&composed);
         let word = format!("x{}", cluster.repeat(30));
-        for columns in size + 1..MAX_COLUMNS {
+        for columns in size..MAX_COLUMNS {
             let rows = wrap(&word, columns);
             assert_eq!(rows.concat(), format!("x{}", composed.repeat(30)));
             for row in &rows {
                 whole(row.trim_start_matches('x'), &composed);
-                assert!(cell_count(row) <= columns, "{row} in {columns}");
+                assert!(cells::count(row) <= columns, "{row} in {columns}");
             }
         }
     }
-    let family = CLUSTERS[1];
-    assert_eq!(wrap(family, 3).concat(), family);
-    assert_eq!(wrap(family, 3).len(), 2);
+}
+
+#[test]
+fn a_text_without_spaces_fills_its_rows_and_a_wide_character_never_stands_in_half() {
+    let message = "ホストから応答がありません";
+
+    assert_eq!(wrap(message, 10), ["ホストから", "応答があり", "ません"]);
+    assert_eq!(wrap(message, 11), wrap(message, 10));
+    assert_eq!(wrap("a応答 b", 4), ["a応", "答 b"]);
+}
+
+#[test]
+fn a_character_wider_than_the_row_is_an_ellipsis() {
+    assert_eq!(wrap("a応👍🏽b", 1), ["a", "…", "…", "b"]);
+    assert_eq!(wrap("cafe\u{301}", 1), ["c", "a", "f", "é"]);
+}
+
+/// What a frame draws: the column where each row starts, and its text.
+fn drawn(frame: &str) -> Vec<(usize, String)> {
+    frame
+        .split("\u{1B}[E")
+        .map(|row| {
+            let left = row
+                .split("\u{1B}[")
+                .find_map(|code| code.split_once('C')?.0.parse().ok())
+                .unwrap_or(0);
+            (left, crate::terminal_text::stripping_escapes(row).into_owned())
+        })
+        .filter(|(_, text)| !text.is_empty())
+        .collect()
+}
+
+/// `text` as a plain and as a markdown message, each without and with a spinner of one cell.
+fn kinds(text: &str) -> [HudSpec; 4] {
+    let spinning = |message: HudSpec| HudSpec {
+        spinner: Some(HudSpinner::Dot),
+        ..message
+    };
+    [
+        spec(text),
+        markdown(text),
+        spinning(spec(text)),
+        spinning(markdown(text)),
+    ]
+}
+
+/// Each row of `hud` in a panel of `columns` is inside it, and a plain one in its center; the text of all rows.
+fn rows_inside(hud: &HudSpec, columns: usize) -> String {
+    let body = rendered_body(hud, grid(columns, 300), 1);
+    let rows = drawn(&Painter::new().tick(&body).output.unwrap());
+    for (left, row) in &rows {
+        let width = cells::count(row);
+        assert!(left + width <= columns, "{row:?} at {left} in {columns}");
+        assert!(hud.markdown || *left == (columns - width) / 2, "{row:?} in {columns}");
+    }
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+#[test]
+fn a_panel_of_any_width_holds_each_row_and_the_whole_text() {
+    for text in [
+        "ホストから応答がありませんでした。 もう一度お試しください",
+        "👨\u{200d}👩\u{200d}👧 deploy 👍🏽👍🏽 🇺🇸🇯🇵 1️⃣ ❤\u{fe0f}❤ done",
+        "中文 mixed 한국어 with words",
+        "plain words and averyveryverylongwordthatissplit",
+    ] {
+        for hud in kinds(text) {
+            let hud = HudSpec {
+                detail: Some(text.to_owned()),
+                ..hud
+            };
+            for columns in 1..=60 {
+                let shown = rows_inside(&hud, columns).replace([' ', '\u{a0}', '●'], "");
+                if columns > 1 || text.is_ascii() {
+                    assert_eq!(shown, text.replace(' ', "").repeat(2), "{columns}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wide_character_comes_before_the_padding_and_the_spinner_of_a_panel_of_few_columns() {
+    let glyph = HudSpinner::Bar.frames()[0];
+    for message in [spec("応答"), markdown("応答")] {
+        let hud = HudSpec {
+            spinner: Some(HudSpinner::Bar),
+            ..message
+        };
+        for (columns, expected) in [
+            (1, ["…".to_owned(), "…".to_owned()]),
+            (2, ["応".to_owned(), "答".to_owned()]),
+            (3, ["応".to_owned(), "答".to_owned()]),
+            (4, [format!("{glyph} 応"), "答".to_owned()]),
+        ] {
+            let body = rendered_body(&hud, grid(columns, 9), 1);
+            let rows = drawn(&Painter::new().tick(&body).output.unwrap());
+            let shown: Vec<&str> = rows.iter().map(|(_, row)| row.trim()).collect();
+            assert_eq!(shown, expected, "{columns} {}", hud.markdown);
+        }
+    }
 }
 
 /// The body a plain `spec` gets in `pane`, as the painter reads it: the grid of its header and its rows.
@@ -878,7 +987,7 @@ fn a_plain_message_keeps_each_word_whole_in_a_panel_narrower_than_its_row() {
 
         for row in &rows {
             assert!(
-                cell_count(row) <= grid.columns - HORIZONTAL_PADDING * 2,
+                cells::count(row) <= grid.columns - HORIZONTAL_PADDING * 2,
                 "{row:?} in {grid:?}"
             );
         }
@@ -941,7 +1050,7 @@ fn a_spinner_takes_its_cells_from_the_rows_of_a_narrow_panel() {
 
         let (grid, rows) = painted(&spinning, &pane_of(columns));
 
-        let widest = rows.iter().map(|row| cell_count(row)).max().unwrap();
+        let widest = rows.iter().map(|row| cells::count(row)).max().unwrap();
         assert!(
             widest + SPINNER_WIDTH + HORIZONTAL_PADDING * 2 <= grid.columns,
             "{columns}"
@@ -975,7 +1084,7 @@ fn a_narrow_row_ends_between_clusters() {
             for row in &rows {
                 whole(row.trim_end_matches("tail").trim_end(), &composed);
                 assert!(
-                    cell_count(row) <= grid.columns - HORIZONTAL_PADDING * 2,
+                    cells::count(row) <= grid.columns - HORIZONTAL_PADDING * 2,
                     "{row} in {grid:?}"
                 );
             }
