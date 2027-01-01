@@ -163,7 +163,7 @@ pub fn check_markdown_text(path: &Path) -> Result<(), String> {
 fn markdown_text(path: &Path) -> Result<String, String> {
     let bytes = bounded_file::read(path, markdown_page::MAX_BYTES)
         .map_err(|failure| markdown_failure(failure, &path.display()))?;
-    String::from_utf8(bytes).map_err(|_| format!("not a UTF-8 text file: {}", path.display()))
+    text_page::decoded(bytes).ok_or_else(|| format!("not a UTF-8 text file: {}", path.display()))
 }
 
 /// Read UTF-8 Markdown and embed bounded, locally-contained raster references.
@@ -385,7 +385,7 @@ pub fn markdown_from_bytes(
     path: &str,
     mut fetch: impl FnMut(&str, usize) -> Option<Vec<u8>>,
 ) -> Result<MarkdownDocument, String> {
-    let markdown = String::from_utf8(bytes).map_err(|_| format!("not a UTF-8 text file: {path}"))?;
+    let markdown = text_page::decoded(bytes).ok_or_else(|| format!("not a UTF-8 text file: {path}"))?;
     let mut embedding = Embedding::default();
     for image in markdown_page::remote_image_references(&markdown, path) {
         let key = image.path;

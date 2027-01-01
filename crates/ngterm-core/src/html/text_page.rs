@@ -620,13 +620,28 @@ pub fn is_log(path: &str) -> bool {
     LOG_EXTENSIONS.contains(&name_and_extension(path).1.as_str())
 }
 
-/// The file's text, `None` when it is not valid UTF-8 or holds a NUL, which marks a binary (upstream's `validate`).
+/// The byte order mark that Windows programs write at the start of a UTF-8 file.
+pub(super) const BYTE_ORDER_MARK: &str = "\u{feff}";
+
+/// The text of a whole file's bytes, `None` when they are not valid UTF-8. One byte order mark at the start goes, as
+/// Foundation's UTF-8 decoding drops it for upstream; a U+FEFF at another place stays.
+#[must_use]
+pub fn decoded(data: Vec<u8>) -> Option<String> {
+    let mut text = String::from_utf8(data).ok()?;
+    if text.starts_with(BYTE_ORDER_MARK) {
+        text.drain(..BYTE_ORDER_MARK.len());
+    }
+    Some(text)
+}
+
+/// The file's text ([`decoded`]), `None` when it is not valid UTF-8 or holds a NUL, which marks a binary (upstream's
+/// `validate`).
 #[must_use]
 pub fn validate(data: Vec<u8>) -> Option<String> {
     if data.contains(&0) {
         return None;
     }
-    String::from_utf8(data).ok()
+    decoded(data)
 }
 
 /// The document the renderer fills (upstream's `TextPage.html`): the text as the content of a hidden element, the

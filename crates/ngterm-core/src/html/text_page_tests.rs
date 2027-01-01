@@ -250,6 +250,43 @@ fn validate_accepts_utf8_and_refuses_binaries() {
     assert_eq!(validate(vec![0x61, 0xC3]), None);
 }
 
+/// Foundation's UTF-8 decoding, which upstream reads each file with, drops one mark at the start and no other.
+#[test]
+fn only_one_mark_at_the_start_of_the_file_goes() {
+    for (file, text) in [
+        ("\u{FEFF}a\n", "a\n"),
+        ("a\n", "a\n"),
+        ("\u{FEFF}", ""),
+        ("\u{FEFF}\u{FEFF}a", "\u{FEFF}a"),
+        ("a\u{FEFF}b\n\u{FEFF}c", "a\u{FEFF}b\n\u{FEFF}c"),
+        ("\n\u{FEFF}a", "\n\u{FEFF}a"),
+    ] {
+        assert_eq!(decoded(file.into()).as_deref(), Some(text), "{file:?}");
+        assert_eq!(validate(file.into()).as_deref(), Some(text), "{file:?}");
+    }
+    assert_eq!(decoded(vec![0xEF, 0xBB, 0xBF, 0xFF]), None);
+}
+
+#[test]
+fn a_page_of_a_marked_file_is_the_page_of_the_file_without_the_mark() {
+    let expanded = PageState {
+        expand: true,
+        ..PageState::default()
+    };
+    let patch = "--- a.rs\n+++ a.rs\n@@ -1 +1 @@\n-a\n+b\n";
+    for (path, file, state, mark_of_line_one) in [
+        ("a.txt", "one\ntwo\n", PageState::default(), ">one\n"),
+        ("a.rs", "fn a() {}\n", PageState::default(), ">fn a()"),
+        ("a.diff", patch, PageState::default(), "&quot;line&quot;:0"),
+        ("a.jsonl", "{\"a\":1}\n{\"b\":2}\n", expanded, "data-records=\"0,3,6\""),
+    ] {
+        let page = |file: &str| html(&validate(file.into()).unwrap(), language(path), None, "", &state);
+        let plain = page(file);
+        assert!(plain.contains(mark_of_line_one), "{path}: {plain}");
+        assert_eq!(page(&format!("\u{FEFF}{file}")), plain, "{path}");
+    }
+}
+
 /// Upstream's `onlyLogAndOutFilesAreLogs`.
 #[test]
 fn only_log_and_out_files_are_logs() {

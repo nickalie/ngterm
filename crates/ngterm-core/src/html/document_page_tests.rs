@@ -9,6 +9,7 @@ fn the_policy_goes_right_after_a_leading_doctype_or_first() {
         ("<h1>héllo</h1>", "§<h1>héllo</h1>"),
         ("<!DOCTYPE html><title>t</title>", "<!DOCTYPE html>§<title>t</title>"),
         ("\u{FEFF}\n  <!doctype html>\n<p>x", "\n  <!doctype html>§\n<p>x"),
+        ("\u{FEFF}\u{FEFF}<p>x", "§\u{FEFF}<p>x"),
         ("<!-- c --><!doctype html>", "§<!-- c --><!doctype html>"),
         ("<!doctype html", "§<!doctype html"),
         ("\u{A0}<!doctype html><p>x", "§\u{A0}<!doctype html><p>x"),

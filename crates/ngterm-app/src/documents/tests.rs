@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::path::PathBuf;
 
@@ -726,6 +727,24 @@ fn a_log_check_reads_only_its_tail() {
         );
     }
     check_log(&binary, 1).unwrap();
+}
+
+/// Windows programs write a byte order mark at the start of a UTF-8 file: a page read here or from another machine shows
+/// the same text as without it, a definition on the first line included.
+#[test]
+fn a_page_of_a_file_with_a_byte_order_mark_has_no_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "a.png", png());
+    let source = "[r]: a.png\n\n# Title\n\n![a][r]\n";
+    let marked = format!("\u{FEFF}{source}");
+
+    let local = probe_markdown(&write(dir.path(), "doc.md", &marked)).unwrap();
+    assert_eq!(local.markdown, source);
+    assert_eq!(local.images.references, BTreeMap::from([("a.png".to_owned(), 0)]));
+    let remote = markdown_from_bytes(marked.clone().into(), "/o/doc.md", |_, _| Some(png())).unwrap();
+    assert_eq!(remote, local);
+    assert_eq!(load_text(&write(dir.path(), "doc.txt", &marked)).unwrap(), source);
+    assert_eq!(text_from_bytes(marked.into(), "/o/doc.txt").unwrap(), source);
 }
 
 /// Upstream's `ImageProbeTests.testBytesInHandAreJudgedLikeAFile` and `TextProbeTests.testBytesInHandAreJudgedLikeAFile`:

@@ -16,27 +16,19 @@ pub const POLICY: &str = "<meta http-equiv=\"Content-Security-Policy\" \
 pub const NO_DNS_PREFETCH: &str = "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\">";
 
 /// The page a file's bytes make (upstream's `DocumentPage.page`): its text with [`POLICY`] placed by `with_policy`,
-/// `None` when it holds a NUL or is not UTF-8 (`text_page::validate`). A leading byte-order mark is dropped, as
-/// Foundation's UTF-8 decoding drops it, so a doctype after it still counts as leading.
+/// `None` when it holds a NUL or is not UTF-8 (`text_page::validate`), which drops a leading byte order mark, so a
+/// doctype after it still counts as leading.
 #[must_use]
 pub fn page(data: Vec<u8>) -> Option<String> {
-    super::text_page::validate(data).map(|html| with_policy(without_bom(&html), POLICY))
+    super::text_page::validate(data).map(|html| with_policy(&html, POLICY))
 }
 
 /// [`page`] for a Chromium engine (`WebView2`), whose link hints neither the CSP nor a request filter reaches: every
 /// `<link>` element is made inert (`without_links`) and [`NO_DNS_PREFETCH`] goes in beside the policy.
 #[must_use]
 pub fn chromium_page(data: Vec<u8>) -> Option<String> {
-    super::text_page::validate(data).map(|html| {
-        with_policy(
-            &without_links(without_bom(&html)),
-            &format!("{POLICY}{NO_DNS_PREFETCH}"),
-        )
-    })
-}
-
-fn without_bom(html: &str) -> &str {
-    html.strip_prefix('\u{feff}').unwrap_or(html)
+    super::text_page::validate(data)
+        .map(|html| with_policy(&without_links(&html), &format!("{POLICY}{NO_DNS_PREFETCH}")))
 }
 
 /// `html` with `head` right after a leading doctype, since any tag ahead of it puts the page in quirks mode, or first

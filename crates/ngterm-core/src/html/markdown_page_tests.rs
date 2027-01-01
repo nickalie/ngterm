@@ -1,3 +1,4 @@
+use super::super::text_page;
 use super::*;
 
 #[test]
@@ -42,6 +43,30 @@ fn inline_reference_spaced_and_unicode_pictures_resolve_once_per_decoded_referen
     );
     for image in found {
         assert!(image.path.starts_with(root));
+    }
+}
+
+/// A definition is one only at the start of its line, and a fence hides its pictures, so a mark there changes both.
+#[test]
+fn a_marked_file_shows_the_page_and_the_pictures_of_the_file_without_the_mark() {
+    let folder = tempfile::tempdir().unwrap();
+    for (file, pictures) in [
+        ("[r]: ref.png\n\n![a][r]\n", &["ref.png"][..]),
+        ("# Title\n\n![a](a.png)\n", &["a.png"]),
+        ("```\n![a](a.png)\n```\n![b](b.png)\n", &["b.png"]),
+    ] {
+        let plain = text_page::decoded(file.into()).unwrap();
+        let marked = text_page::decoded(format!("\u{FEFF}{file}").into()).unwrap();
+        let references = image_references(&marked, folder.path());
+        let names: Vec<_> = references.iter().map(|image| image.reference.as_str()).collect();
+        assert_eq!(names, pictures, "{file:?}");
+        assert_eq!(references, image_references(&plain, folder.path()));
+        assert_eq!(
+            remote_image_references(&marked, "/o/doc.md"),
+            remote_image_references(&plain, "/o/doc.md")
+        );
+        let page = |markdown| html(markdown, &Embedded::default(), "", false);
+        assert_eq!(page(&marked), page(&plain));
     }
 }
 
