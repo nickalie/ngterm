@@ -18,6 +18,7 @@ use ngterm_core::{CoreConfig, CoreState};
 use ngterm_host::fakes::FakeSurface;
 use ngterm_host::{MainLoop, MainLoopClosed, MainTask};
 use ngterm_proto::AppIdentity;
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::*;
 use crate::terminal::TerminalConfig;
@@ -594,7 +595,7 @@ fn switching_the_density_on_a_mounted_sidebar_reapplies_every_metric_both_ways(c
 
 /// GPUI's test text system, keeping the lines it shapes with the font of each run.
 #[derive(Default)]
-struct ShapedFonts {
+pub(crate) struct ShapedFonts {
     fonts: Mutex<Vec<Font>>,
     shaped: Mutex<Vec<(String, Font)>>,
 }
@@ -615,6 +616,23 @@ impl ShapedFonts {
             .filter(|(line, _)| names.contains(&line.as_str()))
             .map(|(line, font)| (line, font.family.to_string(), font.weight))
             .collect()
+    }
+}
+
+/// Puts the vowel sign U+093F before the rest of its cluster and keeps its own index, as `CoreText` does. `glyphs` has
+/// one glyph for each character of `text`.
+fn draw_signs_first(text: &str, glyphs: &mut [gpui_kit::ShapedGlyph]) {
+    let mut rest = glyphs;
+    for cluster in text.graphemes(true) {
+        let (glyphs, after) = rest.split_at_mut(cluster.chars().count());
+        rest = after;
+        if cluster.ends_with('\u{93f}') {
+            let positions: Vec<_> = glyphs.iter().map(|glyph| glyph.position).collect();
+            glyphs.rotate_right(1);
+            for (glyph, position) in glyphs.iter_mut().zip(positions) {
+                glyph.position = position;
+            }
+        }
     }
 }
 
@@ -677,6 +695,9 @@ impl gpui_kit::PlatformTextSystem for ShapedFonts {
         // Arabic letters join: a word is narrower than its letters one by one
         if text.chars().nth(1).is_some() && text.chars().all(|c| ('\u{600}'..='\u{6ff}').contains(&c)) {
             layout.width *= 0.4;
+        }
+        for run in &mut layout.runs {
+            draw_signs_first(text, &mut run.glyphs);
         }
         layout
     }

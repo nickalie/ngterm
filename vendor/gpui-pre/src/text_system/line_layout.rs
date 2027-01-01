@@ -215,21 +215,25 @@ impl LineLayout {
             break_indices,
             cluster_starts,
         } = scratch;
-        // A font without a glyph for a whole grapheme cluster draws it with several glyphs. Only
-        // the first one can start a line.
+        // A font without a glyph for a whole grapheme cluster draws it with several glyphs, and
+        // CoreText can draw the last character first. Each one counts as the start of its cluster,
+        // thus only the leftmost one can start a line.
         let is_ascii = text.is_ascii();
         cluster_starts.clear();
         if !is_ascii {
             cluster_starts.extend(text.grapheme_indices(true).map(|(index, _)| index));
         }
-        let starts_cluster =
-            |index: &usize| is_ascii || cluster_starts.binary_search(index).is_ok();
+        let cluster_index = |index: usize| {
+            if is_ascii {
+                return index;
+            }
+            cluster_starts[cluster_starts.partition_point(|start| *start <= index) - 1]
+        };
         glyph_indices.clear();
         glyph_indices.extend(
             self.runs
                 .iter()
-                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
-                .filter(starts_cluster),
+                .flat_map(|run| run.glyphs.iter().map(|glyph| cluster_index(glyph.index))),
         );
         break_indices.clear();
         break_indices
@@ -247,7 +251,7 @@ impl LineLayout {
                     )
                 })
             })
-            .filter(|(_, index, _)| starts_cluster(index))
+            .map(|(boundary, index, x)| (boundary, cluster_index(index), x))
             .dedup_by(|(_, previous_index, ..), (_, index, ..)| previous_index == index)
             .peekable();
 
