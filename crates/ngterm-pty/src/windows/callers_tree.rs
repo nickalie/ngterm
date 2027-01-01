@@ -1,5 +1,6 @@
-//! A child that is on no PTY, with every process it starts tied to its caller: a job ends them once its handle closes,
-//! which the system does for a caller that ends in any way.
+//! A child that is on no PTY, tied to its caller with what it starts: a job ends them once its handle closes, which the
+//! system does for a caller that ends in any way. A packaged app and what it starts are outside the job (the module
+//! `escapees` says why), and nothing takes them back here.
 
 use std::io;
 use std::os::windows::io::{AsRawHandle as _, OwnedHandle};
@@ -18,7 +19,7 @@ unsafe extern "system" {
     fn NtResumeProcess(process: HANDLE) -> NTSTATUS;
 }
 
-/// The processes of a child that [`spawn_callers_tree`] started: they end when this drops or this process ends.
+/// The job of a child that [`spawn_callers_tree`] started: its processes end when this drops or this process ends.
 #[derive(Debug)]
 pub struct CallersTree {
     job: OwnedHandle,
@@ -33,8 +34,9 @@ impl CallersTree {
     }
 }
 
-/// Starts `command` with `flags` and its whole tree tied to this process. The child joins the job before it runs, so
-/// nothing that it starts is outside.
+/// Starts `command` with `flags` in a job that ends with this process. The child joins the job before it runs, so what
+/// it starts is in the job too, except a packaged app and what that starts. If this process ends between the start and
+/// the join, the child stays suspended.
 ///
 /// # Errors
 ///
