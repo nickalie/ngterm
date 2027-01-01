@@ -138,7 +138,7 @@ pub(crate) fn copy_concealed(text: &str, cx: &mut App) {
 
 /// Puts a copy's `html` on `location`, after its `text`, as Ghostty orders them, or alone. When the clipboard refuses
 /// that (X11 does above its limit for one request), only `text` is written as text: a paste must never read the markup.
-pub(super) fn write_html(location: ClipboardLocation, text: Option<String>, html: String, cx: &mut App) {
+pub(crate) fn write_html(location: ClipboardLocation, text: Option<String>, html: String, cx: &mut App) {
     let part = |mime: &str, data: String| ClipboardContent {
         mime: mime.to_owned(),
         data: data.into_bytes(),

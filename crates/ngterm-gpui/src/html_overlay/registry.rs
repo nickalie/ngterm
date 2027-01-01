@@ -31,6 +31,7 @@ use ngterm_core::html::{
 use ngterm_core::pane_env::uuid_string;
 use ngterm_core::remote::replica_page::{ContentFailures, PageResource};
 use ngterm_proto::Response;
+use ngterm_term::ClipboardLocation;
 use ngterm_update::web_engine::Progress;
 use ngterm_wpe_client::worker::WorkerEnd;
 use ngterm_wpe_client::{
@@ -1093,20 +1094,13 @@ fn option_menu_closed(token: ngterm_wpe_client::MenuToken, cx: &mut App) {
     }
 }
 
-/// A page's copy reaches the desktop's clipboard, with its HTML where the platform offers it.
+/// A page's copy reaches the desktop's clipboard, with its HTML as a terminal's copy has it.
 fn write_clipboard(text: &str, html: Option<&str>, cx: &mut App) {
-    let item = ClipboardItem::new_string(text.to_owned());
-    #[cfg(target_os = "linux")]
-    if let Some(html) = html {
-        let offer = gpui_linux::ClipboardHtml {
-            html: html.to_owned(),
-            with_text: true,
-        };
-        gpui_linux::with_clipboard_html(offer, || cx.write_to_clipboard(item));
-        return;
+    let text = text.to_owned();
+    match html {
+        Some(html) => crate::terminal::write_html(ClipboardLocation::Standard, Some(text), html.to_owned(), cx),
+        None => cx.write_to_clipboard(ClipboardItem::new_string(text)),
     }
-    let _ = html;
-    cx.write_to_clipboard(item);
 }
 
 // MARK: - page requests

@@ -47,6 +47,8 @@ mod selection_clipboard;
 #[cfg(test)]
 pub(crate) use selection_clipboard::copied_mimes;
 pub(crate) use selection_clipboard::copy_concealed;
+#[cfg(all(feature = "html", target_os = "linux"))]
+pub(crate) use selection_clipboard::write_html;
 pub mod sprite;
 mod surface;
 
