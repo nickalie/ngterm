@@ -12,9 +12,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Context, DisplayId, Entity, Focusable as _, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, px,
+    AnyWindowHandle, AppContext as _, Context, DisplayId, Entity, Focusable as _, Global, IntoElement,
+    ParentElement as _, Pixels, Render, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    px,
 };
 use ngterm_core::chrome::Rgb;
 
@@ -312,8 +312,7 @@ fn log_size(size: Size<Pixels>) {
 impl Render for QuickView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let edge = crate::chrome::color(Rgb::WHITE, EDGE_OPACITY);
-        div()
-            .id("quick-terminal")
+        crate::chrome::window_root("quick-terminal", cx)
             .accessibility_id("quick-terminal")
             .role(gpui_kit::Role::Group)
             .aria_label("Quick Terminal")
