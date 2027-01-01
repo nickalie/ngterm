@@ -295,14 +295,18 @@ impl HungClaude {
             if last {
                 return None;
             }
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(POLL);
         }
     }
 }
 
-fn for_a_minute() -> impl Fn() -> bool {
-    let deadline = Instant::now() + Duration::from_mins(1);
-    move || Instant::now() < deadline
+/// The time between two looks at a program that a test waits for.
+const POLL: Duration = Duration::from_millis(5);
+
+/// True for the looks of one minute. It counts them, as a stop of the whole run also takes clock time.
+fn for_a_minute() -> impl FnMut() -> bool {
+    let mut looks = 0..Duration::from_mins(1).as_millis() / POLL.as_millis();
+    move || looks.next().is_some()
 }
 
 /// Each of `agents` ends well before it does so by itself.
@@ -318,7 +322,8 @@ fn assert_ended(agents: impl IntoIterator<Item = TcpStream>, how: &str) -> io::R
     Ok(())
 }
 
-/// A program in the foreground of a terminal of its own.
+/// A program in the foreground of a terminal of its own. On Windows its drop ends all that the program started, so it
+/// has to outlive each check of what stays.
 struct InTerminal {
     child: ngterm_pty::Child,
     terminal: ngterm_pty::ActorHandle,
@@ -348,15 +353,14 @@ impl InTerminal {
     }
 
     /// The status of the program, which ends in a minute.
-    fn end(mut self) -> io::Result<ngterm_pty::ExitStatus> {
-        let waits = for_a_minute();
+    fn end(&mut self) -> io::Result<ngterm_pty::ExitStatus> {
+        let mut waits = for_a_minute();
         loop {
             if let Some(status) = self.child.try_wait()? {
-                self.terminal.shutdown();
                 return Ok(status);
             }
             assert!(waits(), "the program did not end");
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(POLL);
         }
     }
 }
@@ -371,39 +375,49 @@ fn assert_ended_by_ctrl_c(status: &ngterm_pty::ExitStatus) {
 #[test]
 fn ctrl_c_ends_the_caller_and_the_probe_that_hangs() {
     let claude = HungClaude::new().unwrap();
-    let caller = InTerminal::start(&claude.caller().unwrap()).unwrap();
+    let mut caller = InTerminal::start(&claude.caller().unwrap()).unwrap();
     let agents = claude.hung(for_a_minute()).unwrap();
     caller.ctrl_c();
     assert_ended_by_ctrl_c(&caller.end().unwrap());
     assert_ended(agents, "Ctrl+C").unwrap();
 }
 
-/// An install that reached its own limit before Ctrl+C succeeds and shows nothing, so another one starts.
+/// Ctrl+C shows something only in a probe that hangs, and the installer gives `claude` 3 s to get there. An install
+/// that reached this limit first succeeds, and another one starts.
 #[test]
 fn ctrl_c_ends_the_installer_during_a_probe_that_hangs() {
-    let waits = for_a_minute();
-    let (status, agent) = loop {
+    for _ in 0..20 {
         let claude = HungClaude::new().unwrap();
         let mut install = InTerminal::start(&claude.installer().unwrap()).unwrap();
-        let agent = claude.connection(|| install.child.try_wait().unwrap().is_none());
-        install.ctrl_c();
+        let mut waits = for_a_minute();
+        let agent = claude.connection(|| waits() && install.child.try_wait().unwrap().is_none());
+        if agent.is_some() {
+            install.ctrl_c();
+        }
         let status = install.end().unwrap();
         match agent {
-            Some(agent) if !status.success() => break (status, agent),
+            Some(agent) if !status.success() => {
+                assert_ended_by_ctrl_c(&status);
+                assert_ended([agent], "Ctrl+C").unwrap();
+                return;
+            }
             _ => assert!(status.success(), "the install failed before its probe: {status:?}"),
         }
-        assert!(waits(), "no install ended by Ctrl+C");
-    };
-    assert_ended_by_ctrl_c(&status);
-    assert_ended([agent], "Ctrl+C").unwrap();
+    }
+    panic!("no install ended by Ctrl+C");
 }
 
 #[test]
 fn an_install_succeeds_after_the_limit_of_a_probe_that_hangs() {
     let claude = HungClaude::new().unwrap();
-    let install = InTerminal::start(&claude.installer().unwrap()).unwrap();
-    let status = install.end().unwrap();
+    let started = Instant::now();
+    let status = InTerminal::start(&claude.installer().unwrap()).unwrap().end().unwrap();
     assert!(status.success(), "{status:?}");
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_secs(3),
+        "no probe hung until its limit: {took:?}"
+    );
     let settings = fs::read_to_string(claude.home().join(".claude/settings.json")).unwrap();
     assert!(settings.contains("ngterm-claude-status"), "{settings}");
     assert!(!settings.contains("\"Interrupt\""), "{settings}");
