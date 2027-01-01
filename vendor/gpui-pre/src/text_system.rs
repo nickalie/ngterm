@@ -357,14 +357,9 @@ impl TextSystem {
         self.resolve_font_uncached(font)
     }
 
-    /// Whether `font` loads and has a glyph for `ch` itself, with no fallback. DirectWrite gives glyph 0 for a missing one.
+    /// Whether the face for `font` has a glyph for `ch` itself, with no fallback.
     pub fn font_has_char(&self, font: &Font, ch: char) -> bool {
-        let platform = &self.platform_text_system;
-        platform
-            .font_id(font)
-            .ok()
-            .and_then(|font_id| platform.glyph_for_char(font_id, ch))
-            .is_some_and(|glyph| glyph.0 != 0)
+        self.platform_text_system.font_has_char(font, ch)
     }
 
     /// Prewarm any system font caches needed to shape text.

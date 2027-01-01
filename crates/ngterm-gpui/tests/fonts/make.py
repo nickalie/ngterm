@@ -1,4 +1,4 @@
-"""Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, ten text fonts and five color
+"""Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, 13 text fonts and five color
 fonts.
 
 Usage: uv run --with fonttools==4.60.1 crates/ngterm-gpui/tests/fonts/make.py
@@ -21,6 +21,7 @@ SKIN_TONE = 0x1F3FB
 EMOJI = [0x31, 0x20E3, 0x270C, 0x2764, SKIN_TONE, 0x1F590, GRINNING]
 COLOR = [*EMOJI, HIGH_VOLTAGE]
 WAVING_HAND = 0x1F44B
+ALEF = 0x0627
 D, E, F, R = 0x1F1E9, 0x1F1EA, 0x1F1EB, 0x1F1F7
 PPEM = 8
 
@@ -114,6 +115,10 @@ build("emoji-bold-text.ttf", "Noto Emoji", "NotoEmoji-Bold", EMOJI, weight=700)
 build("emoji-condensed-text.ttf", "Noto Emoji", "NotoEmoji-Condensed", EMOJI, width=500)
 build("toneless-text.ttf", "DejaVu Sans", "DejaVuSans", [code for code in TEXT if code != SKIN_TONE])
 build("system-bold-text.ttf", "DejaVu Sans", "DejaVuSans-Bold", [ord("m"), 0x2764], weight=700)
+# a family with letters in its bold file alone, and a second regular file that has them
+build("script-text.ttf", "Script Test Text", "ScriptTestText-Regular", [ord("1"), ALEF, 0x2764])
+build("script-letters-text.ttf", "Script Test Text", "ScriptTestText-Letters", [ord("1"), ord("m"), ALEF])
+build("script-bold-text.ttf", "Script Test Text", "ScriptTestText-Bold", [ord("1"), ord("m"), ALEF], weight=700)
 build("color.ttf", "Noto Color Emoji", "NotoColorEmoji", COLOR, colr=0)
 SEQUENCES = [(WAVING_HAND, SKIN_TONE), (0x270C, SKIN_TONE), (0x31, 0x20E3), (D, E), (D, F), (F, R)]
 build(
