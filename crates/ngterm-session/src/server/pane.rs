@@ -996,8 +996,10 @@ impl Pane {
         }
         state.prune();
         let input = state.lead.cleared(id);
-        self.apply_locked(&mut state, &input.change);
+        state.apply(&input.change);
         if input.forward {
+            // before the repaint, which the client draws at the new grid
+            state.size_terminal();
             state.clear(clear);
         }
         self.release(state);
