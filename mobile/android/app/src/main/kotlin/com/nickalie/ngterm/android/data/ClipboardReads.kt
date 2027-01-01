@@ -305,7 +305,7 @@ class ClipboardReads(
         if (read !in pending.value) return
         val now = refused.current()
         refused.add(read.pane, shown[read]?.clip ?: now)
-        refuse { it == read || refused.covers(it.pane) { shown[it]?.clip ?: now } }
+        refuse { it == read || (it.pane == read.pane && refused.covers(it.pane) { shown[it]?.clip ?: now }) }
     }
 
     // refuses the reads in [pending] that [matches]; on its own it is the app's refusal, which counts for no later read
@@ -334,7 +334,7 @@ class ClipboardReads(
     private fun settle(read: ClipboardRead) {
         val isRefused = read.asksData && refused.covers(read.pane)
         val asks = !isRefused && rule.asks(read)
-        val taken = if (isRefused || asks) null else takenOrNull { clipboard.snapshot(read) }
+        val taken = if (isRefused || asks) null else clipboard.takeUnrefused(read, refused)
         if (!asks && (taken == null || rule.of(read, taken) == ClipboardReadConsent.UNASKED)) {
             val reply = taken?.allowed(remember = false) ?: ClipboardReply.Deny
             if (unanswered.remove(read)) connections.core.reply(read, reply)
@@ -346,7 +346,7 @@ class ClipboardReads(
             pendingState.update { it - read }
             shown.remove(read)
         } else if (taken != null && refused.covers(read.pane) { taken.clip }) {
-            // refused while it was taken
+            // refused while it moved into [pending], where [deny] did not see it yet
             refuse { it == read }
         }
     }
@@ -394,10 +394,13 @@ private fun DeviceClipboard.snapshot(read: ClipboardRead): ClipboardSnapshot {
     return taken.copy(available = taken.available.take(MAX_LISTED))
 }
 
-// an unasked read's snapshot; null when the clipboard failed to hand it over
-private inline fun takenOrNull(take: () -> ClipboardSnapshot): ClipboardSnapshot? =
+// an unasked read's snapshot; null when the clipboard failed to hand it over, or the user refused that clip meanwhile
+private fun DeviceClipboard.takeUnrefused(
+    read: ClipboardRead,
+    refused: RefusedClips,
+): ClipboardSnapshot? =
     try {
-        take()
+        snapshot(read).takeUnless { read.asksData && refused.covers(read.pane) { it.clip } }
     } catch (_: RuntimeException) {
         null
     }

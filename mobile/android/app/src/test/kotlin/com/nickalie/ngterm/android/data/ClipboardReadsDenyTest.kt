@@ -3,6 +3,8 @@ package com.nickalie.ngterm.android.data
 import com.nickalie.ngterm.android.testStore
 import com.nickalie.ngterm.core.fake.FakeMobileCore
 import com.nickalie.ngterm.core.fake.fakeClipboardReadConsent
+import com.nickalie.ngterm.core.ffi.ClipboardReadConsent
+import com.nickalie.ngterm.core.ffi.ClipboardReadFacts
 import com.nickalie.ngterm.core.ffi.ClipboardReply
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.PaneClipboard
@@ -36,7 +38,10 @@ class ClipboardReadsDenyTest {
     private val copied = part("text/plain", "copied text")
     private val denied = ClipboardReply.Deny.key()
 
-    private fun TestScope.reads(device: DeviceClipboard = clipboard): ClipboardReads {
+    private fun TestScope.reads(
+        device: DeviceClipboard = clipboard,
+        consent: (ClipboardReadFacts) -> ClipboardReadConsent = ::fakeClipboardReadConsent,
+    ): ClipboardReads {
         val connections = Connections(this, { 0L }) { sink -> FakeMobileCore(sink).also { core = it } }
         return ClipboardReads(
             backgroundScope,
@@ -44,7 +49,7 @@ class ClipboardReadsDenyTest {
             ClipboardTrust(testStore(dir.root, "clipboard")),
             device,
             EmptyCoroutineContext,
-            ::fakeClipboardReadConsent,
+            consent,
         )
     }
 
@@ -178,7 +183,24 @@ class ClipboardReadsDenyTest {
         }
 
     @Test
-    fun aReadWhoseClipIsDeniedWhileItIsTakenIsRefused() =
+    fun aDenyInOneTerminalLeavesTheReadsOfAnotherWaiting() =
+        runTest {
+            val reads = reads()
+            advanceUntilIdle()
+            request(1u, sibling)
+            reads.deny(reads.pending.value.single())
+            clipboard.text = "copied later"
+            request(2u, sibling)
+            request(3u)
+            runCurrent()
+            clipboard.text = null
+            reads.deny(reads.pending.value.single { it.pane == pane })
+            assertEquals("the other terminal's read is of a new clip", listOf<ULong>(2u), reads.waiting())
+            assertEquals(listOf(1uL to denied, 3uL to denied), answers())
+        }
+
+    @Test
+    fun aClipDeniedWhileAGrantedReadTakesItIsNotHandedOver() =
         runTest {
             lateinit var reads: ClipboardReads
             val denying =
@@ -189,6 +211,27 @@ class ClipboardReadsDenyTest {
                     clipboard.take(mimes, list)
                 }
             reads = reads(device = denying)
+            advanceUntilIdle()
+            request(1u)
+            request(2u, granted = true)
+            runCurrent()
+            assertEquals(emptyList<ULong>(), reads.waiting())
+            assertEquals(listOf(1uL to denied, 2uL to denied), answers())
+        }
+
+    @Test
+    fun aSensitiveClipDeniedJustBeforeAnotherReadAsksAboutItIsNotAskedAbout() =
+        runTest {
+            lateinit var reads: ClipboardReads
+            reads =
+                reads { facts ->
+                    if (facts.sensitive) {
+                        reads.pending.value
+                            .firstOrNull()
+                            ?.let(reads::deny)
+                    }
+                    fakeClipboardReadConsent(facts)
+                }
             advanceUntilIdle()
             clipboard.sensitive = true
             request(1u)
