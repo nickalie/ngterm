@@ -16,6 +16,14 @@ fn button(id: &str, label: &str, hotkey: Option<&str>) -> AskButton {
     }
 }
 
+fn look_of(config: &str) -> Look {
+    let mut loader = ghostty_config::Loader::new(None);
+    loader.load_text("ghostty.conf", config);
+    Look::current(&TerminalConfig::from_ghostty(
+        &loader.finish().finalize(false, &[]).config,
+    ))
+}
+
 /// What opens `pending` with no draft and no loop to answer to.
 fn opening(pending: &PendingAsk, owner: AskOwner, look: Look) -> AskOpening<'_> {
     AskOpening {
@@ -237,17 +245,15 @@ fn buttons_go_in_a_row_while_it_fits() {
 
 #[test]
 fn the_look_counts_cells_from_the_font() {
-    let look = Look {
-        family: None,
-        size: 15.0,
-        foreground: Rgb::WHITE,
-        background: Rgb::BLACK,
-    };
+    let look = look_of("font-size = 15");
     assert!((look.font_pixels() - 20.0).abs() < 1e-9);
     assert!((look.terminal_cell() - 12.0).abs() < 1e-9);
     assert!((look.cell(AskStyle::Gui) - GUI_CELL).abs() < 1e-9);
-    let small = Look { size: 6.0, ..look };
-    assert!((small.terminal_cell() - 8.0).abs() < 1e-9, "never under 8");
+    assert!(
+        (look_of("font-size = 6").terminal_cell() - 8.0).abs() < 1e-9,
+        "never under 8"
+    );
+    assert!((look_of("font-size = 0").font_pixels() - DEFAULT_FONT_SIZE * 4.0 / 3.0).abs() < 1e-9);
 }
 
 /// What a test ask is opened over.
@@ -398,12 +404,7 @@ fn the_keyboard_brings_the_highlighted_button_into_view(cx: &mut gpui_kit::TestA
     pending.buttons = (0..16)
         .map(|index| button(&format!("b{index}"), &format!("Button {index}"), None))
         .collect();
-    let look = Look {
-        family: None,
-        size: 13.0,
-        foreground: Rgb::WHITE,
-        background: Rgb::BLACK,
-    };
+    let look = Look::current(&TerminalConfig::default());
     let owner = AskOwner::Session(Uuid::new_v4());
     let (dialog, cx) = cx.add_window_view(|window, cx| AskDialog::new(opening(&pending, owner, look), window, cx));
     cx.simulate_resize(gpui_kit::size(px(300.), px(240.)));
@@ -427,12 +428,7 @@ fn the_keyboard_brings_the_highlighted_button_into_view(cx: &mut gpui_kit::TestA
 fn a_new_ask_draws_its_panel_on_the_next_frame(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let pending = ask(AskStyle::Gui);
-    let look = Look {
-        family: None,
-        size: 13.0,
-        foreground: Rgb::WHITE,
-        background: Rgb::BLACK,
-    };
+    let look = Look::current(&TerminalConfig::default());
     let owner = AskOwner::Session(Uuid::new_v4());
     let (_dialog, cx) = cx.add_window_view(|window, cx| AskDialog::new(opening(&pending, owner, look), window, cx));
     cx.run_until_parked();
@@ -455,12 +451,7 @@ fn a_gui_line_field_edits_inset_and_centered_inside_its_box(cx: &mut gpui_kit::T
     let mut input = ngterm_core::model::AskInputForm::new(ngterm_core::model::AskInputMode::Line);
     input.placeholder = Some("empty: parent's name, renamed later".to_owned());
     pending.form = Some(ngterm_core::model::AskForm::Input(input));
-    let look = Look {
-        family: None,
-        size: 13.0,
-        foreground: Rgb::WHITE,
-        background: Rgb::BLACK,
-    };
+    let look = Look::current(&TerminalConfig::default());
     let owner = AskOwner::Session(Uuid::new_v4());
     let (dialog, cx) = cx.add_window_view(|window, cx| AskDialog::new(opening(&pending, owner, look), window, cx));
     cx.simulate_resize(gpui_kit::size(px(600.), px(300.)));
@@ -522,12 +513,7 @@ fn the_title_and_message_publish_their_text(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::{Element as _, Role, accesskit::Node};
     cx.update(gpui_kit::init);
     let pending = ask(AskStyle::Gui);
-    let look = Look {
-        family: None,
-        size: 13.0,
-        foreground: Rgb::WHITE,
-        background: Rgb::BLACK,
-    };
+    let look = Look::current(&TerminalConfig::default());
     let owner = AskOwner::Session(Uuid::new_v4());
     let (dialog, cx) = cx.add_window_view(|window, cx| AskDialog::new(opening(&pending, owner, look), window, cx));
     dialog.read_with(cx, |dialog, _| {
@@ -545,4 +531,62 @@ fn the_title_and_message_publish_their_text(cx: &mut gpui_kit::TestAppContext) {
         // a label's text is its value, which AccessKit names it after
         assert_eq!(node.value(), pending.message.as_deref());
     });
+}
+
+#[test]
+fn a_terminal_ask_draws_its_text_in_the_fonts_of_the_terminal() {
+    const CONFIGS: [&str; 3] = [
+        "font-family = Bold Sans\nfont-family = Look Sans\nfont-feature = -calt",
+        "",
+        "font-family = Look Sans\nfont-family = Bold Sans",
+    ];
+    for (style, mode) in [
+        (AskStyle::Terminal, AskInputMode::Line),
+        (AskStyle::Terminal, AskInputMode::Multiline),
+        (AskStyle::Gui, AskInputMode::Line),
+    ] {
+        let text = std::sync::Arc::new(crate::shaped_fonts::ShapedFonts::with_bold_only(
+            "Bold Sans",
+            "Look Sans",
+        ));
+        let mut cx =
+            gpui_kit::TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, text.clone());
+        cx.update(gpui_kit::init);
+        let mut pending = ask(style);
+        pending.form = Some(AskForm::Input(ngterm_core::model::AskInputForm {
+            value: "typed".to_owned(),
+            ..ngterm_core::model::AskInputForm::new(mode)
+        }));
+        let owner = AskOwner::Session(Uuid::new_v4());
+        let first = look_of(CONFIGS[0]);
+        let (dialog, cx) = cx.add_window_view(|window, cx| AskDialog::new(opening(&pending, owner, first), window, cx));
+        for config in CONFIGS {
+            dialog.update(cx, |dialog, cx| dialog.set_look(look_of(config), cx));
+            cx.run_until_parked();
+            cx.update(gpui_kit::Window::simulate_next_frame);
+            let shaped = text.lines_and_fonts();
+            let terminal = Fonts::of(&look_of(config).font, cx.text_system());
+            let wipe = if style == AskStyle::Terminal { "! Wipe" } else { "Wipe" };
+            for (part, expected) in [
+                ("Deploy?", &terminal.bold),
+                ("to prod", &terminal.regular),
+                ("typed", &terminal.regular),
+                ("Yes", &terminal.regular),
+                (wipe, &terminal.bold),
+            ] {
+                let fonts: Vec<_> = shaped.iter().filter(|(line, _)| line == part).collect();
+                // the font of the interface stays, thus GPUI shapes that text one time
+                let drawn = style == AskStyle::Terminal || config == CONFIGS[0];
+                assert_eq!(!fonts.is_empty(), drawn, "{style:?}, {config:?}, {part}: {shaped:?}");
+                let right = |font: &Font| match style {
+                    AskStyle::Terminal => font == expected,
+                    AskStyle::Gui => font.fallbacks.is_none(),
+                };
+                assert!(
+                    fonts.iter().all(|(_, font)| right(font)),
+                    "{style:?}, {config:?}, {mode:?}, {part}: {fonts:?}, not {expected:?}"
+                );
+            }
+        }
+    }
 }

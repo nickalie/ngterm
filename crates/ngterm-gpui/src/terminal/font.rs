@@ -3,9 +3,16 @@
 //! Ghostty's embedded fonts are embedded here too (plan > Task 15; `scripts/fetch-fonts.sh` fetches the package deps
 //! of the Ghostty at `LIBGHOSTTY_VT_REV`, the build script points `include_bytes!` at them) and registered with the
 //! app's text system at start ([`register_embedded`]): `JetBrains Mono`, the grid's font when `font-family` is unset or
-//! none of its families is installed, and `Symbols Nerd Font Mono`, every family's symbol fallback (Nerd Font icons,
-//! the lock cursor). The configured families after the first installed one are fallbacks too; GPUI's text system
-//! falls back further on its own.
+//! none of its families is installed or has letters, and `Symbols Nerd Font Mono`, every family's symbol fallback (Nerd
+//! Font icons, the lock cursor). The first configured family that has letters in the face of a style draws the text of
+//! that style, and the one of the regular style gives the cell. Thus a family with letters in its bold file alone draws
+//! the bold text alone, as in Ghostty, which has a list of faces for each style (`src/font/SharedGridSet.zig`). GPUI on
+//! macOS loads no face without the letter `m`, and such a family draws each style there. The other families are
+//! fallbacks in their order; GPUI's text system falls back further on its own. On Linux, an installed
+//! family before the one of the text comes first for a character that its face nearest to the text style has, but not
+//! for ASCII, and not if it is a color font that GPUI cannot paint. On macOS and Windows, the font of the text comes
+//! first for each character that it has.
+//! Ghostty measures the cell from the first family in each case (`updateMetrics` in `src/font/Collection.zig`).
 //!
 //! Ghostty embeds the variable `JetBrains Mono` faces and sets the bold weight as a variation; GPUI loads every face at
 //! its default instance (`get_font(id, Weight::NORMAL)`), so this build embeds the same release's static Regular,
@@ -30,7 +37,11 @@ pub const DEFAULT_FAMILY: &str = "JetBrains Mono";
 /// Ghostty's symbol fallback, embedded; every family falls back to it.
 pub const SYMBOLS_FAMILY: &str = "Symbols Nerd Font Mono";
 
-/// The families tried, in order, when no configured family is installed.
+/// A font with this character has letters: GPUI's text systems for Linux and macOS take no face without it as the font of
+/// a text.
+const LETTER: char = 'm';
+
+/// The families tried, in order, when no configured family is installed and has letters.
 pub const DEFAULT_FAMILIES: &[&str] = &[DEFAULT_FAMILY];
 
 macro_rules! embedded_font {
@@ -81,25 +92,51 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    /// The fonts for `config`, `installed` telling which families exist.
+    /// The fonts for `config` among the ones of `text`.
     #[must_use]
-    pub fn resolve(config: &ghostty_config::Font, installed: &dyn Fn(&str) -> bool) -> Self {
+    pub fn of(config: &ghostty_config::Font, text: &TextSystem) -> Self {
+        let names = text.all_font_names();
+        Self::resolve(
+            config,
+            &|family| names.binary_search_by(|name| name.as_str().cmp(family)).is_ok(),
+            &|font| text.font_has_char(font, LETTER),
+        )
+    }
+
+    /// The fonts for `config`, `installed` telling which families exist and `has_letters` which of them can draw text in
+    /// the weight and the style of the font.
+    #[must_use]
+    pub fn resolve(
+        config: &ghostty_config::Font,
+        installed: &dyn Fn(&str) -> bool,
+        has_letters: &dyn Fn(&Font) -> bool,
+    ) -> Self {
         let features = features(&config.feature);
-        let regular = family_font(&config.family, installed, &features);
         let styled = |families: &[String], weight: FontWeight, style: FontStyle| {
-            let base = if families.iter().any(|family| installed(family)) {
-                family_font(families, installed, &features)
+            let has_own = families != config.family && families.iter().any(|family| installed(family));
+            let (families, regular) = if has_own {
+                (families, config.family.as_slice())
             } else {
                 // an unset or missing style family is the regular family in that style, as in Ghostty
-                regular.clone()
+                (config.family.as_slice(), [].as_slice())
             };
-            Font { weight, style, ..base }
+            let font_of = |family: &str| Font {
+                features: features.clone(),
+                weight,
+                style,
+                ..font(family.to_owned())
+            };
+            let family = text_family(families, regular, installed, &|family| has_letters(&font_of(family)));
+            Font {
+                fallbacks: Some(fallbacks(family, families, regular, installed)),
+                ..font_of(family)
+            }
         };
         Self {
+            regular: styled(&[], FontWeight::NORMAL, FontStyle::Normal),
             bold: styled(&config.family_bold, FontWeight::BOLD, FontStyle::Normal),
             italic: styled(&config.family_italic, FontWeight::NORMAL, FontStyle::Italic),
             bold_italic: styled(&config.family_bold_italic, FontWeight::BOLD, FontStyle::Italic),
-            regular,
         }
     }
 
@@ -115,28 +152,48 @@ impl Fonts {
     }
 }
 
-/// The first installed of `families` (else of [`DEFAULT_FAMILIES`]) with every other installed family and then the
-/// symbols font as fallbacks.
-fn family_font(families: &[String], installed: &dyn Fn(&str) -> bool, features: &FontFeatures) -> Font {
-    let candidates: Vec<String> = families
+/// The families of a style in their order: its own ones, [`DEFAULT_FAMILIES`], then the `regular` ones if the style has
+/// its own, as Ghostty's `CodepointResolver.getIndex` tries the regular style last.
+fn candidates<'a>(families: &'a [String], regular: &'a [String]) -> impl Iterator<Item = &'a str> {
+    families
         .iter()
-        .cloned()
-        .chain(DEFAULT_FAMILIES.iter().map(|family| (*family).to_owned()))
-        .collect();
-    let primary = candidates.iter().position(|family| installed(family)).unwrap_or(0);
-    let family = candidates[primary].clone();
+        .map(String::as_str)
+        .chain(DEFAULT_FAMILIES.iter().copied())
+        .chain(regular.iter().map(String::as_str))
+}
+
+/// The first candidate that is installed and has letters.
+fn text_family<'a>(
+    families: &'a [String],
+    regular: &'a [String],
+    installed: &dyn Fn(&str) -> bool,
+    has_letters: &dyn Fn(&str) -> bool,
+) -> &'a str {
+    let installed = || candidates(families, regular).filter(|family| installed(family));
+    installed()
+        .find(|family| has_letters(family))
+        .or_else(|| installed().next())
+        .or_else(|| candidates(families, regular).next())
+        .unwrap_or(DEFAULT_FAMILY)
+}
+
+/// Every other installed candidate and then the symbols font.
+fn fallbacks(family: &str, families: &[String], regular: &[String], installed: &dyn Fn(&str) -> bool) -> FontFallbacks {
     let mut fallbacks: Vec<String> = Vec::new();
-    for fallback in candidates.into_iter().chain([SYMBOLS_FAMILY.to_owned()]) {
-        if fallback != family && installed(&fallback) && !fallbacks.contains(&fallback) {
-            fallbacks.push(fallback);
+    let mut before_primary = None;
+    for candidate in candidates(families, regular).chain([SYMBOLS_FAMILY]) {
+        if candidate == family {
+            before_primary.get_or_insert(fallbacks.len());
+        } else if installed(candidate) && !fallbacks.iter().any(|known| known == candidate) {
+            fallbacks.push(candidate.to_owned());
         }
     }
-    tracing::debug!(target: "ngterm::surface", %family, ?fallbacks, "terminal font");
-    Font {
-        features: features.clone(),
-        fallbacks: (!fallbacks.is_empty()).then(|| FontFallbacks::from_fonts(fallbacks)),
-        ..font(family)
-    }
+    let before_primary = before_primary.unwrap_or_default();
+    tracing::debug!(target: "ngterm::surface", %family, ?fallbacks, before_primary, "terminal font");
+    let configured = families.iter().chain(regular).cloned().collect();
+    FontFallbacks::from_fonts(fallbacks)
+        .with_configured_families(configured)
+        .with_before_primary(before_primary)
 }
 
 /// `font-feature` lines as OpenType features: `-calt` off, `calt`/`+calt` on, `calt=N` or `calt N` a value, `on` and
