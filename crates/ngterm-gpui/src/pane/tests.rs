@@ -622,7 +622,7 @@ fn queued_font_and_search_reports_update_the_addressed_pane() {
             token,
             report,
             crate::state::NotifyFocus::default(),
-            &ExitClaim::default(),
+            &PaneReports::default(),
         );
     }
     for task in std::mem::take(&mut *queue.0.lock().unwrap()) {

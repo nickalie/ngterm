@@ -574,15 +574,18 @@ impl AppState {
     }
 
     /// A terminal's desktop notification, suppressed while its pane holds the keyboard of the active window
-    /// (upstream's `NotificationManager.notify`).
-    pub fn terminal_notification(&mut self, session: Uuid, token: &str, title: &str, body: &str, focus: NotifyFocus) {
-        if self.quitting {
-            return;
-        }
+    /// (upstream's `NotificationManager.notify`). Whether anything changed: settle then.
+    #[must_use]
+    pub fn terminal_notification(
+        &mut self,
+        session: Uuid,
+        token: &str,
+        title: &str,
+        body: &str,
+        focus: NotifyFocus,
+    ) -> bool {
         let deliver = ngterm_core::should_deliver(focus.pane, focus.active);
-        if self.core.terminal_notification(session, token, title, body, deliver) {
-            self.settle();
-        }
+        !self.quitting && self.core.terminal_notification(session, token, title, body, deliver)
     }
 
     /// The end of every mutation (module docs): commit, arm the loop's timers, record the frontend's work.
@@ -761,6 +764,21 @@ impl AppState {
             self.settle();
         } else {
             self.landing = Landing::Skip;
+            self.arm_progress_tick();
+        }
+    }
+
+    /// Lands the outcome of a pane's reports: a settle when one changed what the windows show; else, when they were
+    /// progress only, as [`Self::progress_reported`].
+    pub fn reports_landed(&mut self, changed: bool, only_progress: bool) {
+        if self.quitting {
+            return;
+        }
+        if changed {
+            self.settle();
+        } else if only_progress {
+            self.progress_reported(false);
+        } else {
             self.arm_progress_tick();
         }
     }
@@ -1516,10 +1534,11 @@ impl AppState {
 
     /// Lands a pane's cwd or title report on the pane carrying `token`, wherever its session lives now (upstream's
     /// `applyPwd`/`applyTitle`): in a window's tree, or held by a pending soft close whose terminal still runs. Nothing
-    /// is saved, as upstream.
-    pub fn report_pane(&mut self, session: Uuid, token: &str, report: &PaneReport) {
+    /// is saved, as upstream. Whether the pane took the report: settle then.
+    #[must_use]
+    pub fn take_pane_report(&mut self, session: Uuid, token: &str, report: &PaneReport) -> bool {
         if self.quitting {
-            return;
+            return false;
         }
         if let PaneReport::Pwd(path) = report
             && self
@@ -1532,7 +1551,13 @@ impl AppState {
             self.link_directories.insert((session, token.to_owned()), path.clone());
         }
 
-        if self.core.report_pane(session, token, report) {
+        self.core.report_pane(session, token, report)
+    }
+
+    /// [`Self::take_pane_report`] with its settle, as a report that came alone lands.
+    #[cfg(test)]
+    pub(crate) fn report_pane(&mut self, session: Uuid, token: &str, report: &PaneReport) {
+        if self.take_pane_report(session, token, report) {
             self.settle();
         }
     }

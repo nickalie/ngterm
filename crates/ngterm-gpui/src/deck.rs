@@ -64,7 +64,7 @@ use crate::hud::{self, HudLayer};
 use crate::inert::Inert;
 use crate::mute::{self, Washes};
 use crate::overlay::{self, OverlayLayer};
-use crate::pane::{self, ExitClaim, PaneContext, PaneSpec, Ran, RanCell};
+use crate::pane::{self, PaneContext, PaneReports, PaneSpec, Ran, RanCell};
 use crate::pane_lead::{self, PaneCover};
 use crate::split::{self, AskScope, PageElement, PageState, PanePlan, Place, Slot};
 use crate::state::{self, AppState, NotifyFocus, Poster, post};
@@ -256,8 +256,9 @@ pub struct PaneTerminal {
     /// The pane holds an agent's question for the phones ([`Core::pane_holds_question`]).
     question_held: Cell<bool>,
     exit_held: Arc<AtomicBool>,
-    /// Taken when a replacement takes the pane: the exits this terminal posted are not the pane's any more.
-    exit_claim: ExitClaim,
+    /// What the terminal reports to the model. Its exit claim is taken when a replacement takes the pane: the exits
+    /// this terminal posted are not the pane's any more.
+    reports: PaneReports,
     /// Set once a grant hands the terminal its launch: an ask it posted before is not run then, so it starts no second
     /// lead attachment that would leave this terminal's reports unread.
     seeded: Arc<AtomicBool>,
@@ -1241,7 +1242,7 @@ impl Deck {
         let surface = fresh.terminal.read(cx).surface();
         // the replaced terminal's exit is not the pane's any more: its events stop with its subscriptions, and the
         // claim drops what it already posted (upstream's `claimProcessExit`), which names the pane by its token alone
-        page.panes[index].exit_claim.claim();
+        page.panes[index].reports.exit.claim();
         let old = std::mem::replace(&mut page.panes[index], fresh);
         let installed = core
             .library_mut()
@@ -1315,7 +1316,7 @@ impl Deck {
         let hostname = (self.env.hostname)().unwrap_or_default();
         for report in pane::report(event, ran, &hostname, points, covered) {
             let report = if lost { report.of_lost_session() } else { report };
-            pane::post_report(&self.env.poster, session, token, report, focus, &pane.exit_claim);
+            pane::post_report(&self.env.poster, session, token, report, focus, &pane.reports);
         }
     }
 
@@ -1995,7 +1996,7 @@ fn mount_with(
         cover_holds: Rc::new(Cell::new(false)),
         question_held: Cell::new(false),
         exit_held: Arc::default(),
-        exit_claim: ExitClaim::default(),
+        reports: PaneReports::default(),
         seeded,
         lead_nonce,
         overlay: RefCell::new(None),
@@ -2210,7 +2211,7 @@ fn refresh_hold(pane: &PaneTerminal, poster: &Poster, session: Uuid) {
     let poster = poster.clone();
     let covered = pane.cover_holds.get();
     let hold = if pane.exit_held.load(Ordering::Relaxed) {
-        let (held, claim) = (Arc::clone(&pane.exit_held), pane.exit_claim.clone());
+        let (held, claim) = (Arc::clone(&pane.exit_held), pane.reports.exit.clone());
         let run = move || pane::post_held_key(&poster, session, &token, &claim, &held);
         Some(if covered {
             KeyHold::every_key(run)
