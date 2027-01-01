@@ -1231,8 +1231,10 @@ view acts. A control that announces itself disabled does not, nor does one whose
 takes the pointer (`occlude`), as every dialog's layer does. Thus a new control needs no `Click` action of its own, and
 a new dialog needs only the layer. The role and the listener must be on the same element: a listener around the control,
 or in it, announces no press. A sidebar row's pointer clicks stay on the whole row, so its name has a listener that acts
-only on a click of the keyboard (`ClickEvent::is_keyboard`). A press that a layer holds back does not close Settings,
-the picker or the palette, though a click outside them does. Only the titlebar's popovers close on it: their layer
+only on a click of the keyboard (`ClickEvent::is_keyboard`). An element that acts when the pointer goes down ("Dismiss"
+behind the picker and the palette, a pane's lead cover, a dashboard cell) has the same listener beside its
+`on_mouse_down`: with `on_mouse_down` alone it announces no press. A press that a layer holds back does not close
+Settings, the picker or the palette, though a click outside them does. Only the titlebar's popovers close on it: their layer
 registers `on_a11y_press_behind`, which GPUI calls on the frontmost layer that holds the press back.
 
 ### macOS and Windows
