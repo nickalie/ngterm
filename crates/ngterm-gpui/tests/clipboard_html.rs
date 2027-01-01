@@ -1,8 +1,8 @@
 //! The `text/html` clipboard offers of our `gpui-pre-linux` patch, on a real X11 server: a GPUI app on a private Xvfb
 //! copies with HTML, and another X11 client reads the selections' targets and data the way a paste does. The clipboard
-//! gets the HTML beside its text (`with_clipboard_html`, as `copy_to_clipboard:mixed`), the primary selection gets it
-//! alone (`write_clipboard_representations`, as `copy_to_clipboard:html`). The writer is this test binary again, run in
-//! the sandbox ([`WRITER_ENV`]).
+//! gets the HTML beside its text (`with_clipboard_html`, as a page's copy in an HTML overlay), the primary selection
+//! gets it alone (`write_clipboard_representations`, as `copy_to_clipboard:html`). The writer is this test binary again,
+//! run in the sandbox ([`WRITER_ENV`]).
 //!
 //! Wayland is not covered here: a Wayland client may own a selection only with the serial of an input event, which a
 //! headless compositor never delivers.
