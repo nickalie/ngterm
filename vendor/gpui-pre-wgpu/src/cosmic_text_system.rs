@@ -499,7 +499,7 @@ impl CosmicTextSystemState {
             };
             let fb_id = match fb_ids.first() {
                 Some(&fb_id) => fb_id,
-                None if fallbacks.app_families().contains(fallback_name) => continue,
+                None if !fallbacks.configured_families().contains(fallback_name) => continue,
                 None => {
                     match self.load_face_without_letters(fallback_name, primary, is_before_primary)
                     {
@@ -741,7 +741,7 @@ impl CosmicTextSystemState {
     ) -> Option<cosmic_text::fontdb::ID> {
         let db = self.font_system.db();
         let fallbacks = properties.fallbacks.fallback_list();
-        let app_families = properties.fallbacks.app_families();
+        let configured_families = properties.fallbacks.configured_families();
         let (before_primary, after_primary) =
             fallbacks.split_at(properties.fallbacks.before_primary());
         let families = before_primary
@@ -752,10 +752,12 @@ impl CosmicTextSystemState {
             .chain(before_primary.iter().map(String::as_str))
             .chain(PlatformFallback.common_fallback().iter().copied())
             .collect_vec();
-        let is_configured = |rank: usize, face: &cosmic_text::fontdb::FaceInfo| {
-            rank <= fallbacks.len()
-                && !app_families.iter().any(|name| name == families[rank])
-                && !is_embedded(face)
+        let is_configured = |face: &cosmic_text::fontdb::FaceInfo| {
+            !is_embedded(face)
+                && face
+                    .families
+                    .iter()
+                    .any(|(name, _)| configured_families.contains(name))
         };
         db.faces()
             .filter_map(|face| {
@@ -771,7 +773,7 @@ impl CosmicTextSystemState {
                 let is_candidate = match presentation {
                     Presentation::Text => !is_emoji,
                     Presentation::Emoji => is_emoji,
-                    Presentation::EmojiByDefault => is_emoji || is_configured(rank, face),
+                    Presentation::EmojiByDefault => is_emoji || is_configured(face),
                 };
                 is_candidate.then_some((rank, is_emoji, face))
             })

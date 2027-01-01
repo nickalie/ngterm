@@ -24,13 +24,14 @@ impl FontFallbacks {
         FontFallbacks(Arc::new(fonts), Arc::default(), 0)
     }
 
-    /// Name the families that the app adds itself and the user did not configure. The primary family can be one.
-    pub fn with_app_families(self, families: Vec<String>) -> Self {
+    /// Name the families that the user configured. The primary family can be one. A font that names none comes from the
+    /// app, such as the one of the interface.
+    pub fn with_configured_families(self, families: Vec<String>) -> Self {
         FontFallbacks(self.0, Arc::new(families), self.2)
     }
 
-    /// The families that the app adds itself.
-    pub fn app_families(&self) -> &[String] {
+    /// The families that the user configured.
+    pub fn configured_families(&self) -> &[String] {
         self.1.as_slice()
     }
 

@@ -78,8 +78,8 @@ fn a_style_with_its_own_families_falls_back_to_the_regular_ones_after_the_defaul
 }
 
 #[test]
-fn the_families_of_the_app_do_not_change_the_saved_form_of_a_fallback_list() {
-    let fallbacks = FontFallbacks::from_fonts(vec!["Hack".into()]).with_app_families(vec![SYMBOLS_FAMILY.into()]);
+fn the_configured_families_do_not_change_the_saved_form_of_a_fallback_list() {
+    let fallbacks = FontFallbacks::from_fonts(vec!["Hack".into()]).with_configured_families(vec!["Hack".into()]);
     let saved = serde_json::json!(["Hack"]);
     assert_eq!(serde_json::to_value(&fallbacks).unwrap(), saved);
     let read: FontFallbacks = serde_json::from_value(saved).unwrap();

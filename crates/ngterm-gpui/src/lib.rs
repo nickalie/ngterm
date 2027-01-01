@@ -52,6 +52,8 @@ pub mod selectable;
 pub mod session_host;
 pub mod session_switcher;
 pub mod settings;
+#[cfg(test)]
+mod shaped_fonts;
 pub mod sidebar;
 pub mod sidebar_search;
 pub mod signals;

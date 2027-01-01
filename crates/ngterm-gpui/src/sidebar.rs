@@ -23,7 +23,7 @@ mod rows;
 mod view;
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

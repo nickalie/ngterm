@@ -1,7 +1,8 @@
-The families of a `FontFallbacks` that the app adds itself, and that the user did not configure
-(GPUI patch for the emoji presentation, 0003 of gpui-pre-wgpu). Ghostty adds its own fonts with `fallback = true`
-(`src/font/SharedGridSet.zig`), and a default presentation accepts a text form only from the other ones. The list of
-families alone does not tell them apart, because an installed JetBrains Mono has the name of the default one.
+The families of a `FontFallbacks` that the user configured (GPUI patch for the emoji presentation, 0003 of
+gpui-pre-wgpu). Ghostty adds its own fonts with `fallback = true` (`src/font/SharedGridSet.zig`), and a default
+presentation accepts a text form only from the other ones. The list of families alone does not tell them apart, because an
+installed JetBrains Mono has the name of the default one. A font that names no such family, as each font of the interface,
+is one that GPUI or the app selected.
 The saved form and the JSON schema of the type stay the plain list of fallback fonts.
 scripts/vendor-gpui.sh applies this after 0009.
 
@@ -18,7 +19,7 @@ diff -ruN a/src/text_system/font_fallbacks.rs b/src/text_system/font_fallbacks.r
  
  impl FontFallbacks {
      /// Get the fallback fonts family names
-@@ -16,6 +17,16 @@
+@@ -16,6 +17,17 @@
  
      /// Create a font fallback from a list of strings
      pub fn from_fonts(fonts: Vec<String>) -> Self {
@@ -26,13 +27,14 @@ diff -ruN a/src/text_system/font_fallbacks.rs b/src/text_system/font_fallbacks.r
 +        FontFallbacks(Arc::new(fonts), Arc::default())
 +    }
 +
-+    /// Name the families that the app adds itself and the user did not configure. The primary family can be one.
-+    pub fn with_app_families(self, families: Vec<String>) -> Self {
++    /// Name the families that the user configured. The primary family can be one. A font that names none comes from the
++    /// app, such as the one of the interface.
++    pub fn with_configured_families(self, families: Vec<String>) -> Self {
 +        FontFallbacks(self.0, Arc::new(families))
 +    }
 +
-+    /// The families that the app adds itself.
-+    pub fn app_families(&self) -> &[String] {
++    /// The families that the user configured.
++    pub fn configured_families(&self) -> &[String] {
 +        self.1.as_slice()
      }
  }
