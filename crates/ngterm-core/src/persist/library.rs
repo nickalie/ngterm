@@ -16,7 +16,7 @@
 //! failed index write is retried once a snapshot write shows the disk takes writes again. A failed index write marks
 //! the library ([`LibraryPersistence::index_unsaved`]) and a failed snapshot save its window
 //! ([`LibraryPersistence::snapshot_unsaved`]) until a write of the same file lands. In the running app a save counts as
-//! landed once [`writer`] has it; the next commit marks the ones that failed after that.
+//! landed once [`writer`] has it; [`LibraryPersistence::mark_late_failures`] marks the ones that failed after that.
 //!
 //! When the save of a local window fails and its file does not list all its panes, the empty file `<ID>.unsaved` in the
 //! state directory records that, because only the disk can tell the next launch. The next save that lands removes it.
@@ -500,7 +500,6 @@ impl LibraryPersistence {
     /// Drains the library's effects: writes the immediate saves, a changed index and the Open Recent changes (reloading
     /// the library's list from `recent-closed.json` after them), and returns the events and the debounced saves to arm.
     pub fn commit(&mut self, library: &mut WindowLibrary) -> Commit {
-        self.mark_late_failures(library);
         let effects = library.drain_effects();
         for window in &effects.cancelled_saves {
             self.pending.remove(window);
@@ -659,18 +658,19 @@ impl LibraryPersistence {
         Some(true)
     }
 
-    /// Marks the files whose save failed after [`writer`] had taken it.
-    fn mark_late_failures(&mut self, library: &WindowLibrary) {
-        if !writer::has_failures() {
-            return;
-        }
-        self.index_unsaved |= writer::take_failure(&self.index_path()).is_some();
+    /// Marks the windows and the index of `failures`, whose saves failed after [`writer`] had taken them. Whether there
+    /// was one.
+    pub(crate) fn mark_late_failures(&mut self, library: &WindowLibrary, failures: &writer::Failures) -> bool {
+        let index_failed = failures.contains_key(&self.index_path());
+        self.index_unsaved |= index_failed;
+        let mut marked = index_failed;
         for id in library.windows().iter().map(|info| info.id) {
-            let view_failed = writer::take_failure(&self.remote_view_path(id)).is_some();
-            let tree_failed = writer::take_failure(&self.window_path(id)).is_some();
+            let view_failed = failures.contains_key(&self.remote_view_path(id));
+            let tree_failed = failures.contains_key(&self.window_path(id));
             if !view_failed && !tree_failed {
                 continue;
             }
+            marked = true;
             let store = library.store(id);
             if store.is_some() {
                 self.snapshot_unsaved.insert(id);
@@ -681,29 +681,21 @@ impl LibraryPersistence {
                 self.mark_unsaved(id);
             }
         }
+        marked
     }
 
-    /// Waits for the disk to take every open window and the index; whether all of them are on it.
-    pub(crate) fn wait_for_windows(&mut self, library: &WindowLibrary) -> bool {
-        let mut landed = writer::wait(&self.index_path());
-        for id in library.open_ids() {
-            landed &= self.wait_for_window(library, id);
-        }
-        self.mark_late_failures(library);
-        landed
+    /// The files of a full write: every open window and the index.
+    pub(crate) fn full_write_paths(&self, library: &WindowLibrary) -> Vec<PathBuf> {
+        let windows = library.open_ids().into_iter();
+        windows
+            .flat_map(|id| [self.window_path(id), self.remote_view_path(id)])
+            .chain([self.index_path()])
+            .collect()
     }
 
     /// Waits for the disk to take window `id`; whether it is on it.
-    pub(crate) fn wait_for_window(&mut self, library: &WindowLibrary, id: Uuid) -> bool {
-        let landed = writer::wait(&self.window_path(id)) && writer::wait(&self.remote_view_path(id));
-        self.mark_late_failures(library);
-        landed
-    }
-
-    /// The quit's last step: a short wait for the disk ([`writer::finish`]). Whether every window and the index landed.
-    pub(crate) fn finish(&mut self, library: &WindowLibrary) -> bool {
-        writer::finish(writer::QUIT_LIMIT);
-        self.wait_for_windows(library)
+    pub(crate) fn wait_for_window(&self, id: Uuid) -> bool {
+        writer::wait(&self.window_path(id)) && writer::wait(&self.remote_view_path(id))
     }
 
     /// Writes `windows.json`: the window list with open flags, and the frontmost window. Whether it landed.

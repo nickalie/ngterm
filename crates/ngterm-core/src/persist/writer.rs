@@ -3,8 +3,10 @@
 //! no flush can leave a file of zeros.
 //!
 //! - [`save`] writes the temporary file itself, so a full disk or a directory that takes no file fails the save at once.
-//!   What fails later, the sync or the rename, waits in [`take_failure`] and is logged.
-//! - A newer save of a file replaces the one that still waits.
+//!   What fails later, the sync or the rename, is logged and waits in [`take_failures`].
+//! - A newer save of a file replaces the one that still waits, and ends its failure.
+//! - A step that follows other files ([`save_after`], [`remove_once_saved`]) stays behind their newest saves, and is not
+//!   done when one of them fails.
 //! - [`read`], [`try_exists`] and [`remove`] see a waiting save as done.
 //! - [`wait`] is for a caller that must know that its file is on the disk.
 //! - [`finish`] is the quit's: it waits a short time, then renames what is left with no sync.
@@ -30,6 +32,8 @@ const LEFTOVER_AGE: Duration = Duration::from_mins(1);
 /// Brings a written file to the disk; a slow or broken one in tests.
 type SyncFile = Box<dyn Fn(&File) -> io::Result<()> + Send + Sync>;
 
+pub(crate) type Failures = BTreeMap<PathBuf, io::Error>;
+
 static WRITER: OnceLock<StateWriter> = OnceLock::new();
 
 /// Starts this process's writer, which first deletes the temporary files that a killed app left in `directory`. Call
@@ -49,8 +53,13 @@ pub(crate) fn start_with(directory: &Path, sync: SyncFile) {
 /// The temporary file could not be written, or `path` is a directory. Without a running writer also a failed sync or
 /// rename.
 pub fn save(path: &Path, bytes: Vec<u8>) -> io::Result<()> {
+    save_after(path, bytes, Vec::new())
+}
+
+/// [`save`], once the last saves of `after` are on the disk; it fails with one of them.
+pub(crate) fn save_after(path: &Path, bytes: Vec<u8>, after: Vec<PathBuf>) -> io::Result<()> {
     match WRITER.get() {
-        Some(writer) => writer.save(path, bytes),
+        Some(writer) => writer.save(path, bytes, after),
         None => write_atomic(path, &bytes),
     }
 }
@@ -87,7 +96,7 @@ pub fn try_exists(path: &Path) -> io::Result<bool> {
 /// As [`fs::remove_file`] when nothing waits; a later failure is only logged.
 pub fn remove(path: &Path) -> io::Result<()> {
     match WRITER.get() {
-        Some(writer) => writer.remove(path, None),
+        Some(writer) => writer.remove(path, Vec::new()),
         None => fs::remove_file(path),
     }
 }
@@ -95,7 +104,7 @@ pub fn remove(path: &Path) -> io::Result<()> {
 /// [`remove`], once the last save of `saved` is on the disk; `path` stays when that save fails.
 pub(crate) fn remove_once_saved(path: &Path, saved: &Path) -> io::Result<()> {
     match WRITER.get() {
-        Some(writer) => writer.remove(path, Some(saved)),
+        Some(writer) => writer.remove(path, vec![saved.to_owned()]),
         None => fs::remove_file(path),
     }
 }
@@ -113,13 +122,18 @@ pub(crate) fn wait(path: &Path) -> bool {
     WRITER.get().is_none_or(|writer| writer.wait(path))
 }
 
-/// Why the last save of `path` did not land after it was accepted; given once.
+/// Why the last save of `path` did not land after it was accepted; given once, here or by [`take_failures`].
 pub(crate) fn take_failure(path: &Path) -> Option<io::Error> {
     WRITER.get()?.lock().failures.remove(path)
 }
 
-pub(crate) fn has_failures() -> bool {
-    WRITER.get().is_some_and(|writer| !writer.lock().failures.is_empty())
+/// Every file whose last save did not land after it was accepted, all at once: a file and the ones that followed it are
+/// given together.
+pub(crate) fn take_failures() -> Failures {
+    WRITER
+        .get()
+        .map(|writer| std::mem::take(&mut writer.lock().failures))
+        .unwrap_or_default()
 }
 
 /// Ends the writer at the quit: waits up to `limit` for the disk, then puts what is left in place with no sync.
@@ -141,20 +155,33 @@ struct Save {
     temporary: PathBuf,
 }
 
-enum Step {
+enum Action {
     Save(Save, File),
-    Remove {
-        path: PathBuf,
-        /// The file whose failed save keeps this one.
-        saved: Option<PathBuf>,
-    },
+    Remove(PathBuf),
+}
+
+struct Step {
+    action: Action,
+    /// The files whose newest saves come first; a failed one drops this step.
+    after: Vec<PathBuf>,
 }
 
 impl Step {
     fn path(&self) -> &Path {
-        match self {
-            Self::Save(save, _) => &save.path,
-            Self::Remove { path, .. } => path,
+        match &self.action {
+            Action::Save(save, _) => &save.path,
+            Action::Remove(path) => path,
+        }
+    }
+
+    fn follows(&self, path: &Path) -> bool {
+        self.after.iter().any(|before| before == path)
+    }
+
+    fn discard(self) {
+        if let Action::Save(save, file) = self.action {
+            drop(file);
+            let _ = fs::remove_file(save.temporary);
         }
     }
 }
@@ -164,7 +191,8 @@ struct Queue {
     waiting: VecDeque<Step>,
     /// The save whose sync runs; taken by a [`StateWriter::finish`] that no longer waits for it.
     syncing: Option<Save>,
-    failures: BTreeMap<PathBuf, io::Error>,
+    /// Of files that no step waits for.
+    failures: Failures,
     closed: bool,
 }
 
@@ -175,9 +203,9 @@ impl Queue {
 
     fn pending(&self, path: &Path) -> Option<Pending> {
         let waiting = self.waiting.iter().find(|step| step.path() == path);
-        match waiting {
-            Some(Step::Save(save, _)) => Some(Pending::Written(Arc::clone(&save.bytes))),
-            Some(Step::Remove { .. }) => Some(Pending::Removed),
+        match waiting.map(|step| &step.action) {
+            Some(Action::Save(save, _)) => Some(Pending::Written(Arc::clone(&save.bytes))),
+            Some(Action::Remove(_)) => Some(Pending::Removed),
             None => self
                 .syncing
                 .as_ref()
@@ -186,34 +214,71 @@ impl Queue {
         }
     }
 
-    /// Takes the step of `path` that waits; there is at most one.
-    fn take(&mut self, path: &Path) -> Option<Step> {
-        let index = self.waiting.iter().position(|step| step.path() == path)?;
-        self.waiting.remove(index)
+    fn waits(&self, path: &Path) -> bool {
+        self.waiting.iter().any(|step| step.path() == path)
     }
 
-    fn lost(&self, saved: Option<&Path>) -> bool {
-        saved.is_some_and(|saved| self.failures.contains_key(saved))
+    fn lost(&self, after: &[PathBuf]) -> bool {
+        after.iter().any(|path| self.failures.contains_key(path))
     }
 
-    fn remove(&self, path: &Path, saved: Option<&Path>) {
-        if !self.lost(saved)
-            && let Err(error) = fs::remove_file(path)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(%error, path = %path.display(), "a state file was not deleted");
+    /// Adds `step` at the end and returns the one of the same file that it replaces; there is at most one.
+    ///
+    /// At the end, not in the old place: the files reach the disk in the order of their newest saves.
+    fn push(&mut self, mut step: Step) -> Option<Step> {
+        let path = step.path().to_owned();
+        let index = self.waiting.iter().position(|waiting| waiting.path() == path);
+        let replaced = index.and_then(|index| self.waiting.remove(index));
+        if let Some(replaced) = &replaced {
+            step.after.extend_from_slice(&replaced.after);
         }
+        self.failures.remove(&path);
+        let following = self.take_following(&path);
+        self.waiting.push_back(step);
+        self.waiting.extend(following);
+        replaced
+    }
+
+    fn take_following(&mut self, path: &Path) -> VecDeque<Step> {
+        let (following, others) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|step| step.follows(path));
+        self.waiting = others;
+        following
     }
 
     fn land(&mut self, save: Save, synced: io::Result<()>) {
-        let landed = synced.and_then(|()| fs::rename(&save.temporary, &save.path));
-        if let Err(error) = landed {
-            tracing::warn!(%error, path = %save.path.display(), "a state file was not saved");
+        if let Err(error) = synced.and_then(|()| fs::rename(&save.temporary, &save.path)) {
             let _ = fs::remove_file(&save.temporary);
-            self.failures.insert(save.path, error);
-        } else {
-            self.failures.remove(&save.path);
+            self.fail(save.path, error);
         }
+    }
+
+    /// Records the failed save of `path`, and drops the steps that follow it, unless a newer step of `path` waits.
+    fn fail(&mut self, path: PathBuf, error: io::Error) {
+        tracing::warn!(%error, path = %path.display(), "a state file was not saved");
+        if self.waits(&path) {
+            return;
+        }
+        for step in self.take_following(&path) {
+            if matches!(step.action, Action::Save(..)) {
+                self.failures.insert(step.path().to_owned(), not_first());
+            }
+            step.discard();
+        }
+        self.failures.insert(path, error);
+    }
+}
+
+fn not_first() -> io::Error {
+    io::Error::other("a file that must be saved first was not saved")
+}
+
+fn delete(path: &Path) {
+    if let Err(error) = fs::remove_file(path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, path = %path.display(), "a state file was not deleted");
     }
 }
 
@@ -235,8 +300,8 @@ impl Shared {
     fn run(&self, sync: &SyncFile) {
         let mut queue = self.lock();
         loop {
-            match queue.waiting.pop_front() {
-                Some(Step::Save(save, file)) => {
+            match queue.waiting.pop_front().map(|step| step.action) {
+                Some(Action::Save(save, file)) => {
                     let temporary = save.temporary.clone();
                     queue.syncing = Some(save);
                     drop(queue);
@@ -252,7 +317,7 @@ impl Shared {
                         }
                     }
                 }
-                Some(Step::Remove { path, saved }) => queue.remove(&path, saved.as_deref()),
+                Some(Action::Remove(path)) => delete(&path),
                 None if queue.closed => return,
                 None => {
                     queue = self.changed(queue);
@@ -292,7 +357,7 @@ impl StateWriter {
         self.shared.lock()
     }
 
-    fn save(&self, path: &Path, bytes: Vec<u8>) -> io::Result<()> {
+    fn save(&self, path: &Path, bytes: Vec<u8>, after: Vec<PathBuf>) -> io::Result<()> {
         if self.lock().closed {
             return write_atomic(path, &bytes);
         }
@@ -305,35 +370,41 @@ impl StateWriter {
             bytes: bytes.into(),
             temporary,
         };
-        let mut queue = self.lock();
-        let replaced = queue.take(path);
-        // at the end, not in the old place: the files reach the disk in the order of their newest saves
-        queue.waiting.push_back(Step::Save(save, file));
-        drop(queue);
-        self.shared.changed.notify_all();
-        discard(replaced);
+        let step = Step {
+            action: Action::Save(save, file),
+            after,
+        };
+        let queue = self.lock();
+        if queue.lost(&step.after) {
+            drop(queue);
+            step.discard();
+            return Err(not_first());
+        }
+        self.push(queue, step);
         Ok(())
     }
 
-    fn remove(&self, path: &Path, saved: Option<&Path>) -> io::Result<()> {
+    fn remove(&self, path: &Path, after: Vec<PathBuf>) -> io::Result<()> {
         let mut queue = self.lock();
-        queue.failures.remove(path);
-        if queue.idle() {
-            return if queue.lost(saved) {
-                Ok(())
-            } else {
-                fs::remove_file(path)
-            };
+        if queue.lost(&after) {
+            return Ok(());
         }
-        let replaced = queue.take(path);
-        queue.waiting.push_back(Step::Remove {
-            path: path.to_owned(),
-            saved: saved.map(Path::to_owned),
-        });
+        if queue.idle() {
+            queue.failures.remove(path);
+            return fs::remove_file(path);
+        }
+        let action = Action::Remove(path.to_owned());
+        self.push(queue, Step { action, after });
+        Ok(())
+    }
+
+    fn push(&self, mut queue: MutexGuard<'_, Queue>, step: Step) {
+        let replaced = queue.push(step);
         drop(queue);
         self.shared.changed.notify_all();
-        discard(replaced);
-        Ok(())
+        if let Some(replaced) = replaced {
+            replaced.discard();
+        }
     }
 
     fn keep(&self, path: &Path) {
@@ -341,7 +412,7 @@ impl StateWriter {
         if let Some(index) = queue
             .waiting
             .iter()
-            .position(|step| matches!(step, Step::Remove { path: removed, .. } if removed == path))
+            .position(|step| matches!(&step.action, Action::Remove(removed) if removed == path))
         {
             queue.waiting.remove(index);
             self.shared.changed.notify_all();
@@ -376,41 +447,27 @@ impl StateWriter {
         }
         queue.closed = true;
         let syncing = queue.syncing.take();
-        let waiting = std::mem::take(&mut queue.waiting);
-        self.shared.changed.notify_all();
-        if syncing.is_none() && waiting.is_empty() {
-            return;
+        let files = queue.waiting.len() + usize::from(syncing.is_some());
+        if files > 0 {
+            tracing::warn!(files, "the disk is slow: the last state files are written with no sync");
         }
-        tracing::warn!(
-            files = waiting.len() + usize::from(syncing.is_some()),
-            "the disk is slow: the last state files are written with no sync"
-        );
         if let Some(save) = syncing {
             // a copy: Windows holds a rename of the file whose flush still runs until the flush ends
             match write_temporary(&save.path, &save.bytes) {
                 Ok((_, temporary)) => queue.land(Save { temporary, ..save }, Ok(())),
-                Err(error) => {
-                    tracing::warn!(%error, path = %save.path.display(), "a state file was not saved");
-                    queue.failures.insert(save.path, error);
-                }
+                Err(error) => queue.fail(save.path, error),
             }
         }
-        for step in waiting {
-            match step {
-                Step::Save(save, file) => {
+        while let Some(step) = queue.waiting.pop_front() {
+            match step.action {
+                Action::Save(save, file) => {
                     drop(file);
                     queue.land(save, Ok(()));
                 }
-                Step::Remove { path, saved } => queue.remove(&path, saved.as_deref()),
+                Action::Remove(path) => delete(&path),
             }
         }
-    }
-}
-
-fn discard(step: Option<Step>) {
-    if let Some(Step::Save(save, file)) = step {
-        drop(file);
-        let _ = fs::remove_file(save.temporary);
+        self.shared.changed.notify_all();
     }
 }
 

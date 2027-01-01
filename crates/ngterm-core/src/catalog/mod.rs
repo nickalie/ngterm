@@ -275,16 +275,16 @@ impl Served {
         self.hub.subscriber_count() > 0 || self.activity_watched()
     }
 
-    /// Writes the table, without a wait for the disk ([`Self::landed`]); whether the save was taken. A failed write keeps
-    /// the table in memory and marks it unsaved.
-    pub(crate) fn save(&mut self) -> bool {
+    /// Writes the table once the files `after` are on the disk, without a wait for it ([`Self::landed`]); whether the save
+    /// was taken. A failed write keeps the table in memory and marks it unsaved.
+    pub(crate) fn save(&mut self, after: Vec<PathBuf>) -> bool {
         let Some(path) = &self.table_path else {
             self.unsaved = false;
             return true;
         };
         let written = serde_json::to_vec(&self.table)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| crate::persist::writer::save(path, bytes));
+            .and_then(|bytes| crate::persist::writer::save_after(path, bytes, after));
         if let Err(error) = &written {
             tracing::error!(%error, path = %path.display(), "the catalog's operation table was not saved");
         }
@@ -293,15 +293,14 @@ impl Served {
     }
 
     /// Waits for the disk to take the last [`Self::save`]; whether it did.
-    pub(crate) fn landed(&mut self) -> bool {
-        let Some(path) = &self.table_path else {
-            return !self.unsaved;
-        };
-        if !crate::persist::writer::wait(path) {
-            crate::persist::writer::take_failure(path);
-            self.unsaved = true;
-        }
-        !self.unsaved
+    pub(crate) fn landed(&self) -> bool {
+        !self.unsaved && self.table_path.as_deref().is_none_or(crate::persist::writer::wait)
+    }
+
+    /// Marks the table when `failures` has it; an unsaved table waits for its windows when one of `windows` failed.
+    pub(crate) fn mark_late_failures(&mut self, failures: &crate::persist::writer::Failures, windows: bool) {
+        self.unsaved |= self.table_path.as_ref().is_some_and(|path| failures.contains_key(path));
+        self.windows_unsaved |= windows && self.unsaved;
     }
 }
 

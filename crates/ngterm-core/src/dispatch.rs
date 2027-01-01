@@ -534,11 +534,15 @@ impl Core {
     /// Writes open window `id`'s snapshot now and waits for the disk (upstream's `saveChecked`); whether it landed. True
     /// when the model is kept in memory only, with nothing to write.
     pub(crate) fn save_window_checked(&mut self, id: Uuid) -> bool {
-        self.save_window(id)
+        let landed = self.save_window(id)
             && self
                 .persistence
-                .as_mut()
-                .is_none_or(|persistence| persistence.wait_for_window(&self.library, id))
+                .as_ref()
+                .is_none_or(|persistence| persistence.wait_for_window(id));
+        if !landed {
+            self.mark_late_failures();
+        }
+        landed
     }
 
     /// Writes open window `id`'s snapshot now, without a wait for the disk. Whether the save was taken.
@@ -849,10 +853,8 @@ impl Core {
         let _ = self.commit();
         let windows = self.save_windows();
         let operations = self.save_waiting_operations();
-        let landed = self
-            .persistence
-            .as_mut()
-            .is_none_or(|persistence| persistence.finish(&self.library));
+        crate::persist::writer::finish(crate::persist::writer::QUIT_LIMIT);
+        let landed = !self.mark_late_failures();
         self.finish_pane_ends();
         windows && operations && landed
     }
