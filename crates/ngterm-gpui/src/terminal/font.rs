@@ -113,7 +113,8 @@ impl Fonts {
     ) -> Self {
         let features = features(&config.feature);
         let styled = |families: &[String], weight: FontWeight, style: FontStyle| {
-            let (families, regular) = if families.iter().any(|family| installed(family)) {
+            let has_own = families != config.family && families.iter().any(|family| installed(family));
+            let (families, regular) = if has_own {
                 (families, config.family.as_slice())
             } else {
                 // an unset or missing style family is the regular family in that style, as in Ghostty
