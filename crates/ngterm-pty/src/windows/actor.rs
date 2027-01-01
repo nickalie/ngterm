@@ -884,6 +884,7 @@ fn next_chunk(shared: &Shared, wake_at: Option<Instant>) -> Option<Chunk> {
             return Some(Chunk {
                 bytes: KEY_UP.to_vec(),
                 characters: false,
+                reply: false,
             });
         }
         outbox = shared.wait_outbox(outbox, wait.min(IDLE_WAIT));
