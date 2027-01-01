@@ -3,18 +3,37 @@ import NgtermDesign
 import UIKit
 import WebKit
 
-/// What the loads of a page's main frame leave behind: the ground under the document that shows.
+/// What the loads of a page's main frame leave behind: the ground under the document that shows, and the address that
+/// the page asked for and did not get, which **Retry** asks for again.
 @MainActor
 internal final class PageLoads {
+    /// An address that a load asks for.
+    internal struct Address {
+        internal let url: URL
+        /// Whether a step in the page's history leads there.
+        internal let isStep: Bool
+    }
+
+    private static let pdf = "application/pdf"
     // the custom property that the core's theme gives each document
     private static let groundScript = """
         return getComputedStyle(document.documentElement).getPropertyValue('--ngterm-background').trim();
         """
 
+    /// The address that failed while a document of the page shows; `nil` after another load, and when the core must
+    /// load the page itself again.
+    internal private(set) var refused: Address?
     private var ground: PageGround
     private var painted: RGB?
-    // the load on its way
+    // what the core told the web view to load
+    private var opened: URL?
+    // whether that is a PDF file: the core gives each load of one an address that answers once
+    private var isPdf = false
+    // where the last navigation that may go ahead leads; `nil` for a reload
+    private var allowed: Address?
+    // the load on its way, and where it leads
     private var current: WKNavigation?
+    private var asked: Address?
     // the load of the document that shows
     private var document: WKNavigation?
 
@@ -29,15 +48,34 @@ internal final class PageLoads {
         paint(web)
     }
 
+    /// The core has the page load `url`.
+    internal func opens(_ url: URL) {
+        opened = url
+    }
+
+    /// The main frame's navigation `action` may go ahead.
+    internal func allows(_ action: WKNavigationAction) {
+        let isStep = action.navigationType == .backForward
+        // what a form sent is not here to send again
+        let canRepeat = isStep || (action.navigationType != .reload && action.request.httpMethod == "GET")
+        allowed = canRepeat ? action.request.url.map { Address(url: $0, isStep: isStep) } : nil
+    }
+
     /// The load `navigation` began.
     internal func starts(_ navigation: WKNavigation?, in web: WKWebView) {
         current = navigation
+        asked = allowed
+        allowed = nil
+        refused = nil
         ground.stays()
         paint(web)
     }
 
-    /// A document came for the load on its way, and `web` shows it next.
-    internal func comes(in web: WKWebView) {
+    /// The document `response` came for the load on its way, and `web` shows it next.
+    internal func comes(_ response: URLResponse, in web: WKWebView) {
+        if let opened, response.url == opened {
+            isPdf = response.mimeType == Self.pdf
+        }
         ground.comes()
         paint(web)
     }
@@ -51,18 +89,22 @@ internal final class PageLoads {
         paint(web)
     }
 
-    /// The load `navigation` ended before its document showed.
-    internal func fails(_ navigation: WKNavigation?, in web: WKWebView) {
+    /// The load `navigation` ended before its document showed, and `report` says how.
+    internal func fails(_ navigation: WKNavigation?, _ report: PageReport, in web: WKWebView) {
         // the next load took its place already
         guard navigation === current else {
             return
         }
         ground.stays()
         paint(web)
+        if case .failed = report, ground.hasDocument, !isPdf {
+            refused = asked
+        }
     }
 
     /// The page's process ended, and what it showed is gone.
     internal func processEnded(in web: WKWebView) {
+        refused = nil
         document = nil
         ground.ended()
         paint(web)

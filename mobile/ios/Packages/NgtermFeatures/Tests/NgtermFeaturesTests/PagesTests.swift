@@ -80,6 +80,25 @@ internal struct PagesTests {
         #expect(world.core.calls.contains(FakeCall("searchPage", ["page-1"])))
     }
 
+    @Test("Retry asks for the address that the page did not get, and loads the page again when there is none")
+    internal func retries() async throws {
+        defer { world.remove() }
+        try await world.attach()
+        await open(fakePage(load: .failed(reason: "no such file")))
+        let shown = try #require(pages.page(over: SessionWorld.key))
+        let browser = try browser("page-1")
+        let retry = PageCover(shown: shown, pages: pages).retry
+        browser.hasRefused = true
+        retry.perform()
+        await world.test.settled()
+        #expect(browser.retries == 1)
+        #expect(browser.commands.isEmpty)
+        browser.hasRefused = false
+        retry.perform()
+        await world.test.settled()
+        #expect(browser.commands == [.reload])
+    }
+
     @Test("a page closed here is closed on its machine, and its web view ends")
     internal func closed() async throws {
         defer { world.remove() }

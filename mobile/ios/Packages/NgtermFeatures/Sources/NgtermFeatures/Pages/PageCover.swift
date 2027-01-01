@@ -6,8 +6,9 @@ import UIKit
 /// A page over what it covers: its bar, what the user must know of it, and its content.
 ///
 /// Until the page has loaded once, its place shows that it loads, or why it did not with **Retry**; a load that fails
-/// after that leaves what the page showed under a banner. A page that asks for files says that a phone cannot give it
-/// any. An address that the page may not open itself is offered to the browser, and nothing opens unasked.
+/// after that leaves what the page showed under a banner, whose **Retry** asks for what failed. A page that asks for
+/// files says that a phone cannot give it any. An address that the page may not open itself is offered to the browser,
+/// and nothing opens unasked.
 internal struct PageCover: View {
     @Environment(\.openURL)
     private var openURL
@@ -59,6 +60,13 @@ internal struct PageCover: View {
         )
     }
 
+    /// **Retry**, for the banner and for the place of a page that never loaded.
+    internal var retry: RowAction {
+        RowAction(String(localized: "Retry")) {
+            pages.retry(shown)
+        }
+    }
+
     private var isOffering: Binding<Bool> {
         Binding {
             shown.offer != nil
@@ -87,7 +95,7 @@ internal struct PageCover: View {
                 .failed,
                 message: String(localized: "The page couldn't be loaded"),
                 note: Sentence.of(reason),
-                action: RowAction(String(localized: "Retry"), perform: actions.reload)
+                action: retry
             )
             .padding(Spacing.small)
         }
@@ -116,7 +124,7 @@ internal struct PageCover: View {
                         StatePanel.error(
                             String(localized: "\(shown.page.name) couldn't be loaded"),
                             message: Sentence.of(reason),
-                            action: RowAction(String(localized: "Retry"), perform: actions.reload)
+                            action: retry
                         )
                     } else {
                         StatePanel.loading(String(localized: "Loading \(shown.page.name)"))

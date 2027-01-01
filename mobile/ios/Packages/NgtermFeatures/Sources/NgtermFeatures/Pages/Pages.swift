@@ -147,6 +147,13 @@ public final class Pages {
         try? connections.core.reloadPage(pageId: page.id)
     }
 
+    /// Tries the load of `page` that failed again: the address that the page did not get, or else what it shows.
+    public func retry(_ page: OpenPage) {
+        if page.browser?.retry() != true {
+            reload(page)
+        }
+    }
+
     /// Goes a step back in `page`, or `forward`.
     public func navigate(_ page: OpenPage, forward: Bool) {
         try? connections.core.navigatePage(pageId: page.id, forward: forward)
