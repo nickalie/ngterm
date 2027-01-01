@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::Core;
 use crate::app_actions::{ActionEffect, ActionOrigin};
+use crate::clusters;
 use crate::keymap::{BuiltinAction, CustomCommand};
 use crate::model::{AgentIndicator, AgentStatus, AppStore, Session, SplitAxis, WindowLibrary, attention_order};
 use crate::pane_env::uuid_string;
@@ -20,7 +21,8 @@ mod tests;
 const IDENTITY_SEPARATOR: &str = " — ";
 /// Sits between the identity and the context on a compact bar's single row.
 const CONTEXT_SEPARATOR: &str = " · ";
-/// Characters of the workspace name kept before an ellipsis, so an uncapped prefix cannot push the session name off.
+/// Grapheme clusters of the workspace name kept before an ellipsis, so an uncapped prefix cannot push the session name
+/// off.
 pub const WORKSPACE_NAME_LIMIT: usize = 24;
 /// The title with no session selected.
 pub const UNTITLED: &str = "Ngterm";
@@ -127,16 +129,14 @@ pub fn compose(parts: &TitlebarParts, mode: ToolbarMode) -> TitlebarComposition 
     }
 }
 
-/// `None` for a blank name; past [`WORKSPACE_NAME_LIMIT`] characters it is cut with an ellipsis.
+/// `None` for a blank name; past [`WORKSPACE_NAME_LIMIT`] grapheme clusters it is cut with an ellipsis.
 fn capped_workspace_name(name: &str) -> Option<String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return None;
     }
-    if trimmed.chars().count() <= WORKSPACE_NAME_LIMIT {
-        return Some(trimmed.to_owned());
-    }
-    Some(trimmed.chars().take(WORKSPACE_NAME_LIMIT).chain(['…']).collect())
+    let cut = clusters::first(trimmed, WORKSPACE_NAME_LIMIT);
+    Some(cut.map_or_else(|| trimmed.to_owned(), |start| format!("{start}…")))
 }
 
 /// Where the trailing cluster draws a separator: only between two groups that each still show two or more buttons,

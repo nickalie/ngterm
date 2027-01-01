@@ -20,6 +20,8 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::clusters;
+
 /// The largest file an upload takes.
 pub const UPLOAD_CAP: u64 = 32 * 1024 * 1024;
 
@@ -92,7 +94,7 @@ pub fn safe_name(name: &str) -> String {
     capped(&named)
 }
 
-/// `name` cut to [`NAME_CAP`] bytes on a character boundary, its extension (a short one) kept.
+/// `name` cut to [`NAME_CAP`] bytes between two grapheme clusters, its extension (a short one) kept.
 fn capped(name: &str) -> String {
     if name.len() <= NAME_CAP {
         return name.to_owned();
@@ -102,8 +104,8 @@ fn capped(name: &str) -> String {
         .filter(|&dot| dot > 0 && name.len() - dot <= 16)
         .map_or("", |dot| &name[dot..]);
     let stem = &name[..name.len() - extension.len()];
-    let end = stem.floor_char_boundary(NAME_CAP - extension.len());
-    format!("{}{extension}", &stem[..end])
+    let start = clusters::within_bytes(stem, NAME_CAP - extension.len());
+    format!("{start}{extension}")
 }
 
 /// Stores `size` bytes read from `input` as `name` ([`safe_name`]) in a fresh directory under `dir`, named after

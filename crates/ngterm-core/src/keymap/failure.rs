@@ -4,6 +4,7 @@
 //! The runner posts the panel without the control dispatcher's text validation, so every string here is already
 //! stripped of escape sequences and control characters and capped at [`HudSpec::MAX_TEXT_LENGTH`].
 
+use crate::clusters;
 use crate::hud::{HudSpec, text_length};
 use crate::model::naming::sanitized;
 use crate::terminal_text::stripping_escapes;
@@ -37,7 +38,7 @@ pub fn message(name: &str, reason: &str) -> String {
     }
     let room = HudSpec::MAX_TEXT_LENGTH - used;
     let mut name = cleaned(name);
-    while text_length(&name) > room && name.pop().is_some() {}
+    while text_length(&name) > room && clusters::pop(&mut name) {}
     if name.is_empty() {
         reason
     } else {
@@ -58,8 +59,8 @@ fn cleaned(text: &str) -> String {
     super::keybind::trim_blank(&sanitized(&stripping_escapes(text))).to_owned()
 }
 
-/// Truncates to what a HUD accepts, measured in [`text_length`]'s unit, one scalar at a time.
+/// Truncates to what a HUD accepts, measured in [`text_length`]'s unit, one grapheme cluster at a time.
 fn capped(mut text: String) -> String {
-    while text_length(&text) > HudSpec::MAX_TEXT_LENGTH && text.pop().is_some() {}
+    while text_length(&text) > HudSpec::MAX_TEXT_LENGTH && clusters::pop(&mut text) {}
     text
 }

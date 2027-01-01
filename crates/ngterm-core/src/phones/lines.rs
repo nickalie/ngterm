@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::parse_id;
 use super::wire::{ED25519, PhoneKey, typed_blob};
+use crate::clusters;
 use crate::local_time::{civil, offset_at};
 
 const MARKER: &str = "ngterm-phone";
@@ -299,14 +300,15 @@ pub(super) fn is_windows_redeemer(path: &str) -> bool {
 /// Drops control and format characters, white space and quotes: the name ends ngterm's marker comment, which must stay
 /// one unquoted field for the entry to read back as ngterm's, and it shows on a terminal.
 pub(super) fn clean_name(name: &str) -> String {
-    name.chars()
+    let clean: String = name
+        .chars()
         .filter(|c| {
             !c.is_whitespace()
                 && !matches!(c.general_category(), GeneralCategory::Control | GeneralCategory::Format)
                 && !"\"'`‘’“”".contains(*c)
         })
-        .take(NAME_LIMIT)
-        .collect()
+        .collect();
+    clusters::within_chars(&clean, NAME_LIMIT).to_owned()
 }
 
 pub(super) fn local_day(now: i64) -> String {
@@ -455,6 +457,19 @@ mod tests {
     fn a_name_keeps_no_character_that_splits_or_forges_a_line_and_is_cut_to_its_limit() {
         assert_eq!(clean_name("a b\u{7}c\u{201c}d\u{2019}e:f\u{202e}"), "abcde:f");
         assert_eq!(clean_name(&"n".repeat(200)).len(), NAME_LIMIT);
+    }
+
+    #[test]
+    fn a_long_name_ends_in_a_whole_cluster() {
+        for cluster in clusters::tests::CLUSTERS {
+            // the cleaning drops the U+200D of a joined emoji
+            let clean = clean_name(cluster);
+            let name = clean_name(&format!("n{}", cluster.repeat(NAME_LIMIT)));
+            if clean == cluster {
+                clusters::tests::whole(&name[1..], cluster);
+            }
+            assert!(name.chars().count() <= NAME_LIMIT, "{name}");
+        }
     }
 
     #[test]

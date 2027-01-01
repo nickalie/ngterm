@@ -6,6 +6,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::markdown::{self, Run, Style};
 use super::{HudPosition, HudSpec, HudSpinner};
+use crate::clusters;
 use crate::model::is_valid_color_hex;
 
 /// Widest content line before wrapping; the frame padding sits outside it.
@@ -396,23 +397,25 @@ pub fn wrap(text: &str, columns: usize) -> Vec<String> {
     for paragraph in precomposed.split('\n').filter(|paragraph| !paragraph.is_empty()) {
         let mut current = String::new();
         for chunk in paragraph.split(' ').filter(|chunk| !chunk.is_empty()) {
-            let mut word: Vec<char> = chunk.chars().collect();
-            while word.len() > width {
+            let mut word = chunk;
+            while cell_count(word) > width {
                 if !current.is_empty() {
                     lines.push(std::mem::take(&mut current));
                 }
-                lines.push(word.drain(..width).collect());
+                let (row, rest) = word.split_at(row_end(word, width));
+                lines.push(row.to_owned());
+                word = rest;
             }
             if word.is_empty() {
                 continue;
             }
             if current.is_empty() {
-                current = word.into_iter().collect();
-            } else if cell_count(&current) + 1 + word.len() <= width {
+                word.clone_into(&mut current);
+            } else if cell_count(&current) + 1 + cell_count(word) <= width {
                 current.push(' ');
-                current.extend(word);
+                current.push_str(word);
             } else {
-                lines.push(std::mem::replace(&mut current, word.into_iter().collect()));
+                lines.push(std::mem::replace(&mut current, word.to_owned()));
             }
         }
         if !current.is_empty() {
@@ -420,6 +423,15 @@ pub fn wrap(text: &str, columns: usize) -> Vec<String> {
         }
     }
     lines
+}
+
+/// Where a row of `width` cells ends in a longer `word`: between two grapheme clusters, or inside one that is wider
+/// than the row.
+pub(super) fn row_end(word: &str, width: usize) -> usize {
+    match clusters::within_chars(word, width).len() {
+        0 => word.char_indices().nth(width).map_or(word.len(), |(end, _)| end),
+        end => end,
+    }
 }
 
 /// The unit both the core and the painter count in: Unicode scalars (`${#line}` under a UTF-8 locale), not grapheme
