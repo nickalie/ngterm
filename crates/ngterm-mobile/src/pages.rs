@@ -35,5 +35,5 @@ mod text;
 
 pub use self::records::{
     PageCommand, PageCookie, PageEnd, PageError, PageFile, PageHandler, PageLoad, PageNavigation, PageReport,
-    PageScript, PageSessionState, PageSetup, PageTarget, PageTheme, RemotePage,
+    PageScript, PageSessionState, PageSetup, PageTarget, PageText, PageTheme, RemotePage,
 };

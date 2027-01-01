@@ -128,6 +128,43 @@ class PageAccessTest {
     }
 
     @Test
+    fun aPagesTextComesAgainFromTheCoreForEachLoad() {
+        val own = "ngterm-text://p/"
+        val addresses = PageAddresses("ngterm-page", "p", own)
+        val limits = PageLimits(null, "sandbox allow-scripts", null)
+        val access = PageAccess("p", core, addresses, limits, pdf)
+        for (text in listOf("<p>a", "<p>b")) {
+            core.pages.files[own] = PageFile("text/html; charset=utf-8", text.toByteArray())
+            val answer = access.answer(FakeRequest("$own#part", main = true))
+            assertEquals(text, answer.text())
+            assertEquals("sandbox allow-scripts", answer?.responseHeaders?.get("Content-Security-Policy"))
+        }
+        assertEquals(List(2) { own }, reads())
+        core.pages.files["$own?a=b"] = PageFile("text/html", "<p>c".toByteArray())
+        assertEquals("<p>c", access.answer(FakeRequest("$own?a=b", main = true, method = "POST")).text())
+        // the text is no part of a page, and the file can be gone
+        val document = mapOf("Accept" to "text/html")
+        assertEquals(NO_CONTENT, access.answer(FakeRequest(own, headers = document))?.statusCode)
+        core.pages.files.clear()
+        assertEquals(NO_CONTENT, access.answer(FakeRequest(own, main = true))?.statusCode)
+        assertEquals(NO_SUCH_FILE, access.refusal(own))
+    }
+
+    @Test
+    fun aTextAddressThatTheCoreRefusesIsNotRead() {
+        val other = "ngterm-text://other/"
+        core.pages.navigations[other] = PageNavigation.Refuse
+        core.pages.files[other] = PageFile("text/html", "<p>other".toByteArray())
+        val addresses = PageAddresses("ngterm-page", "p", "ngterm-text://p/")
+        val access = PageAccess("p", core, addresses, PageLimits(null, null, null), pdf)
+        assertEquals(PageNavigation.Refuse, access.decide(other, PageTarget.MAIN_FRAME, clicked = true))
+        assertEquals(NO_CONTENT, access.answer(FakeRequest(other, main = true, method = "POST"))?.statusCode)
+        assertEquals(emptyList<Any?>(), reads())
+        // a page with no text of its own has no such address
+        assertNull(access().answer(FakeRequest("ngterm-text://p/", main = true)))
+    }
+
+    @Test
     fun aPdfFileIsADocumentOfPictures() {
         core.pages.files["ngterm-page://p/a.pdf"] = PageFile("application/pdf", byteArrayOf(1))
         core.pages.files["ngterm-page://p/b.pdf"] = PageFile("application/pdf", byteArrayOf())

@@ -7,6 +7,7 @@ use ngterm_core::html::image_page;
 use ngterm_core::html::log_follower::{LogRead, ReadResult, Reader};
 use ngterm_core::html::renderer::{self, Built, FileStage, StagedFile};
 use ngterm_core::html::text_action::TextStep;
+use ngterm_core::html::text_address::{blank_uri, shows_html_text, text_uri};
 use ngterm_core::html::text_bridge::{self, Place as TextPlace};
 use ngterm_core::html::viewer::{self, LoadEvent, LoadOutcome, LoadTracker, ThemeChange};
 use ngterm_core::html::{
@@ -87,6 +88,8 @@ pub(crate) enum Resource {
     File(String),
     /// A Markdown file that a link of the page leads to, from its machine and rendered here.
     Linked(String),
+    /// The text of the page's HTML file, from its machine as it is now.
+    Text(HtmlSource),
 }
 
 /// Where a page's request goes.
@@ -316,6 +319,7 @@ impl Page {
         let address = match (&self.overlay.source, linked) {
             (HtmlSource::Url(url), _) => Some(url.clone()),
             (_, Some(linked)) => linked,
+            (source, None) if shows_html_text(source) => Url::parse(&text_uri(self.overlay.id)).ok(),
             (
                 HtmlSource::Replica {
                     path,
@@ -513,7 +517,7 @@ impl Page {
                 can_go_back,
                 can_go_forward,
             } => {
-                self.web = address.and_then(|address| Url::parse(&address).ok());
+                self.web = address.and_then(|address| Url::parse(&self.judged(address)).ok());
                 self.shown = viewer::shown_after_page_change(&self.overlay, self.shown.as_ref(), self.web.as_ref());
                 self.title = title;
                 self.history = (can_go_back, can_go_forward);
@@ -539,10 +543,16 @@ impl Page {
 
     /// What the web view does with a navigation to `address`, which the user clicked for when `clicked`.
     pub(crate) fn navigation(&mut self, address: &str, target: PageTarget, clicked: bool) -> PageNavigation {
-        let Ok(url) = Url::parse(address) else {
+        let main = target == PageTarget::MainFrame;
+        // the text is the page itself, and no frame of it
+        let address = if main {
+            self.judged(address.to_owned())
+        } else {
+            address.to_owned()
+        };
+        let Ok(url) = Url::parse(&address) else {
             return PageNavigation::Refuse;
         };
-        let main = target == PageTarget::MainFrame;
         let action = HtmlNavigationAction {
             url,
             target: match target {
@@ -557,11 +567,16 @@ impl Page {
             HtmlNavigationDecision::OpenExternal => self.offer(&action.url).unwrap_or(PageNavigation::Refuse),
             HtmlNavigationDecision::Cancel => {
                 if main && !clicked {
-                    self.tracker.refused(address);
+                    self.tracker.refused(&address);
                 }
                 PageNavigation::Refuse
             }
         }
+    }
+
+    /// `address`, one of the web view's, as the rules judge it.
+    fn judged(&self, address: String) -> String {
+        blank_uri(&address, &self.overlay).unwrap_or(address)
     }
 
     /// The offer to open `url` in the phone's browser: none from a page out of sight, and none for a loopback address,
@@ -573,7 +588,7 @@ impl Page {
         })
     }
 
-    /// Where the read of `address`, one of the page's own scheme, goes.
+    /// Where the read of `address`, one of the page's own schemes, goes.
     ///
     /// # Errors
     ///
@@ -584,6 +599,9 @@ impl Page {
                 mime_type: file.mime_type,
                 bytes: file.bytes,
             }));
+        }
+        if blank_uri(address, &self.overlay).is_some() {
+            return Ok(Resource::Text(self.overlay.source.clone()));
         }
         let refused = || viewer::NOT_THIS_PAGE.to_owned();
         if let Some(grant) = &self.overlay.markdown_links {

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use ngterm_core::bounded_file::{FileStamp, TailRead};
 use ngterm_core::html::log_follower::LogRead;
+use ngterm_core::html::text_address::html_text;
 use ngterm_core::html::{HtmlNavigation, HtmlReloadTarget, document_page, documents, names_loopback, renderer};
 use ngterm_core::pane_env::uuid_string;
 use ngterm_core::remote::catalog::CLAIM_PAUSE;
@@ -677,14 +678,26 @@ fn resource<T: Transport>(
             let state = Rc::clone(state);
             tokio::task::spawn_local(async move {
                 let html = off_actor(&state, id, move |read| renderer::build_replica_link(&path, read)).await;
-                let file = html.map(|html| PageFile {
-                    mime_type: HTML.to_owned(),
-                    bytes: html.into_bytes(),
-                });
-                let _ = reply.send(file.map_err(PageError::from));
+                let _ = reply.send(html_file(html));
+            });
+        }
+        Ok(Resource::Text(source)) => {
+            let state = Rc::clone(state);
+            let document_page = document_page(state.presentations.borrow().device());
+            tokio::task::spawn_local(async move {
+                let html = off_actor(&state, id, move |read| html_text(&source, document_page, read)).await;
+                let _ = reply.send(html_file(html));
             });
         }
     }
+}
+
+fn html_file(html: Result<String, String>) -> Result<PageFile, PageError> {
+    html.map(|html| PageFile {
+        mime_type: HTML.to_owned(),
+        bytes: html.into_bytes(),
+    })
+    .map_err(PageError::from)
 }
 
 fn request<T: Transport>(

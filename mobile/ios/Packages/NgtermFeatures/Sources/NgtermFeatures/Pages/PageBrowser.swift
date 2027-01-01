@@ -78,7 +78,10 @@ internal final class PageBrowser: PageBrowsing {
         made.mediaTypesRequiringUserActionForPlayback = .all
         made.allowsInlineMediaPlayback = true
         made.dataDetectorTypes = []
-        made.setURLSchemeHandler(PageFiles(page: page, core: core), forURLScheme: setup.scheme)
+        made.setURLSchemeHandler(PageFiles(page: page, core: core, policy: nil), forURLScheme: setup.scheme)
+        if let text = setup.text, let scheme = URL(string: text.address)?.scheme {
+            made.setURLSchemeHandler(PageFiles(page: page, core: core, policy: text.policy), forURLScheme: scheme)
+        }
         let controller = made.userContentController
         for handler in setup.handlers {
             let world = WKContentWorld.world(name: handler.world)

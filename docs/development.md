@@ -2440,6 +2440,12 @@ does not call `show_pages` refuses each page, as before.
   of the page and ends with it. The docs of `src/pages/forward.rs` say what keeps another page and another app out of
   it, and which pages it refuses. When the phone's key does not permit the forward, the core runs `ngtermctl phone
   upgrade --key` on the origin and tries one time more. A page session on the loopback is refused, as on a desktop.
+- A page of an HTML file's text (a clicked HTML file) can load itself again by a refresh, a link or a form. As on a
+  desktop, it then shows its file as the file is now. `PageSetup.text` names the one address where the web view loads
+  the text, and each load there is a new read of the core. The policy of each answer there is a CSP `sandbox`, which
+  leaves the page no origin, no store and no cookies. The core refuses the text address of each other page, and a frame
+  at the page's own. Upstream's way, the text at `about:blank`, stays for Markdown, text, log and image pages, whose
+  markup is the app's.
 - The web data of a page goes with the page: iOS keeps it in memory, and Android keeps it on the disk while the page is
   open. The log gets no address, content or request of a page.
 - A phone gives a page no files (`--accept-files`), no camera or microphone, no new window and no download.
@@ -2450,6 +2456,10 @@ them with pages that try to pass them:
 
 - The files of a page have an `https` origin that no name server knows (`PageAddresses`), because the web view gives a
   custom scheme no storage and no scripts.
+- The text of an HTML file keeps the address that the core gives it (`ngterm-text`). Measured in a web view: the app
+  answers each load of such an address (script, link, refresh, form with GET or POST, a step back), and no speculation
+  rule loads it ahead. Without the `sandbox` all pages of that scheme have one origin and a store, with it they have
+  neither (`PageTextDeviceTest`).
 - The app reads the content rules of the core itself (`ContentRules`), and it refuses rules that it does not know. It
   checks each request that the web view shows it. A Content-Security-Policy (`PagePolicy`) stops what the web view
   does not show: redirects, web sockets, workers and beacons. The policy cannot name one host to leave out. Thus a
