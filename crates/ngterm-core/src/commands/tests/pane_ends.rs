@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ngterm_host::KillOutcome;
+use ngterm_host::fakes::FakeSessionHost;
 use ngterm_proto::command::{LiveCmd, RecentCmd, SessionCmd};
 use ngterm_proto::{Args, Command, Response};
 use serde_json::{Value, json};
@@ -337,22 +338,43 @@ const AT_ONCE: Duration = Duration::from_secs(1);
 
 type InTheStall = dyn Fn(&mut Live);
 
-/// A pane of `live` whose daemon had no client left, its close answered while the session server was stopped, then what
-/// the test does in the stall. The server goes on, and the next commit carries the end out.
-fn go_on_after_a_stall(live: &mut Live, in_the_stall: impl FnOnce(&mut Live)) {
+/// Waits until `host` was asked for `count` listings with a limit.
+fn await_listings(host: &FakeSessionHost, count: usize) {
+    let asked = Instant::now();
+    while host.bounded_listings().len() < count {
+        assert!(asked.elapsed() < PATIENCE, "{:?}", host.bounded_listings());
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// While the session server is stopped, `end` ends `daemon`, which has no client left. When that end is owed and its
+/// thread waits for the server, the test acts in the stall. Then the server goes on, and the next commit carries the
+/// end out.
+fn stall(live: &mut Live, daemon: &str, end: impl FnOnce(&mut Live), in_the_stall: impl FnOnce(&mut Live)) {
     let posted = posting(live);
-    let daemon = daemon_name(live.left);
-    live.host.set_record(&daemon, Some(0), Some(100), None);
+    live.host.set_record(daemon, Some(0), Some(100), None);
     let host = Arc::clone(&live.host);
     let stalled = host.hold_lists();
-    let asked = Instant::now();
-    let answer = answered(live, SessionCmd::Close, |_| {});
-    assert!(asked.elapsed() < AT_ONCE, "the close held the main loop");
-    answer.recv_timeout(PATIENCE).expect("the close did not answer");
+    end(live);
+    live.core().finish_pane_ends();
+    // the one that ran out, and the one that stays open
+    await_listings(&host, 2);
     in_the_stall(live);
-    assert!(live.host.kills().is_empty(), "a kill went to a stopped server");
+    assert!(host.kills().is_empty(), "a kill went to a stopped server");
     drop(stalled);
     land(live, &posted);
+}
+
+/// [`stall`] in which the pane of `live` closes.
+fn go_on_after_a_stall(live: &mut Live, in_the_stall: impl FnOnce(&mut Live)) {
+    let close = |live: &mut Live| {
+        let asked = Instant::now();
+        let answer = answered(live, SessionCmd::Close, |_| {});
+        assert!(asked.elapsed() < AT_ONCE, "the close held the main loop");
+        answer.recv_timeout(PATIENCE).expect("the close did not answer");
+    };
+    let daemon = daemon_name(live.left);
+    stall(live, &daemon, close, in_the_stall);
 }
 
 /// [`go_on_after_a_stall`] with the commit after it.
@@ -380,18 +402,24 @@ fn a_session_closed_in_a_stall_ends_when_the_server_goes_on() {
     assert_eq!(live.host.kills().len(), 1, "one end, one kill");
 }
 
+/// Opens the closed pane again from Recent Closed. Its terminal does not start yet.
+fn reopen(live: &mut Live) {
+    let reopened = live
+        .fixture
+        .send(Command::Recent(RecentCmd::Open), None, Args::default());
+    assert!(reopened.ok, "{reopened:?}");
+}
+
+/// [`reopen`], and its terminal starts.
+fn reopen_and_start(live: &mut Live) {
+    reopen(live);
+    let (left, asked) = (live.left, Instant::now());
+    assert!(live.core().wrap_configuration(left, None).is_some());
+    assert!(asked.elapsed() < AT_ONCE, "the pane waited for the stopped server");
+}
+
 #[test]
 fn an_owed_end_leaves_a_session_that_is_in_use_again() {
-    let reopen = |live: &mut Live| {
-        let reopened = live
-            .fixture
-            .send(Command::Recent(RecentCmd::Open), None, Args::default());
-        assert!(reopened.ok, "{reopened:?}");
-        let (left, asked) = (live.left, Instant::now());
-        assert!(live.core().wrap_configuration(left, None).is_some());
-        assert!(asked.elapsed() < AT_ONCE, "the pane waited for the stopped server");
-        live.core().commit();
-    };
     let newer = |live: &mut Live| {
         let later = SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + Duration::from_mins(1);
         let daemon = daemon_name(live.left);
@@ -401,8 +429,9 @@ fn an_owed_end_leaves_a_session_that_is_in_use_again() {
         let daemon = daemon_name(live.left);
         live.host.set_record(&daemon, Some(1), Some(100), None);
     };
-    let uses: [(&str, &InTheStall); 3] = [
-        ("a pane that was opened again", &reopen),
+    let uses: [(&str, &InTheStall); 4] = [
+        ("a pane that was opened again and did not start yet", &reopen),
+        ("a pane that was opened again and started", &reopen_and_start),
         ("a new session of the same name", &newer),
         ("a client of another app", &attached),
     ];
@@ -456,7 +485,8 @@ fn an_owed_end_waits_for_the_client_of_the_closed_pane_to_leave() {
         let (host, daemon) = (Arc::clone(&live.host), daemon_name(live.left));
         host.set_record(&daemon, Some(1), Some(100), None);
         thread::spawn(move || {
-            thread::sleep(Duration::from_millis(300));
+            // the listing after the one that showed the client
+            await_listings(&host, 3);
             host.set_record(&daemon, Some(0), Some(100), None);
         });
     });
@@ -472,13 +502,7 @@ fn a_pane_opened_again_at_once_in_a_stall_takes_its_end_back() {
     let host = Arc::clone(&live.host);
     let stalled = host.hold_lists();
     let answer = answered(&mut live, SessionCmd::Close, |_| {});
-    let reopened = live
-        .fixture
-        .send(Command::Recent(RecentCmd::Open), None, Args::default());
-    assert!(reopened.ok, "{reopened:?}");
-    let (left, asked) = (live.left, Instant::now());
-    assert!(live.core().wrap_configuration(left, None).is_some());
-    assert!(asked.elapsed() < AT_ONCE, "the pane waited for the stopped server");
+    reopen_and_start(&mut live);
     drop(stalled);
     answer.recv_timeout(PATIENCE).unwrap();
     live.core().commit();
@@ -488,39 +512,44 @@ fn a_pane_opened_again_at_once_in_a_stall_takes_its_end_back() {
 
 #[test]
 fn a_scratch_dropped_in_a_stall_ends_when_the_server_goes_on() {
-    let mut live = live();
-    let posted = posting(&mut live);
-    let scratch = Uuid::new_v4();
+    let (mut live, scratch) = (live(), Uuid::new_v4());
     let daemon = scratch_daemon_name(scratch);
-    live.host.set_record(&daemon, Some(0), Some(100), None);
-    let host = Arc::clone(&live.host);
-    let stalled = host.hold_lists();
-    live.core().end_scratch(scratch);
-    live.core().finish_pane_ends();
-    assert!(live.host.kills().is_empty());
-    drop(stalled);
-    land(&mut live, &posted);
+    stall(&mut live, &daemon, |live| live.core().end_scratch(scratch), |_| {});
     live.core().commit();
-    live.core().finish_pane_ends();
-    assert_eq!(live.host.kills(), [(daemon, true)]);
+    assert_eq!(live.kills(), [(daemon, true)]);
 }
 
-/// No window claims this scratch, so only its start can take the end back.
+/// No window claims this scratch, so only its start can take the end back, also after the server listed it.
 #[test]
-fn a_scratch_started_again_in_a_stall_takes_its_owed_end_back() {
-    let mut live = live();
-    let posted = posting(&mut live);
-    let scratch = Uuid::new_v4();
+fn a_scratch_started_again_takes_its_owed_end_back() {
+    let start = |live: &mut Live, scratch| assert!(live.core().scratch_seed(scratch, None, false).is_some());
+    for in_the_stall in [true, false] {
+        let (mut live, scratch) = (live(), Uuid::new_v4());
+        let daemon = scratch_daemon_name(scratch);
+        let end = |live: &mut Live| live.core().end_scratch(scratch);
+        stall(&mut live, &daemon, end, |live| {
+            if in_the_stall {
+                start(live, scratch);
+            }
+        });
+        if !in_the_stall {
+            start(&mut live, scratch);
+        }
+        live.core().commit();
+        assert!(live.kills().is_empty(), "started in the stall: {in_the_stall}");
+    }
+}
+
+#[test]
+fn an_owed_end_leaves_the_scratch_that_a_session_has() {
+    let (mut live, scratch) = (live(), Uuid::new_v4());
     let daemon = scratch_daemon_name(scratch);
-    live.host.set_record(&daemon, Some(0), Some(100), None);
-    let host = Arc::clone(&live.host);
-    let stalled = host.hold_lists();
-    live.core().end_scratch(scratch);
-    live.core().finish_pane_ends();
-    assert_eq!(live.host.disowned(), [daemon.as_str()], "the end is owed");
-    assert!(live.core().scratch_seed(scratch, None, false).is_some());
-    drop(stalled);
-    land(&mut live, &posted);
+    let end = |live: &mut Live| live.core().end_scratch(scratch);
+    stall(&mut live, &daemon, end, |live| {
+        let session = live.session;
+        let store = live.fixture.store_mut().unwrap();
+        store.session_mut(session).unwrap().scratch_identity = Some(scratch);
+    });
     live.core().commit();
     assert!(live.kills().is_empty());
 }
