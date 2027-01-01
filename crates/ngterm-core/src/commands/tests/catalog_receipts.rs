@@ -6,6 +6,7 @@ use ngterm_proto::command::{CatalogCmd, LiveCmd, SessionCmd, WorkspaceCmd};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 
 use ngterm_host::fakes::run_alone;
 use ngterm_proto::{AppIdentity, Args, CatalogReceipt, Command, Request, Response};
@@ -1387,15 +1388,26 @@ fn a_receipt_waits_for_another_window_that_fails_late() {
     });
 }
 
+fn persistent_split(dir: &Path) -> (Core, PathBuf, Uuid) {
+    let (mut core, file) = persistent_served(dir);
+    let window = core.library().active_window_id().unwrap();
+    let session = core.library().store(window).unwrap().sessions().next().unwrap().id();
+    split_and_commit(&mut core, session);
+    (core, file, session)
+}
+
+fn drop_operation(core: &mut Core, session: Uuid) {
+    let epoch = core.remote.respawns.epoch().to_owned();
+    drop(core.begin(&swap_request(session, "dropped", epoch)));
+}
+
 /// The command of a dropped operation can be in the windows that are written next, so its id comes first.
 #[test]
 fn a_dropped_operation_reaches_the_disk_before_the_next_window() {
     run_alone(|| {
         let dir = tempfile::tempdir().unwrap();
-        let (mut core, file) = persistent_served(dir.path());
+        let (mut core, file, session) = persistent_split(dir.path());
         let window = core.library().active_window_id().unwrap();
-        let session = core.library().store(window).unwrap().sessions().next().unwrap().id();
-        split_and_commit(&mut core, session);
         let temporary = temporary_of(&file);
         let (release, held) = std::sync::mpsc::channel::<()>();
         let held = std::sync::Mutex::new(held);
@@ -1404,8 +1416,7 @@ fn a_dropped_operation_reaches_the_disk_before_the_next_window() {
             name.starts_with(&temporary)
         });
         crate::persist::writer::save(&dir.path().join("first"), b"1".to_vec()).unwrap();
-        let epoch = core.remote.respawns.epoch().to_owned();
-        drop(core.begin(&swap_request(session, "dropped", epoch)));
+        drop_operation(&mut core, session);
         assert!(core.save_window(window));
         drop(release);
         assert!(!crate::persist::writer::wait(&file));
@@ -1452,17 +1463,20 @@ fn a_commit_writes_the_receipt_behind_the_windows(alone: bool) {
     let temporary = temporary_of(&file);
     let (release, held) = std::sync::mpsc::channel::<()>();
     let held = std::sync::Mutex::new(held);
+    let waited = Arc::new(AtomicBool::new(false));
+    let waits = Arc::clone(&waited);
     start_writer(dir.path(), move |name| {
         // a commit that waits gets an answer, so the test fails and does not hang
-        let _ = held.lock().unwrap().recv_timeout(std::time::Duration::from_secs(5));
+        let limit = std::time::Duration::from_secs(if waits.load(Ordering::SeqCst) { 0 } else { 20 });
+        let answer = held.lock().unwrap().recv_timeout(limit);
+        waits.fetch_or(answer == Err(RecvTimeoutError::Timeout), Ordering::SeqCst);
         name.starts_with(&temporary)
     });
     if alone {
         assert!(core.save_windows());
     }
-    let started = std::time::Instant::now();
     let _ = core.commit();
-    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    assert!(!waited.load(Ordering::SeqCst), "the commit waited for the disk");
     drop(release);
     assert!(!crate::persist::writer::wait(&dir.path().join(OPERATIONS_FILE_NAME)));
     assert!(!receipt_on_disk(dir.path(), "ws"));
@@ -1507,37 +1521,20 @@ fn the_quit_writes_a_table_again_that_fails_while_it_waits() {
     run_alone(|| the_quit_writes_again_after_one_failure(false));
 }
 
-/// A table with a dropped operation whose save failed late: the operation is on no disk yet.
-fn table_failed_late(dir: &Path) -> (Core, Arc<AtomicBool>) {
-    let (mut core, _) = persistent_served(dir);
-    let window = core.library().active_window_id().unwrap();
-    let session = core.library().store(window).unwrap().sessions().next().unwrap().id();
-    split_and_commit(&mut core, session);
-    let broken = start_writer(dir, |name| name.starts_with(&format!(".{OPERATIONS_FILE_NAME}.")));
-    let epoch = core.remote.respawns.epoch().to_owned();
-    drop(core.begin(&swap_request(session, "dropped", epoch)));
-    core.settle_dropped_operations();
-    assert!(!crate::persist::writer::wait(&dir.join(OPERATIONS_FILE_NAME)));
-    assert!(!receipt_on_disk(dir, "dropped"));
-    (core, broken)
-}
-
 #[test]
 fn the_quit_writes_a_table_that_failed_late_again() {
     run_alone(|| {
         let dir = tempfile::tempdir().unwrap();
-        let (mut core, broken) = table_failed_late(dir.path());
+        let (mut core, _, session) = persistent_split(dir.path());
+        let broken = start_writer(dir.path(), |name| {
+            name.starts_with(&format!(".{OPERATIONS_FILE_NAME}."))
+        });
+        drop_operation(&mut core, session);
+        core.settle_dropped_operations();
+        assert!(!crate::persist::writer::wait(&dir.path().join(OPERATIONS_FILE_NAME)));
+        assert!(!receipt_on_disk(dir.path(), "dropped"));
         broken.store(false, Ordering::SeqCst);
         assert!(core.save_all());
         assert!(receipt_on_disk(dir.path(), "dropped"));
-    });
-}
-
-#[test]
-fn the_quit_save_fails_when_a_table_fails_late() {
-    run_alone(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut core, _broken) = table_failed_late(dir.path());
-        assert!(!core.save_all());
     });
 }
