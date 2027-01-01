@@ -94,6 +94,39 @@ fn a_mirrored_hud_updates_then_withdraws_its_own_panel() {
 }
 
 #[test]
+fn a_mirrored_hud_wraps_at_the_viewers_own_pane() {
+    let (mut core, _, session) = core();
+    let dir = tempfile::tempdir().unwrap();
+    core.set_hud_body_dir(dir.path().join("bodies"));
+    core.set_cell_estimator(Box::new(|_, _| (8.0, 18.0)));
+    core.report_hud_frames(
+        session,
+        &crate::hud::HudPaneFrames {
+            detail: Some(crate::hud::HudPaneFrame {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 1000.0,
+            }),
+            ..crate::hud::HudPaneFrames::default()
+        },
+    );
+    let (a, b) = ("a".repeat(20), "b".repeat(20));
+    core.show_remote_hud(Some(&hud(&format!("{a} {b}"))), session);
+    let file = &core
+        .library()
+        .held_session(session)
+        .unwrap()
+        .overlay
+        .hud
+        .as_ref()
+        .unwrap()
+        .file;
+    let body = std::fs::read_to_string(file).unwrap();
+    assert_eq!(body.lines().skip(1).collect::<Vec<_>>(), [a, b]);
+}
+
+#[test]
 fn remote_huds_leave_a_local_panel_alone() {
     let (mut core, _, session) = core();
     let dir = tempfile::tempdir().unwrap();
