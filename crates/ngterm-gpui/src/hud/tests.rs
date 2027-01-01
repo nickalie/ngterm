@@ -439,7 +439,7 @@ fn the_panels_terminal_has_each_row_and_column_the_painter_was_given() {
             ((12, 29), 1.25),
             ((15, 34), 1.5),
             ((17, 40), 1.75),
-            ((20, 48), 1.75),
+            ((10, 48), 1.75),
             ((20, 46), 2.0),
         ] {
             for height in (20..520).step_by(3) {
