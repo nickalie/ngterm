@@ -11,6 +11,7 @@ use crate::server::clients::{ClientEvent, RecvError, Subscription};
 use crate::server::snapshot::Kind;
 
 const CELL: (u32, u32) = (10, 20);
+const SIZE: GridSize = GridSize { cols: 80, rows: 24 };
 /// The first placement id that a program uses here, above those that the library gives.
 const NAMED: u32 = 1000;
 
@@ -64,13 +65,18 @@ impl vt::Effects for Answers {
 
 impl Viewer {
     fn attach(core: &Arc<Core>) -> Self {
-        Self::with(core, Some(Images::Local), GridSize { cols: 80, rows: 24 })
+        Self::with(core, Some(Images::Local), SIZE)
     }
 
     fn with(core: &Arc<Core>, images: Option<Images>, size: GridSize) -> Self {
+        Self::within(core, images, size, Duration::from_secs(60))
+    }
+
+    /// As [`Viewer::with`], where the attach waits at most `wait`.
+    fn within(core: &Arc<Core>, images: Option<Images>, size: GridSize, wait: Duration) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1_000_000);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let mut state = core.lock();
+        let mut state = core.wait_for_cut(wait, images.is_some()).unwrap();
         let _ = state.lead.attach(id, size, None);
         let (data, listed) = capture(&mut state, Kind::Attach, id, images.is_some()).unwrap();
         let mut subscription = state.clients.attach(id);
@@ -79,7 +85,7 @@ impl Viewer {
         state.clients.snapshot(id, offset, grid, data);
         if images.is_some() {
             state.clients.want_images(id);
-            state.clients.images_due(id, listed);
+            state.clients.images_due(id, offset, listed);
         }
         drop(state);
         let mut terminal = Terminal::bounded(size.cols, size.rows, vt::SESSION_IMAGE_STORAGE).unwrap();
@@ -106,7 +112,7 @@ impl Viewer {
                 self.terminal.vt_write(&data);
             }
             ClientEvent::Output { data, .. } => self.terminal.vt_write(&data),
-            ClientEvent::ImagesDue { epoch, listed } => self.sender.begin(epoch, listed),
+            ClientEvent::ImagesDue { epoch, offset, listed } => self.sender.begin(epoch, offset, listed),
             ClientEvent::Images { data, epoch } => {
                 assert_eq!(epoch, self.epoch);
                 self.parts.push(data.len());
@@ -438,7 +444,7 @@ fn an_image_over_the_budget_is_left_out_and_a_smaller_one_still_comes() {
     let core = session();
     let texts = [image('T', 1, 20, ""), image('T', 2, 300, ""), image('T', 3, 30, "")];
     core.read(texts.join("\r\n").as_bytes());
-    let mut viewer = Viewer::with(&core, Some(Images::Remote), GridSize { cols: 80, rows: 24 });
+    let mut viewer = Viewer::with(&core, Some(Images::Remote), SIZE);
     assert_eq!(viewer.sender.left, 16 * 1024 * 1024);
     viewer.sender.left = 32 * 1024;
     viewer.finish();
@@ -499,11 +505,167 @@ fn a_client_that_fell_behind_gets_the_images_again_within_its_budget() {
     data.splice(0..0, *b"lost\r\n");
     let (offset, size) = (state.offset, state.size);
     state.clients.snapshot(id, offset, size, data);
-    state.clients.images_due(id, listed);
+    state.clients.images_due(id, offset, listed);
     drop(state);
     viewer.finish();
     viewer.assert_shows_the_session("after a resync");
     assert!(viewer.sender.left < left);
+}
+
+#[test]
+fn a_snapshot_without_images_ends_those_of_the_one_before_it() {
+    let core = session();
+    core.read(image('T', 1, 300, "").as_bytes());
+    let mut viewer = Viewer::with(&core, Some(Images::Remote), SIZE);
+    viewer.settle();
+    viewer.take();
+    viewer.settle();
+    let (id, left, parts) = (viewer.subscription.id(), viewer.sender.left, viewer.parts.len());
+    viewer.take();
+    let mut state = core.lock();
+    let (offset, size) = (state.offset, state.size);
+    state.clients.snapshot(id, offset, size, b"\x1bc".to_vec());
+    state.clients.images_due(id, offset, Listed::default());
+    drop(state);
+    viewer.finish();
+    assert!(viewer.sender.idle());
+    assert_eq!((viewer.sender.left, viewer.parts.len()), (left, parts));
+}
+
+/// The command that stores an image, and the two that send it in two parts.
+fn in_parts(command: &str) -> (String, String) {
+    let (control, data) = command.split_once(';').unwrap();
+    let (first, rest) = data.split_at(data.len() / 8 * 4);
+    (format!("{control},m=1;{first}\x1b\\"), format!("\x1b_Gm=0;{rest}"))
+}
+
+#[test]
+fn an_attach_between_two_parts_of_an_image_waits_for_its_end() {
+    // again when this host let the longest wait pass
+    for _ in 0..20 {
+        let core = session();
+        core.read((image('T', 1, 60, "") + "\r\n" + &image('T', 2, 50, "")).as_bytes());
+        let (first, rest) = in_parts(&image('T', 2, 90, ",c=5,r=5"));
+        let start = Instant::now();
+        core.read(format!("\x1b[10;10H{first}").as_bytes());
+        let attached = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || Viewer::attach(&core)
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        core.read(rest.as_bytes());
+        let in_time = start.elapsed() < UPLOAD_WAIT;
+        let mut viewer = attached.join().unwrap();
+        if in_time {
+            viewer.finish();
+            viewer.assert_shows_the_session("an image in parts");
+            return;
+        }
+    }
+    panic!("the end of the image never came in time");
+}
+
+#[test]
+fn a_snapshot_between_two_parts_of_an_image_leaves_out_the_one_that_it_replaces() {
+    for alternate in [false, true] {
+        let core = session();
+        core.read((image('T', 1, 60, "") + "\r\n" + &image('T', 2, 50, "")).as_bytes());
+        let (first, rest) = in_parts(&image('T', 2, 50, ""));
+        core.read(format!("\x1b[10;10H{first}").as_bytes());
+        if alternate {
+            core.read(b"\x1b[?1049h");
+        }
+        let mut viewer = Viewer::within(&core, Some(Images::Local), SIZE, Duration::ZERO);
+        if alternate {
+            core.read(b"\x1b[?1049l");
+        }
+        viewer.finish();
+        core.read(rest.as_bytes());
+        viewer.finish();
+        assert_eq!(viewer.pixels(2), None, "{alternate}");
+        assert_eq!(viewer.pixels(1), rgba(&mut core.lock().terminal, 1), "{alternate}");
+    }
+}
+
+#[test]
+fn an_image_that_the_program_never_ended_holds_up_no_later_client() {
+    let core = session();
+    core.read(image('T', 1, 200, "").as_bytes());
+    let (first, _) = in_parts(&image('T', 2, 50, ""));
+    core.read(first.as_bytes());
+    let mut state = core.lock();
+    assert!(state.upload_goes_on());
+    let upload = state.replies.uploads.0[0].as_mut().unwrap();
+    upload.at = upload.at.checked_sub(UPLOAD_WAIT).unwrap();
+    assert!(!state.upload_goes_on());
+    drop(state);
+    // a command that is no part
+    core.read(b"^C\r\n$ \x1b_Ga=p,q=2,i=1,p=1001,c=1,r=1\x1b\\");
+    let mut viewer = Viewer::attach(&core);
+    viewer.finish();
+    viewer.assert_shows_the_session("after the program stopped");
+}
+
+#[test]
+fn the_uploads_cross_an_update_handoff() {
+    for (command, replaced) in [(image('T', 2, 50, ""), Some(2)), (image('T', 0, 50, ""), None)] {
+        let core = session();
+        core.read(in_parts(&command).0.as_bytes());
+        let state = core.lock();
+        let cut = state.replies.uploads.cut();
+        assert_eq!(cut, [Some(replaced.unwrap_or(0)), None]);
+        let taken = Uploads::taken(cut, state.offset);
+        assert_eq!(taken.replaced(), [replaced, None]);
+        assert!(
+            !taken.reached(0, state.offset),
+            "a client that attaches there got no part"
+        );
+        assert!(taken.reached(0, state.offset - 1));
+    }
+}
+
+#[test]
+fn a_part_of_an_image_that_was_read_again_is_no_larger() {
+    let core = session();
+    core.read(image('T', 1, 600, "").as_bytes());
+    let mut viewer = Viewer::attach(&core);
+    viewer.settle();
+    for restart in 0..=RESTARTS {
+        if restart > 0 {
+            core.read(b"\x1b_Ga=f,r=1,i=1,x=3,y=4,s=2,v=1,f=24,q=2;AQIDBAUG\x1b\\");
+        }
+        for _ in 0..2 {
+            viewer.take();
+            viewer.receive().unwrap();
+            while viewer.receive().is_ok() {}
+            viewer.sender.part = PART_MIN;
+            viewer.settle();
+        }
+    }
+    // each has one command
+    assert!(viewer.parts.len() > RESTARTS as usize, "{:?}", viewer.parts);
+    assert!(viewer.parts.iter().all(|part| *part < 2 * BAND), "{:?}", viewer.parts);
+}
+
+#[test]
+fn an_image_goes_on_where_it_stopped_when_its_screen_shows_again() {
+    let core = session();
+    core.read(image('T', 1, 300, "").as_bytes());
+    let mut whole = Viewer::attach(&core);
+    whole.finish();
+    let bytes: usize = whole.parts.iter().sum();
+    let mut viewer = Viewer::attach(&core);
+    viewer.sender.left = bytes;
+    viewer.settle();
+    viewer.take();
+    viewer.settle();
+    assert_eq!(viewer.parts.len(), 1);
+    core.read(format!("\x1b[?1049h{}", image('T', 1, 10, "")).as_bytes());
+    viewer.finish();
+    core.read(b"\x1b[?1049l");
+    viewer.finish();
+    viewer.assert_shows_the_session("back from a pager");
+    assert_eq!(viewer.sender.left, 0);
 }
 
 #[test]
@@ -513,7 +675,7 @@ fn a_client_that_does_not_ask_or_has_another_grid_gets_the_text_alone() {
     let plain = capture(&mut core.lock(), Kind::Attach, 0, false).unwrap().0;
     assert!(!plain.windows(3).any(|bytes| bytes == b"\x1b_G"));
     for (images, size) in [
-        (None, GridSize { cols: 80, rows: 24 }),
+        (None, SIZE),
         (Some(Images::Local), GridSize { cols: 60, rows: 24 }),
         (Some(Images::Local), GridSize { cols: 80, rows: 30 }),
     ] {

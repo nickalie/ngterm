@@ -4,8 +4,9 @@
 //!
 //! Left out: a placement whose cell a client cannot be sure of (a client of another grid, a row of the history that is
 //! the rest of a wrapped line, a placement relative to another one, whose parent the library does not tell), an image
-//! without a placement (the library lists none), and the oldest images once the rest would take more than the session's
-//! terminal may hold, as each pixel takes four bytes here.
+//! without a placement (the library lists none), one that ends with an upload whose first parts the client did not get,
+//! and the oldest images once the rest would take more than the session's terminal may hold, as each pixel takes four
+//! bytes here.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -71,13 +72,18 @@ impl Image {
 }
 
 impl Images {
-    /// The images of the screen `terminal` shows, for a client of the grid `client`.
-    pub(super) fn read(terminal: &mut Terminal, client: GridSize) -> Result<Self, SnapshotError> {
+    /// The images of the screen `terminal` shows, without the one `replaced`, for a client of the grid `client`.
+    pub(super) fn read(
+        terminal: &mut Terminal,
+        client: GridSize,
+        replaced: Option<u32>,
+    ) -> Result<Self, SnapshotError> {
         if terminal.kitty_placements() == 0 || (client.cols, client.rows) != (terminal.cols(), terminal.rows()) {
             return Ok(Self::default());
         }
         let above = terminal.total_rows().saturating_sub(usize::from(terminal.rows()));
-        let origins = origins(terminal, above)?;
+        let mut origins = origins(terminal, above)?;
+        origins.retain(|origin| Some(origin.placement.image_id) != replaced);
         let held = origins.iter().any(|origin| origin.placement.is_virtual) && shows_placeholder(terminal)?;
         let images = images(terminal, &origins, |origin| match origin.at {
             Some(at) => {

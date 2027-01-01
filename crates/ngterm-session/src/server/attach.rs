@@ -324,8 +324,12 @@ fn write_queue(stream: &Stream, pane: &Pane, subscription: &Subscription, mut im
                 endpoint::close(stream);
                 return;
             }
-            ClientEvent::ImagesDue { epoch, listed } => {
-                images.begin(epoch, listed);
+            ClientEvent::ImagesDue { epoch, offset, listed } => {
+                let none = listed.is_empty();
+                images.begin(epoch, offset, listed);
+                if none {
+                    continue;
+                }
                 let data = Vec::new();
                 send(stream, &AttachServerMessage::Images { epoch, data })
             }

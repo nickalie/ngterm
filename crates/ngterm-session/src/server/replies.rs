@@ -116,6 +116,7 @@ use vt::{Boundaries, ReadCandidate, ReadScope, StringEnd};
 
 use super::clients::ClientId;
 use super::pane::State;
+use super::pane::images::Uploads;
 use super::recovery::Written;
 use super::snapshot;
 use crate::protocol::{Clear, ColorScheme, DelegatedReply, DelegatedRequest, ReplyMetadata, Rgb};
@@ -741,8 +742,8 @@ pub struct Replies {
     scanner: vt::Scanner,
     /// Payload classification at the terminal position (the consent scanner can look ahead).
     graphics: vt::Scanner,
-    /// Whether the program sent only the first parts of an image so far, on the primary screen and on the alternate one.
-    image_data_due: [bool; 2],
+    /// The images that the program sent only the first parts of so far.
+    pub(super) uploads: Uploads,
     /// While a read waits: its dispatch byte, then the output read after it.
     parked: Vec<u8>,
     pending: Option<Pending>,
@@ -813,7 +814,7 @@ impl Replies {
             facts,
             scanner: vt::Scanner::default(),
             graphics: vt::Scanner::default(),
-            image_data_due: [false; 2],
+            uploads: Uploads::default(),
             parked: Vec::new(),
             pending: None,
             deferred_read: None,
@@ -826,12 +827,6 @@ impl Replies {
             wait,
             kitty_wait,
         }
-    }
-
-    /// Whether the data of an image that the program sends in parts is still to come on `screen` (1: the alternate one).
-    #[must_use]
-    pub(super) fn image_data_due(&self, screen: usize) -> bool {
-        self.image_data_due[screen]
     }
 
     #[must_use]
@@ -1095,8 +1090,8 @@ impl State {
     }
 
     /// Feed each prefix once, forwarding its output before opening its Kitty barrier. Ghostty alone decides the
-    /// boundaries and whether the command ran; the scanner only identifies its first payload byte. A pending clear is
-    /// done at the first point where it can be.
+    /// boundaries and whether the command ran; the scanner identifies its first payload byte, and says if more parts
+    /// of an image follow. A pending clear is done at the first point where it can be.
     #[expect(
         clippy::expect_used,
         reason = "live handle, slice and nonempty flags satisfy the C argument contract"
@@ -1128,8 +1123,8 @@ impl State {
             };
             self.advance(chunk);
             if kitty {
-                let due = &mut self.replies.image_data_due[usize::from(self.terminal.alternate_screen())];
-                *due = self.replies.graphics.kitty_data_due(*due);
+                let (screen, command) = (self.terminal.alternate_screen(), self.replies.graphics.kitty_upload());
+                self.replies.uploads.ran(screen, command, self.offset);
                 self.barrier(discard);
             }
             bytes = rest;

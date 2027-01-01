@@ -151,7 +151,9 @@ pub fn capture_for(terminal: &mut Terminal, kind: Kind, client: GridSize) -> Res
 }
 
 /// As [`capture_for`], for a client that shows images: each one of the session is there, transparent, and the list says
-/// whose pixels are to follow.
+/// whose pixels are to follow. `replaced` has the image, on the primary screen and on the alternate one, whose id the
+/// program reuses for an image that it sent only the first parts of: it is left out, as its end does not reach the
+/// client.
 ///
 /// # Errors
 ///
@@ -160,17 +162,27 @@ pub fn capture_with_images(
     terminal: &mut Terminal,
     kind: Kind,
     client: GridSize,
+    replaced: [Option<u32>; 2],
 ) -> Result<(Vec<u8>, Listed), SnapshotError> {
-    let mut listed = Listed::default();
-    let bytes = capture_all(terminal, kind, client, Some(&mut listed))?;
-    Ok((bytes, listed))
+    let mut wanted = Wanted {
+        replaced,
+        listed: Listed::default(),
+    };
+    let bytes = capture_all(terminal, kind, client, Some(&mut wanted))?;
+    Ok((bytes, wanted.listed))
+}
+
+/// The images of a snapshot for a client that shows them ([`capture_with_images`]).
+struct Wanted {
+    replaced: [Option<u32>; 2],
+    listed: Listed,
 }
 
 fn capture_all(
     terminal: &mut Terminal,
     kind: Kind,
     client: GridSize,
-    mut listed: Option<&mut Listed>,
+    mut wanted: Option<&mut Wanted>,
 ) -> Result<Vec<u8>, SnapshotError> {
     let continuation = match terminal.continuation() {
         Ok(Continuation::Bytes(bytes)) => Some(bytes),
@@ -185,7 +197,7 @@ fn capture_all(
     let switch = (terminal.alternate_screen() && continuation.is_some()).then(|| alternate_mode(terminal));
     if let Some(mode) = switch {
         out.extend_from_slice(HOLD);
-        primary_screen(terminal, mode, client, listed.as_deref_mut(), &mut out)?;
+        primary_screen(terminal, mode, client, wanted.as_deref_mut(), &mut out)?;
     }
     color_overrides(terminal, &mut out);
     let inserts = terminal.mode(INSERT);
@@ -195,15 +207,7 @@ fn capture_all(
         None if terminal.alternate_screen() => {}
         None => left_out.extend(ALTERNATE_MODES.map(Mode::dec)),
     }
-    let shown = images_of(terminal, client, listed.is_some())?;
-    if let Some(listed) = listed {
-        let screen = if terminal.alternate_screen() {
-            &mut listed.alternate
-        } else {
-            &mut listed.primary
-        };
-        screen.clone_from(&shown.listed);
-    }
+    let shown = images_of(terminal, client, wanted)?;
     out.extend_from_slice(&shown.stored);
     with_modes(terminal, &left_out, false, |terminal| {
         if switch.is_none() {
@@ -235,13 +239,24 @@ fn capture_all(
     Ok(out)
 }
 
-/// What the snapshot writes for the images of the screen that `terminal` shows; nothing for a client that shows none.
-fn images_of(terminal: &mut Terminal, client: GridSize, images: bool) -> Result<images::Images, SnapshotError> {
-    if images {
-        images::Images::read(terminal, client)
+/// What the snapshot writes for the images of the screen that `terminal` shows, which it lists in `wanted`; nothing for a
+/// client that shows none.
+fn images_of(
+    terminal: &mut Terminal,
+    client: GridSize,
+    wanted: Option<&mut Wanted>,
+) -> Result<images::Images, SnapshotError> {
+    let Some(wanted) = wanted else {
+        return Ok(images::Images::default());
+    };
+    let (replaced, listed) = if terminal.alternate_screen() {
+        (wanted.replaced[1], &mut wanted.listed.alternate)
     } else {
-        Ok(images::Images::default())
-    }
+        (wanted.replaced[0], &mut wanted.listed.primary)
+    };
+    let mut images = images::Images::read(terminal, client, replaced)?;
+    *listed = std::mem::take(&mut images.listed);
+    Ok(images)
 }
 
 /// Synchronized output on: the client's terminal keeps the screen it shows while the primary screen is written.
@@ -280,11 +295,11 @@ fn primary_screen(
     terminal: &Terminal,
     mode: u16,
     client: GridSize,
-    listed: Option<&mut Listed>,
+    wanted: Option<&mut Wanted>,
     out: &mut Vec<u8>,
 ) -> Result<(), SnapshotError> {
     let options = SnapshotOptions {
-        kitty_image_storage_limit: listed.is_none().then_some(0),
+        kitty_image_storage_limit: wanted.is_none().then_some(0),
         ..SnapshotOptions::default()
     };
     let bytes = terminal.encode_snapshot().map_err(failed)?;
@@ -296,13 +311,10 @@ fn primary_screen(
     while primary.restore_history_page().map_err(failed)?.is_some() {}
     // CAN ends the sequence the session's parser stands in
     primary.vt_write(b"\x18\x1b[?1049l");
-    let shown = images_of(&mut primary, client, listed.is_some())?;
+    let shown = images_of(&mut primary, client, wanted)?;
     out.extend_from_slice(&shown.stored);
     history::write(&mut primary, client, &shown.history, out)?;
     out.extend_from_slice(&shown.visible);
-    if let Some(listed) = listed {
-        listed.primary = shown.listed;
-    }
     set_mode(&mut primary, Mode::dec(7), true)?;
     out.extend_from_slice(&joined_or_laid_out(
         &mut primary,

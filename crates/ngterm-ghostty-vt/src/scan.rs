@@ -14,8 +14,9 @@
 //! scanner misses reaches the callback with no answer armed and is denied; a candidate Ghostty then rejects only costs
 //! an answer that is discarded unused.
 //!
-//! The scanner also identifies the first payload byte of an APC for restoration and reply classification. It does
-//! not decide when a Kitty command runs: the terminal's write-until `APC_END` boundary and end reason decide that.
+//! The scanner also identifies the first payload byte of an APC for restoration and reply classification, and keeps the
+//! control data of a Kitty graphics command, which says if more parts of an image follow ([`Scanner::kitty_upload`]). It
+//! does not decide when such a command runs: the terminal's write-until `APC_END` boundary and end reason decide that.
 
 use base64::Engine as _;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
@@ -25,8 +26,20 @@ use crate::effects::ClipboardLocation;
 pub(crate) mod prompt;
 
 /// The most OSC body bytes kept for classification; a longer OSC is never a read candidate (a read's selector,
-/// metadata and MIME list are far shorter).
+/// metadata and MIME list are far shorter). Also the most control data kept of a Kitty graphics command.
 pub(crate) const MAX_BODY: usize = 4096;
+
+/// What a Kitty graphics command does to an image that a program sends in parts ([`Scanner::kitty_upload`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KittyUpload {
+    /// It is a part, and more follow. Ghostty deletes the image `replaces` when the last one came; a later part seldom
+    /// names it.
+    Open { replaces: Option<u32> },
+    /// It is the last part, or it gives the upload up.
+    Ended,
+    /// Nothing: an upload that is open stays open.
+    Unchanged,
+}
 
 /// What a read asks for: data (needs the user's consent under an `ask` policy), or only the list of available types
 /// (Kitty's `.` target, served without a prompt).
@@ -258,22 +271,29 @@ impl Scanner {
         self.state == State::SosPmApc && matches!(self.payload, Payload::KittyControl | Payload::Kitty)
     }
 
-    /// Whether Ghostty waits for more data of an image once it ran the Kitty graphics command that `self` is in or just
-    /// left, when it waited so before it (`graphics_exec.zig`): a transmission with `m=1` starts or goes on with such a
-    /// wait, and one without it or a deletion ends it. True in doubt.
+    /// What the Kitty graphics command that `self` is in or just left does to an upload in parts once Ghostty ran it
+    /// (`graphics_exec.zig`). In doubt, more parts follow.
     #[must_use]
-    pub fn kitty_data_due(&self, before: bool) -> bool {
+    pub fn kitty_upload(&self) -> KittyUpload {
         let Some(control) = &self.control else {
-            return true;
+            return KittyUpload::Open { replaces: None };
         };
         let value = |key: u8| {
             let mut pairs = control.split(|byte| *byte == b',').rev();
             pairs.find_map(|pair| pair.strip_prefix(&[key, b'=']))
         };
-        match value(b'a').unwrap_or(b"t") {
-            b"t" | b"T" | b"f" => value(b'm').is_some_and(|more| more.iter().any(|digit| *digit != b'0')),
-            b"d" => false,
-            _ => before,
+        let action = value(b'a').unwrap_or(b"t");
+        match action {
+            b"t" | b"T" | b"f" if value(b'm').is_some_and(|more| more.iter().any(|digit| *digit != b'0')) => {
+                // a frame is added to its image
+                let id = value(b'i').filter(|_| action != b"f");
+                let id = id.and_then(|id| std::str::from_utf8(id).ok()?.parse().ok());
+                KittyUpload::Open {
+                    replaces: id.filter(|id| *id != 0),
+                }
+            }
+            b"t" | b"T" | b"f" | b"d" => KittyUpload::Ended,
+            _ => KittyUpload::Unchanged,
         }
     }
 
@@ -731,36 +751,31 @@ mod tests {
     }
 
     #[test]
-    fn an_image_in_parts_is_due_until_its_last_part() {
-        let after = |before, command: &str| {
+    fn an_image_in_parts_is_open_until_its_last_part() {
+        let long = format!("i=1,{}m=0;AAAA", "s=1,".repeat(MAX_BODY / 4));
+        let open = |replaces| KittyUpload::Open { replaces };
+        for (command, upload) in [
+            ("a=t,i=1,f=24,s=1,v=1,m=1;AAAA", open(Some(1))),
+            ("a=T,m=1,i=17", open(Some(17))),
+            ("a=T,I=17,m=1;AAAA", open(None)),
+            ("a=t,i=0,m=1;AAAA", open(None)),
+            ("a=f,i=1,m=1;m=0,AAAA", open(None)),
+            ("m=1;AAAA", open(None)),
+            (&long, open(None)),
+            ("m=0;AAAA", KittyUpload::Ended),
+            ("i=1,s=1,v=1;AAAA", KittyUpload::Ended),
+            ("a=d", KittyUpload::Ended),
+            ("a=p,i=1,m=1", KittyUpload::Unchanged),
+            ("a=q,i=1,s=1,v=1;AAAA", KittyUpload::Unchanged),
+        ] {
             let mut scanner = Scanner::default();
             let text = format!("text\x1b_G{command}");
             for part in text.as_bytes().chunks(3) {
                 assert_eq!(scanner.find(part), None);
             }
-            let inside = scanner.kitty_data_due(before);
+            assert_eq!(scanner.kitty_upload(), upload, "{command}");
             assert_eq!(scanner.find(b"\x1b\\text"), None);
-            assert_eq!(scanner.kitty_data_due(before), inside, "{command}");
-            inside
-        };
-        let long = format!("i=1,{}m=0;AAAA", "s=1,".repeat(MAX_BODY / 4));
-        for (command, was_due, was_not) in [
-            ("a=t,i=1,f=24,s=1,v=1,m=1;AAAA", true, true),
-            ("a=T,m=1,i=1", true, true),
-            ("a=f,i=1,m=1;m=0,AAAA", true, true),
-            ("m=1;AAAA", true, true),
-            ("m=0;AAAA", false, false),
-            ("i=1,s=1,v=1;AAAA", false, false),
-            ("a=p,i=1,m=1", true, false),
-            ("a=q,i=1,s=1,v=1;AAAA", true, false),
-            ("a=d", false, false),
-            (&long, true, true),
-        ] {
-            assert_eq!(
-                (after(true, command), after(false, command)),
-                (was_due, was_not),
-                "{command}"
-            );
+            assert_eq!(scanner.kitty_upload(), upload, "{command}, after it");
         }
     }
 

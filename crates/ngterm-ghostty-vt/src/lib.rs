@@ -111,7 +111,7 @@ pub use render::{
 };
 pub use render_images::{RenderImage, RenderImages};
 pub use scan::prompt::{PromptClick, PromptTracker};
-pub use scan::{ClipboardReadDetails, ReadCandidate, ReadScope, Scanner};
+pub use scan::{ClipboardReadDetails, KittyUpload, ReadCandidate, ReadScope, Scanner};
 pub use search::{Match, Search, SearchDirection, SearchResults, SearchStatus};
 pub use selection::{Point, PointTag, Selection, SelectionAdjust};
 pub use shape::{Mode, MouseShape, ScrollbackLimits, TerminalColors};

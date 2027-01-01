@@ -24,9 +24,9 @@
 //! Both encodings carry the primary and the alternate screen. Binary snapshots retain Kitty images, placements and
 //! unfinished chunked loads. The formatter carries neither Kitty graphics nor a cursor the program saved: a later
 //! placement by image id fails, and a restore (`ESC 8`) uses the default cursor until the program moves it. It carries
-//! the cursor an alternate screen returns to (`CSI ?1049l`). Attach/resync also use the formatter, so
-//! reattaching viewers still lose images even when the server retained them through a binary handoff. Neither
-//! encoding carries glyph glossary registrations at this pin.
+//! the cursor an alternate screen returns to (`CSI ?1049l`). After a binary handoff, a viewer that reattaches gets the
+//! images after the text (`pane/images.rs`), and the manifest says which images were only partly sent. Neither encoding
+//! carries glyph glossary registrations at this pin.
 //!
 //! A rollback ([`Pane::resume`]) undoes the first two, the replies still queued, but does not hold a released program
 //! again; on Unix it also sets the PTY's size again, as the import of an older server clears its pixels. A commit
@@ -57,6 +57,7 @@ use ngterm_ghostty_vt as vt;
 use ngterm_pty::ActorHandle;
 use ngterm_pty::{Child, Master};
 
+use super::images::Uploads;
 use super::{
     Condvar, Core, DELEGATION_WAIT, ExitStatus, HELPER_IDLE, KILL_GRACE, KITTY_WAIT, Lead, NEXT_PANE, Outlet, Pane,
     Parts, Replies, SCROLLBACK_LIMITS, SNAPSHOT_WAIT, assemble, configure, server_terminal, snapshot, start_actor,
@@ -261,6 +262,7 @@ impl Pane {
             size: state.size,
             cell_width_px: state.replies.facts().cell_width_px,
             cell_height_px: state.replies.facts().cell_height_px,
+            image_uploads: state.replies.uploads.cut(),
             offset: state.offset,
             revision: state.revision,
             vt: encoding,
@@ -348,6 +350,7 @@ impl Pane {
             (state.cell_width_px, state.cell_height_px),
             (limits.delegation_wait, limits.kitty_wait),
         );
+        session_replies.uploads = Uploads::taken(state.image_uploads, state.offset);
         let terminal = imported_terminal(state, vt, size, limits, &outlet, &mut session_replies)?;
         outlet.set_alias_key(state.clipboard_alias_key.clone());
         let parts = Parts {
@@ -543,6 +546,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 0,
             cell_height_px: 0,
+            image_uploads: [None; 2],
             offset: 0,
             revision: 0,
             vt: encoding,
@@ -665,6 +669,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 0,
             cell_height_px: 0,
+            image_uploads: [None; 2],
             offset: 0,
             revision: 0,
             vt: VtEncoding::Binary,
@@ -722,6 +727,7 @@ mod tests {
             size,
             cell_width_px: 0,
             cell_height_px: 0,
+            image_uploads: [None; 2],
             offset: 0,
             revision: 0,
             vt: VtEncoding::Binary,
@@ -880,6 +886,7 @@ mod tests {
         type_line(&pane, numbered);
         wait_screen(&pane, "line50");
         print_on_screen(&pane);
+        pane.print(b"\x1b_Ga=t,q=2,i=9,f=24,s=2,v=2,m=1;AAAA\x1b\\").unwrap();
 
         assert!(pane.freeze());
         pane.quiesce(Duration::from_secs(5)).unwrap();
@@ -895,6 +902,7 @@ mod tests {
             Limits::default(),
         )
         .unwrap();
+        assert_eq!(imported.core.lock().replies.uploads.replaced(), [Some(9), None]);
         // not this server's until activated: a drop before would end nothing
         assert!(imported.handed_over.load(Ordering::Acquire));
         #[cfg(windows)]
@@ -1175,6 +1183,7 @@ mod tests {
             size,
             cell_width_px: 0,
             cell_height_px: 0,
+            image_uploads: [None; 2],
             offset: 0,
             revision: 0,
             vt,
@@ -1572,6 +1581,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 0,
             cell_height_px: 0,
+            image_uploads: [None; 2],
             offset: 0,
             revision: 0,
             vt: VtEncoding::Formatter,
