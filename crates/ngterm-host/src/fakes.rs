@@ -457,6 +457,8 @@ pub struct FakeSessionHost {
     bounded_listings: Mutex<Vec<Duration>>,
     /// Every kill asked for, in order: the name and whether it was forced (a batch records each name forced).
     kills: Mutex<Vec<(String, bool)>>,
+    /// Every daemon given up, in order.
+    disowned: Mutex<Vec<String>>,
     /// While set, each kill waits ([`FakeSessionHost::hold_kills`]).
     kills_held: (Mutex<bool>, Condvar),
     /// The outcome a kill of a name reports instead of killing it.
@@ -506,6 +508,7 @@ impl FakeSessionHost {
             screen_errors: Mutex::default(),
             bounded_listings: Mutex::default(),
             kills: Mutex::default(),
+            disowned: Mutex::default(),
             kills_held: (Mutex::default(), Condvar::new()),
             kill_outcomes: Mutex::default(),
             jobs: Mutex::default(),
@@ -642,6 +645,12 @@ impl FakeSessionHost {
         lock(&self.kills).clone()
     }
 
+    /// Every daemon that [`SessionHost::disown`] gave up, in order.
+    #[must_use]
+    pub fn disowned(&self) -> Vec<String> {
+        lock(&self.disowned).clone()
+    }
+
     /// Makes `shell` report `job` as its foreground job, every process of it running until ended.
     pub fn set_job(&self, shell: i32, job: Vec<crate::ProcessRecord>) {
         lock(&self.running).extend(job.iter().copied());
@@ -773,6 +782,10 @@ impl SessionHost for FakeSessionHost {
 
     fn kill_batch(&self, names: &[String]) -> bool {
         kill_each(self, names)
+    }
+
+    fn disown(&self, names: &[String]) {
+        lock(&self.disowned).extend_from_slice(names);
     }
 
     fn foreground_job(&self, shell: i32) -> Option<Vec<crate::ProcessRecord>> {
