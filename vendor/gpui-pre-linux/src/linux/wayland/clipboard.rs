@@ -12,7 +12,7 @@ use wayland_protocols::wp::primary_selection::zv1::client::zwp_primary_selection
 
 use crate::linux::platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
 use crate::linux::clipboard_mime::{listed_mimes, offered_mimes, served, source_data, source_type};
-use crate::linux::{ClipboardHtml, ClipboardMimeError, ClipboardRepresentation, HTML_MIME_TYPE, take_clipboard_html};
+use crate::linux::{ClipboardMimeError, ClipboardRepresentation};
 use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
 
 /// Text mime types that we'll offer to other programs.
@@ -31,9 +31,6 @@ pub(crate) struct Clipboard {
     // Internal clipboard
     contents: Option<ClipboardItem>,
     primary_contents: Option<ClipboardItem>,
-    // The HTML offered with them (ngterm: `with_clipboard_html`)
-    html: Option<ClipboardHtml>,
-    primary_html: Option<ClipboardHtml>,
     // Exactly what a per-MIME write offers (ngterm: `write_clipboard_representations`)
     representations: Option<Vec<ClipboardRepresentation>>,
     primary_representations: Option<Vec<ClipboardRepresentation>>,
@@ -152,8 +149,6 @@ impl Clipboard {
 
             contents: None,
             primary_contents: None,
-            html: None,
-            primary_html: None,
             representations: None,
             primary_representations: None,
 
@@ -166,13 +161,11 @@ impl Clipboard {
 
     pub fn set(&mut self, item: ClipboardItem) {
         self.contents = Some(item);
-        self.html = take_clipboard_html();
         self.representations = None;
     }
 
     pub fn set_primary(&mut self, item: ClipboardItem) {
         self.primary_contents = Some(item);
-        self.primary_html = take_clipboard_html();
         self.primary_representations = None;
     }
 
@@ -198,42 +191,33 @@ impl Clipboard {
             });
         if primary {
             self.primary_contents = text;
-            self.primary_html = None;
             self.primary_representations = Some(representations);
         } else {
             self.contents = text;
-            self.html = None;
             self.representations = Some(representations);
         }
         Ok(())
     }
 
-    /// What this client's own selection holds, per MIME: a per-MIME write's representations, else the item's text
-    /// and HTML.
+    /// What this client's own selection holds, per MIME: a per-MIME write's representations, else the item's text.
     fn own_representations(&self, primary: bool) -> Vec<ClipboardRepresentation> {
-        let (representations, contents, html) = if primary {
-            (&self.primary_representations, &self.primary_contents, &self.primary_html)
+        let (representations, contents) = if primary {
+            (&self.primary_representations, &self.primary_contents)
         } else {
-            (&self.representations, &self.contents, &self.html)
+            (&self.representations, &self.contents)
         };
         if let Some(representations) = representations {
             return representations.clone();
         }
-        let mut own = Vec::new();
-        let with_text = html.as_ref().is_none_or(|html| html.with_text);
-        if with_text && let Some(text) = contents.as_ref().and_then(ClipboardItem::text) {
-            own.push(ClipboardRepresentation {
+        contents
+            .as_ref()
+            .and_then(ClipboardItem::text)
+            .map(|text| ClipboardRepresentation {
                 mime: "text/plain".into(),
                 data: text.into_bytes(),
-            });
-        }
-        if let Some(html) = html {
-            own.push(ClipboardRepresentation {
-                mime: HTML_MIME_TYPE.into(),
-                data: html.html.clone().into_bytes(),
-            });
-        }
-        own
+            })
+            .into_iter()
+            .collect()
     }
 
     /// The MIME types the clipboard (`primary`: the primary selection) advertises.
@@ -293,24 +277,18 @@ impl Clipboard {
             .collect()
     }
 
-    /// The MIME types the clipboard (`primary`: the primary selection) offers: the text types, `text/html` with an
-    /// HTML representation, or `text/html` alone.
+    /// The MIME types the clipboard (`primary`: the primary selection) offers: those of a per-MIME write, else the text
+    /// types.
     pub fn offered(&self, primary: bool) -> Vec<String> {
         let representations = if primary {
             &self.primary_representations
         } else {
             &self.representations
         };
-        if let Some(representations) = representations {
-            return offered_mimes(representations);
+        match representations {
+            Some(representations) => offered_mimes(representations),
+            None => TEXT_MIME_TYPES.map(str::to_owned).to_vec(),
         }
-        let html = if primary { &self.primary_html } else { &self.html };
-        let offered = match html {
-            Some(html) if html.with_text => TEXT_MIME_TYPES.into_iter().chain([HTML_MIME_TYPE]).collect(),
-            Some(_) => vec![HTML_MIME_TYPE],
-            None => TEXT_MIME_TYPES.to_vec(),
-        };
-        offered.into_iter().map(str::to_owned).collect()
     }
 
     pub fn set_offer(&mut self, data_offer: Option<DataOffer<WlDataOffer>>) {
@@ -334,12 +312,6 @@ impl Clipboard {
             }
             return;
         }
-        if mime_type == HTML_MIME_TYPE
-            && let Some(html) = &self.html
-        {
-            self.send_bytes(fd, html.html.as_bytes().to_owned());
-            return;
-        }
         if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
             self.send_bytes(fd, text.as_bytes().to_owned());
         }
@@ -350,12 +322,6 @@ impl Clipboard {
             if let Some(data) = served(representations, &mime_type) {
                 self.send_bytes(fd, data.to_vec());
             }
-            return;
-        }
-        if mime_type == HTML_MIME_TYPE
-            && let Some(html) = &self.primary_html
-        {
-            self.send_bytes(fd, html.html.as_bytes().to_owned());
             return;
         }
         if let Some(text) = self
