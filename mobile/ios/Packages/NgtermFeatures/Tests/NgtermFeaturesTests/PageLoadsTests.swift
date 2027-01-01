@@ -197,7 +197,7 @@ internal struct PageLoadsTests {
         await Wait.until { title() == "light" }
     }
 
-    @Test("HTML that takes the place of a load under way gets the new ground, and the old one does not come back")
+    @Test("HTML that takes the place of a load under way gets the new ground with one change")
     internal func shownOverLoad() async throws {
         serve(Self.first)
         let browser = themed()
