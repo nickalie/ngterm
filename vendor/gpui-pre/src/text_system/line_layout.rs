@@ -12,6 +12,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::LineWrapper;
 
@@ -212,12 +213,23 @@ impl LineLayout {
         let WrapScratch {
             glyph_indices,
             break_indices,
+            cluster_starts,
         } = scratch;
+        // A font without a glyph for a whole grapheme cluster draws it with several glyphs. Only
+        // the first one can start a line.
+        let is_ascii = text.is_ascii();
+        cluster_starts.clear();
+        if !is_ascii {
+            cluster_starts.extend(text.grapheme_indices(true).map(|(index, _)| index));
+        }
+        let starts_cluster =
+            |index: &usize| is_ascii || cluster_starts.binary_search(index).is_ok();
         glyph_indices.clear();
         glyph_indices.extend(
             self.runs
                 .iter()
-                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index)),
+                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
+                .filter(starts_cluster),
         );
         break_indices.clear();
         break_indices
@@ -235,6 +247,7 @@ impl LineLayout {
                     )
                 })
             })
+            .filter(|(_, index, _)| starts_cluster(index))
             .dedup_by(|(_, previous_index, ..), (_, index, ..)| previous_index == index)
             .peekable();
 
@@ -488,6 +501,7 @@ pub(crate) struct LineLayoutCache {
 struct WrapScratch {
     glyph_indices: FxHashSet<usize>,
     break_indices: Vec<usize>,
+    cluster_starts: Vec<usize>,
 }
 
 #[derive(Default)]
