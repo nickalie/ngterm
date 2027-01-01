@@ -15,9 +15,9 @@ const THEME_WORLD: &str = "ngterm-theme";
 /// The rules of a page that must not reach the network, as the desktop's `WebKit` blocks it.
 const NO_NETWORK: &str = r#"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftps?://"},"action":{"type":"block"}}]"#;
 
-/// What leaves a page's text no origin, and thus no store and no cookies, as on the desktop. The scripts of the app and
-/// a page's own refresh stop without `allow-scripts`, and the others are how the app hears of a form, a link to a new
-/// window and a download.
+/// What leaves a page's text no origin, and thus no store and no cookies, as WPE does on the desktop. The scripts of the
+/// app and a page's own refresh stop without `allow-scripts`, and the others are how the app hears of a form, a link to
+/// a new window and a download.
 const NO_ORIGIN: &str = "sandbox allow-downloads allow-forms allow-popups allow-scripts";
 
 /// The rules of a page that loads through its forward at `plan`: it reaches no other port of that host. A cookie knows
@@ -337,9 +337,10 @@ mod tests {
         let document = replica(ReplicaContent::Document, false);
         let text = made(&document).text.unwrap();
         assert_eq!(text.address, format!("ngterm-text://{}/", document.id));
-        let mut policy = text.policy.split(' ');
-        assert_eq!(policy.next(), Some("sandbox"));
-        assert!(policy.all(|token| token != "allow-same-origin"));
+        assert_eq!(
+            text.policy,
+            "sandbox allow-downloads allow-forms allow-popups allow-scripts"
+        );
         for content in [
             ReplicaContent::Html,
             ReplicaContent::Markdown,
