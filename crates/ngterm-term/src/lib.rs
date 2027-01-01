@@ -20,8 +20,8 @@
 //! kind of pane:
 //!
 //! - Writing and sizing: [`Pane::write`] queues input, [`Pane::resize`] resizes the VT and the program's end (the
-//!   PTY, the session or the channel), [`Pane::frame`] captures the screen for painting, [`Pane::take_events`] drains
-//!   the effects.
+//!   PTY, the session or the channel), [`Pane::frame`] captures the screen for painting, [`Pane::take_events`] takes a
+//!   batch of the effects ([`Pane::take_waiting_events`] all of them).
 //! - Input: [`Pane::key`] (a toolkit-neutral [`KeyInput`], encoded for the terminal's keyboard modes),
 //!   [`Pane::send`] (a binding's text), [`Pane::mouse`], [`Pane::wheel`] (routed as Ghostty routes the wheel),
 //!   [`Pane::focus`], [`Pane::paste`], [`Pane::scroll`].
