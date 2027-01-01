@@ -92,6 +92,24 @@ fn no_answer_names_what_ssh_said_only_when_it_said_something() {
 }
 
 #[test]
+fn what_ssh_said_over_several_lines_stays_one_sentence() {
+    let said =
+        "kex_exchange_identification: read: Connection reset by peer\r\nConnection reset by 127.0.0.1 port 40561\r\n";
+    assert_eq!(
+        no_answer(&answered(255, "", said), HOST, "nothing was created"),
+        "studio gave no answer (kex_exchange_identification: read: Connection reset by peer Connection reset by \
+         127.0.0.1 port 40561); nothing was created"
+    );
+    assert_eq!(
+        unattached(SESSION_NOUN, CREATED, HOST, said),
+        format!(
+            "created session {CREATED} on studio but could not attach it: kex_exchange_identification: read: Connection \
+             reset by peer Connection reset by 127.0.0.1 port 40561; `ngtermctl live attach studio {CREATED}` attaches it"
+        )
+    );
+}
+
+#[test]
 fn too_old_names_the_host() {
     assert_eq!(
         too_old(HOST),

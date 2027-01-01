@@ -2,12 +2,11 @@
 //! name and failure reason, and its detail from the tail of what the command wrote to stderr.
 //!
 //! The runner posts the panel without the control dispatcher's text validation, so every string here is already
-//! stripped of escape sequences and control characters and capped at [`HudSpec::MAX_TEXT_LENGTH`].
+//! [`one_line`] and capped at [`HudSpec::MAX_TEXT_LENGTH`]. An unstripped CSI would paint outside the panel.
 
 use crate::clusters;
 use crate::hud::{HudSpec, text_length};
-use crate::model::naming::sanitized;
-use crate::terminal_text::stripping_escapes;
+use crate::terminal_text::{is_line_break, one_line};
 
 /// How much of stderr is retained, in bytes: only the last line is shown, and a command writing megabytes must not
 /// grow the buffer with it.
@@ -19,9 +18,9 @@ pub const TAIL_LIMIT: usize = 16 * 1024;
 #[must_use]
 pub fn detail(tail: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(tail);
-    text.split(is_newline)
+    text.split(is_line_break)
         .rev()
-        .map(cleaned)
+        .map(one_line)
         .find(|line| !line.is_empty())
         .map(capped)
 }
@@ -31,32 +30,19 @@ pub fn detail(tail: &[u8]) -> Option<String> {
 #[must_use]
 pub fn message(name: &str, reason: &str) -> String {
     const SEPARATOR: &str = ": ";
-    let reason = cleaned(reason);
+    let reason = one_line(reason);
     let used = text_length(&format!("{reason}{SEPARATOR}"));
     if used >= HudSpec::MAX_TEXT_LENGTH {
         return capped(reason);
     }
     let room = HudSpec::MAX_TEXT_LENGTH - used;
-    let mut name = cleaned(name);
+    let mut name = one_line(name);
     while text_length(&name) > room && clusters::pop(&mut name) {}
     if name.is_empty() {
         reason
     } else {
         format!("{name}{SEPARATOR}{reason}")
     }
-}
-
-fn is_newline(c: char) -> bool {
-    matches!(
-        c,
-        '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
-    )
-}
-
-/// Escape sequences dropped, then control characters, then surrounding blanks: an unstripped CSI would paint
-/// outside the panel, and stripping C0 alone leaves the `[31m` an escape trails behind.
-fn cleaned(text: &str) -> String {
-    super::keybind::trim_blank(&sanitized(&stripping_escapes(text))).to_owned()
 }
 
 /// Truncates to what a HUD accepts, measured in [`text_length`]'s unit, one grapheme cluster at a time.

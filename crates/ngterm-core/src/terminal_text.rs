@@ -1,8 +1,11 @@
 //! Text a terminal program wrote, read as the text it shows (upstream's `TerminalText.strippingEscapes`; its
 //! `sanitized` half is [`crate::model::naming::sanitized`]): a diff page's `--- `/`+++ ` headers and a failed custom
-//! command's panel drop the escape sequences that `text.js` paints or ignores.
+//! command's panel drop the escape sequences that `text.js` paints or ignores. [`one_line`] puts such a text in one
+//! sentence of ngterm's own.
 
 use std::borrow::Cow;
+
+use crate::model::naming::sanitized;
 
 const ESC: char = '\u{1b}';
 const BEL: char = '\u{07}';
@@ -32,6 +35,28 @@ pub fn stripping_escapes(text: &str) -> Cow<'_, str> {
         index = sequence_end(&chars, index + 2, kind);
     }
     Cow::Owned(result)
+}
+
+/// Whether `c` ends a line (Swift's `Character.isNewline`).
+#[must_use]
+pub fn is_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\u{0B}' | '\u{0C}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// `text` on one line, as a reason reads inside a sentence: no escape sequence or control character, each run of line
+/// breaks (with the blanks around it) and each tab one space, no blanks at the ends. Upstream drops the break and the
+/// tab as any other control character, which joins the words beside it.
+#[must_use]
+pub fn one_line(text: &str) -> String {
+    stripping_escapes(text)
+        .split(is_line_break)
+        .map(|line| sanitized(&line.replace('\t', " ")).trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The index past a sequence of `kind` (the character after its ESC) whose body starts at `index`; it can be past the

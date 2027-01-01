@@ -310,7 +310,7 @@ fn countdown(left: Duration) -> String {
 /// `reason(fromStderr:)`).
 fn reason(stderr: &str) -> Option<String> {
     let last = stderr
-        .split(['\n', '\r', '\u{0b}', '\u{0c}', '\u{85}', '\u{2028}', '\u{2029}'])
+        .split(crate::terminal_text::is_line_break)
         .map(crate::model::naming::sanitized)
         .rfind(|line| !line.chars().all(char::is_whitespace))?;
     let line = last.trim_matches(|ch: char| ch == ' ' || ch == '\t');
