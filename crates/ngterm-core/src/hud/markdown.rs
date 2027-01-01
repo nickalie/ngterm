@@ -671,8 +671,8 @@ impl Limits {
     }
 }
 
-/// The fewest columns that show each wide character of `lines` beside its prefix; 1 when all are narrow, since
-/// upstream keeps no room for a prefix.
+/// The fewest columns that hold each wide character of `lines` beside the prefix of its line; 1 when all are narrow,
+/// since upstream keeps no room for a prefix. A table row does not wrap, so [`fitted`] can cut its characters there.
 #[must_use]
 pub fn least_width(lines: &[Line]) -> usize {
     lines
