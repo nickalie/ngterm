@@ -164,7 +164,17 @@ pub(crate) fn press_node(
     name: &str,
     is: impl Fn(&gpui_kit::accesskit::Node) -> bool,
 ) {
-    use gpui_kit::accesskit::{Action, ActionRequest, TreeId};
+    act_on_node(cx, name, gpui_kit::accesskit::Action::Click, is);
+}
+
+/// Sends `action` to the published node that `is` picks, called `name` when there is none.
+fn act_on_node(
+    cx: &mut gpui_kit::VisualTestContext,
+    name: &str,
+    action: gpui_kit::accesskit::Action,
+    is: impl Fn(&gpui_kit::accesskit::Node) -> bool,
+) {
+    use gpui_kit::accesskit::{ActionRequest, TreeId};
 
     let update = cx.a11y_tree_update().expect("the window sent its accessibility tree");
     let (target_node, _) = update
@@ -173,7 +183,7 @@ pub(crate) fn press_node(
         .find(|(_, node)| is(node))
         .unwrap_or_else(|| panic!("{name} is in the accessibility tree"));
     cx.a11y_action(ActionRequest {
-        action: Action::Click,
+        action,
         target_tree: TreeId::ROOT,
         target_node: *target_node,
         data: None,
@@ -674,6 +684,30 @@ fn a_menu_opened_by_assistive_technology_gives_the_keyboard_back(cx: &mut TestAp
     assert!(holds_keyboard(cx, &field), "the field holds the keyboard again");
 }
 
+/// A UIA client focuses a control before it presses it (`AutoSetFocus`), so the button has the keyboard at the press.
+#[gpui_kit::test]
+fn a_menu_that_assistive_technology_focused_and_opened_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::Action;
+
+    let (mut window, field) = return_probe(cx);
+    let cx = &mut window;
+    cx.activate_a11y();
+    cx.run_until_parked();
+    for press in [Action::Expand, Action::Click] {
+        for action in [Action::Focus, press] {
+            act_on_node(cx, "menu", action, |node| node.label() == Some("menu"));
+            cx.run_until_parked();
+            assert!(!holds_keyboard(cx, &field), "{action:?} takes the keyboard");
+        }
+        assert!(cx.debug_bounds("pick").is_some(), "{press:?} opens the menu");
+        escape(cx);
+        assert!(
+            holds_keyboard(cx, &field),
+            "{press:?}: the field has the keyboard again"
+        );
+    }
+}
+
 /// A press on a menu button while a context menu holds the keyboard closes the context menu and opens its own; once
 /// that menu closes, the field that held the keyboard before the context menu holds it again.
 #[gpui_kit::test]
@@ -738,6 +772,25 @@ fn an_item_that_moves_the_keyboard_keeps_it_where_it_moved(cx: &mut TestAppConte
     assert!(cx.debug_bounds("dialog-pick").is_none(), "the item closed the menu");
     assert!(holds_keyboard(cx, &dialog), "the dialog holds the keyboard");
     assert!(!holds_keyboard(cx, &field));
+}
+
+#[gpui_kit::test]
+fn a_second_menu_that_assistive_technology_focused_and_opened_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::Action;
+
+    let (mut window, field) = return_probe(cx);
+    let cx = &mut window;
+    cx.activate_a11y();
+    cx.run_until_parked();
+    for label in ["other", "menu"] {
+        for action in [Action::Focus, Action::Expand] {
+            act_on_node(cx, label, action, |node| node.label() == Some(label));
+            cx.run_until_parked();
+        }
+    }
+    assert!(cx.debug_bounds("pick").is_some(), "the second menu is open");
+    escape(cx);
+    assert!(holds_keyboard(cx, &field), "the field has the keyboard again");
 }
 
 /// An assistive technology's press opens a second menu over an open one, as it sends no press outside the first;
