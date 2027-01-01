@@ -190,11 +190,22 @@ fn a_hung_agent() {
     };
     let mut test = TcpStream::connect(address).unwrap();
     test.set_read_timeout(Some(Duration::from_mins(3))).unwrap();
-    let _ = test.read(&mut [0]);
+    assert_eq!(end_of(&mut test).unwrap(), 0, "the test ends the connection");
 }
 
-/// The program that a test ends during its probe, and nothing without the variable. It stands in for the installer,
-/// whose limit of 3 s can come before both processes of `claude` run.
+/// What ends a read from `connection`, which gets no data. On Linux, a stop and continue of the run interrupts a read
+/// with a time limit.
+fn end_of(connection: &mut TcpStream) -> io::Result<usize> {
+    loop {
+        match connection.read(&mut [0]) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            end => return end,
+        }
+    }
+}
+
+/// The program that a test ends during its probe, and nothing without the variable. It stands in for the installer
+/// where both processes of `claude` have to run: the limit of 3 s can come before that.
 #[test]
 fn a_caller_of_a_hung_probe() {
     if std::env::var_os(HUNG_AGENT_REPORTS_TO).is_some() {
@@ -223,7 +234,7 @@ impl HungClaude {
             let claude = format!("#!/bin/sh\n'{agent}' --exact a_hung_agent &\nexec '{agent}' --exact a_hung_agent\n");
             write_executable(&bin.join("claude"), &claude)?;
             let shell = format!(
-                "#!/bin/sh\nPATH='{}:/usr/bin:/bin'\nexport PATH\nexec /bin/sh -c \"$2\"\n",
+                "#!/bin/sh\nPATH='{}'\nexport PATH\nexec /bin/sh -c \"$2\"\n",
                 bin.display()
             );
             write_executable(&bin.join("login-shell"), &shell)?;
@@ -240,13 +251,21 @@ impl HungClaude {
 
     /// [`a_caller_of_a_hung_probe`] as a program that probes this `claude`.
     fn caller(&self) -> io::Result<Command> {
-        let mut command = headless(
-            &std::env::current_exe()?,
-            &self.dir.path().join("home"),
-            &self.dir.path().join("state"),
-        );
+        let mut command = self.probing(&std::env::current_exe()?)?;
+        command.args(["--exact", "a_caller_of_a_hung_probe"]);
+        Ok(command)
+    }
+
+    /// The real installer, which probes this `claude`.
+    fn installer(&self) -> io::Result<Command> {
+        let mut command = self.probing(&support::binary())?;
+        command.arg("--install-agent-hooks");
+        Ok(command)
+    }
+
+    fn probing(&self, program: &Path) -> io::Result<Command> {
+        let mut command = headless(program, &self.home(), &self.dir.path().join("state"));
         command
-            .args(["--exact", "a_caller_of_a_hung_probe"])
             .env("SHELL", self.dir.path().join("bin/login-shell"))
             .env("PATH", self.dir.path().join("bin"))
             .env(HUNG_AGENT_REPORTS_TO, self.agents.local_addr()?.to_string())
@@ -256,12 +275,17 @@ impl HungClaude {
         Ok(command)
     }
 
-    /// The connections of both processes once `claude` hangs, or none if they do not come while `waits`.
-    fn hung(&self, waits: impl Fn() -> bool) -> Option<[TcpStream; 2]> {
-        Some([self.connection(&waits)?, self.connection(&waits)?])
+    fn home(&self) -> PathBuf {
+        self.dir.path().join("home")
     }
 
-    fn connection(&self, waits: impl Fn() -> bool) -> Option<TcpStream> {
+    /// The connections of both processes once `claude` hangs, or none if they do not come while `waits`.
+    fn hung(&self, mut waits: impl FnMut() -> bool) -> Option<[TcpStream; 2]> {
+        Some([self.connection(&mut waits)?, self.connection(&mut waits)?])
+    }
+
+    /// The connection of one process of `claude`, or none if it does not come while `waits`.
+    fn connection(&self, mut waits: impl FnMut() -> bool) -> Option<TcpStream> {
         loop {
             let last = !waits();
             if let Ok((agent, _)) = self.agents.accept() {
@@ -282,54 +306,107 @@ fn for_a_minute() -> impl Fn() -> bool {
 }
 
 /// Each of `agents` ends well before it does so by itself.
-fn assert_ended(agents: [TcpStream; 2], how: &str) -> io::Result<()> {
+fn assert_ended(agents: impl IntoIterator<Item = TcpStream>, how: &str) -> io::Result<()> {
     for mut agent in agents {
         agent.set_read_timeout(Some(Duration::from_secs(20)))?;
-        let end = agent.read(&mut [0]);
-        let still_runs = end
-            .as_ref()
-            .is_err_and(|error| matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut));
-        assert!(!still_runs, "{how} left a process of claude: {end:?}");
+        let end = end_of(&mut agent).or_else(|error| match error.kind() {
+            io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted => Ok(0),
+            _ => Err(error),
+        });
+        assert!(matches!(end, Ok(0)), "{how} left a process of claude: {end:?}");
     }
     Ok(())
+}
+
+/// A program in the foreground of a terminal of its own.
+struct InTerminal {
+    child: ngterm_pty::Child,
+    terminal: ngterm_pty::ActorHandle,
+}
+
+impl InTerminal {
+    fn start(program: &Command) -> io::Result<Self> {
+        let mut command = ngterm_pty::Command::new(program.get_program())
+            .args(program.get_args())
+            .env_clear();
+        for (name, value) in program.get_envs() {
+            command = command.env(name, value.unwrap_or_default());
+        }
+        let ngterm_pty::Spawned { master, child } = ngterm_pty::spawn(&command, ngterm_pty::Size::cells(24, 80))?;
+        // a pseudo console holds its program back until the terminal answers where the cursor is
+        let answer_cursor = Box::new(|read: &[u8]| {
+            let asked = read.windows(4).any(|bytes| bytes == b"\x1b[6n");
+            asked.then(|| b"\x1b[1;1R".to_vec()).into_iter().collect()
+        });
+        let terminal = ngterm_pty::Actor::spawn(ngterm_pty::ActorConfig::new("hung-probe", master, answer_cursor))?;
+        Ok(Self { child, terminal })
+    }
+
+    /// Types Ctrl+C, which a program that already ended does not get.
+    fn ctrl_c(&self) {
+        let _ = self.terminal.write_input(b"\x03");
+    }
+
+    /// The status of the program, which ends in a minute.
+    fn end(mut self) -> io::Result<ngterm_pty::ExitStatus> {
+        let waits = for_a_minute();
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                self.terminal.shutdown();
+                return Ok(status);
+            }
+            assert!(waits(), "the program did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+fn assert_ended_by_ctrl_c(status: &ngterm_pty::ExitStatus) {
+    #[cfg(unix)]
+    assert!(status.signal().is_some(), "{status:?}");
+    #[cfg(windows)]
+    assert_eq!(status.exit_code(), 0xC000_013A, "{status:?}");
 }
 
 #[test]
 fn ctrl_c_ends_the_caller_and_the_probe_that_hangs() {
     let claude = HungClaude::new().unwrap();
-    let caller = claude.caller().unwrap();
-    let mut command = ngterm_pty::Command::new(caller.get_program())
-        .args(caller.get_args())
-        .env_clear();
-    for (name, value) in caller.get_envs() {
-        command = command.env(name, value.unwrap());
-    }
-    let ngterm_pty::Spawned { master, mut child } =
-        ngterm_pty::spawn(&command, ngterm_pty::Size::cells(24, 80)).unwrap();
-    // a pseudo console holds its program back until the terminal answers where the cursor is
-    let answer_cursor = Box::new(|read: &[u8]| {
-        let asked = read.windows(4).any(|bytes| bytes == b"\x1b[6n");
-        asked.then(|| b"\x1b[1;1R".to_vec()).into_iter().collect()
-    });
-    let terminal = ngterm_pty::Actor::spawn(ngterm_pty::ActorConfig::new("hung-probe", master, answer_cursor)).unwrap();
-
+    let caller = InTerminal::start(&claude.caller().unwrap()).unwrap();
     let agents = claude.hung(for_a_minute()).unwrap();
-    terminal.write_input(b"\x03").unwrap();
-
-    let deadline = Instant::now() + Duration::from_secs(20);
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        assert!(Instant::now() < deadline, "the caller outlived Ctrl+C");
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    #[cfg(unix)]
-    assert!(status.signal().is_some(), "{status:?}");
-    #[cfg(windows)]
-    assert_eq!(status.exit_code(), 0xC000_013A, "{status:?}");
+    caller.ctrl_c();
+    assert_ended_by_ctrl_c(&caller.end().unwrap());
     assert_ended(agents, "Ctrl+C").unwrap();
-    terminal.shutdown();
+}
+
+/// An install that reached its own limit before Ctrl+C succeeds and shows nothing, so another one starts.
+#[test]
+fn ctrl_c_ends_the_installer_during_a_probe_that_hangs() {
+    let waits = for_a_minute();
+    let (status, agent) = loop {
+        let claude = HungClaude::new().unwrap();
+        let mut install = InTerminal::start(&claude.installer().unwrap()).unwrap();
+        let agent = claude.connection(|| install.child.try_wait().unwrap().is_none());
+        install.ctrl_c();
+        let status = install.end().unwrap();
+        match agent {
+            Some(agent) if !status.success() => break (status, agent),
+            _ => assert!(status.success(), "the install failed before its probe: {status:?}"),
+        }
+        assert!(waits(), "no install ended by Ctrl+C");
+    };
+    assert_ended_by_ctrl_c(&status);
+    assert_ended([agent], "Ctrl+C").unwrap();
+}
+
+#[test]
+fn an_install_succeeds_after_the_limit_of_a_probe_that_hangs() {
+    let claude = HungClaude::new().unwrap();
+    let install = InTerminal::start(&claude.installer().unwrap()).unwrap();
+    let status = install.end().unwrap();
+    assert!(status.success(), "{status:?}");
+    let settings = fs::read_to_string(claude.home().join(".claude/settings.json")).unwrap();
+    assert!(settings.contains("ngterm-claude-status"), "{settings}");
+    assert!(!settings.contains("\"Interrupt\""), "{settings}");
 }
 
 #[cfg(unix)]
