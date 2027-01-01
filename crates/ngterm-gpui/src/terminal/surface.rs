@@ -309,11 +309,7 @@ impl Actions<'_> {
         let copied = |format| pane.copy_selection(format, config.copy_trim, &config.copy_codepoints);
         let location = ClipboardLocation::Standard;
         match format {
-            CopyFormat::Mixed => {
-                if let Some(text) = self.shared.selected_text(pane) {
-                    self.shared.copy_mixed(pane, &text, &[location]);
-                }
-            }
+            CopyFormat::Mixed => self.shared.copy_mixed(pane, &[location], usize::MAX),
             CopyFormat::Html => {
                 if let Some(html) = copied(TextFormat::Html) {
                     self.queue(Effect::CopyHtml {

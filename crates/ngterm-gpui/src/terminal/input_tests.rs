@@ -3219,7 +3219,7 @@ fn a_middle_click_pastes_the_text_of_a_selection_without_its_html(cx: &mut TestA
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_large_selection_is_copied_once_its_html_is_made(cx: &mut TestAppContext) {
+fn a_large_selection_is_copied_at_once_without_its_html(cx: &mut TestAppContext) {
     let line = "0123456789".repeat(6);
     let script = format!("yes {line} | head -n 20000; printf 'ready'; exec sleep 30");
     let mut f = fixture(cx, &script, config("copy-on-select = both\n"));
@@ -3229,38 +3229,24 @@ fn a_large_selection_is_copied_once_its_html_is_made(cx: &mut TestAppContext) {
     assert!(expected.len() > super::LARGE_COPY);
     // not by `assert_eq`, which prints both texts
     let is_expected = |text: Option<&str>| text == Some(expected.as_str());
-    // the queue runs, but the HTML is not made yet
-    let start = |f: &mut Fixture<'_>| {
-        seed_clipboards(f);
-        assert!(shared.pane().unwrap().select_all().unwrap());
-        shared.copy_on_select();
-        f.terminal.update(f.cx, Terminal::pump);
-        assert!(is_seeded(&offered(f, SELECTION)));
-    };
-    start(&mut f);
-    f.cx.run_until_parked();
+    seed_clipboards(&mut f);
+    assert!(shared.pane().unwrap().select_all().unwrap());
+    shared.copy_on_select();
+    // one pump, and nothing that waits for other work
+    f.terminal.update(f.cx, Terminal::pump);
     for location in [STANDARD, SELECTION] {
         let (text, html) = offered(&mut f, location);
         assert!(is_expected(text.as_deref()), "{location:?}");
-        // each page of Ghostty's memory has an element of its own, so the text is not in one piece
-        let rows = html.map(|html| (html.matches(&line).count(), html.contains("ready")));
-        assert_eq!(rows, Some((20000, true)), "{location:?}");
+        assert!(html.is_none(), "{location:?}");
     }
-    // a write that came later stays, on its own location alone
-    start(&mut f);
-    f.cx.update(|_, cx| {
-        super::selection_clipboard::write(SELECTION, ClipboardItem::new_string("newer".into()), cx);
-    });
-    f.cx.run_until_parked();
-    let selection = f.cx.update(|_, cx| super::selection_clipboard::read(SELECTION, cx));
-    assert_eq!(selection.and_then(|item| item.text()).as_deref(), Some("newer"));
-    assert!(is_expected(offered(&mut f, STANDARD).0.as_deref()));
-    // the HTML of another selection does not go beside the text
-    start(&mut f);
-    shared.pane().unwrap().clear_selection().unwrap();
-    f.cx.run_until_parked();
-    let selection = f.cx.update(|_, cx| super::selection_clipboard::read(SELECTION, cx));
-    assert!(is_expected(selection.and_then(|item| item.text()).as_deref()));
+    let mut surface = super::TerminalSurface::new(shared);
+    assert!(surface.binding_action("copy_to_clipboard:mixed"));
+    run_queued(&f.terminal, f.cx);
+    let (text, html) = offered(&mut f, STANDARD);
+    assert!(is_expected(text.as_deref()));
+    // each page of Ghostty's memory has an element of its own, so the text is not in one piece
+    let rows = html.map(|html| (html.matches(&line).count(), html.contains("ready")));
+    assert_eq!(rows, Some((20000, true)));
 }
 
 #[gpui_kit::test]
