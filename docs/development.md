@@ -2621,7 +2621,7 @@ as before, with no error. A Windows origin can't be reached at all yet, as above
 - A pick bound to a session shows in the sheet over that session; the terminal reports the color scheme that SwiftUI
   gives it.
 - Its Settings > Logs is Android's (`Logs/` in its features package): the log is in Application Support, kept out of
-  backups, and Share hands the system's share sheet a file of its own each time. An Objective-C exception is logged
+  backups, and each Share writes one file of its own for the system's share sheet. An Objective-C exception is logged
   as it ends the process; any other crash (a Swift trap, a signal) is logged at the next start, from the report the
   system delivers then (MetricKit): its exception type, signal and top frame, never its reason.
 - Its key is kept in the Keychain. Settings ▸ Keys ▸ Export private key writes it out for another install, as

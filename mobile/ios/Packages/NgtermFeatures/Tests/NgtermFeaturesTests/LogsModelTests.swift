@@ -6,7 +6,7 @@ import Testing
 @testable import NgtermFeatures
 
 /// The Logs page's model over a log in memory (mobile/android's `LogsViewModelTest`): the newest window, newest first,
-/// Copy's lines and its own line, Share's file of its own each time and its failure, and Clear.
+/// Copy's lines and its own line, each Share's one export and its failure, and Clear.
 @MainActor
 @Suite("the Logs page's model")
 internal struct LogsModelTests {
@@ -17,6 +17,11 @@ internal struct LogsModelTests {
 
     private var exports: URL {
         directory.appending(path: "export")
+    }
+
+    // how often the log says it was exported
+    private var exportLines: Int {
+        log.lines.count { $0.contains("exported bytes=") }
     }
 
     private func model() -> LogsModel {
@@ -67,26 +72,45 @@ internal struct LogsModelTests {
         #expect(model.lines.first?.text == "copied the shown lines")
     }
 
-    @Test("each Share writes the whole log to a file of its own, at the same time too, and the next page deletes them")
-    internal func export() async throws {
+    @Test("a Share writes the whole log once, however often and at the same time its share sheet asks for the file")
+    internal func exportsOnce() async throws {
         defer { remove() }
         log.append(level: .info, tag: "app", message: "started version=0.2.5")
         let model = model()
         await model.refresh()
-        let first = try await model.export()
-        #expect(first.lastPathComponent == LogsModel.exportName)
-        let written = try String(contentsOf: first, encoding: .utf8)
+        let share = model.share
+        async let first = model.export(for: share)
+        async let second = model.export(for: share)
+        let together = try await [first, second]
+        let file = try #require(together.first)
+        log.append(level: .info, tag: "link", message: "connect asked label=build-01")
+        let late = try await model.export(for: share)
+        #expect(together + [late] == [file, file, file])
+        #expect(exportLines == 1)
+        #expect(file.lastPathComponent == LogsModel.exportName)
+        let written = try String(contentsOf: file, encoding: .utf8)
         #expect(written.contains("started version=0.2.5"))
         #expect(model.lines.first?.text == "exported bytes=\(written.utf8.count)")
-        // the share sheet asks for the file more than once, and at the same time: each ask gets a file of its own
-        async let second = model.export()
-        async let third = model.export()
-        let files = try await [first, second, third]
-        #expect(Set(files).count == files.count)
-        #expect(files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) }, "a share sheet's file went")
         #expect(!model.exportFailed)
+    }
+
+    @Test("the next Share writes the newest lines to a file of its own, and the next page deletes them all")
+    internal func exportsAgain() async throws {
+        defer { remove() }
+        log.append(level: .info, tag: "app", message: "started version=0.2.5")
+        let model = model()
+        await model.refresh()
+        let first = try await model.export(for: model.share)
+        log.append(level: .info, tag: "link", message: "connect asked label=build-01")
+        let second = try await model.export(for: model.share)
+        #expect(first != second)
+        #expect(exportLines == 2)
+        #expect(try String(contentsOf: second, encoding: .utf8).contains("connect asked label=build-01"))
+        let earlier = try String(contentsOf: first, encoding: .utf8)
+        #expect(!earlier.contains("connect asked"), "an app that got the first Share reads a later log")
         let next = self.model()
         await next.refresh()
+        let files = [first, second]
         #expect(files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) }, "an earlier page's export stays")
     }
 
@@ -95,19 +119,27 @@ internal struct LogsModelTests {
         defer { remove() }
         log.failsExport = true
         let model = model()
+        let share = model.share
         await #expect(throws: LogError.self) {
-            try await model.export()
+            try await model.export(for: share)
         }
         #expect(model.exportFailed)
         #expect(model.lines.first?.level == .warning)
         #expect(model.lines.first?.text == "export failed: the file could not be written")
         model.dismissExportFailure()
-        #expect(!model.exportFailed)
         await #expect(throws: LogError.self) {
-            try await model.export()
+            try await model.export(for: share)
         }
+        #expect(!model.exportFailed, "the same Share says it once")
+        await #expect(throws: LogError.self) {
+            try await model.export(for: model.share)
+        }
+        #expect(model.exportFailed)
         await model.refresh()
         #expect(!model.exportFailed)
+        log.failsExport = false
+        _ = try await model.export(for: model.share)
+        #expect(exportLines == 1, "a later Share tries again")
     }
 
     @Test("Clear deletes every line, and the log starts again saying so")

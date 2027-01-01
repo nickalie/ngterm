@@ -58,7 +58,7 @@ internal struct LogsSnapshotTests {
         let log = Self.log()
         log.failsExport = true
         let model = LogsModel(log: log, exportDirectory: FileManager.default.temporaryDirectory)
-        _ = try? await model.export()
+        _ = try? await model.export(for: model.share)
         ScreenSnapshot.check(Self.page(model), named: "logs-export-failed", variant: .light)
     }
 }

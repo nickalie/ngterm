@@ -77,6 +77,8 @@ internal final class LogsTests: XCTestCase {
         LogsPage.expectNewest("settings page=logs", in: app)
 
         LogsPage.shareAndClose(in: app)
+        let exports = LogsPage.allShownLines(in: app).filter { $0.contains("exported bytes=") }
+        XCTAssertEqual(exports.count, 1, "one Share wrote the log more than once: \(exports)")
 
         LogsPage.clearAsksFirst(in: app)
     }

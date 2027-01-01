@@ -19,7 +19,10 @@ internal struct LogsActions: View {
             }
             .disabled(model.shown.isEmpty)
             .accessibilityIdentifier("logs-copy")
-            ShareLink(item: LogExport(model: model), preview: SharePreview(String(localized: "ngterm log"))) {
+            ShareLink(
+                item: LogExport(model: model, share: model.share),
+                preview: SharePreview(String(localized: "ngterm log"))
+            ) {
                 Label(String(localized: "Share log"), systemImage: "square.and.arrow.up")
                     .font(Typography.detail.weight(.semibold))
                     .frame(minHeight: Spacing.hitTarget)

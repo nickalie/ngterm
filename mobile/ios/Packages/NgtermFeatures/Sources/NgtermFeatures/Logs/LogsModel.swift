@@ -4,10 +4,10 @@ import Observation
 
 /// The Logs screen over the diagnostic log (mobile/android's `LogsViewModel`).
 ///
-/// It reads the log's newest window (``windowBytes``, at most ``maxLines`` lines) off the main thread. Share writes
-/// the whole log as ``exportName`` into a directory of its own under the export directory, each time the share sheet
-/// asks (it asks more than once, and at the same time); the page deletes the exports of earlier pages as it opens,
-/// never one a share sheet may still read. Clear empties the log. Its own lines go to the same log.
+/// It reads the log's newest window (``windowBytes``, at most ``maxLines`` lines) off the main thread. Each Share
+/// writes the whole log once, as ``exportName`` in a directory of its own under the export directory, however often its
+/// share sheet asks; the page deletes the exports of earlier pages as it opens, never one a share sheet may still read.
+/// Clear empties the log. Its own lines go to the same log.
 @preconcurrency
 @MainActor
 @Observable
@@ -39,6 +39,8 @@ public final class LogsModel {
     public private(set) var isCut = false
     /// Whether the last Share couldn't write its file, until the log is read again or it is dismissed.
     public private(set) var exportFailed = false
+    /// The next Share: a new one from the moment a share sheet first asks for this one's file.
+    internal private(set) var share = LogShare()
     @ObservationIgnored private let log: any AppLogProtocol
     @ObservationIgnored private let exportDirectory: URL
 
@@ -94,10 +96,22 @@ public final class LogsModel {
         apply(await Self.read(log))
     }
 
-    /// Writes the whole log to a file of its own for the share sheet, and hands back where it is.
+    /// The file with the whole log for `share`, written as its share sheet first asks.
     ///
     /// No two shares share a file: an app that got an earlier share never reads a later log.
-    public func export() async throws -> URL {
+    internal func export(for share: LogShare) async throws -> URL {
+        if let file = share.file {
+            return try await file.value
+        }
+        let file = Task {
+            try await writeExport()
+        }
+        share.file = file
+        self.share = LogShare()
+        return try await file.value
+    }
+
+    private func writeExport() async throws -> URL {
         do {
             let file = try await Self.write(log, under: exportDirectory)
             apply(await Self.read(log))

@@ -1139,11 +1139,12 @@ same in Material; this one is an inset grouped `List`.
   log's contract: the core keeps those out by construction, and the app's own lines hold to the same.
 - **Actions,** each a row, 44 pt (`LogsActions`), the glyph in its own column and the words wrapping beside it: **Copy
   lines shown** (a `CopyButton`: the lines shown and no other, as the log wrote them, oldest first; "Copied" for 2 s),
-  **Share log** (a `ShareLink`: the whole log as `ngterm-log.txt`, written when the app picked asks for it, a file of
-  its own each time the share sheet asks, which it does more than once and at the same time, so an app that got an
-  earlier share never reads a later log; the page deletes earlier pages' exports as it opens, never one a share sheet
-  may still read), and **Clear logs** in `failed`, behind `confirmingDestructive` ("Clear logs?", what is lost, **Clear
-  logs**); the log then starts with a line saying it was cleared.
+  **Share log** (a `ShareLink`: the whole log as `ngterm-log.txt`, written once for each Share, as its share sheet
+  first asks; the sheet asks more than once and at the same time, and gets the same file each time. The next Share
+  writes a file of its own, so an app that got an earlier share never reads a later log; the page deletes earlier
+  pages' exports as it opens, never one a share sheet may still read), and **Clear logs** in `failed`, behind
+  `confirmingDestructive` ("Clear logs?", what is lost, **Clear logs**); the log then starts with a line saying it was
+  cleared.
 - **Extent:** the actions' footer (`FormHint` note): how many lines and how big, newest first, times in UTC. A log
   longer than the page reads (its newest 48 KiB, at most 300 lines) says so, and that Copy takes these while Share
   sends all of it.
