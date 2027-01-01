@@ -15,10 +15,10 @@ use ngterm_core::html::HtmlPageKind;
 #[cfg(target_os = "linux")]
 use ngterm_core::html::{HtmlNavigationAction, HtmlNavigationTarget, REPLICA_SCHEME};
 use ngterm_core::html::{HtmlOverlay, markdown_link_path, replica_url_of, strictly_inside, volume};
-#[cfg(target_os = "linux")]
-use ngterm_wpe_client::TEXT_SCHEME;
 use url::Url;
 
+#[cfg(target_os = "linux")]
+pub use ngterm_core::html::text_address::{text_document, text_uri};
 pub use ngterm_core::html::viewer::{
     LoadEvent, LoadOutcome, LoadTracker, NOT_THIS_PAGE, StripItem, ThemeChange, browser_url, identity_tooltip,
     needs_report, page_info, page_url, replica_read, shown_after_page_change, strip_items, theme_change,
@@ -120,32 +120,14 @@ pub fn navigation_proceeds(uri: &str, new_window: bool, allows: impl FnOnce() ->
 }
 
 #[cfg(target_os = "linux")]
-/// The address page `page` loads its HTML file's text from: one that the app answers, so that the page can load it again.
-#[must_use]
-pub fn text_uri(page: uuid::Uuid) -> String {
-    format!("{TEXT_SCHEME}://{page}/")
-}
-
-#[cfg(target_os = "linux")]
-/// `uri` when it names the document of page `page`'s text address, which a form to itself gives a query.
-#[must_use]
-pub fn text_document(uri: &str, page: uuid::Uuid) -> Option<Url> {
-    let url = Url::parse(uri).ok()?;
-    let own = url.host_str() == Some(page.to_string().as_str());
-    (own && url.scheme() == TEXT_SCHEME && url.path() == "/").then_some(url)
-}
-
-#[cfg(target_os = "linux")]
 /// An address in the web view of `overlay`'s page as the app spells it: a granted file as the `file:` URI it stands
 /// for, the page's own text as `about:blank`, its query and its fragment kept. Any other text address stays as it is,
 /// which the policy refuses.
 #[must_use]
 pub fn app_uri(uri: &str, overlay: &HtmlOverlay) -> String {
-    let text = text_document(uri, overlay.id).filter(|_| super::documents::shows_html_text(&overlay.source));
-    match text {
-        Some(url) => format!("about:blank{}", &url[url::Position::AfterPath..]),
-        None => granted_file_uri(uri).unwrap_or_else(|| uri.to_owned()),
-    }
+    ngterm_core::html::text_address::blank_uri(uri, overlay)
+        .or_else(|| granted_file_uri(uri))
+        .unwrap_or_else(|| uri.to_owned())
 }
 
 #[cfg(target_os = "linux")]
@@ -551,6 +533,7 @@ mod tests {
     fn only_a_text_page_s_own_address_reads_as_a_blank_page() {
         let text = file_page(None, HtmlPageFlags::default());
         let own = text_uri(text.id);
+        assert!(own.starts_with(&format!("{}://", ngterm_wpe_client::TEXT_SCHEME)));
         assert_eq!(app_uri(&own, &text), "about:blank");
         assert_eq!(app_uri(&format!("{own}?page=2#a"), &text), "about:blank?page=2#a");
         let markdown = HtmlSource::Markdown {
