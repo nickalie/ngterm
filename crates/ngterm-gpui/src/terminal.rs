@@ -308,8 +308,8 @@ pub enum TerminalEvent {
     LinkHover(Option<String>),
 }
 
-/// The plain text, in bytes, from which `copy-on-select` makes the HTML off the main thread. Text with a color for
-/// each word takes about 35 ms per MiB, and a full scrollback has several.
+/// The plain text, in bytes, above which `copy-on-select` offers no HTML. Text with a color for each word takes about
+/// 35 ms per MiB on the main thread, and a full scrollback has several.
 const LARGE_COPY: usize = 1 << 20;
 
 /// Work that needs the app, queued by the Surface for the pump.
@@ -324,11 +324,6 @@ enum Effect {
         text: Option<String>,
         html: String,
         location: ClipboardLocation,
-    },
-    /// A `mixed` copy of more than [`LARGE_COPY`], whose HTML is still to be made ([`copy_large`]).
-    CopyLarge {
-        text: String,
-        locations: &'static [ClipboardLocation],
     },
     Emit(TerminalEvent),
     /// A gated terminal's launch arrived after its owner laid it out: start it now.
@@ -667,10 +662,10 @@ impl Shared {
 
     /// A selection was made (`select_all`, and the mouse's selection in Task 14): Ghostty's `setSelectionAndCopy`
     /// makes a `mixed` copy of it per `copy-on-select`: not at all, to the selection clipboard, to the system
-    /// clipboard, or to both ([`Self::copy_mixed`]).
+    /// clipboard, or to both. Above [`LARGE_COPY`] it copies the text alone.
     pub fn copy_on_select(&self) {
         let config = self.config();
-        let locations: &'static [ClipboardLocation] = match config.copy_on_select {
+        let locations: &[ClipboardLocation] = match config.copy_on_select {
             CopyOnSelect::None => return,
             CopyOnSelect::Primary => &[ClipboardLocation::Selection],
             CopyOnSelect::Clipboard => &[ClipboardLocation::Standard],
@@ -679,29 +674,25 @@ impl Shared {
         let Some(pane) = self.pane() else {
             return;
         };
-        match self.selected_text(&pane) {
-            Some(text) if text.len() > LARGE_COPY => {
-                self.queue(Effect::CopyLarge { text, locations });
-            }
-            Some(text) => self.copy_mixed(&pane, &text, locations),
-            None => {}
-        }
+        self.copy_mixed(&pane, locations, LARGE_COPY);
     }
 
-    /// The plain part of a `mixed` copy; `None` for a selection without text, which copies nothing.
-    fn selected_text(&self, pane: &Pane) -> Option<String> {
+    /// Ghostty's `mixed` copy of the selection to each of `locations`: its text and its HTML, with the palette's colors
+    /// but not the screen's own. Text above `html_limit` bytes, or without HTML, is copied alone. A selection without
+    /// text copies nothing.
+    fn copy_mixed(&self, pane: &Pane, locations: &[ClipboardLocation], html_limit: usize) {
         let config = self.config();
-        pane.copy_selection(TextFormat::Plain, config.copy_trim, &config.copy_codepoints)
-            .filter(|text| !text.is_empty())
-    }
-
-    /// Ghostty's `mixed` copy to each of `locations`: `text` ([`Self::selected_text`]) and the selection's HTML, with
-    /// the palette's colors but not the screen's own. Without the HTML, the text is copied alone.
-    fn copy_mixed(&self, pane: &Pane, text: &str, locations: &[ClipboardLocation]) {
-        let config = self.config();
-        let html = pane.copy_selection(TextFormat::MixedHtml, config.copy_trim, &config.copy_codepoints);
+        let copied = |format| pane.copy_selection(format, config.copy_trim, &config.copy_codepoints);
+        let Some(text) = copied(TextFormat::Plain).filter(|text| !text.is_empty()) else {
+            return;
+        };
+        let html = if text.len() > html_limit {
+            None
+        } else {
+            copied(TextFormat::MixedHtml)
+        };
         for &location in locations {
-            let text = text.to_owned();
+            let text = text.clone();
             self.queue(match html.clone() {
                 Some(html) => Effect::CopyHtml {
                     text: Some(text),
@@ -1216,7 +1207,6 @@ fn run_effect(shared: &Shared, effect: Effect, cx: &mut Context<Terminal>) {
         Effect::Emit(event) => cx.emit(event),
         Effect::Spawn => shared.spawn(),
         Effect::CopyHtml { text, html, location } => selection_clipboard::write_html(location, text, html, cx),
-        Effect::CopyLarge { text, locations } => copy_large(shared, text, locations, cx),
         // each location's store per OS (`selection_clipboard.rs`)
         Effect::Copy(text, location) => selection_clipboard::write(location, ClipboardItem::new_string(text), cx),
         Effect::Paste(ClipboardLocation::Standard) => paste::paste_clipboard(shared, None, cx),
@@ -1235,38 +1225,6 @@ fn run_effect(shared: &Shared, effect: Effect, cx: &mut Context<Terminal>) {
             }
         }
     }
-}
-
-/// Copies `text` and its HTML to each of `locations` once a background thread made the HTML. A later write to a
-/// location wins over this one, whichever ends first.
-fn copy_large(shared: &Shared, text: String, locations: &'static [ClipboardLocation], cx: &mut Context<Terminal>) {
-    let config = shared.config();
-    let html = shared
-        .pane()
-        .map(|pane| pane.html_copy(config.copy_trim, Arc::clone(&config.copy_codepoints)));
-    let claims: Vec<_> = locations
-        .iter()
-        .map(|&location| (location, selection_clipboard::claim(location, cx)))
-        .collect();
-    let work = cx.background_executor().spawn(async move {
-        let html = html.and_then(|html| html.beside(&text));
-        (text, html)
-    });
-    cx.spawn(async move |_, cx| {
-        let (text, html) = work.await;
-        cx.update(|cx| {
-            for (location, claim) in claims {
-                if !selection_clipboard::holds(location, claim, cx) {
-                    continue;
-                }
-                match html.clone() {
-                    Some(html) => selection_clipboard::write_html(location, Some(text.clone()), html, cx),
-                    None => selection_clipboard::write(location, ClipboardItem::new_string(text.clone()), cx),
-                }
-            }
-        });
-    })
-    .detach();
 }
 
 /// Whether a view lays the pane out and takes its input, or only draws it.

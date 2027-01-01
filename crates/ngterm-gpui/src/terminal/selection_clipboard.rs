@@ -97,7 +97,6 @@ pub(super) fn write_mimes(
     contents: Vec<ClipboardContent>,
     cx: &mut App,
 ) -> Result<(), MimeFailure> {
-    claim(location, cx);
     write_through(contents, |contents| match store(location) {
         Store::System => system::write_mimes(contents, cx),
         Store::Selection => selection_mimes::write_mimes(contents, cx),
@@ -136,55 +135,43 @@ pub(crate) fn copy_concealed(text: &str, cx: &mut App) {
     }
 }
 
+/// Puts a copy's `html` on `location`, beside its `text` or alone. GPUI's own write offers the text, so a program that
+/// reads only text finds the same targets as without the HTML. That write reports no refusal, and on X11 it offers the
+/// text alone when only the HTML is too large. HTML alone that the clipboard refuses leaves it as it was.
+#[cfg(target_os = "linux")]
+pub(super) fn write_html(location: ClipboardLocation, text: Option<String>, html: String, cx: &mut App) {
+    let Some(text) = text else {
+        if let Err(failure) = write_mimes(location, html_contents(location, None, html), cx) {
+            tracing::warn!(?failure, "the clipboard took no HTML");
+        }
+        return;
+    };
+    #[cfg(test)]
+    let contents = html_contents(location, Some(text.clone()), html.clone());
+    let offer = gpui_linux::ClipboardHtml { html, with_text: true };
+    gpui_linux::with_clipboard_html(offer, || write(location, ClipboardItem::new_string(text), cx));
+    #[cfg(test)]
+    fake::Fake::of(store(location)).write(contents);
+}
+
 /// Puts a copy's `html` on `location`, beside its `text` or alone. A clipboard that refuses it gets the text (or the
 /// markup) as plain text.
-pub(super) fn write_html(location: ClipboardLocation, text: Option<String>, html: String, cx: &mut App) {
-    claim(location, cx);
-    let with_text = text.is_some();
-    let item = ClipboardItem::new_string(text.unwrap_or_else(|| html.clone()));
-    offer_html(location, item, with_text, html, cx);
-}
-
-/// GPUI's own write offers the text, so a program that reads only text finds the same targets as without the HTML.
-#[cfg(target_os = "linux")]
-fn offer_html(location: ClipboardLocation, item: ClipboardItem, with_text: bool, html: String, cx: &mut App) {
-    #[cfg(test)]
-    fake::Fake::of(store(location)).write(html_contents(location, &item, with_text, html.clone()));
-    gpui_linux::with_clipboard_html(gpui_linux::ClipboardHtml { html, with_text }, || {
-        put(location, item, cx);
-    });
-}
-
 #[cfg(not(target_os = "linux"))]
-fn offer_html(location: ClipboardLocation, item: ClipboardItem, with_text: bool, html: String, cx: &mut App) {
-    let contents = html_contents(location, &item, with_text, html);
-    match write_mimes(location, contents, cx) {
-        Ok(()) => {
-            if cfg!(test) && store(location) == Store::System {
-                // a test reads the text of the system clipboard from GPUI's own item
-                put(location, item, cx);
-            }
-        }
-        Err(failure) => {
-            tracing::warn!(?failure, "the clipboard took no HTML");
-            put(location, item, cx);
-        }
+pub(super) fn write_html(location: ClipboardLocation, text: Option<String>, html: String, cx: &mut App) {
+    let item = ClipboardItem::new_string(text.clone().unwrap_or_else(|| html.clone()));
+    if let Err(failure) = write_mimes(location, html_contents(location, text, html), cx) {
+        tracing::warn!(?failure, "the clipboard took no HTML");
+        write(location, item, cx);
     }
 }
 
 /// The parts of a copy with HTML, the text first, as Ghostty orders them.
-#[cfg(any(test, not(target_os = "linux")))]
-fn html_contents(
-    location: ClipboardLocation,
-    item: &ClipboardItem,
-    with_text: bool,
-    html: String,
-) -> Vec<ClipboardContent> {
+fn html_contents(location: ClipboardLocation, text: Option<String>, html: String) -> Vec<ClipboardContent> {
     let part = |mime: &str, data: String| ClipboardContent {
         mime: mime.to_owned(),
         data: data.into_bytes(),
     };
-    let text = item.text().filter(|_| with_text).map(|text| {
+    let text = text.map(|text| {
         if cfg!(windows) && store(location) == Store::System {
             // Windows programs expect CRLF line ends in CF_UNICODETEXT, as GPUI's own text write gives them; the
             // buffer inside ngterm keeps the text as a middle-click pastes it
@@ -197,25 +184,6 @@ fn html_contents(
         .into_iter()
         .chain([part("text/html", html)])
         .collect()
-}
-
-/// How often each store was written or claimed, by [`Store`].
-#[derive(Default)]
-struct Claims([u64; 2]);
-
-impl gpui_kit::Global for Claims {}
-
-/// Announces a write to `location` that is still to come; [`holds`] says if it is still the last one.
-pub(super) fn claim(location: ClipboardLocation, cx: &mut App) -> u64 {
-    let claims = &mut cx.default_global::<Claims>().0[store(location) as usize];
-    *claims += 1;
-    *claims
-}
-
-/// Whether nothing in the terminals wrote to `location` since `claim`.
-pub(super) fn holds(location: ClipboardLocation, claim: u64, cx: &App) -> bool {
-    cx.try_global::<Claims>()
-        .is_some_and(|claims| claims.0[store(location) as usize] == claim)
 }
 
 /// What a test's [`copy_concealed`] put on the system clipboard.
@@ -236,7 +204,7 @@ fn write_through(
 }
 
 /// The text a set of representations carries as a GPUI item (`text/plain`), for the stores that keep items.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
 fn text_item(contents: &[ClipboardContent]) -> Option<ClipboardItem> {
     contents
         .iter()
@@ -244,8 +212,19 @@ fn text_item(contents: &[ClipboardContent]) -> Option<ClipboardItem> {
         .map(|content| ClipboardItem::new_string(String::from_utf8_lossy(&content.data).into_owned()))
 }
 
+/// The item GPUI reads back after a per-MIME write of `contents`, without text when they have none.
+#[cfg(test)]
+fn read_back(contents: &[ClipboardContent]) -> ClipboardItem {
+    match text_item(contents).and_then(|item| item.text()) {
+        // GPUI reads the line ends of the Windows clipboard as LF
+        Some(text) if cfg!(windows) => ClipboardItem::new_string(text.replace("\r\n", "\n")),
+        Some(text) => ClipboardItem::new_string(text),
+        None => ClipboardItem { entries: Vec::new() },
+    }
+}
+
 /// The representations a GPUI item carries: its text as `text/plain`.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(test, not(any(target_os = "linux", target_os = "macos"))))]
 fn item_contents(item: Option<&ClipboardItem>) -> Vec<ClipboardContent> {
     item.and_then(ClipboardItem::text)
         .map(|text| ClipboardContent {
@@ -294,8 +273,9 @@ mod system {
         Ok(Fake::System.read(wanted))
     }
 
-    pub(super) fn write_mimes(contents: Vec<ClipboardContent>, _: &mut App) -> Result<(), MimeFailure> {
+    pub(super) fn write_mimes(contents: Vec<ClipboardContent>, cx: &mut App) -> Result<(), MimeFailure> {
         Fake::System.available()?;
+        cx.write_to_clipboard(super::read_back(&contents));
         Fake::System.write(contents);
         Ok(())
     }
@@ -391,8 +371,9 @@ mod selection_mimes {
         Ok(Fake::Primary.read(wanted))
     }
 
-    pub(super) fn write_mimes(contents: Vec<ClipboardContent>, _: &mut App) -> Result<(), MimeFailure> {
+    pub(super) fn write_mimes(contents: Vec<ClipboardContent>, cx: &mut App) -> Result<(), MimeFailure> {
         Fake::Primary.available()?;
+        cx.write_to_primary(super::read_back(&contents));
         Fake::Primary.write(contents);
         Ok(())
     }
@@ -483,13 +464,12 @@ pub(super) fn read(location: ClipboardLocation, cx: &App) -> Option<ClipboardIte
 
 /// Puts `item` on `location`.
 pub(super) fn write(location: ClipboardLocation, item: ClipboardItem, cx: &mut App) {
-    claim(location, cx);
-    put(location, item, cx);
-}
-
-fn put(location: ClipboardLocation, item: ClipboardItem, cx: &mut App) {
     match store(location) {
-        Store::System => cx.write_to_clipboard(item),
+        Store::System => {
+            #[cfg(test)]
+            fake::Fake::System.write(item_contents(Some(&item)));
+            cx.write_to_clipboard(item);
+        }
         Store::Selection => write_selection(&item, cx),
     }
 }
@@ -501,6 +481,8 @@ fn read_selection(cx: &App) -> Option<ClipboardItem> {
 
 #[cfg(target_os = "linux")]
 fn write_selection(item: &ClipboardItem, cx: &mut App) {
+    #[cfg(test)]
+    fake::Fake::Primary.write(item_contents(Some(item)));
     cx.write_to_primary(item.clone());
 }
 

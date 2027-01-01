@@ -1464,10 +1464,9 @@ small differences):
 - `copy-on-select`, `right-click-action` and `copy_to_clipboard` without a format make a `mixed` copy: the text, and beside it
   the same text as HTML. Each store above holds both parts. A paste in a terminal, `paste_from_selection` and an OSC 52
   read take the text alone. A selection without text copies nothing.
-- The HTML of a long text with many colors is several times as large as the text. If `copy-on-select` takes more than
-  1 MiB of text, a background thread makes the HTML, and the copy reaches its clipboards after that. A later write of a
-  terminal wins. If the selection changed in the meantime, the text is copied alone. X11 also gets the text alone if
-  the HTML is above its limit for one request.
+- The HTML of a long text with many colors takes time to make and is several times as large as the text. Above 1 MiB of
+  text, `copy-on-select` copies the text alone. `copy_to_clipboard` and `right-click-action` make the HTML for each
+  size. X11 gets the text alone if the HTML is above its limit for one request.
 - VT text and HTML have the colors of the terminal at the time of the copy. Each palette color is RGB. VT text starts
   with OSC 10 and OSC 11, and HTML has the same two colors as its style, but not in a `mixed` copy.
 - `clipboard-codepoint-map` applies to each format of `copy_to_clipboard`, to `right-click-action` and to

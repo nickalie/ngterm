@@ -370,6 +370,7 @@ fn an_html_copy_offers_the_markup_beside_its_text_or_alone(cx: &mut TestAppConte
                 [part("text/html", html.as_bytes())],
                 "{location:?}"
             );
+            assert_eq!(text(read(location, cx)), None, "{location:?}: a paste finds no markup");
         }
     });
 }
@@ -392,21 +393,23 @@ fn an_html_copy_leaves_the_other_store_alone(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(target_os = "linux")]
 #[gpui_kit::test]
-fn a_claim_holds_until_the_next_write_to_its_store(cx: &mut TestAppContext) {
+fn html_alone_that_the_clipboard_refuses_leaves_it_as_it_was(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        let claim = super::claim(ClipboardLocation::Selection, cx);
-        put(ClipboardLocation::Standard, "another store", cx);
-        assert!(super::holds(ClipboardLocation::Selection, claim, cx));
-        put(ClipboardLocation::Selection, "newer", cx);
-        assert!(!super::holds(ClipboardLocation::Selection, claim, cx));
-        let claim = super::claim(ClipboardLocation::Selection, cx);
-        super::write_mimes(ClipboardLocation::Selection, Vec::new(), cx).unwrap();
-        assert!(!super::holds(ClipboardLocation::Selection, claim, cx));
+        put(ClipboardLocation::Standard, "before", cx);
+        super::fake::Fake::System.fail(Some(super::MimeFailure::Io("too large".into())));
+        super::write_html(ClipboardLocation::Standard, None, "<b>x</b>".into(), cx);
+        super::fake::Fake::System.fail(None);
+        assert_eq!(system(cx).as_deref(), Some("before"));
+        assert_eq!(
+            text_and_html(ClipboardLocation::Standard, cx),
+            [part("text/plain", b"before")]
+        );
     });
 }
 
-/// On Linux GPUI's own write has the HTML and reports no refusal.
+/// Linux has no such fallback.
 #[cfg(not(target_os = "linux"))]
 #[gpui_kit::test]
 fn an_html_copy_that_the_clipboard_refuses_still_copies_text(cx: &mut TestAppContext) {
