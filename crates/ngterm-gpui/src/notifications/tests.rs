@@ -85,6 +85,24 @@ fn posts_and_withdrawals_reach_the_server_in_order_and_only_for_their_session() 
 }
 
 #[test]
+fn only_the_last_banner_of_a_pane_in_a_batch_reaches_the_server_and_every_note() {
+    let (window, session) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut effects: Vec<_> = (0..1000)
+        .map(|n| post(window, session, PaneRole::Main, &n.to_string()))
+        .collect();
+    effects.insert(500, posted(window, session, BannerSlot::Control, "note"));
+    effects.insert(600, posted(window, session, BannerSlot::Control, "again"));
+    let recorder = Recorder::default();
+    deliver(&recorder, &effects);
+    let expected = [
+        format!("send {} note", control(window, session)),
+        format!("send {} again", control(window, session)),
+        format!("send {} 999", identity(window, session, PaneRole::Main)),
+    ];
+    assert_eq!(*recorder.0.borrow(), expected);
+}
+
+#[test]
 fn the_desktop_sink_queues_banners_in_order_for_the_task() {
     let (sink, queue) = Desktop::new();
     let window = Uuid::new_v4();
