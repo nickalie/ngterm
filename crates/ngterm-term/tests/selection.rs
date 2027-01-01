@@ -236,7 +236,7 @@ fn search_follows_new_output_restarts_and_ends() -> TestResult {
     assert!(pane.search("line 3"));
     wait_total(pane, 2);
     assert!(pane.navigate_search(SearchStep::Next));
-    pane.take_events();
+    let _ = pane.take_events();
     assert!(pane.search(""));
     assert_eq!(pane.search_state(), SearchState::default());
     // the end is reported, so a counter showing "k of n" clears

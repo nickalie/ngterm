@@ -38,7 +38,7 @@ fn printf_output_reaches_the_screen() {
 #[test]
 fn osc_sequences_and_bel_become_events_in_stream_order() {
     let fixture = spawn(concat!(
-        "printf '\\033]0;zero\\007\\033]2;my title\\007\\033]7;file://host/tmp/x\\033\\\\'; ",
+        "printf '\\033]2;my title\\007\\033]7;file://host/tmp/x\\033\\\\'; ",
         "printf '\\033]9;hello\\007\\033]777;notify;T;B\\007\\033]9;4;1;50\\007\\007'; ",
         "printf '\\033]52;p;Y29weQ==\\007'"
     ))
@@ -50,7 +50,6 @@ fn osc_sequences_and_bel_become_events_in_stream_order() {
     assert_eq!(
         events,
         [
-            PaneEvent::Title("zero".to_owned()),
             PaneEvent::Title("my title".to_owned()),
             PaneEvent::Pwd("file://host/tmp/x".to_owned()),
             PaneEvent::Notification {
@@ -118,11 +117,37 @@ fn titles(events: &[PaneEvent]) -> Vec<&str> {
 }
 
 #[test]
-fn a_repeated_title_is_queued_once_while_it_waits() {
+fn only_the_last_title_of_a_flood_waits() {
     let fixture = spawn(TITLE_FLOOD).unwrap();
-    // nothing drains the events while the flood runs: one copy waits, the rest are dropped as they come
+    // nothing drains the events while the flood runs
     wait_text(&fixture.pane, "done");
-    assert_eq!(titles(&fixture.pane.take_events()), ["spam", "last"]);
+    assert_eq!(titles(&fixture.pane.take_events()), ["last"]);
+}
+
+#[test]
+fn a_flood_that_does_not_merge_comes_in_batches_and_whole_before_the_exit() {
+    const COUNT: usize = 20_000;
+    let flood = format!(
+        "awk 'BEGIN {{ for (i = 0; i < {COUNT}; i++) printf \"\\033]9;n%d\\007\", i }}'; printf '\\033]2;last\\007'; exit 3"
+    );
+    let fixture = spawn(&flood).unwrap();
+    let mut largest = 0;
+    let deadline = Instant::now() + support::DEADLINE;
+    let mut events = Vec::new();
+    while !exited(&events) {
+        let taken = fixture.pane.take_events();
+        largest = largest.max(taken.len());
+        events.extend(taken);
+        assert!(Instant::now() < deadline, "timed out after {} events", events.len());
+    }
+    assert!(largest <= 1024, "{largest}");
+    let notification = |n: usize| PaneEvent::Notification {
+        title: String::new(),
+        body: format!("n{n}"),
+    };
+    assert!(events[..COUNT].iter().cloned().eq((0..COUNT).map(notification)));
+    assert_eq!(events[COUNT], PaneEvent::Title("last".to_owned()));
+    assert_eq!(events.len(), COUNT + 2, "the exit comes last");
 }
 
 #[test]

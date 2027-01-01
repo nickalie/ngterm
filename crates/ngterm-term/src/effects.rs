@@ -1,7 +1,7 @@
 //! What a pane reports to its frontend ([`PaneEvent`]) and the [`vt::Effects`] that produce it.
 //!
 //! Every callback runs on the IO thread inside `vt_write`, with the pane's VT lock held. They copy what they need into
-//! the event channel (unbounded: a send never blocks) and return; replies to the program go to the PTY actor's outbox,
+//! the event queue (a push never blocks, `crate::events`) and return; replies to the program go to the PTY actor's outbox,
 //! never a blocking write under the lock. The one exception is the render-hold callback: it takes the capture lock
 //! (VT → capture, the pane's only lock order, so it can wait only for a paint's conversion, never deadlock) and
 //! captures the held frame there, as `terminal.h` asks.
@@ -26,17 +26,15 @@
 //! data) and clears it after that one byte; with nothing armed (a read the scanner did not see) it denies.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use ngterm_core::model::progress::{PaneProgress, ProgressState};
 use ngterm_core::model::{CommandEnd, CommandLine};
-use ngterm_core::remote::reconnect::is_notice;
-use ngterm_core::title_admission::TitleAdmission;
 use ngterm_ghostty_vt as vt;
 use vt::ReadScope;
 
+use crate::events::EventQueue;
 use crate::outlet::ReplyOutlet;
 use crate::render::{Capture, Rgb, rgb};
 
@@ -260,7 +258,8 @@ impl ExitStatus {
     }
 }
 
-/// What a pane reports to its frontend, in stream order (drained on the main thread).
+/// What a pane reports to its frontend, in stream order, without the reports that a later one replaced
+/// (`crate::events`; drained on the main thread).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaneEvent {
     /// OSC 0/2. A full reset empties the terminal's own title and reports nothing, as in Ghostty.
@@ -353,29 +352,9 @@ pub(crate) fn scheme_of(slot: &AtomicBool) -> ColorScheme {
     }
 }
 
-/// The pane's [`TitleAdmission`]: admitted on the IO thread as a title is reported, completed by
-/// [`Pane::take_events`](crate::Pane::take_events) for each title it drains ([`complete_titles`]).
-pub(crate) type TitleSlot = Arc<Mutex<TitleAdmission>>;
-
-/// Completes the admission of every admitted title among `events`, which the frontend just took.
-pub(crate) fn complete_titles(titles: &TitleSlot, events: &[PaneEvent]) {
-    let taken = events
-        .iter()
-        .filter(|event| matches!(event, PaneEvent::Title(title) if !is_notice(title)))
-        .count();
-    if taken == 0 {
-        return;
-    }
-    let mut admission = titles.lock().unwrap_or_else(PoisonError::into_inner);
-    for _ in 0..taken {
-        admission.complete();
-    }
-}
-
 /// The pane's [`vt::Effects`].
 pub(crate) struct PaneEffects {
-    pub events: Sender<PaneEvent>,
-    pub titles: TitleSlot,
+    pub events: Arc<EventQueue>,
     pub command_line: Arc<Mutex<CommandLine>>,
     pub replies: Arc<ReplyOutlet>,
     pub capture: Arc<Mutex<Capture>>,
@@ -388,17 +367,7 @@ pub(crate) struct PaneEffects {
 
 impl PaneEffects {
     fn send(&self, event: PaneEvent) {
-        // a closed channel means the pane is going away; nothing is waiting for the event
-        let _ = self.events.send(event);
-    }
-
-    /// Queues `title` unless the same one still waits to be drained (upstream's `TitleAdmission`, #911); a lead or
-    /// remote-link notice always goes.
-    fn send_title(&self, title: &str) {
-        if !is_notice(title) && !self.titles.lock().unwrap_or_else(PoisonError::into_inner).admit(title) {
-            return;
-        }
-        self.send(PaneEvent::Title(title.to_owned()));
+        self.events.push(event);
     }
 
     #[cfg(test)]
@@ -527,7 +496,7 @@ impl vt::Effects for PaneEffects {
     }
 
     fn title_changed(&mut self, title: &str) {
-        self.send_title(title);
+        self.send(PaneEvent::Title(title.to_owned()));
     }
 
     fn pwd_changed(&mut self, pwd: &str) {
@@ -596,15 +565,11 @@ impl vt::Effects for PaneEffects {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc;
-
     use super::*;
 
     fn pane_effects(armed: Option<ArmedRead>) -> PaneEffects {
-        let (events, _) = mpsc::channel();
         PaneEffects {
-            events,
-            titles: TitleSlot::default(),
+            events: Arc::default(),
             command_line: Arc::default(),
             replies: Arc::default(),
             capture: Arc::new(Mutex::new(Capture::new().unwrap())),

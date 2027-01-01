@@ -76,6 +76,18 @@ pub fn reported_path(raw: &str, hostname: &str) -> Option<String> {
     Some(path)
 }
 
+/// Whether [`reported_path`] refuses both of two raw values or neither, whatever the machine's name is: the later one
+/// then leaves nothing of the earlier one. An empty `later` is never refused.
+pub(crate) fn same_verdict(earlier: &str, later: &str) -> bool {
+    let parts = |raw: &str| {
+        let (scheme, rest) = raw.split_once("://")?;
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let network = cfg!(windows) && network_path(&windows_form(&decode(&rest[end..])));
+        Some((scheme.to_owned(), rest[..end].to_owned(), network))
+    };
+    later.is_empty() || (!earlier.is_empty() && parts(earlier) == parts(later))
+}
+
 /// Whether Windows reads `path` as a network (UNC) path or a device path: it starts with two separators, either kind.
 fn network_path(path: &str) -> bool {
     let mut chars = path.chars();
@@ -459,6 +471,43 @@ mod tests {
         );
         assert_eq!(reported_path("file://box:9?q", HOST).as_deref(), Some(""));
         assert_eq!(reported_path("file://box:99999?q", HOST), None);
+    }
+
+    #[test]
+    fn two_reports_have_the_same_verdict_only_when_both_are_refused_or_neither() {
+        let reports = [
+            "",
+            "/tmp",
+            "file:///tmp",
+            "file://box/tmp",
+            "file://box/other",
+            "file://box?q",
+            "file://box//server/share",
+            "file://box:22/tmp",
+            "file://box:99999/tmp",
+            "file://localhost/tmp",
+            "file://elsewhere/tmp",
+            "file://elsewhere/other",
+            "http://box/tmp",
+            "kitty-shell-cwd://box/tmp",
+        ];
+        let pairs = reports
+            .iter()
+            .flat_map(|earlier| reports.iter().map(move |later| (*earlier, *later)))
+            .filter(|(earlier, later)| same_verdict(earlier, later));
+        for (earlier, later) in pairs {
+            for name in [HOST, "elsewhere", "third"] {
+                let refused = |raw| reported_path(raw, name).is_none();
+                assert!(
+                    !refused(later) || refused(earlier),
+                    "{later:?} replaces {earlier:?} on {name}"
+                );
+            }
+        }
+        assert!(same_verdict("file://box/tmp", "file://box/other"));
+        assert!(same_verdict("file://elsewhere/tmp", "file://elsewhere/other"));
+        assert!(same_verdict("file://elsewhere/tmp", ""));
+        assert!(!same_verdict("file://box/tmp", "file://elsewhere/tmp"));
     }
 
     #[test]

@@ -88,6 +88,16 @@ pub(crate) enum Answer {
     Idle,
 }
 
+/// What the wait for the frontend to take the pane's events came to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Room {
+    /// The queue has room, or the program ended and its last output waits for nobody.
+    Free,
+    Shutdown,
+    /// The deadline passed first.
+    Idle,
+}
+
 /// What waits for the worker, in order.
 #[derive(Debug)]
 enum Item {
@@ -328,6 +338,34 @@ impl Mailbox {
         }
     }
 
+    /// The frontend took events: a worker in [`Mailbox::await_frontend`] looks again.
+    pub(crate) fn events_taken(&self) {
+        self.post(|_| {});
+    }
+
+    /// The worker waits until `free` holds, looked at again after each [`Mailbox::events_taken`], or until `deadline`.
+    pub(crate) fn await_frontend(&self, deadline: Option<Instant>, free: impl Fn() -> bool) -> Room {
+        let mut state = self.lock();
+        loop {
+            if state.shutdown {
+                return Room::Shutdown;
+            }
+            if state.child_exited || free() {
+                return Room::Free;
+            }
+            if Self::expired(&mut state, deadline) {
+                return Room::Idle;
+            }
+            state = self.wait(state, deadline);
+        }
+    }
+
+    /// Signals `asleep` once, right before the worker's next sleep.
+    #[cfg(test)]
+    pub(crate) fn signal_wait(&self, asleep: std::sync::mpsc::Sender<()>) {
+        *self.before_wait.lock().unwrap_or_else(PoisonError::into_inner) = Some(asleep);
+    }
+
     /// Output bytes not fed to the VT yet.
     #[cfg(test)]
     pub(crate) fn pending(&self) -> usize {
@@ -378,6 +416,33 @@ mod tests {
             Mail::Idle,
             "a passed deadline does not wait"
         );
+    }
+
+    #[test]
+    fn the_wait_for_the_frontend_ends_when_it_took_events_at_the_exit_and_at_a_shutdown() {
+        let (mailbox, _) = mailbox();
+        assert_eq!(mailbox.await_frontend(None, || true), Room::Free);
+        let passed = Instant::now();
+        assert_eq!(mailbox.await_frontend(Some(passed), || false), Room::Idle);
+
+        let room = AtomicBool::new(false);
+        let (waits, waiting) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let wait = scope.spawn(|| {
+                mailbox.await_frontend(None, || {
+                    let _ = waits.send(());
+                    room.load(Ordering::Acquire)
+                })
+            });
+            waiting.recv().unwrap();
+            room.store(true, Ordering::Release);
+            mailbox.events_taken();
+            assert_eq!(wait.join().unwrap(), Room::Free);
+        });
+        mailbox.child_exited();
+        assert_eq!(mailbox.await_frontend(None, || false), Room::Free);
+        mailbox.shutdown();
+        assert_eq!(mailbox.await_frontend(None, || false), Room::Shutdown);
     }
 
     #[test]

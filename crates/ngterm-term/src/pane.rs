@@ -23,7 +23,8 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+#[cfg(feature = "local")]
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -38,11 +39,12 @@ use ngterm_session::cli::{Outcome, Prepared};
 
 use crate::effects::{
     ArmedRead, ArmedSlot, ClipboardAnswer, ClipboardLocation, ClipboardReadRequest, ColorScheme, DivertSlot,
-    PaneEffects, PaneEvent, SchemeSlot, TerminalColors, TitleSlot,
+    PaneEffects, PaneEvent, SchemeSlot, TerminalColors,
 };
+use crate::events::EventQueue;
 use crate::exit::{ExitPolicy, Layout};
 use crate::input::InputState;
-use crate::mailbox::{Answer, Mail, Mailbox, ReadPause};
+use crate::mailbox::{Answer, Mail, Mailbox, ReadPause, Room};
 use crate::outlet::ReplyOutlet;
 #[cfg(feature = "local")]
 use crate::painted::Painted;
@@ -391,9 +393,8 @@ pub(crate) struct Shared {
     replies: Arc<ReplyOutlet>,
     /// What reaches the IO worker.
     mailbox: Arc<Mailbox>,
-    events: Sender<PaneEvent>,
-    /// Which program titles reach `events` (shared with the effects; drained in [`Pane::take_events`]).
-    titles: TitleSlot,
+    /// What the frontend did not take yet (shared with the effects).
+    events: Arc<EventQueue>,
     /// The last command line (shared with the effects).
     command_line: Arc<Mutex<CommandLine>>,
     /// The color scheme the terminal answers queries with (dark when set).
@@ -453,7 +454,7 @@ impl Shared {
     }
 
     pub(crate) fn send(&self, event: PaneEvent) {
-        let _ = self.events.send(event);
+        self.events.push(event);
     }
 
     /// Queue bytes the terminal answers the program with (never refused; see [`ReplyOutlet`]).
@@ -541,7 +542,6 @@ impl Shared {
 pub struct Pane {
     shared: Arc<Shared>,
     io: Io,
-    events: Mutex<Receiver<PaneEvent>>,
     pid: Option<u32>,
     worker: Option<JoinHandle<()>>,
 }
@@ -604,7 +604,6 @@ impl Pane {
                 tty: started.tty,
                 killer,
             },
-            events: Mutex::new(started.events),
             pid: Some(pid),
             worker: Some(started.worker),
         })
@@ -620,10 +619,9 @@ impl Pane {
     /// the size or cannot allocate.
     #[cfg(feature = "local")]
     pub(crate) fn attach_live(session: Result<Prepared, Outcome>, config: &PaneConfig) -> Result<Self, PaneError> {
-        let (events_tx, events) = mpsc::channel();
         let read_pause = ReadPause::new();
         let mailbox = Arc::new(Mailbox::new(read_pause.clone()));
-        let shared = Arc::new(shared(config, events_tx, mailbox)?);
+        let shared = Arc::new(shared(config, mailbox)?);
         let live = Arc::new(Live::new(read_pause, config.write_limit, config.kitty_image_limit > 0));
         shared.replies.go_live(Arc::clone(&live));
         live.update_metadata(live.metadata_of(&shared, config.color_scheme));
@@ -660,7 +658,6 @@ impl Pane {
         Ok(Self {
             shared,
             io: Io::Live(live),
-            events: Mutex::new(events),
             pid: None,
             worker: Some(worker),
         })
@@ -675,14 +672,13 @@ impl Pane {
     /// the size or cannot allocate.
     #[cfg(feature = "local")]
     pub(crate) fn paint(file: PathBuf, config: &PaneConfig) -> Result<Self, PaneError> {
-        let (events_tx, events) = mpsc::channel();
         let mailbox = Arc::new(Mailbox::new(ReadPause::new()));
         // the painter's rows are cut to the cells of whole clusters (`ngterm_core::cells`)
         let config = PaneConfig {
             grapheme_clusters: true,
             ..config.clone()
         };
-        let shared = Arc::new(shared(&config, events_tx, mailbox)?);
+        let shared = Arc::new(shared(&config, mailbox)?);
         // nothing reads the terminal's replies
         shared.replies.close();
         let painted = Arc::new(Painted::new(file));
@@ -708,7 +704,6 @@ impl Pane {
         Ok(Self {
             shared,
             io: Io::Painted(painted),
-            events: Mutex::new(events),
             pid: None,
             worker: Some(worker),
         })
@@ -723,10 +718,9 @@ impl Pane {
     /// [`PaneError::Pty`] when the pane's IO thread cannot start; [`PaneError::Terminal`] when libghostty-vt refuses
     /// the size or cannot allocate.
     pub fn stream(config: &PaneConfig) -> Result<(Self, StreamFeed, StreamOut), PaneError> {
-        let (events_tx, events) = mpsc::channel();
         let read_pause = ReadPause::new();
         let mailbox = Arc::new(Mailbox::new(read_pause.clone()));
-        let shared = Arc::new(shared(config, events_tx, mailbox)?);
+        let shared = Arc::new(shared(config, mailbox)?);
         // a remote program's files, temporary files and shared memory are not this machine's
         lock(&shared.vt)
             .terminal
@@ -756,7 +750,6 @@ impl Pane {
         let pane = Self {
             shared,
             io: Io::Stream(Stream { outbound, gate }),
-            events: Mutex::new(events),
             pid: None,
             worker: Some(worker),
         };
@@ -1017,6 +1010,7 @@ impl Pane {
 
     /// The frame to draw now. Captures the terminal when both locks are free (`try_lock`: paint never waits on the
     /// IO thread), otherwise returns the previous frame marked stale. Every view of the pane shares the result.
+    #[must_use]
     pub fn frame(&self) -> FrameSnapshot {
         frame(&self.shared)
     }
@@ -1045,13 +1039,20 @@ impl Pane {
         self.shared.mailbox.idle()
     }
 
-    /// Every event reported since the last call, in order. A program title equal to one still waiting here was
-    /// dropped as it came (upstream's `TitleAdmission`, #911): a program writing one title in a loop leaves a few
-    /// events, not one per write.
+    /// The events reported since the last call, in order, without those that a later one replaced (`crate::events`,
+    /// upstream's `TitleAdmission` among them, #911). One call gives a bounded batch; the pane wakes the frontend
+    /// again for the rest.
+    #[must_use]
     pub fn take_events(&self) -> Vec<PaneEvent> {
         self.shared.wake_pending.store(false, Ordering::Release);
-        let events: Vec<PaneEvent> = lock(&self.events).try_iter().collect();
-        crate::effects::complete_titles(&self.shared.titles, &events);
+        let (events, more) = self.shared.events.take();
+        // the worker waits for room only behind a full batch
+        if events.len() == crate::events::BATCH {
+            self.shared.mailbox.events_taken();
+        }
+        if more {
+            self.shared.wake();
+        }
         events
     }
 
@@ -1180,7 +1181,7 @@ impl Drop for Pane {
     }
 }
 
-fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>) -> Result<Shared, PaneError> {
+fn shared(config: &PaneConfig, mailbox: Arc<Mailbox>) -> Result<Shared, PaneError> {
     // the process-global hooks go in before the first terminal seals them
     crate::init();
     let mut terminal = sized_terminal(config).map_err(PaneError::terminal)?;
@@ -1199,11 +1200,10 @@ fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>)
     let divert: DivertSlot = Arc::default();
     let replies = Arc::new(ReplyOutlet::default());
     let scheme: SchemeSlot = Arc::new(AtomicBool::new(config.color_scheme == ColorScheme::Dark));
-    let (titles, command_line) = (TitleSlot::default(), Arc::default());
+    let (events, command_line) = (Arc::<EventQueue>::default(), Arc::default());
     terminal
         .set_effects(Box::new(PaneEffects {
-            events: events.clone(),
-            titles: Arc::clone(&titles),
+            events: Arc::clone(&events),
             command_line: Arc::clone(&command_line),
             replies: Arc::clone(&replies),
             capture: Arc::clone(&capture),
@@ -1229,7 +1229,6 @@ fn shared(config: &PaneConfig, events: Sender<PaneEvent>, mailbox: Arc<Mailbox>)
         replies,
         mailbox,
         events,
-        titles,
         command_line,
         scheme,
         wake: config.wake.clone(),
@@ -1399,21 +1398,18 @@ struct Parts {
     shared: Arc<Shared>,
     tty: Tty,
     read_pause: ReadPause,
-    events: Receiver<PaneEvent>,
 }
 
 #[cfg(feature = "local")]
 impl Parts {
     fn new(master: &Master, child: &Child, config: &PaneConfig) -> Result<Self, PaneError> {
         let tty = Tty::of(master, child)?;
-        let (events_tx, events) = mpsc::channel();
         let read_pause = ReadPause::new();
         let mailbox = Arc::new(Mailbox::new(read_pause.clone()));
         Ok(Self {
-            shared: Arc::new(shared(config, events_tx, mailbox)?),
+            shared: Arc::new(shared(config, mailbox)?),
             tty,
             read_pause,
-            events,
         })
     }
 
@@ -1424,7 +1420,6 @@ impl Parts {
             shared,
             tty,
             read_pause,
-            events,
         } = self;
         let stop = |err: PaneError, actor: Option<&ActorHandle>, worker: Option<JoinHandle<()>>, child: &mut Child| {
             shared.mailbox.shutdown();
@@ -1477,7 +1472,6 @@ impl Parts {
             shared,
             actor,
             tty,
-            events,
             worker,
         })
     }
@@ -1515,7 +1509,6 @@ struct Started {
     shared: Arc<Shared>,
     actor: ActorHandle,
     tty: Tty,
-    events: Receiver<PaneEvent>,
     worker: JoinHandle<()>,
 }
 
@@ -1781,6 +1774,9 @@ impl Worker {
     /// `vt_write` in slices, the VT lock taken per slice so paint and input get in between.
     fn write_vt(&mut self, bytes: &[u8]) -> bool {
         for slice in bytes.chunks(VT_SLICE) {
+            if !self.wait_for_frontend() {
+                return false;
+            }
             let mut vt = lock(&self.shared.vt);
             let started = Instant::now();
             write_slice(&self.shared, &mut vt, slice);
@@ -1792,6 +1788,28 @@ impl Worker {
             counters.bytes.fetch_add(slice.len() as u64, Ordering::Relaxed);
             if !self.complete_writes() {
                 return false;
+            }
+        }
+        true
+    }
+
+    /// Wait while the frontend has a full batch of events to take, so a program that reports in a loop runs at the
+    /// frontend's speed. `false` when the pane shut down. The output of an ended program never waits: its exit report
+    /// follows its output.
+    fn wait_for_frontend(&self) -> bool {
+        while self.shared.events.is_full() {
+            self.shared.wake();
+            match self
+                .shared
+                .mailbox
+                .await_frontend(self.hold_deadline(), || !self.shared.events.is_full())
+            {
+                Room::Free => break,
+                Room::Shutdown => return false,
+                Room::Idle => {
+                    self.expire_deadlines();
+                    self.release_held_input();
+                }
             }
         }
         true
@@ -2376,8 +2394,7 @@ mod tests {
 
     #[test]
     fn an_answer_the_terminal_does_not_take_is_dropped_and_cannot_serve_the_next_read() {
-        let (events, received) = mpsc::channel();
-        let shared = shared(&PaneConfig::new(SIZE), events, mailbox()).unwrap();
+        let shared = shared(&PaneConfig::new(SIZE), mailbox()).unwrap();
         let read = ReadCandidate {
             location: vt::ClipboardLocation::Standard,
             scope: ReadScope::Data,
@@ -2385,16 +2402,65 @@ mod tests {
         // a BEL outside any OSC: no read callback runs, so the armed answer is left over and must be cleared
         dispatch(&shared, 0x07, read, ClipboardAnswer::Text(Some("secret".to_owned())));
         assert!(lock(&shared.armed).is_none());
-        assert_eq!(received.try_iter().collect::<Vec<_>>(), [PaneEvent::Bell]);
+        assert_eq!(shared.events.take().0, [PaneEvent::Bell]);
         // a read nothing armed: denied, the program reads an empty clipboard
         lock(&shared.vt).terminal.vt_write(b"\x1b]52;c;?\x07");
         assert_eq!(shared.replies.queued(), b"\x1b]52;c;\x07".len());
     }
 
+    /// `count` notifications, which never merge, as a program prints them.
+    fn notifications(count: usize) -> Vec<u8> {
+        b"\x1b]9;n\x07".repeat(count)
+    }
+
+    #[test]
+    fn a_program_with_a_full_batch_of_events_waits_for_the_frontend() {
+        let shared = Arc::new(shared(&PaneConfig::new(SIZE), mailbox()).unwrap());
+        let mut worker = Worker {
+            shared: Arc::clone(&shared),
+            reads: Reads::Painted,
+            bridge_decoder: ngterm_core::attach_bridge::Decoder::default(),
+            scanner: Scanner::default(),
+            next_read: 0,
+            child_exited: false,
+        };
+        assert!(worker.feed(&notifications(crate::events::BATCH)));
+        let fed = shared.counters.bytes.load(Ordering::Relaxed);
+        let (sleeps, asleep) = mpsc::channel();
+        shared.mailbox.signal_wait(sleeps);
+        std::thread::scope(|scope| {
+            let feeding = scope.spawn(move || worker.feed(b"after"));
+            asleep.recv_timeout(Duration::from_secs(20)).unwrap();
+            assert_eq!(shared.counters.bytes.load(Ordering::Relaxed), fed);
+            assert_eq!(shared.events.take().0.len(), crate::events::BATCH);
+            shared.mailbox.events_taken();
+            assert!(feeding.join().unwrap());
+        });
+        assert_eq!(shared.counters.bytes.load(Ordering::Relaxed), fed + 5);
+    }
+
+    // the program is a POSIX shell script
+    #[cfg(unix)]
+    #[test]
+    fn a_pane_closes_while_its_program_floods_and_nobody_takes_the_events() {
+        let flood = "while :; do printf '\\033]9;n\\007%.0s' 1 2 3 4 5 6 7 8 9; done";
+        let pane = Pane::spawn(&PaneCommand::new("/bin/sh").args(["-c", flood]), &PaneConfig::new(SIZE)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !pane.shared.events.is_full() {
+            assert!(Instant::now() < deadline, "the flood did not fill the queue");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (closed, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            drop(pane);
+            let _ = closed.send(());
+        });
+        assert!(done.recv_timeout(Duration::from_secs(20)).is_ok(), "the close hung");
+    }
+
     #[test]
     fn the_marks_of_a_shell_tell_its_last_command_line() {
-        let (events, _received) = mpsc::channel();
-        let shared = shared(&PaneConfig::new(SIZE), events, mailbox()).unwrap();
+        let shared = shared(&PaneConfig::new(SIZE), mailbox()).unwrap();
         let after = |marks: &[u8]| {
             lock(&shared.vt).terminal.vt_write(marks);
             lock(&shared.command_line).clone()
@@ -2416,8 +2482,7 @@ mod tests {
 
     #[test]
     fn an_armed_answer_serves_the_read_it_was_armed_for() {
-        let (events, _received) = mpsc::channel();
-        let shared = shared(&PaneConfig::new(SIZE), events, mailbox()).unwrap();
+        let shared = shared(&PaneConfig::new(SIZE), mailbox()).unwrap();
         lock(&shared.vt).terminal.vt_write(b"\x1b]52;c;?");
         let read = ReadCandidate {
             location: vt::ClipboardLocation::Standard,
@@ -2580,8 +2645,7 @@ mod tests {
 
     #[test]
     fn a_poisoned_terminal_lock_still_paints() {
-        let (events, _received) = mpsc::channel();
-        let shared = Arc::new(shared(&PaneConfig::new(SIZE), events, mailbox()).unwrap());
+        let shared = Arc::new(shared(&PaneConfig::new(SIZE), mailbox()).unwrap());
         lock(&shared.vt).terminal.vt_write(b"kept");
         let poisoner = Arc::clone(&shared);
         let panicked = std::thread::spawn(move || {

@@ -60,6 +60,7 @@ mod bench;
 mod bridge;
 pub mod clipboard_mime;
 mod effects;
+mod events;
 mod exit;
 mod gesture;
 mod input;
