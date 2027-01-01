@@ -444,6 +444,70 @@ fn a_report_lands_before_the_exit_that_follows_it() {
     );
 }
 
+/// Posts the report of a leader that left and `end` together, and runs the loop, the replacement the first asks for
+/// installed after the task that asked, or dropped.
+fn leader_gone_then(end: crate::pane::Report, installed: bool) -> (AppState, Uuid, String) {
+    let (mut state, session, token, nonce, _dir) = live_state();
+    let (main_loop, _held) = record(&mut state);
+    let poster = state.poster.clone();
+    let reports = crate::pane::PaneReports::default();
+    let unowned = PaneReport::Title(format!("ngterm-live-role;{nonce}:unowned:1"));
+    for report in [crate::pane::Report::Pane(unowned), end] {
+        crate::pane::post_report(&poster, session, &token, report, NotifyFocus::default(), &reports);
+    }
+    let mut asked = 0;
+    loop {
+        let tasks: Vec<_> = main_loop
+            .take()
+            .into_iter()
+            .filter(|(delay, _)| delay.is_none())
+            .collect();
+        if tasks.is_empty() {
+            break;
+        }
+        for (_, task) in tasks {
+            task(&mut state);
+            for replacement in state.core.take_pane_replacements() {
+                asked += 1;
+                if installed {
+                    reports.exit.claim();
+                    state.core.pane_replaced(&replacement);
+                } else {
+                    state.core.replacement_dropped(&replacement);
+                }
+            }
+        }
+    }
+    assert_eq!(asked, 1, "the pane attaches again once");
+    (state, session, token)
+}
+
+#[test]
+fn an_exit_behind_the_role_report_that_replaces_its_terminal_is_not_the_panes() {
+    for end in [
+        crate::pane::Report::Held,
+        crate::pane::Report::Exited(ngterm_core::model::ProgramEnd::Stopped),
+    ] {
+        let (state, session, token) = leader_gone_then(end.clone(), true);
+        assert!(
+            state.core.library().active_store().unwrap().session(session).is_some(),
+            "{end:?}"
+        );
+        assert_eq!(
+            state.core.pane_lead_cover(&token).map(|cover| cover.title),
+            Some("Reconnecting…"),
+            "{end:?}: covered until the fresh attach reports"
+        );
+    }
+}
+
+#[test]
+fn an_exit_behind_a_role_report_still_lands_when_nothing_replaced_its_terminal() {
+    let (state, session, _) = leader_gone_then(crate::pane::Report::Held, false);
+    let found = state.core.library().active_store().unwrap().session(session).unwrap();
+    assert!(found.surface.holds_exit());
+}
+
 #[test]
 fn a_replaced_terminals_progress_leaves_its_successor_alone() {
     let (mut state, _, session) = state_with_terminal();
@@ -2374,14 +2438,14 @@ impl Presenter {
     }
 }
 
-/// A local live pane reported as a follower, with a presenter ready to receive its overlays.
-fn presented_state() -> (AppState, Uuid, Presenter, tempfile::TempDir) {
-    presented_state_on(ngterm_host::fakes::FakeSessionHost::new().into())
+/// A local live pane whose attach reported nothing yet: its session, token and attachment nonce.
+fn live_state() -> (AppState, Uuid, String, String, tempfile::TempDir) {
+    live_state_on(ngterm_host::fakes::FakeSessionHost::new().into())
 }
 
-fn presented_state_on(
+fn live_state_on(
     host: Arc<ngterm_host::fakes::FakeSessionHost>,
-) -> (AppState, Uuid, Presenter, tempfile::TempDir) {
+) -> (AppState, Uuid, String, String, tempfile::TempDir) {
     let (mut state, window, session) = state_with_terminal();
     let dir = tempfile::tempdir().unwrap();
     let integration = dir.path().join("shell-integration/zsh");
@@ -2430,6 +2494,18 @@ fn presented_state_on(
         .expect("the live attachment nonce")
         .1
         .clone();
+    (state, session, token, nonce, dir)
+}
+
+/// A local live pane reported as a follower, with a presenter ready to receive its overlays.
+fn presented_state() -> (AppState, Uuid, Presenter, tempfile::TempDir) {
+    presented_state_on(ngterm_host::fakes::FakeSessionHost::new().into())
+}
+
+fn presented_state_on(
+    host: Arc<ngterm_host::fakes::FakeSessionHost>,
+) -> (AppState, Uuid, Presenter, tempfile::TempDir) {
+    let (mut state, session, token, nonce, dir) = live_state_on(host);
     state.report_pane(
         session,
         &token,
