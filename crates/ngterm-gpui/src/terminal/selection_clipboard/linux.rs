@@ -1,5 +1,6 @@
 //! Linux: the clipboard and the primary selection per MIME, through GPUI's Wayland/X11 clipboards (our
-//! `gpui-pre-linux` patch 0007, after Ghostty's GTK `Surface.set`, `kittyReadStart` and `availableMimes`).
+//! `gpui-pre-linux` patch `clipboard-representations`, after Ghostty's GTK `Surface.set`, `kittyReadStart` and
+//! `availableMimes`).
 
 use gpui_kit::App;
 use gpui_linux::{ClipboardMimeError, ClipboardRepresentation, ClipboardTarget};

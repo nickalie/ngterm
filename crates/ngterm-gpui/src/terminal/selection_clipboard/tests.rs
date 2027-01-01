@@ -5,6 +5,7 @@
 use gpui_kit::{App, ClipboardItem, TestAppContext};
 use ngterm_term::ClipboardLocation;
 
+use super::fake::Fake;
 use super::{Store, read, store, write};
 
 /// Where Primary (OSC 52 `p`) lands: the system clipboard on macOS, the selection clipboard elsewhere.
@@ -393,24 +394,31 @@ fn an_html_copy_leaves_the_other_store_alone(cx: &mut TestAppContext) {
     });
 }
 
+/// The stores that a test can make refuse a write, each with a location of the other store.
+const REFUSING: &[(ClipboardLocation, Fake, ClipboardLocation)] = &[
+    (ClipboardLocation::Standard, Fake::System, ClipboardLocation::Selection),
+    #[cfg(target_os = "linux")]
+    (ClipboardLocation::Selection, Fake::Primary, ClipboardLocation::Standard),
+];
+
 #[gpui_kit::test]
 fn an_html_copy_that_the_clipboard_refuses_copies_its_text_and_never_the_markup(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        for (copied, expected) in [(Some("plain"), "plain"), (None, "before")] {
-            put(ClipboardLocation::Standard, "before", cx);
-            super::fake::Fake::System.fail(Some(super::MimeFailure::Io("too large".into())));
-            super::write_html(
-                ClipboardLocation::Standard,
-                copied.map(str::to_owned),
-                "<b>x</b>".into(),
-                cx,
-            );
-            super::fake::Fake::System.fail(None);
-            assert_eq!(system(cx).as_deref(), Some(expected));
-            assert_eq!(
-                text_and_html(ClipboardLocation::Standard, cx),
-                [part("text/plain", expected.as_bytes())]
-            );
+        for &(location, refusing, other) in REFUSING {
+            for (copied, expected) in [(Some("plain"), "plain"), (None, "before")] {
+                put(location, "before", cx);
+                put(other, "other", cx);
+                refusing.fail(Some(super::MimeFailure::Io("too large".into())));
+                super::write_html(location, copied.map(str::to_owned), "<b>x</b>".into(), cx);
+                refusing.fail(None);
+                assert_eq!(text(read(location, cx)).as_deref(), Some(expected), "{location:?}");
+                assert_eq!(
+                    text_and_html(location, cx),
+                    [part("text/plain", expected.as_bytes())],
+                    "{location:?}"
+                );
+                assert_eq!(text(read(other, cx)).as_deref(), Some("other"), "{location:?}");
+            }
         }
     });
 }
