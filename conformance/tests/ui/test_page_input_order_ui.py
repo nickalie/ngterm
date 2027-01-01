@@ -100,3 +100,60 @@ def test_two_texts_pasted_into_a_page_that_hangs_come_once_each_and_the_app_take
     # the key after the paste shows that no second copy of the text comes
     ui.press_in_front("ctrl+v", "m")
     _fields(ctl, page, "one,twom", "")
+
+
+# A page with its text selected, which takes 0.5 s for each press of Control before the key that follows.
+COPY_PAGE = """<!doctype html><title>waiting</title><body style="margin:0;height:100vh">
+<textarea id="field" style="position:fixed;inset:0;width:100%%;height:100%%">%s</textarea><script>
+const show = () => { document.title = JSON.stringify({pane: "%s", text: field.value, focused: document.hasFocus()}); };
+addEventListener("keydown", (event) => {
+  const end = performance.now() + (event.key === "Control" ? %d : 0);
+  while (performance.now() < end);
+});
+addEventListener("focus", show);
+addEventListener("blur", show);
+addEventListener("input", show);
+field.select();
+show();
+</script>"""
+
+
+def _pane_page(ctl, sid, pane, **wanted):
+    """Waits until the page of `pane` shows `wanted`."""
+
+    def reached(tree):
+        titles = [page.get("title") or "" for page in find_session(tree, sid)["htmlOverlays"]]
+        states = [json.loads(title) for title in titles if title.startswith("{")]
+        shown = [{key: state[key] for key in wanted} for state in states if state["pane"] == pane]
+        assert shown == [wanted], titles
+        return True
+
+    ctl.wait_tree(reached, timeout=20.0)
+
+
+@pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.open")
+def test_a_paste_right_after_a_copy_in_another_page_gets_the_text_of_the_copy(ctl, ui, clipboard):
+    """The page of the copy is busy, so the paste into the other page comes first, while the desktop has an older text."""
+    desktop = clipboard(ctl)
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "right")
+        for pane, text, busy in (("right", "", 0), ("left", "copied", 500)):
+            path = ctl.instance.root / f"copy-{pane}.html"
+            path.write_text(COPY_PAGE % (text, pane, busy), encoding="utf-8")
+            assert_ok(ctl.request("session.overlay.open", sid, pane=pane, html=str(path), javascript=True))
+            _pane_page(ctl, sid, pane, text=text)
+        assert_ok(ctl.request("session.focus", sid, pane="left"))
+        ui.press("f9")
+        _pane_page(ctl, sid, "left", focused=True)
+        desktop.set_text("old")
+        right = max(ui.all("htmlOverlay.page"), key=ui.frame)
+        ui.press_in_front("ctrl+c")
+        ui.mouse_click(right)
+        ui.press_in_front("ctrl+v", "k")
+        _pane_page(ctl, sid, "right", text="copiedk")
+        desktop.wait_text("copied")
+    finally:
+        ctl.request("session.close", sid)
