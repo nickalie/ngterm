@@ -27,13 +27,13 @@ internal struct PageLoadsTests {
         "ngterm-page://page-1/\(name)"
     }
 
-    // the core's theme for the ground `ground`, as it gives it to a page of a file
-    private static func theme(_ ground: RGB) -> PageScript {
+    // the core's theme for the ground `ground`, as it gives it to a page of a file that `app` opened
+    private static func theme(_ ground: RGB, app: String = "ngterm") -> PageScript {
         let source = """
             (() => {
                 const style = document.createElement('style');
                 style.textContent = ':where(html) { color-scheme: \(ground == dark ? "dark" : "light"); ' +
-                    '--ngterm-background: \(ground); }';
+                    '--\(app)-background: \(ground); }';
                 document.documentElement.prepend(style);
             })();
             """
@@ -51,8 +51,8 @@ internal struct PageLoadsTests {
         )
     }
 
-    private func themed(javascript: Bool = false) -> PageBrowser {
-        browser(fakePageSetup(javascript: javascript, scripts: [Self.theme(Self.dark)]))
+    private func themed(javascript: Bool = false, app: String = "ngterm") -> PageBrowser {
+        browser(fakePageSetup(javascript: javascript, scripts: [Self.theme(Self.dark, app: app)]))
     }
 
     private func web(_ browser: PageBrowser) throws -> WKWebView {
@@ -100,8 +100,8 @@ internal struct PageLoadsTests {
     }
 
     // what `browser` shows gets the light colors, as the core hands them over, and the core loads the page again
-    private func wearLight(_ browser: PageBrowser) {
-        browser.perform(.install(scripts: [Self.theme(Self.light)]))
+    private func wearLight(_ browser: PageBrowser, app: String = "ngterm") {
+        browser.perform(.install(scripts: [Self.theme(Self.light, app: app)]))
         browser.wear(Self.light)
         browser.perform(.reload)
     }
@@ -158,16 +158,16 @@ internal struct PageLoadsTests {
         #expect(has(Self.light, ownWeb))
     }
 
-    @Test("a document that a step brings back has the ground of its own colors")
-    internal func stepBack() async throws {
+    @Test("a document that a step brings back has the ground of its own colors", arguments: ["ngterm", "agterm"])
+    internal func stepBack(app: String) async throws {
         serve(Self.first)
         serve(Self.second)
-        let browser = themed()
+        let browser = themed(app: app)
         defer { browser.close() }
         let web = try web(browser)
         await load(Self.first, in: browser)
         await load(Self.second, in: browser)
-        await run(until: .finished) { wearLight(browser) }
+        await run(until: .finished) { wearLight(browser, app: app) }
         #expect(has(Self.light, web))
         browser.perform(.back)
         await Wait.until { title() == Self.first }

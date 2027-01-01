@@ -17,9 +17,11 @@ internal final class PageLoads {
     private static let pdf = "application/pdf"
     // where the web view loads HTML that it gets with no address
     private static let blank = "about:blank"
-    // the custom property that the core's theme gives each document
+    // the core's theme gives a document this property with the name of the app that opened the page
     private static let groundScript = """
-        return getComputedStyle(document.documentElement).getPropertyValue('--ngterm-background').trim();
+        const style = getComputedStyle(document.documentElement);
+        const ground = app => style.getPropertyValue(`--${app}-background`).trim();
+        return ground('ngterm') || ground('agterm');
         """
 
     /// The address that failed while a document of the page shows; `nil` after another load, and when the core must
