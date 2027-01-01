@@ -107,6 +107,8 @@ flock -E 75 ${wait[@]+"${wait[@]}"} "$lock" "$@"
 EOF
 chmod +x "$bin/ssh" "$bin/lockf"
 export PATH="$bin:$PATH" FAKE_MAC_HOME="$mac"
+# The stand-in Mac has the free space of this host's TMPDIR, so only the case of the limit sets one.
+export IOS_MAC_MIN_FREE_GB=0
 mac_lock="$mac/.cache/ngterm/build-ios.flock"
 
 # --- a checkout to copy ----------------------------------------------------------------------------------------------
@@ -159,6 +161,9 @@ check "the local config file is git-ignored in the repository" \
   'git -C "$source_root" check-ignore -q scripts/ios-mac-run.local.env'
 printf 'IOS_MAC_HOST=fake-mac\n' >"$repo/scripts/ios-mac-run.local.env"
 printf 'scripts/ios-mac-run.local.env\n' >>"$repo/.git/info/exclude"
+run env IOS_MAC_MIN_FREE_GB=999999999 "$runner" run -- true
+check "a Mac with less free space than the limit is refused before the copy" \
+  '((status == 1)) && grep -q "GB free, less than 999999999 GB" "$err" && [[ ! -e "$scratch" ]]'
 
 # --- a run: copy, lock, environment, exit status, logs ---------------------------------------------------------------
 
