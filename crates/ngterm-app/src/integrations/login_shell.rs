@@ -20,7 +20,8 @@ const WATCHED: &str = r#"exec 3<&0 </dev/null
 exec 3<&-
 exec "$@""#;
 
-/// The processes of a probe: they end when this drops or this process ends, unless they are released first.
+/// The process group of a probe: it ends when this drops or this process ends, unless it is released first. A process
+/// that left the group (`setsid`, job control in a startup file) stays.
 #[cfg(not(windows))]
 struct Tree(std::process::ChildStdin);
 
@@ -82,7 +83,7 @@ fn capture<'a>(command: &'a mut Command, environment: &HashMap<String, String>) 
         .stderr(Stdio::null())
 }
 
-/// The stdout of `child` and its exit status; past `timeout` its whole `tree` ends and the status is `None`.
+/// The stdout of `child` and its exit status; past `timeout` its `tree` ends and the status is `None`.
 fn output_within(mut child: Child, tree: Tree, timeout: Duration) -> Option<(String, Option<ExitStatus>)> {
     let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {

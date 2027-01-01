@@ -965,12 +965,13 @@ and how this build does it where the OS matters:
   the pane made. The event exists from Claude Code 2.1.335. Claude Code 2.1.100 and older ignore a whole
   `settings.json` that names an unknown event, so the installer adds the hook only when `claude --version` says 2.1.101
   or later. It reads the version in the login shell, or through `cmd.exe` on Windows, which finds `claude.cmd`
-  (`crates/ngterm-app/src/integrations/claude_version.rs`). A probe ends with every process that it started at its 3 s
-  limit, and when the installer ends, for example by Ctrl+C: a watcher in its process group does this on Unix, a job
-  on Windows (`integrations/login_shell.rs`). The report says when the hook was not added: install again
-  after an upgrade of Claude Code. An entry of an earlier install stays. An agy event with an empty `lastUserInput`
-  comes from a subagent: its `active` changes only an idle row, but its finish still shows completed. The package also
-  holds the adapter of the held questions ([Held questions](#held-questions)).
+  (`crates/ngterm-app/src/integrations/claude_version.rs`). A probe ends at its 3 s limit, and when the installer
+  ends, for example by Ctrl+C. What it started ends with it: a watcher ends its process group on Unix, and a job ends
+  its processes on Windows (`integrations/login_shell.rs`). A process that left the group (`setsid`, or job control in
+  a startup file) stays, and so do a packaged app and what it starts on Windows. The report says when the hook was not
+  added: install again after an upgrade of Claude Code. An entry of an earlier install stays. An agy event with an
+  empty `lastUserInput` comes from a subagent: its `active` changes only an idle row, but its finish still shows
+  completed. The package also holds the adapter of the held questions ([Held questions](#held-questions)).
 - GitHub Copilot CLI status hooks (v0.45): when the Copilot root exists (`COPILOT_HOME`, from the process or the
   login-shell probe, else `~/.copilot`; a missing `COPILOT_HOME` gets no fallback), the installer writes the hooks
   file `hooks/ngterm-status.json` there (upstream's name is `agterm-status.json`). It rewrites that file only while
