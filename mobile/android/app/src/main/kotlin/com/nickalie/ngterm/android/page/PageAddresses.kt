@@ -4,9 +4,9 @@ import java.util.Locale
 
 /**
  * The two names of a page's own files. The core names them with the page's scheme (`ngterm-page://<id>/…`), where
- * Android's web view gives a page no scripts of its own, no `fetch` and no storage. The web view therefore gets them
- * at an `https` address, whose host is the page's alone and which no name server can ever know (RFC 6761). The address
- * of a page's [text] needs none of this, so it has one name.
+ * Android's web view gives all pages one origin. The web view therefore gets them at an `https` address, whose host is
+ * the page's alone and which no name server can ever know (RFC 6761). A page's [text] needs no origin, so its address
+ * has one name.
  */
 internal class PageAddresses(
     scheme: String,

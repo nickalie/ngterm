@@ -7,7 +7,8 @@
 //!   page and the whole [`PageSetup`] of its web view: the app adds nothing to it. The web view does the
 //!   [`PageCommand`]s in order and reports each load, address and answer as a [`PageReport`]. It asks
 //!   [`crate::MobileCore::page_navigation`] before each navigation, [`crate::MobileCore::page_resource`] for each read
-//!   of the page's own scheme and [`crate::MobileCore::page_request`] for each request the bridge posts.
+//!   of the page's own scheme or of the address of its text, and [`crate::MobileCore::page_request`] for each request
+//!   the bridge posts.
 //! - **What a page gets.** What it gets on a desktop, and no more: with no `--js` its own JavaScript is off; the bridge
 //!   is only in its own world of the main frame of a file page; which commands it may send, and to which target, its
 //!   machine checks; a document and a PDF reach no network. The app must refuse what no rule here decides: downloads,
