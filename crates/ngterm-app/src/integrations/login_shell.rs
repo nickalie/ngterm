@@ -144,30 +144,53 @@ mod tests {
     use std::os::fd::OwnedFd as OwnedPipe;
     #[cfg(windows)]
     use std::os::windows::io::OwnedHandle as OwnedPipe;
+    use std::path::Path;
+    use std::sync::mpsc;
 
     use super::*;
     use crate::test_shell::CHILD_DEADLINE;
+
+    /// The whole environment of a probe. With `home` empty, no startup file of the user runs.
+    fn environment(home: &Path) -> HashMap<String, String> {
+        let root = std::env::var("SystemRoot").unwrap_or_default();
+        let path = if cfg!(windows) {
+            format!(r"{root}\System32")
+        } else {
+            "/usr/bin:/bin".to_owned()
+        };
+        HashMap::from([
+            ("HOME".to_owned(), home.display().to_string()),
+            ("PATH".to_owned(), path),
+            ("SystemRoot".to_owned(), root),
+        ])
+    }
 
     /// The limit comes only when both processes run. Each holds the output pipe, which thus closes when both are gone.
     /// The test takes that pipe from the probe, as Windows lets only one thread read it.
     #[test]
     fn the_limit_of_a_probe_ends_each_process_of_it() {
-        let environment = std::env::vars().filter(|(name, _)| name != "SHELL").collect();
+        let home = tempfile::tempdir().unwrap();
         #[cfg(unix)]
         let (command, runs) = ("sleep 300 & echo both run; wait", "both run");
         #[cfg(windows)]
         let (command, runs) = (&["/D", "/C", "ping", "-n", "300", "127.0.0.1"], "127.0.0.1");
-        let (mut child, tree) = start(command, &environment).unwrap();
+        let (mut child, tree) = start(command, &environment(home.path())).unwrap();
         let (no_output, _) = std::io::pipe().unwrap();
         let output = child.stdout.replace(OwnedPipe::from(no_output).into()).unwrap();
-        let mut lines = BufReader::new(output).lines();
-        assert!(lines.any(|line| line.is_ok_and(|line| line.contains(runs))));
+        let (sender, printed) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let lines = BufReader::new(output).lines().map_while(Result::ok);
+            lines
+                .inspect(|line| drop(sender.send(line.clone())))
+                .flat_map(String::into_bytes)
+                .collect()
+        });
+        while !printed.recv_timeout(CHILD_DEADLINE).unwrap().contains(runs) {}
 
         let (_, status) = output_within(child, tree, Duration::ZERO).unwrap();
         assert_eq!(status, None);
-        let closed = std::thread::spawn(move || lines.map_while(Result::ok).flat_map(String::into_bytes).collect());
         assert!(
-            join_with_deadline(closed, Instant::now() + CHILD_DEADLINE).is_some(),
+            join_with_deadline(reader, Instant::now() + CHILD_DEADLINE).is_some(),
             "the limit left a process of the probe"
         );
     }
@@ -188,9 +211,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_probe_that_ends_in_time_leaves_what_it_started_and_no_watcher() {
-        let environment = HashMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]);
+        let home = tempfile::tempdir().unwrap();
         let command = "sleep 120 >/dev/null 2>&1 & echo $$ $!";
-        let (stdout, status) = run(command, &environment, CHILD_DEADLINE).unwrap();
+        let (stdout, status) = run(command, &environment(home.path()), CHILD_DEADLINE).unwrap();
         assert!(status.unwrap().success());
         let ids: Vec<&str> = stdout.split_whitespace().collect();
         let [group, started] = ids[..] else {
