@@ -1937,6 +1937,26 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   is partly above the screen has a break there. So has such a line for each client, if an emoji in it has another width
   with grapheme clusters (mode 2027), which the app has on and the server has off. zmx writes each row of the
   history with a break. A client of an older version shows the wraps too, because its own terminal makes them.
+- The images of a session come back at an attach. An image here is one of the Kitty graphics protocol that the server
+  holds (64 MiB for each screen). The snapshot has each of them as a transparent image of the same size, with the same
+  ids and placements, at its cells. The client's terminal thus moves, clips and deletes it as the output says. The
+  pixels follow after the text, in parts (`crates/ngterm-session/src/server/pane/images.rs`):
+  - A client asks for them in its hello: `attach.images.v1` on the server's machine, `attach.images.remote.v1` behind a
+    link. A pane whose `image-storage-limit` is 0 does not ask. All other clients, and each older client or server, have
+    the text only, as before.
+  - A viewer of another machine asks through `NGTERM_ATTACH_IMAGES=1` in the launch of `attach-bridge`. An agterm origin
+    and a Windows origin do not get this variable.
+  - The next part goes only when the client's terminal has taken the last one and no output waits. Thus the text, new
+    output and a key never wait for more than one part. The server adapts the size of a part to the time that the last
+    one took.
+  - The images on the visible rows come first, the newest first, then those of the history. A client behind a link gets at
+    most 16 MiB for one attach. An image that does not fit is deleted on the client.
+  - Each part draws over an image that is there. If the program deleted the image, the part does nothing, so no image
+    comes back. If the program changed the pixels, the server reads them again.
+  - Some images are left out, because their cells or their data are not certain: all of them for a client that has
+    another grid than the session, one in the history whose row is the rest of a wrapped line, one placed relative to
+    another image, and one with no placement. The pixels of the shell's screen come when the full-screen program ends.
+    An animation comes as the frame that shows.
 - A snapshot under a full-screen program holds the screen of the shell too, with its scrollback, so the end of the
   program shows it on each client. The server writes that screen first, in synchronized output (DECSET 2026). A terminal
   that knows this mode paints only the program. The pane ends such a hold after one second, or when its grid changes.
@@ -2448,9 +2468,10 @@ Both apps draw the images that a program prints in a pane (the Kitty graphics pr
 its start (`MobileCore::show_images`). The core keeps up to 64 MiB of them for each screen, as the session's server
 does, and bounds what it decodes (`crates/ngterm-mobile`'s `images` module); a frame lists them and where they are, and
 the app asks for the pixels of each one once. An app holds the pixels of at most 64 MiB and 1024 images for each pane,
-those on the screen first. A pane that attaches (shown again, back after a lost link, or after Take control) starts with
-no image: the replay of its screen has the text only. A program that hands an image over as a file or as shared memory
-reaches the viewer on its own machine only.
+those on the screen first. A pane that attaches (shown again, back after a lost link, or after Take control) gets the
+images of its session after the text, up to 16 MiB of them ([Live sessions](#live-sessions)). A machine with an older
+ngterm, an agterm machine and a Windows machine send the text only. A program that hands an image over as a file or as
+shared memory reaches the viewer on its own machine only.
 
 Not in v1: program overlays (refused, as a viewer that can't show them refuses them), passwords and jump hosts
 (public-key auth to the machine itself only), Nerd Font symbols, a GPU renderer (the terminal is drawn on a Compose

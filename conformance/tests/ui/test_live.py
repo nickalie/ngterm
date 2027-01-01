@@ -1,7 +1,8 @@
 """A Live pane another client of its session leads (the vocabulary's leading client): its own window covers it until it
 takes the lead back. An image that a program sizes by the pixels of its PTY, as `kitten icat` does, shows in a Live
-pane."""
+pane, and one on the screen shows again after a relaunch."""
 
+import base64
 import os
 import sys
 
@@ -136,3 +137,33 @@ def test_an_image_sized_by_the_pixels_of_the_pty_shows_in_a_live_pane(live, ui_f
 
     wait_until(shown, timeout=30)
     assert_ok(live.request("session.close", sid))
+
+
+@pytest.mark.requires("live-any-shell", reason="an attach of agterm's replays the text of a session, not its images")
+@pytest.mark.requires("posix-command-line", reason="Windows' pseudoconsole drops a program's Kitty graphics escapes")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch")
+def test_an_image_of_a_live_session_shows_again_after_a_relaunch(launch, ui_for, tmp_path):
+    if sys.platform == "darwin":
+        pytest.skip("the pixels are read on Linux; a macOS runner's screenshot needs a grant")
+    side = 120
+    pixels = base64.b64encode(bytes(KEYS[0]) * side * side).decode()
+    picture = tmp_path / "picture"
+    picture.write_text(f"\x1b_Ga=T,q=2,i=7,f=24,s={side},v={side};{pixels}\x1b\\\r\ndrawn\r\n", encoding="ascii")
+    ctl = launch(settings={"restoreMode": "live"})
+    sid = assert_ok(ctl.request("session.new", command=f"/bin/sh -c 'cat {picture}; exec sleep 600'"))["id"]
+    ctl.wait_mounted(sid, "left")
+    backed = ctl.vocabulary.backed_key
+    ctl.wait_tree(lambda tree: find_session(tree, sid).get(backed) is True)
+    ctl.wait_text(sid, r"drawn")
+
+    def shown(ui):
+        bounds = Picture.of_window(ui).solid(KEYS[0])
+        return bounds and (bounds[2] - bounds[0], bounds[3] - bounds[1]) == (side, side)
+
+    ui = ui_for(ctl)
+    wait_until(lambda: shown(ui), timeout=30)
+    ctl = launch.relaunch(ctl, user_quit=True)
+    ctl.wait_mounted(sid, "left")
+    ctl.wait_text(sid, r"drawn")
+    ui = ui_for(ctl)
+    wait_until(lambda: shown(ui), timeout=30)
