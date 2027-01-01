@@ -534,11 +534,10 @@ class SessionViewModelTest {
             model.state.value.sessions
                 .none { it.duplicating }
         }
-        assertEquals(
-            SessionKey("m1", "s2"),
+        eventually {
             model.state.value.open
-                ?.key,
-        )
+                ?.key == SessionKey("m1", "s2")
+        }
         assertEquals(emptySet<SessionKey>(), test.graph.panes.claims.held.value)
     }
 

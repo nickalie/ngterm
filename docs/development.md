@@ -2026,7 +2026,7 @@ them with pages that try to pass them:
   app takes each sign for an ended process. After the first sign the web view goes at once: a web view that stays gives
   its ended process to the next one. A first load that is a download can give the second sign before `onDownloadStart`.
   Thus the web view stays after that sign, and what it says later takes the place of "The page stopped unexpectedly"
-  (`WebPageBrowser.over`). The next load gets a new web view.
+  (`WebPageBrowser.over`). If it says nothing more, the next load gets a new web view.
 - The system's `PdfRenderer` draws the pages of a PDF file as pictures, in a process with no permissions
   (`PdfService`). Each file has a process of its own. Before Android 10 the open files share one, and a
   page still draws its own file only. The PDF.js of the desktop is a part of WPE WebKit, so the core cannot serve it.
