@@ -138,6 +138,41 @@ def test_relaunch_keeps_workspaces_sessions_and_their_metadata(launch):
     assert (restored["id"], restored["name"]) == (window["id"], "kept window")
 
 
+@pytest.mark.parametrize(
+    "mode", ["none", pytest.param("live", marks=pytest.mark.requires("live-any-shell", reason="Live in any login shell"))]
+)
+@pytest.mark.since("0.42.0")
+@pytest.mark.covers("behavior:restore.relaunch-keeps-layout", "window.new", "session.page")
+def test_every_window_comes_back_with_its_sessions_splits_and_page_after_a_quit(launch, mode):
+    ctl = launch(settings={"restoreMode": mode})
+    assert_ok(ctl.request("session.rename", session_ids(ctl.tree())[0], name="in the first"))
+    second = assert_ok(ctl.request("window.new", name="second"))["id"]
+    wide = assert_ok(ctl.request("session.new", window=second, name="wide"))["id"]
+    assert_ok(ctl.request("session.split", wide, mode="on", axis="horizontal"))
+    ctl.wait_mounted(wide, "left", "right")
+    page_file = ctl.instance.root / "page.html"
+    page_file.write_text("<!doctype html><title>Page</title><p>a page", encoding="utf-8")
+    page = assert_ok(ctl.request("session.page", wide, window=second, html=str(page_file)))["id"]
+    assert_ok(ctl.request("window.rename", second, name="renamed"))
+
+    def windows(ctl):
+        listed = assert_ok(ctl.request("window.list"))["windows"]
+        return {
+            (window["id"], window["name"], window["open"]): _layout(assert_ok(ctl.request("tree", window=window["id"])))
+            for window in listed
+        }
+
+    # the last change before the quit
+    assert_ok(ctl.request("session.rename", wide, name="the last title"))
+    before = windows(ctl)
+    assert len(before) == 2
+    ctl = launch.relaunch(ctl)
+    assert windows(ctl) == before
+    restored = find_session(assert_ok(ctl.request("tree", window=second)), page)
+    assert restored["content"] == "page"
+    assert [shown["file"] for shown in restored["htmlOverlays"]] == [str(page_file)]
+
+
 @pytest.mark.since("0.41.0")
 @pytest.mark.covers("behavior:restore.relaunch-keeps-layout")
 def test_hex_tints_survive_a_relaunch(launch):
@@ -602,6 +637,88 @@ def test_live_session_survives_the_relaunch(launch):
     ctl.wait_text(sid, rf"(?m)^{marker}$", all=True)
     # the relaunched app is of the server's own login, so its pane is not on an earlier helper (#972)
     assert_absent(find_session(ctl.tree(), sid), "liveHostStale")
+
+
+def _inventory(ctl):
+    return assert_ok(ctl.request(ctl.vocabulary.command("live.list")))[ctl.vocabulary.result_key]
+
+
+def _live_row(ctl, sid):
+    """The row of the session's left pane, once its live session runs."""
+
+    def running(response):
+        rows = assert_ok(response)[ctl.vocabulary.result_key]["entries"]
+        (row,) = [row for row in rows if row.get("sessionID") == sid and row["pane"] == "left"]
+        assert row["observation"] == "running", row
+        return row
+
+    return running(ctl.wait_response(ctl.vocabulary.command("live.list"), None, running))
+
+
+@contextmanager
+def _refused_saves(ctl):
+    """The only window's file as a directory, so each save of the window fails; the file is back afterwards."""
+    (saved,) = (ctl.instance.state_dir / "windows").glob("*.json")
+    kept = saved.read_bytes()
+    saved.unlink()
+    (saved / "blocker").mkdir(parents=True)
+    try:
+        yield saved
+    finally:
+        shutil.rmtree(saved)
+        saved.write_bytes(kept)
+
+
+@pytest.mark.requires("live-any-shell", reason="the mark of a window whose file lacks panes is the Rust build's own")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "live.prune", "live.list")
+def test_a_live_session_that_no_save_took_outlives_a_crash(launch):
+    ctl = launch(settings={"restoreMode": "live"})
+    kept = _live_row(ctl, _new(ctl))
+    with _refused_saves(ctl):
+        unsaved = _live_row(ctl, _new(ctl))
+        _kill(ctl.instance)
+
+    # twice: the first launch writes the window's file again
+    for _ in range(2):
+        ctl = launch.relaunch(ctl)
+        listed = _inventory(ctl)
+        rows = {row["daemon"]: row for row in listed["entries"]}
+        for row in (kept, unsaved):
+            after = rows[row["daemon"]]
+            assert (after["observation"], after["leaderPID"]) == ("running", row["leaderPID"]), after
+        assert listed["inventoryComplete"] is False
+        assert_error(
+            ctl.request(ctl.vocabulary.command("live.prune")),
+            "the pane inventory is incomplete or has conflicting owners, so no daemon can be safely pruned",
+        )
+
+    # the way out for the user: without that window, the session is an orphan that the prune ends
+    (lost,) = assert_ok(ctl.request("window.list"))["windows"]
+    assert_ok(ctl.request("window.new", name="other"))
+    assert_ok(ctl.request("window.delete", lost["id"]))
+    prune = ctl.vocabulary.command("live.prune")
+    pruned = ctl.wait_response(prune, None, lambda response: assert_ok(response)["affected"] == 1)
+    assert assert_ok(pruned)["text"] == f"killed {unsaved['daemon']}"
+
+
+@pytest.mark.requires("live-any-shell", reason="the mark of a window whose file lacks panes is the Rust build's own")
+@pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "live.list")
+def test_a_save_that_lands_after_a_refused_one_brings_the_live_session_back_after_a_crash(launch):
+    ctl = launch(settings={"restoreMode": "live"})
+    _live_row(ctl, _new(ctl))
+    with _refused_saves(ctl) as saved:
+        sid = _new(ctl)
+        before = _live_row(ctl, sid)
+    assert_ok(ctl.request("session.rename", sid, name="saved again"))
+    wait_until(lambda: "saved again" in saved.read_text(encoding="utf-8"))
+    wait_until(lambda: not list(ctl.instance.state_dir.glob("*.unsaved")))
+    _kill(ctl.instance)
+
+    ctl = launch.relaunch(ctl)
+    assert find_session(ctl.tree(), sid)["name"] == "saved again"
+    after = _live_row(ctl, sid)
+    assert (after["daemon"], after["leaderPID"]) == (before["daemon"], before["leaderPID"])
+    assert _inventory(ctl)["inventoryComplete"] is True
 
 
 def _numbered_lines(marker, count):
