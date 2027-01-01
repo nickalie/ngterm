@@ -978,7 +978,7 @@ not declare that it shows pages.
   does not permit it, run `phone upgrade --key` and try one time more.
 - [x] The bridge rules are those of the desktop: a page gets no more access on a phone. A page with `--accept-files`
   shows with no way to add files.
-- [ ] Checks: `cargo test` and clippy for `ngterm-mobile`; new tests for the new code, with the Swift cases named
+- [x] Checks: `cargo test` and clippy for `ngterm-mobile`; new tests for the new code, with the Swift cases named
   above; the conformance cases of the Conformance line; the iOS tests on a CI runner.
 
 ### Task 39: Android: pages on the phone
