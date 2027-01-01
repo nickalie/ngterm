@@ -70,7 +70,6 @@ internal final class PageLoads {
         allowed = canRepeat ? action.request.url.map { Address(url: $0, isStep: isStep) } : nil
         if given != nil, action.request.url?.absoluteString == Self.blank {
             // WebKit asks nothing about the answer of this load, so its scripts can run before the app hears of it
-            current = nil
             ground.comes()
             paint(web)
         }
@@ -129,7 +128,7 @@ internal final class PageLoads {
         paint(web)
     }
 
-    // WebKit can bring a document back from the history as it was, in the colors of then
+    // WebKit can bring a document back from the history as it was, and the colors can change while one comes
     private func readGround(of navigation: WKNavigation?, in web: WKWebView) {
         Task {
             let value = try? await web.callAsyncJavaScript(Self.groundScript, contentWorld: .defaultClient)

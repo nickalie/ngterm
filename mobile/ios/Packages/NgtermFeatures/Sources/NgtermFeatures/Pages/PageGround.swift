@@ -3,7 +3,7 @@ import NgtermDesign
 /// The ground under a page's documents, and the one place that says when it changes.
 ///
 /// The core gives a themed document its colors and loads the page again for new ones. The machine can refuse that load,
-/// so a themed document keeps the ground that it was drawn for until the next one comes, and its text stays readable.
+/// so a themed document keeps the ground that it came with until the next one comes, and its text stays readable.
 /// The core loads no other page again: that page takes each ground at once.
 internal struct PageGround {
     /// The ground to draw now.
@@ -26,7 +26,8 @@ internal struct PageGround {
     /// The pages' colors change, and `next` is the ground that goes with them.
     internal mutating func wear(_ next: RGB) {
         wanted = next
-        guard !isThemed || !hasDocument else {
+        // a themed document has its colors from the moment that it comes
+        guard !isThemed || (!hasDocument && replaced == nil) else {
             return
         }
         shown = next
@@ -41,20 +42,22 @@ internal struct PageGround {
         shown = wanted
     }
 
-    /// The document that came did not show after all: the one before it stays.
+    /// The document that came did not show after all: the one before it stays, if there is one.
     internal mutating func stays() {
         if let replaced {
-            shown = replaced
+            shown = hasDocument ? replaced : wanted
         }
         replaced = nil
     }
 
-    /// A document shows; returns whether it is one from before, which comes back as it was drawn then.
+    /// A document shows; returns whether only the document knows its ground.
+    ///
+    /// It can be one from before, which comes back as it was drawn then, and the colors can change while it comes.
     internal mutating func commits() -> Bool {
-        let isOld = isThemed && replaced == nil
+        let isUnsure = isThemed && (replaced == nil || shown != wanted)
         replaced = nil
         hasDocument = true
-        return isOld
+        return isUnsure
     }
 
     /// The document that shows was drawn for `ground`; one that does not say so has the newest.
