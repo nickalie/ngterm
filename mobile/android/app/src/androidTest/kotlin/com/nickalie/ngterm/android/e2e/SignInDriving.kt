@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.longClick
@@ -96,7 +97,8 @@ internal fun AndroidComposeTestRule<*, MainActivity>.notNowToNotifications() {
  * the field goes: it moves the button away from a touch at that moment.
  */
 internal fun AndroidComposeTestRule<*, MainActivity>.press(label: Int) {
-    onNodeWithText(activity.getString(label)).performSemanticsAction(SemanticsActions.OnClick)
+    // the action of a disabled button runs too
+    onNodeWithText(activity.getString(label)).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
 }
 
 private fun AndroidComposeTestRule<*, MainActivity>.awaitShown(
