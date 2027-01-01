@@ -1739,6 +1739,9 @@ small differences):
 - The HTML of a long text with many colors takes time to make and is several times as large as the text. Above 1 MiB of
   text, `copy-on-select` copies the text alone. `copy_to_clipboard` and `right-click-action` make the HTML for each
   size. X11 gets the text alone if the HTML is above its limit for one request.
+- On X11, a text has the targets `UTF8_STRING`, `text/plain;charset=utf-8`, `text/plain;charset=UTF-8`, `text/plain`,
+  `STRING` and `TEXT`. The last two are Latin-1, with `?` for each other character. Each name in `TARGETS` that names
+  data gives it (`offers` in `vendor/gpui-pre-linux/src/linux/x11/clipboard.rs`).
 - VT text and HTML have the colors of the terminal at the time of the copy. Each palette color is RGB. VT text starts
   with OSC 10 and OSC 11, and HTML has the same two colors as its style, but not in a `mixed` copy.
 - `clipboard-codepoint-map` applies to each format of `copy_to_clipboard`, to `right-click-action` and to
