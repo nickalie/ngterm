@@ -817,6 +817,7 @@ const fn path_of(delivery: &Delivery) -> Option<Path> {
         ViewCommand::Editing(EditingCommand::Copy | EditingCommand::Cut) => Some(Path::Copy),
         ViewCommand::Editing(_) => Some(Path::Direct),
         ViewCommand::ImePreedit { .. } | ViewCommand::ImeCommit(_) => Some(Path::Text),
+        ViewCommand::Input(Input::Scroll(scroll)) if scroll.modifiers.intersects(DRAG_BUTTONS) => Some(Path::HeldWheel),
         ViewCommand::Input(Input::Scroll(_)) | ViewCommand::Focused(_) | ViewCommand::Evaluate { .. } => {
             Some(Path::Follower)
         }

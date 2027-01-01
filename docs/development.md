@@ -1656,6 +1656,10 @@ never too old. A paste also waits for the copy shortcuts and commands that other
 after the copy. A page that hangs longer does not hold it, and it brings the text of the desktop. The wait does not know
 when another program copied: its copy in that second can lose to the copy of a busy page, on the desktop too.
 
+`WebKit` scrolls a page for the wheel on a thread that does not wait for the page's scripts. So a wheel turn with a
+button down waits until the page answered the press, as the press would else hit what the scroll put below the pointer. A
+turn with no button down goes at once, also on a page that hangs.
+
 The page answers a pointer move with no button down only at the end of a rendering update, or at the next button event.
 A key whose click still waits in `WebKit` behind such a move can thus need a rendering update first: usually while the
 button is still down, but also after two quick clicks on a slow page. The engine waits at most 1 s for each update, as a

@@ -215,6 +215,14 @@ pub const CASES: &[(&str, Case)] = &[
         crate::copies::paste_after_a_copy_that_does_not_come,
     ),
     (
+        "the_wheel_with_a_button_down_scrolls_after_the_press",
+        crate::copies::wheel_with_the_button_down,
+    ),
+    (
+        "the_wheel_scrolls_a_page_that_hangs_at_once",
+        crate::copies::wheel_on_a_page_that_hangs,
+    ),
+    (
         "a_new_page_gets_the_input_that_waited_once_and_in_order",
         crate::interaction::input_over_a_navigation,
     ),

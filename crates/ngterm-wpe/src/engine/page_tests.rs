@@ -132,6 +132,31 @@ fn the_shortcuts_and_commands_of_a_copy_and_a_cut_count_as_copies() {
     }
 }
 
+#[test]
+fn only_a_wheel_with_a_button_down_waits_for_the_press() {
+    for (modifiers, expected) in [
+        (Modifiers::empty(), Path::Follower),
+        (Modifiers::CONTROL, Path::Follower),
+        (Modifiers::BUTTON1, Path::HeldWheel),
+        (Modifiers::BUTTON3 | Modifiers::SHIFT, Path::HeldWheel),
+    ] {
+        let scroll = Scroll {
+            x: 1.0,
+            y: 1.0,
+            delta_x: 0.0,
+            delta_y: -1.0,
+            precise: false,
+            stop: false,
+            modifiers,
+        };
+        assert_eq!(
+            path_of_command(ViewCommand::Input(Input::Scroll(scroll))),
+            Some(expected),
+            "{modifiers:?}"
+        );
+    }
+}
+
 fn spec() -> ViewSpec {
     ViewSpec {
         session: crate::SessionId::from_raw(1),

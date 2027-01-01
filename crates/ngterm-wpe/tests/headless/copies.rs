@@ -1,12 +1,13 @@
-//! The cases for a paste directly after a copy (`engine::copies`), in the same page and in another one.
+//! The cases for a paste directly after a copy (`engine::copies`), in the same page and in another one, and for the wheel
+//! while a button is down (`engine::order`).
 
 use std::time::{Duration, Instant};
 
-use ngterm_wpe::{EditingCommand, Event, Modifiers, ViewId};
+use ngterm_wpe::{Button, EditingCommand, Event, Input, Modifiers, Pointer, PointerKind, Scroll, Settings, ViewId};
 
 use crate::cases::Context;
 use crate::interaction::{IN_B, fields, slow_next, type_char, type_key, value_is};
-use crate::support::{Harness, Outcome, ensure};
+use crate::support::{Harness, Outcome, ensure, page};
 
 const COPY: u32 = 0x63;
 const CUT: u32 = 0x78;
@@ -134,5 +135,88 @@ pub fn paste_after_a_copy_that_does_not_come(h: &Harness, _: &Context) -> Outcom
         format!("the paste came {waited:?} after the page went")
     })?;
     h.host.close_view(other);
+    Ok(())
+}
+
+const IN_BUTTON: (f64, f64) = (50.0, 40.0);
+const RED: (u8, u8, u8) = (0xc0, 0x30, 0x30);
+const BLUE: (u8, u8, u8) = (0x30, 0x30, 0xc0);
+
+/// A button at the top of a long page, red for the first 300 pixels below it and blue after that.
+fn long_page(h: &Harness) -> Result<ViewId, String> {
+    let view = h.view(h.ephemeral(), Settings::overlay(true));
+    h.load(
+        view,
+        page(
+            "<style>body{margin:0;height:3000px;background:linear-gradient(#c03030 300px, #3030c0 300px)}</style>\
+             <button id=go style='position:absolute;left:0;top:20px;width:100px;height:40px'>go</button>\
+             <script>window.log = []; for (const kind of ['mousedown', 'mouseup'])\
+             addEventListener(kind, (event) => log.push(kind + ':' + event.target.id), true);</script>",
+        ),
+    )?;
+    h.pixel_frame(view, 200, 200, RED)?;
+    h.host.set_focused(view, true);
+    Ok(view)
+}
+
+fn pointer(h: &Harness, view: ViewId, kind: PointerKind, modifiers: Modifiers) {
+    let (x, y) = IN_BUTTON;
+    h.host.input(view, Input::Pointer(Pointer { kind, x, y, modifiers }));
+}
+
+fn wheel(h: &Harness, view: ViewId, modifiers: Modifiers) {
+    h.host.input(
+        view,
+        Input::Scroll(Scroll {
+            x: 200.0,
+            y: 200.0,
+            delta_x: 0.0,
+            delta_y: -5.0,
+            precise: false,
+            stop: false,
+            modifiers,
+        }),
+    );
+}
+
+/// A busy page scrolls for a wheel turned between a press and its release only after the press hit the control.
+pub fn wheel_with_the_button_down(h: &Harness, _: &Context) -> Outcome {
+    for moves in [1, 3] {
+        let view = long_page(h)?;
+        slow_next(h, view, "mousemove", 300)?;
+        for _ in 0..moves {
+            pointer(h, view, PointerKind::Move, Modifiers::empty());
+        }
+        pointer(h, view, PointerKind::Down(Button::Primary), Modifiers::empty());
+        wheel(h, view, Modifiers::BUTTON1);
+        pointer(h, view, PointerKind::Up(Button::Primary), Modifiers::BUTTON1);
+        value_is(h, view, "log[0] + (log.length > 1 && scrollY > 0)", "mousedown:gotrue")
+            .map_err(|error| format!("after {moves} moves: {error}"))?;
+        h.host.close_view(view);
+    }
+    Ok(())
+}
+
+/// The wheel with no button down scrolls a page that hangs, also behind a click that the page did not answer.
+pub fn wheel_on_a_page_that_hangs(h: &Harness, _: &Context) -> Outcome {
+    for click in [false, true] {
+        let view = long_page(h)?;
+        slow_next(h, view, "mousemove", 3000)?;
+        pointer(h, view, PointerKind::Move, Modifiers::empty());
+        std::thread::sleep(Duration::from_millis(200));
+        if click {
+            pointer(h, view, PointerKind::Down(Button::Primary), Modifiers::empty());
+            pointer(h, view, PointerKind::Up(Button::Primary), Modifiers::empty());
+        }
+        let started = Instant::now();
+        wheel(h, view, Modifiers::empty());
+        h.showing(view, 200, 200, BLUE)?;
+        let waited = started.elapsed();
+        println!("  a wheel turn on a page that hangs, click {click}: {waited:?}");
+        ensure(waited < Duration::from_millis(1500), || {
+            format!("click {click}: the page scrolled after {waited:?}")
+        })?;
+        h.host.close_view(view);
+    }
     Ok(())
 }

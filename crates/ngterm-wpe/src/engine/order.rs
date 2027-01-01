@@ -1,7 +1,8 @@
 //! Keeps a page's input in the order the user made it. `WebKit` has a queue for the pointer and one for the keys, sends
 //! the next event of each only when the page answered the one before, and sends editing commands at once
 //! (`WebPageProxy::handleMouseEvent` and `handleKeyboardEvent` at `wpewebkit-2.54.1`). So a key overtakes the click
-//! before it, and a click or a paste overtakes the keys before it.
+//! before it, and a click or a paste overtakes the keys before it. The wheel has a queue of its own, and the page scrolls
+//! on a thread that does not wait for the clicks (`EventDispatcher::internalWheelEvent`).
 //!
 //! No API tells what `WebKit` still queues, but messages and their answers keep their order on the way to the page
 //! and back. The answer to a round trip that starts now thus proves the answer to each event the page has by now.
@@ -31,6 +32,8 @@ pub(super) enum Path {
     /// Past both queues or through the key queue: input method text, as `WebKit` picks, and a paste that brings its
     /// text, which must not replace the text of an earlier paste that the page did not answer.
     Text,
+    /// Past both queues: a turn of the wheel with a button down, which must not move the page below the press.
+    HeldWheel,
     /// Past both queues, and kept only behind input that is held.
     Follower,
 }
@@ -180,7 +183,7 @@ impl<T> Order<T> {
         match path {
             Path::Hover | Path::Drag | Path::Follower => true,
             Path::Button => self.keys.is_empty() && !self.needs_a_later_button(),
-            Path::Key | Path::CopyKey => !self.clicked(),
+            Path::Key | Path::CopyKey | Path::HeldWheel => !self.clicked(),
             Path::Direct | Path::Copy | Path::Text => self.keys.is_empty() && !self.clicked(),
         }
     }
@@ -211,7 +214,7 @@ impl<T> Order<T> {
                 });
             }
             Path::Key | Path::CopyKey | Path::Copy | Path::Text => self.keys.push_back(path.copies()),
-            Path::Direct | Path::Follower => {}
+            Path::Direct | Path::HeldWheel | Path::Follower => {}
         }
     }
 }

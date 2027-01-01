@@ -209,6 +209,24 @@ fn a_lost_web_process_gives_the_held_input_back_and_holds_no_more() {
 }
 
 #[test]
+fn a_wheel_with_the_button_down_waits_for_the_press_and_the_release_for_the_wheel() {
+    let mut order = sent(&[Path::Hover, Path::Button]);
+    assert_eq!(order.admit(Path::HeldWheel, "wheel"), None);
+    assert_eq!(order.admit(Path::Button, "release"), None);
+    assert_eq!(
+        settle(&mut order)[..2],
+        [(false, vec![]), (false, vec!["wheel", "release"])]
+    );
+    assert_eq!(order.admit(Path::HeldWheel, "next"), Some("next"));
+}
+
+#[test]
+fn a_wheel_with_no_button_down_passes_a_click_that_the_page_did_not_answer() {
+    let mut order = sent(&[Path::Button, Path::Button]);
+    assert_eq!(order.admit(Path::Follower, "wheel"), Some("wheel"));
+}
+
+#[test]
 fn a_copy_is_pending_until_the_page_answered_its_key_or_its_command() {
     for path in [Path::CopyKey, Path::Copy] {
         let mut order = Named::default();
