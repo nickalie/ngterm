@@ -63,7 +63,7 @@ pub struct HudState {
     pub file: PathBuf,
     /// The panel's measured share of the pane's height.
     pub height_percent: i64,
-    /// The height the panel is laid out at, in points; `None` over an unmeasured pane.
+    /// The height the panel is laid out at, in the frontend's logical pixels; `None` over an unmeasured pane.
     pub height_points: Option<f64>,
     /// The point size the panel's surface was created at.
     pub font_size: Option<f64>,
