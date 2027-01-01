@@ -2,9 +2,29 @@ The fallback fonts that come before the primary one, and whether a font has a ch
 (GPUI patch for a first `font-family` without letters, 0004 of gpui-pre-wgpu). The text systems for Linux and macOS do
 not load a font without the letter m, and the one for Windows gives it no letter. The app thus takes the first family
 with letters as the primary one (`TextSystem::font_has_char`), and `FontFallbacks::before_primary` says how many of the
-fallbacks stand before it in the config. The saved form and the JSON schema stay the plain list.
+fallbacks stand before it in the config. The weight and the style of the font select the face that `font_has_char` reads,
+also a face that the text system does not load (`PlatformTextSystem::font_has_char`, which the one for Linux has itself):
+a family can have letters in its bold face alone. The saved form and the JSON schema stay the plain list.
 scripts/vendor-gpui.sh applies this after the patches before it.
 
+diff -ruN a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1646,6 +1646,14 @@
+     fn font_strikeout(&self, _font_id: FontId) -> Option<(f32, f32)> {
+         None
+     }
++    /// Whether the face for `font` has a glyph for `ch` itself, with no fallback. DirectWrite gives glyph 0 for a missing
++    /// one.
++    fn font_has_char(&self, font: &Font, ch: char) -> bool {
++        self.font_id(font)
++            .ok()
++            .and_then(|font_id| self.glyph_for_char(font_id, ch))
++            .is_some_and(|glyph| glyph.0 != 0)
++    }
+     /// Get typographic bounds for a glyph.
+     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>>;
+     /// Get the advance width for a glyph.
 diff -ruN a/src/text_system/font_fallbacks.rs b/src/text_system/font_fallbacks.rs
 --- a/src/text_system/font_fallbacks.rs
 +++ b/src/text_system/font_fallbacks.rs
@@ -55,18 +75,13 @@ diff -ruN a/src/text_system/font_fallbacks.rs b/src/text_system/font_fallbacks.r
 diff -ruN a/src/text_system.rs b/src/text_system.rs
 --- a/src/text_system.rs
 +++ b/src/text_system.rs
-@@ -357,6 +357,16 @@
+@@ -357,6 +357,11 @@
          self.resolve_font_uncached(font)
      }
  
-+    /// Whether `font` loads and has a glyph for `ch` itself, with no fallback. DirectWrite gives glyph 0 for a missing one.
++    /// Whether the face for `font` has a glyph for `ch` itself, with no fallback.
 +    pub fn font_has_char(&self, font: &Font, ch: char) -> bool {
-+        let platform = &self.platform_text_system;
-+        platform
-+            .font_id(font)
-+            .ok()
-+            .and_then(|font_id| platform.glyph_for_char(font_id, ch))
-+            .is_some_and(|glyph| glyph.0 != 0)
++        self.platform_text_system.font_has_char(font, ch)
 +    }
 +
      /// Prewarm any system font caches needed to shape text.

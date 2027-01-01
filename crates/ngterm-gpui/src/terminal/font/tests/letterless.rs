@@ -38,6 +38,17 @@ const EMOJI_BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/emoji-bol
 /// A condensed face of the family of `EMOJI_TEXT`.
 #[cfg(target_os = "linux")]
 const EMOJI_CONDENSED_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/emoji-condensed-text.ttf");
+/// The regular face of a family that has letters in its bold face alone. Both faces have the digit and the alef, and this
+/// one the heart.
+#[cfg(target_os = "linux")]
+const SCRIPT_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/script-text.ttf");
+#[cfg(target_os = "linux")]
+const SCRIPT_BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/script-bold-text.ttf");
+/// A face with letters, and with the family, weight, style and width of `SCRIPT_TEXT`.
+#[cfg(target_os = "linux")]
+const SCRIPT_LETTERS_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/script-letters-text.ttf");
+#[cfg(target_os = "linux")]
+const SCRIPT_TEXT_FAMILY: &str = "Script Test Text";
 /// A lock, which only the symbols font has.
 #[cfg(target_os = "linux")]
 const LOCK: &str = "\u{f023}";
@@ -77,7 +88,10 @@ fn order(font: &Font) -> (&str, Vec<&str>, Vec<&str>) {
 
 #[test]
 fn the_first_family_with_letters_is_the_font_of_the_text() {
-    let has_letters = |family: &str| !["Icons", "Emoji", SYMBOLS_FAMILY].contains(&family);
+    let has_letters = |font: &Font| match font.family.as_ref() {
+        "Bold" => font.weight == gpui_kit::FontWeight::BOLD,
+        family => !["Icons", "Emoji", SYMBOLS_FAMILY].contains(&family),
+    };
     let resolve = |family: &[&str], bold: &[&str]| {
         Fonts::resolve(&config(family, bold), &|family| family != "Missing", &has_letters)
     };
@@ -109,6 +123,13 @@ fn the_first_family_with_letters_is_the_font_of_the_text() {
         ("Iosevka", vec!["Icons"], vec![jetbrains, "Hack", symbols])
     );
     assert_eq!(order(&fonts.italic), ("Hack", vec![], vec![jetbrains, symbols]));
+    let fonts = resolve(&["Bold", "Hack"], &[]);
+    for font in [&fonts.regular, &fonts.italic] {
+        assert_eq!(order(font), ("Hack", vec!["Bold"], vec![jetbrains, symbols]));
+    }
+    for font in [&fonts.bold, &fonts.bold_italic] {
+        assert_eq!(order(font), ("Bold", vec![], vec!["Hack", jetbrains, symbols]));
+    }
 }
 
 #[test]
@@ -285,4 +306,72 @@ fn a_color_font_after_the_text_font_leaves_a_bare_text_character_as_text() {
         let face = shape(&mut cx, &font, "\u{1F600}");
         assert!(drawn_in_color(&face), "{face:?}");
     });
+}
+
+/// Ghostty gives each style its own list of faces (`src/font/SharedGridSet.zig`).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_family_with_letters_in_its_bold_face_alone_is_the_font_of_the_bold_text_alone() {
+    let test = "letterless::a_family_with_letters_in_its_bold_face_alone_is_the_font_of_the_bold_text_alone";
+    with_installed(&[SCRIPT_TEXT, SCRIPT_BOLD_TEXT, OTHER_TEXT], test, || {
+        let system = Arc::new(CosmicTextSystem::new(DEFAULT_FAMILY));
+        let mut cx = app_with(system.clone());
+        for (families, next) in [
+            (&[SCRIPT_TEXT_FAMILY][..], DEFAULT_FAMILY),
+            (&[SCRIPT_TEXT_FAMILY, OTHER_TEXT_FAMILY], OTHER_TEXT_FAMILY),
+        ] {
+            let usual = cell(&cx, &fonts(&cx, &[next]), 12.0);
+            let fonts = fonts(&cx, families);
+            assert_eq!(cell(&cx, &fonts, 12.0), usual, "{families:?}");
+            for font in styles(&fonts) {
+                let is_bold = font.weight == gpui_kit::FontWeight::BOLD;
+                let expected = if is_bold { SCRIPT_TEXT_FAMILY } else { next };
+                assert_eq!(font.family.as_ref(), expected, "{families:?}, {font:?}");
+                let letters = shape(&mut cx, font, "m1");
+                assert!(drawn_as_text(&letters), "{font:?}: {letters:?}");
+                let primary = cx.text_system().resolve_font(font);
+                assert!(
+                    letters.iter().all(|glyph| glyph.font == primary),
+                    "{font:?}: {letters:?}"
+                );
+                let alef = shape(&mut cx, font, "\u{627}");
+                assert!(drawn_as_text(&alef), "{font:?}: {alef:?}");
+                assert_eq!(alef[0].font == primary, is_bold, "{font:?}: {alef:?}");
+                let (weight, _) = system.font_weight_and_style(alef[0].font).unwrap();
+                assert_eq!(weight, font.weight, "{font:?}: the face of the style");
+                if !is_bold {
+                    let heart = shape(&mut cx, font, "\u{2764}");
+                    assert_eq!(heart[0].font, alef[0].font, "{font:?}: the first family, {heart:?}");
+                }
+            }
+        }
+    });
+}
+
+/// cosmic-text takes the first of two faces with equal values.
+#[cfg(target_os = "linux")]
+fn check_equal_faces(faces: &[&[u8]], test: &str, expected: &str) {
+    with_installed(faces, test, || {
+        let mut cx = installed_app();
+        let font = fonts(&cx, &[SCRIPT_TEXT_FAMILY]).regular;
+        assert_eq!(font.family.as_ref(), expected);
+        let letters = shape(&mut cx, &font, "m1");
+        let primary = cx.text_system().resolve_font(&font);
+        assert!(drawn_as_text(&letters), "{letters:?}");
+        assert!(letters.iter().all(|glyph| glyph.font == primary), "{letters:?}");
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_face_with_letters_behind_an_equal_one_without_them_is_not_the_font_of_the_text() {
+    let test = "letterless::a_face_with_letters_behind_an_equal_one_without_them_is_not_the_font_of_the_text";
+    check_equal_faces(&[SCRIPT_TEXT, SCRIPT_LETTERS_TEXT], test, DEFAULT_FAMILY);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_face_with_letters_before_an_equal_one_without_them_is_the_font_of_the_text() {
+    let test = "letterless::a_face_with_letters_before_an_equal_one_without_them_is_the_font_of_the_text";
+    check_equal_faces(&[SCRIPT_LETTERS_TEXT, SCRIPT_TEXT], test, SCRIPT_TEXT_FAMILY);
 }

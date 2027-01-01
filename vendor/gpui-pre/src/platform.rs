@@ -1646,6 +1646,14 @@ pub trait PlatformTextSystem: Send + Sync {
     fn font_strikeout(&self, _font_id: FontId) -> Option<(f32, f32)> {
         None
     }
+    /// Whether the face for `font` has a glyph for `ch` itself, with no fallback. DirectWrite gives glyph 0 for a missing
+    /// one.
+    fn font_has_char(&self, font: &Font, ch: char) -> bool {
+        self.font_id(font)
+            .ok()
+            .and_then(|font_id| self.glyph_for_char(font_id, ch))
+            .is_some_and(|glyph| glyph.0 != 0)
+    }
     /// Get typographic bounds for a glyph.
     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>>;
     /// Get the advance width for a glyph.

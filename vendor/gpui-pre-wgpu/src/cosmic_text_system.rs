@@ -249,6 +249,23 @@ impl PlatformTextSystem for CosmicTextSystem {
         }
     }
 
+    fn font_has_char(&self, font: &Font, ch: char) -> bool {
+        let state = self.0.read();
+        let family = gpui::font_name_with_fallbacks(&font.family, &state.system_font_fallback);
+        let style = match font.style {
+            gpui::FontStyle::Normal => Style::Normal,
+            gpui::FontStyle::Italic => Style::Italic,
+            gpui::FontStyle::Oblique => Style::Oblique,
+        };
+        let weight = Weight(font.weight.0 as u16);
+        nearest_face_has(
+            state.font_system.db(),
+            family,
+            (style, weight, Stretch::Normal),
+            ch,
+        )
+    }
+
     fn font_strikeout(&self, font_id: FontId) -> Option<(f32, f32)> {
         let lock = self.0.read();
         let font = lock.loaded_font(font_id).font.as_swash();
@@ -497,16 +514,14 @@ impl CosmicTextSystemState {
                 self.font_ids_by_family_cache.insert(fb_key, loaded.clone());
                 loaded
             };
-            let fb_id = match fb_ids.first() {
-                Some(&fb_id) => fb_id,
-                None if !fallbacks.configured_families().contains(fallback_name) => continue,
-                None => {
-                    match self.load_face_without_letters(fallback_name, primary, is_before_primary)
-                    {
-                        Some(fb_id) => fb_id,
-                        None => continue,
-                    }
-                }
+            let is_configured = fallbacks.configured_families().contains(fallback_name);
+            let without_letters = if is_configured && !self.has_letters_near(fallback_name, primary) {
+                self.load_face_without_letters(fallback_name, primary, is_before_primary)
+            } else {
+                None
+            };
+            let Some(fb_id) = without_letters.or(fb_ids.first().copied()) else {
+                continue;
             };
             let db_id = self.loaded_fonts[fb_id.0].font.id();
             if let Some(face) = self.font_system.db().face(db_id)
@@ -519,6 +534,15 @@ impl CosmicTextSystemState {
             }
         }
         Ok((Arc::from(chain), before_primary))
+    }
+
+    /// Whether the face of `family` nearest to the face `primary` can be a primary font.
+    fn has_letters_near(&self, family: &str, primary: cosmic_text::fontdb::ID) -> bool {
+        let db = self.font_system.db();
+        db.face(primary).is_some_and(|primary| {
+            let style = (primary.style, primary.weight, primary.stretch);
+            nearest_face_has(db, family, style, 'm')
+        })
     }
 
     /// The face nearest to `primary` in an installed family that cannot be a primary font. An embedded one stays behind
@@ -1331,6 +1355,21 @@ fn style_distance(
         face.weight.0.abs_diff(weight.0),
         face.stretch.to_number().abs_diff(stretch.to_number()),
     )
+}
+
+/// Whether the face of `family` nearest to a style has a glyph for `ch`. Of two faces that are as near, one is enough.
+fn nearest_face_has(
+    db: &cosmic_text::fontdb::Database,
+    family: &str,
+    (style, weight, stretch): (Style, Weight, Stretch),
+    ch: char,
+) -> bool {
+    db.faces()
+        .filter(|face| face.families.iter().any(|(name, _)| name == family))
+        .filter(|face| is_found_by_its_values(db, face))
+        .min_set_by_key(|face| style_distance(face, style, weight, stretch))
+        .into_iter()
+        .any(|face| face_has(db, face.id, |font| font.charmap().map(ch) != 0))
 }
 
 /// Without its face in the database, no search of cosmic-text can give a cluster to a font that leaves the cell blank.
