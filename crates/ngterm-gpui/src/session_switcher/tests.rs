@@ -109,7 +109,11 @@ fn assistive_technology_reads_the_rows_and_the_highlighted_one(cx: &mut TestAppC
         cx.add_window_view(|_, _| SessionSwitcher::new(Uuid::new_v4(), crate::state::detached_poster()));
     cx.activate_a11y();
     switcher.update(cx, |switcher, cx| {
-        switcher.set_candidates(vec![candidate("a"), candidate("b"), candidate("c")], true);
+        let remote = Candidate {
+            remote: true,
+            ..candidate("c")
+        };
+        switcher.set_candidates(vec![candidate("a"), candidate("b"), remote], true);
         switcher.press(SwitchKey::Tab { reverse: false }, cx);
     });
     let rows = |cx: &mut gpui_kit::VisualTestContext| -> Vec<(String, Option<bool>)> {
@@ -119,7 +123,9 @@ fn assistive_technology_reads_the_rows_and_the_highlighted_one(cx: &mut TestAppC
         items
             .filter(|node| node.role() == gpui_kit::Role::ListItem)
             .map(|node: &Node| {
-                assert_eq!(node.description(), Some("work · ~"));
+                let remote = node.label() == Some("c");
+                let description = if remote { "Remote · work · ~" } else { "work · ~" };
+                assert_eq!(node.description(), Some(description));
                 assert!(!node.supports_action(Action::Click), "nothing to press");
                 (node.label().unwrap_or_default().to_owned(), node.is_selected())
             })
