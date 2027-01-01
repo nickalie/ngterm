@@ -13,6 +13,7 @@
 //! throughout. Each row is the display name (a remote session's after the cloud) over `workspace · detail`, at the
 //! Interface font size, with the session's status glyph trailing as the sidebar draws it (none for idle). The rows of a
 //! walk follow the sessions while it lasts (an agent finishing mid-walk updates its glyph); only their order is frozen.
+//! Assistive technology reads the rows and which one is highlighted, and presses none: upstream's take no click.
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -333,6 +334,10 @@ impl SessionSwitcher {
             );
         div()
             .id(("session-switcher-row", index))
+            .role(gpui_kit::Role::ListItem)
+            .aria_label(SharedString::from(candidate.title.clone()))
+            .aria_description(SharedString::from(candidate.subtitle.clone()))
+            .aria_selected(index == self.switcher.index())
             .flex()
             .flex_row()
             .items_center()
