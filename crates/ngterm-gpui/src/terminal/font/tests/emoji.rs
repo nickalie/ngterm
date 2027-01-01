@@ -29,7 +29,7 @@ pub(super) const COLOR_V1: &[u8] = include_bytes!("../../../../tests/fonts/color
 /// The text font under a name cosmic-text does not fall back to by itself.
 pub(super) const OTHER_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/other-text.ttf");
 /// A text font with no skin tone, under a name cosmic-text falls back to before the color font.
-const TONELESS_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/toneless-text.ttf");
+pub(super) const TONELESS_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/toneless-text.ttf");
 /// A condensed face of the family of `OTHER_TEXT`.
 const CONDENSED_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/condensed-text.ttf");
 /// The bold face of the family of `OTHER_TEXT`, with no emoji character.
@@ -43,7 +43,7 @@ pub(super) const OTHER_COLOR: &[u8] = include_bytes!("../../../../tests/fonts/ot
 pub(super) const EMOJI_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/emoji-text.ttf");
 pub(super) const OTHER_TEXT_FAMILY: &str = "Emoji Test Text";
 const TEXT_FAMILY: &str = "Noto Sans Symbols2";
-const TONELESS_TEXT_FAMILY: &str = "DejaVu Sans";
+pub(super) const TONELESS_TEXT_FAMILY: &str = "DejaVu Sans";
 
 /// The raised hand and the victory hand with a light skin tone (Ghostty's cases), the heart with the emoji variation
 /// selector.
@@ -66,21 +66,34 @@ fn app(faces: &[&'static [u8]]) -> TestAppContext {
     cx
 }
 
-pub(super) fn layout(cx: &mut TestAppContext, font: &Font, text: &str) -> Arc<LineLayout> {
-    let run = TextRun {
-        len: text.len(),
-        font: font.clone(),
-        color: gpui_kit::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
+/// One line with each text in its own font.
+pub(super) fn layout_parts(cx: &mut TestAppContext, parts: &[(&Font, &str)]) -> Arc<LineLayout> {
+    let text: String = parts.iter().map(|(_, text)| *text).collect();
+    let runs: Vec<_> = parts
+        .iter()
+        .map(|(font, text)| TextRun {
+            len: text.len(),
+            font: (*font).clone(),
+            color: gpui_kit::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        })
+        .collect();
     let cx = cx.add_empty_window();
-    cx.update(|window, _| window.text_system().layout_line(text, px(16.0), &[run], None))
+    cx.update(|window, _| window.text_system().layout_line(&text, px(16.0), &runs, None))
+}
+
+pub(super) fn layout(cx: &mut TestAppContext, font: &Font, text: &str) -> Arc<LineLayout> {
+    layout_parts(cx, &[(font, text)])
 }
 
 pub(super) fn shape(cx: &mut TestAppContext, font: &Font, text: &str) -> Vec<Drawn> {
-    layout(cx, font, text)
+    shape_parts(cx, &[(font, text)])
+}
+
+pub(super) fn shape_parts(cx: &mut TestAppContext, parts: &[(&Font, &str)]) -> Vec<Drawn> {
+    layout_parts(cx, parts)
         .runs
         .iter()
         .flat_map(|run| {

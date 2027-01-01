@@ -111,7 +111,8 @@ impl FontMatchProperties {
 }
 
 impl CosmicTextSystem {
-    /// Returns the selected face's weight and style, which may differ from the request.
+    /// Returns the weight of the font (on the axis of a variable face) and the style of its face. The two may differ from
+    /// the request.
     pub fn font_weight_and_style(
         &self,
         font_id: FontId,
@@ -862,6 +863,7 @@ impl CosmicTextSystemState {
     /// Gives each part that its font does not draw to the font that it has with all fonts at the weight of their faces.
     /// cosmic-text takes a static face only at its exact weight, and most families have the weight of the face. It also
     /// chooses by the words, the scripts and the directions of the line, thus only the whole line gives the same fonts.
+    /// A font for only a part of a word would cut the word for the shaper, thus the rule is for each part of such a word.
     fn add_system_fallback_spans(&mut self, attrs_list: &mut AttrsList, text: &str) {
         if text.is_ascii() {
             return;
@@ -888,24 +890,22 @@ impl CosmicTextSystemState {
             cosmic_text::Shaping::Advanced,
             4,
         );
-        let glyphs = line
-            .spans
-            .iter()
-            .flat_map(|span| &span.words)
-            .flat_map(|word| &word.glyphs);
-        for (start, cluster) in &glyphs.chunk_by(|glyph| glyph.start) {
+        let words = line.spans.iter().flat_map(|span| &span.words);
+        let varied_words = words.filter(|word| {
+            let mut fonts = word.glyphs.iter().map(|glyph| FontId(glyph.metadata));
+            fonts.any(|font_id| self.varied_from(font_id).is_some())
+        });
+        let glyphs = varied_words.flat_map(|word| &word.glyphs).collect_vec();
+        for cluster in glyphs.chunk_by(|left, right| left.start == right.start) {
+            let start = cluster[0].start;
             let attrs = face_attrs.get_span(start);
             let font_id = FontId(attrs.metadata);
-            let Some(face_weight) = self.varied_from(font_id) else {
-                continue;
-            };
             let font = self.loaded_font(font_id);
-            let cluster = cluster.collect_vec();
             let (id, weight) = match cluster.iter().find(|glyph| glyph.glyph_id != 0) {
                 Some(glyph) if glyph.font_id == font.font.id() => continue,
                 Some(glyph) => (glyph.font_id, font.weight),
                 // no font has it, and a search at this weight loads no font again
-                None => (cluster[0].font_id, face_weight),
+                None => (cluster[0].font_id, attrs.weight),
             };
             if let std::result::Result::Ok(font_id) = self.font_id_for_cosmic_id(id, weight) {
                 let range = start..cluster[0].end;
@@ -921,7 +921,8 @@ impl CosmicTextSystemState {
         font_id: FontId,
         features: &CosmicFontFeatures,
     ) {
-        // cosmic-text finds the face again by its family, weight and style, so these are the face's own
+        // cosmic-text finds the face again by its family, style and weight. The weight is the one of the font: a variable
+        // face has it on its axis
         if let Some(face) = self.font_match_properties(font_id) {
             let attrs = face
                 .attributes(font_id, &face.primary_family_name)
@@ -932,7 +933,8 @@ impl CosmicTextSystemState {
 
     /// The primary family comes after the fallbacks that go before it, then the other fallbacks (also one that is not in
     /// the chain), those of cosmic-text, the rest. An embedded face never comes before the primary family. In a family,
-    /// the face nearest to the style of the run comes first.
+    /// the face nearest to the style of the run comes first. The fonts of the system do not change with the weight of a
+    /// variable font, as in `add_system_fallback_spans`.
     fn presentation_face(
         &self,
         cluster: &str,
@@ -944,14 +946,16 @@ impl CosmicTextSystemState {
         let configured_families = properties.fallbacks.configured_families();
         let (before_primary, after_primary) =
             fallbacks.split_at(properties.fallbacks.before_primary());
-        let families = before_primary
+        let mut families = before_primary
             .iter()
             .map(String::as_str)
             .chain([&*properties.primary_family_name])
             .chain(after_primary.iter().map(String::as_str))
             .chain(before_primary.iter().map(String::as_str))
-            .chain(PlatformFallback.common_fallback().iter().copied())
             .collect_vec();
+        let system_rank = families.len();
+        families.extend_from_slice(PlatformFallback.common_fallback());
+        let system_weight = properties.varied_from.unwrap_or(properties.weight);
         let is_configured = |face: &cosmic_text::fontdb::FaceInfo| {
             !is_embedded(face)
                 && face
@@ -978,14 +982,14 @@ impl CosmicTextSystemState {
                 is_candidate.then_some((rank, is_emoji, face))
             })
             .sorted_by_key(|(rank, _, face)| {
+                let weight = if *rank < system_rank {
+                    properties.weight
+                } else {
+                    system_weight
+                };
                 (
                     *rank,
-                    style_distance(
-                        face,
-                        properties.style,
-                        properties.weight,
-                        properties.stretch,
-                    ),
+                    style_distance(face, properties.style, weight, properties.stretch),
                 )
             })
             .find(|(_, is_emoji, face)| {
