@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use ngterm_proto::{ControlRemoteSession, ControlRemoteTree, ControlResult, Response};
 
 use super::frames;
+use super::peer::{self, RemotePeer};
 use super::tree::{self, RemoteCommandResult, TREE_DEADLINE};
 use crate::terminal_text::one_line;
 
@@ -76,15 +77,15 @@ pub fn no_answer(result: &RemoteCommandResult, host: &str, rest: &str) -> String
 
 /// The far CLI refused its command line, before sending anything.
 #[must_use]
-pub fn too_old(host: &str) -> String {
-    format!("the ngterm on {host} is too old for this; nothing was created")
+pub fn too_old(host: &str, peer: RemotePeer) -> String {
+    peer::too_old(peer, host, "for this; nothing was created")
 }
 
 /// Why `host`'s answer to `restore.mode` rules a new session out; `None` when it runs live sessions.
 #[must_use]
-pub fn not_live(result: &RemoteCommandResult, host: &str) -> Option<String> {
+pub fn not_live(result: &RemoteCommandResult, host: &str, peer: RemotePeer) -> Option<String> {
     if result.refused_arguments() {
-        return Some(too_old(host));
+        return Some(too_old(host, peer));
     }
     let Some(reply) = reply_of(result) else {
         return Some(no_answer(result, host, "nothing was created"));
@@ -247,8 +248,8 @@ pub fn pickable_sessions(tree: &ControlRemoteTree) -> Vec<&ControlRemoteSession>
 /// # Errors
 ///
 /// Why no session is created there ([`not_live`]).
-pub fn check_restore_mode(result: &RemoteCommandResult, host: &str) -> Result<(), String> {
-    not_live(result, host).map_or(Ok(()), Err)
+pub fn check_restore_mode(result: &RemoteCommandResult, host: &str, peer: RemotePeer) -> Result<(), String> {
+    not_live(result, host, peer).map_or(Ok(()), Err)
 }
 
 /// New Session's second stage: `host`'s answer to `session new --no-select`, the created session's id.
@@ -256,9 +257,9 @@ pub fn check_restore_mode(result: &RemoteCommandResult, host: &str) -> Result<()
 /// # Errors
 ///
 /// Why there is none ([`too_old`], [`origin_created`]).
-pub fn session_created(result: &RemoteCommandResult, host: &str) -> Result<String, String> {
+pub fn session_created(result: &RemoteCommandResult, host: &str, peer: RemotePeer) -> Result<String, String> {
     if result.refused_arguments() {
-        return Err(too_old(host));
+        return Err(too_old(host, peer));
     }
     origin_created(result, host, SESSION_NOUN)
 }

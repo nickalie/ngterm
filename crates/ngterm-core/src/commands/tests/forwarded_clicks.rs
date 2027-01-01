@@ -18,6 +18,7 @@ use crate::persist::settings::LinkOpenMode;
 use crate::remote::frames::PresentationHud;
 use crate::remote::hub::{LINK_CLICK_KIND, PAGE_TEXT_KIND, SUPPORTED_KINDS};
 use crate::remote::link_click::{RemoteLinkClick, RemoteLinkRefusal};
+use crate::remote::peer::RemotePeer;
 
 /// Opens a HUD saying `message` over `session` as `session.hud.open` does.
 fn open_hud(fixture: &mut super::Fixture, session: Uuid, message: &str) {
@@ -509,7 +510,10 @@ fn a_click_in_a_scratch_running_on_the_origin_travels_with_the_scratch_identity(
             }
             Some(reason) => {
                 assert!(viewer.sent("link.click").is_empty());
-                assert_eq!(hud_message(&mut viewer), Some(reason.message("origin")));
+                assert_eq!(
+                    hud_message(&mut viewer),
+                    Some(reason.message("origin", RemotePeer::Ngterm))
+                );
             }
         }
     }
@@ -613,7 +617,7 @@ fn a_mirror_leading_the_origins_scratch_forwards_a_click_from_it() {
             assert!(panes.is_empty());
             assert_eq!(
                 hud_message(&mut viewer),
-                Some(RemoteLinkRefusal::NotPresenter.message("origin"))
+                Some(RemoteLinkRefusal::NotPresenter.message("origin", RemotePeer::Ngterm))
             );
         }
     }
@@ -656,10 +660,26 @@ fn a_click_that_cannot_travel_shows_why_and_sends_nothing() {
         let pane = if mapped { Some(left) } else { Some(Uuid::new_v4()) };
         forward(&mut viewer, "/repo/README.md", pane, reveal);
         assert!(viewer.sent("link.click").is_empty(), "{reason:?}");
-        assert_eq!(hud_message(&mut viewer), Some(reason.message("origin")), "{reason:?}");
+        assert_eq!(
+            hud_message(&mut viewer),
+            Some(reason.message("origin", RemotePeer::Ngterm)),
+            "{reason:?}"
+        );
         assert_eq!(viewer.node()["hud"]["hideAfter"], json!(5.0), "{reason:?}");
         assert!(viewer.fixture.core.take_status_sounds().is_empty(), "{reason:?}");
     }
+}
+
+#[test]
+fn a_click_an_old_agterm_origin_cannot_take_names_agterm() {
+    let mut viewer = presenting(&["status", "hud"]);
+    super::attached_forward::from_agterm(&mut viewer);
+    let (left, _) = local_panes(&viewer);
+    forward(&mut viewer, "/repo/README.md", Some(left), false);
+    assert_eq!(
+        hud_message(&mut viewer).as_deref(),
+        Some("the agterm on origin is too old to open clicked files")
+    );
 }
 
 /// Upstream's `testARefusalBeepsAndLeavesAHudAlreadyUp` and `testARefusalBeepsUnderAZoomedTerminalOrACover`: with another HUD up or a zoomed terminal

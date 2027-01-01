@@ -7,6 +7,7 @@ use ngterm_proto::{Command, ControlLiveEndpoint, ControlResult, Response};
 use uuid::Uuid;
 
 use super::origin_replies::{no_answer, reply_of};
+use super::peer::{self, RemotePeer};
 use super::tree::RemoteCommandResult;
 use crate::live::inventory::PaneRole;
 use crate::model::{CompanionPromotionRefusal, Session};
@@ -272,8 +273,8 @@ impl AttachedForward {
 
     /// Reads what the origin's `ngtermctl` printed.
     #[must_use]
-    pub fn outcome(&self, result: &RemoteCommandResult, host: &str) -> AttachedOutcome {
-        let too_old = format!("the ngterm on {host} is too old for this");
+    pub fn outcome(&self, result: &RemoteCommandResult, host: &str, peer: RemotePeer) -> AttachedOutcome {
+        let too_old = peer::too_old(peer, host, "for this");
         if result.refused_arguments() {
             return AttachedOutcome::Refused(too_old);
         }

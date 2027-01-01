@@ -70,6 +70,12 @@ pub mod agterm {
     pub const SERVER: &str = "agterm-server";
 }
 
+/// Says that the app of `peer` on `host` is too old, `what` naming what it lacks ("for companions").
+#[must_use]
+pub fn too_old(peer: RemotePeer, host: &str, what: &str) -> String {
+    format!("the {} on {host} is too old {what}", peer.name())
+}
+
 /// The headless server of each peer, which has no windows.
 #[must_use]
 pub const fn server_program(peer: RemotePeer) -> &'static str {

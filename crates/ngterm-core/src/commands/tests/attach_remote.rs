@@ -1857,6 +1857,37 @@ fn new_session_adds_the_connect_timeout_to_each_line_and_to_the_ready_budget() {
 }
 
 #[test]
+fn new_session_on_a_machine_with_an_old_agterm_names_agterm() {
+    for live in [false, true] {
+        let mut attach = Attach::new(Some("studio\n"));
+        let window = attach.fixture.window;
+        attach.core().attach_remote(window);
+        attach.wait_for_runs(1);
+        attach.runner.answer(0, agterm_listing(&[agterm_build_session()]));
+        attach.drive("the session picker opens", |attach| attach.pending().is_some());
+        let picker = attach.pending().unwrap();
+        let call = if live {
+            attach.pick_new_session_on_live(1, &picker);
+            2
+        } else {
+            attach.pick_new_session(1, &picker);
+            1
+        };
+        let usage = RemoteCommandResult {
+            status: 64,
+            stdout: String::new(),
+            stderr: "Error: Unknown option\n".to_owned(),
+        };
+        attach.runner.answer(call, usage);
+        attach.drive("the error panel shows", |attach| {
+            attach.hud().is_some_and(|hud| hud.spinner.is_none())
+        });
+        let shown = "the agterm on studio is too old for this; nothing was created";
+        assert_eq!(attach.hud(), Some(panel("New Session", shown, false)));
+    }
+}
+
+#[test]
 fn a_create_the_origin_refuses_or_never_answers_says_so_and_attaches_nothing() {
     let answers = [
         (

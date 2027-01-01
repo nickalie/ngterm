@@ -840,7 +840,7 @@ impl MobileCore {
     /// # Errors
     ///
     /// [`MobileError::NotConnected`], [`MobileError::Remote`] with why it was not created (the machine runs no live
-    /// sessions, its ngterm is too old, it refused) or was created but not attachable in time, or
+    /// sessions, its app is too old, it refused) or was created but not attachable in time, or
     /// [`MobileError::Stopped`]. On a headless machine whose catalog is up, it is sent under an operation id and
     /// answered once the catalog shows the session attachable; a reply lost on the way is asked about once, and an
     /// outcome still unknown is the error.

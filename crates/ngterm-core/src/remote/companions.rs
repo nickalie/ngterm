@@ -37,6 +37,7 @@ use super::origin_replies::{
     COMPANION_DEADLINE, NOT_ATTACHABLE, PAUSE, READY_BUDGET, option_argument, origin_created, read_peer_tree, reply_of,
     unattached,
 };
+use super::peer::{self, RemotePeer};
 use super::replica_page;
 use super::ssh::{control_command, page_serve_command};
 use super::tree::{RemoteCommandResult, tree_deadline};
@@ -54,6 +55,8 @@ use crate::resolve::Resolver;
 
 /// What a created companion is called in the messages about it.
 const COMPANION_NOUN: &str = "companion";
+/// What an origin too old for companions lacks.
+const FOR_COMPANIONS: &str = "for companions";
 /// How often a running ssh call is checked for its answer.
 const POLL: Duration = Duration::from_millis(50);
 const NOT_ATTACHED: &str = "the remote session is not attached";
@@ -109,15 +112,13 @@ impl RemoteCompanionRequest {
     }
 
     /// Why an origin whose CLI refused the command line made nothing (upstream's `tooOld(on:)`).
-    fn refused_by_old_cli(&self, host: &str) -> String {
+    fn refused_by_old_cli(&self, host: &str, peer: RemotePeer) -> String {
         match self {
-            Self::Page(page) if page.flags.accept_files => {
-                format!("the ngterm on {host} is too old for {ACCEPT_FILES}")
-            }
+            Self::Page(page) if page.flags.accept_files => peer::too_old(peer, host, &format!("for {ACCEPT_FILES}")),
             Self::Page(page) if matches!(page.source, HtmlSource::Markdown { .. }) => {
-                format!("the ngterm on {host} is too old for {MARKDOWN_COMPANION}")
+                peer::too_old(peer, host, &format!("for {MARKDOWN_COMPANION}"))
             }
-            _ => too_old_for_companions(host),
+            _ => peer::too_old(peer, host, FOR_COMPANIONS),
         }
     }
 
@@ -239,7 +240,7 @@ pub(crate) struct CompanionFlow {
     request: RemoteCompanionRequest,
     host: String,
     /// The app the remote row was attached from, which every line of the flow goes to.
-    peer: super::peer::RemotePeer,
+    peer: RemotePeer,
     /// The row the companion lands under: the remote row, or its parent for a companion row.
     parent: Uuid,
     select: bool,
@@ -274,7 +275,7 @@ pub(crate) struct PageAttach {
     spot: PageSpot,
     /// The origin's endpoint and session name, which let a companion attached later find this row as its parent.
     origin: Option<RemoteOrigin>,
-    peer: super::peer::RemotePeer,
+    peer: RemotePeer,
     select: bool,
     /// The row already showing this companion answers the attach instead of a second one. Only the two attaches that
     /// can race for one new companion set it, a headless origin's handover and this machine's own create; a
@@ -309,7 +310,7 @@ impl PageAttach {
 
     /// The answer of a follower's page attach, once it arrived.
     pub(crate) fn handover(&self) -> Option<PageHandover> {
-        take_answer(&self.answer).map(|result| page_handover(&result, &self.host))
+        take_answer(&self.answer).map(|result| page_handover(&result, &self.host, self.peer))
     }
 
     /// The row the page goes under; `None` for a top-level page and a row that is here already.
@@ -428,17 +429,17 @@ pub(super) fn matching_parent_rows(
         .unwrap_or_default()
 }
 
-fn too_old_for_companions(host: &str) -> String {
-    format!("the ngterm on {host} is too old for companions")
-}
-
 /// What the origin's create said: the created session's id, or why there is none.
-fn created(result: &RemoteCommandResult, host: &str, request: &RemoteCompanionRequest) -> Result<String, String> {
+fn created(
+    result: &RemoteCommandResult,
+    (host, peer): (&str, RemotePeer),
+    request: &RemoteCompanionRequest,
+) -> Result<String, String> {
     if result.refused_arguments() {
-        return Err(request.refused_by_old_cli(host));
+        return Err(request.refused_by_old_cli(host, peer));
     }
     if reply_of(result).is_some_and(|reply| reply.refuses_unknown(request.command())) {
-        return Err(too_old_for_companions(host));
+        return Err(peer::too_old(peer, host, FOR_COMPANIONS));
     }
     origin_created(result, host, COMPANION_NOUN)
 }
@@ -448,7 +449,7 @@ pub(crate) enum PageHandover {
     /// The handed-over page and the origin session its host says it belongs under.
     Page(Box<PresentationPage>, Option<String>),
     Refused(String),
-    /// A host whose ngterm predates page companions.
+    /// A host whose app predates page companions.
     TooOld(String),
     /// No reply at all, which says nothing about the page.
     Unanswered(String),
@@ -457,8 +458,12 @@ pub(crate) enum PageHandover {
 }
 
 /// What the origin handed over for one attachment of its page companion.
-fn handed_page(result: &RemoteCommandResult, host: &str) -> Result<(PresentationPage, Option<String>), String> {
-    match page_handover(result, host) {
+fn handed_page(
+    result: &RemoteCommandResult,
+    host: &str,
+    peer: RemotePeer,
+) -> Result<(PresentationPage, Option<String>), String> {
+    match page_handover(result, host, peer) {
         PageHandover::Page(page, parent) => Ok((*page, parent)),
         PageHandover::Refused(reason)
         | PageHandover::TooOld(reason)
@@ -468,8 +473,8 @@ fn handed_page(result: &RemoteCommandResult, host: &str) -> Result<(Presentation
 }
 
 /// [`handed_page`]'s answer told apart, as a follower settles each kind its own way.
-fn page_handover(result: &RemoteCommandResult, host: &str) -> PageHandover {
-    let too_old = || PageHandover::TooOld(format!("the ngterm on {host} is too old for page companions"));
+fn page_handover(result: &RemoteCommandResult, host: &str, peer: RemotePeer) -> PageHandover {
+    let too_old = || PageHandover::TooOld(peer::too_old(peer, host, "for page companions"));
     if result.refused_arguments() {
         return too_old();
     }
@@ -677,7 +682,7 @@ impl Core {
 
     fn created(&mut self, mut flow: CompanionFlow, result: &RemoteCommandResult) -> Step<CompanionFlow> {
         let host = flow.host.clone();
-        let created = match created(result, &host, &flow.request) {
+        let created = match created(result, (&host, flow.peer), &flow.request) {
             Ok(created) => created,
             Err(error) => {
                 // a full receipt with a failed transport names a child that is the user's to attach
@@ -828,7 +833,7 @@ impl Core {
         // a companion's origin is its parent's own, so the parent's peer and the origin's are one
         let peer = origin
             .as_ref()
-            .map_or_else(|| super::peer::peer_of(host), |origin| origin.endpoint.peer());
+            .map_or_else(|| peer::peer_of(host), |origin| origin.endpoint.peer());
         let line = OriginLine::page_attach(host, peer, origin_session).map_err(|_| INVALID_HOST.to_owned())?;
         let answer = run_off_thread(&self.remote.runner, line, after_connect(host, COMPANION_DEADLINE))
             .ok_or_else(|| format!("the remote command failed on {host}"))?;
@@ -850,7 +855,7 @@ impl Core {
         match take_answer(&attach.answer) {
             None => Step::Pending(attach, POLL),
             Some(result) => Step::done(
-                handed_page(&result, &attach.host)
+                handed_page(&result, &attach.host, attach.peer)
                     .and_then(|(page, parent)| self.show_origin_page(&attach, &page, parent.as_deref())),
             ),
         }

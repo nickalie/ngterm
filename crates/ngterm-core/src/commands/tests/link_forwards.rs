@@ -12,6 +12,7 @@ use crate::remote::link_click::RemoteLinkRefusal;
 use crate::remote::link_forward::LinkUse;
 use crate::remote::page_channel::{ChannelLink, Permits};
 use crate::remote::page_tunnel::READY_LINE;
+use crate::remote::peer::RemotePeer;
 use crate::remote::replica_page::{HelperKey, PageHelperLauncher};
 
 #[derive(Clone, Default)]
@@ -291,7 +292,7 @@ fn a_failed_forward_is_refused_on_the_row_and_the_next_click_starts_another() {
     assert!(forwards.stopped(0));
     assert_eq!(
         forwards.hud_message(),
-        Some(RemoteLinkRefusal::ForwardFailed.message("origin"))
+        Some(RemoteLinkRefusal::ForwardFailed.message("origin", RemotePeer::Ngterm))
     );
     forwards.click(row, "http://localhost:3000/a");
     assert_eq!(forwards.launches(), 2);
@@ -314,7 +315,7 @@ fn a_failed_forward_of_a_handed_address_names_the_address() {
     forwards.closed(0, "channel 2: open failed: connect failed: Connection refused");
     let named = format!(
         "{}: http://localhost:3000/a",
-        RemoteLinkRefusal::ForwardFailed.message("origin")
+        RemoteLinkRefusal::ForwardFailed.message("origin", RemotePeer::Ngterm)
     );
     assert!(forwards.urls().is_empty());
     assert_eq!(forwards.hud_message(), Some(named));
@@ -330,7 +331,7 @@ fn a_failed_forward_of_a_handed_address_names_the_address() {
         forwards.hud_message(),
         Some(format!(
             "{}: http://localhost:4000/b",
-            RemoteLinkRefusal::ForwardFailed.message("origin")
+            RemoteLinkRefusal::ForwardFailed.message("origin", RemotePeer::Ngterm)
         ))
     );
 }
@@ -344,7 +345,7 @@ fn a_forward_that_cannot_start_is_refused_on_the_row() {
     assert!(forwards.click(row, "http://localhost:3000/a"));
     assert_eq!(
         forwards.hud_message(),
-        Some(RemoteLinkRefusal::ForwardFailed.message("origin"))
+        Some(RemoteLinkRefusal::ForwardFailed.message("origin", RemotePeer::Ngterm))
     );
     *forwards.launcher.refuse.borrow_mut() = false;
     forwards.click(row, "http://localhost:3000/a");

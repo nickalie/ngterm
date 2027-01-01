@@ -575,9 +575,9 @@ async fn make<C: Connection, S: AsRef<str>>(
     // the app asked to create is the one whose listing shows the session, whichever app answers the machine meanwhile
     let form = known_form(connection, host, app).await?;
     let mode = control_in(connection, form, &RESTORE_MODE_ARGUMENTS).await?;
-    check_restore_mode(&mode, host)?;
+    check_restore_mode(&mode, host, form.peer)?;
     let created = control_in(connection, form, arguments).await?;
-    let created = session_created(&created, host).map_err(phone_wording)?;
+    let created = session_created(&created, host, form.peer).map_err(phone_wording)?;
     let mut wait = ListingWait::new(created, now());
     loop {
         match wait.next(now()) {

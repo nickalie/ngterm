@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::remote::frames::{Body, PresentationFrame, decode, encode};
+use crate::remote::peer::RemotePeer;
 
 const PANE: &str = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
 const CLICK: &str = "0E984725-C51C-4BF4-9960-E1C80E27ABA0";
@@ -181,7 +182,7 @@ fn an_offer_is_acceptable_only_for_a_plain_name_within_its_pages_cap() {
 #[test]
 fn snapshot_failed_is_worded_for_the_viewer() {
     assert_eq!(
-        RemoteLinkRefusal::SnapshotFailed.message("buildbox"),
+        RemoteLinkRefusal::SnapshotFailed.message("buildbox", RemotePeer::Ngterm),
         "the file from buildbox could not be copied here"
     );
     assert_eq!(

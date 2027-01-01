@@ -289,23 +289,41 @@ fn the_origin_kind_takes_only_a_live_desktop_or_a_server() {
             json!({"app": {"version": "1"}, "macCatalog": {"server": "1", "protocol": 1, "catalog": 1, "live": live}}),
         )
     };
-    assert_eq!(origin_kind(&catalog(json!(true)), "h"), Ok(OriginKind::Desktop));
     assert_eq!(
-        origin_kind(&reply(json!({"headless": true})), "h"),
+        origin_kind(&catalog(json!(true)), "h", RemotePeer::Ngterm),
+        Ok(OriginKind::Desktop)
+    );
+    assert_eq!(
+        origin_kind(&reply(json!({"headless": true})), "h", RemotePeer::Ngterm),
         Ok(OriginKind::Server)
     );
     let stopped = Err(Some(
         "h does not run Live sessions, which a remote session needs".to_owned(),
     ));
-    assert_eq!(origin_kind(&catalog(json!(false)), "h"), stopped);
-    assert_eq!(origin_kind(&catalog(serde_json::Value::Null), "h"), stopped);
+    assert_eq!(origin_kind(&catalog(json!(false)), "h", RemotePeer::Ngterm), stopped);
+    assert_eq!(
+        origin_kind(&catalog(serde_json::Value::Null), "h", RemotePeer::Ngterm),
+        stopped
+    );
     let old = Err(Some(
         "the ngterm on h is too old to create sessions for another machine".to_owned(),
     ));
-    assert_eq!(origin_kind(&reply(json!({})), "h"), old);
-    assert_eq!(origin_kind(&reply(json!({"app": {"version": "0.5.0"}})), "h"), old);
-    assert_eq!(origin_kind(r#"{"ok":false,"error":"unknown cmd"}"#, "h"), old);
-    assert_eq!(origin_kind("not json", "h"), Err(None));
+    assert_eq!(origin_kind(&reply(json!({})), "h", RemotePeer::Ngterm), old);
+    assert_eq!(
+        origin_kind(&reply(json!({"app": {"version": "0.5.0"}})), "h", RemotePeer::Ngterm),
+        old
+    );
+    assert_eq!(
+        origin_kind(r#"{"ok":false,"error":"unknown cmd"}"#, "h", RemotePeer::Ngterm),
+        old
+    );
+    assert_eq!(
+        origin_kind(&reply(json!({})), "h", RemotePeer::Agterm),
+        Err(Some(
+            "the agterm on h is too old to create sessions for another machine".to_owned()
+        ))
+    );
+    assert_eq!(origin_kind("not json", "h", RemotePeer::Ngterm), Err(None));
 }
 
 #[test]
