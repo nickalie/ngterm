@@ -139,3 +139,24 @@ fn a_request_answered_is_kept_for_its_frames_past_the_last_look(cx: &mut TestApp
         assert!(view.zoom.is_settled());
     });
 }
+
+#[test]
+fn the_heading_of_an_alert_in_the_panel_is_bold_in_the_family_of_the_theme() {
+    let text = std::sync::Arc::new(crate::shaped_fonts::ShapedFonts::default());
+    let mut cx = TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, text.clone());
+    cx.update(gpui_kit::init);
+    cx.update(|cx| gpui_kit::component::Theme::global_mut(cx).font_family = "Resolved Sans".into());
+    let terminal =
+        cx.new(|cx| Terminal::gated(TerminalSpec::default(), TerminalConfig::default(), Box::new(|| {}), cx));
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let links = Rc::new(Links::default());
+        let poster = crate::state::detached_poster();
+        QuickView::new(&terminal, Rgb::BLACK, links, poster, window, cx)
+    });
+    let spec = crate::terminal::prompt_alert(ngterm_core::clipboard_policy::ClipboardAccess::Read);
+    let heading = spec.heading.clone();
+    cx.update(|window, cx| crate::modal::open_alert(window, spec, |_, _, _| {}, cx));
+    cx.run_until_parked();
+    let expected = (heading.clone(), "Resolved Sans".to_owned(), gpui_kit::FontWeight::BOLD);
+    assert_eq!(text.take(&[&heading], cx), [expected]);
+}

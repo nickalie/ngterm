@@ -20,8 +20,8 @@
 //! [`resize_edges`] gives such a window its resize handles along the edges it may be resized at.
 
 use gpui_kit::{
-    App, CursorStyle, Decorations, Global, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, ResizeEdge, Styled as _, Tiling, Window, div, px,
+    App, CursorStyle, Decorations, Div, Global, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, ResizeEdge, Stateful, Styled as _, Tiling, Window, div, px,
 };
 use ngterm_core::Core;
 use ngterm_core::chrome::{ChromeColors, Rgb, SelectionColors};
@@ -44,6 +44,16 @@ pub const RESIZE_EDGE: Pixels = px(5.);
 pub struct Chrome(pub ChromeColors);
 
 impl Global for Chrome {}
+
+/// The root element of a window. Its texts take the family that the theme found: where the system does not have GPUI's
+/// virtual system family, as on Linux, GPUI draws that one in a font of weight 400, for each weight.
+pub fn window_root(id: &'static str, cx: &App) -> Stateful<Div> {
+    let root = div().id(id);
+    match cx.try_global::<gpui_kit::component::Theme>() {
+        Some(theme) => root.font_family(theme.font_family.clone()),
+        None => root,
+    }
+}
 
 /// GPUI's color for `color` at `alpha` (0...1).
 #[must_use]

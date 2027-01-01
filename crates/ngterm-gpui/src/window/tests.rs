@@ -1647,6 +1647,26 @@ impl Shell<'_> {
     }
 }
 
+/// GPUI draws its virtual system family in one weight if the system does not have that family.
+#[test]
+fn the_titles_of_the_settings_popup_are_semibold_in_the_family_of_the_theme() {
+    let text = std::sync::Arc::new(crate::shaped_fonts::ShapedFonts::default());
+    let mut cx = TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, text.clone());
+    let mut s = shell(&mut cx);
+    s.cx.update(|_, cx| gpui_kit::component::Theme::global_mut(cx).font_family = "Resolved Sans".into());
+    s.open_settings();
+    let shaped = text.take(&["Settings", "Mouse", "General"], s.cx);
+    for (title, weight) in [
+        ("Settings", gpui_kit::FontWeight::SEMIBOLD),
+        ("Mouse", gpui_kit::FontWeight::SEMIBOLD),
+        ("General", gpui_kit::FontWeight::NORMAL),
+    ] {
+        let fonts: Vec<_> = shaped.iter().filter(|(line, ..)| line == title).collect();
+        let expected = (title.to_owned(), "Resolved Sans".to_owned(), weight);
+        assert_eq!(fonts, [&expected], "{title}");
+    }
+}
+
 #[gpui_kit::test]
 fn the_settings_popup_opens_inside_its_window_holds_the_keyboard_and_escape_closes_it(cx: &mut TestAppContext) {
     let mut s = shell(cx);

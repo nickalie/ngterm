@@ -1177,8 +1177,7 @@ impl Render for WindowView {
         #[cfg(test)]
         self.covered.set(covered);
         crate::html_overlay::set_covered(window, covered, cx);
-        div()
-            .id("window")
+        crate::chrome::window_root("window", cx)
             .capture_key_up(|event: &KeyUpEvent, window, cx| {
                 // a release of a press the keymap took is the keymap's: no terminal reports it
                 if crate::keymap_dispatch::key_up(event, window, cx) {
