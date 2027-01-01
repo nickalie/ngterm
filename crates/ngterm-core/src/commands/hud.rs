@@ -37,9 +37,14 @@ const NOT_REALIZED: &str = "hud not realized";
 /// A placement over a pane the deck does not lay out (upstream's `PaneOverlayError.paneNotVisible`).
 pub(crate) const PANE_NOT_VISIBLE: &str = "pane not visible";
 
-/// The terminal's padding inside the panel, per side (upstream's `ControlServer.windowPadding`); the panel's surface
-/// is given exactly this padding, so the grid the painter centers in owes it.
+/// The terminal's padding inside the panel, per side, in the points of its config (upstream's
+/// `ControlServer.windowPadding`); the panel's surface is given exactly this padding, so the grid the painter centers in
+/// owes it.
 pub const WINDOW_PADDING: (f64, f64) = (8.0, 6.0);
+
+/// The pixels of a point at ghostty's default DPI, by which the frontend's terminal scales its padding: its cells and
+/// frames are in pixels, and upstream's Mac has one pixel in a point.
+const PIXELS_PER_POINT: f64 = 96.0 / 72.0;
 
 /// A cell of a font family (`None` for the default monospace) at a point size, width and height in points, for a
 /// session no terminal draws yet (upstream's `ControlServer.cellSize(family:size:)`).
@@ -398,8 +403,8 @@ impl Core {
             cell_height,
             pane_width,
             pane_height,
-            padding_width: WINDOW_PADDING.0,
-            padding_height: WINDOW_PADDING.1,
+            padding_width: WINDOW_PADDING.0 * PIXELS_PER_POINT,
+            padding_height: WINDOW_PADDING.1 * PIXELS_PER_POINT,
         }
     }
 

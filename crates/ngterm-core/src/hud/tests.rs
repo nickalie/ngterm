@@ -353,8 +353,42 @@ fn paint_grid_falls_back_to_the_box_without_a_measured_pane() {
         paint_grid(&working, &HudPanelSize::new(80, 10), &unmeasured),
         boxed(&working)
     );
+}
+
+#[test]
+fn a_panel_with_no_whole_cell_has_the_one_cell_of_its_terminal() {
     let tiny = padded(8.0, 18.0, 30.0, 30.0);
-    assert_eq!(panel_grid(&HudPanelSize::new(40, 40), &tiny), None);
+    assert_eq!(panel_grid(&HudPanelSize::new(40, 40), &tiny), Some(grid(1, 1)));
+
+    let low = padded(8.0, 18.0, 800.0, 30.0);
+    assert_eq!(
+        painted(&spec("the first\nthe last"), &low).1,
+        ["\u{1B}[2m… 2 more\u{1B}[22m"]
+    );
+    for message in [spec("one"), markdown("one")] {
+        assert_eq!(painted(&message, &low).1, ["one"]);
+    }
+}
+
+#[test]
+fn a_spinner_shows_only_beside_a_column_of_text() {
+    let spinning = HudSpec {
+        spinner: Some(HudSpinner::Dot),
+        ..spec("busy")
+    };
+    for columns in 1..=10 {
+        let frame = Painter::new()
+            .tick(&rendered_body(&spinning, grid(columns, 9), 1))
+            .output
+            .unwrap();
+
+        let glyph = HudSpinner::Dot.frames()[0];
+        assert_eq!(frame.contains(glyph), columns > SPINNER_WIDTH, "{columns}");
+        for row in frame.split("\u{1B}[E") {
+            let shown = crate::terminal_text::stripping_escapes(row);
+            assert!(cell_count(&shown) <= columns, "{shown:?} in {columns}");
+        }
+    }
 }
 
 #[test]

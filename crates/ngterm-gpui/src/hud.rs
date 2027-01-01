@@ -108,8 +108,8 @@ impl PanelStyle {
     }
 
     /// One axis' travel off center: half the room left after the panel and its edge margin, signed by the band.
-    fn offset(&self, extent: f64, fraction: f64, band: Band) -> f64 {
-        let free = (extent * ((1.0 - fraction) / 2.0 - self.edge_margin)).max(0.0);
+    fn offset(&self, extent: f64, panel: f64, band: Band) -> f64 {
+        let free = ((extent - panel) / 2.0 - extent * self.edge_margin).max(0.0);
         match band {
             Band::Middle => 0.0,
             Band::Leading => -free,
@@ -117,22 +117,24 @@ impl PanelStyle {
         }
     }
 
-    /// The panel's rectangle in `pane` (upstream's `panelFrame(in:)`).
+    /// The panel's rectangle in `pane` (upstream's `panelFrame(in:)`), its size rounded up to whole pixels: a part of a
+    /// pixel less costs the terminal the last row or column the panel was measured for.
     #[must_use]
     pub fn panel_frame(&self, pane: Rect) -> Rect {
         let (width, height) = (f64::from(pane.width), f64::from(pane.height));
-        let panel_width = width * self.width_fraction;
-        let panel_height = self.panel_height(height);
+        // a product such as 100 * 0.55 lands a hair over its whole number
+        let whole = |size: f64| (size - 1e-6).ceil().max(0.0);
+        let panel_width = whole(width * self.width_fraction);
+        let panel_height = whole(self.panel_height(height));
         let center_x =
-            f64::from(pane.x) + width / 2.0 + self.offset(width, self.width_fraction, self.position.horizontal_band());
-        let center_y = f64::from(pane.y)
-            + height / 2.0
-            + self.offset(height, panel_height / height.max(1.0), self.position.vertical_band());
+            f64::from(pane.x) + width / 2.0 + self.offset(width, panel_width, self.position.horizontal_band());
+        let center_y =
+            f64::from(pane.y) + height / 2.0 + self.offset(height, panel_height, self.position.vertical_band());
         Rect {
             x: crate::modal::pixels(center_x - panel_width / 2.0),
             y: crate::modal::pixels(center_y - panel_height / 2.0),
-            width: crate::modal::pixels(panel_width).max(0),
-            height: crate::modal::pixels(panel_height).max(0),
+            width: crate::modal::pixels(panel_width),
+            height: crate::modal::pixels(panel_height),
         }
     }
 }
