@@ -75,7 +75,7 @@ fn a_save_returns_while_the_disk_syncs_and_the_old_file_stays_until_then() {
     let path = dir.path().join("a.json");
     fs::write(&path, "old").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"new state".to_vec(), Vec::new()).unwrap();
+    writer.save(&path, b"new state".to_vec(), false).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"old");
     assert_eq!(written(writer.pending(&path)).unwrap(), b"new state");
     disk.take(Ok(()));
@@ -89,11 +89,11 @@ fn a_newer_save_replaces_the_one_that_waits_and_goes_to_the_end() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = (dir.path().join("a"), dir.path().join("b"));
     let (writer, disk) = writer(dir.path());
-    writer.save(&dir.path().join("first"), vec![0; 1], Vec::new()).unwrap();
+    writer.save(&dir.path().join("first"), vec![0; 1], false).unwrap();
     disk.stuck();
-    writer.save(&a, vec![0; 2], Vec::new()).unwrap();
-    writer.save(&b, vec![0; 3], Vec::new()).unwrap();
-    writer.save(&a, vec![0; 4], Vec::new()).unwrap();
+    writer.save(&a, vec![0; 2], false).unwrap();
+    writer.save(&b, vec![0; 3], false).unwrap();
+    writer.save(&a, vec![0; 4], false).unwrap();
     disk.done.send(Ok(())).unwrap();
     assert_eq!([disk.take(Ok(())), disk.take(Ok(()))], [3, 4]);
     assert!(writer.wait(&a) && writer.wait(&b));
@@ -107,11 +107,11 @@ fn a_save_that_cannot_be_written_fails_at_once() {
     let taken = dir.path().join("taken");
     fs::create_dir(&taken).unwrap();
     let (writer, _disk) = writer(dir.path());
-    let error = writer.save(&taken, b"x".to_vec(), Vec::new()).unwrap_err();
+    let error = writer.save(&taken, b"x".to_vec(), false).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::IsADirectory);
     let missing = dir.path().join("missing/a.json");
     assert_eq!(
-        writer.save(&missing, b"x".to_vec(), Vec::new()).unwrap_err().kind(),
+        writer.save(&missing, b"x".to_vec(), false).unwrap_err().kind(),
         io::ErrorKind::NotFound
     );
     assert_eq!(names(dir.path()), ["taken"]);
@@ -123,12 +123,12 @@ fn a_failed_sync_keeps_the_old_file_and_is_told_until_a_save_lands() {
     let path = dir.path().join("a.json");
     fs::write(&path, "old").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"new".to_vec(), Vec::new()).unwrap();
+    writer.save(&path, b"new".to_vec(), false).unwrap();
     disk.take(broken());
     assert!(!writer.wait(&path));
     assert_eq!(fs::read(&path).unwrap(), b"old");
     assert_eq!(names(dir.path()), ["a.json"]);
-    writer.save(&path, b"newer".to_vec(), Vec::new()).unwrap();
+    writer.save(&path, b"newer".to_vec(), false).unwrap();
     disk.take(Ok(()));
     assert!(writer.wait(&path));
     assert_eq!(fs::read(&path).unwrap(), b"newer");
@@ -140,17 +140,17 @@ fn a_removal_follows_the_saves_that_wait() {
     let (path, kept) = (dir.path().join("a.json"), dir.path().join("mark"));
     fs::write(&kept, "").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"state".to_vec(), Vec::new()).unwrap();
+    writer.save(&path, b"state".to_vec(), false).unwrap();
     disk.stuck();
-    writer.remove(&path, Vec::new()).unwrap();
-    writer.remove(&kept, Vec::new()).unwrap();
+    writer.remove(&path, false).unwrap();
+    writer.remove(&kept, false).unwrap();
     assert!(matches!(writer.pending(&path), Some(Pending::Removed)));
     assert!(kept.exists(), "a removal waits for the save before it");
     writer.keep(&kept);
     disk.done.send(Ok(())).unwrap();
     assert!(writer.wait(&path));
     assert_eq!(names(dir.path()), ["mark"]);
-    writer.remove(&kept, Vec::new()).unwrap();
+    writer.remove(&kept, false).unwrap();
     assert!(!kept.exists(), "nothing waits: the removal is done at once");
 }
 
@@ -160,16 +160,16 @@ fn a_mark_stays_when_the_save_that_would_clear_it_fails() {
     let (path, mark) = (dir.path().join("a.json"), dir.path().join("mark"));
     fs::write(&mark, "").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"state".to_vec(), Vec::new()).unwrap();
+    writer.save(&path, b"state".to_vec(), false).unwrap();
     disk.stuck();
-    writer.remove(&mark, vec![path.clone()]).unwrap();
+    writer.remove(&mark, true).unwrap();
     disk.done.send(broken()).unwrap();
     assert!(!writer.wait(&path));
     writer.wait(&mark);
-    writer.remove(&mark, vec![path.clone()]).unwrap();
+    writer.remove(&mark, true).unwrap();
     assert!(mark.exists());
-    writer.save(&path, b"state".to_vec(), Vec::new()).unwrap();
-    writer.remove(&mark, vec![path.clone()]).unwrap();
+    writer.save(&path, b"state".to_vec(), false).unwrap();
+    writer.remove(&mark, true).unwrap();
     disk.take(Ok(()));
     assert!(writer.wait(&path) && writer.wait(&mark));
     assert!(!mark.exists());
@@ -187,11 +187,11 @@ fn a_finish_waits_for_a_disk_that_answers() {
         Ok(())
     };
     let writer = StateWriter::new(dir.path().to_owned(), Box::new(sync));
-    writer.save(&path, b"state".to_vec(), Vec::new()).unwrap();
+    writer.save(&path, b"state".to_vec(), false).unwrap();
     writer.finish(Duration::from_secs(20));
     assert!(synced.load(Ordering::SeqCst));
     assert_eq!(fs::read(&path).unwrap(), b"state");
-    writer.save(&path, b"after the quit".to_vec(), Vec::new()).unwrap();
+    writer.save(&path, b"after the quit".to_vec(), false).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"after the quit");
 }
 
@@ -201,11 +201,11 @@ fn a_finish_puts_the_last_states_in_place_when_the_disk_does_not_answer() {
     let path = |name: &str| dir.path().join(name);
     let (writer, disk) = writer(dir.path());
     fs::write(path("gone"), "x").unwrap();
-    writer.save(&path("a"), b"old a".to_vec(), Vec::new()).unwrap();
+    writer.save(&path("a"), b"old a".to_vec(), false).unwrap();
     disk.stuck();
-    writer.save(&path("b"), b"b".to_vec(), Vec::new()).unwrap();
-    writer.save(&path("a"), b"last a".to_vec(), Vec::new()).unwrap();
-    writer.remove(&path("gone"), Vec::new()).unwrap();
+    writer.save(&path("b"), b"b".to_vec(), false).unwrap();
+    writer.save(&path("a"), b"last a".to_vec(), false).unwrap();
+    writer.remove(&path("gone"), false).unwrap();
     let started = Instant::now();
     writer.finish(MOMENT);
     let took = started.elapsed();
@@ -227,7 +227,7 @@ fn a_finish_writes_the_file_whose_sync_does_not_end() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.json");
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"state".to_vec(), Vec::new()).unwrap();
+    writer.save(&path, b"state".to_vec(), false).unwrap();
     disk.stuck();
     writer.finish(MOMENT);
     assert_eq!(fs::read(&path).unwrap(), b"state");
@@ -286,12 +286,12 @@ fn a_step_stays_behind_the_newest_save_of_the_file_it_follows() {
     let path = |name: &str| dir.path().join(name);
     fs::write(path("mark"), "").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path("first"), vec![0; 1], Vec::new()).unwrap();
+    writer.save(&path("first"), vec![0; 1], false).unwrap();
     disk.stuck();
-    writer.save(&path("window"), vec![0; 2], Vec::new()).unwrap();
-    writer.save(&path("table"), vec![0; 3], vec![path("window")]).unwrap();
-    writer.remove(&path("mark"), vec![path("window")]).unwrap();
-    writer.save(&path("window"), vec![0; 4], Vec::new()).unwrap();
+    writer.save(&path("window"), vec![0; 2], false).unwrap();
+    writer.save(&path("table"), vec![0; 3], true).unwrap();
+    writer.remove(&path("mark"), true).unwrap();
+    writer.save(&path("window"), vec![0; 4], false).unwrap();
     disk.done.send(Ok(())).unwrap();
     assert_eq!(disk.asked.recv_timeout(Duration::from_secs(20)).unwrap(), 4);
     assert!(path("mark").exists() && !path("table").exists());
@@ -306,19 +306,19 @@ fn a_file_does_not_land_when_one_that_it_follows_fails() {
     let dir = tempfile::tempdir().unwrap();
     let (window, table) = (dir.path().join("window"), dir.path().join("table"));
     let (writer, disk) = writer(dir.path());
-    writer.save(&window, b"w".to_vec(), Vec::new()).unwrap();
+    writer.save(&window, b"w".to_vec(), false).unwrap();
     disk.stuck();
-    writer.save(&table, b"old".to_vec(), vec![window.clone()]).unwrap();
-    writer.save(&table, b"new".to_vec(), Vec::new()).unwrap();
+    writer.save(&table, b"old".to_vec(), true).unwrap();
+    writer.save(&table, b"new".to_vec(), false).unwrap();
     disk.done.send(broken()).unwrap();
     // a table that is synced all the same gets an answer, so the test fails and does not hang
     disk.done.send(Ok(())).unwrap();
     assert!(!writer.wait(&window) && !writer.wait(&table));
-    writer.save(&table, b"t".to_vec(), vec![window.clone()]).unwrap_err();
+    writer.save(&table, b"t".to_vec(), true).unwrap_err();
     assert!(names(dir.path()).is_empty());
 
-    writer.save(&window, b"w".to_vec(), Vec::new()).unwrap();
-    writer.save(&table, b"t".to_vec(), vec![window.clone()]).unwrap();
+    writer.save(&window, b"w".to_vec(), false).unwrap();
+    writer.save(&table, b"t".to_vec(), true).unwrap();
     disk.take(Ok(()));
     disk.take(Ok(()));
     assert!(writer.wait(&window) && writer.wait(&table));
@@ -332,10 +332,10 @@ fn a_removal_does_not_follow_the_files_of_the_save_that_it_replaces() {
     let (window, table) = (dir.path().join("window"), dir.path().join("table"));
     fs::write(&table, "old").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&window, b"w".to_vec(), Vec::new()).unwrap();
+    writer.save(&window, b"w".to_vec(), false).unwrap();
     disk.stuck();
-    writer.save(&table, b"new".to_vec(), vec![window.clone()]).unwrap();
-    writer.remove(&table, Vec::new()).unwrap();
+    writer.save(&table, b"new".to_vec(), true).unwrap();
+    writer.remove(&table, false).unwrap();
     disk.done.send(broken()).unwrap();
     assert!(writer.wait(&table));
     assert!(names(dir.path()).is_empty());
@@ -346,10 +346,10 @@ fn a_failed_save_counts_only_when_no_newer_one_waits() {
     let dir = tempfile::tempdir().unwrap();
     let (window, table) = (dir.path().join("window"), dir.path().join("table"));
     let (writer, disk) = writer(dir.path());
-    writer.save(&window, b"old".to_vec(), Vec::new()).unwrap();
+    writer.save(&window, b"old".to_vec(), false).unwrap();
     disk.stuck();
-    writer.save(&table, b"t".to_vec(), vec![window.clone()]).unwrap();
-    writer.save(&window, b"new".to_vec(), Vec::new()).unwrap();
+    writer.save(&table, b"t".to_vec(), true).unwrap();
+    writer.save(&window, b"new".to_vec(), false).unwrap();
     disk.done.send(broken()).unwrap();
     disk.take(Ok(()));
     disk.take(Ok(()));
@@ -362,12 +362,10 @@ fn a_finish_that_cannot_place_a_file_leaves_out_the_one_that_follows_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = |name: &str| dir.path().join(name);
     let (writer, disk) = writer(dir.path());
-    writer.save(&path("first"), b"f".to_vec(), Vec::new()).unwrap();
+    writer.save(&path("first"), b"f".to_vec(), false).unwrap();
     disk.stuck();
-    writer.save(&path("window"), b"w".to_vec(), Vec::new()).unwrap();
-    writer
-        .save(&path("table"), b"t".to_vec(), vec![path("window")])
-        .unwrap();
+    writer.save(&path("window"), b"w".to_vec(), false).unwrap();
+    writer.save(&path("table"), b"t".to_vec(), true).unwrap();
     fs::create_dir_all(path("window").join("blocker")).unwrap();
     writer.finish(MOMENT);
     assert!(!writer.wait(&path("window")) && !writer.wait(&path("table")));

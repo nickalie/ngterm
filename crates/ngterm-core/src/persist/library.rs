@@ -177,7 +177,7 @@ impl LibraryPersistence {
         let mark = self.unsaved_path(id);
         // after the save that waits: until that lands, only the mark tells the next launch of the loss
         if writer::try_exists(&mark).unwrap_or(true)
-            && let Err(error) = writer::remove_once_saved(&mark, &self.window_path(id))
+            && let Err(error) = writer::remove_last(&mark)
             && error.kind() != std::io::ErrorKind::NotFound
         {
             tracing::warn!(%error, window = %id, "clearing the record of the window's failed save failed");
@@ -661,19 +661,15 @@ impl LibraryPersistence {
         Some(true)
     }
 
-    /// Marks the windows and the index of `failures`, whose saves failed after [`writer`] had taken them. Whether there
-    /// was one.
-    pub(crate) fn mark_late_failures(&mut self, library: &WindowLibrary, failures: &writer::Failures) -> bool {
-        let index_failed = failures.contains_key(&self.index_path());
-        self.index_unsaved |= index_failed;
-        let mut marked = index_failed;
+    /// Marks the windows and the index of `failures`, whose saves failed after [`writer`] had taken them.
+    pub(crate) fn mark_late_failures(&mut self, library: &WindowLibrary, failures: &writer::Failures) {
+        self.index_unsaved |= failures.contains_key(&self.index_path());
         for id in library.windows().iter().map(|info| info.id) {
             let view_failed = failures.contains_key(&self.remote_view_path(id));
             let tree_failed = failures.contains_key(&self.window_path(id));
             if !view_failed && !tree_failed {
                 continue;
             }
-            marked = true;
             let store = library.store(id);
             if store.is_some() {
                 self.snapshot_unsaved.insert(id);
@@ -684,16 +680,6 @@ impl LibraryPersistence {
                 self.mark_unsaved(id);
             }
         }
-        marked
-    }
-
-    /// The files of a full write: every open window and the index.
-    pub(crate) fn full_write_paths(&self, library: &WindowLibrary) -> Vec<PathBuf> {
-        let windows = library.open_ids().into_iter();
-        windows
-            .flat_map(|id| [self.window_path(id), self.remote_view_path(id)])
-            .chain([self.index_path()])
-            .collect()
     }
 
     /// Waits for the disk to take window `id`; whether it is on it.
@@ -793,7 +779,8 @@ impl LibraryPersistence {
         // best effort: a window that never wrote its file has nothing to remove
         let _ = writer::remove(&self.window_path(id));
         let _ = writer::remove(&self.remote_view_path(id));
-        self.clear_unsaved(id);
+        self.unmarked.remove(&id);
+        let _ = writer::remove(&self.unsaved_path(id));
     }
 
     /// Clears every session's font size in every window: open ones live, closed ones by rewriting their file when
