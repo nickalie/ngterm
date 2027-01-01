@@ -250,6 +250,10 @@ impl Core {
             }
             return lost;
         }
+        // a report that does not parse is still no title
+        if matches!(report, PaneReport::Title(title) if crate::remote::reconnect::is_notice(title)) {
+            return false;
+        }
         let Some(target) = self.library_mut().held_session_mut(session) else {
             return false;
         };

@@ -1678,6 +1678,31 @@ fn a_pane_without_a_reported_role_has_no_lead_to_take() {
 }
 
 #[test]
+fn a_malformed_report_under_a_reserved_prefix_is_never_the_title_of_the_row() {
+    let mut live = live();
+    let token = uuid_string(live.left);
+    let mut reported = |title: &str| {
+        let (session, report) = (live.session, crate::PaneReport::Title(title.to_owned()));
+        live.core().report_pane(session, &token, &report);
+        live.fixture.store().session(live.session).unwrap().osc_title.clone()
+    };
+    assert_eq!(reported("vim").as_deref(), Some("vim"));
+    for title in [
+        "ngterm-live-role;foo",
+        "ngterm-live-role;",
+        "zmx-role;foo",
+        "zmx-role;n:leader:x",
+    ] {
+        assert_eq!(reported(title).as_deref(), Some("vim"), "{title}");
+    }
+    assert_eq!(
+        reported("zmx-roles").as_deref(),
+        Some("zmx-roles"),
+        "a title of a program"
+    );
+}
+
+#[test]
 fn a_leading_pane_answers_lead_and_reads_and_types_through_its_daemon() {
     let mut live = live();
     let token = uuid_string(live.left);
