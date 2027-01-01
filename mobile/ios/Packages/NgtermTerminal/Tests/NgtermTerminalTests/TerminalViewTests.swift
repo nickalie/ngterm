@@ -92,7 +92,7 @@ internal struct TerminalViewTests {
         #expect(pane.colorSchemes == [.light, .dark], "the app's side, then the machine's")
         #expect(
             pane.cursors == [
-                FakePaneCursor(style: nil, blinks: true),
+                FakePaneCursor(style: nil, blinks: nil),
                 FakePaneCursor(style: "underline", blinks: false),
             ]
         )
