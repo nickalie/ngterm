@@ -15,6 +15,8 @@ internal final class PageLoads {
     }
 
     private static let pdf = "application/pdf"
+    // where the web view loads HTML that it gets with no address
+    private static let blank = "about:blank"
     // the custom property that the core's theme gives each document
     private static let groundScript = """
         return getComputedStyle(document.documentElement).getPropertyValue('--ngterm-background').trim();
@@ -25,11 +27,15 @@ internal final class PageLoads {
     internal private(set) var refused: Address?
     private var ground: PageGround
     private var painted: RGB?
+    // the scheme of the addresses that the core answers itself
+    private let scheme: String
     // what the core told the web view to load
     private var opened: URL?
-    // whether that is a PDF file: the core gives each load of one an address that answers once
+    // whether that is a PDF file from the core, which gives each load of one an address that answers once
     private var isPdf = false
-    // where the last navigation that may go ahead leads; `nil` for a reload
+    // the load of HTML from the core, until it starts
+    private var given: WKNavigation?
+    // where the last navigation that may go ahead leads; `nil` for a reload, and for a form sent with POST
     private var allowed: Address?
     // the load on its way, and where it leads
     private var current: WKNavigation?
@@ -40,6 +46,7 @@ internal final class PageLoads {
     /// The loads of a page made with `setup`, on `background` at first.
     internal init(setup: PageSetup, background: RGB) {
         ground = PageGround(background, isThemed: setup.scripts.contains { $0.source.contains("color-scheme:") })
+        scheme = setup.scheme
     }
 
     /// Draws `background` in `web` as soon as its document may have it (``PageGround``).
@@ -53,12 +60,24 @@ internal final class PageLoads {
         opened = url
     }
 
-    /// The main frame's navigation `action` may go ahead.
-    internal func allows(_ action: WKNavigationAction) {
-        let isStep = action.navigationType == .backForward
-        // what a form sent is not here to send again
-        let canRepeat = isStep || (action.navigationType != .reload && action.request.httpMethod == "GET")
-        allowed = canRepeat ? action.request.url.map { Address(url: $0, isStep: isStep) } : nil
+    /// The core has the page show HTML that came with the command, and `navigation` loads it.
+    internal func shows(_ navigation: WKNavigation?) {
+        given = navigation
+    }
+
+    /// The main frame may go to `request`, and `type` says what leads there.
+    internal func allows(_ request: URLRequest, by type: WKNavigationType, in web: WKWebView) {
+        // WebKit cancels a step to what a form brought when it has no copy, and asks again to send the form
+        let isSameStep = type == .formResubmitted && asked?.isStep == true && asked?.url == request.url
+        let isStep = type == .backForward || isSameStep
+        // the history keeps what a form sent with POST, and a new load does not have it
+        let canRepeat = isStep || (type != .reload && request.httpMethod == "GET")
+        allowed = canRepeat ? request.url.map { Address(url: $0, isStep: isStep) } : nil
+        if given != nil, request.url?.absoluteString == Self.blank {
+            // WebKit asks nothing about the answer of this load, so its scripts can run before the app hears of it
+            ground.comes()
+            paint(web)
+        }
     }
 
     /// The load `navigation` began.
@@ -67,14 +86,18 @@ internal final class PageLoads {
         asked = allowed
         allowed = nil
         refused = nil
-        ground.stays()
-        paint(web)
+        if let given, navigation === given {
+            self.given = nil
+        } else {
+            ground.stays()
+            paint(web)
+        }
     }
 
     /// The document `response` came for the load on its way, and `web` shows it next.
     internal func comes(_ response: URLResponse, in web: WKWebView) {
         if let opened, response.url == opened {
-            isPdf = response.mimeType == Self.pdf
+            isPdf = opened.scheme == scheme && response.mimeType == Self.pdf
         }
         ground.comes()
         paint(web)
@@ -83,6 +106,7 @@ internal final class PageLoads {
     /// The document of `navigation` shows.
     internal func commits(_ navigation: WKNavigation?, in web: WKWebView) {
         document = navigation
+        asked = nil
         if ground.commits() {
             readGround(of: navigation, in: web)
         }
@@ -97,9 +121,13 @@ internal final class PageLoads {
         }
         ground.stays()
         paint(web)
-        if case .failed = report, ground.hasDocument, !isPdf {
+        guard case .failed = report else {
+            return
+        }
+        if ground.hasDocument, !isPdf {
             refused = asked
         }
+        asked = nil
     }
 
     /// The page's process ended, and what it showed is gone.
@@ -110,7 +138,7 @@ internal final class PageLoads {
         paint(web)
     }
 
-    // WebKit can bring a document back from the history as it was, in the colors of then
+    // WebKit can bring a document back from the history as it was, and the colors can change while one comes
     private func readGround(of navigation: WKNavigation?, in web: WKWebView) {
         Task {
             let value = try? await web.callAsyncJavaScript(Self.groundScript, contentWorld: .defaultClient)

@@ -1,0 +1,54 @@
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageGround.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageGround.swift
+@@ -27,7 +27,7 @@
+     internal mutating func wear(_ next: RGB) {
+         wanted = next
+         // a themed document has its colors from the moment that it comes
+-        guard !isThemed || (!hasDocument && replaced == nil) else {
++        guard !isThemed || (!hasDocument && replaced == nil) || next == wanted else {
+             return
+         }
+         shown = next
+@@ -54,7 +54,7 @@
+     ///
+     /// It can be one from before, which comes back as it was drawn then, and the colors can change while it comes.
+     internal mutating func commits() -> Bool {
+-        let isUnsure = isThemed && (replaced == nil || shown != wanted)
++        let isUnsure = isThemed && !hasDocument && (replaced == nil || shown != wanted)
+         replaced = nil
+         hasDocument = true
+         return isUnsure
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageLoads.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageLoads.swift
+@@ -75,8 +75,7 @@
+         allowed = canRepeat ? request.url.map { Address(url: $0, isStep: isStep) } : nil
+         if given != nil, request.url?.absoluteString == Self.blank {
+             // WebKit asks nothing about the answer of this load, so its scripts can run before the app hears of it
+-            ground.comes()
+-            paint(web)
++            given = nil
+         }
+     }
+ 
+@@ -125,7 +124,7 @@
+             return
+         }
+         if ground.hasDocument, !isPdf {
+-            refused = asked
++            refused = nil
+         }
+         asked = nil
+     }
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/Pages.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/Pages.swift
+@@ -149,9 +149,7 @@
+ 
+     /// Tries the load of `page` that failed again: the address that the page did not get, or else what it shows.
+     public func retry(_ page: OpenPage) {
+-        if page.browser?.retry() != true {
+-            reload(page)
+-        }
++        reload(page)
+     }
+ 
+     /// Goes a step back in `page`, or `forward`.

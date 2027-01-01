@@ -1,0 +1,57 @@
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageLoads.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageLoads.swift
+@@ -71,7 +71,7 @@
+         let isSameStep = type == .formResubmitted && asked?.isStep == true && asked?.url == request.url
+         let isStep = type == .backForward || isSameStep
+         // the history keeps what a form sent with POST, and a new load does not have it
+-        let canRepeat = isStep || (type != .reload && request.httpMethod == "GET")
++        let canRepeat = isStep || request.httpMethod == "GET"
+         allowed = canRepeat ? request.url.map { Address(url: $0, isStep: isStep) } : nil
+         if given != nil, request.url?.absoluteString == Self.blank {
+             // WebKit asks nothing about the answer of this load, so its scripts can run before the app hears of it
+@@ -85,13 +85,9 @@
+         current = navigation
+         asked = allowed
+         allowed = nil
+-        refused = nil
+-        if let given, navigation === given {
+-            self.given = nil
+-        } else {
+-            ground.stays()
+-            paint(web)
+-        }
++        given = nil
++        ground.stays()
++        paint(web)
+     }
+ 
+     /// The document `response` came for the load on its way, and `web` shows it next.
+@@ -124,7 +120,7 @@
+         guard case .failed = report else {
+             return
+         }
+-        if ground.hasDocument, !isPdf {
++        if !web.isHidden {
+             refused = asked
+         }
+         asked = nil
+--- a/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageNavigator.swift
++++ b/mobile/ios/Packages/NgtermFeatures/Sources/NgtermFeatures/Pages/PageNavigator.swift
+@@ -73,7 +73,7 @@
+             return false
+         }
+         if refused.isStep, let step = Self.step(to: refused.url, in: web.backForwardList) {
+-            web.go(to: step)
++            web.load(URLRequest(url: step.url))
+         } else {
+             // the core allowed it at the user's tap, and no tap comes with this load
+             followed = refused.url
+@@ -135,7 +135,7 @@
+         if response.isForMainFrame {
+             report(.responded(shows: isShown))
+             if isShown {
+-                loads.comes(response.response, in: web)
++                web.isHidden = false
+             }
+         }
+         decisionHandler(isShown ? .allow : .cancel)
