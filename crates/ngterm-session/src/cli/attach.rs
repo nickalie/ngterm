@@ -712,6 +712,9 @@ impl<'a> Loop<'a> {
         self.connection += 1;
         self.first_snapshot = true;
         self.relay.server_clears_screen(attachment.writer.clears_screen());
+        if let Some(blink) = self.relay.cursor_blink() {
+            let _ = attachment.writer.cursor_blink(Some(blink), false);
+        }
         self.writer = Some(attachment.writer);
         spawn_reader(
             attachment.reader,
@@ -1000,6 +1003,7 @@ impl<'a> Loop<'a> {
                 Outgoing::Complete(barrier, data) => writer.map(|writer| writer.complete(barrier, data).map(drop)),
                 Outgoing::Metadata(metadata) => writer.map(|writer| writer.metadata(metadata)),
                 Outgoing::ConfigReload(metadata) => writer.map(|writer| writer.config_reloaded(metadata)),
+                Outgoing::CursorBlink(blink) => writer.map(|writer| writer.cursor_blink(blink, false)),
             };
         }
         Ok(())

@@ -47,6 +47,15 @@ fn other_answers_and_reports_are_dropped() {
 }
 
 #[test]
+fn the_blink_of_the_cursor_is_read_and_a_mode_no_terminal_knows_is_dropped() {
+    let mut parser = InputParser::new(true);
+    assert_eq!(
+        parser.feed(b"\x1b[?12;1$y\x1b[?12;2$y\x1b[?12;0$y\x1b[12;1$y"),
+        [answer(Answer::CursorBlink(true)), answer(Answer::CursorBlink(false))]
+    );
+}
+
+#[test]
 fn a_cpr_shaped_key_is_a_key() {
     let mut parser = InputParser::new(true);
     assert_eq!(parser.feed(b"\x1b[1;5R"), [input(b"\x1b[1;5R")]);

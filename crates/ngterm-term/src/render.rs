@@ -190,18 +190,19 @@ impl CursorStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CursorDefaults {
     pub style: CursorStyle,
-    pub blink: bool,
+    /// With a value, DEC mode 12 of a program changes nothing; `None` blinks until a program says otherwise.
+    pub blink: Option<bool>,
 }
 
 impl Default for CursorDefaults {
-    /// Ghostty's: a block that blinks (`cursor-style-blink` unset counts as on).
+    /// Ghostty's: a block with no `cursor-style-blink`.
     fn default() -> Self {
         Self::from_config(&ngterm_core::ghostty_config::Cursor::default())
     }
 }
 
 impl CursorDefaults {
-    /// From the ghostty config's `cursor-style` and `cursor-style-blink` (unset blinks, as in Ghostty).
+    /// From the ghostty config's `cursor-style` and `cursor-style-blink`.
     #[must_use]
     pub fn from_config(cursor: &ngterm_core::ghostty_config::Cursor) -> Self {
         use ngterm_core::ghostty_config::CursorStyle as Config;
@@ -212,7 +213,7 @@ impl CursorDefaults {
                 Config::Underline => CursorStyle::Underline,
                 Config::BlockHollow => CursorStyle::BlockHollow,
             },
-            blink: cursor.style_blink.unwrap_or(true),
+            blink: cursor.style_blink,
         }
     }
 
@@ -944,7 +945,13 @@ mod tests {
                 style_blink: Some(false),
                 ..Config::default()
             });
-            assert_eq!(defaults, CursorDefaults { style, blink: false });
+            assert_eq!(
+                defaults,
+                CursorDefaults {
+                    style,
+                    blink: Some(false)
+                }
+            );
             let mut terminal = terminal(4, 1);
             defaults.apply(&mut terminal).unwrap();
             let mut state = Capture::new().unwrap();
@@ -960,7 +967,7 @@ mod tests {
             CursorDefaults::default(),
             CursorDefaults {
                 style: CursorStyle::Block,
-                blink: true
+                blink: None
             }
         );
     }

@@ -78,7 +78,7 @@ pub const MAGIC: [u8; 4] = *b"AGLS";
 /// 6: [`Managed::reclaim`];
 /// 7: [`SessionSpec::hold`], a created session's program held until another client leads). A new message at the end of
 /// its enum changes no other's layout: it takes a capability instead ([`CAPABILITY_RESIZE_WITH_METADATA`],
-/// [`CAPABILITY_CLEAR_SCREEN`]).
+/// [`CAPABILITY_CLEAR_SCREEN`], [`CAPABILITY_CURSOR_BLINK`]).
 pub const PROTOCOL_VERSION: u32 = 7;
 
 /// The oldest protocol whose [`ApiRequest::List`] and [`ApiRequest::Kill`], with their replies, have this build's
@@ -110,6 +110,9 @@ pub const CAPABILITY_RESIZE_WITH_METADATA: &str = "attach.resize-with-metadata.v
 
 /// The capability of a server that takes [`AttachClientMessage::Clear`]; one without it would close the attach.
 pub const CAPABILITY_CLEAR_SCREEN: &str = "clear.screen.v1";
+
+/// The capability of a server that takes [`AttachClientMessage::CursorBlink`]; one without it would close the attach.
+pub const CAPABILITY_CURSOR_BLINK: &str = "attach.cursor-blink.v1";
 
 /// What a frame's payload is. The numbers are frozen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1087,6 +1090,11 @@ pub enum AttachClientMessage {
     /// reset without the title and the directory). Counts as typing, so a client whose input is dropped clears nothing.
     /// Only to a server with [`CAPABILITY_CLEAR_SCREEN`].
     Clear(Clear),
+    /// The `cursor-style-blink` of the client's user, `None` (as before the first message) for one that set none. With
+    /// a value, DEC mode 12 does not change the cursor, so what the program reads back depends on it: the server answers
+    /// with the reply owner's. With `reload`, the client applied its config, which gives its default cursor its blink
+    /// again. Only to a server with [`CAPABILITY_CURSOR_BLINK`].
+    CursorBlink { blink: Option<bool>, reload: bool },
 }
 
 /// Attach to the session `name`.

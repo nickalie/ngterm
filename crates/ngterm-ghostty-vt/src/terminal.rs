@@ -2,10 +2,12 @@
 
 use crate::effects::{CALLBACKS, EffectsSlot};
 use crate::memory::{Allocated, Bounded, largest_block};
+use crate::scan::blink::{BlinkTracker, ProgramBlink};
 use crate::snapshot::PendingHistory;
 use crate::write::{Boundaries, WriteStop};
 use crate::{
-    CursorStyle, Effects, Error, Handle, Mode, MouseShape, Rgb, ScrollbackLimits, TerminalColors, ffi, string_bytes,
+    Continuation, CursorStyle, Effects, Error, Handle, Mode, MouseShape, Rgb, ScrollbackLimits, TerminalColors, ffi,
+    string_bytes,
 };
 
 /// A viewport scroll.
@@ -43,7 +45,13 @@ pub struct Terminal {
     grants: std::sync::Arc<std::sync::Mutex<crate::ClipboardGrants>>,
     // after the terminal, which frees its memory through it
     pub(crate) memory: Option<Bounded>,
+    blink: BlinkTracker,
+    /// The user's `cursor-style-blink`, which mode 12 does not change.
+    configured_blink: Option<bool>,
 }
+
+/// The mode of a cursor that blinks.
+const BLINK: Mode = Mode::dec(12);
 
 // SAFETY: libghostty-vt creates no threads and keeps no thread-local state (`grep threadlocal src/terminal` is empty
 // at LIBGHOSTTY_VT_REV; its process-global sys hooks are plain variables), and a terminal may be used from any thread
@@ -100,6 +108,8 @@ impl Terminal {
             effects: None,
             grants: std::sync::Arc::default(),
             memory,
+            blink: BlinkTracker::default(),
+            configured_blink: None,
         })
     }
 
@@ -369,12 +379,17 @@ impl Terminal {
 
     /// Set the cursor the terminal starts with and returns to on `CSI 0 q` (Ghostty's `cursor-style` and
     /// `cursor-style-blink`, which Ghostty's termio applies to every terminal); the current cursor takes it too while
-    /// no program chose one. The library's own default is a steady block.
+    /// no program chose one. With a `blink`, DEC mode 12 no longer changes the cursor and DECSCUSR still does, as
+    /// Ghostty's termio has it; with none the cursor blinks until a program says otherwise. The library's own default
+    /// is a steady block.
     ///
     /// # Errors
     ///
     /// The library's result when a value is refused.
-    pub fn set_default_cursor(&mut self, style: CursorStyle, blink: bool) -> Result<(), Error> {
+    pub fn set_default_cursor(&mut self, style: CursorStyle, blink: Option<bool>) -> Result<(), Error> {
+        self.configured_blink = blink;
+        self.blink.config_reloaded();
+        let blink = blink.unwrap_or(true);
         let style: ffi::GhosttyCursorStyle = match style {
             CursorStyle::Bar => ffi::GHOSTTY_CURSOR_STYLE_BAR,
             CursorStyle::Block => ffi::GHOSTTY_CURSOR_STYLE_BLOCK,
@@ -439,6 +454,40 @@ impl Terminal {
     pub fn reset(&mut self) {
         // SAFETY: `self.raw` is live and `&mut self` serializes the call.
         unsafe { ffi::ghostty_terminal_reset(self.raw.ptr()) };
+        self.blink = BlinkTracker::default();
+        if let Some(blinks) = self.configured_blink {
+            self.hold_blink(blinks);
+        }
+    }
+
+    /// Makes the blink of the cursor the one that a user with `configured` as `cursor-style-blink` sees, from here on
+    /// and for what the program reads back, for a terminal that answers for the terminals of its viewers. The shape and
+    /// its default stay. With `reload`, that user applied a config.
+    ///
+    /// # Errors
+    ///
+    /// As [`Terminal::set_mode`].
+    pub fn follow_blink(&mut self, configured: Option<bool>, reload: bool) -> Result<(), Error> {
+        self.configured_blink = configured;
+        if reload {
+            self.blink.config_reloaded();
+        }
+        self.set_mode(BLINK, self.program_blink().shown(configured))
+    }
+
+    /// What the program chose for the blink of the cursor, whatever the user set.
+    #[must_use]
+    pub fn program_blink(&self) -> ProgramBlink {
+        self.blink.program()
+    }
+
+    /// Gives a restored terminal the [`Terminal::program_blink`] of the one it came from, which the library's snapshot
+    /// does not hold. An unfinished sequence of the snapshot is read again.
+    pub fn restore_program_blink(&mut self, program: ProgramBlink) {
+        self.blink = BlinkTracker::with(program);
+        if let Ok(Continuation::Bytes(bytes)) = self.continuation() {
+            self.blink.read(&bytes);
+        }
     }
 
     /// [`Terminal::reset`] of a terminal behind Windows' console host. The host asks for key records
@@ -472,6 +521,39 @@ impl Terminal {
     /// terminal consistent.
     pub fn vt_write(&mut self, bytes: &[u8]) {
         self.start_write();
+        let mut rest = bytes;
+        if self.configured_blink.is_some() {
+            while let Some(last) = self.blink.find(rest) {
+                self.write(&rest[..last]);
+                let (command, after) = rest[last..].split_at(1);
+                self.holding_blink(command, |terminal| terminal.write(command));
+                rest = after;
+            }
+        } else {
+            self.blink.read(rest);
+        }
+        self.write(rest);
+    }
+
+    /// Runs `write` of the end of a command that [`BlinkTracker::find`] found: a mode 12 then changes nothing, and the
+    /// default cursor has the configured blink.
+    fn holding_blink<T>(&mut self, command: &[u8], write: impl FnOnce(&mut Self) -> T) -> T {
+        self.blink.read(command);
+        let blinks = match self.configured_blink {
+            Some(configured) if self.program_blink() == ProgramBlink::default() => configured,
+            _ => self.mode(BLINK),
+        };
+        let result = write(self);
+        self.hold_blink(blinks);
+        result
+    }
+
+    fn hold_blink(&mut self, blinks: bool) {
+        let held = self.set_mode(BLINK, blinks);
+        debug_assert!(held.is_ok(), "the library knows mode 12");
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
         // SAFETY: `self.raw` is a live terminal owned by `self`, `&mut self` makes this the only call on it, and the
         // pointer and length describe the borrowed slice for the duration of the call.
         unsafe { ffi::ghostty_terminal_vt_write(self.raw.ptr(), bytes.as_ptr(), bytes.len()) };
@@ -503,6 +585,35 @@ impl Terminal {
     ///
     /// As [`Terminal::vt_write_until`].
     pub fn vt_write_more_until(&mut self, bytes: &[u8], boundaries: Boundaries) -> Result<WriteStop, Error> {
+        let mut consumed = 0;
+        loop {
+            let rest = &bytes[consumed..];
+            let mut ahead = self.blink;
+            let command = if self.configured_blink.is_some() {
+                ahead.find(rest)
+            } else {
+                ahead.read(rest);
+                None
+            };
+            let mut stop = self.write_until(&rest[..command.unwrap_or(rest.len())], boundaries)?;
+            consumed += stop.consumed;
+            if !stop.reached.is_empty() {
+                self.blink.read(&rest[..stop.consumed]);
+                return Ok(WriteStop { consumed, ..stop });
+            }
+            self.blink = ahead;
+            if let Some(last) = command {
+                let command = &rest[last..=last];
+                stop = self.holding_blink(command, |terminal| terminal.write_until(command, boundaries))?;
+                consumed += stop.consumed;
+            }
+            if !stop.reached.is_empty() || consumed == bytes.len() {
+                return Ok(WriteStop { consumed, ..stop });
+            }
+        }
+    }
+
+    fn write_until(&mut self, bytes: &[u8], boundaries: Boundaries) -> Result<WriteStop, Error> {
         // SAFETY: the out-struct contains integers and C enums; zero is valid for each field.
         let mut stop: ffi::GhosttyTerminalWriteStop = unsafe { std::mem::zeroed() };
         stop.size = std::mem::size_of::<ffi::GhosttyTerminalWriteStop>();
@@ -785,6 +896,8 @@ impl Terminal {
             effects: None,
             grants: std::sync::Arc::default(),
             memory,
+            blink: BlinkTracker::default(),
+            configured_blink: None,
         })
     }
 

@@ -261,6 +261,7 @@ impl Pane {
             size: state.size,
             cell_width_px: state.replies.facts().cell_width_px,
             cell_height_px: state.replies.facts().cell_height_px,
+            blink: Some(state.terminal.program_blink().into()),
             offset: state.offset,
             revision: state.revision,
             vt: encoding,
@@ -445,7 +446,8 @@ fn imported_terminal(
                 compress_history: false,
                 kitty_image_storage_limit: None,
             };
-            let mut terminal = snapshot::restore_marked(vt.to_vec(), options).map_err(vt_error)?;
+            let mut terminal =
+                snapshot::restore_marked(vt.to_vec(), options, state.blink.map(Into::into)).map_err(vt_error)?;
             // the snapshot brings its server's limits, and the decode skips each page of the history above them
             terminal.set_scrollback_limits(SCROLLBACK_LIMITS).map_err(vt_error)?;
             while terminal.restore_history_page().map_err(vt_error)?.is_some() {}
@@ -543,6 +545,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 0,
             cell_height_px: 0,
+            blink: None,
             offset: 0,
             revision: 0,
             vt: encoding,
@@ -665,6 +668,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 0,
             cell_height_px: 0,
+            blink: None,
             offset: 0,
             revision: 0,
             vt: VtEncoding::Binary,
@@ -722,6 +726,7 @@ mod tests {
             size,
             cell_width_px: 0,
             cell_height_px: 0,
+            blink: None,
             offset: 0,
             revision: 0,
             vt: VtEncoding::Binary,
@@ -1019,6 +1024,7 @@ mod tests {
         let released = PaneState {
             cell_width_px: 0,
             cell_height_px: 0,
+            blink: None,
             ..cut.state
         };
         let taken = taken_over(&pane, &released);
@@ -1163,6 +1169,15 @@ mod tests {
 
     /// The terminal the replacement server makes of `bytes`, a cut of a session of `size` in the encoding `vt`.
     fn imported(vt: VtEncoding, bytes: &[u8], size: GridSize) -> io::Result<vt::Terminal> {
+        imported_with(vt, bytes, size, None)
+    }
+
+    fn imported_with(
+        vt: VtEncoding,
+        bytes: &[u8],
+        size: GridSize,
+        blink: Option<vt::ProgramBlink>,
+    ) -> io::Result<vt::Terminal> {
         let (core, _creator) = super::super::tests::core(crate::protocol::ReplyMetadata::default());
         let mut state = core.lock();
         let manifest = PaneState {
@@ -1175,6 +1190,7 @@ mod tests {
             size,
             cell_width_px: 0,
             cell_height_px: 0,
+            blink: blink.map(Into::into),
             offset: 0,
             revision: 0,
             vt,
@@ -1282,8 +1298,11 @@ mod tests {
                 snapshot::mark_default_cursor(&mut old).unwrap();
             }
             old.vt_write(output);
-            let mut taken = imported(VtEncoding::Binary, &old.encode_snapshot().unwrap(), size).unwrap();
+            let bytes = old.encode_snapshot().unwrap();
+            let mut taken = imported_with(VtEncoding::Binary, &bytes, size, Some(old.program_blink())).unwrap();
             let mut stayed = imported(VtEncoding::Formatter, output, size).unwrap();
+            let older = imported(VtEncoding::Binary, &bytes, size).unwrap();
+            assert_eq!(older.mode(vt::Mode::dec(12)), stayed.mode(vt::Mode::dec(12)), "{case}");
             assert_eq!(shown(&mut taken), shown(&mut stayed), "{case}");
             for next in [&b"\x8c end"[..], b"\x18\x1b[?1049l"] {
                 for terminal in [&mut taken, &mut stayed] {
@@ -1572,6 +1591,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 0,
             cell_height_px: 0,
+            blink: None,
             offset: 0,
             revision: 0,
             vt: VtEncoding::Formatter,

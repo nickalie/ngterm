@@ -1947,6 +1947,13 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   of its terminals is a hollow block that blinks, which no program can ask for. A snapshot writes each other shape as
   the choice of the program. A program that asks for the shape (DECRQSS) and has set none gets a block that blinks,
   Ghostty's default.
+- A user who sets `cursor-style-blink` keeps that blink when a program changes DEC mode 12 (`CSI ?12h`, `CSI ?12l`), as
+  in Ghostty, and the program reads it back (DECRQM). DECSCUSR still has its own blink. So the two choices of a program
+  stay apart (`ProgramBlink` of `ngterm-ghostty-vt`), and a snapshot carries both. Each client tells the server its
+  value (`AttachClientMessage::CursorBlink`, to a server that lists `attach.cursor-blink.v1`), and the server answers a
+  program with the value of the reply owner. The attach client of a remote viewer finds the value of that viewer's
+  terminal with a probe of mode 12. It asks again when the viewer applies a config, if the viewer then reports its
+  colour scheme (mode 2031).
 - A clear of the screen (`clear_screen`) in a pane of a live session is done by the session server: it clears its own
   terminal and puts a repaint of the rows that stay into the output of the session. Thus each window and each viewer
   clears at the same point of the output, whatever its grid, and no cleared row comes back at a reattach. A pane asks a

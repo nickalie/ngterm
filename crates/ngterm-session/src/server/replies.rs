@@ -212,6 +212,8 @@ pub struct Facts {
     pub cell_width_px: u32,
     pub cell_height_px: u32,
     pub color_scheme: ColorScheme,
+    /// The `cursor-style-blink` of the owner's user, which its [`ReplyMetadata`] does not hold.
+    pub cursor_blink: Option<bool>,
 }
 
 impl Default for Facts {
@@ -236,6 +238,7 @@ impl Facts {
             cell_width_px: metadata.map_or(0, |m| m.cell_width_px),
             cell_height_px: metadata.map_or(0, |m| m.cell_height_px),
             color_scheme: metadata.and_then(|m| m.color_scheme).unwrap_or(DEFAULT_COLOR_SCHEME),
+            cursor_blink: None,
         }
     }
 
@@ -252,6 +255,9 @@ impl Facts {
         }
         if old.is_none_or(|old| old.palette != self.palette) {
             terminal.set_default_palette(self.palette.as_deref())?;
+        }
+        if old.is_none_or(|old| old.cursor_blink != self.cursor_blink) {
+            terminal.follow_blink(self.cursor_blink, false)?;
         }
         Ok(())
     }
@@ -736,6 +742,8 @@ pub struct Replies {
     /// The session's reply-ownership changes, wrapping.
     generation: u32,
     metadata: HashMap<ClientId, ReplyMetadata>,
+    /// The `cursor-style-blink` of each client whose user set one.
+    cursor_blinks: HashMap<ClientId, bool>,
     /// What the terminal answers with now.
     facts: Facts,
     scanner: vt::Scanner,
@@ -808,6 +816,7 @@ impl Replies {
             owner: owner.as_ref().map(|(client, _)| *client),
             generation: 1,
             metadata: owner.into_iter().collect(),
+            cursor_blinks: HashMap::new(),
             facts,
             scanner: vt::Scanner::default(),
             graphics: vt::Scanner::default(),
@@ -1409,6 +1418,25 @@ impl State {
         self.remember_config(client, metadata, true);
     }
 
+    /// The `cursor-style-blink` of the client `client`'s user, which counts while it owns the replies. With `reload`,
+    /// its user applied a config.
+    pub(super) fn remember_blink(&mut self, client: ClientId, blink: Option<bool>, reload: bool) {
+        if self.lead.role(client).is_none() {
+            return;
+        }
+        match blink {
+            Some(blink) => self.replies.cursor_blinks.insert(client, blink),
+            None => self.replies.cursor_blinks.remove(&client),
+        };
+        self.apply_facts(false);
+        if reload
+            && self.replies.owner == Some(client)
+            && let Err(err) = self.terminal.follow_blink(blink, true)
+        {
+            tracing::warn!(%err, "the session's terminal did not take the blink of the reply owner's cursor");
+        }
+    }
+
     fn remember_config(&mut self, client: ClientId, metadata: ReplyMetadata, reload: bool) {
         if self.lead.role(client).is_none() {
             return;
@@ -1433,6 +1461,7 @@ impl State {
     pub(super) fn refresh_owner(&mut self) {
         let lead = &self.lead;
         self.replies.metadata.retain(|id, _| lead.role(*id).is_some());
+        self.replies.cursor_blinks.retain(|id, _| lead.role(*id).is_some());
         let owner = self.lead.reply_owner();
         if owner != self.replies.owner {
             let generation = self.replies.generation.wrapping_add(1);
@@ -1465,6 +1494,10 @@ impl State {
         let facts = Facts {
             cell_width_px: self.replies.facts.cell_width_px,
             cell_height_px: self.replies.facts.cell_height_px,
+            cursor_blink: self
+                .replies
+                .owner
+                .and_then(|id| self.replies.cursor_blinks.get(&id).copied()),
             ..Facts::of(owner)
         };
         if facts == self.replies.facts && !reload {

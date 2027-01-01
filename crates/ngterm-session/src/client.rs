@@ -55,8 +55,8 @@ use ngterm_core::live;
 use crate::endpoint::{self, Endpoint, Stream, is_connection_closed_error};
 use crate::protocol::{
     ApiCall, ApiError, ApiReply, ApiRequest, ApiResponse, AttachClientMessage, AttachRefusal, AttachRequest,
-    AttachServerMessage, CAPABILITY_CLEAR_SCREEN, CAPABILITY_RESIZE_WITH_METADATA, Clear, DelegatedReply,
-    DelegatedRequest, ErrorCode, ExitStatus, FramingError, GridSize, Hello, JobProcess, KillResult,
+    AttachServerMessage, CAPABILITY_CLEAR_SCREEN, CAPABILITY_CURSOR_BLINK, CAPABILITY_RESIZE_WITH_METADATA, Clear,
+    DelegatedReply, DelegatedRequest, ErrorCode, ExitStatus, FramingError, GridSize, Hello, JobProcess, KillResult,
     LIST_AND_KILL_SINCE, LeadRole, PROTOCOL_VERSION, ReplyMetadata, Role, Screen, SessionRecord, Welcome, read_frame,
     write_message, write_message_at,
 };
@@ -604,6 +604,8 @@ struct Shared {
     closed: AtomicBool,
     /// The server has [`CAPABILITY_CLEAR_SCREEN`].
     clears_screen: bool,
+    /// The server has [`CAPABILITY_CURSOR_BLINK`].
+    takes_cursor_blink: bool,
 }
 
 /// An attached session's stream: the server's welcome, the name the session was attached under (its old name for a
@@ -629,6 +631,7 @@ impl Attachment {
             leaving: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             clears_screen: welcome.capabilities.iter().any(|name| name == CAPABILITY_CLEAR_SCREEN),
+            takes_cursor_blink: welcome.capabilities.iter().any(|name| name == CAPABILITY_CURSOR_BLINK),
         });
         Self {
             welcome,
@@ -787,6 +790,19 @@ impl AttachWriter {
             self.send(&AttachClientMessage::Clear(clear))?;
         }
         Ok(self.clears_screen())
+    }
+
+    /// The `cursor-style-blink` of the client's user, with `reload` after it applied a config; nothing for a server
+    /// that does not know it.
+    ///
+    /// # Errors
+    ///
+    /// The write failed.
+    pub fn cursor_blink(&self, blink: Option<bool>, reload: bool) -> Result<(), ClientError> {
+        if !self.shared.takes_cursor_blink {
+            return Ok(());
+        }
+        self.send(&AttachClientMessage::CursorBlink { blink, reload })
     }
 
     /// Generate a paste on the server's terminal in this attach's epoch.

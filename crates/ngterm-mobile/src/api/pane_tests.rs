@@ -583,14 +583,24 @@ fn a_programs_cursor_wins_over_the_views_and_a_reset_goes_back_to_it() {
     shown.feed(b"\x1b[0 q");
     assert_eq!(drawn_cursor(&shown), (CursorStyle::BlockHollow, false));
 
-    // a program that only sets the blink keeps it too while the view's cursor does not change
+    // a program that only sets the blink changes no set one
     shown.feed(b"\x1b[?12h");
-    assert_eq!(drawn_cursor(&shown), (CursorStyle::BlockHollow, true));
-    assert_eq!(
-        shown.pane.set_cursor(Some("block_hollow".to_owned()), Some(false)),
-        Ok(())
-    );
-    assert_eq!(drawn_cursor(&shown), (CursorStyle::BlockHollow, true));
+    assert_eq!(drawn_cursor(&shown), (CursorStyle::BlockHollow, false));
+}
+
+#[test]
+fn a_programs_blink_counts_while_the_view_sets_none() {
+    let shown = Shown::new();
+    let unset = || shown.pane.set_cursor(Some("bar".to_owned()), None);
+    assert_eq!(unset(), Ok(()));
+    shown.feed(b"\x1b[?12l");
+    assert_eq!(drawn_cursor(&shown), (CursorStyle::Bar, false));
+    // the same cursor again keeps it, and a set blink ends it
+    assert_eq!(unset(), Ok(()));
+    assert_eq!(drawn_cursor(&shown), (CursorStyle::Bar, false));
+    assert_eq!(shown.pane.set_cursor(Some("bar".to_owned()), Some(true)), Ok(()));
+    shown.feed(b"\x1b[?12l");
+    assert_eq!(drawn_cursor(&shown), (CursorStyle::Bar, true));
 }
 
 #[test]

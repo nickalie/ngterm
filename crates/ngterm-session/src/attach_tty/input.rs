@@ -5,13 +5,14 @@
 //! sends on its own: in-band resize, colour scheme).
 //!
 //! Recognized, as Ghostty and xterm send them (`ctlseqs`): DA1's answer `CSI ? … c` (the client's fence), OSC 10, 11
-//! and 12 and OSC 4 colours (`rgb:r/g/b` with 1 to 4 hex digits per channel, or `#` hex), an OSC 52 clipboard's
-//! base64, native OSC 5522 packets and private attach bridge envelopes (as an OSC or an APC), `CSI ? 997 ; 1|2 n`
-//! (dark or light), the cell size `CSI 6 ; h ; w t`, and Kitty graphics answers (`ESC _ G … ESC \`). Dropped: other
-//! OSC, DCS, SOS, PM and APC strings, DA2 and DA3 answers (`CSI > … c`, `CSI = … c`), DSR answers and reports
-//! (`CSI … n`), DECRPM (`CSI … $ y`), the Kitty keyboard flags (`CSI ? … u`) and every other `t` report
-//! (`CSI 48 ; … t`). Keys, mouse and focus reports pass (a CPR-shaped `CSI … R` is a function key: the outer terminal
-//! is never asked for the cursor), and so does a bracketed paste, whole and unparsed, up to its end.
+//! and 12 and OSC 4 colours (`rgb:r/g/b` with 1 to 4 hex digits per channel, or `#` hex), an OSC 52 clipboard's base64,
+//! native OSC 5522 packets and private attach bridge envelopes (as an OSC or an APC), `CSI ? 997 ; 1|2 n` (dark or
+//! light), `CSI ? 12 ; 1|2 $ y` (the blink of the cursor), the cell size `CSI 6 ; h ; w t`, and Kitty graphics answers
+//! (`ESC _ G … ESC \`). Dropped: other OSC, DCS, SOS, PM and APC strings, DA2 and DA3 answers (`CSI > … c`, `CSI = …
+//! c`), DSR answers and reports (`CSI … n`), each other DECRPM (`CSI … $ y`), the Kitty keyboard flags (`CSI ? … u`)
+//! and every other `t` report (`CSI 48 ; … t`). Keys, mouse and focus reports pass (a CPR-shaped `CSI … R` is a
+//! function key: the outer terminal is never asked for the cursor), and so does a bracketed paste, whole and unparsed,
+//! up to its end.
 //!
 //! A sequence cut at the end of a read, a lone ESC included, is held for the next one; [`InputParser::flush`] gives it
 //! up once the input stays quiet, for as long as [`InputParser::held`] says it may be waiting (the attach loop's
@@ -149,6 +150,8 @@ pub enum Answer {
     Bridge(Envelope),
     /// `CSI ? 997 ; Ps n`, answering `CSI ? 996 n` or reporting a change under mode 2031.
     ColorScheme(ColorScheme),
+    /// `CSI ? 12 ; 1|2 $ y`: whether the cursor blinks (DEC mode 12).
+    CursorBlink(bool),
     /// `CSI 6 ; h ; w t`: one cell, in pixels.
     CellSize {
         width: u32,
@@ -702,6 +705,8 @@ impl InputParser {
                 }),
                 _ => Kind::Dropped,
             },
+            (b'y', Some(b'?')) if params == b"12;1$" => Kind::Answer(Answer::CursorBlink(true)),
+            (b'y', Some(b'?')) if params == b"12;2$" => Kind::Answer(Answer::CursorBlink(false)),
             (b'y', _) if params.ends_with(b"$") => Kind::Dropped,
             (b'~', None) if params == b"200" => Kind::PasteStart,
             _ if self.detach_key && is_detach(final_byte, prefix, params) => Kind::Detach,

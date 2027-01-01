@@ -19,6 +19,12 @@
 //!   appearance is reported, and the colours are asked for again then; a RIS on its way to the outer terminal (the
 //!   program's own, the reset of a reattach or of a resync) turns it off there, so the filter turns it on again right
 //!   after one (`super::filter`).
+//! - With the colours, a bridge viewer's terminal is asked if its user set the blink of the cursor
+//!   ([`BLINK_QUERIES`]), which the server must know to answer the program's DECRQM for mode 12 as that terminal does.
+//!   No query reads the setting. Thus the mode is saved, reset and set, read after each, and restored: a terminal that
+//!   keeps one value through both has it set. The value shows only on the default cursor, so the first ask starts from
+//!   it, ahead of the snapshot, and a later ask under a shape of the program does not change a known value. Other
+//!   terminals are not asked, as one that cannot restore the mode would keep the last value.
 //! - A DA1 fence after each Kitty graphics command the client owns the answer to: the outer terminal answers the
 //!   command first, then DA1, so the Kitty answers read before the fence's are that command's (and its earlier ones'),
 //!   which complete its barrier. The fence goes after the command's ST (the barrier comes when the output stands at
@@ -64,6 +70,7 @@
 //! ask can mix the colours of two appearances when a change comes between them, so its fence then asks again.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use ngterm_ghostty_vt::BlinkTracker;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -153,6 +160,10 @@ fn probe_queries(clipboard: bool) -> Vec<u8> {
     bytes
 }
 
+const DEFAULT_CURSOR: &[u8] = b"\x1b[0 q";
+/// Asks if DEC mode 12 changes the cursor of the outer terminal (module docs).
+const BLINK_QUERIES: &[u8] = b"\x1b[?12s\x1b[?12l\x1b[?12$p\x1b[?12h\x1b[?12$p\x1b[?12r";
+
 /// Turns the outer terminal's colour scheme reports on (mode 2031).
 pub const SCHEME_REPORTS_ON: &[u8] = b"\x1b[?2031h";
 
@@ -225,6 +236,8 @@ pub enum Outgoing {
     Metadata(ReplyMetadata),
     /// Metadata with new colours, which the server reports to a program in mode 2031 (module docs).
     ConfigReload(ReplyMetadata),
+    /// The `cursor-style-blink` of the outer terminal's user.
+    CursorBlink(Option<bool>),
     Paste(crate::protocol::ClipboardPaste),
     Clear(crate::protocol::Clear),
 }
@@ -267,6 +280,10 @@ struct Draft {
     /// From `CSI 16 t`.
     cell: Option<(u32, u32)>,
     scheme: Option<ColorScheme>,
+    /// What [`BLINK_QUERIES`] read, in order.
+    blinks: Vec<bool>,
+    /// They were written while the cursor had a shape of the program, whose blink they then read.
+    shaped: bool,
 }
 
 /// Where a managed client writes its role reports.
@@ -350,6 +367,10 @@ pub struct Relay {
     window_cell: Option<(u32, u32)>,
     /// The metadata the server holds.
     sent: ReplyMetadata,
+    /// The `cursor-style-blink` that the outer terminal's user set.
+    cursor_blink: Option<bool>,
+    /// What the output chose for the blink.
+    shown_blink: BlinkTracker,
 }
 
 impl Relay {
@@ -384,6 +405,8 @@ impl Relay {
             grid,
             window_cell: window_cell(grid, pixels),
             sent: ReplyMetadata::default(),
+            cursor_blink: None,
+            shown_blink: BlinkTracker::default(),
         }
     }
 
@@ -401,7 +424,9 @@ impl Relay {
         fx.stdout.extend_from_slice(SCHEME_REPORTS_ON);
         self.filter.after_reset(SCHEME_REPORTS_ON);
         // a bridge viewer's terminal would put the read to its app, holding the output, for nothing the bridge needs
-        self.queue(probe_queries(self.bridge_nonce.is_none()), Some(Fence::Probe), now, fx);
+        let mut queries = self.blink_queries(DEFAULT_CURSOR);
+        queries.extend_from_slice(&probe_queries(self.bridge_nonce.is_none()));
+        self.queue(queries, Some(Fence::Probe), now, fx);
     }
 
     /// Whether the probe's fence is still awaited.
@@ -528,6 +553,7 @@ impl Relay {
             if !self.has_pending() {
                 let mut filtered = Vec::new();
                 self.filter.feed(rest, &mut filtered);
+                self.shown_blink.read(&filtered);
                 fx.stdout.extend(self.filtered_decoder.feed(&filtered));
                 return;
             }
@@ -537,6 +563,7 @@ impl Relay {
             }
             let mut filtered = Vec::new();
             let taken = self.filter.feed_until_ground(rest, &mut filtered);
+            self.shown_blink.read(&filtered);
             fx.stdout.extend(self.filtered_decoder.feed(&filtered));
             rest = &rest[taken..];
             if self.filter.can_inject() {
@@ -744,6 +771,7 @@ impl Relay {
                 self.settled_metadata(fx);
             }
             Answer::Kitty(bytes) => self.kitty_answer(&bytes),
+            Answer::CursorBlink(blinks) => self.draft.blinks.push(blinks),
         }
     }
 
@@ -928,6 +956,9 @@ impl Relay {
         for injection in std::mem::take(&mut self.pending) {
             fx.stdout.extend_from_slice(&injection.bytes);
             if let Some(fence) = injection.fence {
+                if matches!(fence, Fence::Probe | Fence::Refresh) {
+                    self.draft.shaped = self.shown_blink.program().shape.is_some();
+                }
                 self.fences.push_back(fence);
             }
             if injection.clipboard_read {
@@ -951,7 +982,8 @@ impl Relay {
             return;
         }
         self.draft.refreshed = Some(Colours::default());
-        let mut bytes = colour_queries();
+        let mut bytes = self.blink_queries(b"");
+        bytes.extend_from_slice(&colour_queries());
         bytes.extend_from_slice(FENCE);
         self.queue(bytes, Some(Fence::Refresh), now, fx);
     }
@@ -983,10 +1015,37 @@ impl Relay {
 
     /// The colours asked for are all in: sent, and asked for again when the appearance changed meanwhile.
     fn colours_answered(&mut self, now: Instant, fx: &mut Effects) {
+        self.blink_answered(fx);
         self.send_metadata(fx);
         if std::mem::take(&mut self.draft.outdated) {
             self.refresh(now, fx);
         }
+    }
+
+    /// [`BLINK_QUERIES`] behind `first`.
+    fn blink_queries(&mut self, first: &[u8]) -> Vec<u8> {
+        self.draft.blinks.clear();
+        if self.bridge_nonce.is_some() {
+            [first, BLINK_QUERIES].concat()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn blink_answered(&mut self, fx: &mut Effects) {
+        let blink = match self.draft.blinks.as_slice() {
+            [reset, set] if reset == set => self.cursor_blink.filter(|_| self.draft.shaped).or(Some(*set)),
+            _ => None,
+        };
+        if std::mem::replace(&mut self.cursor_blink, blink) != blink {
+            fx.outgoing.push(Outgoing::CursorBlink(blink));
+        }
+    }
+
+    /// The `cursor-style-blink` of the outer terminal's user, as answered so far.
+    #[must_use]
+    pub fn cursor_blink(&self) -> Option<bool> {
+        self.cursor_blink
     }
 
     /// A Kitty graphics answer: the probe's says the outer terminal shows Kitty graphics; another belongs to the next
