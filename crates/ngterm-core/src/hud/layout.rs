@@ -2,8 +2,6 @@
 //! `HudPaneFrame(s)` and `HudPanelSize`): message to a cell box, cell box to the pane percentages the overlay slot
 //! understands, and the exact bytes the painter ([`super::painter`], upstream's `hud.sh`) reads.
 
-use std::borrow::Cow;
-
 use unicode_normalization::UnicodeNormalization;
 
 use super::markdown::{self, Run, Style};
@@ -158,20 +156,15 @@ fn spinner_gutter(spec: &HudSpec) -> usize {
     if spec.spinner.is_some() { SPINNER_WIDTH } else { 0 }
 }
 
-/// The columns the widest character of `spec`'s text takes, which a panel gives it before the spinner and the padding.
+/// The columns that a panel gives `spec`'s text before the spinner and the padding: the ones of its widest
+/// character, and of the prefix before a wide character of a markdown line.
 fn least_columns(spec: &HudSpec) -> usize {
-    let widest = |text: &str| cells::clusters(text).iter().map(|cluster| cluster.cells).max();
     let message = if spec.markdown {
-        let lines = markdown::lines(&spec.message);
-        lines
-            .iter()
-            .flat_map(|line| &line.runs)
-            .filter_map(|run| widest(&run.text))
-            .max()
+        markdown::least_width(&markdown::lines(&spec.message))
     } else {
-        widest(&spec.message)
+        cells::widest(&spec.message)
     };
-    message.max(spec.detail.as_deref().and_then(widest)).unwrap_or(0).max(1)
+    message.max(spec.detail.as_deref().map_or(0, cells::widest)).max(1)
 }
 
 /// The gutter in a panel `columns` wide: none, and no spinner, where it leaves no room for text.
@@ -184,13 +177,12 @@ fn panel_gutter(columns: usize, spec: &HudSpec) -> usize {
     }
 }
 
-/// The columns of a panel `columns` wide beside its padding and the spinner's gutter, at least the ones its widest
-/// character takes (upstream has no minimum, and its markdown panel is blank there).
+/// The columns of a panel `columns` wide beside its padding and the spinner's gutter, at least its [`least_columns`]
+/// (upstream has no minimum, and its markdown panel is blank there).
 fn free_columns(columns: usize, spec: &HudSpec) -> usize {
-    match columns.saturating_sub(HORIZONTAL_PADDING * 2 + panel_gutter(columns, spec)) {
-        few @ 0..2 => few.max(least_columns(spec).min(columns)),
-        free => free,
-    }
+    columns
+        .saturating_sub(HORIZONTAL_PADDING * 2 + panel_gutter(columns, spec))
+        .max(least_columns(spec).min(columns))
 }
 
 /// The cell box `spec`'s panel needs: the content wrapped at `wrap_columns` plus the frame padding (upstream's
@@ -337,8 +329,8 @@ pub fn foreground_sgr(hex: Option<&str>) -> String {
 /// <blockwidth> [frame...]` header line, then the body. `blockwidth` 0 is plain mode (the wrapped message, one empty
 /// line, the wrapped detail, cut to `grid`'s rows with a dimmed `… N more` as the last one); any other is markdown mode,
 /// finished rows from [`markdown_body`]. The frames come last, the only variable-length part. `grid` is the panel's own
-/// from [`paint_grid`], and one with no column for text beside the spinner shows none; `owner_pid` is the writing
-/// process's, which the painter polls so a hard-killed app stops it.
+/// from [`paint_grid`], and one with no room for the widest character of the text beside the spinner shows no spinner;
+/// `owner_pid` is the writing process's, which the painter polls so a hard-killed app stops it.
 #[must_use]
 pub fn rendered_body(spec: &HudSpec, grid: Grid, owner_pid: u32) -> String {
     let interval = spec.spinner.map_or(HudSpinner::STATIC_INTERVAL, HudSpinner::interval);
@@ -442,15 +434,15 @@ pub fn body_lines(spec: &HudSpec, columns: usize) -> Vec<String> {
 }
 
 /// Breaks `text` into lines of at most `columns` cells, a newline being a hard break, splitting a word longer than
-/// the line between two characters. Blank lines are dropped, which keeps the single empty line in [`rendered_body`]
-/// unambiguous. The text is precomposed first, as [`text_length`] counts it.
+/// the line between two characters. A character wider than that has a line of its own, which [`markdown::fitted`] cuts.
+/// Blank lines are dropped, which keeps the single empty line in [`rendered_body`] unambiguous. The text is precomposed
+/// first, as [`text_length`] counts it.
 #[must_use]
 pub fn wrap(text: &str, columns: usize) -> Vec<String> {
     let width = columns.max(1);
     let precomposed: String = text.nfc().collect();
     let mut lines = Vec::new();
-    let text = fitting(&precomposed, width);
-    for paragraph in text.split('\n').filter(|paragraph| !paragraph.is_empty()) {
+    for paragraph in precomposed.split('\n').filter(|paragraph| !paragraph.is_empty()) {
         let mut current = String::new();
         for chunk in paragraph.split(' ').filter(|chunk| !chunk.is_empty()) {
             let mut word = chunk;
@@ -479,23 +471,6 @@ pub fn wrap(text: &str, columns: usize) -> Vec<String> {
         }
     }
     lines
-}
-
-/// `text` with an ellipsis for each character wider than a row of `width` cells.
-fn fitting(text: &str, width: usize) -> Cow<'_, str> {
-    if width > 1 {
-        return Cow::Borrowed(text);
-    }
-    cells::clusters(text)
-        .iter()
-        .map(|cluster| {
-            if cluster.cells > width {
-                markdown::ELLIPSIS
-            } else {
-                cluster.text
-            }
-        })
-        .collect()
 }
 
 /// The unit [`HudSpec::MAX_TEXT_LENGTH`] caps: the Unicode scalars of the precomposed text, upstream's count, and not

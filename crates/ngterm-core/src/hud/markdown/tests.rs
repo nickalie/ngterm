@@ -262,7 +262,8 @@ fn text_and_code_wrap_at_the_columns_they_take() {
     assert_eq!(laid_out("- 日本語の項目", 8), ["• 日本語", "  の項目"]);
     assert_eq!(laid_out("ab 日本 語", 7), ["ab 日本", "語"]);
     assert_eq!(laid_out("```\n日本語\n```", 7), ["  日本", "  語"]);
-    assert_eq!(laid_out("日**本**", 1), ["…", "…"]);
+    assert_eq!(laid_out("a日**本** b", 1), ["a", "日", "本", "b"]);
+    assert_eq!(laid_out("```\n日本\n```", 3), ["  日", "  本"]);
 }
 
 #[test]

@@ -407,14 +407,15 @@ fn a_panel_of_few_columns_shows_its_text_and_a_spinner_only_beside_it() {
 
 #[test]
 fn a_combining_accent_takes_no_cell() {
-    let decomposed = "cafe\u{0301} au lait";
+    // "é" becomes one character before it is measured, and no character is "x" with an accent
+    for (text, length) in [("cafe\u{301} au lait", 12), ("cafx\u{301} au lait", 13)] {
+        let lines = body_lines(&spec(text), MAX_COLUMNS);
 
-    let lines = body_lines(&spec(decomposed), MAX_COLUMNS);
-
-    assert_eq!(lines.len(), 1);
-    assert_eq!(cells::count(&lines[0]), 12);
-    assert_eq!(boxed(&spec(decomposed)).columns, 12 + HORIZONTAL_PADDING * 2);
-    assert_eq!(text_length(decomposed), 12);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(cells::count(&lines[0]), 12);
+        assert_eq!(boxed(&spec(text)).columns, 12 + HORIZONTAL_PADDING * 2);
+        assert_eq!(text_length(text), length);
+    }
 }
 
 #[test]
@@ -859,8 +860,11 @@ fn a_text_without_spaces_fills_its_rows_and_a_wide_character_never_stands_in_hal
 }
 
 #[test]
-fn a_character_wider_than_the_row_is_an_ellipsis() {
-    assert_eq!(wrap("a応👍🏽b", 1), ["a", "…", "…", "b"]);
+fn a_character_wider_than_the_row_has_one_of_its_own_and_a_panel_cuts_it_to_an_ellipsis() {
+    assert_eq!(wrap("a応👍🏽b", 1), ["a", "応", "👍🏽", "b"]);
+    for hud in [spec("a応👍🏽b"), markdown("a応👍🏽b")] {
+        assert_eq!(rows_inside(&hud, 1), "a……b");
+    }
     assert_eq!(wrap("cafe\u{301}", 1), ["c", "a", "f", "é"]);
 }
 
@@ -911,6 +915,7 @@ fn a_panel_of_any_width_holds_each_row_and_the_whole_text() {
         "ホストから応答がありませんでした。 もう一度お試しください",
         "👨\u{200d}👩\u{200d}👧 deploy 👍🏽👍🏽 🇺🇸🇯🇵 1️⃣ ❤\u{fe0f}❤ done",
         "中文 mixed 한국어 with words",
+        "abcdefgh \u{93f}abcdefgh",
         "plain words and averyveryverylongwordthatissplit",
     ] {
         for hud in kinds(text) {
@@ -926,6 +931,30 @@ fn a_panel_of_any_width_holds_each_row_and_the_whole_text() {
             }
         }
     }
+}
+
+#[test]
+fn a_wide_character_beside_a_prefix_is_whole_in_each_panel_with_room_for_the_two() {
+    for (source, text, least) in [
+        ("- 日本 ab", "日本ab", 4),
+        ("> 日本 ab", "日本ab", 4),
+        ("```\n日本 ab\n```", "日本ab", 4),
+        ("10. 日本 ab", "10.日本ab", 6),
+        ("- a\n  - 日本", "a日本", 6),
+    ] {
+        for spinner in [None, Some(HudSpinner::Dot)] {
+            let hud = HudSpec {
+                spinner,
+                ..markdown(source)
+            };
+            for columns in least..=60 {
+                let shown = rows_inside(&hud, columns).replace([' ', '\u{a0}', '●', '•', '│'], "");
+                assert_eq!(shown, text, "{columns} {source:?}");
+            }
+            assert!(rows_inside(&hud, least - 1).contains('…'), "{source:?}");
+        }
+    }
+    assert_eq!(rows_inside(&markdown("- ab"), 5), "……");
 }
 
 #[test]

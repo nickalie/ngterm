@@ -671,9 +671,24 @@ impl Limits {
     }
 }
 
+/// The fewest columns that show each wide character of `lines` beside its prefix; 1 when all are narrow, since
+/// upstream keeps no room for a prefix.
+#[must_use]
+pub fn least_width(lines: &[Line]) -> usize {
+    lines
+        .iter()
+        .map(|line| match cells::widest(&text(&line.runs)) {
+            ..=1 => 1,
+            wide => cells::count(&line.lead).max(cells::count(&line.hang)) + wide,
+        })
+        .max()
+        .unwrap_or(1)
+}
+
 /// Wraps `lines` at `width` cells. Every row starts with its line's lead (first row) or hang (continuations); a
 /// blank line is one empty row. A rule spans the widest other row, and its glyphs number at least
-/// [`MIN_RULE_WIDTH`] after any container prefix.
+/// [`MIN_RULE_WIDTH`] after any container prefix. A character with no room beside the prefix has a row of its own,
+/// which [`fitted`] cuts.
 #[must_use]
 pub fn rows(lines: &[Line], width: usize) -> Vec<Vec<Run>> {
     let widest = lines
@@ -811,7 +826,7 @@ fn wrapped(line: &Line, width: usize) -> Vec<Vec<Run>> {
                 first: width.saturating_sub(lead_width).max(1),
                 rest: width.saturating_sub(cells::count(&line.hang)).max(1),
             };
-            let glyphs = fitting(glyphs(&line.runs), limits.first.min(limits.rest));
+            let glyphs = glyphs(&line.runs);
             let broken = if line.kind == LineKind::Code {
                 hard_wrapped(&glyphs, limits)
             } else {
@@ -826,29 +841,6 @@ fn wrapped(line: &Line, width: usize) -> Vec<Vec<Run>> {
     }
 }
 
-/// `glyphs` with an ellipsis for each character wider than `limit` cells, so that every row takes one.
-fn fitting(glyphs: Vec<Glyph<'_>>, limit: usize) -> Vec<Glyph<'_>> {
-    let mut replaced = false;
-    glyphs
-        .into_iter()
-        .filter_map(|glyph| {
-            if glyph.cells > 0 {
-                replaced = glyph.cells > limit;
-                return Some(if replaced {
-                    Glyph {
-                        scalar: '…',
-                        cells: 1,
-                        ..glyph
-                    }
-                } else {
-                    glyph
-                });
-            }
-            (!replaced).then_some(glyph)
-        })
-        .collect()
-}
-
 /// How many of `glyphs` a row of `limit` cells holds, no character in part.
 fn row_end(glyphs: &[Glyph<'_>], limit: usize) -> usize {
     let mut used = 0;
@@ -861,6 +853,12 @@ fn row_end(glyphs: &[Glyph<'_>], limit: usize) -> usize {
         .unwrap_or(glyphs.len())
 }
 
+/// Splits the row of `limit` cells off `glyphs`, with one character at least, so that a loop over the rows ends.
+fn split_row<'g, 'a>(glyphs: &'g [Glyph<'a>], limit: usize) -> (&'g [Glyph<'a>], &'g [Glyph<'a>]) {
+    let first = glyphs.iter().map(|glyph| glyph.cells).find(|cells| *cells > 0);
+    glyphs.split_at(row_end(glyphs, limit.max(first.unwrap_or(0))))
+}
+
 fn cells_of(glyphs: &[Glyph<'_>]) -> usize {
     glyphs.iter().map(|glyph| glyph.cells).sum()
 }
@@ -869,7 +867,7 @@ fn hard_wrapped<'a>(glyphs: &[Glyph<'a>], limits: Limits) -> Vec<Vec<Glyph<'a>>>
     let mut rows: Vec<Vec<Glyph<'a>>> = Vec::new();
     let mut rest = glyphs;
     loop {
-        let (row, tail) = rest.split_at(row_end(rest, limits.at(rows.len())));
+        let (row, tail) = split_row(rest, limits.at(rows.len()));
         rows.push(row.to_vec());
         rest = tail;
         if rest.is_empty() {
@@ -900,7 +898,7 @@ fn word_wrapped<'a>(glyphs: &[Glyph<'a>], limits: Limits) -> Vec<Vec<Glyph<'a>>>
             rows.push(std::mem::take(&mut current));
         }
         while cells_of(word) > limits.at(rows.len()) {
-            let (row, tail) = word.split_at(row_end(word, limits.at(rows.len())));
+            let (row, tail) = split_row(word, limits.at(rows.len()));
             rows.push(row.to_vec());
             word = tail;
         }
@@ -936,8 +934,10 @@ fn words(glyphs: &[Glyph<'_>]) -> Vec<(std::ops::Range<usize>, std::ops::Range<u
 
 fn glyphs(runs: &[Run]) -> Vec<Glyph<'_>> {
     let text = text(runs);
-    let counts = cells::clusters(&text)
-        .into_iter()
+    // a mark joins the space before it, but a row can end at that space
+    let counts = text
+        .split_inclusive(' ')
+        .flat_map(cells::clusters)
         .flat_map(|cluster| std::iter::once(cluster.cells).chain(cluster.text.chars().skip(1).map(|_| 0)));
     runs.iter()
         .flat_map(|run| run.text.chars().map(move |scalar| (run, scalar)))
