@@ -2806,6 +2806,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy -p ngterm-gpui --no-default-features --all-targets -- -D warnings   # the app without HTML overlays
 scripts/lint-report.sh                      # complexity #[expect]s with their reasons; refuses inner #![allow]
 GDK_BACKEND=x11 xvfb-run -a dbus-run-session cargo test --workspace
+xvfb-run -a cargo test -p gpui-pre-linux --lib -- --include-ignored   # the vendored GPUI platform, with its X11 clipboard
 .venv/bin/python -m pytest conformance/selftests   # the suite's own tests, host-free
 conformance/tools/run-linux.sh [--ratchet-only] [--stage DIR] [--coverage] [-- PYTEST_ARGS...]   # --shard I/N: CI's
 ```
