@@ -4,7 +4,7 @@
 //! the two together.
 
 use unicode_properties::{EmojiStatus, GeneralCategory, UnicodeEmoji as _, UnicodeGeneralCategory as _};
-use unicode_segmentation::UnicodeSegmentation as _;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation as _};
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 /// A character the terminal draws whole, with the zero-width ones after it.
@@ -24,6 +24,12 @@ pub fn count(text: &str) -> usize {
     clusters(text).iter().map(|cluster| cluster.cells).sum()
 }
 
+/// The cells of the widest character of `text`.
+#[must_use]
+pub fn widest(text: &str) -> usize {
+    clusters(text).iter().map(|cluster| cluster.cells).max().unwrap_or(0)
+}
+
 /// The start of `text` that fits a row of `cells`, no cluster in part. Its first cluster is there even when it is
 /// wider, so a loop that cuts rows ends.
 #[must_use]
@@ -41,41 +47,43 @@ pub fn row(text: &str, cells: usize) -> &str {
     &text[..end]
 }
 
-/// `text` as the terminal breaks it up. That is by grapheme cluster, but a skin tone is its own cluster unless it
-/// follows an emoji that takes one.
+/// `text` as the terminal breaks it up: each character joins the cell before the cursor or starts the next one. That is
+/// by grapheme cluster, but a skin tone is its own cluster unless it follows an emoji that takes one. A character that
+/// the terminal drops stays with the cluster before it.
 #[must_use]
 pub fn clusters(text: &str) -> Vec<Cluster<'_>> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut open: Option<Open> = None;
-    for (at, grapheme) in text.grapheme_indices(true) {
-        for (offset, scalar) in grapheme.char_indices() {
-            match open.as_mut() {
-                Some(cluster) if offset > 0 && cluster.takes(scalar) => cluster.add(scalar),
-                // the terminal drops a zero-width character that starts a cluster
-                Some(_) if width(scalar) == 0 => {}
-                _ => {
-                    if let Some(ended) = open.replace(Open::new(scalar)) {
-                        out.push(Cluster {
-                            text: &text[start..at + offset],
-                            cells: ended.cells,
-                        });
-                    }
-                    start = at + offset;
-                }
-            }
+    for (at, scalar) in text.char_indices() {
+        if open.as_mut().is_some_and(|cluster| cluster.takes(scalar)) {
+            continue;
+        }
+        // one with no cell of its own is dropped
+        if width(scalar) > 0
+            && let Some(ended) = open.replace(Open::new(scalar))
+        {
+            out.push(Cluster {
+                text: &text[start..at],
+                cells: ended.cells,
+            });
+            start = at;
         }
     }
-    out.extend(open.map(|last| Cluster {
-        text: &text[start..],
-        cells: last.cells,
-    }));
+    if !text.is_empty() {
+        out.push(Cluster {
+            text: &text[start..],
+            cells: open.map_or(0, |last| last.cells),
+        });
+    }
     out
 }
 
 /// The cluster at the cursor.
 #[derive(Debug)]
 struct Open {
+    /// What the cell holds, to find its end by Unicode's rules.
+    stored: String,
     cells: usize,
     last: char,
     /// It started with a skin tone, which no emoji joins.
@@ -85,33 +93,45 @@ struct Open {
 impl Open {
     fn new(scalar: char) -> Self {
         Self {
+            stored: scalar.to_string(),
             cells: width(scalar),
             last: scalar,
             tone: is_tone(scalar),
         }
     }
 
-    /// Whether `scalar`, of the same grapheme cluster by Unicode's rules, stays in this one.
-    fn takes(&self, scalar: char) -> bool {
-        // the terminal looks for a cluster only after a cell, and only for a character past Latin-1
-        if self.cells == 0 || scalar <= '\u{ff}' {
+    /// Puts `scalar` into the cell if it joins what is there.
+    fn takes(&mut self, scalar: char) -> bool {
+        let joins = match scalar {
+            // the terminal looks for a cluster only for a character past Latin-1
+            ..='\u{ff}' => false,
+            '\u{fe0e}' | '\u{fe0f}' => has_variations(self.last),
+            _ if is_tone(scalar) => takes_tone(self.last) || is_prepend(self.last),
+            _ => !(self.tone && scalar.is_emoji_char()),
+        };
+        if !joins || !self.store(scalar) {
             return false;
         }
-        if is_tone(scalar) {
-            return takes_tone(self.last) || is_prepend(self.last);
-        }
-        !(self.tone && scalar.is_emoji_char())
-    }
-
-    fn add(&mut self, scalar: char) {
         match scalar {
-            '\u{fe0e}' | '\u{fe0f}' if !has_variations(self.last) => return,
             '\u{fe0e}' => self.cells = 1,
             '\u{fe0f}' => self.cells = 2,
             _ if width(scalar) > 0 && !is_prepend(scalar) => self.cells = 2,
             _ => {}
         }
         self.last = scalar;
+        true
+    }
+
+    /// Adds `scalar` to the text of the cell, unless Unicode's rules end a grapheme cluster before it.
+    fn store(&mut self, scalar: char) -> bool {
+        let end = self.stored.len();
+        // the terminal's table has no controls, so one joins as a letter does
+        self.stored.push(if is_control(scalar) { 'x' } else { scalar });
+        let joined = GraphemeCursor::new(end, self.stored.len(), true).is_boundary(&self.stored, 0) == Ok(false);
+        if !joined {
+            self.stored.truncate(end);
+        }
+        joined
     }
 }
 
@@ -183,6 +203,11 @@ fn is_prepend(scalar: char) -> bool {
     scalar > '\u{ff}' && [scalar, 'a'].iter().collect::<String>().graphemes(true).count() == 1
 }
 
+/// Whether a zero-width character joins no mark after it (`Grapheme_Cluster_Break=Control`).
+fn is_control(scalar: char) -> bool {
+    width(scalar) == 0 && [scalar, '\u{301}'].iter().collect::<String>().graphemes(true).count() == 2
+}
+
 /// Whether Unicode's `emoji-variation-sequences.txt` has `scalar`: no variation selector changes another one.
 fn has_variations(scalar: char) -> bool {
     let alone = scalar.width().unwrap_or(0);
@@ -211,6 +236,18 @@ mod tests {
         assert_eq!(
             [count("\u{231a}\u{fe0e}"), count("x\u{fe0f}"), count("\u{301}")],
             [1, 1, 0]
+        );
+        assert_eq!(
+            [
+                count("❤\u{200b}\u{fe0f}"),
+                count("❤\u{200b}\u{2060}\u{fe0f}"),
+                count("x\u{200b}\u{fe0f}"),
+                count("👍\u{200b}\u{20e3}🏽"),
+                count("\u{600}\u{200b}\u{20e3}🏽"),
+                count("\u{937}\u{94d}🏽\u{937}"),
+                count("\u{200b}")
+            ],
+            [2, 2, 1, 4, 3, 4, 0]
         );
     }
 
