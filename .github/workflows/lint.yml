@@ -1,14 +1,14 @@
 # The workflows and the scripts, linted by scripts/lint.sh: actionlint over .github/workflows/ (each `run:` block
 # through shellcheck), shellcheck over scripts/*.sh, scripts/lib/*.sh, .githooks/* and the cookbook's scripts, both at
 # the versions packaging/release/pins.env pins and checksum-verified, then scripts/check-empty-arrays.py over every bash
-# script, the cookbook's layout check and node runs, each scripts/*.py `--self-test`, the pre-commit hook's test, the
-# Mac runner's test, the iOS smoke set test, the retried UI tests' judge test, the iOS analyzer scope's test, the
-# Android emulator stop's test, setup-ios.sh's boot helpers test and the tests of apt-install.sh and
-# lib/pinned-fetch.sh.
+# script, a parse of each patch in build/patches/, the cookbook's layout check and node runs, each scripts/*.py
+# `--self-test`, the pre-commit hook's test, the Mac runner's test, the iOS smoke set test, the retried UI tests' judge
+# test, the iOS analyzer scope's test, the Android emulator stop's test, setup-ios.sh's boot helpers test and the tests
+# of apt-install.sh and lib/pinned-fetch.sh.
 #
 # Path-filtered to what it reads: the workflows and actionlint's settings, the shell scripts, scripts/*.py, the Git
-# hooks, shellcheck's settings, the pins and the cookbook. Pushes to a `ci/**` branch run it too, and it can be run by
-# hand.
+# hooks, shellcheck's settings, the pins, the patches and the cookbook. Pushes to a `ci/**` branch run it too, and it can
+# be run by hand.
 name: lint
 
 on:
@@ -21,6 +21,7 @@ on:
       - .githooks/**
       - .shellcheckrc
       - packaging/release/pins.env
+      - build/patches/**
       - cookbook/**
   push:
     branches: [main, "ci/**"]

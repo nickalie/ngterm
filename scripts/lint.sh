@@ -6,6 +6,8 @@
 # - shellcheck over scripts/*.sh, scripts/lib/*.sh, the Git hooks in .githooks/ and the cookbook's *.sh (settings:
 #   .shellcheckrc);
 # - scripts/check-empty-arrays.py: no bash script expands an empty array in a way that macOS's bash 3.2 refuses;
+# - a parse of each patch in build/patches/ (`git apply --numstat`, which reads no other file): a wrong line count or a
+#   last line without its newline;
 # - the cookbook's layout check (scripts/check-cookbook.sh), `node --check` over its *.js and `node --test` over its
 #   *.test.js;
 # - the self-test of every scripts/*.py that has one (`--self-test`), the pre-commit hook's test (it needs cargo and
@@ -60,6 +62,8 @@ echo "shellcheck $SHELLCHECK_VERSION: scripts/*.sh, scripts/lib/*.sh, .githooks/
 } | xargs -0 -n 1 -P "$(nproc)" "$shellcheck" || status=1
 echo "empty arrays that macOS's bash 3.2 refuses: every bash script"
 scripts/check-empty-arrays.py || status=1
+echo "git apply --numstat: build/patches/**/*.patch"
+find build/patches -type f -name '*.patch' -print0 | xargs -0 -n 1 git apply --numstat >/dev/null || status=1
 echo "cookbook: layout, index and READMEs"
 scripts/check-cookbook.sh || status=1
 echo "cookbook: node --check over *.js, node --test over *.test.js"
