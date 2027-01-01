@@ -965,7 +965,9 @@ and how this build does it where the OS matters:
   the pane made. The event exists from Claude Code 2.1.335. Claude Code 2.1.100 and older ignore a whole
   `settings.json` that names an unknown event, so the installer adds the hook only when `claude --version` says 2.1.101
   or later. It reads the version in the login shell, or through `cmd.exe` on Windows, which finds `claude.cmd`
-  (`crates/ngterm-app/src/integrations/claude_version.rs`). The report says when the hook was not added: install again
+  (`crates/ngterm-app/src/integrations/claude_version.rs`). A probe ends with every process that it started at its 3 s
+  limit, and when the installer ends, for example by Ctrl+C: a watcher in its process group does this on Unix, a job
+  on Windows (`integrations/login_shell.rs`). The report says when the hook was not added: install again
   after an upgrade of Claude Code. An entry of an earlier install stays. An agy event with an empty `lastUserInput`
   comes from a subagent: its `active` changes only an idle row, but its finish still shows completed. The package also
   holds the adapter of the held questions ([Held questions](#held-questions)).

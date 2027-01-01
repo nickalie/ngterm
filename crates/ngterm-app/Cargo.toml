@@ -12,6 +12,8 @@ ngterm-core.workspace = true
 ngterm-host.workspace = true
 # the live probe's launch inputs and the process table
 ngterm-session.workspace = true
+# the agents' version probes: on Unix without the caller's terminal, on Windows a tree that ends with the caller
+ngterm-pty.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 tracing.workspace = true
@@ -25,8 +27,6 @@ ureq.workspace = true
 # the hook runner's stdin pump (`poll`, `O_NONBLOCK`), the log file's `O_NOFOLLOW`, the presentation bridge's
 # non-blocking stdin and its `SIGTERM`
 libc.workspace = true
-# the login-shell probes start without the caller's terminal
-ngterm-pty.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [

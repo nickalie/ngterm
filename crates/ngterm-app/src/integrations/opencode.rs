@@ -238,8 +238,7 @@ fn probe(environment: &HashMap<String, String>, fallback_home: &str, timeout: Du
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     };
-    let (stdout, status) =
-        login_shell::run_with_timeout("cmd.exe", &["/D", "/C", "opencode", "--version"], environment, timeout)?;
+    let (stdout, status) = login_shell::run_cmd(&["/D", "/C", "opencode", "--version"], environment, timeout)?;
     let home = var("USERPROFILE")
         .filter(|home| !home.is_empty())
         .unwrap_or(fallback_home);

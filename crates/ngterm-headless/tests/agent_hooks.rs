@@ -2,10 +2,12 @@
 //! and a staged build's start installs the skill and hooks by itself.
 
 use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::io::{self, Read as _};
+use std::net::{TcpListener, TcpStream};
 #[cfg(unix)]
+use std::os::unix::process::ExitStatusExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use ngterm_core::state_lock::StateDirectoryLock;
@@ -172,6 +174,164 @@ fn an_install_in_a_terminal_outlives_the_job_control_of_a_bash_login_shell() {
     );
     assert_eq!(fs::read_to_string(&probes).unwrap(), "none\nnone\n");
     assert!(home.join(".claude/settings.json").is_file());
+}
+
+/// The address that [`a_hung_agent`] connects to.
+const HUNG_AGENT_REPORTS_TO: &str = "HUNG_AGENT_REPORTS_TO";
+
+/// The program of the fake `claude` of [`HungClaude`], and nothing without its variable. It hangs until the test ends
+/// its connection, for a minute at most.
+#[test]
+fn a_hung_agent() {
+    let Ok(address) = std::env::var(HUNG_AGENT_REPORTS_TO) else {
+        return;
+    };
+    let mut test = TcpStream::connect(address).unwrap();
+    test.set_read_timeout(Some(Duration::from_mins(1))).unwrap();
+    let _ = test.read(&mut [0]);
+}
+
+/// An install whose `claude --version` hangs in two processes, the fake `claude` and a child of it. Each holds a
+/// connection to the test, which the system closes as the process ends.
+struct HungClaude {
+    dir: tempfile::TempDir,
+    agents: TcpListener,
+}
+
+impl HungClaude {
+    fn new() -> io::Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let bin = dir.path().join("bin");
+        fs::create_dir_all(dir.path().join("home"))?;
+        fs::create_dir_all(&bin)?;
+        let agent = std::env::current_exe()?;
+        let agent = agent.display();
+        #[cfg(unix)]
+        {
+            let claude = format!("#!/bin/sh\n'{agent}' --exact a_hung_agent &\nexec '{agent}' --exact a_hung_agent\n");
+            write_executable(&bin.join("claude"), &claude)?;
+            let shell = format!(
+                "#!/bin/sh\nPATH='{}:/usr/bin:/bin'\nexport PATH\nexec /bin/sh -c \"$2\"\n",
+                bin.display()
+            );
+            write_executable(&bin.join("login-shell"), &shell)?;
+        }
+        #[cfg(windows)]
+        fs::write(
+            bin.join("claude.cmd"),
+            format!("@start \"\" /b \"{agent}\" --exact a_hung_agent\r\n@\"{agent}\" --exact a_hung_agent\r\n"),
+        )?;
+        let agents = TcpListener::bind("127.0.0.1:0")?;
+        agents.set_nonblocking(true)?;
+        Ok(Self { dir, agents })
+    }
+
+    fn installer(&self) -> io::Result<Command> {
+        let mut command = installer(&self.dir.path().join("home"), &self.dir.path().join("state"));
+        command
+            .env("SHELL", self.dir.path().join("bin/login-shell"))
+            .env("PATH", self.dir.path().join("bin"))
+            .env(HUNG_AGENT_REPORTS_TO, self.agents.local_addr()?.to_string())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        Ok(command)
+    }
+
+    /// The connections of both processes, once `claude` hangs.
+    fn hung(&self) -> io::Result<[TcpStream; 2]> {
+        Ok([self.connection()?, self.connection()?])
+    }
+
+    fn connection(&self) -> io::Result<TcpStream> {
+        let deadline = Instant::now() + Duration::from_mins(1);
+        loop {
+            match self.agents.accept() {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                accepted => {
+                    let (agent, _) = accepted?;
+                    agent.set_nonblocking(false)?;
+                    return Ok(agent);
+                }
+            }
+        }
+    }
+}
+
+/// Each of `agents` ends well before it does so by itself.
+fn assert_ended(agents: [TcpStream; 2], how: &str) -> io::Result<()> {
+    for mut agent in agents {
+        agent.set_read_timeout(Some(Duration::from_secs(20)))?;
+        let end = agent.read(&mut [0]);
+        let still_runs = end
+            .as_ref()
+            .is_err_and(|error| matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut));
+        assert!(!still_runs, "{how} left a process of claude: {end:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ctrl_c_ends_the_install_and_the_probe_that_hangs() {
+    let claude = HungClaude::new().unwrap();
+    let installer = claude.installer().unwrap();
+    let mut command = ngterm_pty::Command::new(installer.get_program())
+        .args(installer.get_args())
+        .env_clear();
+    for (name, value) in installer.get_envs() {
+        command = command.env(name, value.unwrap());
+    }
+    let ngterm_pty::Spawned { master, mut child } =
+        ngterm_pty::spawn(&command, ngterm_pty::Size::cells(24, 80)).unwrap();
+    // a pseudo console holds its program back until the terminal answers where the cursor is
+    let answer_cursor = Box::new(|read: &[u8]| {
+        let asked = read.windows(4).any(|bytes| bytes == b"\x1b[6n");
+        asked.then(|| b"\x1b[1;1R".to_vec()).into_iter().collect()
+    });
+    let terminal = ngterm_pty::Actor::spawn(ngterm_pty::ActorConfig::new("hung-probe", master, answer_cursor)).unwrap();
+
+    let agents = claude.hung().unwrap();
+    terminal.write_input(b"\x03").unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the install outlived Ctrl+C");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    #[cfg(unix)]
+    assert!(status.signal().is_some(), "{status:?}");
+    #[cfg(windows)]
+    assert_eq!(status.exit_code(), 0xC000_013A, "{status:?}");
+    assert_ended(agents, "Ctrl+C").unwrap();
+    terminal.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_ends_the_install_and_the_probe_that_hangs() {
+    for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGKILL] {
+        let claude = HungClaude::new().unwrap();
+        let mut installer = claude.installer().unwrap().spawn().unwrap();
+        let agents = claude.hung().unwrap();
+        // SAFETY: plain `kill(2)` on the child, which is not yet reaped; no memory is passed.
+        assert_eq!(unsafe { libc::kill(installer.id().cast_signed(), signal) }, 0);
+        assert_eq!(installer.wait().unwrap().signal(), Some(signal));
+        assert_ended(agents, &format!("signal {signal}")).unwrap();
+    }
+}
+
+#[test]
+fn the_limit_of_a_probe_ends_each_process_of_it() {
+    let claude = HungClaude::new().unwrap();
+    let mut installer = claude.installer().unwrap().spawn().unwrap();
+    let agents = claude.hung().unwrap();
+    assert!(installer.wait().unwrap().success());
+    assert_ended(agents, "the limit").unwrap();
 }
 
 #[test]
