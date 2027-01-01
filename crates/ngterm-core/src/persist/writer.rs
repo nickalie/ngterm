@@ -7,7 +7,8 @@
 //! - A newer save of a file replaces the one that still waits, and ends its failure.
 //! - A file that is true only with the others on the disk ([`save_last`]) is saved when no other step waits, and a save
 //!   that fails drops it.
-//! - A mark that says what a file lacks goes when the save that ends the loss is on the disk ([`save_and_unmark`]).
+//! - A file that a save makes obsolete goes when that save is on the disk ([`save_and_delete`]): the mark that says what
+//!   a file lacks, the files of a window that the index no longer names.
 //! - [`read`], [`try_exists`] and [`remove`] see a waiting save as done.
 //! - [`wait`] is for a caller that must know that its file is on the disk.
 //! - [`settle`] and [`finish`] are the quit's: both wait a short time, and [`finish`] then renames what is left with no
@@ -63,23 +64,23 @@ pub(crate) fn save_last(path: &Path, bytes: Vec<u8>) -> io::Result<()> {
     save_as(path, bytes, Kind::Last)
 }
 
-/// [`save`], and deletes the file `mark` when `path` is on the disk; a save that fails leaves it.
-pub(crate) fn save_and_unmark(path: &Path, bytes: Vec<u8>, mark: &Path) -> io::Result<()> {
-    save_as(path, bytes, Kind::Unmarks(mark))
+/// [`save`], and deletes the files `obsolete` when `path` is on the disk; a save that fails leaves them.
+pub(crate) fn save_and_delete(path: &Path, bytes: Vec<u8>, obsolete: &[PathBuf]) -> io::Result<()> {
+    save_as(path, bytes, Kind::Deletes(obsolete))
 }
 
 #[derive(Clone, Copy)]
 enum Kind<'a> {
     Plain,
     Last,
-    Unmarks(&'a Path),
+    Deletes(&'a [PathBuf]),
 }
 
 impl Kind<'_> {
-    fn mark(&self) -> Option<&Path> {
+    fn obsolete(&self) -> &[PathBuf] {
         match self {
-            Self::Unmarks(mark) => Some(mark),
-            Self::Plain | Self::Last => None,
+            Self::Deletes(obsolete) => obsolete,
+            Self::Plain | Self::Last => &[],
         }
     }
 }
@@ -93,9 +94,7 @@ fn save_as(path: &Path, bytes: Vec<u8>, kind: Kind<'_>) -> io::Result<()> {
 
 fn save_now(path: &Path, bytes: &[u8], kind: Kind<'_>) -> io::Result<()> {
     write_atomic(path, bytes)?;
-    if let Some(mark) = kind.mark() {
-        delete(mark);
-    }
+    kind.obsolete().iter().for_each(|path| delete(path));
     Ok(())
 }
 
@@ -204,7 +203,7 @@ struct Save {
     bytes: Arc<[u8]>,
     temporary: PathBuf,
     /// Deleted when the file is in place.
-    mark: Option<PathBuf>,
+    obsolete: Vec<PathBuf>,
 }
 
 enum Step {
@@ -286,8 +285,8 @@ impl Queue {
         if let Some(save) = self.saves().find(|save| save.path == path) {
             return Some(Pending::Written(Arc::clone(&save.bytes)));
         }
-        let unmarked = self.saves().any(|save| save.mark.as_deref() == Some(path));
-        unmarked.then_some(Pending::Removed)
+        let obsolete = self.saves().any(|save| save.obsolete.iter().any(|file| file == path));
+        obsolete.then_some(Pending::Removed)
     }
 
     fn vouch(&mut self, path: &Path, mark: &Path, complete: impl Fn(&[u8]) -> bool) -> bool {
@@ -296,7 +295,7 @@ impl Queue {
         for save in waiting.filter_map(Step::save_mut).chain(&mut self.syncing) {
             if save.path == path {
                 all &= complete(&save.bytes);
-                save.mark = all.then(|| mark.to_owned());
+                save.obsolete = all.then(|| mark.to_owned()).into_iter().collect();
             }
         }
         all
@@ -320,7 +319,7 @@ impl Queue {
 
     fn land(&mut self, save: Save, synced: io::Result<()>) {
         match synced.and_then(|()| fs::rename(&save.temporary, &save.path)) {
-            Ok(()) => save.mark.as_deref().into_iter().for_each(delete),
+            Ok(()) => save.obsolete.iter().for_each(|path| delete(path)),
             Err(error) => {
                 let _ = fs::remove_file(&save.temporary);
                 self.fail(save.path, error);
@@ -446,7 +445,7 @@ impl StateWriter {
             path: path.to_owned(),
             bytes: bytes.into(),
             temporary,
-            mark: kind.mark().map(Path::to_owned),
+            obsolete: kind.obsolete().to_vec(),
         };
         let step = Step::Save(save, file);
         let last = matches!(kind, Kind::Last);

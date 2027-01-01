@@ -22,8 +22,10 @@
 //! file `<ID>.unsaved` in the state directory records that: after a crash only the disk can tell the next launch. It
 //! goes when the file lists them all. While it is there, the snapshot file reads as a tree with a loss
 //! ([`Snapshot::lost_tree`]), so no live session is taken for an orphan. It stays out of `windows/`, whose own
-//! permissions can be why the save failed. A launch lists a window with a loss that the index does not name as a closed
-//! one, so the user can delete it and the loss with it.
+//! permissions can be why the save failed.
+//!
+//! A launch lists each window that the index does not name as a closed one: the app can end between the two files of a
+//! new window. The files of a deleted window thus go with the save of the index that no longer names it, not before.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -93,7 +95,8 @@ pub struct LibraryPersistence {
     /// The windows whose loss the disk refused to mark: this run still knows, and tries again after the next save that
     /// lands.
     unmarked: HashSet<Uuid>,
-    /// The windows removed for good: a file whose best-effort delete failed is not a stray that still holds panes.
+    /// The windows removed for good, whose files each save of the index deletes: one that is still there is not a stray
+    /// that holds panes.
     removed: HashSet<Uuid>,
     /// The live debounced write of each window, by token.
     pending: HashMap<Uuid, u64>,
@@ -174,7 +177,7 @@ impl LibraryPersistence {
 
     /// Writes window `id`'s file; its mark goes when that is on the disk, for the file then holds what the mark says.
     fn save_snapshot(&self, id: Uuid, snapshot: &Snapshot) -> std::io::Result<()> {
-        super::json::save_json_and_unmark(&self.window_path(id), snapshot, &self.unsaved_path(id))
+        super::json::save_json_and_delete(&self.window_path(id), snapshot, &[self.unsaved_path(id)])
     }
 
     /// Makes window `id`'s mark say whether its file lacks a pane of `snapshot`, now or after a save that waits: a
@@ -304,21 +307,17 @@ impl LibraryPersistence {
         library
     }
 
-    /// Lists each unindexed window that makes the claim walk incomplete as a closed one: only a listed window can be
-    /// deleted, and it stops every reap until then.
+    /// Lists each unindexed window as a closed one: only a listed window can be opened or deleted, and its panes keep
+    /// their live sessions until then.
     fn list_lost_windows(&self, library: &mut WindowLibrary) {
         let indexed = library.windows().iter().map(|info| info.id).collect();
         let strays = self.stray_window_ids(&indexed).unwrap_or_else(|error| {
-            tracing::warn!(%error, "listing the windows with a loss failed");
+            tracing::warn!(%error, "listing the windows that the index lacks failed");
             Vec::new()
         });
         for id in strays {
-            let hides_panes = match self.read_window_checked(id) {
-                Ok(saved) => saved.lost_tree.is_some() || saved.claimed_panes().any(|pane| pane.is_none()),
-                // a file under another spelling of the id would come back after each deletion
-                Err(_) => self.is_marked_unsaved(id) || self.window_path(id).exists(),
-            };
-            if hides_panes {
+            // a file under another spelling of the id would come back after each deletion
+            if self.is_marked_unsaved(id) || self.window_path(id).exists() {
                 let name = library.default_window_name();
                 library.insert_window(WindowInfo { id, name });
             }
@@ -683,7 +682,8 @@ impl LibraryPersistence {
         writer::wait(&self.window_path(id)) && writer::wait(&self.remote_view_path(id))
     }
 
-    /// Writes `windows.json`: the window list with open flags, and the frontmost window. Whether it landed.
+    /// Writes `windows.json`: the window list with open flags, and the frontmost window. The files of the removed windows
+    /// go once it is on the disk. Whether it landed.
     pub fn save_index(&mut self, library: &WindowLibrary) -> bool {
         let entries = library
             .windows()
@@ -700,7 +700,18 @@ impl LibraryPersistence {
             })
             .collect();
         let index = WindowsIndex::new(library.frontmost_window_id, entries);
-        match super::json::save_json(&self.index_path(), &index) {
+        let obsolete: Vec<PathBuf> = self
+            .removed
+            .iter()
+            .flat_map(|id| {
+                [
+                    self.window_path(*id),
+                    self.remote_view_path(*id),
+                    self.unsaved_path(*id),
+                ]
+            })
+            .collect();
+        match super::json::save_json_and_delete(&self.index_path(), &index, &obsolete) {
             Ok(()) => {
                 self.index_unsaved = false;
                 self.retry_marks();
@@ -744,8 +755,8 @@ impl LibraryPersistence {
         }
     }
 
-    /// Removes a window for good: its pending write is dropped and its file deleted. Keeps the last window. Commit
-    /// afterwards.
+    /// Removes a window for good: its pending write is dropped, and the next save of the index deletes its files. Keeps
+    /// the last window. Commit afterwards.
     pub fn remove_window(&mut self, library: &mut WindowLibrary, id: Uuid) {
         if !library.can_remove_window() || !library.windows().iter().any(|info| info.id == id) {
             return;
@@ -772,11 +783,7 @@ impl LibraryPersistence {
         }
         library.remove_window(id);
         self.removed.insert(id);
-        // best effort: a window that never wrote its file has nothing to remove
-        let _ = writer::remove(&self.window_path(id));
-        let _ = writer::remove(&self.remote_view_path(id));
         self.unmarked.remove(&id);
-        let _ = writer::remove(&self.unsaved_path(id));
     }
 
     /// Clears every session's font size in every window: open ones live, closed ones by rewriting their file when

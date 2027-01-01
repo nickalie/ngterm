@@ -1545,6 +1545,7 @@ fn a_remote_windows_view_state_is_saved_only_once_its_catalog_arrived_and_goes_w
     assert_eq!(saved.selected_session_id, Some(row));
     assert_eq!(saved.sessions.get(&row).and_then(|view| view.font_size), Some(15.0));
     persistence.remove_window(&mut library, window);
+    persistence.commit(&mut library);
     assert!(!view.exists());
     Ok(())
 }
