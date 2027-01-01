@@ -20,13 +20,37 @@ const WAKE_LIMIT: Duration = Duration::from_secs(20);
 
 /// A painted pane over `file`, and the wakes it sends.
 fn painted(file: &Path) -> (Pane, Receiver<()>) {
+    painted_with(file, |_| {})
+}
+
+fn painted_with(file: &Path, configure: impl FnOnce(&mut PaneConfig)) -> (Pane, Receiver<()>) {
     let (woke, wakes) = mpsc::channel();
     let woke = std::sync::Mutex::new(woke);
     let mut config = PaneConfig::new(SIZE);
     config.wake = Some(Arc::new(move || {
         let _ = woke.lock().unwrap().send(());
     }));
+    configure(&mut config);
     (Pane::paint(file.to_path_buf(), &config).unwrap(), wakes)
+}
+
+#[test]
+fn a_panel_counts_by_cluster_whatever_the_setting_of_the_other_terminals() {
+    const FAMILY: &str = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("body.txt");
+    write_body(&file, &format!("20 4 0 0 0.05 - 0\n{FAMILY}{FAMILY}\n"));
+    let (pane, wakes) = painted_with(&file, |config| config.grapheme_clusters = false);
+
+    until_screen(
+        &pane,
+        &wakes,
+        &["", &format!("        {FAMILY}{FAMILY}"), "", ""],
+        &mut Vec::new(),
+    );
+
+    let row = &pane.frame().frame.rows[1];
+    assert_eq!([8, 10].map(|column| row.text(column)), [FAMILY, FAMILY]);
 }
 
 /// Writes `body` as the core does: a staging file renamed over the body.
