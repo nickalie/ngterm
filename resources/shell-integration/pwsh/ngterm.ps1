@@ -6,9 +6,9 @@
 # (crates/ngterm-core/src/live/shell_integration.rs), so it wraps the profile's prompt instead of replacing it:
 #
 # - OSC 133 marks: A where the prompt starts (ahead of what the profile's prompt writes to the host), B where its
-#   input starts, C when a command line is accepted (through PSReadLine, when it is loaded) with the signature of this
-#   shell and a time, D with the last command's
-#   status before the next prompt; a prompt a Ctrl+C stopped (PowerShell takes one late, on a thread of its own, and
+#   input starts, C when a command line is accepted (through PSReadLine, when it is loaded), with the signature of this
+#   shell and a time, and signed as a prompt ahead of D and A, D with the last command's status before the next prompt;
+#   a prompt a Ctrl+C stopped (PowerShell takes one late, on a thread of its own, and
 #   shows its bare PS> in place of the prompt it stopped) is drawn again with its marks before PSReadLine reads, with
 #   the text the wrapped prompt last returned to the shell (PowerShell's own before that, or for text that is only
 #   white space), so a prompt whose text shows the status shows the last prompt's form, and the D mark the status of
@@ -79,15 +79,15 @@ $global:__NgtermIntegration = & {
         HostLock = $hostLock
         # when the last line ended, as a FILETIME, 0 before the first one
         Ended    = [long]0
-        # the C mark of a line of this shell. Its signature tells ngterm that no shell in a program sent it. Its time, a
-        # FILETIME, is the latest one that is before the start of each program of the line (own_start in
-        # crates/ngterm-core/src/live/shell_integration.rs): Windows can tell the start of a process 16 ms too early,
-        # but a line that was in the input already starts less than that after the programs of the line before
+        # the C mark of a line of this shell. Its signature tells ngterm that no shell in a program sent it (own_report
+        # in crates/ngterm-core/src/live/shell_integration.rs). Its time, a FILETIME, is the latest one that is before
+        # the start of each program of the line: Windows can tell the start of a process 16 ms too early, but a line
+        # that was in the input already starts less than that after the programs of the line before
         Start = {
             $state = $global:__NgtermIntegration
             $state.Running = $true
             $since = [System.Math]::Max($state.Ended, [System.DateTime]::UtcNow.ToFileTimeUtc() - 160000)
-            "$([char]27)]133;C;cmdline_url=ngterm:$since$([char]7)"
+            "$([char]27)]133;C;cmdline_url=ngterm:line=$since$([char]7)"
         }
         # waits for the thread a Ctrl+C runs on to end: once it stopped a prompt it flushes Windows' console input,
         # so keys typed at a redraw before that are lost; PowerShell itself waits so only after a command
@@ -123,7 +123,9 @@ $global:__NgtermIntegration = & {
             $state = $global:__NgtermIntegration
             $esc = [char]27
             $bel = [char]7
-            $marks = ''
+            # signed too, on a mark that takes a text: none of the shell's programs has the foreground now. Without a line
+            # reader, no start of a line would follow
+            $marks = if ($state.ReadLine) { "$esc]133;C;cmdline_url=ngterm:prompt$bel" } else { '' }
             if ($state.Running) {
                 $state.Ended = [System.DateTime]::UtcNow.ToFileTimeUtc()
                 # a status the stopped prompt did not read yet is left out, not taken for a success

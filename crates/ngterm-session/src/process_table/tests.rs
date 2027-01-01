@@ -1,7 +1,7 @@
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-use ngterm_host::{CommandEnd, ProcessTable as _};
+use ngterm_host::{OwnReport, ProcessTable as _};
 
 use super::*;
 
@@ -76,33 +76,23 @@ fn procargs_decode_lossily_and_keep_spaces_and_quotes() {
     );
 }
 
-/// The moments of a pane's life, in seconds after its shell started.
+/// The start of a pane's shell, on the system clock.
 #[derive(Clone, Copy)]
-struct Clock(Instant, SystemTime);
+struct Clock(SystemTime);
 
 impl Clock {
     fn now() -> Self {
-        Self(Instant::now(), SystemTime::now())
+        Self(SystemTime::now())
     }
 
     fn at(self, second: u64) -> SystemTime {
-        self.1 + Duration::from_secs(second)
+        self.0 + Duration::from_secs(second)
     }
 
-    /// The line that these marks leave: `A` a prompt, `O` the start of a line that the shell of the pane signed, `C` one
-    /// with no signature, `D` the end of a line with a code.
-    fn line(self, marks: &[(char, u64)]) -> CommandLine {
-        let mut line = CommandLine::default();
-        for (mark, second) in marks {
-            let at = self.0 + Duration::from_secs(*second);
-            match mark {
-                'O' => line.start_own((at, self.at(*second)), self.at(*second)),
-                'C' => line.start(at, false),
-                'D' => line.finish(CommandEnd { at, code: Some(0) }),
-                _ => line.finish(CommandEnd { at, code: None }),
-            }
-        }
-        line
+    /// What the shell signed when a line started at `second`.
+    fn line(self, second: u64) -> CommandLine {
+        let since = self.at(second);
+        signed(OwnReport::Line { since })
     }
 
     /// Process `pid`, which `parent` started at `pid` seconds, on the console and in the process group of the pane.
@@ -115,6 +105,13 @@ impl Clock {
             console: Some(CONSOLE),
             group: Some(GROUP),
         }
+    }
+}
+
+fn signed(report: OwnReport) -> CommandLine {
+    CommandLine {
+        own_report: Some(report),
+        ..CommandLine::default()
     }
 }
 
@@ -210,67 +207,18 @@ fn a_program_in_a_process_group_of_its_own_is_in_the_background() {
     }
 }
 
-/// `Start-Process -NoNewWindow server`, then other lines, in a PowerShell that reports them.
+/// `Start-Process -NoNewWindow server` or a prompt helper, then other lines, in a PowerShell that signs its reports.
 #[test]
-fn the_marks_of_the_shell_tell_a_program_in_the_background() {
+fn the_signed_reports_tell_a_program_in_the_background() {
     let clock = Clock::now();
     let shell = clock.process(SHELL, 1, PWSH);
     let server = clock.process(20, SHELL, &["server"]);
     let worker = clock.process(41, 20, &["worker"]);
     let vim = clock.process(40, SHELL, &["vim"]);
-    let first = [('A', 12), ('O', 19)];
-    let prompt = [&first[..], &[('D', 22), ('A', 22)]].concat();
-    let second = [&prompt[..], &[('O', 39)]].concat();
-    let pane = [shell.clone(), server, worker];
-    assert_eq!(foreground(&pane, &clock.line(&prompt)), SHELL);
-    assert_eq!(foreground(&pane, &clock.line(&second)), SHELL, "a builtin runs");
-    let busy = [&pane[..], &[vim]].concat();
-    assert_eq!(foreground(&busy, &clock.line(&second)), 40);
-    let helper = clock.process(30, SHELL, &["git", "status"]);
-    let pane = [shell, helper];
-    assert_eq!(foreground(&pane, &clock.line(&prompt)), SHELL);
-    assert_eq!(foreground(&pane, &clock.line(&second)), SHELL, "a builtin runs");
-}
-
-/// The shell signed no line before the app started again, and then signs one.
-#[test]
-fn a_program_from_before_the_app_started_has_the_foreground_until_the_shell_starts_a_line() {
-    let clock = Clock::now();
-    let shell = clock.process(SHELL, 1, PWSH);
-    let old = clock.process(20, SHELL, &["ssh", "host"]);
-    let inner = [('C', 32), ('D', 33), ('A', 33)];
-    let pane = [shell.clone(), old.clone()];
-    assert_eq!(foreground(&pane, &clock.line(&inner)), 20);
-    let next = [&inner[..], &[('D', 34), ('A', 34), ('O', 39)]].concat();
-    assert_eq!(
-        foreground(&pane, &clock.line(&next)),
-        SHELL,
-        "a program in the background"
-    );
-    let vim = clock.process(40, SHELL, &["vim"]);
-    assert_eq!(foreground(&[shell, old, vim], &clock.line(&next)), 40);
-}
-
-#[test]
-fn a_program_with_a_shell_in_it_keeps_the_foreground_at_the_prompts_of_that_shell() {
-    let clock = Clock::now();
-    let ssh = clock.process(20, SHELL, &["ssh", "host"]);
-    let pane = [clock.process(SHELL, 1, PWSH), ssh.clone()];
-    let typed = [('A', 12), ('O', 19), ('A', 25)];
-    assert_eq!(foreground(&pane, &clock.line(&typed)), 20);
-    let remote = [&typed[..], &[('C', 30), ('D', 31), ('A', 31)]].concat();
-    assert_eq!(foreground(&pane, &clock.line(&remote)), 20);
-    // these shells sign nothing, so each mark can be of the shell on the other host
-    for shell in [CMD, PWSH, BASH] {
-        let pane = [clock.process(SHELL, 1, shell), ssh.clone()];
-        for marks in [
-            &[('A', 25)][..],
-            &[('A', 25), ('C', 30)],
-            &[('A', 25), ('C', 30), ('D', 31), ('A', 31)],
-        ] {
-            assert_eq!(foreground(&pane, &clock.line(marks)), 20, "{shell:?} {marks:?}");
-        }
-    }
+    let pane = [shell, server, worker];
+    assert_eq!(foreground(&pane, &signed(OwnReport::Prompt)), SHELL);
+    assert_eq!(foreground(&pane, &clock.line(39)), SHELL, "a builtin runs");
+    assert_eq!(foreground(&[&pane[..], &[vim]].concat(), &clock.line(39)), 40);
 }
 
 #[test]

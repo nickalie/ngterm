@@ -1982,6 +1982,7 @@ mod prefetch_tests;
 #[cfg(feature = "local")]
 mod tests {
     use super::*;
+    use ngterm_core::model::OwnReport;
     use ngterm_ghostty_vt::ReadScope;
 
     const SIZE: GridSize = GridSize {
@@ -2450,11 +2451,30 @@ mod tests {
         assert!(next.with_text && !first.with_text);
         assert_eq!(first.first_end, ended.first_end, "a copy from before the end");
         assert_ne!(first.first_end, next.first_end);
-        assert_eq!(next.own_line, None, "no shell signed a line");
-        let own = after(b"\x1b]133;D;0\x07\x1b]133;C;cmdline_url=ngterm:116444736015000000\x07");
+    }
+
+    #[test]
+    fn only_a_signed_mark_tells_what_the_shell_of_the_pane_does() {
+        let shared = shared(&PaneConfig::new(SIZE), mailbox()).unwrap();
+        let after = |marks: &[u8]| {
+            lock(&shared.vt).terminal.vt_write(marks);
+            lock(&shared.command_line).clone()
+        };
+        assert_eq!(after(b"\x1b]133;C;cmdline_url=ls\x07\x1b]133;D;0\x07").own_report, None);
+        let own = after(b"\x1b]133;C;cmdline_url=ngterm:line=116444736015000000\x07");
         let since = std::time::SystemTime::UNIX_EPOCH + Duration::from_millis(1500);
-        assert_eq!(own.own_line.map(|own| own.since), Some(since));
-        assert!(own.started > next.started && !own.with_text);
+        assert_eq!(own.own_report, Some(OwnReport::Line { since }));
+        assert!(own.end.is_none() && !own.with_text);
+        let inner = after(b"\x1b]133;A\x07\x1b]133;C\x07");
+        assert_eq!(inner.own_report, own.own_report, "a shell in a program");
+        let ended = after(b"\x1b]133;D;0\x07");
+        let at_prompt = after(b"\x1b]133;C;cmdline_url=ngterm:prompt\x07");
+        assert_eq!(at_prompt.own_report, Some(OwnReport::Prompt));
+        assert_eq!(
+            (at_prompt.started, at_prompt.end),
+            (ended.started, ended.end),
+            "no line starts"
+        );
     }
 
     #[test]
