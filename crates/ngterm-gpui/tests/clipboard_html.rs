@@ -1,7 +1,8 @@
-//! The `text/html` clipboard offer of our `gpui-pre-linux` patch (`with_clipboard_html`), on a real X11 server: a GPUI
-//! app on a private Xvfb copies with HTML (beside the text on the clipboard, alone on the primary selection, as
-//! Ghostty's `copy_to_clipboard:mixed` and `:html` offer them), and another X11 client reads the selections' targets
-//! and data the way a paste does. The writer is this test binary again, run in the sandbox ([`WRITER_ENV`]).
+//! The `text/html` clipboard offers of our `gpui-pre-linux` patch, on a real X11 server: a GPUI app on a private Xvfb
+//! copies with HTML, and another X11 client reads the selections' targets and data the way a paste does. The clipboard
+//! gets the HTML beside its text (`with_clipboard_html`, as `copy_to_clipboard:mixed`), the primary selection gets it
+//! alone (`write_clipboard_representations`, as `copy_to_clipboard:html`). The writer is this test binary again, run in
+//! the sandbox ([`WRITER_ENV`]).
 //!
 //! Wayland is not covered here: a Wayland client may own a selection only with the serial of an input event, which a
 //! headless compositor never delivers.
@@ -42,13 +43,11 @@ fn clipboard_writer() {
         gpui_linux::with_clipboard_html(mixed, || {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(PLAIN.to_owned()));
         });
-        let alone = gpui_linux::ClipboardHtml {
-            html: HTML_ONLY.to_owned(),
-            with_text: false,
+        let alone = gpui_linux::ClipboardRepresentation {
+            mime: "text/html".to_owned(),
+            data: HTML_ONLY.into(),
         };
-        gpui_linux::with_clipboard_html(alone, || {
-            cx.write_to_primary(gpui_kit::ClipboardItem::new_string(HTML_ONLY.to_owned()));
-        });
+        gpui_linux::write_clipboard_representations(gpui_linux::ClipboardTarget::Primary, vec![alone]).unwrap();
         println!("written");
     });
 }
@@ -163,7 +162,9 @@ fn html_copies_offer_text_html_on_x11() -> TestResult {
 
     let primary = reader.targets("PRIMARY")?;
     assert!(primary.iter().any(|t| t == "text/html"), "{primary:?}");
-    assert!(!primary.iter().any(|t| t == "UTF8_STRING"), "HTML alone: {primary:?}");
+    for text in ["UTF8_STRING", "STRING", "text/plain", "text/plain;charset=utf-8"] {
+        assert!(!primary.iter().any(|t| t == text), "HTML alone: {primary:?}");
+    }
     let (_, html) = reader.convert("PRIMARY", "text/html")?.ok_or("no text/html")?;
     assert_eq!(String::from_utf8(html)?, HTML_ONLY);
     sandbox.terminate(child)?;
