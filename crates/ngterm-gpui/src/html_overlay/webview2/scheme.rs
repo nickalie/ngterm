@@ -185,7 +185,7 @@ pub fn is_network(engine: &str) -> bool {
 /// The protocol names wry registers, by what a page loads through them.
 pub const GRANT_PROTOCOL: &str = GRANT_SCHEME;
 pub const REPLICA_PROTOCOL: &str = REPLICA_SCHEME;
-pub const TEXT_PROTOCOL: &str = "ngterm-text";
+pub const TEXT_PROTOCOL: &str = ngterm_core::html::text_address::SCHEME;
 
 /// Whether a text protocol request (`ngterm-text://<page id>/...`, as wry hands it to the handler) asks for the
 /// document.
