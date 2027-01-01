@@ -486,7 +486,7 @@ impl Render for Palette {
                 metrics: self.metrics,
                 colors,
             },
-            move |_, _, cx| {
+            move |_, cx| {
                 if let Some(palette) = palette.upgrade() {
                     palette.update(cx, |palette, cx| palette.key(PickKey::Cancel, cx));
                 }

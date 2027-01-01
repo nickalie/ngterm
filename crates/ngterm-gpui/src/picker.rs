@@ -25,8 +25,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, Size,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    IntoElement, MouseButton, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, Size, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use ngterm_core::chrome::ChromeColors;
 use ngterm_core::fuzzy::fuzzy_rank;
@@ -314,10 +314,11 @@ pub struct Frame<'a> {
     pub colors: ChromeColors,
 }
 
-/// The frame both list panels share: the scrim over the whole window (a press on it runs `dismiss`) under the panel
-/// at its placement, the header over a divider over the scrolling rows, which grow to the results cap.
+/// The frame both list panels share: the scrim over the whole window (a press of the pointer or of assistive technology
+/// on it runs `dismiss`) under the panel at its placement, the header over a divider over the scrolling rows, which grow
+/// to the results cap.
 #[must_use]
-pub fn frame(parts: Frame<'_>, dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> Stateful<Div> {
+pub fn frame(parts: Frame<'_>, dismiss: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
     let Frame {
         ids,
         placement,
@@ -329,6 +330,8 @@ pub fn frame(parts: Frame<'_>, dismiss: impl Fn(&MouseDownEvent, &mut Window, &m
         colors,
     } = parts;
     let separator = crate::chrome::separator(&colors);
+    let dismiss = Rc::new(dismiss);
+    let pressed = Rc::clone(&dismiss);
     div()
         .id(ids.scrim)
         // upstream's scrim is a dismiss button over the window
@@ -340,9 +343,15 @@ pub fn frame(parts: Frame<'_>, dismiss: impl Fn(&MouseDownEvent, &mut Window, &m
         .inset_0()
         .occlude()
         .bg(modal::dim())
-        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
-            dismiss(event, window, cx);
+            dismiss(window, cx);
+        })
+        // the pointer's click acted at its press
+        .on_click(move |event, window, cx| {
+            if event.is_keyboard() {
+                pressed(window, cx);
+            }
         })
         .child(
             modal::panel(colors)
@@ -593,7 +602,7 @@ impl Render for Picker {
                 metrics: self.metrics,
                 colors,
             },
-            move |_, _, cx| {
+            move |_, cx| {
                 if let Some(picker) = picker.upgrade() {
                     picker.update(cx, |picker, cx| picker.key(PickKey::Cancel, cx));
                 }
