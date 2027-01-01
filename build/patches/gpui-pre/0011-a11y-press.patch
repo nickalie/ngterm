@@ -275,7 +275,7 @@ diff -ruN a/src/window.rs b/src/window.rs
      pub(crate) fn focus_path(&self) -> SmallVec<[FocusId; 8]> {
          self.focus
              .map(|focus_id| self.dispatch_tree.focus_path(focus_id))
-@@ -7652,8 +7715,66 @@
+@@ -7646,8 +7709,66 @@
              .push((action, Box::new(listener)));
      }
  
@@ -342,7 +342,7 @@ diff -ruN a/src/window.rs b/src/window.rs
          // Take listeners out temporarily so the closures can borrow Window
          // mutably, then restore them afterward.
          if let Some(mut listeners) = self.a11y.action_listeners.remove(&request.target_node) {
-@@ -7675,26 +7796,6 @@
+@@ -7669,26 +7790,6 @@
  
          // Fall back to built-in action handling.
          match request.action {
