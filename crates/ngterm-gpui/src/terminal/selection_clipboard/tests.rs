@@ -394,33 +394,23 @@ fn an_html_copy_leaves_the_other_store_alone(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn html_alone_that_the_clipboard_refuses_never_becomes_text(cx: &mut TestAppContext) {
+fn an_html_copy_that_the_clipboard_refuses_copies_its_text_and_never_the_markup(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        put(ClipboardLocation::Standard, "before", cx);
-        super::fake::Fake::System.fail(Some(super::MimeFailure::Io("too large".into())));
-        super::write_html(ClipboardLocation::Standard, None, "<b>x</b>".into(), cx);
-        super::fake::Fake::System.fail(None);
-        assert_eq!(system(cx).as_deref(), Some("before"));
-        assert_eq!(
-            text_and_html(ClipboardLocation::Standard, cx),
-            [part("text/plain", b"before")]
-        );
-    });
-}
-
-/// GPUI's own write on Linux reports no refusal.
-#[cfg(not(target_os = "linux"))]
-#[gpui_kit::test]
-fn an_html_copy_that_the_clipboard_refuses_still_copies_its_text(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        put(ClipboardLocation::Standard, "before", cx);
-        super::fake::Fake::System.fail(Some(super::MimeFailure::Io("in use".into())));
-        super::write_html(ClipboardLocation::Standard, Some("plain".into()), "<b>x</b>".into(), cx);
-        super::fake::Fake::System.fail(None);
-        assert_eq!(system(cx).as_deref(), Some("plain"));
-        assert_eq!(
-            text_and_html(ClipboardLocation::Standard, cx),
-            [part("text/plain", b"plain")]
-        );
+        for (copied, expected) in [(Some("plain"), "plain"), (None, "before")] {
+            put(ClipboardLocation::Standard, "before", cx);
+            super::fake::Fake::System.fail(Some(super::MimeFailure::Io("too large".into())));
+            super::write_html(
+                ClipboardLocation::Standard,
+                copied.map(str::to_owned),
+                "<b>x</b>".into(),
+                cx,
+            );
+            super::fake::Fake::System.fail(None);
+            assert_eq!(system(cx).as_deref(), Some(expected));
+            assert_eq!(
+                text_and_html(ClipboardLocation::Standard, cx),
+                [part("text/plain", expected.as_bytes())]
+            );
+        }
     });
 }

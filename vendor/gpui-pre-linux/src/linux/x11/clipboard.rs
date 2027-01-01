@@ -1075,13 +1075,6 @@ impl Clipboard {
         let Some(html) = html else {
             return self.set_text(message, selection, wait);
         };
-        if html.with_text
-            && let Err(error) = self.inner.validate_size(html.html.len())
-        {
-            // the write refuses all of its parts for one that is too large
-            log::warn!("Offering the text without its HTML: {error}");
-            return self.set_text(message, selection, wait);
-        }
         let mut data = Vec::with_capacity(2);
         if html.with_text {
             data.push(ClipboardData {
@@ -1568,21 +1561,6 @@ mod tests {
             .set_representations(vec![next.clone()], selection, WaitConfig::None)
             .unwrap();
         assert_eq!(reader.read_mimes(selection, &wanted).unwrap(), [next]);
-
-        // HTML above the limit leaves its text alone on the selection.
-        let wanted = ["UTF8_STRING".to_owned(), "text/html".to_owned()];
-        for (len, offered) in [(limit, 2), (limit + 1, 1)] {
-            let html = crate::linux::ClipboardHtml {
-                html: "x".repeat(len),
-                with_text: true,
-            };
-            owner
-                .set_text_with_html("words".into(), Some(html), selection, WaitConfig::None)
-                .unwrap();
-            let read = reader.read_mimes(selection, &wanted).unwrap();
-            assert_eq!(read[0].data, b"words");
-            assert_eq!(read.len(), offered, "HTML of {len} bytes");
-        }
     }
 
     #[test]

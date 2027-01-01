@@ -116,7 +116,8 @@ def test_a_copy_as_html_gives_a_target_to_a_safe_link_alone(ctl, ui, program, cl
         copied.wait_text(text)
     html = copied.data("text/html").decode()
     if sys.platform.startswith("linux"):
-        assert copied.primary("UTF8_STRING").decode() == text
+        for target in ("UTF8_STRING", "text/plain;charset=utf-8", "text/plain"):
+            assert copied.primary(target).decode() == text, target
         assert copied.primary("text/html").decode() == html, "the drag made another copy than the chord"
     links = re.findall(r'<a href="([^"]*)">([^<]*)</a>', html)
     assert links == [("https://example.com/", "safe"), ("#", "unsafe")]
