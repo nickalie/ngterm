@@ -89,7 +89,8 @@ On Windows (`tools/run-windows.sh`) the launch differs where the OS does:
   `ENDSESSION_CLOSEAPP`) posted to the build's hidden `ngterm-system-window`, which must quit within the same 10
   seconds; the app's process tree is then ended by pid, and the Job object holding the app's processes is closed.
 
-SIGTERM must quit without a prompt within 10 seconds.
+SIGTERM must quit without a prompt within 10 seconds. Of that time, the Rust build gives a slow disk 1 second and a page
+worker that does not answer 1 second.
 Live sessions keep their sockets in a namespace directory named by the FNV-1a 64 hash (`%016x`, lowercase hex) over
 the UTF-8 bytes of the state dir's realpath, with a leading `/private` dropped on macOS when the shorter path exists:
 the Rust build's session server in `/tmp/ngterm-live-<hash>` (`live_socket_directory` in
