@@ -118,11 +118,23 @@ pub fn element(
         if let Some(take) = clicks.as_ref().map(|clicks| Rc::clone(&clicks.take)) {
             // the fresh terminal of a takeover takes the keyboard only from a pane that holds it
             let focus = terminal.clone();
-            root = root.occlude().on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            let take: Click = Rc::new(move |window, cx| {
                 window.focus(&focus, cx);
                 take(window, cx);
-                cx.stop_propagation();
             });
+            let pressed = Rc::clone(&take);
+            root = root
+                .occlude()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    take(window, cx);
+                    cx.stop_propagation();
+                })
+                // the pointer's click acted at its press
+                .on_click(move |event, window, cx| {
+                    if event.is_keyboard() {
+                        pressed(window, cx);
+                    }
+                });
         }
     }
     if let Some(notice) = &cover.notice {
@@ -483,6 +495,31 @@ mod tests {
         assert!(cx.update(|window, cx| view.read(cx).focus.is_focused(window)));
     }
 
+    /// A press of assistive technology does what the click does, also while the reconnecting card covers a part of the
+    /// cover. The release of the pointer adds nothing to its press.
+    #[gpui_kit::test]
+    fn a_press_of_assistive_technology_on_the_cover_takes_the_pane(cx: &mut gpui_kit::TestAppContext) {
+        for notice in [None, Some(reconnecting(None))] {
+            let cover = PaneCover {
+                notice,
+                ..covered(true)
+            };
+            let (view, cx) = cx.add_window_view(|_, cx| cover_view(cover, false, cx));
+            // the card covers the center of this low pane
+            cx.simulate_resize(gpui_kit::size(px(400.), px(90.)));
+            cx.run_until_parked();
+            cx.activate_a11y();
+            crate::chrome::button::tests::press_id(cx, "pane-lead-cover-scratch");
+            let counts = |cx: &mut gpui_kit::VisualTestContext| {
+                view.read_with(cx, |view, _| (view.taken.get(), view.retried.get(), view.under.get()))
+            };
+            assert_eq!(counts(cx), (1, 0, 0));
+            assert!(cx.update(|window, cx| view.read(cx).focus.is_focused(window)));
+            cx.simulate_click(point(px(5.), px(5.)), gpui_kit::Modifiers::default());
+            assert_eq!(counts(cx), (2, 0, 0), "one click of the pointer");
+        }
+    }
+
     /// Upstream's #1095 and #1100: a dashboard cell owns its clicks and keys, so its cover lets a click through and
     /// names no takeover, and its reconnecting card names no click either.
     #[gpui_kit::test]
@@ -499,6 +536,10 @@ mod tests {
         assert_eq!(
             node(&tree, "pane-lead-cover-scratch").label(),
             Some("In use from another machine")
+        );
+        assert!(
+            !node(&tree, "pane-lead-cover-scratch").supports_action(gpui_kit::accesskit::Action::Click),
+            "nothing to press"
         );
         let card = node(&tree, "remote-pane-notice-scratch");
         assert_eq!(card.label(), Some("Connection to mini lost, Reconnecting…"));
