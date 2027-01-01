@@ -176,7 +176,7 @@ pub fn set_window_scale(window: Uuid, scale: f64) {
     }
 }
 
-fn page(id: Uuid) -> Option<Rc<Page>> {
+pub(super) fn page(id: Uuid) -> Option<Rc<Page>> {
     with(|registry| registry.pages.get(&id).cloned())
 }
 

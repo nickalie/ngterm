@@ -5,8 +5,9 @@
 use ngterm_core::app_actions::FrontendAction;
 use ngterm_core::html::{HtmlLoadState, HtmlOverlay, HtmlPageFlags, HtmlSource};
 use ngterm_core::model::PageCompanionOptions;
+use ngterm_core::sidebar_actions::SidebarAction;
 use ngterm_proto::Request;
-use ngterm_proto::command::SessionCmd;
+use ngterm_proto::command::{PickCmd, SessionCmd};
 
 use super::overlay::overlay_harness;
 use super::*;
@@ -157,5 +158,121 @@ fn a_page_sessions_own_close_takes_the_session_close(cx: &mut TestAppContext) {
             .iter()
             .any(|(action, _)| *action == FrontendAction::ConfirmCloseSession { window, session: id }),
         "a new window.close() asks again"
+    );
+}
+
+/// Far more tasks than one close posts.
+const TASKS: usize = 500;
+
+/// Runs the posted tasks as the app's loop does, each with its own landing, until none waits; fails past [`TASKS`].
+/// The delayed ones are held, so a close stays undoable.
+fn run_until_idle(h: &mut Harness<'_>) {
+    h.posted.1.lock().unwrap().get_or_insert_default();
+    let mut waiting = std::collections::VecDeque::new();
+    let _ = h.state.take_unchanged();
+    for _ in 0..TASKS {
+        waiting.extend(std::mem::take(&mut *h.posted.0.lock().unwrap()));
+        let Some(task) = waiting.pop_front() else { return };
+        task(&mut h.state);
+        if h.state.take_unchanged() {
+            continue;
+        }
+        let (deck, state) = (h.deck.clone(), &mut h.state);
+        h.cx.update(|window, cx| deck.update(cx, |deck, cx| deck.reconcile(&mut state.core, false, window, cx)));
+    }
+    panic!("the loop is still busy after {TASKS} tasks");
+}
+
+fn window_close(h: &mut Harness<'_>, page: Uuid) {
+    let asked =
+        h.cx.update(|_, cx| crate::html_overlay::testing::request_close(page, cx));
+    assert!(asked, "the page has an engine page");
+}
+
+/// Posts a control request, as its connection does.
+fn ask(h: &Harness<'_>, cmd: Command, target: Option<String>) {
+    crate::state::post(h.state.poster(), move |state: &mut AppState| {
+        let _ = state.handle_request(&Request {
+            cmd,
+            target,
+            args: None,
+        });
+    });
+}
+
+/// Two rows that closed themselves wait out their undo without keeping the main loop busy.
+#[gpui_kit::test]
+fn page_sessions_that_closed_themselves_leave_the_loop_idle(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (mut h, session, _) = overlay_harness(cx);
+    page_host(&mut h);
+    let rows = [(); 2].map(|()| chromeless_page_session(&mut h, session));
+    for (row, page) in rows {
+        window_close(&mut h, page);
+        run_until_idle(&mut h);
+        assert!(h.store().session(row).is_none(), "the row closed with its page");
+        assert!(
+            h.store().pending_close_session(row).is_some(),
+            "its close can be undone"
+        );
+    }
+}
+
+/// A close that a pending picker holds back leaves the loop idle, and runs once the picker is gone.
+#[gpui_kit::test]
+fn a_page_sessions_close_waits_for_a_picker_with_the_loop_idle(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (mut h, session, _) = overlay_harness(cx);
+    page_host(&mut h);
+    let (row, page) = chromeless_page_session(&mut h, session);
+    let args = Args {
+        items: Some(vec![
+            serde_json::from_value(serde_json::json!({"id": "a", "label": "Alpha"})).unwrap(),
+        ]),
+        ..Args::default()
+    };
+    let opened = h.state.core.dispatch(&Request {
+        cmd: Command::Pick(PickCmd::Open),
+        target: None,
+        args: Some(args),
+    });
+    assert!(opened.ok, "{opened:?}");
+    let pick = opened.result.unwrap()["id"].as_str().unwrap().to_owned();
+
+    window_close(&mut h, page);
+    run_until_idle(&mut h);
+    assert!(h.store().session(row).is_some(), "the picker holds the close back");
+
+    ask(&h, Command::Pick(PickCmd::Cancel), Some(pick));
+    run_until_idle(&mut h);
+    assert!(
+        h.store().session(row).is_none(),
+        "the close ran once the picker was gone"
+    );
+}
+
+/// A page that closes itself after its row was closed waits with the loop idle, and closes once an undo brings it back.
+#[gpui_kit::test]
+fn a_closed_page_session_that_closes_itself_leaves_the_loop_idle_until_its_undo(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (mut h, session, _) = overlay_harness(cx);
+    page_host(&mut h);
+    let (row, page) = chromeless_page_session(&mut h, session);
+    let window = h.window;
+    crate::state::post(h.state.poster(), move |state: &mut AppState| {
+        state.sidebar_action(window, SidebarAction::CloseSessions(vec![row]));
+    });
+    run_until_idle(&mut h);
+    assert!(h.store().session(row).is_none(), "the user closed the row");
+
+    window_close(&mut h, page);
+    run_until_idle(&mut h);
+
+    ask(&h, Command::Session(SessionCmd::Undo), None);
+    run_until_idle(&mut h);
+    assert!(h.store().session(row).is_none(), "the page's own close ran at the undo");
+    assert!(
+        h.store().pending_close_session(row).is_some(),
+        "and can be undone itself"
     );
 }

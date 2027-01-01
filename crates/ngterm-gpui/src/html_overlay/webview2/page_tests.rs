@@ -2443,6 +2443,24 @@ fn a_page_sessions_close_asks_again_only_at_a_new_window_close(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn a_held_page_sessions_repeated_close_leaves_the_windows_alone(cx: &mut TestAppContext) {
+    let source = url_overlay();
+    let mut driven = realized_in(&source, Model::page_row(&source));
+    driven.view.take();
+    driven.report(Report::CloseRequested, cx);
+    driven.model.drain();
+    assert!(driven.model.state.core.html_overlay_slot(driven.page.id()).is_none());
+    assert!(!driven.model.state.take_unchanged(), "the close is a change");
+    cx.update(|cx| driven.show(cx));
+    assert_eq!(driven.model.pending(), 1, "the held page asks again");
+    driven.model.drain();
+    assert!(
+        driven.model.state.take_unchanged(),
+        "a repeat that landed would show the page again, and never end"
+    );
+}
+
+#[gpui_kit::test]
 fn a_page_with_no_text_bridge_ignores_a_renderers_reports_and_a_refused_download(cx: &mut TestAppContext) {
     let driven = driven(&url_overlay());
     driven.report(Report::TextPage("{}".to_owned()), cx);
