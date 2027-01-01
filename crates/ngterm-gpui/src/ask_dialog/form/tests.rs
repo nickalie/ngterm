@@ -245,12 +245,7 @@ fn choice_dialog<'a>(
         form: Some(AskForm::Choices(list.clone())),
         cancel_id: None,
     };
-    let look = super::super::Look {
-        families: Vec::new(),
-        size: 13.0,
-        foreground: Rgb::WHITE,
-        background: Rgb::BLACK,
-    };
+    let look = super::super::Look::current(&crate::terminal::TerminalConfig::default());
     let opening = super::super::AskOpening {
         ask: &pending,
         draft: Some(draft),
