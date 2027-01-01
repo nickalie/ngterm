@@ -388,7 +388,7 @@ pub(crate) struct Chunk {
     )]
     pub(crate) characters: bool,
     /// A reply of the terminal.
-    reply: bool,
+    pub(crate) reply: bool,
 }
 
 /// Whether a queue of `queued` bytes takes `more`: an empty one takes any size.
