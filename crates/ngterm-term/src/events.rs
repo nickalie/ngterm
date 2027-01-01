@@ -129,7 +129,7 @@ fn replaced_by_directory_title(waiting: &VecDeque<PaneEvent>, title: &str) -> Ve
         .collect()
 }
 
-/// Whether a pane's directory can equal `title`: what an OSC 7 path can start with, or nothing (a reset's).
+/// Whether a pane's directory can equal `title`: what an OSC 7 path can start with, or nothing (an empty one clears it).
 fn can_be_directory(title: &str) -> bool {
     let title = sanitized(title);
     let bytes = title.as_bytes();
