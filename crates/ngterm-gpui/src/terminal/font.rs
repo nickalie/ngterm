@@ -17,9 +17,9 @@
 //! Ghostty embeds the variable `JetBrains Mono` faces and sets the bold weight as a variation. This build embeds the same
 //! release's static Regular, Bold, Italic and Bold Italic faces instead (the same design at the same weights). The bold
 //! text of an installed variable family has the weight 700 of its axis, on Linux through GPUI patch 0005 of
-//! gpui-pre-wgpu: Ghostty gets the bold instance of such a family from fontconfig. It embeds the one-cell `Mono`
-//! variant of the symbols font, where Ghostty scales the wide one into the cell with its Nerd Font constraints, which
-//! GPUI has not. A configured family is looked up among the installed ones, as Ghostty's discovery does, so the
+//! gpui-pre-wgpu: Ghostty gets the bold instance of such a family from fontconfig. This build embeds the one-cell
+//! `Mono` variant of the symbols font, where Ghostty scales the wide one into the cell with its Nerd Font constraints,
+//! which GPUI has not. A configured family is looked up among the installed ones, as Ghostty's discovery does, so the
 //! embedded `JetBrains Mono` is registered only where none is installed: a configured `font-family = JetBrains Mono`
 //! keeps the system's.
 
