@@ -457,3 +457,28 @@ fn a_closed_window_whose_save_failed_late_reads_as_a_loss_at_once() {
         assert!(library.store(window).unwrap().lost_tree.is_some());
     });
 }
+
+/// The mark of a deleted window vouches for nothing: nothing deletes it later.
+#[test]
+fn a_deleted_window_leaves_no_mark_when_another_save_fails() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut persistence = LibraryPersistence::new(dir.path());
+        let mut library = persistence.bootstrap("/home/user");
+        let window = library.active_window_id().unwrap();
+        library.new_window(Some("other"));
+        let mark = dir
+            .path()
+            .join(format!("{}.unsaved", crate::pane_env::uuid_string(window)));
+        fs::write(&mark, "").unwrap();
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+        let other = dir.path().join("other");
+        save(&other, b"o".to_vec()).unwrap();
+        disk.stuck();
+        persistence.remove_window(&mut library, window);
+        disk.done.send(broken()).unwrap();
+        assert!(!wait(&other) && wait(&mark));
+        assert!(!mark.exists());
+    });
+}

@@ -1362,36 +1362,55 @@ fn receipt_on_disk(dir: &Path, op_id: &str) -> bool {
     dir.join(OPERATIONS_FILE_NAME).exists() && on_disk(dir).receipt(op_id).is_some()
 }
 
-fn a_window_that_fails_late_holds_the_receipt(second: bool) {
-    let dir = tempfile::tempdir().unwrap();
-    let (mut core, _) = persistent_served(dir.path());
-    let other = core.library_mut().new_window(Some("other"));
-    let _ = core.commit();
-    let mut windows = core.library().open_ids();
-    assert!(windows.len() == 2 && windows.contains(&other));
-    if second {
-        windows.reverse();
-    }
-    let failing = core.persistence.as_ref().unwrap().window_path(windows[0]);
-    let temporary = temporary_of(&failing);
-    let broken = start_writer(dir.path(), move |name| name.starts_with(&temporary));
-    assert!(!new_workspace(&mut core, "ws").ok);
-    assert!(!receipt_on_disk(dir.path(), "ws"));
-    broken.store(false, Ordering::SeqCst);
-    let answer = lookup_core(&mut core, "ws");
-    assert!(answer.ok, "{answer:?}");
-    assert!(receipt_on_disk(dir.path(), "ws"));
+/// A receipt vouches for every open window, not only for the one that its command changed.
+#[test]
+fn a_receipt_waits_for_another_window_that_fails_late() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = persistent_served(dir.path());
+        core.library_mut().new_window(Some("other"));
+        let _ = core.commit();
+        let persistence = core.persistence.as_ref().unwrap();
+        let mut paths = core
+            .library()
+            .open_ids()
+            .into_iter()
+            .map(|id| persistence.window_path(id));
+        let temporary = temporary_of(&paths.find(|path| *path != file).unwrap());
+        let broken = start_writer(dir.path(), move |name| name.starts_with(&temporary));
+        assert!(!new_workspace(&mut core, "ws").ok);
+        assert!(!receipt_on_disk(dir.path(), "ws"));
+        broken.store(false, Ordering::SeqCst);
+        let answer = lookup_core(&mut core, "ws");
+        assert!(answer.ok, "{answer:?}");
+        assert!(receipt_on_disk(dir.path(), "ws"));
+    });
 }
 
-/// A receipt vouches for every open window, whichever of them the disk refuses late.
+/// The command of a dropped operation can be in the windows that are written next, so its id comes first.
 #[test]
-fn a_receipt_waits_for_the_first_window_that_fails_late() {
-    run_alone(|| a_window_that_fails_late_holds_the_receipt(false));
-}
-
-#[test]
-fn a_receipt_waits_for_the_second_window_that_fails_late() {
-    run_alone(|| a_window_that_fails_late_holds_the_receipt(true));
+fn a_dropped_operation_reaches_the_disk_before_the_next_window() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = persistent_served(dir.path());
+        let window = core.library().active_window_id().unwrap();
+        let session = core.library().store(window).unwrap().sessions().next().unwrap().id();
+        split_and_commit(&mut core, session);
+        let temporary = temporary_of(&file);
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Mutex::new(held);
+        start_writer(dir.path(), move |name| {
+            let _ = held.lock().unwrap().recv();
+            name.starts_with(&temporary)
+        });
+        crate::persist::writer::save(&dir.path().join("first"), b"1".to_vec()).unwrap();
+        let epoch = core.remote.respawns.epoch().to_owned();
+        drop(core.begin(&swap_request(session, "dropped", epoch)));
+        assert!(core.save_window(window));
+        drop(release);
+        assert!(!crate::persist::writer::wait(&file));
+        assert!(receipt_on_disk(dir.path(), "dropped"));
+    });
 }
 
 #[test]
@@ -1434,13 +1453,16 @@ fn a_commit_writes_the_receipt_behind_the_windows(alone: bool) {
     let (release, held) = std::sync::mpsc::channel::<()>();
     let held = std::sync::Mutex::new(held);
     start_writer(dir.path(), move |name| {
-        let _ = held.lock().unwrap().recv();
+        // a commit that waits gets an answer, so the test fails and does not hang
+        let _ = held.lock().unwrap().recv_timeout(std::time::Duration::from_secs(5));
         name.starts_with(&temporary)
     });
     if alone {
         assert!(core.save_windows());
     }
+    let started = std::time::Instant::now();
     let _ = core.commit();
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
     drop(release);
     assert!(!crate::persist::writer::wait(&dir.path().join(OPERATIONS_FILE_NAME)));
     assert!(!receipt_on_disk(dir.path(), "ws"));
