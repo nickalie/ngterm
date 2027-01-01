@@ -1163,7 +1163,8 @@ mod tests {
         );
     }
 
-    /// A shell with a line reader signs each start and each prompt, until another reader replaces that of the integration.
+    /// A shell with a line reader signs each start and each prompt, also after a function of the user's wraps the reader of
+    /// the integration, until another reader replaces it.
     /// A start is later than each program of the line before, and 16 ms before each program of its own line, also if the
     /// line was in the input already. Without a line reader, it signs nothing.
     #[test]
@@ -1180,6 +1181,8 @@ mod tests {
         // a line tells the time when its program starts
         let program = "[System.Console]::Write(\"`e]ngterm:line=$([System.DateTime]::UtcNow.ToFileTimeUtc())`a\")";
         let replay = render_command_line(program, &pwsh_shell(&rearm, "pwsh"));
+        let wrap = "$global:wrapped = $function:PSConsoleHostReadLine ; \
+                    function global:PSConsoleHostReadLine { & $global:wrapped }";
         for (reader, read) in [
             ("", ""),
             (
@@ -1191,7 +1194,8 @@ mod tests {
             let script = format!(
                 "Microsoft.PowerShell.Management\\Remove-Item -Path Function:\\PSConsoleHostReadLine -ErrorAction \
                  Ignore ; {reader} ; {replay} ; \
-                 foreach ($line in 1..9) {{ [System.Console]::Write((prompt)) ; {read} ; {program} }} ; \
+                 foreach ($line in 1..9) {{ [System.Console]::Write((prompt)) ; \
+                 if ($line -eq 5) {{ {wrap} }} ; {read} ; {program} }} ; \
                  {reader} ; [System.Console]::Write((prompt))"
             );
             let output = run_pwsh(&pwsh, &script, &dir.path().join("unused"));
