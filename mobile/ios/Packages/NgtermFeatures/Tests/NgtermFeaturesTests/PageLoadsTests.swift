@@ -251,6 +251,8 @@ internal struct PageLoadsTests {
         }
         refuse(Self.first)
         await runRefused { browser.perform(.run(call: 1, script: "history.go(-4)")) }
+        await runRefused { #expect(browser.retry()) }
+        #expect(reads(of: Self.first) == 3)
         serve(Self.first)
         await run(until: .finished) { #expect(browser.retry()) }
         await Wait.until { title() == Self.first }
