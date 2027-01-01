@@ -598,6 +598,42 @@ fn a_file_that_lists_each_pane_has_no_mark_when_later_saves_fail() {
         assert!(!wait(&file));
         persistence.mark_late_failures(&library, &take_failures());
         assert!(!lost_after_a_crash(dir.path(), window), "the new pane is gone");
+
+        save_with_pane(&mut persistence, &mut library, window, new);
+        disk.stuck();
+        save_with_pane(&mut persistence, &mut library, window, old);
+        save_with_pane(&mut persistence, &mut library, window, new);
+        disk.done.send(Ok(())).unwrap();
+        disk.take(broken());
+        assert!(!wait(&file));
+        persistence.mark_late_failures(&library, &take_failures());
+        assert!(!lost_after_a_crash(dir.path(), window), "the save in sync listed it");
+    });
+}
+
+/// The disk refuses the mark of a new pane, takes its save, and then loses that save.
+#[test]
+fn a_closed_window_gets_the_mark_that_the_disk_refused_when_its_save_fails() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut persistence = LibraryPersistence::new(dir.path());
+        let mut library = persistence.bootstrap("/home/user");
+        let window = library.active_window_id().unwrap();
+        library.new_window(Some("other"));
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+        let mark = dir
+            .path()
+            .join(format!("{}.unsaved", crate::pane_env::uuid_string(window)));
+        fs::create_dir(&mark).unwrap();
+        let store = library.store_mut(window).unwrap();
+        store.sessions_mut().next().unwrap().pane_identity = uuid::Uuid::new_v4();
+        persistence.close_window(&mut library, window);
+        fs::remove_dir(&mark).unwrap();
+        disk.take(broken());
+        assert!(!wait(&persistence.window_path(window)));
+        persistence.mark_late_failures(&library, &take_failures());
+        assert!(lost_after_a_crash(dir.path(), window));
     });
 }
 
