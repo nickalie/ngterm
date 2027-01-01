@@ -70,17 +70,28 @@ pub struct CommandLine {
     /// The earliest start of a program of this line: `started`, or that of the first of the lines directly before that
     /// Ctrl-Z can have ended, because this line can be the `fg` of their program.
     pub program_since: Option<Instant>,
-    /// The last prompt with no exit code that ended a line before. A shell in a program can draw it, so a program that
-    /// started before it can have sent this line.
-    pub inner_prompt: Option<Instant>,
-    /// The end of the line before. A program that started before it is of an earlier line.
-    pub after: Option<Instant>,
-    /// `after` of the line that `inner_prompt` first ended: the program that drew that prompt started after it.
-    pub outer_after: Option<Instant>,
+    /// When the reports began to be read. A program that is older ran before, so no start of its line was seen. `None` if
+    /// each report was read.
+    pub read_since: Option<Instant>,
+    /// The lines before that a prompt with no exit code ended, oldest first.
+    pub outer_lines: Vec<OuterLines>,
+    /// The line directly before is the last of `outer_lines`.
+    pub follows_outer: bool,
     /// The start came with the text of the line, as from fish 4.0.1 and later, which report the code 0 for Ctrl-Z.
     pub with_text: bool,
     pub first_end: FirstEnd,
 }
+
+/// Lines in a row that a prompt with no exit code ended. A shell in a program can draw that prompt, so a program that
+/// started in them can still run, and can have sent each later line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OuterLines {
+    pub since: Instant,
+    pub last_prompt: Instant,
+}
+
+/// The output of a program can hold any number of marks.
+const MAX_OUTER_LINES: usize = 64;
 
 /// [`CommandLine::end`] as each copy of the line gets it, also one from before that end, and after later lines.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -99,6 +110,10 @@ const STOP_CODES: RangeInclusive<i32> = 145..=150;
 /// 16 ms, and a mark gets its time when the app reads it.
 const START_ERROR: Duration = Duration::from_millis(50);
 
+/// More than the report of a start can come late: a program that started this much before it can still be of that line.
+/// The shell sends it first, but the app can read it after the program runs.
+const REPORT_DELAY: Duration = Duration::from_millis(500);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommandEnd {
     pub at: Instant,
@@ -114,25 +129,36 @@ impl CommandLine {
             return;
         }
         let stopped = self.end.filter(|end| self.can_be_stop(*end)).and(self.program_since);
-        let prompt = self.end.filter(|end| self.started.is_some() && end.code.is_none());
-        let after = match stopped {
-            Some(_) => self.after,
-            None => self.end.map(|end| end.at),
-        };
-        let outer_after = match (self.inner_prompt, prompt) {
-            (Some(_), _) => self.outer_after,
-            (None, Some(_)) => self.after,
-            (None, None) => None,
-        };
+        let follows_outer = self.keep_outer_line();
         *self = Self {
             started: Some(at),
             program_since: Some(stopped.unwrap_or(at)),
-            inner_prompt: prompt.map(|end| end.at).or(self.inner_prompt),
-            after,
-            outer_after,
+            read_since: self.read_since,
+            outer_lines: std::mem::take(&mut self.outer_lines),
+            follows_outer,
             with_text,
             ..Self::default()
         };
+    }
+
+    /// Adds this line to `outer_lines` if a prompt with no exit code ended it.
+    fn keep_outer_line(&mut self) -> bool {
+        let prompt = self.end.filter(|end| end.code.is_none());
+        let (Some(since), Some(prompt)) = (self.program_since, prompt) else {
+            return false;
+        };
+        if let Some(lines) = self.outer_lines.last_mut().filter(|_| self.follows_outer) {
+            lines.last_prompt = prompt.at;
+            return true;
+        }
+        if self.outer_lines.len() == MAX_OUTER_LINES {
+            self.outer_lines.remove(0);
+        }
+        self.outer_lines.push(OuterLines {
+            since,
+            last_prompt: prompt.at,
+        });
+        true
     }
 
     /// The shell reports an end or draws a prompt. Only the first report has the exit code of the command line.
@@ -157,7 +183,7 @@ impl CommandLine {
     }
 
     /// The end of the program that started at `program` and ran when this copy was made, if the marks prove one. The end of
-    /// this line is that of its own program only. One that started before the line, or not after `inner_prompt`, has a shell
+    /// this line is that of its own program only. One that started before the line, or in `outer_lines`, has a shell
     /// in it that sent this line, or this line is the `fg` of an older job. One that started at the end or after it is of a
     /// later line. A program can still run after an end with no code, which is the prompt of a shell in it, and after Ctrl-Z
     /// if a later line `followed`, which can be `fg`.
@@ -166,30 +192,36 @@ impl CommandLine {
         let end = *self.first_end.0.get()?;
         let latest = program + START_ERROR;
         let own = self.program_since? <= latest && latest <= end.at;
-        let outer = self.inner_prompt.is_some_and(|prompt| program <= prompt);
+        let outer = self
+            .outer_lines
+            .last()
+            .is_some_and(|lines| program <= lines.last_prompt);
         (own && !outer && end.code.is_some() && !(followed && self.can_be_stop(end))).then_some(end)
     }
 
-    /// Whether a program that started at `program` can have the foreground now. With no report, each one can. At a
-    /// prompt of the shell, none can. While a line runs, a program from before that line cannot: it runs in the
-    /// background. A prompt with no exit code can be that of a shell in the program, which then keeps the foreground.
+    /// Whether a program that started at `program` can have the foreground now. Only a program of the line that runs can,
+    /// and one of `outer_lines`, which has a shell in it. The reports tell nothing before the first start, because a shell
+    /// can report its prompts only, and nothing about a program that started before they were read.
     #[must_use]
     pub fn can_hold_foreground(&self, program: Instant) -> bool {
-        let own = self.after.is_none_or(|after| after <= program)
+        let Some(since) = self.program_since.filter(|_| self.saw_start(program)) else {
+            return true;
+        };
+        let latest = program + REPORT_DELAY;
+        let own = since <= latest
             && self
                 .first_end
                 .0
                 .get()
-                .is_none_or(|end| self.started.is_some() && end.code.is_none() && program <= end.at);
-        let outer = self.inner_prompt.is_some_and(|prompt| program <= prompt)
-            && self.outer_after.is_none_or(|after| after <= program);
-        own || outer
+                .is_none_or(|end| end.code.is_none() && program <= end.at);
+        let outer = |lines: &OuterLines| lines.since <= latest && program <= lines.last_prompt;
+        own || self.outer_lines.iter().any(outer)
     }
 
-    /// Whether the shell reported the start of a line and no end of it.
+    /// Whether the reports were read when a program started at `program`.
     #[must_use]
-    pub fn is_running(&self) -> bool {
-        self.started.is_some() && !self.has_ended()
+    pub fn saw_start(&self, program: Instant) -> bool {
+        self.read_since.is_none_or(|since| since <= program)
     }
 
     fn can_be_stop(&self, end: CommandEnd) -> bool {

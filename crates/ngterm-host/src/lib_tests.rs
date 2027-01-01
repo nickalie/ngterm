@@ -171,8 +171,8 @@ fn a_copy_of_a_command_line_gets_the_end_of_its_own_program() {
     }
 }
 
-/// The marks of [`a_copy_of_a_command_line_gets_the_end_of_its_own_program`], with the programs `P` (the one asked
-/// about) among them, 100 ms apart.
+/// The marks of [`a_copy_of_a_command_line_gets_the_end_of_its_own_program`] and the start `P` of the program asked about,
+/// each one second after the one before, or 10 ms with `~`. At `R`, the app begins to read the marks.
 #[test]
 fn a_program_can_hold_the_foreground_only_while_its_own_line_runs() {
     let start = Instant::now();
@@ -182,8 +182,6 @@ fn a_program_can_hold_the_foreground_only_while_its_own_line_runs() {
         ("C P", true),
         ("A C P D0", false),
         ("A C P D0 A C", false),
-        ("A P", false),
-        ("P A", false),
         ("A C D0 P", false),
         ("A C P A", true),
         ("A C P A C D0 A", true),
@@ -193,13 +191,37 @@ fn a_program_can_hold_the_foreground_only_while_its_own_line_runs() {
         ("A C P D148 A C", true),
         ("A C P D0 A C A", false),
         ("A C A P", false),
+        // a helper of the prompt
+        ("A P C", false),
+        ("A C D0 P C", false),
+        // a background program between two lines with a shell in their program
+        ("A C A C D0 A C P D0 A C A C D0 A", false),
+        ("A C A C D0 A C P D0 A C", false),
+        // a second shell in the shell of the program
+        ("A C P A C D0 A C A", true),
+        ("A C P A C D0 A C A C D0 A C", true),
+        // the start of a line in the queue is read late
+        ("A C D0 ~A ~P ~C", true),
+        ("A C D0 ~A ~P ~C D0", false),
+        ("A C P ~D0 A C", false),
+        // a shell that reports no starts
+        ("A P", true),
+        ("P A", true),
+        ("A P A", true),
+        // the app starts again
+        ("P R C D0 A", true),
+        ("P R D0 A C", true),
+        ("R P A C D0 A", false),
+        ("P R A C A P C", false),
     ] {
         let (mut line, mut at, mut program) = (CommandLine::default(), start, start);
         for mark in marks.split_whitespace() {
-            at += Duration::from_millis(100);
+            let (step, mark) = mark.strip_prefix('~').map_or((1000, mark), |mark| (10, mark));
+            at += Duration::from_millis(step);
             match mark {
                 "C" => line.start(at, false),
                 "P" => program = at,
+                "R" => line.read_since = Some(at),
                 "A" => line.finish(CommandEnd { at, code: None }),
                 _ => line.finish(CommandEnd {
                     at,
@@ -212,13 +234,14 @@ fn a_program_can_hold_the_foreground_only_while_its_own_line_runs() {
 }
 
 #[test]
-fn a_line_runs_from_its_start_to_its_end() {
-    let at = Instant::now();
-    let mut line = CommandLine::default();
-    assert!(!line.is_running());
-    line.start(at, false);
-    let copy = line.clone();
-    assert!(line.is_running());
-    line.finish(CommandEnd { at, code: Some(0) });
-    assert!(!line.is_running() && !copy.is_running());
+fn a_command_line_keeps_a_limited_number_of_lines_with_a_shell_in_them() {
+    let (mut line, mut at) = (CommandLine::default(), Instant::now());
+    for code in [None, Some(0)].repeat(2 * MAX_OUTER_LINES) {
+        at += Duration::from_secs(1);
+        line.start(at, false);
+        line.finish(CommandEnd { at, code });
+    }
+    assert_eq!(line.outer_lines.len(), MAX_OUTER_LINES);
+    let last = at.checked_sub(Duration::from_secs(1)).unwrap();
+    assert!(line.can_hold_foreground(last), "the newest stay");
 }
