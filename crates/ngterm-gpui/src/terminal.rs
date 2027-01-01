@@ -8,8 +8,9 @@
 //!   spawned, the live font size and cell metrics (computed synchronously through the app's text system, so the core
 //!   reads the right font and cell size right after an action), the owner's scale factor and grid, the queued work.
 //!   The Surface has no GPUI context (the core calls it inside main-loop tasks): what it cannot do without one is
-//!   queued and the pump does it on the next foreground tick, after the core's task; binding actions are accepted for a
-//!   realized terminal, as the GTK build's were.
+//!   queued and the pump does it on the next foreground tick, after the core's task, but a copy by a key or the mouse at
+//!   the end of that input (`keyboard::write_copies`); binding actions are accepted for a realized terminal, as the
+//!   GTK build's were.
 //! - [`TerminalView`] (an entity per view) draws the pane's shared frame with its own row cache. The [`ViewRole::Owner`]
 //!   view lays the grid out, starts the pane at its first nonzero size (deferred out of prepaint, as GTK creates its
 //!   surface on a tick once the area has a size) and resizes it; a [`ViewRole::Viewer`] (the dashboard's second
@@ -907,6 +908,12 @@ impl Shared {
     /// Wakes the pump: the queued work runs and the views redraw.
     pub fn poke(&self) {
         let _ = self.wake.try_send(());
+    }
+
+    /// Whether the queued work has a copy that is not on its clipboard yet.
+    fn copy_waits(&self) -> bool {
+        let copies = |effect: &Effect| matches!(effect, Effect::Copy(..) | Effect::CopyHtml { .. });
+        self.effects.borrow().iter().any(copies)
     }
 
     fn queue(&self, effect: Effect) {

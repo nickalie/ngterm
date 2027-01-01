@@ -402,6 +402,7 @@ impl TerminalView {
         self.pointer.held[index] = true;
         self.pointer.reported[index] = false;
         self.press(&pane, index, position, cx);
+        super::keyboard::write_copies(cx);
         cx.notify();
     }
 
@@ -594,6 +595,7 @@ impl TerminalView {
         } else if index == 0 {
             self.left_release(&pane, position, cx);
         }
+        super::keyboard::write_copies(cx);
         cx.notify();
     }
 

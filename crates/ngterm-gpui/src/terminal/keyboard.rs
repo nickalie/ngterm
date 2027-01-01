@@ -105,6 +105,27 @@ fn all_terminals() -> Vec<Rc<Shared>> {
     OWNERS.with_borrow(|owners| owners.iter().filter_map(|owner| owner.shared.upgrade()).collect())
 }
 
+/// Puts each waiting copy on its clipboard at the end of this input, as the next input can be a paste anywhere.
+pub(super) fn write_copies(cx: &mut App) {
+    if !all_terminals().iter().any(|shared| shared.copy_waits()) {
+        return;
+    }
+    // a prompt for a program's clipboard access needs the window, which is free only then
+    cx.defer(|cx| {
+        let views = OWNERS.with_borrow(|owners| owners.iter().map(|owner| owner.view.clone()).collect::<Vec<_>>());
+        let mut terminals: Vec<_> = views
+            .iter()
+            .filter_map(|view| Some(view.upgrade()?.read(cx).terminal.clone()))
+            .filter(|terminal| !terminal.read(cx).shared.effects.borrow().is_empty())
+            .collect();
+        // a paste that another terminal queued before the copy goes first
+        terminals.sort_by_key(|terminal| terminal.read(cx).shared.copy_waits());
+        for terminal in terminals {
+            terminal.update(cx, super::Terminal::pump);
+        }
+    });
+}
+
 /// The owner view holding `window`'s keyboard.
 fn focused(window: &Window) -> Option<(WeakEntity<TerminalView>, Rc<Shared>)> {
     OWNERS.with_borrow(|owners| {
@@ -333,6 +354,7 @@ impl TerminalView {
             return false;
         }
         let taker = self.take_key(stroke, cx);
+        write_copies(cx);
         if taker == KeyTaker::Question {
             self.keys.handed_back = Some(stroke.identity);
         } else {
