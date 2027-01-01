@@ -98,6 +98,8 @@ impl Web for Recorded {
         input(view: ViewId, input: Input);
         fall_back_to_shm(view: ViewId);
         set_clipboard(text: String);
+        set_primary(text: String);
+        copy_taken();
         choose_option(token: MenuToken, index: Option<u32>);
         editing_command(view: ViewId, command: EditingCommand);
         ime_preedit(view: ViewId, text: String, cursor: u32);
@@ -1088,7 +1090,7 @@ fn navigation_requires_a_realized_page_and_preserves_history_refusals() {
 
 #[gpui_kit::test]
 fn clipboard_events_offer_text_with_or_without_html(cx: &mut TestAppContext) {
-    let _web = replies();
+    let web = replies();
     for html in [None, Some("<b>copied</b>".to_owned())] {
         cx.update(|cx| {
             dispatch(
@@ -1100,6 +1102,11 @@ fn clipboard_events_offer_text_with_or_without_html(cx: &mut TestAppContext) {
             );
         });
         assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some("copied"));
+        assert_eq!(
+            web.recorder.take(),
+            [Call::CopyTaken],
+            "the engine hears that the desktop has it"
+        );
     }
     assert_eq!(
         crate::terminal::copied_mimes(),

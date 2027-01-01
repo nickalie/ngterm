@@ -41,6 +41,8 @@ pub enum Command {
     Reply(ReplyToken, Result<String, String>),
     Scheme(SchemeToken, SchemeResponse),
     Clipboard(String),
+    Primary(String),
+    CopyTaken,
     OptionMenu(MenuToken, Option<u32>),
     Quit,
 }

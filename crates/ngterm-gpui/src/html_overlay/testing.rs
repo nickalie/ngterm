@@ -31,6 +31,8 @@ pub(crate) enum Call {
     Input(Input),
     FallBack,
     Clipboard(String),
+    Primary(String),
+    CopyTaken,
     Choose(MenuToken, Option<u32>),
     Editing(EditingCommand),
     Preedit(String),
@@ -159,6 +161,14 @@ impl Web for Recorder {
     }
     fn set_clipboard(&self, text: String) {
         self.record(Call::Clipboard(text));
+    }
+
+    fn set_primary(&self, text: String) {
+        self.record(Call::Primary(text));
+    }
+
+    fn copy_taken(&self) {
+        self.record(Call::CopyTaken);
     }
     fn choose_option(&self, token: MenuToken, index: Option<u32>) {
         self.record(Call::Choose(token, index));

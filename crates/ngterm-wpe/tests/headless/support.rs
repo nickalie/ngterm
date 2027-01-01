@@ -98,6 +98,7 @@ impl Harness {
                     canvas.paint(frame.width, frame.height, regions);
                 }
             }
+            Event::Clipboard { .. } => self.host.copy_taken(),
             _ => {}
         }
         Ok(event)

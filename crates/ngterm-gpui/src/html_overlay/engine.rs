@@ -36,6 +36,8 @@ pub trait Web {
     fn reply_script_message(&self, token: ReplyToken, reply: Result<String, String>);
     fn finish_scheme_request(&self, token: SchemeToken, response: SchemeResponse);
     fn set_clipboard(&self, text: String);
+    fn set_primary(&self, text: String);
+    fn copy_taken(&self);
     fn choose_option(&self, token: MenuToken, index: Option<u32>);
     fn editing_command(&self, view: ViewId, command: EditingCommand);
     fn ime_preedit(&self, view: ViewId, text: String, cursor: u32);
@@ -132,6 +134,14 @@ impl Web for Engine {
 
     fn set_clipboard(&self, text: String) {
         self.0.set_clipboard(text);
+    }
+
+    fn set_primary(&self, text: String) {
+        self.0.set_primary(text);
+    }
+
+    fn copy_taken(&self) {
+        self.0.copy_taken();
     }
 
     fn choose_option(&self, token: MenuToken, index: Option<u32>) {

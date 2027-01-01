@@ -216,8 +216,8 @@ pub enum Event {
         result: Result<(), String>,
     },
     /// A page put text on the clipboard (a copy, a cut, Copy Link Address): `WPEPlatform`'s clipboard is the
-    /// engine's own, so the consumer puts it on the desktop's. The consumer hands the desktop's text to the page
-    /// before a paste ([`crate::Host::set_clipboard`]).
+    /// engine's own, so the consumer puts it on the desktop's and answers [`crate::Host::copy_taken`]. The consumer
+    /// hands the desktop's text to the page before a paste ([`crate::Host::set_clipboard`]).
     Clipboard {
         text: String,
         /// The HTML the page copied with it, if any.

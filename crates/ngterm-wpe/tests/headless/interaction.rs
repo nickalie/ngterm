@@ -53,10 +53,10 @@ const LOG: &str = "window.log = []; for (const kind of ['mousedown', 'mouseup', 
 const ANIMATE: &str = "(function draw(n) { b.style.background = n % 2 ? 'red' : 'blue'; \
      requestAnimationFrame(() => draw(n + 1)); })(0); true";
 const IN_A: (f64, f64) = (60.0, 30.0);
-const IN_B: (f64, f64) = (60.0, 130.0);
+pub const IN_B: (f64, f64) = (60.0, 130.0);
 
 /// A page of [`FIELDS`] with the keyboard.
-fn fields(h: &Harness, javascript: bool) -> Result<ViewId, String> {
+pub fn fields(h: &Harness, javascript: bool) -> Result<ViewId, String> {
     let view = h.view(h.ephemeral(), Settings::overlay(javascript));
     h.load(view, page(FIELDS))?;
     h.host.set_focused(view, true);
@@ -65,7 +65,7 @@ fn fields(h: &Harness, javascript: bool) -> Result<ViewId, String> {
 }
 
 /// Keeps the page busy for `millis` at its next `event`, so that what follows it queues up in `WebKit`.
-fn slow_next(h: &Harness, view: ViewId, event: &str, millis: u32) -> Outcome {
+pub fn slow_next(h: &Harness, view: ViewId, event: &str, millis: u32) -> Outcome {
     let script = format!(
         "addEventListener('{event}', () => {{ const end = performance.now() + {millis}; while (performance.now() < end); }}, \
          {{ once: true }}); true"
@@ -73,7 +73,7 @@ fn slow_next(h: &Harness, view: ViewId, event: &str, millis: u32) -> Outcome {
     h.evaluate(view, &script, None).map(drop)
 }
 
-fn type_key(h: &Harness, view: ViewId, keyval: u32, modifiers: Modifiers) {
+pub fn type_key(h: &Harness, view: ViewId, keyval: u32, modifiers: Modifiers) {
     for pressed in [true, false] {
         let key = Key {
             pressed,
@@ -85,7 +85,7 @@ fn type_key(h: &Harness, view: ViewId, keyval: u32, modifiers: Modifiers) {
     }
 }
 
-fn type_char(h: &Harness, view: ViewId, char: char) {
+pub fn type_char(h: &Harness, view: ViewId, char: char) {
     type_key(h, view, char.into(), Modifiers::empty());
 }
 
@@ -489,7 +489,7 @@ pub fn large_payloads(h: &Harness, _: &Context) -> Outcome {
 }
 
 /// Waits until `expression` in `view` reads the string `expected`.
-fn value_is(h: &Harness, view: ViewId, expression: &str, expected: &str) -> Outcome {
+pub fn value_is(h: &Harness, view: ViewId, expression: &str, expected: &str) -> Outcome {
     let wanted = serde_json_string(expected);
     let mut last = None;
     for _ in 0..200 {

@@ -811,6 +811,7 @@ impl Client {
         tracing::error!("a command for the WPE worker is larger than it reads ({size} bytes): not sent");
         let instead = match message {
             ToWorker::Command(EngineCommand::Clipboard(_)) => EngineCommand::Clipboard(String::new()),
+            ToWorker::Command(EngineCommand::Primary(_)) => EngineCommand::Primary(String::new()),
             ToWorker::Command(EngineCommand::Reply(token, _)) => {
                 EngineCommand::Reply(*token, Err(TOO_LARGE.to_owned()))
             }
@@ -2427,6 +2428,15 @@ mod tests {
         );
         assert!(!events.is_closed(), "the transport is up");
         assert!(!client.outgoing.is_closed());
+        drop(theirs);
+        client.shutdown();
+    }
+
+    #[test]
+    fn a_primary_selection_larger_than_the_worker_reads_pastes_nothing() {
+        let (client, _events, theirs) = with_page(ViewId(5));
+        client.refuse(&ToWorker::Command(EngineCommand::Primary("x".to_owned())), 1);
+        assert!(matches!(next_command(&theirs), ToWorker::Command(EngineCommand::Primary(t)) if t.is_empty()));
         drop(theirs);
         client.shutdown();
     }

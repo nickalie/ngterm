@@ -1649,6 +1649,13 @@ and a paste waits until the page answered the one before it, so two pastes in a 
 for each page, but all pages share the clipboard: a paste into another page can replace a text that a busy page did not
 read yet. It does not wait for that page, as a page that hangs would then block the pastes of all others.
 
+A paste gets the last copy that the user made before it, also when the desktop does not have it yet (`engine::copies`).
+Each copy of a page goes to the app, which puts it on the desktop's clipboard and tells the engine (`copy_taken`). A text
+that the app read before that is too old: the engine pastes the copy instead. The primary selection of a middle click is
+never too old. A paste also waits for the copy shortcuts and commands that other pages did not answer, but only until 1 s
+after the copy. A page that hangs longer does not hold it, and it brings the text of the desktop. The wait does not know
+when another program copied: its copy in that second can lose to the copy of a busy page, on the desktop too.
+
 The page answers a pointer move with no button down only at the end of a rendering update, or at the next button event.
 A key whose click still waits in `WebKit` behind such a move can thus need a rendering update first: usually while the
 button is still down, but also after two quick clicks on a slow page. The engine waits at most 1 s for each update, as a

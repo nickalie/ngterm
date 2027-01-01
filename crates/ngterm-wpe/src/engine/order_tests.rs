@@ -207,3 +207,61 @@ fn a_lost_web_process_gives_the_held_input_back_and_holds_no_more() {
     assert_eq!(order.wanted(), None);
     assert_eq!(order.admit(Path::Key, "next"), Some("next"));
 }
+
+#[test]
+fn a_copy_is_pending_until_the_page_answered_its_key_or_its_command() {
+    for path in [Path::CopyKey, Path::Copy] {
+        let mut order = Named::default();
+        assert_eq!(order.pending_copy(), None);
+        if path == Path::CopyKey {
+            order.admit(Path::Key, "control down");
+        }
+        assert_eq!(order.admit(path, "copy"), Some("copy"));
+        order.admit(Path::Key, "up");
+        assert_eq!(order.pending_copy(), Some(1), "{path:?}");
+        let mut proofs = 0;
+        while order.pending_copy().is_some() {
+            let proof = order.wanted().expect("the copy waits");
+            order.answered(proof);
+            proofs += 1;
+        }
+        assert!(order.has_copied(1));
+        assert_eq!(proofs, if path == Path::CopyKey { 2 } else { 1 }, "{path:?}");
+    }
+}
+
+#[test]
+fn a_held_copy_is_pending_and_a_later_one_does_not_make_an_earlier_one_pending_again() {
+    let mut order = sent(&[Path::Button]);
+    assert_eq!(order.admit(Path::CopyKey, "one"), None);
+    assert_eq!(order.pending_copy(), Some(1));
+    assert_eq!(order.admit(Path::CopyKey, "two"), None);
+    assert_eq!(order.pending_copy(), Some(2));
+    for _ in 0..2 {
+        let proof = order.wanted().expect("the click and the first copy wait");
+        order.answered(proof);
+        while order.release().is_some() {}
+    }
+    assert!(order.has_copied(1));
+    assert!(!order.has_copied(2));
+}
+
+#[test]
+fn a_lost_web_process_has_no_pending_copy() {
+    let mut order = sent(&[Path::CopyKey]);
+    assert_eq!(order.clear().count(), 0);
+    assert_eq!(order.pending_copy(), None);
+    assert!(order.has_copied(1));
+    order.admit(Path::CopyKey, "next");
+    assert_eq!(order.pending_copy(), Some(2));
+}
+
+#[test]
+fn what_follows_a_held_paste_waits_with_it() {
+    let mut order = Named::default();
+    order.hold(Path::Text, "paste");
+    assert_eq!(order.next(), Some(&"paste"));
+    assert_eq!(order.admit(Path::Key, "key"), None);
+    assert_eq!(order.release(), Some("paste"));
+    assert_eq!(order.release(), Some("key"));
+}

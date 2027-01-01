@@ -1044,7 +1044,10 @@ pub(super) fn dispatch(event: &Event, cx: &mut App) {
             };
             answer_with(|web| web.finish_scheme_request(request.token, response));
         }
-        Event::Clipboard { text, html } => write_clipboard(text, html.as_deref(), cx),
+        Event::Clipboard { text, html } => {
+            write_clipboard(text, html.as_deref(), cx);
+            answer_with(|web| web.copy_taken());
+        }
         Event::DownloadRefused { uri, .. } => tracing::info!(uri, "a page's download was refused"),
         Event::SessionCleared { result, .. } => with(|registry| {
             registry.clearing = false;

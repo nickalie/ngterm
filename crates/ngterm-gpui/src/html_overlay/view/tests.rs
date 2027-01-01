@@ -1669,7 +1669,7 @@ fn middle_click_hands_the_primary_selection_to_the_engine_before_paste(cx: &mut 
     });
     let calls = harness.web.take();
     assert!(
-        matches!(&calls[..], [Call::Clipboard(text), Call::Input(Input::Pointer(pointer)), Call::Editing(EditingCommand::Paste), ..]
+        matches!(&calls[..], [Call::Primary(text), Call::Input(Input::Pointer(pointer)), Call::Editing(EditingCommand::Paste), ..]
         if text == "primary" && pointer.kind == PointerKind::Down(ngterm_wpe_client::Button::Middle)),
         "{calls:?}"
     );

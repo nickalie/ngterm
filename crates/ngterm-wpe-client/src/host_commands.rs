@@ -137,6 +137,17 @@ macro_rules! host_commands {
                 self.send($crate::host::Command::Clipboard(text));
             }
 
+            /// As [`Self::set_clipboard`], for the primary selection's `text`: no copy of a page comes before it.
+            pub fn set_primary(&self, text: String) {
+                self.send($crate::host::Command::Primary(text));
+            }
+
+            /// The copy of an [`crate::Event::Clipboard`] is on the desktop's clipboard: a text that
+            /// [`Self::set_clipboard`] hands over from now on is not older than it. Each such event needs this answer.
+            pub fn copy_taken(&self) {
+                self.send($crate::host::Command::CopyTaken);
+            }
+
             /// Answers a [`crate::OptionMenu`]: the row at `index` is chosen (the select changes, the popup closes), or
             /// with
             /// `None` the popup closes unchanged.

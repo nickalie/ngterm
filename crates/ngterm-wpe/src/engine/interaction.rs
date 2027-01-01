@@ -3,9 +3,9 @@
 //!
 //! - The clipboard: `WPEPlatform`'s display keeps a clipboard of its own (`wpe_display_get_clipboard`, a local
 //!   `WPEClipboard` for a display that names none), which every page copies to and pastes from. A change `WebKit` made
-//!   (a copy, a cut) is reported as [`Event::Clipboard`]; the consumer hands over the desktop's text before a paste, and
-//!   it goes there with that paste ([`HandedText`]). Text only: a page never gets files from the clipboard, so a paste
-//!   can carry none.
+//!   (a copy, a cut) is reported as [`Event::Clipboard`], and the consumer says when it is on the desktop's. The
+//!   consumer hands over the desktop's text before a paste, and it goes there with that paste ([`HandedText`]). Text
+//!   only: a page never gets files from the clipboard, so a paste can carry none.
 //! - `<select>` popups: `show-option-menu` hands over a `WebKitOptionMenu`, held by token until the consumer picks a
 //!   row or closes it ([`choose_option`]); a popup `WebKit` closes itself is reported.
 //! - The context menu: the WPE port has no menu of its own to show (`WebContextMenuProxyWPE` draws nothing and its
@@ -13,8 +13,9 @@
 //!   ([`ContextMenu`]) and the consumer draws a menu whose items run editing commands, history steps or its own
 //!   clipboard writes.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_char;
+use std::ptr::NonNull;
 
 use async_channel::Sender;
 use glib::prelude::*;
@@ -39,6 +40,40 @@ thread_local! {
     static SEEDING: Cell<bool> = const { Cell::new(false) };
     /// How many changes the pages made.
     static COPIES: Cell<u64> = const { Cell::new(0) };
+    /// How many of them were reported and are not on the desktop's clipboard yet, as far as the consumer said.
+    static ON_THE_WAY: Cell<u64> = const { Cell::new(0) };
+    /// What the last one put on the clipboard.
+    static LAST_COPY: RefCell<Option<Content>> = const { RefCell::new(None) };
+}
+
+/// A reference to what a clipboard holds.
+struct Content(NonNull<platform::WPEClipboardContent>);
+
+impl Content {
+    fn of(clipboard: &Clipboard) -> Option<Self> {
+        let raw: *mut platform::WPEClipboard = clipboard.to_glib_none().0;
+        // SAFETY: a live clipboard; the content is its own (transfer none), or null.
+        let content = NonNull::new(unsafe { platform::wpe_clipboard_get_content(raw) })?;
+        // SAFETY: a live content; the new reference is ours.
+        unsafe { platform::wpe_clipboard_content_ref(content.as_ptr()) };
+        Some(Self(content))
+    }
+
+    fn of_text(text: &str) -> Option<Self> {
+        let text = c_string(text);
+        // SAFETY: a fresh content, ours.
+        let content = NonNull::new(unsafe { platform::wpe_clipboard_content_new() })?;
+        // SAFETY: a live content, which copies the NUL-terminated text.
+        unsafe { platform::wpe_clipboard_content_set_text(content.as_ptr(), text.as_ptr()) };
+        Some(Self(content))
+    }
+}
+
+impl Drop for Content {
+    fn drop(&mut self) {
+        // SAFETY: drops our reference.
+        unsafe { platform::wpe_clipboard_content_unref(self.0.as_ptr()) };
+    }
 }
 
 glib::wrapper! {
@@ -89,12 +124,19 @@ pub(super) fn watch_clipboard(display: &Display, events: Sender<Event>) {
             return;
         }
         COPIES.set(COPIES.get() + 1);
+        LAST_COPY.replace(Content::of(clipboard));
         let Some(text) = read_text(clipboard, TEXT_FORMAT) else {
             return;
         };
         let html = read_text(clipboard, HTML_FORMAT);
+        ON_THE_WAY.set(ON_THE_WAY.get() + 1);
         send(&events, Event::Clipboard { text, html });
     });
+}
+
+/// The consumer put the copy of an [`Event::Clipboard`] on the desktop's clipboard.
+pub(super) fn copy_taken() {
+    ON_THE_WAY.set(ON_THE_WAY.get().saturating_sub(1));
 }
 
 /// The clipboard's content in `format`, as text.
@@ -118,22 +160,33 @@ fn read_text(clipboard: &Clipboard, format: &str) -> Option<String> {
 /// that reads or changes the clipboard itself.
 pub(super) struct HandedText {
     text: String,
-    copies: u64,
+    /// How many of the pages' copies the desktop's clipboard had; `None` for a text of the primary selection.
+    copies: Option<u64>,
 }
 
 impl HandedText {
-    pub(super) fn new(text: String) -> Self {
+    pub(super) fn clipboard(text: String) -> Self {
         Self {
             text,
-            copies: COPIES.get(),
+            copies: Some(COPIES.get() - ON_THE_WAY.get()),
         }
     }
 
-    /// Puts the text on the display's clipboard, unless a page copied something since the hand-over. The copy then wins
-    /// also over the primary selection of a middle click, as nothing tells the two sources of a text apart.
+    pub(super) const fn primary(text: String) -> Self {
+        Self { text, copies: None }
+    }
+
+    /// Whether the last copy before the paste wins over the text.
+    pub(super) const fn follows_copies(&self) -> bool {
+        self.copies.is_some()
+    }
+
+    /// Puts the text on the display's clipboard, or the last copy of a page that the desktop did not have yet.
     pub(super) fn put(&self, display: &Display) {
-        if self.copies == COPIES.get() {
-            set_clipboard(display, &self.text);
+        if self.copies.is_none_or(|copies| copies == COPIES.get()) {
+            set_clipboard(display, Content::of_text(&self.text).as_ref());
+        } else {
+            LAST_COPY.with_borrow(|copy| set_clipboard(display, copy.as_ref()));
         }
     }
 }
@@ -147,23 +200,16 @@ pub(super) const fn takes_handed_text(command: &ViewCommand) -> bool {
     )
 }
 
-/// Puts `text` on the display's clipboard.
-fn set_clipboard(display: &Display, text: &str) {
-    let Some(clipboard) = clipboard(display) else {
+/// Puts `content` on the display's clipboard.
+fn set_clipboard(display: &Display, content: Option<&Content>) {
+    let (Some(clipboard), Some(content)) = (clipboard(display), content) else {
         return;
     };
-    let text = c_string(text);
-    // SAFETY: a fresh content of ours, which `set_text` copies the NUL-terminated text into.
-    let content = unsafe { platform::wpe_clipboard_content_new() };
-    // SAFETY: as above.
-    unsafe { platform::wpe_clipboard_content_set_text(content, text.as_ptr()) };
     SEEDING.set(true);
     let raw: *mut platform::WPEClipboard = clipboard.to_glib_none().0;
     // SAFETY: a live clipboard and content; the clipboard takes its own reference.
-    unsafe { platform::wpe_clipboard_set_content(raw, content) };
+    unsafe { platform::wpe_clipboard_set_content(raw, content.0.as_ptr()) };
     SEEDING.set(false);
-    // SAFETY: drops our reference.
-    unsafe { platform::wpe_clipboard_content_unref(content) };
 }
 
 // MARK: - option popups

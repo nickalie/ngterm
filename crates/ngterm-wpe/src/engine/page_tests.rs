@@ -75,13 +75,60 @@ fn a_move_with_a_button_down_is_a_drag() {
                 y: 1.0,
                 modifiers,
             };
-            let delivery = Delivery {
-                command: ViewCommand::Input(Input::Pointer(pointer)),
-                time: 0,
-                handed_text: None,
-            };
-            assert_eq!(path_of(&delivery), Some(expected), "{kind:?} {modifiers:?}");
+            let command = ViewCommand::Input(Input::Pointer(pointer));
+            assert_eq!(path_of_command(command), Some(expected), "{kind:?} {modifiers:?}");
         }
+    }
+}
+
+fn path_of_command(command: ViewCommand) -> Option<Path> {
+    path_of(&Delivery {
+        command,
+        time: 0,
+        handed_text: None,
+        copies: None,
+    })
+}
+
+#[test]
+fn the_shortcuts_and_commands_of_a_copy_and_a_cut_count_as_copies() {
+    const INSERT: u32 = 0xff63;
+    const DELETE: u32 = 0xffff;
+    let (control, shift, none) = (Modifiers::CONTROL, Modifiers::SHIFT, Modifiers::empty());
+    for (keyval, modifiers, pressed, expected) in [
+        (u32::from('c'), control, true, Path::CopyKey),
+        (u32::from('C'), control, true, Path::CopyKey),
+        (u32::from('x'), control, true, Path::CopyKey),
+        (INSERT, control, true, Path::CopyKey),
+        (DELETE, shift, true, Path::CopyKey),
+        (u32::from('c'), control, false, Path::Key),
+        (u32::from('c'), none, true, Path::Key),
+        (u32::from('a'), control, true, Path::Key),
+        (INSERT, shift, true, Path::Key),
+        (DELETE, none, true, Path::Key),
+    ] {
+        let key = Key {
+            pressed,
+            keyval,
+            keycode: None,
+            modifiers,
+        };
+        assert_eq!(
+            path_of_command(ViewCommand::Input(Input::Key(key))),
+            Some(expected),
+            "{key:?}"
+        );
+    }
+    for (command, expected) in [
+        (EditingCommand::Copy, Path::Copy),
+        (EditingCommand::Cut, Path::Copy),
+        (EditingCommand::SelectAll, Path::Direct),
+    ] {
+        assert_eq!(
+            path_of_command(ViewCommand::Editing(command)),
+            Some(expected),
+            "{command:?}"
+        );
     }
 }
 

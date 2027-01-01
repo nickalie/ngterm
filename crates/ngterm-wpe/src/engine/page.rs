@@ -9,12 +9,13 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_channel::Sender;
 use glib::prelude::*;
 use glib::translate::ToGlibPtr;
 
+use super::copies::{self, Copies};
 use super::interaction::HandedText;
 use super::order::{Order, Path, Proof};
 use super::platform::{Display, Link, View};
@@ -23,7 +24,8 @@ use super::webkit::{
     UserContentFilter, UserContentManager, WebContext, WebView, enum_arg, error_is, handled, object_arg, pointer_arg,
 };
 use crate::event::{
-    Event, LoadError, LoadErrorKind, LoadEvent, NavigationType, PageState, PolicyKind, ScriptMessage, Termination,
+    EditingCommand, Event, LoadError, LoadErrorKind, LoadEvent, NavigationType, PageState, PolicyKind, ScriptMessage,
+    Termination,
 };
 use crate::host::{Evaluation, Load, ViewCommand};
 use crate::input::{Input, Key, Modifiers, Pointer, PointerKind, Scroll};
@@ -53,6 +55,8 @@ struct Delivery {
     time: u32,
     /// The clipboard's text for a paste.
     handed_text: Option<HandedText>,
+    /// What a paste waits for in other pages.
+    copies: Option<Copies>,
 }
 
 /// A page's web view and what it was built with.
@@ -80,6 +84,8 @@ pub(crate) struct Page {
     /// The number of the proof that the page was asked for; `None` while none is.
     awaited_proof: Cell<Option<u64>>,
     last_proof: Cell<u64>,
+    /// When the last copy was asked for.
+    copy_asked: Cell<Instant>,
 }
 
 impl Page {
@@ -133,6 +139,7 @@ impl Page {
             order: std::cell::RefCell::default(),
             awaited_proof: Cell::new(None),
             last_proof: Cell::new(0),
+            copy_asked: Cell::new(Instant::now()),
         });
         if let Some(background) = spec.background {
             page.web_view.set_background_color(background);
@@ -209,19 +216,40 @@ impl Page {
 
     /// Runs one command, input in the order it came ([`super::order`]).
     pub(crate) fn apply(self: &Rc<Self>, command: ViewCommand) {
+        let handed_text = super::take_handed_text(&command);
+        let after_copies = handed_text.as_ref().is_some_and(HandedText::follows_copies);
         let delivery = Delivery {
             time: event_time(),
-            handed_text: super::take_handed_text(&command),
+            copies: after_copies.then(|| Copies::before_a_paste_into(self.id)).flatten(),
+            handed_text,
             command,
         };
         let Some(path) = path_of(&delivery) else {
             return self.run(delivery);
         };
+        if path.copies() {
+            self.copy_asked.set(Instant::now());
+        }
+        if let Some(copies) = &delivery.copies {
+            copies.end_wait_of(self);
+            self.order.borrow_mut().hold(path, delivery);
+            return self.ask_for_proof();
+        }
         let admitted = self.order.borrow_mut().admit(path, delivery);
         if let Some(delivery) = admitted {
             self.run(delivery);
         }
         self.ask_for_proof();
+    }
+
+    /// The number of the last copy that the page still has to make, and when it was asked for.
+    pub(super) fn pending_copy(&self) -> Option<(u64, Instant)> {
+        let number = self.order.borrow().pending_copy()?;
+        Some((number, self.copy_asked.get()))
+    }
+
+    pub(super) fn has_copied(&self, number: u64) -> bool {
+        self.closed.get() || self.order.borrow().has_copied(number)
     }
 
     /// Asks the page for the next proof that the order wants, one at a time.
@@ -262,8 +290,21 @@ impl Page {
             return;
         }
         self.awaited_proof.set(None);
+        let copying = self.order.borrow().pending_copy().is_some();
         self.order.borrow_mut().answered(proof);
+        if copying {
+            copies::changed();
+        }
+        self.release_held();
+    }
+
+    /// Runs the held input that may go now.
+    pub(super) fn release_held(self: &Rc<Self>) {
         while !self.closed.get() {
+            let waits = |delivery: &Delivery| delivery.copies.as_ref().is_some_and(|copies| !copies.are_made());
+            if self.order.borrow().next().is_some_and(waits) {
+                break;
+            }
             let released = self.order.borrow_mut().release();
             let Some(delivery) = released else { break };
             self.run(delivery);
@@ -281,6 +322,7 @@ impl Page {
                 self.run(delivery);
             }
         }
+        copies::changed();
     }
 
     /// Hands `delivery` to `WebKit`.
@@ -770,7 +812,9 @@ const fn path_of(delivery: &Delivery) -> Option<Path> {
             PointerKind::Enter | PointerKind::Leave | PointerKind::Move => Path::Hover,
             PointerKind::Down(_) | PointerKind::Up(_) => Path::Button,
         }),
+        ViewCommand::Input(Input::Key(key)) if copies_by_key(key) => Some(Path::CopyKey),
         ViewCommand::Input(Input::Key(_)) => Some(Path::Key),
+        ViewCommand::Editing(EditingCommand::Copy | EditingCommand::Cut) => Some(Path::Copy),
         ViewCommand::Editing(_) => Some(Path::Direct),
         ViewCommand::ImePreedit { .. } | ViewCommand::ImeCommit(_) => Some(Path::Text),
         ViewCommand::Input(Input::Scroll(_)) | ViewCommand::Focused(_) | ViewCommand::Evaluate { .. } => {
@@ -778,6 +822,20 @@ const fn path_of(delivery: &Delivery) -> Option<Path> {
         }
         _ => None,
     }
+}
+
+/// Whether `key` presses one of `WebKit`'s shortcuts for a copy or a cut: Ctrl+C, Ctrl+X, Ctrl+Insert, Shift+Delete.
+const fn copies_by_key(key: &Key) -> bool {
+    const INSERT: u32 = 0xff63;
+    const DELETE: u32 = 0xffff;
+    let control = key.modifiers.contains(Modifiers::CONTROL);
+    let shift = key.modifiers.contains(Modifiers::SHIFT);
+    key.pressed
+        && match key.keyval {
+            0x43 | 0x58 | 0x63 | 0x78 | INSERT => control,
+            DELETE => shift,
+            _ => false,
+        }
 }
 
 /// Milliseconds on the monotonic clock, wrapping, as `WPEPlatform` stamps its events.

@@ -5,6 +5,7 @@
 //! Everything here lives on that thread. The state sits in a thread-local [`Engine`]; every borrow of it is short and
 //! never spans a `WebKit` call, since `WebKit` may emit signals from inside one.
 
+mod copies;
 mod ime;
 mod interaction;
 mod order;
@@ -204,8 +205,12 @@ fn apply(command: Command) {
         Command::Reply(token, reply) => reply_script_message(token, reply),
         Command::Scheme(token, response) => finish_scheme_request(token, &response),
         Command::Clipboard(text) => {
-            with(|engine| engine.handed_text = Some(interaction::HandedText::new(text)));
+            with(|engine| engine.handed_text = Some(interaction::HandedText::clipboard(text)));
         }
+        Command::Primary(text) => {
+            with(|engine| engine.handed_text = Some(interaction::HandedText::primary(text)));
+        }
+        Command::CopyTaken => interaction::copy_taken(),
         Command::OptionMenu(token, index) => interaction::choose_option(token, index),
         Command::Quit => {}
     }
@@ -432,6 +437,7 @@ fn close_view(id: ViewId) {
     }
     if let Some(page) = page {
         page.close();
+        copies::changed();
     }
 }
 

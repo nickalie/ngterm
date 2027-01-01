@@ -25,7 +25,7 @@ use crate::host::{Command, Evaluation, StartError};
 use crate::spec::{SessionId, SessionSpec, ViewId};
 
 /// The protocol's version. Both this and the build identity must match the separately linked worker.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// The longest side of a frame the app takes from a worker, in pixels: the largest 2D image today's desktop GPUs make
 /// (Vulkan's `maxImageDimension2D`).

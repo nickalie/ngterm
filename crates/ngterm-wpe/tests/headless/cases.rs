@@ -203,6 +203,18 @@ pub const CASES: &[(&str, Case)] = &[
         crate::interaction::pastes_that_wait,
     ),
     (
+        "a_paste_directly_after_a_copy_gets_its_text_in_each_page",
+        crate::copies::paste_after_a_copy,
+    ),
+    (
+        "a_paste_before_the_desktop_has_the_copy_gets_its_text",
+        crate::copies::paste_before_the_desktop_has_the_copy,
+    ),
+    (
+        "a_page_that_hangs_before_its_copy_holds_a_paste_for_a_short_time",
+        crate::copies::paste_after_a_copy_that_does_not_come,
+    ),
+    (
         "a_new_page_gets_the_input_that_waited_once_and_in_order",
         crate::interaction::input_over_a_navigation,
     ),

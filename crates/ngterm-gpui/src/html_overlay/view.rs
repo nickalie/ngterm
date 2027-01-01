@@ -406,7 +406,7 @@ impl PageView {
                     if self.page_takes_paste(cx) {
                         return;
                     }
-                    self.hand_clipboard(cx.read_from_clipboard());
+                    self.hand_clipboard(cx);
                 }
                 self.send(|web, view| web.editing_command(view, command));
             }
@@ -436,10 +436,9 @@ impl PageView {
     }
 
     /// Hands the desktop's clipboard text to the engine, for a paste: text only.
-    fn hand_clipboard(&self, item: Option<ClipboardItem>) {
-        let text = item.and_then(|item| item.text()).unwrap_or_default();
+    fn hand_clipboard(&self, cx: &App) {
         if let Some(web) = self.page.web() {
-            web.set_clipboard(text);
+            web.set_clipboard(text_of(cx.read_from_clipboard()));
         }
     }
 
@@ -482,7 +481,7 @@ impl PageView {
             if self.page_takes_paste(cx) {
                 return true;
             }
-            self.hand_clipboard(cx.read_from_clipboard());
+            self.hand_clipboard(cx);
         }
         let key = Key {
             pressed: true,
@@ -602,8 +601,10 @@ impl PageView {
         }
         self.page.user_input(true);
         let button = input::button(event.button);
-        if event.button == MouseButton::Middle {
-            self.hand_clipboard(cx.read_from_primary());
+        if event.button == MouseButton::Middle
+            && let Some(web) = self.page.web()
+        {
+            web.set_primary(text_of(cx.read_from_primary()));
         }
         self.pointer(PointerKind::Down(button), event.position, event.modifiers);
         self.buttons |= input::button_bit(button);
@@ -730,6 +731,10 @@ impl PageView {
 
 /// A page's point, in window coordinates.
 type Point = gpui_kit::Point<Pixels>;
+
+fn text_of(item: Option<ClipboardItem>) -> String {
+    item.and_then(|item| item.text()).unwrap_or_default()
+}
 
 /// Whether the key is a held Esc's repeat with no Ctrl, Alt or Super, the cancel a viewer page takes once per press.
 fn held_escape(keystroke: &gpui_kit::Keystroke, native: &crate::terminal::input::KeyStroke) -> bool {

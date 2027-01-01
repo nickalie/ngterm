@@ -22,6 +22,7 @@
 
 mod ahead;
 mod cases;
+mod copies;
 mod dmabuf;
 mod document;
 mod image;
