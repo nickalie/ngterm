@@ -22,6 +22,7 @@ internal final class PageBrowser: PageBrowsing {
     private let rendererWorld: WKContentWorld
     // the web view holds its delegates weakly
     private let navigator: PageNavigator
+    private let loads: PageLoads
     private let refusals: PageRefusals
     // whether the cookie and the content rules are in place, and the commands that came before
     private var isReady = false
@@ -48,7 +49,9 @@ internal final class PageBrowser: PageBrowsing {
         self.core = core
         self.offer = offer
         rendererWorld = .world(name: setup.rendererWorld)
-        navigator = PageNavigator(page: page.id, core: core, offer: offer)
+        let background = RGB(parsing: page.background) ?? .black
+        loads = PageLoads(setup: setup, background: background)
+        navigator = PageNavigator(page: page.id, core: core, loads: loads, offer: offer)
         refusals = PageRefusals(close: close)
         web = WKWebView(frame: .zero, configuration: Self.configuration(page: page.id, setup: setup, core: core))
         web.navigationDelegate = navigator
@@ -57,7 +60,7 @@ internal final class PageBrowser: PageBrowsing {
         web.allowsBackForwardNavigationGestures = false
         web.isOpaque = false
         web.accessibilityIdentifier = "page-content"
-        wear(RGB(parsing: page.background) ?? .black)
+        wear(background)
         watch()
         startPreparing()
     }
@@ -165,10 +168,7 @@ internal final class PageBrowser: PageBrowsing {
     }
 
     internal func wear(_ background: RGB) {
-        web.backgroundColor = background.uiColor
-        web.scrollView.backgroundColor = background.uiColor
-        web.underPageBackgroundColor = background.uiColor
-        web.overrideUserInterfaceStyle = Contrast.ratio(background, .white) >= Contrast.text ? .dark : .light
+        loads.wear(background, in: web)
     }
 
     internal func close() {
