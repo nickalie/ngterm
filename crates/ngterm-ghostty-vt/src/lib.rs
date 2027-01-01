@@ -100,7 +100,9 @@ pub use gesture::{
 };
 pub use grid::{GridCell, GridRow, PromptCell, PromptRow, RowMark};
 pub use key::{Key, KeyAction, KeyEncoder, KeyEvent, KeyMods, KeyOptions, Win32Key, encodable_text, encode_focus};
-pub use kitty::{KittyFormat, KittyGraphics, KittyImage, KittyLayer, KittyPlacement, KittyRenderInfo, PixelRect};
+pub use kitty::{
+    KittyFormat, KittyGraphics, KittyImage, KittyLayer, KittyOrigin, KittyPlacement, KittyRenderInfo, PixelRect,
+};
 pub use memory::{Allocated, MAX_IMAGE_BLOCKS, MAX_IMAGE_PLACEMENTS, SESSION_IMAGE_STORAGE, WRITE_SLICE};
 pub use mouse::{MouseAction, MouseButton, MouseEncoder, MouseEvent, MouseGeometry};
 pub use paste::{PasteOutcome, PasteSource, paste_is_safe};

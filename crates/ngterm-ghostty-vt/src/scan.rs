@@ -67,7 +67,9 @@ impl std::fmt::Debug for ClipboardReadDetails {
 enum Payload {
     /// No payload byte yet.
     Empty,
-    /// `G`: a Kitty graphics command.
+    /// `G`: a Kitty graphics command, up to the `;` ahead of its data.
+    KittyControl,
+    /// The data of one.
     Kitty,
     Other,
 }
@@ -94,6 +96,8 @@ pub struct Scanner {
     body: Vec<u8>,
     overflow: bool,
     payload: Payload,
+    /// The control data of the last Kitty graphics command; `None` when it was longer than [`MAX_BODY`].
+    control: Option<Vec<u8>>,
     /// The bytes taken one by one so far.
     #[cfg(test)]
     steps: usize,
@@ -106,6 +110,7 @@ impl Default for Scanner {
             body: Vec::with_capacity(64),
             overflow: false,
             payload: Payload::Empty,
+            control: Some(Vec::new()),
             #[cfg(test)]
             steps: 0,
         }
@@ -175,7 +180,9 @@ impl Scanner {
     fn unchanged(&self, bytes: &[u8]) -> usize {
         match self.state {
             State::Ground => blocks(bytes, |byte| byte != ESC),
-            State::SosPmApc if self.payload != Payload::Empty => blocks(bytes, |byte| matches!(byte, 0x20..=0x7F)),
+            State::SosPmApc if matches!(self.payload, Payload::Kitty | Payload::Other) => {
+                blocks(bytes, |byte| matches!(byte, 0x20..=0x7F))
+            }
             _ => 0,
         }
     }
@@ -248,7 +255,26 @@ impl Scanner {
     /// write-until result to decide whether that command ran.
     #[must_use]
     pub fn in_kitty_graphics(&self) -> bool {
-        self.state == State::SosPmApc && self.payload == Payload::Kitty
+        self.state == State::SosPmApc && matches!(self.payload, Payload::KittyControl | Payload::Kitty)
+    }
+
+    /// Whether Ghostty waits for more data of an image once it ran the Kitty graphics command that `self` is in or just
+    /// left, when it waited so before it (`graphics_exec.zig`): a transmission with `m=1` starts or goes on with such a
+    /// wait, and one without it or a deletion ends it. True in doubt.
+    #[must_use]
+    pub fn kitty_data_due(&self, before: bool) -> bool {
+        let Some(control) = &self.control else {
+            return true;
+        };
+        let value = |key: u8| {
+            let mut pairs = control.split(|byte| *byte == b',').rev();
+            pairs.find_map(|pair| pair.strip_prefix(&[key, b'=']))
+        };
+        match value(b'a').unwrap_or(b"t") {
+            b"t" | b"T" | b"f" => value(b'm').is_some_and(|more| more.iter().any(|digit| *digit != b'0')),
+            b"d" => false,
+            _ => before,
+        }
     }
 
     /// One byte inside an SOS, PM or APC string: its first payload byte tells a Kitty graphics command, and a byte that
@@ -256,8 +282,18 @@ impl Scanner {
     /// actions only on a change of state (`Parser.next`), so the string goes on and the introducer is no payload.
     fn string(&mut self, byte: u8) {
         if is_string_put(byte) {
-            if self.payload == Payload::Empty {
-                self.payload = if byte == b'G' { Payload::Kitty } else { Payload::Other };
+            match self.payload {
+                Payload::Empty if byte == b'G' => {
+                    self.payload = Payload::KittyControl;
+                    self.control.get_or_insert_default().clear();
+                }
+                Payload::Empty => self.payload = Payload::Other,
+                Payload::KittyControl if byte == b';' => self.payload = Payload::Kitty,
+                Payload::KittyControl => match &mut self.control {
+                    Some(control) if control.len() < MAX_BODY => control.push(byte),
+                    control => *control = None,
+                },
+                Payload::Kitty | Payload::Other => {}
             }
             return;
         }
@@ -691,6 +727,40 @@ mod tests {
                 scanner.find(b"\x1b_\x05G");
                 assert!(!scanner.in_kitty_graphics(), "the first payload byte decides");
             }
+        }
+    }
+
+    #[test]
+    fn an_image_in_parts_is_due_until_its_last_part() {
+        let after = |before, command: &str| {
+            let mut scanner = Scanner::default();
+            let text = format!("text\x1b_G{command}");
+            for part in text.as_bytes().chunks(3) {
+                assert_eq!(scanner.find(part), None);
+            }
+            let inside = scanner.kitty_data_due(before);
+            assert_eq!(scanner.find(b"\x1b\\text"), None);
+            assert_eq!(scanner.kitty_data_due(before), inside, "{command}");
+            inside
+        };
+        let long = format!("i=1,{}m=0;AAAA", "s=1,".repeat(MAX_BODY / 4));
+        for (command, was_due, was_not) in [
+            ("a=t,i=1,f=24,s=1,v=1,m=1;AAAA", true, true),
+            ("a=T,m=1,i=1", true, true),
+            ("a=f,i=1,m=1;m=0,AAAA", true, true),
+            ("m=1;AAAA", true, true),
+            ("m=0;AAAA", false, false),
+            ("i=1,s=1,v=1;AAAA", false, false),
+            ("a=p,i=1,m=1", true, false),
+            ("a=q,i=1,s=1,v=1;AAAA", true, false),
+            ("a=d", false, false),
+            (&long, true, true),
+        ] {
+            assert_eq!(
+                (after(true, command), after(false, command)),
+                (was_due, was_not),
+                "{command}"
+            );
         }
     }
 

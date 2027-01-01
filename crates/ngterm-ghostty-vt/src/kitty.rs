@@ -6,6 +6,7 @@
 //!
 use std::marker::PhantomData;
 
+use crate::selection::{Point, PointTag};
 use crate::{Error, Handle, HeldTerminal, Terminal, ffi};
 
 /// A stored image's pixel layout (always decoded and decompressed: never PNG).
@@ -99,6 +100,17 @@ pub struct KittyPlacement {
     pub rows: u32,
     /// `None` when the library resolves nothing (its image is missing).
     pub render: Option<KittyRenderInfo>,
+}
+
+/// What places an image again as a program placed it ([`KittyGraphics::origins`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct KittyOrigin {
+    pub placement: KittyPlacement,
+    /// The part of the image asked for (`x=`, `y=`, `w=`, `h=`), not clamped; a zero size is the whole side.
+    pub source: PixelRect,
+    /// The top-left cell on the whole screen, its history included. `None` for a virtual placement, for a relative one,
+    /// and where the pixels of a cell are unknown and the placement does not ask for cells.
+    pub at: Option<Point>,
 }
 
 /// An image, borrowed from the terminal.
@@ -235,6 +247,33 @@ impl KittyGraphics<'_> {
     ///
     /// The library's result when the placements cannot be read.
     pub fn placements(&self) -> Result<Vec<KittyPlacement>, Error> {
+        self.each(|iterator| self.placement(iterator))
+    }
+
+    /// Every placement, with what places it again. It looks each cell up, which [`KittyGraphics::placements`] does not.
+    ///
+    /// # Errors
+    ///
+    /// As [`KittyGraphics::placements`].
+    pub fn origins(&self) -> Result<Vec<KittyOrigin>, Error> {
+        self.each(|iterator| {
+            let u32_of = |data| placement_value::<u32>(iterator, data).unwrap_or(0);
+            let placement = self.placement(iterator);
+            KittyOrigin {
+                placement,
+                source: PixelRect {
+                    x: u32_of(ffi::GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_X),
+                    y: u32_of(ffi::GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_Y),
+                    width: u32_of(ffi::GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_WIDTH),
+                    height: u32_of(ffi::GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_HEIGHT),
+                },
+                at: self.top_left(iterator, placement.image_id),
+            }
+        })
+    }
+
+    /// `read` of each placement.
+    fn each<T>(&self, read: impl Fn(ffi::GhosttyKittyGraphicsPlacementIterator) -> T) -> Result<Vec<T>, Error> {
         let mut iterator: ffi::GhosttyKittyGraphicsPlacementIterator = std::ptr::null_mut();
         // SAFETY: a null allocator selects the default one; `iterator` is a valid out-pointer.
         Error::check(unsafe {
@@ -254,9 +293,37 @@ impl KittyGraphics<'_> {
         let mut placements = Vec::new();
         // SAFETY: the iterator is live and filled from storage that cannot change while `self` borrows the terminal.
         while unsafe { ffi::ghostty_kitty_graphics_placement_next(iterator.ptr()) } {
-            placements.push(self.placement(iterator.ptr()));
+            placements.push(read(iterator.ptr()));
         }
         Ok(placements)
+    }
+
+    /// The top-left cell of the placement the iterator is on ([`KittyOrigin::at`]).
+    fn top_left(&self, iterator: ffi::GhosttyKittyGraphicsPlacementIterator, image_id: u32) -> Option<Point> {
+        // SAFETY: as in `image`.
+        let image = unsafe { ffi::ghostty_kitty_graphics_image(self.raw, image_id) };
+        if image.is_null() {
+            return None;
+        }
+        // SAFETY: an all-zero `GhosttySelection` is a valid value (null references).
+        let mut rect: ffi::GhosttySelection = unsafe { std::mem::zeroed() };
+        // SAFETY: the iterator is positioned on a placement of `image`; the terminal is live and borrowed.
+        let found =
+            unsafe { ffi::ghostty_kitty_graphics_placement_rect(iterator, image, self.terminal, &raw mut rect) };
+        if found != ffi::GHOSTTY_SUCCESS {
+            return None;
+        }
+        let mut cell = ffi::GhosttyPointCoordinate { x: 0, y: 0 };
+        // SAFETY: the reference was just taken from this terminal, which is borrowed; `cell` is a valid out-pointer.
+        let found = unsafe {
+            ffi::ghostty_terminal_point_from_grid_ref(
+                self.terminal,
+                &raw const rect.start,
+                PointTag::Screen.raw(),
+                &raw mut cell,
+            )
+        };
+        (found == ffi::GHOSTTY_SUCCESS).then_some(Point::new(PointTag::Screen, cell.x, cell.y))
     }
 
     /// The image `id`; `None` when there is none.
@@ -462,6 +529,29 @@ mod tests {
         terminal.resize(20, 5, 10, 20).unwrap();
         terminal.set_kitty_image_storage_limit(10_000_000).unwrap();
         terminal
+    }
+
+    #[test]
+    fn an_origin_places_an_image_again_also_from_the_history() {
+        let mut terminal = terminal();
+        terminal.vt_write(b"\x1b_Ga=t,i=1,f=24,s=2,v=2;AAAAAAAAAAAAAAAA\x1b\\");
+        terminal.vt_write(b"\r\n  \x1b_Ga=p,i=1,p=7,c=3,r=2,x=1,y=1,w=1,h=9,X=4,Y=5,z=-3,C=1\x1b\\");
+        terminal.vt_write(b"\x1b_Ga=p,i=1,p=8,U=1,c=2,r=2\x1b\\\r\n\n\n\n\n");
+        let graphics = terminal.kitty_graphics().unwrap();
+        let mut origins = graphics.origins().unwrap();
+        origins.sort_by_key(|origin| origin.placement.placement_id);
+        let [placed, held] = &origins[..] else {
+            panic!("{origins:?}");
+        };
+        assert_eq!(placed.at, Some(Point::new(PointTag::Screen, 2, 1)));
+        assert_eq!((placed.source.x, placed.source.y), (1, 1));
+        assert_eq!(
+            (placed.source.width, placed.source.height),
+            (1, 9),
+            "as asked, not clamped"
+        );
+        assert_eq!((placed.placement.x_offset, placed.placement.y_offset), (4, 5));
+        assert_eq!((held.placement.is_virtual, held.at), (true, None));
     }
 
     #[test]
