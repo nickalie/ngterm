@@ -153,10 +153,11 @@ build_variable("variable-text.ttf", "Weight Test Text", "WeightTestText", [ord("
 OTHER = [ord("m"), 0x0416, ALEF, 0x2764]
 build_variable("other-variable-text.ttf", "Weight Test Fallback", "WeightTestFallback", OTHER, [300, 600], 300)
 
-# the font of a script by the fallback names of cosmic-text, a usual fallback font with the long vowel mark alone, and a
-# font with no glyph for a mark or a selector
+# the font of a script by the fallback names of cosmic-text, a usual fallback font with the long vowel mark and the full
+# stop alone, and a font with no glyph for a mark or a selector
 SA, LONG_VOWEL, KA, GA, VOICED, KUZU, SELECTOR = 0x30B5, 0x30FC, 0x304B, 0x304C, 0x3099, 0x845B, 0xE0100
-KANA = [ord("m"), SA, LONG_VOWEL, KA, GA, VOICED, KUZU, SELECTOR]
+FULL_STOP = 0x3002
+KANA = [ord("m"), SA, LONG_VOWEL, KA, GA, VOICED, KUZU, SELECTOR, FULL_STOP]
 build("kana-text.ttf", "Noto Sans CJK JP", "NotoSansCJKjp-Regular", KANA)
-build("long-vowel-text.ttf", "DejaVu Sans", "DejaVuSans", [ord("m"), LONG_VOWEL])
+build("long-vowel-text.ttf", "DejaVu Sans", "DejaVuSans", [ord("m"), LONG_VOWEL, FULL_STOP])
 build("precomposed-text.ttf", "Composed Test Text", "ComposedTestText", [ord("m"), KA, GA, KUZU])
