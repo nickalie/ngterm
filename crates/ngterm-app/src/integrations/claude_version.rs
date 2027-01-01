@@ -40,7 +40,7 @@ fn probe(environment: &HashMap<String, String>, timeout: Duration) -> Option<Str
 #[cfg(windows)]
 fn probe(environment: &HashMap<String, String>, timeout: Duration) -> Option<String> {
     let arguments = ["/D", "/C", "claude", "--version"];
-    let (stdout, status) = login_shell::run_with_timeout("cmd.exe", &arguments, environment, timeout)?;
+    let (stdout, status) = login_shell::run_cmd(&arguments, environment, timeout)?;
     status?.success().then_some(stdout)
 }
 
