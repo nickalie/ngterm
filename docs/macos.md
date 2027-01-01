@@ -75,7 +75,7 @@ window, so it needs neither Metal nor an Accessibility grant. A hang that a syst
 new step, shown failing on the unfixed code first.
 
 The services smoke check uses the real AppKit and WebKit frameworks. It exercises accessibility settings, Carbon
-registration/unregistration, HTML clipboard contents, and a WKWebView load, title, theme injection, reparenting and
+registration/unregistration, and a WKWebView load, title, theme injection, reparenting and
 navigation refusal, fragment/subframe loads, download interruption, native bridge replies, editing menus, dead
 keys and reparented focus. The `macos_webview` integration test additionally uses real Wry and the production
 bridge scripts to check pending evaluations and promise replies. They can run in a macOS VM without a Metal GPU. The services runner launches a temporary app bundle through

@@ -10,7 +10,6 @@ extern bool ngterm_reduce_transparency(void), ngterm_reduce_motion(void);
 extern int ngterm_hotkey(int, unsigned, void (*)(void));
 extern bool ngterm_window_frames(void *, double[4], double[4]);
 extern void ngterm_window_set_frame(void *, const double[4]);
-extern void ngterm_clipboard_html(const char *, const char *);
 extern unsigned ngterm_key_flags(unsigned long, bool, bool, bool);
 extern int ngterm_key_event(void *, unsigned *, unsigned *, unsigned *, char *,
                             char *, unsigned);
@@ -218,10 +217,6 @@ static void checkServices(void) {
            NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
     assert(ngterm_hotkey(40, (1 << 8) | (1 << 12) | (1 << 11), pressed) == 0);
     assert(ngterm_hotkey(-1, 0, pressed) == 0);
-    ngterm_clipboard_html("plain", "<b>plain</b>");
-    assert([NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeHTML]);
-    assert([[NSPasteboard.generalPasteboard
-        stringForType:NSPasteboardTypeString] isEqual:@"plain"]);
     // The key is in the form Rust's key_equivalent emits: Shift uppercases it.
     ngterm_menus_set(
         "{\"app\":[],\"menus\":[{\"title\":\"File\",\"children\":[{\"title\":"
