@@ -487,7 +487,7 @@ impl WindowView {
             return;
         };
         let target = crate::deck::anchor_target(core, id, pending);
-        let look = crate::ask_dialog::Look::current(core, &self.deck.read(cx).env().config());
+        let look = crate::ask_dialog::Look::current(&self.deck.read(cx).env().config());
         if let Some(ask) = self.ask.as_mut().filter(|ask| ask.dialog.read(cx).id() == pending.id) {
             ask.target = target;
             ask.dialog.update(cx, |dialog, cx| dialog.set_look(look, cx));
@@ -1177,8 +1177,7 @@ impl Render for WindowView {
         #[cfg(test)]
         self.covered.set(covered);
         crate::html_overlay::set_covered(window, covered, cx);
-        div()
-            .id("window")
+        crate::chrome::window_root("window", cx)
             .capture_key_up(|event: &KeyUpEvent, window, cx| {
                 // a release of a press the keymap took is the keymap's: no terminal reports it
                 if crate::keymap_dispatch::key_up(event, window, cx) {

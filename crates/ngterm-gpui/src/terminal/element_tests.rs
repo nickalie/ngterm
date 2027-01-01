@@ -1,7 +1,10 @@
 //! Paint output for terminal decorations, padding, and cursor shapes.
 
-use gpui_kit::{TestAppContext, point};
+use gpui_kit::{ShapedGlyph, ShapedRun, TestAppContext, point};
 
+use std::time::{Duration, Instant};
+
+use super::super::row_cache::{Cluster, TextStyle};
 use super::super::surface::tests::Fixture;
 use super::*;
 
@@ -133,4 +136,126 @@ fn pixel_conversion_floors_sizes_and_saturates_device_limits() {
     assert_eq!(device_from(-4.0, 2.0), 0);
     assert!((device_to(9, 2.0) - 4.5).abs() < f32::EPSILON);
     assert_eq!(device_pixels(u32::MAX), DevicePixels(i32::MAX));
+}
+
+/// A run of cells with the texts of `cells`, two columns each.
+pub fn run_of(cells: &[&str]) -> TextRun {
+    let mut run = TextRun {
+        style: TextStyle {
+            bold: false,
+            italic: false,
+            color: ngterm_term::Rgb::default(),
+            alpha: 255,
+        },
+        text: String::new(),
+        clusters: Vec::new(),
+    };
+    for (col, cell) in (0..).step_by(2).zip(cells) {
+        let byte = run.text.len();
+        run.clusters.push(Cluster { byte, col });
+        run.text.push_str(cell);
+    }
+    run
+}
+
+/// Shaped runs: the font, then the text index and the position of each glyph.
+type Runs<'a> = &'a [(usize, &'a [(usize, f32)])];
+
+fn layout_of(runs: Runs) -> LineLayout {
+    let runs = runs.iter().map(|(font, glyphs)| ShapedRun {
+        font_id: FontId(*font),
+        glyphs: glyphs
+            .iter()
+            .map(|&(index, x)| ShapedGlyph {
+                id: GlyphId(1),
+                position: point(px(x), px(0.0)),
+                index,
+                is_emoji: false,
+            })
+            .collect(),
+    });
+    LineLayout {
+        runs: runs.collect(),
+        ..LineLayout::default()
+    }
+}
+
+#[test]
+fn the_first_glyph_is_that_of_the_start_of_the_text_in_a_layout_from_right_to_left() {
+    let line = layout_of(&[(1, &[(8, 0.0)]), (0, &[(4, 0.0), (0, 0.0)])]);
+    assert_eq!(first_font(&line), Some(FontId(0)));
+}
+
+#[test]
+fn a_cell_starts_at_its_leftmost_character_with_a_width() {
+    let vowel_sign = "\u{0915}\u{093F}";
+    let heart = "\u{2764}\u{200F}";
+    let cases: [(&str, &[&str], Runs, &[f32]); 8] = [
+        (
+            "a vowel sign before its consonant",
+            &[vowel_sign, vowel_sign],
+            &[(0, &[(3, 0.0), (0, 5.0), (9, 15.0), (6, 20.0)])],
+            &[0.0, 15.0],
+        ),
+        (
+            "a direction mark at the right edge, in another font",
+            &[heart],
+            &[(1, &[(3, 16.0)]), (0, &[(0, 0.0)])],
+            &[0.0],
+        ),
+        (
+            "a direction mark at the right edge, in the same font",
+            &[heart],
+            &[(0, &[(3, 16.0), (0, 0.0)])],
+            &[0.0],
+        ),
+        (
+            "a direction mark on the other side of the next cells",
+            &["\u{05D1}", "-\u{200E}", "G"],
+            &[(0, &[(3, 0.0), (6, 0.0), (2, 8.0), (0, 16.0)])],
+            &[16.0, 8.0, 0.0],
+        ),
+        (
+            "a vowel mark before its letter, to the left of it",
+            &["\u{05D9}\u{05B8}", "\u{0627}\u{064E}"],
+            &[(0, &[(6, -1.0), (4, 0.0), (2, 6.0), (0, 8.0)])],
+            &[8.0, 0.0],
+        ),
+        (
+            "an accent after its letter, to the left of it",
+            &["e\u{0301}", "e\u{0301}"],
+            &[(0, &[(0, 0.0), (0, -2.0), (3, 8.0), (4, 6.0)])],
+            &[0.0, 8.0],
+        ),
+        (
+            "two emojis of one cell in a layout from the right edge",
+            &["\u{05D1}", "\u{1F469}\u{200D}\u{1F4BB}"],
+            &[(0, &[(0, 40.0), (9, 20.0), (2, 0.0)])],
+            &[40.0, 0.0],
+        ),
+        (
+            "a mark with no glyph of its letter",
+            &["\u{0644}", "\u{0627}\u{064E}"],
+            &[(0, &[(4, 3.0), (0, 0.0)])],
+            &[0.0, 3.0],
+        ),
+    ];
+    for (name, cells, runs, expected) in cases {
+        let run = run_of(cells);
+        let origins = cell_origins(&layout_of(runs), &run, &(0..run.text.len()));
+        let expected: Vec<Pixels> = expected.iter().copied().map(px).collect();
+        assert_eq!(origins, expected, "{name}");
+    }
+}
+
+#[test]
+fn the_time_to_split_a_run_stays_low_when_each_cell_joins_the_next_in_another_font() {
+    for base in ["1\u{200D}", "\u{2764}\u{200D}"] {
+        let run = run_of(&[base, "\u{1F44B}\u{200D}"].repeat(10_000));
+        let start = Instant::now();
+        let parts = shaped_parts(&run, |text| text.starts_with(base).then_some(FontId(0)));
+        let time = start.elapsed();
+        assert_eq!(parts.len(), 20_000, "{base:?}");
+        assert!(time < Duration::from_secs(2), "{base:?}: {time:?}");
+    }
 }

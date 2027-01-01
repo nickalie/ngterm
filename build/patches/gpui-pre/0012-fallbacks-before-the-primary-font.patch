@@ -1,0 +1,89 @@
+The fallback fonts that come before the primary one, and whether a font has a character itself
+(GPUI patch for a first `font-family` without letters, 0004 of gpui-pre-wgpu). The text systems for Linux and macOS do
+not load a font without the letter m, and the one for Windows gives it no letter. The app thus takes the first family
+with letters as the primary one (`TextSystem::font_has_char`), and `FontFallbacks::before_primary` says how many of the
+fallbacks stand before it in the config. The weight and the style of the font select the face that `font_has_char` reads,
+also a face that the text system does not load (`PlatformTextSystem::font_has_char`, which the one for Linux has itself):
+a family can have letters in its bold face alone. The saved form and the JSON schema stay the plain list.
+scripts/vendor-gpui.sh applies this after the patches before it.
+
+diff -ruN a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1646,6 +1646,14 @@
+     fn font_strikeout(&self, _font_id: FontId) -> Option<(f32, f32)> {
+         None
+     }
++    /// Whether the face for `font` has a glyph for `ch` itself, with no fallback. DirectWrite gives glyph 0 for a missing
++    /// one.
++    fn font_has_char(&self, font: &Font, ch: char) -> bool {
++        self.font_id(font)
++            .ok()
++            .and_then(|font_id| self.glyph_for_char(font_id, ch))
++            .is_some_and(|glyph| glyph.0 != 0)
++    }
+     /// Get typographic bounds for a glyph.
+     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>>;
+     /// Get the advance width for a glyph.
+diff -ruN a/src/text_system/font_fallbacks.rs b/src/text_system/font_fallbacks.rs
+--- a/src/text_system/font_fallbacks.rs
++++ b/src/text_system/font_fallbacks.rs
+@@ -7,7 +7,11 @@
+ /// Fallback fonts family names are stored here.
+ #[derive(Default, Clone, Eq, PartialEq, Hash, Debug, Deserialize, Serialize, JsonSchema)]
+ #[serde(transparent)]
+-pub struct FontFallbacks(pub Arc<Vec<String>>, #[serde(skip)] Arc<Vec<String>>);
++pub struct FontFallbacks(
++    pub Arc<Vec<String>>,
++    #[serde(skip)] Arc<Vec<String>>,
++    #[serde(skip)] usize,
++);
+ 
+ impl FontFallbacks {
+     /// Get the fallback fonts family names
+@@ -17,17 +21,28 @@
+ 
+     /// Create a font fallback from a list of strings
+     pub fn from_fonts(fonts: Vec<String>) -> Self {
+-        FontFallbacks(Arc::new(fonts), Arc::default())
++        FontFallbacks(Arc::new(fonts), Arc::default(), 0)
+     }
+ 
+     /// Name the families that the user configured. The primary family can be one. A font that names none comes from the
+     /// app, such as the one of the interface.
+     pub fn with_configured_families(self, families: Vec<String>) -> Self {
+-        FontFallbacks(self.0, Arc::new(families))
++        FontFallbacks(self.0, Arc::new(families), self.2)
+     }
+ 
+     /// The families that the user configured.
+     pub fn configured_families(&self) -> &[String] {
+         self.1.as_slice()
+     }
++
++    /// Let the first `count` fallbacks come before the primary family, except for ASCII. The text system for Linux
++    /// alone reads this.
++    pub fn with_before_primary(self, count: usize) -> Self {
++        FontFallbacks(self.0, self.1, count)
++    }
++
++    /// The number of the first fallbacks that come before the primary family.
++    pub fn before_primary(&self) -> usize {
++        self.2.min(self.0.len())
++    }
+ }
+diff -ruN a/src/text_system.rs b/src/text_system.rs
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -357,6 +357,11 @@
+         self.resolve_font_uncached(font)
+     }
+ 
++    /// Whether the face for `font` has a glyph for `ch` itself, with no fallback.
++    pub fn font_has_char(&self, font: &Font, ch: char) -> bool {
++        self.platform_text_system.font_has_char(font, ch)
++    }
++
+     /// Prewarm any system font caches needed to shape text.
+     ///
+     /// This may be expensive, so callers should generally invoke it on a

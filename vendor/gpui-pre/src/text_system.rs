@@ -357,6 +357,11 @@ impl TextSystem {
         self.resolve_font_uncached(font)
     }
 
+    /// Whether the face for `font` has a glyph for `ch` itself, with no fallback.
+    pub fn font_has_char(&self, font: &Font, ch: char) -> bool {
+        self.platform_text_system.font_has_char(font, ch)
+    }
+
     /// Prewarm any system font caches needed to shape text.
     ///
     /// This may be expensive, so callers should generally invoke it on a

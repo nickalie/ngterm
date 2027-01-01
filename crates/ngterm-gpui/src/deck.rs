@@ -772,7 +772,7 @@ impl Deck {
             zoom,
             look: self.look,
             shown,
-            ask_look: ask_dialog::Look::current(core, &self.env.config()),
+            ask_look: ask_dialog::Look::current(&self.env.config()),
         };
         let ids: Vec<Uuid> = self.order.clone();
         for id in ids {
