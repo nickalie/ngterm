@@ -8,6 +8,7 @@ import com.nickalie.ngterm.core.ffi.ClipboardPart
 import com.nickalie.ngterm.core.ffi.ClipboardReadConsent
 import com.nickalie.ngterm.core.ffi.ClipboardReadFacts
 import com.nickalie.ngterm.core.ffi.ClipboardReply
+import com.nickalie.ngterm.core.ffi.MobileCoreInterface
 import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.PaneRef
@@ -31,13 +32,21 @@ import kotlin.coroutines.CoroutineContext
 /**
  * The device's clipboard per MIME type, as a program's reads see it (text as `text/plain`). [take] reads one clip
  * once: each of [mimes] it holds, in that order, the types it holds when [list] asks, and whether the device marks
- * that same clip sensitive; nothing when it holds none (or the app may not read it).
+ * that same clip sensitive; nothing when it holds none (or the app may not read it). [clip] is the system's sign of the
+ * clip it holds, which each new clip changes: [NO_CLIP] when it holds none (or the app may not read it). It reads no
+ * data, so Android shows no notice of it.
  */
-fun interface DeviceClipboard {
+interface DeviceClipboard {
     fun take(
         mimes: List<String>,
         list: Boolean,
     ): ClipboardSnapshot
+
+    fun clip(): Long
+
+    companion object {
+        const val NO_CLIP = 0L
+    }
 }
 
 /**
@@ -79,16 +88,21 @@ data class ClipboardRead(
     val list: Boolean = false,
     val canRemember: Boolean = false,
     val granted: Boolean = false,
-)
+) {
+    /** Whether it asks for data: it is no listing of the types, and names at least one. */
+    internal val asksData: Boolean get() = !listOnly && mimes.isNotEmpty()
+}
 
 /**
  * What the clipboard holds of a read's types: each one it holds, the types it holds when the read asked, and whether
- * the device marks the clip [sensitive] (a password manager's, an exported key).
+ * the device marks the clip [sensitive] (a password manager's, an exported key). [clip] is the sign of the clip it was
+ * taken from ([DeviceClipboard.clip]).
  */
 data class ClipboardSnapshot(
     val contents: List<ClipboardPart>,
     val available: List<String>,
     val sensitive: Boolean = false,
+    val clip: Long = DeviceClipboard.NO_CLIP,
 )
 
 /**
@@ -98,7 +112,9 @@ data class ClipboardSnapshot(
  * once too. A read that would hand over a clip the device marks sensitive always asks, with the snapshot that showed
  * it, and its answer is for that one read ([asksOnce]): it keeps no grant and trusts no machine. The rule is the
  * core's ([consent], its `clipboard_read_consent`; the app's tests, which run without the native library, give their
- * own). The prompt shows what the read would hand over ([preview]); its Allow hands over exactly that. A read the
+ * own). The prompt shows what the read would hand over ([preview]); its Allow hands over exactly that. A Deny counts
+ * for the clip its prompt showed, in that terminal ([RefusedClips]): reads of that clip there are refused unasked,
+ * those already waiting too, until the clipboard holds a new one or the terminal attaches anew. A read the
  * core dismisses (its pane hidden, detached, lost or exited: the core denied it) leaves [pending]. The core's own
  * thread delivers the requests and dismissals in order, and both are taken on it, so a dismissal never overtakes its
  * request. The clipboard is never read on that thread (another app's image is a content provider's stream, which may
@@ -129,6 +145,7 @@ class ClipboardReads(
     private val unasked = Channel<ClipboardRead>(Channel.UNLIMITED)
     private val unanswered: MutableSet<ClipboardRead> = ConcurrentHashMap.newKeySet()
     private val rule = ReadConsent(consent) { it in trustedState.value }
+    private val refused = RefusedClips(clipboard)
 
     /** The machines whose reads are answered unasked, as this class last heard. */
     internal val trusted: StateFlow<Set<String>> = trustedState.asStateFlow()
@@ -147,7 +164,7 @@ class ClipboardReads(
         scope.launch {
             for (read in unasked) {
                 withContext(io) {
-                    if (read in unanswered) settle(read, takenOrNull { clipboard.snapshot(read) })
+                    if (read in unanswered) settle(read)
                 }
             }
         }
@@ -167,8 +184,8 @@ class ClipboardReads(
                         event.canRemember,
                         event.granted,
                     )
-                val asksData = !read.listOnly && read.mimes.isNotEmpty()
-                if (rule.of(read, asksData, sensitive = false) == ClipboardReadConsent.UNASKED) {
+                // a terminal with a refused clip needs the clipboard's sign, which is not asked for on this thread
+                if ((read.asksData && read.pane in refused) || !rule.asks(read)) {
                     answerUnasked(read)
                 } else {
                     pendingState.update { it + read }
@@ -182,6 +199,14 @@ class ClipboardReads(
                     reads.filterNot { it.pane == event.pane && it.readId == event.readId }
                 }
                 shown.keys.removeAll { it.pane == event.pane && it.readId == event.readId }
+            }
+
+            is MobileEvent.PaneAttached -> {
+                refused.forget { it == event.pane }
+            }
+
+            is MobileEvent.PaneEnded -> {
+                refused.forget { it == event.pane }
             }
 
             else -> {}
@@ -199,7 +224,7 @@ class ClipboardReads(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: RuntimeException) {
-            if (read in pending.value) deny(read)
+            refuse { it == read }
             null
         }
 
@@ -215,7 +240,7 @@ class ClipboardReads(
     ) {
         this.shown.remove(read)
         pendingState.update { it - read }
-        reply(read, shown.allowed(remember && read.canRemember && !asksOnce(read, shown)))
+        connections.core.reply(read, shown.allowed(remember && read.canRemember && !asksOnce(read, shown)))
     }
 
     /**
@@ -242,6 +267,7 @@ class ClipboardReads(
         unsaved.update { it + machine }
         trustedState.update { it + machine }
         scope.launch { trust.allow(machine) }
+        refused.forget { it.machineId == machine }
         var answered = emptyList<ClipboardRead>()
         // a read [settle] is still moving into [pending] (still in [unanswered]) stays: settle's end decides it, and
         // a requeue would find its entry used up
@@ -252,7 +278,7 @@ class ClipboardReads(
             others
         }
         this.shown.remove(read)
-        reply(read, shown.allowed(remember && read.canRemember))
+        connections.core.reply(read, shown.allowed(remember && read.canRemember))
         for (each in answered - read) {
             this.shown.remove(each)
             answerUnasked(each)
@@ -266,55 +292,75 @@ class ClipboardReads(
     suspend fun revoke(machineId: String) {
         unsaved.update { it - machineId }
         trustedState.update { it - machineId }
+        refused.forget { it.machineId == machineId }
         trust.revoke(machineId)
     }
 
-    /** Refuses [read]: its program reads an empty clipboard (OSC 52) or is told it was refused. */
+    /**
+     * The user refuses [read]: its program reads an empty clipboard (OSC 52) or is told it was refused, and so does
+     * each read of the same clip in that terminal, waiting or later. A prompt that showed nothing yet was about the
+     * clip the clipboard holds now.
+     */
     fun deny(read: ClipboardRead) {
-        shown.remove(read)
-        pendingState.update { it - read }
-        reply(read, ClipboardReply.Deny)
+        if (read !in pending.value) return
+        val now = refused.current()
+        refused.add(read.pane, shown[read]?.clip ?: now)
+        refuse { it == read || refused.covers(it.pane) { shown[it]?.clip ?: now } }
     }
 
-    // answers [read] with a snapshot taken off the caller's thread (the core's, or the main thread)
+    // refuses the reads in [pending] that [matches]; on its own it is the app's refusal, which counts for no later read
+    private fun refuse(matches: (ClipboardRead) -> Boolean) {
+        var gone = emptyList<ClipboardRead>()
+        pendingState.update { reads ->
+            val (matching, others) = reads.partition(matches)
+            gone = matching
+            others
+        }
+        for (each in gone) {
+            shown.remove(each)
+            connections.core.reply(each, ClipboardReply.Deny)
+        }
+    }
+
+    // answers [read] off the caller's thread (the core's, or the main thread)
     private fun answerUnasked(read: ClipboardRead) {
         unanswered += read
         unasked.trySend(read)
     }
 
-    // answers an unasked read with what was [taken] (a failed read refuses this read, not every later one), or asks
-    // about it after all, showing [taken]: a clip marked sensitive, or a permission that went meanwhile
-    private fun settle(
-        read: ClipboardRead,
-        taken: ClipboardSnapshot?,
-    ) {
-        if (taken == null || rule.of(read, taken) == ClipboardReadConsent.UNASKED) {
-            if (unanswered.remove(read)) reply(read, taken?.allowed(remember = false) ?: ClipboardReply.Deny)
+    // refuses [read] when it asks for the clip the user refused to its terminal; else answers it with what it takes of
+    // the clipboard (a failed read refuses this read, not every later one), or asks about it after all, showing that: a
+    // clip marked sensitive, or a permission that went meanwhile or never was
+    private fun settle(read: ClipboardRead) {
+        val isRefused = read.asksData && refused.covers(read.pane)
+        val asks = !isRefused && rule.asks(read)
+        val taken = if (isRefused || asks) null else takenOrNull { clipboard.snapshot(read) }
+        if (!asks && (taken == null || rule.of(read, taken) == ClipboardReadConsent.UNASKED)) {
+            val reply = taken?.allowed(remember = false) ?: ClipboardReply.Deny
+            if (unanswered.remove(read)) connections.core.reply(read, reply)
             return
         }
-        shown[read] = taken
+        taken?.let { shown[read] = it }
         pendingState.update { it + read }
         if (!unanswered.remove(read)) {
             pendingState.update { it - read }
             shown.remove(read)
+        } else if (taken != null && refused.covers(read.pane) { taken.clip }) {
+            // refused while it was taken
+            refuse { it == read }
         }
     }
+}
 
-    private fun reply(
-        read: ClipboardRead,
-        reply: ClipboardReply,
-    ) {
-        try {
-            connections.core.answerClipboardRead(
-                read.pane.machineId,
-                read.pane.sessionId,
-                read.pane.paneId,
-                read.readId,
-                reply,
-            )
-        } catch (_: MobileException) {
-            // the core has stopped: no program is left waiting
-        }
+// answers [read] with [reply]
+private fun MobileCoreInterface.reply(
+    read: ClipboardRead,
+    reply: ClipboardReply,
+) {
+    try {
+        answerClipboardRead(read.pane.machineId, read.pane.sessionId, read.pane.paneId, read.readId, reply)
+    } catch (_: MobileException) {
+        // the core has stopped: no program is left waiting
     }
 }
 
@@ -326,14 +372,16 @@ private class ReadConsent(
     private val consent: (ClipboardReadFacts) -> ClipboardReadConsent,
     private val trusted: (machineId: String) -> Boolean,
 ) {
+    /** Whether [read] asks, as far as is known before the clipboard is read. */
+    fun asks(read: ClipboardRead) = of(read, read.asksData, sensitive = false) != ClipboardReadConsent.UNASKED
+
     /** For [read] handing over what was [taken]. */
     fun of(
         read: ClipboardRead,
         taken: ClipboardSnapshot,
     ) = of(read, discloses = taken.contents.isNotEmpty(), sensitive = taken.sensitive)
 
-    /** For [read] before the clipboard is read: [discloses] says whether it asks for data. */
-    fun of(
+    private fun of(
         read: ClipboardRead,
         discloses: Boolean,
         sensitive: Boolean,

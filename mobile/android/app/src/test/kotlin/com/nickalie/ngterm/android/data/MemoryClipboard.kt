@@ -2,15 +2,30 @@ package com.nickalie.ngterm.android.data
 
 import com.nickalie.ngterm.core.ffi.ClipboardPart
 import com.nickalie.ngterm.core.ffi.ClipboardReply
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * A device clipboard in memory, holding [contents] (each its own type), marked [sensitive] or not: what the clipboard
- * reads see in tests.
+ * reads see in tests. Each change of either is a new clip, as on a device.
  */
 class MemoryClipboard(
-    @Volatile var contents: List<ClipboardPart> = emptyList(),
-    @Volatile var sensitive: Boolean = false,
+    contents: List<ClipboardPart> = emptyList(),
+    sensitive: Boolean = false,
 ) : DeviceClipboard {
+    private val copies = AtomicLong(1)
+
+    @Volatile var contents: List<ClipboardPart> = contents
+        set(value) {
+            field = value
+            copies.incrementAndGet()
+        }
+
+    @Volatile var sensitive: Boolean = sensitive
+        set(value) {
+            field = value
+            copies.incrementAndGet()
+        }
+
     /** Its text alone, as most tests set it; `null`: it holds nothing. */
     var text: String?
         get() = contents.firstOrNull { it.mime == "text/plain" }?.data?.decodeToString()
@@ -32,8 +47,11 @@ class MemoryClipboard(
             contents = mimes.mapNotNull { mime -> held.firstOrNull { it.mime == mime } },
             available = if (list) held.map { it.mime } else emptyList(),
             sensitive = sensitive,
+            clip = clip(),
         )
     }
+
+    override fun clip(): Long = if (contents.isEmpty()) DeviceClipboard.NO_CLIP else copies.get()
 }
 
 fun part(

@@ -54,6 +54,15 @@ class ClipboardReadsTest {
         )
     }
 
+    // [clipboard], whose data [take] hands over
+    private fun device(take: (List<String>, Boolean) -> ClipboardSnapshot) =
+        object : DeviceClipboard by clipboard {
+            override fun take(
+                mimes: List<String>,
+                list: Boolean,
+            ) = take(mimes, list)
+        }
+
     private fun request(
         read: ClipboardRead,
         granted: Boolean = false,
@@ -124,7 +133,7 @@ class ClipboardReadsTest {
             val reads = reads()
             advanceUntilIdle()
             request(1u)
-            request(2u)
+            request(2u, PaneRef("m1", "s2", "P2"))
             reads.deny(reads.pending.value.first())
             clipboard.text = null
             reads.pending.value
@@ -289,7 +298,7 @@ class ClipboardReadsTest {
     fun anUnaskedReadDismissedWhileItsSnapshotIsTakenGoesUnanswered() =
         runTest {
             val dismissing =
-                DeviceClipboard { mimes, list ->
+                device { mimes, list ->
                     core.emit(MobileEvent.ClipboardReadDismiss(pane, 1u))
                     clipboard.take(mimes, list)
                 }
@@ -306,7 +315,7 @@ class ClipboardReadsTest {
         runTest {
             var failing = true
             val flaky =
-                DeviceClipboard { mimes, list ->
+                device { mimes, list ->
                     if (failing) {
                         failing = false
                         error("the provider failed")
@@ -325,7 +334,7 @@ class ClipboardReadsTest {
     fun anAskedReadWhoseClipboardFailsToPreviewIsRefused() =
         runTest {
             val failing =
-                DeviceClipboard { _, _ -> error("the provider failed") }
+                device { _, _ -> error("the provider failed") }
             val reads = reads(device = failing)
             advanceUntilIdle()
             request(1u)
@@ -457,7 +466,7 @@ class ClipboardReadsTest {
         runTest {
             clipboard.sensitive = true
             val dismissing =
-                DeviceClipboard { mimes, list ->
+                device { mimes, list ->
                     core.emit(MobileEvent.ClipboardReadDismiss(pane, 1u))
                     clipboard.take(mimes, list)
                 }

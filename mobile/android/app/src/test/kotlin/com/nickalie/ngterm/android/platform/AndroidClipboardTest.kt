@@ -10,12 +10,14 @@ import android.os.PersistableBundle
 import android.os.TransactionTooLargeException
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.nickalie.ngterm.android.data.DeviceClipboard
 import com.nickalie.ngterm.android.data.RED_PNG
 import com.nickalie.ngterm.android.data.key
 import com.nickalie.ngterm.android.data.part
 import com.nickalie.ngterm.core.ffi.ClipboardPart
 import com.nickalie.ngterm.core.ffi.ClipboardWriteStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +26,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowClipboardManager
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /** The terminal's clipboard boundary per MIME type: text, HTML and images in, the same out, and clears. */
 @RunWith(AndroidJUnit4::class)
@@ -75,6 +79,19 @@ class AndroidClipboardTest {
         assertEquals(false, clipboard.take(listOf("text/plain"), list = false).sensitive)
         manager.setPrimaryClip(ClipData.newPlainText("plain", "ls -la"))
         assertEquals(false, clipboard.take(listOf("text/plain"), list = false).sensitive)
+    }
+
+    @Test
+    fun eachNewClipHasASignOfItsOwnAlsoOneWithTheSameContent() {
+        assertEquals("nothing on the clipboard", DeviceClipboard.NO_CLIP, clipboard.clip())
+        clipboard.write(listOf(part("text/plain", "hunter2")))
+        val first = clipboard.clip()
+        // the clock that Robolectric stamps a clip with moves only when told
+        ShadowSystemClock.advanceBy(Duration.ofMillis(1))
+        assertEquals("the sign stays while the clip does", first, clipboard.clip())
+        assertEquals("a take names the clip it read", first, clipboard.take(listOf("text/plain"), list = false).clip)
+        manager.setPrimaryClip(ClipData.newPlainText("other", "hunter2"))
+        assertNotEquals(first, clipboard.clip())
     }
 
     @Test
@@ -279,6 +296,7 @@ class AndroidClipboardTest {
         assertEquals(ClipboardWriteStatus.UNSUPPORTED, clipboard.write(emptyList()))
         assertEquals(emptyList<ClipboardPart>(), clipboard.read(listOf("text/plain")))
         assertEquals(emptyList<String>(), clipboard.types())
+        assertEquals(DeviceClipboard.NO_CLIP, clipboard.clip())
     }
 }
 
