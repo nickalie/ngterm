@@ -249,13 +249,13 @@ fn the_lead_cover_below_an_overlay_hears_no_press_and_no_click(cx: &mut TestAppC
         }
         // beside the floating program
         h.cx.simulate_click(gpui_kit::point(px(20.), px(20.)), gpui_kit::Modifiers::default());
-        h.turn();
-        assert!(h.state.core.take_pane_replacements().is_empty(), "{pane:?}");
         let keyboard = match pane {
             Some(_) => pane_overlays(&mut h, session)[0].2,
             None => program(&mut h, session).unwrap().1,
         };
         assert!(keyboard, "the overlay keeps the keyboard: {pane:?}");
+        h.turn();
+        assert!(h.state.core.take_pane_replacements().is_empty(), "{pane:?}");
         h.dispatch(Command::Session(SessionCmd::OverlayClose), session, |args| {
             args.pane = pane.map(str::to_owned);
         });
