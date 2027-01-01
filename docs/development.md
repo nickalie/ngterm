@@ -1029,6 +1029,9 @@ and how this build does it where the OS matters:
   collects them only where `pi` is on `PATH`, which CI does not have: run both after a change of the extension.
   A Node capability probe checks the required flags. A missing or incompatible Node skips the test unless
   `NGTERM_REQUIRE_NODE_TESTS` is set, which makes it fail instead.
+- For the iOS script tests (`crates/ngterm-mobile/tests/ios_sim_runner.rs`): `jq` and `python3`, both in `/usr/bin` or
+  `/bin`. They run `scripts/setup-ios.sh` and `scripts/ios-sim-runner.sh` against a stand-in Xcode, on Linux too.
+  Without `jq` they fail, and the output of the script names it; they never skip.
 - For native OMP end-to-end tests (`crates/ngterm-gpui/tests/omp.rs`): the real `omp` executable (a release binary,
   or the Bun install's script with `bun` on `PATH`), Python 3, Xvfb, lavapipe and a local OpenAI-compatible chat
   endpoint. The pane's `PATH` gets the directories of `omp` and of its script interpreter. These tests use a private home, display, buses and ngterm socket.
@@ -1044,26 +1047,27 @@ and how this build does it where the OS matters:
   toolchain's `llvm-tools` component (`rustup component add llvm-tools`).
 
 On Ubuntu 26.04, the `linux` CI job's packages (the last two lines, with meson and ninja, build weston 15, which
-the GPUI runs need and 26.04 lacks; fish and zsh run the replay scripts' tests in their shells) plus `zstd` and
+the GPUI runs need and 26.04 lacks; fish and zsh run the replay scripts' tests in their shells) plus `zstd`, `jq` and
 `python3-venv`. Ubuntu has no WPE WebKit, so the app builds there without its HTML overlays ([WPE WebKit](#wpe-webkit)):
 
 ```sh
 sudo apt-get install pkg-config libfontconfig-dev libfreetype-dev \
   meson ninja-build libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
   curl xz-utils zstd patch ncurses-bin fish zsh fontconfig fonts-dejavu-core \
-  dbus-daemon weston xvfb x11-xkb-utils libgl1-mesa-dri libegl-mesa0 mesa-vulkan-drivers python3-venv \
+  dbus-daemon weston xvfb x11-xkb-utils libgl1-mesa-dri libegl-mesa0 mesa-vulkan-drivers python3-venv jq \
   g++ libpixman-1-dev libinput-dev libevdev-dev libudev-dev libdrm-dev libegl-dev libgles-dev libgbm-dev \
   libcairo2-dev libpango1.0-dev libpng-dev hwdata
 ```
 
 On Arch, the `conformance` CI container's packages but git and rustup (WPE WebKit and lavapipe from the distribution;
-zsh and fish for the Live tests of those login shells; at-spi2-core and gobject-introspection for the ui layer):
+zsh and fish for the Live tests of those login shells; at-spi2-core and gobject-introspection for the ui layer) plus
+`jq`:
 
 ```sh
 sudo pacman -S --needed wpewebkit bubblewrap meson ninja wayland wayland-protocols libxkbcommon libxcb \
   curl xz zstd patch ncurses fontconfig ttf-dejavu procps-ng weston dbus xorg-server-xvfb mesa vulkan-swrast \
   pixman libinput libevdev libdrm cairo pango libpng hwdata seatd lcms2 python zsh fish \
-  at-spi2-core gobject-introspection
+  at-spi2-core gobject-introspection jq
 ```
 
 Run-time dependencies of every `ngterm` binary:
