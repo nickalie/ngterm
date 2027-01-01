@@ -545,9 +545,9 @@ impl CosmicTextSystemState {
         })
     }
 
-    /// The face nearest to `primary` in an installed family that cannot be a primary font. An embedded one stays behind
-    /// the fonts of the user. The glyphs of a color font can cover the next cell, and GPUI leaves those of an unknown one
-    /// blank.
+    /// The face nearest to `primary` in an installed family that has no letters in that style. Another face of the family
+    /// can have them. An embedded one stays behind the fonts of the user. The glyphs of a color font can cover the next
+    /// cell, and GPUI leaves those of an unknown one blank.
     fn load_face_without_letters(
         &mut self,
         family: &str,
@@ -1343,21 +1343,39 @@ fn is_embedded(face: &cosmic_text::fontdb::FaceInfo) -> bool {
     matches!(face.source, cosmic_text::fontdb::Source::Binary(_))
 }
 
-/// How far a face is from a style. The nearest face has the lowest value.
+/// How far a face is from a style. The nearest face has the lowest value, and it is the one that fontdb and font-kit
+/// take (CSS Fonts Level 3, 5.2).
 fn style_distance(
     face: &cosmic_text::fontdb::FaceInfo,
     style: Style,
     weight: Weight,
     stretch: Stretch,
-) -> (bool, u16, u16) {
+) -> ((bool, u16), u8, (u8, u16)) {
+    let is_behind = if stretch <= Stretch::Normal {
+        face.stretch > stretch
+    } else {
+        face.stretch < stretch
+    };
+    let width_distance = face.stretch.to_number().abs_diff(stretch.to_number());
+    let style_rank = match (style, face.style) {
+        (wanted, found) if wanted == found => 0,
+        (_, Style::Oblique) | (Style::Oblique, Style::Italic) => 1,
+        _ => 2,
+    };
+    let weight_rank = match (weight.0, face.weight.0) {
+        (wanted, found) if wanted == found => 0,
+        (400..450, 500) | (450..=500, 400) => 1,
+        (wanted, found) if (wanted <= 500) == (found < wanted) => 2,
+        _ => 3,
+    };
     (
-        face.style != style,
-        face.weight.0.abs_diff(weight.0),
-        face.stretch.to_number().abs_diff(stretch.to_number()),
+        (is_behind, width_distance),
+        style_rank,
+        (weight_rank, face.weight.0.abs_diff(weight.0)),
     )
 }
 
-/// Whether the face of `family` nearest to a style has a glyph for `ch`. Of two faces that are as near, one is enough.
+/// Whether the face of `family` nearest to a style has a glyph for `ch`. cosmic-text takes the first of two equal faces.
 fn nearest_face_has(
     db: &cosmic_text::fontdb::Database,
     family: &str,
@@ -1366,10 +1384,8 @@ fn nearest_face_has(
 ) -> bool {
     db.faces()
         .filter(|face| face.families.iter().any(|(name, _)| name == family))
-        .filter(|face| is_found_by_its_values(db, face))
-        .min_set_by_key(|face| style_distance(face, style, weight, stretch))
-        .into_iter()
-        .any(|face| face_has(db, face.id, |font| font.charmap().map(ch) != 0))
+        .min_by_key(|face| style_distance(face, style, weight, stretch))
+        .is_some_and(|face| face_has(db, face.id, |font| font.charmap().map(ch) != 0))
 }
 
 /// Without its face in the database, no search of cosmic-text can give a cluster to a font that leaves the cell blank.
