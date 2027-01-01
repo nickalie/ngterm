@@ -48,6 +48,7 @@ def test_a_press_on_a_row_selects_a_session_and_folds_a_workspace(adapter, ctl, 
     """The accessibility press does what one click does. Where the names take none (`sidebar-names-take-no-press`), the
     pointer clicks them."""
     wid = assert_ok(ctl.request("workspace.new", name="ui-press-ws"))["id"]
+    names = {"ui-press-first", "ui-press-second"}
     first, second = (_new(ctl, workspace=wid) for _ in range(2))
     for sid, name in ((first, "ui-press-first"), (second, "ui-press-second")):
         assert_ok(ctl.request("session.rename", sid, name=name))
@@ -66,6 +67,9 @@ def test_a_press_on_a_row_selects_a_session_and_folds_a_workspace(adapter, ctl, 
         for folded in (True, False):
             press("workspace-row", "ui-press-ws")
             ctl.wait_tree(lambda tree, folded=folded: collapsed(tree) is folded)
+            # UIA folds or opens by the state that the row shows, and the row shows it after the tree does
+            shown = set() if folded else names
+            wait_until(lambda shown=shown: names & set(_texts(ui, "session-row")) == shown)
         assert not ui.all("edit-field"), "two presses are no double click"
     finally:
         assert_ok(ctl.request("workspace.delete", wid))
