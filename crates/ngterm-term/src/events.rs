@@ -12,7 +12,8 @@
 //! Every other event stays, and no report is merged across one, so a notification, a clipboard request or the exit
 //! sees the title and the directory that the program set before it. What does not merge is bounded by the IO worker,
 //! which feeds no more output while [`EventQueue::is_full`] (Ghostty's `surfaceMessageWriter` waits for its app mailbox
-//! the same way).
+//! the same way). Only between the end of the program and its exit report does the output not wait
+//! ([`crate::mailbox::Mailbox::child_exited`]).
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -23,7 +24,7 @@ use ngterm_core::remote::reconnect::is_notice;
 use crate::effects::PaneEvent;
 use crate::pwd;
 
-/// The most events one [`crate::Pane::take_events`] gives, and how many wait before the IO worker feeds no more output.
+/// The most events one [`crate::Pane::take_events`] gives, and how many make the queue full ([`EventQueue::is_full`]).
 pub(crate) const BATCH: usize = 1024;
 /// How many events back a new one looks for those it replaces.
 const LOOK_BACK: usize = 16;
