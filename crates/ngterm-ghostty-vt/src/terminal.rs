@@ -702,12 +702,17 @@ impl Terminal {
         })
     }
 
-    /// Own a terminal the library created (a decoded snapshot), with no effects and no pending history. The caller
-    /// sealed the process-global hooks before the library created it, as [`Terminal::new`] does.
-    /// Takes over `raw`, allocated in `memory` when it is given.
-    pub(crate) fn from_raw(raw: ffi::GhosttyTerminal, memory: Option<Bounded>) -> Result<Self, Error> {
+    /// Own a terminal the library created (a decoded snapshot), with no effects, and the decoder that still restores
+    /// its `history`. The caller sealed the process-global hooks before the library created it, as [`Terminal::new`]
+    /// does. Takes over `raw`, allocated in `memory` when it is given, and so is the decoder.
+    pub(crate) fn from_raw(
+        raw: ffi::GhosttyTerminal,
+        history: Option<PendingHistory>,
+        memory: Option<Bounded>,
+    ) -> Result<Self, Error> {
         Ok(Self {
-            history: None,
+            // first, as on a drop: an error below frees the decoder before its memory
+            history,
             raw: Handle::new(raw, ffi::ghostty_terminal_free)?,
             effects: None,
             grants: std::sync::Arc::default(),
