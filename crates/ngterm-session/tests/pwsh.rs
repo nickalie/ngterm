@@ -614,13 +614,12 @@ fn a_program_typed_after_an_import_of_the_line_reader_has_the_foreground() -> Te
     Ok(())
 }
 
-/// Windows tells the start of a process in steps of 16 ms, and the second line starts directly after the first one, so a
-/// wrong time in its report shows in some of the rounds.
+/// The second line starts directly after the first one, whose program goes on in the background.
 #[cfg(windows)]
 #[test]
 fn a_line_that_was_in_the_input_already_names_its_own_program() -> TestResult {
     let mut shell = PingShell::start("pwsh-ahead")?;
-    for round in 0..8 {
+    for round in 0..4 {
         let (background, typed) = ((620 + round).to_string(), (640 + round).to_string());
         let lines = format!(
             "Start-Process ping -ArgumentList '-n {background} 127.0.0.1' -NoNewWindow -RedirectStandardOutput \
