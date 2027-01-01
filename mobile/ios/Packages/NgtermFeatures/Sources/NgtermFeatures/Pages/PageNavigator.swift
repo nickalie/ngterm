@@ -53,6 +53,31 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
         return .failed(reason: error.localizedDescription)
     }
 
+    // the entry of `list` nearest to the one that shows whose document is at `url`
+    private static func step(to url: URL, in list: WKBackForwardList) -> WKBackForwardListItem? {
+        let steps = Array(list.backList.reversed().enumerated()) + Array(list.forwardList.enumerated())
+        return steps.filter { document($0.element.url) == document(url) }.min { $0.offset < $1.offset }?.element
+    }
+
+    private static func document(_ url: URL) -> Substring {
+        url.absoluteString.prefix { $0 != "#" }
+    }
+
+    /// Asks again for the address that the page did not get, as it did at first; `false` when there is none.
+    internal func retry(in web: WKWebView) -> Bool {
+        guard let refused = loads.refused else {
+            return false
+        }
+        if refused.isStep, let step = Self.step(to: refused.url, in: web.backForwardList) {
+            web.go(to: step)
+        } else {
+            // the core allowed it at the user's tap, and no tap comes with this load
+            followed = refused.url
+            web.load(URLRequest(url: refused.url))
+        }
+        return true
+    }
+
     internal func webView(
         _ web: WKWebView,
         decidePolicyFor action: WKNavigationAction
@@ -63,6 +88,7 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
         let target: PageTarget = action.targetFrame.map { $0.isMainFrame ? .mainFrame : .subframe } ?? .newWindow
         if target == .mainFrame, followed == url {
             followed = nil
+            loads.allows(action)
             return .allow
         }
         let isFollowed = action.navigationType == .linkActivated
@@ -74,7 +100,11 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
         )
         switch answer {
         case .allow:
-            guard target == .mainFrame, isFollowed, leavesSite(url, of: web) else {
+            guard target == .mainFrame else {
+                return .allow
+            }
+            guard isFollowed, leavesSite(url, of: web) else {
+                loads.allows(action)
                 return .allow
             }
             // the system would let an app that claims the address take a followed link: load it here instead
@@ -101,7 +131,7 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
         if response.isForMainFrame {
             report(.responded(shows: isShown))
             if isShown {
-                loads.comes(in: web)
+                loads.comes(response.response, in: web)
             }
         }
         decisionHandler(isShown ? .allow : .cancel)
@@ -130,8 +160,9 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
         didFailProvisionalNavigation navigation: WKNavigation?,
         withError error: any Error
     ) {
-        loads.fails(navigation, in: web)
-        report(Self.report(of: error))
+        let outcome = Self.report(of: error)
+        loads.fails(navigation, outcome, in: web)
+        report(outcome)
     }
 
     internal func webViewWebContentProcessDidTerminate(_ web: WKWebView) {

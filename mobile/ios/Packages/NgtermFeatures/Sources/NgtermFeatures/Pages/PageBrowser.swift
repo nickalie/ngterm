@@ -142,6 +142,7 @@ internal final class PageBrowser: PageBrowsing {
                 report(.failed(reason: String(localized: "this device cannot read the page's address")))
                 return
             }
+            loads.opens(url)
             web.load(URLRequest(url: url))
 
         case .show(let html):
@@ -169,6 +170,10 @@ internal final class PageBrowser: PageBrowsing {
 
     internal func wear(_ background: RGB) {
         loads.wear(background, in: web)
+    }
+
+    internal func retry() -> Bool {
+        !isClosed && navigator.retry(in: web)
     }
 
     internal func close() {

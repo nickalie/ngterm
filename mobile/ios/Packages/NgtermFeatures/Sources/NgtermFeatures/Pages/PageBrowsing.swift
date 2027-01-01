@@ -17,6 +17,12 @@ public protocol PageBrowsing: AnyObject {
     /// A document that has its colors from the core keeps the ground that it came with, and the next one gets this.
     func wear(_ background: RGB)
 
+    /// Asks again for the address that the page did not get while a document of it shows.
+    ///
+    /// It returns `false` when there is none, and when the core must load the page itself again (a PDF page, or the
+    /// document that shows).
+    func retry() -> Bool
+
     /// Ends the page: it loads nothing more, and what it kept goes.
     func close()
 }

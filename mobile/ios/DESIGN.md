@@ -771,7 +771,10 @@ compact: the selected pane alone                regular: the origin's split
   ground with its next load. If the machine refuses that load, the text stays on the ground that it came with, and thus
   readable.
   - Until it has loaded once: "Loading guide.html" (a spinner), or "guide.html couldn't be loaded" with the reason and
-    **Retry**. A later load that fails leaves the page as it was, under a failed `Banner` with **Retry**.
+    **Retry**. A later load that fails leaves the page as it was, under a failed `Banner` with **Retry**. Retry tries
+    that load again: after a refused link or a refused step back it asks for the refused file, and the page that shows
+    stays until the answer comes. In a PDF page, Retry reads the file from the machine again. **Reload page** always
+    loads the page that shows.
   - **Hidden:** a strip under the HUD, on the secondary ground: "guide.html is hidden" and **Show**. The page stays
     loaded.
   - **Files:** a page that asks for files says so in an attention `Banner`, once: "This page asks for files", "You can't
