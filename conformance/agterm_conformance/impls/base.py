@@ -250,6 +250,8 @@ CAPABILITIES: Mapping[str, str] = {
     "leads the session opens it in its own browser, a loopback address through a forward to the origin",
     "hud-text": "Rust-only: `session.hud.text` reads back the text the HUD's painter drew on the panel's screen "
     "(`session.overlay.text` refuses a HUD, as upstream does), so a test can wait until the panel shows its message",
+    "hud-fits-pane": "Rust-only: a plain HUD wraps at the text columns of the widest panel its pane permits, at most 60, "
+    "so a narrow pane shows each word whole; upstream wraps at 60 columns in any pane",
     "phone-fixture": "Rust-only: `NGTERM_SSH_FIXTURE` gives `ngtermctl phone` and Settings > Phones a directory in place of the user's home and "
     "sshd's own, so a test pairs a phone with a private sshd; upstream's release CLI reads no such variable and would "
     "edit the account's keys file",

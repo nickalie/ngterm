@@ -51,10 +51,11 @@ use crate::windows::{ConfigHost, Windows};
 /// a split's focused pane kept across a relaunch, and `live-attach-one-row`, a second `live attach` of a shown
 /// session answering with its row, and `own-updater`, ngterm's own updater, with no update feed outside a release
 /// archive and an "Update needs attention" state, and `hud-text`, `session.hud.text`'s read-back of a HUD's painted
-/// text. Linux alone claims `web-worker-faults`: its pages' engine runs in the `ngterm-web` worker, which a launch can
-/// make misbehave, `private-clipboard`: its clipboard is its own display's, which macOS and Windows share with the
-/// desktop, and `viewer-opens-urls`: a program's web address on a remote origin opens in the viewer's browser, which
-/// only the Linux harness can stand in for.
+/// text, and `hud-fits-pane`, a plain HUD's rows wrapped at the width of its panel. Linux alone claims
+/// `web-worker-faults`: its pages' engine runs in the `ngterm-web` worker, which a launch can make misbehave,
+/// `private-clipboard`: its clipboard is its own display's, which macOS and Windows share with the desktop, and
+/// `viewer-opens-urls`: a program's web address on a remote origin opens in the viewer's browser, which only the Linux
+/// harness can stand in for.
 #[cfg(not(any(windows, target_os = "macos")))]
 pub const CAPABILITIES: &[&str] = &[
     "posix-shell",
@@ -75,6 +76,7 @@ pub const CAPABILITIES: &[&str] = &[
     "live-attach-one-row",
     "own-updater",
     "hud-text",
+    "hud-fits-pane",
     "web-worker-faults",
     "private-clipboard",
     "viewer-opens-urls",
@@ -99,6 +101,7 @@ pub const CAPABILITIES: &[&str] = &[
     "live-attach-one-row",
     "own-updater",
     "hud-text",
+    "hud-fits-pane",
 ];
 /// The capabilities of the Rust target profile this build implements on Windows (see Linux's above).
 #[cfg(windows)]
@@ -120,6 +123,7 @@ pub const CAPABILITIES: &[&str] = &[
     "live-attach-one-row",
     "own-updater",
     "hud-text",
+    "hud-fits-pane",
 ];
 
 /// `e2e-feed` in a build of that feature, the e2e suite's own: it takes releases from a loopback feed.

@@ -184,7 +184,8 @@ def test_hud_text_reads_the_painted_panel(ctl):
 )
 def test_hud_width_is_clamped(ctl, args, width):
     sid = _new(ctl)
-    assert _open(ctl, sid, **args)["sizePercent"] == width
+    # the narrowest panel has room for one column of text, where a build that wraps at the panel splits a word
+    assert _open(ctl, sid, "w", **args)["sizePercent"] == width
     _close(ctl, sid)
 
 

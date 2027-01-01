@@ -288,7 +288,8 @@ agent record behind the Android chat view; `pages-survive`, a page parked while 
 `kitty-clipboard`, a program's Kitty clipboard protocol; `agterm-peer`, attaching an upstream agterm Mac's live
 sessions; `shell-profiles`, a pane's shell profile in place of the login shell; `web-worker-faults`, the Linux page
 worker broken on purpose and each page's web process ended with its page; `sidebar-search`, the sidebar's session search;
-`hud-text`, the read-back of a HUD's painted text; `viewer-opens-urls`, a program's address on a remote origin
+`hud-text`, the read-back of a HUD's painted text; `hud-fits-pane`, a plain HUD's rows wrapped at the width of its
+panel; `viewer-opens-urls`, a program's address on a remote origin
 opened in the viewer's browser; and `phone-fixture`, a phone paired with a private sshd) is a capability the reference does not claim: its tests skip as unsupported there and are
 validated by the Rust CI with `--must-pass` on the capability (see rust-build.md > Rust-only extensions).
 A platform adaptation no test reads differently stays a recorded divergence, with no capability of its own. v0.41's
