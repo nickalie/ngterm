@@ -1,7 +1,6 @@
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use ngterm_core::live::shell_integration::LoginShell;
 use ngterm_host::{CommandEnd, ProcessTable as _};
 
 use super::*;
@@ -79,19 +78,25 @@ fn procargs_decode_lossily_and_keep_spaces_and_quotes() {
 
 /// The moments of a pane's life, in seconds after its shell started.
 #[derive(Clone, Copy)]
-struct Clock(Instant);
+struct Clock(Instant, SystemTime);
 
 impl Clock {
-    fn at(self, second: u64) -> Instant {
-        self.0 + Duration::from_secs(second)
+    fn now() -> Self {
+        Self(Instant::now(), SystemTime::now())
     }
 
-    /// The line that these marks leave: `A` a prompt, `C` the start of a line, `D` its end with a code.
+    fn at(self, second: u64) -> SystemTime {
+        self.1 + Duration::from_secs(second)
+    }
+
+    /// The line that these marks leave: `A` a prompt, `O` the start of a line that the shell of the pane signed, `C` one
+    /// with no signature, `D` the end of a line with a code.
     fn line(self, marks: &[(char, u64)]) -> CommandLine {
         let mut line = CommandLine::default();
         for (mark, second) in marks {
-            let at = self.at(*second);
+            let at = self.0 + Duration::from_secs(*second);
             match mark {
+                'O' => line.start_own((at, self.at(*second)), self.at(*second)),
                 'C' => line.start(at, false),
                 'D' => line.finish(CommandEnd { at, code: Some(0) }),
                 _ => line.finish(CommandEnd { at, code: None }),
@@ -117,18 +122,8 @@ const CONSOLE: usize = 4000;
 const GROUP: u32 = 10;
 const SHELL: i32 = 10;
 const CMD: &[&str] = &["cmd.exe"];
-const PLAIN_PWSH: &[&str] = &["pwsh.exe"];
+const PWSH: &[&str] = &["pwsh.exe"];
 const BASH: &[&str] = &["bash.exe", "--posix", "-l"];
-const PLAIN_BASH: &[&str] = &["bash.exe", "--login", "-i"];
-
-/// A PowerShell of a live pane, which reports its command lines.
-fn live_pwsh() -> Vec<String> {
-    LoginShell::Pwsh.login_arguments("pwsh.exe")
-}
-
-fn words(argv: &[String]) -> Vec<&str> {
-    argv.iter().map(String::as_str).collect()
-}
 
 fn foreground(members: &[ConsoleMember], line: &CommandLine) -> i32 {
     console_foreground(SHELL, members, line).unwrap()
@@ -136,9 +131,9 @@ fn foreground(members: &[ConsoleMember], line: &CommandLine) -> i32 {
 
 #[test]
 fn the_program_that_a_shell_started_has_the_foreground_and_not_what_it_starts() {
-    let clock = Clock(Instant::now());
+    let clock = Clock::now();
     let none = CommandLine::default();
-    for shell in [CMD, PLAIN_PWSH, BASH] {
+    for shell in [CMD, PWSH, BASH] {
         let shell = clock.process(SHELL, 1, shell);
         assert_eq!(foreground(std::slice::from_ref(&shell), &none), SHELL, "at its prompt");
         let git = clock.process(20, SHELL, &["git", "log"]);
@@ -157,7 +152,7 @@ fn the_program_that_a_shell_started_has_the_foreground_and_not_what_it_starts() 
 
 #[test]
 fn a_shell_in_the_shell_is_no_program_and_what_it_starts_is() {
-    let clock = Clock(Instant::now());
+    let clock = Clock::now();
     let none = CommandLine::default();
     // Git for Windows' launcher runs the shell, and an MSYS fork copies it
     let launcher = clock.process(SHELL, 1, &["sh.exe"]);
@@ -171,10 +166,10 @@ fn a_shell_in_the_shell_is_no_program_and_what_it_starts_is() {
 
 #[test]
 fn a_program_on_another_console_or_on_none_is_not_in_the_foreground() {
-    let clock = Clock(Instant::now());
+    let clock = Clock::now();
     let none = CommandLine::default();
     for console in [4004, 0] {
-        for shell in [CMD, PLAIN_PWSH, BASH] {
+        for shell in [CMD, PWSH, BASH] {
             let shell = clock.process(SHELL, 1, shell);
             let hidden = ConsoleMember {
                 console: Some(console),
@@ -195,7 +190,7 @@ fn a_program_on_another_console_or_on_none_is_not_in_the_foreground() {
 
 #[test]
 fn a_program_in_a_process_group_of_its_own_is_in_the_background() {
-    let clock = Clock(Instant::now());
+    let clock = Clock::now();
     let none = CommandLine::default();
     // `start /b server` in cmd.exe, `server &` in Git Bash
     for shell in [CMD, BASH] {
@@ -218,15 +213,14 @@ fn a_program_in_a_process_group_of_its_own_is_in_the_background() {
 /// `Start-Process -NoNewWindow server`, then other lines, in a PowerShell that reports them.
 #[test]
 fn the_marks_of_the_shell_tell_a_program_in_the_background() {
-    let clock = Clock(Instant::now());
-    let argv = live_pwsh();
-    let shell = clock.process(SHELL, 1, &words(&argv));
+    let clock = Clock::now();
+    let shell = clock.process(SHELL, 1, PWSH);
     let server = clock.process(20, SHELL, &["server"]);
     let worker = clock.process(41, 20, &["worker"]);
     let vim = clock.process(40, SHELL, &["vim"]);
-    let first = [('A', 12), ('C', 19)];
+    let first = [('A', 12), ('O', 19)];
     let prompt = [&first[..], &[('D', 22), ('A', 22)]].concat();
-    let second = [&prompt[..], &[('C', 39)]].concat();
+    let second = [&prompt[..], &[('O', 39)]].concat();
     let pane = [shell.clone(), server, worker];
     assert_eq!(foreground(&pane, &clock.line(&prompt)), SHELL);
     assert_eq!(foreground(&pane, &clock.line(&second)), SHELL, "a builtin runs");
@@ -238,43 +232,36 @@ fn the_marks_of_the_shell_tell_a_program_in_the_background() {
     assert_eq!(foreground(&pane, &clock.line(&second)), SHELL, "a builtin runs");
 }
 
-/// PowerShell without `PSReadLine`.
+/// The shell signed no line before the app started again, and then signs one.
 #[test]
-fn a_shell_that_reports_only_its_prompts_has_a_foreground_program() {
-    let clock = Clock(Instant::now());
-    let argv = live_pwsh();
-    let pane = [
-        clock.process(SHELL, 1, &words(&argv)),
-        clock.process(20, SHELL, &["claude.exe"]),
-    ];
-    assert_eq!(foreground(&pane, &clock.line(&[('A', 12), ('A', 15)])), 20);
-}
-
-#[test]
-fn a_program_from_before_the_app_started_keeps_the_foreground_until_the_shell_starts_another() {
-    let clock = Clock(Instant::now());
-    let argv = live_pwsh();
-    let shell = clock.process(SHELL, 1, &words(&argv));
+fn a_program_from_before_the_app_started_has_the_foreground_until_the_shell_starts_a_line() {
+    let clock = Clock::now();
+    let shell = clock.process(SHELL, 1, PWSH);
     let old = clock.process(20, SHELL, &["ssh", "host"]);
-    let mut line = clock.line(&[('C', 32), ('D', 33), ('A', 33), ('C', 39)]);
-    line.read_since = Some(clock.at(30));
-    assert_eq!(foreground(&[shell.clone(), old.clone()], &line), 20);
+    let inner = [('C', 32), ('D', 33), ('A', 33)];
+    let pane = [shell.clone(), old.clone()];
+    assert_eq!(foreground(&pane, &clock.line(&inner)), 20);
+    let next = [&inner[..], &[('D', 34), ('A', 34), ('O', 39)]].concat();
+    assert_eq!(
+        foreground(&pane, &clock.line(&next)),
+        SHELL,
+        "a program in the background"
+    );
     let vim = clock.process(40, SHELL, &["vim"]);
-    assert_eq!(foreground(&[shell, old, vim], &line), 40);
+    assert_eq!(foreground(&[shell, old, vim], &clock.line(&next)), 40);
 }
 
 #[test]
 fn a_program_with_a_shell_in_it_keeps_the_foreground_at_the_prompts_of_that_shell() {
-    let clock = Clock(Instant::now());
-    let argv = live_pwsh();
+    let clock = Clock::now();
     let ssh = clock.process(20, SHELL, &["ssh", "host"]);
-    let pane = [clock.process(SHELL, 1, &words(&argv)), ssh.clone()];
-    let typed = [('A', 12), ('C', 19), ('A', 25)];
+    let pane = [clock.process(SHELL, 1, PWSH), ssh.clone()];
+    let typed = [('A', 12), ('O', 19), ('A', 25)];
     assert_eq!(foreground(&pane, &clock.line(&typed)), 20);
     let remote = [&typed[..], &[('C', 30), ('D', 31), ('A', 31)]].concat();
     assert_eq!(foreground(&pane, &clock.line(&remote)), 20);
-    // these shells report nothing, so each mark is of the shell on the other host
-    for shell in [CMD, PLAIN_PWSH, PLAIN_BASH] {
+    // these shells sign nothing, so each mark can be of the shell on the other host
+    for shell in [CMD, PWSH, BASH] {
         let pane = [clock.process(SHELL, 1, shell), ssh.clone()];
         for marks in [
             &[('A', 25)][..],
@@ -288,9 +275,9 @@ fn a_program_with_a_shell_in_it_keeps_the_foreground_at_the_prompts_of_that_shel
 
 #[test]
 fn the_shell_keeps_the_foreground_when_more_than_one_program_can_have_it() {
-    let clock = Clock(Instant::now());
+    let clock = Clock::now();
     let none = CommandLine::default();
-    let shell = clock.process(SHELL, 1, PLAIN_PWSH);
+    let shell = clock.process(SHELL, 1, PWSH);
     let server = clock.process(20, SHELL, &["server"]);
     let vim = clock.process(30, SHELL, &["vim"]);
     assert_eq!(foreground(&[shell, server, vim], &none), SHELL);
@@ -299,7 +286,7 @@ fn the_shell_keeps_the_foreground_when_more_than_one_program_can_have_it() {
 /// The fork that starts an MSYS program is gone, so the program names no process of the pane as its parent.
 #[test]
 fn an_msys_program_has_the_foreground_when_no_program_is_known_to_be_the_shells() {
-    let clock = Clock(Instant::now());
+    let clock = Clock::now();
     let none = CommandLine::default();
     let shell = clock.process(SHELL, 1, BASH);
     let man = clock.process(20, 998, &["man", "ls"]);
@@ -311,7 +298,7 @@ fn an_msys_program_has_the_foreground_when_no_program_is_known_to_be_the_shells(
 
 #[test]
 fn a_fact_that_cannot_be_read_leaves_the_foreground_to_the_shell() {
-    let clock = Clock(Instant::now());
+    let clock = Clock::now();
     let none = CommandLine::default();
     let shell = clock.process(SHELL, 1, CMD);
     let vim = clock.process(20, SHELL, &["vim"]);
@@ -337,7 +324,7 @@ fn a_fact_that_cannot_be_read_leaves_the_foreground_to_the_shell() {
 
 #[test]
 fn a_command_wrapper_holds_its_consoles_foreground() {
-    let clock = Clock(Instant::now());
+    let clock = Clock::now();
     let none = CommandLine::default();
     let server = clock.process(11, SHELL, &[r"C:\Program Files\nodejs\node.exe", "server.js"]);
     for line in [

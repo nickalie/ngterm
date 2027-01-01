@@ -17,9 +17,10 @@ use std::ffi::c_void;
 use std::mem::{MaybeUninit, size_of};
 use std::os::windows::io::{AsRawHandle as _, OwnedHandle};
 use std::ptr::null_mut;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use ngterm_core::command_restore::command_wrapper_argv;
+use ngterm_core::live::shell_integration::filetime;
 use ngterm_host::{CommandLine, ProcessStat, ProcessTable};
 use windows_sys::Wdk::System::Threading::{
     NtQueryInformationProcess, PROCESSINFOCLASS, ProcessBasicInformation, ProcessCommandLineInformation,
@@ -39,9 +40,6 @@ use super::{ConsoleMember, console_foreground};
 use crate::job;
 use crate::job::ProcessEntry;
 use crate::job::windows::{creation_time, open};
-
-/// The 134774 days from 1601, where a `FILETIME` starts, to 1970.
-const EPOCH_AS_FILETIME: Duration = Duration::from_hours(134_774 * 24);
 
 /// `ProcessConsoleHostProcess` of `PROCESSINFOCLASS` (`ntpsapi.h` of System Informer's phnt), which windows-sys does not
 /// have: the pid of the process that hosts the console of a process, zero with no console. A process sets it for itself
@@ -91,7 +89,7 @@ impl ProcessTable for ProcTable {
 
     fn started(&self, pid: i32) -> Option<Instant> {
         let created = creation_time(&open(u32::try_from(pid).ok()?, PROCESS_QUERY_LIMITED_INFORMATION)?)?;
-        Clocks::now().instant(created)
+        Instant::now().checked_sub(filetime(created)?.elapsed().ok()?)
     }
 
     /// The process that stands in for group `pgrp` and its live descendants, while it runs: a shell without job
@@ -241,35 +239,11 @@ fn group_in(leader: ProcessStat, listed: Option<&[ProcessEntry]>) -> Vec<Process
 fn terminal_foreground_in(pid: i32, line: &CommandLine, listed: Option<&[ProcessEntry]>) -> Option<i32> {
     let listed = listed?;
     let shell = listed.iter().find(|entry| entry.record.pid == pid)?.record;
-    let clocks = Clocks::now();
     let members: Vec<ConsoleMember> = std::iter::once(shell)
         .chain(job::descendant_job(pid, listed))
-        .filter_map(|record| member(u32::try_from(record.pid).ok()?, clocks))
+        .filter_map(|record| member(u32::try_from(record.pid).ok()?))
         .collect();
     console_foreground(pid, &members, line)
-}
-
-/// The two clocks at one moment, to put creation times on the clock of [`Instant`] in their order.
-#[derive(Clone, Copy)]
-struct Clocks {
-    instant: Instant,
-    system: SystemTime,
-}
-
-impl Clocks {
-    fn now() -> Self {
-        Self {
-            instant: Instant::now(),
-            system: SystemTime::now(),
-        }
-    }
-
-    /// `created`, a creation time as a `FILETIME`, on the clock of [`Instant`].
-    fn instant(self, created: u64) -> Option<Instant> {
-        let since_epoch = Duration::from_nanos(created.checked_mul(100)?).checked_sub(EPOCH_AS_FILETIME)?;
-        let age = self.system.duration_since(UNIX_EPOCH + since_epoch).ok()?;
-        self.instant.checked_sub(age)
-    }
 }
 
 /// The longest environment block read, in UTF-16 units; a block that runs on past it is not read.
@@ -329,20 +303,19 @@ fn read_environment(process: HANDLE, address: usize) -> Option<Vec<u16>> {
 /// command line; one gone or protected meanwhile is left out. `None` once `root` is gone (the pane's program ended).
 #[must_use]
 pub fn job_foreground(root: u32, pids: &[u32], line: &CommandLine) -> Option<u32> {
-    let clocks = Clocks::now();
-    let members: Vec<ConsoleMember> = pids.iter().filter_map(|pid| member(*pid, clocks)).collect();
+    let members: Vec<ConsoleMember> = pids.iter().filter_map(|pid| member(*pid)).collect();
     let foreground = console_foreground(i32::try_from(root).ok()?, &members, line)?;
     u32::try_from(foreground).ok()
 }
 
 /// Process `pid` as [`console_foreground`] weighs it; `None` when it cannot be opened, or its parent or its creation
 /// time cannot be read.
-fn member(pid: u32, clocks: Clocks) -> Option<ConsoleMember> {
+fn member(pid: u32) -> Option<ConsoleMember> {
     let process = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
     Some(ConsoleMember {
         pid: i32::try_from(pid).ok()?,
         parent: job::windows::parent(&process)?,
-        started: clocks.instant(creation_time(&process)?)?,
+        started: filetime(creation_time(&process)?)?,
         argv: read_command_line(&process).and_then(|line| argv_of(&line)),
         console: console_host(&process),
         group: open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)
@@ -1006,7 +979,7 @@ mod tests {
         };
 
         let _ = console_processes();
-        let own = member(std::process::id(), Clocks::now()).unwrap();
+        let own = member(std::process::id()).unwrap();
         assert!(
             own.console.is_some_and(|host| host != 0) && own.group.is_some(),
             "{own:?}"
@@ -1045,15 +1018,15 @@ mod tests {
     /// Whether process `pid` is on the console of this process, and its facts, once both are as expected or 30 seconds
     /// passed: a process attaches to its console after it starts.
     fn settled(pid: u32, on_this_console: bool, on_a_console: bool) -> (bool, ConsoleMember) {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + std::time::Duration::from_secs(30);
         loop {
             let attached = console_processes().contains(&pid);
-            let read = member(pid, Clocks::now()).unwrap();
+            let read = member(pid).unwrap();
             let expected = attached == on_this_console && read.console.is_some_and(|host| (host != 0) == on_a_console);
             if expected || Instant::now() > deadline {
                 return (attached, read);
             }
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
 

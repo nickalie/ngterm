@@ -149,11 +149,13 @@ fn command_marks_reach_the_handler_with_the_exit_code() {
         seen.lock().unwrap().marks,
         [
             CommandMark::Prompt,
-            CommandMark::Started { with_text: false },
+            CommandMark::Started { text: String::new() },
             CommandMark::Ended(Some(143)),
             CommandMark::Prompt,
             CommandMark::Ended(None),
-            CommandMark::Started { with_text: true },
+            CommandMark::Started {
+                text: "ls -l".to_owned()
+            },
         ]
     );
 }

@@ -247,8 +247,8 @@ fn fish_data_dirs(root: &str) -> String {
 /// Reports the start of a replay and lets the next prompt report its end. Without `PSReadLine` the integration reports no
 /// start of a later line, so this one is not reported too.
 const PWSH_STARTED: &str = "& { $state = Microsoft.PowerShell.Utility\\Get-Variable -Name __NgtermIntegration \
-    -Scope Global -ValueOnly -ErrorAction Ignore ; if ($state -and $state.ReadLine) { $state.Running = $true ; \
-    [System.Console]::Write(\"$([char]27)]133;C$([char]7)\") } }";
+    -Scope Global -ValueOnly -ErrorAction Ignore ; if ($state -and $state.ReadLine) { \
+    [System.Console]::Write((& $state.Start)) } }";
 
 /// PowerShell's replay: the re-armed variables, the integration loaded, then the command, in the shell that stays.
 fn render_powershell(statement: &str, shell: &FinalShell<'_>) -> String {
@@ -279,6 +279,7 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+    use crate::live::shell_integration::own_start;
 
     fn zsh_rearm(integration_dir: &str, inherited_zdotdir: Option<&str>) -> Vec<Rearm> {
         vec![
@@ -1158,6 +1159,55 @@ mod tests {
             second.contains("\u{1b}]133;D;0\u{7}") && second.ends_with(prompt),
             "{stdout:?}"
         );
+    }
+
+    /// Only a shell with a line reader reports the start of each later line. Such a start is later than each program of the
+    /// line before, also if the line was in the input already.
+    #[test]
+    fn a_powershell_replay_reports_its_start_only_with_a_line_reader() {
+        let Some(pwsh) = pwsh() else {
+            eprintln!("SKIPPED: no pwsh on PATH");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let rearm = [Rearm::Export(
+            "NGTERM_PWSH_INTEGRATION",
+            integration_script().display().to_string(),
+        )];
+        // a line tells the time when its program starts
+        let program = "[System.Console]::Write(\"|ngterm:$([System.DateTime]::UtcNow.ToFileTimeUtc())|\")";
+        let replay = render_command_line(program, &pwsh_shell(&rearm, "pwsh"));
+        for (reader, read, reports) in [
+            ("", "", false),
+            (
+                "function global:PSConsoleHostReadLine { 'ls' }",
+                "$null = PSConsoleHostReadLine",
+                true,
+            ),
+        ] {
+            // the first prompts are slow, so only the later lines start directly after the one before
+            let script = format!(
+                "Microsoft.PowerShell.Management\\Remove-Item -Path Function:\\PSConsoleHostReadLine -ErrorAction \
+                 Ignore ; {reader} ; {replay} ; \
+                 foreach ($line in 1..9) {{ [System.Console]::Write((prompt)) ; {read} ; {program} }}"
+            );
+            let output = run_pwsh(&pwsh, &script, &dir.path().join("unused"));
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
+            let parts: Vec<&str> = stdout.split('|').collect();
+            let mut before = None;
+            for line in parts.as_chunks::<2>().0 {
+                let text = |payload: &str| own_start(payload.strip_prefix("133;C;cmdline_url=")?);
+                let started = osc_payloads(line[0]).into_iter().find_map(text);
+                let program = own_start(line[1]).unwrap();
+                let own = started.is_some_and(|since| before < Some(since) && since < program);
+                assert_eq!(own, reports, "{stdout:?}");
+                let ended = line[0].contains("\u{1b}]133;D;0\u{7}");
+                assert_eq!(ended, reports && before.is_some(), "{stdout:?}");
+                before = Some(program);
+            }
+            assert_eq!(parts.len(), 21, "{stdout:?}");
+        }
     }
 
     /// The OSC payloads in `output` (between `ESC ]` and a BEL or an ST), in order.

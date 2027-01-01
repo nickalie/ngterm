@@ -48,9 +48,9 @@ pub use macos::ProcTable;
 #[cfg(windows)]
 pub use windows::{ProcTable, job_foreground};
 
-use std::time::Instant;
+use std::time::SystemTime;
 
-use ngterm_core::command_restore::{is_command_wrapper, is_idle_shell, reports_command_lines};
+use ngterm_core::command_restore::{is_command_wrapper, is_idle_shell};
 use ngterm_host::CommandLine;
 
 /// Upstream's cap on a `KERN_PROCARGS2` argc (`CommandRestore.maxArgCount`): anything above is a corrupt blob.
@@ -133,7 +133,8 @@ pub struct ConsoleMember {
     pub pid: i32,
     /// The pid of the process that started it, which can be gone.
     pub parent: i32,
-    pub started: Instant,
+    /// On the system clock, as [`ngterm_host::OwnLine::since`].
+    pub started: SystemTime,
     /// Its argv; `None` when it cannot be read (gone, or protected).
     pub argv: Option<Vec<String>>,
     /// The process that hosts its console, zero with no console; `None` when it cannot be read.
@@ -164,9 +165,8 @@ impl ConsoleMember {
 /// - A program in another process group than the shell's is in the background: `start /b` of `cmd.exe` and `&` of an
 ///   MSYS shell start a native program with `CREATE_NEW_PROCESS_GROUP`.
 /// - A program that `line` does not let hold the foreground ([`CommandLine::can_hold_foreground`]) is in the background:
-///   `Start-Process -NoNewWindow`, a prompt helper. This needs a shell that reports its lines
-///   ([`reports_command_lines`]). A program that started before the app read the reports can always hold it, but a later
-///   one that holds it shows that the older one is in the background.
+///   `Start-Process -NoNewWindow`, a prompt helper. This needs a shell that signs its lines, the PowerShell of a live
+///   pane.
 ///
 /// The parent of an MSYS program is an MSYS fork that is gone, so nothing tells who started it. It counts only when no
 /// program is known to be the shell's.
@@ -189,7 +189,6 @@ fn foreground_program<'a>(
     if is_command_wrapper(argv) {
         return None;
     }
-    let reported = reports_command_lines(argv);
     let mut programs: Vec<Started<'a>> = Vec::new();
     for started in members
         .iter()
@@ -199,16 +198,12 @@ fn foreground_program<'a>(
         let elsewhere =
             program.console.is_some_and(|its| its != console) || program.group.is_some_and(|its| its != group);
         let known = programs.iter().any(|other| other.program.pid == program.pid);
-        if !known && !elsewhere && (!reported || line.can_hold_foreground(program.started)) {
+        if !known && !elsewhere && line.can_hold_foreground(program.started) {
             programs.push(started);
         }
     }
     if programs.iter().any(|started| started.by_shell) {
         programs.retain(|started| started.by_shell);
-    }
-    let seen = |started: &Started<'_>| line.saw_start(started.program.started);
-    if reported && programs.iter().any(seen) {
-        programs.retain(seen);
     }
     let [only] = programs.as_slice() else {
         return None;
