@@ -239,6 +239,17 @@ internal struct PageLoadsTests {
         #expect(reads(of: Self.first) == 1)
     }
 
+    @Test("Retry does not send a refused form again, and leaves the page that shows to the core")
+    internal func refusedForm() async {
+        serve(Self.first, "<form method='post' action='\(Self.second)'></form>")
+        let browser = browser(fakePageSetup())
+        defer { browser.close() }
+        await load(Self.first, in: browser)
+        await runRefused { browser.perform(.run(call: 1, script: "document.querySelector('form').submit()")) }
+        #expect(!browser.retry())
+        #expect(reads(of: Self.second) == 1)
+    }
+
     @Test("Retry of a refused step goes that step, and the documents after it stay")
     internal func refusedStep() async {
         // WebKit keeps the newest documents whole, and a step to one of those reads no file
