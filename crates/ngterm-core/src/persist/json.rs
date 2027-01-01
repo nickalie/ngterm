@@ -9,9 +9,9 @@
 
 use std::cmp::Ordering;
 use std::fmt::Write as _;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use serde::Serialize;
@@ -167,13 +167,8 @@ fn write_string(out: &mut String, text: &str) {
 /// Distinguishes the temporary files of concurrent writes within one process.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Writes `bytes` to `path` atomically, as `Data.write(options: .atomic)`: a temporary file in the same directory,
-/// renamed over the destination, so a crash never leaves a half-written file. The directory must exist.
-///
-/// # Errors
-///
-/// The temporary file could not be created or written, or the rename failed; the temporary file is removed then.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Writes `bytes` to a new temporary file beside `path`, `.<name>.<pid>.<counter>.tmp`, which a failure removes.
+pub(super) fn write_temporary(path: &Path, bytes: &[u8]) -> io::Result<(File, PathBuf)> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
         .file_name()
@@ -181,23 +176,57 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .unwrap_or_default();
     let counter = TEMP_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
     let temp = dir.join(format!(".{name}.{}.{counter}.tmp", std::process::id()));
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .and_then(|mut file| {
-            file.write_all(bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| fs::rename(&temp, path));
-    if written.is_err() {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    if let Err(error) = file.write_all(bytes) {
+        drop(file);
         let _ = fs::remove_file(&temp);
+        return Err(error);
     }
-    written
+    Ok((file, temp))
 }
 
-/// Encodes `value` as Foundation would and writes it atomically to `path`, creating the parent directories first
-/// (`createDirectory(withIntermediateDirectories: true)` before every upstream save).
+/// The id of the process that wrote the temporary file `name`, when it is one of [`write_temporary`]'s.
+pub(super) fn temporary_process(name: &str) -> Option<u32> {
+    let mut parts = name.strip_prefix('.')?.strip_suffix(".tmp")?.rsplitn(3, '.');
+    parts.next()?.parse::<u64>().ok()?;
+    let process = parts.next()?.parse().ok()?;
+    parts.next().map(|_| process)
+}
+
+/// Writes `bytes` to `path` atomically, as `Data.write(options: .atomic)`: a temporary file in the same directory,
+/// synced, then renamed over the destination, so neither a crash nor a power loss leaves a half-written file. The
+/// directory must exist. It waits for the disk: a state file the running app saves goes through
+/// [`writer::save`](super::writer::save).
+///
+/// # Errors
+///
+/// The temporary file could not be created or written, or the rename failed; the temporary file is removed then.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (file, temp) = write_temporary(path, bytes)?;
+    replace(path, &temp, file.sync_all(), file)
+}
+
+/// [`write_atomic`] with no sync, for a file that each launch writes again from another one: a power loss can damage it.
+///
+/// # Errors
+///
+/// As [`write_atomic`].
+pub fn write_derived(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (file, temp) = write_temporary(path, bytes)?;
+    replace(path, &temp, Ok(()), file)
+}
+
+fn replace(path: &Path, temp: &Path, written: io::Result<()>, file: File) -> io::Result<()> {
+    drop(file);
+    let replaced = written.and_then(|()| fs::rename(temp, path));
+    if replaced.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    replaced
+}
+
+/// Encodes `value` as Foundation would and saves it to `path` ([`writer::save`](super::writer::save)), creating the
+/// parent directories first (`createDirectory(withIntermediateDirectories: true)` before every upstream save).
 ///
 /// # Errors
 ///
@@ -207,7 +236,7 @@ pub fn save_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    write_atomic(path, &bytes)
+    super::writer::save(path, bytes)
 }
 
 #[cfg(test)]

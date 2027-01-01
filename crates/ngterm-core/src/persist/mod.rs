@@ -8,6 +8,7 @@
 //! - [`library`]: the window library's persistence: the launch bootstrap (index, orphan recovery, legacy migration,
 //!   seeding), loading a closed window, and the saves the model asks for, the debounced ones through the main loop.
 //! - [`recent_closed`]: Open Recent's `recent-closed.json`.
+//! - [`writer`]: the thread that brings the state files to the disk.
 //! - [`pending_closes`]: `ngterm-headless`'s `pending-closes.json`, its undoable closes across a crash.
 
 pub mod json;
@@ -16,6 +17,7 @@ pub mod pending_closes;
 pub mod recent_closed;
 pub mod settings;
 pub mod snapshot;
+pub mod writer;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};

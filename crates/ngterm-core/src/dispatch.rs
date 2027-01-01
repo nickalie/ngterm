@@ -531,9 +531,18 @@ impl Core {
         }
     }
 
-    /// Writes open window `id`'s snapshot now (upstream's `saveChecked`); whether it landed. True when the model is
-    /// kept in memory only, with nothing to write.
+    /// Writes open window `id`'s snapshot now and waits for the disk (upstream's `saveChecked`); whether it landed. True
+    /// when the model is kept in memory only, with nothing to write.
     pub(crate) fn save_window_checked(&mut self, id: Uuid) -> bool {
+        self.save_window(id)
+            && self
+                .persistence
+                .as_mut()
+                .is_none_or(|persistence| persistence.wait_for_window(&self.library, id))
+    }
+
+    /// Writes open window `id`'s snapshot now, without a wait for the disk. Whether the save was taken.
+    pub(crate) fn save_window(&mut self, id: Uuid) -> bool {
         self.settle_dropped_operations();
         self.refresh_saved_leads();
         match self.persistence.as_mut() {
@@ -674,7 +683,9 @@ impl Core {
         let Some(persistence) = &self.persistence else {
             return true;
         };
-        match crate::persist::SettingsStore::new(persistence.directory()).save(&self.persisted_settings()) {
+        let store = crate::persist::SettingsStore::new(persistence.directory());
+        let saved = store.save(&self.persisted_settings()).and_then(|()| store.wait());
+        match saved {
             Ok(()) => true,
             Err(err) => {
                 tracing::warn!(%err, "could not write the restore mode");
@@ -827,7 +838,8 @@ impl Core {
 
     /// The quit path: makes every pending close final, then writes every open window and the index (upstream's
     /// `applicationWillTerminate` save), and the catalog's operation table if it is unsaved, after its windows when it
-    /// waits for them. Then waits for the kills of removed panes under way. Whether every write landed.
+    /// waits for them. The disk gets a short time to take them ([`crate::persist::writer::finish`]). Then waits for the
+    /// kills of removed panes under way. Whether every write landed.
     pub fn save_all(&mut self) -> bool {
         self.cancel_all_modals();
         self.library.finalize_all_pending_closes();
@@ -837,8 +849,12 @@ impl Core {
         let _ = self.commit();
         let windows = self.save_windows();
         let operations = self.save_waiting_operations();
+        let landed = self
+            .persistence
+            .as_mut()
+            .is_none_or(|persistence| persistence.finish(&self.library));
         self.finish_pane_ends();
-        windows && operations
+        windows && operations && landed
     }
 
     /// Answers one request. Failures become `ok:false` with the error's text.

@@ -4,10 +4,13 @@ a page companion starts, so a child of the app can be between its fork and its e
 end-to-end smoke check of that path: the window of the race is short, so the reliable regression is
 `immediate_exit_gives_the_name_up_while_a_forked_child_holds_the_connection` in `crates/ngterm-gpui/src/main_tests.rs`.
 The SIGTERM quit is `test_relaunch.py`'s page companion case; the app menu's Quit is `test_quit_confirmation_ui.py`'s
-relaunch case. The app also ends on SIGTERM while a program in a pane reports in a loop."""
+relaunch case. The app also ends on SIGTERM while a program in a pane reports in a loop.
+A state file that an app wrote but could not put in place before its end goes at the next launch."""
 
+import os
 import shlex
 import sys
+import time
 
 import pytest
 from agterm_conformance import clock
@@ -71,3 +74,20 @@ def test_the_app_ends_on_sigterm_while_a_program_reports_in_a_loop(launch):
     ctl = launch.relaunch(ctl)
 
     assert _open_windows(ctl), "the new launch has no open window"
+
+
+@pytest.mark.covers("behavior:restore.relaunch-keeps-layout")
+def test_a_launch_deletes_the_state_file_that_a_dead_app_did_not_put_in_place(adapter, launch):
+    if adapter.name != "rust":
+        pytest.skip("upstream saves with Foundation's atomic write, which names its temporary files in its own way")
+    ctl = launch()
+    left = ctl.instance.state_dir / ".windows.json.1.7.tmp"
+
+    def leave():
+        left.write_text("{}", encoding="utf-8")
+        an_hour_ago = time.time() - 3600
+        os.utime(left, (an_hour_ago, an_hour_ago))
+
+    ctl = launch.relaunch(ctl, between=leave)
+    wait_until(lambda: not left.exists())
+    assert _open_windows(ctl)
