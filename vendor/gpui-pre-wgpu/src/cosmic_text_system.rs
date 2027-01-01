@@ -258,12 +258,9 @@ impl PlatformTextSystem for CosmicTextSystem {
             gpui::FontStyle::Oblique => Style::Oblique,
         };
         let weight = Weight(font.weight.0 as u16);
-        nearest_face_has(
-            state.font_system.db(),
-            family,
-            (style, weight, Stretch::Normal),
-            ch,
-        )
+        let db = state.font_system.db();
+        face_of_style(db, family, style, weight, Stretch::Normal)
+            .is_some_and(|id| face_has(db, id, |font| font.charmap().map(ch) != 0))
     }
 
     fn font_strikeout(&self, font_id: FontId) -> Option<(f32, f32)> {
@@ -515,7 +512,7 @@ impl CosmicTextSystemState {
                 loaded
             };
             let is_configured = fallbacks.configured_families().contains(fallback_name);
-            let without_letters = if is_configured && !self.has_letters_near(fallback_name, primary) {
+            let without_letters = if is_configured {
                 self.load_face_without_letters(fallback_name, primary, is_before_primary)
             } else {
                 None
@@ -536,16 +533,7 @@ impl CosmicTextSystemState {
         Ok((Arc::from(chain), before_primary))
     }
 
-    /// Whether the face of `family` nearest to the face `primary` can be a primary font.
-    fn has_letters_near(&self, family: &str, primary: cosmic_text::fontdb::ID) -> bool {
-        let db = self.font_system.db();
-        db.face(primary).is_some_and(|primary| {
-            let style = (primary.style, primary.weight, primary.stretch);
-            nearest_face_has(db, family, style, 'm')
-        })
-    }
-
-    /// The face nearest to `primary` in an installed family that has no letters in that style. Another face of the family
+    /// The face of an installed family for the style of `primary`, if that face has no letters. Another face of the family
     /// can have them. An embedded one stays behind the fonts of the user. The glyphs of a color font can cover the next
     /// cell, and GPUI leaves those of an unknown one blank.
     fn load_face_without_letters(
@@ -556,26 +544,16 @@ impl CosmicTextSystemState {
     ) -> Option<FontId> {
         let db = self.font_system.db();
         let primary = db.face(primary)?;
-        let id = db
-            .faces()
-            .filter(|face| {
-                face.families
-                    .first()
-                    .is_some_and(|(name, _)| name == family)
-            })
-            .filter(|face| !is_embedded(face))
-            .sorted_by_key(|face| {
-                style_distance(face, primary.style, primary.weight, primary.stretch)
-            })
-            .find(|face| {
-                let is_drawable = if check_is_known_emoji_font(&face.post_script_name) {
-                    with_color
-                } else {
-                    face_has(db, face.id, |font| !has_color_table(font))
-                };
-                is_drawable && is_found_by_its_values(db, face)
-            })?
-            .id;
+        let id = face_of_style(db, family, primary.style, primary.weight, primary.stretch)?;
+        let face = db.face(id)?;
+        let is_color = check_is_known_emoji_font(&face.post_script_name);
+        let is_drawable = face_has(db, id, |font| {
+            let has_letters = font.charmap().map('m') != 0;
+            !has_letters && if is_color { with_color } else { !has_color_table(font) }
+        });
+        if is_embedded(face) || !is_drawable {
+            return None;
+        }
         self.font_id_for_cosmic_id(id).ok()
     }
 
@@ -1343,49 +1321,34 @@ fn is_embedded(face: &cosmic_text::fontdb::FaceInfo) -> bool {
     matches!(face.source, cosmic_text::fontdb::Source::Binary(_))
 }
 
-/// How far a face is from a style. The nearest face has the lowest value, and it is the one that fontdb and font-kit
-/// take (CSS Fonts Level 3, 5.2).
+/// How far a face is from a style. The nearest face has the lowest value.
 fn style_distance(
     face: &cosmic_text::fontdb::FaceInfo,
     style: Style,
     weight: Weight,
     stretch: Stretch,
-) -> ((bool, u16), u8, (u8, u16)) {
-    let is_behind = if stretch <= Stretch::Normal {
-        face.stretch > stretch
-    } else {
-        face.stretch < stretch
-    };
-    let width_distance = face.stretch.to_number().abs_diff(stretch.to_number());
-    let style_rank = match (style, face.style) {
-        (wanted, found) if wanted == found => 0,
-        (_, Style::Oblique) | (Style::Oblique, Style::Italic) => 1,
-        _ => 2,
-    };
-    let weight_rank = match (weight.0, face.weight.0) {
-        (wanted, found) if wanted == found => 0,
-        (400..450, 500) | (450..=500, 400) => 1,
-        (wanted, found) if (wanted <= 500) == (found < wanted) => 2,
-        _ => 3,
-    };
+) -> (bool, u16, u16) {
     (
-        (is_behind, width_distance),
-        style_rank,
-        (weight_rank, face.weight.0.abs_diff(weight.0)),
+        face.style != style,
+        face.weight.0.abs_diff(weight.0),
+        face.stretch.to_number().abs_diff(stretch.to_number()),
     )
 }
 
-/// Whether the face of `family` nearest to a style has a glyph for `ch`. cosmic-text takes the first of two equal faces.
-fn nearest_face_has(
+/// The face of `family` that draws a style. fontdb has the order of font-kit, and takes the first of two equal faces.
+fn face_of_style(
     db: &cosmic_text::fontdb::Database,
     family: &str,
-    (style, weight, stretch): (Style, Weight, Stretch),
-    ch: char,
-) -> bool {
-    db.faces()
-        .filter(|face| face.families.iter().any(|(name, _)| name == family))
-        .min_by_key(|face| style_distance(face, style, weight, stretch))
-        .is_some_and(|face| face_has(db, face.id, |font| font.charmap().map(ch) != 0))
+    style: Style,
+    weight: Weight,
+    stretch: Stretch,
+) -> Option<cosmic_text::fontdb::ID> {
+    db.query(&cosmic_text::fontdb::Query {
+        families: &[Family::Name(family)],
+        weight,
+        stretch,
+        style,
+    })
 }
 
 /// Without its face in the database, no search of cosmic-text can give a cluster to a font that leaves the cell blank.
@@ -1432,16 +1395,9 @@ fn is_found_by_its_values(
     db: &cosmic_text::fontdb::Database,
     face: &cosmic_text::fontdb::FaceInfo,
 ) -> bool {
-    let Some((family, _)) = face.families.first() else {
-        return false;
-    };
-    let query = cosmic_text::fontdb::Query {
-        families: &[Family::Name(family)],
-        weight: face.weight,
-        stretch: face.stretch,
-        style: face.style,
-    };
-    db.query(&query) == Some(face.id)
+    face.families.first().is_some_and(|(family, _)| {
+        face_of_style(db, family, face.style, face.weight, face.stretch) == Some(face.id)
+    })
 }
 
 fn has_color_table(font: &swash::FontRef<'_>) -> bool {
