@@ -25,13 +25,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import com.nickalie.ngterm.android.MainActivity
 import com.nickalie.ngterm.android.R
-import com.nickalie.ngterm.android.ui.logs.LogsViewModel
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -149,19 +145,14 @@ class AppLogsPrivacyE2eTest {
         for (line in TOLD) assertTrue("the copied lines hold \"$line\":\n$copied", line in copied)
         assertClean("the copied lines", copied, key)
 
-        compose.onNodeWithText(text(R.string.logs_share)).performClick()
-        compose.waitUntil(SHEET_WAIT_MS) { exported() != null }
-        compose.waitForIdle()
-        val app = By.pkg(instrumentation.targetContext.packageName).depth(0)
-        assertEquals("the share sheet opened", true, device.wait(Until.gone(app), SHEET_WAIT_MS))
-        val whole = requireNotNull(exported()).readText()
+        val whole = compose.shareTheLog().readText()
         for (line in TOLD) assertTrue("the exported log holds \"$line\":\n$whole", line in whole)
         assertClean("the exported log", whole, key)
         assertInputLinesHoldNoText("the exported log", whole)
         assertClean("the log's files", logFiles(), key)
         assertInputLinesHoldNoText("the log's files", logFiles())
         device.pressBack()
-        assertEquals("the app is back from the share sheet", true, device.wait(Until.hasObject(app), SHEET_WAIT_MS))
+        awaitNoShareSheet()
 
         clearAsksFirst()
         screenshot("cleared")
@@ -367,10 +358,6 @@ class AppLogsPrivacyE2eTest {
 
     private fun logLines(): List<String> = logFiles().lines().filter { it.isNotBlank() }
 
-    private fun exportDir() = File(instrumentation.targetContext.cacheDir, LogsViewModel.EXPORT_DIR)
-
-    private fun exported() = exportDir().walk().firstOrNull { it.name == LogsViewModel.EXPORT_NAME }
-
     private fun nodes(matcher: SemanticsMatcher): Int = compose.onAllNodes(matcher).fetchSemanticsNodes().size
 
     private fun terminal(): SemanticsMatcher = hasContentDescription(text(R.string.terminal_description))
@@ -486,6 +473,5 @@ class AppLogsPrivacyE2eTest {
         const val ANSWER_WAIT_MS = 15_000L
         const val CONNECT_WAIT_MS = 60_000L
         const val ASK_WAIT_MS = 5_000L
-        const val SHEET_WAIT_MS = 15_000L
     }
 }

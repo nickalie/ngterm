@@ -23,7 +23,6 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.nickalie.ngterm.android.MainActivity
 import com.nickalie.ngterm.android.R
-import com.nickalie.ngterm.android.ui.logs.LogsViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -139,16 +138,13 @@ class AppLogsPagesE2eTest {
 
         // one line for each page that showed: Settings, Logs, Settings, Logs, then Logs after each rotation, and none
         // after the return from the background
-        compose.onNodeWithText(text(R.string.logs_share)).performClick()
-        compose.waitUntil(WAIT_MS) { exported() != null }
-        compose.waitForIdle()
         val pages =
-            requireNotNull(exported())
+            compose
+                .shareTheLog()
                 .readLines()
                 .filter { PAGE in it }
                 .map { it.substringAfter(PAGE) }
         assertEquals(listOf("home", "logs", "home", "logs", "logs", "logs"), pages)
-        device.wait(Until.gone(By.pkg(packageName).depth(0)), WAIT_MS)
         device.pressBack()
     }
 
@@ -228,10 +224,6 @@ class AppLogsPagesE2eTest {
         }
         return text
     }
-
-    private fun exportDir() = File(instrumentation.targetContext.cacheDir, LogsViewModel.EXPORT_DIR)
-
-    private fun exported() = exportDir().walk().firstOrNull { it.name == LogsViewModel.EXPORT_NAME }
 
     private fun awaitText(text: String) =
         compose.waitUntil(WAIT_MS) { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }

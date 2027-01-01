@@ -13,14 +13,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import com.nickalie.ngterm.android.MainActivity
 import com.nickalie.ngterm.android.R
-import com.nickalie.ngterm.android.ui.logs.LogsViewModel
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -106,16 +102,8 @@ class AppLogsE2eTest {
         for (line in CONNECT_LINES) assertTrue("the copied lines hold \"$line\":\n$copied", line in copied)
         assertClean(copied, key)
 
-        compose.onNodeWithText(text(R.string.logs_share)).performClick()
-        // the test's clock draws the frames that hand the file over, so they are waited for through it
-        compose.waitUntil(SHEET_WAIT_MS) { exported() != null }
-        compose.waitForIdle()
-        // the share sheet is the system's: the app is no longer the window on top
-        val left = device.wait(Until.gone(By.pkg(instrumentation.targetContext.packageName).depth(0)), SHEET_WAIT_MS)
+        val whole = compose.shareTheLog().readText()
         screenshot("share-sheet")
-        assertNotNull("the share sheet opened", left)
-        assertTrue("the share sheet opened", left)
-        val whole = requireNotNull(exported()).readText()
         for (line in CONNECT_LINES) assertTrue("the exported log holds \"$line\"", line in whole)
         assertTrue("the exported log holds the copy too", "logs: copied the shown lines" in whole)
         assertClean(whole, key)
@@ -168,10 +156,6 @@ class AppLogsE2eTest {
         return text
     }
 
-    private fun exportDir() = File(instrumentation.targetContext.cacheDir, LogsViewModel.EXPORT_DIR)
-
-    private fun exported() = exportDir().walk().firstOrNull { it.name == LogsViewModel.EXPORT_NAME }
-
     private fun awaitText(
         text: String,
         substring: Boolean = false,
@@ -214,6 +198,5 @@ class AppLogsE2eTest {
         const val KEY_LINE = 16
         const val EVIDENCE_DIR = "/data/local/tmp/ngterm-e2e"
         const val CONNECT_WAIT_MS = 60_000L
-        const val SHEET_WAIT_MS = 15_000L
     }
 }
