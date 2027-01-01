@@ -165,10 +165,11 @@ impl ConsoleMember {
 ///   MSYS shell start a native program with `CREATE_NEW_PROCESS_GROUP`.
 /// - A program that `line` does not let hold the foreground ([`CommandLine::can_hold_foreground`]) is in the background:
 ///   `Start-Process -NoNewWindow`, a prompt helper. This needs a shell that reports its lines
-///   ([`reports_command_lines`]).
+///   ([`reports_command_lines`]). A program that started before the app read the reports can always hold it, but a later
+///   one that holds it shows that the older one is in the background.
 ///
 /// The parent of an MSYS program is an MSYS fork that is gone, so nothing tells who started it. It counts only when no
-/// program is known to be the shell's. Of more than one such program, the oldest of a line that runs is its first.
+/// program is known to be the shell's.
 ///
 /// `None` when `shell` is not among `members`.
 #[must_use]
@@ -204,9 +205,10 @@ fn foreground_program<'a>(
     }
     if programs.iter().any(|started| started.by_shell) {
         programs.retain(|started| started.by_shell);
-    } else if reported && line.is_running() {
-        programs.sort_by_key(|started| (started.program.started, started.program.pid));
-        programs.truncate(1);
+    }
+    let seen = |started: &Started<'_>| line.saw_start(started.program.started);
+    if reported && programs.iter().any(seen) {
+        programs.retain(seen);
     }
     let [only] = programs.as_slice() else {
         return None;

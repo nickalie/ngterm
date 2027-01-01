@@ -461,8 +461,10 @@ fn a_live_powershell_reports_its_directory_reads_its_foreground_and_replays_a_pr
     .unwrap_or_default();
     let recorded: Vec<String> = serde_json::from_slice(&recorded)?;
     assert_eq!(recorded, ODD_ARGS);
+    expect_raw(&mut client, b"\x1b]133;C\x07");
     fs::write(record.with_extension("stop"), "")?;
     wait_for_directory(&pane, &cwd);
+    expect_raw(&mut client, b"\x1b]133;D;");
     expect_raw(&mut client, b"\x1b]133;A\x07");
     assert_eq!(pane.exit_status(), None, "the shell stays once the command ended");
     pane.kill(true)?;

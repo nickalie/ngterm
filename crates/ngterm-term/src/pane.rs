@@ -1208,7 +1208,10 @@ fn shared(config: &PaneConfig, mailbox: Arc<Mailbox>) -> Result<Shared, PaneErro
     let divert: DivertSlot = Arc::default();
     let replies = Arc::new(ReplyOutlet::default());
     let scheme: SchemeSlot = Arc::new(AtomicBool::new(config.color_scheme == ColorScheme::Dark));
-    let command_line = Arc::default();
+    let command_line = Arc::new(Mutex::new(CommandLine {
+        read_since: Some(Instant::now()),
+        ..CommandLine::default()
+    }));
     terminal
         .set_effects(Box::new(PaneEffects {
             mailbox: Arc::clone(&mailbox),
@@ -2432,12 +2435,15 @@ mod tests {
 
     #[test]
     fn the_marks_of_a_shell_tell_its_last_command_line() {
+        let before = Instant::now().checked_sub(Duration::from_millis(1)).unwrap();
         let shared = shared(&PaneConfig::new(SIZE), mailbox()).unwrap();
         let after = |marks: &[u8]| {
             lock(&shared.vt).terminal.vt_write(marks);
             lock(&shared.command_line).clone()
         };
-        assert_eq!(after(b""), CommandLine::default());
+        let none = after(b"");
+        assert_eq!((none.started, none.end), (None, None));
+        assert!(!none.saw_start(before) && none.saw_start(Instant::now()));
         let prompt = after(b"\x1b]133;A\x07");
         assert_eq!((prompt.started, prompt.end.unwrap().code), (None, None));
         let first = after(b"\x1b]133;C\x07");

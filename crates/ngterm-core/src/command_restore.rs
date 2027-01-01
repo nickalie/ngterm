@@ -131,17 +131,18 @@ fn is_cmd(program: &str) -> bool {
 }
 
 /// Whether the shell `argv` reports its own command lines (OSC 133), so the reports in its terminal are not those of a
-/// program in it, such as the shell of an `ssh`. `cmd.exe` has no such report, and a PowerShell has it only with the
-/// integration that a live pane loads.
+/// program in it, such as the shell of an `ssh`. On Windows, only the integration of a live pane reports them, and only
+/// a PowerShell and a bash show it in their argv.
 #[must_use]
 pub fn reports_command_lines(argv: &[String]) -> bool {
     let Some(first) = argv.first() else {
         return false;
     };
-    if PowerShellHost::of(basename(first)).is_some() {
+    let name = shell_name(basename(first));
+    if PowerShellHost::of(name).is_some() {
         return argv.iter().any(|arg| arg.contains(PWSH_INTEGRATION_VARIABLE));
     }
-    !is_cmd(first)
+    name.eq_ignore_ascii_case("bash") && argv.iter().any(|arg| arg == "--posix")
 }
 
 /// The argv of a Windows process's `command_line` when it runs a line through `cmd.exe /D /S /C`
@@ -1487,7 +1488,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cmd_and_a_powershell_without_the_integration_report_no_command_lines() {
+    fn a_shell_without_the_integration_reports_no_command_lines() {
         use crate::live::shell_integration::LoginShell;
 
         for shell in ["pwsh.exe", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"] {
@@ -1497,9 +1498,16 @@ mod tests {
                 "{shell}"
             );
         }
-        assert!(!reports_command_lines(&argv(&[r"C:\WINDOWS\system32\cmd.exe"])));
-        assert!(!reports_command_lines(&[]));
-        assert!(reports_command_lines(&argv(&["bash.exe", "--posix", "-l"])));
+        let bash = "C:/Program Files/Git/bin/bash.exe";
+        assert!(reports_command_lines(&LoginShell::Bash.login_arguments(bash)));
+        for shell in [
+            &[r"C:\WINDOWS\system32\cmd.exe"][..],
+            &[bash, "--login", "-i"],
+            &["sh.exe"],
+            &[],
+        ] {
+            assert!(!reports_command_lines(&argv(shell)), "{shell:?}");
+        }
     }
 
     #[test]
