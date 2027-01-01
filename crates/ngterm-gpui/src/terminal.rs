@@ -63,6 +63,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -1162,11 +1163,7 @@ impl Terminal {
             pending_font_restore: Cell::new(None),
         });
         let pump = cx.spawn(async move |this, cx| {
-            while woken.recv().await.is_ok() {
-                if this.update(cx, Terminal::pump).is_err() {
-                    break;
-                }
-            }
+            on_each_wake(woken, || this.update(cx, Terminal::pump).is_ok()).await;
         });
         Self { shared, _pump: pump }
     }
@@ -1267,6 +1264,24 @@ impl Terminal {
             run_effect(&shared, effect, cx);
         }
         cx.notify();
+    }
+}
+
+/// How long a pump that is woken again at once holds the main thread before the main loop's tasks get their turn.
+const PUMP_TURN: Duration = Duration::from_millis(4);
+
+/// Runs `pass` for each wake until the channel closes or `pass` gives `false`. A program that reports in a loop wakes
+/// the pump again at once, so it yields after each [`PUMP_TURN`]; a wake that comes alone is not held back.
+async fn on_each_wake(woken: async_channel::Receiver<()>, mut pass: impl FnMut() -> bool) {
+    let mut turn = Instant::now();
+    while woken.recv().await.is_ok() {
+        if !pass() {
+            break;
+        }
+        if !woken.is_empty() && turn.elapsed() >= PUMP_TURN {
+            futures_lite::future::yield_now().await;
+            turn = Instant::now();
+        }
     }
 }
 

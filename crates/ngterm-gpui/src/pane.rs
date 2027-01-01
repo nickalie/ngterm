@@ -12,8 +12,8 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use ngterm_core::PaneReport;
@@ -25,7 +25,7 @@ use ngterm_core::restore::spawn_plan::LaunchSeed;
 use ngterm_term::{Launch, PaneEvent};
 use uuid::Uuid;
 
-use crate::state::{AppState, Poster, post};
+use crate::state::{AppState, NotifyFocus, Poster, post};
 use crate::terminal::{LinkKind, PasteSink, Spawn, TerminalEvent, TerminalSpec};
 
 /// A terminal a page runs: one of its session's panes.
@@ -385,56 +385,134 @@ fn pane_report(event: &PaneEvent, ran: Ran, hostname: &str) -> Vec<Report> {
     }
 }
 
+/// What a terminal reports on its way to the model: the first one posts a main-loop task, and that task takes every
+/// one that waits by then, in order. So a terminal has at most one task in the loop, however fast its program reports,
+/// and a quit, a request or another pane waits for that one at most.
+#[derive(Debug)]
+pub struct Waiting<T>(Arc<Mutex<Vec<T>>>);
+
+impl<T> Default for Waiting<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+impl<T: Send + 'static> Waiting<T> {
+    fn lock(&self) -> MutexGuard<'_, Vec<T>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Queues `report`; `land` takes it with the others, unless a task that waits takes it first.
+    pub fn post(&self, poster: &Poster, report: T, land: impl FnOnce(&mut AppState, Vec<T>) + Send + 'static) {
+        let mut waiting = self.lock();
+        waiting.push(report);
+        if waiting.len() > 1 {
+            return;
+        }
+        drop(waiting);
+        let queue = Self(Arc::clone(&self.0));
+        post(poster, move |state: &mut AppState| {
+            let reports = std::mem::take(&mut *queue.lock());
+            land(state, reports);
+        });
+    }
+}
+
+/// One terminal's reports to the model, and the claim that ends them.
+#[derive(Debug, Default)]
+pub struct PaneReports {
+    pub exit: ExitClaim,
+    waiting: Waiting<(Report, NotifyFocus)>,
+}
+
 /// Posts `report` of the pane carrying `token` of `session` to the model (`focus`: the pane held its window's keyboard
-/// and the window was active, sampled when the event came). An exit or a progress report whose terminal's claim (`exit`)
-/// was taken by the time it runs is dropped: the pane belongs to the terminal that replaced it.
+/// and the window was active, sampled when the event came). An exit or a progress report whose terminal's claim
+/// ([`PaneReports::exit`]) was taken by the time it runs is dropped: the pane belongs to the terminal that replaced it.
 pub fn post_report(
     poster: &Poster,
     session: Uuid,
     token: &str,
     report: Report,
-    focus: crate::state::NotifyFocus,
-    exit: &ExitClaim,
+    focus: NotifyFocus,
+    reports: &PaneReports,
 ) {
     let token = token.to_owned();
-    let exit = exit.clone();
-    post(poster, move |state: &mut AppState| match report {
-        Report::Exited(_) | Report::Held | Report::ShellHeld | Report::Progress(_) if exit.is_claimed() => {}
-        Report::Progress(progress) => {
-            let changed = state.core.report_progress(session, &token, progress, Instant::now());
-            state.progress_reported(changed);
+    let exit = reports.exit.clone();
+    reports.waiting.post(poster, (report, focus), move |state, reports| {
+        land_reports(state, session, &token, reports, &exit);
+    });
+}
+
+/// Lands `reports` in order. Titles, directories, notifications and progress settle once, together: after the last
+/// report, or before one that settles by itself.
+fn land_reports(
+    state: &mut AppState,
+    session: Uuid,
+    token: &str,
+    reports: Vec<(Report, NotifyFocus)>,
+    exit: &ExitClaim,
+) {
+    let mut changed = false;
+    let mut only_progress = true;
+    for (report, focus) in reports {
+        match report {
+            Report::Progress(_) if exit.is_claimed() => {}
+            Report::Progress(progress) => {
+                changed |= state.core.report_progress(session, token, progress, Instant::now());
+            }
+            Report::Pane(report) => {
+                only_progress = false;
+                changed |= state.take_pane_report(session, token, &report);
+            }
+            Report::Notification { title, body } => {
+                only_progress = false;
+                changed |= state.terminal_notification(session, token, &title, &body, focus);
+            }
+            report => {
+                only_progress = false;
+                if std::mem::take(&mut changed) {
+                    state.settle();
+                }
+                land_report(state, session, token, report, exit);
+            }
         }
-        Report::Pane(report) => state.report_pane(session, &token, &report),
+    }
+    state.reports_landed(changed, only_progress);
+}
+
+/// Lands a report that settles by itself.
+fn land_report(state: &mut AppState, session: Uuid, token: &str, report: Report, exit: &ExitClaim) {
+    match report {
+        Report::Exited(_) | Report::Held | Report::ShellHeld if exit.is_claimed() => {}
         Report::Search(report) => {
-            state.core.report_search(session, &token, report);
+            state.core.report_search(session, token, report);
             state.settle();
         }
-        Report::Exited(end) => state.pane_ended(session, &token, end),
+        Report::Exited(end) => state.pane_ended(session, token, end),
         Report::Held => {
-            if state.core.pane_held(session, &token) {
+            if state.core.pane_held(session, token) {
                 state.settle();
             }
         }
         Report::ShellHeld => {
-            if state.core.pane_exit_held(session, &token) {
+            if state.core.pane_exit_held(session, token) {
                 state.settle();
             }
         }
         Report::FontSize(size) => {
-            if state.core.report_font_size(session, &token, size) {
+            if state.core.report_font_size(session, token, size) {
                 state.settle();
             }
         }
-        Report::OpenUrl { url, intent, kind } => state.follow_pane_link(&url, session, &token, intent, kind),
+        Report::OpenUrl { url, intent, kind } => state.follow_pane_link(&url, session, token, intent, kind),
         Report::Paste { copy, notice } => {
             if state.core.paste_notice(session, copy, &notice) {
                 state.settle();
             }
         }
-        Report::Keystroke(keystroke) => state.pane_keystroke(session, &token, keystroke),
-        Report::LinkHover => {}
-        Report::Notification { title, body } => state.terminal_notification(session, &token, &title, &body, focus),
-    });
+        Report::Keystroke(keystroke) => state.pane_keystroke(session, token, keystroke),
+        Report::LinkHover | Report::Pane(_) | Report::Notification { .. } | Report::Progress(_) => {}
+    }
 }
 
 /// Shows a paste's end over `session`'s row once its terminal is gone, as a [`Report::Paste`] would.

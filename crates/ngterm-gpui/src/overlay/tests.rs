@@ -104,6 +104,7 @@ fn after_paste(
         pane,
         shared: std::rc::Weak::new(),
         held: Rc::new(Cell::new(false)),
+        progress: Waiting::default(),
     };
     route.event(&TerminalEvent::Paste { copy: 7, notice });
     for task in std::mem::take(&mut *posted.0.lock().unwrap()) {
@@ -160,4 +161,43 @@ fn a_session_overlay_paste_fails_as_a_banner() {
     let (panel, banners) = after_paste(&mut state, &posted, session, None, failed);
     assert_eq!(panel, None);
     assert_eq!(banners, ["Paste (nothing to paste)"]);
+}
+
+#[test]
+fn the_progress_that_waits_lands_in_one_task_and_the_last_report_shows() {
+    let (mut state, session, posted, _bodies) = paste_state();
+    let opened = state.core.dispatch(&ngterm_proto::Request {
+        cmd: ngterm_proto::Command::Session(ngterm_proto::command::SessionCmd::OverlayOpen),
+        target: None,
+        args: Some(ngterm_proto::Args {
+            command: Some("make".to_owned()),
+            ..ngterm_proto::Args::default()
+        }),
+    });
+    assert!(opened.ok, "{:?}", opened.error);
+    let route = Route {
+        poster: state.poster().clone(),
+        session,
+        generation: state.core.library().held_session(session).unwrap().overlay.generation,
+        pane: None,
+        shared: std::rc::Weak::new(),
+        held: Rc::new(Cell::new(false)),
+        progress: Waiting::default(),
+    };
+    for percent in 0..100 {
+        route.event(&TerminalEvent::Pane(ngterm_term::PaneEvent::Progress(
+            ngterm_term::Progress::Error(Some(percent)),
+        )));
+        route.event(&TerminalEvent::Pane(ngterm_term::PaneEvent::Progress(
+            ngterm_term::Progress::Pause(Some(percent)),
+        )));
+    }
+    let tasks = std::mem::take(&mut *posted.0.lock().unwrap());
+    assert_eq!(tasks.len(), 1);
+    for task in tasks {
+        task(&mut state);
+    }
+    let found = state.core.library().held_session(session).unwrap();
+    let shown = found.shown_progress().map(|shown| shown.progress);
+    assert_eq!(shown, ngterm_term::Progress::Pause(Some(99)).reported());
 }

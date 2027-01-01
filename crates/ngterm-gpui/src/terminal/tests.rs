@@ -1891,3 +1891,27 @@ fn a_broken_os2_strikeout_falls_back_to_ghosttys_estimates() {
     assert_eq!(metrics::strikethrough(0.0, 0.0, scaled), (None, None));
     assert_eq!(metrics::strikethrough(320.0, 0.0, scaled), (Some(5.0), None));
 }
+
+#[gpui_kit::test]
+fn other_tasks_run_while_a_pump_is_always_woken(cx: &mut TestAppContext) {
+    let (wake, woken) = async_channel::bounded(1);
+    wake.try_send(()).unwrap();
+    let quit = Rc::new(std::cell::Cell::new(false));
+    let asked = Rc::clone(&quit);
+    let timed_out = Rc::new(std::cell::Cell::new(false));
+    let (late, deadline) = (Rc::clone(&timed_out), Instant::now() + Duration::from_secs(10));
+    let pump = cx.update(|cx| {
+        cx.spawn(async move |_| {
+            super::on_each_wake(woken, || {
+                let _ = wake.try_send(());
+                late.set(Instant::now() > deadline);
+                !asked.get() && !late.get()
+            })
+            .await;
+        })
+    });
+    let other = cx.update(|cx| cx.spawn(async move |_| quit.set(true)));
+    cx.run_until_parked();
+    assert!(pump.is_ready() && other.is_ready());
+    assert!(!timed_out.get(), "the other task waited until the pump gave up");
+}

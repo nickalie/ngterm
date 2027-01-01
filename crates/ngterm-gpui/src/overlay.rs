@@ -35,6 +35,7 @@ use gpui_kit::{
     Subscription, Window, div, point, px,
 };
 use ngterm_core::keymap::SurfaceOwner;
+use ngterm_core::model::progress::PaneProgress;
 use ngterm_core::model::{BackgroundWatermark, OverlayPane, Session, WatermarkKind};
 use ngterm_core::overlay_capture::{self, OverlayLaunchContext, SurfaceProgram};
 use ngterm_core::pane_env::{self, SessionPane};
@@ -44,6 +45,7 @@ use uuid::Uuid;
 use crate::deck::Deck;
 use crate::hud::HudContext;
 use crate::inert::Inert;
+use crate::pane::Waiting;
 use crate::split::{PanePlan, Slot};
 use crate::state::{AppState, Poster, post};
 use crate::terminal::{KeyHold, Shared, Terminal, TerminalEvent, TerminalSpec, TerminalView};
@@ -707,6 +709,7 @@ fn spawn(
         pane,
         shared: Rc::downgrade(&shared),
         held: Rc::new(Cell::new(false)),
+        progress: Waiting::default(),
     };
     let events = cx.subscribe(&terminal, move |_, _, event: &TerminalEvent, _| route.event(event));
     let key = focus_key(generation, pane.is_some());
@@ -735,6 +738,8 @@ struct Route {
     shared: std::rc::Weak<Shared>,
     /// The program's exit is held on screen until a key closes the overlay.
     held: Rc<Cell<bool>>,
+    /// The program's progress reports that no main-loop task took yet.
+    progress: Waiting<Option<PaneProgress>>,
 }
 
 impl Route {
@@ -755,14 +760,17 @@ impl Route {
                 self.hold_until_key();
             }
             TerminalEvent::Pane(ngterm_term::PaneEvent::Progress(progress)) => {
-                let progress = progress.reported();
-                post(&self.poster, move |state: &mut AppState| {
-                    let changed =
-                        state
-                            .core
-                            .report_overlay_progress(session, pane, generation, progress, Instant::now());
-                    state.progress_reported(changed);
-                });
+                self.progress
+                    .post(&self.poster, progress.reported(), move |state, reports| {
+                        let mut changed = false;
+                        for progress in reports {
+                            changed |=
+                                state
+                                    .core
+                                    .report_overlay_progress(session, pane, generation, progress, Instant::now());
+                        }
+                        state.progress_reported(changed);
+                    });
             }
             TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(_)) => {
                 post_exit(&self.poster, session, generation, pane);

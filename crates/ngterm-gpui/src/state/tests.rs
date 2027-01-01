@@ -348,7 +348,7 @@ fn a_queued_percent_lands_with_the_tick_and_an_unchanged_report_leaves_the_windo
             state: ProgressState::Set,
             percent: Some(percent),
         };
-        let claim = crate::pane::ExitClaim::default();
+        let claim = crate::pane::PaneReports::default();
         crate::pane::post_report(
             &poster,
             session,
@@ -359,14 +359,12 @@ fn a_queued_percent_lands_with_the_tick_and_an_unchanged_report_leaves_the_windo
         );
     };
     report(1);
-    report(2);
-    let mut tasks = main_loop.take();
-    assert_eq!(tasks.len(), 2);
-    tasks.remove(0).1(&mut state);
+    main_loop.take().remove(0).1(&mut state);
     assert_eq!(shown_percent(&state, session), Some(1));
     main_loop.take();
     state.take_unchanged();
-    tasks.remove(0).1(&mut state);
+    report(2);
+    main_loop.take().remove(0).1(&mut state);
     assert_eq!(shown_percent(&state, session), Some(1));
     assert!(state.take_unchanged());
 
@@ -378,10 +376,79 @@ fn a_queued_percent_lands_with_the_tick_and_an_unchanged_report_leaves_the_windo
 }
 
 #[test]
+fn the_reports_that_wait_land_in_one_task_with_one_settle_and_the_last_ones_show() {
+    let (mut state, _, session) = state_with_terminal();
+    state
+        .core
+        .update_settings(|settings| settings.notification_sound_name = Some("Ping".to_owned()));
+    let (main_loop, _held) = record(&mut state);
+    let poster = state.poster.clone();
+    let reports = crate::pane::PaneReports::default();
+    let report = |report| {
+        crate::pane::post_report(&poster, session, "T", report, NotifyFocus::default(), &reports);
+    };
+    let notification = |body: &str| crate::pane::Report::Notification {
+        title: String::new(),
+        body: body.to_owned(),
+    };
+    for n in 0..1000 {
+        report(crate::pane::Report::Pane(PaneReport::Pwd(format!("/d{n}"))));
+        report(crate::pane::Report::Pane(PaneReport::Title(format!("title {n}"))));
+    }
+    report(notification("first"));
+    report(crate::pane::Report::Pane(PaneReport::Title("last".to_owned())));
+    report(notification("second"));
+    crate::state::post(&poster, AppState::request_quit);
+
+    let mut tasks = main_loop.take();
+    assert_eq!(tasks.len(), 2, "a quit waits for one task");
+    tasks.remove(0).1(&mut state);
+    let found = state.core.library().active_store().unwrap().session(session).unwrap();
+    assert_eq!(found.cwd_for(ngterm_core::model::StatusPane::Left), "/d999");
+    assert_eq!(found.osc_title.as_deref(), Some("last"));
+    assert_eq!(found.unseen_count, 2);
+    let work = state.take_frontend_work();
+    assert_eq!(work.banners.len(), 2);
+    assert_eq!(work.sounds, ["Ping"], "two notifications, one settle");
+
+    main_loop.take();
+    report(crate::pane::Report::Pane(PaneReport::Title("next".to_owned())));
+    assert_eq!(main_loop.take().len(), 1, "a report after the task posts the next one");
+}
+
+#[test]
+fn a_report_lands_before_the_exit_that_follows_it() {
+    let (mut state, _, session) = state_with_terminal();
+    let (main_loop, _held) = record(&mut state);
+    let poster = state.poster.clone();
+    let reports = crate::pane::PaneReports::default();
+    for report in [
+        crate::pane::Report::Pane(PaneReport::Title("last words".to_owned())),
+        crate::pane::Report::Progress(Some(PaneProgress {
+            state: ProgressState::Set,
+            percent: Some(5),
+        })),
+        crate::pane::Report::ShellHeld,
+    ] {
+        crate::pane::post_report(&poster, session, "T", report, NotifyFocus::default(), &reports);
+    }
+    for (_, task) in main_loop.take() {
+        task(&mut state);
+    }
+    let found = state.core.library().active_store().unwrap().session(session).unwrap();
+    assert_eq!(found.osc_title.as_deref(), Some("last words"));
+    assert_eq!(
+        shown_percent(&state, session),
+        None,
+        "the exit ended the report before it"
+    );
+}
+
+#[test]
 fn a_replaced_terminals_progress_leaves_its_successor_alone() {
     let (mut state, _, session) = state_with_terminal();
     let (main_loop, _held) = record(&mut state);
-    let claim = crate::pane::ExitClaim::default();
+    let claim = crate::pane::PaneReports::default();
     let progress = PaneProgress {
         state: ProgressState::Set,
         percent: Some(5),
@@ -394,7 +461,7 @@ fn a_replaced_terminals_progress_leaves_its_successor_alone() {
         NotifyFocus::default(),
         &claim,
     );
-    claim.claim();
+    claim.exit.claim();
     for (_, task) in main_loop.take() {
         task(&mut state);
     }
@@ -425,7 +492,7 @@ fn a_shell_held_at_its_exit_ends_its_report_and_refuses_a_write() {
         "T",
         crate::pane::Report::ShellHeld,
         NotifyFocus::default(),
-        &crate::pane::ExitClaim::default(),
+        &crate::pane::PaneReports::default(),
     );
     for (_, task) in main_loop.take() {
         task(&mut state);
@@ -1681,25 +1748,30 @@ fn a_detached_loop_drops_tasks_and_deferred_replies_answer_shutting_down() {
     );
 }
 
+/// A notification of the pane carrying `token`, landed as a batch of its own.
+fn notify(state: &mut AppState, session: Uuid, token: &str, focus: NotifyFocus) {
+    if state.terminal_notification(session, token, "build", "done", focus) {
+        state.settle();
+    }
+}
+
 #[test]
 fn a_notification_is_suppressed_only_when_its_pane_and_window_hold_the_keyboard() {
     let (mut state, _, session) = state_with_terminal();
-    state.terminal_notification(
+    notify(
+        &mut state,
         session,
         "T",
-        "build",
-        "done",
         NotifyFocus {
             pane: true,
             active: true,
         },
     );
     assert!(state.take_frontend_work().banners.is_empty());
-    state.terminal_notification(
+    notify(
+        &mut state,
         session,
         "T",
-        "build",
-        "done",
         NotifyFocus {
             pane: true,
             active: false,
@@ -1708,7 +1780,7 @@ fn a_notification_is_suppressed_only_when_its_pane_and_window_hold_the_keyboard(
     assert!(!state.take_frontend_work().banners.is_empty());
     state.save_on_quit();
     let _ = state.take_frontend_work();
-    state.terminal_notification(session, "T", "build", "done", NotifyFocus::default());
+    notify(&mut state, session, "T", NotifyFocus::default());
     assert!(state.take_frontend_work().banners.is_empty());
 }
 
@@ -1781,11 +1853,10 @@ fn a_suppressed_notification_on_a_presented_row_lets_typing_reach_the_origins_ba
     state.pane_keystroke(row, "remote", StatusKeystroke::Other);
     state.pane_keystroke(row, "remote", StatusKeystroke::Other);
     assert_eq!(seens(), 1, "only the first key goes");
-    state.terminal_notification(
+    notify(
+        &mut state,
         row,
         "remote",
-        "build",
-        "done",
         NotifyFocus {
             pane: true,
             active: true,
