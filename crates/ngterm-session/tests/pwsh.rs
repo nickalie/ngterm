@@ -240,6 +240,9 @@ fn find_end(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|at| from + at + needle.len())
 }
 
+/// The start of a command line, up to the time that the integration puts in it.
+const START_MARK: &[u8] = b"\x1b]133;C;cmdline_url=ngterm:";
+
 /// Read `client` until the shell's `count`th prompt is about to read input: its input mark, and on Unix the cursor
 /// query after it, which .NET sends once it took the terminal out of the cooked mode (no echo, a Return kept a
 /// carriage return). A line typed sooner meets that cooked mode, which echoes it and turns its Return into a line
@@ -425,7 +428,7 @@ fn a_live_powershell_reports_its_directory_reads_its_foreground_and_replays_a_pr
     );
     // a command line is marked when it runs, and its status when the prompt is back
     type_at_prompt(&pane, &mut client, 1, &exit_three())?;
-    expect_raw(&mut client, b"\x1b]133;C\x07");
+    expect_raw(&mut client, START_MARK);
     expect_raw(&mut client, b"\x1b]133;D;3\x07");
 
     // a program in the foreground, read through the process table once it runs
@@ -461,7 +464,7 @@ fn a_live_powershell_reports_its_directory_reads_its_foreground_and_replays_a_pr
     .unwrap_or_default();
     let recorded: Vec<String> = serde_json::from_slice(&recorded)?;
     assert_eq!(recorded, ODD_ARGS);
-    expect_raw(&mut client, b"\x1b]133;C\x07");
+    expect_raw(&mut client, START_MARK);
     fs::write(record.with_extension("stop"), "")?;
     wait_for_directory(&pane, &cwd);
     expect_raw(&mut client, b"\x1b]133;D;");
@@ -472,10 +475,13 @@ fn a_live_powershell_reports_its_directory_reads_its_foreground_and_replays_a_pr
 }
 
 /// A hidden program and one that shares the console (`-NoNewWindow`) run in the background of a live PowerShell. Its
-/// marks tell the second from a program that the user typed.
+/// marks tell the second from a program that the user typed, also if that line was in the input before the program in the
+/// background started.
 #[cfg(windows)]
 #[test]
 fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -> TestResult {
+    use std::time::SystemTime;
+
     use ngterm_host::CommandEnd;
 
     let shell = pwsh()?.ok_or("no pwsh")?;
@@ -510,6 +516,14 @@ fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -
             code,
         });
     };
+    // the start of line `count`, as the app reads it
+    let start = |client: &mut Client, line: &mut CommandLine, count| {
+        let from = (0..count).fold(0, |from, _| expect_raw_after(client, START_MARK, from));
+        let end = expect_raw_after(client, b"\x07", from) - 1;
+        let time = String::from_utf8_lossy(&client.output[from..end]).into_owned();
+        let since = shell_integration::own_start(&format!("ngterm:{time}")).expect("a signed start");
+        line.start_own((Instant::now(), SystemTime::now()), since);
+    };
     let mut line = CommandLine::default();
     prompt(&mut client, &mut line, 1, None);
     for (prompts, count, window) in [
@@ -517,9 +531,8 @@ fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -
         (2, "601", "-NoNewWindow -RedirectStandardOutput ping.txt"),
     ] {
         let typed = format!("Start-Process ping -ArgumentList '-n {count} 127.0.0.1' {window}");
-        let started = Instant::now();
         type_at_prompt(&pane, &mut client, prompts, &typed)?;
-        line.start(started, false);
+        start(&mut client, &mut line, prompts);
         prompt(&mut client, &mut line, prompts + 1, Some(0));
         wait_for(window, || runs(count), |runs| *runs);
         std::thread::sleep(Duration::from_secs(1));
@@ -530,15 +543,16 @@ fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -
         Some("601"),
         "only the marks tell a program that shares the console"
     );
-    let started = Instant::now();
-    type_at_prompt(&pane, &mut client, 3, "ping -n 602 127.0.0.1 > out.txt")?;
-    line.start(started, false);
+    let typed = "Start-Process ping -ArgumentList '-n 603 127.0.0.1' -NoNewWindow -RedirectStandardOutput queue.txt\r\
+                 ping -n 602 127.0.0.1 > out.txt";
+    type_at_prompt(&pane, &mut client, 3, typed)?;
+    start(&mut client, &mut line, 4);
     wait_for(
         "the typed program in the foreground",
         || program(&line),
         |count| count.as_deref() == Some("602"),
     );
-    assert!(runs("600") && runs("601"));
+    assert!(runs("600") && runs("601") && runs("603"));
     pane.kill(true)?;
     Ok(())
 }
@@ -912,7 +926,7 @@ fn a_failing_prompt_keeps_the_line_editor_and_its_marks() -> TestResult {
     pane.write(b"'echoed'")?;
     expect_raw_after(&mut client, b"'echoed'", reading);
     pane.write(b"\r")?;
-    let accepted = expect_raw_after(&mut client, b"\x1b]133;C\x07", reading);
+    let accepted = expect_raw_after(&mut client, START_MARK, reading);
     expect_raw_after(&mut client, b"\x1b]133;D;0\x07", accepted);
     assert_eq!(
         find_end(&client.output, b"\x1b]133;A\x07", bare),
