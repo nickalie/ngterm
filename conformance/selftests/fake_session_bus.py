@@ -1,7 +1,7 @@
 """A stand-in dbus-daemon for adapter self-tests: listens on its config's `<listen>unix:path=...` until SIGTERM.
 
 FAKE_SESSION_BUS_MODE: serve (default) or exit (exit 3 before binding). It records its argv and environment in
-`fake-session-bus.json` beside its `--config-file`.
+`fake-session-bus.json` beside its `--config-file`. Its pid and path go into `started` beside the program (fake_helpers.py).
 """
 
 import json
@@ -11,6 +11,8 @@ import socket
 import sys
 import threading
 
+with open(os.path.join(os.path.dirname(os.path.realpath(sys.argv[0])), "started"), "a") as sink:
+    sink.write(f"{os.getpid()} {sys.argv[0]}\n")
 options = dict(arg.removeprefix("--").partition("=")[::2] for arg in sys.argv[1:])
 config = options["config-file"]
 with open(os.path.join(os.path.dirname(config), "fake-session-bus.json"), "w") as sink:

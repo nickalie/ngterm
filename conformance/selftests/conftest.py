@@ -4,6 +4,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+import fake_helpers
 import pytest
 from agterm_conformance import impls, plugin
 from agterm_conformance.drivers import base as driver_base
@@ -41,6 +42,14 @@ def fake_compositor(fake_compositor_bin: Path, fake_session_bus_bin: Path, monke
     monkeypatch.setattr(base, "compositor_program", lambda: str(fake_compositor_bin))
     monkeypatch.setattr(base, "session_bus_program", lambda: str(fake_session_bus_bin))
     return fake_compositor_bin
+
+
+@pytest.fixture(autouse=True)
+def no_helper_left(fake_compositor_bin: Path, fake_session_bus_bin: Path) -> Iterator[None]:
+    """A test that leaves its fake weston or bus running fails: nothing else stops them, and they stay for days."""
+    yield
+    left = [*fake_helpers.end_left(fake_compositor_bin), *fake_helpers.end_left(fake_session_bus_bin)]
+    assert not left, f"the test left its helpers running: {left}"
 
 
 @pytest.fixture(autouse=True)

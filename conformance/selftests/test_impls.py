@@ -416,7 +416,8 @@ def test_a_signal_hold_that_times_out_kills_the_fake_app(
 ) -> None:
     monkeypatch.setenv("FAKE_APP_MODE", "ignore-term")
     monkeypatch.setattr(sys.modules[__name__], "SIGNAL_RECORD_TIMEOUT", 0.5)
-    instance = UpstreamVocabularyAdapter(fake_bin).launch()
+    adapter = UpstreamVocabularyAdapter(fake_bin)
+    instance = adapter.launch()
     record_each_signal_before_the_next(instance, monkeypatch)
     try:
         with pytest.raises(AssertionError, match=r"the fake app recorded None, not 'TERM\\n'"):
@@ -426,6 +427,7 @@ def test_a_signal_hold_that_times_out_kills_the_fake_app(
         if instance.process.poll() is None:
             os.kill(instance.pid, signal.SIGKILL)
             instance.process.wait(timeout=10)
+        adapter.stop(instance)
 
 
 def test_launch_isolates_and_stop_cleans_up(roots: list[Path], fake_bin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
