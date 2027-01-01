@@ -688,8 +688,9 @@ pub fn rows(lines: &[Line], width: usize) -> Vec<Vec<Run>> {
         .collect()
 }
 
-/// Clips `rows` to a `columns` x `limit` budget. A row too wide keeps `columns - 1` cells and ends in `…`; too many
-/// rows keep `limit - 1` and end in a dimmed `… N more`, N counting every hidden row.
+/// Clips `rows` to a `columns` x `limit` budget. A row too wide keeps the whole grapheme clusters that fit
+/// `columns - 1` cells and ends in `…`; too many rows keep `limit - 1` and end in a dimmed `… N more`, N counting every
+/// hidden row.
 #[must_use]
 pub fn fitted(rows: &[Vec<Run>], columns: usize, limit: usize) -> Vec<Vec<Run>> {
     if limit == 0 || columns == 0 {
@@ -704,7 +705,7 @@ pub fn fitted(rows: &[Vec<Run>], columns: usize, limit: usize) -> Vec<Vec<Run>> 
     kept.iter().map(|row| clipped(row, columns)).collect()
 }
 
-/// `row` cut to `columns` cells, ending in `…` when it had to be cut.
+/// `row` cut to at most `columns` cells, ending in `…` when it had to be cut.
 #[must_use]
 pub fn clipped(row: &[Run], columns: usize) -> Vec<Run> {
     if width(row) <= columns {

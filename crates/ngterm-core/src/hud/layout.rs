@@ -426,7 +426,7 @@ pub fn wrap(text: &str, columns: usize) -> Vec<String> {
 }
 
 /// Where a row of `width` cells ends in a longer `word`: between two grapheme clusters, or inside one that is wider
-/// than the row.
+/// than the row. Upstream splits between any two scalars, thus a long word of emoji can take more rows here.
 pub(super) fn row_end(word: &str, width: usize) -> usize {
     match clusters::within_chars(word, width).len() {
         0 => word.char_indices().nth(width).map_or(word.len(), |(end, _)| end),
