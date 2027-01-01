@@ -132,7 +132,7 @@ fn draw(id: u32, side: u32) -> String {
 }
 
 /// A phone that shows a pane and draws images, and the files that the program of the pane prints in turn: each one once
-/// it is there.
+/// it is there. The program makes `<file>.sent` after each.
 struct Stage<'a> {
     phone: &'a mut Client,
     session: String,
@@ -149,7 +149,8 @@ impl<'a> Stage<'a> {
         // the tests of a run share the scratch directory
         let stem = world.work.join(format!("print-{session}"));
         let loops = format!(
-            "clear; n=1; while :; do while [ ! -e '{0}'-$n ]; do sleep 0.05; done; cat '{0}'-$n; n=$((n+1)); done",
+            "clear; n=1; while :; do while [ ! -e '{0}'-$n ]; do sleep 0.05; done; cat '{0}'-$n; : > '{0}'-$n.sent; \
+             n=$((n+1)); done",
             stem.display()
         );
         let terminal = phone.terminal.clone().expect("a shown pane");
@@ -164,12 +165,20 @@ impl<'a> Stage<'a> {
         }
     }
 
+    /// Has the program print `text`, and waits until it did, so that what the phone does next comes after it.
     fn print(&mut self, text: &str) {
         self.printed += 1;
         let partial = self.stem.with_extension("part");
         std::fs::write(&partial, text).expect("write what the pane prints");
         let name = format!("{}-{}", self.stem.display(), self.printed);
-        std::fs::rename(partial, name).expect("hand it to the pane");
+        std::fs::rename(partial, &name).expect("hand it to the pane");
+        let sent = PathBuf::from(format!("{name}.sent"));
+        let deadline = Instant::now() + WAIT;
+        while !sent.exists() {
+            self.phone.drain();
+            assert!(Instant::now() < deadline, "the pane never printed {name}");
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     fn attach_again(&mut self) {
