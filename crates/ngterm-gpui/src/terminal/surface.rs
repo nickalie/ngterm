@@ -299,28 +299,41 @@ impl Actions<'_> {
     }
 
     /// `copy_to_clipboard`: Ghostty's `copySelectionToClipboards`, performed whenever there is a selection: plain and
-    /// VT text as text, `html` as `text/html` alone, `mixed` as both (`copy_html` offers it per OS), its HTML without
-    /// the screen's own colors. `clipboard-codepoint-map` applies to each of them.
+    /// VT text as text, `html` as `text/html` alone, `mixed` as both ([`Shared::copy_mixed`]), where a selection
+    /// without text leaves the clipboard as it is. `clipboard-codepoint-map` applies to each of them.
     fn copy(&self, pane: &Pane, format: CopyFormat) -> bool {
+        if pane.selection().is_none() {
+            return false;
+        }
         let config = self.shared.config();
         let copied = |format| pane.copy_selection(format, config.copy_trim, &config.copy_codepoints);
-        let text_format = match format {
-            CopyFormat::Plain | CopyFormat::Mixed => TextFormat::Plain,
-            CopyFormat::Vt => TextFormat::Vt,
-            CopyFormat::Html => TextFormat::Html,
-        };
-        let Some(text) = copied(text_format) else {
-            return false;
-        };
-        let effect = match format {
-            CopyFormat::Html => Effect::CopyHtml { text: None, html: text },
-            CopyFormat::Mixed => match copied(TextFormat::MixedHtml) {
-                Some(html) => Effect::CopyHtml { text: Some(text), html },
-                None => Effect::Copy(text, ClipboardLocation::Standard),
-            },
-            CopyFormat::Plain | CopyFormat::Vt => Effect::Copy(text, ClipboardLocation::Standard),
-        };
-        self.queue(effect);
+        let location = ClipboardLocation::Standard;
+        match format {
+            CopyFormat::Mixed => {
+                if let Some(text) = self.shared.selected_text(pane) {
+                    self.shared.copy_mixed(pane, &text, &[location]);
+                }
+            }
+            CopyFormat::Html => {
+                if let Some(html) = copied(TextFormat::Html) {
+                    self.queue(Effect::CopyHtml {
+                        text: None,
+                        html,
+                        location,
+                    });
+                }
+            }
+            CopyFormat::Plain | CopyFormat::Vt => {
+                let format = if format == CopyFormat::Vt {
+                    TextFormat::Vt
+                } else {
+                    TextFormat::Plain
+                };
+                if let Some(text) = copied(format) {
+                    self.queue(Effect::Copy(text, location));
+                }
+            }
+        }
         if config.clear_selection_on_copy
             && let Err(err) = pane.clear_selection()
         {

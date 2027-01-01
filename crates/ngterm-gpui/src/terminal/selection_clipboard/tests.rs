@@ -332,33 +332,95 @@ fn an_alias_only_write_stores_text_that_every_text_name_and_a_paste_read(cx: &mu
     });
 }
 
+const LOCATIONS: [ClipboardLocation; 3] = [
+    ClipboardLocation::Standard,
+    ClipboardLocation::Selection,
+    ClipboardLocation::Primary,
+];
+
+/// The text and the HTML that `location` offers.
+fn text_and_html(location: ClipboardLocation, cx: &App) -> Vec<ngterm_term::ClipboardContent> {
+    super::read_mimes(location, &["text/plain".into(), "text/html".into()], cx).unwrap()
+}
+
 #[gpui_kit::test]
 fn an_html_copy_offers_the_markup_beside_its_text_or_alone(cx: &mut TestAppContext) {
     let html = "<a href=\"https://example.com/\">héllo 🐈</a>\nend";
     cx.update(|cx| {
-        super::write_html(Some("héllo 🐈\nend".into()), html.into(), cx);
-        assert_eq!(
-            super::fake::Fake::System.contents(),
-            [
-                part("text/plain", "héllo 🐈\r\nend".as_bytes()),
-                part("text/html", html.as_bytes())
-            ]
-        );
-        super::write_html(None, html.into(), cx);
-        assert_eq!(
-            super::fake::Fake::System.contents(),
-            [part("text/html", html.as_bytes())]
-        );
+        for location in LOCATIONS {
+            super::write_html(location, Some("héllo 🐈\nend".into()), html.into(), cx);
+            let plain = if cfg!(windows) && store(location) == Store::System {
+                "héllo 🐈\r\nend"
+            } else {
+                "héllo 🐈\nend"
+            };
+            assert_eq!(
+                text_and_html(location, cx),
+                [part("text/plain", plain.as_bytes()), part("text/html", html.as_bytes())],
+                "{location:?}"
+            );
+            assert_eq!(
+                text(read(location, cx)).as_deref(),
+                Some("héllo 🐈\nend"),
+                "{location:?}: a paste reads the text"
+            );
+            super::write_html(location, None, html.into(), cx);
+            assert_eq!(
+                text_and_html(location, cx),
+                [part("text/html", html.as_bytes())],
+                "{location:?}"
+            );
+        }
     });
 }
 
+#[gpui_kit::test]
+fn an_html_copy_leaves_the_other_store_alone(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        for (location, other) in [
+            (ClipboardLocation::Standard, ClipboardLocation::Selection),
+            (ClipboardLocation::Selection, ClipboardLocation::Standard),
+        ] {
+            super::write_html(other, Some("kept".into()), "<b>kept</b>".into(), cx);
+            super::write_html(location, Some("new".into()), "<b>new</b>".into(), cx);
+            assert_eq!(
+                text_and_html(other, cx),
+                [part("text/plain", b"kept"), part("text/html", b"<b>kept</b>")],
+                "{location:?}"
+            );
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn a_claim_holds_until_the_next_write_to_its_store(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let claim = super::claim(ClipboardLocation::Selection, cx);
+        put(ClipboardLocation::Standard, "another store", cx);
+        assert!(super::holds(ClipboardLocation::Selection, claim, cx));
+        put(ClipboardLocation::Selection, "newer", cx);
+        assert!(!super::holds(ClipboardLocation::Selection, claim, cx));
+        let claim = super::claim(ClipboardLocation::Selection, cx);
+        super::write_mimes(ClipboardLocation::Selection, Vec::new(), cx).unwrap();
+        assert!(!super::holds(ClipboardLocation::Selection, claim, cx));
+    });
+}
+
+/// On Linux GPUI's own write has the HTML and reports no refusal.
+#[cfg(not(target_os = "linux"))]
 #[gpui_kit::test]
 fn an_html_copy_that_the_clipboard_refuses_still_copies_text(cx: &mut TestAppContext) {
     let refuse = || super::fake::Fake::System.fail(Some(super::MimeFailure::Io("in use".into())));
     cx.update(|cx| {
         for (copied, expected) in [(Some("plain"), "plain"), (None, "<b>x</b>")] {
+            seed_system("before", cx);
             refuse();
-            super::write_html(copied.map(str::to_owned), "<b>x</b>".into(), cx);
+            super::write_html(
+                ClipboardLocation::Standard,
+                copied.map(str::to_owned),
+                "<b>x</b>".into(),
+                cx,
+            );
             super::fake::Fake::System.fail(None);
             assert_eq!(system(cx).as_deref(), Some(expected));
         }

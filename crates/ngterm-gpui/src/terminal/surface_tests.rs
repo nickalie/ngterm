@@ -242,7 +242,7 @@ fn an_html_copy_has_the_screen_colors_only_without_plain_text(cx: &mut TestAppCo
         assert!(f.perform(action), "{action}");
         // GPUI's test clipboard keeps no HTML beside a text, so the queued copy is read
         let queued = f.shared().effects.take();
-        let [Effect::CopyHtml { text, html }] = queued.as_slice() else {
+        let [Effect::CopyHtml { text, html, .. }] = queued.as_slice() else {
             panic!("{action}: {queued:?}");
         };
         assert_eq!(text.as_deref(), plain, "{action}");
@@ -306,7 +306,7 @@ fn a_codepoint_map_applies_to_copies_alone_and_follows_a_reload(cx: &mut TestApp
     ] {
         assert!(f.perform(action), "{action}");
         let queued = f.shared().effects.take();
-        let [Effect::CopyHtml { text, html }] = queued.as_slice() else {
+        let [Effect::CopyHtml { text, html, .. }] = queued.as_slice() else {
             panic!("{action}: {queued:?}");
         };
         assert_eq!(text.as_deref(), plain, "{action}");
