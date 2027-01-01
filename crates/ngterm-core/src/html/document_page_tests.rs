@@ -2,7 +2,8 @@
 
 use super::*;
 
-/// Upstream's `thePolicyGoesRightAfterALeadingDoctypeOrFirst`: `§` marks where the policy goes.
+/// Upstream's `thePolicyGoesRightAfterALeadingDoctypeOrFirst`, and ngterm's own cases for a second byte order mark, a
+/// form feed and an empty file: `§` marks where the policy goes.
 #[test]
 fn the_policy_goes_right_after_a_leading_doctype_or_first() {
     for (html, expected) in [

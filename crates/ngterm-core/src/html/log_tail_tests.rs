@@ -12,7 +12,7 @@ type Case = (
     Option<(&'static str, usize, bool)>,
 );
 
-/// Upstream's `LogTailTests.cases`; `\xC3\xA9` is `é`.
+/// Upstream's `LogTailTests.cases`, then ngterm's own for the byte order mark and the zero cap; `\xC3\xA9` is `é`.
 const CASES: &[Case] = &[
     ("whole file", b"a\nb\n", true, 10, Some(("a\nb\n", 2, false))),
     (
@@ -177,7 +177,7 @@ const CASES: &[Case] = &[
 /// One offset case: its name, the bytes read, the file offset they start at, the line cap and the expected start.
 type OffsetCase = (&'static str, &'static [u8], u64, usize, u64);
 
-/// Upstream's `LogTailTests.offsetCases`.
+/// Upstream's `LogTailTests.offsetCases`, and ngterm's own for the byte order mark, which upstream's offset ignores.
 const OFFSET_CASES: &[OffsetCase] = &[
     ("whole file starts at zero", b"a\nb\n", 0, 10, 0),
     ("the partial first line is past the start", b"xx\na\nb\n", 40, 10, 43),
