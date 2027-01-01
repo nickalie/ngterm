@@ -151,6 +151,8 @@ use std::path::{Path, PathBuf};
 
 use ngterm_core::paths::{self, ProcessEnv};
 
+pub use self::login_shell::PROBE_TIMEOUT;
+
 /// Where the installers read from and write to: the home they install into, the bundled resources and `ngtermctl`,
 /// and the environment the `OpenCode` probe runs with.
 #[derive(Debug, Clone)]

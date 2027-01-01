@@ -15,7 +15,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
 
-use super::login_shell::{self, PROBE_TIMEOUT};
+use super::login_shell;
 
 /// A supported `OpenCode` major version, each with its own plugin entry point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,12 +193,6 @@ pub struct Probe {
 /// `CODEX_HOME` and `COPILOT_HOME` through a POSIX hop first, so a version that fails still reports where `OpenCode` 2
 /// would look. `None` when the shell could not run or printed nothing past its startup noise (upstream's
 /// `OpenCodeEnvironmentProbe.detect`).
-#[must_use]
-pub fn detect<H: BuildHasher>(environment: &HashMap<String, String, H>, fallback_home: &str) -> Option<Probe> {
-    detect_with_timeout(environment, fallback_home, PROBE_TIMEOUT)
-}
-
-/// Runs the probe with a caller's deadline (for controlled shells and test fixtures).
 #[must_use]
 pub fn detect_with_timeout<H: BuildHasher>(
     environment: &HashMap<String, String, H>,

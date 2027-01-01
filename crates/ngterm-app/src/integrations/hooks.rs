@@ -735,7 +735,7 @@ fn bundled_text(path: &Path, marker: &str, what: &str) -> Result<String, Install
 
 /// Plans the whole install over `env`'s home, without writing. `opencode` is where the `OpenCode` step stands after the
 /// probe and the chooser: an [`OpenCodeStart::Ask`] nobody answered counts as skipped. `claude_version` is what
-/// `claude --version` printed ([`super::claude_version::detect`]), `None` when it could not be read.
+/// `claude --version` printed ([`super::claude_version::detect_with_timeout`]), `None` when it could not be read.
 ///
 /// # Errors
 ///

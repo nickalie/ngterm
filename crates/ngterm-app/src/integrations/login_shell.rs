@@ -6,8 +6,8 @@ use std::io::Read;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-/// How long a probe waits for its command.
-pub(super) const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the installers let a version probe run.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// How long a probe that was ended has to go, and a grandchild to close the output pipe.
 const GRACE: Duration = Duration::from_millis(500);
@@ -44,6 +44,12 @@ pub(super) fn run(
     environment: &HashMap<String, String>,
     timeout: Duration,
 ) -> Option<(String, Option<ExitStatus>)> {
+    let (child, tree) = start(command, environment)?;
+    output_within(child, tree, timeout)
+}
+
+#[cfg(not(windows))]
+fn start(command: &str, environment: &HashMap<String, String>) -> Option<(Child, Tree)> {
     let shell = environment
         .get("SHELL")
         .filter(|shell| !shell.is_empty())
@@ -57,7 +63,7 @@ pub(super) fn run(
     ngterm_pty::leave_terminal(&mut watched);
     let mut child = capture(&mut watched, environment).spawn().ok()?;
     let tree = Tree(child.stdin.take()?);
-    output_within(child, tree, timeout)
+    Some((child, tree))
 }
 
 /// Runs `cmd.exe args` without a window: its stdout and exit status as [`output_within`] gives them.
@@ -67,11 +73,16 @@ pub(super) fn run_cmd(
     environment: &HashMap<String, String>,
     timeout: Duration,
 ) -> Option<(String, Option<ExitStatus>)> {
+    let (child, tree) = start(args, environment)?;
+    output_within(child, tree, timeout)
+}
+
+#[cfg(windows)]
+fn start(args: &[&str], environment: &HashMap<String, String>) -> Option<(Child, Tree)> {
     let mut command = Command::new("cmd.exe");
     command.args(args).stdin(Stdio::null());
     let no_window = windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-    let (child, tree) = ngterm_pty::spawn_callers_tree(capture(&mut command, environment), no_window).ok()?;
-    output_within(child, tree, timeout)
+    ngterm_pty::spawn_callers_tree(capture(&mut command, environment), no_window).ok()
 }
 
 /// `command` with `environment` for its whole environment, its stdout piped and its stderr dropped.
@@ -126,11 +137,43 @@ fn join_with_deadline(handle: std::thread::JoinHandle<Vec<u8>>, deadline: Instan
     handle.join().ok()
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    use std::io::{BufRead as _, BufReader};
+    #[cfg(unix)]
+    use std::os::fd::OwnedFd as OwnedPipe;
+    #[cfg(windows)]
+    use std::os::windows::io::OwnedHandle as OwnedPipe;
+
     use super::*;
+    use crate::test_shell::CHILD_DEADLINE;
+
+    /// The limit comes only when both processes run. Each holds the output pipe, which thus closes when both are gone.
+    /// The test takes that pipe from the probe, as Windows lets only one thread read it.
+    #[test]
+    fn the_limit_of_a_probe_ends_each_process_of_it() {
+        let environment = std::env::vars().filter(|(name, _)| name != "SHELL").collect();
+        #[cfg(unix)]
+        let (command, runs) = ("sleep 300 & echo both run; wait", "both run");
+        #[cfg(windows)]
+        let (command, runs) = (&["/D", "/C", "ping", "-n", "300", "127.0.0.1"], "127.0.0.1");
+        let (mut child, tree) = start(command, &environment).unwrap();
+        let (no_output, _) = std::io::pipe().unwrap();
+        let output = child.stdout.replace(OwnedPipe::from(no_output).into()).unwrap();
+        let mut lines = BufReader::new(output).lines();
+        assert!(lines.any(|line| line.is_ok_and(|line| line.contains(runs))));
+
+        let (_, status) = output_within(child, tree, Duration::ZERO).unwrap();
+        assert_eq!(status, None);
+        let closed = std::thread::spawn(move || lines.map_while(Result::ok).flat_map(String::into_bytes).collect());
+        assert!(
+            join_with_deadline(closed, Instant::now() + CHILD_DEADLINE).is_some(),
+            "the limit left a process of the probe"
+        );
+    }
 
     /// The processes of process group `group`.
+    #[cfg(unix)]
     fn members(group: &str) -> std::io::Result<Vec<String>> {
         let listed = Command::new("ps").args(["-A", "-o", "pgid=,pid="]).output()?;
         assert!(listed.status.success(), "{listed:?}");
@@ -142,11 +185,12 @@ mod tests {
             .collect())
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_probe_that_ends_in_time_leaves_what_it_started_and_no_watcher() {
         let environment = HashMap::from([("PATH".to_owned(), "/usr/bin:/bin".to_owned())]);
         let command = "sleep 120 >/dev/null 2>&1 & echo $$ $!";
-        let (stdout, status) = run(command, &environment, crate::test_shell::CHILD_DEADLINE).unwrap();
+        let (stdout, status) = run(command, &environment, CHILD_DEADLINE).unwrap();
         assert!(status.unwrap().success());
         let ids: Vec<&str> = stdout.split_whitespace().collect();
         let [group, started] = ids[..] else {

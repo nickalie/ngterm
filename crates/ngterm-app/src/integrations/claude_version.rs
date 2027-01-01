@@ -6,15 +6,9 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::time::Duration;
 
-use super::login_shell::{self, PROBE_TIMEOUT};
+use super::login_shell;
 
-/// What `claude --version` prints when it succeeds in time, else `None`.
-#[must_use]
-pub fn detect<H: BuildHasher>(environment: &HashMap<String, String, H>) -> Option<String> {
-    detect_with_timeout(environment, PROBE_TIMEOUT)
-}
-
-/// [`detect`] with a caller's deadline (for controlled shells and test fixtures).
+/// What `claude --version` prints when it succeeds in `timeout`, else `None`.
 #[must_use]
 pub fn detect_with_timeout<H: BuildHasher>(
     environment: &HashMap<String, String, H>,
