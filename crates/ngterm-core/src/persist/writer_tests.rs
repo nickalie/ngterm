@@ -75,7 +75,7 @@ fn a_save_returns_while_the_disk_syncs_and_the_old_file_stays_until_then() {
     let path = dir.path().join("a.json");
     fs::write(&path, "old").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"new state".to_vec(), false).unwrap();
+    writer.save(&path, b"new state".to_vec(), Kind::Plain).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"old");
     assert_eq!(written(writer.pending(&path)).unwrap(), b"new state");
     disk.take(Ok(()));
@@ -89,11 +89,11 @@ fn a_newer_save_replaces_the_one_that_waits_and_goes_to_the_end() {
     let dir = tempfile::tempdir().unwrap();
     let (a, b) = (dir.path().join("a"), dir.path().join("b"));
     let (writer, disk) = writer(dir.path());
-    writer.save(&dir.path().join("first"), vec![0; 1], false).unwrap();
+    writer.save(&dir.path().join("first"), vec![0; 1], Kind::Plain).unwrap();
     disk.stuck();
-    writer.save(&a, vec![0; 2], false).unwrap();
-    writer.save(&b, vec![0; 3], false).unwrap();
-    writer.save(&a, vec![0; 4], false).unwrap();
+    writer.save(&a, vec![0; 2], Kind::Plain).unwrap();
+    writer.save(&b, vec![0; 3], Kind::Plain).unwrap();
+    writer.save(&a, vec![0; 4], Kind::Plain).unwrap();
     disk.done.send(Ok(())).unwrap();
     assert_eq!([disk.take(Ok(())), disk.take(Ok(()))], [3, 4]);
     assert!(writer.wait(&a) && writer.wait(&b));
@@ -107,11 +107,11 @@ fn a_save_that_cannot_be_written_fails_at_once() {
     let taken = dir.path().join("taken");
     fs::create_dir(&taken).unwrap();
     let (writer, _disk) = writer(dir.path());
-    let error = writer.save(&taken, b"x".to_vec(), false).unwrap_err();
+    let error = writer.save(&taken, b"x".to_vec(), Kind::Plain).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::IsADirectory);
     let missing = dir.path().join("missing/a.json");
     assert_eq!(
-        writer.save(&missing, b"x".to_vec(), false).unwrap_err().kind(),
+        writer.save(&missing, b"x".to_vec(), Kind::Plain).unwrap_err().kind(),
         io::ErrorKind::NotFound
     );
     assert_eq!(names(dir.path()), ["taken"]);
@@ -123,12 +123,12 @@ fn a_failed_sync_keeps_the_old_file_and_is_told_until_a_save_lands() {
     let path = dir.path().join("a.json");
     fs::write(&path, "old").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"new".to_vec(), false).unwrap();
+    writer.save(&path, b"new".to_vec(), Kind::Plain).unwrap();
     disk.take(broken());
     assert!(!writer.wait(&path));
     assert_eq!(fs::read(&path).unwrap(), b"old");
     assert_eq!(names(dir.path()), ["a.json"]);
-    writer.save(&path, b"newer".to_vec(), false).unwrap();
+    writer.save(&path, b"newer".to_vec(), Kind::Plain).unwrap();
     disk.take(Ok(()));
     assert!(writer.wait(&path));
     assert_eq!(fs::read(&path).unwrap(), b"newer");
@@ -137,42 +137,36 @@ fn a_failed_sync_keeps_the_old_file_and_is_told_until_a_save_lands() {
 #[test]
 fn a_removal_follows_the_saves_that_wait() {
     let dir = tempfile::tempdir().unwrap();
-    let (path, kept) = (dir.path().join("a.json"), dir.path().join("mark"));
-    fs::write(&kept, "").unwrap();
+    let (path, other) = (dir.path().join("a.json"), dir.path().join("b.json"));
+    fs::write(&other, "").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"state".to_vec(), false).unwrap();
+    writer.save(&path, b"state".to_vec(), Kind::Plain).unwrap();
     disk.stuck();
-    writer.remove(&path, false).unwrap();
-    writer.remove(&kept, false).unwrap();
+    writer.remove(&path).unwrap();
     assert!(matches!(writer.pending(&path), Some(Pending::Removed)));
-    assert!(kept.exists(), "a removal waits for the save before it");
-    writer.keep(&kept);
     disk.done.send(Ok(())).unwrap();
     assert!(writer.wait(&path));
-    assert_eq!(names(dir.path()), ["mark"]);
-    writer.remove(&kept, false).unwrap();
-    assert!(!kept.exists(), "nothing waits: the removal is done at once");
+    assert_eq!(names(dir.path()), ["b.json"]);
+    writer.remove(&other).unwrap();
+    assert!(!other.exists(), "nothing waits: the removal is done at once");
 }
 
 #[test]
-fn a_mark_stays_when_the_save_that_would_clear_it_fails() {
+fn a_mark_goes_with_the_save_that_ends_it_and_no_other_one() {
     let dir = tempfile::tempdir().unwrap();
     let (path, mark) = (dir.path().join("a.json"), dir.path().join("mark"));
     fs::write(&mark, "").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"state".to_vec(), false).unwrap();
-    disk.stuck();
-    writer.remove(&mark, true).unwrap();
-    disk.done.send(broken()).unwrap();
+    writer.save(&path, b"state".to_vec(), Kind::Unmarks(&mark)).unwrap();
+    assert!(matches!(writer.pending(&mark), Some(Pending::Removed)));
+    disk.take(broken());
     assert!(!writer.wait(&path));
-    writer.wait(&mark);
-    writer.remove(&mark, true).unwrap();
-    assert!(mark.exists());
-    writer.save(&path, b"state".to_vec(), false).unwrap();
-    writer.remove(&mark, true).unwrap();
+    assert!(writer.pending(&mark).is_none() && mark.exists());
+    writer.save(&path, b"state".to_vec(), Kind::Unmarks(&mark)).unwrap();
+    writer.save(&dir.path().join("b"), b"b".to_vec(), Kind::Plain).unwrap();
     disk.take(Ok(()));
-    assert!(writer.wait(&path) && writer.wait(&mark));
-    assert!(!mark.exists());
+    disk.take(broken());
+    assert!(writer.wait(&path) && !mark.exists());
 }
 
 #[test]
@@ -187,11 +181,11 @@ fn a_finish_waits_for_a_disk_that_answers() {
         Ok(())
     };
     let writer = StateWriter::new(dir.path().to_owned(), Box::new(sync));
-    writer.save(&path, b"state".to_vec(), false).unwrap();
+    writer.save(&path, b"state".to_vec(), Kind::Plain).unwrap();
     writer.finish(Duration::from_secs(20));
     assert!(synced.load(Ordering::SeqCst));
     assert_eq!(fs::read(&path).unwrap(), b"state");
-    writer.save(&path, b"after the quit".to_vec(), false).unwrap();
+    writer.save(&path, b"after the quit".to_vec(), Kind::Plain).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"after the quit");
 }
 
@@ -201,11 +195,11 @@ fn a_finish_puts_the_last_states_in_place_when_the_disk_does_not_answer() {
     let path = |name: &str| dir.path().join(name);
     let (writer, disk) = writer(dir.path());
     fs::write(path("gone"), "x").unwrap();
-    writer.save(&path("a"), b"old a".to_vec(), false).unwrap();
+    writer.save(&path("a"), b"old a".to_vec(), Kind::Plain).unwrap();
     disk.stuck();
-    writer.save(&path("b"), b"b".to_vec(), false).unwrap();
-    writer.save(&path("a"), b"last a".to_vec(), false).unwrap();
-    writer.remove(&path("gone"), false).unwrap();
+    writer.save(&path("b"), b"b".to_vec(), Kind::Plain).unwrap();
+    writer.save(&path("a"), b"last a".to_vec(), Kind::Plain).unwrap();
+    writer.remove(&path("gone")).unwrap();
     let started = Instant::now();
     writer.finish(MOMENT);
     let took = started.elapsed();
@@ -213,6 +207,9 @@ fn a_finish_puts_the_last_states_in_place_when_the_disk_does_not_answer() {
     assert_eq!(fs::read(path("a")).unwrap(), b"last a");
     assert_eq!(fs::read(path("b")).unwrap(), b"b");
     assert!(!path("gone").exists());
+    // on Windows the next launch deletes the file of the sync that still runs
+    #[cfg(unix)]
+    assert_eq!(names(dir.path()), ["a", "b"]);
     // the sync that the quit left ends late: its older state never lands
     disk.done.send(Ok(())).unwrap();
     while Arc::strong_count(&writer.shared) > 1 {
@@ -227,11 +224,36 @@ fn a_finish_writes_the_file_whose_sync_does_not_end() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("a.json");
     let (writer, disk) = writer(dir.path());
-    writer.save(&path, b"state".to_vec(), false).unwrap();
+    writer.save(&path, b"state".to_vec(), Kind::Plain).unwrap();
     disk.stuck();
     writer.finish(MOMENT);
     assert_eq!(fs::read(&path).unwrap(), b"state");
     assert!(writer.wait(&path));
+}
+
+#[test]
+fn a_finish_with_no_room_for_a_copy_uses_the_file_whose_sync_does_not_end() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mark) = (dir.path().join("a.json"), dir.path().join("mark"));
+        fs::write(&mark, "").unwrap();
+        let (writer, disk) = writer(dir.path());
+        writer.save(&path, b"state".to_vec(), Kind::Unmarks(&mark)).unwrap();
+        disk.stuck();
+        let (_, next) = write_temporary(&path, b"").unwrap();
+        let counter = |path: &Path| {
+            let name = path.with_extension("");
+            name.extension().unwrap().to_str().unwrap().parse::<u64>().unwrap()
+        };
+        // the name of the copy is taken, as on a disk that takes no new file
+        let taken = dir
+            .path()
+            .join(format!(".a.json.{}.{}.tmp", std::process::id(), counter(&next) + 1));
+        fs::create_dir(taken).unwrap();
+        writer.finish(MOMENT);
+        assert_eq!(fs::read(&path).unwrap(), b"state");
+        assert!(writer.wait(&path) && !mark.exists());
+    });
 }
 
 #[test]
@@ -279,25 +301,23 @@ fn a_save_without_a_writer_lands_at_once() {
     });
 }
 
-/// A table that vouches for a window and the mark of a lost save both stay behind the newest save of the window.
+/// A table that vouches for a window stays behind the newest save of the window.
 #[test]
 fn a_step_stays_behind_the_newest_save_of_the_file_it_follows() {
     let dir = tempfile::tempdir().unwrap();
     let path = |name: &str| dir.path().join(name);
-    fs::write(path("mark"), "").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&path("first"), vec![0; 1], false).unwrap();
+    writer.save(&path("first"), vec![0; 1], Kind::Plain).unwrap();
     disk.stuck();
-    writer.save(&path("window"), vec![0; 2], false).unwrap();
-    writer.save(&path("table"), vec![0; 3], true).unwrap();
-    writer.remove(&path("mark"), true).unwrap();
-    writer.save(&path("window"), vec![0; 4], false).unwrap();
+    writer.save(&path("window"), vec![0; 2], Kind::Plain).unwrap();
+    writer.save(&path("table"), vec![0; 3], Kind::Last).unwrap();
+    writer.save(&path("window"), vec![0; 4], Kind::Plain).unwrap();
     disk.done.send(Ok(())).unwrap();
     assert_eq!(disk.asked.recv_timeout(Duration::from_secs(20)).unwrap(), 4);
-    assert!(path("mark").exists() && !path("table").exists());
+    assert!(!path("table").exists());
     disk.done.send(Ok(())).unwrap();
     assert_eq!(disk.take(Ok(())), 3);
-    assert!(writer.wait(&path("table")) && writer.wait(&path("mark")));
+    assert!(writer.wait(&path("table")));
     assert_eq!(names(dir.path()), ["first", "table", "window"]);
 }
 
@@ -306,19 +326,19 @@ fn a_file_does_not_land_when_one_that_it_follows_fails() {
     let dir = tempfile::tempdir().unwrap();
     let (window, table) = (dir.path().join("window"), dir.path().join("table"));
     let (writer, disk) = writer(dir.path());
-    writer.save(&window, b"w".to_vec(), false).unwrap();
+    writer.save(&window, b"w".to_vec(), Kind::Plain).unwrap();
     disk.stuck();
-    writer.save(&table, b"old".to_vec(), true).unwrap();
-    writer.save(&table, b"new".to_vec(), false).unwrap();
+    writer.save(&table, b"old".to_vec(), Kind::Last).unwrap();
+    writer.save(&table, b"new".to_vec(), Kind::Plain).unwrap();
     disk.done.send(broken()).unwrap();
     // a table that is synced all the same gets an answer, so the test fails and does not hang
     disk.done.send(Ok(())).unwrap();
     assert!(!writer.wait(&window) && !writer.wait(&table));
-    writer.save(&table, b"t".to_vec(), true).unwrap_err();
+    writer.save(&table, b"t".to_vec(), Kind::Last).unwrap_err();
     assert!(names(dir.path()).is_empty());
 
-    writer.save(&window, b"w".to_vec(), false).unwrap();
-    writer.save(&table, b"t".to_vec(), true).unwrap();
+    writer.save(&window, b"w".to_vec(), Kind::Plain).unwrap();
+    writer.save(&table, b"t".to_vec(), Kind::Last).unwrap();
     disk.take(Ok(()));
     disk.take(Ok(()));
     assert!(writer.wait(&window) && writer.wait(&table));
@@ -332,10 +352,10 @@ fn a_removal_does_not_follow_the_files_of_the_save_that_it_replaces() {
     let (window, table) = (dir.path().join("window"), dir.path().join("table"));
     fs::write(&table, "old").unwrap();
     let (writer, disk) = writer(dir.path());
-    writer.save(&window, b"w".to_vec(), false).unwrap();
+    writer.save(&window, b"w".to_vec(), Kind::Plain).unwrap();
     disk.stuck();
-    writer.save(&table, b"new".to_vec(), true).unwrap();
-    writer.remove(&table, false).unwrap();
+    writer.save(&table, b"new".to_vec(), Kind::Last).unwrap();
+    writer.remove(&table).unwrap();
     disk.done.send(broken()).unwrap();
     assert!(writer.wait(&table));
     assert!(names(dir.path()).is_empty());
@@ -346,10 +366,10 @@ fn a_failed_save_counts_only_when_no_newer_one_waits() {
     let dir = tempfile::tempdir().unwrap();
     let (window, table) = (dir.path().join("window"), dir.path().join("table"));
     let (writer, disk) = writer(dir.path());
-    writer.save(&window, b"old".to_vec(), false).unwrap();
+    writer.save(&window, b"old".to_vec(), Kind::Plain).unwrap();
     disk.stuck();
-    writer.save(&table, b"t".to_vec(), true).unwrap();
-    writer.save(&window, b"new".to_vec(), false).unwrap();
+    writer.save(&table, b"t".to_vec(), Kind::Last).unwrap();
+    writer.save(&window, b"new".to_vec(), Kind::Plain).unwrap();
     disk.done.send(broken()).unwrap();
     disk.take(Ok(()));
     disk.take(Ok(()));
@@ -362,10 +382,10 @@ fn a_finish_that_cannot_place_a_file_leaves_out_the_one_that_follows_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = |name: &str| dir.path().join(name);
     let (writer, disk) = writer(dir.path());
-    writer.save(&path("first"), b"f".to_vec(), false).unwrap();
+    writer.save(&path("first"), b"f".to_vec(), Kind::Plain).unwrap();
     disk.stuck();
-    writer.save(&path("window"), b"w".to_vec(), false).unwrap();
-    writer.save(&path("table"), b"t".to_vec(), true).unwrap();
+    writer.save(&path("window"), b"w".to_vec(), Kind::Plain).unwrap();
+    writer.save(&path("table"), b"t".to_vec(), Kind::Last).unwrap();
     fs::create_dir_all(path("window").join("blocker")).unwrap();
     writer.finish(MOMENT);
     assert!(!writer.wait(&path("window")) && !writer.wait(&path("table")));
@@ -480,5 +500,98 @@ fn a_deleted_window_leaves_no_mark_when_another_save_fails() {
         disk.done.send(broken()).unwrap();
         assert!(!wait(&other) && wait(&mark));
         assert!(!mark.exists());
+    });
+}
+
+/// Whether the next launch reads `window` with a loss when the app crashes now.
+fn lost_after_a_crash(directory: &Path, window: uuid::Uuid) -> bool {
+    let left = tempfile::tempdir().unwrap();
+    fs::create_dir(left.path().join(WINDOWS_SUBDIRECTORY)).unwrap();
+    for name in ["", WINDOWS_SUBDIRECTORY] {
+        for entry in fs::read_dir(directory.join(name)).unwrap().map(Result::unwrap) {
+            if entry.file_type().unwrap().is_file() {
+                fs::copy(entry.path(), left.path().join(name).join(entry.file_name())).unwrap();
+            }
+        }
+    }
+    let saved = LibraryPersistence::new(left.path()).read_window_checked(window);
+    saved.unwrap().lost_tree.is_some()
+}
+
+/// The daemon of a new pane runs while the save that lists it waits: a launch after a crash must not end it.
+#[test]
+fn a_crash_while_the_save_of_a_new_pane_waits_leaves_a_tree_with_a_loss() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut persistence = LibraryPersistence::new(dir.path());
+        let mut library = persistence.bootstrap("/home/user");
+        let window = library.active_window_id().unwrap();
+        let file = persistence.window_path(window);
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+        let mut panes = vec![library.store(window).unwrap().sessions().next().unwrap().pane_identity];
+        let mut save = |library: &mut crate::model::WindowLibrary, pane: uuid::Uuid| {
+            let store = library.store_mut(window).unwrap();
+            store.sessions_mut().next().unwrap().pane_identity = pane;
+            assert!(persistence.save_window(library, window));
+            let saved = persistence.read_window_checked(window).unwrap();
+            assert_eq!(saved.lost_tree, None, "the app itself sees the save that waits");
+        };
+        panes.extend([uuid::Uuid::new_v4(), uuid::Uuid::new_v4()]);
+
+        save(&mut library, panes[0]);
+        disk.stuck();
+        assert!(!lost_after_a_crash(dir.path(), window), "the file lists each pane");
+
+        save(&mut library, panes[1]);
+        assert!(lost_after_a_crash(dir.path(), window));
+        disk.done.send(Ok(())).unwrap();
+        disk.stuck();
+        assert!(lost_after_a_crash(dir.path(), window));
+
+        // the save in sync lacks the pane that the file still lists
+        save(&mut library, panes[0]);
+        disk.done.send(Ok(())).unwrap();
+        disk.stuck();
+        assert!(
+            lost_after_a_crash(dir.path(), window),
+            "the mark outlives the older save"
+        );
+        disk.done.send(Ok(())).unwrap();
+        assert!(wait(&file));
+        assert!(!lost_after_a_crash(dir.path(), window));
+    });
+}
+
+/// A closed window is not saved again, so no failure of another file may leave its mark.
+#[test]
+fn a_closed_window_loses_its_mark_when_another_save_fails() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut persistence = LibraryPersistence::new(dir.path());
+        let mut library = persistence.bootstrap("/home/user");
+        let window = library.active_window_id().unwrap();
+        library.new_window(Some("other"));
+        let store = library.store_mut(window).unwrap();
+        for session in store.sessions_mut() {
+            session.pane_identity = uuid::Uuid::new_v4();
+            session.font_size = Some(20.0);
+        }
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+        let other = dir.path().join("other");
+        save(&other, b"o".to_vec()).unwrap();
+        disk.stuck();
+        persistence.close_window(&mut library, window);
+        let mark = dir
+            .path()
+            .join(format!("{}.unsaved", crate::pane_env::uuid_string(window)));
+        assert!(mark.exists());
+        persistence.reset_session_font_sizes_all_windows(&mut library);
+        disk.done.send(broken()).unwrap();
+        disk.take(Ok(()));
+        assert!(!wait(&other) && wait(&persistence.window_path(window)));
+        assert!(!mark.exists());
+        assert_eq!(persistence.read_window_checked(window).unwrap().lost_tree, None);
     });
 }

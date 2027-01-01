@@ -232,11 +232,20 @@ fn replace(path: &Path, temp: &Path, written: io::Result<()>, file: File) -> io:
 ///
 /// The encode, the directory creation or the write failed.
 pub fn save_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    super::writer::save(path, encode_for(path, value)?)
+}
+
+/// [`save_json`] through [`writer::save_and_unmark`](super::writer::save_and_unmark).
+pub(super) fn save_json_and_unmark(path: &Path, value: &impl Serialize, mark: &Path) -> io::Result<()> {
+    super::writer::save_and_unmark(path, encode_for(path, value)?, mark)
+}
+
+fn encode_for(path: &Path, value: &impl Serialize) -> io::Result<Vec<u8>> {
     let bytes = to_foundation_pretty(value).map_err(io::Error::other)?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    super::writer::save(path, bytes)
+    Ok(bytes)
 }
 
 #[cfg(test)]
