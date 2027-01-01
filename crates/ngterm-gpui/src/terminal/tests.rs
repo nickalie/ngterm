@@ -1507,9 +1507,17 @@ fn copy_actions_follow_their_formats(cx: &mut TestAppContext) {
         copied(&terminal, cx, "copy_to_clipboard:mixed").starts_with("ready red"),
         "its plain text"
     );
-    // HTML is offered as text/html alone (the Linux platform's patch); GPUI's test platform keeps the item's text,
-    // which is the markup then
-    let html = copied(&terminal, cx, "copy_to_clipboard:html");
+    assert_eq!(
+        copied(&terminal, cx, "copy_to_clipboard:html"),
+        "",
+        "a paste finds no markup"
+    );
+    let offered = super::selection_clipboard::copied_mimes();
+    let [(mime, html)] = offered.as_slice() else {
+        panic!("{offered:?}");
+    };
+    let html = String::from_utf8_lossy(html);
+    assert_eq!(mime, "text/html");
     assert!(html.contains('<') && html.contains("red"), "{html}");
 }
 
