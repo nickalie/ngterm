@@ -1,6 +1,6 @@
 //! The pane without the actor: its terminal's configuration, the gone guard's line at the end of a channel's output,
-//! the slot, the writer's end, and the drain before a chat action (through the actor, a wake can apply the events
-//! first). The attach, its threads and how it ends run through the actor (`actor/pane_tests.rs`).
+//! the slot, the writer's end, and the drain before a chat action or the attach's end (through the actor, a wake can
+//! apply the events first). The attach, its threads and how it ends run through the actor (`actor/pane_tests.rs`).
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -377,8 +377,9 @@ impl Connection for Silent {
     }
 }
 
-#[test]
-fn a_drain_applies_a_role_report_behind_a_flood_of_notifications() {
+/// Runs `check` on a shown pane whose terminal holds a report of `role` behind more notifications than one batch of
+/// events, and no wake handled: with the panes, and the pane's machine and session.
+fn behind_a_flood(role: &str, check: impl FnOnce(&mut Panes<Silent>, &str, &str, Uuid)) {
     let (machine, session, pane) = ("machine", Uuid::from_u128(1), Uuid::from_u128(2));
     let size = GridSize {
         cols: 80,
@@ -413,7 +414,7 @@ fn a_drain_applies_a_role_report_behind_a_flood_of_notifications() {
         let (feed, _out) = shown.attachment.as_mut().unwrap().ends.take().unwrap();
 
         let mut output = b"\x1b]9;n\x07".repeat(3000);
-        output.extend(format!("\x1b]2;{}{nonce}:follower:1\x07", LeadNotice::PREFIX).into_bytes());
+        output.extend(format!("\x1b]2;{}{nonce}:{role}:1\x07", LeadNotice::PREFIX).into_bytes());
         assert!(feed.deliver(&output));
         let deadline = Instant::now() + Duration::from_secs(20);
         while terminal.stats().bytes < output.len() as u64 {
@@ -421,9 +422,34 @@ fn a_drain_applies_a_role_report_behind_a_flood_of_notifications() {
             thread::sleep(Duration::from_millis(5));
         }
 
-        let session = session.to_string();
-        panes.drain(machine, &session, pane);
-        let standing = panes.standing(machine, &session, pane).unwrap();
+        check(&mut panes, machine, &session.to_string(), pane);
+    });
+}
+
+#[test]
+fn a_drain_applies_a_role_report_behind_a_flood_of_notifications() {
+    behind_a_flood("follower", |panes, machine, session, pane| {
+        panes.drain(machine, session, pane);
+        let standing = panes.standing(machine, session, pane).unwrap();
         assert_eq!(standing.role, Some(LeadRole::Follower));
+    });
+}
+
+#[test]
+fn an_attach_that_ends_behind_a_flood_lands_after_the_role_report_before_it() {
+    behind_a_flood("unowned", |panes, machine, session, pane| {
+        let key = panes.standing(machine, session, pane).unwrap().key;
+        let handled = panes.note(Note::Ended {
+            key,
+            end: ChannelEnd::Exit {
+                code: Some(0),
+                signal: None,
+            },
+            gone: false,
+        });
+        assert!(handled.check.is_none(), "the end is the replaced attach's");
+        let standing = panes.standing(machine, session, pane).unwrap();
+        assert_ne!(standing.key, key, "the leader left: the pane attaches again");
+        assert!(!standing.ended);
     });
 }

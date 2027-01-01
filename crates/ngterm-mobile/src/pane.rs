@@ -474,6 +474,11 @@ impl<C: Connection> Panes<C> {
         let Some(index) = self.find(machine_id, session_id, pane) else {
             return Vec::new();
         };
+        self.take_waiting(index)
+    }
+
+    /// Handles every event that waits in the terminal of the pane at `index`; nothing is reported when none does.
+    fn take_waiting(&mut self, index: usize) -> Vec<MobileEvent> {
         let Some(terminal) = self.shown[index].slot.terminal() else {
             return Vec::new();
         };
@@ -842,16 +847,27 @@ impl<C: Connection> Panes<C> {
         shown.set_notice(None).into_iter().collect()
     }
 
+    /// The attach ended, after every event its terminal still holds: a role report among them can attach the pane
+    /// again, and then the end is not the pane's any more.
     fn ended(&mut self, key: u64, end: ChannelEnd, gone: bool) -> Handled {
         let Some(index) = self.by_key(key) else {
             return Handled::default();
         };
-        match end {
+        let mut events = self.take_waiting(index);
+        let Some(index) = self.by_key(key) else {
+            return events.into();
+        };
+        let ended = match end {
             ChannelEnd::Lost(reason) => self.lost(index, reason).into(),
             ChannelEnd::Exit { code, signal } => {
                 let gone = gone && code == Some(1);
                 self.exited(index, Exit { code, signal, gone })
             }
+        };
+        events.extend(ended.events);
+        Handled {
+            events,
+            check: ended.check,
         }
     }
 
