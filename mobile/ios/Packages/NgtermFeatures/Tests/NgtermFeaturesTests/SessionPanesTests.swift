@@ -47,7 +47,7 @@ internal struct SessionPanesTests {
         let light = FakeHostLook.light
         await world.emit(.sessionLook(machineId: "m1", sessionId: "s1", look: light))
         #expect(pane.colors.last == TerminalPalette.host(light).paneColors)
-        #expect(pane.cursors.last == FakePaneCursor(style: "bar", blinks: true))
+        #expect(pane.cursors.last == FakePaneCursor(style: "bar", blinks: nil))
         #expect(pane.colorSchemes.last == .light)
         panes.themed(.ghostty, isDark: true)
         #expect(pane.colorSchemes.last == .light, "the side of the machine's ground, not the app's")

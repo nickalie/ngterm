@@ -32,7 +32,7 @@ internal struct HostPaletteTests {
         #expect(colors.background == FakeHostLook.light.background)
         #expect(colors.cursor == FakeHostLook.light.cursor)
         #expect(colors.palette == FakeHostLook.light.palette.compactMap(\.self))
-        #expect(light.host == HostCursor(color: "#dc322f", style: "bar", blinks: true))
+        #expect(light.host == HostCursor(color: "#dc322f", style: "bar", blinks: nil))
         #expect(!light.isDark)
         let dark = TerminalPalette.host(FakeHostLook.dark)
         #expect(dark.host == HostCursor(color: nil, style: "underline", blinks: false))

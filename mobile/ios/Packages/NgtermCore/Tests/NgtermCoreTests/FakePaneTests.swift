@@ -46,7 +46,7 @@ internal struct FakePaneTests {
         #expect(pane.colors == [colors])
         #expect(pane.colorSchemes == [.dark])
         pane.setCursor(style: "bar", blink: nil)
-        #expect(pane.cursors == [FakePaneCursor(style: "bar", blinks: true)])
+        #expect(pane.cursors == [FakePaneCursor(style: "bar", blinks: nil)])
         try pane.select(start: Self.point, end: Self.point, rectangle: false)
         #expect(try pane.selectWord(at: Self.point))
         try pane.clearSelection()

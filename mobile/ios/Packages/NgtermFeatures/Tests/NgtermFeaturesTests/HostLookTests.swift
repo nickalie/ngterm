@@ -76,13 +76,13 @@ internal struct HostLookTests {
 
         await look(FakeHostLook.light)
         await Wait.until { terminal.palette == .host(FakeHostLook.light) }
-        #expect(pane.cursors.last == FakePaneCursor(style: "bar", blinks: true))
+        #expect(pane.cursors.last == FakePaneCursor(style: "bar", blinks: nil))
         await Wait.until { pane.colorSchemes.last == .light }
 
         await look(nil)
         await Wait.until { terminal.palette == .drafting }
         #expect(pane.colors.last == TerminalPalette.drafting.paneColors)
-        #expect(pane.cursors.last == FakePaneCursor(style: nil, blinks: true), "Ghostty's own cursor again")
+        #expect(pane.cursors.last == FakePaneCursor(style: nil, blinks: nil), "Ghostty's own cursor again")
 
         window.traitOverrides.userInterfaceStyle = .dark
         await Wait.until { pane.colors.last == TerminalPalette.copper.paneColors }

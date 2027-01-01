@@ -27,7 +27,7 @@ extension TerminalPalette {
             cursor: (cursor ?? foreground).readable(on: [background], minimum: Contrast.graphic),
             selectionBackground: selection(on: background, under: foreground),
             ansi: ansi,
-            host: HostCursor(color: cursor, style: look.cursorStyle, blinks: look.cursorBlink ?? true)
+            host: HostCursor(color: cursor, style: look.cursorStyle, blinks: look.cursorBlink)
         )
     }
 

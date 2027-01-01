@@ -223,9 +223,9 @@
         }
 
         // swiftlint:disable discouraged_optional_boolean - PaneClient's
-        /// Keeps the cursor, and wakes the view; as the terminal does, it takes no `blink` as Ghostty's: it blinks.
+        /// Keeps the cursor, and wakes the view.
         public func setCursor(style: String?, blink: Bool?) {
-            state.withLock { $0.cursors.append(FakePaneCursor(style: style, blinks: blink ?? true)) }
+            state.withLock { $0.cursors.append(FakePaneCursor(style: style, blinks: blink)) }
             wake()
         }
         // swiftlint:enable discouraged_optional_boolean
