@@ -135,17 +135,20 @@ pub(crate) fn copy_concealed(text: &str, cx: &mut App) {
     }
 }
 
-/// Puts a copy's `html` on `location`, beside its `text` or alone. GPUI's own write offers the text, so a program that
-/// reads only text finds the same targets as without the HTML. That write reports no refusal, and on X11 it offers the
-/// text alone when only the HTML is too large. HTML alone that the clipboard refuses leaves it as it was.
-#[cfg(target_os = "linux")]
+/// Puts a copy's `html` on `location`, beside its `text` or alone. HTML alone that the clipboard refuses is not copied:
+/// the markup never becomes text that a paste reads.
 pub(super) fn write_html(location: ClipboardLocation, text: Option<String>, html: String, cx: &mut App) {
-    let Some(text) = text else {
-        if let Err(failure) = write_mimes(location, html_contents(location, None, html), cx) {
-            tracing::warn!(?failure, "the clipboard took no HTML");
-        }
-        return;
-    };
+    if let Some(text) = text {
+        write_text_and_html(location, text, html, cx);
+    } else if let Err(failure) = write_mimes(location, html_contents(location, None, html), cx) {
+        tracing::warn!(?failure, "the clipboard took no HTML");
+    }
+}
+
+/// GPUI's own write offers the text, so a program that reads only text finds the same targets as without the HTML. That
+/// write reports no refusal, and on X11 it offers the text alone when only the HTML is too large.
+#[cfg(target_os = "linux")]
+fn write_text_and_html(location: ClipboardLocation, text: String, html: String, cx: &mut App) {
     #[cfg(test)]
     let contents = html_contents(location, Some(text.clone()), html.clone());
     let offer = gpui_linux::ClipboardHtml { html, with_text: true };
@@ -154,12 +157,11 @@ pub(super) fn write_html(location: ClipboardLocation, text: Option<String>, html
     fake::Fake::of(store(location)).write(contents);
 }
 
-/// Puts a copy's `html` on `location`, beside its `text` or alone. A clipboard that refuses it gets the text (or the
-/// markup) as plain text.
+/// A clipboard that refuses the two together gets the text alone.
 #[cfg(not(target_os = "linux"))]
-pub(super) fn write_html(location: ClipboardLocation, text: Option<String>, html: String, cx: &mut App) {
-    let item = ClipboardItem::new_string(text.clone().unwrap_or_else(|| html.clone()));
-    if let Err(failure) = write_mimes(location, html_contents(location, text, html), cx) {
+fn write_text_and_html(location: ClipboardLocation, text: String, html: String, cx: &mut App) {
+    let item = ClipboardItem::new_string(text.clone());
+    if let Err(failure) = write_mimes(location, html_contents(location, Some(text), html), cx) {
         tracing::warn!(?failure, "the clipboard took no HTML");
         write(location, item, cx);
     }
@@ -186,7 +188,7 @@ fn html_contents(location: ClipboardLocation, text: Option<String>, html: String
         .collect()
 }
 
-/// What a test's [`copy_concealed`] put on the system clipboard.
+/// What the last copy of a test through this module put on the system clipboard, per MIME type.
 #[cfg(test)]
 pub(crate) fn copied_mimes() -> Vec<(String, Vec<u8>)> {
     let contents = fake::Fake::System.contents();

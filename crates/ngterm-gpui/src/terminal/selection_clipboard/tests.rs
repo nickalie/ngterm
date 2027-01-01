@@ -176,7 +176,7 @@ fn the_selection_pasteboard_starts_empty(cx: &mut TestAppContext) {
     });
 }
 
-/// The selection holds text alone, as the terminal's other copies do: an image leaves what it held.
+/// An item without text, such as an image, leaves what the selection held.
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
 fn a_selection_write_without_text_keeps_the_selection(cx: &mut TestAppContext) {
@@ -393,9 +393,8 @@ fn an_html_copy_leaves_the_other_store_alone(cx: &mut TestAppContext) {
     });
 }
 
-#[cfg(target_os = "linux")]
 #[gpui_kit::test]
-fn html_alone_that_the_clipboard_refuses_leaves_it_as_it_was(cx: &mut TestAppContext) {
+fn html_alone_that_the_clipboard_refuses_never_becomes_text(cx: &mut TestAppContext) {
     cx.update(|cx| {
         put(ClipboardLocation::Standard, "before", cx);
         super::fake::Fake::System.fail(Some(super::MimeFailure::Io("too large".into())));
@@ -409,23 +408,19 @@ fn html_alone_that_the_clipboard_refuses_leaves_it_as_it_was(cx: &mut TestAppCon
     });
 }
 
-/// Linux has no such fallback.
+/// GPUI's own write on Linux reports no refusal.
 #[cfg(not(target_os = "linux"))]
 #[gpui_kit::test]
-fn an_html_copy_that_the_clipboard_refuses_still_copies_text(cx: &mut TestAppContext) {
-    let refuse = || super::fake::Fake::System.fail(Some(super::MimeFailure::Io("in use".into())));
+fn an_html_copy_that_the_clipboard_refuses_still_copies_its_text(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        for (copied, expected) in [(Some("plain"), "plain"), (None, "<b>x</b>")] {
-            seed_system("before", cx);
-            refuse();
-            super::write_html(
-                ClipboardLocation::Standard,
-                copied.map(str::to_owned),
-                "<b>x</b>".into(),
-                cx,
-            );
-            super::fake::Fake::System.fail(None);
-            assert_eq!(system(cx).as_deref(), Some(expected));
-        }
+        put(ClipboardLocation::Standard, "before", cx);
+        super::fake::Fake::System.fail(Some(super::MimeFailure::Io("in use".into())));
+        super::write_html(ClipboardLocation::Standard, Some("plain".into()), "<b>x</b>".into(), cx);
+        super::fake::Fake::System.fail(None);
+        assert_eq!(system(cx).as_deref(), Some("plain"));
+        assert_eq!(
+            text_and_html(ClipboardLocation::Standard, cx),
+            [part("text/plain", b"plain")]
+        );
     });
 }
