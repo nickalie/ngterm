@@ -388,7 +388,7 @@ fn painted_and_drawn_grids(
     assert!(state.core.refresh_hud(session));
     let slot = &state.core.library().held_session(session).unwrap().overlay;
     let body = std::fs::read_to_string(&slot.hud.as_ref().unwrap().file).unwrap();
-    let mut header = body.split(' ').map(|field| field.parse::<usize>());
+    let mut header = body.split(' ').map(str::parse::<usize>);
     let painted = (header.next().unwrap().unwrap(), header.next().unwrap().unwrap());
 
     let mut loader = ngterm_core::ghostty_config::Loader::new(None);
