@@ -169,6 +169,10 @@ fn the_grid_fits_inside_the_padding_and_balances_when_asked() {
     // a view smaller than one cell still has one
     let tiny = Geometry::new((3, 3), &cell, explicit, PaddingBalance::False);
     assert_eq!((tiny.cols, tiny.rows), (1, 1));
+    // a grid that was given stays whole, and takes its room from the padding
+    let given = Geometry::of_grid((99, 25), (1000, 505), &cell, explicit, PaddingBalance::True);
+    assert_eq!((given.cols, given.rows), (99, 25));
+    assert_eq!((given.padding.left, given.padding.top), (5, 2));
 }
 
 #[gpui_kit::test]
