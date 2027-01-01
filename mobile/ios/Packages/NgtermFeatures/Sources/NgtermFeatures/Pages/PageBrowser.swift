@@ -146,7 +146,7 @@ internal final class PageBrowser: PageBrowsing {
             web.load(URLRequest(url: url))
 
         case .show(let html):
-            web.loadHTMLString(html, baseURL: nil)
+            loads.shows(web.loadHTMLString(html, baseURL: nil))
 
         case .reload:
             web.reload()
