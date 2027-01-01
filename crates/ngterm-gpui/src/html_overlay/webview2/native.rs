@@ -1814,6 +1814,18 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_switches_turn_paint_holding_off() {
+        let disabled = BROWSER_ARGUMENTS
+            .split_whitespace()
+            .find_map(|switch| switch.strip_prefix("--disable-features="))
+            .unwrap_or_default();
+        assert!(
+            disabled.split(',').any(|feature| feature == "PaintHolding"),
+            "a page that draws no text loses the wheel just after its load: {disabled}"
+        );
+    }
+
+    #[test]
     fn the_context_menu_keeps_editing_history_and_copies_only() {
         for kept in [
             "back",
