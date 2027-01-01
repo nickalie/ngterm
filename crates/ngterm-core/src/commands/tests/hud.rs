@@ -750,6 +750,26 @@ fn a_plain_hud_wraps_at_its_pane_on_open_on_update_and_when_the_pane_changes() {
 }
 
 #[test]
+fn a_hud_is_cut_while_its_pane_is_too_low_and_whole_when_it_is_higher_again() {
+    let whole: Vec<String> = (0..4).map(|row| format!("{row}{}", "w".repeat(59))).collect();
+    let (mut fixture, _dir, id) = open_measured(|args| args.message = Some(whole.join(" ")));
+    assert_eq!(painted_rows(&fixture, id), whole);
+
+    assert!(left_pane(&mut fixture, id, 1600.0, CELL.1 * 4.0));
+    let low = painted_rows(&fixture, id);
+    let (last, first) = low.split_last().unwrap();
+    assert!(low.len() < whole.len(), "{low:?}");
+    assert_eq!(first, &whole[..first.len()]);
+    assert!(
+        last.contains(&format!("… {} more", whole.len() - first.len())),
+        "{last:?}"
+    );
+
+    assert!(left_pane(&mut fixture, id, 1600.0, 1000.0));
+    assert_eq!(painted_rows(&fixture, id), whole);
+}
+
+#[test]
 fn a_session_wide_plain_hud_wraps_at_the_detail_area_not_at_a_pane() {
     let (mut fixture, _dir) = hud_fixture();
     fixture.core.set_cell_estimator(Box::new(|_, _| CELL));

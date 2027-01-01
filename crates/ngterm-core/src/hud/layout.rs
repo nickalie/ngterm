@@ -317,7 +317,7 @@ pub fn rendered_body(spec: &HudSpec, grid: Grid, owner_pid: u32) -> String {
         let body = markdown_body(spec, grid);
         (body.lines, body.block_width)
     } else {
-        (body_lines(spec, text_columns(grid.columns, spec)), 0)
+        (fitted_lines(spec, grid), 0)
     };
     let mut out = format!(
         "{} {} {} {owner_pid} {interval} {} {block_width}{frames}\n",
@@ -371,6 +371,21 @@ pub fn markdown_body(spec: &HudSpec, grid: Grid) -> MarkdownBody {
         })
         .collect();
     MarkdownBody { lines, block_width }
+}
+
+/// A plain spec's body in a panel of `grid`: every row when they fit, else the first ones and the row that
+/// [`markdown::fitted`] counts the others in. The painter stops at the last line, so a further row would be drawn over
+/// that one.
+fn fitted_lines(spec: &HudSpec, grid: Grid) -> Vec<String> {
+    let columns = text_columns(grid.columns, spec);
+    let rows: Vec<Vec<Run>> = body_lines(spec, columns)
+        .into_iter()
+        .map(|line| vec![Run::new(line, Style::empty())])
+        .collect();
+    markdown::fitted(&rows, columns, grid.rows)
+        .iter()
+        .map(|row| markdown::sgr(row))
+        .collect()
 }
 
 /// A plain spec's body at `columns`: the wrapped message, then one empty line and the wrapped detail when there is one.
