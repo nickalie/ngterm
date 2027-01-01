@@ -149,7 +149,7 @@ pub struct HudPlacement {
 
 /// The panel's own config: its background at the window's `opacity` (baked in at open, upstream's
 /// `applyOverlayBackgroundColor`), and a balanced padding, pinned against the user's `window-padding-*` (upstream's
-/// `hudPaddingConfig`): the panel's grid stays in the middle.
+/// `hudPaddingConfig`).
 #[must_use]
 pub fn config_overlay(background: Option<&str>, opacity: f64) -> String {
     let color = background.map(|hex| BackgroundWatermark {
@@ -383,7 +383,7 @@ pub fn sync_page(
 }
 
 /// The panel's terminal: the painter over the HUD's body file, run in process (no program, so no environment or
-/// directory), at the HUD's font size, padded as the panel was measured, on the HUD's own background.
+/// directory), at the HUD's font size, with the HUD's own background and padding ([`config_overlay`]).
 fn spawn(session: &Session, generation: u64, hud: &HudContext<'_>, cx: &mut Context<crate::deck::Deck>) -> HudPanel {
     let slot = &session.overlay;
     let state = slot.hud.as_ref();

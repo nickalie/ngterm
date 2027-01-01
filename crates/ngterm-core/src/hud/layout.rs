@@ -26,8 +26,8 @@ pub const SPINNER_WIDTH: usize = 2;
 /// The header's spelling for "no text color": never empty, since the painter word-splits the header.
 pub const NO_TEXT_COLOR: &str = "-";
 
-/// Terminal cell and pane dimensions in the frontend's logical pixels (upstream's points). `padding_*` is the terminal's
-/// own padding inside the panel, per side; zero when unknown.
+/// Terminal cell and pane dimensions in the frontend's logical pixels (upstream's points). `padding_*` is what a panel is
+/// measured with around its grid, per side; zero when unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PaneMetrics {
     pub cell_width: f64,
