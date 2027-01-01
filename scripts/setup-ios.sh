@@ -528,7 +528,7 @@ ready_simulator() {
     die "simulator $name: the iOS $IOS_SIMULATOR_RUNTIME runtime is not available (run scripts/setup-ios.sh)"
   fi
   ensure_simulator "$name" "$device"
-  ((${#COULD_NOT[@]} == 0)) || die "simulator $name: ${COULD_NOT[*]}"
+  ((${#COULD_NOT[@]} == 0)) || die "simulator $name: ${COULD_NOT[*]-}"
   udid="$(simulator_udid "$name")"
   if ! boot_simulator "$name" "$udid"; then
     print_simulator_state
@@ -536,7 +536,7 @@ ready_simulator() {
     simctl_bounded "$SIMCTL_SECONDS" shutdown "$udid" >/dev/null 2>&1 || true
     simctl_bounded "$SIMCTL_SECONDS" delete "$udid" >&2 || die "simulator $name ($udid): it could not be deleted"
     ensure_simulator "$name" "$device"
-    ((${#COULD_NOT[@]} == 0)) || die "simulator $name: ${COULD_NOT[*]}"
+    ((${#COULD_NOT[@]} == 0)) || die "simulator $name: ${COULD_NOT[*]-}"
     udid="$(simulator_udid "$name")"
     if ! boot_simulator "$name" "$udid"; then
       print_simulator_state
@@ -582,7 +582,7 @@ check_build_toolchain() {
   fi
   if ((${#missing[@]})); then
     echo "the iOS toolchain is incomplete (run scripts/setup-ios.sh):" >&2
-    printf '  missing: %s\n' "${missing[@]}" >&2
+    printf '  missing: %s\n' ${missing[@]+"${missing[@]}"} >&2
     return 1
   fi
   echo "the iOS toolchain is in place (Xcode $IOS_XCODE_VERSION at $xcode)" >&2
@@ -711,13 +711,13 @@ ensure_zig
 echo >&2
 if ((${#DID[@]})); then
   echo "done:" >&2
-  printf '  %s\n' "${DID[@]}" >&2
+  printf '  %s\n' ${DID[@]+"${DID[@]}"} >&2
 elif ((${#COULD_NOT[@]} == 0)); then
   echo "nothing to do: the iOS toolchain is already in place" >&2
 fi
 if ((${#COULD_NOT[@]})); then
   echo "could not:" >&2
-  printf '  %s\n' "${COULD_NOT[@]}" >&2
+  printf '  %s\n' ${COULD_NOT[@]+"${COULD_NOT[@]}"} >&2
 fi
 echo >&2
 echo "export these (shell profile or CI env):" >&2

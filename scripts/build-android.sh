@@ -54,7 +54,7 @@ done
 ((${#TASKS[@]})) || TASKS=(assembleDebug)
 CLEAN=()
 BUILD=()
-for task in "${TASKS[@]}"; do
+for task in ${TASKS[@]+"${TASKS[@]}"}; do
   if [[ "$task" == -* ]]; then
     CLEAN+=("$task")
     BUILD+=("$task")

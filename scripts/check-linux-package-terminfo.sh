@@ -50,7 +50,7 @@ run() {
 $script"
 }
 
-for distro in "${distros[@]}"; do
+for distro in ${distros[@]+"${distros[@]}"}; do
   case "$distro" in
     debian)
       deb="$(package 'ngterm_*.deb')"

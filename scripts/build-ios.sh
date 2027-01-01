@@ -167,13 +167,13 @@ while (($#)); do
   esac
 done
 ((${#ACTIONS[@]})) || ACTIONS=(build)
-if [[ -n "$DEVICE" && " ${ACTIONS[*]} " == *" coverage "* ]]; then
+if [[ -n "$DEVICE" && " ${ACTIONS[*]-} " == *" coverage "* ]]; then
   die "build-ios.sh: coverage takes no --device: the floors are for both simulators' profiles"
 fi
-if ((${#ONLY[@]})) && [[ -n "$UI_SHARD" || " ${ACTIONS[*]} " != " ui " ]]; then
+if ((${#ONLY[@]})) && [[ -n "$UI_SHARD" || " ${ACTIONS[*]-} " != " ui " ]]; then
   die "build-ios.sh: --only is for the ui action alone, with no --ui-shard"
 fi
-if [[ -n "$UI_SHARD" && " ${ACTIONS[*]} " == *" smoke "* ]]; then
+if [[ -n "$UI_SHARD" && " ${ACTIONS[*]-} " == *" smoke "* ]]; then
   die "build-ios.sh: smoke takes no --ui-shard: its set is UI_SMOKE_TESTS"
 fi
 
@@ -415,14 +415,14 @@ action_lint() {
   ((${#sources[@]})) || die "build-ios.sh: lint found no Swift source"
 
   echo "lint: suppression reasons" >&2
-  if ! check_suppression_reasons "${sources[@]}"; then
+  if ! check_suppression_reasons ${sources[@]+"${sources[@]}"}; then
     echo "lint: a swiftlint:disable above has no reason (add ' - <why>' after its rules)" >&2
     failed+=("suppression reasons")
   fi
   echo "lint: SwiftLint" >&2
   (cd "$IOS_DIR" && swiftlint lint --strict --quiet) || failed+=(SwiftLint)
   echo "lint: swift-format" >&2
-  (cd "$IOS_DIR" && xcrun swift-format lint --strict --configuration .swift-format "${sources[@]}") ||
+  (cd "$IOS_DIR" && xcrun swift-format lint --strict --configuration .swift-format ${sources[@]+"${sources[@]}"}) ||
     failed+=(swift-format)
 
   analyzer_args
@@ -441,7 +441,7 @@ action_lint() {
   fi
 
   if ((${#failed[@]})); then
-    printf 'lint: FAILED: %s\n' "${failed[@]}" >&2
+    printf 'lint: FAILED: %s\n' ${failed[@]+"${failed[@]}"} >&2
     return 1
   fi
   echo "lint: passed" >&2
@@ -563,7 +563,7 @@ run_test_plan() {
     ((status)) || status=1
   fi
   if ((${#bundles[@]} > 1)); then
-    xcrun xcresulttool merge "${bundles[@]}" --output-path "$BUILD_DIR/$plan.xcresult" ||
+    xcrun xcresulttool merge ${bundles[@]+"${bundles[@]}"} --output-path "$BUILD_DIR/$plan.xcresult" ||
       die "couldn't merge the $plan plan's result bundles (they stay beside it)"
   elif ((${#bundles[@]} == 1)); then
     mv "${bundles[0]}" "$BUILD_DIR/$plan.xcresult"
@@ -1053,6 +1053,6 @@ action_archive() {
   echo "archive: $archive ($version, build $build; no fake core)" >&2
 }
 
-for action in "${ACTIONS[@]}"; do
+for action in ${ACTIONS[@]+"${ACTIONS[@]}"}; do
   "action_$action"
 done

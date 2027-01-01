@@ -81,7 +81,7 @@ for window in $windows; do
   # flag goes on the end of the array rather than in an array of its own: bash before 4.4 (macOS's /bin/bash) calls
   # an empty array unbound under `set -u`.
   ((${#targets[@]} == 2)) && targets+=(--undoable)
-  closed=$(ctl session close "${targets[@]}" --window "$window" --json | jq '.result.closed | length')
+  closed=$(ctl session close ${targets[@]+"${targets[@]}"} --window "$window" --json | jq '.result.closed | length')
   total=$((total + closed))
 done
 

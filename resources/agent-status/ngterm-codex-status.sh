@@ -273,7 +273,7 @@ spawned_run() {
     while IFS= read -r -d '' word; do argv+=("$word"); done <"$proc/$codex_pid/cmdline"
     [ -n "$codex_host" ] && [ "${#argv[@]}" -gt 1 ] && argv=("${argv[@]:1}")
     if [ "${#argv[@]}" -gt 0 ]; then
-      codex_argv_run "${argv[@]}"
+      codex_argv_run ${argv[@]+"${argv[@]}"}
       [ "$codex_run" = headless ] || [ "$codex_run" = exec-resume ]
       return
     fi

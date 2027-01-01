@@ -43,7 +43,7 @@ in_workspace() {
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 unformatted=()
-for file in "${staged[@]}"; do
+for file in ${staged[@]+"${staged[@]}"}; do
   in_workspace "$file" || continue
   git cat-file blob ":$file" >"$scratch/staged.rs"
   # from the file's own directory, so the nearest rustfmt.toml applies as it does when cargo fmt formats the file
@@ -60,14 +60,14 @@ done
 
 ((${#unformatted[@]} == 0)) || {
   printf 'pre-commit: these staged Rust files are not formatted as cargo fmt leaves them:\n' >&2
-  printf '  %s\n' "${unformatted[@]}" >&2
+  printf '  %s\n' ${unformatted[@]+"${unformatted[@]}"} >&2
   partial=()
-  for file in "${unformatted[@]}"; do
+  for file in ${unformatted[@]+"${unformatted[@]}"}; do
     git diff --quiet -- "$file" || partial+=("$file")
   done
   if ((${#partial[@]} == 0)); then
     printf 'Fix: cargo fmt --all && git add' >&2
-    printf ' %q' "${unformatted[@]}" >&2
+    printf ' %q' ${unformatted[@]+"${unformatted[@]}"} >&2
     printf '\n' >&2
   else
     # `git add` of the whole file would also stage the edits left out of this commit.

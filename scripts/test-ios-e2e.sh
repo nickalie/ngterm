@@ -84,7 +84,7 @@ while (($#)); do
   esac
 done
 ((${#TESTS[@]})) || TESTS=(LogsOnAMachineTests)
-for test in "${TESTS[@]}"; do
+for test in ${TESTS[@]+"${TESTS[@]}"}; do
   if [[ "$test" == CatalogOnAMachineTests || "$test" == CatalogOnAMachineTests/* ]]; then
     ((${#TESTS[@]} == 1)) || die "scripts/test-ios-e2e.sh: CatalogOnAMachineTests runs alone"
     SEED_PAGES=1
@@ -93,7 +93,7 @@ done
 # a class stands for each of its test methods, in source order, so that each starts from a fresh install of its own:
 # one xcodebuild for the whole class would run its second method on the state the first left
 EXPANDED=()
-for test in "${TESTS[@]}"; do
+for test in ${TESTS[@]+"${TESTS[@]}"}; do
   source_file="$NATIVE_ROOT/mobile/ios/NgTermUITests/$test.swift"
   if [[ "$test" == */* || ! -f "$source_file" ]]; then
     EXPANDED+=("$test")
@@ -104,7 +104,7 @@ for test in "${TESTS[@]}"; do
     methods+=("$test/$method")
   done < <(sed -nE 's/^[[:space:]]*(@[A-Za-z]+[[:space:]]+)*((internal|public|open|override|final|nonisolated)[[:space:]]+)*func[[:space:]]+(test[A-Za-z0-9_]*)[[:space:]]*\(.*/\4/p' "$source_file")
   ((${#methods[@]})) || die "scripts/test-ios-e2e.sh: $test has no test method"
-  EXPANDED+=("${methods[@]}")
+  EXPANDED+=(${methods[@]+"${methods[@]}"})
 done
 TESTS=(${EXPANDED[@]+"${EXPANDED[@]}"})
 [[ "$(uname -s)" == Darwin ]] || die "scripts/test-ios-e2e.sh: the iOS e2e test runs on macOS (Xcode)"
@@ -123,7 +123,7 @@ ROOT="$(e2e_work_root "ios e2e" /ie2e.XXXXXX/s/ngterm.sock "$TARGET")"
 # set, then runs under this run's hold.
 take_ios_build_lock test-ios-e2e.sh "$0" ${ARGS[@]+"${ARGS[@]}"}
 
-echo "→ the tests: ${TESTS[*]}" >&2
+echo "→ the tests: ${TESTS[*]-}" >&2
 cd "$NATIVE_ROOT"
 SSHD=
 for candidate in "$(command -v sshd 2>/dev/null || true)" /usr/sbin/sshd; do
@@ -469,7 +469,7 @@ status=0
 # the keyboard as on a new simulator before its first boot here (lib/native.sh): nothing kept of a hardware keyboard.
 # Once is enough: the e2e tests type no hardware key, so the simulator stays booted from one test to the next.
 ios_sim_forget_hardware_keyboard "$NAME" || die "couldn't clear simulator $NAME's hardware keyboard state"
-for test in "${TESTS[@]}"; do
+for test in ${TESTS[@]+"${TESTS[@]}"}; do
   echo "→ $test on $NAME" >&2
   # a fresh install: booted first, so the removal and the keychain reset reach the device; the keyboard's
   # slide-to-type introduction marked as shown (it would cover the keys a test taps)

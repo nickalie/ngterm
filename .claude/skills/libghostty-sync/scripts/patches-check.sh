@@ -53,7 +53,7 @@ for p in "$dir"/*.patch; do
   missing=()
   for f in $(targets "$p"); do [[ -e "$tree/$f" ]] || missing+=("$f"); done
   if ((${#missing[@]})); then
-    echo "conflict   $name: gone at ${rev:0:9}: ${missing[*]}"
+    echo "conflict   $name: gone at ${rev:0:9}: ${missing[*]-}"
     work_needed+=("$name")
     continue
   fi
@@ -88,7 +88,7 @@ for p in "$dir"/*.patch; do
 done
 
 if ((${#work_needed[@]})); then
-  echo "PATCHES=work ${work_needed[*]}"
+  echo "PATCHES=work ${work_needed[*]-}"
 else
   echo "PATCHES=clean"
 fi

@@ -283,7 +283,7 @@ package() {
         APPLE_NOTARY_KEY_P8 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID APPLE_TEAM_ID; do
         [[ -n "${!variable:-}" ]] || missing+=("$variable")
       done
-      ((${#missing[@]} == 0)) || die "developer-id signing needs ${missing[*]}"
+      ((${#missing[@]} == 0)) || die "developer-id signing needs ${missing[*]-}"
       decode APPLE_DEVELOPER_ID_APP_P12 "$work/application.p12"
       decode APPLE_DEVELOPER_ID_INSTALLER_P12 "$work/installer.p12"
       decode APPLE_NOTARY_KEY_P8 "$work/notary.p8"

@@ -175,7 +175,7 @@ while read -r categories name; do
 done <<<"$used"
 
 if ((${#failures[@]})); then
-  printf 'ios-privacy-check: %s\n' "${failures[@]}" >&2
+  printf 'ios-privacy-check: %s\n' ${failures[@]+"${failures[@]}"} >&2
   echo "ios-privacy-check: $MANIFEST doesn't match $(basename "$EXECUTABLE")" >&2
   exit 1
 fi

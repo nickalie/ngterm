@@ -268,7 +268,7 @@ check_build_toolchain() {
     missing+=("cargo-ndk $CARGO_NDK_VERSION")
   if ((${#missing[@]})); then
     echo "the Android toolchain is incomplete (run scripts/setup-android.sh):" >&2
-    printf '  missing: %s\n' "${missing[@]}" >&2
+    printf '  missing: %s\n' ${missing[@]+"${missing[@]}"} >&2
     return 1
   fi
   echo "the Android toolchain is in place ($SDK)" >&2
@@ -316,13 +316,13 @@ fi
 echo >&2
 if ((${#DID[@]})); then
   echo "done:" >&2
-  printf '  %s\n' "${DID[@]}" >&2
+  printf '  %s\n' ${DID[@]+"${DID[@]}"} >&2
 else
   echo "nothing to do: the Android toolchain is already in place" >&2
 fi
 if ((${#COULD_NOT[@]})); then
   echo "could not:" >&2
-  printf '  %s\n' "${COULD_NOT[@]}" >&2
+  printf '  %s\n' ${COULD_NOT[@]+"${COULD_NOT[@]}"} >&2
 fi
 echo >&2
 echo "export these (shell profile or CI env):" >&2

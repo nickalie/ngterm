@@ -121,7 +121,7 @@ if ! cargo test --tests --no-run --message-format=json ${select[@]+"${select[@]}
 fi
 status=0
 if ((${#test_args[@]})); then
-  test_args=(-- "${test_args[@]}")
+  test_args=(-- ${test_args[@]+"${test_args[@]}"})
 fi
 # Bash 3.2 treats an empty array as unset under nounset.
 cargo test --tests --no-fail-fast ${select[@]+"${select[@]}"} ${test_args[@]+"${test_args[@]}"} || status=1
