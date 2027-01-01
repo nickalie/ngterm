@@ -239,7 +239,7 @@ internal struct PageLoadsTests {
         #expect(reads(of: Self.first) == 1)
     }
 
-    @Test("Retry does not send a refused form again, and leaves the page that shows to the core")
+    @Test("Retry does not send a refused POST form again, and leaves the page that shows to the core")
     internal func refusedForm() async {
         serve(Self.first, "<form method='post' action='\(Self.second)'></form>")
         let browser = browser(fakePageSetup())

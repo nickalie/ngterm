@@ -35,7 +35,7 @@ internal final class PageLoads {
     private var isPdf = false
     // the load of HTML from the core, until it starts
     private var given: WKNavigation?
-    // where the last navigation that may go ahead leads; `nil` for a reload, and for a form that the page sends
+    // where the last navigation that may go ahead leads; `nil` for a reload, and for a form sent with POST
     private var allowed: Address?
     // the load on its way, and where it leads
     private var current: WKNavigation?
@@ -70,7 +70,7 @@ internal final class PageLoads {
         // WebKit cancels a step to what a form brought when it has no copy, and asks again to send the form
         let isSameStep = type == .formResubmitted && asked?.isStep == true && asked?.url == request.url
         let isStep = type == .backForward || isSameStep
-        // the history keeps what a form sent, and a new load does not have it
+        // the history keeps what a form sent with POST, and a new load does not have it
         let canRepeat = isStep || (type != .reload && request.httpMethod == "GET")
         allowed = canRepeat ? request.url.map { Address(url: $0, isStep: isStep) } : nil
         if given != nil, request.url?.absoluteString == Self.blank {
