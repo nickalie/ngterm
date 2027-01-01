@@ -35,11 +35,7 @@ pub struct Remotes {
 
 /// Foundation's `.whitespaces`: horizontal blanks only, never a line break.
 fn is_blank(ch: char) -> bool {
-    ch.is_whitespace()
-        && !matches!(
-            ch,
-            '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-        )
+    ch.is_whitespace() && !crate::terminal_text::is_line_break(ch)
 }
 
 /// Parses `remotes.conf` (upstream's `parseRemotesConf`).

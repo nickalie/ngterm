@@ -175,3 +175,20 @@ fn an_actions_error_panel_is_covered_and_a_running_copy_is_not() {
     assert_eq!(panel(&fixture).unwrap().message, "End Session: still down");
     assert!(banners(&mut fixture).is_empty());
 }
+
+#[test]
+fn an_action_with_no_session_names_its_reason_on_one_line_in_a_banner() {
+    let mut fixture = Fixture::new(1);
+    let window = fixture.window;
+    fixture.core.take_notifications();
+    fixture.core.action_failed(
+        "End Session",
+        window,
+        None,
+        "Connection reset by peer\r\nConnection reset by 127.0.0.1 port 40561",
+    );
+    assert_eq!(
+        banners(&mut fixture),
+        ["Command failed|End Session (Connection reset by peer Connection reset by 127.0.0.1 port 40561)"]
+    );
+}
