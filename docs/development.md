@@ -329,9 +329,10 @@ Linux build unless it names another OS.
     resized pane wraps the message again.
   - A HUD counts the cells that its text takes in a terminal (`ngterm-core`'s `cells`): two for a Chinese or Japanese
     character or an emoji, none for a combining mark. Upstream counts Unicode scalars (`HudLayout.cellCount`), and the
-    terminal breaks a row of such a text again. A row ends between two characters, and a character wider than its row,
-    in a panel of one column, is "…". The terminal of a panel always measures whole clusters, whatever
-    `grapheme-width-method` is. The limit on the length of a text still counts scalars.
+    terminal breaks a row of such a text again. A row ends between two characters. A wide
+    character is "…" in a panel of one column, and in a panel with no room for it beside the mark or the indent of its
+    markdown line. The terminal of a panel always measures whole clusters, whatever `grapheme-width-method` is. The
+    limit on the length of a text still counts scalars.
   - A panel is at most 80% of its pane high. A plain HUD with more rows shows the first ones, and the last line
     counts the others ("… 3 more"), as upstream does for a markdown HUD only. Upstream writes the other rows of a
     plain one over each other on the last line.
