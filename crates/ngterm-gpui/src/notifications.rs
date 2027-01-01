@@ -29,9 +29,11 @@
 //! than the last one tells the same, so the ids a server that restarted handed out are forgotten, never sent to its
 //! successor (which numbers its banners afresh).
 
+use std::collections::HashSet;
+
 use crate::instance::Activation;
 use crate::state::{AppState, Poster, post};
-use ngterm_core::{NotificationEffect, parse_notification_identity};
+use ngterm_core::{BannerSlot, NotificationEffect, parse_notification_identity};
 
 #[cfg(target_os = "linux")]
 mod freedesktop;
@@ -60,9 +62,22 @@ pub trait BannerSink {
     fn withdraw(&self, identity: &str);
 }
 
-/// Applies the core's banner posts and withdrawals on `sink`, in the order the core queued them.
+/// Applies the core's banner posts and withdrawals on `sink`, in the order the core queued them, without a pane's
+/// banner that a later one of `effects` replaces: a program that notifies in a loop costs the server a few calls.
 pub fn deliver(sink: &impl BannerSink, effects: &[NotificationEffect]) {
-    for effect in effects {
+    let mut replaced = HashSet::new();
+    let mut shown: Vec<_> = effects
+        .iter()
+        .rev()
+        .filter(|effect| match effect {
+            NotificationEffect::Post(post) if matches!(post.slot, BannerSlot::Pane(_)) => {
+                replaced.insert(post.identity())
+            }
+            _ => true,
+        })
+        .collect();
+    shown.reverse();
+    for effect in shown {
         match effect {
             NotificationEffect::Post(post) => {
                 tracing::info!(session = %post.session, "notify: posting banner");
