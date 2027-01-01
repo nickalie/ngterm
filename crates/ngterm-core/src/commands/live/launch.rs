@@ -408,10 +408,9 @@ pub(crate) fn pane_seed(
     seed
 }
 
-/// The launch reap (upstream's `ZmxClient.reap`): the names of every daemon whose client count the listing could
-/// read, alive with or without a client, after killing the zero-client app daemons [`names_to_kill`] picks. `None`
-/// when the restore mode is not known or the live inventory is incomplete (nothing is listed or killed), or the listing
-/// failed.
+/// The launch reap (upstream's `ZmxClient.reap`): kills the zero-client app daemons that [`names_to_kill`] picks. The
+/// caller records the ones with no confirmed end as owed ([`Core::owe_ends`]). `None` when the restore mode is not known
+/// or the live inventory is incomplete (nothing is listed or killed), or the listing failed.
 pub(crate) fn reap(
     host: &dyn SessionHost,
     known_names: Option<&BTreeSet<String>>,
@@ -450,7 +449,7 @@ pub(crate) fn reap(
 /// What the launch reap found and left.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Reaped {
-    /// The daemons that the listing had alive.
+    /// The daemons whose client count the listing could read, from before the kill.
     alive: BTreeSet<String>,
     /// The orphans of a kill that failed; some of them can be gone.
     unconfirmed: Vec<String>,
