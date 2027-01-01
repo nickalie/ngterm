@@ -106,6 +106,10 @@ thread_local! {
 const LONG_TIMEOUT_DUR: Duration = Duration::from_millis(4000);
 const SHORT_TIMEOUT_DUR: Duration = Duration::from_millis(10);
 
+/// The most pairs that one `MULTIPLE` request can have (ngterm): one thread answers all requests, thus a list without
+/// an end stops each other paste. A clipboard manager sends one pair for each target of the copy.
+const MAX_MULTIPLE_PAIRS: u32 = 256;
+
 #[derive(Debug, PartialEq, Eq)]
 enum ManagerHandoverState {
     Idle,
@@ -317,10 +321,10 @@ impl Inner {
         // if we are the current owner, we can get the current clipboard ourselves
         if self.is_owner(selection)? {
             let data = self.selection_of(selection).data.read();
-            return self
-                .offers(data.as_deref().unwrap_or_default())
+            let offers = self.offers(data.as_deref().unwrap_or_default());
+            return formats
                 .iter()
-                .find(|offer| formats.contains(&offer.target))
+                .find_map(|format| offers.iter().find(|offer| offer.target == *format))
                 .map(|offer| {
                     let (format, bytes) = self.converted(offer);
                     ClipboardData {
@@ -825,19 +829,25 @@ impl Inner {
         Ok(true)
     }
 
-    /// Answers each pair of a target and a property that the requestor lists (ngterm), and sets the property of a
-    /// refused pair to none (ICCCM 2.6.2). The clipboard managers of MATE and Cinnamon save a copy only this way.
+    /// Answers each pair of a target and a property that the requestor lists (ngterm). The clipboard managers of MATE and
+    /// Cinnamon save a copy only this way. A refused pair gets the property none, as in Qt and GTK: ICCCM 2.6.2 puts none
+    /// in the place of the target.
     fn answer_multiple(&self, event: &SelectionRequestEvent, selection: ClipboardKind) -> Result<bool> {
         let conn = &self.server.conn;
-        let mut pairs: Vec<Atom> = conn
-            .get_property(false, event.requestor, event.property, self.atoms.ATOM_PAIR, 0, u32::MAX / 4)
+        let list = conn
+            .get_property(
+                false,
+                event.requestor,
+                event.property,
+                self.atoms.ATOM_PAIR,
+                0,
+                2 * MAX_MULTIPLE_PAIRS,
+            )
             .map_err(into_unknown)?
             .reply()
-            .map_err(into_unknown)?
-            .value32()
-            .map(Iterator::collect)
-            .unwrap_or_default();
-        if pairs.len() < 2 {
+            .map_err(into_unknown)?;
+        let mut pairs: Vec<Atom> = list.value32().map(Iterator::collect).unwrap_or_default();
+        if pairs.len() < 2 || list.bytes_after > 0 {
             return Ok(false);
         }
         for [target, property] in pairs.as_chunks_mut::<2>().0 {
@@ -1523,6 +1533,7 @@ pub(super) static SELECTIONS: Mutex<()> = parking_lot::const_mutex(());
 mod tests {
     use super::*;
     use crate::linux::ClipboardRepresentation;
+    use x11rb::protocol::xproto::GetPropertyReply;
 
     fn rep(mime: &str, data: &[u8]) -> ClipboardRepresentation {
         ClipboardRepresentation {
@@ -1647,14 +1658,44 @@ mod tests {
             .set_text(Cow::Borrowed(TEXT), ClipboardKind::Clipboard, WaitConfig::None)
             .unwrap();
         let (inner, manager) = (&reader.inner, XContext::new(&display).unwrap());
-        let list = inner.intern("NGTERM_TEST_LIST").unwrap();
         let wanted: Vec<Atom> = ["UTF8_STRING", "image/png", "MULTIPLE", "STRING"]
             .map(|name| inner.intern(name).unwrap())
             .to_vec();
         // the manager receives each target on the property of the same name
         let pairs: Vec<Atom> = wanted.iter().flat_map(|&target| [target, target]).collect();
+        assert_eq!(
+            ask_for_all(inner, &manager, &pairs).unwrap(),
+            [wanted[0], wanted[0], wanted[1], NONE, wanted[2], NONE, wanted[3], wanted[3]]
+        );
+        assert_eq!(property(&manager, wanted[0]).value, TEXT.as_bytes());
+        assert_eq!(property(&manager, wanted[3]).value, b"h\xe9llo ?");
+    }
+
+    #[test]
+    #[ignore = "needs an X server: run under xvfb-run"]
+    fn a_list_of_targets_above_the_maximum_gets_a_refusal_and_no_data() {
+        let _alone = SELECTIONS.lock();
+        let display = std::env::var("DISPLAY").expect("an X display");
+        let (owner, reader) = (foreign_owner(&display), client(&display));
+        let selection = ClipboardKind::Clipboard;
+        owner.set_text(Cow::Borrowed(TEXT), selection, WaitConfig::None).unwrap();
+        let (inner, manager) = (&reader.inner, XContext::new(&display).unwrap());
+        let target = inner.atoms.UTF8_STRING;
+        let pairs = |count: u32| [target, target].repeat(count as usize);
+
+        assert_eq!(ask_for_all(inner, &manager, &pairs(MAX_MULTIPLE_PAIRS + 1)), None);
+        assert_eq!(property(&manager, target).type_, NONE, "an answer before the refusal");
+
+        let longest = pairs(MAX_MULTIPLE_PAIRS);
+        assert_eq!(ask_for_all(inner, &manager, &longest), Some(longest));
+        assert_eq!(property(&manager, target).value, TEXT.as_bytes());
+    }
+
+    /// Asks the owner of CLIPBOARD for `pairs` with one MULTIPLE request: the list after the answer, or None for a refusal.
+    fn ask_for_all(inner: &Inner, manager: &XContext, pairs: &[Atom]) -> Option<Vec<Atom>> {
         let conn = &manager.conn;
-        conn.change_property32(PropMode::REPLACE, manager.win_id, list, inner.atoms.ATOM_PAIR, &pairs)
+        let list = inner.intern("NGTERM_TEST_LIST").unwrap();
+        conn.change_property32(PropMode::REPLACE, manager.win_id, list, inner.atoms.ATOM_PAIR, pairs)
             .unwrap();
         conn.convert_selection(
             manager.win_id,
@@ -1673,20 +1714,16 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(1));
         };
-        assert_eq!(notify.property, list);
-        let property = |name: Atom| {
-            conn.get_property(false, manager.win_id, name, AtomEnum::ANY, 0, u32::MAX / 4)
-                .unwrap()
-                .reply()
-                .unwrap()
-        };
-        let answered: Vec<Atom> = property(list).value32().unwrap().collect();
-        assert_eq!(
-            answered,
-            [wanted[0], wanted[0], wanted[1], NONE, wanted[2], NONE, wanted[3], wanted[3]]
-        );
-        assert_eq!(property(wanted[0]).value, TEXT.as_bytes());
-        assert_eq!(property(wanted[3]).value, b"h\xe9llo ?");
+        (notify.property == list).then(|| property(manager, list).value32().unwrap().collect())
+    }
+
+    fn property(client: &XContext, name: Atom) -> GetPropertyReply {
+        client
+            .conn
+            .get_property(false, client.win_id, name, AtomEnum::ANY, 0, u32::MAX / 4)
+            .unwrap()
+            .reply()
+            .unwrap()
     }
 
     /// Another X11 client owning the selection, served by its own thread.
@@ -1766,8 +1803,10 @@ mod tests {
             owner
                 .set_representations(offers.clone(), selection, WaitConfig::None)
                 .unwrap();
-            let item = reader.get_any(selection).unwrap();
-            assert_eq!((item.text().as_deref(), picture(&item)), (Some("cells"), png.clone()));
+            for program in [&owner, &reader] {
+                let item = program.get_any(selection).unwrap();
+                assert_eq!((item.text().as_deref(), picture(&item)), (Some("cells"), png.clone()));
+            }
             offers.reverse();
         }
         owner
