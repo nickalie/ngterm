@@ -13,6 +13,7 @@ from agterm_conformance.drivers.pixels import LIT, hex_color
 from agterm_conformance.ghostty_config import configured
 from agterm_conformance.match import assert_ok
 from agterm_conformance.painted_pane import PaintedPane, at, fill, ground, ink
+from agterm_conformance.wait import wait_until
 
 FONTS = Path(__file__).resolve().parents[3] / "crates/ngterm-gpui/tests/fonts"
 # GPUI does not start without a font for the interface, and DejaVu Sans, the family of this one, is on its list
@@ -204,3 +205,40 @@ def test_a_first_font_without_letters_leaves_the_size_of_the_hud_to_the_text_fon
         return seen[1]
 
     panel([COLOR_FAMILY, NARROW_FAMILY], panel([NARROW_FAMILY]))
+
+
+def _box(ui, target):
+    left, top, width, height = ui.frame(target)
+    x, y, *_ = ui.frame(ui.window())
+    return left - x, top - y, left - x + width, top - y + height
+
+
+@pytest.mark.covers("session.rename", "pick.open", "ui:session-row", "ui:palette-item-{item}")
+def test_the_sidebar_the_title_bar_and_a_list_show_a_bare_emoji_in_color_with_few_fonts(pane_with):
+    # the font of the interface has both characters, and nobody configured it
+    pane = pane_with("color.ttf")
+    ctl, ui = pane.ctl, pane.ui
+
+    def check_text(name, in_color):
+        def until(boxes):
+            def check(picture):
+                for place, box in boxes.items():
+                    assert (picture.bounds(RED, box) is not None) == in_color, f"{place}: {name!r}"
+
+            pane.until(f"{name!r} in the interface", check)
+
+        assert_ok(ctl.request("session.rename", pane.sid, name=name))
+        row = wait_until(lambda: next((row for row in ui.all("session-row") if ui.text(row) == name), None))
+        _, top, right, bottom = _box(ui, "sidebar-toggle-button")
+        _, _, width, _ = ui.frame(ui.window())
+        until({"sidebar": _box(ui, row), "title bar": (right, top, width, bottom)})
+        # the list dims the rest of the window
+        pick = assert_ok(ctl.request("pick.open", items=[{"id": "emoji", "label": name}]))["id"]
+        try:
+            until({"list": _box(ui, "palette-item-emoji")})
+        finally:
+            ctl.request("pick.cancel", pick)
+        ui.absent("pick-palette")
+
+    check_text(BY_DEFAULT["grinning face"], True)
+    check_text(BARE["bare heart"], False)
