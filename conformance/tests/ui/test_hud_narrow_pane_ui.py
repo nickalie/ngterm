@@ -23,9 +23,11 @@ def _widest_at_most(columns, *texts):
     return max(len(row) for text in texts for row in textwrap.wrap(text, columns, break_on_hyphens=False))
 
 
-def _shows_whole_words(ctl, sid, *texts, narrower_than):
-    """The panel comes to show the words of `texts` in their order, each row shorter than `narrower_than`; its rows. It
-    paints again when its cell or its pane is measured, so the first paint can wrap at another width."""
+def _shows_whole_words(ctl, sid, *texts, narrower_than=None):
+    """The panel comes to show the words of `texts` in their order, each row shorter than `narrower_than`, or than the
+    longest row of the same `texts` in a wide pane; its rows. It paints again when its cell or its pane is measured, so
+    the first paint can wrap at another width."""
+    narrower_than = narrower_than or _widest_at_most(MAX_COLUMNS, *texts)
     words = [word for text in texts for word in text.split()]
 
     def painted():
@@ -49,14 +51,13 @@ def test_a_long_plain_hud_shows_each_word_whole_in_a_narrow_split(ctl):
         assert_ok(ctl.request("session.split", sid, mode="on"))
         ctl.wait_mounted(sid, "right")
         assert_ok(ctl.request("session.hud.open", sid, message=MESSAGE, detail=DETAIL, pane="left"))
-        wide = _widest_at_most(MAX_COLUMNS, MESSAGE, DETAIL)
-        half = _shows_whole_words(ctl, sid, MESSAGE, DETAIL, narrower_than=wide)
+        half = _shows_whole_words(ctl, sid, MESSAGE, DETAIL)
 
         assert_ok(ctl.request("session.resize", sid, ratio=0.4))
         narrower = _shows_whole_words(ctl, sid, MESSAGE, DETAIL, narrower_than=max(map(len, half)))
         assert len(narrower) > len(half), narrower
 
         assert_ok(ctl.request("session.hud.update", sid, message=DETAIL, pane="left"))
-        _shows_whole_words(ctl, sid, DETAIL, narrower_than=wide)
+        _shows_whole_words(ctl, sid, DETAIL)
     finally:
         ctl.request("session.close", sid)
