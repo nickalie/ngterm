@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::super::operation::{RemotePageOptions, RemoteShellOptions};
 use super::*;
-use crate::catalog::fixture::{pane, pane_with, session_with, snapshot, workspace};
+use crate::catalog::fixture::{pane, pane_with, session_with, snapshot, versions, workspace};
 use crate::catalog::frames::{CatalogPane, CatalogScratch, CatalogSession};
 use crate::remote::tree::RemoteCommandResult;
 
@@ -134,6 +134,8 @@ fn lost() -> Reply {
 }
 
 struct Harness {
+    /// Names the origin and its type.
+    stream: CatalogStream,
     script: Arc<Script>,
     runner: Arc<dyn RemoteCommandRunner>,
     actions: RemoteActions,
@@ -157,6 +159,7 @@ impl Harness {
     fn with_sessions(workspace: Uuid, sessions: Vec<CatalogSession>) -> Self {
         let script = Arc::new(Script::default());
         Self {
+            stream: CatalogStream::new("box"),
             runner: script.clone(),
             script,
             actions: RemoteActions::default(),
@@ -170,9 +173,9 @@ impl Harness {
 
     fn link(&self) -> Link<'_> {
         Link {
-            host: "box",
             connected: self.connected,
             catalog: Some(&self.catalog),
+            ..link(&self.stream)
         }
     }
 
@@ -194,9 +197,9 @@ impl Harness {
     /// Prepares and sends `operation`; the refusal when either refused.
     fn start(&mut self, operation: RemoteOperation, select: bool) -> Result<String, String> {
         let link = Link {
-            host: "box",
             connected: self.connected,
             catalog: Some(&self.catalog),
+            ..link(&self.stream)
         };
         let prepared = self.actions.prepare(link, operation, None)?;
         self.actions.send(link, &self.runner, prepared, Asker::Control, select)
@@ -223,9 +226,9 @@ impl Harness {
 
     fn poll(&mut self) -> Vec<Finished> {
         let link = Link {
-            host: "box",
             connected: self.connected,
             catalog: Some(&self.catalog),
+            ..link(&self.stream)
         };
         self.actions.poll(link, &self.runner)
     }
@@ -257,9 +260,9 @@ impl Harness {
 
     fn moved(&mut self, snapshot: bool) {
         let link = Link {
-            host: "box",
             connected: self.connected,
             catalog: Some(&self.catalog),
+            ..link(&self.stream)
         };
         self.actions.catalog_moved(link, &self.runner, snapshot);
     }
@@ -598,9 +601,9 @@ fn a_pane_action_keeps_the_panes_seen_when_it_was_decided() {
     h.catalog.workspaces[0].sessions[0].panes[1] = replacement.clone();
     h.advance(2);
     let link = Link {
-        host: "box",
         connected: true,
         catalog: Some(&h.catalog),
+        ..link(&h.stream)
     };
     let op_id = h
         .actions
@@ -685,9 +688,9 @@ fn the_created_id_comes_back_with_the_reply_and_is_handed_for_selection() {
     let created = Uuid::new_v4();
     h.queue(reply("applied", "e1", Some(1), Some(&uuid_string(created))));
     let link = Link {
-        host: "box",
         connected: true,
         catalog: Some(&h.catalog),
+        ..link(&h.stream)
     };
     let prepared = h
         .actions
@@ -714,9 +717,9 @@ fn a_send_whose_window_went_down_after_it_was_decided_is_refused() {
     let mut h = Harness::new();
     let prepared = h.actions.prepare(h.link(), h.rename(), None).unwrap();
     let link = Link {
-        host: "box",
         connected: false,
         catalog: Some(&h.catalog),
+        ..link(&h.stream)
     };
     let refused = h.actions.send(link, &h.runner, prepared, Asker::Control, false);
     assert_eq!(refused, Err("box is not connected".to_owned()));
@@ -742,9 +745,9 @@ fn a_receipt_before_any_catalog_keeps_its_mark() {
     let op_id = h.start(h.rename(), false).unwrap();
     for _ in 0..2000 {
         let link = Link {
-            host: "box",
             connected: true,
             catalog: None,
+            ..link(&h.stream)
         };
         if !h.actions.poll(link, &h.runner).is_empty() {
             break;
@@ -754,9 +757,9 @@ fn a_receipt_before_any_catalog_keeps_its_mark() {
     assert!(h.actions.take_reply(&op_id).is_some_and(|reply| reply.ok));
     assert_eq!(h.unknown_marks(), [false]);
     let link = Link {
-        host: "box",
         connected: true,
         catalog: None,
+        ..link(&h.stream)
     };
     h.actions.catalog_moved(link, &h.runner, true);
     assert_eq!(h.unknown_marks(), [false]);
@@ -1141,6 +1144,59 @@ fn a_server_too_old_for_accept_files_is_a_final_answer() {
         if accepts {
             assert!(h.actions.marks().is_empty());
             assert!(h.script.lookup_calls().is_empty());
+        }
+    }
+}
+
+/// Upstream's `originIsMac ? "agterm" : "agterm-server"`, and this build's names for an ngterm origin.
+#[test]
+fn a_refusal_names_the_program_that_the_origin_runs() {
+    let versions = versions();
+    let page = |accept_files, companion| RemoteOperation::NewPage {
+        anchor: Uuid::new_v4(),
+        companion,
+        page: RemotePageOptions {
+            source: HtmlSource::Markdown {
+                path: "/srv/notes.md".to_owned(),
+            },
+            flags: crate::html::HtmlPageFlags {
+                accept_files,
+                ..crate::html::HtmlPageFlags::default()
+            },
+            background_color: None,
+        },
+    };
+    for (host, desktop, program) in [
+        ("box", false, "ngterm-headless"),
+        ("box", true, "ngterm"),
+        ("agterm:box", false, "agterm-server"),
+        ("agterm:box", true, "agterm"),
+    ] {
+        let mut h = Harness::new();
+        h.stream = CatalogStream::new(host);
+        let (server, app) = if desktop {
+            (None, Some(&versions))
+        } else {
+            (Some(&versions), None)
+        };
+        assert!(h.stream.check_versions(server, app, None));
+        let promotion = RemoteOperation::PromoteCompanion {
+            session: h.session,
+            to: None,
+        };
+        for (operation, what) in [
+            (companion_move(&h, None), "companion moves"),
+            (promotion, "companion promotion"),
+            (page(false, false), "--markdown with --page"),
+            (page(false, true), "--markdown with --companion"),
+            (page(true, false), "--accept-files"),
+        ] {
+            h.script.command_status.store(64, Ordering::SeqCst);
+            let response = h.send(operation);
+            assert_eq!(
+                response.error,
+                Some(format!("the {program} on {host} is too old for {what}"))
+            );
         }
     }
 }
