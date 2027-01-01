@@ -2,9 +2,8 @@
 //! `ControlServerCompanionPageTests` `session.page` cases): a top-level page row after its target's group, its
 //! refusals, the terminal commands it refuses, and its page coming back pending across a relaunch.
 
-use ngterm_proto::PickItem;
-use ngterm_proto::command::{AgentCmd, PickCmd, SessionCmd};
-use ngterm_proto::{Args, Command, Request, Response};
+use ngterm_proto::command::{AgentCmd, AskCmd, PickCmd, SessionCmd};
+use ngterm_proto::{Args, AskButton, Command, PickItem, Request, Response};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -351,33 +350,46 @@ fn a_page_sessions_own_close_asks_for_the_confirmation_once_per_request() {
     );
 }
 
-/// The page's own close waits while a picker is pending in its window and goes through once the picker ends.
+/// The page's own close waits while a picker or a GUI ask is pending in its window and goes through once that ends.
 #[test]
-fn a_page_sessions_own_close_waits_for_a_pending_pick() {
-    let (mut fixture, _) = fixture_with_host(0);
-    let (id, page) = page_row(&mut fixture);
-    let item = PickItem {
-        id: "a".to_owned(),
-        label: "Alpha".to_owned(),
-        ..PickItem::default()
-    };
-    let opened = fixture.send(Command::Pick(PickCmd::Open), None, args(|a| a.items = Some(vec![item])));
-    let pick = opened.result.as_ref().unwrap()["id"].as_str().unwrap().to_owned();
+fn a_page_sessions_own_close_waits_for_a_pending_pick_or_gui_ask() {
+    let pick = args(|a| {
+        a.items = Some(vec![PickItem {
+            id: "a".to_owned(),
+            label: "Alpha".to_owned(),
+            ..PickItem::default()
+        }]);
+    });
+    let ask = args(|a| {
+        a.style = Some("gui".to_owned());
+        a.title = Some("Continue?".to_owned());
+        a.buttons = Some(vec![AskButton {
+            id: "ok".to_owned(),
+            label: "OK".to_owned(),
+            hotkey: None,
+        }]);
+    });
+    for (open, cancel, held) in [
+        (Command::Pick(PickCmd::Open), Command::Pick(PickCmd::Cancel), pick),
+        (Command::Ask(AskCmd::Open), Command::Ask(AskCmd::Cancel), ask),
+    ] {
+        let (mut fixture, _) = fixture_with_host(0);
+        let (id, page) = page_row(&mut fixture);
+        let opened = fixture.send(open, None, held);
+        let modal = opened.result.as_ref().unwrap()["id"].as_str().unwrap().to_owned();
 
-    assert_eq!(fixture.core.close_html_overlay_from_page(page, true), None);
-    assert!(fixture.store().session(id).is_some(), "it waits for the picker");
+        assert_eq!(fixture.core.close_html_overlay_from_page(page, true), None, "{open:?}");
+        assert!(fixture.store().session(id).is_some(), "it waits: {open:?}");
 
-    assert!(
-        fixture
-            .send(Command::Pick(PickCmd::Cancel), Some(&pick), Args::default())
-            .ok
-    );
-    assert_eq!(
-        fixture.core.close_html_overlay_from_page(page, false),
-        Some(ActionEffect::Done)
-    );
-    let _ = fixture.core.commit();
-    assert!(fixture.store().pending_close_session(id).is_some());
+        assert!(fixture.send(cancel, Some(&modal), Args::default()).ok);
+        assert_eq!(
+            fixture.core.close_html_overlay_from_page(page, false),
+            Some(ActionEffect::Done),
+            "{open:?}"
+        );
+        let _ = fixture.core.commit();
+        assert!(fixture.store().pending_close_session(id).is_some(), "{open:?}");
+    }
 }
 
 /// A page over a terminal closes only itself, as before; the control close of a page session never asks.
