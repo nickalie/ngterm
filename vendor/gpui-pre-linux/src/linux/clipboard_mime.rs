@@ -3,9 +3,10 @@
 //! provider per representation; its Kitty reads fetch each requested type and list the advertised ones).
 //!
 //! - [`write_clipboard_representations`] owns the clipboard (or the primary selection) with exactly the given
-//!   representations: `text/plain` is offered as `text/plain;charset=utf-8` first, then the bare and X11 names
-//!   (Ghostty: some clients take the first match and garble UTF-8 offered as bare `text/plain`); any other type under
-//!   its own name. No representation clears the selection.
+//!   representations: `text/plain` is offered under each name that other programs ask for, with a UTF-8 name before the
+//!   bare `text/plain` (Ghostty: some clients take the first match and garble UTF-8 offered as bare `text/plain`); any
+//!   other type under its own name. No representation clears the selection. Wayland has the names of `TEXT_OFFERS`. X11
+//!   has those of `Inner::offers` in `x11/clipboard.rs`, where `STRING` and `TEXT` give Latin-1.
 //! - [`read_clipboard_mimes`] reads each requested type the owner offers, in request order, skipping the rest; a text
 //!   type is read from whichever text target the owner offers (Ghostty reads text through GDK's text conversions).
 //! - [`clipboard_mime_types`] lists the advertised MIME types without reading any data.
@@ -50,7 +51,7 @@ pub fn is_text_mime(mime: &str) -> bool {
     )
 }
 
-/// The names a `text/plain` representation is offered under, UTF-8 first.
+/// The names a `text/plain` representation is offered under on Wayland, UTF-8 first.
 pub(crate) const TEXT_OFFERS: [&str; 4] = [
     "text/plain;charset=utf-8",
     "text/plain",

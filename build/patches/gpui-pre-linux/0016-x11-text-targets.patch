@@ -6,10 +6,14 @@ Latin-1, with `?` for each other character. GTK 4 and Qt 6 offer the same names,
 converted one more time for STRING.
 
 The owner also answers MULTIPLE. The clipboard managers of MATE and Cinnamon save a copy only with that request, thus a
-copy was lost when its program stopped.
+copy was lost when its program stopped. A list of more than 256 pairs gets a refusal, because one thread answers all
+requests.
 
 A read of a text type takes the best text target that the owner offers, also if the owner offers the requested name: GTK 4
 gives a bare `text/plain` as ASCII with escapes.
+
+A read of the own selection takes the first format in the order of the reader, as for the selection of another program.
+Before, a copy with text before an image gave the text alone.
 
 The tests that own a selection hold one lock, because they share one X server.
 
@@ -76,7 +80,30 @@ diff -ruN a/src/linux/clipboard_html.rs b/src/linux/clipboard_html.rs
 diff -ruN a/src/linux/clipboard_mime.rs b/src/linux/clipboard_mime.rs
 --- a/src/linux/clipboard_mime.rs
 +++ b/src/linux/clipboard_mime.rs
-@@ -95,15 +95,13 @@
+@@ -3,9 +3,10 @@
+ //! provider per representation; its Kitty reads fetch each requested type and list the advertised ones).
+ //!
+ //! - [`write_clipboard_representations`] owns the clipboard (or the primary selection) with exactly the given
+-//!   representations: `text/plain` is offered as `text/plain;charset=utf-8` first, then the bare and X11 names
+-//!   (Ghostty: some clients take the first match and garble UTF-8 offered as bare `text/plain`); any other type under
+-//!   its own name. No representation clears the selection.
++//!   representations: `text/plain` is offered under each name that other programs ask for, with a UTF-8 name before the
++//!   bare `text/plain` (Ghostty: some clients take the first match and garble UTF-8 offered as bare `text/plain`); any
++//!   other type under its own name. No representation clears the selection. Wayland has the names of `TEXT_OFFERS`. X11
++//!   has those of `Inner::offers` in `x11/clipboard.rs`, where `STRING` and `TEXT` give Latin-1.
+ //! - [`read_clipboard_mimes`] reads each requested type the owner offers, in request order, skipping the rest; a text
+ //!   type is read from whichever text target the owner offers (Ghostty reads text through GDK's text conversions).
+ //! - [`clipboard_mime_types`] lists the advertised MIME types without reading any data.
+@@ -50,7 +51,7 @@
+     )
+ }
+ 
+-/// The names a `text/plain` representation is offered under, UTF-8 first.
++/// The names a `text/plain` representation is offered under on Wayland, UTF-8 first.
+ pub(crate) const TEXT_OFFERS: [&str; 4] = [
+     "text/plain;charset=utf-8",
+     "text/plain",
+@@ -95,15 +96,13 @@
          .map(|representation| representation.data.as_slice())
  }
  
@@ -96,7 +123,7 @@ diff -ruN a/src/linux/clipboard_mime.rs b/src/linux/clipboard_mime.rs
      }
      [
          "text/plain;charset=utf-8",
-@@ -257,6 +255,13 @@
+@@ -257,6 +256,13 @@
          assert_eq!(source_type(&offered, "text/html"), None);
          let bare: Vec<String> = vec!["text/plain".into()];
          assert_eq!(source_type(&bare, "text/plain;charset=utf-8"), Some("text/plain"));
@@ -353,7 +380,18 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
          // URI_LIST: b"text/uri-list",
  
          PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
-@@ -203,6 +205,12 @@
+@@ -104,6 +106,10 @@
+ const LONG_TIMEOUT_DUR: Duration = Duration::from_millis(4000);
+ const SHORT_TIMEOUT_DUR: Duration = Duration::from_millis(10);
+ 
++/// The most pairs that one `MULTIPLE` request can have (ngterm): one thread answers all requests, thus a list without
++/// an end stops each other paste. A clipboard manager sends one pair for each target of the copy.
++const MAX_MULTIPLE_PAIRS: u32 = 256;
++
+ #[derive(Debug, PartialEq, Eq)]
+ enum ManagerHandoverState {
+     Idle,
+@@ -203,6 +209,12 @@
      format: Atom,
  }
  
@@ -366,7 +404,7 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
  enum ReadSelNotifyResult {
      GotData(ClipboardData),
      IncrStarted,
-@@ -309,16 +317,18 @@
+@@ -309,16 +321,18 @@
          // if we are the current owner, we can get the current clipboard ourselves
          if self.is_owner(selection)? {
              let data = self.selection_of(selection).data.read();
@@ -376,10 +414,10 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
 -                        if *format == data.format {
 -                            return Ok(data.clone());
 -                        }
-+            return self
-+                .offers(data.as_deref().unwrap_or_default())
++            let offers = self.offers(data.as_deref().unwrap_or_default());
++            return formats
 +                .iter()
-+                .find(|offer| formats.contains(&offer.target))
++                .find_map(|format| offers.iter().find(|offer| offer.target == *format))
 +                .map(|offer| {
 +                    let (format, bytes) = self.converted(offer);
 +                    ClipboardData {
@@ -394,7 +432,7 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
          }
          let reader = XContext::new(&self.display)?;
  
-@@ -402,12 +412,11 @@
+@@ -402,12 +416,11 @@
      /// owns the selection, else the owner's `TARGETS`; none without an owner.
      fn targets(&self, selection: ClipboardKind) -> Result<Vec<(Atom, String)>> {
          let atoms: Vec<Atom> = if self.is_owner(selection)? {
@@ -412,7 +450,7 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
          } else {
              let reader = XContext::new(&self.display)?;
              match self.read_single(&reader, selection, self.atoms.TARGETS) {
-@@ -426,6 +435,48 @@
+@@ -426,6 +439,48 @@
          Ok(targets)
      }
  
@@ -461,7 +499,7 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
      fn parse_formats(bytes: &[u8]) -> Vec<Atom> {
          bytes
              .chunks_exact(4)
-@@ -739,70 +790,78 @@
+@@ -739,70 +794,84 @@
              }
          };
  
@@ -558,19 +596,25 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
 +        Ok(true)
 +    }
 +
-+    /// Answers each pair of a target and a property that the requestor lists (ngterm), and sets the property of a
-+    /// refused pair to none (ICCCM 2.6.2). The clipboard managers of MATE and Cinnamon save a copy only this way.
++    /// Answers each pair of a target and a property that the requestor lists (ngterm). The clipboard managers of MATE and
++    /// Cinnamon save a copy only this way. A refused pair gets the property none, as in Qt and GTK: ICCCM 2.6.2 puts none
++    /// in the place of the target.
 +    fn answer_multiple(&self, event: &SelectionRequestEvent, selection: ClipboardKind) -> Result<bool> {
 +        let conn = &self.server.conn;
-+        let mut pairs: Vec<Atom> = conn
-+            .get_property(false, event.requestor, event.property, self.atoms.ATOM_PAIR, 0, u32::MAX / 4)
++        let list = conn
++            .get_property(
++                false,
++                event.requestor,
++                event.property,
++                self.atoms.ATOM_PAIR,
++                0,
++                2 * MAX_MULTIPLE_PAIRS,
++            )
 +            .map_err(into_unknown)?
 +            .reply()
-+            .map_err(into_unknown)?
-+            .value32()
-+            .map(Iterator::collect)
-+            .unwrap_or_default();
-+        if pairs.len() < 2 {
++            .map_err(into_unknown)?;
++        let mut pairs: Vec<Atom> = list.value32().map(Iterator::collect).unwrap_or_default();
++        if pairs.len() < 2 || list.bytes_after > 0 {
 +            return Ok(false);
 +        }
 +        for [target, property] in pairs.as_chunks_mut::<2>().0 {
@@ -599,7 +643,7 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
      }
  
      fn notify_selection(&self, event: SelectionRequestEvent, success: bool) -> Result<()> {
-@@ -1063,32 +1122,6 @@
+@@ -1063,32 +1132,6 @@
          self.inner.write(data, selection, wait)
      }
  
@@ -632,7 +676,7 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
      fn image_format_atom(&self, format: ImageFormat) -> Atom {
          match format {
              ImageFormat::Png => self.inner.atoms.PNG__MIME,
-@@ -1191,32 +1224,23 @@
+@@ -1191,32 +1234,23 @@
          self.inner.is_owner(selection).unwrap_or(false)
      }
  
@@ -673,7 +717,7 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
                  bytes: representation.data,
              });
          }
-@@ -1257,13 +1281,14 @@
+@@ -1257,13 +1291,14 @@
                  continue;
              };
              let bytes = match &reader {
@@ -695,7 +739,7 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
                  Some(reader) => match self.inner.read_single(reader, selection, atom) {
                      Ok(data) => Some(data.bytes),
                      Err(Error::ContentNotAvailable) => None,
-@@ -1490,6 +1515,10 @@
+@@ -1490,10 +1525,15 @@
      }
  }
  
@@ -706,7 +750,12 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -1502,6 +1531,164 @@
+     use crate::linux::ClipboardRepresentation;
++    use x11rb::protocol::xproto::GetPropertyReply;
+ 
+     fn rep(mime: &str, data: &[u8]) -> ClipboardRepresentation {
+         ClipboardRepresentation {
+@@ -1502,6 +1542,190 @@
          }
      }
  
@@ -826,14 +875,44 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
 +            .set_text(Cow::Borrowed(TEXT), ClipboardKind::Clipboard, WaitConfig::None)
 +            .unwrap();
 +        let (inner, manager) = (&reader.inner, XContext::new(&display).unwrap());
-+        let list = inner.intern("NGTERM_TEST_LIST").unwrap();
 +        let wanted: Vec<Atom> = ["UTF8_STRING", "image/png", "MULTIPLE", "STRING"]
 +            .map(|name| inner.intern(name).unwrap())
 +            .to_vec();
 +        // the manager receives each target on the property of the same name
 +        let pairs: Vec<Atom> = wanted.iter().flat_map(|&target| [target, target]).collect();
++        assert_eq!(
++            ask_for_all(inner, &manager, &pairs).unwrap(),
++            [wanted[0], wanted[0], wanted[1], NONE, wanted[2], NONE, wanted[3], wanted[3]]
++        );
++        assert_eq!(property(&manager, wanted[0]).value, TEXT.as_bytes());
++        assert_eq!(property(&manager, wanted[3]).value, b"h\xe9llo ?");
++    }
++
++    #[test]
++    #[ignore = "needs an X server: run under xvfb-run"]
++    fn a_list_of_targets_above_the_maximum_gets_a_refusal_and_no_data() {
++        let _alone = SELECTIONS.lock();
++        let display = std::env::var("DISPLAY").expect("an X display");
++        let (owner, reader) = (foreign_owner(&display), client(&display));
++        let selection = ClipboardKind::Clipboard;
++        owner.set_text(Cow::Borrowed(TEXT), selection, WaitConfig::None).unwrap();
++        let (inner, manager) = (&reader.inner, XContext::new(&display).unwrap());
++        let target = inner.atoms.UTF8_STRING;
++        let pairs = |count: u32| [target, target].repeat(count as usize);
++
++        assert_eq!(ask_for_all(inner, &manager, &pairs(MAX_MULTIPLE_PAIRS + 1)), None);
++        assert_eq!(property(&manager, target).type_, NONE, "an answer before the refusal");
++
++        let longest = pairs(MAX_MULTIPLE_PAIRS);
++        assert_eq!(ask_for_all(inner, &manager, &longest), Some(longest));
++        assert_eq!(property(&manager, target).value, TEXT.as_bytes());
++    }
++
++    /// Asks the owner of CLIPBOARD for `pairs` with one MULTIPLE request: the list after the answer, or None for a refusal.
++    fn ask_for_all(inner: &Inner, manager: &XContext, pairs: &[Atom]) -> Option<Vec<Atom>> {
 +        let conn = &manager.conn;
-+        conn.change_property32(PropMode::REPLACE, manager.win_id, list, inner.atoms.ATOM_PAIR, &pairs)
++        let list = inner.intern("NGTERM_TEST_LIST").unwrap();
++        conn.change_property32(PropMode::REPLACE, manager.win_id, list, inner.atoms.ATOM_PAIR, pairs)
 +            .unwrap();
 +        conn.convert_selection(
 +            manager.win_id,
@@ -852,26 +931,22 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
 +            }
 +            std::thread::sleep(Duration::from_millis(1));
 +        };
-+        assert_eq!(notify.property, list);
-+        let property = |name: Atom| {
-+            conn.get_property(false, manager.win_id, name, AtomEnum::ANY, 0, u32::MAX / 4)
-+                .unwrap()
-+                .reply()
-+                .unwrap()
-+        };
-+        let answered: Vec<Atom> = property(list).value32().unwrap().collect();
-+        assert_eq!(
-+            answered,
-+            [wanted[0], wanted[0], wanted[1], NONE, wanted[2], NONE, wanted[3], wanted[3]]
-+        );
-+        assert_eq!(property(wanted[0]).value, TEXT.as_bytes());
-+        assert_eq!(property(wanted[3]).value, b"h\xe9llo ?");
++        (notify.property == list).then(|| property(manager, list).value32().unwrap().collect())
++    }
++
++    fn property(client: &XContext, name: Atom) -> GetPropertyReply {
++        client
++            .conn
++            .get_property(false, client.win_id, name, AtomEnum::ANY, 0, u32::MAX / 4)
++            .unwrap()
++            .reply()
++            .unwrap()
 +    }
 +
      /// Another X11 client owning the selection, served by its own thread.
      fn foreign_owner(display: &str) -> Clipboard {
          let inner = Arc::new(Inner::new(display).expect("an X connection"));
-@@ -1513,12 +1700,10 @@
+@@ -1513,12 +1737,10 @@
      #[test]
      #[ignore = "needs an X server: run under xvfb-run"]
      fn oversized_writes_are_refused_and_a_failed_transfer_does_not_stop_x11() {
@@ -886,7 +961,7 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
          let selection = ClipboardKind::Primary;
          let mime = "application/x-ngterm-large";
          let wanted = [mime.to_owned()];
-@@ -1566,12 +1751,10 @@
+@@ -1566,12 +1788,10 @@
      #[test]
      #[ignore = "needs an X server: run under xvfb-run"]
      fn an_image_is_read_with_the_text_beside_it() {
@@ -901,7 +976,20 @@ diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
          let selection = ClipboardKind::Secondary;
          let picture = |item: &ClipboardItem| match item.entries().last() {
              Some(ClipboardEntry::Image(image)) => Some((image.format, image.bytes.clone())),
-@@ -1602,11 +1785,10 @@
+@@ -1583,8 +1803,10 @@
+             owner
+                 .set_representations(offers.clone(), selection, WaitConfig::None)
+                 .unwrap();
+-            let item = reader.get_any(selection).unwrap();
+-            assert_eq!((item.text().as_deref(), picture(&item)), (Some("cells"), png.clone()));
++            for program in [&owner, &reader] {
++                let item = program.get_any(selection).unwrap();
++                assert_eq!((item.text().as_deref(), picture(&item)), (Some("cells"), png.clone()));
++            }
+             offers.reverse();
+         }
+         owner
+@@ -1602,11 +1824,10 @@
      #[test]
      #[ignore = "needs an X server: run under xvfb-run"]
      fn representations_round_trip_between_x11_clients() {
