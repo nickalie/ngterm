@@ -3,7 +3,8 @@
 //! laid out for another client's grid, so the pane shows an opaque cover saying so, and a key press on it takes the
 //! pane over in a fresh terminal; a paste chord does not, the covered terminal refuses the paste with the covered
 //! text. A click on the cover focuses the pane and asks for the same, or retries a pane still waiting to reconnect. A
-//! dashboard cell owns its clicks and keys, so its cover takes no click and offers no takeover.
+//! dashboard cell owns its clicks and keys, and a floating program has the keyboard, so a cover in the one or behind the
+//! other does nothing on a click and offers no takeover.
 //!
 //! The core decides what a cover says ([`Core::pane_lead_cover`]). A remote pane whose attach ended shows one panel
 //! along its bottom, uncovered (upstream's `RemotePaneNotice`): waiting to be attached again, with what ssh said on its
@@ -15,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, ExternalPaths, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Bounds, BoxShadow, ExternalPaths, FocusHandle, FontWeight, InteractiveElement, IntoElement,
     MouseButton, ParentElement as _, PathBuilder, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, canvas, div, point, px,
 };
@@ -44,7 +45,7 @@ pub type Click = Rc<dyn Fn(&mut Window, &mut App)>;
 /// What files dropped on the cover do: the covered terminal's drop, which refuses with the covered text.
 pub type Dropped = Rc<dyn Fn(&ExternalPaths, &mut App)>;
 
-/// What clicks on a pane's cover and panel do; a dashboard cell has none.
+/// What clicks on a pane's cover and panel do; a dashboard cell and a pane behind a floating program have none.
 #[derive(Clone)]
 pub struct Clicks {
     /// A click on the cover: what a key press on it does (`Core::take_pane_lead`).
@@ -84,10 +85,10 @@ fn role(slot: Slot) -> &'static str {
 }
 
 /// The cover drawn over the pane at `slot` for `cover` (`None` when nothing shows), in the terminal's `background` and
-/// `foreground`: files dropped on the cover go to `dropped`, as upstream's surface under the cover takes the drop; with
-/// `clicks`, the cover takes the pointer, and a click focuses `terminal` and runs `take`; of the panel, only a
-/// reconnecting card takes a click, which runs `retry`. `clicks` is `None` in a dashboard cell, which owns its keys and
-/// clicks, and behind a floating program: the cover lets them through and names neither.
+/// `foreground`. The cover and a reconnecting card keep the pointer from the terminal below. Files dropped on the cover
+/// go to `dropped`, as upstream's surface under the cover takes the drop. With `clicks`, a click on the cover focuses
+/// `terminal` and runs `take`, and a click on the card runs `retry`. Without them, a click does nothing and the texts
+/// name neither a key nor a click.
 #[must_use]
 pub fn element(
     cover: &PaneCover,
@@ -111,6 +112,7 @@ pub fn element(
         let hint = hint(lead, clicks.is_some());
         let label = hint.map_or_else(|| lead.title.to_owned(), |hint| format!("{}, {hint}", lead.title));
         root = root
+            .occlude()
             .bg(color(background, 1.0))
             .aria_label(SharedString::from(label))
             .on_drop::<ExternalPaths>(move |paths, _, cx| dropped(paths, cx))
@@ -124,7 +126,6 @@ pub fn element(
             });
             let pressed = Rc::clone(&take);
             root = root
-                .occlude()
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                     take(window, cx);
                     cx.stop_propagation();
@@ -252,16 +253,16 @@ fn notice_panel(
         .text_color(color(foreground, 1.0))
         .child(notice_icon(ended, foreground))
         .child(text)
+        .when(!ended, InteractiveElement::occlude)
         .when_some(retry.filter(|_| !ended), |card, retry| {
             let press = Rc::clone(&retry);
-            card.occlude()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    retry(window, cx);
-                    cx.stop_propagation();
-                })
-                .on_a11y_action(gpui_kit::accesskit::Action::Click, move |_, window, cx| {
-                    press(window, cx);
-                })
+            card.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                retry(window, cx);
+                cx.stop_propagation();
+            })
+            .on_a11y_action(gpui_kit::accesskit::Action::Click, move |_, window, cx| {
+                press(window, cx);
+            })
         });
     div()
         .absolute()
@@ -421,9 +422,9 @@ mod tests {
         focus: FocusHandle,
         retried: Rc<Cell<u32>>,
         taken: Rc<Cell<u32>>,
-        /// Clicks that passed the cover to what lies under it.
+        /// Clicks, moves and wheel turns that passed the cover to what lies under it.
         under: Rc<Cell<u32>>,
-        /// A dashboard cell's cover, which takes no click.
+        /// A cover without clicks: in a dashboard cell, or behind a floating program.
         cell: bool,
     }
 
@@ -438,11 +439,13 @@ mod tests {
                 take: counter(&self.taken),
                 retry: counter(&self.retried),
             });
-            let under = Rc::clone(&self.under);
+            let [click, motion, wheel] = [(); 3].map(|()| counter(&self.under));
             div()
                 .size_full()
                 .relative()
-                .on_mouse_down(MouseButton::Left, move |_, _, _| under.set(under.get() + 1))
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| click(window, cx))
+                .on_mouse_move(move |_, window, cx| motion(window, cx))
+                .on_scroll(move |_, window, cx| wheel(window, cx))
                 .children(element(
                     &self.cover,
                     Slot::Scratch,
@@ -520,10 +523,10 @@ mod tests {
         }
     }
 
-    /// Upstream's #1095 and #1100: a dashboard cell owns its clicks and keys, so its cover lets a click through and
-    /// names no takeover, and its reconnecting card names no click either.
+    /// Upstream's #1095 and #1100: a dashboard cell owns its clicks and keys, so its cover names no takeover, and its
+    /// reconnecting card names no click either. Both still keep the pointer from the terminal below.
     #[gpui_kit::test]
-    fn a_dashboard_cells_cover_lets_clicks_through_and_offers_nothing(cx: &mut gpui_kit::TestAppContext) {
+    fn a_cover_without_clicks_holds_the_pointer_and_offers_nothing(cx: &mut gpui_kit::TestAppContext) {
         let cover = PaneCover {
             notice: Some(reconnecting(None)),
             ..covered(true)
@@ -543,10 +546,33 @@ mod tests {
         );
         let card = node(&tree, "remote-pane-notice-scratch");
         assert_eq!(card.label(), Some("Connection to mini lost, Reconnecting…"));
-        click(cx, 100., 40.);
-        view.read_with(cx, |view, _| {
-            assert_eq!((view.taken.get(), view.retried.get(), view.under.get()), (0, 0, 1));
+        let on_card = center(
+            cx,
+            bounds(&tree, "remote-pane-notice-scratch").expect("the card is drawn"),
+        );
+        let passed = |cx: &mut gpui_kit::VisualTestContext, at| {
+            view.read_with(cx, |view, _| view.under.set(0));
+            cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::default());
+            cx.simulate_event(gpui_kit::ScrollEvent {
+                position: at,
+                delta: gpui_kit::ScrollDelta::Lines(point(0., 3.)),
+                ..gpui_kit::ScrollEvent::default()
+            });
+            cx.simulate_click(at, gpui_kit::Modifiers::default());
+            view.read_with(cx, |view, _| {
+                assert_eq!((view.taken.get(), view.retried.get()), (0, 0));
+                view.under.get()
+            })
+        };
+        let beside_card = point(px(100.), px(40.));
+        assert_eq!(passed(cx, beside_card), 0, "the cover holds the pointer");
+        view.update(cx, |view, cx| {
+            view.cover.cover = None;
+            cx.notify();
         });
+        cx.run_until_parked();
+        assert_eq!(passed(cx, on_card), 0, "the card holds the pointer");
+        assert_eq!(passed(cx, beside_card), 3, "the uncovered terminal has it");
         assert!(!cx.update(|window, cx| view.read(cx).focus.is_focused(window)));
     }
 
@@ -566,12 +592,17 @@ mod tests {
             .map_or_else(|| panic!("no node {id}"), |(_, node)| node)
     }
 
-    /// Clicks the middle of `rect`, read from the accessibility tree in device pixels.
+    /// The middle of `rect`, read from the accessibility tree in device pixels.
     #[expect(clippy::cast_possible_truncation, reason = "pixel coordinates")]
-    fn click_center(cx: &mut gpui_kit::VisualTestContext, rect: gpui_kit::accesskit::Rect) {
+    fn center(cx: &mut gpui_kit::VisualTestContext, rect: gpui_kit::accesskit::Rect) -> gpui_kit::Point<Pixels> {
         let scale = f64::from(cx.update(|window, _| window.scale_factor()));
         let (x, y) = (f64::midpoint(rect.x0, rect.x1), f64::midpoint(rect.y0, rect.y1));
-        click(cx, (x / scale) as f32, (y / scale) as f32);
+        point(px((x / scale) as f32), px((y / scale) as f32))
+    }
+
+    fn click_center(cx: &mut gpui_kit::VisualTestContext, rect: gpui_kit::accesskit::Rect) {
+        let at = center(cx, rect);
+        cx.simulate_mouse_down(at, MouseButton::Left, gpui_kit::Modifiers::default());
     }
 
     fn click(cx: &mut gpui_kit::VisualTestContext, x: f32, y: f32) {
