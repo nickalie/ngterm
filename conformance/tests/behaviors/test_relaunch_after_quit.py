@@ -4,12 +4,30 @@ a page companion starts, so a child of the app can be between its fork and its e
 end-to-end smoke check of that path: the window of the race is short, so the reliable regression is
 `immediate_exit_gives_the_name_up_while_a_forked_child_holds_the_connection` in `crates/ngterm-gpui/src/main_tests.rs`.
 The SIGTERM quit is `test_relaunch.py`'s page companion case; the app menu's Quit is `test_quit_confirmation_ui.py`'s
-relaunch case."""
+relaunch case. The app also ends on SIGTERM while a program in a pane reports in a loop."""
+
+import shlex
+import sys
 
 import pytest
 from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, session_ids
-from agterm_conformance.wait import DEFAULT_TIMEOUT
+from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
+
+# Sends titles, directories and progress states for as long as it runs; `argv[1]` is written once the first ones are out.
+REPORTS_IN_A_LOOP = """import os, sys
+block = b"".join(
+    b"\\033]2;title %d\\007\\033]7;file://localhost/d%d\\007\\033]9;4;%d;5\\007" % (n, n, n % 2 + 1) for n in range(2000)
+)
+started = False
+while True:
+    left = memoryview(block)
+    while left:
+        left = left[os.write(1, left) :]
+    if not started:
+        started = True
+        open(sys.argv[1], "w").close()
+"""
 
 
 def _open_windows(ctl):
@@ -35,3 +53,21 @@ def test_a_launch_right_after_the_last_window_closes_is_the_running_app(launch):
     assert ctl.instance.process.poll() is None, "the new launch exited after it served"
     assert _open_windows(ctl), "the new launch has no open window"
     ctl.wait_mounted(session_ids(ctl.tree())[0], "left")
+
+
+@pytest.mark.since("0.45.0")
+@pytest.mark.requires("posix-command-line", reason="SIGTERM ends the app, and a POSIX shell line starts the program")
+def test_the_app_ends_on_sigterm_while_a_program_reports_in_a_loop(launch):
+    """The quit waits for no backlog of titles, directories and progress states, and the next launch is the running
+    app."""
+    ctl = launch()
+    program = ctl.instance.root / "reports.py"
+    program.write_text(REPORTS_IN_A_LOOP)
+    started = ctl.instance.root / "reports-started"
+    command = shlex.join([sys.executable, "-I", str(program), str(started)])
+    assert_ok(ctl.request("session.new", command=command))
+    wait_until(started.exists)
+
+    ctl = launch.relaunch(ctl)
+
+    assert _open_windows(ctl), "the new launch has no open window"
