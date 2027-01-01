@@ -13,8 +13,8 @@ use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetWindowThreadProcessId,
-    HWND_MESSAGE, KillTimer, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostMessageW, RegisterClassW, SetTimer,
-    TranslateMessage, WM_APP, WM_KILLFOCUS, WNDCLASSW, WNDPROC, WS_POPUP,
+    HWND_MESSAGE, IsWindow, KillTimer, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostMessageW, RegisterClassW,
+    SetTimer, TranslateMessage, WM_APP, WM_KILLFOCUS, WNDCLASSW, WNDPROC, WS_POPUP,
 };
 
 use super::*;
@@ -1939,6 +1939,17 @@ fn close_single_page(parent: isize, environment: &ICoreWebView2Environment, dir:
     }
     .unwrap();
     take_report(&reports, |r| matches!(r, Report::CloseRequested));
+    // SAFETY: asks only whether the handle still names a window.
+    assert_eq!(unsafe { IsWindow(native.container) }, 0, "the page took its own window");
+    let parent = window(parent);
+    // SAFETY: the live parent of this thread, which becomes the active window.
+    unsafe { SetFocus(parent) };
+    // SAFETY: takes the focus from this thread's window, as the end of the page's window does.
+    unsafe { SetFocus(std::ptr::null_mut()) };
+    native.focus_parent();
+    // SAFETY: reads only this thread's focus window.
+    let focused = unsafe { GetFocus() };
+    assert_eq!(focused, parent, "the keyboard of a page that closed itself");
 }
 
 /// A page whose script closes it as it loads finishes that load, then asks for its close, as `WebKit` does:
