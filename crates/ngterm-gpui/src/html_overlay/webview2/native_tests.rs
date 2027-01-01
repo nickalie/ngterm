@@ -291,6 +291,7 @@ fn last_page_child() {
     assert!(anchors("coverage"), "the anchor holds the first private page's profile");
     assert!(!anchors("coverage-next"));
     assert_focus_left_alone(focused, pid, "the hidden anchor");
+    the_keyboard_goes_back_only_from_the_page(&native, focused);
     let environment = native.environment();
     // SAFETY: opening only this test's browser, for the waits below.
     let browser = unsafe { windows_sys::Win32::System::Threading::OpenProcess(0x0010_0001, 0, pid) };
@@ -444,6 +445,39 @@ unsafe extern "system" fn record_focus_loss(window: HWND, message: u32, wparam: 
     }
     // SAFETY: the arguments Windows passed this window procedure.
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+/// A page whose reports are late or missing leaves the keyboard in another window, and follows its own window.
+fn the_keyboard_goes_back_only_from_the_page(native: &Native, parent: HWND) {
+    let other = test_window(
+        "ngterm-other-window",
+        Some(DefWindowProcW),
+        WS_POPUP,
+        std::ptr::null_mut(),
+    );
+    let after = |focused: HWND| {
+        // SAFETY: a live window of this thread, or none.
+        unsafe { SetFocus(focused) };
+        native.focus_parent();
+        // SAFETY: reads only this thread's focus window.
+        unsafe { GetFocus() }
+    };
+    assert_eq!(after(other), other, "another window keeps it");
+    assert_eq!(after(native.container), parent, "the page's window gets it back");
+    assert_eq!(
+        after(std::ptr::null_mut()),
+        parent,
+        "the active window gets what nothing has"
+    );
+    native.reparent(other.expose_provenance().cast_signed());
+    assert_eq!(
+        after(native.container),
+        other,
+        "the window that the page moved to gets it"
+    );
+    native.reparent(parent.expose_provenance().cast_signed());
+    // SAFETY: destroys only the window made above, which has no child any more.
+    assert_ne!(unsafe { DestroyWindow(other) }, 0);
 }
 
 /// A window of its own class `class`, never shown, whose messages run `procedure`.

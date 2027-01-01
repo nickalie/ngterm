@@ -641,6 +641,11 @@ static void ngtermPageKeyDown(id self, SEL selector, NSEvent *event) {
     }
   }
 }
+static BOOL holdsKeyboard(NSView *page) {
+  NSResponder *responder = page.window.firstResponder;
+  return [responder isKindOfClass:NSView.class] &&
+         [(NSView *)responder isDescendantOf:page];
+}
 void *ngterm_web_attach(void *pointer, void *context,
                         bool (*decide)(void *, const char *, bool, bool, bool,
                                        uint64_t),
@@ -690,11 +695,7 @@ void *ngterm_web_attach(void *pointer, void *context,
                                block:^(NSTimer *timer) {
                                  NGWebDelegate *owner = weakDelegate;
                                  WKWebView *page = owner.view;
-                                 NSResponder *responder =
-                                     page.window.firstResponder;
-                                 BOOL focused =
-                                     [responder isKindOfClass:NSView.class] &&
-                                     [(NSView *)responder isDescendantOf:page];
+                                 BOOL focused = holdsKeyboard(page);
                                  if (owner && owner.focused != focused) {
                                    owner.focused = focused;
                                    [owner emit:@{
@@ -811,7 +812,10 @@ void ngterm_web_reparent(void *pointer, void *parent) {
 }
 void ngterm_web_focus_parent(void *pointer) {
   NSView *view = (__bridge NSView *)pointer;
-  [view.window makeFirstResponder:view.superview];
+  NSWindow *window = view.window;
+  // the window itself is the first responder when no view is
+  if (holdsKeyboard(view) || window.firstResponder == window)
+    [window makeFirstResponder:view.superview];
 }
 void ngterm_web_eval(void *pointer, const char *script) {
   [(__bridge WKWebView *)pointer evaluateJavaScript:@(script)

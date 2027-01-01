@@ -50,6 +50,9 @@ use webview2_com::{
 };
 use windows::Win32::Foundation::E_POINTER;
 use windows::core::{BOOL, HRESULT, HSTRING, Interface as _, PCWSTR, PWSTR, Result as ComResult};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetParent, IsChild};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{
     PermissionResponse, Rect, RequestAsyncResponder, WebView, WebViewBuilder, WebViewBuilderExtWindows,
@@ -260,6 +263,8 @@ struct ThemeSlot {
 /// A page's web view.
 pub struct Native {
     view: WebView,
+    /// The child window that wry put the web view in.
+    container: HWND,
     theme: Rc<RefCell<ThemeSlot>>,
     /// The renderer's execution context, from its binding's last report: where a call into its world runs.
     renderer: Rc<Cell<Option<i64>>>,
@@ -275,8 +280,10 @@ impl Native {
     /// messages until it exists (module docs).
     pub fn create(spec: &Spec) -> Result<Self, String> {
         let view = build(spec)?;
+        let container = container(&view).map_err(|err| err.to_string())?;
         let native = Self {
             view,
+            container,
             theme: Rc::default(),
             renderer: Rc::default(),
             input: (!spec.javascript).then(Rc::default),
@@ -593,9 +600,24 @@ impl NativeView for Native {
         let _ = self.view.focus();
     }
 
-    /// Hands the keyboard back to the window.
+    /// Hands the keyboard back to the window the web view is in now, which wry does not follow.
     fn focus_parent(&self) {
-        let _ = self.view.focus_parent();
+        // SAFETY: reads the parent of this web view's own window.
+        let parent = unsafe { GetParent(self.container) };
+        // SAFETY: reads this thread's focus window, which a browser's child window can be: a child of another process
+        // shares the input queue of its parent.
+        let focused = unsafe { GetFocus() };
+        let hands_back = if focused.is_null() {
+            // SAFETY: reads this thread's active window.
+            !parent.is_null() && unsafe { GetActiveWindow() } == parent
+        } else {
+            // SAFETY: compares two window handles.
+            focused == self.container || unsafe { IsChild(self.container, focused) } != 0
+        };
+        if hands_back {
+            // SAFETY: the live window the page is mounted in, of this thread.
+            unsafe { SetFocus(parent) };
+        }
     }
 
     /// Moves the web view into window `parent` (its session went to another window).
@@ -857,6 +879,13 @@ fn prepared(store: &Store) -> Result<Option<ICoreWebView2Environment>, String> {
     }
     PREPARED.with_borrow_mut(|folders| folders.insert(folder));
     Ok(environment)
+}
+
+fn container(view: &WebView) -> ComResult<HWND> {
+    let mut container = windows::Win32::Foundation::HWND::default();
+    // SAFETY: a COM call on the web view's own thread, which writes the handle.
+    unsafe { view.controller().ParentWindow(&raw mut container) }?;
+    Ok(container.0)
 }
 
 /// The web view of `spec` (wry's part of it).

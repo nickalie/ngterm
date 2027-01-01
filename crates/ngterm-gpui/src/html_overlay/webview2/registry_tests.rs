@@ -782,75 +782,23 @@ fn the_pump_moves_the_native_window_and_buries_released_web_views(cx: &mut TestA
     sync_later(page.id());
     settle_until(cx, || !probe.take().is_empty());
 
-    bury(page.id(), page.native().unwrap(), Some(folder.clone()));
+    bury(page.native().unwrap(), Some(folder.clone()));
     assert!(!probe.dropped(), "the page still holds it");
     cx.update(|cx| page.close(cx));
     assert!(!page.active() && page.native().is_none());
     settle_until(cx, || probe.dropped() && folder_is_gone(&folder));
 }
 
+/// No report of the web view says that it has the keyboard: the page can close before one comes.
 #[gpui_kit::test]
-fn a_closed_page_that_holds_the_keyboard_hands_it_back_before_its_web_view_goes(cx: &mut TestAppContext) {
+fn a_closed_page_hands_the_keyboard_back_before_its_web_view_goes(cx: &mut TestAppContext) {
     pumped(cx);
     let source = url_overlay();
     let model = Model::new(&source);
-    let handed_back = |probe: &Probe| {
-        let calls = probe.take();
-        calls.iter().filter(|call| matches!(call, Call::FocusParent)).count()
-    };
-    for (holds, expected) in [(true, 1), (false, 0)] {
-        let (page, probe) = realized(&source, &model);
-        cx.update(|cx| {
-            page.report(Report::Focus(holds), cx);
-            page.close(cx);
-        });
-        settle_until(cx, || probe.dropped());
-        assert_eq!(handed_back(&probe), expected, "holds the keyboard: {holds}");
-    }
-
-    let (hidden, probe) = realized(&source, &model);
-    cx.update(|cx| hidden.report(Report::Focus(true), cx));
-    settle_until(cx, || handed_back(&probe) == 1);
-    cx.update(|cx| hidden.close(cx));
+    let (page, probe) = realized(&source, &model);
+    cx.update(|cx| page.close(cx));
     settle_until(cx, || probe.dropped());
-    assert_eq!(handed_back(&probe), 0, "a hidden page handed it back before");
-}
-
-/// A web view reports its focus later than the pump gives it: a page that closes before the report hands the keyboard
-/// back, unless another page of the window has it by then.
-#[gpui_kit::test]
-fn a_page_closed_before_its_focus_report_hands_back_only_its_own_keyboard(cx: &mut TestAppContext) {
-    pumped(cx);
-    let source = url_overlay();
-    let model = Model::new(&source);
-    let bounds = native::Bounds {
-        x: 0.,
-        y: 0.,
-        width: 10.,
-        height: 10.,
-    };
-    for (another_has_it, expected) in [(false, 1), (true, 0)] {
-        let focused = |cx: &mut TestAppContext| {
-            let source = url_overlay();
-            let (page, probe) = realized(&source, &model);
-            cx.update(|cx| page.apply(&source, true, cx));
-            page.place(bounds);
-            page.set_focused(true);
-            settle_until(cx, || probe.take().contains(&Call::Focus));
-            (page, probe)
-        };
-        let (page, probe) = focused(cx);
-        let another = another_has_it.then(|| {
-            page.set_focused(false);
-            focused(cx)
-        });
-        cx.update(|cx| page.close(cx));
-        settle_until(cx, || probe.dropped());
-        let calls = probe.take();
-        let handed_back = calls.iter().filter(|call| matches!(call, Call::FocusParent)).count();
-        assert_eq!(handed_back, expected, "another page has the keyboard: {another_has_it}");
-        drop(another);
-    }
+    assert_eq!(probe.take().last(), Some(&Call::FocusParent));
 }
 
 #[gpui_kit::test]
@@ -1742,7 +1690,7 @@ fn shutdown_lets_the_pages_go_and_refuses_what_comes_after() {
         let id = page.id();
         drop(page);
         let (buried, buried_probe) = FakeView::made();
-        with(|registry| registry.graveyard.push((Uuid::new_v4(), buried, None)));
+        with(|registry| registry.graveyard.push((buried, None)));
         shutdown();
         assert!(self::page(id).is_none());
         assert_eq!(PageHost.web_views_unavailable().as_deref(), Some("the app is quitting"));
