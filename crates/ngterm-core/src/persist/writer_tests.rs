@@ -8,6 +8,7 @@ use ngterm_proto::AppIdentity;
 
 use super::super::library::LibraryPersistence;
 use super::*;
+use crate::model::WindowLibrary;
 use crate::persist::AppSettings;
 use crate::{Core, CoreConfig, CoreState};
 
@@ -169,6 +170,22 @@ fn a_mark_goes_with_the_save_that_ends_it_and_no_other_one() {
     assert!(writer.wait(&path) && !mark.exists());
 }
 
+/// The newer save can land too, when the next one fails at once.
+#[test]
+fn a_complete_save_keeps_the_mark_when_a_newer_one_lacks_something() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, mark) = (dir.path().join("a.json"), dir.path().join("mark"));
+    fs::write(&mark, "").unwrap();
+    let (writer, disk) = writer(dir.path());
+    writer.save(&path, b"all".to_vec(), Kind::Unmarks(&mark)).unwrap();
+    disk.stuck();
+    writer.save(&path, b"less".to_vec(), Kind::Unmarks(&mark)).unwrap();
+    assert!(!writer.lock().vouch(&path, &mark, |bytes| bytes == b"all"));
+    disk.done.send(Ok(())).unwrap();
+    disk.take(Ok(()));
+    assert!(writer.wait(&path) && mark.exists());
+}
+
 #[test]
 fn a_finish_waits_for_a_disk_that_answers() {
     let dir = tempfile::tempdir().unwrap();
@@ -201,15 +218,13 @@ fn a_finish_puts_the_last_states_in_place_when_the_disk_does_not_answer() {
     writer.save(&path("a"), b"last a".to_vec(), Kind::Plain).unwrap();
     writer.remove(&path("gone")).unwrap();
     let started = Instant::now();
-    writer.finish(MOMENT);
+    let unflushed = writer.finish(MOMENT).unwrap();
     let took = started.elapsed();
     assert!(took >= MOMENT && took < Duration::from_secs(5), "{took:?}");
     assert_eq!(fs::read(path("a")).unwrap(), b"last a");
     assert_eq!(fs::read(path("b")).unwrap(), b"b");
     assert!(!path("gone").exists());
-    // on Windows the next launch deletes the file of the sync that still runs
-    #[cfg(unix)]
-    assert_eq!(names(dir.path()), ["a", "b"]);
+    assert!(unflushed.exists(), "its delete can wait for the flush");
     // the sync that the quit left ends late: its older state never lands
     disk.done.send(Ok(())).unwrap();
     while Arc::strong_count(&writer.shared) > 1 {
@@ -217,6 +232,23 @@ fn a_finish_puts_the_last_states_in_place_when_the_disk_does_not_answer() {
     }
     assert_eq!(fs::read(path("a")).unwrap(), b"last a");
     assert_eq!(names(dir.path()), ["a", "b"]);
+}
+
+#[test]
+fn a_quit_deletes_the_file_whose_sync_does_not_end() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+        save(&dir.path().join("a"), b"state".to_vec()).unwrap();
+        disk.stuck();
+        finish(MOMENT);
+        let end = Instant::now() + Duration::from_secs(20);
+        while names(dir.path()) != ["a"] {
+            assert!(Instant::now() < end, "{:?}", names(dir.path()));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
 }
 
 #[test]
@@ -518,6 +550,57 @@ fn lost_after_a_crash(directory: &Path, window: uuid::Uuid) -> bool {
     saved.unwrap().lost_tree.is_some()
 }
 
+fn save_with_pane(
+    persistence: &mut LibraryPersistence,
+    library: &mut WindowLibrary,
+    window: uuid::Uuid,
+    pane: uuid::Uuid,
+) {
+    let store = library.store_mut(window).unwrap();
+    store.sessions_mut().next().unwrap().pane_identity = pane;
+    assert!(persistence.save_window(library, window));
+    let saved = persistence.read_window_checked(window).unwrap();
+    assert_eq!(saved.lost_tree, None, "the app itself sees the save that waits");
+}
+
+/// A full disk takes the save in sync and refuses each later one.
+#[test]
+fn a_file_that_lists_each_pane_has_no_mark_when_later_saves_fail() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut persistence = LibraryPersistence::new(dir.path());
+        let mut library = persistence.bootstrap("/home/user");
+        let window = library.active_window_id().unwrap();
+        let file = persistence.window_path(window);
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+        let [old, new] = [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()];
+
+        save_with_pane(&mut persistence, &mut library, window, old);
+        disk.stuck();
+        save_with_pane(&mut persistence, &mut library, window, old);
+        assert!(lost_after_a_crash(dir.path(), window));
+        disk.done.send(Ok(())).unwrap();
+        disk.stuck();
+        assert!(!lost_after_a_crash(dir.path(), window), "the first save lists the pane");
+        disk.done.send(broken()).unwrap();
+        assert!(!wait(&file));
+        persistence.mark_late_failures(&library, &take_failures());
+        assert!(!lost_after_a_crash(dir.path(), window));
+
+        save_with_pane(&mut persistence, &mut library, window, new);
+        disk.take(broken());
+        assert!(!wait(&file));
+        persistence.mark_late_failures(&library, &take_failures());
+        assert!(lost_after_a_crash(dir.path(), window));
+        save_with_pane(&mut persistence, &mut library, window, old);
+        disk.take(broken());
+        assert!(!wait(&file));
+        persistence.mark_late_failures(&library, &take_failures());
+        assert!(!lost_after_a_crash(dir.path(), window), "the new pane is gone");
+    });
+}
+
 /// The daemon of a new pane runs while the save that lists it waits: a launch after a crash must not end it.
 #[test]
 fn a_crash_while_the_save_of_a_new_pane_waits_leaves_a_tree_with_a_loss() {
@@ -530,13 +613,7 @@ fn a_crash_while_the_save_of_a_new_pane_waits_leaves_a_tree_with_a_loss() {
         let (disk, sync) = Disk::new();
         start_with(dir.path(), sync);
         let mut panes = vec![library.store(window).unwrap().sessions().next().unwrap().pane_identity];
-        let mut save = |library: &mut crate::model::WindowLibrary, pane: uuid::Uuid| {
-            let store = library.store_mut(window).unwrap();
-            store.sessions_mut().next().unwrap().pane_identity = pane;
-            assert!(persistence.save_window(library, window));
-            let saved = persistence.read_window_checked(window).unwrap();
-            assert_eq!(saved.lost_tree, None, "the app itself sees the save that waits");
-        };
+        let mut save = |library: &mut WindowLibrary, pane| save_with_pane(&mut persistence, library, window, pane);
         panes.extend([uuid::Uuid::new_v4(), uuid::Uuid::new_v4()]);
 
         save(&mut library, panes[0]);

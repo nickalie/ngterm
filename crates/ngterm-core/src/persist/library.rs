@@ -19,8 +19,8 @@
 //! landed once [`writer`] has it; [`LibraryPersistence::mark_late_failures`] marks the ones that failed after that.
 //!
 //! While the file of a local window does not list all its panes, because a save waits for the disk or failed, the empty
-//! file `<ID>.unsaved` in the state directory records that: after a crash only the disk can tell the next launch. The
-//! next save that is on the disk removes it. While it is there, the snapshot file reads as a tree with a loss
+//! file `<ID>.unsaved` in the state directory records that: after a crash only the disk can tell the next launch. It
+//! goes when the file lists them all. While it is there, the snapshot file reads as a tree with a loss
 //! ([`Snapshot::lost_tree`]), so no live session is taken for an orphan. It stays out of `windows/`, whose own
 //! permissions can be why the save failed. A launch lists a window with a loss that the index does not name as a closed
 //! one, so the user can delete it and the loss with it.
@@ -154,15 +154,13 @@ impl LibraryPersistence {
     }
 
     fn mark_unsaved(&mut self, id: Uuid) {
-        // the saves that wait lack the same panes
-        writer::keep(&self.unsaved_path(id));
         // no sync: the mark protects live sessions, which a power loss ends too
         match fs::File::create(self.unsaved_path(id)) {
             Ok(_) => {
                 self.unmarked.remove(&id);
             }
             Err(error) => {
-                tracing::warn!(%error, window = %id, "recording the window's failed save failed");
+                tracing::warn!(%error, window = %id, "recording that the window's file lacks panes failed");
                 self.unmarked.insert(id);
             }
         }
@@ -179,21 +177,16 @@ impl LibraryPersistence {
         super::json::save_json_and_unmark(&self.window_path(id), snapshot, &self.unsaved_path(id))
     }
 
-    /// Whether window `id`'s file lists every pane of `snapshot`, now and after each save that waits, so a crash or a
-    /// failed save before the next one loses no pane.
-    fn lists_panes_of(&self, id: Uuid, snapshot: &Snapshot) -> bool {
-        writer::contents(&self.window_path(id)).into_iter().all(|content| {
-            let Some(saved) = content.ok().and_then(|bytes| Snapshot::decode(&bytes).ok()) else {
-                return false;
-            };
-            let listed: HashSet<Uuid> = saved.claimed_panes().flatten().collect();
-            // a file with its own loss is never read as complete
-            saved.lost_tree.is_some()
-                || snapshot.lost_tree.is_none()
-                    && snapshot
-                        .claimed_panes()
-                        .all(|pane| pane.is_some_and(|pane| listed.contains(&pane)))
-        })
+    /// Makes window `id`'s mark say whether its file lacks a pane of `snapshot`, now or after a save that waits: a
+    /// crash or a failed save can leave each of them.
+    fn update_mark(&mut self, id: Uuid, snapshot: &Snapshot) {
+        let mark = self.unsaved_path(id);
+        if writer::vouch(&self.window_path(id), &mark, |saved| lists_panes_of(saved, snapshot)) {
+            self.unmarked.remove(&id);
+            writer::delete(&mark);
+        } else {
+            self.mark_unsaved(id);
+        }
     }
 
     /// Whether window `id`'s file can be older than its last tree: by its mark, or by a late failure that
@@ -226,8 +219,8 @@ impl LibraryPersistence {
         }
     }
 
-    /// Window `id`'s snapshot as its file holds it, read without writing anything. A file that a failed save left
-    /// behind its window carries that as its loss ([`Snapshot::lost_tree`]).
+    /// Window `id`'s snapshot as its file holds it, read without writing anything. A file that is behind its window
+    /// carries that as its loss ([`Snapshot::lost_tree`]).
     ///
     /// # Errors
     ///
@@ -235,14 +228,14 @@ impl LibraryPersistence {
     pub fn read_window_checked(&self, id: Uuid) -> Result<Snapshot, super::snapshot::LoadError> {
         let mut snapshot = self.window_store(id).load_checked()?;
         if snapshot.lost_tree.is_none() && self.is_marked_unsaved(id) {
-            snapshot.lost_tree = Some("the last save of the window failed".to_owned());
+            snapshot.lost_tree = Some("the last save of the window did not reach the disk".to_owned());
         }
         Ok(snapshot)
     }
 
-    /// The windows on disk the index does not list, by their file or by the mark of a failed save, sorted by id: a stale
-    /// index hides a surviving window's file, whose panes would otherwise read as unclaimed. A missing directory holds
-    /// none, and a removed window's leftover file is none.
+    /// The windows on disk the index does not list, by their file or by the mark that it lacks panes, sorted by id: a
+    /// stale index hides a surviving window's file, whose panes would otherwise read as unclaimed. A missing directory
+    /// holds none, and a removed window's leftover file is none.
     ///
     /// # Errors
     ///
@@ -640,16 +633,13 @@ impl LibraryPersistence {
             }
         } else {
             let snapshot = store.snapshot_with_leads(library.saved_leads());
-            let lacks_panes = !self.lists_panes_of(id, &snapshot);
-            if lacks_panes && writer::defers() {
+            if writer::defers() {
                 // before the save: the daemon of a new pane starts while it waits
-                self.mark_unsaved(id);
+                self.update_mark(id, &snapshot);
             }
             if let Err(error) = self.save_snapshot(id, &snapshot) {
                 tracing::warn!(%error, window = %id, "saving the window failed");
-                if lacks_panes {
-                    self.mark_unsaved(id);
-                }
+                self.update_mark(id, &snapshot);
                 return Some(false);
             }
             self.unmarked.remove(&id);
@@ -678,10 +668,12 @@ impl LibraryPersistence {
             if store.is_some() {
                 self.snapshot_unsaved.insert(id);
             }
-            let listed =
-                store.is_some_and(|store| self.lists_panes_of(id, &store.snapshot_with_leads(library.saved_leads())));
-            if tree_failed && !listed {
-                self.mark_unsaved(id);
+            match store {
+                Some(store) if tree_failed => {
+                    self.update_mark(id, &store.snapshot_with_leads(library.saved_leads()));
+                }
+                None if tree_failed => self.mark_unsaved(id),
+                _ => {}
             }
         }
     }
@@ -828,6 +820,20 @@ fn disarm_captures(store: &mut AppStore) -> bool {
         store.request_save(SaveRequest::Now);
     }
     stripped
+}
+
+/// Whether the file content `saved` lists every pane of `snapshot`.
+fn lists_panes_of(saved: &[u8], snapshot: &Snapshot) -> bool {
+    let Ok(saved) = Snapshot::decode(saved) else {
+        return false;
+    };
+    let listed: HashSet<Uuid> = saved.claimed_panes().flatten().collect();
+    // a file with its own loss is never read as complete
+    saved.lost_tree.is_some()
+        || snapshot.lost_tree.is_none()
+            && snapshot
+                .claimed_panes()
+                .all(|pane| pane.is_some_and(|pane| listed.contains(&pane)))
 }
 
 /// The ids of the windows with a `<ID>.<extension>` file in `directory`, none when it does not exist.

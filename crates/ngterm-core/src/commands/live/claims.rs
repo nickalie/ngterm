@@ -3,8 +3,8 @@
 //! window files the index does not list. A pane with no identity to claim makes the walk incomplete rather than being
 //! repaired here, since a read must not rewrite window files. So does a local window whose saved tree could not be read,
 //! now or when it opened ([`Snapshot::lost_tree`]): a local window always has a file, so a missing one is a failed read
-//! too, and so is a file that misses panes because a later save failed. A closed remote window (the index names its
-//! server) has no file and no pane of this machine.
+//! too, and so is a file that misses panes because a later save did not land. A closed remote window (the index names
+//! its server) has no file and no pane of this machine.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
