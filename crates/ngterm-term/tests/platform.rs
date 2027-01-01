@@ -366,8 +366,8 @@ fn a_typed_ctrl_c_interrupts_the_program() -> TestResult {
 }
 
 /// Windows' stand-in foreground: an interactive `cmd.exe` at its prompt holds it, a program typed into it holds it
-/// while it runs (the oldest one: `ping` here, not anything it starts), and the shell has it back once the program
-/// ends.
+/// while it runs, also after a program with a hidden window and one in the background, and the shell has it back once
+/// the program ends.
 #[cfg(windows)]
 #[test]
 fn the_typed_program_stands_in_for_the_foreground_and_the_shell_takes_it_back() -> TestResult {
@@ -404,6 +404,24 @@ fn the_typed_program_stands_in_for_the_foreground_and_the_shell_takes_it_back() 
     let typed = argv(program).ok_or("the ping's argv")?;
     assert!(typed[0].to_ascii_lowercase().starts_with("ping"), "{typed:?}");
     wait_for(&pane, "the shell after the ping", &|foreground| foreground == shell);
+    pane.write(b"start /b ping -n 600 127.0.0.1 >NUL\r")?;
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(pane.foreground_pid(), shell, "a program in the background");
+
+    // a PowerShell with no integration, as a pane that is not live starts it
+    let command = PaneCommand::new("powershell.exe").args(["-NoLogo", "-NoProfile"]);
+    let pane = Pane::spawn(&command, &PaneConfig::new(SIZE))?;
+    wait_text(&pane, "PS ");
+    let shell = pane.pid();
+    pane.write(b"Start-Process ping -ArgumentList '-n 600 127.0.0.1' -WindowStyle Hidden; echo ('hid' + 'den')\r")?;
+    wait_text(&pane, "hidden");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(pane.foreground_pid(), shell, "a program with a hidden window");
+    pane.write(b"ping -n 601 127.0.0.1\r")?;
+    let program = wait_for(&pane, "the visible ping", &|foreground| {
+        foreground.is_some() && foreground != shell
+    });
+    assert_eq!(argv(program).ok_or("the ping's argv")?[2], "601");
     Ok(())
 }
 

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use ngterm_host::{ProcessTable, SessionHost};
+use ngterm_host::{CommandLine, ProcessTable, SessionHost};
 use uuid::Uuid;
 
 use super::LiveRuntime;
@@ -73,20 +73,30 @@ impl LeaderCache {
 
 /// The foreground process group of the live pane carrying `token`: its daemon's shell's terminal foreground (upstream's
 /// `ZmxForegroundResolver.foregroundPID`), the leaders listed again first when the cache asks for it.
-pub(crate) fn live_foreground_group(runtime: &LiveRuntime, table: &dyn ProcessTable, token: &str) -> Option<i32> {
+pub(crate) fn live_foreground_group(
+    runtime: &LiveRuntime,
+    table: &dyn ProcessTable,
+    token: &str,
+    line: &CommandLine,
+) -> Option<i32> {
     if let Some(host) = runtime.host() {
         runtime
             .leaders
             .borrow_mut()
             .refresh_if_needed(host.as_ref(), Instant::now());
     }
-    cached_foreground_group(runtime, table, token)
+    cached_foreground_group(runtime, table, token, line)
 }
 
 /// [`live_foreground_group`] through the leaders as last listed, with no listing of its own: a capture listed once
 /// before it began, and a listing per pane could outrun the quit's budget. A leader the table no longer holds is
 /// evicted and the cache invalidated.
-pub(crate) fn cached_foreground_group(runtime: &LiveRuntime, table: &dyn ProcessTable, token: &str) -> Option<i32> {
+pub(crate) fn cached_foreground_group(
+    runtime: &LiveRuntime,
+    table: &dyn ProcessTable,
+    token: &str,
+    line: &CommandLine,
+) -> Option<i32> {
     let name = daemon_name(Uuid::parse_str(token).ok()?);
     let mut cache = runtime.leaders.borrow_mut();
     let Some(leader) = cache.leader(&name) else {
@@ -99,7 +109,7 @@ pub(crate) fn cached_foreground_group(runtime: &LiveRuntime, table: &dyn Process
         tracing::debug!(leader, "evicted a dead live-session leader");
         return None;
     }
-    table.terminal_foreground(leader).filter(|pgid| *pgid > 0)
+    table.terminal_foreground(leader, line).filter(|pgid| *pgid > 0)
 }
 
 /// Whether the program of each pane is its creation command and not a login shell, by pane identity. A record goes from

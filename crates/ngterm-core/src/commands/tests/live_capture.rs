@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ngterm_host::fakes::{FakeProcessTable, FakeSessionHost, FakeSurface};
-use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessStat, SessionHost};
+use ngterm_host::{CommandLine, HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessStat, SessionHost};
 use uuid::Uuid;
 
 use super::Fixture;
@@ -145,6 +145,45 @@ fn captured(fixture: &Fixture, session: Uuid) -> Option<Vec<String>> {
 
 fn claude() -> Vec<String> {
     vec!["claude".to_owned(), "41".to_owned()]
+}
+
+#[test]
+fn a_live_panes_foreground_is_read_with_the_command_line_of_its_shell() {
+    let host = Arc::new(SlowListHost::new(Duration::ZERO));
+    let (mut fixture, session, _resources) = quitting(&host, true);
+    let table = FakeProcessTable::default();
+    table.insert(
+        ProcessStat {
+            pid: SHELL,
+            ppid: 1,
+            pgrp: SHELL,
+            session: SHELL,
+        },
+        Some(&["-zsh"]),
+    );
+    table.set_terminal_foreground(SHELL, SHELL);
+    let lines = table.foreground_lines();
+    fixture.core.set_process_table(Box::new(table), None);
+    let mut line = CommandLine::default();
+    line.start(Instant::now(), false);
+    let left = fixture.store().session(session).unwrap().pane_identity;
+    let surface = FakeSurface::new(uuid_string(left)).with_live_session(true);
+    let reported = line.clone();
+    surface.probe().set_command_line(move || reported.clone());
+    fixture
+        .store_mut()
+        .and_then(|store| store.session_mut(session))
+        .unwrap()
+        .pane_slot_mut(StatusPane::Left)
+        .replace(Box::new(surface));
+    fixture.core.capture_on_exit();
+    let read = std::mem::take(&mut *lines.borrow_mut());
+    assert!(!read.is_empty() && read.iter().all(|read| *read == line), "{read:?}");
+
+    let reading = fixture.core.foreground_sample_job().unwrap();
+    let sampled = FakeProcessTable::default();
+    let _ = reading.read(&sampled);
+    assert_eq!(*sampled.foreground_lines().borrow(), [line]);
 }
 
 // #915: a listing slower than upstream's 100 ms timed out and left every reattached pane with no command

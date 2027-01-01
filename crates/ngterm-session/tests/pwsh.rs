@@ -27,7 +27,7 @@ use ngterm_core::command_restore::PaneForeground;
 use ngterm_core::live::replay::{self, FinalShell, powershell_quoted};
 use ngterm_core::live::shell_integration::{self, Inherited, LoginShell};
 use ngterm_core::restore::capture::ForegroundReader;
-use ngterm_host::ProcessTable;
+use ngterm_host::{CommandLine, ProcessTable};
 use ngterm_session::process_table::ProcTable;
 use ngterm_session::protocol::SessionSpec;
 use ngterm_session::server::pane::Pane;
@@ -328,7 +328,7 @@ fn wait_for_directory(pane: &Pane, cwd: &Path) {
 /// `ForegroundReader::command`. `None` while the shell holds its prompt, and on Unix while it runs a program in its
 /// own group.
 fn foreground_argv(table: &dyn ProcessTable, shell_pid: i32) -> Option<Vec<String>> {
-    let group = table.terminal_foreground(shell_pid)?;
+    let group = table.terminal_foreground(shell_pid, &CommandLine::default())?;
     ForegroundReader::new(table, None).command(group)
 }
 
@@ -349,7 +349,7 @@ fn captured_helper(table: &dyn ProcessTable, shell_pid: i32, helper: &[String]) 
 /// shell, so the replay is of the argv typed.
 #[cfg(unix)]
 fn captured_helper(table: &dyn ProcessTable, shell_pid: i32, helper: &[String]) -> Vec<String> {
-    let group = table.terminal_foreground(shell_pid);
+    let group = table.terminal_foreground(shell_pid, &CommandLine::default());
     assert_eq!(group, Some(shell_pid), "the helper runs in the shell's own group");
     let reader = ForegroundReader::new(table, None);
     assert_eq!(
@@ -465,6 +465,78 @@ fn a_live_powershell_reports_its_directory_reads_its_foreground_and_replays_a_pr
     wait_for_directory(&pane, &cwd);
     expect_raw(&mut client, b"\x1b]133;A\x07");
     assert_eq!(pane.exit_status(), None, "the shell stays once the command ended");
+    pane.kill(true)?;
+    Ok(())
+}
+
+/// A hidden program and one that shares the console (`-NoNewWindow`) run in the background of a live PowerShell. Its
+/// marks tell the second from a program that the user typed.
+#[cfg(windows)]
+#[test]
+fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -> TestResult {
+    use ngterm_host::CommandEnd;
+
+    let shell = pwsh()?.ok_or("no pwsh")?;
+    let dir = tempfile::tempdir()?;
+    let resources = staged_resources(dir.path())?;
+    let environment = session_environment(dir.path(), &resources)?;
+    let spec = session(LoginShell::Pwsh.login_arguments(&shell), &environment, dir.path());
+    let (pane, creator) = Pane::spawn(config("pwsh-background", dir.path(), spec))?;
+    let mut client = Client::new(creator);
+    let table = ProcTable::new();
+    let pid = i32::try_from(pane.pid())?;
+    let program = |line: &CommandLine| {
+        let group = table.terminal_foreground(pid, line)?;
+        ForegroundReader::new(&table, None)
+            .command(group)
+            .map(|argv| argv[2].clone())
+    };
+    let runs = |count: &str| {
+        let job = ngterm_session::job::Sweeper::live()
+            .foreground_job(pid)
+            .unwrap_or_default();
+        job.iter().any(|record| {
+            table
+                .argv(record.pid)
+                .is_some_and(|argv| argv.len() == 4 && argv[2] == count)
+        })
+    };
+    let prompt = |client: &mut Client, line: &mut CommandLine, count, code| {
+        wait_for_prompt(client, count);
+        line.finish(CommandEnd {
+            at: Instant::now(),
+            code,
+        });
+    };
+    let mut line = CommandLine::default();
+    prompt(&mut client, &mut line, 1, None);
+    for (prompts, count, window) in [
+        (1, "600", "-WindowStyle Hidden"),
+        (2, "601", "-NoNewWindow -RedirectStandardOutput ping.txt"),
+    ] {
+        let typed = format!("Start-Process ping -ArgumentList '-n {count} 127.0.0.1' {window}");
+        let started = Instant::now();
+        type_at_prompt(&pane, &mut client, prompts, &typed)?;
+        line.start(started, false);
+        prompt(&mut client, &mut line, prompts + 1, Some(0));
+        wait_for(window, || runs(count), |runs| *runs);
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(program(&line), None, "{window}");
+    }
+    assert_eq!(
+        program(&CommandLine::default()).as_deref(),
+        Some("601"),
+        "only the marks tell a program that shares the console"
+    );
+    let started = Instant::now();
+    type_at_prompt(&pane, &mut client, 3, "ping -n 602 127.0.0.1 > out.txt")?;
+    line.start(started, false);
+    wait_for(
+        "the typed program in the foreground",
+        || program(&line),
+        |count| count.as_deref() == Some("602"),
+    );
+    assert!(runs("600") && runs("601"));
     pane.kill(true)?;
     Ok(())
 }
