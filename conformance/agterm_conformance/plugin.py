@@ -1062,6 +1062,24 @@ class Cli:
         trace.remember(self.instance)
         return CliProcess(self.argv(*args), self.instance.env, self.instance.home, input, interactive, self.program)
 
+    def lose_output(self, *args: str, timeout: float = CLI_TIMEOUT) -> int:
+        """The exit code of a command whose stdout loses its other end after the start."""
+        trace.remember(self.instance)
+        reader, writer = os.pipe()
+        try:
+            process = subprocess.Popen(
+                self.argv(*args), env=llvm_profiles.with_profile(self.instance.env), cwd=self.instance.home,
+                stdin=subprocess.DEVNULL, stdout=writer, stderr=subprocess.DEVNULL,
+            )
+        finally:
+            os.close(writer)
+            os.close(reader)
+        try:
+            return clock.wait_process(process, timeout)
+        finally:
+            process.kill()
+            process.wait()
+
     def _run(self, argv: list[str], env: Mapping[str, str], input: str | bytes | None, timeout: float) -> CliResult:
         """`input` as bytes reaches stdin as is: text mode writes each newline as CRLF on Windows."""
         trace.remember(self.instance)

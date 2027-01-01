@@ -1,11 +1,9 @@
 """The bundled message CLI's observable send/read/ack records."""
 
-import os
-import subprocess
 import uuid
 
 import pytest
-from agterm_conformance import clock, llvm_profiles
+from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, find_session
 
 pytestmark = pytest.mark.since("0.40.0")
@@ -94,20 +92,8 @@ def test_read_wait_timeout(cli, ctl):
 @pytest.mark.covers("cli:msg read")
 def test_a_wait_whose_output_closed_ends_and_leaves_the_mail(cli, ctl):
     sid, address = _pane(ctl)
-    reader, writer = os.pipe()
     try:
-        argv = cli.argv("msg", "read", "--as", address, "--wait", "--ack")
-        waiting = subprocess.Popen(
-            argv, env=llvm_profiles.with_profile(cli.instance.env), cwd=cli.instance.home,
-            stdin=subprocess.DEVNULL, stdout=writer, stderr=subprocess.DEVNULL,
-        )
-        try:
-            os.close(writer)
-            os.close(reader)
-            assert clock.wait_process(waiting, 20) != 0
-        finally:
-            waiting.kill()
-            waiting.wait()
+        assert cli.lose_output("msg", "read", "--as", address, "--wait", "--ack") != 0
         sent = cli("msg", "send", "after the end", "--to", address)
         assert (sent.returncode, sent.stderr) == (0, "")
         read = cli("msg", "read", "--as", address, "--ack")
