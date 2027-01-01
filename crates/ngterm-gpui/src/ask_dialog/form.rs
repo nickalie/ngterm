@@ -242,13 +242,12 @@ pub fn intercept_key(keystroke: &Keystroke, stroke: &KeyStroke, window: &mut Win
 
 // MARK: - the editor
 
-/// How the editor draws: the dialog's style, font and ink.
+/// How the editor draws: the dialog's style and ink. The font is the one of the panel around it.
 #[derive(Debug, Clone)]
 pub struct FieldLook {
     pub gui: bool,
     pub size: Pixels,
     pub ink: Hsla,
-    pub family: Option<String>,
     /// The terminal style's frame: its padding and its border's color.
     pub inset: Pixels,
     pub border: Hsla,
@@ -392,7 +391,6 @@ impl Editor {
                 .on_paste(guard)
                 .text_size(look.size)
                 .text_color(look.ink)
-                .when_some(look.family.clone(), gpui_kit::Styled::font_family)
                 .into_any_element(),
             Self::Lines(state) => Textarea::new(state)
                 .accessibility_id("ask-input")
@@ -400,7 +398,6 @@ impl Editor {
                 .on_paste(guard)
                 .text_size(look.size)
                 .text_color(look.ink)
-                .when_some(look.family.clone().filter(|_| !look.gui), gpui_kit::Styled::font_family)
                 .into_any_element(),
         };
         let frame = div()

@@ -35,7 +35,7 @@ const CONDENSED_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/condensed-
 /// The bold face of the family of `OTHER_TEXT`, with no emoji character.
 const BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/bold-text.ttf");
 /// A face with the family, weight, style and width of `OTHER_TEXT`, and no emoji character.
-const PLAIN_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/plain-text.ttf");
+pub(super) const PLAIN_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/plain-text.ttf");
 /// A color font that is not Noto Color Emoji.
 pub(super) const OTHER_COLOR: &[u8] = include_bytes!("../../../../tests/fonts/other-color.ttf");
 /// A text font of emoji characters with no Latin letter.
@@ -148,7 +148,7 @@ fn with_fallback(fallback: &str) -> Font {
 #[cfg(target_os = "linux")]
 fn configured_font(family: &'static str) -> Font {
     Font {
-        fallbacks: Some(super::super::configured(family)),
+        fallbacks: Some(FontFallbacks::default().with_configured_families(vec![family.to_owned()])),
         ..font(family)
     }
 }

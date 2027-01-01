@@ -38,9 +38,10 @@ use std::rc::Rc;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, FocusHandle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, Keystroke, MouseButton, ParentElement as _, Pixels, Render, ScrollHandle, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, UnderlineStyle, Window, canvas, div, px,
+    AnyElement, App, Context, FocusHandle, Font, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement, KeyDownEvent, Keystroke, MouseButton, ParentElement as _, Pixels, Render, ScrollHandle, SharedString,
+    Size, StatefulInteractiveElement as _, Styled as _, StyledText, Subscription, TextSystem, UnderlineStyle, Window,
+    canvas, div, px,
 };
 use ngterm_core::Core;
 use ngterm_core::chrome::{ChromeColors, Rgb};
@@ -55,8 +56,8 @@ use crate::modal::focus::reveal_canvas;
 use crate::modal::{self, ButtonLook, NavKey};
 use crate::split::{AskScope, Slot};
 use crate::state::{AppState, Poster, post};
-use crate::terminal::TerminalConfig;
 use crate::terminal::input::{self, KeyStroke, Source, chord_key};
+use crate::terminal::{Fonts, TerminalConfig};
 
 pub mod form;
 
@@ -74,10 +75,10 @@ const DEFAULT_FONT_SIZE: f64 = 13.0;
 
 /// The terminal's font and colors the terminal style draws in (upstream's `askFont`, `chromeText` and
 /// `terminalColor`): the settings' font family and size, else the terminal config's, and the terminal config's
-/// foreground and background.
+/// foreground and background. Without a family, the text keeps the font of the interface.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Look {
-    pub family: Option<String>,
+    pub families: Vec<String>,
     /// Points.
     pub size: f64,
     pub foreground: Rgb,
@@ -91,11 +92,11 @@ impl Look {
         let settings = core.settings();
         let rgb = |color: ngterm_term::Rgb| Rgb::new(color.r, color.g, color.b);
         Self {
-            family: settings
+            families: settings
                 .font_family
                 .clone()
                 .filter(|family| !family.trim().is_empty())
-                .or_else(|| config.font.family.first().cloned()),
+                .map_or_else(|| config.font.family.clone(), |family| vec![family]),
             size: settings
                 .font_size
                 .filter(|size| *size > 0.0)
@@ -104,6 +105,18 @@ impl Look {
             foreground: rgb(config.theme.foreground),
             background: rgb(config.theme.background),
         }
+    }
+
+    /// The font of the text in a dialog in `style`: the one of the terminal's regular text, else the interface's.
+    fn font(&self, style: AskStyle, text: &TextSystem) -> Option<Font> {
+        if style == AskStyle::Gui || self.families.is_empty() {
+            return None;
+        }
+        let config = ngterm_core::ghostty_config::Font {
+            family: self.families.clone(),
+            ..Default::default()
+        };
+        Some(Fonts::of(&config, text).regular)
     }
 
     /// The font size in logical pixels (a point is 4/3 of a pixel, as the terminal counts it).
@@ -367,6 +380,8 @@ pub struct AskDialog {
     ask: PendingAsk,
     owner: AskOwner,
     look: Look,
+    /// [`Look::font`] of `look`.
+    font: Option<Font>,
     navigation: AskNavigation,
     destructive: Option<usize>,
     focus: FocusHandle,
@@ -439,6 +454,7 @@ impl AskDialog {
                 .and_then(|id| ask.buttons.iter().position(|button| &button.id == id)),
             ask: ask.clone(),
             owner,
+            font: look.font(ask.style, cx.text_system()),
             look,
             focus: cx.focus_handle(),
             draft,
@@ -529,6 +545,7 @@ impl AskDialog {
     /// Takes a new look (the terminal's font or colors changed).
     pub fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
         if self.look != look {
+            self.font = look.font(self.ask.style, cx.text_system());
             self.look = look;
             cx.notify();
         }
@@ -774,13 +791,7 @@ impl AskDialog {
 
     /// The widest button's natural width, its label shaped in the dialog's font.
     fn widest_button(&self, cell: f64, window: &Window) -> f64 {
-        let mut style = window.text_style();
-        if !self.gui()
-            && let Some(family) = &self.look.family
-        {
-            style.font_fallbacks = Some(crate::terminal::configured_font(family));
-            style.font_family = family.clone().into();
-        }
+        let style = window.text_style();
         let size = self.text_size();
         let padding = if self.gui() { 2.0 * 12.0 } else { cell };
         self.ask
@@ -789,7 +800,10 @@ impl AskDialog {
             .enumerate()
             .map(|(index, button)| {
                 let label = button_label(button, !self.gui() && self.destructive == Some(index));
-                let run = style.to_run(label.text.len());
+                let mut run = style.to_run(label.text.len());
+                if let Some(font) = &self.font {
+                    run.font = font.clone();
+                }
                 let shaped = window
                     .text_system()
                     .shape_line(label.text.replace('\n', " ").into(), size, &[run], None);
@@ -1030,7 +1044,6 @@ impl AskDialog {
             gui: self.gui(),
             size: self.text_size(),
             ink: crate::chrome::color(self.ink(colors), 1.0),
-            family: self.look.family.clone(),
             inset: modal::logical(cell * 0.5),
             border: crate::chrome::color(self.look.foreground, 0.2),
             line: modal::logical(self.line_height()),
@@ -1076,7 +1089,7 @@ impl AskDialog {
                 .text_color(crate::chrome::color(ink, 1.0))
                 .border_1()
                 .border_color(crate::chrome::color(self.look.foreground, 0.3))
-                .when_some(self.look.family.clone(), crate::terminal::in_configured_family)
+                .when_some(self.font.clone(), gpui_kit::Styled::font)
         };
         let content = match &self.ask.form {
             None => self.plain_content(frame, window, cx),
