@@ -1249,6 +1249,47 @@ fn a_confirmed_close_closes_and_a_cancelled_one_does_not(cx: &mut TestAppContext
     assert!(h.store().session(var).is_none());
 }
 
+/// An agent opens a GUI ask in the window, which holds its modal slot.
+fn open_gui_ask(h: &mut Harness) {
+    let args = serde_json::json!({"style": "gui", "title": "Continue?", "buttons": [{"id": "ok", "label": "OK"}]});
+    let opened = h.state.core.dispatch(&ngterm_proto::Request {
+        cmd: ngterm_proto::Command::Ask(ngterm_proto::command::AskCmd::Open),
+        target: None,
+        args: Some(serde_json::from_value(args).unwrap()),
+    });
+    assert!(opened.ok, "{opened:?}");
+    assert!(h.state.core.modal_pending(h.window));
+}
+
+#[gpui_kit::test]
+fn a_confirmed_close_runs_though_an_ask_opened_behind_its_alert(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let settings = AppSettings {
+        confirm_close_session: Some(true),
+        ..AppSettings::default()
+    };
+    let (mut h, cx) = harness(cx, library, settings);
+    let (var, srv) = (h.id_of("var", cx), h.id_of("srv", cx));
+
+    h.view
+        .update_in(cx, |sidebar, window, cx| sidebar.close_sessions(vec![var], window, cx));
+    open_gui_ask(&mut h);
+    assert!(cx.update(|window, cx| crate::modal::answer_front_alert(window, "Close", cx)));
+    h.settle(cx);
+    assert!(h.store().session(var).is_none(), "the user confirmed the close");
+
+    let actions = (
+        SidebarAction::DetachSessions(vec![srv]),
+        SidebarAction::CloseSessions(vec![srv]),
+    );
+    h.view.update_in(cx, |sidebar, window, cx| {
+        sidebar.ask_detach_or_terminate(&remote_question(false), actions, window, cx);
+    });
+    assert!(cx.update(|window, cx| crate::modal::answer_front_alert(window, "Terminate", cx)));
+    h.settle(cx);
+    assert!(h.store().session(srv).is_none(), "the user chose Terminate");
+}
+
 #[gpui_kit::test]
 fn the_divider_resizes_and_a_hidden_or_covered_sidebar_steps_aside(cx: &mut TestAppContext) {
     let (library, _) = library();

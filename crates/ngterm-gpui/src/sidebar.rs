@@ -834,7 +834,9 @@ impl Sidebar {
                 let Some(action) = remote_close_answer(answer.button, actions) else {
                     return;
                 };
-                state::post(&poster, move |state: &mut AppState| state.sidebar_action(id, action));
+                state::post(&poster, move |state: &mut AppState| {
+                    state.confirmed_sidebar_action(id, action);
+                });
             },
             cx,
         );
@@ -870,7 +872,9 @@ impl Sidebar {
             spec,
             move |answer, _, _| {
                 if answer.button == 1 {
-                    state::post(&poster, move |state: &mut AppState| state.sidebar_action(id, action));
+                    state::post(&poster, move |state: &mut AppState| {
+                        state.confirmed_sidebar_action(id, action);
+                    });
                 }
             },
             cx,

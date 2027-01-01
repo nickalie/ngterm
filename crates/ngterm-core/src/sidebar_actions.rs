@@ -4,8 +4,9 @@
 //!
 //! The frontend turns a click, a menu choice or a drop into a [`SidebarAction`] for the window it happened in and
 //! hands it to [`Core::sidebar_action`]; what needs a dialog (close and delete confirmations, the directory chooser),
-//! the clipboard or the inline rename field stays in the frontend. Every action but a committed rename stands down
-//! while the window's modal slot is held, as the rest of the window's chrome does.
+//! the clipboard or the inline rename field stays in the frontend. Every action stands down while the window's modal
+//! slot is held, as the rest of the window's chrome does, except a committed rename and an action that the user
+//! confirmed in a dialog ([`Core::confirmed_sidebar_action`]).
 
 use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{Args, Command, Request};
@@ -285,7 +286,17 @@ impl Core {
             action,
             SidebarAction::RenameSession { .. } | SidebarAction::RenameWorkspace { .. }
         );
-        if (!rename && self.modal_pending(window)) || !self.library().is_open(window) {
+        if !rename && self.modal_pending(window) {
+            return false;
+        }
+        self.confirmed_sidebar_action(window, action)
+    }
+
+    /// [`Core::sidebar_action`] for an action that the user confirmed in a dialog. A picker or a GUI ask that opened
+    /// behind the dialog does not stop it: upstream reads its modal gate only before it asks
+    /// (`AppActions.closeSessionAfterConfirmation`).
+    pub fn confirmed_sidebar_action(&mut self, window: Uuid, action: SidebarAction) -> bool {
+        if !self.library().is_open(window) {
             return false;
         }
         if self.sent_to_server(window, &action) {
@@ -953,7 +964,7 @@ mod tests {
     }
 
     #[test]
-    fn every_action_but_a_committed_rename_stands_down_while_the_modal_slot_is_held() {
+    fn only_a_committed_rename_and_a_confirmed_action_run_while_the_modal_slot_is_held() {
         let mut f = fixture(AppSettings::default());
         let picked = f.core.dispatch(&Request {
             cmd: Command::Pick(PickCmd::Open),
@@ -984,6 +995,10 @@ mod tests {
         });
         assert_eq!(f.store().session(first).unwrap().display_name(), "build");
         assert_eq!(f.store().workspace(two).unwrap().name, "ops");
+        let close = SidebarAction::CloseSessions(vec![first]);
+        assert!(!f.act(close.clone()));
+        assert!(f.core.confirmed_sidebar_action(f.window, close));
+        assert!(f.store().session(first).is_none());
     }
 
     #[test]

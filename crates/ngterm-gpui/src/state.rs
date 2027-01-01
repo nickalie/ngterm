@@ -1599,6 +1599,13 @@ impl AppState {
         }
     }
 
+    /// A sidebar action in window `window` that the user confirmed in an alert; a held modal slot does not stop it.
+    pub fn confirmed_sidebar_action(&mut self, window: Uuid, action: SidebarAction) {
+        if self.core.confirmed_sidebar_action(window, action) {
+            self.settle();
+        }
+    }
+
     /// The user opened or folded workspace `workspace`'s row in window `window`: the outline follows and the model
     /// persists it (upstream's outline expand and collapse callbacks, a genuine user toggle). The outline follows
     /// through the store's per-row request, which the sidebar takes on its next sync (the GTK build set the row on its
