@@ -16,8 +16,9 @@
 //! - A live pane's reader queues the attach stream's events that must follow the output before them
 //!   (`crate::session_io::LiveMail`) in order with it (`Mailbox::deliver_live`); they count no bytes.
 //!
-//! Lock rule: the mailbox's lock is a leaf. Nothing calls into the VT, the actor or the frontend's wake while holding
-//! it.
+//! Lock rule: under the mailbox's lock only the event queue's ([`crate::events`]) is taken, by the check that
+//! [`Mailbox::await_frontend`] runs. Nothing calls into the VT, the actor or the frontend's wake while holding it, and
+//! nothing calls the mailbox while holding the event queue's lock, which is the leaf.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -91,7 +92,7 @@ pub(crate) enum Answer {
 /// What the wait for the frontend to take the pane's events came to.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Room {
-    /// The queue has room, or the program ended and its last output waits for nobody.
+    /// The queue has room, or the program ended and its exit is not reported yet: its last output waits for nobody.
     Free,
     Shutdown,
     /// The deadline passed first.
@@ -114,6 +115,18 @@ enum OutputEnd {
     Reported,
 }
 
+/// Where the program stands with the frontend. Clipboard requests are answered only while it is attached.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Program {
+    #[default]
+    Attached,
+    /// The embedder detached the pane, and the program runs on.
+    Detached,
+    /// The program ended, and its exit is not among the events yet.
+    Exiting,
+    ExitReported,
+}
+
 #[derive(Debug, Default)]
 struct State {
     output: VecDeque<Item>,
@@ -121,7 +134,7 @@ struct State {
     pending: usize,
     answers: Vec<(u64, ClipboardAnswer)>,
     eof: OutputEnd,
-    child_exited: bool,
+    program: Program,
     shutdown: bool,
     animation_deadline: Option<Instant>,
     /// The worker sleeps in [`Mailbox::next`] with no hold deadline ([`Mailbox::idle`]).
@@ -193,8 +206,23 @@ impl Mailbox {
     /// Nobody answers clipboard requests any more (the child exited, or the embedder detached the pane): the read or
     /// write that waits now gets the answer already posted for it, if any, and is denied otherwise; each later one is
     /// denied at once.
+    pub(crate) fn deny_requests(&self) {
+        self.post(|state| {
+            if state.program == Program::Attached {
+                state.program = Program::Detached;
+            }
+        });
+    }
+
+    /// The child exited: clipboard requests are denied ([`Mailbox::deny_requests`]), and the output before the exit
+    /// report does not wait for the frontend to take events, until [`Mailbox::exit_reported`].
     pub(crate) fn child_exited(&self) {
-        self.post(|state| state.child_exited = true);
+        self.post(|state| state.program = Program::Exiting);
+    }
+
+    /// The exit is among the events: what a process that outlives the program prints waits for the frontend again.
+    pub(crate) fn exit_reported(&self) {
+        self.post(|state| state.program = Program::ExitReported);
     }
 
     /// The pane goes away: the worker stops at its next look.
@@ -328,7 +356,7 @@ impl Mailbox {
             if let Some((_, answer)) = answers.into_iter().find(|(answered, _)| *answered == id) {
                 return Answer::Given(answer);
             }
-            if state.child_exited {
+            if state.program != Program::Attached {
                 return Answer::ChildExited;
             }
             if Self::expired(&mut state, deadline) {
@@ -350,7 +378,7 @@ impl Mailbox {
             if state.shutdown {
                 return Room::Shutdown;
             }
-            if state.child_exited || free() {
+            if state.program == Program::Exiting || free() {
                 return Room::Free;
             }
             if Self::expired(&mut state, deadline) {
@@ -439,8 +467,21 @@ mod tests {
             mailbox.events_taken();
             assert_eq!(wait.join().unwrap(), Room::Free);
         });
+        mailbox.deny_requests();
+        assert_eq!(
+            mailbox.await_frontend(Some(passed), || false),
+            Room::Idle,
+            "a detached pane's program still waits"
+        );
         mailbox.child_exited();
         assert_eq!(mailbox.await_frontend(None, || false), Room::Free);
+        mailbox.exit_reported();
+        assert_eq!(
+            mailbox.await_frontend(Some(passed), || false),
+            Room::Idle,
+            "what outlives the program waits"
+        );
+        assert_eq!(mailbox.await_answer(1, None), Answer::ChildExited);
         mailbox.shutdown();
         assert_eq!(mailbox.await_frontend(None, || false), Room::Shutdown);
     }

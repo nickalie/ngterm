@@ -7,13 +7,14 @@
 //! has neither either: the painter's thread (`crate::painted`) takes their places. A stream pane has none of them
 //! either: its embedder's channel ([`crate::stream`]) takes the actor's place, and the embedder reports its end.
 //!
-//! Locks (Technical Details > Threads): `vt` → `capture` → leaves (`armed`, `published`, `divert`), and `vt` →
-//! `search`, never the reverse. The IO thread holds `vt` for one bounded slice of `vt_write` at a time; input
-//! ([`crate::input`]), selection and read-back hold it for one encode or format; the search worker
-//! ([`crate::search`]) for one feed, and ticks with `search` alone. Painting ([`Pane::frame`]) `try_lock`s `vt` and
-//! then `capture`, keeps `vt` only for the begin phase of the capture, and draws the previous frame when either is
-//! busy. Effect callbacks run under `vt` and copy into channels, except the render-hold callback, which takes `capture`
-//! (VT → capture, the one order) and captures the held frame there; nothing may take `vt` while holding `capture`.
+//! Locks (Technical Details > Threads): `vt` → `capture` → leaves (`armed`, `published`, `divert`), `vt` → `search`,
+//! and `vt` → `events` ← the mailbox ([`crate::mailbox`]), never the reverse; `events` is a leaf. The IO thread holds
+//! `vt` for one bounded slice of `vt_write` at a time; input ([`crate::input`]), selection and read-back hold it for
+//! one encode or format; the search worker ([`crate::search`]) for one feed, and ticks with `search` alone. Painting
+//! ([`Pane::frame`]) `try_lock`s `vt` and then `capture`, keeps `vt` only for the begin phase of the capture, and
+//! draws the previous frame when either is busy. Effect callbacks run under `vt` and copy into the event queue, except
+//! the render-hold callback, which takes `capture` (VT → capture, the one order) and captures the held frame there;
+//! nothing may take `vt` while holding `capture`.
 //!
 //! A synchronized-output hold the program never ends is ended after a second by whichever comes first: a paint, or
 //! the IO worker, which waits on its mailbox with that deadline while a hold is on and wakes the frontend.
@@ -1044,10 +1045,21 @@ impl Pane {
     /// again for the rest.
     #[must_use]
     pub fn take_events(&self) -> Vec<PaneEvent> {
+        self.take(crate::events::BATCH)
+    }
+
+    /// Every event that waits now, as [`Self::take_events`] gives them in batches: for a caller that weighs the
+    /// pane's newest state before it acts.
+    #[must_use]
+    pub fn take_waiting_events(&self) -> Vec<PaneEvent> {
+        self.take(usize::MAX)
+    }
+
+    fn take(&self, most: usize) -> Vec<PaneEvent> {
         self.shared.wake_pending.store(false, Ordering::Release);
-        let (events, more) = self.shared.events.take();
+        let (events, more) = self.shared.events.take(most);
         // the worker waits for room only behind a full batch
-        if events.len() == crate::events::BATCH {
+        if events.len() >= crate::events::BATCH {
             self.shared.mailbox.events_taken();
         }
         if more {
@@ -1085,7 +1097,7 @@ impl Pane {
     /// waits now gets the answer already given for it, if any, and is denied otherwise; each later one is denied at
     /// once.
     pub fn deny_clipboard_requests(&self) {
-        self.shared.mailbox.child_exited();
+        self.shared.mailbox.deny_requests();
     }
 
     /// Whether a clipboard read or write the frontend was asked about has no reply queued for the program yet. An
@@ -1562,6 +1574,7 @@ pub(crate) fn report_exit(shared: &Shared, code: Option<u32>, signal: Option<Str
         signal,
         held: outcome.held(),
     }));
+    shared.mailbox.exit_reported();
     shared.wake();
 }
 
@@ -1794,8 +1807,8 @@ impl Worker {
     }
 
     /// Wait while the frontend has a full batch of events to take, so a program that reports in a loop runs at the
-    /// frontend's speed. `false` when the pane shut down. The output of an ended program never waits: its exit report
-    /// follows its output.
+    /// frontend's speed. `false` when the pane shut down. The output of an ended program does not wait until its exit
+    /// is reported: the report follows that output.
     fn wait_for_frontend(&self) -> bool {
         while self.shared.events.is_full() {
             self.shared.wake();
@@ -2402,7 +2415,7 @@ mod tests {
         // a BEL outside any OSC: no read callback runs, so the armed answer is left over and must be cleared
         dispatch(&shared, 0x07, read, ClipboardAnswer::Text(Some("secret".to_owned())));
         assert!(lock(&shared.armed).is_none());
-        assert_eq!(shared.events.take().0, [PaneEvent::Bell]);
+        assert_eq!(shared.events.take(usize::MAX).0, [PaneEvent::Bell]);
         // a read nothing armed: denied, the program reads an empty clipboard
         lock(&shared.vt).terminal.vt_write(b"\x1b]52;c;?\x07");
         assert_eq!(shared.replies.queued(), b"\x1b]52;c;\x07".len());
@@ -2432,11 +2445,22 @@ mod tests {
             let feeding = scope.spawn(move || worker.feed(b"after"));
             asleep.recv_timeout(Duration::from_secs(20)).unwrap();
             assert_eq!(shared.counters.bytes.load(Ordering::Relaxed), fed);
-            assert_eq!(shared.events.take().0.len(), crate::events::BATCH);
+            assert_eq!(shared.events.take(crate::events::BATCH).0.len(), crate::events::BATCH);
             shared.mailbox.events_taken();
             assert!(feeding.join().unwrap());
         });
         assert_eq!(shared.counters.bytes.load(Ordering::Relaxed), fed + 5);
+    }
+
+    #[test]
+    fn output_after_the_exit_report_waits_for_the_frontend_again() {
+        let shared = shared(&PaneConfig::new(SIZE), mailbox()).unwrap();
+        shared.mark_eof();
+        shared.mailbox.child_exited();
+        assert_eq!(shared.mailbox.await_frontend(None, || false), Room::Free);
+        report_exit(&shared, Some(0), None);
+        let passed = Some(Instant::now());
+        assert_eq!(shared.mailbox.await_frontend(passed, || false), Room::Idle);
     }
 
     // the program is a POSIX shell script

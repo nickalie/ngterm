@@ -23,7 +23,7 @@ use ngterm_core::remote::reconnect::is_notice;
 use crate::effects::PaneEvent;
 use crate::pwd;
 
-/// The most events one [`EventQueue::take`] gives, and how many wait before the IO worker feeds no more output.
+/// The most events one [`crate::Pane::take_events`] gives, and how many wait before the IO worker feeds no more output.
 pub(crate) const BATCH: usize = 1024;
 /// How many events back a new one looks for those it replaces.
 const LOOK_BACK: usize = 16;
@@ -49,10 +49,10 @@ impl EventQueue {
         waiting.push_back(event);
     }
 
-    /// The oldest [`BATCH`] events, and whether more wait.
-    pub(crate) fn take(&self) -> (Vec<PaneEvent>, bool) {
+    /// The oldest events, `most` of them at most, and whether more wait.
+    pub(crate) fn take(&self, most: usize) -> (Vec<PaneEvent>, bool) {
         let mut waiting = self.lock();
-        let count = waiting.len().min(BATCH);
+        let count = waiting.len().min(most);
         let taken = waiting.drain(..count).collect();
         (taken, !waiting.is_empty())
     }
