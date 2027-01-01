@@ -9,7 +9,8 @@
 //!   done when one of them fails.
 //! - [`read`], [`try_exists`] and [`remove`] see a waiting save as done.
 //! - [`wait`] is for a caller that must know that its file is on the disk.
-//! - [`finish`] is the quit's: it waits a short time, then renames what is left with no sync.
+//! - [`settle`] and [`finish`] are the quit's: both wait a short time, and [`finish`] then renames what is left with no
+//!   sync.
 //!
 //! Until [`start`], and after [`finish`], every save is done when it returns. `ngterm-headless` never starts the writer:
 //! it has no window to keep responsive, and its journals order their writes by what has landed.
@@ -19,7 +20,7 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use super::json::{temporary_process, write_atomic, write_temporary};
 use super::library::WINDOWS_SUBDIRECTORY;
@@ -136,6 +137,20 @@ pub(crate) fn take_failures() -> Failures {
         .unwrap_or_default()
 }
 
+/// Whether the last save of `path` did not land after it was accepted, and nothing took that failure yet.
+pub(crate) fn failed(path: &Path) -> bool {
+    WRITER
+        .get()
+        .is_some_and(|writer| writer.lock().failures.contains_key(path))
+}
+
+/// Waits up to `limit` until nothing waits for the disk.
+pub(crate) fn settle(limit: Duration) {
+    if let Some(writer) = WRITER.get() {
+        drop(writer.settle(limit));
+    }
+}
+
 /// Ends the writer at the quit: waits up to `limit` for the disk, then puts what is left in place with no sync.
 pub fn finish(limit: Duration) {
     if let Some(writer) = WRITER.get() {
@@ -222,16 +237,19 @@ impl Queue {
         after.iter().any(|path| self.failures.contains_key(path))
     }
 
+    /// The files that the waiting step of `path` follows.
+    fn followed_by(&self, path: &Path) -> &[PathBuf] {
+        let waiting = self.waiting.iter().find(|step| step.path() == path);
+        waiting.map_or(&[], |step| &step.after)
+    }
+
     /// Adds `step` at the end and returns the one of the same file that it replaces; there is at most one.
     ///
     /// At the end, not in the old place: the files reach the disk in the order of their newest saves.
-    fn push(&mut self, mut step: Step) -> Option<Step> {
+    fn push(&mut self, step: Step) -> Option<Step> {
         let path = step.path().to_owned();
         let index = self.waiting.iter().position(|waiting| waiting.path() == path);
         let replaced = index.and_then(|index| self.waiting.remove(index));
-        if let Some(replaced) = &replaced {
-            step.after.extend_from_slice(&replaced.after);
-        }
         self.failures.remove(&path);
         let following = self.take_following(&path);
         self.waiting.push_back(step);
@@ -370,11 +388,13 @@ impl StateWriter {
             bytes: bytes.into(),
             temporary,
         };
-        let step = Step {
+        let mut step = Step {
             action: Action::Save(save, file),
             after,
         };
         let queue = self.lock();
+        // the new content still vouches for what the replaced one did
+        step.after.extend_from_slice(queue.followed_by(path));
         if queue.lost(&step.after) {
             drop(queue);
             step.discard();
@@ -431,20 +451,16 @@ impl StateWriter {
         !queue.failures.contains_key(path)
     }
 
+    fn settle(&self, limit: Duration) -> MutexGuard<'_, Queue> {
+        self.shared
+            .changed
+            .wait_timeout_while(self.lock(), limit, |queue| !queue.idle())
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+    }
+
     fn finish(&self, limit: Duration) {
-        let deadline = Instant::now() + limit;
-        let mut queue = self.lock();
-        while !queue.idle() {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            queue = self
-                .shared
-                .changed
-                .wait_timeout(queue, left)
-                .map_or_else(|poisoned| poisoned.into_inner().0, |(queue, _)| queue);
-        }
+        let mut queue = self.settle(limit);
         queue.closed = true;
         let syncing = queue.syncing.take();
         let files = queue.waiting.len() + usize::from(syncing.is_some());

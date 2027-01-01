@@ -154,8 +154,9 @@ impl LibraryPersistence {
 
     fn mark_unsaved(&mut self, id: Uuid) {
         writer::keep(&self.unsaved_path(id));
-        match fs::File::create(self.unsaved_path(id)).and_then(|mark| mark.sync_all()) {
-            Ok(()) => {
+        // no sync: the mark protects live sessions, which a power loss ends too
+        match fs::File::create(self.unsaved_path(id)) {
+            Ok(_) => {
                 self.unmarked.remove(&id);
             }
             Err(error) => {
@@ -196,9 +197,12 @@ impl LibraryPersistence {
                 .all(|pane| pane.is_some_and(|pane| listed.contains(&pane)))
     }
 
-    /// Whether window `id`'s file can be older than its last tree; a mark that cannot be looked up counts as one.
+    /// Whether window `id`'s file can be older than its last tree: by its mark, or by a late failure that
+    /// [`Self::mark_late_failures`] did not mark yet. A mark that cannot be looked up counts as one.
     fn is_marked_unsaved(&self, id: Uuid) -> bool {
-        self.unmarked.contains(&id) || writer::try_exists(&self.unsaved_path(id)).unwrap_or(true)
+        self.unmarked.contains(&id)
+            || writer::failed(&self.window_path(id))
+            || writer::try_exists(&self.unsaved_path(id)).unwrap_or(true)
     }
 
     fn window_store(&self, id: Uuid) -> PersistenceStore {
@@ -209,8 +213,7 @@ impl LibraryPersistence {
     /// closed window `id`'s file, which its store reads again when it opens. A row saved without an endpoint takes no
     /// mark, and a file that cannot be read is left alone.
     pub(crate) fn mark_window_rows_followed(&self, id: Uuid, marks: &[String], origin: &crate::model::SavedOrigin<'_>) {
-        let store = self.window_store(id);
-        let Ok(mut snapshot) = store.load_checked() else {
+        let Ok(mut snapshot) = self.read_window_checked(id) else {
             return;
         };
         let Some(rows) = snapshot.remote_sessions.as_mut() else {
@@ -219,7 +222,7 @@ impl LibraryPersistence {
         if !crate::model::mark_saved_rows(rows, marks, origin) {
             return;
         }
-        if let Err(error) = store.save(&snapshot) {
+        if let Err(error) = self.window_store(id).save(&snapshot) {
             tracing::warn!(%error, window = %id, "could not record handled companions in a closed window");
         }
     }
@@ -801,8 +804,9 @@ impl LibraryPersistence {
             if library.is_open(info.id) {
                 continue;
             }
-            let store = self.window_store(info.id);
-            let mut snapshot = store.load();
+            let Ok(mut snapshot) = self.read_window_checked(info.id) else {
+                continue;
+            };
             let mut changed = false;
             for session in snapshot
                 .workspaces
@@ -811,7 +815,7 @@ impl LibraryPersistence {
             {
                 changed |= session.font_size.take().is_some();
             }
-            if changed && let Err(error) = store.save(&snapshot) {
+            if changed && let Err(error) = self.window_store(info.id).save(&snapshot) {
                 tracing::warn!(%error, window = %info.id, "clearing a closed window's font sizes failed");
             }
         }

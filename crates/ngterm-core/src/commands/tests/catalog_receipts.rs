@@ -1426,6 +1426,56 @@ fn a_waiting_receipt_waits_again_for_a_window_that_fails_late() {
     });
 }
 
+/// A table that is written alone still follows the windows that the disk did not take yet.
+#[test]
+fn a_receipt_written_alone_follows_the_windows_that_wait() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = unsaved_receipt(dir.path());
+        let temporary = temporary_of(&file);
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Mutex::new(held);
+        start_writer(dir.path(), move |name| {
+            let _ = held.lock().unwrap().recv();
+            name.starts_with(&temporary)
+        });
+        assert!(core.save_windows());
+        let _ = core.commit();
+        drop(release);
+        assert!(!crate::persist::writer::wait(&dir.path().join(OPERATIONS_FILE_NAME)));
+        assert!(!receipt_on_disk(dir.path(), "ws"));
+    });
+}
+
+/// The disk refuses a save of the quit one time, after everything is written and while the quit waits.
+fn the_quit_writes_again_after_one_failure(of_the_window: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, file) = unsaved_receipt(dir.path());
+    let table = dir.path().join(OPERATIONS_FILE_NAME);
+    let temporary = temporary_of(if of_the_window { &file } else { &table });
+    let (first, refuses) = (AtomicBool::new(true), AtomicBool::new(true));
+    start_writer(dir.path(), move |name| {
+        if first.swap(false, Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            return false;
+        }
+        name.starts_with(&temporary) && refuses.swap(false, Ordering::SeqCst)
+    });
+    assert!(core.save_all());
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\"dev\""));
+    assert!(receipt_on_disk(dir.path(), "ws"));
+}
+
+#[test]
+fn the_quit_writes_a_window_again_that_fails_while_it_waits() {
+    run_alone(|| the_quit_writes_again_after_one_failure(true));
+}
+
+#[test]
+fn the_quit_writes_a_table_again_that_fails_while_it_waits() {
+    run_alone(|| the_quit_writes_again_after_one_failure(false));
+}
+
 /// A table with a dropped operation whose save failed late: the operation is on no disk yet.
 fn table_failed_late(dir: &Path) -> (Core, Arc<AtomicBool>) {
     let (mut core, _) = persistent_served(dir);

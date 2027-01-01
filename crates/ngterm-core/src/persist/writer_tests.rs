@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Instant;
 
 use ngterm_host::fakes::run_alone;
 
@@ -324,6 +325,22 @@ fn a_file_does_not_land_when_one_that_it_follows_fails() {
     assert_eq!(names(dir.path()), ["table", "window"]);
 }
 
+/// The receipts of a deleted window go also when the window that their last save followed fails.
+#[test]
+fn a_removal_does_not_follow_the_files_of_the_save_that_it_replaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let (window, table) = (dir.path().join("window"), dir.path().join("table"));
+    fs::write(&table, "old").unwrap();
+    let (writer, disk) = writer(dir.path());
+    writer.save(&window, b"w".to_vec(), Vec::new()).unwrap();
+    disk.stuck();
+    writer.save(&table, b"new".to_vec(), vec![window.clone()]).unwrap();
+    writer.remove(&table, Vec::new()).unwrap();
+    disk.done.send(broken()).unwrap();
+    assert!(writer.wait(&table));
+    assert!(names(dir.path()).is_empty());
+}
+
 #[test]
 fn a_failed_save_counts_only_when_no_newer_one_waits() {
     let dir = tempfile::tempdir().unwrap();
@@ -406,5 +423,39 @@ fn a_late_failure_marks_the_window_and_the_index_until_a_save_lands() {
         assert_eq!(unsaved(&core), (false, false));
         finish(Duration::from_secs(20));
         assert!(!mark.exists());
+    });
+}
+
+/// A reopen or a rewrite of the file can come before the next commit marks the loss.
+#[test]
+fn a_closed_window_whose_save_failed_late_reads_as_a_loss_at_once() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut persistence = LibraryPersistence::new(dir.path());
+        let mut library = persistence.bootstrap("/home/user");
+        let window = library.active_window_id().unwrap();
+        library.new_window(Some("other"));
+        let sessions = library.store_mut(window).unwrap().sessions_mut();
+        sessions.for_each(|session| session.font_size = Some(20.0));
+        assert!(persistence.save_window(&mut library, window));
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+
+        persistence.close_window(&mut library, window);
+        let lost = |persistence: &LibraryPersistence| {
+            let saved = persistence.read_window_checked(window).unwrap();
+            saved.lost_tree.is_some()
+        };
+        assert!(!lost(&persistence));
+        disk.take(broken());
+        assert!(!wait(&persistence.window_path(window)));
+        assert!(lost(&persistence));
+
+        persistence.reset_session_font_sizes_all_windows(&mut library);
+        disk.take(Ok(()));
+        assert!(wait(&persistence.window_path(window)));
+        assert!(lost(&persistence), "a rewrite of the old file keeps the loss");
+        assert!(persistence.load_window(&mut library, window));
+        assert!(library.store(window).unwrap().lost_tree.is_some());
     });
 }
