@@ -6,7 +6,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
+use ngterm_core::live::daemon_name;
+use ngterm_core::live::lead::{LeadNotice, LeadRole};
 use ngterm_core::remote::ssh::SESSION_GONE;
+use ngterm_proto::ControlLiveEndpoint;
 use std::time::{Duration, Instant};
 
 use ngterm_term::{ClipboardAnswer, GridSize, Outgoing, PaneEvent, Progress, StreamOut};
@@ -16,7 +19,7 @@ use uuid::Uuid;
 use super::{Note, Panes, Phase, Tail, Target, config};
 use crate::api::{Machine, PaneSlot};
 use crate::transport::fake::{FakeConnection, FakeTransport};
-use crate::transport::{Channel, ChannelEnd, ChannelInput, Transport};
+use crate::transport::{Channel, ChannelEnd, ChannelInput, Connection, Learned, Transport, TransportError};
 
 #[test]
 fn a_shown_panes_terminal_has_kitty_images_off_and_wakes_its_owner() {
@@ -349,5 +352,77 @@ fn a_report_read_after_the_attach_ended_does_not_bring_its_progress_back() {
             panes.handle(0, report());
             assert_eq!(told(&mut panes), [None], "only the end");
         }
+    });
+}
+
+/// A connection whose channels never open.
+struct Silent;
+
+impl Connection for Silent {
+    async fn exec(&self, _command: &str, _pty: Option<GridSize>) -> Result<Channel, TransportError> {
+        std::future::pending().await
+    }
+
+    fn learned(&self) -> Learned {
+        Learned::default()
+    }
+
+    fn set_learned(&self, _learned: Learned) {}
+
+    fn close(&self) {}
+
+    async fn lost(&self) {
+        std::future::pending::<()>().await;
+    }
+}
+
+#[test]
+fn a_drain_applies_a_role_report_behind_a_flood_of_notifications() {
+    let (machine, session, pane) = ("machine", Uuid::from_u128(1), Uuid::from_u128(2));
+    let size = GridSize {
+        cols: 80,
+        rows: 24,
+        cell_width: 9,
+        cell_height: 18,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let local = tokio::task::LocalSet::new();
+    local.block_on(&runtime, async {
+        let (notes, _noted) = mpsc::unbounded_channel();
+        let mut panes = Panes::new(notes);
+        let target = Target {
+            machine_id: machine.to_owned(),
+            session_id: session.to_string(),
+            pane,
+            daemon: daemon_name(pane),
+            endpoint: ControlLiveEndpoint {
+                peer: None,
+                attach_bridge: None,
+                executable: "/ngterm-session".to_owned(),
+                socket_directory: "/tmp/ngterm-live-x".to_owned(),
+            },
+        };
+        let (slot, _) = panes.show(target, Rc::new(Silent), size).unwrap();
+        let terminal = slot.terminal().unwrap();
+        let shown = &mut panes.shown[0];
+        let nonce = shown.lead.as_ref().unwrap().attachment().nonce.clone();
+        let (feed, _out) = shown.attachment.as_mut().unwrap().ends.take().unwrap();
+
+        let mut output = b"\x1b]9;n\x07".repeat(3000);
+        output.extend(format!("\x1b]2;{}{nonce}:follower:1\x07", LeadNotice::PREFIX).into_bytes());
+        assert!(feed.deliver(&output));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while terminal.stats().bytes < output.len() as u64 {
+            assert!(Instant::now() < deadline, "the terminal never took the output");
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let session = session.to_string();
+        panes.drain(machine, &session, pane);
+        let standing = panes.standing(machine, &session, pane).unwrap();
+        assert_eq!(standing.role, Some(LeadRole::Follower));
     });
 }

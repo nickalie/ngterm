@@ -477,7 +477,7 @@ impl<C: Connection> Panes<C> {
         let Some(terminal) = self.shown[index].slot.terminal() else {
             return Vec::new();
         };
-        let taken = terminal.take_events();
+        let taken = terminal.take_waiting_events();
         if taken.is_empty() {
             return Vec::new();
         }
