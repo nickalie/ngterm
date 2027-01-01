@@ -779,11 +779,38 @@ fn the_pump_moves_the_native_window_and_buries_released_web_views(cx: &mut TestA
     sync_later(page.id());
     settle_until(cx, || !probe.take().is_empty());
 
-    bury(page.native().unwrap(), Some(folder.clone()));
+    bury(page.native().unwrap(), Some(folder.clone()), false);
     assert!(!probe.dropped(), "the page still holds it");
     cx.update(|cx| page.close(cx));
     assert!(!page.active() && page.native().is_none());
     settle_until(cx, || probe.dropped() && folder_is_gone(&folder));
+}
+
+#[gpui_kit::test]
+fn a_closed_page_that_holds_the_keyboard_hands_it_back_before_its_web_view_goes(cx: &mut TestAppContext) {
+    pumped(cx);
+    let source = url_overlay();
+    let model = Model::new(&source);
+    let handed_back = |probe: &Probe| {
+        let calls = probe.take();
+        calls.iter().filter(|call| matches!(call, Call::FocusParent)).count()
+    };
+    for (holds, expected) in [(true, 1), (false, 0)] {
+        let (page, probe) = realized(&source, &model);
+        cx.update(|cx| {
+            page.report(Report::Focus(holds), cx);
+            page.close(cx);
+        });
+        settle_until(cx, || probe.dropped());
+        assert_eq!(handed_back(&probe), expected, "holds the keyboard: {holds}");
+    }
+
+    let (hidden, probe) = realized(&source, &model);
+    cx.update(|cx| hidden.report(Report::Focus(true), cx));
+    settle_until(cx, || handed_back(&probe) == 1);
+    cx.update(|cx| hidden.close(cx));
+    settle_until(cx, || probe.dropped());
+    assert_eq!(handed_back(&probe), 0, "a hidden page handed it back before");
 }
 
 #[gpui_kit::test]
@@ -1629,7 +1656,7 @@ fn shutdown_lets_the_pages_go_and_refuses_what_comes_after() {
         let id = page.id();
         drop(page);
         let (buried, buried_probe) = FakeView::made();
-        with(|registry| registry.graveyard.push((buried, None)));
+        with(|registry| registry.graveyard.push((buried, None, false)));
         shutdown();
         assert!(self::page(id).is_none());
         assert_eq!(PageHost.web_views_unavailable().as_deref(), Some("the app is quitting"));
