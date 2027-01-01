@@ -298,6 +298,23 @@ fn the_images_of_both_screens_come_each_while_its_screen_shows() {
 }
 
 #[test]
+fn images_of_many_megabytes_under_a_full_screen_program_come_after_it_ends() {
+    // three of them take 13 MB, and the library's own limit is 10 MB
+    const SIDE: u32 = 1200;
+    let ids = [1, 2, 3];
+    let core = session();
+    core.read(ids.map(|id| image('T', id, SIDE, ",c=8,r=4")).join("\r\n").as_bytes());
+    core.read(b"\x1b[?1049h\x1b[2Jfull");
+    let mut viewer = Viewer::attach(&core);
+    viewer.finish();
+    core.read(b"\x1b[?1049l");
+    viewer.finish();
+    viewer.assert_shows_the_session("the shell's screen");
+    let shown: Vec<_> = drawn(&mut viewer.terminal).iter().map(|drawn| drawn.image).collect();
+    assert_eq!(shown, ids);
+}
+
+#[test]
 fn the_text_and_new_output_never_wait_for_more_than_one_part() {
     let core = session();
     core.read(format!("{}prompt", image('T', 1, 600, "")).as_bytes());
