@@ -677,7 +677,12 @@ impl Pane {
     pub(crate) fn paint(file: PathBuf, config: &PaneConfig) -> Result<Self, PaneError> {
         let (events_tx, events) = mpsc::channel();
         let mailbox = Arc::new(Mailbox::new(ReadPause::new()));
-        let shared = Arc::new(shared(config, events_tx, mailbox)?);
+        // the painter's rows are cut to the cells of whole clusters (`ngterm_core::cells`)
+        let config = PaneConfig {
+            grapheme_clusters: true,
+            ..config.clone()
+        };
+        let shared = Arc::new(shared(&config, events_tx, mailbox)?);
         // nothing reads the terminal's replies
         shared.replies.close();
         let painted = Arc::new(Painted::new(file));

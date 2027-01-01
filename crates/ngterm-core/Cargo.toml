@@ -45,6 +45,8 @@ unicode-normalization.workspace = true
 # the general category of a hovered link's characters (link_hover.rs)
 unicode-properties.workspace = true
 unicode-segmentation.workspace = true
+# the cells of a character in a HUD's panel (cells.rs)
+unicode-width.workspace = true
 url.workspace = true
 uuid.workspace = true
 
