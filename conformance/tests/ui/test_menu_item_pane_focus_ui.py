@@ -15,6 +15,9 @@ from agterm_conformance.wait import wait_until
 
 ROUNDS = 5
 
+# Inside the titlebar strip, and below the sizing border on its top edge: Windows keeps a press there to itself.
+TITLEBAR_HEIGHT_SHARE = 0.025
+
 # Items that re-read a file or change the font size, and open nothing.
 ITEMS_THAT_OPEN_NOTHING = [
     ("File", "Reload Hooks"),
@@ -137,7 +140,7 @@ def test_a_click_outside_closes_a_menu_and_the_focused_pane_gets_the_keys(ctl, u
             assert_ok(ctl.request("session.focus", sid, pane=pane))
             ui.mouse_click(ui.find("add-session"))
             ui.menu_item("New Session")
-            ui.mouse_click(ui.window(), offset=(0.6, 0.01))
+            ui.mouse_click(ui.window(), offset=(0.6, TITLEBAR_HEIGHT_SHARE))
             ui.type_text(word)
             ctl.wait_text(sid, re.escape(word), pane=pane)
             assert word not in _pane_text(ctl, sid, other)
