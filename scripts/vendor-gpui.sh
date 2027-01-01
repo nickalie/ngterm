@@ -133,7 +133,8 @@ built() {
   cp -a "$scratch/pristine/$crate" "$scratch/built/$crate"
   for patch in "$root/build/patches/$crate"/*.patch; do
     [[ "$patch" == "$stop" ]] && break
-    patch -s -p1 -d "$scratch/built/$crate" <"$patch" || die "$(basename "$patch") does not apply to $crate $GPUI_VERSION"
+    # -E: the patches have no dates, so patch would leave a deleted file empty
+    patch -s -E -p1 -d "$scratch/built/$crate" <"$patch" || die "$(basename "$patch") does not apply to $crate $GPUI_VERSION"
   done
 }
 
