@@ -120,7 +120,7 @@ impl Terminal {
     ///
     /// [`Error::InvalidValue`] for a point outside its space.
     pub fn row_wraps(&self, point: Point) -> Result<bool, Error> {
-        wrapped(&self.grid_ref(point)?)
+        row_flag(&self.grid_ref(point)?, ffi::GHOSTTY_ROW_DATA_WRAP)
     }
 }
 
