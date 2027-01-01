@@ -11,13 +11,13 @@
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use clap::Parser;
 #[cfg(windows)]
 use ngterm_app::integrations::cli;
 use ngterm_app::integrations::hooks::{self, OpenCodeStart};
-use ngterm_app::integrations::{Environment, InstallError, claude_version, opencode, skill};
+use ngterm_app::integrations::{Environment, InstallError, PROBE_TIMEOUT, claude_version, opencode, skill};
 use ngterm_core::paths::{self, ProcessEnv};
 use ngterm_core::state_lock::StateDirectoryLock;
 use ngterm_headless::{Options, relaunch};
@@ -94,14 +94,17 @@ const OPENCODE_SKIPPED: &str =
 /// # Errors
 ///
 /// No home directory to install into: nothing was installed.
-fn install_agent_integrations(version: Option<opencode::Version>) -> Result<Installed, InstallError> {
+fn install_agent_integrations(
+    version: Option<opencode::Version>,
+    probe_limit: Duration,
+) -> Result<Installed, InstallError> {
     let mut env = Environment::process()
         .ok_or_else(|| InstallError("No home directory was found to install into.".to_owned()))?;
     // The login-shell probe must not inherit the caller's terminal identity or reach its control socket.
     env.vars.retain(|key, _| !key.starts_with("NGTERM_"));
     let (probe, claude_version) = std::thread::scope(|scope| {
-        let claude = scope.spawn(|| claude_version::detect(&env.vars));
-        let probe = opencode::detect(&env.vars, &env.home_str());
+        let claude = scope.spawn(|| claude_version::detect_with_timeout(&env.vars, probe_limit));
+        let probe = opencode::detect_with_timeout(&env.vars, &env.home_str(), probe_limit);
         (probe, claude.join().ok().flatten())
     });
     let mut results = Vec::new();
@@ -164,8 +167,8 @@ fn put_cli_on_path() {
 }
 
 /// `--install-agent-hooks`: the installers' results on standard output; a hooks failure is the error.
-fn install_agent_hooks(version: Option<opencode::Version>) -> Result<(), InstallError> {
-    let installed = install_agent_integrations(version)?;
+fn install_agent_hooks(version: Option<opencode::Version>, probe_limit: Duration) -> Result<(), InstallError> {
+    let installed = install_agent_integrations(version, probe_limit)?;
     if installed.opencode_skipped {
         eprintln!("{OPENCODE_SKIPPED}");
     }
@@ -185,8 +188,8 @@ fn sets_up_agents(options: &Options, staged: bool) -> bool {
 }
 
 /// A start's install or update of the agent skill and hooks, into the log: a failure there does not stop the server.
-fn set_up_agents(version: Option<opencode::Version>) {
-    match install_agent_integrations(version) {
+fn set_up_agents(version: Option<opencode::Version>, probe_limit: Duration) {
+    match install_agent_integrations(version, probe_limit) {
         Ok(installed) => {
             for (warning, title, text) in installed.results {
                 if warning {
@@ -254,12 +257,17 @@ fn detach() -> ExitCode {
 
 fn main() -> ExitCode {
     ngterm_core::coverage::own_profile_in_killing_job();
-    let cli = Cli::parse();
+    start(&Cli::parse(), PROBE_TIMEOUT)
+}
+
+/// The whole program. Each version probe of the agents ends at `probe_limit`, which a test makes long enough to end the
+/// program first.
+fn start(cli: &Cli, probe_limit: Duration) -> ExitCode {
     if cli.detach {
         return detach();
     }
     if cli.install_agent_hooks {
-        return match install_agent_hooks(cli.opencode_version) {
+        return match install_agent_hooks(cli.opencode_version, probe_limit) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("ngterm-headless: {}", error.0);
@@ -288,7 +296,7 @@ fn main() -> ExitCode {
     // before any pane's shell starts, so a first start's shells already source the shell integration
     let staged = Environment::process_is_staged();
     if sets_up_agents(&options, staged) {
-        set_up_agents(options.opencode_version);
+        set_up_agents(options.opencode_version, probe_limit);
     } else {
         tracing::info!("the agent skill and hooks are left as they are");
     }

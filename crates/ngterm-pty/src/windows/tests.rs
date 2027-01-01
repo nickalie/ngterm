@@ -655,6 +655,39 @@ fn killing_the_tree_ends_what_escaped_its_job() {
     bystander.kill().expect("the bystander's end");
 }
 
+/// A `cmd.exe` and the ping it waits for, of a [`spawn_callers_tree`] that is not released yet.
+fn callers_tree() -> (CallersTree, [OwnedHandle; 2]) {
+    let mut command = std::process::Command::new("cmd.exe");
+    command.args(["/d", "/c", "ping -n 300 127.0.0.1 >nul"]);
+    let (shell, tree) = spawn_callers_tree(&mut command, CREATE_NO_WINDOW).expect("a tree");
+    let ping = watched(child_of(shell.id(), "ping.exe")).expect("the ping");
+    (tree, [watched(shell.id()).expect("the shell"), ping])
+}
+
+#[test]
+fn a_callers_tree_ends_as_it_drops() {
+    let (tree, processes) = callers_tree();
+    drop(tree);
+    for process in &processes {
+        wait_until("the end of the tree", || !runs(process.as_handle()));
+    }
+}
+
+#[test]
+fn a_released_callers_tree_runs_on() {
+    let (tree, processes) = callers_tree();
+    tree.release();
+    for process in &processes {
+        let pid = pid_of(process).to_string();
+        let end = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &pid])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .expect("taskkill");
+        assert!(end.status.success(), "the release ended the tree: {end:?}");
+    }
+}
+
 /// The close of a job takes back what escaped it first, so the close ends it with the tree.
 #[test]
 fn the_close_of_a_job_ends_what_escaped_it() {

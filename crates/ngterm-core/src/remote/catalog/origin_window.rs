@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::PROBE_DEADLINE;
 use crate::catalog::origin::OriginRefusal;
-use crate::remote::peer::{self, RemotePeer};
+use crate::remote::peer;
 use crate::remote::ssh;
 use crate::remote::tree::{RemoteCommandResult, RemoteCommandRunner};
 use crate::remote::viewer::{Answer, run_off_thread, take_answer};
@@ -111,10 +111,7 @@ fn short_id(id: &str) -> String {
 
 /// The refusal of `--origin-window` for a host whose server has no windows.
 pub(crate) fn no_windows_to_name(host: &str) -> String {
-    let server = match peer::window_peer(host) {
-        RemotePeer::Ngterm => "ngterm-headless",
-        RemotePeer::Agterm => peer::agterm::SERVER,
-    };
+    let server = peer::server_program(peer::window_peer(host));
     format!("{host} runs {server}, which has no windows to name")
 }
 

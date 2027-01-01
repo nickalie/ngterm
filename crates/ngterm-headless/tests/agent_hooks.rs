@@ -6,7 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
 use ngterm_core::state_lock::StateDirectoryLock;
 #[cfg(unix)]
@@ -172,6 +173,38 @@ fn an_install_in_a_terminal_outlives_the_job_control_of_a_bash_login_shell() {
     );
     assert_eq!(fs::read_to_string(&probes).unwrap(), "none\nnone\n");
     assert!(home.join(".claude/settings.json").is_file());
+}
+
+/// The `claude` hangs for longer than the install takes, so only the limit of the probe can end it in that time.
+#[test]
+fn an_install_goes_on_after_the_limit_of_a_probe_that_hangs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, bin) = (dir.path().join("home"), dir.path().join("bin"));
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&bin).unwrap();
+    #[cfg(unix)]
+    {
+        write_executable(&bin.join("claude"), "#!/bin/sh\nPATH=/usr/bin:/bin\nsleep 300\n").unwrap();
+        write_executable(&bin.join("login-shell"), "#!/bin/sh\nexec /bin/sh -c \"$2\"\n").unwrap();
+    }
+    #[cfg(windows)]
+    fs::write(
+        bin.join("claude.cmd"),
+        "@\"%SystemRoot%\\System32\\ping.exe\" -n 300 127.0.0.1 >nul\r\n",
+    )
+    .unwrap();
+    let started = Instant::now();
+    let output = installer(&home, &dir.path().join("state"))
+        .env("SHELL", bin.join("login-shell"))
+        .env("PATH", &bin)
+        .output()
+        .unwrap();
+    let took = started.elapsed();
+    assert!(output.status.success(), "{output:?}");
+    assert!((3..240).contains(&took.as_secs()), "{took:?}");
+    let settings = fs::read_to_string(home.join(".claude/settings.json")).unwrap();
+    assert!(settings.contains("ngterm-claude-status"), "{settings}");
+    assert!(!settings.contains("\"Interrupt\""), "{settings}");
 }
 
 #[test]

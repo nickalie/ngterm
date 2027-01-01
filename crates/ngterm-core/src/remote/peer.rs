@@ -70,6 +70,15 @@ pub mod agterm {
     pub const SERVER: &str = "agterm-server";
 }
 
+/// The headless server of each peer, which has no windows.
+#[must_use]
+pub const fn server_program(peer: RemotePeer) -> &'static str {
+    match peer {
+        RemotePeer::Ngterm => "ngterm-headless",
+        RemotePeer::Agterm => agterm::SERVER,
+    }
+}
+
 /// The session link prefix printed by each peer.
 #[must_use]
 pub fn session_link_prefix(peer: RemotePeer) -> &'static str {
