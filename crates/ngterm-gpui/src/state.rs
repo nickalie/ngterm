@@ -6,9 +6,8 @@
 //! windows' `tree.changed` debounces armed on the loop) and records what the frontend must do with the app context
 //! ([`FrontendWork`]). Handlers never touch the state in place: they [`post`] a task. The loop's consumer runs each
 //! task with the state, then brings the windows in line with the model (`windows.rs`, the GTK build's settle-time
-//! windows sync) and lands the frontend work (`app.rs`). The one exception is a follower's poll
-//! ([`ngterm_core::settles_after`]: `events.read`, `msg.read`): it changes nothing a commit or a window reads, so it
-//! skips both the settle and the windows' sync.
+//! windows sync) and lands the frontend work (`app.rs`). The one exception is a task that
+//! changed nothing a commit or a window reads (`Landing::Skip`): it skips both the settle and the windows' sync.
 
 use std::cell::RefCell;
 use std::panic::{self, AssertUnwindSafe};
@@ -285,7 +284,8 @@ pub struct NotifyFocus {
 enum Landing {
     #[default]
     Sync,
-    /// The task changed nothing the windows show ([`ngterm_core::settles_after`]).
+    /// The task changed nothing the windows show: a follower's poll ([`ngterm_core::settles_after`]), a progress
+    /// report that changed no row, or a page's own close that waits or was handed off before.
     Skip,
 }
 
