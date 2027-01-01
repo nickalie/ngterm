@@ -559,10 +559,10 @@ fn reported_geometry_measures_the_panel() {
     assert!(!fixture.core.report_hud_frames(id, &frames), "no hud: only cached");
     assert!(open(&mut fixture, id, "working").ok);
     let read = node(&mut fixture, id)["hud"].clone();
-    // "working" is 7 cells + 4 padding = 11 cells of 8px + 16pt (21.3px) padding over 1000px: 11% (rounded up)
+    // "working" is 7 cells + 4 padding = 11 cells of 8pt + 16pt padding over 1000pt: 11% (rounded up)
     assert_eq!(read["sizePercent"], 11);
-    // 3 rows of 16px + 12pt (16px) padding over 600px: 11%
-    assert_eq!(read["heightPercent"], 11);
+    // 3 rows of 16pt + 12pt padding over 600pt: 10%
+    assert_eq!(read["heightPercent"], 10);
     let wider = HudPaneFrames {
         detail: Some(HudPaneFrame {
             width: 500.0,
@@ -571,8 +571,7 @@ fn reported_geometry_measures_the_panel() {
         ..frames
     };
     assert!(fixture.core.report_hud_frames(id, &wider));
-    // 109.3px over 500px
-    assert_eq!(node(&mut fixture, id)["hud"]["sizePercent"], 22);
+    assert_eq!(node(&mut fixture, id)["hud"]["sizePercent"], 21);
 }
 
 #[test]
@@ -693,8 +692,8 @@ fn a_narrowed_pane_rewraps_a_markdown_hud_and_grows_it_by_the_added_row() {
         cell_height: CELL.1,
         pane_width: 400.0,
         pane_height: 1000.0,
-        padding_width: 32.0 / 3.0,
-        padding_height: 8.0,
+        padding_width: 8.0,
+        padding_height: 6.0,
     };
     let expected = crate::hud::rendered_body(
         &spec,
@@ -864,15 +863,15 @@ fn a_changed_cell_on_the_live_panel_remeasures_it_at_an_unchanged_frame() {
     assert!(fixture.core.refresh_hud(id));
 
     let state = slot(&fixture, id);
-    assert_eq!(state.height_points, Some(2.0 * 21.0 + 16.0));
+    assert_eq!(state.height_points, Some(2.0 * 21.0 + 12.0));
     let overlay = &fixture.store().session(id).unwrap().overlay;
     let metrics = crate::hud::PaneMetrics {
         cell_width: 9.0,
         cell_height: 21.0,
         pane_width: 1600.0,
         pane_height: 1000.0,
-        padding_width: 32.0 / 3.0,
-        padding_height: 8.0,
+        padding_width: 8.0,
+        padding_height: 6.0,
     };
     let grid = crate::hud::paint_grid(
         &overlay.effective_hud_spec().unwrap(),

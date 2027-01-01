@@ -491,7 +491,11 @@ fn lay_out(
     explicit: Padding,
     cx: &mut App,
 ) -> Padding {
-    let geometry = Geometry::new(screen, metrics, explicit, shared.config().padding.balance);
+    let balance = shared.config().padding.balance;
+    let geometry = match shared.grid.get() {
+        Some(grid) => Geometry::of_grid(grid, screen, metrics, explicit, balance),
+        None => Geometry::new(screen, metrics, explicit, balance),
+    };
     if screen.0 == 0 || screen.1 == 0 {
         return geometry.padding;
     }
@@ -512,10 +516,8 @@ fn lay_out(
 }
 
 /// Logical pixels to whole device pixels (floored, as a surface's pixel size is).
-pub(crate) fn device_from(logical: f32, scale: f32) -> u32 {
-    // GPUI lays out in whole device pixels, and the division by a scale such as 1.75 can come back a hair under one
-    let slack = 0.01;
-    let device = (logical * scale + slack).floor().max(0.0);
+fn device_from(logical: f32, scale: f32) -> u32 {
+    let device = (logical * scale).floor().max(0.0);
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,

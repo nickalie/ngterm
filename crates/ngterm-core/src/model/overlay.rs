@@ -65,6 +65,8 @@ pub struct HudState {
     pub height_percent: i64,
     /// The height the panel is laid out at, in the frontend's logical pixels; `None` over an unmeasured pane.
     pub height_points: Option<f64>,
+    /// The grid in the header of the body file, which the panel's terminal takes.
+    pub grid: hud::Grid,
     /// The point size the panel's surface was created at.
     pub font_size: Option<f64>,
     /// The width an `overlay.resize` forced, until the next open or update.
@@ -432,6 +434,7 @@ impl AppStore {
             file: opening.file,
             height_percent: opening.size.height_percent,
             height_points: opening.size.height_points,
+            grid: hud::Grid::default(),
             font_size: opening.font_size,
             resized_width_percent: None,
         });
