@@ -202,7 +202,7 @@ impl Core {
         } = run;
         let stage = match stage {
             CreateStage::Checking(answer) => self.step_checking(&mut flow, (&host, peer), &request, answer),
-            CreateStage::Creating(answer) => self.step_creating(&mut flow, &host, answer),
+            CreateStage::Creating(answer) => self.step_creating(&mut flow, (&host, peer), answer),
             CreateStage::Waiting(waiting) => self.step_waiting(&mut flow, (&host, peer), workspace, &request, waiting),
         }?;
         flow.step = Step::CreatingSession(CreateRun {
@@ -225,7 +225,7 @@ impl Core {
         let Some(result) = take_answer(&answer) else {
             return Some(CreateStage::Checking(answer));
         };
-        if let Err(reason) = check_restore_mode(&result, host) {
+        if let Err(reason) = check_restore_mode(&result, host, peer) {
             self.attach_failed(flow, &reason);
             return None;
         }
@@ -237,11 +237,16 @@ impl Core {
         Some(CreateStage::Creating(answer))
     }
 
-    fn step_creating(&mut self, flow: &mut AttachFlow, host: &str, answer: Answer) -> Option<CreateStage> {
+    fn step_creating(
+        &mut self,
+        flow: &mut AttachFlow,
+        (host, peer): (&str, RemotePeer),
+        answer: Answer,
+    ) -> Option<CreateStage> {
         let Some(result) = take_answer(&answer) else {
             return Some(CreateStage::Creating(answer));
         };
-        let created = match session_created(&result, host) {
+        let created = match session_created(&result, host, peer) {
             Ok(created) => created,
             Err(reason) => {
                 self.attach_failed(flow, &reason);

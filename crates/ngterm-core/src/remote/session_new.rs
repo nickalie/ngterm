@@ -8,6 +8,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::origin_replies::option_argument;
+use super::peer::{self, RemotePeer};
 use crate::error::ControlError;
 use crate::resolve::{TargetResolution, resolve, trimmed};
 
@@ -53,10 +54,10 @@ const BLANK_WORKSPACE: &str = "workspace name must not be blank";
 const TWO_WORKSPACES: &str = "use either --workspace or --workspace-name, not both";
 const NOT_A_WORKSPACE: &str = "--workspace must be a workspace id or root";
 
-/// Why `host`'s ngterm cannot create a session for this machine.
+/// Why `host`'s app cannot create a session for this machine.
 #[must_use]
-pub fn too_old(host: &str) -> String {
-    format!("the ngterm on {host} is too old to create sessions for another machine")
+pub fn too_old(host: &str, peer: RemotePeer) -> String {
+    peer::too_old(peer, host, "to create sessions for another machine")
 }
 
 /// The refusal of a named window on a host that has none.
@@ -174,11 +175,11 @@ struct MacCatalog {
 /// # Errors
 ///
 /// Why nothing is created there; `None` when the reply is no answer at all.
-pub fn origin_kind(stdout: &str, host: &str) -> Result<OriginKind, Option<String>> {
+pub fn origin_kind(stdout: &str, host: &str, peer: RemotePeer) -> Result<OriginKind, Option<String>> {
     let reply: VersionReply = serde_json::from_str(stdout.trim()).map_err(|_| None)?;
     let fields = reply.result.filter(|_| reply.ok);
     let Some(fields) = fields else {
-        return Err(Some(too_old(host)));
+        return Err(Some(too_old(host, peer)));
     };
     if let Some(catalog) = fields.mac_catalog {
         return if catalog.live == Some(true) {
@@ -192,7 +193,7 @@ pub fn origin_kind(stdout: &str, host: &str) -> Result<OriginKind, Option<String
     if fields.headless == Some(true) {
         return Ok(OriginKind::Server);
     }
-    Err(Some(too_old(host)))
+    Err(Some(too_old(host, peer)))
 }
 
 /// The windows a picker lists: open and the host's own, in its order.

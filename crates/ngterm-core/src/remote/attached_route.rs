@@ -27,6 +27,7 @@ use super::attached_recent::AttachedUndo;
 use super::connect_timeout::after_connect;
 use super::origin_line::OriginLine;
 use super::origin_replies::COMPANION_DEADLINE;
+use super::peer;
 use super::viewer::{Answer, run_off_thread, take_answer};
 use crate::Core;
 use crate::commands::args_of;
@@ -316,7 +317,7 @@ fn pane_forward(
             let client = core.remote.viewer.client(row.id());
             if !client.is_some_and(|client| client.link_speaks(RESTART_RESPAWN_KIND)) {
                 return Err(if client.is_some_and(|client| client.link_speaks("layout")) {
-                    format!("the ngterm on {} is too old to restart a pane from here", origin.host)
+                    peer::too_old(origin.endpoint.peer(), &origin.host, "to restart a pane from here")
                 } else {
                     format!("the session on {} is not connected; nothing was restarted", origin.host)
                 });
@@ -549,7 +550,10 @@ fn drive_forward(run: ForwardRun) -> Dispatched {
             let Some(result) = take_answer(&run.answer) else {
                 return drive_forward(run);
             };
-            let answered = failure(run.forward.outcome(&result, &run.origin.host));
+            let answered = failure(
+                run.forward
+                    .outcome(&result, &run.origin.host, run.origin.endpoint.peer()),
+            );
             // a scratch attaches after an ok reply; a restarted pane is decided at the reply
             let ended = run
                 .held
@@ -762,7 +766,8 @@ fn step_terminate(core: &mut Core, mut run: TerminateRun) -> Dispatched {
                     resume: Box::new(move |core: &mut Core| step_terminate(core, run)),
                 };
             };
-            let outcome = terminate_forward(&run, close.sessions.clone()).outcome(&result, &close.origin.host);
+            let (host, peer) = (&close.origin.host, close.origin.endpoint.peer());
+            let outcome = terminate_forward(&run, close.sessions.clone()).outcome(&result, host, peer);
             core.finish_origin_close(&mut run, &close, outcome);
             core.release_terminating(std::mem::take(&mut run.held));
             continue;

@@ -673,7 +673,10 @@ async fn create_on_a_machine_without_live_sessions_creates_nothing() {
 #[tokio::test]
 async fn create_fails_on_an_old_ngterm_a_missing_ngtermctl_and_a_refusal() {
     let cases = [
-        (exits(64, "", "Error: Unknown option\n"), origin_replies::too_old(HOST)),
+        (
+            exits(64, "", "Error: Unknown option\n"),
+            origin_replies::too_old(HOST, RemotePeer::Ngterm),
+        ),
         (
             exits(127, "", MISSING_CLI),
             format!("{HOST} gave no answer ({}); nothing was created", MISSING_CLI.trim()),
@@ -693,6 +696,36 @@ async fn create_fails_on_an_old_ngterm_a_missing_ngtermctl_and_a_refusal() {
 }
 
 #[tokio::test]
+async fn create_on_an_old_agterm_names_agterm() {
+    use ngterm_core::remote::origin::OriginShell;
+    use ngterm_core::remote::peer::RemotePeer;
+    let agterm = OriginForm {
+        shell: OriginShell::Posix,
+        peer: RemotePeer::Agterm,
+    };
+    let usage = || exits(64, "", "Error: Unknown option\n");
+    for refuses_the_mode in [true, false] {
+        let transport = FakeTransport::new();
+        let mode = if refuses_the_mode {
+            usage()
+        } else {
+            restore_mode("live")
+        };
+        transport.script(&control_tail(agterm, &RESTORE_MODE_ARGUMENTS), mode);
+        transport.script(&control_tail(agterm, &NEW_SESSION_ARGUMENTS), usage());
+        let connection = fresh(&transport).await;
+        connection.set_origin_peer(RemotePeer::Agterm);
+
+        let error = create(&connection, HOST, None, || {}).await.expect_err("too old");
+
+        assert_eq!(
+            error,
+            format!("the agterm on {HOST} is too old for this; nothing was created")
+        );
+    }
+}
+
+#[tokio::test]
 async fn create_reports_session_new_failures() {
     let half_done = format!(
         "created session {CREATED} on {HOST} but the connection failed before attaching it; {ATTACH_FROM_LIST}"
@@ -700,7 +733,7 @@ async fn create_reports_session_new_failures() {
     let cases = [
         (
             exits(64, "", "Error: Unknown option '--no-select'\n"),
-            origin_replies::too_old(HOST),
+            origin_replies::too_old(HOST, RemotePeer::Ngterm),
         ),
         (
             refusal("no window to create it in"),
@@ -1136,7 +1169,7 @@ fn desktops_cli_advice_becomes_phone_wording() {
 #[test]
 fn other_messages_keep_desktops_words() {
     for message in [
-        origin_replies::too_old(HOST),
+        origin_replies::too_old(HOST, RemotePeer::Ngterm),
         "no session matches".to_owned(),
         "it said `ngtermctl live attach` once".to_owned(),
     ] {

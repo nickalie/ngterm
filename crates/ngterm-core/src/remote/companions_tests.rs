@@ -154,7 +154,14 @@ fn a_page_handover_reports_transport_and_receipt_failures_exactly() {
         ),
     ];
     for (receipt, expected) in cases {
-        assert_eq!(handed_page(&receipt, "studio").unwrap_err(), expected);
+        assert_eq!(
+            handed_page(&receipt, "studio", RemotePeer::Ngterm).unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            handed_page(&receipt, "studio", RemotePeer::Agterm).unwrap_err(),
+            expected.replace("the ngterm on", "the agterm on")
+        );
     }
 }
 

@@ -110,16 +110,23 @@ fn what_ssh_said_over_several_lines_stays_one_sentence() {
 }
 
 #[test]
-fn too_old_names_the_host() {
+fn too_old_names_the_host_and_its_app() {
     assert_eq!(
-        too_old(HOST),
+        too_old(HOST, RemotePeer::Ngterm),
         "the ngterm on studio is too old for this; nothing was created"
+    );
+    let agterm = "the agterm on studio is too old for this; nothing was created";
+    assert_eq!(too_old(HOST, RemotePeer::Agterm), agterm);
+    assert_eq!(not_live(&usage(), HOST, RemotePeer::Agterm).as_deref(), Some(agterm));
+    assert_eq!(
+        session_created(&usage(), HOST, RemotePeer::Agterm),
+        Err(agterm.to_owned())
     );
 }
 
 #[test]
 fn not_live_accepts_only_the_live_restore_mode() {
-    assert_eq!(not_live(&restore_mode("live"), HOST), None);
+    assert_eq!(not_live(&restore_mode("live"), HOST, RemotePeer::Ngterm), None);
     let refusals = [
         (
             restore_mode("none"),
@@ -145,10 +152,16 @@ fn not_live_accepts_only_the_live_restore_mode() {
         ),
     ];
     for (result, shown) in refusals {
-        assert_eq!(not_live(&result, HOST).as_deref(), Some(shown));
-        assert_eq!(check_restore_mode(&result, HOST), Err(shown.to_owned()));
+        assert_eq!(not_live(&result, HOST, RemotePeer::Ngterm).as_deref(), Some(shown));
+        assert_eq!(
+            check_restore_mode(&result, HOST, RemotePeer::Ngterm),
+            Err(shown.to_owned())
+        );
     }
-    assert_eq!(check_restore_mode(&restore_mode("live"), HOST), Ok(()));
+    assert_eq!(
+        check_restore_mode(&restore_mode("live"), HOST, RemotePeer::Ngterm),
+        Ok(())
+    );
 }
 
 #[test]
@@ -211,10 +224,16 @@ fn origin_created_names_the_created_id_or_why_there_is_none() {
 #[test]
 fn session_created_is_too_old_on_a_refused_line_and_names_a_session_otherwise() {
     let receipt = reply(&json!({"ok": true, "result": {"id": CREATED}}));
-    assert_eq!(session_created(&receipt, HOST), Ok(CREATED.to_owned()));
-    assert_eq!(session_created(&usage(), HOST), Err(too_old(HOST)));
     assert_eq!(
-        session_created(&lost(), HOST),
+        session_created(&receipt, HOST, RemotePeer::Ngterm),
+        Ok(CREATED.to_owned())
+    );
+    assert_eq!(
+        session_created(&usage(), HOST, RemotePeer::Ngterm),
+        Err(too_old(HOST, RemotePeer::Ngterm))
+    );
+    assert_eq!(
+        session_created(&lost(), HOST, RemotePeer::Ngterm),
         Err(
             "studio gave no answer (ssh: connection lost); whether the session was created there is unknown".to_owned()
         )

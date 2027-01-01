@@ -12,8 +12,6 @@ use crate::remote::peer::{self, RemotePeer};
 use crate::remote::ssh::paste_receive_command;
 use crate::remote::tree::{ProcessRemoteRunner, RemoteCommandResult};
 
-/// The refusal of an origin whose CLI has no `paste receive` yet.
-pub const TOO_OLD: &str = "the origin's ngterm is too old to receive pasted files";
 /// The refusal of a reply whose paths do not fit the offer.
 pub const MISMATCH: &str = "the origin answered for a different paste";
 /// A reply with no reason of its own.
@@ -110,15 +108,21 @@ fn send_bundle(runner: &dyn InputRunner, host: &str, peer: RemotePeer, offer: &P
     };
     let work = BASE_DEADLINE + Duration::from_secs(size / 1_000_000);
     let deadline = crate::remote::connect_timeout::after_connect(host, work);
-    reply_of(&runner.run(&argv, deadline, file))
+    reply_of(&runner.run(&argv, deadline, file), peer)
+}
+
+/// The refusal of an origin whose app, `peer`, has no `paste receive` yet.
+#[must_use]
+pub fn too_old(peer: RemotePeer) -> String {
+    format!("the origin's {} is too old to receive pasted files", peer.name())
 }
 
 /// The ssh run of `paste receive`: its printed reply, else why there is none, an origin whose CLI predates the
 /// command included.
 #[must_use]
-pub fn reply_of(result: &RemoteCommandResult) -> Reply {
+pub fn reply_of(result: &RemoteCommandResult, peer: RemotePeer) -> Reply {
     if result.refused_arguments() || result.stderr.contains(NOT_SUPPORTED) {
-        return Reply::error(TOO_OLD);
+        return Reply::error(too_old(peer));
     }
     let line = result.stdout.trim();
     if let Ok(reply) = serde_json::from_str::<Reply>(line)

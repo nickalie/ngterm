@@ -527,6 +527,20 @@ fn an_origin_refusal_passes_through_and_a_cli_refusing_the_line_reads_as_too_old
 }
 
 #[test]
+fn an_agterm_host_too_old_for_a_remote_session_is_named_as_agterm() {
+    let usage = result(64, "", "Error: Unknown option '--workspace-name=dev'");
+    for answers in [vec![ok(&json!({}))], vec![server(), usage]] {
+        let asked = answers.len();
+        let mut viewer = Viewer::new(answers);
+        assert_eq!(
+            error(&viewer.send(new_remote("agterm:mac"))),
+            "the agterm on agterm:mac is too old to create sessions for another machine"
+        );
+        assert_eq!(viewer.runner.lines().len(), asked);
+    }
+}
+
+#[test]
 fn a_session_that_never_becomes_attachable_is_named_with_its_recovery() {
     let mut replies = vec![server(), reply(CREATED)];
     replies.extend((0..50).map(|_| tree(&[])));

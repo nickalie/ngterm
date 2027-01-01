@@ -26,6 +26,7 @@ use uuid::Uuid;
 
 use super::frames::{Body, PresentationLinkClick, PresentationLinkRefusal, PresentationMode};
 use super::hub::{LEAD_REPORT_KIND, LINK_CLICK_KIND, PAGE_TEXT_KIND};
+use super::peer::{self, RemotePeer};
 use super::snapshot_offer::SnapshotCandidate;
 use crate::Core;
 use crate::html::HtmlSource;
@@ -106,9 +107,9 @@ impl RemoteLinkRefusal {
         Self::ALL.into_iter().find(|reason| reason.raw() == raw)
     }
 
-    /// The refusal's text for a session attached from `host` (upstream's `message(host:)`, ngterm for agterm).
+    /// The refusal's text for a session attached from `host` (upstream's `message(host:)`), whose app is `peer`.
     #[must_use]
-    pub fn message(self, host: &str) -> String {
+    pub fn message(self, host: &str, peer: RemotePeer) -> String {
         match self {
             Self::RevealIntent => {
                 format!("the file is on {host}; only a file on this computer can be revealed in Finder")
@@ -116,7 +117,7 @@ impl RemoteLinkRefusal {
             Self::NotPresenter => {
                 format!("another computer presents this session, so {host} cannot show the file here")
             }
-            Self::OriginTooOld => format!("the ngterm on {host} is too old to open clicked files"),
+            Self::OriginTooOld => peer::too_old(peer, host, "to open clicked files"),
             Self::PaneNotAttached => format!("this pane is not attached to {host}"),
             Self::Hidden => format!("the page from {host} would be hidden here"),
             Self::NotFound => format!("no such file on {host}"),
@@ -245,11 +246,12 @@ impl Core {
         else {
             return false;
         };
+        let peer = self.remote_row_peer(session, &host);
         let spec = HudSpec {
             hide_after: Some(super::attach::ERROR_SECONDS),
             ..HudSpec::new(match address {
-                Some(address) => format!("{}: {address}", reason.message(&host)),
-                None => reason.message(&host),
+                Some(address) => format!("{}: {address}", reason.message(&host, peer)),
+                None => reason.message(&host, peer),
             })
         };
         let placement = crate::commands::hud::Placement::default();

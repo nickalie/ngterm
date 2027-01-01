@@ -198,7 +198,7 @@ impl Core {
     fn new_remote_probed(&mut self, run: NewRemoteRun, result: &RemoteCommandResult) -> Step<NewRemoteRun> {
         let host = run.request.host.clone();
         let kind = if result.status == 0 {
-            session_new::origin_kind(&result.stdout, &host)
+            session_new::origin_kind(&result.stdout, &host, run.peer)
         } else {
             Err(None)
         };
@@ -307,7 +307,7 @@ impl Core {
     fn new_remote_created(&mut self, mut run: NewRemoteRun, result: &RemoteCommandResult) -> Step<NewRemoteRun> {
         let host = run.request.host.clone();
         if result.refused_arguments() {
-            return done(Err(session_new::too_old(&host)));
+            return done(Err(session_new::too_old(&host, run.peer)));
         }
         let created = match origin_created(result, &host, SESSION_NOUN) {
             Ok(created) => created,

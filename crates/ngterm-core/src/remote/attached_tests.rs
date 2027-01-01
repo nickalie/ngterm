@@ -167,36 +167,46 @@ fn a_promotion_is_too_old_where_the_origin_lacks_it_and_done_where_the_session_i
         stdout: String::new(),
         stderr: "Error: Unknown option '--top-level'".to_owned(),
     };
-    assert_eq!(promote.outcome(&usage, "box"), too_old());
+    assert_eq!(promote.outcome(&usage, "box", RemotePeer::Ngterm), too_old());
+    assert_eq!(
+        promote.outcome(&usage, "box", RemotePeer::Agterm),
+        AttachedOutcome::Refused("the agterm on box is too old for this".to_owned())
+    );
     let unknown = serde_json::json!({"ok": false, "error": "invalid request: unknown cmd session.companion.promote"});
-    assert_eq!(promote.outcome(&printed(&unknown, 1), "box"), too_old());
+    assert_eq!(
+        promote.outcome(&printed(&unknown, 1), "box", RemotePeer::Ngterm),
+        too_old()
+    );
     // v0.2.14 registered the command ahead of running it
     let ahead = serde_json::json!({"ok": false, "error": "session.companion.promote is not supported by this host"});
-    assert_eq!(promote.outcome(&printed(&ahead, 1), "box"), too_old());
+    assert_eq!(
+        promote.outcome(&printed(&ahead, 1), "box", RemotePeer::Ngterm),
+        too_old()
+    );
     let silent = RemoteCommandResult {
         status: 255,
         stdout: String::new(),
         stderr: String::new(),
     };
     assert_eq!(
-        promote.outcome(&silent, "box"),
+        promote.outcome(&silent, "box", RemotePeer::Ngterm),
         AttachedOutcome::Unknown(
             "box gave no answer; whether the companion became a top-level session there is unknown".to_owned()
         )
     );
     let already = serde_json::json!({"ok": false, "error": "not a companion"});
     assert!(matches!(
-        promote.outcome(&printed(&already, 1), "box"),
+        promote.outcome(&printed(&already, 1), "box", RemotePeer::Ngterm),
         AttachedOutcome::Done(reply) if !reply.ok
     ));
     let missing = serde_json::json!({"ok": false, "error": "no such session"});
     assert_eq!(
-        promote.outcome(&printed(&missing, 1), "box"),
+        promote.outcome(&printed(&missing, 1), "box", RemotePeer::Ngterm),
         AttachedOutcome::Refused("no such session".to_owned())
     );
     let convert = AttachedForward::Convert { session: s("c1") };
     assert_eq!(
-        convert.outcome(&printed(&already, 1), "box"),
+        convert.outcome(&printed(&already, 1), "box", RemotePeer::Ngterm),
         AttachedOutcome::Refused("not a companion".to_owned())
     );
 }
@@ -313,7 +323,7 @@ fn each_forward_is_the_origins_own_cli_words_with_values_joined_to_their_flags()
 fn an_ok_reply_is_done() {
     let response = serde_json::json!({"ok": true, "result": {"id": "s1"}});
     assert_eq!(
-        kill().outcome(&printed(&response, 0), "box"),
+        kill().outcome(&printed(&response, 0), "box", RemotePeer::Ngterm),
         AttachedOutcome::Done(Box::new(reply(&response)))
     );
 }
@@ -325,25 +335,28 @@ fn an_origin_rejecting_its_arguments_is_too_old() {
         stdout: String::new(),
         stderr: s("Error: Unknown option '--pane-id'"),
     };
-    assert_eq!(kill().outcome(&result, "box"), too_old());
+    assert_eq!(kill().outcome(&result, "box", RemotePeer::Ngterm), too_old());
 }
 
 #[test]
 fn an_origin_refusing_the_command_as_unknown_is_too_old() {
     let response = serde_json::json!({"ok": false, "error": "invalid request: unknown command live.kill.pane"});
-    assert_eq!(kill().outcome(&printed(&response, 1), "box"), too_old());
+    assert_eq!(
+        kill().outcome(&printed(&response, 1), "box", RemotePeer::Ngterm),
+        too_old()
+    );
 }
 
 #[test]
 fn an_origin_refusal_keeps_its_reason() {
     let refused = serde_json::json!({"ok": false, "error": "no such session"});
     assert_eq!(
-        kill().outcome(&printed(&refused, 1), "box"),
+        kill().outcome(&printed(&refused, 1), "box", RemotePeer::Ngterm),
         AttachedOutcome::Refused(s("no such session"))
     );
     let bare = serde_json::json!({"ok": false});
     assert_eq!(
-        kill().outcome(&printed(&bare, 1), "box"),
+        kill().outcome(&printed(&bare, 1), "box", RemotePeer::Ngterm),
         AttachedOutcome::Refused(s("the command failed on box"))
     );
 }
@@ -362,7 +375,10 @@ fn an_unreadable_reply_is_unknown_naming_the_host() {
             stdout: s("{\"ok\":"),
             stderr: s(stderr),
         };
-        assert_eq!(kill().outcome(&result, "box"), AttachedOutcome::Unknown(s(reason)));
+        assert_eq!(
+            kill().outcome(&result, "box", RemotePeer::Ngterm),
+            AttachedOutcome::Unknown(s(reason))
+        );
     }
 }
 

@@ -26,6 +26,7 @@ use crate::remote::link_click::{RemoteLinkClick, RemoteLinkRefusal};
 use crate::remote::opener_clicks::{READ_DEADLINE, WINDOW};
 use crate::remote::page_channel::{ChannelLink, Permits};
 use crate::remote::page_serve::{PageServeFrame, decode, encode};
+use crate::remote::peer::RemotePeer;
 use crate::remote::replica_page::{HelperKey, PageHelperLauncher};
 
 /// One helper started: its argv, its key and permits, the lines sent to it and whether it was stopped.
@@ -298,7 +299,7 @@ impl Openers {
 }
 
 fn snapshot_failed() -> String {
-    RemoteLinkRefusal::SnapshotFailed.message("origin")
+    RemoteLinkRefusal::SnapshotFailed.message("origin", RemotePeer::Ngterm)
 }
 
 /// Upstream's `testAClickARuleTakesTravelsBookedWithItsSelectorsAndOthersTravelAsBefore`.
@@ -592,7 +593,10 @@ fn a_refusal_naming_a_booked_click_retires_it_and_shows_one_panel() {
         .viewer
         .frame(json!({"kind": "link.refused", "link": {"reason": "notFound", "click": wire(click)}}));
     assert!(openers.idle());
-    assert_eq!(openers.hud(), Some(RemoteLinkRefusal::NotFound.message("origin")));
+    assert_eq!(
+        openers.hud(),
+        Some(RemoteLinkRefusal::NotFound.message("origin", RemotePeer::Ngterm))
+    );
 }
 
 /// The rules of click time run, whatever the keymap says by the time the file arrives.
@@ -654,6 +658,9 @@ fn a_refusal_naming_an_unbooked_click_shows_its_panel() {
     openers
         .viewer
         .frame(json!({"kind": "link.refused", "link": {"reason": "notAPage", "click": wire(Uuid::new_v4())}}));
-    assert_eq!(openers.hud(), Some(RemoteLinkRefusal::NotAPage.message("origin")));
+    assert_eq!(
+        openers.hud(),
+        Some(RemoteLinkRefusal::NotAPage.message("origin", RemotePeer::Ngterm))
+    );
     assert!(openers.idle());
 }

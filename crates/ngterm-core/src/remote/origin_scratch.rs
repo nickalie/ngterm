@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::attached::{AttachedForward, AttachedOrigin};
 use super::attached_route::{FollowUp, HeldClaim};
+use super::peer;
 use super::reconnect::Wait;
 use super::ssh::attach_pane_command;
 use crate::Core;
@@ -29,9 +30,10 @@ pub(super) fn refusal(core: &Core, row: &Session, origin: &AttachedOrigin) -> Op
             "the session on {} is not connected; the scratch did not change",
             origin.host
         )),
-        Some(layout) if layout.scratch_shown.is_none() => Some(format!(
-            "the ngterm on {} is too old to show its scratch here",
-            origin.host
+        Some(layout) if layout.scratch_shown.is_none() => Some(peer::too_old(
+            origin.endpoint.peer(),
+            &origin.host,
+            "to show its scratch here",
         )),
         Some(_) => None,
     }

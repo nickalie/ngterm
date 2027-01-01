@@ -482,7 +482,15 @@ fn an_origin_refusal_or_an_older_origin_creates_nothing_here() {
 /// Runs one page attachment to its end.
 fn attach_page(core: &mut Core, parent: Uuid) -> Result<ngterm_proto::ControlResult, String> {
     let spot = crate::remote::companions::PageSpot::Companion(parent);
-    let mut attach = core.start_page_attach(CREATED, "buildbox", spot, None, false)?;
+    attach_page_of(core, "buildbox", spot)
+}
+
+fn attach_page_of(
+    core: &mut Core,
+    host: &str,
+    spot: crate::remote::companions::PageSpot,
+) -> Result<ngterm_proto::ControlResult, String> {
+    let mut attach = core.start_page_attach(CREATED, host, spot, None, false)?;
     loop {
         match core.step_page_attach(attach) {
             crate::remote::companions::Step::Pending(next, _) => attach = next,
@@ -508,6 +516,37 @@ fn an_older_origin_cli_refusing_the_arguments_is_too_old_not_unknown() {
         attach_page(remote.core(), row),
         Err("the ngterm on buildbox is too old for page companions".to_owned())
     );
+}
+
+/// Each way an origin can be too old for a companion names the app that runs there.
+#[test]
+fn an_agterm_origin_too_old_for_a_companion_is_named_as_agterm() {
+    const HOST: &str = "agterm:buildbox";
+    let usage = || result(64, "", "Error: Unknown option");
+    let named = |what: &str| format!("the agterm on {HOST} is too old for {what}");
+    let older =
+        json!({"ok": false, "error": "invalid request: unknown variant `session.companion.new`, expected one of …"});
+
+    for refused in [usage(), result(1, &older.to_string(), "")] {
+        let mut remote = Remote::onto(HOST, vec![origin(), refused]);
+        assert_eq!(error(&remote.new_companion(|_| {})), named("companions"));
+    }
+
+    let mut remote = Remote::onto(HOST, vec![origin(), usage()]);
+    let response = remote.page_companion(|a| {
+        page_file(a);
+        a.javascript = Some(true);
+        a.accept_files = Some(true);
+    });
+    assert_eq!(error(&response), named("--accept-files"));
+
+    let mut remote = Remote::onto(HOST, vec![origin(), usage()]);
+    let response = remote.page_companion(|a| a.markdown_file = Some("/srv/notes.md".to_owned()));
+    assert_eq!(error(&response), named("--markdown with --companion"));
+
+    let mut remote = Remote::onto(HOST, vec![usage(), usage()]);
+    let spot = crate::remote::companions::PageSpot::Companion(remote.row);
+    assert_eq!(attach_page_of(remote.core(), HOST, spot), Err(named("page companions")));
 }
 
 #[test]

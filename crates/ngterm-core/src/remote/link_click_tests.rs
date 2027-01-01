@@ -1,7 +1,8 @@
 use super::RemoteLinkRefusal;
+use crate::remote::peer::RemotePeer;
 
 /// Upstream's `eachRefusalHasItsOwnText`: every reason travels by its raw value and reads back, and its text names the
-/// session's host, with this build's name where upstream names its own.
+/// session's host, and the app it runs.
 #[test]
 fn each_refusal_reads_back_and_names_the_host() {
     let expected = [
@@ -56,7 +57,11 @@ fn each_refusal_reads_back_and_names_the_host() {
     for (reason, raw, message) in expected {
         assert_eq!(reason.raw(), raw);
         assert_eq!(RemoteLinkRefusal::from_raw(raw), Some(reason));
-        assert_eq!(reason.message("box"), message);
+        assert_eq!(reason.message("box", RemotePeer::Ngterm), message);
+        assert_eq!(
+            reason.message("box", RemotePeer::Agterm),
+            message.replace("the ngterm on", "the agterm on")
+        );
     }
     assert_eq!(RemoteLinkRefusal::from_raw("someday"), None);
 }

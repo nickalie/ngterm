@@ -79,6 +79,14 @@ fn local_panes(viewer: &Viewer) -> (Uuid, Uuid) {
     (row.pane_identity, row.split_pane_identity.unwrap())
 }
 
+/// Makes the row one that an agterm origin runs.
+pub(super) fn from_agterm(viewer: &mut Viewer) {
+    let row = viewer.session;
+    let session = viewer.fixture.store_mut().unwrap().session_mut(row).unwrap();
+    let binding = &mut session.remote_presentation.as_mut().unwrap().binding;
+    binding.origin.as_mut().unwrap().endpoint.peer = Some(ngterm_proto::RemotePeer::Agterm);
+}
+
 pub(super) fn send(viewer: &mut Viewer, cmd: Command, edit: impl FnOnce(&mut Args)) -> Response {
     let row = wire(viewer.session);
     viewer.fixture.send(cmd, Some(&row), args(edit))
@@ -399,6 +407,14 @@ fn a_restart_needs_an_origin_that_publishes_the_respawn_and_sends_nothing_otherw
     assert_eq!(
         response,
         failure("the ngterm on origin is too old to restart a pane from here")
+    );
+    from_agterm(&mut viewer);
+    let response = send(&mut viewer, Command::Session(SessionCmd::Restart), |a| {
+        a.pane = Some("left".to_owned());
+    });
+    assert_eq!(
+        response,
+        failure("the agterm on origin is too old to restart a pane from here")
     );
     assert!(script.lines().is_empty());
 }
@@ -1037,6 +1053,27 @@ fn attached_from(
 }
 
 #[test]
+fn an_agterm_origin_too_old_for_a_command_is_named_as_agterm() {
+    for cmd in [SessionCmd::Restart, SessionCmd::Terminate] {
+        let usage = || RemoteCommandResult {
+            status: 64,
+            stdout: String::new(),
+            stderr: "Error: Unexpected argument".to_owned(),
+        };
+        let (mut viewer, _) = restartable(vec![usage(), usage()]);
+        from_agterm(&mut viewer);
+        let response = send(&mut viewer, Command::Session(cmd), |a| {
+            a.pane = (cmd == SessionCmd::Restart).then(|| "left".to_owned());
+        });
+        let error = response.error.unwrap_or_default();
+        assert!(
+            error.contains("the agterm on origin is too old for this"),
+            "{cmd:?}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn a_companion_the_origin_did_not_end_outlives_its_terminated_parent_here() {
     const COMPANION_SESSION: &str = "0A0B0C0D-0000-0000-0000-00000000000B";
     let reply = json!({"ok": true, "result": {"closed": [ORIGIN_SESSION]}});
@@ -1354,6 +1391,12 @@ fn the_scratch_runs_on_the_origin_or_says_why_not() {
     assert_eq!(
         refused,
         failure("the ngterm on origin is too old to show its scratch here")
+    );
+    from_agterm(&mut old);
+    let refused = send(&mut old, Command::Session(SessionCmd::Scratch), |_| {});
+    assert_eq!(
+        refused,
+        failure("the agterm on origin is too old to show its scratch here")
     );
     let mut down = viewer_with(false);
     let refused = send(&mut down, Command::Session(SessionCmd::Scratch), |_| {});

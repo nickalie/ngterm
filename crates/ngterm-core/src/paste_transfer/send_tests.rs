@@ -119,6 +119,18 @@ fn a_failed_or_mismatched_reply_inserts_nothing() {
 }
 
 #[test]
+fn an_agterm_origin_too_old_for_a_paste_is_named_as_agterm() {
+    let fixture = Fixture::new();
+    let offer = PasteOffer::new(vec![], None, Some(vec![1]));
+    let mut origin = Origin::new(fixture.root().join("paste"));
+    origin.answer = Some(result(64, "", "Error: Unexpected argument 'receive'"));
+    assert_eq!(
+        send(&origin, "agterm:me@box", &offer, "a.png"),
+        Err("the origin's agterm is too old to receive pasted files".to_owned())
+    );
+}
+
+#[test]
 fn a_receive_run_reads_as_paths_or_the_reason_there_are_none() {
     for (run, expected) in [
         (
@@ -128,11 +140,11 @@ fn a_receive_run_reads_as_paths_or_the_reason_there_are_none() {
         (result(1, "{\"error\":\"too large\"}\n", ""), Reply::error("too large")),
         (
             result(64, "", "error: unrecognized subcommand 'paste'"),
-            Reply::error(TOO_OLD),
+            Reply::error("the origin's ngterm is too old to receive pasted files"),
         ),
         (
             result(1, "", "ngtermctl: paste receive is not supported by this build"),
-            Reply::error(TOO_OLD),
+            Reply::error("the origin's ngterm is too old to receive pasted files"),
         ),
         (
             result(-1, "", "the remote did not answer in time"),
@@ -147,7 +159,7 @@ fn a_receive_run_reads_as_paths_or_the_reason_there_are_none() {
             Reply::error("the paste could not be copied"),
         ),
     ] {
-        assert_eq!(reply_of(&run), expected, "{run:?}");
+        assert_eq!(reply_of(&run, RemotePeer::Ngterm), expected, "{run:?}");
     }
 }
 
