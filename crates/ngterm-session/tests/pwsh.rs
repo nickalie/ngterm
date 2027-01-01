@@ -474,40 +474,64 @@ fn a_live_powershell_reports_its_directory_reads_its_foreground_and_replays_a_pr
     Ok(())
 }
 
-/// A hidden program and one that shares the console (`-NoNewWindow`) run in the background of a live PowerShell. Its
-/// marks tell the second from a program that the user typed, also if that line was in the input before the program in the
-/// background started.
+/// A live PowerShell that runs pings, each told from the others by its count.
 #[cfg(windows)]
-#[test]
-fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -> TestResult {
-    let shell = pwsh()?.ok_or("no pwsh")?;
-    let dir = tempfile::tempdir()?;
-    let resources = staged_resources(dir.path())?;
-    let environment = session_environment(dir.path(), &resources)?;
-    let spec = session(LoginShell::Pwsh.login_arguments(&shell), &environment, dir.path());
-    let (pane, creator) = Pane::spawn(config("pwsh-background", dir.path(), spec))?;
-    let mut client = Client::new(creator);
-    let table = ProcTable::new();
-    let pid = i32::try_from(pane.pid())?;
-    let program = |line: &CommandLine| {
-        let group = table.terminal_foreground(pid, line)?;
-        ForegroundReader::new(&table, None)
+struct PingShell {
+    pane: Pane,
+    client: Client,
+    table: ProcTable,
+    pid: i32,
+    _dir: tempfile::TempDir,
+}
+
+#[cfg(windows)]
+impl PingShell {
+    fn start(name: &str) -> TestResult<Self> {
+        let shell = pwsh()?.ok_or("no pwsh")?;
+        let dir = tempfile::tempdir()?;
+        let resources = staged_resources(dir.path())?;
+        let environment = session_environment(dir.path(), &resources)?;
+        let spec = session(LoginShell::Pwsh.login_arguments(&shell), &environment, dir.path());
+        let (pane, creator) = Pane::spawn(config(name, dir.path(), spec))?;
+        Ok(Self {
+            pid: i32::try_from(pane.pid())?,
+            pane,
+            client: Client::new(creator),
+            table: ProcTable::new(),
+            _dir: dir,
+        })
+    }
+
+    fn type_at_prompt(&mut self, count: usize, line: &str) -> TestResult {
+        type_at_prompt(&self.pane, &mut self.client, count, line)
+    }
+
+    /// The count of the ping in the foreground.
+    fn program(&self, line: &CommandLine) -> Option<String> {
+        let group = self.table.terminal_foreground(self.pid, line)?;
+        ForegroundReader::new(&self.table, None)
             .command(group)
             .map(|argv| argv[2].clone())
-    };
-    let runs = |count: &str| {
+    }
+
+    fn ping(&self, count: &str) -> Option<ngterm_host::ProcessRecord> {
         let job = ngterm_session::job::Sweeper::live()
-            .foreground_job(pid)
+            .foreground_job(self.pid)
             .unwrap_or_default();
-        job.iter().any(|record| {
-            table
+        job.into_iter().find(|record| {
+            self.table
                 .argv(record.pid)
                 .is_some_and(|argv| argv.len() == 4 && argv[2] == count)
         })
-    };
-    // what the last signed report tells the app
-    let reported = |client: &Client| {
-        let output = String::from_utf8_lossy(&client.output);
+    }
+
+    fn runs(&self, count: &str) -> bool {
+        self.ping(count).is_some()
+    }
+
+    /// What the last signed report tells the app.
+    fn reported(&self) -> CommandLine {
+        let output = String::from_utf8_lossy(&self.client.output);
         let signed = output.rsplit("\x1b]133;C;cmdline_url=").find_map(|rest| {
             let (text, _) = rest.split_once('\x07')?;
             shell_integration::own_report(text)
@@ -517,36 +541,99 @@ fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -
             own_report: signed,
             ..CommandLine::default()
         }
-    };
+    }
+
+    /// Reads the output until the shell signed the start of `count` lines.
+    fn wait_for_start(&mut self, count: usize) {
+        let start = (0..count).fold(0, |from, _| expect_raw_after(&mut self.client, START_MARK, from));
+        expect_raw_after(&mut self.client, b"\x07", start);
+    }
+
+    #[track_caller]
+    fn wait_for_program(&self, count: &str) {
+        let line = self.reported();
+        wait_for(
+            "the typed program in the foreground",
+            || self.program(&line),
+            |program| program.as_deref() == Some(count),
+        );
+    }
+}
+
+/// A hidden program and one that shares the console (`-NoNewWindow`) run in the background of a live PowerShell. Its
+/// marks tell the second from a program that the user typed, also if that line was in the input before the program in the
+/// background started.
+#[cfg(windows)]
+#[test]
+fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -> TestResult {
+    let mut shell = PingShell::start("pwsh-background")?;
     for (prompts, count, window) in [
         (1, "600", "-WindowStyle Hidden"),
         (2, "601", "-NoNewWindow -RedirectStandardOutput ping.txt"),
     ] {
         let typed = format!("Start-Process ping -ArgumentList '-n {count} 127.0.0.1' {window}");
-        type_at_prompt(&pane, &mut client, prompts, &typed)?;
-        wait_for_prompt(&mut client, prompts + 1);
-        wait_for(window, || runs(count), |runs| *runs);
+        shell.type_at_prompt(prompts, &typed)?;
+        wait_for_prompt(&mut shell.client, prompts + 1);
+        wait_for(window, || shell.runs(count), |runs| *runs);
         std::thread::sleep(Duration::from_secs(1));
-        assert_eq!(program(&reported(&client)), None, "{window}");
+        assert_eq!(shell.program(&shell.reported()), None, "{window}");
     }
     assert_eq!(
-        program(&CommandLine::default()).as_deref(),
+        shell.program(&CommandLine::default()).as_deref(),
         Some("601"),
         "only the marks tell a program that shares the console"
     );
     let typed = "Start-Process ping -ArgumentList '-n 603 127.0.0.1' -NoNewWindow -RedirectStandardOutput queue.txt\r\
                  ping -n 602 127.0.0.1 > out.txt";
-    type_at_prompt(&pane, &mut client, 3, typed)?;
-    let start = (0..4).fold(0, |from, _| expect_raw_after(&mut client, START_MARK, from));
-    expect_raw_after(&mut client, b"\x07", start);
-    let line = reported(&client);
-    wait_for(
-        "the typed program in the foreground",
-        || program(&line),
-        |count| count.as_deref() == Some("602"),
-    );
-    assert!(runs("600") && runs("601") && runs("603"));
-    pane.kill(true)?;
+    shell.type_at_prompt(3, typed)?;
+    shell.wait_for_start(4);
+    shell.wait_for_program("602");
+    assert!(shell.runs("600") && shell.runs("601") && shell.runs("603"));
+    shell.pane.kill(true)?;
+    Ok(())
+}
+
+/// The import replaces the line reader that signs, so the line of the import is the last one with a signature.
+#[cfg(windows)]
+#[test]
+fn a_program_typed_after_an_import_of_the_line_reader_has_the_foreground() -> TestResult {
+    let mut shell = PingShell::start("pwsh-import")?;
+    shell.type_at_prompt(
+        1,
+        "Start-Process ping -ArgumentList '-n 610 127.0.0.1' -NoNewWindow -RedirectStandardOutput ping.txt",
+    )?;
+    shell.type_at_prompt(2, "Import-Module PSReadLine -Force")?;
+    shell.type_at_prompt(3, "ping -n 611 127.0.0.1 > out.txt")?;
+    wait_for("the typed program", || shell.runs("611"), |runs| *runs);
+    shell.client.drain();
+    shell.wait_for_program("611");
+    assert!(shell.runs("610"));
+    let signed = (0..3).try_fold(0, |from, _| find_end(&shell.client.output, START_MARK, from));
+    assert_eq!(signed, None, "the import did not replace the line reader");
+    shell.pane.kill(true)?;
+    Ok(())
+}
+
+/// Windows tells the start of a process in steps of 16 ms, and the second line starts directly after the first one, so a
+/// wrong time in its report shows in some of the rounds.
+#[cfg(windows)]
+#[test]
+fn a_line_that_was_in_the_input_already_names_its_own_program() -> TestResult {
+    let mut shell = PingShell::start("pwsh-ahead")?;
+    for round in 0..8 {
+        let (background, typed) = ((620 + round).to_string(), (640 + round).to_string());
+        let lines = format!(
+            "Start-Process ping -ArgumentList '-n {background} 127.0.0.1' -NoNewWindow -RedirectStandardOutput \
+             {background}.txt\rping -n {typed} 127.0.0.1 > {typed}.txt"
+        );
+        shell.type_at_prompt(1 + 2 * round, &lines)?;
+        shell.wait_for_start(2 + 2 * round);
+        shell.wait_for_program(&typed);
+        assert!(shell.runs(&background));
+        let program = shell.ping(&typed).ok_or("the typed ping ended")?;
+        ngterm_session::job::Sweeper::live().send(ngterm_session::job::Signal::Kill, &[program]);
+    }
+    shell.pane.kill(true)?;
     Ok(())
 }
 
