@@ -128,11 +128,16 @@ class X11Clipboard(Clipboard):
 
         return read_clipboard(self.display, mime)
 
-    def primary(self, target: str) -> bytes | None:
-        """What the primary selection offers as `target`, which a middle-click pastes in another program."""
+    def offered(self, selection: str) -> dict[str, bytes | None]:
+        """What the owner of `selection` (`CLIPBOARD`, or `PRIMARY`, which a middle-click pastes) gives for each data
+        target that it lists; None for one that it then refuses."""
         from agterm_conformance.x11_transfer import read_clipboard
 
-        return read_clipboard(self.display, target, "PRIMARY")
+        listed = read_clipboard(self.display, "TARGETS", selection)
+        names = [] if listed is None else listed.decode().split("\n")
+        # these name a request, not data
+        requests = {"TARGETS", "SAVE_TARGETS", "MULTIPLE"}
+        return {name: read_clipboard(self.display, name, selection) for name in names if name not in requests}
 
     def close(self) -> None:
         if self._owner is not None:

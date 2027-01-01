@@ -103,9 +103,9 @@ def _link(target, text):
 
 @pytest.mark.covers("behavior:pane.mouse-selection")
 def test_a_copy_as_html_gives_a_target_to_a_safe_link_alone(ctl, ui, program, clipboard):
-    text = "safe unsafe orange"
+    text = "safe unsafe orange é€"
     program.show(f"{at(COL, ROW)}{_link('https://example.com/', 'safe')} {_link('javascript:alert(1)', 'unsafe')} "
-                 "\x1b[38;5;208morange")
+                 "\x1b[38;5;208morange é€")
     copied = clipboard(ctl)
     copied.set_text(COPIED_BEFORE)
     with configured(ctl, "copy-on-select = primary\n"):
@@ -116,9 +116,13 @@ def test_a_copy_as_html_gives_a_target_to_a_safe_link_alone(ctl, ui, program, cl
         copied.wait_text(text)
     html = copied.data("text/html").decode()
     if sys.platform.startswith("linux"):
-        for target in ("UTF8_STRING", "text/plain;charset=utf-8", "text/plain"):
-            assert copied.primary(target).decode() == text, target
-        assert copied.primary("text/html").decode() == html, "the drag made another copy than the chord"
+        utf8, latin1 = text.encode(), text.encode("latin-1", "replace")
+        offers = {
+            "UTF8_STRING": utf8, "text/plain;charset=utf-8": utf8, "text/plain;charset=UTF-8": utf8, "text/plain": utf8,
+            "STRING": latin1, "TEXT": latin1, "text/html": html.encode(),
+        }
+        for selection in ("CLIPBOARD", "PRIMARY"):
+            assert copied.offered(selection) == offers, selection
     links = re.findall(r'<a href="([^"]*)">([^<]*)</a>', html)
     assert links == [("https://example.com/", "safe"), ("#", "unsafe")]
     # a document that takes the paste knows no palette, so the color itself must be there
