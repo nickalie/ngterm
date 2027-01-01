@@ -21,6 +21,10 @@ impl Mode {
     pub const GRAPHEME_CLUSTER: Self = Self::dec(2027);
     /// Color scheme reports (DEC private mode 2031): the program wants a report on every light/dark change.
     pub const COLOR_SCHEME_REPORT: Self = Self::dec(2031);
+    /// Focus reports (DEC private mode 1004).
+    pub const FOCUS_REPORT: Self = Self::dec(1004);
+    /// win32-input-mode (DEC private mode 9001): keys as Windows' key records.
+    pub const WIN32_INPUT: Self = Self::dec(9001);
 
     /// A DEC private mode (`CSI ? n h`).
     #[must_use]

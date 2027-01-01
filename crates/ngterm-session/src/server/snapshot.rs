@@ -274,16 +274,36 @@ fn primary_screen(terminal: &Terminal, mode: u16, client: GridSize, out: &mut Ve
 /// starts that sequence again. The title and the directory go too, which no client reports. The caller puts them back
 /// into `terminal` alone, for later snapshots: the terminal of a client that got the reset stays without them.
 ///
+/// With `console_host`, the modes that Windows' console host asked for stay on
+/// ([`Terminal::reset_behind_console_host`]), and the clients, whose RIS turns them off, get them again.
+///
 /// # Errors
 ///
 /// [`SnapshotError::Unavailable`], nothing reset, inside a sequence longer than [`CONTINUATION_LIMIT`].
-pub fn reset(terminal: &mut Terminal) -> Result<Vec<u8>, SnapshotError> {
+pub fn reset(terminal: &mut Terminal, console_host: bool) -> Result<Vec<u8>, SnapshotError> {
     let Ok(Continuation::Bytes(unfinished)) = terminal.continuation() else {
         return Err(SnapshotError::Unavailable);
     };
-    terminal.reset();
-    Ok([RESET, &unfinished].concat())
+    if !console_host {
+        terminal.reset();
+    } else if let Err(err) = terminal.reset_behind_console_host() {
+        tracing::warn!(%err, "a live session's terminal lost a mode of the console host at a reset");
+    }
+    let mut out = RESET.to_vec();
+    for (mode, set) in CONSOLE_HOST_MODES {
+        if terminal.mode(mode) {
+            out.extend_from_slice(set);
+        }
+    }
+    out.extend_from_slice(&unfinished);
+    Ok(out)
 }
+
+/// The modes that Windows' console host asks for, off in a fresh terminal.
+const CONSOLE_HOST_MODES: [(Mode, &[u8]); 2] = [
+    (Mode::WIN32_INPUT, b"\x1b[?9001h"),
+    (Mode::FOCUS_REPORT, b"\x1b[?1004h"),
+];
 
 /// CAN, RIS, and ED 3 for a terminal whose RIS keeps its scrollback (xterm's).
 const RESET: &[u8] = b"\x18\x1bc\x1b[3J";
@@ -648,7 +668,7 @@ mod tests {
             let mut taller = terminal(COLS, 30);
             taller.vt_write(&written);
 
-            let bytes = reset(&mut session).unwrap();
+            let bytes = reset(&mut session, false).unwrap();
             let mut fresh = client(cut);
             fresh.vt_write(end);
             let expected = whole_state(&mut fresh, probe);
@@ -672,9 +692,39 @@ mod tests {
         for terminal in [&mut session, &mut client] {
             terminal.vt_write(b"\x1b]2;ne");
         }
-        client.vt_write(&reset(&mut session).unwrap());
+        client.vt_write(&reset(&mut session, false).unwrap());
         client.vt_write(b"w\x07");
         assert_eq!(*effects.titles.lock().unwrap(), ["new"]);
+    }
+
+    #[test]
+    fn a_reset_keeps_the_modes_of_a_console_host_in_the_session_and_each_client() {
+        let (both, records) = (b"\x1b[?9001h\x1b[?1004h".as_slice(), b"\x1b[?9001h".as_slice());
+        // what the output asked for, if a console host did, and the modes 9001 and 1004 then
+        let cases = [
+            (both, true, [true, true]),
+            (records, true, [true, false]),
+            (both, false, [false, false]),
+        ];
+        // the output can stand inside a sequence, which then goes on
+        let cuts: [(&[u8], &[u8]); 2] = [(b"", b"text"), (b"\x1b[3", b"1mtext")];
+        for ((output, console_host, kept), (cut, end)) in
+            cases.iter().flat_map(|case| cuts.iter().map(move |cut| (case, cut)))
+        {
+            let written = [output, *cut].concat();
+            let (mut session, mut attached) = (tracked(), client(&written));
+            session.vt_write(&written);
+            attached.vt_write(&reset(&mut session, *console_host).unwrap());
+            for terminal in [&mut session, &mut attached] {
+                terminal.vt_write(end);
+            }
+            let mut later = client(&snapshot(&mut session));
+            for terminal in [&mut session, &mut attached, &mut later] {
+                let modes = [Mode::WIN32_INPUT, Mode::FOCUS_REPORT].map(|mode| terminal.mode(mode));
+                assert_eq!(modes, *kept, "{written:?} {console_host}");
+                assert_eq!(plain(terminal, Region::Screen), "text", "{written:?} {console_host}");
+            }
+        }
     }
 
     #[test]
@@ -685,7 +735,7 @@ mod tests {
         let mut client = client(b"");
         client.set_mode_default(Mode::GRAPHEME_CLUSTER, true).unwrap();
         client.vt_write(output);
-        client.vt_write(&reset(&mut session).unwrap());
+        client.vt_write(&reset(&mut session, false).unwrap());
         for terminal in [&session, &client] {
             let colors = terminal.colors();
             assert_eq!(colors.foreground, Some(Rgb::new(0x11, 0x22, 0x33)));

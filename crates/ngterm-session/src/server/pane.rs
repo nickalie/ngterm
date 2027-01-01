@@ -2262,6 +2262,24 @@ mod tests {
         }
     }
 
+    /// Only on Windows did a console host ask for these modes. Elsewhere a program did, and a reset ends them.
+    #[test]
+    fn a_reset_keeps_the_modes_of_the_console_host_on_windows_alone() {
+        let (core, creator) = core(ReplyMetadata::default());
+        core.read(b"\x1b[?9001h\x1b[?1004h");
+        core.lock().clear(Clear::Terminal);
+        let mut attached = vt::Terminal::new(80, 24).unwrap();
+        while let Ok(event) = creator.subscription.recv_timeout(Duration::ZERO) {
+            if let ClientEvent::Output { data, .. } = event {
+                attached.vt_write(&data);
+            }
+        }
+        for mode in [vt::Mode::WIN32_INPUT, vt::Mode::FOCUS_REPORT] {
+            assert_eq!(attached.mode(mode), cfg!(windows), "{mode:?}");
+            assert_eq!(core.lock().terminal.mode(mode), cfg!(windows), "{mode:?}");
+        }
+    }
+
     /// Each client gets the snapshot of its own grid, not of the grid of the one that leads.
     #[test]
     fn a_client_that_follows_gets_the_whole_history_at_its_own_grid() {
