@@ -582,8 +582,18 @@ fn header_grid(h: &PanelHarness<'_>) -> (usize, usize) {
     (fields.next().unwrap(), fields.next().unwrap())
 }
 
+/// The cells (across, down) of the panel's terminal that the painted panel has room for.
+fn panel_room(h: &PanelHarness<'_>) -> Option<(f64, f64)> {
+    h.deck.read_with(h.cx, |deck, cx| {
+        let panel = deck.page(h.session)?.hud().panel()?;
+        let size = panel.hover.area.borrow().as_ref()?.0.size;
+        let cell = panel.terminal.read(cx).shared().cell_size();
+        Some((f64::from(size.width) / cell.0, f64::from(size.height) / cell.1))
+    })
+}
+
 #[gpui_kit::test]
-fn the_panels_terminal_has_the_grid_its_rows_were_cut_to_at_each_size_and_scale(cx: &mut gpui_kit::TestAppContext) {
+fn the_panel_holds_the_grid_its_rows_were_cut_to_at_each_size_and_scale(cx: &mut gpui_kit::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let mut h = panel_harness(dir.path(), cx);
     let row = "w".repeat(50);
@@ -616,12 +626,15 @@ fn the_panels_terminal_has_the_grid_its_rows_were_cut_to_at_each_size_and_scale(
                         view.painted().map(|frame| (usize::from(frame.cols), frame.rows.len()))
                     });
                     let header = header_grid(&h);
-                    if h.posted.0.lock().unwrap().is_empty() && drawn == Some(header) {
+                    let room = panel_room(&h);
+                    #[expect(clippy::cast_precision_loss, reason = "a panel's grid fits f64")]
+                    let fits = room.is_some_and(|room| header.0 as f64 <= room.0 && header.1 as f64 <= room.1);
+                    if h.posted.0.lock().unwrap().is_empty() && drawn == Some(header) && fits {
                         break;
                     }
                     assert!(
                         std::time::Instant::now() < deadline,
-                        "{message:?} {height} high at {scale}: painted for {header:?}, drawn in {drawn:?}"
+                        "{message:?} {height} high at {scale}: painted for {header:?}, drawn in {drawn:?}, room for {room:?}"
                     );
                 }
             }
