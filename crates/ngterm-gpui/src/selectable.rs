@@ -86,7 +86,7 @@ impl Selectable {
     /// [`Selectable::element`] in a box as wide as its widest line, capped at its parent's width, so a parent that
     /// centers its children centers the text: gpui-kit's multi-line field ignores `text_align`, and with no width of
     /// its own it would wrap after every character in a shrink-wrapped column. Lines past the cap wrap inside it.
-    /// The width is measured as the field lays it out: in the theme's font (gpui-kit's root sets it), plus the
+    /// The width is measured as the field lays it out: in the theme's font (`chrome::window_root` sets it), plus the
     /// padding a multi-line field keeps on both sides whatever its style says and the margin it keeps at the right of
     /// its wrap width; the box adds that margin on the left too, so the text itself sits in the middle.
     #[must_use]

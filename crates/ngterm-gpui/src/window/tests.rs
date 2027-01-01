@@ -2733,7 +2733,7 @@ impl Shell<'_> {
         (field, text.expect("the input laid its text out"))
     }
 
-    /// How wide `text` is in the field's text size and the theme's font, which gpui-kit's root gives the app.
+    /// How wide `text` is in the field's text size and the theme's font, which `chrome::window_root` gives the app.
     fn search_text_width(&mut self, text: &str) -> gpui_kit::Pixels {
         use gpui_kit::component::ActiveTheme as _;
         self.cx.update(|window, cx| {
