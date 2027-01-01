@@ -92,9 +92,9 @@ pub struct LibraryPersistence {
     /// The windows whose only launch write is the rewrite after a failed capture strip, which upstream does not make
     /// (it just disarms), so it marks nothing; empty outside [`Self::bootstrap`].
     launch_unchecked: HashSet<Uuid>,
-    /// The windows whose loss the disk refused to mark: this run still knows, and tries again after the next save that
-    /// lands.
-    unmarked: HashSet<Uuid>,
+    /// The last trees of the windows whose mark the disk refused: this run still knows, and compares them with the files
+    /// again after the next save that lands.
+    unmarked: HashMap<Uuid, Snapshot>,
     /// The windows removed for good, whose files each save of the index deletes: one that is still there is not a stray
     /// that holds panes.
     removed: HashSet<Uuid>,
@@ -114,7 +114,7 @@ impl LibraryPersistence {
             index_unsaved: false,
             snapshot_unsaved: HashSet::new(),
             launch_unchecked: HashSet::new(),
-            unmarked: HashSet::new(),
+            unmarked: HashMap::new(),
             removed: HashSet::new(),
             pending: HashMap::new(),
             next_token: 0,
@@ -156,26 +156,9 @@ impl LibraryPersistence {
         self.directory.join(format!("{}.{UNSAVED_EXTENSION}", uuid_string(id)))
     }
 
-    fn mark_unsaved(&mut self, id: Uuid) {
-        let marked = writer::create_mark(&self.unsaved_path(id));
-        self.note_mark(id, marked);
-    }
-
-    fn note_mark(&mut self, id: Uuid, marked: std::io::Result<()>) {
-        match marked {
-            Ok(()) => {
-                self.unmarked.remove(&id);
-            }
-            Err(error) => {
-                tracing::warn!(%error, window = %id, "recording that the window's file lacks panes failed");
-                self.unmarked.insert(id);
-            }
-        }
-    }
-
     fn retry_marks(&mut self) {
-        for id in std::mem::take(&mut self.unmarked) {
-            self.mark_unsaved(id);
+        for (id, snapshot) in std::mem::take(&mut self.unmarked) {
+            self.update_mark(id, &snapshot);
         }
     }
 
@@ -190,24 +173,29 @@ impl LibraryPersistence {
         let marked = writer::update_mark(&self.window_path(id), &self.unsaved_path(id), |saved| {
             lists_panes_of(saved, snapshot)
         });
-        self.note_mark(id, marked);
+        match marked {
+            Ok(()) => {
+                self.unmarked.remove(&id);
+            }
+            Err(error) => {
+                tracing::warn!(%error, window = %id, "recording that the window's file lacks panes failed");
+                self.unmarked.insert(id, snapshot.clone());
+            }
+        }
     }
 
-    /// Whether window `id`'s file can lack a pane of its last tree: by its mark, or by a late failure that
-    /// [`Self::mark_late_failures`] did not mark yet. A mark that cannot be looked up counts as one.
+    /// Whether window `id`'s file can lack a pane of its last tree: by its mark, or by a tree that has no mark yet, which
+    /// the disk refused or [`Self::mark_late_failures`] did not see. A mark that cannot be looked up counts as one.
     fn is_marked_unsaved(&self, id: Uuid) -> bool {
-        self.unmarked.contains(&id)
-            || writer::failed(&self.window_path(id)).is_some_and(|refused| self.lacks_panes_of(id, &refused))
+        let refused = writer::failed(&self.window_path(id)).map(|bytes| refused_tree(&bytes));
+        let mut without_mark = self.unmarked.get(&id).into_iter().chain(&refused);
+        without_mark.any(|tree| self.lacks_panes_of(id, tree))
             || writer::try_exists(&self.unsaved_path(id)).unwrap_or(true)
     }
 
-    /// Whether window `id`'s file lacks a pane of the content `refused`, which the disk did not take; true when nobody
-    /// can know it.
-    fn lacks_panes_of(&self, id: Uuid, refused: &[u8]) -> bool {
-        match (fs::read(self.window_path(id)), Snapshot::decode(refused)) {
-            (Ok(saved), Ok(refused)) => !lists_panes_of(&saved, &refused),
-            _ => true,
-        }
+    /// Whether window `id`'s file, as the app reads it, lacks a pane of `snapshot`; true when nobody can know it.
+    fn lacks_panes_of(&self, id: Uuid, snapshot: &Snapshot) -> bool {
+        !writer::read(&self.window_path(id)).is_ok_and(|saved| lists_panes_of(&saved, snapshot))
     }
 
     fn window_store(&self, id: Uuid) -> PersistenceStore {
@@ -472,13 +460,7 @@ impl LibraryPersistence {
     fn loaded_window(&self, id: Uuid) -> (Snapshot, bool) {
         match self.read_window_checked(id) {
             Ok(snapshot) => (snapshot, true),
-            Err(error) => {
-                let empty = Snapshot {
-                    lost_tree: Some(error.to_string()),
-                    ..Snapshot::default()
-                };
-                (empty, !self.window_path(id).exists())
-            }
+            Err(error) => (unreadable_tree(&error), !self.window_path(id).exists()),
         }
     }
 
@@ -683,8 +665,14 @@ impl LibraryPersistence {
                 (Some(store), Some(_)) => {
                     self.update_mark(id, &store.snapshot_with_leads(library.saved_leads()));
                 }
-                // never deletes a mark: a newer save that failed at once can have made it
-                (None, Some(failure)) if self.lacks_panes_of(id, &failure.bytes) => self.mark_unsaved(id),
+                (None, Some(failure)) => {
+                    let refused = refused_tree(&failure.bytes);
+                    // never deletes a mark: a newer save that failed at once can have made it
+                    if self.lacks_panes_of(id, &refused) {
+                        self.unmarked.entry(id).or_insert(refused);
+                        self.retry_marks();
+                    }
+                }
                 _ => {}
             }
         }
@@ -840,6 +828,19 @@ fn disarm_captures(store: &mut AppStore) -> bool {
         store.request_save(SaveRequest::Now);
     }
     stripped
+}
+
+/// The empty tree that records why the real one cannot be read.
+fn unreadable_tree(error: &super::snapshot::LoadError) -> Snapshot {
+    Snapshot {
+        lost_tree: Some(error.to_string()),
+        ..Snapshot::default()
+    }
+}
+
+/// The tree in `bytes`, which the disk did not take.
+fn refused_tree(bytes: &[u8]) -> Snapshot {
+    Snapshot::decode(bytes).unwrap_or_else(|error| unreadable_tree(&error))
 }
 
 /// Whether the file content `saved` lists every pane of `snapshot`.
