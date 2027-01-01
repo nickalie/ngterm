@@ -15,8 +15,10 @@
 //!   stopped when its screen shows again.
 //! - An image whose pixels change meanwhile is read again. After [`RESTARTS`] the program draws it all the time, and what
 //!   it draws reaches the client anyway.
-//! - What a client gets over a link is bounded for the whole attach ([`Images::budget`]). An image that does not fit is
-//!   deleted on the client, unless the program changed it since the snapshot.
+//! - What a client gets over a link is bounded for the whole attach ([`Images::budget`]). Only what was sent counts: an
+//!   image that waits, also one of the screen that is hidden, takes nothing from the others. An image that does not fit
+//!   when its turn comes is deleted on the client. It stays transparent there if the program changed it since the
+//!   snapshot, or if the snapshot read it from a copy of the terminal ([`Stored::generation`]).
 
 use std::collections::VecDeque;
 use std::io::Write as _;
@@ -248,7 +250,7 @@ impl Sender {
         {
             return Advance::Step(Step::Wait);
         }
-        let data = queue.take_part(state, self.part);
+        let data = queue.take_part(state, self.part, self.left);
         if data.is_empty() {
             return Advance::Step(Step::Again);
         }
@@ -265,17 +267,13 @@ impl Sender {
 
     /// The command of rows of `screen` read before, made without the pane's lock.
     fn read(&mut self, screen: usize, command: Vec<u8>) {
-        let others: usize = self.queues.iter().map(Queue::held_bytes).sum();
-        let hidden = self.queues[1 - screen].image.as_ref().map_or(0, |image| image.bytes);
-        let left = self.left.saturating_sub(others + hidden);
         let queue = &mut self.queues[screen];
         let Some(image) = &mut queue.image else {
             return;
         };
         image.bytes += command.len();
         image.bands.push_back(command);
-        let fits = image.bytes <= left || image.leave_out();
-        if !fits {
+        if !image.fits(self.left) {
             queue.image = None;
         } else if image.row == image.height {
             queue.held.extend(queue.image.take());
@@ -303,9 +301,9 @@ impl Queue {
         Some(rows)
     }
 
-    /// The next commands, up to `size` bytes; none for images that are gone. One whose pixels changed is the next to be
-    /// read.
-    fn take_part(&mut self, state: &mut State, size: usize) -> Vec<u8> {
+    /// The next commands, up to `size` bytes, of images that fit in the `left` bytes of the budget; none for images that
+    /// are gone. One whose pixels changed is the next to be read.
+    fn take_part(&mut self, state: &mut State, size: usize, left: usize) -> Vec<u8> {
         let mut data = Vec::new();
         let Some(graphics) = state.terminal.kitty_graphics() else {
             self.held.clear();
@@ -318,6 +316,9 @@ impl Queue {
             if found.generation != image.generation {
                 self.image = image.again(&found);
                 break;
+            }
+            if !image.fits(left.saturating_sub(data.len())) {
+                continue;
             }
             image.take(size, &mut data);
             if !image.bands.is_empty() {
@@ -384,6 +385,11 @@ impl Image {
             self.bytes = self.bytes.saturating_sub(band.len());
             data.extend(band);
         }
+    }
+
+    /// Whether something of it is to go with `left` bytes: what it has, or the command that deletes it.
+    fn fits(&mut self, left: usize) -> bool {
+        self.bytes <= left || self.leave_out()
     }
 
     /// The image does not fit: what is left is to delete the transparent one. False when the program changed it since

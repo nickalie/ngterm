@@ -925,13 +925,14 @@ mod tests {
         let mut value = serde_json::to_value(pane("c", VtEncoding::Binary)).unwrap();
         value.as_object_mut().unwrap().remove("term");
         assert_eq!(serde_json::from_value::<PaneState>(value).unwrap().term, None);
-        // an older server sends no cell size
+        // an older server sends no cell size and no uploads
         let mut value = serde_json::to_value(pane("d", VtEncoding::Binary)).unwrap();
-        for field in ["cell_width_px", "cell_height_px"] {
+        for field in ["cell_width_px", "cell_height_px", "image_uploads"] {
             assert!(value.as_object_mut().unwrap().remove(field).is_some(), "{field}");
         }
         let released = serde_json::from_value::<PaneState>(value).unwrap();
         assert_eq!((released.cell_width_px, released.cell_height_px), (0, 0));
+        assert_eq!(released.image_uploads, [None; 2]);
     }
 
     #[test]
