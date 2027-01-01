@@ -34,6 +34,8 @@ use crate::remote::viewer::{Answer, take_answer};
 #[derive(Clone, Copy)]
 pub(crate) struct Link<'a> {
     pub host: &'a str,
+    /// [`CatalogStream::program`].
+    pub program: &'static str,
     pub connected: bool,
     pub catalog: Option<&'a CatalogSnapshot>,
 }
@@ -42,6 +44,7 @@ pub(crate) struct Link<'a> {
 pub(crate) fn link(stream: &CatalogStream) -> Link<'_> {
     Link {
         host: stream.host(),
+        program: stream.program(),
         connected: *stream.state() == CatalogState::Connected,
         catalog: stream.catalog(),
     }
@@ -540,11 +543,10 @@ impl RemoteActions {
     /// An operation an older server could not run (a companion move or promotion): nothing ran there, so it leaves no
     /// mark (upstream's `tooOld(_:for:)` with `RemoteOperation.ownCommand`).
     fn too_old(&mut self, link: Link<'_>, send: Outgoing, what: &str) -> Option<Finished> {
-        let server = match peer::window_peer(link.host) {
-            peer::RemotePeer::Ngterm => "ngterm-headless",
-            peer::RemotePeer::Agterm => peer::agterm::SERVER,
-        };
-        self.unran(send, format!("the {server} on {} is too old for {what}", link.host))
+        self.unran(
+            send,
+            format!("the {} on {} is too old for {what}", link.program, link.host),
+        )
     }
 
     /// A send whose master never came up: it was never sent, so it leaves no mark (upstream's `notSent`).
