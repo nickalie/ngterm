@@ -192,12 +192,21 @@ impl LibraryPersistence {
         }
     }
 
-    /// Whether window `id`'s file can be older than its last tree: by its mark, or by a late failure that
+    /// Whether window `id`'s file can lack a pane of its last tree: by its mark, or by a late failure that
     /// [`Self::mark_late_failures`] did not mark yet. A mark that cannot be looked up counts as one.
     fn is_marked_unsaved(&self, id: Uuid) -> bool {
         self.unmarked.contains(&id)
-            || writer::failed(&self.window_path(id))
+            || writer::failed(&self.window_path(id)).is_some_and(|refused| self.lacks_panes_of(id, &refused))
             || writer::try_exists(&self.unsaved_path(id)).unwrap_or(true)
+    }
+
+    /// Whether window `id`'s file lacks a pane of the content `refused`, which the disk did not take; true when nobody
+    /// can know it.
+    fn lacks_panes_of(&self, id: Uuid, refused: &[u8]) -> bool {
+        match (fs::read(self.window_path(id)), Snapshot::decode(refused)) {
+            (Ok(saved), Ok(refused)) => !lists_panes_of(&saved, &refused),
+            _ => true,
+        }
     }
 
     fn window_store(&self, id: Uuid) -> PersistenceStore {
@@ -659,19 +668,20 @@ impl LibraryPersistence {
         self.index_unsaved |= failures.contains_key(&self.index_path());
         for id in library.windows().iter().map(|info| info.id) {
             let view_failed = failures.contains_key(&self.remote_view_path(id));
-            let tree_failed = failures.contains_key(&self.window_path(id));
-            if !view_failed && !tree_failed {
+            let tree_failure = failures.get(&self.window_path(id));
+            if !view_failed && tree_failure.is_none() {
                 continue;
             }
             let store = library.store(id);
             if store.is_some() {
                 self.snapshot_unsaved.insert(id);
             }
-            match store {
-                Some(store) if tree_failed => {
+            match (store, tree_failure) {
+                (Some(store), Some(_)) => {
                     self.update_mark(id, &store.snapshot_with_leads(library.saved_leads()));
                 }
-                None if tree_failed => self.mark_unsaved(id),
+                // never deletes a mark: a newer save that failed at once can have made it
+                (None, Some(failure)) if self.lacks_panes_of(id, &failure.bytes) => self.mark_unsaved(id),
                 _ => {}
             }
         }
