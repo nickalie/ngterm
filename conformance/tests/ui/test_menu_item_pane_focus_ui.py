@@ -202,6 +202,34 @@ def test_menus_over_a_context_menu_give_the_keys_back_to_the_pane(ctl, ui, adapt
         ctl.request("session.close", sid)
 
 
+@pytest.mark.parametrize("opens", ["press", "pointer"])
+@pytest.mark.covers("behavior:pane.typing", "ui:add-session")
+def test_a_menu_button_that_assistive_technology_only_focused_gets_no_keys(ctl, ui, adapter, opens):
+    """Assistive technology focuses one menu button, then opens the menu of another one. Escape closes that menu, and
+    the next keys go to the pane, not to a button."""
+    if adapter.name != "rust" or ui.name == "ax":
+        pytest.skip("the window of the app has one menu button")
+
+    def button(name):
+        return wait_until(lambda: next((shown for shown in ui._all_elements() if shown.ui_id == name), None))
+
+    # an item of each menu, which shows that it is open
+    items = {"add-session": "New Session", "app-menu-button": "File"}
+    sid = _cat(ctl)
+    try:
+        for focused, pressed in (tuple(items), tuple(reversed(items))):
+            ui.focus(button(focused))
+            wait_until(lambda focused=focused: ui.focused_id() == focused)
+            (ui.click if opens == "press" else ui.mouse_click)(button(pressed))
+            ui.dismiss(items[pressed])
+            word = f"mb{len(focused)}-"
+            ui.type_text(word)
+            ui.press("k", "j")
+            ctl.wait_text(sid, re.escape(f"{word}kj"))
+    finally:
+        ctl.request("session.close", sid)
+
+
 @pytest.mark.covers("behavior:pane.typing", "ui:edit-field")
 def test_a_rename_field_from_the_menu_keeps_the_keys_until_it_closes(ctl, ui):
     """File ▸ Rename Session moves the keyboard into the row's field: the keys go there, not to the pane, until
