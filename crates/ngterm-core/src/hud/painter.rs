@@ -7,11 +7,12 @@
 //! never measured from the terminal, because the app derives it from the font and the size it gave the panel. A
 //! spinner of `1` draws a frame glyph before the first line, the frame advancing every tick; `textcolor` is SGR
 //! parameters (`38;2;r;g;b`) or `-`; `blockwidth` 0 is plain mode (message lines, an empty separator line, detail lines
-//! dimmed), any other a markdown body of finished rows that wide, printed verbatim at one shared offset.
+//! dimmed, and a dimmed `… N more` in place of the rows that do not fit), any other a markdown body of finished rows that
+//! wide, printed verbatim at one shared offset.
 //!
 //! Each tick builds the whole frame — reset, home, erase down, the color, the vertical pad, the block — and an
 //! unchanged frame is not written again, so a spinner-less panel is finished after its first paint. Widths count code
-//! points, as the app counted them (`HudLayout.cellCount`). A field the header gets wrong keeps the built-in default,
+//! points, as the app counted them (`HudLayout.cellCount`), without the escape codes of a dimmed row. A field the header gets wrong keeps the built-in default,
 //! as the script's `case` filters keep it; the owner pid is the script's second stop for a hard-killed app, which an
 //! in-process painter has no need of.
 
