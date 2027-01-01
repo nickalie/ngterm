@@ -94,7 +94,7 @@ impl ProcessTable for ProcTable {
 
     /// The process that stands in for group `pgrp` and its live descendants, while it runs: a shell without job
     /// control (`cmd.exe /D /S /C`) keeps what it runs in its group, but not a program on another console (a hidden
-    /// window). It lists every process of the system.
+    /// window) or in a console process group of its own (`start /b`). It lists every process of the system.
     fn group(&self, pgrp: i32) -> Vec<ProcessStat> {
         let Some(leader) = self.stat(pgrp) else {
             return Vec::new();
@@ -218,8 +218,11 @@ fn group_in(leader: ProcessStat, listed: Option<&[ProcessEntry]>) -> Vec<Process
     let pgrp = leader.pgrp;
     let listed = listed.unwrap_or_default();
     let mut descendants = job::descendant_job(pgrp, listed);
-    let console = console_of(pgrp);
-    descendants.retain(|record| console_of(record.pid) == console);
+    let facts = |pid| member(u32::try_from(pid).ok()?);
+    let own = facts(pgrp);
+    descendants.retain(|record| {
+        facts(record.pid).is_some_and(|program| own.as_ref().is_none_or(|own| !program.is_apart_from(own)))
+    });
     let members = listed.iter().filter(|entry| {
         descendants
             .iter()
@@ -321,11 +324,6 @@ fn member(pid: u32) -> Option<ConsoleMember> {
         group: open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)
             .and_then(|process| process_group(process.as_raw_handle())),
     })
-}
-
-/// The process that hosts the console of process `pid` ([`console_host`]).
-fn console_of(pid: i32) -> Option<usize> {
-    console_host(&open(u32::try_from(pid).ok()?, PROCESS_QUERY_LIMITED_INFORMATION)?)
 }
 
 /// The pid of the process that hosts the console of `process`, zero when it has no console; `None` when it cannot be

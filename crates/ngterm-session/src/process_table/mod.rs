@@ -13,7 +13,8 @@
 //!   `ngterm_core::command_restore::command_wrapper_argv`), its basic information for the parent, the process environment block's current directory for the
 //!   working directory (herdr's). Windows has neither process groups nor sessions, so they are modelled for core's
 //!   foreground reads (`ngterm_core::restore::capture`): a process stands in for its own group, as in herdr, which
-//!   holds it and its live descendants (a shell without job control keeps its children in its group); a process this
+//!   holds it and those live descendants that are not in the background ([`ConsoleMember::is_apart_from`]: a shell
+//!   without job control keeps its children in its group); a process this
 //!   one started (the app's pane program on its pseudoconsole) leads its session, as a terminal's spawned child does
 //!   on Unix, and any other's session is zero. A console has no foreground group either; [`console_foreground`]
 //!   stands in for it, over an in-app pane's job ([`job_foreground`]) or a live pane's shell's descendants
@@ -51,6 +52,7 @@ pub use windows::{ProcTable, job_foreground};
 use std::time::SystemTime;
 
 use ngterm_core::command_restore::{is_command_wrapper, is_idle_shell};
+use ngterm_core::shell_dialect::ShellDialect;
 use ngterm_host::CommandLine;
 
 /// Upstream's cap on a `KERN_PROCARGS2` argc (`CommandRestore.maxArgCount`): anything above is a corrupt blob.
@@ -147,6 +149,24 @@ impl ConsoleMember {
     fn is_idle_shell(&self) -> bool {
         self.argv.as_deref().is_some_and(|argv| is_idle_shell(argv, None))
     }
+
+    /// Whether its program is a POSIX shell or fish, the shells that MSYS and Cygwin bring to Windows.
+    fn is_msys_shell(&self) -> bool {
+        let program = self.argv.as_deref().and_then(<[String]>::first);
+        program.is_some_and(|program| {
+            matches!(
+                ShellDialect::of_program(program),
+                ShellDialect::Posix | ShellDialect::Fish
+            )
+        })
+    }
+
+    /// Whether it is known to be on another console than `shell`, or in another console process group.
+    fn is_apart_from(&self, shell: &Self) -> bool {
+        let console = self.console.zip(shell.console);
+        let group = self.group.zip(shell.group);
+        console.is_some_and(|(its, shells)| its != shells) || group.is_some_and(|(its, shells)| its != shells)
+    }
 }
 
 /// What stands in on Windows for the foreground group of the console that `shell` holds, among `members` (the
@@ -168,8 +188,9 @@ impl ConsoleMember {
 ///   `Start-Process -NoNewWindow`, a prompt helper. This needs a shell that signs its reports, the PowerShell of a live
 ///   pane.
 ///
-/// The parent of an MSYS program is an MSYS fork that is gone, so nothing tells who started it. It counts only when no
-/// program is known to be the shell's.
+/// The parent of an MSYS program is an MSYS fork that is gone, so nothing tells who started it. It counts only in a pane
+/// with an MSYS shell, when no program is known to be the shell's. Each other shell is the parent of what it runs, so a
+/// program with no parent there is what an ended program left.
 ///
 /// `None` when `shell` is not among `members`.
 #[must_use]
@@ -184,9 +205,8 @@ fn foreground_program<'a>(
     line: &CommandLine,
 ) -> Option<&'a ConsoleMember> {
     let argv = root.argv.as_deref()?;
-    let console = root.console.filter(|console| *console != 0)?;
-    let group = root.group?;
-    if is_command_wrapper(argv) {
+    let on_a_console = root.console.is_some_and(|console| console != 0);
+    if !on_a_console || root.group.is_none() || is_command_wrapper(argv) {
         return None;
     }
     let mut programs: Vec<Started<'a>> = Vec::new();
@@ -195,14 +215,16 @@ fn foreground_program<'a>(
         .filter_map(|member| started_program(member, root, members))
     {
         let program = started.program;
-        let elsewhere =
-            program.console.is_some_and(|its| its != console) || program.group.is_some_and(|its| its != group);
         let known = programs.iter().any(|other| other.program.pid == program.pid);
-        if !known && !elsewhere && line.can_hold_foreground(program.started) {
+        if !known && !program.is_apart_from(root) && line.can_hold_foreground(program.started) {
             programs.push(started);
         }
     }
-    if programs.iter().any(|started| started.by_shell) {
+    let forks = root.is_msys_shell()
+        || members
+            .iter()
+            .any(|member| member.is_idle_shell() && member.is_msys_shell());
+    if !forks || programs.iter().any(|started| started.by_shell) {
         programs.retain(|started| started.by_shell);
     }
     let [only] = programs.as_slice() else {

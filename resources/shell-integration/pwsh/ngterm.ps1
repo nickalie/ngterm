@@ -64,6 +64,8 @@ $global:__NgtermIntegration = & {
         # the prompt and the line reader this script wraps
         Prompt   = if ($prompt) { $prompt.ScriptBlock } else { $null }
         ReadLine = if ($readLine) { $readLine.ScriptBlock } else { $null }
+        # the line reader of this script, $null without one to wrap
+        Reader   = $null
         # whether a C mark waits for its D
         Running  = $false
         # whether a prompt is due and has not ended: still set when the line reader runs, a Ctrl+C PowerShell took
@@ -81,12 +83,17 @@ $global:__NgtermIntegration = & {
         Ended    = [long]0
         # the C mark of a line of this shell. Its signature tells ngterm that no shell in a program sent it (own_report
         # in crates/ngterm-core/src/live/shell_integration.rs). Its time, a FILETIME, is the latest one that is before
-        # the start of each program of the line: Windows can tell the start of a process 16 ms too early, but a line
-        # that was in the input already starts less than that after the programs of the line before
+        # the start of each program of the line. Windows can tell the start of a process 16 ms too early, so a line that
+        # was in the input already waits until it is that much later than the programs of the line before
         Start = {
             $state = $global:__NgtermIntegration
             $state.Running = $true
-            $since = [System.Math]::Max($state.Ended, [System.DateTime]::UtcNow.ToFileTimeUtc() - 160000)
+            $now = [System.DateTime]::UtcNow.ToFileTimeUtc()
+            if ($now - $state.Ended -lt 160000) {
+                [System.Threading.Thread]::Sleep(16)
+                $now = [System.DateTime]::UtcNow.ToFileTimeUtc()
+            }
+            $since = [System.Math]::Max($state.Ended, $now - 160000)
             "$([char]27)]133;C;cmdline_url=ngterm:line=$since$([char]7)"
         }
         # waits for the thread a Ctrl+C runs on to end: once it stopped a prompt it flushes Windows' console input,
@@ -123,9 +130,13 @@ $global:__NgtermIntegration = & {
             $state = $global:__NgtermIntegration
             $esc = [char]27
             $bel = [char]7
-            # signed too, on a mark that takes a text: none of the shell's programs has the foreground now. Without a line
-            # reader, no start of a line would follow
-            $marks = if ($state.ReadLine) { "$esc]133;C;cmdline_url=ngterm:prompt$bel" } else { '' }
+            # signed too, on a mark that takes a text: none of the shell's programs has the foreground now. Only the line
+            # reader of this script signs the next start, and an import of PSReadLine replaces it
+            $reader = Microsoft.PowerShell.Management\Get-Item -LiteralPath Function:\PSConsoleHostReadLine `
+                -ErrorAction Ignore
+            $marks = if ($reader -and [object]::ReferenceEquals($reader.ScriptBlock, $state.Reader)) {
+                "$esc]133;C;cmdline_url=ngterm:prompt$bel"
+            } else { '' }
             if ($state.Running) {
                 $state.Ended = [System.DateTime]::UtcNow.ToFileTimeUtc()
                 # a status the stopped prompt did not read yet is left out, not taken for a success
@@ -229,6 +240,8 @@ if ($global:__NgtermIntegration.ReadLine) {
         [System.Console]::Write($marks)
         $line
     }
+    $global:__NgtermIntegration.Reader = (Microsoft.PowerShell.Management\Get-Item `
+            -LiteralPath Function:\PSConsoleHostReadLine).ScriptBlock
 }
 
 # Codex's TUI normally attaches to one background daemon shared by every pane, and the daemon starts hooks with the
