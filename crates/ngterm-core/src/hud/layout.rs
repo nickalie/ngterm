@@ -236,8 +236,10 @@ pub fn wrap_columns(spec: &HudSpec, pane: &PaneMetrics) -> usize {
     panel_grid(&widest, pane).map_or(MAX_COLUMNS, |grid| text_columns(grid.columns, spec))
 }
 
-/// What a panel `columns` wide leaves for text once its padding and the spinner's gutter are taken, bounded by
-/// [`MAX_COLUMNS`] but for a markdown message at a width the caller set.
+/// The columns that a panel `columns` wide has for text: the ones beside its padding and the spinner's gutter, bounded
+/// by [`MAX_COLUMNS`] but for a markdown message at a width the caller set. One column, and the widest wide character
+/// with the prefix of its markdown line, come first: they take the padding if it leaves too few columns, and a panel
+/// with no room for them beside the spinner shows no spinner.
 #[must_use]
 pub fn text_columns(columns: usize, spec: &HudSpec) -> usize {
     let available = free_columns(columns, spec);
@@ -329,8 +331,8 @@ pub fn foreground_sgr(hex: Option<&str>) -> String {
 /// <blockwidth> [frame...]` header line, then the body. `blockwidth` 0 is plain mode (the wrapped message, one empty
 /// line, the wrapped detail, cut to `grid`'s rows with a dimmed `… N more` as the last one); any other is markdown mode,
 /// finished rows from [`markdown_body`]. The frames come last, the only variable-length part. `grid` is the panel's own
-/// from [`paint_grid`], and one with no room for the widest character of the text beside the spinner shows no spinner;
-/// `owner_pid` is the writing process's, which the painter polls so a hard-killed app stops it.
+/// from [`paint_grid`], and [`text_columns`] says when it is too narrow for the spinner; `owner_pid` is the writing
+/// process's, which the painter polls so a hard-killed app stops it.
 #[must_use]
 pub fn rendered_body(spec: &HudSpec, grid: Grid, owner_pid: u32) -> String {
     let interval = spec.spinner.map_or(HudSpinner::STATIC_INTERVAL, HudSpinner::interval);
@@ -375,9 +377,9 @@ pub fn markdown_rows(spec: &HudSpec, columns: usize) -> Vec<Vec<Run>> {
     rows
 }
 
-/// The markdown rows wrapped at `grid` less its padding and the spinner's gutter, clipped to what fits (a panel with no
-/// row or column beside its padding shows one, where upstream shows none), then every row after the first indented by
-/// that gutter (the painter draws the glyph on the first).
+/// The markdown rows wrapped at the [`text_columns`] of `grid`, clipped to what fits (a panel with no row beside its
+/// padding shows one, where upstream shows none), then every row after the first indented by the spinner's gutter (the
+/// painter draws the glyph on the first).
 #[must_use]
 pub fn markdown_body(spec: &HudSpec, grid: Grid) -> MarkdownBody {
     let gutter = panel_gutter(grid.columns, spec);

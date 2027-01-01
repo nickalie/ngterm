@@ -935,6 +935,7 @@ fn a_panel_of_any_width_holds_each_row_and_the_whole_text() {
 
 #[test]
 fn a_wide_character_beside_a_prefix_is_whole_in_each_panel_with_room_for_the_two() {
+    let glyph = HudSpinner::Dot.frames()[0];
     for (source, text, least) in [
         ("- 日本 ab", "日本ab", 4),
         ("> 日本 ab", "日本ab", 4),
@@ -948,7 +949,10 @@ fn a_wide_character_beside_a_prefix_is_whole_in_each_panel_with_room_for_the_two
                 ..markdown(source)
             };
             for columns in least..=60 {
-                let shown = rows_inside(&hud, columns).replace([' ', '\u{a0}', '●', '•', '│'], "");
+                let rows = rows_inside(&hud, columns);
+                let spins = spinner.is_some() && columns >= least + SPINNER_WIDTH;
+                assert_eq!(rows.contains(glyph), spins, "{columns} {source:?}");
+                let shown = rows.replace([' ', '\u{a0}', '●', '•', '│'], "");
                 assert_eq!(shown, text, "{columns} {source:?}");
             }
             assert!(rows_inside(&hud, least - 1).contains('…'), "{source:?}");
