@@ -1782,6 +1782,8 @@ small differences):
 - `copy-on-select`, `right-click-action` and `copy_to_clipboard` without a format make a `mixed` copy: the text, and beside it
   the same text as HTML. Each store above holds both parts. A paste in a terminal, `paste_from_selection` and an OSC 52
   read take the text alone. A selection without text copies nothing.
+- A copy by a key or the mouse is on its clipboard before the app takes the next input (`write_copies` in
+  `keyboard.rs`). Thus a paste directly after it gets the copied text, also in a page or another pane.
 - The HTML of a long text with many colors takes time to make and is several times as large as the text. Above 1 MiB of
   text, `copy-on-select` copies the text alone. `copy_to_clipboard` and `right-click-action` make the HTML for each
   size. X11 gets the text alone if the HTML is above its limit for one request.
