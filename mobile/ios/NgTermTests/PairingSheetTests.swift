@@ -113,7 +113,7 @@ internal struct PairingSheetTests {
         await model.scan()
         #expect(model.camera == .scanning)
         try await AppWindow.until("the scan ends") { model.camera == .failed }
-        #expect(model.stage == .code(isRefused: false))
+        #expect(model.stage == .code(refusal: nil))
         _ = try await Self.nameField(in: host.view)
         #expect(model.isReady, "a code can still be pasted")
     }
