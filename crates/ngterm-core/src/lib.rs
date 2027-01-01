@@ -21,6 +21,7 @@ pub mod catalog;
 pub mod chrome;
 pub mod clipboard_policy;
 pub mod clipboard_wire;
+pub mod clusters;
 pub mod command_restore;
 mod commands;
 pub mod coverage;

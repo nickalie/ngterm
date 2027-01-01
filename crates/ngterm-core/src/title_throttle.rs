@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use unicode_segmentation::UnicodeSegmentation as _;
+use crate::clusters;
 
 /// The longest title a write carries, in UTF-8 bytes. A Wayland message holds 4096 bytes and a longer one ends the
 /// connection; the limit is lower because a compositor sends the title on, with text of its own, to taskbars.
@@ -61,7 +61,7 @@ impl TitleThrottle {
 
     /// `title` is the window's title as of `now`, cut to [`MAX_TITLE_BYTES`].
     pub fn offer(&mut self, title: &str, now: Instant) -> TitleStep {
-        let title = cut(title);
+        let title = clusters::within_bytes(title, MAX_TITLE_BYTES);
         if self.latest != title {
             title.clone_into(&mut self.latest);
         }
@@ -91,22 +91,6 @@ impl TitleThrottle {
         self.written.clone_from(&self.latest);
         Some(self.written.clone())
     }
-}
-
-/// The start of `title` that fits [`MAX_TITLE_BYTES`], cut before the grapheme cluster that does not fit.
-fn cut(title: &str) -> &str {
-    if title.len() <= MAX_TITLE_BYTES {
-        return title;
-    }
-    let end = title
-        .grapheme_indices(true)
-        .map(|(start, _)| start)
-        .take_while(|&start| start <= MAX_TITLE_BYTES)
-        .last()
-        .filter(|&end| end > 0)
-        // the first cluster alone is too long
-        .unwrap_or_else(|| title.floor_char_boundary(MAX_TITLE_BYTES));
-    &title[..end]
 }
 
 #[cfg(test)]
