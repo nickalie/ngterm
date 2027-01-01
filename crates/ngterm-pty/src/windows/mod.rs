@@ -11,6 +11,7 @@
 //! handed-over handles.
 
 mod actor;
+mod callers_tree;
 mod escapees;
 
 use std::fs::File;
@@ -23,15 +24,16 @@ use portable_pty::{CommandBuilder, ExitStatus, MasterPty, PtySystem};
 use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, FALSE, GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_PROCESS_ID_LIST,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation,
-    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicProcessIdList,
+    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{
     GetExitCodeProcess, GetProcessId, INFINITE, ResumeThread, TerminateProcess, WaitForSingleObject,
 };
 
 pub(crate) use actor::{Control, spawn_actor};
+pub use callers_tree::{CallersTree, spawn_callers_tree};
 
 use crate::{Size, Spawned, pty_error};
 
@@ -413,8 +415,14 @@ fn kill_on_close_job() -> io::Result<OwnedHandle> {
     }
     // SAFETY: a fresh handle nothing else owns.
     let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+    limit_job(&job, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
+    Ok(job)
+}
+
+/// Replaces the limits of `job` with `flags`.
+fn limit_job(job: &OwnedHandle, flags: JOB_OBJECT_LIMIT) -> io::Result<()> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limits.BasicLimitInformation.LimitFlags = flags;
     let len = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
         .map_err(|_| io::Error::other("the job limits do not fit a u32"))?;
     // SAFETY: passes a live local of the class's struct type and its exact size, for a job handle owned here.
@@ -429,7 +437,7 @@ fn kill_on_close_job() -> io::Result<OwnedHandle> {
     if set == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(job)
+    Ok(())
 }
 
 /// Lets the children this process starts take Ctrl+C. A process started in a process group of its own
