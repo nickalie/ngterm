@@ -9,9 +9,23 @@ use gpui_kit::{Bounds, Font, FontWeight, NoopTextSystem, Pixels, VisualTestConte
 pub(crate) struct ShapedFonts {
     fonts: Mutex<Vec<Font>>,
     shaped: Mutex<Vec<(String, Font)>>,
+    installed: Vec<String>,
+    /// The one of `installed` that has letters in its bold face alone.
+    bold_only: Option<String>,
 }
 
 impl ShapedFonts {
+    /// With the families `bold_only`, which has letters in its bold face alone, and `family` installed.
+    pub(crate) fn with_bold_only(bold_only: &str, family: &str) -> Self {
+        let mut installed = vec![bold_only.to_owned(), family.to_owned()];
+        installed.sort_unstable();
+        Self {
+            installed,
+            bold_only: Some(bold_only.to_owned()),
+            ..Self::default()
+        }
+    }
+
     /// The lines shaped since the last call, in any font.
     pub(crate) fn lines(&self) -> Vec<String> {
         let shaped = std::mem::take(&mut *self.shaped.lock().unwrap());
@@ -41,7 +55,11 @@ impl gpui_kit::PlatformTextSystem for ShapedFonts {
     }
 
     fn all_font_names(&self) -> Vec<String> {
-        NoopTextSystem.all_font_names()
+        self.installed.clone()
+    }
+
+    fn font_has_char(&self, font: &Font, _: char) -> bool {
+        font.weight == FontWeight::BOLD || self.bold_only.as_deref() != Some(font.family.as_ref())
     }
 
     fn font_id(&self, descriptor: &Font) -> gpui_kit::Result<gpui_kit::FontId> {

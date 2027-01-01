@@ -238,7 +238,7 @@ fn buttons_go_in_a_row_while_it_fits() {
 #[test]
 fn the_look_counts_cells_from_the_font() {
     let look = Look {
-        family: None,
+        families: Vec::new(),
         size: 15.0,
         foreground: Rgb::WHITE,
         background: Rgb::BLACK,
@@ -399,7 +399,7 @@ fn the_keyboard_brings_the_highlighted_button_into_view(cx: &mut gpui_kit::TestA
         .map(|index| button(&format!("b{index}"), &format!("Button {index}"), None))
         .collect();
     let look = Look {
-        family: None,
+        families: Vec::new(),
         size: 13.0,
         foreground: Rgb::WHITE,
         background: Rgb::BLACK,
@@ -428,7 +428,7 @@ fn a_new_ask_draws_its_panel_on_the_next_frame(cx: &mut gpui_kit::TestAppContext
     cx.update(gpui_kit::init);
     let pending = ask(AskStyle::Gui);
     let look = Look {
-        family: None,
+        families: Vec::new(),
         size: 13.0,
         foreground: Rgb::WHITE,
         background: Rgb::BLACK,
@@ -456,7 +456,7 @@ fn a_gui_line_field_edits_inset_and_centered_inside_its_box(cx: &mut gpui_kit::T
     input.placeholder = Some("empty: parent's name, renamed later".to_owned());
     pending.form = Some(ngterm_core::model::AskForm::Input(input));
     let look = Look {
-        family: None,
+        families: Vec::new(),
         size: 13.0,
         foreground: Rgb::WHITE,
         background: Rgb::BLACK,
@@ -523,7 +523,7 @@ fn the_title_and_message_publish_their_text(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let pending = ask(AskStyle::Gui);
     let look = Look {
-        family: None,
+        families: Vec::new(),
         size: 13.0,
         foreground: Rgb::WHITE,
         background: Rgb::BLACK,
@@ -547,22 +547,35 @@ fn the_title_and_message_publish_their_text(cx: &mut gpui_kit::TestAppContext) {
     });
 }
 
-/// The family is the one of the terminal, and a font without the mark leaves an emoji to the color font.
+/// A font that names no configured family leaves an emoji to the color font.
 #[test]
-fn a_terminal_ask_names_the_family_of_its_look_as_configured() {
-    let input = AskForm::Input(ngterm_core::model::AskInputForm {
-        value: "typed".to_owned(),
-        ..ngterm_core::model::AskInputForm::new(ngterm_core::model::AskInputMode::Line)
-    });
-    for style in [AskStyle::Terminal, AskStyle::Gui] {
-        let text = std::sync::Arc::new(crate::shaped_fonts::ShapedFonts::default());
+fn a_terminal_ask_draws_its_text_in_the_font_of_the_terminal() {
+    let families = ["Bold Sans", "Look Sans"].map(str::to_owned);
+    let config = ngterm_core::ghostty_config::Font {
+        family: families.to_vec(),
+        ..Default::default()
+    };
+    for (style, mode) in [
+        (AskStyle::Terminal, AskInputMode::Line),
+        (AskStyle::Terminal, AskInputMode::Multiline),
+        (AskStyle::Gui, AskInputMode::Line),
+    ] {
+        let text = std::sync::Arc::new(crate::shaped_fonts::ShapedFonts::with_bold_only(
+            "Bold Sans",
+            "Look Sans",
+        ));
         let mut cx =
             gpui_kit::TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, text.clone());
         cx.update(gpui_kit::init);
+        let terminal = crate::terminal::Fonts::of(&config, cx.text_system()).regular;
+        assert_eq!(terminal.family.as_ref(), "Look Sans");
         let mut pending = ask(style);
-        pending.form = Some(input.clone());
+        pending.form = Some(AskForm::Input(ngterm_core::model::AskInputForm {
+            value: "typed".to_owned(),
+            ..ngterm_core::model::AskInputForm::new(mode)
+        }));
         let look = Look {
-            family: Some("Look Sans".to_owned()),
+            families: families.to_vec(),
             size: 13.0,
             foreground: Rgb::WHITE,
             background: Rgb::BLACK,
@@ -572,23 +585,16 @@ fn a_terminal_ask_names_the_family_of_its_look_as_configured() {
         cx.run_until_parked();
         cx.update(gpui_kit::Window::simulate_next_frame);
         let shaped = text.lines_and_fonts();
-        // also the texts that are only measured, such as the labels of the buttons
-        for (line, font) in shaped.iter().filter(|(_, font)| font.family.as_ref() == "Look Sans") {
-            assert!(font.fallbacks.is_some(), "{style:?}, {line}: {font:?}");
-        }
-        for part in ["Deploy?", "to prod", "typed"] {
+        let button = pending.buttons[0].label.as_str();
+        for part in ["Deploy?", "to prod", "typed", button] {
             let fonts: Vec<_> = shaped.iter().filter(|(line, _)| line == part).collect();
             assert!(!fonts.is_empty(), "{style:?}, {part}: {shaped:?}");
             for (_, font) in fonts {
-                let configured = font
-                    .fallbacks
-                    .as_ref()
-                    .map(gpui_kit::FontFallbacks::configured_families);
                 if style == AskStyle::Terminal {
-                    assert_eq!(font.family.as_ref(), "Look Sans", "{part}");
-                    assert_eq!(configured, Some(&["Look Sans".to_owned()][..]), "{part}");
+                    assert_eq!(font.family, terminal.family, "{mode:?}, {part}");
+                    assert_eq!(font.fallbacks, terminal.fallbacks, "{mode:?}, {part}");
                 } else {
-                    assert_eq!(configured, None, "{part}: {font:?}");
+                    assert_eq!(font.fallbacks, None, "{part}: {font:?}");
                 }
             }
         }

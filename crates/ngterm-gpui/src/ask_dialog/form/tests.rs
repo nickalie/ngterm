@@ -246,7 +246,7 @@ fn choice_dialog<'a>(
         cancel_id: None,
     };
     let look = super::super::Look {
-        family: None,
+        families: Vec::new(),
         size: 13.0,
         foreground: Rgb::WHITE,
         background: Rgb::BLACK,
