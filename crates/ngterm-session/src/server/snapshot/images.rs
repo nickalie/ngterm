@@ -42,7 +42,8 @@ impl Listed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stored {
     pub id: u32,
-    /// The generation of its pixels; `None` for an image read from a copy of the terminal, which counts on its own.
+    /// The generation of its pixels; `None` without pixels. An image read from a copy of the terminal has a generation of
+    /// that copy, which the session's terminal never has.
     pub generation: Option<u64>,
 }
 

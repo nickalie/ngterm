@@ -1954,7 +1954,8 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
     output and a key never wait for more than one part. The server adapts the size of a part to the time that the last
     one took.
   - The images on the visible rows come first, the newest first, then those of the history. A client behind a link gets at
-    most 16 MiB for one attach. An image that does not fit is deleted on the client.
+    most 16 MiB for one attach. An image that does not fit is deleted on the client. One of the shell's screen stays
+    transparent there if the client attached under a full-screen program.
   - Each part draws over an image that is there. If the program deleted the image, the part does nothing, so no image
     comes back. If the program changed the pixels, the server reads them again.
   - Some images are left out, because their cells or their data are not certain: all of them for a client that has

@@ -48,7 +48,8 @@
 //! holds the session's state, scrollback included. A snapshot needs a cut, which the terminal's
 //! stream continuation gives; while the program stands inside a sequence too long to hand on, the attach waits for
 //! one, up to [`PaneConfig::snapshot_wait`], while the PTY keeps being read, and then fails without having changed
-//! anything ([`AttachError::Unavailable`]).
+//! anything ([`AttachError::Unavailable`]). A client that shows images also waits, in the same time and at most half a
+//! second of it, for the end of an image that the program sends in parts; the snapshot is taken without that end too.
 //!
 //! A client whose queue overflowed ([`ClientEvent::Overflowed`](super::clients::ClientEvent)) is resynced in band
 //! by [`Pane::resync`]: a new snapshot, led by [`super::snapshot::RESYNC_RESET`], in place of the output it was not
@@ -676,22 +677,26 @@ impl Core {
     }
 
     /// Wait, at most `wait`, until a snapshot can be taken (the terminal's continuation is known, or the session has
-    /// no output yet); the state, still locked. For a client that shows `images`, first wait, at most [`UPLOAD_WAIT`],
-    /// for the end of an image that the program sends in parts: a snapshot has none of the parts that came before it.
+    /// no output yet); the state, still locked. For a client that shows `images`, the first [`UPLOAD_WAIT`] of that wait
+    /// is also for the end of an image that the program sends in parts: a snapshot has none of the parts that came
+    /// before it.
     ///
     /// # Errors
     ///
     /// [`AttachError::Ended`] once the program ended; [`AttachError::Unavailable`] when no cut came in time.
     fn wait_for_cut(&self, wait: Duration, images: bool) -> Result<MutexGuard<'_, State>, AttachError> {
+        let start = Instant::now();
         let cut = |state: &State| state.offset == 0 || snapshot::cut_available(&state.terminal);
         if images {
-            let whole = |state: &State| cut(state) && !state.upload_goes_on();
+            // in this order: a look for a cut can copy a long sequence
+            let whole = |state: &State| !state.upload_goes_on() && cut(state);
             let (state, _) = self.wait_until(UPLOAD_WAIT.min(wait), |state| state.exit.is_some() || whole(state));
             if state.exit.is_none() && whole(&state) {
                 return Ok(state);
             }
         }
-        let (state, _) = self.wait_until(wait, |state| state.exit.is_some() || cut(state));
+        let left = wait.saturating_sub(start.elapsed());
+        let (state, _) = self.wait_until(left, |state| state.exit.is_some() || cut(state));
         if state.exit.is_some() {
             return Err(AttachError::Ended);
         }
@@ -842,7 +847,8 @@ impl Pane {
     }
 
     /// [`Pane::attach_with`] of a client that gets the session's images too when it shows `images`: its snapshots have
-    /// them transparent, and [`Pane::send_images`] sends the pixels.
+    /// them transparent, and [`Pane::send_images`] sends the pixels. Such a client also waits, at most half a second of
+    /// [`PaneConfig::snapshot_wait`], for the end of an image that the program sends in parts.
     ///
     /// # Errors
     ///
@@ -895,7 +901,8 @@ impl Pane {
 
     /// Resync the client `id` after its queue overflowed: a snapshot of the session now, led by the reset
     /// ([`super::snapshot::RESYNC_RESET`]), in place of the output it was not sent, opening its next epoch; its role
-    /// is kept. Nothing when it did not overflow. Waits up to [`PaneConfig::snapshot_wait`] for a cut.
+    /// is kept. Nothing when it did not overflow. Waits up to [`PaneConfig::snapshot_wait`] for a cut, and for the end of
+    /// an image in parts as [`Pane::attach_showing`] does.
     ///
     /// # Errors
     ///

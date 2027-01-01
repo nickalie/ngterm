@@ -88,6 +88,11 @@ impl Viewer {
             state.clients.images_due(id, offset, listed);
         }
         drop(state);
+        Self::of(core, subscription, images, size)
+    }
+
+    /// The client of an attach made already.
+    fn of(core: &Arc<Core>, subscription: Subscription, images: Option<Images>, size: GridSize) -> Self {
         let mut terminal = Terminal::bounded(size.cols, size.rows, vt::SESSION_IMAGE_STORAGE).unwrap();
         terminal.set_scrollback_limits(vt::ScrollbackLimits::default()).unwrap();
         terminal.resize(size.cols, size.rows, CELL.0, CELL.1).unwrap();
@@ -565,13 +570,88 @@ fn an_attach_between_two_parts_of_an_image_waits_for_its_end() {
     panic!("the end of the image never came in time");
 }
 
+/// Through the calls that the server makes, for a program that prints nothing itself.
+#[cfg(unix)]
+#[test]
+fn an_attach_and_a_resync_of_a_pane_wait_for_the_end_of_an_image_in_parts() {
+    use super::super::{PaneConfig, SessionSpec};
+
+    let spec = SessionSpec {
+        argv: ["/bin/sh", "-c", "read line"].map(str::to_owned).to_vec(),
+        env: Vec::new(),
+        cwd: None,
+        tracked_env: Vec::new(),
+        hold: None,
+    };
+    let whole = |resync: bool| {
+        let directory = tempfile::tempdir().unwrap();
+        let mut config = PaneConfig::new("parts", directory.path(), spec.clone(), SIZE);
+        config.client_queue_limit = 4096;
+        let (pane, _creator) = Pane::spawn(config).unwrap();
+        let attach = || pane.attach_showing(SIZE, None, ReplyMetadata::default(), true).unwrap();
+        let (first, rest) = in_parts(&image('T', 2, 90, ",c=5,r=5"));
+        pane.print(b"text").unwrap();
+        let behind = resync.then(attach);
+        let start = Instant::now();
+        pane.print(b"more").unwrap();
+        pane.print(first.as_bytes()).unwrap();
+        let (subscription, in_time) = std::thread::scope(|scope| {
+            let waits = scope.spawn(|| match behind {
+                Some(attached) => {
+                    pane.resync(attached.subscription.id()).unwrap();
+                    attached.subscription
+                }
+                None => attach().subscription,
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            pane.print(rest.as_bytes()).unwrap();
+            let in_time = start.elapsed() < UPLOAD_WAIT;
+            (waits.join().unwrap(), in_time)
+        });
+        let mut viewer = Viewer::of(&pane.core, subscription, Some(Images::Local), SIZE);
+        viewer.finish();
+        let expected = rgba(&mut pane.core.lock().terminal, 2);
+        assert!(expected.is_some());
+        let shown = viewer.pixels(2) == expected;
+        assert!(pane.kill(true).unwrap());
+        assert!(shown || !in_time, "resync: {resync}");
+        in_time
+    };
+    for resync in [false, true] {
+        // again when this host let the longest wait pass
+        assert!(
+            (0..20).any(|_| whole(resync)),
+            "the end of the image never came in time"
+        );
+    }
+}
+
+#[test]
+fn the_wait_for_the_end_of_an_image_is_a_part_of_the_wait_for_a_cut() {
+    let core = session();
+    let mut state = core.lock();
+    state.terminal.set_continuation_limit(64).unwrap();
+    drop(state);
+    core.read(format!("\x1b]2;{}", "x".repeat(200)).as_bytes());
+    let in_time = || {
+        let start = Instant::now();
+        assert!(core.wait_for_cut(UPLOAD_WAIT, true).is_err());
+        let took = start.elapsed();
+        assert!(took >= UPLOAD_WAIT, "{took:?}");
+        took < 2 * UPLOAD_WAIT
+    };
+    // again when this host was slow
+    assert!((0..20).any(|_| in_time()), "two waits");
+}
+
 #[test]
 fn a_snapshot_between_two_parts_of_an_image_leaves_out_the_one_that_it_replaces() {
     for alternate in [false, true] {
         let core = session();
         core.read((image('T', 1, 60, "") + "\r\n" + &image('T', 2, 50, "")).as_bytes());
         let (first, rest) = in_parts(&image('T', 2, 50, ""));
-        core.read(format!("\x1b[10;10H{first}").as_bytes());
+        // a part in the middle names no image
+        core.read(format!("\x1b[10;10H{first}\x1b_Gm=1;\x1b\\").as_bytes());
         if alternate {
             core.read(b"\x1b[?1049h");
         }
@@ -666,6 +746,36 @@ fn an_image_goes_on_where_it_stopped_when_its_screen_shows_again() {
     viewer.finish();
     viewer.assert_shows_the_session("back from a pager");
     assert_eq!(viewer.sender.left, 0);
+}
+
+#[test]
+fn an_image_that_waits_on_the_hidden_screen_takes_nothing_from_the_budget() {
+    for back in [false, true] {
+        let core = session();
+        let (shell, program) = (image('T', 1, 130, ""), image('T', 2, 200, ""));
+        core.read(format!("{shell}\x1b[?1049h\x1b[H{program}").as_bytes());
+        let mut viewer = Viewer::attach(&core);
+        // the image of the program fits, and after its first part that of the shell
+        let budget = program.len() + 1024;
+        viewer.sender.left = budget;
+        viewer.settle();
+        viewer.take();
+        viewer.settle();
+        assert_eq!(viewer.parts.len(), 1);
+        assert!(viewer.sender.left > shell.len() && viewer.sender.left < 2 * shell.len());
+        core.read(b"\x1b[?1049l");
+        viewer.finish();
+        viewer.assert_shows_the_session("the shell");
+        if back {
+            // without a clear
+            core.read(b"\x1b[?47h");
+            viewer.finish();
+            assert!(rgba(&mut core.lock().terminal, 2).is_some());
+            assert_eq!(viewer.pixels(2), None, "the rest no longer fits");
+            let sent: usize = viewer.parts.iter().sum();
+            assert!(sent <= budget, "{sent} of {budget}");
+        }
+    }
 }
 
 #[test]

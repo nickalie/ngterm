@@ -283,8 +283,11 @@ impl Scanner {
             pairs.find_map(|pair| pair.strip_prefix(&[key, b'=']))
         };
         let action = value(b'a').unwrap_or(b"t");
+        // Ghostty reads `m` only with the data in the command itself
+        let more = !matches!(value(b't'), Some(b"f" | b"t" | b"s"))
+            && value(b'm').is_some_and(|more| more.iter().any(|digit| *digit != b'0'));
         match action {
-            b"t" | b"T" | b"f" if value(b'm').is_some_and(|more| more.iter().any(|digit| *digit != b'0')) => {
+            b"t" | b"T" | b"f" if more => {
                 // a frame is added to its image
                 let id = value(b'i').filter(|_| action != b"f");
                 let id = id.and_then(|id| std::str::from_utf8(id).ok()?.parse().ok());
@@ -761,10 +764,14 @@ mod tests {
             ("a=t,i=0,m=1;AAAA", open(None)),
             ("a=f,i=1,m=1;m=0,AAAA", open(None)),
             ("m=1;AAAA", open(None)),
+            ("a=T,t=d,i=1,m=1;AAAA", open(Some(1))),
             (&long, open(None)),
             ("m=0;AAAA", KittyUpload::Ended),
             ("i=1,s=1,v=1;AAAA", KittyUpload::Ended),
             ("a=d", KittyUpload::Ended),
+            ("a=T,t=s,i=1,m=1;AAAA", KittyUpload::Ended),
+            ("t=f,i=1,m=1;AAAA", KittyUpload::Ended),
+            ("a=f,t=t,i=1,m=1;AAAA", KittyUpload::Ended),
             ("a=p,i=1,m=1", KittyUpload::Unchanged),
             ("a=q,i=1,s=1,v=1;AAAA", KittyUpload::Unchanged),
         ] {
