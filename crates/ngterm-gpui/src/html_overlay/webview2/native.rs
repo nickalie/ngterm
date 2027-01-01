@@ -647,7 +647,9 @@ impl NativeView for Native {
 /// The preloading config, a URL-encoded JSON list, holds back `<link rel=prerender>`: a saved profile's browser process
 /// loads one ahead whatever the profile's setting ([`preloading`]), where no event of `WebView2` reports it.
 ///
-/// No switch ends a new profile's wait for proxy detection: each one that did lost a proxy of the user.
+/// Left out on purpose: a switch against the proxy detection, which the first request of a new profile can wait for, also
+/// to loopback. `--proxy-bypass-list` does not end that wait, and the resolvers of Windows lose a SOCKS5 proxy that a PAC
+/// file gives.
 const BROWSER_ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,PaintHolding \
      --enable-features=PreloadingConfig:preloading_config/%5B%7B%22preloading_type%22%3A%22NoStatePrefetch%22%2C\
      %22preloading_predictor%22%3A%22LinkRel%22%2C%22holdback%22%3Atrue%7D%5D";
