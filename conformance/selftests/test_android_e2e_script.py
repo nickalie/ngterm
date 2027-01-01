@@ -2,7 +2,8 @@
 starts and stops its sshd. Each case runs the real script over a copy of it, its library and the pins, with stand-in
 uname, setup-android.sh, adb, sshd, cargo and a stage.sh that fails, so the run stops right after the scratch directory
 is made and names it; nothing is built and no device is used. The sshd cases stage stand-in binaries instead, and their
-stand-in sshd answers from a given try on, so the run goes through its sshd tries to a stand-in build-android.sh."""
+stand-in sshd answers from a given try on, so the run goes through its sshd tries and a stand-in pairing desk to a
+stand-in build-android.sh."""
 
 import contextlib
 import os
@@ -177,8 +178,8 @@ def test_a_tmpdir_that_cannot_be_entered_is_passed_over_for_tmp(checkout: Checko
         closed.chmod(0o700)
 
 
-# a stand-in sshd: -G accepts PerSourcePenalties when $1 says so; a daemon records its try, pid and config in $2, never
-# writes its pid file, and answers on its ports with an SSH banner only from try $3 on (before that it never answers)
+# a stand-in sshd: -G accepts PerSourcePenalties when $1 says so; a daemon records its try, pid and config in $2. From
+# try $3 on it answers on its ports with an SSH banner and writes its pid file (before that it does neither)
 STAND_IN_SSHD = """
 import os, signal, socket, sys, threading
 accepts, record, first_answering = sys.argv[1], sys.argv[2], int(sys.argv[3])
@@ -204,6 +205,17 @@ for line in text.splitlines():
     if line.startswith("Port "):
         listener = socket.create_server(("127.0.0.1", int(line.split()[1])))
         threading.Thread(target=serve, args=(listener,), daemon=True).start()
+pid_file = next(line.split('"')[1] for line in text.splitlines() if line.startswith("PidFile "))
+with open(pid_file, "w") as file:
+    file.write(f"{os.getpid()}\\n")
+signal.pause()
+"""
+
+# a stand-in pairing desk: it gives its three ports, and starts no sshd, whose tries the record counts
+STAND_IN_DESK = """
+import os, signal, sys
+with open(os.path.join(sys.argv[1], "ports"), "w") as ports:
+    ports.write("1 2 3\\n")
 signal.pause()
 """
 
@@ -215,17 +227,20 @@ def sshd_checkout(checkout: Checkout, penalties: str, first_answering: int) -> P
         "bin/sshd",
         f'exec /usr/bin/env python3 -I {checkout.root / "sshd.py"} {penalties} {record} {first_answering} "$@"',
     )
+    # `ngtermctl tree` lists no session: the script ends the ones that a test left
     # the probes' pauses: a try that never answers ends at once, not after 15 seconds
     checkout.script("bin/sleep", "exit 0")
     checkout.script(
         "scripts/stage.sh",
         'echo "stage $1" >>"$TOOL_LOG"\nmkdir -p "$1/bin"\n'
         'for b in ngterm-headless ngtermctl; do\n'
-        '  printf "#!/bin/sh\\nexit 0\\n" >"$1/bin/$b"\n'
+        '  printf "#!/bin/sh\\necho {}\\n" >"$1/bin/$b"\n'
         '  chmod 755 "$1/bin/$b"\n'
         'done',
     )
     checkout.script("scripts/build-android.sh", 'echo "build-android $3" >>"$TOOL_LOG"')
+    desk = checkout.root / "scripts/lib/pairing_desk.py"
+    desk.write_text(STAND_IN_DESK)
     return record
 
 
