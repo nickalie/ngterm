@@ -5,7 +5,6 @@ use ngterm_core::html::bridge::{GUARD_SCRIPT, HANDLER_NAME, RELAY_SCRIPT, WORLD,
 use ngterm_core::html::text_address::{shows_html_text, text_uri};
 use ngterm_core::html::{HtmlOverlay, HtmlOverlayTheme, HtmlPageKind, REPLICA_SCHEME, renderer, text_bridge};
 use ngterm_core::remote::page_tunnel::TunnelPlan;
-use ngterm_core::remote::peer::RemotePeer;
 use serde_json::json;
 
 use super::records::{PageCookie, PageHandler, PageScript, PageSetup, PageText};
@@ -68,13 +67,13 @@ struct Named {
     theme: String,
 }
 
-/// The one place that takes the app of a page: every app's page gets ngterm's names.
-fn named(_app: RemotePeer, overlay: &HtmlOverlay, theme: &HtmlOverlayTheme) -> Named {
+/// The one place that takes the app of a page ([`HtmlOverlay::app`]).
+fn named(overlay: &HtmlOverlay, theme: &HtmlOverlayTheme) -> Named {
     Named {
         relay: RELAY_SCRIPT,
-        helper: helper_script(RemotePeer::Ngterm),
-        adapter: adapter_script(RemotePeer::Ngterm),
-        theme: theme.script(overlay.themed(), RemotePeer::Ngterm),
+        helper: helper_script(overlay.app),
+        adapter: adapter_script(overlay.app),
+        theme: overlay.theme_script(theme),
     }
 }
 
@@ -91,8 +90,8 @@ fn at_end(script: PageScript) -> PageScript {
     PageScript { at_end: true, ..script }
 }
 
-/// The scripts of page `overlay`, which `app` opened.
-pub(super) fn scripts(overlay: &HtmlOverlay, app: RemotePeer, theme: &HtmlOverlayTheme) -> Vec<PageScript> {
+/// The scripts of page `overlay`.
+pub(super) fn scripts(overlay: &HtmlOverlay, theme: &HtmlOverlayTheme) -> Vec<PageScript> {
     let kind = overlay.source.kind();
     let javascript = overlay.flags.javascript;
     // where the page's own scripts run, the guard must replace what they call
@@ -104,7 +103,7 @@ pub(super) fn scripts(overlay: &HtmlOverlay, app: RemotePeer, theme: &HtmlOverla
             ..script(guard, guarded)
         })
         .collect();
-    let named = named(app, overlay, theme);
+    let named = named(overlay, theme);
     if !matches!(kind, HtmlPageKind::Image | HtmlPageKind::Pdf) {
         scripts.push(script(named.theme, Some(THEME_WORLD)));
     }
@@ -128,11 +127,9 @@ pub(super) fn scripts(overlay: &HtmlOverlay, app: RemotePeer, theme: &HtmlOverla
     scripts
 }
 
-/// What the web view of page `overlay`, which `app` opened, is made with; `forward` is the way of a page on the
-/// loopback of its machine.
+/// What the web view of page `overlay` is made with; `forward` is the way of a page on the loopback of its machine.
 pub(super) fn setup(
     overlay: &HtmlOverlay,
-    app: RemotePeer,
     theme: &HtmlOverlayTheme,
     forward: Option<(&TunnelPlan, PageCookie)>,
 ) -> PageSetup {
@@ -161,7 +158,7 @@ pub(super) fn setup(
             policy: NO_ORIGIN.to_owned(),
         }),
         handlers,
-        scripts: scripts(overlay, app, theme),
+        scripts: scripts(overlay, theme),
         renderer_world: renderer::WORLD.to_owned(),
         content_rules: off_network.or_else(|| plan.map(own_port_alone)),
         cookie,
@@ -171,6 +168,7 @@ pub(super) fn setup(
 #[cfg(test)]
 mod tests {
     use ngterm_core::html::{HtmlPageFlags, HtmlSource, ReplicaContent};
+    use ngterm_core::remote::peer::RemotePeer;
 
     use super::*;
 
@@ -194,7 +192,7 @@ mod tests {
 
     fn made(overlay: &HtmlOverlay) -> PageSetup {
         let theme = HtmlOverlayTheme::new("#000000", "#ffffff", true, &[]);
-        setup(overlay, RemotePeer::Ngterm, &theme, None)
+        setup(overlay, &theme, None)
     }
 
     fn adapter() -> String {
@@ -301,7 +299,7 @@ mod tests {
             };
             let theme = HtmlOverlayTheme::new("#000000", "#ffffff", true, &[]);
             let overlay = page(HtmlSource::Url(plan.local_url.clone()), true);
-            let made = setup(&overlay, RemotePeer::Ngterm, &theme, Some((&plan, cookie)));
+            let made = setup(&overlay, &theme, Some((&plan, cookie)));
             let rules: Vec<serde_json::Value> = serde_json::from_str(&made.content_rules.unwrap()).unwrap();
             let of = |action: &str| -> Vec<String> {
                 let own = rules.iter().filter(|rule| rule["action"]["type"] == action);

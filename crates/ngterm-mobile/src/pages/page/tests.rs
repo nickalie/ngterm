@@ -4,6 +4,7 @@ use ngterm_core::html::{documents, log_tail};
 use serde_json::json;
 
 use super::*;
+use crate::pages::records::PageScript;
 
 const ORIGIN: &str = "00000000-0000-0000-0000-0000000000E1";
 const LOG: &str = "/var/log/app.log";
@@ -155,6 +156,45 @@ fn a_page_id_or_address_that_is_none_is_refused() {
     let new = |request: &PresentationPage| Page::new(request, place(false), RemotePeer::Ngterm, &theme, None);
     assert_eq!(new(&bad).err().as_deref(), Some(INVALID_PAGE));
     assert!(new(&request(&json!({"url": {"_0": "javascript:alert(1)"}}))).is_err());
+}
+
+/// The scripts that `page` is made with, and those it gets with new colors.
+fn scripts(request: &PresentationPage, app: RemotePeer) -> [String; 2] {
+    let mut page = Page::new(request, place(false), app, &PageTheme::default(), None).unwrap();
+    let joined = |scripts: Vec<PageScript>| scripts.into_iter().map(|script| script.source).collect();
+    let made = joined(page.setup().scripts);
+    page.set_theme(&PageTheme {
+        background: "#123456".to_owned(),
+        ..PageTheme::default()
+    });
+    let installed = commands(&mut page).into_iter().find_map(|command| match command {
+        PageCommand::Install { scripts } => Some(joined(scripts)),
+        _ => None,
+    });
+    [made, installed.unwrap()]
+}
+
+#[test]
+fn a_page_finds_the_names_of_the_app_that_opened_it_and_no_other() {
+    let mut scripted = request(&json!({"file": {"path": "/srv/a.html"}}));
+    scripted.javascript = true;
+    for (app, other) in [(RemotePeer::Ngterm, "agterm"), (RemotePeer::Agterm, "ngterm")] {
+        let own = app.name();
+        for scripts in scripts(&scripted, app) {
+            for name in ["window, 'APP'", "'data-APP'", "--APP-background"] {
+                assert!(scripts.contains(&name.replace("APP", own)), "{own}: {name}");
+                assert!(!scripts.contains(&name.replace("APP", other)), "{own}: {name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_document_that_the_app_builds_keeps_the_names_its_template_reads() {
+    let markdown = request(&json!({"markdown": {"path": "/srv/a.md"}}));
+    for scripts in scripts(&markdown, RemotePeer::Agterm) {
+        assert!(scripts.contains("--ngterm-background") && !scripts.contains("--agterm-background"));
+    }
 }
 
 #[test]

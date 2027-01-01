@@ -106,8 +106,6 @@ pub(crate) struct Page {
     /// The page's id on its machine, and the number of the hand-over.
     origin: Uuid,
     offer: Option<i64>,
-    /// The app that opened the page there.
-    app: RemotePeer,
     name: String,
     background: Option<String>,
     colors: HtmlOverlayTheme,
@@ -173,7 +171,6 @@ impl Page {
             place,
             origin,
             offer: request.offer,
-            app,
             name: request.identity,
             background: request.background_color,
             colors,
@@ -233,7 +230,7 @@ impl Page {
 
     pub(crate) fn setup(&self) -> PageSetup {
         let forward = self.plan.as_ref().zip(self.cookie.clone());
-        setup::setup(&self.overlay, self.app, &self.colors, forward)
+        setup::setup(&self.overlay, &self.colors, forward)
     }
 
     pub(crate) fn record(&self) -> RemotePage {
@@ -476,7 +473,7 @@ impl Page {
         if change == ThemeChange::Unchanged {
             return;
         }
-        let scripts = setup::scripts(&self.overlay, self.app, &self.colors);
+        let scripts = setup::scripts(&self.overlay, &self.colors);
         self.command(PageCommand::Install { scripts });
         if change == ThemeChange::Reinstall || !self.tracker.committed() {
             return;
@@ -888,7 +885,7 @@ impl Page {
             && mine.flags == theirs.flags
             && mine.markdown_links == theirs.markdown_links
             && mine.text_log == theirs.text_log
-            && self.app == next.app
+            && mine.app == theirs.app
     }
 
     /// The page's channel ended, and the page waits for its next one.
