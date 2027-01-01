@@ -3,6 +3,8 @@ width of the panel, thus each word of the message and of the detail is whole on 
 at 60 columns in any pane, and a narrower panel breaks its rows inside a word. The painted rows are read back with
 `session.hud.text`."""
 
+import textwrap
+
 import pytest
 from agterm_conformance.match import assert_ok
 from agterm_conformance.wait import wait_until
@@ -13,19 +15,26 @@ MESSAGE = (
 )
 DETAIL = "Restore sessions to Live sessions and restart the app"
 # upstream's `HudLayout.maxColumns`
-LONGEST_ROW = 60
+MAX_COLUMNS = 60
 
 
-def _shows_whole_words(ctl, sid, *texts):
-    """The panel comes to show the words of `texts` in their order; its rows. It paints again when its cell or its pane
-    is measured, so the first paint can wrap at another width."""
+def _widest_at_most(columns, *texts):
+    """The longest row of `texts` wrapped at `columns`."""
+    return max(len(row) for text in texts for row in textwrap.wrap(text, columns, break_on_hyphens=False))
+
+
+def _shows_whole_words(ctl, sid, *texts, narrower_than):
+    """The panel comes to show the words of `texts` in their order, each row shorter than `narrower_than`; its rows. It
+    paints again when its cell or its pane is measured, so the first paint can wrap at another width."""
     words = [word for text in texts for word in text.split()]
 
     def painted():
         response = ctl.request("session.hud.text", sid)
         text = response.result["text"] if response.ok else ""
         assert text.split() == words, text
-        return [row.strip() for row in text.split("\n") if row.strip()]
+        rows = [row.strip() for row in text.split("\n") if row.strip()]
+        assert max(map(len, rows)) < narrower_than, rows
+        return rows
 
     return wait_until(painted)
 
@@ -40,14 +49,14 @@ def test_a_long_plain_hud_shows_each_word_whole_in_a_narrow_split(ctl):
         assert_ok(ctl.request("session.split", sid, mode="on"))
         ctl.wait_mounted(sid, "right")
         assert_ok(ctl.request("session.hud.open", sid, message=MESSAGE, detail=DETAIL, pane="left"))
-        half = _shows_whole_words(ctl, sid, MESSAGE, DETAIL)
-        assert max(map(len, half)) < LONGEST_ROW, half
+        wide = _widest_at_most(MAX_COLUMNS, MESSAGE, DETAIL)
+        half = _shows_whole_words(ctl, sid, MESSAGE, DETAIL, narrower_than=wide)
 
         assert_ok(ctl.request("session.resize", sid, ratio=0.4))
-        narrower = wait_until(lambda: (rows := _shows_whole_words(ctl, sid, MESSAGE, DETAIL)) != half and rows)
+        narrower = _shows_whole_words(ctl, sid, MESSAGE, DETAIL, narrower_than=max(map(len, half)))
         assert len(narrower) > len(half), narrower
 
         assert_ok(ctl.request("session.hud.update", sid, message=DETAIL, pane="left"))
-        _shows_whole_words(ctl, sid, DETAIL)
+        _shows_whole_words(ctl, sid, DETAIL, narrower_than=wide)
     finally:
         ctl.request("session.close", sid)
