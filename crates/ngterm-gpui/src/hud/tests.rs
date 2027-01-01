@@ -361,6 +361,126 @@ fn open_hud(state: &mut AppState, session: Uuid, message: &str) -> (u64, PathBuf
     (slot.generation, slot.hud.as_ref().unwrap().file.clone())
 }
 
+/// The grid the painter centers in, which the body's rows are cut to, and the grid of the panel's terminal at `scale`
+/// with a cell of `cell` device pixels, for the live HUD of `session` over `pane`.
+fn painted_and_drawn_grids(
+    state: &mut AppState,
+    session: Uuid,
+    pane: Rect,
+    (cell, scale): ((u32, u32), f32),
+) -> ((usize, usize), (usize, usize)) {
+    use crate::terminal::{Geometry, Padding, TerminalConfig};
+    let logical = |device: u32| f64::from(device) / f64::from(scale);
+    let measured = (logical(cell.0), logical(cell.1));
+    state.core.set_cell_estimator(Box::new(move |_, _| measured));
+    state.core.report_hud_frames(
+        session,
+        &ngterm_core::hud::HudPaneFrames {
+            detail: Some(ngterm_core::hud::HudPaneFrame {
+                x: 0.0,
+                y: 0.0,
+                width: f64::from(pane.width),
+                height: f64::from(pane.height),
+            }),
+            ..ngterm_core::hud::HudPaneFrames::default()
+        },
+    );
+    assert!(state.core.refresh_hud(session));
+    let slot = &state.core.library().held_session(session).unwrap().overlay;
+    let body = std::fs::read_to_string(&slot.hud.as_ref().unwrap().file).unwrap();
+    let mut header = body.split(' ').map(|field| field.parse::<usize>());
+    let painted = (header.next().unwrap().unwrap(), header.next().unwrap().unwrap());
+
+    let mut loader = ngterm_core::ghostty_config::Loader::new(None);
+    loader.load_text("hud", &config_overlay(None, 1.0));
+    let config = TerminalConfig::from_ghostty(&loader.finish().finalize(false, &[]).config);
+    let rect = PanelStyle::of(slot).unwrap().panel_frame(pane);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        clippy::cast_sign_loss,
+        reason = "a small panel's pixels"
+    )]
+    let device = |logical: i32| (logical as f32 * scale).floor() as u32;
+    let metrics = crate::terminal::CellMetrics::calc(&crate::terminal::FaceMetrics {
+        cell_width: f64::from(cell.0),
+        ascent: f64::from(cell.1),
+        ..crate::terminal::FaceMetrics::default()
+    });
+    let drawn = Geometry::new(
+        (device(rect.width), device(rect.height)),
+        &metrics,
+        Padding::from_config(&config.padding, scale),
+        config.padding.balance,
+    );
+    (painted, (usize::from(drawn.cols), usize::from(drawn.rows)))
+}
+
+#[test]
+fn the_panels_terminal_has_each_row_and_column_the_painter_was_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _, _, session) = event_state(dir.path());
+    let row = "w".repeat(50);
+    let tall = [row.as_str(); 5].join(" ");
+    for (message, frame, size_percent) in [
+        (tall.as_str(), true, None),
+        (&format!("{row} {row}"), false, None),
+        ("a panel of few columns", true, Some(10)),
+    ] {
+        let response = state.core.dispatch(&ngterm_proto::Request {
+            cmd: ngterm_proto::Command::Session(ngterm_proto::command::SessionCmd::HudOpen),
+            target: Some(session.to_string()),
+            args: Some(ngterm_proto::Args {
+                message: Some(message.to_owned()),
+                frame: Some(frame),
+                size_percent,
+                ..ngterm_proto::Args::default()
+            }),
+        });
+        assert!(response.ok, "{response:?}");
+        for (cell, scale) in [
+            ((10, 23), 1.0),
+            ((12, 29), 1.25),
+            ((15, 34), 1.5),
+            ((17, 40), 1.75),
+            ((20, 46), 2.0),
+        ] {
+            for height in (20..520).step_by(3) {
+                let pane = Rect {
+                    x: 0,
+                    y: 0,
+                    width: 200 + height,
+                    height,
+                };
+                let (painted, drawn) = painted_and_drawn_grids(&mut state, session, pane, (cell, scale));
+                assert!(
+                    painted.0 <= drawn.0 && painted.1 <= drawn.1,
+                    "{message:?} in {pane:?} at {scale}: painted for {painted:?}, drawn in {drawn:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_panel_of_part_pixels_stays_inside_its_pane() {
+    for position in [HudPosition::TopLeft, HudPosition::BottomRight, HudPosition::Center] {
+        let sticky = PanelStyle {
+            height_points: Some(47.2),
+            width_fraction: 0.333,
+            ..style(position, true)
+        };
+        let panel = sticky.panel_frame(CAPTION_PANE);
+        assert_eq!((panel.width, panel.height), (333, 48), "{position:?}");
+        assert!(panel.x >= CAPTION_PANE.x && panel.y >= CAPTION_PANE.y, "{panel:?}");
+        assert!(
+            panel.x + panel.width <= CAPTION_PANE.x + CAPTION_PANE.width
+                && panel.y + panel.height <= CAPTION_PANE.y + CAPTION_PANE.height,
+            "{position:?}: {panel:?}"
+        );
+    }
+}
+
 #[test]
 fn a_painters_late_exit_keeps_its_replacement_and_its_own_exit_removes_the_body() {
     let dir = tempfile::tempdir().unwrap();

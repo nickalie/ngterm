@@ -26,8 +26,8 @@ pub const SPINNER_WIDTH: usize = 2;
 /// The header's spelling for "no text color": never empty, since the painter word-splits the header.
 pub const NO_TEXT_COLOR: &str = "-";
 
-/// Terminal cell and pane dimensions in points, as the frontend measures them. `padding_*` is the terminal's own
-/// padding inside the panel, per side; zero when unknown.
+/// Terminal cell and pane dimensions in the frontend's logical pixels (upstream's points). `padding_*` is the terminal's
+/// own padding inside the panel, per side; zero when unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PaneMetrics {
     pub cell_width: f64,
@@ -251,8 +251,8 @@ pub fn height_points(grid: Grid, pane: &PaneMetrics) -> Option<f64> {
 }
 
 /// The cell grid the panel itself gets: its width percent of the pane and its height in points (the percent only
-/// when no points were measured), each less the terminal padding, over one cell. `None` for an unmeasured pane or
-/// one that leaves no whole cell.
+/// when no points were measured), each less the terminal padding, over one cell, and at least one cell, as the terminal
+/// has (upstream gives a panel with no whole cell the grid of its content box). `None` for an unmeasured pane.
 #[must_use]
 pub fn panel_grid(size: &HudPanelSize, pane: &PaneMetrics) -> Option<Grid> {
     let measured = [pane.cell_width, pane.cell_height, pane.pane_width, pane.pane_height];
@@ -266,8 +266,8 @@ pub fn panel_grid(size: &HudPanelSize, pane: &PaneMetrics) -> Option<Grid> {
     // the size was built from whole cells, and the division can land a hair under the integer
     let slack = 0.001;
     Some(Grid {
-        columns: whole_cells((width - pane.padding_width * 2.0) / pane.cell_width + slack)?,
-        rows: whole_cells((height - pane.padding_height * 2.0) / pane.cell_height + slack)?,
+        columns: whole_cells((width - pane.padding_width * 2.0) / pane.cell_width + slack),
+        rows: whole_cells((height - pane.padding_height * 2.0) / pane.cell_height + slack),
     })
 }
 
@@ -300,8 +300,9 @@ pub fn foreground_sgr(hex: Option<&str>) -> String {
 
 /// The bytes written to [`FILE_ENV_KEY`]'s file: a `<columns> <rows> <spinner> <pid> <interval> <textcolor>
 /// <blockwidth> [frame...]` header line, then the body. `blockwidth` 0 is plain mode (the wrapped message, one empty
-/// line, the wrapped detail); any other is markdown mode, finished rows from [`markdown_body`]. The frames come last,
-/// the only variable-length part. `grid` is the panel's own from [`paint_grid`]; `owner_pid` is the writing
+/// line, the wrapped detail, cut to `grid`'s rows with a dimmed `… N more` as the last one); any other is markdown mode,
+/// finished rows from [`markdown_body`]. The frames come last, the only variable-length part. `grid` is the panel's own
+/// from [`paint_grid`], and one with no column for text beside the spinner shows none; `owner_pid` is the writing
 /// process's, which the painter polls so a hard-killed app stops it.
 #[must_use]
 pub fn rendered_body(spec: &HudSpec, grid: Grid, owner_pid: u32) -> String {
@@ -319,11 +320,12 @@ pub fn rendered_body(spec: &HudSpec, grid: Grid, owner_pid: u32) -> String {
     } else {
         (fitted_lines(spec, grid), 0)
     };
+    let spins = spec.spinner.is_some() && grid.columns > SPINNER_WIDTH;
     let mut out = format!(
         "{} {} {} {owner_pid} {interval} {} {block_width}{frames}\n",
         grid.columns,
         grid.rows,
-        u8::from(spec.spinner.is_some()),
+        u8::from(spins),
         foreground_sgr(spec.text_color.as_deref()),
     );
     for line in lines {
@@ -346,15 +348,16 @@ pub fn markdown_rows(spec: &HudSpec, columns: usize) -> Vec<Vec<Run>> {
     rows
 }
 
-/// The markdown rows wrapped at `grid` less its padding and the spinner's gutter, clipped to what fits, then every row
-/// after the first indented by that gutter (the painter draws the glyph on the first).
+/// The markdown rows wrapped at `grid` less its padding and the spinner's gutter, clipped to what fits (a panel with no
+/// row beside its padding shows one, where upstream shows none), then every row after the first indented by that gutter
+/// (the painter draws the glyph on the first).
 #[must_use]
 pub fn markdown_body(spec: &HudSpec, grid: Grid) -> MarkdownBody {
     let gutter = spinner_gutter(spec);
     let rows = markdown::fitted(
         &markdown_rows(spec, text_columns(grid.columns, spec)),
         grid.columns.saturating_sub(HORIZONTAL_PADDING * 2 + gutter),
-        grid.rows.saturating_sub(vertical_padding(spec) * 2),
+        grid.rows.saturating_sub(vertical_padding(spec) * 2).max(1),
     );
     let block_width = (rows.iter().map(|row| markdown::width(row)).max().unwrap_or(0) + gutter).max(1);
     let indent = " ".repeat(gutter);
@@ -478,18 +481,14 @@ fn percent(size: f64, available: f64) -> Option<i64> {
     Some(rounded)
 }
 
-/// `value` truncated to whole cells, `None` below one cell.
-fn whole_cells(value: f64) -> Option<usize> {
-    if value.is_nan() || value < 1.0 {
-        return None;
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "positive, and truncation is the intent"
-    )]
-    let cells = value as usize;
-    Some(cells)
+/// `value` truncated to whole cells, at least one.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "at least 1, and truncation is the intent"
+)]
+fn whole_cells(value: f64) -> usize {
+    value.max(1.0) as usize
 }
 
 #[expect(clippy::cast_precision_loss, reason = "cell counts are far below 2^52")]
