@@ -1,6 +1,7 @@
 //! Where each of ghostty's clipboard locations lives on this OS (upstream's `GhosttyCallbacks.pasteboard(for:)`,
 //! #792): every read and write of a terminal (`copy-on-select`, a middle-click, `paste_from_selection`, a program's
-//! OSC 52) goes through [`read`] and [`write`], and a copy with HTML through [`write_html`]. A read gives the text alone.
+//! OSC 52) goes through [`read`] and [`write`] as a GPUI item, or per MIME type through [`mime_types`], [`read_mimes`]
+//! and [`write_mimes`].
 //!
 //! - Standard is the system clipboard everywhere.
 //! - Selection (`copy-on-select`, OSC 52 `s`) is the selection clipboard: the primary selection on Linux (Wayland's
@@ -14,10 +15,10 @@
 //!
 //! Both native forms are built and tested in `cross-platform.yml`.
 //!
-//! The Kitty clipboard protocol reads and writes those same stores per MIME type ([`mime_types`], [`read_mimes`],
-//! [`write_mimes`]): GPUI's Wayland/X11 clipboard through our `gpui-pre-linux` patch, `NSPasteboard` types on macOS
-//! (`selection_clipboard/macos.rs`), the Win32 clipboard's formats on Windows (`selection_clipboard/windows.rs`). A
-//! test build keeps the system clipboard and Linux's primary selection in memory instead, per thread.
+//! Per MIME type those same stores are GPUI's Wayland/X11 clipboard through our `gpui-pre-linux` patch, `NSPasteboard`
+//! types on macOS (`selection_clipboard/macos.rs`), and the Win32 clipboard's formats on Windows
+//! (`selection_clipboard/windows.rs`). A test build keeps the system clipboard and Linux's primary selection in memory
+//! instead, per thread.
 
 #[cfg(any(windows, test))]
 mod cf_html;
@@ -135,45 +136,14 @@ pub(crate) fn copy_concealed(text: &str, cx: &mut App) {
     }
 }
 
-/// Puts a copy's `html` on `location`, beside its `text` or alone. HTML alone that the clipboard refuses is not copied:
-/// the markup never becomes text that a paste reads.
+/// Puts a copy's `html` on `location`, after its `text`, as Ghostty orders them, or alone. When the clipboard refuses
+/// that (X11 does above its limit for one request), only `text` is written as text: a paste must never read the markup.
 pub(super) fn write_html(location: ClipboardLocation, text: Option<String>, html: String, cx: &mut App) {
-    if let Some(text) = text {
-        write_text_and_html(location, text, html, cx);
-    } else if let Err(failure) = write_mimes(location, html_contents(location, None, html), cx) {
-        tracing::warn!(?failure, "the clipboard took no HTML");
-    }
-}
-
-/// GPUI's own write offers the text, so a program that reads only text finds the same targets as without the HTML. That
-/// write reports no refusal, and on X11 it offers the text alone when only the HTML is too large.
-#[cfg(target_os = "linux")]
-fn write_text_and_html(location: ClipboardLocation, text: String, html: String, cx: &mut App) {
-    #[cfg(test)]
-    let contents = html_contents(location, Some(text.clone()), html.clone());
-    let offer = gpui_linux::ClipboardHtml { html, with_text: true };
-    gpui_linux::with_clipboard_html(offer, || write(location, ClipboardItem::new_string(text), cx));
-    #[cfg(test)]
-    fake::Fake::of(store(location)).write(contents);
-}
-
-/// A clipboard that refuses the two together gets the text alone.
-#[cfg(not(target_os = "linux"))]
-fn write_text_and_html(location: ClipboardLocation, text: String, html: String, cx: &mut App) {
-    let item = ClipboardItem::new_string(text.clone());
-    if let Err(failure) = write_mimes(location, html_contents(location, Some(text), html), cx) {
-        tracing::warn!(?failure, "the clipboard took no HTML");
-        write(location, item, cx);
-    }
-}
-
-/// The parts of a copy with HTML, the text first, as Ghostty orders them.
-fn html_contents(location: ClipboardLocation, text: Option<String>, html: String) -> Vec<ClipboardContent> {
     let part = |mime: &str, data: String| ClipboardContent {
         mime: mime.to_owned(),
         data: data.into_bytes(),
     };
-    let text = text.map(|text| {
+    let plain = text.clone().map(|text| {
         if cfg!(windows) && store(location) == Store::System {
             // Windows programs expect CRLF line ends in CF_UNICODETEXT, as GPUI's own text write gives them; the
             // buffer inside ngterm keeps the text as a middle-click pastes it
@@ -182,13 +152,17 @@ fn html_contents(location: ClipboardLocation, text: Option<String>, html: String
             text
         }
     });
-    text.map(|text| part("text/plain", text))
-        .into_iter()
-        .chain([part("text/html", html)])
-        .collect()
+    let mut contents: Vec<_> = plain.map(|text| part("text/plain", text)).into_iter().collect();
+    contents.push(part("text/html", html));
+    if let Err(failure) = write_mimes(location, contents, cx) {
+        tracing::warn!(?failure, "the clipboard took no HTML");
+        if let Some(text) = text {
+            write(location, ClipboardItem::new_string(text), cx);
+        }
+    }
 }
 
-/// What the last copy of a test through this module put on the system clipboard, per MIME type.
+/// What a test's system clipboard holds, per MIME type.
 #[cfg(test)]
 pub(crate) fn copied_mimes() -> Vec<(String, Vec<u8>)> {
     let contents = fake::Fake::System.contents();
@@ -308,14 +282,6 @@ pub(super) mod fake {
     }
 
     impl Fake {
-        #[cfg(target_os = "linux")]
-        pub(in super::super) fn of(store: super::Store) -> Self {
-            match store {
-                super::Store::System => Self::System,
-                super::Store::Selection => Self::Primary,
-            }
-        }
-
         fn index(self) -> usize {
             match self {
                 Self::System => 0,

@@ -1,10 +1,9 @@
-//! macOS: the selection clipboard is a named `NSPasteboard` of the app's own (upstream's `pasteboard(for:)`). A paste
-//! reads it as text, and a copy of plain text writes it so. A copy with HTML and the Kitty clipboard protocol reach it
-//! and the general pasteboard per MIME type (Ghostty 83fb956's `NSPasteboard+Extension.swift`): `text/plain` is the
-//! string type, any other MIME type its `UTType`'s identifier (the MIME type itself when it has none), and a listing
-//! maps the declared types back through their `UTType`s without reading data. `text/plain` reads the pasteboard's string
-//! as is: unlike Ghostty, a copied file is not served as its escaped path or as `text/uri-list`, as ngterm's own paste
-//! does not.
+//! macOS: the selection clipboard is a named `NSPasteboard` of the app's own (upstream's `pasteboard(for:)`), read and
+//! written as text. Per MIME type, it and the general pasteboard are reached as in Ghostty 83fb956's
+//! `NSPasteboard+Extension.swift`: `text/plain` is the string type, any other MIME type its `UTType`'s identifier (the
+//! MIME type itself when it has none), and a listing maps the declared types back through their `UTType`s without
+//! reading data. `text/plain` reads the pasteboard's string as is: unlike Ghostty, a copied file is not served as its
+//! escaped path or as `text/uri-list`, as ngterm's own paste does not.
 
 use ngterm_term::ClipboardContent;
 use objc2::msg_send;
