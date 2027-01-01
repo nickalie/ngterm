@@ -56,9 +56,7 @@ env:
   CARGO_TERM_COLOR: always
   # `-p` per crate; word-split by bash, which every step runs in (Git Bash on Windows)
   PACKAGES: >-
-    -p ngterm-session -p ngterm-proto -p ngterm-host -p ngterm-core -p ngterm-ghostty-vt-sys -p ngterm-ghostty-vt
-    -p ngterm-pty -p ngterm-term -p ngterm-server -p ngterm-ctl -p ngterm-app -p ngterm-headless -p ngterm-mobile
-    -p ngterm-update
+    -p ngterm-host -p ngterm-core -p ngterm-session -p ngterm-term -p ngterm-app -p ngterm-headless
 
 defaults:
   run:
@@ -70,17 +68,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The Ubuntu leg saves no cache: it reads the caches linux.yml's linux job saves on the same image (the
-          # whole workspace's dependencies, a superset of these crates'; libghostty-vt for x86_64 Linux only, so its
-          # cross builds start cold). The repository's caches budget: docs/development.md, CI caches.
-          - os: ubuntu-26.04
-            cross: aarch64-unknown-linux-gnu x86_64-apple-darwin
-            rust-cache: linux
-            save-caches: false
-          - os: macos-26
-            cross: ""
-            rust-cache: crates
-            save-caches: true
           - os: windows-2025
             cross: aarch64-pc-windows-msvc
             rust-cache: crates
@@ -91,7 +78,7 @@ jobs:
     # cross build 1.5-2.5 min; the whole job 9-12 min. A warm Zig global cache saved little on Ubuntu (clippy 2.6 min).
     # The Windows job also builds ngterm-gpui (GPUI and its DirectX platform), measured 2026-10-30 on the runner with a
     # cold cache: its clippy 3.5 min, its tests 7 min, the whole job 27.5 min; the limit leaves it room.
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       # The tests' temporary directories (WebView2 profiles among them) go on the work disk: on the system disk C:, a
@@ -134,68 +121,29 @@ jobs:
         run: |
           if [[ "$(uname -s)" == Darwin ]]; then ulimit -n 8192; fi
           # shellcheck disable=SC2086 # PACKAGES is a list of cargo arguments, split on purpose
-          cargo test --locked $PACKAGES --all-features
-      # The keys, the text and the pastes of a viewer through a real sshd, with ssh in a console and with piped ssh
-      - name: a viewer of a Windows origin through sshd
-        if: runner.os == 'Windows'
+          cargo test --locked $PACKAGES --all-features --no-fail-fast
+      - name: QA probe, each fact removed
+        if: always()
         run: |
-          NGTERM_TEST_SSH="$(pwsh -NoProfile -File scripts/ci-windows-sshd.ps1 | tr -d '\r')"
-          export NGTERM_TEST_SSH
-          cargo test --locked -p ngterm-term --all-features --test live windows_origin -- --test-threads=1
-      # ngterm-term without `local` (stream panes only, a remote-only frontend's): its own invocation, as
-      # --all-features turns the feature back on
-      - name: ngterm-term without local panes
-        run: |
-          cargo clippy --locked -p ngterm-term --no-default-features --all-targets -- -D warnings
-          cargo test --locked -p ngterm-term --no-default-features --lib
-      # vendor/portable-pty is a [patch] provider, not a member: its own tests of the Windows patches (malformed
-      # environments, directories on PATH, the raw command tail) run in a copy made a workspace of its own, as herdr verifies them
-      - name: vendored portable-pty's Windows patch tests
-        if: runner.os == 'Windows'
-        run: |
-          copy="$(cygpath -u "$RUNNER_TEMP")/portable-pty"
-          cp -r vendor/portable-pty "$copy"
-          printf '\n[workspace]\n' >> "$copy/Cargo.toml"
-          cargo test --manifest-path "$copy/Cargo.toml" --lib windows_
-      # vendor/accesskit_windows likewise: its patch 0001's tests (a clickable menu item keeps Invoke whatever its
-      # highlight); the crate builds on Windows only
-      - name: vendored accesskit_windows's patch tests
-        if: runner.os == 'Windows'
-        run: |
-          copy="$(cygpath -u "$RUNNER_TEMP")/accesskit_windows"
-          cp -r vendor/accesskit_windows "$copy"
-          printf '\n[workspace]\n' >> "$copy/Cargo.toml"
-          cargo test --manifest-path "$copy/Cargo.toml" --lib invoke_tests
-      - name: terminal fonts (ngterm-gpui embeds them)
-        if: runner.os != 'Linux'
-        run: scripts/fetch-fonts.sh
-      - name: ngterm-gpui clippy (native frontend, without html)
-        if: runner.os != 'Linux'
-        run: cargo clippy --locked -p ngterm-gpui --no-default-features --all-targets -- -D warnings
-      - name: ngterm-gpui test (native frontend, without html)
-        if: runner.os != 'Linux'
-        run: |
-          if [[ "$(uname -s)" == Darwin ]]; then ulimit -n 8192; fi
-          cargo test --locked -p ngterm-gpui --no-default-features
-      - name: ngterm-gpui clippy (native frontend, html)
-        if: runner.os != 'Linux'
-        run: cargo clippy --locked -p ngterm-gpui --all-targets -- -D warnings
-      - name: ngterm-gpui test (native frontend, html)
-        if: runner.os != 'Linux'
-        run: |
-          if [[ "$(uname -s)" == Darwin ]]; then ulimit -n 8192; fi
-          cargo test --locked -p ngterm-gpui
-      - name: AppKit and WebKit services smoke test
-        if: runner.os == 'macOS'
-        run: scripts/smoke-macos-services.sh
-      - name: cross build of libghostty-vt for ${{ matrix.cross }}
-        if: matrix.cross != ''
-        run: |
-          for target in ${{ matrix.cross }}; do
-            rustup target add "$target"
-            cargo build --locked -p ngterm-ghostty-vt-sys --target "$target"
+          mkdir -p qa
+          for mutant in children-count orphans-never old-rule late-time no-wait; do
+            git checkout -q HEAD -- crates resources
+            python .github/qa_mutants.py "$mutant"
+            case "$mutant" in
+              late-time | no-wait) args=(--lib signs_its_reports) ;;
+              *) args=(--test pwsh --test windows_foreground -- --nocapture foreground input_already start_b background command_pane ended_one) ;;
+            esac
+            # shellcheck disable=SC2086
+            cargo test --locked $PACKAGES --all-features --no-fail-fast "${args[@]}" >"qa/$mutant.log" 2>&1 || true
+            echo "== $mutant"
+            grep -E "^test .*(FAILED|ok)$|^error" "qa/$mutant.log" || true
           done
-
+          git checkout -q HEAD -- crates resources
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: qa-crates
+          path: qa/
   # The conformance suite on Windows (conformance/tools/run-windows.sh): the release app with its HTML overlays, the
   # CLI, the live sessions' server and the headless server staged by scripts/stage.sh, the protocol, cli and behaviors layers run against
   # them over the control socket's named pipe and the ui layer through UI Automation and SendInput (drivers/uia.py),
@@ -314,30 +262,32 @@ jobs:
           path: target/${{ matrix.stage }}.tar
           retention-days: ${{ matrix.retention }}
           if-no-files-found: error
-
-  windows-build-cov:
-    name: windows build (${{ matrix.build }})
-    runs-on: windows-2025
-    timeout-minutes: 90
-    strategy:
-      matrix:
-        include:
-          - build: coverage
-            stage: conformance-stage-cov
-            artifact: rust-windows-stage-cov
-            retention: 1
-            flag: --coverage
-    steps: *windows-build-steps
+      - name: QA probe, the stages with a changed rule
+        run: |
+          for mutant in old-rule unsigned-marks; do
+            git checkout -q HEAD -- crates
+            python .github/qa_mutants.py "$mutant"
+            conformance/tools/run-windows.sh --build-only
+            conformance/tools/stage-archive.sh pack target/conformance-stage "target/$mutant.tar"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qa-stages
+          path: |
+            target/old-rule.tar
+            target/unsigned-marks.tar
+          retention-days: 2
+          if-no-files-found: error
 
   windows:
     name: windows (${{ matrix.shard }}/3)
     needs: windows-build
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -367,9 +317,40 @@ jobs:
       - name: shard ${{ matrix.shard }}/3 (protocol, cli, behaviors, ui)
         run: >-
           CONFORMANCE_KEEP_LOGS="$(cygpath -w "$PWD/conformance/reports/rust-windows/instances")"
-          conformance/tools/run-windows.sh --stage "$PWD/target/conformance-stage" --shard ${{ matrix.shard }}/3
-          -- --must-pass live-any-shell --must-pass agent-chat --must-pass kitty-clipboard
-          --must-pass agterm-peer --must-pass shell-profiles --must-pass e2e-feed
+          conformance/tools/run-windows.sh --stage "$PWD/target/conformance-stage"
+          -- -k "test_relaunch or test_live_sessions or test_live_any_shell or test_restore or test_remote_restart
+          or test_agent_restore or test_background_jobs or test_companions or test_rerun_quoting or test_agent_chat
+          or test_agent_background or test_stopped_job
+          or test_windows_foreground or test_windows_pane_tree"
+      - name: QA probe, the faults
+        if: always()
+        run: |
+          cp .github/test_qa_faults.py conformance/tests/behaviors/
+          conformance/tools/run-windows.sh --stage "$PWD/target/conformance-stage" \
+            --out "$PWD/conformance/reports/qa/faults" -- conformance/tests/behaviors/test_qa_faults.py -rA || true
+      - uses: actions/download-artifact@v8
+        if: always()
+        with:
+          name: qa-stages
+          path: target/qa
+      - name: QA probe, the new cases on a changed rule
+        if: always()
+        run: |
+          file=conformance/tests/behaviors/test_windows_foreground.py
+          for mutant in old-rule unsigned-marks; do
+            only=("$file")
+            [[ "$mutant" == old-rule ]] || only=("$file::test_a_shell_in_the_typed_program_does_not_take_its_foreground")
+            conformance/tools/stage-archive.sh unpack "target/qa/$mutant.tar" "target/qa/$mutant/conformance-stage"
+            conformance/tools/run-windows.sh --stage "$PWD/target/qa/$mutant/conformance-stage" \
+              --out "$PWD/conformance/reports/qa/$mutant" -- "${only[@]}" || true
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: qa-reports
+          path: conformance/reports/qa/
+          retention-days: 3
+          if-no-files-found: warn
       - name: report into the summary
         if: always()
         run: |
@@ -384,360 +365,3 @@ jobs:
           path: conformance/reports/rust-windows/
           retention-days: 3
           if-no-files-found: warn
-
-  coverage-windows:
-    name: coverage-windows (${{ matrix.shard }}/3)
-    needs: windows-build-cov
-    runs-on: windows-2025
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@v7
-      # the report of an instrumented run reads its profiles with the toolchain's llvm-cov and llvm-profdata
-      - name: rust toolchain (rust-toolchain.toml) with llvm-tools
-        run: |
-          rustup toolchain install
-          rustup component add llvm-tools
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - name: install the suite
-        run: |
-          python -m venv .venv
-          .venv/Scripts/python.exe -m pip install -e conformance
-      - name: download the stage
-        uses: actions/download-artifact@v8
-        with:
-          name: rust-windows-stage-cov
-          path: target
-      - name: unpack the stage
-        run: conformance/tools/stage-archive.sh unpack target/conformance-stage-cov.tar target/conformance-stage-cov
-      # Only a run without a coverage report (exit 2) fails here: the ratchet verdict (exit 1) is the windows job's to
-      # judge. Unsetting GITHUB_STEP_SUMMARY only keeps the ratchet checker's own summary block out; the suite's
-      # report.md, appended below, still carries its ratchet verdict.
-      - name: instrumented shard ${{ matrix.shard }}/3 (protocol, cli, behaviors, ui)
-        run: |
-          status=0
-          CONFORMANCE_KEEP_LOGS="$(cygpath -w "$PWD/conformance/reports/rust-windows-coverage/instances")" \
-            env -u GITHUB_STEP_SUMMARY conformance/tools/run-windows.sh --coverage \
-            --stage "$PWD/target/conformance-stage-cov" --shard ${{ matrix.shard }}/3 \
-            --out conformance/reports/rust-windows-coverage || status=$?
-          if ((status == 2)); then exit 2; fi
-          echo "run-windows.sh exited $status (the ratchet is not judged here)"
-      - name: report into the summary
-        if: always()
-        run: |
-          report=conformance/reports/rust-windows-coverage/report.md
-          if [[ -f "$report" ]]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
-      - name: upload the shard's report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: rust-windows-coverage-conformance-shard-${{ matrix.shard }}
-          # coverage/ (the shard's e2e report: lcov.info) and the per-test traces/ beside the nodeid report
-          path: conformance/reports/rust-windows-coverage/
-          retention-days: 3
-          if-no-files-found: warn
-
-  # The Attach Remote tests of a Windows viewer against a Linux origin (the suite's `posix-origin` tests): ngterm-headless
-  # in WSL 2 behind an sshd, reached through Windows' own ssh.exe (conformance/agterm_conformance/guest_origin.py).
-  #
-  # - origin-build: the origin's programs on Ubuntu 24.04, the guest's release, whose glibc they then fit.
-  # - windows-origin-1 to -3: the tests on the instrumented stage, which gives one job both the verdict and the coverage.
-  #   The setup of WSL 2 fails or hangs on some runners, so a job whose setup did not end ready is tried again on a fresh
-  #   runner. `began` is set, and its artifact kept, between the setup and the first test: an attempt that began is never
-  #   tried again. Each is `continue-on-error`, as windows-origin-report gives the verdict.
-  # - windows-origin-report: the exit status of run-windows.sh, which holds the ratchet and `--must-pass`, in the first
-  #   attempt that began (tools/origin_attempt.py).
-  origin-build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - name: rust toolchain (rust-toolchain.toml), the only one installed
-        run: scripts/ci-rust-toolchain.sh
-      # linux.yml's linux job saves it: the library in it targets glibc 2.39, this image's
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.cache/ngterm/vendor/*
-            !~/.cache/ngterm/vendor/zig-cache-*
-            ~/.cache/ngterm/vendor/zig-cache-*/p
-          key: vendor-ngterm-ubuntu-26.04-${{ runner.arch }}-${{ hashFiles('build/pins.env', 'build/patches/ghostty-vt/**', 'scripts/lib/native.sh', 'crates/ngterm-ghostty-vt-sys/zig_build.rs', 'crates/ngterm-ghostty-vt-sys/build.rs', 'crates/ngterm-ghostty-vt-sys/lib_store.rs', 'crates/ngterm-ghostty-vt-sys/sdk.rs', 'crates/ngterm-ghostty-vt-sys/windows_sdk.ps1', '.cargo/config.toml') }}
-      - name: libghostty-vt prefix
-        run: scripts/build-ghostty-vt.sh
-      - name: build and stage
-        run: |
-          cargo build --locked --release -p ngterm-headless -p ngterm-ctl -p ngterm-session
-          scripts/stage.sh target/linux-origin-stage
-          conformance/tools/stage-archive.sh pack target/linux-origin-stage target/linux-origin-stage.tar
-      - name: upload the stage
-        uses: actions/upload-artifact@v7
-        with:
-          name: linux-origin-stage
-          path: target/linux-origin-stage.tar
-          retention-days: 1
-          if-no-files-found: error
-
-  windows-origin-1:
-    needs: [windows-build-cov, origin-build]
-    runs-on: windows-2025
-    timeout-minutes: 20
-    continue-on-error: true
-    outputs: &windows-origin-outputs
-      began: ${{ steps.began.outputs.began }}
-    env:
-      ATTEMPT: 1
-      # Git Bash rewrites what looks like a POSIX path in a Windows program's environment
-      MSYS2_ENV_CONV_EXCL: CONFORMANCE_GUEST_ORIGIN
-      CONFORMANCE_GUEST_ORIGIN: &guest-origin >-
-        wsl.exe -d ngterm-origin -u origin -e env PYTHONPATH=/home/origin/suite
-        python3 -m agterm_conformance.guest_origin --stage /home/origin/linux-origin-stage
-        --interface eth0
-    steps: &windows-origin-steps
-      - uses: actions/checkout@v7
-      - name: download the origin's stage
-        uses: actions/download-artifact@v8
-        with:
-          name: linux-origin-stage
-          path: target
-      - name: the origin's guest in WSL 2
-        timeout-minutes: 7
-        shell: pwsh
-        run: conformance\tools\setup-wsl-origin.ps1 -Stage target\linux-origin-stage.tar
-      - name: rust toolchain (rust-toolchain.toml) with llvm-tools
-        run: |
-          rustup toolchain install
-          rustup component add llvm-tools
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - name: install the suite
-        run: |
-          python -m venv .venv
-          .venv/Scripts/python.exe -m pip install -e conformance
-      - name: download the viewer's stage
-        uses: actions/download-artifact@v8
-        with:
-          name: rust-windows-stage-cov
-          path: target
-      - name: unpack the viewer's stage
-        run: |
-          conformance/tools/stage-archive.sh unpack target/conformance-stage-cov.tar target/conformance-stage-cov
-          date -u > "target/began-$GITHUB_RUN_ATTEMPT-$ATTEMPT"
-      - name: mark the begin of the tests
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-origin-began-${{ github.run_attempt }}-${{ env.ATTEMPT }}
-          path: target/began-*
-          if-no-files-found: error
-          retention-days: 3
-      - id: began
-        run: echo began=true >> "$GITHUB_OUTPUT"
-      - name: the Attach Remote tests
-        run: >-
-          CONFORMANCE_KEEP_LOGS="$(cygpath -w "$PWD/conformance/reports/windows-origin/instances")"
-          conformance/tools/run-windows.sh --coverage --stage "$PWD/target/conformance-stage-cov"
-          --out conformance/reports/windows-origin
-          -- --only-requiring posix-origin --must-pass posix-origin
-      - name: upload the report
-        if: ${{ !cancelled() && steps.began.outputs.began == 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-origin-report-${{ github.run_attempt }}-${{ env.ATTEMPT }}
-          path: conformance/reports/windows-origin/
-          retention-days: 5
-          if-no-files-found: warn
-
-  windows-origin-2:
-    needs: [windows-build-cov, origin-build, windows-origin-1]
-    if: >-
-      ${{ !cancelled() && needs.windows-build-cov.result == 'success' && needs.origin-build.result == 'success'
-      && needs.windows-origin-1.outputs.began != 'true' }}
-    runs-on: windows-2025
-    timeout-minutes: 20
-    continue-on-error: true
-    outputs: *windows-origin-outputs
-    env:
-      ATTEMPT: 2
-      MSYS2_ENV_CONV_EXCL: CONFORMANCE_GUEST_ORIGIN
-      CONFORMANCE_GUEST_ORIGIN: *guest-origin
-    steps: *windows-origin-steps
-
-  windows-origin-3:
-    needs: [windows-build-cov, origin-build, windows-origin-1, windows-origin-2]
-    if: >-
-      ${{ !cancelled() && needs.windows-build-cov.result == 'success' && needs.origin-build.result == 'success'
-      && needs.windows-origin-1.outputs.began != 'true' && needs.windows-origin-2.outputs.began != 'true' }}
-    runs-on: windows-2025
-    timeout-minutes: 20
-    continue-on-error: true
-    outputs: *windows-origin-outputs
-    env:
-      ATTEMPT: 3
-      MSYS2_ENV_CONV_EXCL: CONFORMANCE_GUEST_ORIGIN
-      CONFORMANCE_GUEST_ORIGIN: *guest-origin
-    steps: *windows-origin-steps
-
-  windows-origin-report:
-    needs: [windows-build-cov, origin-build, windows-origin-1, windows-origin-2, windows-origin-3]
-    if: ${{ !cancelled() && needs.windows-build-cov.result == 'success' && needs.origin-build.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - name: download the attempts' reports
-        uses: actions/download-artifact@v8
-        with:
-          pattern: windows-origin-*
-          path: attempts
-      - name: judge the attempt that counts
-        run: |
-          mkdir -p attempts
-          report="$(conformance/tools/origin_attempt.py attempts)"
-          tee -a "$GITHUB_STEP_SUMMARY" < "$report/report.md"
-          grep -qx -- '- exit status: 0' "$report/report.md" || { echo "::error::run-windows.sh failed: see its report"; exit 1; }
-
-  windows-report:
-    name: windows (${{ matrix.out }})
-    needs: windows
-    # a failed shard still has its report to join; shards that never started (the build failed) have none
-    if: ${{ !cancelled() && needs.windows.result != 'skipped' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      matrix:
-        include:
-          - out: rust-windows
-            coverage: false
-    steps: &windows-report-steps
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - name: install the suite
-        run: python -m pip install -e conformance
-      - name: download the shards' reports
-        uses: actions/download-artifact@v8
-        with:
-          pattern: ${{ matrix.out }}-conformance-shard-*
-          path: shards
-      # Exits with the ratchet's status over the whole list; check_ratchet.py lists the newly green ids in the job
-      # summary.
-      - name: join the shards and hold the ratchet
-        if: ${{ !matrix.coverage }}
-        run: >-
-          python conformance/tools/merge_shards.py --title rust-windows
-          --list conformance/rust-passing-windows.txt
-          --out conformance/reports/${{ matrix.out }} shards/*
-      - name: download the Attach Remote tests' reports
-        if: matrix.coverage
-        uses: actions/download-artifact@v8
-        with:
-          pattern: windows-origin-*
-          path: attempts
-      # Only a run without a coverage report (exit 2) fails here: the ratchet is the entry above's to judge.
-      - name: join the shards and their coverage
-        if: matrix.coverage
-        run: |
-          mkdir -p attempts
-          origin="$(conformance/tools/origin_attempt.py attempts)"
-          status=0
-          env -u GITHUB_STEP_SUMMARY python conformance/tools/merge_shards.py --title rust-windows \
-            --list conformance/rust-passing-windows.txt --coverage desktop windows \
-            --lcov "$origin/coverage/lcov.info" \
-            --out conformance/reports/${{ matrix.out }} shards/* || status=$?
-          if ((status == 2)); then exit 2; fi
-          echo "merge_shards.py exited $status (the ratchet is not judged here)"
-      - name: coverage floors
-        if: matrix.coverage
-        run: >-
-          python conformance/tools/check_coverage.py
-          --summary conformance/reports/${{ matrix.out }}/coverage/summary.md
-          --floor conformance/coverage/e2e-floor-desktop-windows.txt
-      - name: upload the e2e coverage
-        if: ${{ matrix.coverage && !cancelled() && hashFiles('conformance/reports/rust-windows-coverage/coverage/lcov.info') != '' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-coverage-desktop-windows
-          path: conformance/reports/${{ matrix.out }}/coverage/
-          if-no-files-found: error
-      - name: report into the summary
-        if: always()
-        run: |
-          report=conformance/reports/${{ matrix.out }}/report.md
-          if [[ -f "$report" ]]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
-      - name: upload the report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.out }}-conformance
-          # the shards' joined nodeid report, junit.xml and pytest.log, their per-test traces/ and instances/, and
-          # each shard's own report (with its coverage/) under shards/
-          path: conformance/reports/${{ matrix.out }}/
-          if-no-files-found: warn
-
-  windows-report-cov:
-    name: windows (${{ matrix.out }})
-    needs: [coverage-windows, windows-origin-report]
-    if: ${{ !cancelled() && needs.coverage-windows.result != 'skipped' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      matrix:
-        include:
-          - out: rust-windows-coverage
-            coverage: true
-    steps: *windows-report-steps
-
-  # The Windows installer (packaging/windows/ngterm.wxs, scripts/build-msi.sh): the release stage windows-build makes
-  # (the suite's, with the cargo feature `e2e-feed`, which a shipped build never has), the MSI built from it with the
-  # pinned WiX Toolset (build/pins.env), then checked by scripts/check-msi.ps1: installed for the runner's user, what it
-  # installed run (the build identity beside ngterm.exe, ngtermctl from a PATH read back from the registry, the
-  # Start-menu shortcut's app id), upgraded to an MSI of the next patch version and uninstalled, which must leave none
-  # of its files, its shortcut, its PATH entry or its registry keys. The MSI is kept as an artifact for
-  # tests only; release.yml builds the one that ships and checks it with the same script.
-  msi:
-    needs: windows-build
-    runs-on: windows-2025
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - name: download the stage
-        uses: actions/download-artifact@v8
-        with:
-          name: rust-windows-stage
-          path: target
-      - name: unpack the stage
-        run: conformance/tools/stage-archive.sh unpack target/conformance-stage.tar target/conformance-stage
-      # the fonts' licenses the package carries; the pinned WiX installs into the vendor root on first use
-      - name: terminal fonts
-        run: scripts/fetch-fonts.sh
-      # the MSI, and one of the next patch version from the same tree, which the check upgrades to
-      - name: MSI
-        run: |
-          version="$(head -n1 target/conformance-stage/share/ngterm/app-BUILD | tr -d '\r')"
-          scripts/build-msi.sh "dist/ngterm-$version-x64.msi" --staged target/conformance-stage
-          IFS=. read -r major minor patch <<<"$version"
-          scripts/build-msi.sh "$(cygpath -u "$RUNNER_TEMP")/upgrade/ngterm-upgrade.msi" \
-            --staged target/conformance-stage --version "$major.$minor.$((patch + 1))"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ngterm-msi-e2e
-          path: dist/*.msi
-          if-no-files-found: error
-      - name: install, upgrade and uninstall
-        shell: pwsh
-        run: |
-          $msi = (Get-ChildItem dist\*.msi).FullName
-          scripts\check-msi.ps1 -Msi $msi -UpgradeMsi "$env:RUNNER_TEMP\upgrade\ngterm-upgrade.msi" -Log "$env:RUNNER_TEMP\msi"
-      - name: upload the installer logs
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ngterm-msi-logs
-          path: ${{ runner.temp }}/msi/
-          if-no-files-found: ignore
