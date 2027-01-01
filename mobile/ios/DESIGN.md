@@ -726,6 +726,9 @@ compact: the selected pane alone                regular: the origin's split
   (a page with navigation; off where there is no step), **Find in page** (a text file, a log), **Reload page** and
   **Hide page** (`eye.slash`). Each is a glyph in a 44 pt square; at the accessibility sizes the name has a line of its
   own over them. The page draws on its own ground, and its content is the machine's: no color of ours goes on it.
+  The ground follows the light or dark one of the terminal. A document that has its colors from the app gets the new
+  ground with its next load. If the machine refuses that load, the text stays on the ground that it came with, and thus
+  readable.
   - Until it has loaded once: "Loading guide.html" (a spinner), or "guide.html couldn't be loaded" with the reason and
     **Retry**. A later load that fails leaves the page as it was, under a failed `Banner` with **Retry**.
   - **Hidden:** a strip under the HUD, on the secondary ground: "guide.html is hidden" and **Show**. The page stays

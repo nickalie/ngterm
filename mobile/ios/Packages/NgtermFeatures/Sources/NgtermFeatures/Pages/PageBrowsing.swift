@@ -13,6 +13,8 @@ public protocol PageBrowsing: AnyObject {
     func perform(_ command: PageCommand)
 
     /// Draws `background` behind the page, which is light or dark as that color is.
+    ///
+    /// A document that has its colors from the core keeps the ground that it came with, and the next one gets this.
     func wear(_ background: RGB)
 
     /// Ends the page: it loads nothing more, and what it kept goes.

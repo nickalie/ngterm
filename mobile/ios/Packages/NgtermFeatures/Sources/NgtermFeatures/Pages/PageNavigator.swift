@@ -2,7 +2,8 @@ import Foundation
 import NgtermCore
 import WebKit
 
-/// Asks the core about each navigation of a page before it loads anything, and reports how the main frame's loads go.
+/// Asks the core about each navigation of a page before it loads anything, and reports how the main frame's loads go,
+/// to ``PageLoads`` too.
 ///
 /// It refuses a download, and it lets no app of the phone take a link that the page follows.
 @MainActor
@@ -15,15 +16,22 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
 
     private let page: String
     private let core: any PageCoreClient
+    private let loads: PageLoads
     private let offer: @MainActor (String) -> Void
     // the address of a followed link that this class loads itself, which the core has allowed already
     private var followed: URL?
 
-    /// The navigations of the page `page`, decided by `core`; `offer` gets each address that the user may open in the
-    /// browser.
-    internal init(page: String, core: any PageCoreClient, offer: @escaping @MainActor (String) -> Void) {
+    /// The navigations of the page `page`, decided by `core` and followed by `loads`; `offer` gets each address that
+    /// the user may open in the browser.
+    internal init(
+        page: String,
+        core: any PageCoreClient,
+        loads: PageLoads,
+        offer: @escaping @MainActor (String) -> Void
+    ) {
         self.page = page
         self.core = core
+        self.loads = loads
         self.offer = offer
     }
 
@@ -84,7 +92,7 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
     }
 
     internal func webView(
-        _: WKWebView,
+        _ web: WKWebView,
         decidePolicyFor response: WKNavigationResponse,
         // swiftlint:disable:next unneeded_escaping - WebKit declares its callback so
         decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
@@ -92,15 +100,20 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
         let isShown = response.canShowMIMEType && !Self.isDownload(response.response)
         if response.isForMainFrame {
             report(.responded(shows: isShown))
+            if isShown {
+                loads.comes(in: web)
+            }
         }
         decisionHandler(isShown ? .allow : .cancel)
     }
 
-    internal func webView(_: WKWebView, didStartProvisionalNavigation _: WKNavigation?) {
+    internal func webView(_ web: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
+        loads.starts(navigation, in: web)
         report(.started)
     }
 
-    internal func webView(_: WKWebView, didCommit _: WKNavigation?) {
+    internal func webView(_ web: WKWebView, didCommit navigation: WKNavigation?) {
+        loads.commits(navigation, in: web)
         report(.committed)
     }
 
@@ -112,11 +125,17 @@ internal final class PageNavigator: NSObject, WKNavigationDelegate {
         report(Self.report(of: error))
     }
 
-    internal func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation?, withError error: any Error) {
+    internal func webView(
+        _ web: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation?,
+        withError error: any Error
+    ) {
+        loads.fails(navigation, in: web)
         report(Self.report(of: error))
     }
 
-    internal func webViewWebContentProcessDidTerminate(_: WKWebView) {
+    internal func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
+        loads.processEnded(in: web)
         report(.processEnded)
     }
 
