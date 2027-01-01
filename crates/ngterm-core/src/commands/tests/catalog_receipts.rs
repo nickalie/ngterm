@@ -1426,25 +1426,34 @@ fn a_waiting_receipt_waits_again_for_a_window_that_fails_late() {
     });
 }
 
-/// A table that is written alone still follows the windows that the disk did not take yet.
+/// A commit writes the table, and returns, while the disk did not take its windows yet.
+fn a_commit_writes_the_receipt_behind_the_windows(alone: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, file) = unsaved_receipt(dir.path());
+    let temporary = temporary_of(&file);
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    start_writer(dir.path(), move |name| {
+        let _ = held.lock().unwrap().recv();
+        name.starts_with(&temporary)
+    });
+    if alone {
+        assert!(core.save_windows());
+    }
+    let _ = core.commit();
+    drop(release);
+    assert!(!crate::persist::writer::wait(&dir.path().join(OPERATIONS_FILE_NAME)));
+    assert!(!receipt_on_disk(dir.path(), "ws"));
+}
+
 #[test]
 fn a_receipt_written_alone_follows_the_windows_that_wait() {
-    run_alone(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut core, file) = unsaved_receipt(dir.path());
-        let temporary = temporary_of(&file);
-        let (release, held) = std::sync::mpsc::channel::<()>();
-        let held = std::sync::Mutex::new(held);
-        start_writer(dir.path(), move |name| {
-            let _ = held.lock().unwrap().recv();
-            name.starts_with(&temporary)
-        });
-        assert!(core.save_windows());
-        let _ = core.commit();
-        drop(release);
-        assert!(!crate::persist::writer::wait(&dir.path().join(OPERATIONS_FILE_NAME)));
-        assert!(!receipt_on_disk(dir.path(), "ws"));
-    });
+    run_alone(|| a_commit_writes_the_receipt_behind_the_windows(true));
+}
+
+#[test]
+fn a_commit_writes_the_windows_and_their_receipt_without_a_wait() {
+    run_alone(|| a_commit_writes_the_receipt_behind_the_windows(false));
 }
 
 /// The disk refuses a save of the quit one time, after everything is written and while the quit waits.
