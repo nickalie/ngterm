@@ -747,7 +747,8 @@ impl MobileCore {
         self.page(PageAsk::Report { page_id, report })
     }
 
-    /// The file at `address`, which has the page's own scheme ([`PageSetup::scheme`]).
+    /// The file at `address`, which has the scheme of the page's files ([`PageSetup::scheme`]) or is the address of its
+    /// text ([`PageText::address`](crate::pages::PageText::address)).
     ///
     /// # Errors
     ///

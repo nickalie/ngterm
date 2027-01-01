@@ -2454,11 +2454,11 @@ Android's web view has no content rules, no script worlds and no scheme of its o
 the app keeps each limit in another way. `PageLimitsDeviceTest`, `PageAheadDeviceTest` and `PageStoreDeviceTest` prove
 them with pages that try to pass them:
 
-- The files of a page have an `https` origin that no name server knows (`PageAddresses`), because the web view gives a
-  custom scheme no storage and no scripts.
+- The files of a page have an `https` origin that no name server knows (`PageAddresses`), because the web view gives all
+  pages of a custom scheme one origin.
 - The text of an HTML file keeps the address that the core gives it (`ngterm-text`). Measured in a web view: the app
   answers each load of such an address (script, link, refresh, form with GET or POST, a step back), and no speculation
-  rule loads it ahead. Without the `sandbox` all pages of that scheme have one origin and a store, with it they have
+  rule loads it ahead. Without the `sandbox` its pages have the one origin of the scheme and a store, with it they have
   neither (`PageTextDeviceTest`).
 - The app reads the content rules of the core itself (`ContentRules`), and it refuses rules that it does not know. It
   checks each request that the web view shows it. A Content-Security-Policy (`PagePolicy`) stops what the web view

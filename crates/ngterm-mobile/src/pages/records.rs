@@ -164,7 +164,7 @@ fn dark(color: &str) -> Option<bool> {
 pub struct PageSetup {
     /// Whether the page's own JavaScript runs. The scripts below run either way.
     pub javascript: bool,
-    /// The address scheme whose reads go to [`crate::MobileCore::page_resource`].
+    /// The address scheme of the page's files, whose reads go to [`crate::MobileCore::page_resource`].
     pub scheme: String,
     /// Where the page's document is, when that is the text of an HTML file.
     pub text: Option<PageText>,
