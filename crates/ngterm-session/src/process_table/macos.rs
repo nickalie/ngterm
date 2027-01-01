@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use ngterm_host::{ProcessStat, ProcessTable};
+use ngterm_host::{CommandLine, ProcessStat, ProcessTable};
 
 use super::parse_procargs;
 use crate::job::macos::{KinfoProc, kinfo};
@@ -53,7 +53,7 @@ impl ProcessTable for ProcTable {
     }
 
     /// The `kinfo_proc`'s `e_tpgid`; `None` for a process without a terminal.
-    fn terminal_foreground(&self, pid: i32) -> Option<i32> {
+    fn terminal_foreground(&self, pid: i32, _line: &CommandLine) -> Option<i32> {
         Some(process(pid)?.terminal_foreground()).filter(|group| *group > 0)
     }
 

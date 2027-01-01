@@ -73,6 +73,10 @@ pub struct CommandLine {
     /// The last prompt with no exit code that ended a line before. A shell in a program can draw it, so a program that
     /// started before it can have sent this line.
     pub inner_prompt: Option<Instant>,
+    /// The end of the line before. A program that started before it is of an earlier line.
+    pub after: Option<Instant>,
+    /// `after` of the line that `inner_prompt` first ended: the program that drew that prompt started after it.
+    pub outer_after: Option<Instant>,
     /// The start came with the text of the line, as from fish 4.0.1 and later, which report the code 0 for Ctrl-Z.
     pub with_text: bool,
     pub first_end: FirstEnd,
@@ -111,10 +115,21 @@ impl CommandLine {
         }
         let stopped = self.end.filter(|end| self.can_be_stop(*end)).and(self.program_since);
         let prompt = self.end.filter(|end| self.started.is_some() && end.code.is_none());
+        let after = match stopped {
+            Some(_) => self.after,
+            None => self.end.map(|end| end.at),
+        };
+        let outer_after = match (self.inner_prompt, prompt) {
+            (Some(_), _) => self.outer_after,
+            (None, Some(_)) => self.after,
+            (None, None) => None,
+        };
         *self = Self {
             started: Some(at),
             program_since: Some(stopped.unwrap_or(at)),
             inner_prompt: prompt.map(|end| end.at).or(self.inner_prompt),
+            after,
+            outer_after,
             with_text,
             ..Self::default()
         };
@@ -153,6 +168,28 @@ impl CommandLine {
         let own = self.program_since? <= latest && latest <= end.at;
         let outer = self.inner_prompt.is_some_and(|prompt| program <= prompt);
         (own && !outer && end.code.is_some() && !(followed && self.can_be_stop(end))).then_some(end)
+    }
+
+    /// Whether a program that started at `program` can have the foreground now. With no report, each one can. At a
+    /// prompt of the shell, none can. While a line runs, a program from before that line cannot: it runs in the
+    /// background. A prompt with no exit code can be that of a shell in the program, which then keeps the foreground.
+    #[must_use]
+    pub fn can_hold_foreground(&self, program: Instant) -> bool {
+        let own = self.after.is_none_or(|after| after <= program)
+            && self
+                .first_end
+                .0
+                .get()
+                .is_none_or(|end| self.started.is_some() && end.code.is_none() && program <= end.at);
+        let outer = self.inner_prompt.is_some_and(|prompt| program <= prompt)
+            && self.outer_after.is_none_or(|after| after <= program);
+        own || outer
+    }
+
+    /// Whether the shell reported the start of a line and no end of it.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.started.is_some() && !self.has_ended()
     }
 
     fn can_be_stop(&self, end: CommandEnd) -> bool {
@@ -516,8 +553,10 @@ pub trait ProcessTable {
 
     /// The foreground process group of the terminal process `pid` controls (`tpgid`): how a live pane's foreground is
     /// read through its daemon's shell, whose terminal the pane's own surface does not hold. `None` when the process
-    /// is gone, has no controlling terminal, or cannot be read.
-    fn terminal_foreground(&self, pid: i32) -> Option<i32>;
+    /// is gone, has no controlling terminal, or cannot be read. Windows has no such group: `line`, the last command line
+    /// that the shell reported, helps its table to tell the foreground program from one in the background. The others
+    /// do not read it.
+    fn terminal_foreground(&self, pid: i32, line: &CommandLine) -> Option<i32>;
 
     /// The working directory of process `pid`; `None` when it cannot be read (another user's process).
     fn working_directory(&self, pid: i32) -> Option<String>;

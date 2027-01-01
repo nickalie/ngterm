@@ -1,6 +1,6 @@
 //! The Windows process table: an argv from the process's command line, the parent from its basic information, the
 //! console's stand-in foreground ([`super::console_foreground`], over a live pane's shell's descendants here and over
-//! an in-app pane's job in [`job_foreground`]), the working directory and the environment's `Path` from the process
+//! an in-app pane's job in [`job_foreground`]) from the console host and the process group of each process, the working directory and the environment's `Path` from the process
 //! environment block, and the image path from `QueryFullProcessImageNameW`.
 //!
 //! herdr: `src/platform/windows.rs` (`read_process_command_line`, `command_line_to_argv`, `process_cwd`,
@@ -17,12 +17,12 @@ use std::ffi::c_void;
 use std::mem::{MaybeUninit, size_of};
 use std::os::windows::io::{AsRawHandle as _, OwnedHandle};
 use std::ptr::null_mut;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ngterm_core::command_restore::command_wrapper_argv;
-use ngterm_host::{ProcessStat, ProcessTable};
+use ngterm_host::{CommandLine, ProcessStat, ProcessTable};
 use windows_sys::Wdk::System::Threading::{
-    NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
+    NtQueryInformationProcess, PROCESSINFOCLASS, ProcessBasicInformation, ProcessCommandLineInformation,
 };
 use windows_sys::Win32::Foundation::{
     HANDLE, LocalFree, NTSTATUS, STATUS_BUFFER_OVERFLOW, STATUS_BUFFER_TOO_SMALL, STATUS_INFO_LENGTH_MISMATCH,
@@ -42,6 +42,12 @@ use crate::job::windows::{creation_time, open};
 
 /// The 134774 days from 1601, where a `FILETIME` starts, to 1970.
 const EPOCH_AS_FILETIME: Duration = Duration::from_hours(134_774 * 24);
+
+/// `ProcessConsoleHostProcess` of `PROCESSINFOCLASS` (`ntpsapi.h` of System Informer's phnt), which windows-sys does not
+/// have: the pid of the process that hosts the console of a process, zero with no console. A process sets it for itself
+/// when it attaches to a console (`IOCTL_CONDRV_GET_SERVER_PID`), and any process can read it.
+#[expect(non_upper_case_globals, reason = "the name in the Windows headers")]
+const ProcessConsoleHostProcess: PROCESSINFOCLASS = 49;
 
 /// The live Windows process table.
 #[derive(Debug, Clone, Copy, Default)]
@@ -85,12 +91,12 @@ impl ProcessTable for ProcTable {
 
     fn started(&self, pid: i32) -> Option<Instant> {
         let created = creation_time(&open(u32::try_from(pid).ok()?, PROCESS_QUERY_LIMITED_INFORMATION)?)?;
-        let since_epoch = Duration::from_micros(created / 10).checked_sub(EPOCH_AS_FILETIME)?;
-        Instant::now().checked_sub((UNIX_EPOCH + since_epoch).elapsed().ok()?)
+        Clocks::now().instant(created)
     }
 
     /// The process that stands in for group `pgrp` and its live descendants, while it runs: a shell without job
-    /// control (`cmd.exe /D /S /C`) keeps what it runs in its group. It lists every process of the system.
+    /// control (`cmd.exe /D /S /C`) keeps what it runs in its group, but not a program on another console (a hidden
+    /// window). It lists every process of the system.
     fn group(&self, pgrp: i32) -> Vec<ProcessStat> {
         let Some(leader) = self.stat(pgrp) else {
             return Vec::new();
@@ -100,8 +106,8 @@ impl ProcessTable for ProcTable {
 
     /// The stand-in foreground of the console the shell `pid` holds, among the shell's live descendants (a live
     /// pane's: the app holds no handle on its session's job). It lists every process of the system.
-    fn terminal_foreground(&self, pid: i32) -> Option<i32> {
-        terminal_foreground_in(pid, job::read_table().as_deref())
+    fn terminal_foreground(&self, pid: i32, line: &CommandLine) -> Option<i32> {
+        terminal_foreground_in(pid, line, job::read_table().as_deref())
     }
 
     /// A view that lists every process one time, at its first [`ProcessTable::group`] or
@@ -191,8 +197,8 @@ impl ProcessTable for SharedListing {
         group_in(leader, self.listed())
     }
 
-    fn terminal_foreground(&self, pid: i32) -> Option<i32> {
-        terminal_foreground_in(pid, self.listed())
+    fn terminal_foreground(&self, pid: i32, line: &CommandLine) -> Option<i32> {
+        terminal_foreground_in(pid, line, self.listed())
     }
 
     fn working_directory(&self, pid: i32) -> Option<String> {
@@ -213,7 +219,9 @@ impl ProcessTable for SharedListing {
 fn group_in(leader: ProcessStat, listed: Option<&[ProcessEntry]>) -> Vec<ProcessStat> {
     let pgrp = leader.pgrp;
     let listed = listed.unwrap_or_default();
-    let descendants = job::descendant_job(pgrp, listed);
+    let mut descendants = job::descendant_job(pgrp, listed);
+    let console = console_of(pgrp);
+    descendants.retain(|record| console_of(record.pid) == console);
     let members = listed.iter().filter(|entry| {
         descendants
             .iter()
@@ -230,18 +238,38 @@ fn group_in(leader: ProcessStat, listed: Option<&[ProcessEntry]>) -> Vec<Process
 }
 
 /// [`ProcessTable::terminal_foreground`] over `listed`, every process of the system; `None` when it could not be read.
-fn terminal_foreground_in(pid: i32, listed: Option<&[ProcessEntry]>) -> Option<i32> {
+fn terminal_foreground_in(pid: i32, line: &CommandLine, listed: Option<&[ProcessEntry]>) -> Option<i32> {
     let listed = listed?;
     let shell = listed.iter().find(|entry| entry.record.pid == pid)?.record;
+    let clocks = Clocks::now();
     let members: Vec<ConsoleMember> = std::iter::once(shell)
         .chain(job::descendant_job(pid, listed))
-        .map(|record| ConsoleMember {
-            pid: record.pid,
-            started: record.started,
-            argv: ProcTable.argv(record.pid),
-        })
+        .filter_map(|record| member(u32::try_from(record.pid).ok()?, clocks))
         .collect();
-    console_foreground(pid, &members)
+    console_foreground(pid, &members, line)
+}
+
+/// The two clocks at one moment, to put creation times on the clock of [`Instant`] in their order.
+#[derive(Clone, Copy)]
+struct Clocks {
+    instant: Instant,
+    system: SystemTime,
+}
+
+impl Clocks {
+    fn now() -> Self {
+        Self {
+            instant: Instant::now(),
+            system: SystemTime::now(),
+        }
+    }
+
+    /// `created`, a creation time as a `FILETIME`, on the clock of [`Instant`].
+    fn instant(self, created: u64) -> Option<Instant> {
+        let since_epoch = Duration::from_nanos(created.checked_mul(100)?).checked_sub(EPOCH_AS_FILETIME)?;
+        let age = self.system.duration_since(UNIX_EPOCH + since_epoch).ok()?;
+        self.instant.checked_sub(age)
+    }
 }
 
 /// The longest environment block read, in UTF-16 units; a block that runs on past it is not read.
@@ -300,20 +328,51 @@ fn read_environment(process: HANDLE, address: usize) -> Option<Vec<u16>> {
 /// (an MSYS fork) is gone by the time they run. Each process is read through one handle, its creation time and its
 /// command line; one gone or protected meanwhile is left out. `None` once `root` is gone (the pane's program ended).
 #[must_use]
-pub fn job_foreground(root: u32, pids: &[u32]) -> Option<u32> {
-    let members: Vec<ConsoleMember> = pids.iter().filter_map(|pid| job_member(*pid)).collect();
-    let foreground = console_foreground(i32::try_from(root).ok()?, &members)?;
+pub fn job_foreground(root: u32, pids: &[u32], line: &CommandLine) -> Option<u32> {
+    let clocks = Clocks::now();
+    let members: Vec<ConsoleMember> = pids.iter().filter_map(|pid| member(*pid, clocks)).collect();
+    let foreground = console_foreground(i32::try_from(root).ok()?, &members, line)?;
     u32::try_from(foreground).ok()
 }
 
-/// Process `pid` as [`console_foreground`] weighs it; `None` when it cannot be opened or its creation time read.
-fn job_member(pid: u32) -> Option<ConsoleMember> {
+/// Process `pid` as [`console_foreground`] weighs it; `None` when it cannot be opened, or its parent or its creation
+/// time cannot be read.
+fn member(pid: u32, clocks: Clocks) -> Option<ConsoleMember> {
     let process = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
     Some(ConsoleMember {
         pid: i32::try_from(pid).ok()?,
-        started: creation_time(&process)?,
+        parent: job::windows::parent(&process)?,
+        started: clocks.instant(creation_time(&process)?)?,
         argv: read_command_line(&process).and_then(|line| argv_of(&line)),
+        console: console_host(&process),
+        group: open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)
+            .and_then(|process| process_group(process.as_raw_handle())),
     })
+}
+
+/// The process that hosts the console of process `pid` ([`console_host`]).
+fn console_of(pid: i32) -> Option<usize> {
+    console_host(&open(u32::try_from(pid).ok()?, PROCESS_QUERY_LIMITED_INFORMATION)?)
+}
+
+/// The pid of the process that hosts the console of `process`, zero when it has no console; `None` when it cannot be
+/// read.
+fn console_host(process: &OwnedHandle) -> Option<usize> {
+    let mut host = 0_usize;
+    let size = u32::try_from(size_of::<usize>()).ok()?;
+    // SAFETY: the handle is an open process handle with query access, and `host` a writable `ULONG_PTR` of exactly
+    // `size` bytes.
+    let status = unsafe {
+        NtQueryInformationProcess(
+            process.as_raw_handle(),
+            ProcessConsoleHostProcess,
+            (&raw mut host).cast(),
+            size,
+            null_mut(),
+        )
+    };
+    // a pid is a multiple of four, and the low bits are flags
+    (status >= 0).then_some(host & !3)
 }
 
 /// Whether `process` has not exited: a handle someone still holds keeps an exited process openable, where a tool-help
@@ -460,7 +519,7 @@ struct Peb {
     process_parameters: *mut c_void,
 }
 
-/// The prefix of a native `RTL_USER_PROCESS_PARAMETERS`, through the environment block's address: the current
+/// The prefix of a native `RTL_USER_PROCESS_PARAMETERS`, through its console process group: the current
 /// directory (its DOS path and handle), the DLL path, the image path and the command line come before it.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -473,6 +532,21 @@ struct ProcessParameters {
     _current_directory_handle: HANDLE,
     _paths_and_command_line: [UNICODE_STRING; 3],
     environment: *mut c_void,
+    _window: [u32; 9],
+    _window_strings: [UNICODE_STRING; 4],
+    _drive_directories: [DriveDirectory; 32],
+    _environment_size_and_version: [usize; 2],
+    _package_dependencies: *mut c_void,
+    process_group: u32,
+}
+
+/// A native `RTL_DRIVE_LETTER_CURDIR`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DriveDirectory {
+    _flags_and_length: [u16; 2],
+    _time_stamp: u32,
+    _path: UNICODE_STRING,
 }
 
 /// The current directory of `process` (its length in bytes and its address in the process); `None` when it cannot
@@ -499,6 +573,18 @@ fn environment_address(process: HANDLE) -> Option<usize> {
         }
     }
     Some(process_parameters(process)?.environment.addr()).filter(|address| *address != 0)
+}
+
+/// The console process group of `process`; `None` when it cannot be read.
+fn process_group(process: HANDLE) -> Option<u32> {
+    #[cfg(target_pointer_width = "64")]
+    {
+        let peb32 = wow64::peb_address(process)?;
+        if peb32 != 0 {
+            return wow64::process_group(process, peb32);
+        }
+    }
+    Some(process_parameters(process)?.process_group)
 }
 
 /// The native process parameters of `process`; `None` when they cannot be read.
@@ -544,7 +630,7 @@ mod wow64 {
         process_parameters: u32,
     }
 
-    /// The prefix of a 32-bit `RTL_USER_PROCESS_PARAMETERS`, through the environment block's address.
+    /// The prefix of a 32-bit `RTL_USER_PROCESS_PARAMETERS`, through its console process group.
     #[repr(C)]
     #[derive(Clone, Copy)]
     struct ProcessParameters32 {
@@ -553,6 +639,17 @@ mod wow64 {
         _current_directory_handle: u32,
         _paths_and_command_line: [STRING32; 3],
         environment: u32,
+        _window: [u32; 9],
+        _window_strings: [STRING32; 4],
+        _drive_directories: [[u32; 4]; 32],
+        _environment_and_package: [u32; 3],
+        process_group: u32,
+    }
+
+    #[test]
+    fn the_process_group_is_where_windows_keeps_it() {
+        assert_eq!(std::mem::offset_of!(ProcessParameters32, process_group), 0x29c);
+        assert_eq!(std::mem::offset_of!(super::ProcessParameters, process_group), 0x408);
     }
 
     /// The address of the 32-bit environment block of `process`, zero for a native process; `None` when the query
@@ -583,6 +680,11 @@ mod wow64 {
     pub(super) fn environment(process: HANDLE, peb32: usize) -> Option<usize> {
         let address = usize::try_from(parameters(process, peb32)?.environment).ok()?;
         (address != 0).then_some(address)
+    }
+
+    /// The console process group of the 32-bit `process` whose environment block is at `peb32`.
+    pub(super) fn process_group(process: HANDLE, peb32: usize) -> Option<u32> {
+        Some(parameters(process, peb32)?.process_group)
     }
 
     /// The current directory of the 32-bit `process` whose environment block is at `peb32`.
@@ -729,10 +831,10 @@ mod tests {
         for _ in 0..20 {
             assert_eq!(shared.group(pid).first().map(|leader| leader.pid), Some(pid));
             // the test's own process has no console: only the walk counts here
-            let _ = shared.terminal_foreground(pid);
+            let _ = shared.terminal_foreground(pid, &CommandLine::default());
         }
         assert_eq!(job::windows::WALKS.get() - walked, 1, "tool-help walks for 40 reads");
-        let _ = table.terminal_foreground(pid);
+        let _ = table.terminal_foreground(pid, &CommandLine::default());
         assert_eq!(job::windows::WALKS.get() - walked, 2, "the table's own read walks");
     }
 
@@ -854,10 +956,15 @@ mod tests {
                     .any(|member| member.pid == ping && member.ppid == pid)
             );
             let expected = if wrapper { pid } else { ping };
-            assert_eq!(table.terminal_foreground(pid), Some(expected), "{switches:?} {line}");
+            let none = CommandLine::default();
+            assert_eq!(
+                table.terminal_foreground(pid, &none),
+                Some(expected),
+                "{switches:?} {line}"
+            );
             let pids = [child.id(), u32::try_from(ping).unwrap()];
-            assert_eq!(job_foreground(child.id(), &pids), u32::try_from(expected).ok());
-            assert_eq!(job_foreground(1, &pids), None, "a root not among them");
+            assert_eq!(job_foreground(child.id(), &pids, &none), u32::try_from(expected).ok());
+            assert_eq!(job_foreground(1, &pids, &none), None, "a root not among them");
             let record = job::read_table()
                 .unwrap()
                 .into_iter()
@@ -869,6 +976,85 @@ mod tests {
             child.wait().unwrap();
         }
         let _ = std::fs::remove_dir_all(&logs);
+    }
+
+    /// The processes on the console of this process, which it takes when it has none.
+    fn console_processes() -> Vec<u32> {
+        use windows_sys::Win32::System::Console::{AllocConsole, GetConsoleProcessList};
+
+        let mut pids = vec![0_u32; 4096];
+        for _ in 0..2 {
+            // SAFETY: `pids` is writable for the count given.
+            let count = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), 4096) };
+            if count > 0 {
+                pids.truncate(usize::try_from(count).unwrap());
+                return pids;
+            }
+            // SAFETY: no arguments; it fails when the process has a console.
+            unsafe { AllocConsole() };
+        }
+        panic!("no console");
+    }
+
+    /// The facts of [`console_foreground`], against what Microsoft documents: `GetConsoleProcessList` and the creation
+    /// flags of a process.
+    #[test]
+    fn a_process_tells_the_host_of_its_console_and_its_process_group() {
+        use std::os::windows::process::CommandExt as _;
+        use windows_sys::Win32::System::Threading::{
+            CREATE_NEW_CONSOLE, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
+        };
+
+        let _ = console_processes();
+        let own = member(std::process::id(), Clocks::now()).unwrap();
+        assert!(
+            own.console.is_some_and(|host| host != 0) && own.group.is_some(),
+            "{own:?}"
+        );
+        let root = std::env::var_os("SystemRoot").unwrap();
+        let cases = [
+            (0, true, true),
+            (CREATE_NEW_PROCESS_GROUP, true, false),
+            (CREATE_NEW_CONSOLE, false, true),
+            (CREATE_NO_WINDOW, false, true),
+            (DETACHED_PROCESS, false, true),
+        ];
+        for (directory, (flags, same_console, same_group)) in ["System32", "SysWOW64"]
+            .into_iter()
+            .flat_map(|directory| cases.map(|case| (directory, case)))
+        {
+            let program = std::path::Path::new(&root).join(directory).join("PING.EXE");
+            let mut child = std::process::Command::new(program)
+                .args(["-n", "600", "127.0.0.1"])
+                .creation_flags(flags)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let read = settled(child.id(), same_console, flags != DETACHED_PROCESS);
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let (attached, read) = read;
+            let what = format!("{directory} {flags:#x} {read:?} {own:?}");
+            assert_eq!(attached, same_console, "{what}");
+            assert_eq!(read.console == own.console, same_console, "{what}");
+            assert!(read.group.is_some(), "{what}");
+            assert!(!same_console || (read.group == own.group) == same_group, "{what}");
+        }
+    }
+
+    /// Whether process `pid` is on the console of this process, and its facts, once both are as expected or 30 seconds
+    /// passed: a process attaches to its console after it starts.
+    fn settled(pid: u32, on_this_console: bool, on_a_console: bool) -> (bool, ConsoleMember) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let attached = console_processes().contains(&pid);
+            let read = member(pid, Clocks::now()).unwrap();
+            let expected = attached == on_this_console && read.console.is_some_and(|host| (host != 0) == on_a_console);
+            if expected || Instant::now() > deadline {
+                return (attached, read);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

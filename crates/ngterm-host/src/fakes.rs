@@ -892,6 +892,8 @@ pub struct FakeProcessTable {
     search_paths: std::cell::RefCell<BTreeMap<i32, String>>,
     /// How many times a read listed every process, as the Windows table does ([`FakeProcessTable::listings`]).
     listings: Rc<std::cell::Cell<usize>>,
+    /// The command line of each foreground read ([`FakeProcessTable::foreground_lines`]).
+    foreground_lines: Rc<std::cell::RefCell<Vec<crate::CommandLine>>>,
 }
 
 impl FakeProcessTable {
@@ -902,6 +904,13 @@ impl FakeProcessTable {
     #[must_use]
     pub fn listings(&self) -> Rc<std::cell::Cell<usize>> {
         Rc::clone(&self.listings)
+    }
+
+    /// The command line that each [`crate::ProcessTable::terminal_foreground`] read got, in order. It stays readable
+    /// after the table is boxed away.
+    #[must_use]
+    pub fn foreground_lines(&self) -> Rc<std::cell::RefCell<Vec<crate::CommandLine>>> {
+        Rc::clone(&self.foreground_lines)
     }
 
     fn listed(&self) {
@@ -917,7 +926,8 @@ impl FakeProcessTable {
             .collect()
     }
 
-    fn terminal_foreground_listed(&self, pid: i32) -> Option<i32> {
+    fn terminal_foreground_listed(&self, pid: i32, line: &crate::CommandLine) -> Option<i32> {
+        self.foreground_lines.borrow_mut().push(line.clone());
         self.foregrounds.borrow().get(&pid).copied()
     }
 
@@ -986,9 +996,9 @@ impl crate::ProcessTable for FakeProcessTable {
         self.group_listed(pgrp)
     }
 
-    fn terminal_foreground(&self, pid: i32) -> Option<i32> {
+    fn terminal_foreground(&self, pid: i32, line: &crate::CommandLine) -> Option<i32> {
         self.listed();
-        self.terminal_foreground_listed(pid)
+        self.terminal_foreground_listed(pid, line)
     }
 
     fn working_directory(&self, pid: i32) -> Option<String> {
@@ -1043,9 +1053,9 @@ impl crate::ProcessTable for FakeSharedListing<'_> {
         self.table.group_listed(pgrp)
     }
 
-    fn terminal_foreground(&self, pid: i32) -> Option<i32> {
+    fn terminal_foreground(&self, pid: i32, line: &crate::CommandLine) -> Option<i32> {
         self.listed();
-        self.table.terminal_foreground_listed(pid)
+        self.table.terminal_foreground_listed(pid, line)
     }
 
     fn working_directory(&self, pid: i32) -> Option<String> {
@@ -1539,8 +1549,8 @@ mod tests {
         let listings = table.listings();
         let pids = |stats: Vec<crate::ProcessStat>| stats.iter().map(|stat| stat.pid).collect::<Vec<_>>();
         assert_eq!(pids(table.group(11)), [11, 12]);
-        assert_eq!(table.terminal_foreground(10), Some(11));
-        assert_eq!(table.terminal_foreground(11), None);
+        assert_eq!(table.terminal_foreground(10, &crate::CommandLine::default()), Some(11));
+        assert_eq!(table.terminal_foreground(11, &crate::CommandLine::default()), None);
         assert_eq!(listings.get(), 3);
         assert_eq!(table.argv(11), Some(vec!["vim".to_owned(), "notes".to_owned()]));
         assert_eq!(table.stat(12).map(|stat| stat.pgrp), Some(11));
@@ -1560,14 +1570,14 @@ mod tests {
         assert_eq!(view.executable_path(11).as_deref(), Some("/usr/bin/vim"));
         assert_eq!(view.search_path(11).as_deref(), Some("/usr/bin"));
         assert_eq!(listings.get(), 0, "no read so far needs a listing");
-        assert_eq!(view.terminal_foreground(10), Some(11));
+        assert_eq!(view.terminal_foreground(10, &crate::CommandLine::default()), Some(11));
         let group = view.group(11);
         assert_eq!(group.iter().map(|stat| stat.pid).collect::<Vec<_>>(), [11, 12]);
         assert!(view.group(99).is_empty());
         assert_eq!(listings.get(), 1);
         drop(view);
         let view = table.shared_listing().unwrap();
-        assert_eq!(view.terminal_foreground(10), Some(11));
+        assert_eq!(view.terminal_foreground(10, &crate::CommandLine::default()), Some(11));
         assert_eq!(listings.get(), 2, "each view lists one time");
     }
 

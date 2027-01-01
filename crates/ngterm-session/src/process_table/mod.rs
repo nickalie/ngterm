@@ -17,7 +17,10 @@
 //!   one started (the app's pane program on its pseudoconsole) leads its session, as a terminal's spawned child does
 //!   on Unix, and any other's session is zero. A console has no foreground group either; [`console_foreground`]
 //!   stands in for it, over an in-app pane's job ([`job_foreground`]) or a live pane's shell's descendants
-//!   ([`ProcessTable::terminal_foreground`](ngterm_host::ProcessTable::terminal_foreground)).
+//!   ([`ProcessTable::terminal_foreground`](ngterm_host::ProcessTable::terminal_foreground)). It reads the host of a
+//!   process's console (`NtQueryInformationProcess(ProcessConsoleHostProcess)`), because `GetConsoleProcessList` answers
+//!   only a process on that console, and its console process group from its process parameters. Microsoft documents
+//!   neither, so a shell that does not give both keeps the foreground.
 //!
 //! A process's image path and its own `PATH` (Duplicate as Companion's lookup, upstream's `executablePath` and
 //! `parseProcEnvironment`): Linux's `/proc/<pid>/exe` link (a ` (deleted)` suffix means the image is gone) and
@@ -45,7 +48,10 @@ pub use macos::ProcTable;
 #[cfg(windows)]
 pub use windows::{ProcTable, job_foreground};
 
-use ngterm_core::command_restore::{is_command_wrapper, is_idle_shell};
+use std::time::Instant;
+
+use ngterm_core::command_restore::{is_command_wrapper, is_idle_shell, reports_command_lines};
+use ngterm_host::CommandLine;
 
 /// Upstream's cap on a `KERN_PROCARGS2` argc (`CommandRestore.maxArgCount`): anything above is a corrupt blob.
 const MAX_ARG_COUNT: i32 = 4096;
@@ -121,50 +127,125 @@ fn procargs_fields(bytes: &[u8]) -> Option<(Vec<String>, &[u8])> {
     (argv.len() == count).then_some((argv, rest))
 }
 
-/// One process of a console, as [`console_foreground`] weighs it.
+/// One process of a pane, as [`console_foreground`] weighs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleMember {
     pub pid: i32,
-    /// Its creation time, in any unit that orders the members.
-    pub started: u64,
+    /// The pid of the process that started it, which can be gone.
+    pub parent: i32,
+    pub started: Instant,
     /// Its argv; `None` when it cannot be read (gone, or protected).
     pub argv: Option<Vec<String>>,
+    /// The process that hosts its console, zero with no console; `None` when it cannot be read.
+    pub console: Option<usize>,
+    /// Its console process group, which gets Ctrl+Break as one; `None` when it cannot be read.
+    pub group: Option<u32>,
 }
 
-/// What stands in on Windows for the foreground group of the console `shell` holds, among `members` (the processes
-/// of that console: an in-app pane's job, a live pane's shell's descendants), `shell` included:
-///
-/// - a `shell` that is a command wrapper (`cmd.exe /D /S /C`, [`is_command_wrapper`]) has no job control, so it holds
-///   the foreground over whatever it runs, as `/bin/sh -c` leads the group of every child on Unix;
-/// - else the OLDEST member started since the shell whose argv is readable and no idle shell ([`is_idle_shell`]):
-///   the first program of what the shell runs, as the job's leader is on Unix (`git log`, not the pager it starts; an
-///   agent, not the tools it runs);
-/// - else the shell itself, which holds its own foreground as a Unix shell at its prompt does.
-///
-/// An idle shell never stands in, so a launcher's shell (Git for Windows' `bin\sh.exe` runs `usr\bin\bash.exe`),
-/// an MSYS shell's fork (a copy of the shell, which then starts the program) and a shell typed into the pane read as
-/// the pane's shell. A member older than the shell holds a pid the shell's parent once had. `None` when `shell` is
-/// not among `members`.
-///
-/// A console has no job control, so a program left running in the background (`sleep 600 &`) reads as the
-/// foreground until it ends, and so does a GUI program the shell started.
-#[must_use]
-pub fn console_foreground(shell: i32, members: &[ConsoleMember]) -> Option<i32> {
-    let root = members.iter().find(|member| member.pid == shell)?;
-    if root.argv.as_deref().is_some_and(is_command_wrapper) {
-        return Some(shell);
+impl ConsoleMember {
+    fn is_idle_shell(&self) -> bool {
+        self.argv.as_deref().is_some_and(|argv| is_idle_shell(argv, None))
     }
-    let oldest = members
+}
+
+/// What stands in on Windows for the foreground group of the console that `shell` holds, among `members` (the
+/// processes of an in-app pane's job, or the descendants of a live pane's shell), `shell` included. `line` is the last
+/// command line that the shell reported. Windows does not tell the foreground program, so the answer is the one program
+/// that these facts leave, else `shell`:
+///
+/// - A `shell` that is a command wrapper (`cmd.exe /D /S /C`, [`is_command_wrapper`]) holds the foreground over what
+///   it runs, as `/bin/sh -c` leads the group of every child on Unix.
+/// - Only a program that the shell started counts, not what that program starts: `git log` and not its pager, an agent
+///   and not its tools. An idle shell ([`is_idle_shell`]) is no program, and what it starts counts as the shell's: a
+///   launcher's shell (Git for Windows' `bin\sh.exe` runs `usr\bin\bash.exe`), a fork of an MSYS shell, a shell
+///   that the user typed.
+/// - A program on another console, or on none, is not in the foreground: `Start-Process`, with a hidden window too, a
+///   `Start-Job` worker, a GUI program.
+/// - A program in another process group than the shell's is in the background: `start /b` of `cmd.exe` and `&` of an
+///   MSYS shell start a native program with `CREATE_NEW_PROCESS_GROUP`.
+/// - A program that `line` does not let hold the foreground ([`CommandLine::can_hold_foreground`]) is in the background:
+///   `Start-Process -NoNewWindow`, a prompt helper. This needs a shell that reports its lines
+///   ([`reports_command_lines`]).
+///
+/// The parent of an MSYS program is an MSYS fork that is gone, so nothing tells who started it. It counts only when no
+/// program is known to be the shell's. Of more than one such program, the oldest of a line that runs is its first.
+///
+/// `None` when `shell` is not among `members`.
+#[must_use]
+pub fn console_foreground(shell: i32, members: &[ConsoleMember], line: &CommandLine) -> Option<i32> {
+    let root = members.iter().find(|member| member.pid == shell)?;
+    Some(foreground_program(root, members, line).map_or(shell, |program| program.pid))
+}
+
+fn foreground_program<'a>(
+    root: &ConsoleMember,
+    members: &'a [ConsoleMember],
+    line: &CommandLine,
+) -> Option<&'a ConsoleMember> {
+    let argv = root.argv.as_deref()?;
+    let console = root.console.filter(|console| *console != 0)?;
+    let group = root.group?;
+    if is_command_wrapper(argv) {
+        return None;
+    }
+    let reported = reports_command_lines(argv);
+    let mut programs: Vec<Started<'a>> = Vec::new();
+    for started in members
         .iter()
-        .filter(|member| member.pid != shell && member.started >= root.started)
-        .filter(|member| {
-            member
-                .argv
-                .as_deref()
-                .is_some_and(|argv| !argv.is_empty() && !is_idle_shell(argv, None))
-        })
-        .min_by_key(|member| (member.started, member.pid));
-    Some(oldest.map_or(shell, |member| member.pid))
+        .filter_map(|member| started_program(member, root, members))
+    {
+        let program = started.program;
+        let elsewhere =
+            program.console.is_some_and(|its| its != console) || program.group.is_some_and(|its| its != group);
+        let known = programs.iter().any(|other| other.program.pid == program.pid);
+        if !known && !elsewhere && (!reported || line.can_hold_foreground(program.started)) {
+            programs.push(started);
+        }
+    }
+    if programs.iter().any(|started| started.by_shell) {
+        programs.retain(|started| started.by_shell);
+    } else if reported && line.is_running() {
+        programs.sort_by_key(|started| (started.program.started, started.program.pid));
+        programs.truncate(1);
+    }
+    let [only] = programs.as_slice() else {
+        return None;
+    };
+    let readable = only.program.argv.as_ref().is_some_and(|argv| !argv.is_empty());
+    (readable && only.program.console.is_some() && only.program.group.is_some()).then_some(only.program)
+}
+
+/// A program of a pane, and if the processes between it and the pane's shell still show that the shell started it.
+struct Started<'a> {
+    program: &'a ConsoleMember,
+    by_shell: bool,
+}
+
+/// The program that `member` belongs to: of it and the processes above it, below `root`, the highest that is no idle
+/// shell. `None` for idle shells alone, for `root`, and for a process older than `root`, whose pid the parent of `root`
+/// once had.
+fn started_program<'a>(
+    member: &'a ConsoleMember,
+    root: &ConsoleMember,
+    members: &'a [ConsoleMember],
+) -> Option<Started<'a>> {
+    let mut program = None;
+    let mut by_shell = false;
+    let mut next = Some(member);
+    // two members with one start time can name each other as parent
+    for _ in 0..members.len() {
+        let Some(process) = next.filter(|process| process.pid != root.pid && process.started >= root.started) else {
+            break;
+        };
+        if !process.is_idle_shell() {
+            program = Some(process);
+        }
+        by_shell = process.parent == root.pid;
+        next = members
+            .iter()
+            .find(|parent| parent.pid == process.parent && parent.started <= process.started);
+    }
+    program.map(|program| Started { program, by_shell })
 }
 
 #[cfg(test)]

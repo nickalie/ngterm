@@ -798,7 +798,7 @@ impl Pane {
     pub fn foreground_pid(&self) -> Option<u32> {
         match &self.io {
             #[cfg(feature = "local")]
-            Io::Pty { tty, .. } => tty.foreground_pid(),
+            Io::Pty { tty, .. } => tty.foreground_pid(&self.command_line()),
             #[cfg(feature = "local")]
             Io::Live(_) | Io::Painted(_) => None,
             Io::Stream(_) => None,
@@ -1156,7 +1156,10 @@ impl Drop for Pane {
                 #[cfg(unix)]
                 let left = self
                     .pid
-                    .filter(|pid| tty.foreground_pid().is_some_and(|group| group != *pid))
+                    .filter(|pid| {
+                        tty.foreground_pid(&self.command_line())
+                            .is_some_and(|group| group != *pid)
+                    })
                     .and_then(|pid| sweeper.hangup(i32::try_from(pid).ok()?));
                 if let Err(err) = killer.hang_up() {
                     tracing::debug!(%err, "hanging up the pane's child failed");

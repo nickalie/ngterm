@@ -141,7 +141,7 @@ impl SampleJob {
                         SampleSource::Group(group) => Reading::Terminal(program(group)),
                         SampleSource::Daemon(name) => leaders
                             .get(&name)
-                            .and_then(|leader| table.terminal_foreground(*leader))
+                            .and_then(|leader| table.terminal_foreground(*leader, &line))
                             .filter(|group| *group > 0)
                             .map_or(Reading::Failed, |group| Reading::Live(program(group))),
                         SampleSource::Hidden => Reading::Terminal(None),

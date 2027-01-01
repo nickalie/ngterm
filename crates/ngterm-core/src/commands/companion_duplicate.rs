@@ -15,7 +15,7 @@
 
 use std::path::Path;
 
-use ngterm_host::Surface;
+use ngterm_host::{CommandLine, Surface};
 use uuid::Uuid;
 
 use super::{Outcome, args_of, session_store, with_id};
@@ -164,7 +164,9 @@ impl Core {
         let Some(table) = self.restore.table() else {
             return empty;
         };
-        let live = |token: &str| super::live::launch::live_foreground_group(&self.live, table, token);
+        let live = |token: &str, line: &CommandLine| {
+            super::live::launch::live_foreground_group(&self.live, table, token, line)
+        };
         let reader = ForegroundReader::new(table, self.restore.shell()).with_live(&live);
         let Some((pid, foreground)) = reader.group_of(surface).and_then(|pgid| reader.replayed(pgid)) else {
             return empty;
