@@ -1,5 +1,5 @@
 """Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, 13 text fonts and five color
-fonts. It also writes the three fonts of the weight tests (src/terminal/font/tests/weight.rs).
+fonts. It also writes the six fonts of the weight tests (src/terminal/font/tests/weight.rs).
 
 Usage: uv run --with fonttools==4.60.1 crates/ngterm-gpui/tests/fonts/make.py
 """
@@ -152,3 +152,11 @@ build_variable("variable-text.ttf", "Weight Test Text", "WeightTestText", [ord("
 # a second family with more characters, an axis that ends before bold, and a default that is not the regular weight
 OTHER = [ord("m"), 0x0416, ALEF, 0x2764]
 build_variable("other-variable-text.ttf", "Weight Test Fallback", "WeightTestFallback", OTHER, [300, 600], 300)
+
+# the font of a script by the fallback names of cosmic-text, a usual fallback font with the long vowel mark alone, and a
+# font with no glyph for a mark or a selector
+SA, LONG_VOWEL, KA, GA, VOICED, KUZU, SELECTOR = 0x30B5, 0x30FC, 0x304B, 0x304C, 0x3099, 0x845B, 0xE0100
+KANA = [ord("m"), SA, LONG_VOWEL, KA, GA, VOICED, KUZU, SELECTOR]
+build("kana-text.ttf", "Noto Sans CJK JP", "NotoSansCJKjp-Regular", KANA)
+build("long-vowel-text.ttf", "DejaVu Sans", "DejaVuSans", [ord("m"), LONG_VOWEL])
+build("precomposed-text.ttf", "Composed Test Text", "ComposedTestText", [ord("m"), KA, GA, KUZU])
