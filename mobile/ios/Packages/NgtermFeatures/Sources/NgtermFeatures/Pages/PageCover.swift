@@ -6,7 +6,7 @@ import UIKit
 /// A page over what it covers: its bar, what the user must know of it, and its content.
 ///
 /// Until the page has loaded once, its place shows that it loads, or why it did not with **Retry**; a load that fails
-/// after that leaves what the page showed under a banner, whose **Retry** asks for what failed. A page that asks for
+/// after that leaves what the page showed under a banner with **Retry** (``Pages/retry(_:)``). A page that asks for
 /// files says that a phone cannot give it any. An address that the page may not open itself is offered to the browser,
 /// and nothing opens unasked.
 internal struct PageCover: View {

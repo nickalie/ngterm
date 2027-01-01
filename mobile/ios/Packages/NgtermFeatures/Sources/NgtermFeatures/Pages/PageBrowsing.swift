@@ -19,8 +19,8 @@ public protocol PageBrowsing: AnyObject {
 
     /// Asks again for the address that the page did not get while a document of it shows.
     ///
-    /// It returns `false` when there is none, and when the core must load the page itself again (a PDF page, or the
-    /// document that shows).
+    /// It returns `false` when there is none, and when the core must load the page itself again (a PDF page, a form
+    /// that the page sent, or the document that shows).
     func retry() -> Bool
 
     /// Ends the page: it loads nothing more, and what it kept goes.

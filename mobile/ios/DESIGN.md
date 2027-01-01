@@ -732,8 +732,9 @@ compact: the selected pane alone                regular: the origin's split
   - Until it has loaded once: "Loading guide.html" (a spinner), or "guide.html couldn't be loaded" with the reason and
     **Retry**. A later load that fails leaves the page as it was, under a failed `Banner` with **Retry**. Retry tries
     that load again: after a refused link or a refused step back it asks for the refused file, and the page that shows
-    stays until the answer comes. In a PDF page, Retry reads the file from the machine again. **Reload page** always
-    loads the page that shows.
+    stays until the answer comes. In a PDF page, Retry reads the file from the machine again. After a form that the
+    page sent and that failed, Retry loads the page that shows again, because the app does not keep what the form sent.
+    **Reload page** always loads the page that shows.
   - **Hidden:** a strip under the HUD, on the secondary ground: "guide.html is hidden" and **Show**. The page stays
     loaded.
   - **Files:** a page that asks for files says so in an attention `Banner`, once: "This page asks for files", "You can't
