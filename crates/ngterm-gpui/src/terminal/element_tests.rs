@@ -128,6 +128,21 @@ fn focused_cursor_shapes_paint_a_bar_and_an_underline(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn a_size_of_whole_device_pixels_keeps_each_one_at_every_scale() {
+    // Wayland's fractional scales are in steps of 1/120
+    for step in 120_u16..=480 {
+        let scale = f32::from(step) / 120.0;
+        for pixels in 0_u16..8192 {
+            assert_eq!(
+                device_from(f32::from(pixels) / scale, scale),
+                u32::from(pixels),
+                "at {scale}"
+            );
+        }
+    }
+}
+
+#[test]
 fn pixel_conversion_floors_sizes_and_saturates_device_limits() {
     assert_eq!(device_from(3.9, 2.0), 7);
     assert_eq!(device_from(-4.0, 2.0), 0);
