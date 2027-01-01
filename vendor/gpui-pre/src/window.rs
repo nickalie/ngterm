@@ -2845,7 +2845,9 @@ impl Window {
     }
 
     /// Move focus to the element associated with the given [`FocusHandle`].
+    #[track_caller]
     pub fn focus(&mut self, handle: &FocusHandle, cx: &mut App) {
+        log::info!("PROBE focus {:?} -> {:?} at {}", self.focus, handle.id, std::panic::Location::caller());
         if !self.focus_enabled || self.focus == Some(handle.id) {
             return;
         }
@@ -6718,6 +6720,7 @@ impl Window {
             self.platform_window.set_input_handler(input_handler);
         }
         let focus = self.focus;
+        log::info!("PROBE before text: focus {focus:?} has_focus {has_focus} composing {composing} dirty {} drew {:?}", self.invalidator.is_dirty(), self.drew_before_text);
         let needs_frame = if has_focus {
             self.invalidator.is_dirty() && self.drew_before_text.is_none()
         } else {

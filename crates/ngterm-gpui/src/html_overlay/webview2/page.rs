@@ -646,6 +646,7 @@ impl Page {
             native.set_bounds(bounds);
         }
         let holds = self.holds_keyboard_unreturned();
+        tracing::info!("PROBE page {} sync wanted {wanted:?} holds {holds}", self.id);
         // a page about to hide hands the keyboard back first; a hidden one still can hold it from a late focus report
         if !wanted.focused && holds {
             self.keyboard_handed_back.set(true);
@@ -1286,6 +1287,7 @@ impl Page {
 
     /// The web view took or lost the keyboard: a click into the page gives its element the window's keyboard too.
     fn native_focus(&self, focused: bool, cx: &mut App) {
+        tracing::info!("PROBE page {} native focus {focused}", self.id);
         self.native_focused.set(focused);
         self.keyboard_handed_back.set(false);
         if !focused {

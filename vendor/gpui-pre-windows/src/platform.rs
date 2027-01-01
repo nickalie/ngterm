@@ -1186,6 +1186,7 @@ impl WindowsPlatformInner {
             return false;
         }
 
+        log::info!("PROBE key {:#x} message {:#x} to {:?} focus {:?}", msg.wParam.0, msg.message, msg.hwnd, unsafe { GetFocus() });
         self.window_from_hwnd(msg.hwnd)
             .is_some_and(|window| window.handle_keydown_msg(msg.wParam, msg.lParam) == Some(0))
     }

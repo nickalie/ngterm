@@ -300,6 +300,7 @@ fn run(job: Job, cx: &mut AsyncApp) {
         Job::Bury => {
             let buried = with(|registry| std::mem::take(&mut registry.graveyard));
             for (native, folder, holds_keyboard) in buried {
+                tracing::info!("PROBE page buried, holds keyboard {holds_keyboard}");
                 if holds_keyboard {
                     native.focus_parent();
                 }

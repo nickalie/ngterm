@@ -753,6 +753,7 @@ impl EntityInputHandler for TerminalView {
                 ));
             });
         }
+        tracing::info!("PROBE terminal {:?} got {text:?}", self.focus);
         self.commit(text);
         cx.notify();
     }
