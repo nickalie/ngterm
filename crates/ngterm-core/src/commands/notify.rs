@@ -18,6 +18,7 @@ use crate::error::ControlError;
 use crate::model::StatusPane;
 use crate::pane_env::uuid_string;
 use crate::resolve::Resolver;
+use crate::terminal_text::one_line;
 
 /// `result.text` when banners are off (upstream's `ControlNotify.bannersOffNote`).
 pub const BANNERS_OFF_NOTE: &str = "badge updated, but \"Show notification banners\" is off, so no banner was posted";
@@ -310,7 +311,7 @@ impl Core {
     }
 
     /// Queues an app-level banner when banners are on (upstream's `NotificationManager` app-level posts, each guarded
-    /// by `bannersEnabled`).
+    /// by `bannersEnabled`). Its body is [`one_line`]: it can carry what ssh said.
     pub(crate) fn post_app_banner(&mut self, identity: impl Into<String>, title: &str, body: impl Into<String>) {
         if !self.banners_enabled() {
             return;
@@ -318,7 +319,7 @@ impl Core {
         self.notifications.push(NotificationEffect::App {
             identity: identity.into(),
             title: title.to_owned(),
-            body: body.into(),
+            body: one_line(&body.into()),
         });
     }
 
