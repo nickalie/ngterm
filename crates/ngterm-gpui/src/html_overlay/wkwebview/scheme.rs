@@ -1,7 +1,7 @@
 //! Native custom scheme addresses, kept distinct from network URLs.
 use uuid::Uuid;
 pub const GRANT_PROTOCOL: &str = super::super::policy::GRANT_SCHEME;
-pub const TEXT_PROTOCOL: &str = "ngterm-text";
+pub const TEXT_PROTOCOL: &str = ngterm_core::html::text_address::SCHEME;
 pub const REPLICA_PROTOCOL: &str = ngterm_core::html::REPLICA_SCHEME;
 pub fn text_address(page: Uuid) -> String {
     format!("{TEXT_PROTOCOL}://{page}/")

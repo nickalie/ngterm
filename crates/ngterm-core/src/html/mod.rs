@@ -21,6 +21,7 @@ pub mod pdf_page;
 pub mod profile;
 pub mod renderer;
 pub mod text_action;
+pub mod text_address;
 pub mod text_bridge;
 pub mod text_page;
 pub mod theme;
