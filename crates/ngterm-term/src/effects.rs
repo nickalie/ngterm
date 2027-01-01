@@ -32,7 +32,8 @@ use std::time::Instant;
 
 use ngterm_core::model::progress::{PaneProgress, ProgressState};
 use ngterm_core::model::{CommandEnd, CommandLine};
-use ngterm_core::title_admission::{TitleAdmission, is_notice};
+use ngterm_core::remote::reconnect::is_notice;
+use ngterm_core::title_admission::TitleAdmission;
 use ngterm_ghostty_vt as vt;
 use vt::ReadScope;
 

@@ -10,6 +10,7 @@ use ngterm_proto::tree::ControlReconnect;
 use uuid::Uuid;
 
 use crate::clusters;
+use crate::live::lead::LeadNotice;
 
 /// The cap of the first failures in a row.
 const FIRST_CAP: Duration = Duration::from_secs(30);
@@ -57,6 +58,12 @@ impl RemoteLinkNotice {
     pub fn title(nonce: &str) -> String {
         format!("{NOTICE_PREFIX}{nonce}{NOTICE_SUFFIX}")
     }
+}
+
+/// Whether `title` is a report under a reserved prefix (a lead's role, a lost remote link), never the pane's title.
+#[must_use]
+pub fn is_notice(title: &str) -> bool {
+    LeadNotice::is_reserved(title) || RemoteLinkNotice::parse(title).is_some()
 }
 
 /// A pane that loses the link again this soon after attaching keeps its backoff, so a host that answers the probe but
@@ -391,6 +398,20 @@ mod tests {
             "build",
         ] {
             assert_eq!(RemoteLinkNotice::parse(title), None, "{title}");
+        }
+    }
+
+    #[test]
+    fn lead_and_remote_link_notices_are_told_from_titles() {
+        for title in [
+            "ngterm-live-role;n1:leader:1",
+            "ngterm-live-role;",
+            &RemoteLinkNotice::title("n1"),
+        ] {
+            assert!(is_notice(title), "{title}");
+        }
+        for title in ["build", "", "ngterm-remote;n1"] {
+            assert!(!is_notice(title), "{title}");
         }
     }
 
