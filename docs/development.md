@@ -3168,11 +3168,12 @@ already holds changes no file, so the path-filtered workflows don't start on it.
   A red nightly run is a bug on main: fix it at once, as a red push run.
 - `ios-release.yml`: a release tag's signed iOS build, uploaded to TestFlight, and dry runs by hand or from `ci/**`
   pushes ([docs/ios-release.md](ios-release.md)).
-- `lint.yml` (path-filtered to the workflows, the scripts, the Git hooks, their linters' settings and
-  `packaging/release/pins.env` and the cookbook): `scripts/lint.sh`, which runs actionlint over the workflows
-  and shellcheck over `scripts/*.sh`, `scripts/lib/*.sh`, `.githooks/*`, the cookbook's scripts and every `run:` block,
-  both pinned and checksum-verified, then the cookbook's layout check (`scripts/check-cookbook.sh`) and node runs, the
-  scripts' self-tests and the pre-commit hook's test. Run it locally the same way.
+- `lint.yml` (path-filtered to the workflows, the scripts, the Git hooks, their linters' settings,
+  `packaging/release/pins.env`, `build/patches/` and the cookbook): `scripts/lint.sh`, which runs actionlint over the
+  workflows and shellcheck over `scripts/*.sh`, `scripts/lib/*.sh`, `.githooks/*`, the cookbook's scripts and every
+  `run:` block, both pinned and checksum-verified, then a parse of each patch in `build/patches/`, the cookbook's layout
+  check (`scripts/check-cookbook.sh`) and node runs, the scripts' self-tests and the pre-commit hook's test. Run it
+  locally the same way.
 - `push-relay.yml` (path-filtered to `push-relay/`): the tests of the push relay under Node. It deploys nothing.
 - `conformance-gate.yml`: the suite's self-tests and catalog coverage gate.
 - `dependabot-lock-edges.yml` (Dependabot's cargo pull requests, which it opens for security updates): puts back the
