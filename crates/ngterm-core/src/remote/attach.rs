@@ -37,7 +37,6 @@ use crate::modal::{MAX_PICK_ITEMS, PendingPick};
 use crate::model::{AppStore, NewSession, RemoteBinding, RemoteOrigin, SplitAxis, WindowLibrary};
 use crate::pane_env::uuid_string;
 use crate::resolve::{Resolver, trimmed};
-use crate::terminal_text::one_line;
 
 /// How often a waiting `live.attach` checks for the far side's answer.
 const ATTACH_POLL: Duration = Duration::from_millis(50);
@@ -1497,7 +1496,7 @@ impl Core {
             self.post_app_banner(
                 format!("command-failure:{action}"),
                 "Command failed",
-                format!("{action} ({})", one_line(text)),
+                format!("{action} ({text})"),
             );
         }
     }

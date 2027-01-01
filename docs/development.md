@@ -293,7 +293,7 @@ Linux build unless it names another OS.
     its padding.
   - A line break or a tab inside the reason of a failure (`CommandFailure.cleaned`) is one space, so two lines of ssh do
     not join ("peerConnection reset"). Upstream drops both. `ngterm-core`'s `terminal_text::one_line` does this for a
-    reason inside a sentence. The strip of a pane that waits for its host shows the last line of ssh as upstream does.
+    reason inside a sentence and for the text of an app banner. The strip of a pane that waits for its host shows the last line of ssh as upstream does.
     `ngtermctl` prints a whole answer of ssh with its lines.
 - In the restore modes that capture commands (`rerun` and `live`), the app saves each pane's running command every 5
   minutes as well as at the quit, so a crash or a power loss keeps it (upstream v0.47,

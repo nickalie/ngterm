@@ -51,7 +51,6 @@ use crate::model::{
 };
 use crate::pane_env::uuid_string;
 use crate::resolve::Resolver;
-use crate::terminal_text::one_line;
 
 /// What a created companion is called in the messages about it.
 const COMPANION_NOUN: &str = "companion";
@@ -1150,7 +1149,7 @@ impl Core {
         self.post_app_banner(
             format!("remote-page-companion-{row}"),
             "Page Companion",
-            format!("Could not show a page companion from {host}: {}", one_line(reason)),
+            format!("Could not show a page companion from {host}: {reason}"),
         );
     }
 

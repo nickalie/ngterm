@@ -185,7 +185,7 @@ fn an_action_with_no_session_names_its_reason_on_one_line_in_a_banner() {
         "End Session",
         window,
         None,
-        "Connection reset by peer\r\nConnection reset by 127.0.0.1 port 40561",
+        "Connection reset by peer\r\n\u{1b}[31mConnection reset by 127.0.0.1 port 40561\u{1b}[0m",
     );
     assert_eq!(
         banners(&mut fixture),
