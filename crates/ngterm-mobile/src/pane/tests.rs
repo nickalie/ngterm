@@ -364,6 +364,10 @@ impl Connection for Silent {
         std::future::pending().await
     }
 
+    async fn forward(&self, _host: &str, _port: u16) -> Result<Channel, TransportError> {
+        std::future::pending().await
+    }
+
     fn learned(&self) -> Learned {
         Learned::default()
     }
