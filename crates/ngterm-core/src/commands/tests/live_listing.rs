@@ -781,10 +781,10 @@ fn a_pane_that_opens_while_a_listing_runs_claims_its_live_session() {
     );
 }
 
-/// The listing started before the close, so it still has the live session that the close ended.
+/// The listing started before the close, so it still has the live session that the close ended or still ends.
 #[test]
 fn a_pane_that_closes_for_good_while_a_listing_runs_leaves_no_orphan() {
-    for answered_first in [false, true] {
+    for (answered_first, kill_runs) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut live = live();
         let (session, pane) = open_live_session(&mut live);
         live.host.set_record(&daemon_name(pane), Some(1), Some(200), None);
@@ -798,15 +798,22 @@ fn a_pane_that_closes_for_good_while_a_listing_runs_leaves_no_orphan() {
                 thread::yield_now();
             }
         }
+        live.host.hold_kills(kill_runs);
         live.fixture.store_mut().unwrap().close_session(session);
         live.core().commit();
-        assert_eq!(live.kills(), [(daemon_name(pane), true)]);
+        if !kill_runs {
+            assert_eq!(live.kills(), [(daemon_name(pane), true)]);
+        }
         if !answered_first {
             stall.answer(listed);
         }
         let response = finish(live.core(), waits);
-        assert_eq!(row_of(&response, pane), None, "answered first: {answered_first}");
-        assert!(row_of(&response, live.left).is_some());
+        let case = format!("answered first: {answered_first}, the kill runs: {kill_runs}");
+        assert_eq!(row_of(&response, pane), None, "{case}");
+        assert!(row_of(&response, live.left).is_some(), "{case}");
+        assert_eq!(live.host.kills().is_empty(), kill_runs, "{case}");
+        live.host.hold_kills(false);
+        assert_eq!(live.kills(), [(daemon_name(pane), true)], "{case}");
     }
 }
 
