@@ -365,8 +365,6 @@ pub struct Page {
     applied: Cell<Placement>,
     /// The web view holds the keyboard, as it last reported.
     native_focused: Cell<bool>,
-    /// The pump handed the web view's keyboard back after its last report of a focus-in, and did not focus it since.
-    keyboard_handed_back: Cell<bool>,
     /// The report of a click that moved the split's focus, and when it came, while the click's other report has not
     /// come yet.
     unpaired_click: Cell<Option<(ClickReport, Instant)>>,
@@ -442,7 +440,6 @@ impl Page {
             laid_out: Cell::new(Placement::default()),
             applied: Cell::new(Placement::default()),
             native_focused: Cell::new(false),
-            keyboard_handed_back: Cell::new(false),
             unpaired_click: Cell::new(None),
             #[cfg(windows)]
             script_keys: Cell::new(false),
@@ -646,28 +643,27 @@ impl Page {
             .filter(|parent| applied.parent.is_some_and(|old| old != *parent))
         {
             native.reparent(parent);
+            if registry::was_given_keyboard(self.id) {
+                registry::keyboard_given(self.id, wanted.parent);
+            }
         }
         if let Some(bounds) = wanted.bounds.filter(|bounds| applied.bounds != Some(*bounds)) {
             native.set_bounds(bounds);
         }
-        let holds = self.holds_keyboard_unreturned();
+        let holds = self.native_focused.get() && registry::was_given_keyboard(self.id);
         // a page about to hide hands the keyboard back first; a hidden one still can hold it from a late focus report
         if !wanted.focused && holds {
-            self.keyboard_handed_back.set(true);
+            registry::keyboard_left(self.id);
             native.focus_parent();
         }
         if wanted.visible != applied.visible {
             native.set_visible(wanted.visible);
         }
         if wanted.focused && !holds {
-            self.keyboard_handed_back.set(false);
+            registry::keyboard_given(self.id, wanted.parent);
             self.unpaired_click.set(Some((ClickReport::Pump, Instant::now())));
             native.focus();
         }
-    }
-
-    fn holds_keyboard_unreturned(&self) -> bool {
-        self.native_focused.get() && !self.keyboard_handed_back.get()
     }
 
     /// The element took the keyboard for the web view and lost it before a frame showed it: no focus listener runs, so
@@ -719,7 +715,7 @@ impl Page {
     pub fn realized(&self, native: Rc<dyn NativeView>) {
         self.building.set(false);
         if !self.active() {
-            registry::bury(native, self.private_folder(), false);
+            registry::bury(self.id, native, self.private_folder());
             return;
         }
         let parent = self.laid_out.get().parent;
@@ -1292,10 +1288,11 @@ impl Page {
     /// The web view took or lost the keyboard: a click into the page gives its element the window's keyboard too.
     fn native_focus(&self, focused: bool, cx: &mut App) {
         self.native_focused.set(focused);
-        self.keyboard_handed_back.set(false);
         if !focused {
+            registry::keyboard_left(self.id);
             return;
         }
+        registry::keyboard_given(self.id, self.laid_out.get().parent);
         if !self.wanted().visible {
             // a late report gave a hidden web view the keyboard: the pump hands it back
             registry::sync_later(self.id);
@@ -2017,7 +2014,7 @@ impl Page {
         }
         files::closed(self);
         if let Some(native) = self.native.take() {
-            registry::bury(native, self.private_folder(), self.holds_keyboard_unreturned());
+            registry::bury(self.id, native, self.private_folder());
         }
         if let Some(element) = self.element() {
             element.update(cx, PageView::release);
