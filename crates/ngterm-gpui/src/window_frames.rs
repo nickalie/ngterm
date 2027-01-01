@@ -161,7 +161,7 @@ impl WindowFrames {
                 return;
             }
         };
-        if let Err(err) = ngterm_core::persist::json::write_atomic(path, &bytes) {
+        if let Err(err) = ngterm_core::persist::writer::save(path, bytes) {
             tracing::warn!(%err, path = %path.display(), "the window frames were not saved");
         }
     }

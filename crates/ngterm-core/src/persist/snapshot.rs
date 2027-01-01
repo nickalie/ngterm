@@ -119,6 +119,14 @@ impl Default for Snapshot {
 }
 
 impl Snapshot {
+    pub(super) fn decode(data: &[u8]) -> Result<Self, LoadError> {
+        let snapshot: Self = serde_json::from_slice(data).map_err(LoadError::Decode)?;
+        if snapshot.version != SNAPSHOT_VERSION {
+            return Err(LoadError::VersionMismatch);
+        }
+        Ok(snapshot)
+    }
+
     /// The identity of every pane the tree claims; `None` for one saved without it.
     pub(crate) fn claimed_panes(&self) -> impl Iterator<Item = Option<Uuid>> + '_ {
         self.workspaces
@@ -661,7 +669,7 @@ impl std::fmt::Display for LoadError {
 impl std::error::Error for LoadError {}
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, LoadError> {
-    let data = std::fs::read(path).map_err(LoadError::Io)?;
+    let data = super::writer::read(path).map_err(LoadError::Io)?;
     serde_json::from_slice(&data).map_err(LoadError::Decode)
 }
 
@@ -695,11 +703,7 @@ impl PersistenceStore {
     ///
     /// The file could not be read or decoded, or is of another version.
     pub fn load_checked(&self) -> Result<Snapshot, LoadError> {
-        let snapshot: Snapshot = read_json(&self.path)?;
-        if snapshot.version != SNAPSHOT_VERSION {
-            return Err(LoadError::VersionMismatch);
-        }
-        Ok(snapshot)
+        Snapshot::decode(&super::writer::read(&self.path).map_err(LoadError::Io)?)
     }
 
     /// Writes the snapshot atomically, creating the directory if needed.

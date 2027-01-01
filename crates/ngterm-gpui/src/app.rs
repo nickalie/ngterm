@@ -455,12 +455,14 @@ fn launch_core(identity: AppIdentity, resources: Option<&Path>, poster: &Poster,
     // the live launch's inputs, the shell ghostty `command` names among them, captured once: the claims, the restore
     // decision and the wrap all read this capture, which no config reload replaces
     let runtime = Runtime::capture(&ProcessEnv);
+    let state = load_state(&ProcessEnv);
+    ngterm_core::persist::writer::start(&paths::state_dir(&ProcessEnv));
     let mut core = Core::new(
         CoreConfig {
             app: identity,
             capabilities: capabilities(&session_host::claims(&runtime, &ProcessEnv)),
         },
-        load_state(&ProcessEnv),
+        state,
     );
     core.set_theme_paths(
         session_host::themes_dir(resources),
@@ -706,6 +708,7 @@ fn shut_down(shell: &Shell, cx: &mut App) {
     if shell.shut_down.replace(true) {
         return;
     }
+    tracing::info!("quit: it starts");
     // a quit past request_quit (GPUI's loop ended on its own) still ends the web worker as a quit
     crate::html_overlay::mark_quitting();
     // the layout the keyboard-layout lock replaced comes back before anything else goes

@@ -4,7 +4,11 @@
 
 use ngterm_proto::command::{CatalogCmd, LiveCmd, SessionCmd, WorkspaceCmd};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 
+use ngterm_host::fakes::run_alone;
 use ngterm_proto::{AppIdentity, Args, CatalogReceipt, Command, Request, Response};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -1249,4 +1253,288 @@ fn a_terminate_takes_an_operation_id_as_a_close_does() {
     );
     assert!(reply.ok, "{reply:?}");
     assert_eq!(receipt_of(&reply).map(|r| r.outcome), Some(outcome::APPLIED.to_owned()));
+}
+
+fn new_workspace(core: &mut Core, op_id: &str) -> Response {
+    let epoch = core.remote.respawns.epoch().to_owned();
+    core.dispatch(&Request {
+        cmd: Command::Workspace(WorkspaceCmd::New),
+        target: None,
+        args: Some(args(|a| {
+            a.name = Some("dev".to_owned());
+            a.op_id = Some(op_id.to_owned());
+            a.epoch = Some(epoch);
+        })),
+    })
+}
+
+/// With the state files' writer, the answers that promise a saved state still wait for the disk.
+#[test]
+fn a_receipt_a_pin_and_the_restore_mode_wait_for_the_disk() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = persistent_served(dir.path());
+        let broken = Arc::new(AtomicBool::new(false));
+        let breaks = Arc::clone(&broken);
+        crate::persist::writer::start_with(
+            dir.path(),
+            Box::new(move |_| {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                if breaks.load(Ordering::SeqCst) {
+                    return Err(std::io::Error::other("the disk broke"));
+                }
+                Ok(())
+            }),
+        );
+        let reply = new_workspace(&mut core, "ws");
+        assert!(reply.ok, "{reply:?}");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("\"dev\""));
+        assert!(on_disk(dir.path()).receipt("ws").is_some());
+        assert!(core.save_restore_mode(crate::persist::RestoreMode::Live));
+        let settings = dir.path().join("settings.json");
+        assert!(std::fs::read_to_string(&settings).unwrap().contains("live"));
+
+        broken.store(true, Ordering::SeqCst);
+        let window = core.library().active_window_id().unwrap();
+        assert!(!core.save_window_checked(window));
+        assert!(!core.save_restore_mode(crate::persist::RestoreMode::None));
+        assert_eq!(core.configured_restore_mode(), crate::persist::RestoreMode::Live);
+        assert!(!new_workspace(&mut core, "second").ok);
+        assert!(on_disk(dir.path()).receipt("second").is_none());
+    });
+}
+
+/// The quit gives a disk that does not answer a short time, then leaves the last state in place.
+#[test]
+fn the_quit_save_does_not_wait_for_a_disk_that_does_not_answer() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = unsaved_receipt(dir.path());
+        crate::persist::writer::start_with(
+            dir.path(),
+            Box::new(|_| {
+                loop {
+                    std::thread::park();
+                }
+            }),
+        );
+        let started = std::time::Instant::now();
+        assert!(core.save_all());
+        let took = started.elapsed();
+        assert!(took < crate::persist::writer::QUIT_LIMIT * 5, "{took:?}");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("\"dev\""));
+        assert!(on_disk(dir.path()).receipt("ws").is_some());
+    });
+}
+
+/// Starts the state files' writer on a disk that refuses each file whose name `refused` takes, while the flag is set.
+fn start_writer(dir: &Path, refused: impl Fn(&str) -> bool + Send + Sync + 'static) -> Arc<AtomicBool> {
+    let broken = Arc::new(AtomicBool::new(true));
+    let breaks = Arc::clone(&broken);
+    let directories = [dir.to_owned(), dir.join("windows")];
+    crate::persist::writer::start_with(
+        dir,
+        Box::new(move |file| {
+            let length = file.metadata()?.len();
+            // the sync has no name, so the temporary file of the same length gives it
+            let name = directories
+                .iter()
+                .filter_map(|directory| std::fs::read_dir(directory).ok())
+                .flatten()
+                .flatten()
+                .filter(|entry| std::fs::metadata(entry.path()).is_ok_and(|data| data.len() == length))
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .find(|name| name.starts_with('.'))
+                .unwrap_or_default();
+            if breaks.load(Ordering::SeqCst) && refused(&name) {
+                return Err(std::io::Error::other("the disk broke"));
+            }
+            Ok(())
+        }),
+    );
+    broken
+}
+
+fn temporary_of(file: &Path) -> String {
+    format!(".{}.", file.file_name().unwrap().to_string_lossy())
+}
+
+fn receipt_on_disk(dir: &Path, op_id: &str) -> bool {
+    dir.join(OPERATIONS_FILE_NAME).exists() && on_disk(dir).receipt(op_id).is_some()
+}
+
+/// A receipt vouches for every open window, not only for the one that its command changed.
+#[test]
+fn a_receipt_waits_for_another_window_that_fails_late() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = persistent_served(dir.path());
+        core.library_mut().new_window(Some("other"));
+        let _ = core.commit();
+        let persistence = core.persistence.as_ref().unwrap();
+        let mut paths = core
+            .library()
+            .open_ids()
+            .into_iter()
+            .map(|id| persistence.window_path(id));
+        let temporary = temporary_of(&paths.find(|path| *path != file).unwrap());
+        let broken = start_writer(dir.path(), move |name| name.starts_with(&temporary));
+        assert!(!new_workspace(&mut core, "ws").ok);
+        assert!(!receipt_on_disk(dir.path(), "ws"));
+        broken.store(false, Ordering::SeqCst);
+        let answer = lookup_core(&mut core, "ws");
+        assert!(answer.ok, "{answer:?}");
+        assert!(receipt_on_disk(dir.path(), "ws"));
+    });
+}
+
+fn persistent_split(dir: &Path) -> (Core, PathBuf, Uuid) {
+    let (mut core, file) = persistent_served(dir);
+    let window = core.library().active_window_id().unwrap();
+    let session = core.library().store(window).unwrap().sessions().next().unwrap().id();
+    split_and_commit(&mut core, session);
+    (core, file, session)
+}
+
+fn drop_operation(core: &mut Core, session: Uuid) {
+    let epoch = core.remote.respawns.epoch().to_owned();
+    drop(core.begin(&swap_request(session, "dropped", epoch)));
+}
+
+/// The command of a dropped operation can be in the windows that are written next, so its id comes first.
+#[test]
+fn a_dropped_operation_reaches_the_disk_before_the_next_window() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file, session) = persistent_split(dir.path());
+        let window = core.library().active_window_id().unwrap();
+        let temporary = temporary_of(&file);
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = std::sync::Mutex::new(held);
+        start_writer(dir.path(), move |name| {
+            let _ = held.lock().unwrap().recv();
+            name.starts_with(&temporary)
+        });
+        crate::persist::writer::save(&dir.path().join("first"), b"1".to_vec()).unwrap();
+        drop_operation(&mut core, session);
+        assert!(core.save_window(window));
+        drop(release);
+        assert!(!crate::persist::writer::wait(&file));
+        assert!(receipt_on_disk(dir.path(), "dropped"));
+    });
+}
+
+#[test]
+fn the_quit_leaves_out_a_receipt_whose_window_fails_late() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = unsaved_receipt(dir.path());
+        let temporary = temporary_of(&file);
+        start_writer(dir.path(), move |name| name.starts_with(&temporary));
+        assert!(!core.save_all());
+        assert!(!receipt_on_disk(dir.path(), "ws"));
+    });
+}
+
+/// A full write that the writer took ends the wait of the table for its windows; a late failure of one starts it again.
+#[test]
+fn a_waiting_receipt_waits_again_for_a_window_that_fails_late() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = unsaved_receipt(dir.path());
+        let temporary = temporary_of(&file);
+        let broken = start_writer(dir.path(), move |name| name.starts_with(&temporary));
+        assert!(core.save_windows());
+        assert!(!crate::persist::writer::wait(&file));
+        let _ = core.commit();
+        assert!(!lookup_core(&mut core, "ws").ok);
+        assert!(!receipt_on_disk(dir.path(), "ws"));
+        broken.store(false, Ordering::SeqCst);
+        assert!(lookup_core(&mut core, "ws").ok);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("\"dev\""));
+        assert!(receipt_on_disk(dir.path(), "ws"));
+    });
+}
+
+/// A commit writes the table, and returns, while the disk did not take its windows yet.
+fn a_commit_writes_the_receipt_behind_the_windows(alone: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, file) = unsaved_receipt(dir.path());
+    let temporary = temporary_of(&file);
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let waited = Arc::new(AtomicBool::new(false));
+    let waits = Arc::clone(&waited);
+    start_writer(dir.path(), move |name| {
+        // a commit that waits gets an answer, so the test fails and does not hang
+        let limit = std::time::Duration::from_secs(if waits.load(Ordering::SeqCst) { 0 } else { 20 });
+        let answer = held.lock().unwrap().recv_timeout(limit);
+        waits.fetch_or(answer == Err(RecvTimeoutError::Timeout), Ordering::SeqCst);
+        name.starts_with(&temporary)
+    });
+    if alone {
+        assert!(core.save_windows());
+    }
+    let _ = core.commit();
+    assert!(!waited.load(Ordering::SeqCst), "the commit waited for the disk");
+    drop(release);
+    assert!(!crate::persist::writer::wait(&dir.path().join(OPERATIONS_FILE_NAME)));
+    assert!(!receipt_on_disk(dir.path(), "ws"));
+}
+
+#[test]
+fn a_receipt_written_alone_follows_the_windows_that_wait() {
+    run_alone(|| a_commit_writes_the_receipt_behind_the_windows(true));
+}
+
+#[test]
+fn a_commit_writes_the_windows_and_their_receipt_without_a_wait() {
+    run_alone(|| a_commit_writes_the_receipt_behind_the_windows(false));
+}
+
+/// The disk refuses a save of the quit one time, after everything is written and while the quit waits.
+fn the_quit_writes_again_after_one_failure(of_the_window: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut core, file) = unsaved_receipt(dir.path());
+    let table = dir.path().join(OPERATIONS_FILE_NAME);
+    let temporary = temporary_of(if of_the_window { &file } else { &table });
+    let (first, refuses) = (AtomicBool::new(true), AtomicBool::new(true));
+    start_writer(dir.path(), move |name| {
+        if first.swap(false, Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            return false;
+        }
+        name.starts_with(&temporary) && refuses.swap(false, Ordering::SeqCst)
+    });
+    assert!(core.save_all());
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\"dev\""));
+    assert!(receipt_on_disk(dir.path(), "ws"));
+}
+
+#[test]
+fn the_quit_writes_a_window_again_that_fails_while_it_waits() {
+    run_alone(|| the_quit_writes_again_after_one_failure(true));
+}
+
+#[test]
+fn the_quit_writes_a_table_again_that_fails_while_it_waits() {
+    run_alone(|| the_quit_writes_again_after_one_failure(false));
+}
+
+#[test]
+fn the_quit_writes_a_table_that_failed_late_again() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, _, session) = persistent_split(dir.path());
+        let broken = start_writer(dir.path(), |name| {
+            name.starts_with(&format!(".{OPERATIONS_FILE_NAME}."))
+        });
+        drop_operation(&mut core, session);
+        core.settle_dropped_operations();
+        assert!(!crate::persist::writer::wait(&dir.path().join(OPERATIONS_FILE_NAME)));
+        assert!(!receipt_on_disk(dir.path(), "dropped"));
+        broken.store(false, Ordering::SeqCst);
+        assert!(core.save_all());
+        assert!(receipt_on_disk(dir.path(), "dropped"));
+    });
 }

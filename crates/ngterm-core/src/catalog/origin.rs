@@ -502,7 +502,7 @@ impl Core {
     pub(crate) fn forget_origin_window(&mut self, window: Uuid, name: String) {
         if let Some(path) = self.origin_table_path(window) {
             // best effort: a table never written has no file
-            let _ = std::fs::remove_file(path);
+            let _ = crate::persist::writer::remove(&path);
         }
         let Some(mut served) = self.catalog.windows.remove(&window) else {
             return;
