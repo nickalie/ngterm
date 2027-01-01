@@ -30,7 +30,7 @@ fn column_after(terminal: &mut Terminal, text: &str) -> usize {
 
 /// Every character of Unicode that is neither a control nor in a plane with no wide or zero-width one.
 fn characters() -> impl Iterator<Item = char> {
-    ('\u{a0}'..='\u{323af}').chain('\u{e0000}'..='\u{e01ff}')
+    ('\u{a0}'..='\u{3fffd}').chain('\u{e0000}'..='\u{e01ff}')
 }
 
 /// Compares the two counts of `text(c)` for each of `characters`, and reports the ranges that differ.
@@ -132,13 +132,12 @@ fn each_character_joined_to_an_emoji() -> TestResult {
     })
 }
 
-/// Parts of characters in any order, most of them no text at all. The terminal drops a selector that has no emoji
-/// before it, then joins what is on the two sides, and Unicode 18 joins a consonant to any virama. The core does not
-/// follow that and counts more there, never less, so no row is wider than its panel.
+/// Parts of characters in any order, most of them no text at all. Unicode 18 joins a consonant to any virama. The core
+/// does not follow that and counts more there, never less, so no row is wider than its panel.
 #[test]
 fn a_random_sequence_takes_no_more_cells_than_the_core_counts() -> TestResult {
     const SEQUENCES: usize = 60_000;
-    const POOL: [&str; 40] = [
+    const POOL: [&str; 42] = [
         "a",
         " ",
         "\u{e9}",
@@ -149,6 +148,8 @@ fn a_random_sequence_takes_no_more_cells_than_the_core_counts() -> TestResult {
         "\u{20e3}",
         "\u{200d}",
         "\u{200c}",
+        "\u{200b}",
+        "\u{2060}",
         "\u{301}",
         "\u{2764}",
         "\u{1f468}",
@@ -201,7 +202,7 @@ fn a_random_sequence_takes_no_more_cells_than_the_core_counts() -> TestResult {
         );
         exact += usize::from(drawn == counted);
     }
-    assert!(exact * 10 > SEQUENCES * 9, "only {exact} are exact");
+    assert!(exact * 100 > SEQUENCES * 99, "only {exact} are exact");
     Ok(())
 }
 
@@ -231,6 +232,7 @@ fn the_terminal_of_a_panel_shows_the_whole_text_and_breaks_no_row() -> TestResul
         "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{1f44d}\u{1f3fd} ok \u{2764}\u{fe0f}\u{1f1ef}\u{1f1f5}1\u{fe0f}\u{20e3}\u{2764}",
         "\u{d55c}\u{ad6d}\u{c5b4} \u{1112}\u{119e}\u{11ab} \u{ff76}\u{ff9e}\u{ff76}\u{ff9e}\u{ff76}\u{ff9e}",
         "\u{915}\u{94d}\u{937}\u{93f}\u{928}\u{92e} \u{e19}\u{e49}\u{e33}\u{e44}\u{e17}\u{e22} \u{645}\u{64e}",
+        "abcdefgh \u{93f}abcdefgh \u{2764}\u{200b}\u{fe0f}\u{2764}\u{200b}\u{fe0f}\u{2764}\u{200b}\u{fe0f}",
     ] {
         for (markdown, spinner) in [
             (false, None),
@@ -245,7 +247,7 @@ fn the_terminal_of_a_panel_shows_the_whole_text_and_breaks_no_row() -> TestResul
             };
             for columns in 2..=60 {
                 let shown = panel_rows(&hud, columns)?.concat().replace(['\u{25cf}', '\u{a0}'], "");
-                assert_eq!(shown, text.replace(' ', ""), "{columns} {hud:?}");
+                assert_eq!(shown, text.replace([' ', '\u{200b}'], ""), "{columns} {hud:?}");
             }
         }
     }
