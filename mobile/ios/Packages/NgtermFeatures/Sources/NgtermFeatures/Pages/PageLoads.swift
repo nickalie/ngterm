@@ -15,6 +15,8 @@ internal final class PageLoads {
     }
 
     private static let pdf = "application/pdf"
+    // where the web view loads HTML that it gets with no address
+    private static let blank = "about:blank"
     // the custom property that the core's theme gives each document
     private static let groundScript = """
         return getComputedStyle(document.documentElement).getPropertyValue('--ngterm-background').trim();
@@ -29,6 +31,8 @@ internal final class PageLoads {
     private var opened: URL?
     // whether that is a PDF file: the core gives each load of one an address that answers once
     private var isPdf = false
+    // the load of HTML from the core, until it starts
+    private var given: WKNavigation?
     // where the last navigation that may go ahead leads; `nil` for a reload
     private var allowed: Address?
     // the load on its way, and where it leads
@@ -53,12 +57,23 @@ internal final class PageLoads {
         opened = url
     }
 
+    /// The core has the page show HTML that came with the command, and `navigation` loads it.
+    internal func shows(_ navigation: WKNavigation?) {
+        given = navigation
+    }
+
     /// The main frame's navigation `action` may go ahead.
-    internal func allows(_ action: WKNavigationAction) {
+    internal func allows(_ action: WKNavigationAction, in web: WKWebView) {
         let isStep = action.navigationType == .backForward
         // what a form sent is not here to send again
         let canRepeat = isStep || (action.navigationType != .reload && action.request.httpMethod == "GET")
         allowed = canRepeat ? action.request.url.map { Address(url: $0, isStep: isStep) } : nil
+        if given != nil, action.request.url?.absoluteString == Self.blank {
+            // WebKit asks nothing about the answer of this load, so its scripts can run before the app hears of it
+            current = nil
+            ground.comes()
+            paint(web)
+        }
     }
 
     /// The load `navigation` began.
@@ -67,8 +82,12 @@ internal final class PageLoads {
         asked = allowed
         allowed = nil
         refused = nil
-        ground.stays()
-        paint(web)
+        if let given, navigation === given {
+            self.given = nil
+        } else {
+            ground.stays()
+            paint(web)
+        }
     }
 
     /// The document `response` came for the load on its way, and `web` shows it next.

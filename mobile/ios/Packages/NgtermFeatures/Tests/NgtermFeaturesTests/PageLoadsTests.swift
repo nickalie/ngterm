@@ -106,6 +106,15 @@ internal struct PageLoadsTests {
         browser.perform(.reload)
     }
 
+    // a window of the test's own (UIView's initializer runs UIWindow's, which has no scene here)
+    private func window(over view: UIView) throws -> UIWindow {
+        let made = (UIWindow.self as UIView.Type).init(frame: CGRect(origin: .zero, size: ScreenVariant.size))
+        let window = try #require(made as? UIWindow)
+        window.addSubview(view)
+        window.isHidden = false
+        return window
+    }
+
     private func has(_ ground: RGB, _ web: WKWebView) -> Bool {
         web.backgroundColor == ground.uiColor
             && web.overrideUserInterfaceStyle == (ground == Self.dark ? .dark : .light)
@@ -174,11 +183,7 @@ internal struct PageLoadsTests {
         serve(Self.first, asks)
         let browser = themed(javascript: true)
         defer { browser.close() }
-        // a window of the test's own (UIView's initializer runs UIWindow's, which has no scene here)
-        let made = (UIWindow.self as UIView.Type).init(frame: CGRect(origin: .zero, size: ScreenVariant.size))
-        let window = try #require(made as? UIWindow)
-        window.addSubview(browser.view)
-        window.isHidden = false
+        let window = try window(over: browser.view)
         defer { window.isHidden = true }
         browser.perform(.load(address: Self.address(Self.first)))
         await Wait.until { title() == "dark" }
@@ -190,6 +195,31 @@ internal struct PageLoadsTests {
             browser.perform(.show(html: "<!doctype html><title>shown</title>\(asks)"))
         }
         await Wait.until { title() == "light" }
+    }
+
+    @Test("HTML that takes the place of a load under way gets the new ground, and the old one does not come back")
+    internal func shownOverLoad() async throws {
+        serve(Self.first)
+        let browser = themed()
+        defer { browser.close() }
+        let window = try window(over: browser.view)
+        defer { window.isHidden = true }
+        let web = try web(browser)
+        await load(Self.first, in: browser)
+        let read = core.hold("pageResource")
+        defer { read.open(with: ()) }
+        browser.perform(.load(address: Self.address(Self.second)))
+        await Wait.until { reads(of: Self.second) == 1 }
+        var styles: [UIUserInterfaceStyle] = []
+        web.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (web: WKWebView, _: UITraitCollection) in
+            styles.append(web.traitCollection.userInterfaceStyle)
+        }
+        browser.perform(.install(scripts: [Self.theme(Self.light)]))
+        browser.wear(Self.light)
+        #expect(has(Self.dark, web))
+        await run(until: .finished) { browser.perform(.show(html: "<!doctype html><title>shown</title>")) }
+        #expect(has(Self.light, web))
+        #expect(styles == [.light])
     }
 
     @Test("Retry asks for the refused file of a link again, until it comes")
