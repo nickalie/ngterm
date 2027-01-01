@@ -35,7 +35,14 @@ const LEFTOVER_AGE: Duration = Duration::from_mins(1);
 /// Brings a written file to the disk; a slow or broken one in tests.
 type SyncFile = Box<dyn Fn(&File) -> io::Result<()> + Send + Sync>;
 
-pub(crate) type Failures = BTreeMap<PathBuf, io::Error>;
+pub(crate) type Failures = BTreeMap<PathBuf, Failure>;
+
+/// A save that did not land after it was accepted.
+pub(crate) struct Failure {
+    error: io::Error,
+    /// What the file did not get.
+    pub(crate) bytes: Arc<[u8]>,
+}
 
 static WRITER: OnceLock<StateWriter> = OnceLock::new();
 
@@ -158,7 +165,8 @@ pub(crate) fn wait(path: &Path) -> bool {
 
 /// Why the last save of `path` did not land after it was accepted; given once, here or by [`take_failures`].
 pub(crate) fn take_failure(path: &Path) -> Option<io::Error> {
-    WRITER.get()?.lock().failures.remove(path)
+    let failure = WRITER.get()?.lock().failures.remove(path)?;
+    Some(failure.error)
 }
 
 /// Every file whose last save did not land after it was accepted, all at once: a failed file and the last ones that it
@@ -170,11 +178,10 @@ pub(crate) fn take_failures() -> Failures {
         .unwrap_or_default()
 }
 
-/// Whether the last save of `path` did not land after it was accepted, and nothing took that failure yet.
-pub(crate) fn failed(path: &Path) -> bool {
-    WRITER
-        .get()
-        .is_some_and(|writer| writer.lock().failures.contains_key(path))
+/// What `path` did not get, when its last save did not land after it was accepted and nothing took that failure yet.
+pub(crate) fn failed(path: &Path) -> Option<Arc<[u8]>> {
+    let queue = WRITER.get()?.lock();
+    queue.failures.get(path).map(|failure| Arc::clone(&failure.bytes))
 }
 
 /// Waits up to `limit` until nothing waits for the disk.
@@ -233,10 +240,15 @@ impl Step {
         }
     }
 
-    fn discard(self) {
-        if let Self::Save(save, file) = self {
-            drop(file);
-            let _ = fs::remove_file(save.temporary);
+    /// Deletes the temporary file, and returns the save that had it.
+    fn discard(self) -> Option<Save> {
+        match self {
+            Self::Save(save, file) => {
+                drop(file);
+                let _ = fs::remove_file(&save.temporary);
+                Some(save)
+            }
+            Self::Remove(_) => None,
         }
     }
 }
@@ -322,22 +334,28 @@ impl Queue {
             Ok(()) => save.obsolete.iter().for_each(|path| delete(path)),
             Err(error) => {
                 let _ = fs::remove_file(&save.temporary);
-                self.fail(save.path, error);
+                self.fail(save, error);
             }
         }
     }
 
-    /// Records the failed save of `path` and drops the last saves, unless a newer step of `path` waits.
-    fn fail(&mut self, path: PathBuf, error: io::Error) {
-        tracing::warn!(%error, path = %path.display(), "a state file was not saved");
-        if self.step(&path).is_some() {
+    /// Records the failed `save` and drops the last saves, unless a newer step of its file waits.
+    fn fail(&mut self, save: Save, error: io::Error) {
+        tracing::warn!(%error, path = %save.path.display(), "a state file was not saved");
+        if self.step(&save.path).is_some() {
             return;
         }
-        for step in self.last.drain(..) {
-            self.failures.insert(step.path().to_owned(), not_first());
-            step.discard();
+        for step in std::mem::take(&mut self.last) {
+            if let Some(dropped) = step.discard() {
+                self.record(dropped, not_first());
+            }
         }
-        self.failures.insert(path, error);
+        self.record(save, error);
+    }
+
+    fn record(&mut self, save: Save, error: io::Error) {
+        let bytes = save.bytes;
+        self.failures.insert(save.path, Failure { error, bytes });
     }
 }
 

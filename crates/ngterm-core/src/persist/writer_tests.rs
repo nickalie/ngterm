@@ -487,36 +487,108 @@ fn a_late_failure_marks_the_window_and_the_index_until_a_save_lands() {
 }
 
 /// A reopen or a rewrite of the file can come before the next commit marks the loss.
+fn a_closed_window_whose_save_failed_late_reads_as(lost: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut persistence = LibraryPersistence::new(dir.path());
+    let mut library = persistence.bootstrap("/home/user");
+    let window = library.active_window_id().unwrap();
+    library.new_window(Some("other"));
+    let session = library.store_mut(window).unwrap().sessions_mut().next().unwrap();
+    session.font_size = Some(20.0);
+    assert!(persistence.save_window(&mut library, window));
+    let (disk, sync) = Disk::new();
+    start_with(dir.path(), sync);
+    if lost {
+        set_pane(&mut library, window, uuid::Uuid::new_v4());
+    }
+
+    persistence.close_window(&mut library, window);
+    let reads_lost = |persistence: &LibraryPersistence| {
+        let saved = persistence.read_window_checked(window).unwrap();
+        saved.lost_tree.is_some()
+    };
+    assert!(!reads_lost(&persistence));
+    disk.take(broken());
+    assert!(!wait(&persistence.window_path(window)));
+    assert_eq!(reads_lost(&persistence), lost);
+
+    persistence.reset_session_font_sizes_all_windows(&mut library);
+    disk.take(Ok(()));
+    assert!(wait(&persistence.window_path(window)));
+    assert_eq!(
+        reads_lost(&persistence),
+        lost,
+        "a rewrite of the old file keeps the loss"
+    );
+    assert!(persistence.load_window(&mut library, window));
+    assert_eq!(library.store(window).unwrap().lost_tree.is_some(), lost);
+}
+
 #[test]
-fn a_closed_window_whose_save_failed_late_reads_as_a_loss_at_once() {
+fn a_closed_window_whose_new_pane_failed_late_reads_as_a_loss_at_once() {
+    run_alone(|| a_closed_window_whose_save_failed_late_reads_as(true));
+}
+
+#[test]
+fn a_closed_window_that_lost_no_pane_late_never_reads_as_a_loss() {
+    run_alone(|| a_closed_window_whose_save_failed_late_reads_as(false));
+}
+
+/// The launch after the failure ends orphans again only when no mark stays.
+#[test]
+fn a_closed_window_gets_a_mark_after_a_late_failure_only_when_its_file_lacks_a_pane() {
     run_alone(|| {
         let dir = tempfile::tempdir().unwrap();
         let mut persistence = LibraryPersistence::new(dir.path());
         let mut library = persistence.bootstrap("/home/user");
         let window = library.active_window_id().unwrap();
         library.new_window(Some("other"));
-        let sessions = library.store_mut(window).unwrap().sessions_mut();
-        sessions.for_each(|session| session.font_size = Some(20.0));
-        assert!(persistence.save_window(&mut library, window));
+        let file = persistence.window_path(window);
         let (disk, sync) = Disk::new();
         start_with(dir.path(), sync);
 
         persistence.close_window(&mut library, window);
-        let lost = |persistence: &LibraryPersistence| {
-            let saved = persistence.read_window_checked(window).unwrap();
-            saved.lost_tree.is_some()
-        };
-        assert!(!lost(&persistence));
         disk.take(broken());
-        assert!(!wait(&persistence.window_path(window)));
-        assert!(lost(&persistence));
+        assert!(!wait(&file));
+        persistence.mark_late_failures(&library, &take_failures());
+        assert!(!lost_after_a_crash(dir.path(), window), "the file lists each pane");
 
-        persistence.reset_session_font_sizes_all_windows(&mut library);
-        disk.take(Ok(()));
-        assert!(wait(&persistence.window_path(window)));
-        assert!(lost(&persistence), "a rewrite of the old file keeps the loss");
         assert!(persistence.load_window(&mut library, window));
-        assert!(library.store(window).unwrap().lost_tree.is_some());
+        set_pane(&mut library, window, uuid::Uuid::new_v4());
+        persistence.close_window(&mut library, window);
+        disk.take(broken());
+        assert!(!wait(&file));
+        persistence.mark_late_failures(&library, &take_failures());
+        assert!(lost_after_a_crash(dir.path(), window));
+    });
+}
+
+/// The disk refuses at once a save with a new pane, then loses the older one, whose panes the file lists.
+#[test]
+fn a_late_failure_keeps_the_mark_of_a_newer_save_that_failed_at_once() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut persistence = LibraryPersistence::new(dir.path());
+        let mut library = persistence.bootstrap("/home/user");
+        let window = library.active_window_id().unwrap();
+        library.new_window(Some("other"));
+        let file = persistence.window_path(window);
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+        assert!(persistence.save_window(&mut library, window));
+        disk.stuck();
+
+        let kept = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        set_pane(&mut library, window, uuid::Uuid::new_v4());
+        persistence.close_window(&mut library, window);
+        fs::remove_dir(&file).unwrap();
+        fs::write(&file, kept).unwrap();
+        disk.done.send(broken()).unwrap();
+        assert!(!wait(&file));
+        persistence.mark_late_failures(&library, &take_failures());
+        assert!(lost_after_a_crash(dir.path(), window));
     });
 }
 
