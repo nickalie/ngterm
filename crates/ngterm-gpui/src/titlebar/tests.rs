@@ -966,3 +966,13 @@ fn a_kept_menu_whose_button_is_no_longer_drawn_is_closed(cx: &mut TestAppContext
         "the dropped menu holds the keyboard no longer"
     );
 }
+
+#[test]
+fn a_long_host_is_cut_between_clusters() {
+    let flag = "\u{1f1fa}\u{1f1f8}";
+    assert_eq!(middle_ellipsis(&flag.repeat(30), 30), flag.repeat(30));
+    assert_eq!(
+        middle_ellipsis(&flag.repeat(31), 30),
+        format!("{}…{}", flag.repeat(15), flag.repeat(14))
+    );
+}

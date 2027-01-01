@@ -24,6 +24,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Task, Window, div, img, px,
 };
 use ngterm_core::clipboard_policy::ClipboardAccess;
+use ngterm_core::clusters;
 use ngterm_term::ClipboardContent;
 
 use super::kitty::textures::{MAX_TEXTURE_SIDE, resample};
@@ -199,15 +200,15 @@ fn plain_body(data: &[u8]) -> Body {
     }
 }
 
-/// `text` as a preview shows it: at most [`MAX_PREVIEW_TEXT`] bytes, cut at a character boundary, and a line saying
-/// how much is left out. Only the preview is cut: what the program reads or writes is the whole text.
+/// `text` as a preview shows it: at most [`MAX_PREVIEW_TEXT`] bytes, cut between two grapheme clusters, and a line
+/// saying how much is left out. Only the preview is cut: what the program reads or writes is the whole text.
 #[must_use]
 pub fn bounded_text(text: &str) -> String {
     if text.len() <= MAX_PREVIEW_TEXT {
         return text.to_owned();
     }
-    let end = text.floor_char_boundary(MAX_PREVIEW_TEXT);
-    format!("{}\n… {} more", &text[..end], format_size(text.len() - end))
+    let start = clusters::within_bytes(text, MAX_PREVIEW_TEXT);
+    format!("{start}\n… {} more", format_size(text.len() - start.len()))
 }
 
 /// What a part shows (GTK's `previewPart`): an image MIME type that decodes as the image, else UTF-8 text, else a
