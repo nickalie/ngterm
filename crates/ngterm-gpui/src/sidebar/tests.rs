@@ -1113,6 +1113,129 @@ fn a_row_menu_dropped_without_a_dismiss_stops_holding_the_keyboard(cx: &mut Test
     assert!(!menu_open(&h, cx), "closed");
 }
 
+fn open_add_session_menu(h: &mut Harness, cx: &mut VisualTestContext) {
+    let at = bounds(cx, "add-session").center();
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert!(menu_open(h, cx), "open");
+    assert!(
+        !h.posted.0.lock().unwrap().is_empty(),
+        "the opening asks for a sync, which covers the pages"
+    );
+    h.settle(cx);
+    assert!(menu_open(h, cx), "a sync keeps it");
+}
+
+/// The add-session menu is closed, and its close asks for the sync that lands the focus the deck held.
+fn add_session_menu_closed(h: &mut Harness, cx: &mut VisualTestContext, how: &str) {
+    cx.run_until_parked();
+    assert!(!menu_open(h, cx), "{how}");
+    assert!(!h.posted.0.lock().unwrap().is_empty(), "{how}: no sync");
+    h.settle(cx);
+    assert!(!menu_open(h, cx), "{how}: a sync leaves it closed");
+}
+
+#[gpui_kit::test]
+fn the_add_session_menu_holds_the_keyboard_until_it_closes(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    assert!(!menu_open(&h, cx));
+
+    open_add_session_menu(&mut h, cx);
+    cx.simulate_keystrokes("escape");
+    add_session_menu_closed(&mut h, cx, "Escape");
+
+    open_add_session_menu(&mut h, cx);
+    cx.simulate_click(point(px(600.), px(20.)), Modifiers::default());
+    add_session_menu_closed(&mut h, cx, "a click outside");
+
+    open_add_session_menu(&mut h, cx);
+    cx.simulate_keystrokes("down enter");
+    add_session_menu_closed(&mut h, cx, "an item");
+
+    open_add_session_menu(&mut h, cx);
+    let button = bounds(cx, "add-session").center();
+    cx.simulate_click(button, Modifiers::default());
+    add_session_menu_closed(&mut h, cx, "a click on its button");
+}
+
+/// Assistive technology's press on the open button closes the menu and keeps its popup, which the next press shows
+/// again.
+#[gpui_kit::test]
+fn an_add_session_menu_that_its_button_closes_stops_holding_the_keyboard(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    open_add_session_menu(&mut h, cx);
+    cx.simulate_keystrokes("escape");
+    add_session_menu_closed(&mut h, cx, "Escape");
+    let button = cx
+        .update(|window, cx| window.focused(cx))
+        .expect("the button has the keyboard back");
+    let press = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.focus(&button, cx);
+            window.dispatch_action(Box::new(gpui_kit::base::actions::Confirm { secondary: false }), cx);
+        });
+        cx.run_until_parked();
+    };
+    for _ in 0..2 {
+        press(cx);
+        h.settle(cx);
+        assert!(menu_open(&h, cx), "open");
+        press(cx);
+        add_session_menu_closed(&mut h, cx, "its button");
+    }
+}
+
+fn hide_from_footer(h: &mut Harness, elements: &[&str]) {
+    let hidden = elements.iter().map(|element| (*element).to_owned()).collect();
+    h.state
+        .core
+        .update_settings(|settings| settings.hidden_interface_elements = Some(hidden));
+}
+
+#[gpui_kit::test]
+fn an_add_session_menu_whose_button_goes_stops_holding_the_keyboard(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    // the footer draws other buttons while the menu is open
+    open_add_session_menu(&mut h, cx);
+    hide_from_footer(&mut h, &["newWorkspace"]);
+    h.settle(cx);
+    assert!(menu_open(&h, cx), "the button is still there");
+
+    hide_from_footer(&mut h, &["newWorkspace", "newSession"]);
+    h.settle(cx);
+    assert!(cx.debug_bounds("add-session").is_none());
+    assert!(!menu_open(&h, cx), "the button went");
+
+    hide_from_footer(&mut h, &[]);
+    h.settle(cx);
+    open_add_session_menu(&mut h, cx);
+    h.store_mut().set_sidebar_visible(false);
+    h.settle(cx);
+    assert!(!menu_open(&h, cx), "a hidden sidebar's menu holds nothing");
+}
+
+#[gpui_kit::test]
+fn a_row_menu_opened_over_the_add_session_menu_holds_the_keyboard(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    open_add_session_menu(&mut h, cx);
+    right_click(cx, "row:u");
+    h.settle(cx);
+    assert!(menu_open(&h, cx), "the row menu holds it");
+    cx.simulate_keystrokes("escape");
+    h.settle(cx);
+    assert!(!menu_open(&h, cx), "closed");
+
+    right_click(cx, "row:u");
+    h.settle(cx);
+    open_add_session_menu(&mut h, cx);
+    cx.simulate_keystrokes("escape");
+    add_session_menu_closed(&mut h, cx, "Escape after a row menu");
+}
+
 #[gpui_kit::test]
 fn sessions_and_workspaces_reorder_by_drag(cx: &mut TestAppContext) {
     let (library, _) = library();

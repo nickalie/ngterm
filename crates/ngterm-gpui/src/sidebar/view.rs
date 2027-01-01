@@ -41,8 +41,8 @@ use super::look::{
 };
 use super::rows::{CompanionStatus, badge_text};
 use super::{
-    DividerDrag, EMPTY_FLAGGED, EMPTY_FLAGGED_ADD, EMPTY_SEARCH_CLEAR, FooterAction, RowDrag, RowGroup, RowKind,
-    Sidebar, SidebarRow, context, empty_search_hint,
+    DividerDrag, EMPTY_FLAGGED, EMPTY_FLAGGED_ADD, EMPTY_SEARCH_CLEAR, FooterAction, MenuOwner, RowDrag, RowGroup,
+    RowKind, Sidebar, SidebarRow, context, empty_search_hint,
 };
 use super::{info, menu, progress};
 use crate::fitted_text::{fitted, text_width, visible_range};
@@ -657,9 +657,11 @@ impl Sidebar {
             })
     }
 
-    /// The footer's add-session menu: New Session and Open Directory…, opening upward.
+    /// The footer's add-session menu: New Session and Open Directory…, opening upward. The sidebar holds the keyboard
+    /// for it until it closes.
     fn add_session_menu(look: &Look, blocked: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = cx.entity().downgrade();
+        let closing = sidebar.clone();
         footer_button("add-session", interface_glyph::NEW_SESSION, "New Session", look)
             .aria_label("Add session")
             .disabled(blocked)
@@ -667,6 +669,8 @@ impl Sidebar {
                 let mut popup = popup.item(footer_item(&sidebar, "New Session", FooterAction::NewSession));
                 let mut remote = false;
                 if let Some(entity) = sidebar.upgrade() {
+                    let menu = cx.entity();
+                    entity.update(cx, |this, cx| this.add_session_menu_opened(&menu, cx));
                     let context = &entity.read(cx).context;
                     remote = context.menu.remote.is_some();
                     // a profile's shell would run on this machine, which a remote window shows only from its server
@@ -675,6 +679,11 @@ impl Sidebar {
                     }
                 }
                 popup.item(footer_item(&sidebar, "Open Directory…", FooterAction::OpenDirectory).disabled(remote))
+            })
+            .on_menu_open_change(move |open, _, cx| {
+                if let Some(entity) = closing.upgrade().filter(|_| !open) {
+                    entity.update(cx, |this, _| this.add_session_menu_closed());
+                }
             })
     }
 
@@ -721,11 +730,8 @@ fn row_menu(
         // never drawn, so never dismissed: it holds nothing
         return popup;
     }
-    let (menu, weak) = (cx.entity_id(), cx.weak_entity());
-    entity.update(cx, |this, _| this.menu_opened(weak));
-    // a menu dropped undismissed (its row gone, the sidebar hidden) closes too
-    let released = sidebar.clone();
-    cx.on_release(move |_, cx| menu_closed(&released, menu, cx)).detach();
+    let (menu, opened) = (cx.entity_id(), cx.entity());
+    entity.update(cx, |this, cx| this.menu_opened(MenuOwner::Row, &opened, cx));
     // the subscription needs the menu built; it lives as long as the menu
     let closing = sidebar.clone();
     cx.defer_in(window, move |_, _, cx| {

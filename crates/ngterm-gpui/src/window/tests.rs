@@ -1416,6 +1416,56 @@ fn an_open_menu_covers_the_pages_until_it_closes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_add_session_menu_keeps_the_keyboard_while_the_shown_session_changes(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    let (window, var) = (s.window, s.session("var").unwrap());
+    let other = s
+        .state
+        .core
+        .library()
+        .store(window)
+        .unwrap()
+        .sessions()
+        .map(Session::id)
+        .find(|id| *id != var)
+        .expect("a second session");
+    s.settle();
+    s.cx.activate_a11y();
+    assert!(s.terminal_focused());
+    s.click("add-session");
+    s.settle();
+    assert!(pages_covered(&mut s), "a page's native window would hide the menu");
+
+    s.state
+        .core
+        .library_mut()
+        .store_mut(window)
+        .unwrap()
+        .select_session(Some(other));
+    s.settle();
+    assert_eq!(s.menus_drawn(), 1, "the menu stays");
+    assert!(!s.terminal_focused(), "and keeps the keyboard");
+
+    s.cx.simulate_keystrokes("escape");
+    s.settle();
+    assert_eq!(s.menus_drawn(), 0, "Escape closes the menu");
+    assert!(s.terminal_focused(), "the shown terminal has the keyboard");
+    assert!(!pages_covered(&mut s), "the pages come back");
+
+    s.click("add-session");
+    s.settle();
+    assert!(!s.terminal_focused());
+    s.state
+        .core
+        .library_mut()
+        .store_mut(window)
+        .unwrap()
+        .set_sidebar_visible(false);
+    s.settle();
+    assert!(s.terminal_focused(), "the menu went with the sidebar");
+}
+
+#[gpui_kit::test]
 fn the_menus_settings_and_quit_reach_the_frontend(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.click("app-menu-button");
