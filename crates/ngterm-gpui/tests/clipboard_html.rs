@@ -1,8 +1,7 @@
 //! The `text/html` clipboard offers of our `gpui-pre-linux` patch, on a real X11 server: a GPUI app on a private Xvfb
-//! copies with HTML, and another X11 client reads the selections' targets and data the way a paste does. The clipboard
-//! gets the HTML beside its text (`with_clipboard_html`, as a page's copy in an HTML overlay), the primary selection
-//! gets it alone (`write_clipboard_representations`, as `copy_to_clipboard:html`). The writer is this test binary again,
-//! run in the sandbox ([`WRITER_ENV`]).
+//! copies with HTML (`write_clipboard_representations`, as ngterm does), and another X11 client reads the selections'
+//! targets and data the way a paste does. The clipboard gets the HTML beside its text, the primary selection gets it
+//! alone. The writer is this test binary again, run in the sandbox ([`WRITER_ENV`]).
 //!
 //! Wayland is not covered here: a Wayland client may own a selection only with the serial of an input event, which a
 //! headless compositor never delivers.
@@ -35,19 +34,15 @@ fn clipboard_writer() {
     if std::env::var_os(WRITER_ENV).is_none() {
         return;
     }
-    gpui_kit::application().run(|cx| {
-        let mixed = gpui_linux::ClipboardHtml {
-            html: HTML.to_owned(),
-            with_text: true,
+    gpui_kit::application().run(|_| {
+        let part = |mime: &str, data: &str| gpui_linux::ClipboardRepresentation {
+            mime: mime.to_owned(),
+            data: data.into(),
         };
-        gpui_linux::with_clipboard_html(mixed, || {
-            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(PLAIN.to_owned()));
-        });
-        let alone = gpui_linux::ClipboardRepresentation {
-            mime: "text/html".to_owned(),
-            data: HTML_ONLY.into(),
-        };
-        gpui_linux::write_clipboard_representations(gpui_linux::ClipboardTarget::Primary, vec![alone]).unwrap();
+        let mixed = vec![part("text/plain", PLAIN), part("text/html", HTML)];
+        gpui_linux::write_clipboard_representations(gpui_linux::ClipboardTarget::Clipboard, mixed).unwrap();
+        let alone = vec![part("text/html", HTML_ONLY)];
+        gpui_linux::write_clipboard_representations(gpui_linux::ClipboardTarget::Primary, alone).unwrap();
         println!("written");
     });
 }
