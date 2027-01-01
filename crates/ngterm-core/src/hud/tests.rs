@@ -371,22 +371,35 @@ fn a_panel_with_no_whole_cell_has_the_one_cell_of_its_terminal() {
 }
 
 #[test]
-fn a_spinner_shows_only_beside_a_column_of_text() {
-    let spinning = HudSpec {
-        spinner: Some(HudSpinner::Dot),
-        ..spec("busy")
-    };
-    for columns in 1..=10 {
-        let frame = Painter::new()
-            .tick(&rendered_body(&spinning, grid(columns, 9), 1))
-            .output
-            .unwrap();
+fn a_panel_of_few_columns_shows_its_text_and_a_spinner_only_beside_it() {
+    let glyph = HudSpinner::Dot.frames()[0];
+    for message in [spec("busy"), markdown("busy")] {
+        for spinner in [None, Some(HudSpinner::Dot)] {
+            let hud = HudSpec {
+                spinner,
+                ..message.clone()
+            };
+            for columns in 1..=10 {
+                let frame = Painter::new()
+                    .tick(&rendered_body(&hud, grid(columns, 9), 1))
+                    .output
+                    .unwrap();
 
-        let glyph = HudSpinner::Dot.frames()[0];
-        assert_eq!(frame.contains(glyph), columns > SPINNER_WIDTH, "{columns}");
-        for row in frame.split("\u{1B}[E") {
-            let shown = crate::terminal_text::stripping_escapes(row);
-            assert!(cell_count(&shown) <= columns, "{shown:?} in {columns}");
+                let spins = spinner.is_some() && columns > SPINNER_WIDTH;
+                assert_eq!(frame.contains(glyph), spins, "{hud:?} in {columns}");
+                let rows: Vec<String> = frame
+                    .split("\u{1B}[E")
+                    .map(|row| crate::terminal_text::stripping_escapes(row).into_owned())
+                    .collect();
+                for row in &rows {
+                    assert!(cell_count(row) <= columns, "{row:?} in {columns}");
+                }
+                assert_eq!(
+                    rows.concat().replace([' ', '\u{A0}'], "").replace(glyph, ""),
+                    "busy",
+                    "{columns}"
+                );
+            }
         }
     }
 }
@@ -480,6 +493,14 @@ fn a_markdown_table_wider_than_the_panel_is_still_clipped() {
 }
 
 #[test]
+fn a_markdown_table_wider_than_a_row_of_text_is_whole_in_a_panel_that_has_room() {
+    let cell = "x".repeat(MAX_COLUMNS + 10);
+    let body = markdown_body(&markdown(&format!("| {cell} |\n|---|\n| y |")), grid(100, 9));
+
+    assert!(body.lines.iter().any(|line| line.contains(&cell)), "{:?}", body.lines);
+}
+
+#[test]
 fn a_markdown_message_is_measured_and_wrapped_at_the_width_the_pane_allows() {
     let pane = PaneMetrics::new(8.0, 18.0, 400.0, 800.0);
     let linked = markdown("aaaa bbbb cccc dddd eeee ffff gggg [the link](http://x) hhhh iiii jjjj");
@@ -513,10 +534,10 @@ fn a_one_row_spinning_markdown_body_shows_only_the_marker() {
 }
 
 #[test]
-fn an_empty_markdown_budget_still_writes_a_markdown_block_width() {
-    let body = markdown_body(&markdown("a"), grid(4, 2));
+fn an_empty_markdown_message_still_writes_a_markdown_block_width() {
+    let body = markdown_body(&markdown(""), grid(4, 2));
 
-    assert!(body.lines.is_empty());
+    assert!(body.lines.concat().is_empty());
     assert_eq!(body.block_width, 1);
 }
 

@@ -330,6 +330,8 @@ Linux build unless it names another OS.
   - A panel is at most 80% of its pane high. A plain HUD with more rows shows the first ones, and the last line
     counts the others ("… 3 more"), as upstream does for a markdown HUD only. Upstream writes the other rows of a
     plain one over each other on the last line.
+  - A markdown HUD shows at least one column and one row of its text. Upstream's is blank in a panel with no room beside
+    its padding.
   - A line break or a tab inside the reason of a failure (`CommandFailure.cleaned`) is one space, so two lines of ssh do
     not join ("peerConnection reset"). Upstream drops both. `ngterm-core`'s `terminal_text::one_line` does this for a
     reason inside a sentence. The strip of a pane that waits for its host shows the last line of ssh as upstream does.
