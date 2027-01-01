@@ -377,3 +377,11 @@ fn a_page_debugs_as_what_it_shows_never_its_bytes() {
         "Page { title: \"image/png\", body: Decoding(73), size: 73, image: None, .. }"
     );
 }
+
+#[test]
+fn a_bounded_text_ends_in_a_whole_cluster() {
+    let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+    let shown = bounded_text(&format!("x{}", family.repeat(MAX_PREVIEW_TEXT / family.len() + 1)));
+    let (kept, _) = shown[1..].split_once('\n').unwrap();
+    assert_eq!(kept, family.repeat((MAX_PREVIEW_TEXT - 1) / family.len()));
+}
