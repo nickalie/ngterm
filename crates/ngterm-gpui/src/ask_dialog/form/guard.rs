@@ -175,7 +175,6 @@ mod tests {
         App, Bounds, ClipboardEntry, ClipboardItem, ElementInputHandler, Image, ImageFormat, InputHandler,
         TestAppContext, VisualTestContext, Window, point, px, size,
     };
-    use ngterm_core::chrome::Rgb;
     use ngterm_core::model::{AskAlignment, AskInputForm, AskInputMode, AskStyle, PendingAsk};
     use uuid::Uuid;
 
@@ -204,12 +203,7 @@ mod tests {
             ask: &pending,
             draft: None,
             owner: AskOwner::Session(Uuid::new_v4()),
-            look: Look {
-                families: Vec::new(),
-                size: 13.0,
-                foreground: Rgb::WHITE,
-                background: Rgb::BLACK,
-            },
+            look: Look::current(&crate::terminal::TerminalConfig::default()),
             poster: crate::state::detached_poster(),
         };
         let (dialog, cx) = cx.add_window_view(|window, cx| AskDialog::new(opening, window, cx));
