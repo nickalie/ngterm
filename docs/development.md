@@ -1959,8 +1959,11 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
     comes back. If the program changed the pixels, the server reads them again.
   - Some images are left out, because their cells or their data are not certain: all of them for a client that has
     another grid than the session, one in the history whose row is the rest of a wrapped line, one placed relative to
-    another image, and one with no placement. The pixels of the shell's screen come when the full-screen program ends.
-    An animation comes as the frame that shows.
+    another image, and one with no placement. Also left out are the last images in the order, when the transparent ones
+    (4 bytes for each pixel) would pass 64 MiB for a screen. The pixels of the shell's screen come when the full-screen
+    program ends. An animation comes as the frame that shows.
+  - When the program is in the middle of an image that it sends in parts, the attach waits for the end of that image, at
+    most half a second. After that, the client does not get that image, nor the one that it replaces.
 - A snapshot under a full-screen program holds the screen of the shell too, with its scrollback, so the end of the
   program shows it on each client. The server writes that screen first, in synchronized output (DECSET 2026). A terminal
   that knows this mode paints only the program. The pane ends such a hold after one second, or when its grid changes.

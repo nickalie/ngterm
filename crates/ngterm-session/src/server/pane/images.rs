@@ -8,11 +8,13 @@
 //! - A part goes only when the client's queue is empty and its terminal has taken the part before it, or the snapshot
 //!   ([`ImagesTaken`](crate::server::clients::ClientEvent::ImagesTaken)). Thus output and a key never wait for more
 //!   than one part, whose size follows the time that the last one took.
-//! - None goes while the program's output stands inside a sequence or between the parts of an image of its own, whose
-//!   data the client's terminal would take it for, nor while the image's screen is hidden, as a command acts on the
-//!   screen that shows.
-//! - An image whose pixels change meanwhile is read again, in larger parts each time. After [`RESTARTS`] the program
-//!   draws it all the time, and what it draws reaches the client anyway.
+//! - None goes while the program's output stands inside a sequence or between the parts of an image of its own
+//!   ([`Uploads`]), whose data the client's terminal would take it for. A client that got none of those parts does not
+//!   wait: a program that stopped in the middle of an image holds up no later client.
+//! - A command acts on the screen that shows, so each screen has its own queue ([`Queue`]), which goes on where it
+//!   stopped when its screen shows again.
+//! - An image whose pixels change meanwhile is read again. After [`RESTARTS`] the program draws it all the time, and what
+//!   it draws reaches the client anyway.
 //! - What a client gets over a link is bounded for the whole attach ([`Images::budget`]). An image that does not fit is
 //!   deleted on the client, unless the program changed it since the snapshot.
 
@@ -24,9 +26,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-use ngterm_ghostty_vt::{KittyFormat, KittyImage};
+use ngterm_ghostty_vt::{KittyFormat, KittyImage, KittyUpload};
 
-use super::{Core, Pane, State};
+use super::{Core, Pane, State, UPLOAD_WAIT};
 use crate::protocol::Images;
 use crate::server::clients::ClientId;
 use crate::server::snapshot::{Listed, Stored};
@@ -45,6 +47,72 @@ const LEVEL: Compression = Compression::new(3);
 /// How often an image whose pixels changed is read again.
 const RESTARTS: u32 = 3;
 
+/// The images that the program sent only the first parts of, on the primary screen and on the alternate one.
+#[derive(Debug, Default)]
+pub struct Uploads([Option<Upload>; 2]);
+
+#[derive(Debug)]
+struct Upload {
+    /// The image that goes when the upload ends; `None` for none, and for one that no part named.
+    replaces: Option<u32>,
+    /// The offset of the output after the last part so far.
+    end: u64,
+    at: Instant,
+}
+
+impl Uploads {
+    /// The terminal ran `command` on the `alternate` screen or the primary one, up to `offset` of the output.
+    pub(in crate::server) fn ran(&mut self, alternate: bool, command: KittyUpload, offset: u64) {
+        let upload = &mut self.0[usize::from(alternate)];
+        match command {
+            KittyUpload::Open { replaces } => {
+                *upload = Some(Upload {
+                    replaces: replaces.or_else(|| upload.as_ref()?.replaces),
+                    end: offset,
+                    at: Instant::now(),
+                });
+            }
+            KittyUpload::Ended => *upload = None,
+            KittyUpload::Unchanged => {}
+        }
+    }
+
+    /// The images that go when an upload ends.
+    pub(super) fn replaced(&self) -> [Option<u32>; 2] {
+        self.0.each_ref().map(|upload| upload.as_ref()?.replaces)
+    }
+
+    /// For an update handoff: the image that each open upload replaces, 0 for none.
+    pub(super) fn cut(&self) -> [Option<u32>; 2] {
+        let replaces = |upload: &Upload| upload.replaces.unwrap_or(0);
+        self.0.each_ref().map(|upload| upload.as_ref().map(replaces))
+    }
+
+    /// The uploads of a [`Uploads::cut`] at `offset` of the output.
+    pub(super) fn taken(cut: [Option<u32>; 2], offset: u64) -> Self {
+        Self(cut.map(|upload| {
+            upload.map(|replaces| Upload {
+                replaces: Some(replaces).filter(|id| *id != 0),
+                end: offset,
+                at: Instant::now(),
+            })
+        }))
+    }
+
+    /// Whether the terminal of a client whose snapshot stands at `offset` got a part of an open upload.
+    fn reached(&self, screen: usize, offset: u64) -> bool {
+        self.0[screen].as_ref().is_some_and(|upload| upload.end > offset)
+    }
+}
+
+impl State {
+    /// Whether the program is sending the parts of an image now.
+    pub(super) fn upload_goes_on(&self) -> bool {
+        let upload = &self.replies.uploads.0[usize::from(self.terminal.alternate_screen())];
+        upload.as_ref().is_some_and(|upload| upload.at.elapsed() < UPLOAD_WAIT)
+    }
+}
+
 /// What the writer of a client does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -60,23 +128,48 @@ pub struct Sender {
     /// The bytes left of the client's budget.
     left: usize,
     epoch: u64,
-    /// For the primary screen and the alternate one.
-    due: [VecDeque<Stored>; 2],
-    /// The image being read.
-    image: Option<Image>,
-    /// The ones read and not sent yet, all of one screen: small images share a part.
-    held: VecDeque<Image>,
+    /// The offset of the output that the snapshot of `epoch` stands at.
+    from: u64,
+    /// Of the primary screen and of the alternate one.
+    queues: [Queue; 2],
     /// The client's terminal took what it was sent.
     ready: bool,
     part: usize,
     sent_at: Instant,
 }
 
+/// The images of one screen, in order.
+#[derive(Debug, Default)]
+struct Queue {
+    due: VecDeque<Stored>,
+    /// The image being read.
+    image: Option<Image>,
+    /// The ones read and not sent yet: small images share a part.
+    held: VecDeque<Image>,
+}
+
+impl Queue {
+    fn new(due: Vec<Stored>) -> Self {
+        Self {
+            due: due.into(),
+            ..Self::default()
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.image.is_none() && self.held.is_empty() && self.due.is_empty()
+    }
+
+    /// The bytes of the images read and not sent yet.
+    fn held_bytes(&self) -> usize {
+        self.held.iter().map(|image| image.bytes).sum()
+    }
+}
+
 /// An image read to be sent.
 #[derive(Debug)]
 struct Image {
     stored: Stored,
-    screen: usize,
     generation: u64,
     height: u32,
     /// The first row not read yet.
@@ -105,21 +198,18 @@ impl Sender {
         Self {
             left: images.map_or(0, Images::budget),
             epoch: 0,
-            due: Default::default(),
-            image: None,
-            held: VecDeque::new(),
+            from: 0,
+            queues: Default::default(),
             ready: false,
             part: PART,
             sent_at: Instant::now(),
         }
     }
 
-    /// The client was sent the snapshot of `epoch`, which left the images `listed` transparent.
-    pub fn begin(&mut self, epoch: u64, listed: Listed) {
-        self.epoch = epoch;
-        self.due = [listed.primary.into(), listed.alternate.into()];
-        self.image = None;
-        self.held.clear();
+    /// The client was sent the snapshot of `epoch`, at `offset` of the output, which left the images `listed` transparent.
+    pub fn begin(&mut self, epoch: u64, offset: u64, listed: Listed) {
+        (self.epoch, self.from) = (epoch, offset);
+        self.queues = [listed.primary, listed.alternate].map(Queue::new);
         self.ready = false;
     }
 
@@ -138,41 +228,33 @@ impl Sender {
     }
 
     fn idle(&self) -> bool {
-        self.image.is_none() && self.held.is_empty() && self.due.iter().all(VecDeque::is_empty)
-    }
-
-    /// The bytes of the images read and not sent yet.
-    fn held_bytes(&self) -> usize {
-        self.held.iter().map(|image| image.bytes).sum()
-    }
-
-    /// Puts back what is read of the other screen than `screen`.
-    fn turn_to(&mut self, screen: usize) {
-        let image = self.image.take_if(|image| image.screen != screen);
-        if let Some(image) = image {
-            self.due[image.screen].push_front(image.stored);
-        }
-        while let Some(image) = self.held.pop_back_if(|image| image.screen != screen) {
-            self.due[image.screen].push_front(image.stored);
-        }
+        self.queues.iter().all(Queue::is_empty)
     }
 
     /// Reads more images up to the size of a part, or queues a part, under the pane's lock.
     fn advance(&mut self, state: &mut State, client: ClientId) -> Advance {
         let screen = usize::from(state.terminal.alternate_screen());
-        self.turn_to(screen);
-        if self.image.is_some() || (self.held_bytes() < self.part && !self.due[screen].is_empty()) {
-            return self.read_more(state, screen);
+        let queue = &mut self.queues[screen];
+        if queue.image.is_some() || (queue.held_bytes() < self.part && !queue.due.is_empty()) {
+            return match queue.read_more(state) {
+                Some(rows) => Advance::Read(screen, rows),
+                None => Advance::Step(Step::Again),
+            };
         }
-        if self.held.is_empty() || !self.ready || !state.terminal.at_ground() || state.replies.image_data_due(screen) {
+        if queue.held.is_empty()
+            || !self.ready
+            || !state.terminal.at_ground()
+            || state.replies.uploads.reached(screen, self.from)
+        {
             return Advance::Step(Step::Wait);
         }
-        let data = self.take_part(state);
+        let data = queue.take_part(state, self.part);
         if data.is_empty() {
             return Advance::Step(Step::Again);
         }
-        self.left = self.left.saturating_sub(data.len());
+        let bytes = data.len();
         if state.clients.images(client, self.epoch, data) {
+            self.left = self.left.saturating_sub(bytes);
             (self.ready, self.sent_at) = (false, Instant::now());
             Advance::Step(Step::Again)
         } else {
@@ -181,34 +263,49 @@ impl Sender {
         }
     }
 
-    /// The next rows of the image being read, or of the next one due.
-    fn read_more(&mut self, state: &mut State, screen: usize) -> Advance {
-        let stored = match &self.image {
-            Some(image) => Some(image.stored),
-            None => self.due[screen].pop_front(),
+    /// The command of rows of `screen` read before, made without the pane's lock.
+    fn read(&mut self, screen: usize, command: Vec<u8>) {
+        let others: usize = self.queues.iter().map(Queue::held_bytes).sum();
+        let hidden = self.queues[1 - screen].image.as_ref().map_or(0, |image| image.bytes);
+        let left = self.left.saturating_sub(others + hidden);
+        let queue = &mut self.queues[screen];
+        let Some(image) = &mut queue.image else {
+            return;
         };
-        let graphics = state.terminal.kitty_graphics();
-        let found = stored.and_then(|stored| Some((stored, graphics.as_ref()?.image(stored.id)?)));
-        let Some((stored, found)) = found else {
-            self.image = None;
-            return Advance::Step(Step::Again);
+        image.bytes += command.len();
+        image.bands.push_back(command);
+        let fits = image.bytes <= left || image.leave_out();
+        if !fits {
+            queue.image = None;
+        } else if image.row == image.height {
+            queue.held.extend(queue.image.take());
+        }
+    }
+}
+
+impl Queue {
+    /// The next rows of the image being read, or of the next one due; `None` when that one is gone.
+    fn read_more(&mut self, state: &mut State) -> Option<Rows> {
+        let image = self.image.take();
+        let stored = match &image {
+            Some(image) => image.stored,
+            None => self.due.pop_front()?,
         };
-        let image = match self.image.take() {
-            Some(image) if image.generation == found.generation => Some(image),
-            Some(image) => image.again(&found),
-            None => Some(Image::new(stored, screen, &found, 0)),
+        let graphics = state.terminal.kitty_graphics()?;
+        let found = graphics.image(stored.id)?;
+        let mut image = match image {
+            Some(image) if image.generation == found.generation => image,
+            Some(image) => image.again(&found)?,
+            None => Image::new(stored, &found, 0),
         };
-        let Some(mut image) = image else {
-            return Advance::Step(Step::Again);
-        };
-        let rows = image.read(&found);
-        self.image = rows.is_some().then_some(image);
-        rows.map_or(Advance::Step(Step::Again), Advance::Read)
+        let rows = image.read(&found)?;
+        self.image = Some(image);
+        Some(rows)
     }
 
-    /// The next commands, up to the size of a part; none for images that are gone. One whose pixels changed is the next to
-    /// be read.
-    fn take_part(&mut self, state: &mut State) -> Vec<u8> {
+    /// The next commands, up to `size` bytes; none for images that are gone. One whose pixels changed is the next to be
+    /// read.
+    fn take_part(&mut self, state: &mut State, size: usize) -> Vec<u8> {
         let mut data = Vec::new();
         let Some(graphics) = state.terminal.kitty_graphics() else {
             self.held.clear();
@@ -222,7 +319,7 @@ impl Sender {
                 self.image = image.again(&found);
                 break;
             }
-            image.take(self.part, &mut data);
+            image.take(size, &mut data);
             if !image.bands.is_empty() {
                 self.held.push_front(image);
                 break;
@@ -230,34 +327,18 @@ impl Sender {
         }
         data
     }
-
-    /// The command of rows read before, made without the pane's lock.
-    fn read(&mut self, command: Vec<u8>) {
-        let left = self.left.saturating_sub(self.held_bytes());
-        let Some(image) = &mut self.image else {
-            return;
-        };
-        image.bytes += command.len();
-        image.bands.push_back(command);
-        let fits = image.bytes <= left || image.leave_out();
-        if !fits {
-            self.image = None;
-        } else if image.row == image.height {
-            self.held.extend(self.image.take());
-        }
-    }
 }
 
 enum Advance {
     Step(Step),
-    Read(Rows),
+    /// Rows of an image of the screen that shows.
+    Read(usize, Rows),
 }
 
 impl Image {
-    fn new(stored: Stored, screen: usize, found: &KittyImage<'_>, restarts: u32) -> Self {
+    fn new(stored: Stored, found: &KittyImage<'_>, restarts: u32) -> Self {
         Self {
             stored,
-            screen,
             generation: found.generation,
             height: found.height,
             row: 0,
@@ -270,8 +351,7 @@ impl Image {
 
     /// The image read again after its pixels changed to those of `found`; `None` once it is given up.
     fn again(&self, found: &KittyImage<'_>) -> Option<Self> {
-        (self.restarts < RESTARTS && !self.left_out)
-            .then(|| Self::new(self.stored, self.screen, found, self.restarts + 1))
+        (self.restarts < RESTARTS && !self.left_out).then(|| Self::new(self.stored, found, self.restarts + 1))
     }
 
     /// The next rows, taken as read; `None` for an image whose pixels are not there.
@@ -294,10 +374,8 @@ impl Image {
         })
     }
 
-    /// Moves its next commands to `data` while that is at most `size` bytes, more for an image that had to be read again. At
-    /// least one goes to an empty `data`.
+    /// Moves its next commands to `data` while that is at most `size` bytes. At least one goes to an empty `data`.
     fn take(&mut self, size: usize, data: &mut Vec<u8>) {
-        let size = size << (2 * self.restarts);
         while let Some(band) = self.bands.pop_front() {
             if !data.is_empty() && data.len() + band.len() > size {
                 self.bands.push_front(band);
@@ -356,8 +434,8 @@ fn step(core: &Core, id: ClientId, sender: &mut Sender) -> Step {
     let advance = sender.advance(&mut core.lock(), id);
     match advance {
         Advance::Step(step) => step,
-        Advance::Read(rows) => {
-            sender.read(rows.command());
+        Advance::Read(screen, rows) => {
+            sender.read(screen, rows.command());
             Step::Again
         }
     }

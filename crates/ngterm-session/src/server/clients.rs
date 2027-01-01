@@ -103,9 +103,12 @@ pub enum ClientEvent {
     /// The output before it ended with a Kitty graphics command the client, as the reply owner, is to answer in its
     /// epoch `epoch` ([`super::replies`]).
     KittyBarrier { id: u64, epoch: u64 },
-    /// The snapshot of `epoch` left the images `listed` transparent: their pixels are to follow (`Pane::send_images`).
+    /// The snapshot of `epoch`, at `offset`, left the images `listed` transparent: their pixels are to follow
+    /// (`Pane::send_images`). It comes after each snapshot of a client that shows images, also with an empty list, as it
+    /// ends what was to follow the snapshot before it.
     ImagesDue {
         epoch: u64,
+        offset: u64,
         listed: super::snapshot::Listed,
     },
     /// A part of those pixels, for the client's terminal as output.
@@ -554,11 +557,11 @@ impl Clients {
         self.slot(id).is_some_and(|slot| slot.lock().images)
     }
 
-    /// Queue what the snapshot just queued for the client `id` left transparent.
-    pub(super) fn images_due(&mut self, id: ClientId, listed: super::snapshot::Listed) {
-        if let Some(slot) = self.slot(id).filter(|_| !listed.is_empty()) {
+    /// Queue what the snapshot just queued for the client `id`, at `offset`, left transparent, if the client shows images.
+    pub(super) fn images_due(&mut self, id: ClientId, offset: u64, listed: super::snapshot::Listed) {
+        if let Some(slot) = self.slot(id).filter(|slot| slot.lock().images) {
             slot.with(|queue| {
-                queue.push_in_epoch(|epoch| ClientEvent::ImagesDue { epoch, listed });
+                queue.push_in_epoch(|epoch| ClientEvent::ImagesDue { epoch, offset, listed });
             });
         }
     }
@@ -701,15 +704,16 @@ mod tests {
         let mut clients = Clients::new(4);
         let client = clients.attach(1);
         assert_eq!(clients.snapshot(1, 0, SIZE, Vec::new()), Some(1));
+        clients.images_due(1, 0, crate::server::snapshot::Listed::default());
+        assert_eq!(drain(&client).len(), 1, "a client that shows no images");
         assert!(!clients.images(1, 2, b"later".to_vec()), "another epoch");
         assert!(!clients.images(9, 1, b"none".to_vec()), "no such client");
         assert!(clients.images(1, 1, b"abcdefgh".to_vec()));
         clients.images_taken(1, 1);
         clients.images_taken(1, 1);
         clients.output(0, b"x");
-        let events = drain(&client);
         assert_eq!(
-            events[1..],
+            drain(&client),
             [
                 ClientEvent::Images {
                     epoch: 1,

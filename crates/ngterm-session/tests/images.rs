@@ -7,13 +7,17 @@ mod binary;
 #[expect(dead_code, reason = "the helpers serve every server test")]
 mod support;
 
+use std::path::PathBuf;
+use std::sync::mpsc;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use binary::{COLS, Namespace, ROWS};
 use ngterm_ghostty_vt::{SESSION_IMAGE_STORAGE, Terminal};
 use ngterm_session::client::{AttachEvent, Attachment, Client};
 use ngterm_session::protocol::{AttachRequest, GridSize, Images, ReplyMetadata};
-use support::{TestResult, tagged};
+use ngterm_session::server::spawn::StartOptions;
+use support::{PATIENCE, TestResult, tagged};
 
 const SIDE: u32 = 400;
 
@@ -30,9 +34,8 @@ fn pixels() -> Vec<u8> {
         .collect()
 }
 
-/// A namespace with the session `shown`, whose program drew the image 7 and then echoes what it reads.
-fn drawn() -> TestResult<Namespace> {
-    let namespace = Namespace::new()?;
+/// A file with the command that draws the image 7, and a line of text.
+fn picture(namespace: &Namespace) -> TestResult<PathBuf> {
     std::fs::create_dir_all(&namespace.directory)?;
     let picture = namespace.directory.join("picture");
     let data = STANDARD.encode(pixels());
@@ -40,6 +43,13 @@ fn drawn() -> TestResult<Namespace> {
         &picture,
         format!("\x1b_Ga=T,i=7,f=24,s={SIDE},v={SIDE},c=20,r=5,q=2;{data}\x1b\\\r\ndrawn\r\n"),
     )?;
+    Ok(picture)
+}
+
+/// A namespace with the session `shown`, whose program drew the image 7 and then echoes what it reads.
+fn drawn() -> TestResult<Namespace> {
+    let namespace = Namespace::new()?;
+    let picture = picture(&namespace)?;
     namespace.create(
         "shown",
         support::script(&format!("cat '{}'; exec sh", picture.display())),
@@ -119,6 +129,37 @@ fn an_image_drawn_before_the_attach_is_there_after_it() -> TestResult {
         assert_eq!(terminal.kitty_placements(), 1);
         attachment.writer.detach()?;
     }
+    Ok(())
+}
+
+#[test]
+fn the_client_that_created_the_session_gets_the_image_again_after_it_fell_behind() -> TestResult {
+    let namespace = Namespace::new()?;
+    let picture = picture(&namespace)?;
+    // more than the server keeps for a client, all on one row
+    let flood = "yes xxxxxxxxxxxxxxx | tr '\\n' '\\r' | head -c 24000000";
+    let program = format!("cat '{}'; {flood}; echo flood-end; exec sh", picture.display());
+    let mut attachment = Client::new(&namespace.directory)
+        .starting(StartOptions::new(&namespace.executable))
+        .showing(Some(Images::Local))
+        .attach(AttachRequest {
+            name: "shown".to_owned(),
+            create: Some(support::script(&program)),
+            size: GridSize { cols: COLS, rows: ROWS },
+            managed: None,
+            metadata: ReplyMetadata::default(),
+        })?;
+    namespace.screen_until("shown", |text| text.contains("flood-end"));
+    // the output has the image in RGB, and only what follows a snapshot makes it RGBA
+    let (done, ended) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut terminal = terminal().unwrap();
+        let parts = feed(&mut attachment, &mut terminal, true, has_pixels).unwrap();
+        let _ = done.send((parts, terminal.kitty_placements()));
+    });
+    let (parts, placements) = ended.recv_timeout(PATIENCE)?;
+    assert!(parts > 2, "{parts}");
+    assert_eq!(placements, 1);
     Ok(())
 }
 

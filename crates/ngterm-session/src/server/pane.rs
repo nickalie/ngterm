@@ -155,6 +155,9 @@ pub const KILL_LIMIT: Duration = Duration::from_millis(1500);
 pub const TERMINATION_LIMIT: Duration = Duration::from_secs(5);
 /// How long an attach or a resync waits for a cut its snapshot can be taken at.
 pub const SNAPSHOT_WAIT: Duration = Duration::from_secs(2);
+/// How long an attach or a resync of a client that shows images waits for the end of an image that the program sends in
+/// parts, and the longest pause between two parts that it waits in. Short, as the text waits too.
+const UPLOAD_WAIT: Duration = Duration::from_millis(500);
 /// How often a kill's grace looks at what of the program's process group lives on (herdr's poll).
 const GROUP_POLL: Duration = Duration::from_millis(20);
 /// How long the waiter holds off reaping the program for a kill under way, which holds it for the hangup, at most
@@ -673,13 +676,21 @@ impl Core {
     }
 
     /// Wait, at most `wait`, until a snapshot can be taken (the terminal's continuation is known, or the session has
-    /// no output yet); the state, still locked.
+    /// no output yet); the state, still locked. For a client that shows `images`, first wait, at most [`UPLOAD_WAIT`],
+    /// for the end of an image that the program sends in parts: a snapshot has none of the parts that came before it.
     ///
     /// # Errors
     ///
     /// [`AttachError::Ended`] once the program ended; [`AttachError::Unavailable`] when no cut came in time.
-    fn wait_for_cut(&self, wait: Duration) -> Result<MutexGuard<'_, State>, AttachError> {
+    fn wait_for_cut(&self, wait: Duration, images: bool) -> Result<MutexGuard<'_, State>, AttachError> {
         let cut = |state: &State| state.offset == 0 || snapshot::cut_available(&state.terminal);
+        if images {
+            let whole = |state: &State| cut(state) && !state.upload_goes_on();
+            let (state, _) = self.wait_until(UPLOAD_WAIT.min(wait), |state| state.exit.is_some() || whole(state));
+            if state.exit.is_none() && whole(&state) {
+                return Ok(state);
+            }
+        }
         let (state, _) = self.wait_until(wait, |state| state.exit.is_some() || cut(state));
         if state.exit.is_some() {
             return Err(AttachError::Ended);
@@ -843,7 +854,7 @@ impl Pane {
         metadata: ReplyMetadata,
         images: bool,
     ) -> Result<Attached, AttachError> {
-        let mut state = self.core.wait_for_cut(self.snapshot_wait)?;
+        let mut state = self.core.wait_for_cut(self.snapshot_wait, images)?;
         state.prune();
         let id = NEXT_CLIENT.fetch_add(1, Ordering::Relaxed);
         let change = state.lead.attach(id, size, managed);
@@ -871,7 +882,7 @@ impl Pane {
         state.clients.snapshot(id, offset, size, data);
         if images {
             state.clients.want_images(id);
-            state.clients.images_due(id, listed);
+            state.clients.images_due(id, offset, listed);
         }
         let attached = Attached {
             subscription,
@@ -907,8 +918,9 @@ impl Pane {
             self.disconnect(state, id);
             return Err(ResyncError::OverBudget);
         }
+        let images = state.clients.wants_images(id);
         drop(state);
-        let mut state = match self.core.wait_for_cut(self.snapshot_wait) {
+        let mut state = match self.core.wait_for_cut(self.snapshot_wait, images) {
             Ok(state) => state,
             Err(AttachError::Ended) => return Err(ResyncError::Ended),
             Err(AttachError::Unavailable(err)) => {
@@ -919,13 +931,12 @@ impl Pane {
         if state.clients.overflowed(id).is_none() {
             return Err(ResyncError::Detached);
         }
-        let images = state.clients.wants_images(id);
         match capture(&mut state, Kind::Resync, id, images) {
             Ok((mut data, listed)) => {
                 recover(&state, id, &mut data);
                 let (offset, size) = (state.offset, state.size);
                 state.clients.snapshot(id, offset, size, data);
-                state.clients.images_due(id, listed);
+                state.clients.images_due(id, offset, listed);
                 state.resume_clipboards();
                 self.release(state);
                 Ok(())
@@ -1715,7 +1726,7 @@ fn capture(
     }
     let client = state.lead.size(id).unwrap_or(state.size);
     if images {
-        snapshot::capture_with_images(&mut state.terminal, kind, client)
+        snapshot::capture_with_images(&mut state.terminal, kind, client, state.replies.uploads.replaced())
     } else {
         let data = snapshot::capture_for(&mut state.terminal, kind, client)?;
         Ok((data, snapshot::Listed::default()))

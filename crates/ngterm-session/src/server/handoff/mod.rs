@@ -203,6 +203,10 @@ pub struct PaneState {
     pub cell_width_px: u32,
     #[serde(default)]
     pub cell_height_px: u32,
+    /// The images that the program sent only the first parts of, on the primary screen and on the alternate one: the id
+    /// of the image that each one replaces, 0 for none. An older server sends none.
+    #[serde(default)]
+    pub image_uploads: [Option<u32>; 2],
     /// The output offset the cut stands at.
     pub offset: u64,
     pub revision: u64,
@@ -852,6 +856,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 9,
             cell_height_px: 18,
+            image_uploads: [None, Some(7)],
             offset: 1234,
             revision: 7,
             vt,
