@@ -298,7 +298,7 @@ pub(super) fn clean_name(name: &str) -> String {
                 && !"\"'`‘’“”".contains(*c)
         })
         .collect();
-    clusters::within_chars(&clean, NAME_LIMIT).to_owned()
+    clusters::first(&clean, NAME_LIMIT).unwrap_or(&clean).to_owned()
 }
 
 pub(super) fn local_day(now: i64) -> String {
@@ -437,6 +437,7 @@ fn pending(index: usize, fields: &[String]) -> Option<Pending> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clusters::tests::{CLUSTERS, whole};
 
     #[test]
     fn sshd_reads_the_expiry_as_utc() {
@@ -450,16 +451,14 @@ mod tests {
     }
 
     #[test]
-    fn a_long_name_ends_in_a_whole_cluster() {
-        for cluster in clusters::tests::CLUSTERS {
-            // the cleaning drops the U+200D of a joined emoji
-            let clean = clean_name(cluster);
-            let name = clean_name(&format!("n{}", cluster.repeat(NAME_LIMIT)));
-            if clean == cluster {
-                clusters::tests::whole(&name[1..], cluster);
-            }
-            assert!(name.chars().count() <= NAME_LIMIT, "{name}");
+    fn a_long_name_keeps_as_many_whole_clusters_as_its_limit() {
+        // the cleaning drops the U+200D of a joined emoji
+        for cluster in CLUSTERS.into_iter().filter(|cluster| !cluster.contains('\u{200d}')) {
+            let name = clean_name(&cluster.repeat(NAME_LIMIT + 1));
+            assert_eq!(whole(&name, cluster), NAME_LIMIT);
         }
+        let stacked = format!("e{}", "\u{301}".repeat(NAME_LIMIT));
+        assert_eq!(clean_name(&stacked), stacked);
     }
 
     #[test]
