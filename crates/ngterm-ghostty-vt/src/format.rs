@@ -111,6 +111,17 @@ impl Terminal {
     ///
     /// [`Error::InvalidValue`] for a range point outside its space, or the library's result when formatting fails.
     pub fn format(&mut self, region: Region, options: FormatOptions) -> Result<Option<Vec<u8>>, Error> {
+        self.format_with(region, options, <[u8]>::to_vec)
+    }
+
+    /// [`Self::format`], with `read` given the library's own output, which a whole scrollback makes too large to copy
+    /// for nothing.
+    pub(crate) fn format_with<T>(
+        &mut self,
+        region: Region,
+        options: FormatOptions,
+        read: impl FnOnce(&[u8]) -> T,
+    ) -> Result<Option<T>, Error> {
         let Some(selection) = self.region(region)? else {
             return Ok(None);
         };
@@ -129,11 +140,11 @@ impl Terminal {
             ffi::ghostty_formatter_format_alloc(formatter.ptr(), std::ptr::null(), &raw mut ptr, &raw mut len)
         })?;
         // SAFETY: on success `ptr` holds `len` bytes allocated by the default allocator (or is null for none).
-        let bytes = unsafe { crate::raw_slice(ptr, len) }.to_vec();
+        let read = read(unsafe { crate::raw_slice(ptr, len) });
         // SAFETY: frees exactly what `format_alloc` returned, with the same (default) allocator and length; null is
         // allowed.
         unsafe { ffi::ghostty_free(std::ptr::null(), ptr, len) };
-        Ok(Some(bytes))
+        Ok(Some(read))
     }
 
     /// The snapshot `region` covers, valid until the next mutating call; `None` for a missing selection.

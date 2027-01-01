@@ -18,7 +18,9 @@ use crate::{Error, Rgb, Terminal, TerminalColors};
 const ELEMENT: &str = "<div style=\"";
 /// The style of the element around a page of the screen.
 const PAGE: &str = "font-family: monospace; white-space: pre;";
-const PALETTE_START: &str = "var(--vt-palette-";
+/// A palette color of the formatter is `var(--vt-palette-N)`.
+const VARIABLE: &str = "var";
+const PALETTE_INDEX: &str = "(--vt-palette-";
 const ESCAPE: char = '\x1b';
 const STRING_END: &str = "\x1b\\";
 
@@ -86,18 +88,18 @@ impl Terminal {
             trim: options.trim,
             extras: FormatExtras::empty(),
         };
-        let Some(output) = self.format(region, format)? else {
-            return Ok(None);
-        };
-        let output = String::from_utf8_lossy(&output);
+        let colors = self.colors();
         let map = options.codepoints;
-        Ok(Some(match options.format {
-            // the spaces a trimmed copy keeps are gaps to the formatter, which it does not map
-            Format::Plain if map.is_empty() => output.into_owned(),
-            Format::Plain => replaced(&output, map, options.trim),
-            Format::Vt => vt(&output, &self.colors(), options.screen_colors, map),
-            Format::Html => html(&output, &self.colors(), options.screen_colors, map),
-        }))
+        self.format_with(region, format, |output| {
+            let output = String::from_utf8_lossy(output);
+            match options.format {
+                // the spaces a trimmed copy keeps are gaps to the formatter, which it does not map
+                Format::Plain if map.is_empty() => output.into_owned(),
+                Format::Plain => replaced(&output, map, options.trim),
+                Format::Vt => vt(&output, &colors, options.screen_colors, map),
+                Format::Html => html(&output, &colors, options.screen_colors, map),
+            }
+        })
     }
 }
 
@@ -179,20 +181,27 @@ fn push_sequence(out: &mut String, sequence: &str, colors: &TerminalColors) {
 /// The formatter's HTML `output`, colored and mapped. Text and link targets have their `<`, `>` and `"` escaped, so
 /// each `<` starts an element of the formatter and the next `>` ends it.
 fn html(output: &str, colors: &TerminalColors, screen_colors: bool, map: &CodepointMap) -> String {
+    let palette = colors.palette.map(|Rgb { r, g, b }| format!("rgb({r}, {g}, {b})"));
     let mut out = String::with_capacity(output.len());
     let mut rest = output;
     while let Some(start) = rest.find('<') {
         let (text, elements) = rest.split_at(start);
         push_html_text(&mut out, text, map);
         let (element, after) = elements.split_at(elements.find('>').map_or(elements.len(), |end| end + 1));
-        push_element(&mut out, element, colors, screen_colors);
+        push_element(&mut out, element, &palette, colors, screen_colors);
         rest = after;
     }
     push_html_text(&mut out, rest, map);
     out
 }
 
-fn push_element(out: &mut String, element: &str, colors: &TerminalColors, screen_colors: bool) {
+fn push_element(
+    out: &mut String,
+    element: &str,
+    palette: &[String; 256],
+    colors: &TerminalColors,
+    screen_colors: bool,
+) {
     let styled = element
         .strip_prefix(ELEMENT)
         .and_then(|element| element.split_once('"'));
@@ -201,7 +210,7 @@ fn push_element(out: &mut String, element: &str, colors: &TerminalColors, screen
         return;
     };
     out.push_str(ELEMENT);
-    push_style(out, style, colors);
+    push_style(out, style, palette);
     if screen_colors && style == PAGE {
         push_screen_colors(out, colors);
     }
@@ -263,21 +272,28 @@ fn push_escaped(out: &mut String, codepoint: u32) {
     }
 }
 
-/// `style` with each palette variable replaced by its color.
-fn push_style(out: &mut String, style: &str, colors: &TerminalColors) {
-    let mut parts = style.split(PALETTE_START);
-    out.push_str(parts.next().unwrap_or_default());
-    for part in parts {
-        let resolved = part
-            .split_once(')')
-            .and_then(|(index, rest)| Some((colors.palette[usize::from(index.parse::<u8>().ok()?)], rest)));
-        if let Some((color, rest)) = resolved {
-            let _ = write!(out, "rgb({}, {}, {}){rest}", color.r, color.g, color.b);
+/// `style` with each palette variable replaced by its color. A whole scrollback has a style for each colored word, so
+/// this looks for one character and not for the name of the variable, which costs a new search each time.
+fn push_style(out: &mut String, style: &str, palette: &[String; 256]) {
+    let mut rest = style;
+    while let Some(open) = rest.find('(') {
+        let (before, value) = rest.split_at(open);
+        let resolved = before
+            .strip_suffix(VARIABLE)
+            .and_then(|before| Some((before, value.strip_prefix(PALETTE_INDEX)?.split_once(')')?)))
+            .and_then(|(before, (index, after))| {
+                Some((before, &palette[usize::from(index.parse::<u8>().ok()?)], after))
+            });
+        if let Some((before, color, after)) = resolved {
+            out.push_str(before);
+            out.push_str(color);
+            rest = after;
         } else {
-            out.push_str(PALETTE_START);
-            out.push_str(part);
+            out.push_str(&rest[..=open]);
+            rest = &rest[open + 1..];
         }
     }
+    out.push_str(rest);
 }
 
 fn push_screen_colors(out: &mut String, colors: &TerminalColors) {
@@ -406,6 +422,18 @@ mod tests {
             format!(
                 "{PLAIN_PAGE}&lt;div style=&quot;color: var(--vt-palette-1);&quot;&gt;\
                  <a href=\"https://example.com/var(--vt-palette-1)\">link</a></div>"
+            )
+        );
+    }
+
+    #[test]
+    fn a_palette_color_beside_other_values_in_parentheses_is_replaced() {
+        let mut terminal = written("\x1b]4;1;rgb:ab/cd/ef\x1b\\\x1b[7;38;2;1;2;3;48;5;1mx");
+        assert_eq!(
+            copy(&mut terminal, MIXED),
+            format!(
+                "{PLAIN_PAGE}<div style=\"display: inline;color: rgb(1, 2, 3);background-color: rgb(171, 205, 239);\
+                 filter: invert(100%);\">x</div></div>"
             )
         );
     }
