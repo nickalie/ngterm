@@ -1858,10 +1858,9 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
   build asks an older server for the handoff.
 - Terminals across a pin change: the handoff sends libghostty-vt's binary snapshot when the new server reads the pin of
   the old one (`READS` in `crates/ngterm-session/src/server/handoff/mod.rs`), else the formatter's VT replay. The replay
-  has the two screens, the modes and the cursor, with the shape that a program selected on each screen. It does not have
-  the images or a cursor that the program saved with `ESC 7`. The snapshot format has no guarantee across pins. For each
-  other pin in `READS`, a snapshot from a server of that pin is in `crates/ngterm-session/testdata/handoff`, and a test
-  reads it.
+  has the two screens, the modes and the cursor. It does not have the images, a cursor that the program saved with
+  `ESC 7`, or the cursor shape. The snapshot format has no guarantee across pins. For each other pin in `READS`, a
+  snapshot from a server of that pin is in `crates/ngterm-session/testdata/handoff`, and a test reads it.
 - An update from v0.2.4 to v0.2.18: the code of these servers cannot change. They send a binary snapshot only to a
   server that reports their own pin, and they refuse the replay of a full-screen program. All of them have one pin, and
   this build reads their snapshots. Thus a new server reports that pin to them (`RELEASED_PIN`), and all sessions cross.
