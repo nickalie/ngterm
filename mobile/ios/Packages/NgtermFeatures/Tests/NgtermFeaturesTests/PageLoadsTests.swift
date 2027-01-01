@@ -8,7 +8,8 @@ import WebKit
 
 @testable import NgtermFeatures
 
-/// What the loads of a page leave behind, in a real web view over the fake core: the ground under its document.
+/// What the loads of a page leave behind, in a real web view over the fake core: the ground under its document, and
+/// what Retry asks for after the machine refused a file.
 @MainActor
 @Suite("the loads of a page's web view", .serialized)
 internal struct PageLoadsTests {
@@ -17,6 +18,8 @@ internal struct PageLoadsTests {
     private static let light: RGB = "#f6f8f8"
     private static let first = "first.html"
     private static let second = "second.html"
+    // the time that a word of a load which must say nothing gets to arrive
+    private static let pauseMilliseconds = 200
 
     private let core = FakeMobileCore(hosts: MemoryHostKeyPins())
 
@@ -68,6 +71,10 @@ internal struct PageLoadsTests {
 
     private func count(of report: PageReport) -> Int {
         core.calls.filter { $0.method == "pageReport" && $0.args.last as? PageReport == report }.count
+    }
+
+    private func reads(of name: String) -> Int {
+        core.calls.filter { $0.method == "pageResource" && $0.args.last as? String == Self.address(name) }.count
     }
 
     private func title() -> String? {
@@ -183,5 +190,106 @@ internal struct PageLoadsTests {
             browser.perform(.show(html: "<!doctype html><title>shown</title>\(asks)"))
         }
         await Wait.until { title() == "light" }
+    }
+
+    @Test("Retry asks for the refused file of a link again, until it comes")
+    internal func refusedLink() async {
+        serve(Self.first, "<a href='\(Self.second)'>on</a>")
+        let browser = browser(fakePageSetup())
+        defer { browser.close() }
+        await load(Self.first, in: browser)
+        #expect(!browser.retry())
+        await runRefused { browser.perform(.run(call: 1, script: "document.querySelector('a').click()")) }
+        await runRefused { #expect(browser.retry()) }
+        #expect(reads(of: Self.second) == 2)
+        serve(Self.second)
+        await run(until: .finished) { #expect(browser.retry()) }
+        await Wait.until { title() == Self.second }
+        #expect(!browser.retry())
+        #expect(reads(of: Self.first) == 1)
+    }
+
+    @Test("Retry of a refused step goes that step, and the documents after it stay")
+    internal func refusedStep() async {
+        // WebKit keeps the newest documents whole, and a step to one of those reads no file
+        let names = [Self.first, Self.second, "third.html", "fourth.html", "fifth.html"]
+        let browser = browser(fakePageSetup())
+        defer { browser.close() }
+        for name in names {
+            serve(name)
+            await load(name, in: browser)
+        }
+        refuse(Self.first)
+        await runRefused { browser.perform(.run(call: 1, script: "history.go(-4)")) }
+        serve(Self.first)
+        await run(until: .finished) { #expect(browser.retry()) }
+        await Wait.until { title() == Self.first }
+        await Wait.until {
+            let page = core.openPages["page-1"]
+            return page?.canGoBack == false && page?.canGoForward == true
+        }
+    }
+
+    @Test("Retry asks again for the page that the core wanted in the place of the one that shows")
+    internal func refusedLoad() async {
+        serve(Self.first)
+        let browser = browser(fakePageSetup())
+        defer { browser.close() }
+        await load(Self.first, in: browser)
+        await runRefused { browser.perform(.load(address: Self.address(Self.second))) }
+        serve(Self.second)
+        await run(until: .finished) { #expect(browser.retry()) }
+        await Wait.until { title() == Self.second }
+    }
+
+    @Test("Retry leaves a first load and a reload to the core, and another load ends what was refused before")
+    internal func retryOfTheCore() async {
+        let browser = browser(fakePageSetup())
+        defer { browser.close() }
+        await runRefused { browser.perform(.load(address: Self.address(Self.first))) }
+        #expect(!browser.retry())
+        serve(Self.first)
+        await load(Self.first, in: browser)
+        await runRefused { browser.perform(.load(address: Self.address(Self.second))) }
+        refuse(Self.first)
+        await runRefused { browser.perform(.reload) }
+        #expect(!browser.retry())
+    }
+
+    @Test("Retry leaves a PDF page to the core, whose address for it answers once")
+    internal func retryOfPdf() async {
+        let bounds = CGRect(origin: .zero, size: ScreenVariant.size)
+        let pdf = UIGraphicsPDFRenderer(bounds: bounds).pdfData { $0.beginPage() }
+        core.pageFiles[Self.address("pdf/1")] = PageFile(mimeType: "application/pdf", bytes: pdf)
+        let browser = browser(fakePageSetup())
+        defer { browser.close() }
+        await run(until: .committed) { browser.perform(.load(address: Self.address("pdf/1"))) }
+        await runRefused { browser.perform(.load(address: Self.address("pdf/2"))) }
+        #expect(!browser.retry())
+    }
+
+    @Test("a page that is asked for again while it loads takes nothing from the load before")
+    internal func replacedLoad() async throws {
+        let browser = browser(fakePageSetup())
+        defer { browser.close() }
+        serve(Self.second)
+        await load(Self.second, in: browser)
+        let finished = count(of: .finished)
+        let before = core.hold("pageResource")
+        browser.perform(.load(address: Self.address(Self.first)))
+        await Wait.until { reads(of: Self.first) == 1 }
+        let last = core.hold("pageResource")
+        browser.perform(.load(address: Self.address(Self.first)))
+        await Wait.until { reads(of: Self.first) == 2 }
+        // the first read is refused now, and its load is gone
+        before.open(with: ())
+        try await Task.sleep(for: .milliseconds(Self.pauseMilliseconds))
+        #expect(count(of: .finished) == finished)
+        #expect(count(of: .failed(reason: FakeMobileCore.noSuchFile)) == 0)
+        #expect(!browser.retry())
+        serve(Self.first)
+        await run(until: .finished) { last.open(with: ()) }
+        await Wait.until { title() == Self.first }
+        #expect(count(of: .failed(reason: FakeMobileCore.noSuchFile)) == 0)
     }
 }

@@ -11,6 +11,10 @@ internal final class FakeBrowser: PageBrowsing {
     internal let view = UIView()
     /// What the page's web view was to do, in order.
     internal private(set) var commands: [PageCommand] = []
+    /// Whether an address that the page did not get waits for a Retry.
+    internal var hasRefused = false
+    /// How often the page was to ask again for what it did not get.
+    internal private(set) var retries = 0
     /// Whether the page has ended.
     internal private(set) var isClosed = false
     /// Offers an address to the user, as a page's web view does.
@@ -34,6 +38,11 @@ internal final class FakeBrowser: PageBrowsing {
 
     internal func wear(_ background: RGB) {
         view.backgroundColor = background.uiColor
+    }
+
+    internal func retry() -> Bool {
+        retries += 1
+        return hasRefused
     }
 
     internal func close() {
