@@ -136,7 +136,7 @@ def test_command_palette_opens_from_the_menu_and_escape_closes_it(launch, ui_for
 
 @pytest.mark.covers("ui:pick-palette", "ui:pick-scrim", "ui:command-palette", "ui:palette-scrim")
 def test_a_press_on_dismiss_closes_the_picker_and_the_palette(ctl, ui):
-    """The accessibility press, whose element has its center under the panel."""
+    """The accessibility press does what a click beside the panel does."""
     (sid, *_) = session_ids(ctl.tree())
     ctl.wait_mounted(sid, "left")
     pick = assert_ok(ctl.request("pick.open", items=ITEMS))["id"]
