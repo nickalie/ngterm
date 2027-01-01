@@ -228,11 +228,6 @@ impl HeldKey {
     }
 }
 
-/// win32-input-mode.
-const WIN32_INPUT: vt::Mode = vt::Mode::dec(9001);
-/// The focus reports.
-const FOCUS_REPORTS: vt::Mode = vt::Mode::dec(1004);
-
 /// The virtual key and the extended flag of `key`'s `record`: what Windows reported, else the record's own.
 fn windows_key(key: &KeyInput<'_>, record: &[u8]) -> Option<(u8, bool)> {
     const EXTENDED: u32 = 0x100;
@@ -619,20 +614,15 @@ impl InputState {
 
     /// Whether the console host asks for key records.
     fn asks_for_records(&self, terminal: &vt::Terminal) -> bool {
-        self.origin_records.is_some() || (self.win32_input && terminal.mode(WIN32_INPUT))
+        self.origin_records.is_some() || (self.win32_input && terminal.mode(vt::Mode::WIN32_INPUT))
     }
 
-    /// A full reset of `terminal`. Windows' console host asks for its modes only at its start and does not see this
-    /// reset, so they stay.
+    /// A full reset of `terminal`, which keeps the modes of a console host.
     pub(crate) fn reset(&self, terminal: &mut vt::Terminal) {
-        let host = self.win32_input && terminal.mode(WIN32_INPUT);
-        let mut kept = vec![WIN32_INPUT, FOCUS_REPORTS];
-        kept.retain(|mode| host && terminal.mode(*mode));
-        terminal.reset();
-        for mode in kept {
-            if let Err(err) = terminal.set_mode(mode, true) {
-                tracing::warn!(%err, "the terminal did not take a mode of the console host back");
-            }
+        if !self.win32_input {
+            terminal.reset();
+        } else if let Err(err) = terminal.reset_behind_console_host() {
+            tracing::warn!(%err, "the terminal did not take a mode of the console host back");
         }
     }
 
@@ -911,7 +901,7 @@ impl Pane {
     /// [`PaneError::Backpressure`] or [`PaneError::Closed`] from the input queue.
     pub fn focus(&self, focused: bool) -> Result<bool, PaneError> {
         let vt = lock(&self.shared().vt);
-        if !vt.terminal.mode(FOCUS_REPORTS) {
+        if !vt.terminal.mode(vt::Mode::FOCUS_REPORT) {
             return Ok(false);
         }
         self.queue(&vt::encode_focus(focused))

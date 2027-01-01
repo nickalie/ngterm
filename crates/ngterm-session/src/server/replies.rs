@@ -1045,7 +1045,7 @@ impl State {
         match self.replies.clear_due {
             Some(Clear::Screen) if self.terminal.at_ground() => self.clear_screen(),
             Some(Clear::Terminal) => {
-                let Ok(reset) = snapshot::reset(&mut self.terminal) else {
+                let Ok(reset) = snapshot::reset(&mut self.terminal, cfg!(windows)) else {
                     return;
                 };
                 self.replies.clear_due = None;

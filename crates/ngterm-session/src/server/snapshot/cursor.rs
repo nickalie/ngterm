@@ -273,7 +273,7 @@ mod tests {
             let before = cursor(&mut taken);
             taken.vt_write(&repaint(&mut session).unwrap());
             assert_eq!(cursor(&mut taken), before, "{output:?}");
-            taken.vt_write(&reset(&mut session).unwrap());
+            taken.vt_write(&reset(&mut session, false).unwrap());
             assert_eq!(cursor(&mut taken), (CursorStyle::Underline, true), "{output:?}");
             assert_eq!(cursor(&mut session), (CursorStyle::BlockHollow, true), "{output:?}");
         }

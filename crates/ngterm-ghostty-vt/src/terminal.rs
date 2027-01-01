@@ -441,6 +441,21 @@ impl Terminal {
         unsafe { ffi::ghostty_terminal_reset(self.raw.ptr()) };
     }
 
+    /// [`Terminal::reset`] of a terminal behind Windows' console host. The host asks for key records
+    /// ([`Mode::WIN32_INPUT`]) and focus reports ([`Mode::FOCUS_REPORT`]) only at its start and does not see this reset,
+    /// so what it asked for stays on. Without key records no console host asked, and both modes go off.
+    ///
+    /// # Errors
+    ///
+    /// As [`Terminal::set_mode`]; the terminal is reset.
+    pub fn reset_behind_console_host(&mut self) -> Result<(), Error> {
+        let records = self.mode(Mode::WIN32_INPUT);
+        let focus = records && self.mode(Mode::FOCUS_REPORT);
+        self.reset();
+        self.set_mode(Mode::WIN32_INPUT, records)?;
+        self.set_mode(Mode::FOCUS_REPORT, focus)
+    }
+
     /// A `GhosttyString` datum, copied (lossy UTF-8).
     fn get_string(&self, data: ffi::GhosttyTerminalData) -> String {
         let mut value = ffi::GhosttyString {
@@ -830,6 +845,26 @@ mod tests {
     #[test]
     fn the_alternate_screen_is_not_cleared() {
         assert_eq!(cleared(b"1\r\n2\x1b[?1049hfull").1, None);
+    }
+
+    #[test]
+    fn a_reset_behind_the_console_host_keeps_only_what_the_host_asked_for() {
+        let cases: [(&[u8], [bool; 2]); 4] = [
+            (b"", [false, false]),
+            (b"\x1b[?1004h", [false, false]),
+            (b"\x1b[?9001h", [true, false]),
+            (b"\x1b[?9001h\x1b[?1004h", [true, true]),
+        ];
+        for (output, kept) in cases {
+            let mut terminal = Terminal::new(20, 3).unwrap();
+            terminal.vt_write(output);
+            terminal.vt_write(b"\x1b[?1002htext");
+            terminal.reset_behind_console_host().unwrap();
+            let modes = [Mode::WIN32_INPUT, Mode::FOCUS_REPORT].map(|mode| terminal.mode(mode));
+            assert_eq!(modes, kept, "{output:?}");
+            assert!(!terminal.mode(Mode::dec(1002)), "{output:?}");
+            assert_eq!(terminal.cursor(), (0, 0), "{output:?}");
+        }
     }
 
     #[test]
