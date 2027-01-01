@@ -1811,8 +1811,11 @@ the read's prompt previews what would be disclosed (a page per type on Android, 
 offers the same grant, and a write completes only once the clipboard took it. A clip marked sensitive (Android's
 `EXTRA_IS_SENSITIVE`; on iOS, which has no mark of its own, the `org.nspasteboard.ConcealedType` pasteboard type, a
 convention the copying app must follow) always asks, for that one read, whatever was allowed before: the rule is the
-core's `clipboard_read_consent`. A sensitive copy without the mark reads as an ordinary clip. Each app's design system
-has the details (`mobile/android/DESIGN.md`, `mobile/ios/DESIGN.md`).
+core's `clipboard_read_consent`. A sensitive copy without the mark reads as an ordinary clip. The user's Deny counts for
+the clip that the prompt showed, in that terminal: the apps (`ClipboardReads`) refuse later reads of it there with no
+question, until the clipboard holds a new clip or the terminal's connection ends. They know the clip by the system's
+sign of a change (the timestamp of Android's clip description, `UIPasteboard.changeCount`), never by its content. Each
+app's design system has the details (`mobile/android/DESIGN.md`, `mobile/ios/DESIGN.md`).
 
 The values mean what they mean in Ghostty at `LIBGHOSTTY_VT_REV`, not in the older libghostty upstream links, so one
 differs from upstream's: upstream's docs give `copy-on-select = clipboard` for "as well", which there meant both
