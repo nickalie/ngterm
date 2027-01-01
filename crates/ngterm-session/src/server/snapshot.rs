@@ -298,8 +298,13 @@ fn primary_screen(
     wanted: Option<&mut Wanted>,
     out: &mut Vec<u8>,
 ) -> Result<(), SnapshotError> {
+    let images = if wanted.is_some() {
+        terminal.kitty_image_storage_limit()
+    } else {
+        0
+    };
     let options = SnapshotOptions {
-        kitty_image_storage_limit: wanted.is_none().then_some(0),
+        kitty_image_storage_limit: Some(images),
         ..SnapshotOptions::default()
     };
     let bytes = terminal.encode_snapshot().map_err(failed)?;
