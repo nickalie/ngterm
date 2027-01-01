@@ -52,7 +52,7 @@ const EMOJI: [&str; 3] = ["\u{1F590}\u{1F3FB}", "\u{270C}\u{1F3FB}", "\u{2764}\u
 /// One glyph as the text system shaped it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Drawn {
-    byte: usize,
+    pub(super) byte: usize,
     pub(super) font: FontId,
     pub(super) glyph: u32,
     color: bool,

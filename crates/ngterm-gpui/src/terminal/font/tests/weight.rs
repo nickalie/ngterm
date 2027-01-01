@@ -11,9 +11,9 @@ use ngterm_core::ghostty_config;
 use super::super::super::metrics;
 use super::super::{DEFAULT_FAMILY, Fonts};
 use super::app_with;
-#[cfg(target_os = "linux")]
-use super::emoji::TEXT;
 use super::emoji::{COLOR, OTHER_TEXT, OTHER_TEXT_FAMILY, drawn_as_text, drawn_in_color, layout, paint, shape};
+#[cfg(target_os = "linux")]
+use super::emoji::{Drawn, TEXT};
 
 /// The axis goes from 300 to 700, and 400 is the default.
 const VARIABLE: &[u8] = include_bytes!("../../../../tests/fonts/variable-text.ttf");
@@ -31,9 +31,10 @@ const SCRIPT_BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/script-b
 const SYSTEM_BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/system-bold-script-text.ttf");
 /// A bold text font of emoji characters, in a family that is not a usual fallback for a heart.
 const EMOJI_BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/emoji-bold-text.ttf");
-/// Kana and a kanji, a voiced sound mark and a variation selector, in the family that cosmic-text takes for kana on Linux.
+/// Kana, a kanji and a full stop, a voiced sound mark and a variation selector, in the family that cosmic-text takes for
+/// kana on Linux.
 const KANA_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/kana-text.ttf");
-/// The long vowel mark alone, in a family that cosmic-text takes for each script on Linux.
+/// The long vowel mark and the full stop alone, in a family that cosmic-text takes for each script on Linux.
 #[cfg(target_os = "linux")]
 const LONG_VOWEL_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/long-vowel-text.ttf");
 /// Two kana and the kanji of `KANA_TEXT`, without the mark and the selector.
@@ -229,19 +230,35 @@ fn the_fallback_font_of_the_system_stays_the_same_for_each_weight_of_a_variable_
     }
 }
 
-/// The long vowel mark has no script of its own, and another font has it too.
+/// The long vowel mark and the full stop have no script of their own, and another font has them too.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_character_of_no_script_keeps_the_fallback_font_of_its_word_at_each_weight() {
+fn a_character_of_no_script_keeps_its_fallback_font_at_each_weight() {
     let (_, mut cx) = app(&[VARIABLE, KANA_TEXT, LONG_VOWEL_TEXT]);
     let regular = at(VARIABLE_FAMILY, 400.0);
-    let [word, alone] = ["\u{30B5}\u{30FC}", "\u{30FC}"].map(|text| shape(&mut cx, &regular, text));
+    // a stop after a space is in the word before it, and one at the end of a line from right to left is not
+    let [word, alone, after_space, other_direction] = [
+        "\u{30B5}\u{30FC}",
+        "\u{30FC}",
+        "\u{30B5} \u{3002}",
+        "\u{200F} \u{30B5}\u{3002}",
+    ]
+    .map(|text| shape(&mut cx, &regular, text));
     assert!(drawn_as_text(&word) && word[0].font == word[1].font, "{word:?}");
     assert!(drawn_as_text(&alone) && alone[0].font != word[1].font, "{alone:?}");
+    let font_at = |line: &[Drawn], byte| line.iter().find(|glyph| glyph.byte == byte).map(|glyph| glyph.font);
+    assert_eq!(font_at(&after_space, 4), Some(word[0].font), "{after_space:?}");
+    assert_eq!(font_at(&other_direction, 7), Some(alone[0].font), "{other_direction:?}");
     for weight in [500.0, 600.0, 700.0] {
         let font = at(VARIABLE_FAMILY, weight);
         // also next to text that the font has itself, and after the mark alone
-        for text in ["\u{30FC}", "\u{30B5}\u{30FC}", "m \u{30FC} \u{30B5}\u{30FC}m \u{416}"] {
+        for text in [
+            "\u{30FC}",
+            "\u{30B5}\u{30FC}",
+            "m \u{30FC} \u{30B5}\u{30FC}m \u{416}",
+            "\u{200F} \u{30B5}\u{3002}",
+            "\u{30B5} \u{3002}",
+        ] {
             let drawn = shape(&mut cx, &font, text);
             let expected = shape(&mut cx, &regular, text);
             assert_eq!(drawn.len(), expected.len(), "{text} at {weight}");
