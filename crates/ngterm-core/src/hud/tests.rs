@@ -7,6 +7,7 @@ use super::layout::{
     HORIZONTAL_PADDING, NO_TEXT_COLOR, SPINNER_WIDTH, VERTICAL_PADDING, body_lines, cell_count, height_percent,
     height_points, markdown_body, width_percent, wrap, wrap_columns,
 };
+use super::painter::Painter;
 use super::*;
 use crate::clusters::tests::{CLUSTERS, whole};
 
@@ -968,4 +969,65 @@ fn a_width_a_hair_under_its_whole_cells_keeps_the_last_word_on_its_row() {
     let (painted, rows) = painted(&spec("eleven cells"), &padded(7.2, 18.0, 205.0, 1000.0));
 
     assert_eq!((painted, rows), (grid(16, 3), vec!["eleven cells".to_owned()]));
+}
+
+/// A measured pane of `columns` x `rows` cells with no padding.
+fn short_pane(columns: u32, rows: u32) -> PaneMetrics {
+    PaneMetrics::new(8.0, 18.0, f64::from(columns) * 8.0, f64::from(rows) * 18.0)
+}
+
+#[test]
+fn a_plain_body_higher_than_its_panel_shows_its_first_rows_and_counts_the_others() {
+    let detailed = HudSpec {
+        detail: Some("Restore sessions to Live sessions and restart ngterm".to_owned()),
+        ..spec(LONG)
+    };
+    let spinning = HudSpec {
+        spinner: Some(HudSpinner::Dot),
+        ..detailed.clone()
+    };
+    for hud in [&detailed, &spinning] {
+        let (_, whole) = painted(hud, &short_pane(40, 200));
+        let mut cut_panels = 0;
+        for height in 2..40 {
+            let (grid, rows) = painted(hud, &short_pane(40, height));
+            let frame = Painter::new().tick(&rendered_body(hud, grid, 1)).output.unwrap();
+
+            assert!(frame.matches("\x1b[E").count() < grid.rows, "{rows:?} in {grid:?}");
+            if whole.len() <= grid.rows {
+                assert_eq!(rows, whole, "{grid:?}");
+                continue;
+            }
+            cut_panels += 1;
+            let (last, first) = rows.split_last().unwrap();
+            assert_eq!(rows.len(), grid.rows);
+            assert_eq!(first, &whole[..first.len()]);
+            assert_eq!(last, &format!("\x1b[2m… {} more\x1b[22m", whole.len() - first.len()));
+        }
+        assert!(cut_panels > 1);
+    }
+}
+
+#[test]
+fn the_count_of_hidden_rows_is_centered_dimmed_and_cut_inside_a_narrow_panel() {
+    let message = spec("one\ntwo\nthree\nfour");
+    let frame = |columns: usize| {
+        let body = rendered_body(&message, grid(columns, 3), 1);
+        Painter::new().tick(&body).output.unwrap()
+    };
+
+    let wide = frame(20);
+    assert!(
+        wide.ends_with("\x1b[8Ctwo\x1b[E\x1b[6C\x1b[2m… 2 more\x1b[22m\x1b[0m"),
+        "{wide:?}"
+    );
+    let narrow = frame(9);
+    assert!(narrow.ends_with("\x1b[2C\x1b[2m… 2 \x1b[22m…\x1b[0m"), "{narrow:?}");
+}
+
+#[test]
+fn rows_that_need_the_padding_of_a_full_panel_stay_whole() {
+    let body = rendered_body(&spec("one\ntwo\nthree"), grid(20, 3), 1);
+
+    assert_eq!(body.lines().skip(1).collect::<Vec<_>>(), ["one", "two", "three"]);
 }
