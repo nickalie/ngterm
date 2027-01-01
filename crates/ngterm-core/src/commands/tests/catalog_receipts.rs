@@ -4,6 +4,7 @@
 
 use ngterm_proto::command::{CatalogCmd, LiveCmd, SessionCmd, WorkspaceCmd};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ngterm_proto::{AppIdentity, Args, CatalogReceipt, Command, Request, Response};
 use serde_json::{Value, json};
@@ -1249,4 +1250,76 @@ fn a_terminate_takes_an_operation_id_as_a_close_does() {
     );
     assert!(reply.ok, "{reply:?}");
     assert_eq!(receipt_of(&reply).map(|r| r.outcome), Some(outcome::APPLIED.to_owned()));
+}
+
+fn new_workspace(core: &mut Core, op_id: &str) -> Response {
+    let epoch = core.remote.respawns.epoch().to_owned();
+    core.dispatch(&Request {
+        cmd: Command::Workspace(WorkspaceCmd::New),
+        target: None,
+        args: Some(args(|a| {
+            a.name = Some("dev".to_owned());
+            a.op_id = Some(op_id.to_owned());
+            a.epoch = Some(epoch);
+        })),
+    })
+}
+
+/// With the state files' writer, the answers that promise a saved state still wait for the disk.
+#[test]
+fn a_receipt_a_pin_and_the_restore_mode_wait_for_the_disk() {
+    ngterm_host::fakes::run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = persistent_served(dir.path());
+        let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let breaks = Arc::clone(&broken);
+        crate::persist::writer::start_with(
+            dir.path(),
+            Box::new(move |_| {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                if breaks.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(std::io::Error::other("the disk broke"));
+                }
+                Ok(())
+            }),
+        );
+        let reply = new_workspace(&mut core, "ws");
+        assert!(reply.ok, "{reply:?}");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("\"dev\""));
+        assert!(on_disk(dir.path()).receipt("ws").is_some());
+        assert!(core.save_restore_mode(crate::persist::RestoreMode::Live));
+        let settings = dir.path().join("settings.json");
+        assert!(std::fs::read_to_string(&settings).unwrap().contains("live"));
+
+        broken.store(true, std::sync::atomic::Ordering::SeqCst);
+        let window = core.library().active_window_id().unwrap();
+        assert!(!core.save_window_checked(window));
+        assert!(!core.save_restore_mode(crate::persist::RestoreMode::None));
+        assert_eq!(core.configured_restore_mode(), crate::persist::RestoreMode::Live);
+        assert!(!new_workspace(&mut core, "second").ok);
+        assert!(on_disk(dir.path()).receipt("second").is_none());
+    });
+}
+
+/// The quit gives a disk that does not answer a short time, then leaves the last state in place.
+#[test]
+fn the_quit_save_does_not_wait_for_a_disk_that_does_not_answer() {
+    ngterm_host::fakes::run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = unsaved_receipt(dir.path());
+        crate::persist::writer::start_with(
+            dir.path(),
+            Box::new(|_| {
+                loop {
+                    std::thread::park();
+                }
+            }),
+        );
+        let started = std::time::Instant::now();
+        assert!(core.save_all());
+        let took = started.elapsed();
+        assert!(took < crate::persist::writer::QUIT_LIMIT * 5, "{took:?}");
+        assert!(std::fs::read_to_string(&file).unwrap().contains("\"dev\""));
+        assert!(on_disk(dir.path()).receipt("ws").is_some());
+    });
 }

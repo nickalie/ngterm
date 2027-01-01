@@ -15,7 +15,8 @@
 //! missing or corrupt window file opens as an empty tree. Write failures are logged and leave the model as it is; a
 //! failed index write is retried once a snapshot write shows the disk takes writes again. A failed index write marks
 //! the library ([`LibraryPersistence::index_unsaved`]) and a failed snapshot save its window
-//! ([`LibraryPersistence::snapshot_unsaved`]) until a write of the same file lands.
+//! ([`LibraryPersistence::snapshot_unsaved`]) until a write of the same file lands. In the running app a save counts as
+//! landed once [`writer`] has it; the next commit marks the ones that failed after that.
 //!
 //! When the save of a local window fails and its file does not list all its panes, the empty file `<ID>.unsaved` in the
 //! state directory records that, because only the disk can tell the next launch. The next save that lands removes it.
@@ -34,6 +35,7 @@ use uuid::Uuid;
 use super::parse_uuid_string;
 use super::recent_closed::RecentClosedStore;
 use super::snapshot::{PersistenceStore, Snapshot, WindowEntry, WindowSourceEntry, WindowsIndex};
+use super::writer;
 use crate::model::{
     AppStore, PendingCloseTimer, RecentClosedChange, RemoteSource, SaveRequest, Session, WatermarkRemoval, WindowEvent,
     WindowInfo, WindowLibrary,
@@ -151,6 +153,7 @@ impl LibraryPersistence {
     }
 
     fn mark_unsaved(&mut self, id: Uuid) {
+        writer::keep(&self.unsaved_path(id));
         match fs::File::create(self.unsaved_path(id)).and_then(|mark| mark.sync_all()) {
             Ok(()) => {
                 self.unmarked.remove(&id);
@@ -170,7 +173,10 @@ impl LibraryPersistence {
 
     fn clear_unsaved(&mut self, id: Uuid) {
         self.unmarked.remove(&id);
-        if let Err(error) = fs::remove_file(self.unsaved_path(id))
+        let mark = self.unsaved_path(id);
+        // after the save that waits: until that lands, only the mark tells the next launch of the loss
+        if writer::try_exists(&mark).unwrap_or(true)
+            && let Err(error) = writer::remove_once_saved(&mark, &self.window_path(id))
             && error.kind() != std::io::ErrorKind::NotFound
         {
             tracing::warn!(%error, window = %id, "clearing the record of the window's failed save failed");
@@ -192,7 +198,7 @@ impl LibraryPersistence {
 
     /// Whether window `id`'s file can be older than its last tree; a mark that cannot be looked up counts as one.
     fn is_marked_unsaved(&self, id: Uuid) -> bool {
-        self.unmarked.contains(&id) || self.unsaved_path(id).try_exists().unwrap_or(true)
+        self.unmarked.contains(&id) || writer::try_exists(&self.unsaved_path(id)).unwrap_or(true)
     }
 
     fn window_store(&self, id: Uuid) -> PersistenceStore {
@@ -494,6 +500,7 @@ impl LibraryPersistence {
     /// Drains the library's effects: writes the immediate saves, a changed index and the Open Recent changes (reloading
     /// the library's list from `recent-closed.json` after them), and returns the events and the debounced saves to arm.
     pub fn commit(&mut self, library: &mut WindowLibrary) -> Commit {
+        self.mark_late_failures(library);
         let effects = library.drain_effects();
         for window in &effects.cancelled_saves {
             self.pending.remove(window);
@@ -652,6 +659,53 @@ impl LibraryPersistence {
         Some(true)
     }
 
+    /// Marks the files whose save failed after [`writer`] had taken it.
+    fn mark_late_failures(&mut self, library: &WindowLibrary) {
+        if !writer::has_failures() {
+            return;
+        }
+        self.index_unsaved |= writer::take_failure(&self.index_path()).is_some();
+        for id in library.windows().iter().map(|info| info.id) {
+            let view_failed = writer::take_failure(&self.remote_view_path(id)).is_some();
+            let tree_failed = writer::take_failure(&self.window_path(id)).is_some();
+            if !view_failed && !tree_failed {
+                continue;
+            }
+            let store = library.store(id);
+            if store.is_some() {
+                self.snapshot_unsaved.insert(id);
+            }
+            let listed =
+                store.is_some_and(|store| self.lists_panes_of(id, &store.snapshot_with_leads(library.saved_leads())));
+            if tree_failed && !listed {
+                self.mark_unsaved(id);
+            }
+        }
+    }
+
+    /// Waits for the disk to take every open window and the index; whether all of them are on it.
+    pub(crate) fn wait_for_windows(&mut self, library: &WindowLibrary) -> bool {
+        let mut landed = writer::wait(&self.index_path());
+        for id in library.open_ids() {
+            landed &= self.wait_for_window(library, id);
+        }
+        self.mark_late_failures(library);
+        landed
+    }
+
+    /// Waits for the disk to take window `id`; whether it is on it.
+    pub(crate) fn wait_for_window(&mut self, library: &WindowLibrary, id: Uuid) -> bool {
+        let landed = writer::wait(&self.window_path(id)) && writer::wait(&self.remote_view_path(id));
+        self.mark_late_failures(library);
+        landed
+    }
+
+    /// The quit's last step: a short wait for the disk ([`writer::finish`]). Whether every window and the index landed.
+    pub(crate) fn finish(&mut self, library: &WindowLibrary) -> bool {
+        writer::finish(writer::QUIT_LIMIT);
+        self.wait_for_windows(library)
+    }
+
     /// Writes `windows.json`: the window list with open flags, and the frontmost window. Whether it landed.
     pub fn save_index(&mut self, library: &WindowLibrary) -> bool {
         let entries = library
@@ -742,8 +796,8 @@ impl LibraryPersistence {
         library.remove_window(id);
         self.removed.insert(id);
         // best effort: a window that never wrote its file has nothing to remove
-        let _ = fs::remove_file(self.window_path(id));
-        let _ = fs::remove_file(self.remote_view_path(id));
+        let _ = writer::remove(&self.window_path(id));
+        let _ = writer::remove(&self.remote_view_path(id));
         self.clear_unsaved(id);
     }
 

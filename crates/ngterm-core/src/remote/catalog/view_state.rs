@@ -126,7 +126,7 @@ impl RemoteWindowViewState {
     /// Reads `path`; a missing or unreadable file is the default state.
     #[must_use]
     pub fn load(path: &Path) -> Self {
-        std::fs::read(path)
+        crate::persist::writer::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()

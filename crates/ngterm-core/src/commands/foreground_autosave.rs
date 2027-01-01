@@ -66,7 +66,7 @@ impl Core {
             }
         }
         for window in changed {
-            self.save_window_checked(window);
+            self.save_window(window);
         }
     }
 
@@ -77,7 +77,7 @@ impl Core {
                 .as_ref()
                 .is_some_and(|persistence| persistence.snapshot_unsaved(window));
             if unsaved {
-                self.save_window_checked(window);
+                self.save_window(window);
             }
         }
     }
@@ -112,7 +112,7 @@ impl Core {
                 }
             }
             if dropped {
-                self.save_window_checked(window);
+                self.save_window(window);
             }
         }
     }
