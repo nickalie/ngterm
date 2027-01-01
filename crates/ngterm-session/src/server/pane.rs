@@ -690,8 +690,8 @@ impl Core {
         if images {
             // in this order: a look for a cut can copy a long sequence
             let whole = |state: &State| !state.upload_goes_on() && cut(state);
-            let (state, _) = self.wait_until(UPLOAD_WAIT.min(wait), |state| state.exit.is_some() || whole(state));
-            if state.exit.is_none() && whole(&state) {
+            let (state, done) = self.wait_until(UPLOAD_WAIT.min(wait), |state| state.exit.is_some() || whole(state));
+            if done && state.exit.is_none() {
                 return Ok(state);
             }
         }

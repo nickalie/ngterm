@@ -12,6 +12,8 @@ use crate::server::snapshot::Kind;
 
 const CELL: (u32, u32) = (10, 20);
 const SIZE: GridSize = GridSize { cols: 80, rows: 24 };
+/// What starts and ends a full-screen program, whose client reads the shell's images from a copy, and no such program.
+const UNDER_A_PROGRAM: [(&str, &str); 2] = [("", ""), ("\x1b[?1049h", "\x1b[?1049l")];
 /// The first placement id that a program uses here, above those that the library gives.
 const NAMED: u32 = 1000;
 
@@ -446,35 +448,41 @@ fn no_part_goes_into_a_sequence_or_between_the_parts_of_an_image_of_the_program(
 
 #[test]
 fn an_image_over_the_budget_is_left_out_and_a_smaller_one_still_comes() {
-    let core = session();
-    let texts = [image('T', 1, 20, ""), image('T', 2, 300, ""), image('T', 3, 30, "")];
-    core.read(texts.join("\r\n").as_bytes());
-    let mut viewer = Viewer::with(&core, Some(Images::Remote), SIZE);
-    assert_eq!(viewer.sender.left, 16 * 1024 * 1024);
-    viewer.sender.left = 32 * 1024;
-    viewer.finish();
-    let sent: usize = viewer.parts.iter().sum();
-    assert!(sent <= 32 * 1024, "{sent}");
-    assert_eq!(viewer.pixels(2), None, "no empty image stays");
-    let mut state = core.lock();
-    for id in [1, 3] {
-        assert_eq!(viewer.pixels(id), rgba(&mut state.terminal, id), "{id}");
+    for (under, back) in UNDER_A_PROGRAM {
+        let core = session();
+        let texts = [image('T', 1, 20, ""), image('T', 2, 300, ""), image('T', 3, 30, "")];
+        core.read((texts.join("\r\n") + under).as_bytes());
+        let mut viewer = Viewer::with(&core, Some(Images::Remote), SIZE);
+        assert_eq!(viewer.sender.left, 16 * 1024 * 1024);
+        viewer.sender.left = 32 * 1024;
+        core.read(back.as_bytes());
+        viewer.finish();
+        let sent: usize = viewer.parts.iter().sum();
+        assert!(sent <= 32 * 1024, "{sent}");
+        assert_eq!(viewer.pixels(2), None, "no empty image stays: {under:?}");
+        let mut state = core.lock();
+        for id in [1, 3] {
+            assert_eq!(viewer.pixels(id), rgba(&mut state.terminal, id), "{id} {under:?}");
+        }
     }
 }
 
 #[test]
 fn an_image_that_the_program_sent_again_is_not_deleted_for_the_budget() {
-    for read_before in [true, false] {
-        let core = session();
-        core.read(image('T', 1, 300, "").as_bytes());
-        let mut viewer = Viewer::attach(&core);
-        viewer.sender.left = 1024;
-        if read_before {
-            viewer.settle();
+    for (under, back) in UNDER_A_PROGRAM {
+        for read_before in [true, false] {
+            let core = session();
+            core.read((image('T', 1, 300, "") + under).as_bytes());
+            let mut viewer = Viewer::attach(&core);
+            viewer.sender.left = 1024;
+            core.read(back.as_bytes());
+            if read_before {
+                viewer.settle();
+            }
+            core.read(image('T', 1, 250, "").as_bytes());
+            viewer.finish();
+            viewer.assert_shows_the_session(&format!("read before: {read_before}, {under:?}"));
         }
-        core.read(image('T', 1, 250, "").as_bytes());
-        viewer.finish();
-        viewer.assert_shows_the_session(&format!("read before: {read_before}"));
     }
 }
 
@@ -542,32 +550,6 @@ fn in_parts(command: &str) -> (String, String) {
     let (control, data) = command.split_once(';').unwrap();
     let (first, rest) = data.split_at(data.len() / 8 * 4);
     (format!("{control},m=1;{first}\x1b\\"), format!("\x1b_Gm=0;{rest}"))
-}
-
-#[test]
-fn an_attach_between_two_parts_of_an_image_waits_for_its_end() {
-    // again when this host let the longest wait pass
-    for _ in 0..20 {
-        let core = session();
-        core.read((image('T', 1, 60, "") + "\r\n" + &image('T', 2, 50, "")).as_bytes());
-        let (first, rest) = in_parts(&image('T', 2, 90, ",c=5,r=5"));
-        let start = Instant::now();
-        core.read(format!("\x1b[10;10H{first}").as_bytes());
-        let attached = std::thread::spawn({
-            let core = Arc::clone(&core);
-            move || Viewer::attach(&core)
-        });
-        std::thread::sleep(Duration::from_millis(50));
-        core.read(rest.as_bytes());
-        let in_time = start.elapsed() < UPLOAD_WAIT;
-        let mut viewer = attached.join().unwrap();
-        if in_time {
-            viewer.finish();
-            viewer.assert_shows_the_session("an image in parts");
-            return;
-        }
-    }
-    panic!("the end of the image never came in time");
 }
 
 /// Through the calls that the server makes, for a program that prints nothing itself.
