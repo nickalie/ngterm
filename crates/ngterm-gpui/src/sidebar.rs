@@ -331,8 +331,7 @@ impl Sidebar {
         }
     }
 
-    /// Dismisses the open menu, as an item's click does after running it (tests).
-    #[cfg(test)]
+    /// Dismisses the open menu, as an item's click does after running it: what opened it closes it, and the record ends.
     pub(crate) fn dismiss_menu(&self, cx: &mut App) {
         if let Some(menu) = self.menu.as_ref().and_then(|menu| menu.popup.upgrade()) {
             menu.update(cx, |_, cx| cx.emit(gpui_kit::DismissEvent));
@@ -376,9 +375,10 @@ impl Sidebar {
         }
         store.note_sidebar_expansion(open.workspaces);
         self.context = SidebarContext::take(store, &settings, tint_placement);
-        if !self.shown || !self.context.footer.new_session {
-            // its popup goes with a frame drawn later, which may be long in coming
-            self.add_session_menu_closed();
+        let button_drawn = self.shown && self.context.footer.new_session;
+        if !button_drawn && matches!(&self.menu, Some(open) if open.owner == MenuOwner::AddSession) {
+            // without a frame, its popup would stay, and open again with the button
+            self.dismiss_menu(cx);
         }
         let selected = store.selected_session_id();
         self.context.menu.remote = core.remote_window_facts(id);

@@ -1005,6 +1005,9 @@ impl WindowView {
         // after the deck, which may have given a terminal the keyboard: a bar that came up takes it unless a modal
         // holds it
         self.search.update(cx, |bar, cx| bar.sync(core, !modal, window, cx));
+        if modal || self.search.read(cx).focus_handle(cx).is_focused(window) {
+            self.dismiss_menus(cx);
+        }
         self.strip = core.remote_window_strip(id);
         let inset = terminal_area_inset(core, id);
         self.switcher.update(cx, |switcher, cx| switcher.sync(core, inset, cx));
@@ -1020,6 +1023,12 @@ impl WindowView {
         self.sync_title(core, dialog || alert, window, cx);
         cx.notify();
         focused
+    }
+
+    /// Closes the open menus: a dialog or the find bar took the keyboard from them, and they would not get it back.
+    fn dismiss_menus(&self, cx: &mut Context<Self>) {
+        self.sidebar.update(cx, |sidebar, cx| sidebar.dismiss_menu(cx));
+        self.titlebar.update(cx, |bar, cx| bar.dismiss_menu(cx));
     }
 
     /// Whether a menu of the sidebar or the app menu is open: it holds the keyboard and is drawn over the content.

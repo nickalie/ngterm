@@ -1466,6 +1466,71 @@ fn the_add_session_menu_keeps_the_keyboard_while_the_shown_session_changes(cx: &
 }
 
 #[gpui_kit::test]
+fn a_find_bar_that_comes_up_under_an_open_menu_closes_the_menu(cx: &mut TestAppContext) {
+    use ngterm_core::model::{SearchReport, StatusPane};
+
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    let session = s.active().unwrap();
+    let bar_holds = |s: &mut Shell<'_>| s.holds(|view, cx| Some(view.search_bar().read(cx).focus_handle(cx)));
+    for menu in ["add-session", "app-menu-button"] {
+        s.click(menu);
+        s.settle();
+        assert_eq!(s.menus_drawn(), 1, "{menu}");
+        s.search(|search| {
+            search.apply(StatusPane::Left, SearchReport::Started(None));
+        });
+        s.settle();
+        assert_eq!(s.menus_drawn(), 0, "{menu}");
+        assert!(bar_holds(&mut s), "{menu}: the bar has the keyboard");
+
+        s.click(menu);
+        s.settle();
+        assert_eq!(s.menus_drawn(), 1, "{menu}: a menu opened from the bar stays");
+        s.cx.simulate_keystrokes("escape");
+        s.settle();
+        assert_eq!(s.menus_drawn(), 0, "{menu}: Escape closes it");
+        assert!(bar_holds(&mut s), "{menu}: the bar has the keyboard back");
+
+        let token = s.view.read_with(s.cx, |view, cx| {
+            view.deck().read(cx).shown_terminal().unwrap().token().to_owned()
+        });
+        s.state.core.report_search(session, &token, SearchReport::Ended);
+        s.state.settle();
+        s.settle();
+        assert!(s.terminal_focused(), "{menu}: the terminal has the keyboard back");
+    }
+}
+
+/// The sidebar hides and shows again between two frames, as a zoom that ends at once does it.
+#[gpui_kit::test]
+fn an_add_session_menu_whose_button_goes_for_less_than_a_frame_closes(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    s.click("add-session");
+    s.settle();
+    assert_eq!(s.menus_drawn(), 1);
+
+    let (view, id, core) = (s.view.clone(), s.window, &mut s.state.core);
+    // the test window draws when the update ends
+    view.update_in(s.cx, |view, window, cx| {
+        for visible in [false, true] {
+            core.library_mut().store_mut(id).unwrap().set_sidebar_visible(visible);
+            let _ = view.sync(core, window, cx);
+        }
+    });
+    s.settle();
+    assert!(s.cx.debug_bounds("add-session").is_some(), "the button is back");
+    assert_eq!(s.menus_drawn(), 0, "its menu is not");
+    assert!(s.terminal_focused(), "the terminal has the keyboard");
+
+    s.click("add-session");
+    s.settle();
+    assert_eq!(s.menus_drawn(), 1, "the button opens its menu again");
+    assert!(!s.terminal_focused());
+}
+
+#[gpui_kit::test]
 fn the_menus_settings_and_quit_reach_the_frontend(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.click("app-menu-button");
@@ -3314,14 +3379,40 @@ fn the_settings_popup_has_the_keyboard_as_soon_as_an_alert_over_it_is_gone(cx: &
     assert!(s.settings_held());
 }
 
+/// A menu under a dialog has lost the keyboard: it closes, so that the dialog's close gives the keyboard to the terminal.
 #[gpui_kit::test]
-fn an_alert_that_closes_over_an_open_menu_leaves_the_terminal_without_the_keyboard(cx: &mut TestAppContext) {
+fn a_dialog_over_an_open_menu_closes_the_menu_and_gives_the_terminal_the_keyboard_back(cx: &mut TestAppContext) {
+    type Open = fn(&mut Shell<'_>);
+    let menus: [(&str, Open); 3] = [
+        ("the add-session menu", |s| s.click("add-session")),
+        ("the app menu", |s| s.click("app-menu-button")),
+        ("a row menu", |s| drop(s.open_var_row_menu())),
+    ];
+    let dialogs: [(&str, &str, Open); 4] = [
+        ("the palette", "escape", |s| {
+            open_palette(s, ngterm_core::palette::PaletteMode::Actions);
+        }),
+        ("a picker", "escape", |s| drop(open_pick(s))),
+        ("a GUI ask", "enter", |s| drop(open_gui_ask(s))),
+        ("an alert", "escape", |s| open_prompt(s, &Rc::default())),
+    ];
     let mut s = shell(cx);
-    s.click("app-menu-button");
-    s.settle();
-    open_prompt(&mut s, &Rc::default());
-    assert!(s.menu_open() && s.alert_open());
-    s.cx.simulate_keystrokes("escape");
-    assert!(!s.alert_open());
-    assert!(s.menu_open() && !s.terminal_focused());
+    s.cx.activate_a11y();
+    for (menu, open_menu) in menus {
+        for (dialog, answer, open_dialog) in dialogs {
+            open_menu(&mut s);
+            s.settle();
+            assert_eq!(s.menus_drawn(), 1, "{menu} is open");
+            open_dialog(&mut s);
+            assert_eq!(s.menus_drawn(), 0, "{dialog} closes {menu}");
+            assert!(!s.terminal_focused(), "{dialog} has the keyboard, not {menu}");
+            s.cx.simulate_keystrokes(answer);
+            s.settle();
+            assert!(
+                !s.alert_open() && !s.state.core.modal_pending(s.window) && s.state.core.palette_mode().is_none(),
+                "{answer} got to {dialog} over {menu}"
+            );
+            assert!(s.terminal_focused(), "{dialog} over {menu} gave the keyboard back");
+        }
+    }
 }
