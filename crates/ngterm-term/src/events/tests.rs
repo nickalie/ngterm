@@ -19,7 +19,7 @@ fn notification(body: &str) -> PaneEvent {
 fn queued(events: impl IntoIterator<Item = PaneEvent>) -> Vec<PaneEvent> {
     let queue = EventQueue::default();
     events.into_iter().for_each(|event| queue.push(event));
-    queue.take().0
+    queue.take(usize::MAX).0
 }
 
 /// The directory and the title a pane shows after `events`, one by one: a title that equals the directory is dropped
@@ -145,6 +145,6 @@ fn what_does_not_merge_is_taken_in_batches_and_in_order() {
     assert!(!queue.is_full());
     events[BATCH - 1..].iter().cloned().for_each(|event| queue.push(event));
     assert!(queue.is_full());
-    assert_eq!(queue.take(), (events[..BATCH].to_vec(), true));
-    assert_eq!(queue.take(), (events[BATCH..].to_vec(), false));
+    assert_eq!(queue.take(BATCH), (events[..BATCH].to_vec(), true));
+    assert_eq!(queue.take(BATCH), (events[BATCH..].to_vec(), false));
 }

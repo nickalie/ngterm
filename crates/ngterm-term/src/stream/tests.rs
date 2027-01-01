@@ -615,6 +615,25 @@ fn a_reader_past_the_high_mark_waits_until_the_pane_catches_up() {
 }
 
 #[test]
+fn one_take_for_each_wake_gives_a_whole_flood_and_the_output_after_it() {
+    const COUNT: usize = 5000;
+    let fixture = stream(PaneConfig::new(SIZE));
+    // one delivery below the worker's slice, so all of these events wait before the worker looks at the queue again
+    assert!(fixture.feed.deliver(&b"\x1b]9;n\x07".repeat(COUNT)));
+    assert!(fixture.feed.deliver(b"after"));
+    let mut taken = 0;
+    while taken < COUNT {
+        fixture
+            .woken
+            .recv_timeout(DEADLINE)
+            .unwrap_or_else(|_| panic!("no wake for the rest after {taken} events"));
+        taken += fixture.pane.take_events().len();
+    }
+    assert_eq!(taken, COUNT);
+    fixture.screen_until("after");
+}
+
+#[test]
 fn a_reply_flood_is_capped_as_the_pty_actors_is() {
     // the program floods queries and reads no input: replies past the cap are dropped, never queued without bound
     let outbound = Outbound::new(4);
