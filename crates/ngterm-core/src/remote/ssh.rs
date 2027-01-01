@@ -355,6 +355,12 @@ pub fn attach_tail(
             crate::attach_bridge::VARIABLE,
             crate::attach_bridge::variable(nonce)
         ));
+        // a Windows origin gets no variable: its pseudoconsole drops each image, so a session there has none
+        words.push(format!(
+            "{}={}",
+            crate::attach_bridge::IMAGES_VARIABLE,
+            crate::attach_bridge::IMAGES_VALUE
+        ));
     }
     words.extend(
         lead.map(LeadAttachment::assignments)
@@ -1533,6 +1539,7 @@ mod tests {
         } else {
             assert_eq!(tail.contains("'attach-bridge'"), bridged);
             assert_eq!(tail.contains("NGTERM_ATTACH_BRIDGE=1:viewer-nonce"), bridged);
+            assert_eq!(tail.contains("NGTERM_ATTACH_IMAGES=1"), bridged);
         }
     }
 

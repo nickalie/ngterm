@@ -82,6 +82,9 @@
 //! machine's loopback loads through a forward after the phone renewed its key line. A page session comes back after a
 //! dropped link.
 //!
+//! The test of [`pictures`] prints a picture in the pane: it is there again after a hide and a show, after a lost link
+//! and after Take control, each of which attaches the pane to a new terminal.
+//!
 //! Without `sshd` a test skips with a reason, unless `CI` is set: there it fails.
 //!
 //! Linux only, as the script is: the support code is Unix (file modes, an unprivileged `sshd`), and the other hosts'
@@ -127,6 +130,9 @@ mod phone;
 #[cfg(test)]
 #[path = "support/picks.rs"]
 mod picks;
+#[cfg(test)]
+#[path = "support/pictures.rs"]
+mod pictures;
 #[cfg(test)]
 #[path = "support/restarts.rs"]
 mod restarts;
@@ -384,6 +390,20 @@ fn a_phone_beside_a_desktop_gets_its_panels_its_lead_back_and_the_asks_for_the_p
     phone.connect(world.proxy.port());
     assert_isolated(&world, &phone);
     notices::notices_leads_and_asks(&world, &mut phone, &mut desk);
+}
+
+#[test]
+#[ignore = "needs a staged ngterm-headless and sshd: run scripts/test-mobile-e2e.sh"]
+fn a_phone_shows_the_picture_that_was_on_the_screen_before_it_attached() {
+    let Some(binary) = sshd_or_skip() else {
+        return;
+    };
+    let _alone = machine::one_at_a_time();
+    let world = World::start(&binary);
+    let mut phone = Client::new("picture phone", &world);
+    phone.connect(world.proxy.port());
+    assert_isolated(&world, &phone);
+    pictures::a_picture_stays_through_each_attach(&world, &mut phone);
 }
 
 #[test]
