@@ -272,13 +272,25 @@ impl Geometry {
     /// The grid of `screen` (width, height in device pixels) with cells of `cell`.
     #[must_use]
     pub fn new(screen: (u32, u32), cell: &CellMetrics, explicit: Padding, balance: PaddingBalance) -> Self {
-        let grid = |padding: Padding| {
-            (
-                fit(screen.0.saturating_sub(padding.left + padding.right), cell.cell_width),
-                fit(screen.1.saturating_sub(padding.top + padding.bottom), cell.cell_height),
-            )
-        };
-        let (cols, rows) = grid(explicit);
+        let grid = (
+            fit(screen.0.saturating_sub(explicit.left + explicit.right), cell.cell_width),
+            fit(
+                screen.1.saturating_sub(explicit.top + explicit.bottom),
+                cell.cell_height,
+            ),
+        );
+        Self::of_grid(grid, screen, cell, explicit, balance)
+    }
+
+    /// A `grid` (columns, rows) that something else measured, in `screen`: the padding gives way to it.
+    #[must_use]
+    pub fn of_grid(
+        (cols, rows): (u16, u16),
+        screen: (u32, u32),
+        cell: &CellMetrics,
+        explicit: Padding,
+        balance: PaddingBalance,
+    ) -> Self {
         let padding = match balance {
             PaddingBalance::False => explicit,
             PaddingBalance::True | PaddingBalance::Equal => {
