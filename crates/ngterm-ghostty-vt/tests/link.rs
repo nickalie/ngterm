@@ -80,7 +80,7 @@ fn the_default_cursor_applies_now_and_on_a_decscusr_reset() -> TestResult {
         (CursorStyle::Block, false),
         "the library's default"
     );
-    terminal.set_default_cursor(CursorStyle::Bar, true)?;
+    terminal.set_default_cursor(CursorStyle::Bar, Some(true))?;
     assert_eq!(
         cursor(&mut terminal, &mut state)?,
         (CursorStyle::Bar, true),

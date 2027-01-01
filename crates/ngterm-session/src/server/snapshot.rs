@@ -220,7 +220,8 @@ fn capture_all(
     if inserts {
         out.extend_from_slice(b"\x1b[4h");
     }
-    cursor::write(terminal, &mut out)?;
+    let blink = terminal.program_blink();
+    cursor::write(terminal, blink, &mut out)?;
     if let Some(asked) = terminal.mouse_shift_capture() {
         out.extend_from_slice(if asked { b"\x1b[>1s" } else { b"\x1b[>0s" });
     }
@@ -330,7 +331,7 @@ fn primary_screen(
         let (column, row) = primary.cursor();
         out.extend_from_slice(format!("\x1b[?6h\x1b[{};{}H", row + 1, column + 1).as_bytes());
     }
-    cursor::write(&mut primary, out)?;
+    cursor::write(&mut primary, terminal.program_blink(), out)?;
     out.extend_from_slice(format!("\x1b7\x1b[?{mode}h").as_bytes());
     out.extend_from_slice(FRESH_PEN);
     if designates_charsets(&mut primary)? {

@@ -1245,6 +1245,17 @@ impl Pane {
         self.release(state);
     }
 
+    /// The `cursor-style-blink` of the client `id`'s user is now `blink`: while the client owns the replies, the
+    /// session's terminal answers the program as that user's does. Nothing for a client not attached.
+    pub fn set_cursor_blink(&self, id: ClientId, blink: Option<bool>, reload: bool) {
+        let mut state = self.core.lock();
+        if state.exit.is_some() {
+            return;
+        }
+        state.remember_blink(id, blink, reload);
+        self.release(state);
+    }
+
     /// Apply the attached client's config facts and send one mode 2031 report when it owns replies.
     pub fn config_reloaded(&self, id: ClientId, metadata: ReplyMetadata) {
         let mut state = self.core.lock();
@@ -2465,6 +2476,29 @@ mod tests {
         // a read after it: its answer goes behind the report
         assert!(core.read(b"\x1b[5n").is_empty());
         assert_eq!(core.outlet.take(), [b"\x1b[?997;1n".to_vec(), b"\x1b[0n".to_vec()]);
+    }
+
+    #[test]
+    fn the_program_reads_back_the_cursor_blink_of_the_reply_owner() {
+        let (core, creator) = core(ReplyMetadata::default());
+        let owner = creator.subscription.id();
+        let asked = |output: &str| {
+            let _ = core.read(format!("{output}\x1b[?12$p").as_bytes());
+            String::from_utf8(core.outlet.take().concat()).unwrap()
+        };
+        let (on, off) = ("\x1b[?12;1$y", "\x1b[?12;2$y");
+        assert_eq!(asked("\x1b[?12l"), off, "no user set a blink");
+        core.lock().remember_blink(owner, Some(true), false);
+        assert_eq!(asked(""), on);
+        assert_eq!(asked("\x1b[?12l"), on, "a set blink stays");
+        assert_eq!(asked("\x1b[2 q"), off, "DECSCUSR has its own blink");
+        assert_eq!(asked("\x1b[0 q"), on);
+        core.lock().remember_blink(owner, Some(false), true);
+        assert_eq!(asked("\x1b[?12h"), off);
+        core.lock().remember_blink(owner, None, true);
+        assert_eq!(asked(""), on, "a reload gives the default again");
+        core.lock().remember_blink(ClientId::MAX, Some(false), false);
+        assert_eq!(asked(""), on, "a client that is not attached has no say");
     }
 
     #[test]

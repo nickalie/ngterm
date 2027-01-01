@@ -623,6 +623,7 @@ impl Pane {
         let live = Arc::new(Live::new(read_pause, config.write_limit, config.kitty_image_limit > 0));
         shared.replies.go_live(Arc::clone(&live));
         live.update_metadata(live.metadata_of(&shared, config.color_scheme));
+        live.set_cursor_blink(config.cursor.blink);
         let stop = |err: PaneError, worker: Option<JoinHandle<()>>| {
             shared.mailbox.shutdown();
             live.leave();
@@ -1002,6 +1003,10 @@ impl Pane {
         cursor
             .apply(&mut lock(&self.shared.vt).terminal)
             .map_err(PaneError::terminal)?;
+        #[cfg(feature = "local")]
+        if let Io::Live(live) = &self.io {
+            live.set_cursor_blink(cursor.blink);
+        }
         self.shared.wake();
         Ok(())
     }

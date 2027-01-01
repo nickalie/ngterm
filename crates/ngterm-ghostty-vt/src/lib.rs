@@ -110,6 +110,7 @@ pub use render::{
     CursorPosition, CursorStyle, Dirty, PendingUpdate, RenderColors, RenderCursor, RenderState, RowId, RowRef, Rows,
 };
 pub use render_images::{RenderImage, RenderImages};
+pub use scan::blink::{BlinkTracker, ProgramBlink};
 pub use scan::prompt::{PromptClick, PromptTracker};
 pub use scan::{ClipboardReadDetails, KittyUpload, ReadCandidate, ReadScope, Scanner};
 pub use search::{Match, Search, SearchDirection, SearchResults, SearchStatus};

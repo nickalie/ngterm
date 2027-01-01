@@ -207,12 +207,36 @@ pub struct PaneState {
     /// of the image that each one replaces, 0 for none. An older server sends none.
     #[serde(default)]
     pub image_uploads: [Option<u32>; 2],
+    /// What the program chose for the blink of the cursor; an older server sends none.
+    #[serde(default)]
+    pub blink: Option<BlinkState>,
     /// The output offset the cut stands at.
     pub offset: u64,
     pub revision: u64,
     pub vt: VtEncoding,
     pub vt_len: u64,
     pub replies_len: u64,
+}
+
+/// [`vt::ProgramBlink`] on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlinkState {
+    #[serde(default)]
+    pub shape: Option<bool>,
+    #[serde(default)]
+    pub mode: Option<bool>,
+}
+
+impl From<vt::ProgramBlink> for BlinkState {
+    fn from(vt::ProgramBlink { shape, mode }: vt::ProgramBlink) -> Self {
+        Self { shape, mode }
+    }
+}
+
+impl From<BlinkState> for vt::ProgramBlink {
+    fn from(BlinkState { shape, mode }: BlinkState) -> Self {
+        Self { shape, mode }
+    }
 }
 
 /// The handoff's manifest: versioned, the source's identity, what the replacement must be, the panes.
@@ -857,12 +881,26 @@ mod tests {
             cell_width_px: 9,
             cell_height_px: 18,
             image_uploads: [None, Some(7)],
+            blink: None,
             offset: 1234,
             revision: 7,
             vt,
             vt_len: 10,
             replies_len: 0,
         }
+    }
+
+    #[test]
+    fn a_pane_of_an_older_server_has_no_blink_and_a_new_one_keeps_both_choices() {
+        let mut state = pane("ngterm-a", VtEncoding::Binary);
+        state.blink = Some(BlinkState {
+            shape: Some(true),
+            mode: Some(false),
+        });
+        let mut sent = serde_json::to_value(&state).unwrap();
+        assert_eq!(serde_json::from_value::<PaneState>(sent.clone()).unwrap(), state);
+        sent.as_object_mut().unwrap().remove("blink");
+        assert_eq!(serde_json::from_value::<PaneState>(sent).unwrap().blink, None);
     }
 
     #[test]

@@ -446,10 +446,12 @@ impl PaneSlot {
         if std::mem::replace(&mut *lock(&self.cursor), cursor) == cursor {
             return Ok(());
         }
-        match current.as_ref() {
-            Some(terminal) => Ok(terminal.set_cursor_defaults(cursor)?),
-            None => Ok(()),
+        if let Some(terminal) = current.as_ref() {
+            terminal.set_cursor_defaults(cursor)?;
+            // the machine's attach asks for the blink again only on this report, and answers the programs with it
+            terminal.config_reloaded(self.color_scheme());
         }
+        Ok(())
     }
 
     /// The side of the view's theme, which a terminal built for the pane starts on: light until the view gives one.
@@ -659,8 +661,8 @@ impl Pane {
 
     /// The cursor the terminal starts from and a reset restores, kept for every later attach, as [`crate::HostLook`]
     /// gives it: `style` is a ghostty `cursor-style` name. A `style` of `None`, or one not known, is a block, and a
-    /// `blink` of `None` blinks, as in ghostty. A cursor a program set (DECSCUSR) stays as it set it; a blink it set
-    /// alone (DEC mode 12) can end when this cursor changes, as in ghostty, or at an attach.
+    /// `blink` of `None` blinks, as in ghostty. A cursor a program set (DECSCUSR) stays as it set it. A blink it set
+    /// alone (DEC mode 12) counts only with a `blink` of `None`, and can end when this cursor changes, as in ghostty.
     ///
     /// # Errors
     ///
@@ -672,7 +674,7 @@ impl Pane {
     pub fn set_cursor(&self, style: Option<String>, blink: Option<bool>) -> Result<(), PaneInputError> {
         self.slot.set_cursor(CursorDefaults {
             style: cursor_style(style.as_deref()),
-            blink: blink.unwrap_or(true),
+            blink,
         })
     }
 

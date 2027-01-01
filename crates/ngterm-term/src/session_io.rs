@@ -205,6 +205,10 @@ enum Message {
     },
     Facts(Facts),
     Clear(Clear),
+    CursorBlink {
+        blink: Option<bool>,
+        reload: bool,
+    },
     Answer {
         request: Delegated,
         reply: DelegatedReply,
@@ -302,6 +306,8 @@ pub(crate) struct Live {
     next_read: AtomicU64,
     /// The facts last sent, which an attach starts with.
     metadata: Mutex<ReplyMetadata>,
+    /// The user's `cursor-style-blink`, which an attach starts with.
+    cursor_blink: Mutex<Option<bool>>,
     /// The pane's terminal shows Kitty graphics.
     kitty_graphics: AtomicBool,
     /// The first attach was answered (its session created or found, or the attach failed and the pane's end was
@@ -322,6 +328,7 @@ impl Live {
             pending: Mutex::new(HashMap::new()),
             next_read: AtomicU64::new(0),
             metadata: Mutex::new(ReplyMetadata::default()),
+            cursor_blink: Mutex::new(None),
             kitty_graphics: AtomicBool::new(kitty_graphics),
             first_answer: (Mutex::new(false), Condvar::new()),
         }
@@ -482,6 +489,17 @@ impl Live {
         });
     }
 
+    /// The user's `cursor-style-blink` of a config just applied; a connection to come gets it at its start.
+    pub(crate) fn set_cursor_blink(&self, blink: Option<bool>) {
+        let mut outbox = lock(&self.outbox);
+        *lock(&self.cursor_blink) = blink;
+        if outbox.writer.is_some() && !outbox.closed {
+            outbox.queue.push_back(Message::CursorBlink { blink, reload: true });
+            drop(outbox);
+            self.outbox_changed.notify_all();
+        }
+    }
+
     pub(crate) fn set_kitty_graphics(&self, shown: bool) {
         self.kitty_graphics.store(shown, Ordering::Release);
     }
@@ -569,6 +587,9 @@ impl Live {
         }
         outbox.refused = false;
         outbox.clears_screen = writer.clears_screen();
+        if let blink @ Some(_) = *lock(&self.cursor_blink) {
+            outbox.queue.push_front(Message::CursorBlink { blink, reload: false });
+        }
         outbox.writer = Some((connection, writer));
         drop(outbox);
         self.outbox_changed.notify_all();
@@ -666,6 +687,7 @@ fn send(writer: &AttachWriter, connection: u64, message: Message) -> Result<(), 
         }),
         Message::Facts(facts) => facts.send(writer),
         Message::Clear(clear) => writer.clear(clear).map(drop),
+        Message::CursorBlink { blink, reload } => writer.cursor_blink(blink, reload),
         Message::Answer {
             request,
             reply,

@@ -749,7 +749,10 @@ impl FakeScript {
         };
         let attach = hello.role == wire::Role::Attach;
         let turn = if attach { self.next_turn() } else { Turn::Drop };
-        let capabilities = [wire::CAPABILITY_RESIZE_WITH_METADATA.to_owned()];
+        let capabilities = [
+            wire::CAPABILITY_RESIZE_WITH_METADATA.to_owned(),
+            wire::CAPABILITY_CURSOR_BLINK.to_owned(),
+        ];
         let mut welcomed = welcome(&hello, frame.protocol, "fake", &capabilities);
         if matches!(turn, Turn::Refuse) {
             welcomed.error = Some(wire::ControlError::new(
@@ -1161,6 +1164,31 @@ fn a_clear_goes_to_a_server_that_takes_it_in_order_and_is_dropped_with_a_refused
     live.refused();
     assert!(lock(&live.outbox).queue.is_empty());
     assert!(!live.clear(Clear::Terminal), "a refused pane has only its own screen");
+}
+
+#[test]
+fn a_pane_tells_its_server_the_cursor_blink_at_the_attach_and_after_each_config() {
+    let server = FakeServer::start([Turn::Listen]);
+    let mut config = crate::PaneConfig::new(SIZE);
+    config.cursor.blink = Some(false);
+    let pane = crate::Pane::attach_live(Ok(server.prepared()), &config).unwrap();
+    wait_screen(&pane, "ready");
+    let unset = crate::CursorDefaults::default();
+    pane.set_cursor_defaults(unset).unwrap();
+    let blinks = || -> Vec<(Option<bool>, bool)> {
+        lock(&server.script.requests)
+            .iter()
+            .filter_map(|message| match message {
+                wire::AttachClientMessage::CursorBlink { blink, reload } => Some((*blink, *reload)),
+                _ => None,
+            })
+            .collect()
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while blinks().len() < 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(blinks(), [(Some(false), false), (None, true)]);
 }
 
 #[test]

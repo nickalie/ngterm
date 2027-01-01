@@ -650,6 +650,7 @@ mod tests {
             cell_width_px: 0,
             cell_height_px: 0,
             image_uploads: [None; 2],
+            blink: None,
             offset: 0,
             revision: 0,
             vt: VtEncoding::Binary,

@@ -968,3 +968,81 @@ fn kitty_text_and_listing_requests_keep_the_head_text_adapter_empty_success_case
         );
     }
 }
+
+/// A bridge viewer whose terminal answered the probe with `answers` before the fence.
+fn bridged(answers: Vec<Answer>) -> (Relay, Effects) {
+    let now = Instant::now();
+    let mut relay = Relay::new(None, GRID, None);
+    relay.enable_bridge(Some("n".to_owned()));
+    let mut fx = Effects::default();
+    relay.start(true, now, &mut fx);
+    for answer in answers.into_iter().chain([Answer::PrimaryAttributes]) {
+        relay.answer(answer, now, &mut fx);
+    }
+    (relay, fx)
+}
+
+fn blinks_sent(fx: &Effects) -> Vec<Option<bool>> {
+    fx.outgoing
+        .iter()
+        .filter_map(|outgoing| match outgoing {
+            Outgoing::CursorBlink(blink) => Some(*blink),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_terminal_that_holds_the_blink_through_both_modes_has_it_set() {
+    for (answers, sent) in [
+        (vec![true, true], vec![Some(true)]),
+        (vec![false, false], vec![Some(false)]),
+        (vec![false, true], Vec::new()),
+        (vec![true], Vec::new()),
+        (Vec::new(), Vec::new()),
+    ] {
+        let (relay, fx) = bridged(answers.iter().copied().map(Answer::CursorBlink).collect());
+        assert_eq!(blinks_sent(&fx), sent, "{answers:?}");
+        assert_eq!(relay.cursor_blink(), sent.first().copied().flatten(), "{answers:?}");
+    }
+}
+
+#[test]
+fn a_reload_of_a_bridge_viewers_terminal_asks_for_the_blink_again() {
+    let held = || vec![Answer::CursorBlink(false), Answer::CursorBlink(false)];
+    let (mut relay, _) = bridged(held());
+    let fx = answered(&mut relay, vec![Answer::ColorScheme(ColorScheme::Dark)]);
+    assert!(String::from_utf8_lossy(&fx.stdout).contains("\x1b[?12s"));
+    let unset = vec![
+        Answer::CursorBlink(false),
+        Answer::CursorBlink(true),
+        Answer::PrimaryAttributes,
+    ];
+    assert_eq!(blinks_sent(&answered(&mut relay, unset)), [None]);
+}
+
+#[test]
+fn a_terminal_that_is_no_bridge_viewer_is_not_asked_for_the_blink() {
+    let (_, fx) = probed(None, Vec::new());
+    assert!(!String::from_utf8_lossy(&fx.stdout).contains("\x1b[?12"));
+}
+
+#[test]
+fn a_shape_of_the_program_does_not_hide_the_blink_the_user_set() {
+    let held = |blinks| vec![Answer::CursorBlink(blinks), Answer::CursorBlink(blinks)];
+    let (mut relay, fx) = bridged(held(true));
+    assert!(String::from_utf8_lossy(&fx.stdout).contains("\x1b[0 q\x1b[?12s"));
+    let mut reload = |output: &[u8], blinks| {
+        let mut fx = Effects::default();
+        relay.output(output, &mut fx);
+        let answers = [vec![Answer::ColorScheme(ColorScheme::Dark)], held(blinks)].concat();
+        let mut asked = answered(&mut relay, answers);
+        assert!(!String::from_utf8_lossy(&asked.stdout).contains("\x1b[0 q"));
+        asked
+            .outgoing
+            .extend(answered(&mut relay, vec![Answer::PrimaryAttributes]).outgoing);
+        blinks_sent(&asked)
+    };
+    assert_eq!(reload(b"\x1b[2 q", false), [], "the answers are of the program's block");
+    assert_eq!(reload(b"\x1b[0 q", false), [Some(false)]);
+}

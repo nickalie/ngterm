@@ -75,9 +75,9 @@ use std::time::{Duration, Instant};
 use crate::endpoint::{self, Endpoint, Listener, Stream};
 use crate::job::Sweeper;
 use crate::protocol::{
-    CAPABILITY_CLEAR_SCREEN, CAPABILITY_HANDOFF_REQUEST, CAPABILITY_RESIZE_WITH_METADATA, Control, ControlError,
-    ErrorCode, FramingError, HandoffResult, Hello, Images, RetireResult, Role, Welcome, read_frame, welcome,
-    write_control,
+    CAPABILITY_CLEAR_SCREEN, CAPABILITY_CURSOR_BLINK, CAPABILITY_HANDOFF_REQUEST, CAPABILITY_RESIZE_WITH_METADATA,
+    Control, ControlError, ErrorCode, FramingError, HandoffResult, Hello, Images, RetireResult, Role, Welcome,
+    read_frame, welcome, write_control,
 };
 use clients::ResyncBudget;
 use handoff::Support;
@@ -400,6 +400,7 @@ fn capabilities(handoff: &Support) -> Vec<String> {
     let mut capabilities = vec![
         CAPABILITY_RESIZE_WITH_METADATA.to_owned(),
         CAPABILITY_CLEAR_SCREEN.to_owned(),
+        CAPABILITY_CURSOR_BLINK.to_owned(),
     ];
     if spawn::current_process_is_detached() {
         capabilities.push(CAPABILITY_DETACHED.to_owned());

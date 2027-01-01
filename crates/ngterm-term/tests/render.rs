@@ -168,7 +168,7 @@ fn the_configured_cursor_is_the_terminals_default() {
     let config = PaneConfig {
         cursor: CursorDefaults {
             style: CursorStyle::Bar,
-            blink: false,
+            blink: Some(false),
         },
         ..PaneConfig::new(SIZE)
     };
@@ -187,4 +187,41 @@ fn the_configured_cursor_is_the_terminals_default() {
     fixture.pane.set_cursor_defaults(CursorDefaults::default()).unwrap();
     let frame = wait_frame(&fixture.pane, |frame| frame.cursor.style == CursorStyle::Block);
     assert!(frame.cursor.blinking, "Ghostty's default blinks");
+}
+
+#[test]
+fn a_set_cursor_blink_stays_when_a_program_changes_mode_12() {
+    for (blink, after) in [(Some(true), true), (Some(false), false), (None, false)] {
+        let config = PaneConfig {
+            cursor: CursorDefaults {
+                style: CursorStyle::Bar,
+                blink,
+            },
+            ..PaneConfig::new(SIZE)
+        };
+        let script = "printf 'ready'; read _; printf '\\033[?12h\\033[?12ldone'; read _; \
+                      printf '\\033[3 qend'; read _; printf 'last'; exec sleep 5";
+        let fixture = spawn_with(script, &config).unwrap();
+        wait_text(&fixture.pane, "ready");
+        fixture.pane.write(b"\n").unwrap();
+        let frame = wait_text(&fixture.pane, "done");
+        assert_eq!(frame.cursor.blinking, after, "{blink:?}");
+        fixture.pane.write(b"\n").unwrap();
+        let frame = wait_text(&fixture.pane, "end");
+        assert!(frame.cursor.blinking, "DECSCUSR has its own blink: {blink:?}");
+        fixture
+            .pane
+            .set_cursor_defaults(CursorDefaults {
+                style: CursorStyle::Bar,
+                blink: Some(false),
+            })
+            .unwrap();
+        fixture.pane.write(b"\n").unwrap();
+        let frame = wait_text(&fixture.pane, "last");
+        assert_eq!(
+            (frame.cursor.style, frame.cursor.blinking),
+            (CursorStyle::Underline, true),
+            "a reload keeps the program's cursor: {blink:?}"
+        );
+    }
 }
