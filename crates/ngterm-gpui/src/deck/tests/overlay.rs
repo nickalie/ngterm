@@ -226,13 +226,20 @@ fn a_pane_overlay_covers_its_pane_and_gives_the_keyboard_back_when_closed(cx: &m
 }
 
 /// The lead cover of a pane below an overlay takes the lead for no press and no click, and the overlay keeps the
-/// keyboard. When the overlay closes, a press takes the pane again.
+/// keyboard, also when the pointer moves there with `focus-follows-mouse`. When the overlay closes, a press takes the
+/// pane again.
 #[gpui_kit::test]
 fn the_lead_cover_below_an_overlay_hears_no_press_and_no_click(cx: &mut TestAppContext) {
     const COVER: &str = "pane-lead-cover-left";
 
     let resources = live_resources();
-    let (mut h, session, _, _) = covered_live_pane(cx, resources.path());
+    let (mut h, session, token, _) = covered_live_pane(cx, resources.path());
+    let covered = h
+        .deck
+        .read_with(h.cx, |deck, _| deck.terminal(session, &token).unwrap().terminal.clone());
+    covered.update(h.cx, |terminal, cx| {
+        terminal.set_config(config_with("focus-follows-mouse = true\n"), cx);
+    });
     h.cx.activate_a11y();
     for pane in [Some("left"), None] {
         h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
@@ -247,8 +254,9 @@ fn the_lead_cover_below_an_overlay_hears_no_press_and_no_click(cx: &mut TestAppC
         if cover {
             crate::chrome::button::tests::press_id(h.cx, COVER);
         }
-        // beside the floating program
-        h.cx.simulate_click(gpui_kit::point(px(20.), px(20.)), gpui_kit::Modifiers::default());
+        let beside_program = gpui_kit::point(px(20.), px(20.));
+        h.cx.simulate_mouse_move(beside_program, None, gpui_kit::Modifiers::default());
+        h.cx.simulate_click(beside_program, gpui_kit::Modifiers::default());
         let keyboard = match pane {
             Some(_) => pane_overlays(&mut h, session)[0].2,
             None => program(&mut h, session).unwrap().1,
