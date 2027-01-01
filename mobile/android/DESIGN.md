@@ -564,6 +564,13 @@ copied. It sees this only if you allow it."), then what it would see, then **All
 build-01** (outlined) and **Deny**. Swiping the sheet away denies. Reads queue and show one at a time; a read the core
 gives up on (its pane hidden, detached, lost or exited) closes its sheet.
 
+**A Deny counts for the clip that the sheet showed, in that terminal.** Programs there that read the same clip again,
+or wait for it already, are refused with no question. This is for each clip, sensitive or not, and also for a program
+that holds a grant. A new clip asks again, also one with the same content. The app knows the clip by the timestamp of
+its description, never by its content, and reads no data for a refused read. The memory is not on the disk, and ends
+when the terminal's connection ends. Always allow for the machine, and Ask again in Settings, end it too. A refusal
+that the user did not make (the core gives the read up, or the clipboard fails to read) counts for no later read.
+
 - **The preview** is Ghostty's GTK confirmation in the app's terms: one page per type the read asks for and the
   clipboard holds, picked with a filter chip named by its MIME type in mono (no chips for one page), on a
   `surfaceContainerLow` plate. An image shows fitted, at most 200dp tall; valid UTF-8 shows as text in mono, scrolling
@@ -582,11 +589,11 @@ gives up on (its pane hidden, detached, lost or exited) closes its sheet.
   is never handed over unasked: the sheet comes up also on an always-allowed machine and for a program holding a
   grant, and its answer is for that one read. It says why in place of the usual line ("What you copied is marked
   sensitive, like a password or a key. A program in docs-site on build-01 asks for it and sees it only if you allow
-  it. A clip like this is asked about every time."), keeps what was copied off the screen (the plate says "Hidden"
-  over each part's type and size, with **Show what you copied** under it; shown, the usual preview with **Hide what
-  you copied** under it), and offers **Allow once** (filled) and **Deny** alone: no Always, no grant switch. The
-  rule is the core's (`clipboard_read_consent`), the same on iOS. A clip without the mark is an ordinary clip,
-  whatever it holds.
+  it. A clip like this is asked about every time."; only a Deny, above, ends the questions for that clip), keeps what
+  was copied off the screen (the plate says "Hidden" over each part's type and size, with **Show what you copied**
+  under it; shown, the usual preview with **Hide what you copied** under it), and offers **Allow once** (filled) and
+  **Deny** alone: no Always, no grant switch. The rule is the core's (`clipboard_read_consent`), the same on iOS. A
+  clip without the mark is an ordinary clip, whatever it holds.
 
 A program's write isn't asked about (Ghostty's `clipboard-write = allow`): its text, HTML and first image land on the
 clipboard as one clip (an image through the app's own content URI, replaced by the next write; HTML with its text, as

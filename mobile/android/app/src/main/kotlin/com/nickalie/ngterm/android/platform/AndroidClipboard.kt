@@ -52,8 +52,12 @@ class AndroidClipboard(
             contents = reader.read(clip, mimes),
             available = if (list) reader.types(clip) else emptyList(),
             sensitive = clip.description.extras?.getBoolean(IS_SENSITIVE, false) == true,
+            clip = clip.description.timestamp,
         )
     }
+
+    // the description is not the clip's data: Android shows its access notice only for the data
+    override fun clip(): Long = manager?.primaryClipDescription?.timestamp ?: DeviceClipboard.NO_CLIP
 
     override fun write(contents: List<ClipboardPart>): ClipboardWriteStatus {
         val clipboard = manager ?: return ClipboardWriteStatus.UNSUPPORTED

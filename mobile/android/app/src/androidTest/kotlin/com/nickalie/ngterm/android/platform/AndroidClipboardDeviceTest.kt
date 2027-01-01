@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nickalie.ngterm.android.MainActivity
+import com.nickalie.ngterm.android.data.DeviceClipboard
 import com.nickalie.ngterm.core.fake.fakeClipboardReadConsent
 import com.nickalie.ngterm.core.ffi.ClipboardPart
 import com.nickalie.ngterm.core.ffi.ClipboardReadFacts
@@ -20,6 +21,7 @@ import com.nickalie.ngterm.core.ffi.ClipboardWriteStatus
 import com.nickalie.ngterm.core.ffi.clipboardReadConsent
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -135,6 +137,22 @@ class AndroidClipboardDeviceTest {
     }
 
     @Test
+    fun eachNewClipHasASignOfItsOwnAlsoOneWithTheSameContent() {
+        val text = listOf(ClipboardPart("text/plain", "hunter2".toByteArray()))
+        onMain { clipboard.write(text) }
+        val first = onMain { clipboard.clip() }
+        assertNotEquals(DeviceClipboard.NO_CLIP, first)
+        val taken = onMain { clipboard.take(listOf("text/plain"), list = false) }
+        assertEquals("a take names the clip it read", first, taken.clip)
+        assertEquals("the sign stays while the clip does", first, onMain { clipboard.clip() })
+        SystemClock.sleep(CLOCK_STEP_MS)
+        onMain { clipboard.write(text) }
+        assertNotEquals(first, onMain { clipboard.clip() })
+        onMain { clipboard.write(emptyList()) }
+        assertEquals(DeviceClipboard.NO_CLIP, onMain { clipboard.clip() })
+    }
+
+    @Test
     fun theTestsConsentRuleIsTheCores() {
         for (bits in 0 until FACT_COMBINATIONS) {
             val facts = ClipboardReadFacts(bits and 1 != 0, bits and 2 != 0, bits and 4 != 0, bits and 8 != 0)
@@ -144,6 +162,9 @@ class AndroidClipboardDeviceTest {
 
     private companion object {
         const val BINARY = 2048
+
+        // the system stamps a clip with the time in milliseconds
+        const val CLOCK_STEP_MS = 20L
         const val FACT_COMBINATIONS = 16
         const val FOCUS_TIMEOUT_MS = 30_000L
         const val FOCUS_POLL_MS = 250L

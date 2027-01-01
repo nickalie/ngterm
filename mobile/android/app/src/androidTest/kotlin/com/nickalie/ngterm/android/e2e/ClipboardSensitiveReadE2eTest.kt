@@ -47,7 +47,8 @@ import java.util.zip.GZIPOutputStream
  * with no question. While it holds a private key the app exported (the key export's own Copy, which marks the clip
  * sensitive), every read asks: the sheet says the copy is marked sensitive, shows "Hidden" over its type and size until
  * Show, has no Always button and no "don't ask again" switch, and its Allow once hands the key over for that one read.
- * The next read asks again; Deny hands over nothing. Plain text on the clipboard again is read unasked again.
+ * The next read asks again; Deny hands over nothing, and a program that reads on in a loop is then refused with no
+ * question until the clipboard holds a new clip. Plain text on the clipboard again is read unasked again.
  *
  * The key is put on the clipboard by [AndroidKeyExports.copy], the code behind the export screen's Copy: the export
  * screen clears its key from the clipboard when it is left, and a program in a pane that is not shown cannot read the
@@ -158,6 +159,9 @@ class ClipboardSensitiveReadE2eTest {
         awaitSensitiveSheet()
         tap(text(R.string.clipboard_read_deny))
         assertEquals("Deny refuses the granted program", "EPERM:0:${sha(EMPTY)}", result("k4"))
+        read("5522 k6 $PASSWORD")
+        assertEquals("the next read of the denied clip is refused", "EPERM:0:${sha(EMPTY)}", result("k6"))
+        assertNoSheet("a Kitty read of the denied clip asked")
 
         copyPlain()
         read("5522 k5 $PASSWORD")
@@ -195,10 +199,27 @@ class ClipboardSensitiveReadE2eTest {
         tap(text(R.string.clipboard_read_deny))
         assertEquals("Deny hands over nothing", "EMPTY:0:${sha(EMPTY)}", result("s2"))
 
+        aLoopOverTheDeniedClipAsksNothing()
+        copyKey()
+        read("52 s3")
+        awaitSensitiveSheet()
+        tap(text(R.string.clipboard_read_deny))
+        assertEquals("the same key copied again asks again", "EMPTY:0:${sha(EMPTY)}", result("s3"))
+
         copyPlain()
         read("52 p3")
         assertEquals("plain text is read unasked again", data(PLAIN), result("p3"))
         assertNoSheet("the always-allowed machine's read of a plain clip asked after the sensitive one")
+    }
+
+    // the program's own loop, which reads again as soon as each read is answered: a question would hold it up
+    private fun aLoopOverTheDeniedClipAsksNothing() {
+        read("loop l")
+        (0 until LOOP_READS).forEach {
+            assertEquals("read $it of the denied clip is refused", "EMPTY:0:${sha(EMPTY)}", result("l$it"))
+            assertNoSheet("read $it of the denied clip asked")
+        }
+        screenshot("sensitive-denied-loop")
     }
 
     /** The sheet for a clip marked sensitive: its words, Hidden over the type and size, Allow once and Deny alone. */
@@ -372,34 +393,43 @@ class ClipboardSensitiveReadE2eTest {
         const val MIME = "text/plain"
         const val KEY_FIRST_LINE = "-----BEGIN OPENSSH PRIVATE KEY-----"
 
+        /** The reads of the reader's loop (its `range`). */
+        const val LOOP_READS = 4
+
         /** The Kitty protocol's password the reader's grant is kept under. */
         const val PASSWORD = "qa-token"
 
         /**
-         * The program that reads the clipboard: `r.py 52 LABEL` sends an OSC 52 read, `r.py 5522 LABEL PASSWORD` a
-         * Kitty read of text/plain under PASSWORD; it prints the answer's status (OSC 52: DATA, EMPTY or NONE when
-         * nothing came; Kitty: its last status), the bytes it handed over and their SHA-256 prefix.
+         * The program that reads the clipboard: `r.py 52 LABEL` sends an OSC 52 read, `r.py loop LABEL` four of them a
+         * second apart (LABEL0 to LABEL3), `r.py 5522 LABEL PASSWORD` a Kitty read of text/plain under PASSWORD; it
+         * prints the answer's status (OSC 52: DATA, EMPTY or NONE when nothing came; Kitty: its last status), the bytes
+         * it handed over and their SHA-256 prefix.
          */
         const val READER = """
-            import base64 as B,hashlib,os,re,select,sys,termios,tty
+            import base64 as B,hashlib,os,re,select,sys,termios,time,tty
             m=sys.argv[1]
             if m=='ready':print('R:ready:READY');sys.exit()
+            f=sys.stdin.fileno()
+            def go(m,l):
+             o=termios.tcgetattr(f);tty.setraw(f)
+             if m=='52':q=b'\x1b]52;c;?\x07'
+             else:q=b'\x1b]5522;type=read:name=cWE=:pw='+B.b64encode(sys.argv[3].encode())+b';'+B.b64encode(b'text/plain')+b'\x1b\\'
+             os.write(1,q);b=b''
+             while select.select([f],[],[],45)[0]:
+              c=os.read(f,65536)
+              if not c:break
+              b+=c
+              if re.search(rb'(\x07|\x1b\\)$',b) and (m=='52' or re.search(rb'status=(DONE|E)',b)):break
+             termios.tcsetattr(f,termios.TCSADRAIN,o)
+             if m=='52':
+              r=re.search(rb'\]52;\w*;([^\x07\x1b]*)',b);d=B.b64decode(r.group(1)) if r else b'';s='NONE' if not r else 'DATA' if d else 'EMPTY'
+             else:
+              d=b''.join(B.b64decode(x) for x in re.findall(rb'status=DATA[^;\x1b]*;([^\x07\x1b]*)',b));r=re.findall(rb'status=(\w+)',b);s=r[-1].decode() if r else 'NONE'
+             print('R:%s:%s:%d:%s'%(l,s,len(d),hashlib.sha256(d).hexdigest()[:12]))
             l=sys.argv[2]
-            f=sys.stdin.fileno();o=termios.tcgetattr(f);tty.setraw(f)
-            if m=='52':q=b'\x1b]52;c;?\x07'
-            else:q=b'\x1b]5522;type=read:name=cWE=:pw='+B.b64encode(sys.argv[3].encode())+b';'+B.b64encode(b'text/plain')+b'\x1b\\'
-            os.write(1,q);b=b''
-            while select.select([f],[],[],45)[0]:
-             c=os.read(f,65536)
-             if not c:break
-             b+=c
-             if re.search(rb'(\x07|\x1b\\)$',b) and (m=='52' or re.search(rb'status=(DONE|E)',b)):break
-            termios.tcsetattr(f,termios.TCSADRAIN,o)
-            if m=='52':
-             r=re.search(rb'\]52;\w*;([^\x07\x1b]*)',b);d=B.b64decode(r.group(1)) if r else b'';s='NONE' if not r else 'DATA' if d else 'EMPTY'
+            if m!='loop':go(m,l)
             else:
-             d=b''.join(B.b64decode(x) for x in re.findall(rb'status=DATA[^;\x1b]*;([^\x07\x1b]*)',b));r=re.findall(rb'status=(\w+)',b);s=r[-1].decode() if r else 'NONE'
-            print('R:%s:%s:%d:%s'%(l,s,len(d),hashlib.sha256(d).hexdigest()[:12]))
+             for i in range(4):go('52',l+str(i));time.sleep(1)
         """
 
         const val SHA_PREFIX = 12
