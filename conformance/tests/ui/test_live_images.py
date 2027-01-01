@@ -6,6 +6,7 @@ gone stays away. The attach gives the program no input."""
 import base64
 import io
 import os
+import random
 import shlex
 import sys
 
@@ -48,9 +49,19 @@ def _parts(keys, data):
     ]
 
 
-def _image(color, number, side=20):
+def _image(color, number, side=20, pixels=None):
     """An image of one color over 20 columns and 4 rows; the cursor goes to the row below it."""
-    return "".join(_parts(f"a=T,q=2,i={number},f=24,s={side},v={side},c=20,r=4", bytes(color) * side**2)) + "\r\n"
+    data = pixels or bytes(color) * side**2
+    return "".join(_parts(f"a=T,q=2,i={number},f=24,s={side},v={side},c=20,r=4", data)) + "\r\n"
+
+
+def _noise(color, side):
+    """Pixels that the window still shows as `color` (`drivers.pixels.TOLERANCE`), but that compress only to a half."""
+    source, data = random.Random(0), bytearray(3 * side**2)
+    for channel, level in enumerate(color):
+        near = bytes(level + (value % 16 if level < 128 else -(value % 16)) for value in range(256))
+        data[channel::3] = source.randbytes(side**2).translate(near)
+    return bytes(data)
 
 
 def _photo():
@@ -70,6 +81,15 @@ def _start(launch):
     sid = assert_ok(ctl.request("session.new", command=program.command))["id"]
     _wait_live(ctl, sid)
     return ctl, program, sid
+
+
+def _wait_lead(ctl, sid, role):
+    def reported():
+        (left,) = [surface for surface in find_session(ctl.tree(), sid)["surfaces"] if surface["kind"] == "left"]
+        assert left.get("lead") == role, left
+        return True
+
+    wait_until(reported, SLOW)
 
 
 def _wait_live(ctl, sid):
@@ -236,17 +256,23 @@ def test_the_program_deletes_one_of_two_images_before_a_relaunch_and_the_other_a
 
 @RELAUNCH
 def test_images_that_still_come_survive_a_change_of_the_screen(launch, ui_for):
-    """Three images of 12 MB each take many parts, so the full-screen program starts and ends between them."""
+    """The window attaches under a full-screen program, so all images of the shell's screen are due when that program
+    ends. They take many parts, so it starts and ends again between them."""
     ctl, program, sid = _start(launch)
-    large = "".join(_image(color, number, side=2000) for number, color in enumerate((PAST, PRESENT, LATER), 1))
+    side = 1000
+    large = "".join(_image(color, number, side, _noise(color, side)) for number, color in enumerate(KEYS, 1))
     program.write(f"{large}shell")
     ui = ui_for(ctl)
     shell = _wait_images(ui, "shell", *KEYS)
+    program.write("\x1b[?1049h\x1b[Hfull")
+    _wait_images(ui, "full")
 
     ctl = _relaunch(launch, ctl, sid)
+    _wait_images(ui_for(ctl), "full")
     for _ in range(5):
-        program.write("\x1b[?1049h\x1b[Hfull")
         program.write("\x1b[?1049l")
+        program.write("\x1b[?1049h\x1b[Hfull")
+    program.write("\x1b[?1049l")
     ui = ui_for(ctl)
     _wait_look(ui, shell)
     _assert_heard_nothing(program, ui)
@@ -288,16 +314,13 @@ def test_a_window_that_follows_after_a_relaunch_shows_the_images_once_it_takes_t
     rows = assert_ok(ctl.request(vocabulary.command("live.list")))[vocabulary.result_key]["entries"]
     (daemon,) = [row["daemon"] for row in rows if row.get("sessionID") == sid and row["pane"] == "left"]
 
-    def lead(ctl):
-        return next(pane for pane in find_session(ctl.tree(), sid)["surfaces"] if pane["kind"] == "left").get("lead")
-
     terminal = {"columns": 50, "rows": 15}
     with vocabulary.leading_client(ctl.instance, endpoint, daemon, terminal=terminal):
-        wait_until(lambda: lead(ctl) == "follower", SLOW)
+        _wait_lead(ctl, sid, "follower")
         ctl = _relaunch(launch, ctl, sid)
-        wait_until(lambda: lead(ctl) == "follower", SLOW)
+        _wait_lead(ctl, sid, "follower")
         assert_ok(ctl.request("session.lead", sid))
-        wait_until(lambda: lead(ctl) == "leader", SLOW)
+        _wait_lead(ctl, sid, "leader")
         ui = ui_for(ctl)
         _wait_look(ui, before)
     _assert_heard_nothing(program, ui)
@@ -330,7 +353,10 @@ def test_a_viewer_that_attaches_beside_the_first_window_shows_the_images_too(rem
         _wait_images(viewer, "changed", PRESENT, LATER)
         assert program.received() == b"", "the attach gave the program input"
 
+        # the window reports its role late, and before that the request changes nothing
+        _wait_lead(origin, sid, "follower")
         assert_ok(origin.request("session.lead", sid))
+        _wait_lead(origin, sid, "leader")
         _wait_images(ui_for(origin), "changed", PRESENT, LATER)
         assert program.received() == b"", "the change of the lead gave the program input"
     finally:
