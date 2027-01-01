@@ -110,14 +110,26 @@ pub(crate) fn defers() -> bool {
     WRITER.get().is_some_and(|writer| !writer.lock().closed)
 }
 
-/// Whether every content that a crash before the next save of `path` lands can leave there is `complete`. Of the saves
-/// that wait, only those that no incomplete one follows still delete `mark`.
-pub(crate) fn vouch(path: &Path, mark: &Path, complete: impl Fn(&[u8]) -> bool) -> bool {
-    // the disk last: a save that lands in between is then in both
-    WRITER
-        .get()
-        .is_none_or(|writer| writer.lock().vouch(path, mark, &complete))
-        && fs::read(path).is_ok_and(|bytes| complete(&bytes))
+/// Makes the empty file `mark` exist exactly while a crash before the next save of `path` lands can leave a content
+/// there that is not `complete`.
+///
+/// # Errors
+///
+/// `mark` could not be created.
+pub(crate) fn update_mark(path: &Path, mark: &Path, complete: impl Fn(&[u8]) -> bool) -> io::Result<()> {
+    // held to the end: a save that lands before the mark is there can no longer delete it
+    let mut queue = WRITER.get().map(StateWriter::lock);
+    let waiting = queue.as_mut().is_none_or(|queue| queue.vouch(path, mark, &complete));
+    if waiting && fs::read(path).is_ok_and(|bytes| complete(&bytes)) {
+        delete(mark);
+        return Ok(());
+    }
+    create_mark(mark)
+}
+
+pub(crate) fn create_mark(mark: &Path) -> io::Result<()> {
+    // no sync: the mark protects live sessions, which a power loss ends too
+    File::create(mark).map(drop)
 }
 
 /// The content of `path` as the last [`save`] or [`remove`] left it.
@@ -301,6 +313,8 @@ impl Queue {
         obsolete.then_some(Pending::Removed)
     }
 
+    /// Whether each save of `path` that waits is `complete`. Only those that no incomplete one follows still delete
+    /// `mark`.
     fn vouch(&mut self, path: &Path, mark: &Path, complete: impl Fn(&[u8]) -> bool) -> bool {
         let mut all = true;
         let waiting = self.waiting.iter_mut().chain(&mut self.last).rev();

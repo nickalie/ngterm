@@ -810,6 +810,30 @@ fn a_closed_window_gets_the_mark_that_the_disk_refused_when_its_save_fails() {
     });
 }
 
+/// A mark beside a complete file would stop each prune after a crash.
+#[test]
+fn a_save_that_lands_while_the_mark_is_updated_leaves_no_mark() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, mark) = (dir.path().join("window"), dir.path().join("mark"));
+        fs::write(&path, "old").unwrap();
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+        save(&path, b"all".to_vec()).unwrap();
+        disk.stuck();
+        update_mark(&path, &mark, |bytes| {
+            if bytes == b"old" {
+                disk.done.send(Ok(())).unwrap();
+                std::thread::sleep(MOMENT);
+            }
+            bytes == b"all"
+        })
+        .unwrap();
+        assert!(wait(&path));
+        assert_eq!(names(dir.path()), ["window"]);
+    });
+}
+
 /// The daemon of a new pane runs while the save that lists it waits: a launch after a crash must not end it.
 #[test]
 fn a_crash_while_the_save_of_a_new_pane_waits_leaves_a_tree_with_a_loss() {
