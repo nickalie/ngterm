@@ -514,16 +514,18 @@ impl Core {
         self.live.endings.kills().started
     }
 
-    /// Whether an end that started after `mark` still runs, which the answer of its request must wait for.
+    /// Whether an end that started after `mark` still runs, which the answer of its request must wait for. No answer
+    /// waits for the kill of an owed end.
     #[must_use]
     pub fn pane_ends_run(&self, mark: u64) -> bool {
         let kills = self.live.endings.kills();
         kills.any_runs(&(mark..kills.started))
     }
 
-    /// Sends a request's answer with `send`, once its changes are committed and the ends that started after `mark` are
-    /// over, so a script can use what the closed pane held: at once, or on the thread of the last end. A failed kill
-    /// changes no answer. The host bounds each kill, and [`HANGUP_GRACE`] the wait for a foreground job.
+    /// Sends a request's answer with `send`, once its changes are committed and no end that started after `mark` runs
+    /// ([`Core::pane_ends_run`]), so a script can use what the closed pane held: at once, or on the thread of the last
+    /// end. A failed kill changes no answer. The host bounds each kill, and [`HANGUP_GRACE`] the wait for a foreground
+    /// job.
     pub fn after_pane_ends(&self, mark: u64, send: impl FnOnce() + Send + 'static) {
         let mut state = self.live.endings.kills();
         let kills = mark..state.started;
