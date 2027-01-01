@@ -272,7 +272,7 @@ impl FakeSurfaceProbe {
         self.state.borrow_mut().cursor_column = column;
     }
 
-    /// Sets the cell [`Surface::cell_size`] reports while realized, in points.
+    /// Sets the cell [`Surface::cell_size`] reports while realized, in logical pixels.
     pub fn set_cell_size(&self, cell: Option<(f64, f64)>) {
         self.state.borrow_mut().cell_size = cell;
     }
