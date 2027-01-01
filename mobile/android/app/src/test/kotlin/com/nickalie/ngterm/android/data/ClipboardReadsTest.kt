@@ -224,7 +224,7 @@ class ClipboardReadsTest {
             assertEquals("another machine still asks", listOf(ClipboardRead(other, 3u, false)), reads.pending.value)
             assertEquals(listOf(1uL to allowed(copied), 2uL to allowed(copied)), answers())
 
-            trust.revoke("m1")
+            reads.revoke("m1")
             settle { reads.trusted.value.isEmpty() }
             request(4u)
             assertEquals(2, reads.pending.value.size)
