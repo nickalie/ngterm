@@ -487,7 +487,7 @@ impl WindowView {
             return;
         };
         let target = crate::deck::anchor_target(core, id, pending);
-        let look = crate::ask_dialog::Look::current(core, &self.deck.read(cx).env().config());
+        let look = crate::ask_dialog::Look::current(&self.deck.read(cx).env().config());
         if let Some(ask) = self.ask.as_mut().filter(|ask| ask.dialog.read(cx).id() == pending.id) {
             ask.target = target;
             ask.dialog.update(cx, |dialog, cx| dialog.set_look(look, cx));
