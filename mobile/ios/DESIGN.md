@@ -358,15 +358,22 @@ recognizers; what is new to iOS is the system's: the edit menu, the text beam, t
   read asking for no type, never asks; neither does a read whose program holds a grant. Every read gets an answer: a
   read whose session is detached, whose pane's program ends, whose machine drops, or that is waiting when the app
   suspends is denied. A machine allowed always is answered unasked until Settings asks again.
+- **A Deny counts for the clip that the sheet showed, in that terminal.** Programs there that read the same clip again,
+  or wait for it already, are refused with no question. This is for each clip, sensitive or not, and also for a program
+  that holds a grant. A new clip asks again, also one with the same content. The app knows the clip by the pasteboard's
+  `changeCount`, never by its content, and reads no data for a refused read, so iOS asks nothing about a paste. The
+  memory is not on the disk, and ends when the terminal's connection ends. Always allow for the machine, and Ask again
+  in Settings, end it too. A refusal that the user did not make (the app suspends, the session detaches, the machine
+  drops) counts for no later read. The rule is the same on Android.
 - **A clip marked sensitive** is never handed over unasked: the sheet comes up also on a machine allowed always and
   for a program holding a grant, and its answer is for that one read. It says why in place of the usual line ("What
   you copied is marked sensitive, like a password or a key. A program in docs-site on build-01 asks for it and sees it
-  only if you allow it. A clip like this is asked about every time."), keeps what was copied off the screen (the plate
-  says "Hidden" over each part's type and size, with **Show what you copied** under it, which turns to **Hide what you
-  copied**), and offers **Allow once** (prominent) and **Deny** alone: no Always, no toggle. The rule is the core's
-  (`clipboard_read_consent`), the same on Android. iOS has no mark of its own to read: a copy's local-only and expiry
-  options can't be read back, so the one sign is the pasteboard type `org.nspasteboard.ConcealedType`, which an app
-  has to add itself. A password copied by an app that doesn't add it reads as an ordinary clip.
+  only if you allow it. A clip like this is asked about every time."; only a Deny, above, ends the questions for that
+  clip), keeps what was copied off the screen (the plate says "Hidden" over each part's type and size, with **Show what
+  you copied** under it, which turns to **Hide what you copied**), and offers **Allow once**
+  (prominent) and **Deny** alone: no Always, no toggle. The rule is the core's (`clipboard_read_consent`), the same on
+  Android. iOS has no mark of its own to read: a copy's local-only and expiry options can't be read back, so the one
+  sign is the pasteboard type `org.nspasteboard.ConcealedType`, which an app has to add itself. A password copied by an app that doesn't add it reads as an ordinary clip.
 - **While an exported private key may be on the clipboard** (the copy Settings' export made, while the pasteboard
   still holds it, or any item marked concealed, which a key copied before the app last ended carries), each clip
   counts as marked sensitive (above), whatever mark it has: a read that would hand over data asks, also on a machine

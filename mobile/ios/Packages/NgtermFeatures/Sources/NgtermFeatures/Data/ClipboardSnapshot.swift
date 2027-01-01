@@ -11,12 +11,21 @@ public struct ClipboardSnapshot: Equatable, Sendable {
     public let sensitive: Bool
     /// Whether an exported private key may be among ``contents``, so the prompt doesn't show them.
     public let mayHoldKey: Bool
+    /// The clipboard's change count for the clip it was taken from.
+    public let changeCount: Int
 
     /// What a read would hand over.
-    public init(contents: [ClipboardPart], available: [String], sensitive: Bool = false, mayHoldKey: Bool = false) {
+    public init(
+        contents: [ClipboardPart],
+        available: [String],
+        changeCount: Int,
+        sensitive: Bool = false,
+        mayHoldKey: Bool = false
+    ) {
         self.contents = contents
         self.available = available
         self.sensitive = sensitive
         self.mayHoldKey = mayHoldKey
+        self.changeCount = changeCount
     }
 }

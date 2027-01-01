@@ -17,6 +17,9 @@ import Observation
 /// a read the core dismisses (its pane hidden, its link lost, its program ended: the core denied it) leaves
 /// ``pending``, and the app denies the reads of a session it detaches, of a machine whose connection drops, of a pane
 /// whose program ends, and all of them before it suspends the core (``denyAll()``).
+///
+/// The user's Deny (``deny(_:)``) counts for the clip its prompt showed, in that terminal: reads of that clip there are
+/// refused unasked, those already waiting too, until the clipboard holds a new one or the terminal attaches anew.
 @preconcurrency
 @MainActor
 @Observable
@@ -36,6 +39,8 @@ public final class ClipboardReads {
     private var revokedNow: Set<String> = []
     // what each read's prompt showed, which its Allow hands over
     @ObservationIgnored private var shown: [ClipboardRead: ClipboardSnapshot] = [:]
+    // the change count of the clip the user refused to each terminal's programs: never its content, never on the disk
+    @ObservationIgnored private var refused: [PaneRef: Int] = [:]
 
     /// The machines whose programs read the clipboard unasked: what Settings lists, and follows as it changes.
     public var alwaysAllowed: Set<String> {
@@ -103,6 +108,7 @@ public final class ClipboardReads {
             return
         }
         let machine = read.pane.machineId
+        forgetRefused(on: machine)
         trustedNow.insert(machine)
         revokedNow.remove(machine)
         // a machine the store can't keep is trusted until the app ends, and asks again after
@@ -115,13 +121,22 @@ public final class ClipboardReads {
         }
     }
 
-    /// Refuses `read`: its program reads an empty clipboard (OSC 52) or is told it was refused.
+    /// The user refuses `read`: its program reads an empty clipboard (OSC 52) or is told it was refused, and so does
+    /// each read of the same clip in that terminal, waiting or later.
+    ///
+    /// A read that showed nothing yet was about the clip the clipboard holds now.
     public func deny(_ read: ClipboardRead) {
-        shown[read] = nil
-        answer(read, .deny)
+        guard pending.contains(read) else {
+            return
+        }
+        let clip = changeCount(for: read)
+        refused[read.pane] = clip
+        deny { $0 == read || ($0.pane == read.pane && changeCount(for: $0) == clip) }
     }
 
     /// Refuses every read waiting: the app is about to suspend the core, which closes every connection.
+    ///
+    /// It is not the user's answer, so it counts for no later read.
     public func denyAll() {
         deny { _ in true }
     }
@@ -131,6 +146,7 @@ public final class ClipboardReads {
     /// - Throws: ``StoreError`` when the store can't forget it (its file can't be written, or still can't be read); it
     ///   still asks again until the app ends.
     public func revoke(_ machineId: String) throws(StoreError) {
+        forgetRefused(on: machineId)
         trustedNow.remove(machineId)
         revokedNow.insert(machineId)
         try trust.revoke(machineId)
@@ -158,7 +174,9 @@ public final class ClipboardReads {
                 granted: granted
             )
             let asksData = !listOnly && !mimes.isEmpty
-            if consent(for: read, discloses: asksData, sensitive: false) == .unasked {
+            if asksData, refused[pane] == clipboard.changeCount {
+                reply(read, .deny)
+            } else if consent(for: read, discloses: asksData, sensitive: false) == .unasked {
                 answerUnasked(read, taken: snapshot(of: read))
             } else {
                 pending.append(read)
@@ -168,7 +186,11 @@ public final class ClipboardReads {
             pending.removeAll { $0.pane == pane && $0.readId == readId }
             shown = shown.filter { $0.key.pane != pane || $0.key.readId != readId }
 
+        case .paneAttached(let pane):
+            refused[pane] = nil
+
         case .paneEnded(let pane, _):
+            refused[pane] = nil
             deny { $0.pane == pane }
 
         case .machineState(let machineId, let state):
@@ -193,6 +215,15 @@ public final class ClipboardReads {
             shown[read] = nil
             reply(read, .deny)
         }
+    }
+
+    // the change count of the clip the prompt of `read` showed, or would show now
+    private func changeCount(for read: ClipboardRead) -> Int {
+        shown[read]?.changeCount ?? clipboard.changeCount
+    }
+
+    private func forgetRefused(on machineId: String) {
+        refused = refused.filter { $0.key.machineId != machineId }
     }
 
     // answers `read` with what was `taken`, or asks about it after all, showing that: a clip marked sensitive
@@ -225,6 +256,7 @@ public final class ClipboardReads {
         return ClipboardSnapshot(
             contents: taken.contents,
             available: Array(taken.types.prefix(Self.maxListed)),
+            changeCount: taken.changeCount,
             sensitive: taken.sensitive,
             mayHoldKey: !read.listOnly && !read.mimes.isEmpty && keyCopied()
         )

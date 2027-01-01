@@ -12,12 +12,15 @@ public struct ClipboardTake: Equatable, Sendable {
     public let types: [String]
     /// Whether the app that copied it marked it sensitive.
     public let sensitive: Bool
+    /// The clipboard's change count for the clip it was taken from.
+    public let changeCount: Int
 
     /// What was taken.
-    public init(contents: [ClipboardPart], types: [String], sensitive: Bool) {
+    public init(contents: [ClipboardPart], types: [String], sensitive: Bool, changeCount: Int) {
         self.contents = contents
         self.types = types
         self.sensitive = sensitive
+        self.changeCount = changeCount
     }
 }
 
@@ -27,16 +30,16 @@ extension TerminalClipboard {
     /// A clipboard that changed while it was read is read again, so a mark is never one clip's and the data another's;
     /// one that keeps changing reads as sensitive, the side that asks.
     public func take(_ mimes: [String], list: Bool) -> ClipboardTake {
-        var taken = ClipboardTake(contents: [], types: [], sensitive: true)
+        var taken = ClipboardTake(contents: [], types: [], sensitive: true, changeCount: changeCount)
         for _ in 0..<ClipboardTake.attempts {
             let count = changeCount
             let sensitive = isSensitive
             let contents = mimes.isEmpty ? [] : read(mimes)
             let held = list ? types() : []
             if changeCount == count {
-                return ClipboardTake(contents: contents, types: held, sensitive: sensitive)
+                return ClipboardTake(contents: contents, types: held, sensitive: sensitive, changeCount: count)
             }
-            taken = ClipboardTake(contents: contents, types: held, sensitive: true)
+            taken = ClipboardTake(contents: contents, types: held, sensitive: true, changeCount: count)
         }
         return taken
     }

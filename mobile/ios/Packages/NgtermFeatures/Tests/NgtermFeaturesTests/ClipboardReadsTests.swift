@@ -80,11 +80,12 @@ internal struct ClipboardReadsTests {
     @Test("Deny refuses, and a clipboard with none of the types is allowed as nothing")
     internal func deny() async {
         defer { test.remove() }
+        let sibling = PaneRef(machineId: "m1", sessionId: "s2", paneId: "P2")
         await request(1)
-        await request(2)
+        await request(2, pane: sibling)
         reads.deny(reads.pending[0])
         reads.allow(reads.pending[0])
-        #expect(answers() == [answer(1, .deny), answer(2, allowed())])
+        #expect(answers() == [answer(1, .deny), answer(2, allowed(), pane: sibling)])
     }
 
     @Test("each requested type the clipboard holds is handed over in order, with the listing")
