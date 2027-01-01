@@ -299,6 +299,7 @@ fn a_viewers_record_is_told_as_sent_only_where_the_key_types() {
         "convert",
     ] {
         let key = press(name, Mods::empty(), "");
+        assert!(!viewer.pane.encodes_key(&key), "{name}");
         assert_eq!(viewer.pane.key(&key), Ok(false), "{name}");
         assert!(viewer.pane.holds_key(&key), "{name} went as a record");
     }
@@ -312,6 +313,7 @@ fn a_viewers_record_is_told_as_sent_only_where_the_key_types() {
             action: KeyAction::Repeat,
             ..key
         };
+        assert!(viewer.pane.encodes_key(&key), "{key:?}");
         let told = [key, repeat, release(key)].map(|key| viewer.pane.key(&key));
         assert_eq!(told, [Ok(true), Ok(true), Ok(false)], "{key:?}");
     }
