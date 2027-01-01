@@ -693,7 +693,14 @@ fn answered(response: &ngterm_proto::Response, connection_closed: bool) -> (Opti
     let undelivered = Undelivered::new(move || ran.send(()).unwrap());
     call.reply.answer(response, undelivered);
     let frame = (!connection_closed).then(|| channel.fake.frame().unwrap());
-    (frame, runs.recv_timeout(PATIENCE).is_ok())
+    let mut polls = Polls::new("the answer was neither delivered nor undone");
+    loop {
+        match runs.try_recv() {
+            Ok(()) => return (frame, true),
+            Err(mpsc::TryRecvError::Disconnected) => return (frame, false),
+            Err(mpsc::TryRecvError::Empty) => polls.again(),
+        }
+    }
 }
 
 #[test]
