@@ -12,7 +12,8 @@ import UIKit
 @MainActor
 @Suite("the pick sheet over a session")
 internal struct PickPromptTests {
-    private static let pick = RemotePick(
+    /// The pick of a session to switch to.
+    internal static let pick = RemotePick(
         id: "switch",
         items: ["api", "web"].map { id in
             RemotePickItem(id: id, label: id, subtitle: nil, status: "blocked", statusColor: nil, statusShape: nil)

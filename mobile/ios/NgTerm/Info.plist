@@ -4,6 +4,13 @@
 <dict>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>ngterm uses the camera to scan the pairing code that a machine shows, when you add the machine.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>ngterm asks for Face ID before it exports a private key.</string>
 	<key>UILaunchScreen</key>

@@ -56,6 +56,8 @@ data class AppSettings(
     val agentChat: Boolean = true,
     /** The seconds a connect may take, for every machine that sets none of its own ([ConnectTimeoutRange]). */
     val connectTimeout: Int = DEFAULT_CONNECT_TIMEOUT,
+    /** The name the machines this device pairs with list it under; empty is the device's own ([PhoneName]). */
+    val phoneName: String = "",
 )
 
 /**
@@ -81,6 +83,7 @@ class SettingsStore(
             prefs[SCREEN_ON] = now.keepScreenOn
             prefs[AGENT_CHAT] = now.agentChat
             prefs[CONNECT_TIMEOUT] = now.connectTimeout.coerceIn(ConnectTimeoutRange)
+            prefs[PHONE_NAME] = now.phoneName
         }
     }
 
@@ -94,6 +97,7 @@ class SettingsStore(
         val SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val AGENT_CHAT = booleanPreferencesKey("agent_chat")
         val CONNECT_TIMEOUT = intPreferencesKey("connect_timeout")
+        val PHONE_NAME = stringPreferencesKey("phone_name")
 
         fun decode(prefs: Preferences): AppSettings {
             val defaults = AppSettings()
@@ -107,6 +111,7 @@ class SettingsStore(
                 keepScreenOn = prefs[SCREEN_ON] ?: defaults.keepScreenOn,
                 agentChat = prefs[AGENT_CHAT] ?: defaults.agentChat,
                 connectTimeout = prefs[CONNECT_TIMEOUT]?.coerceIn(ConnectTimeoutRange) ?: defaults.connectTimeout,
+                phoneName = prefs[PHONE_NAME] ?: defaults.phoneName,
             )
         }
 

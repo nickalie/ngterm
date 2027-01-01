@@ -52,8 +52,7 @@ pub struct PeerCapabilities {
 }
 
 /// What `peer` offers; `None` reads as ngterm. The note is per machine and reads no presentation stream, so it never
-/// names the page companions limit, as desktop's note before a hello answer ([`peer::stream_limits_note`]); the phone
-/// shows no handed-over pages from any peer.
+/// names the page companions limit, as desktop's note before a hello answer ([`peer::stream_limits_note`]).
 #[uniffi::export]
 #[must_use]
 pub fn peer_capabilities(peer: Option<PeerKind>) -> PeerCapabilities {

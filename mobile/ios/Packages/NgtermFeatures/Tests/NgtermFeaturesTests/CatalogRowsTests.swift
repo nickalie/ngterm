@@ -81,7 +81,7 @@ internal struct CatalogRowsTests {
     internal func failedEdit() async throws {
         defer { test.remove() }
         try await connected([fakeSession(id: "s1")])
-        test.core.failNext("connect", with: .Unreachable(reason: "build-02.lan:22: connection refused"))
+        test.core.failNext("connect", with: .Unreachable(reason: "the machine refused the connection"))
         let edited = TestGraph.machine(id: "m1", label: "build-01", host: "build-02.lan", keyId: "k1").core
         await test.connections.connect(edited).value
         #expect(test.connections.catalogs["m1"] == nil)
@@ -99,10 +99,10 @@ internal struct CatalogRowsTests {
         #expect(connecting?.note == "Changes on build-01 show here once it connects.")
         let down = CatalogNotice(.disconnected(reason: "the stream closed"), machine: "build-01")
         #expect(down?.tone == .offline)
-        #expect(down?.message == "The live list is disconnected")
-        #expect(down?.note == "The stream closed. Retrying.")
-        let silent = CatalogNotice(.disconnected(reason: "build-01 did not answer"), machine: "build-01")
-        #expect(silent?.note == "build-01 did not answer. Retrying.")
+        #expect(down?.message == "Live updates stopped")
+        #expect(down?.note == "The stream closed. Trying again.")
+        let silent = CatalogNotice(.disconnected(reason: "nas did not answer"), machine: "nas")
+        #expect(silent?.note == "nas did not answer. Trying again.")
         let refused = CatalogNotice(
             .refused(reason: "build-01 runs an ngterm without a catalog; a live session list needs ngterm-headless"),
             machine: "build-01"
@@ -113,7 +113,7 @@ internal struct CatalogRowsTests {
             refused?.note == "build-01 runs an ngterm without a catalog; a live session list needs ngterm-headless.")
     }
 
-    @Test("an ended row and a page row say what they are, and take no attach or duplicate")
+    @Test("an ended row and a page row say what they are: a page opens, and neither takes a duplicate")
     internal func markedRows() async throws {
         defer { test.remove() }
         try await connected([
@@ -124,10 +124,11 @@ internal struct CatalogRowsTests {
         ])
         let rows = try lines(model())
         #expect(rows.map(\.line) == ["/home/fake", "Ended on build-01", "File page", "Web page"])
-        #expect(rows.map(\.isAttachable) == [true, false, false, false])
+        #expect(rows.map(\.isAttachable) == [true, false, true, true])
         #expect(rows.map(\.canDuplicate) == [true, false, false, false])
         #expect(rows[0].menu == [.attach, .duplicate, .chatView, .rename, .end])
-        #expect(rows.dropFirst().map(\.menu) == Array(repeating: [.rename, .end], count: 3))
+        #expect(rows[1].menu == [.rename, .end])
+        #expect(rows.dropFirst(2).map(\.menu) == Array(repeating: [.attach, .rename, .end], count: 2))
         let attached = SessionLine(session: rows[0].session, companionOf: nil, isAttached: true, isEnding: false)
         #expect(attached.menu == [.detach, .duplicate, .chatView, .rename, .end])
         let live = SessionModel(graph: test.graph, key: SessionKey(machineId: "m1", sessionId: "s1"))
@@ -136,25 +137,17 @@ internal struct CatalogRowsTests {
         #expect(live.menu(hasWindows: true) == [.detach, .duplicate, .newWindow, .chatView, .end])
     }
 
-    @Test("an attach of a page row or an ended one opens nothing and says why in the core's words")
+    @Test("an attach of an ended row opens nothing and says why in the core's words")
     internal func attachRefused() async throws {
         defer { test.remove() }
-        try await connected([
-            fakeSession(id: "s2", name: "old", ended: true),
-            fakeSession(id: "s3", name: "notes", page: "url"),
-        ])
+        try await connected([fakeSession(id: "s2", name: "old", ended: true)])
         let model = model()
         var opened = 0
-        await model.attach(sessionId: "s3") {
-            opened += 1
-            return .here
-        }.value
-        #expect(model.notice == "notes is a page on build-01; \(FakeMobileCore.pagesNotShown)")
         await model.attach(sessionId: "s2") {
             opened += 1
             return .here
         }.value
-        #expect(model.notice == "the session has ended on build-01")
+        #expect(model.notice == "The session has ended on build-01.")
         #expect(opened == 0)
         #expect(test.connections.attached["m1"] == nil)
     }
@@ -231,7 +224,7 @@ internal struct CatalogRowsTests {
         test.core.failNext("renameSession", with: .Remote(reason: unknown))
         model.openRename(sessionId: "s1", name: "api")
         await model.rename(to: "web")?.value
-        #expect(model.renaming == RenameState(sessionId: "s1", name: "api", failure: unknown))
+        #expect(model.renaming == RenameState(sessionId: "s1", name: "api", failure: "\(unknown)."))
         #expect(model.notice == nil)
         test.core.failNext("renameSession", with: .Remote(reason: "no session s1"))
         let gate = test.core.hold("renameSession")
@@ -240,7 +233,7 @@ internal struct CatalogRowsTests {
         gate.open()
         await renaming?.value
         #expect(model.renaming == nil)
-        #expect(model.notice == "no session s1")
+        #expect(model.notice == "No session s1.")
         #expect(model.state?.sessions.map(\.name) == ["api"])
     }
 

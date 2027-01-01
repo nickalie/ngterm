@@ -1,6 +1,6 @@
 //! The Settings popup (upstream's `SettingsView.swift` over `SettingsModel.swift`; ported from the GTK build's
 //! `settings/`): upstream's seven tabs in its order, General, Appearance, Interface, Notifications, Agent Status, Key
-//! Mapping and Phones (where [`phones::install`] made it available), opening on General. Each tab is a page module
+//! Mapping and Phones, opening on General. Each tab is a page module
 //! ([`general`], [`appearance`], [`interface`], [`notifications`], [`agent_status`], [`key_mapping`], [`phones`]) that describes its sections and controls from a [`Snapshot`]
 //! of what the core holds; [`form`] draws them.
 //!

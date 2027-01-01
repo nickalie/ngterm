@@ -11,10 +11,37 @@ import Foundation
 /// the core before its caller waits, so whatever the caller does next (a ``disconnect(machineId:)`` after a cancelled
 /// connect, say) reaches the core after it. A synchronous call hands its command to the core and returns; it throws
 /// only ``MobileError/Stopped``.
-public protocol MobileCoreClient: AnyObject, Sendable {
+public protocol MobileCoreClient: PageCoreClient {
     /// What the core tells the app on its own, in the order it told it: one stream for the core's life, for one
     /// consumer, which never waits on the core to take an event. It ends once the core is gone.
     var events: AsyncStream<MobileEvent> { get }
+
+    /// Pairs with the machine of a pairing code: installs the phone's key there and pins its host key. The steps arrive
+    /// as ``MobileEvent/pairing(machineId:step:)``, and an unknown host key waits for
+    /// ``answerHostKey(machineId:fingerprint:trust:)``. The app saves the machine of a
+    /// ``PairingOutcome/paired(machine:)``. The code in `request` is a credential: it goes into no log.
+    nonisolated(nonsending) func pair(request: PairingRequest) async throws -> PairingOutcome
+
+    /// Cancels the pairing of `machineId` (``MobileError/Cancelled``); nothing is pinned after it.
+    func cancelPairing(machineId: String) throws
+
+    /// Whether the catalogs of a desktop's windows are followed live, as a headless machine's is; off at first.
+    func followWindows(_ follow: Bool) throws
+
+    /// The kind of this phone, which a desktop shows on a pane that the phone leads.
+    func setDevice(_ device: PhoneDevice) throws
+
+    /// Whether the app takes the colors and cursor of an attached session's machine (the app's own setting); off at
+    /// first. They arrive as ``MobileEvent/sessionLook(machineId:sessionId:look:)``.
+    func useHostLook(_ usesLook: Bool) throws
+
+    /// Answers the question `questionId` that `machineId` holds for the phones on the pane `paneId`.
+    nonisolated(nonsending) func answerQuestion(
+        machineId: String,
+        paneId: String,
+        questionId: String,
+        answer: AskReply
+    ) async throws -> QuestionOutcome
 
     /// Connects `machine`, answered once it is connected; a lost connection is retried from then on until
     /// ``disconnect(machineId:)``.

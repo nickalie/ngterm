@@ -164,10 +164,10 @@ async fn relist<T: Transport>(state: &Rc<State<T>>, check: &EndCheck) -> Option<
 
 fn unanswered<T: Transport>(state: &State<T>, key: u64, reason: Option<String>) {
     let events = state.panes.borrow_mut().unanswered(key, reason);
-    state.emit_all(events);
+    state.panes_reported(events);
 }
 
 fn decide<T: Transport>(state: &State<T>, key: u64, outcome: EndOutcome) {
     let events = state.panes.borrow_mut().end_checked(key, outcome);
-    state.emit_all(events);
+    state.panes_reported(events);
 }

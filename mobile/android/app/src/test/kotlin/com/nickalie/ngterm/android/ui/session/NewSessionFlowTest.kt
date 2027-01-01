@@ -126,7 +126,7 @@ class NewSessionFlowTest : SessionViewFixture() {
         openMachine()
         test.core.failNext("createSession", MobileException.Remote("build-01 does not run live sessions"))
         compose.onAllNodesWithText("New session")[0].performClick()
-        compose.awaitText("build-01 does not run live sessions")
+        compose.awaitText("build-01 does not run live sessions.")
         compose.onNodeWithText("No sessions on build-01").assertExists()
         assertTrue(
             test.connections.attached.value["m1"]
@@ -139,7 +139,7 @@ class NewSessionFlowTest : SessionViewFixture() {
         openMachine()
         test.core.failNext("attachSession", MobileException.Remote("the session's daemon is not running"))
         compose.onAllNodesWithText("New session")[0].performClick()
-        compose.awaitText("the session's daemon is not running")
+        compose.awaitText("The session's daemon is not running.")
         compose.onNodeWithText("session 1").assertExists()
         assertTrue(
             test.connections.attached.value["m1"]

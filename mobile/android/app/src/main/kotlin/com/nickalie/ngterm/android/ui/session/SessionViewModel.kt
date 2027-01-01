@@ -1,5 +1,8 @@
 package com.nickalie.ngterm.android.ui.session
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nickalie.ngterm.android.AppGraph
@@ -8,6 +11,8 @@ import com.nickalie.ngterm.android.data.Create
 import com.nickalie.ngterm.android.data.Link
 import com.nickalie.ngterm.android.data.LiveSession
 import com.nickalie.ngterm.android.data.MachinePeer
+import com.nickalie.ngterm.android.data.PageSessionLife
+import com.nickalie.ngterm.android.data.PagesState
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.data.StoredMachine
 import com.nickalie.ngterm.android.data.badge
@@ -22,6 +27,7 @@ import com.nickalie.ngterm.core.ffi.MobileException
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSize
 import com.nickalie.ngterm.core.ffi.RemoteSession
+import com.nickalie.ngterm.core.ffi.StreamState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,11 +39,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** An agent's status as the origin sets it: its words, its `#rrggbb` color and its shape's wire name. */
+/** An agent's status as the origin sets it: its words, `#rrggbb` color, its shape's wire name, whether it blinks. */
 data class AgentStatus(
     val text: String,
     val color: String?,
     val shape: String?,
+    val blinks: Boolean = false,
 )
 
 /**
@@ -53,7 +60,7 @@ data class AgentStatus(
  * a listing said another than ngterm; `null`: ngterm, or not said), its working directory there ([cwd]), the parent
  * it is nested under ([parent], when [nested]), and how many attached sessions the list holds under it
  * ([companions]), whether they are hidden ([collapsed]) and whether its row offers to hide or show them
- * ([collapsible]).
+ * ([collapsible]), and what its page shows when it is a page session ([page], the machine's word).
  */
 data class AttachedSession(
     val key: SessionKey,
@@ -77,6 +84,7 @@ data class AttachedSession(
     val companions: Int = 0,
     val collapsed: Boolean = false,
     val collapsible: Boolean = false,
+    val page: String? = null,
 ) {
     /** The name of the app without a chat view it is a session of, or `null` when its app has one. */
     val noChatOn: String? get() = peer?.takeUnless { it.offersChat }?.badge
@@ -106,6 +114,14 @@ sealed interface OpenSession {
         override val key: SessionKey get() = session.key
     }
 
+    /** A page session, named [name] on [machine]: how it stands ([life]). */
+    data class Page(
+        override val key: SessionKey,
+        val name: String,
+        val machine: String,
+        val life: PageSessionLife,
+    ) : OpenSession
+
     /** Ended on its machine while it was open, last seen as [name] on [machine]. */
     data class Gone(
         override val key: SessionKey,
@@ -115,9 +131,9 @@ sealed interface OpenSession {
 }
 
 /**
- * What the Sessions destination shows: the attached sessions by machine, the one [open], if any, what the search field
- * holds ([query]), and the groups its list shows ([listed]: the rows the search and the collapsed sessions leave, a
- * machine with none left out).
+ * What the Sessions destination shows: the attached sessions by machine, the one [open], if any, the search that
+ * its list shows ([query]), and the groups its list shows ([listed]: the rows the search and the collapsed sessions
+ * leave, a machine with none left out).
  */
 data class AttachedUiState(
     val groups: List<AttachedGroup> = emptyList(),
@@ -142,7 +158,7 @@ class SessionViewModel(
     private val openKey = MutableStateFlow<SessionKey?>(null)
     private val focus = MutableStateFlow<Map<SessionKey, String>>(emptyMap())
     private val notices = MutableStateFlow<String?>(null)
-    private val query = MutableStateFlow("")
+    private val searched = MutableStateFlow("")
     private val connections = graph.connections
     private val creates = graph.creates
 
@@ -155,7 +171,7 @@ class SessionViewModel(
     private val listed =
         combine(
             graph.machines.machines,
-            connections.attached,
+            graph.pages.holding,
             connections.trees,
             connections.links,
             connections.sessionPeers,
@@ -166,11 +182,15 @@ class SessionViewModel(
     // an open session must not wait on the store's first read
     private val collapsedOrNoneYet = graph.sessionList.collapsed.onStart { emit(emptyList()) }
 
+    /** What the search field holds: the field gets it back at once, and the list follows. */
+    var query by mutableStateOf("")
+        private set
+
     /** The destination's state. */
     val state: StateFlow<AttachedUiState> =
         combine(
             listed,
-            combine(graph.panes.live.sessions, graph.panes.live.ended, ::Pair),
+            combine(graph.panes.live.sessions, graph.panes.live.ended, graph.pages.state, ::Triple),
             openKey,
             focus,
             combine(
@@ -181,15 +201,18 @@ class SessionViewModel(
                     creates.underWay,
                     ::Marks,
                 ),
-                query,
+                searched,
                 collapsedOrNoneYet,
                 ::Triple,
             ),
-        ) { listed, (live, ended), open, focus, (marks, query, collapsed) ->
-            val groups = groups(listed, live, marks, seen)
+        ) { listed, (streams, ended, pages), open, focus, (marks, query, collapsed) ->
+            val groups = groups(listed, streams + pages.streams(), marks, seen)
             AttachedUiState(
                 groups,
-                open?.takeIf { it !in ended }?.let { open(it, listed, groups, focus, marks.views) },
+                open?.takeIf { it !in ended }?.let { key ->
+                    val page = pages.sessions[key]
+                    if (page != null) openPage(key, listed, page) else open(key, listed, groups, focus, marks.views)
+                },
                 query,
                 groups.mapNotNull { shown(it, query, collapsed) },
             )
@@ -240,6 +263,21 @@ class SessionViewModel(
                 null
             }
         }
+    }
+
+    private fun openPage(
+        key: SessionKey,
+        listed: Listed,
+        life: PageSessionLife,
+    ): OpenSession {
+        val listing = listed.trees[key.machineId]?.firstOrNull { it.id == key.sessionId }
+        val machine = listed.machines.firstOrNull { it.id == key.machineId }
+        return OpenSession.Page(
+            key,
+            listing?.name ?: seen[key]?.name ?: key.sessionId,
+            machine?.title ?: key.machineId,
+            life,
+        )
     }
 
     /** Opens [key]'s session view. */
@@ -300,10 +338,17 @@ class SessionViewModel(
     /** Take control of [pane]. */
     fun takeLead(pane: PaneRef) = graph.panes.takeLead(pane)
 
-    /** Detaches [key]: it goes on running there, and its view closes. */
+    /** Detaches [key]: it goes on running there, and its view closes. A page session is left as [leavePage] does. */
     fun detach(key: SessionKey) {
+        if (key in graph.pages.state.value.sessions) return leavePage(key)
         if (openKey.value == key) view(null)
         connections.detach(key.machineId, key.sessionId)
+    }
+
+    /** Leaves the page session [key], which stays on its machine, and closes its view. */
+    fun leavePage(key: SessionKey) {
+        if (openKey.value == key) view(null)
+        graph.pages.leave(key)
     }
 
     /** Ends [key] on its machine, with no undo (the view confirms first); its view closes once it has. */
@@ -312,6 +357,7 @@ class SessionViewModel(
             try {
                 connections.endSession(key.machineId, key.sessionId)
                 if (openKey.value == key) view(null)
+                graph.pages.leave(key)
             } catch (error: MobileException) {
                 notices.value = error.reason()
             }
@@ -345,10 +391,16 @@ class SessionViewModel(
 
     /**
      * Opens [key], the session a session link tapped in the open session names, attaching it first when it is not,
-     * unless the view moved on meanwhile: it then stays attached in the list. A session the core does not attach (an
-     * ended one, a page) is a [notice]; an attached one opens as it is, ended or not.
+     * unless the view moved on meanwhile: it then stays attached in the list. A page session opens its page. A session
+     * the core does not attach (an ended one) is a [notice]; an attached one opens as it is, ended or not.
      */
     fun openLinked(key: SessionKey) {
+        val listed = connections.trees.value[key.machineId]?.firstOrNull { it.id == key.sessionId }
+        if (listed?.page != null) {
+            graph.pages.open(key)
+            view(key)
+            return
+        }
         if (key.sessionId in connections.attached.value[key.machineId].orEmpty()) {
             view(key)
             return
@@ -366,7 +418,8 @@ class SessionViewModel(
 
     /** Narrows the list to the sessions [text] finds (a blank text shows them all). */
     fun search(text: String) {
-        query.value = text
+        query = text
+        searched.value = text
     }
 
     /** Hides [key]'s companions ([collapsed]) or shows them again, on this list and its machine's. */
@@ -405,6 +458,23 @@ class SessionViewModel(
         notices.value = null
     }
 }
+
+// a page session has no stream: how its page stands takes the place of one
+private fun PagesState.streams(): Map<SessionKey, LiveSession> =
+    sessions
+        .filterValues { it.held }
+        .mapValues { (_, life) ->
+            LiveSession(
+                connection =
+                    if (life ==
+                        PageSessionLife.Live
+                    ) {
+                        StreamState.Connected
+                    } else {
+                        StreamState.Connecting
+                    },
+            )
+        }
 
 private data class Marks(
     val views: Map<PaneRef, PaneView>,
@@ -449,7 +519,7 @@ private fun groups(
                 attached(key, machine, listed, live, seen)
                     .copy(
                         chatView = marks.chatViewItems.on(key),
-                        chatViewItem = marks.chatViewItems.enabled,
+                        chatViewItem = marks.chatViewItems.enabled && tree.none { it.id == id && it.page != null },
                         taking = key in marks.taking,
                         duplicating = marks.create == Create(machine.id, id),
                         canDuplicate = marks.create == null,
@@ -473,10 +543,10 @@ private fun attached(
     // the stream's word wins once it has said one, a clear included; the listing's stands in until then
     val status =
         if (stream.statusSaid) {
-            stream.status?.let { AgentStatus(it.status, it.color, it.shape) }
+            stream.status?.let { AgentStatus(it.status, it.color, it.shape, it.blink) }
         } else {
             listing?.status?.takeIf { it.isNotBlank() }?.let {
-                AgentStatus(it, listing.statusColor, listing.statusShape)
+                AgentStatus(it, listing.statusColor, listing.statusShape, listing.statusBlink == true)
             }
         }
     return AttachedSession(
@@ -490,5 +560,6 @@ private fun attached(
         ended = listing?.ended == true,
         peer = listed.peers[key],
         cwd = listing?.cwd.orEmpty(),
+        page = listing?.page,
     ).also { seen[key] = it }
 }

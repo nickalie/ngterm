@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use ngterm_core::phones::invite::Seed;
 use ngterm_core::remote::origin::{OriginForm, OriginShell};
 use ngterm_core::remote::peer::RemotePeer;
 use ngterm_term::GridSize;
@@ -45,6 +46,9 @@ pub enum TransportError {
     /// The machine could not be reached (resolution, connect, timeout, a host key question left unanswered).
     #[error("{0}")]
     Unreachable(String),
+    /// No network leads to the machine now. iOS also answers so until the user permits the local network.
+    #[error("{0}")]
+    NoRoute(String),
     /// The machine was refused, or refused us, for a reason a retry won't fix by itself: a changed host key, an
     /// unknown one the user did not trust, a key it does not accept.
     #[error("{0}")]
@@ -52,8 +56,11 @@ pub enum TransportError {
     /// The connection is up but refused to open the channel.
     #[error("{0}")]
     Rejected(String),
+    /// The machine's rules for this phone's key do not permit the forward.
+    #[error("{0}")]
+    Prohibited(String),
     /// The connection was closed before or while the channel opened.
-    #[error("the connection is closed")]
+    #[error("the connection to the machine is closed")]
     Closed,
 }
 
@@ -63,8 +70,10 @@ impl TransportError {
     pub fn class(&self) -> &'static str {
         match self {
             Self::Unreachable(_) => "unreachable",
+            Self::NoRoute(_) => "no-route",
             Self::Refused(_) => "refused",
             Self::Rejected(_) => "rejected",
+            Self::Prohibited(_) => "prohibited",
             Self::Closed => "closed",
         }
     }
@@ -78,6 +87,98 @@ pub struct Learned {
     /// Whether a listing has told which app answers there: until one has, `form`'s app is only the default, and a
     /// control line lists first ([`crate::sessions`]).
     pub peer_known: bool,
+}
+
+/// The private key of a [`Login`].
+#[derive(Clone, PartialEq, Eq)]
+pub enum LoginKey {
+    /// The app's own key, by its [`crate::KeyVault`] id.
+    Vault(String),
+    /// The throwaway login of a pairing code.
+    Invite(Seed),
+}
+
+impl std::fmt::Debug for LoginKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Vault(_) => "Vault",
+            Self::Invite(_) => "Invite",
+        })
+    }
+}
+
+/// One login of a pairing ([`crate::pairing`]): to a machine that the app does not hold yet, so its host key is judged
+/// by the pairing code and the user, and nothing is pinned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    /// The id that the machine gets, which a question about its host key names.
+    pub machine_id: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub key: LoginKey,
+    /// The host keys that the pairing code lists.
+    pub listed: Vec<String>,
+    /// The one host key accepted, once an earlier login verified it or the app pinned it.
+    pub known: Option<String>,
+}
+
+/// What a [`Login`] makes of an offered host key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostKeyVerdict {
+    Known,
+    /// The code lists it, and the user must confirm it.
+    Listed,
+    Changed,
+    NotInCode,
+}
+
+impl Login {
+    /// The verdict about the host key `offered`. A key outside the code never passes, not even a known one.
+    #[must_use]
+    pub fn judge(&self, offered: &str) -> HostKeyVerdict {
+        let listed = self.listed.iter().any(|listed| listed == offered);
+        match self.known.as_deref() {
+            Some(known) if known != offered => HostKeyVerdict::Changed,
+            _ if !listed => HostKeyVerdict::NotInCode,
+            Some(_) => HostKeyVerdict::Known,
+            None => HostKeyVerdict::Listed,
+        }
+    }
+}
+
+/// A [`Login`] that succeeded.
+#[derive(Debug)]
+pub struct LoggedIn<C> {
+    pub connection: C,
+    /// The host key that the login verified, as a `SHA256:` fingerprint.
+    pub host_key: String,
+}
+
+/// Why a [`Login`] failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginError {
+    /// The machine offered another host key than the known one.
+    HostKeyChanged {
+        offered: String,
+    },
+    /// The machine offered a host key that the code does not list.
+    HostKeyNotInCode {
+        offered: String,
+    },
+    /// The user did not trust the host key.
+    HostKeyNotTrusted,
+    /// The machine does not accept the login's key.
+    KeyNotAccepted {
+        host_key: String,
+    },
+    /// The machine closed the connection after its host key passed.
+    Closed(String),
+    /// See [`TransportError::NoRoute`].
+    NoRoute(String),
+    Unreachable(String),
+    /// The app's own key could not be used.
+    NoKey(String),
 }
 
 /// How a machine is reached: one per core, moved onto its actor.
@@ -96,6 +197,23 @@ pub trait Transport: 'static {
     fn answer_host_key(&self, machine_id: &str, fingerprint: &str, trust: bool) {
         let _ = (machine_id, fingerprint, trust);
     }
+
+    /// Logs in for a pairing. No authentication starts before the host key passed [`Login::judge`] and, for one that
+    /// is only listed, the user's answer ([`Transport::answer_host_key`]).
+    async fn log_in(&self, login: &Login) -> Result<LoggedIn<Self::Connection>, LoginError>;
+
+    /// The `authorized_keys` line of the app's key `key_id`.
+    ///
+    /// # Errors
+    ///
+    /// Why the key cannot be used.
+    fn authorized_key(&self, key_id: &str) -> Result<String, String>;
+
+    /// The host key pinned for `machine_id`, if any.
+    fn pinned_host_key(&self, machine_id: &str) -> Option<String>;
+
+    /// Pins `fingerprint` for `machine_id`.
+    fn pin_host_key(&self, machine_id: &str, fingerprint: &str);
 }
 
 /// One machine's connection: every channel to the machine is opened on it.
@@ -107,6 +225,10 @@ pub trait Connection: 'static {
     /// Runs `command` (the remote shell line, as `ngterm_core::remote::ssh`'s tails build it) on a new exec channel,
     /// with a pty of `pty`'s size when given.
     async fn exec(&self, command: &str, pty: Option<GridSize>) -> Result<Channel, TransportError>;
+
+    /// Opens a connection from the machine to `port` of `host`, as the machine resolves it (ssh's `direct-tcpip`). Its
+    /// bytes are the channel's standard output and input. The caller names a loopback host only ([`crate::pages`]).
+    async fn forward(&self, host: &str, port: u16) -> Result<Channel, TransportError>;
 
     /// What this connection has learned of its machine, for the commands that follow on it.
     fn learned(&self) -> Learned;

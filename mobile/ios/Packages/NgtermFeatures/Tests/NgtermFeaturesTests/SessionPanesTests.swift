@@ -45,7 +45,7 @@ internal struct SessionPanesTests {
         #expect(world.core.shownPanes.contains(SessionWorld.pane("P2")))
     }
 
-    @Test("a pane that can't be shown keeps the core's words until Retry, which lists the machine first")
+    @Test("a pane that can't be shown keeps why until Retry, which lists the machine first")
     internal func failureAndRetry() async throws {
         defer { world.remove() }
         try await world.attach()
@@ -54,7 +54,7 @@ internal struct SessionPanesTests {
         let pane = SessionWorld.pane("P1")
         panes.show(pane, size: SessionWorld.size)
         await Wait.until { panes.failures[pane] != nil }
-        #expect(panes.failures[pane] == "the pane is busy")
+        #expect(panes.failures[pane] == "The pane is busy.")
         #expect(shows() == 1)
 
         let lists = world.core.calls.count { $0.method == "listSessions" }

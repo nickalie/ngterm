@@ -19,12 +19,15 @@
     /// after it: its question shows only once the first is answered; and, when asked, a machine `split`
     /// (`split.lan`) is saved already, with a session `work` of two panes side by side (``FakeSessionWorld``), whose
     /// origin asks a question as it is attached, and whose first pane runs Claude Code (``FakeChatWorld``), each when
-    /// asked too, its first Duplicate failing when asked; and, when asked, each Duplicate held until the test's cue
+    /// asked too, with a page over it and a page session beside it when asked (``FakePagesWorld``), its first Duplicate
+    /// failing when asked; and, when asked, each Duplicate held until the test's cue
     /// (``FakeCues/Cue/duplicateLands``); and, when asked, every listing of sessions held until the test's cue
     /// (``FakeCues/Cue/listingLands``); and, when asked, a Mac running agterm, `studio` (``FakeAgtermWorld``); and,
     /// when asked, a Mac running agterm beside ngterm, `duo` (``FakeAgtermWorld/seedBeside(_:core:keyId:)``); and, when
     /// asked, a headless machine whose catalog is refused, `edge-01` (``FakeCatalogWorld``); and, when asked, a
-    /// headless machine with an ended session whose server scratch runs, `vault-01` (``FakeEndedScratchWorld``).
+    /// headless machine with an ended session whose server scratch runs, `vault-01` (``FakeEndedScratchWorld``); and,
+    /// when asked, a machine to pair with, `build-02`, whose code the clipboard holds (``FakePairingWorld``); and, when
+    /// asked, a machine whose session holds a question, `desk-01` (``FakeQuestionWorld``).
     ///
     /// The network is always online (``FakeNetwork``), whatever the simulator's is.
     ///
@@ -89,6 +92,9 @@
                     companion: arguments.contains(CoreChoice.fakeCompanionArgument),
                     chatCue: arguments.contains(CoreChoice.fakeChatArgument) ? cue : nil
                 )
+                if arguments.contains(CoreChoice.fakePagesArgument) {
+                    FakePagesWorld.seed(core, cue: cue)
+                }
                 if arguments.contains(CoreChoice.fakeSessionEndArgument) {
                     FakeSessionWorld.script(core, cue: cue)
                 }
@@ -111,12 +117,10 @@
             if arguments.contains(CoreChoice.fakeEndedScratchArgument) {
                 FakeEndedScratchWorld.seed(machines, core: core, keyId: key.id)
             }
-            if arguments.contains(CoreChoice.fakeDuplicateSlowArgument) {
-                holdDuplicates(core, cue: cue)
+            if arguments.contains(CoreChoice.fakeQuestionArgument) {
+                FakeQuestionWorld.seed(machines, core: core, keyId: key.id)
             }
-            if arguments.contains(CoreChoice.fakeListingHeldArgument) {
-                holdListings(core, cue: cue)
-            }
+            script(core, arguments: arguments, cue: cue)
             let stores = GraphStores(directory: directory)
             if !arguments.contains(CoreChoice.fakeNotificationQuestionArgument) {
                 try? stores.notificationPrefs.markPermissionAsked()
@@ -133,6 +137,7 @@
                 pathSource: FakeNetwork(),
                 clipboard: clipboard(arguments: arguments),
                 exports: exports(arguments: arguments),
+                pairing: arguments.contains(CoreChoice.fakePairingArgument) ? FakePairingWorld.services : nil,
                 log: AppLogs.open(in: logs.appending(path: "log", directoryHint: .isDirectory)),
                 logExports: logs.appending(path: "export", directoryHint: .isDirectory),
                 hardwareKeyboard: hardwareKeyboard(arguments: arguments)
@@ -145,6 +150,25 @@
                 core.emit(read(pane: next, canRemember: false))
             }
             return graph
+        }
+
+        // the calls of `core` that wait for a cue, as the launch arguments ask
+        @MainActor
+        private static func script(
+            _ core: FakeMobileCore,
+            arguments: [String],
+            cue: @escaping @Sendable (FakeCues.Cue) async -> Void
+        ) {
+            if arguments.contains(CoreChoice.fakePairingArgument) {
+                let signsIn = arguments.contains(CoreChoice.fakePairingSignInArgument)
+                FakePairingWorld.script(core, keyId: key.id, signsIn: signsIn, cue: cue)
+            }
+            if arguments.contains(CoreChoice.fakeDuplicateSlowArgument) {
+                holdDuplicates(core, cue: cue)
+            }
+            if arguments.contains(CoreChoice.fakeListingHeldArgument) {
+                holdListings(core, cue: cue)
+            }
         }
 
         // the directory the launch asks the log to be kept in, if any
@@ -213,15 +237,19 @@
             )
         }
 
-        // a pasteboard of the launch's own holding a command, when programs ask to read the clipboard; else none
+        // a pasteboard of the launch's own holding a pairing code, or a command when programs ask to read the
+        // clipboard; else none
         @MainActor
         private static func clipboard(arguments: [String]) -> (any TerminalClipboard)? {
-            guard arguments.contains(CoreChoice.fakeClipboardReadArgument),
+            let isPairing = arguments.contains(CoreChoice.fakePairingArgument)
+            guard isPairing || arguments.contains(CoreChoice.fakeClipboardReadArgument),
                 let pasteboard = UIPasteboard(name: UIPasteboard.Name("ngterm-fake-\(UUID().uuidString)"), create: true)
             else {
                 return nil
             }
-            if arguments.contains(CoreChoice.fakeClipboardSensitiveArgument) {
+            if isPairing {
+                pasteboard.string = FakePairingWorld.code
+            } else if arguments.contains(CoreChoice.fakeClipboardSensitiveArgument) {
                 let marked: [String: Any] = [
                     "public.utf8-plain-text": "npm run deploy -- --prod",
                     SystemClipboard.concealedType: Data(),

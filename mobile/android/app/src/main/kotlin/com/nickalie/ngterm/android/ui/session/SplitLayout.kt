@@ -25,6 +25,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
@@ -37,12 +38,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.nickalie.ngterm.android.data.FontChoice
+import com.nickalie.ngterm.android.data.OpenPage
 import com.nickalie.ngterm.android.data.PaneLive
 import com.nickalie.ngterm.android.ui.chat.ChatLoading
 import com.nickalie.ngterm.android.ui.chat.ChatPane
 import com.nickalie.ngterm.android.ui.chat.ChatViewModel
 import com.nickalie.ngterm.android.ui.components.BusBar
 import com.nickalie.ngterm.android.ui.components.underCover
+import com.nickalie.ngterm.android.ui.page.PageActions
+import com.nickalie.ngterm.android.ui.page.PageCover
 import com.nickalie.ngterm.android.ui.terminal.TerminalKeyboard
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
 import com.nickalie.ngterm.android.ui.terminal.TerminalTextSize
@@ -57,7 +61,8 @@ import com.nickalie.ngterm.core.ffi.PaneSize
 /**
  * One pane of a session as the view places it: its [ref], its view's [state] once it is shown, what its events say
  * ([live]), why it could not be shown ([failure]), and whether this device is [taking] its lead; [chatView] when it
- * shows as a chat, with its [chat] once that is open.
+ * shows as a chat, with its [chat] once that is open; [page] covers it when its machine opened one over it, and
+ * [underPage] says that this page, or one over the whole session, covers it.
  */
 data class PaneSpot(
     val ref: PaneRef,
@@ -67,6 +72,8 @@ data class PaneSpot(
     val taking: Boolean = false,
     val chatView: Boolean = false,
     val chat: ChatViewModel? = null,
+    val page: OpenPage? = null,
+    val underPage: Boolean = page != null,
 )
 
 /**
@@ -74,7 +81,8 @@ data class PaneSpot(
  * slot first has room for, and [onRetry] tries one that could not be shown again; [onFocus] selects the pane a touch
  * or the input focus landed on; [onTakeLead] is Take control; [onDetach] lets the session go (an exited program's
  * cover offers it); [onShowTerminal] shows a chat's terminal in its place; [onSessionLink] opens the session of
- * the same machine a session link tapped in a pane names; [machine] names where the panes live.
+ * the same machine a session link tapped in a pane names; [machine] names where the panes live; [pages] is what the
+ * user does with a page over a pane.
  */
 data class PaneActions(
     val keyboard: TerminalKeyboard,
@@ -88,6 +96,7 @@ data class PaneActions(
     val onSessionLink: (String) -> Unit = {},
     val session: String = "",
     val onRetryNow: (PaneRef) -> Unit = {},
+    val pages: PageActions = PageActions(),
 )
 
 /**
@@ -95,6 +104,7 @@ data class PaneActions(
  * it is; or, in chat view, its chat ([ChatPane]) in the terminal's place, the terminal still attached behind it at the
  * grid the slot gives it less [reserve] (the extra keys' room, while they step aside for the chat), under no cover
  * but a failed show's (reading a chat never takes control).
+ * A page over the pane covers all of it, and TalkBack finds nothing under it.
  * [focused] draws its cursor as it is (the others' go hollow); [readAloud] lets TalkBack read its text;
  * [onSwipe] takes a sideways swipe (a phone's next or previous pane). Every touch on it, even on a pane that has the
  * input focus already, and a focus taken inside it select it ([PaneActions.onFocus]); [onHoldsFocus] says whether the
@@ -123,6 +133,7 @@ fun PaneSlot(
         if (waiting && grid != null) show(spot.ref, grid)
     }
     val cover = spot.cover()
+    val covered = cover.veils || spot.underPage
     val paneId = spot.ref.paneId
     val select by rememberUpdatedState { actions.onFocus(paneId) }
     val holds by rememberUpdatedState(onHoldsFocus)
@@ -142,17 +153,17 @@ fun PaneSlot(
             },
     ) {
         if (spot.chatView) {
-            ChatSlot(spot, focused, grid, actions, focusRequester, Modifier.fillMaxSize().underCover(cover.veils))
+            ChatSlot(spot, focused, grid, actions, focusRequester, Modifier.fillMaxSize().underCover(covered))
         } else {
             val state = spot.state
             if (state != null) {
                 TerminalView(
                     state = state,
-                    modifier = Modifier.fillMaxSize().underCover(cover.veils),
+                    modifier = Modifier.fillMaxSize().underCover(covered),
                     focused = focused,
                     keyboard = actions.keyboard,
                     focusRequester = focusRequester,
-                    readAloud = readAloud && !cover.veils,
+                    readAloud = readAloud && !covered,
                     onSwipe = onSwipe,
                     onSessionLink = { actions.onSessionLink(it.id) },
                 )
@@ -162,18 +173,25 @@ fun PaneSlot(
                 Box(Modifier.fillMaxSize().paneKeys(actions.keyboard, focusRequester))
             }
         }
-        if (cover != null) SlotCover(cover, spot.ref, grid, actions)
+        SlotCover(spot, focused, cover, grid, actions)
     }
 }
 
-// the cover over the slot of [pane], with its actions; [grid] is what a Retry shows the pane at
+// what is over the slot of [spot]: its page, else its [cover] with its actions; a Retry shows the pane at [grid]
 @Composable
 private fun SlotCover(
-    cover: PaneCover,
-    pane: PaneRef,
+    spot: PaneSpot,
+    focused: Boolean,
+    cover: PaneCover?,
     grid: PaneSize?,
     actions: PaneActions,
 ) {
+    val pane = spot.ref
+    if (spot.page != null) {
+        PageCover(spot.page, actions.pages, selected = focused)
+        return
+    }
+    if (cover == null) return
     LeadCover(
         cover = cover,
         machine = actions.machine,
@@ -187,15 +205,22 @@ private fun SlotCover(
 
 // a chat takes the input focus in its terminal's place (the session view moves it to the selected pane) and hands it
 // on to its prompt field ([field]) when it has one; of a hardware keyboard's keys it takes only the chords that move
-// between panes and sessions, ahead of a field typed in: the rest are the field's
+// between panes and sessions, ahead of a field typed in: the rest are the field's. Under a page ([underPage]) nothing
+// in the chat gets the focus, not by the Tab key either: the chat keeps it, and the selected
+// pane's hands it on when the page goes
 private fun Modifier.chatKeys(
     keyboard: TerminalKeyboard,
     requester: FocusRequester?,
     field: FocusRequester,
+    underPage: Boolean,
+    onKeepsFocus: (Boolean) -> Unit,
 ): Modifier =
     onPreviewKeyEvent { keyboard.move(it.nativeKeyEvent) }
         .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
-        .onFocusChanged { if (it.isFocused) field.requestIfShown() }
+        .onFocusChanged {
+            onKeepsFocus(it.isFocused)
+            if (it.isFocused) field.requestIfShown()
+        }.focusProperties { onEnter = { if (underPage) cancelFocusChange() } }
         .focusTarget()
 
 // a slot without a terminal takes the input focus in its place; of a hardware keyboard's keys it takes only the chords
@@ -243,7 +268,9 @@ private fun ChatSlot(
     }
     val chat = spot.chat
     val field = remember { FocusRequester() }
-    Box(modifier.chatKeys(actions.keyboard, focusRequester, field)) {
+    var keepsFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(spot.underPage) { if (keepsFocus && focused) field.requestIfShown() }
+    Box(modifier.chatKeys(actions.keyboard, focusRequester, field, spot.underPage) { keepsFocus = it }) {
         if (chat != null) {
             // keyed by the pane: a slot that shows another pane (a split laid out anew, or the app brought back after
             // it was put away) gives that pane's chat none of this one's state, live or saved

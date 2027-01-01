@@ -109,7 +109,7 @@ class ChatScreenshotTest(
             ChatSamples
                 .state(
                     listOf(ChatSamples.prompt, ChatSamples.opening, ChatSamples.grep),
-                    older = OlderPages.Failed("the connection to build-01 was lost"),
+                    older = OlderPages.Failed("The machine closed the connection."),
                 ).copy(problem = ChatProblem.NotOnScreen),
         )
 

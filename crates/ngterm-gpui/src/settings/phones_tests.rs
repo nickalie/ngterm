@@ -257,14 +257,11 @@ fn the_texts_read_as_sentences_dates_and_a_clock() {
 }
 
 #[gpui_kit::test]
-fn the_desk_is_installed_only_where_the_flag_is_set(cx: &mut TestAppContext) {
-    for (value, available) in [(None, false), (Some("0"), false), (Some("1"), true)] {
-        let env = value.map_or_else(MapEnv::new, |value| MapEnv::new().with(FLAG, value));
-        cx.update(|cx| {
-            install(&env, None, cx);
-            assert_eq!(desk(cx).is_some(), available, "{value:?}");
-        });
-    }
+fn an_app_with_nothing_set_has_the_desk(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        install(&MapEnv::new(), None, cx);
+        assert!(desk(cx).is_some());
+    });
 }
 
 #[gpui_kit::test]

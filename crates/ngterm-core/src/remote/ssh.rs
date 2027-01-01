@@ -191,21 +191,30 @@ pub fn run_job_command(
 /// A host ssh may not take, or a token that is not one plain token.
 pub fn page_serve_command(host: &str, peer: RemotePeer, token: &str) -> Result<Vec<String>, InvocationError> {
     validate(host)?;
+    let tail = page_serve_tail(OriginForm::of(host, peer), token)?;
+    let mut argv = ssh_arguments(host, false);
+    argv.push(tail);
+    Ok(argv)
+}
+
+/// The remote command of [`page_serve_command`], in `form`'s own shell and app.
+///
+/// # Errors
+///
+/// A token that is not one plain token.
+pub fn page_serve_tail(form: impl Into<OriginForm>, token: &str) -> Result<String, InvocationError> {
     if !is_plain(token) {
         return Err(InvocationError::InvalidSession);
     }
-    let form = OriginForm::of(host, peer);
-    let tail = match form.shell {
+    let form = form.into();
+    Ok(match form.shell {
         _ if form.is_agterm() => agterm_cli_tail(&["session", "overlay", "page-serve", token], true),
         OriginShell::Posix => remote_cli_chain(&format!(
             "exec {REMOTE_CLI} session overlay page-serve {}",
             shell_quoted_line(&[token])
         )),
         OriginShell::Windows => windows_cli_tail(&["session", "overlay", "page-serve", token]),
-    };
-    let mut argv = ssh_arguments(host, false);
-    argv.push(tail);
-    Ok(argv)
+    })
 }
 
 /// One ssh invocation forwarding `plan`'s port of this machine's loopback to the page server on the origin's, for as
@@ -714,13 +723,20 @@ pub fn control_tail_with_operands<S: AsRef<str>, O: AsRef<str>>(
     arguments: &[S],
     operands: &[O],
 ) -> String {
-    let form = form.into();
-    let mut words = peer::cli_words(form.peer, arguments);
+    let mut words: Vec<String> = arguments.iter().map(|word| word.as_ref().to_owned()).collect();
     words.push("--json".to_owned());
     if !operands.is_empty() {
         words.push("--".to_owned());
         words.extend(operands.iter().map(|operand| operand.as_ref().to_owned()));
     }
+    cli_tail(form, &words)
+}
+
+/// [`control_tail`] with no `--json`: for a command that answers in words of its own.
+#[must_use]
+pub fn cli_tail<S: AsRef<str>>(form: impl Into<OriginForm>, arguments: &[S]) -> String {
+    let form = form.into();
+    let words = peer::cli_words(form.peer, arguments);
     if form.shell == OriginShell::Windows && !form.is_agterm() {
         return windows_cli_tail(&words);
     }

@@ -432,9 +432,8 @@ OWN_VARIABLE_NAMES = (
     "E2E_UPDATE_KEY",
     "E2E_WEB_ENGINE_PINS",
     "WEB_ENGINE_URL",
-    # `ssh_home` of a launch: the directory in place of the home and of sshd's own, and the page that uses it
+    # `ssh_home` of a launch: the directory in place of the home and of sshd's own
     "SSH_FIXTURE",
-    "PHONES_PAGE",
     # The Rust build's log filter, set only by tools/ghostty_probe.py and tools/chrome_probe.py; an inherited one is
     # still scrubbed.
     "LOG",
@@ -799,8 +798,8 @@ class Adapter:
         gets no GitHub token of the run's, only `github_token` as `GH_TOKEN`, which the check must not send.
         `release_install` runs the instance from the tree of a release archive in its root (`release_root`), which an
         update replaces. `web_engine` is the runtime that such a build downloads in place of the system's engine.
-        `ssh_home` shows the Rust build's Phones page, over this directory in place of the user's home and sshd's own
-        (`agterm_conformance.phone_host`), kept by relaunches.
+        `ssh_home` is the directory that the phones of the Rust build use in place of the user's home and sshd's own
+        (`agterm_conformance.phone_host`), kept by relaunches: the instance's own home, unless the test gives one.
         """
         self.executable()  # refuses before anything exists
         headless = self.headless
@@ -823,9 +822,7 @@ class Adapter:
             if web_engine is not None:
                 env[self.variable("WEB_ENGINE_URL")] = web_engine.url
                 env[self.variable("E2E_WEB_ENGINE_PINS")] = web_engine.pins
-            if ssh_home is not None:
-                env[self.variable("SSH_FIXTURE")] = os.fspath(ssh_home)
-                env[self.variable("PHONES_PAGE")] = "1"
+            env[self.variable("SSH_FIXTURE")] = os.fspath(ssh_home or env["HOME"])
             if release_feed is not None:
                 env[self.variable("E2E_UPDATE_FEED")] = release_feed.url
                 env[self.variable("E2E_UPDATE_KEY")] = release_feed.key

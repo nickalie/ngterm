@@ -113,7 +113,7 @@ class SessionViewTest : SessionViewFixture() {
         panes.getValue("P1").inputs.clear()
         test.core.failNext("showPane", MobileException.Remote("no pane P2"))
         compose.onNodeWithContentDescription("Pane 2 of 2").performClick()
-        waitFor { shows("no pane P2") }
+        waitFor { shows("No pane P2.") }
         compose.onNodeWithContentDescription("Escape").performClick()
         compose.waitForIdle()
         assertTrue(panes.getValue("P1").inputs.none { it is FakeInput.Key })
@@ -284,7 +284,7 @@ class SessionViewTest : SessionViewFixture() {
         waitFor { panes["P1"] != null }
         test.core.failNext("showPane", MobileException.Remote("no pane P2"))
         layout.value = NavLayout.Sidebar
-        waitFor { shows("no pane P2") }
+        waitFor { shows("No pane P2.") }
         terminal(0).performClick()
         compose.waitForIdle()
         // the failed pane's tab shows it alone: its terminal-less slot takes the focus, and the chords move on
@@ -354,7 +354,7 @@ class SessionViewTest : SessionViewFixture() {
         waitFor { panes["P1"] != null }
         test.core.failNext("showPane", MobileException.Remote("no pane P2"))
         layout.value = NavLayout.Sidebar
-        waitFor { shows("no pane P2") }
+        waitFor { shows("No pane P2.") }
         terminal(0).performClick()
         compose.waitForIdle()
         chord(Key.DirectionRight)

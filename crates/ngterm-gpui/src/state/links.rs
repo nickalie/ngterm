@@ -348,13 +348,14 @@ impl AppState {
         let home = self.core.library().home().to_owned();
         self.spawn_link_work(move || {
             let checked = match document {
-                Document::Image => ngterm_app::documents::probe_image(&path).map(Some),
-                Document::Markdown => ngterm_app::documents::check_markdown(&path).map(|()| None),
-                Document::Html => ngterm_app::documents::check_document(&path).map(|()| None),
+                Document::Image => ngterm_core::html::documents::probe_image(&path).map(Some),
+                Document::Markdown => ngterm_core::html::documents::check_markdown(&path).map(|()| None),
+                Document::Html => ngterm_core::html::documents::check_document(&path).map(|()| None),
                 Document::Pdf => ngterm_core::html::pdf_page::check(&path).map(|()| None),
-                Document::Text(_) => ngterm_app::documents::check_text(&path).map(|()| None),
+                Document::Text(_) => ngterm_core::html::documents::check_text(&path).map(|()| None),
                 Document::Log => {
-                    ngterm_app::documents::check_log(&path, ngterm_core::html::text_page::DEFAULT_TAIL).map(|()| None)
+                    ngterm_core::html::documents::check_log(&path, ngterm_core::html::text_page::DEFAULT_TAIL)
+                        .map(|()| None)
                 }
             };
             // a clicked Markdown file follows its links in its folder, the grant read with the file

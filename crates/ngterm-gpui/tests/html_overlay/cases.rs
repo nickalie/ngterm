@@ -29,10 +29,14 @@ pub struct Gpu {
 
 pub type Case = fn(&mut Fixture, &Gpu) -> Result<(), String>;
 
-pub const CASES: [(&str, Case); 37] = [
+pub const CASES: [(&str, Case); 38] = [
     (
         "an_image_document_renders_and_current_reload_rereads_the_source",
         image_document,
+    ),
+    (
+        "a_clicked_document_that_refreshes_itself_loads_its_file_again",
+        document_refreshes,
     ),
     (
         "a_markdown_document_renders_inert_markup_and_embedded_pictures",
@@ -899,7 +903,7 @@ fn replica_tagged(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
 /// closed shadow root arrives cancelled. The page paints yellow once its scripted checks hold, green once the click
 /// arrived cancelled, blue on a failure.
 fn file_chooser_guard(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
-    const GUARD: &str = include_str!("../../src/html_overlay/webview2/guard.js");
+    const GUARD: &str = include_str!("../../../../resources/html/file-guard.js");
     const YELLOW: [u8; 4] = [0xc0, 0xc0, 0x30, 0xff];
     const GREEN: [u8; 4] = [0x30, 0xc0, 0x30, 0xff];
     const BLUE: [u8; 4] = [0x30, 0x30, 0xc0, 0xff];
@@ -950,7 +954,7 @@ fn file_chooser_guard(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
 /// any other paste with a file is cancelled, and the page hears only the paste of text alone. Red once all hold, blue
 /// otherwise.
 fn paste_guard(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
-    const GUARD: &str = include_str!("../../src/html_overlay/webview2/guard.js");
+    const GUARD: &str = include_str!("../../../../resources/html/file-guard.js");
     const BLUE: [u8; 4] = [0x30, 0x30, 0xc0, 0xff];
     let page = format!(
         "<html><body style='margin:0'><input id='field'><script>{GUARD}</script><script>
@@ -1803,6 +1807,30 @@ fn image_document(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
         &element,
         |_, width, pixels| close(pixel(pixels, width, 160, 130), blue),
     )
+}
+
+/// Its script never runs, so a refresh is the one way it loads itself again with no click.
+fn document_refreshes(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {
+    let path = fixture.scratch.path().join("clicked.html");
+    let write = |head: &str, color: &str| {
+        std::fs::write(&path, format!("<!doctype html>{head}<body style='background:{color}'>"))
+            .map_err(|error| error.to_string())
+    };
+    write("<meta http-equiv='refresh' content='1'>", "#c03030")?;
+    let overlay = HtmlOverlay::new(
+        HtmlSource::Document {
+            path: path.to_string_lossy().into_owned(),
+        },
+        HtmlPageFlags::default(),
+    );
+    let element = fixture.mount(&overlay, 320.0, 240.0)?;
+    fixture.until("the clicked document", &element, |_, width, pixels| {
+        close(pixel(pixels, width, 160, 130), RED)
+    })?;
+    write("", "#3030c0")?;
+    fixture.until("the refreshed document's file", &element, |_, width, pixels| {
+        close(pixel(pixels, width, 160, 130), BLUE)
+    })
 }
 
 fn markdown_document(fixture: &mut Fixture, _: &Gpu) -> Result<(), String> {

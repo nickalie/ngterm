@@ -138,7 +138,7 @@ public final class Alerts {
         case .machineState(let machineId, .unreachable(let reason)):
             // a changed host key is the reason the core gives up: its own alert says more
             if !keyChanged.contains(machineId) {
-                lost(machineId, .unreachable(reason))
+                lost(machineId, .unreachable(Sentence.of(reason)))
             }
 
         case .machineState(let machineId, .connected):

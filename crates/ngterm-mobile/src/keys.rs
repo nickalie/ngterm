@@ -8,6 +8,7 @@
 //! byte this module reads or writes on its own side is wiped once used ([`zeroize::Zeroizing`]); the bytes returned in
 //! a [`KeyPair`] are the app's to store and wipe.
 
+use ::russh::keys::ssh_key::private::Ed25519Keypair;
 use ::russh::keys::ssh_key::rand_core::TryCryptoRng;
 use ::russh::keys::ssh_key::{Cipher, Kdf, KdfAlg, LineEnding};
 use ::russh::keys::{Algorithm, HashAlg, PrivateKey, decode_secret_key};
@@ -178,6 +179,21 @@ pub fn load(bytes: &[u8]) -> Result<PrivateKey, KeyError> {
         return Err(KeyError::PassphraseRequired);
     }
     Ok(key)
+}
+
+/// The key of a pairing code's throwaway login.
+#[must_use]
+pub fn from_seed(seed: &[u8; 32]) -> PrivateKey {
+    PrivateKey::from(Ed25519Keypair::from_seed(seed))
+}
+
+/// `key`'s public half as an `authorized_keys` line, with its comment.
+///
+/// # Errors
+///
+/// [`KeyError::Invalid`] if the key can't be encoded.
+pub fn authorized_line(key: &PrivateKey) -> Result<String, KeyError> {
+    key.public_key().to_openssh().map_err(invalid)
 }
 
 /// The stored key in `bytes` (as [`generate`] or [`import`] produced it) as an OpenSSH private key file, encrypted

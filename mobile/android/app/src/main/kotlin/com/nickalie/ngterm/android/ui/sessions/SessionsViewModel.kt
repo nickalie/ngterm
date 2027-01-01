@@ -1,31 +1,45 @@
 package com.nickalie.ngterm.android.ui.sessions
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nickalie.ngterm.android.AppGraph
 import com.nickalie.ngterm.android.data.ChatViews
 import com.nickalie.ngterm.android.data.Create
 import com.nickalie.ngterm.android.data.Link
+import com.nickalie.ngterm.android.data.LiveSession
 import com.nickalie.ngterm.android.data.MachinePeer
+import com.nickalie.ngterm.android.data.RecentSpan
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.data.StoredMachine
 import com.nickalie.ngterm.android.data.listed
 import com.nickalie.ngterm.android.data.reason
 import com.nickalie.ngterm.core.ffi.CatalogState
+import com.nickalie.ngterm.core.ffi.CollapsedSession
 import com.nickalie.ngterm.core.ffi.MobileException
+import com.nickalie.ngterm.core.ffi.RemoteProgress
 import com.nickalie.ngterm.core.ffi.RemoteSession
 import com.nickalie.ngterm.core.ffi.ShownSession
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+// how often the recent list drops what is no longer recent
+private const val RECENT_CHECK_MS = 30_000L
 
 /** What a machine's sessions screen knows: the machine, its link, its sessions and what is under way on them. */
 data class MachineSessions(
@@ -55,9 +69,14 @@ data class MachineSessions(
     val sessionPeers: Map<String, MachinePeer> = emptyMap(),
     // where the machine's catalog stream is; null for a machine with no catalog
     val catalog: CatalogState? = null,
-    // what the search field holds
+    // the search that the list shows
     val query: String = "",
-    // the rows the search and the collapsed sessions leave, in the listing's order; null shows every one, open
+    // how far back the list goes
+    val recent: RecentSpan = RecentSpan.All,
+    // what the programs of the attached sessions show of their work, by session id
+    val progress: Map<String, RemoteProgress> = emptyMap(),
+    // the rows the search, the recent filter and the collapsed sessions leave, in the listing's order; null shows
+    // every one, open
     val shown: List<ShownSession>? = null,
 )
 
@@ -106,7 +125,7 @@ class SessionsViewModel(
     private val renames = MutableStateFlow<RenameState?>(null)
     private val lands = MutableStateFlow<SessionKey?>(null)
     private val notices = MutableStateFlow<String?>(null)
-    private val query = MutableStateFlow("")
+    private val searched = MutableStateFlow("")
 
     // which opening of the New session dialog is showing (main thread): a create answers only the dialog it began in
     private var dialog = 0
@@ -123,12 +142,15 @@ class SessionsViewModel(
             connections.links,
             connections.trees,
             combine(connections.treeFailures, connections.hints, ::Pair),
-            connections.attached,
+            graph.pages.holding,
             combine(
                 graph.chats.chatViewItems,
                 connections.peers,
                 connections.sessionPeers,
                 connections.catalogs,
+                graph.panes.live.sessions
+                    .map(::progresses)
+                    .distinctUntilChanged(),
                 ::Marks,
             ),
         ) { links, trees, (failures, hints), attached, marks ->
@@ -142,6 +164,7 @@ class SessionsViewModel(
                 marks.sessionPeers.filterKeys { it.machineId == machineId }.mapKeys { it.key.sessionId },
                 hints[machineId],
                 marks.catalogs[machineId],
+                marks.progress,
             )
         }
 
@@ -150,7 +173,14 @@ class SessionsViewModel(
         val peers: Map<String, MachinePeer>,
         val sessionPeers: Map<SessionKey, MachinePeer>,
         val catalogs: Map<String, CatalogState>,
+        val progress: Map<String, RemoteProgress>,
     )
+
+    private fun progresses(live: Map<SessionKey, LiveSession>): Map<String, RemoteProgress> =
+        live.entries
+            .mapNotNull { (key, session) ->
+                session.progress?.takeIf { key.machineId == machineId }?.let { key.sessionId to it }
+            }.toMap()
 
     private data class Live(
         val link: Link,
@@ -162,18 +192,45 @@ class SessionsViewModel(
         val sessionPeers: Map<String, MachinePeer>,
         val hint: String?,
         val catalog: CatalogState?,
+        val progress: Map<String, RemoteProgress>,
     )
+
+    private fun rows(
+        sessions: List<RemoteSession>,
+        query: String,
+        collapsed: List<CollapsedSession>,
+        recent: RecentSpan,
+    ): List<ShownSession> {
+        val waiting = graph.sessionList.waiting(sessions)
+        val listed = sessions.map { it.listed(waits = it.id in waiting) }
+        return graph.sessionList.shown(machineId, listed, query, collapsed, recent)
+    }
 
     private val creates = graph.creates
 
     private val underWay = combine(ending, creates.underWay, ::UnderWay)
 
-    private val search = combine(query, graph.sessionList.collapsed, ::Pair)
+    private val search = combine(searched, graph.sessionList.collapsed, recentAsTimePasses(), ::Triple)
+
+    // a session leaves the recent list as time passes, with no word from its machine
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun recentAsTimePasses() =
+        graph.sessionList.recent.transformLatest { recent ->
+            emit(recent)
+            while (recent != RecentSpan.All) {
+                delay(RECENT_CHECK_MS)
+                emit(recent)
+            }
+        }
 
     private data class UnderWay(
         val ending: Set<String>,
         val create: Create?,
     )
+
+    /** What the search field holds: the field gets it back at once, and the list follows. */
+    var query by mutableStateOf("")
+        private set
 
     /** The screen's state. */
     val state: StateFlow<SessionsUiState> =
@@ -183,7 +240,7 @@ class SessionsViewModel(
             combine(graph.online, refreshing, ::Pair),
             underWay,
             search,
-        ) { machine, live, (online, refreshing), underWay, (query, collapsed) ->
+        ) { machine, live, (online, refreshing), underWay, (query, collapsed, recent) ->
             if (machine == null) {
                 SessionsUiState.Gone
             } else {
@@ -205,10 +262,9 @@ class SessionsViewModel(
                         hint = live.hint,
                         catalog = live.catalog,
                         query = query,
-                        shown =
-                            live.sessions?.let { sessions ->
-                                graph.sessionList.shown(machineId, sessions.map { it.listed }, query, collapsed)
-                            },
+                        recent = recent,
+                        progress = live.progress,
+                        shown = live.sessions?.let { rows(it, query, collapsed, recent) },
                     ),
                 )
             }
@@ -398,12 +454,20 @@ class SessionsViewModel(
         }
     }
 
-    /** Attaches the session [sessionId], then runs [onAttached]; an ended session or a page row is not attached. */
+    /**
+     * Attaches the session [sessionId], then runs [onAttached]; an ended session is not attached. A page session opens
+     * at once, and its view tells how that goes.
+     */
     fun attach(
         sessionId: String,
         onAttached: () -> Unit = {},
     ) {
         if (listed(sessionId)?.attachable == false) return
+        if (isPage(sessionId)) {
+            graph.pages.open(SessionKey(machineId, sessionId))
+            onAttached()
+            return
+        }
         viewModelScope.launch {
             try {
                 connections.attach(machineId, sessionId)
@@ -414,8 +478,15 @@ class SessionsViewModel(
         }
     }
 
-    /** Detaches the session [sessionId]; it goes on running there. */
-    fun detach(sessionId: String) = connections.detach(machineId, sessionId)
+    /** Detaches the session [sessionId]; it goes on running there. A page session is left, its page staying there. */
+    fun detach(sessionId: String) =
+        if (isPage(sessionId)) {
+            graph.pages.leave(SessionKey(machineId, sessionId))
+        } else {
+            connections.detach(machineId, sessionId)
+        }
+
+    private fun isPage(sessionId: String) = listed(sessionId)?.page != null
 
     /** Shows [sessionId]'s panes running an agent as a chat ([on]) or as their terminal: the session's own choice. */
     fun setChatView(
@@ -425,7 +496,16 @@ class SessionsViewModel(
 
     /** Narrows the list to the sessions [text] finds (a blank text shows them all). */
     fun search(text: String) {
-        query.value = text
+        query = text
+        searched.value = text
+    }
+
+    /** Narrows the list to [recent]'s sessions. */
+    fun showRecent(recent: RecentSpan) = graph.sessionList.showRecent(recent)
+
+    /** Opens the question that [sessionId] holds. */
+    fun openQuestion(sessionId: String) {
+        listed(sessionId)?.let { graph.questions.show(machineId, it) }
     }
 
     /** Hides [sessionId]'s companions ([collapsed]) or shows them again, on this list and the attached one. */

@@ -171,6 +171,9 @@ fn start(config: &HostConfig) -> Result<(Display, WebContext), String> {
     let context = WebContext::without_process_cache().ok_or("WebKit has no web context")?;
     for scheme in &config.schemes {
         context.register_uri_scheme(scheme);
+        if scheme == ngterm_wpe_client::TEXT_SCHEME {
+            context.deny_origin(scheme);
+        }
     }
     Ok((display, context))
 }

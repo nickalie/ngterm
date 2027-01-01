@@ -15,20 +15,21 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
+use super::device::PresentationDevice;
 use super::frames::{
-    self, Body, PendingBatch, PresentationAgent, PresentationAsk, PresentationAskRef, PresentationCompanion,
-    PresentationFrame, PresentationHandBack, PresentationHello, PresentationHud, PresentationInput, PresentationLayout,
-    PresentationLeadReport, PresentationMode, PresentationName, PresentationNotify, PresentationOverlay,
-    PresentationOverlayChange, PresentationPage, PresentationPageChange, PresentationPageCommand, PresentationPane,
-    PresentationRename, PresentationRenameResult, PresentationRespawns, PresentationSound, PresentationStatus,
-    PresentationViewReport,
+    self, Body, PendingBatch, PresentationAgent, PresentationAppearance, PresentationAsk, PresentationAskRef,
+    PresentationCompanion, PresentationFrame, PresentationHandBack, PresentationHello, PresentationHud,
+    PresentationInput, PresentationLayout, PresentationLeadReport, PresentationMode, PresentationName,
+    PresentationNotify, PresentationOverlay, PresentationOverlayChange, PresentationPage, PresentationPageChange,
+    PresentationPageCommand, PresentationPane, PresentationRename, PresentationRenameResult, PresentationRespawns,
+    PresentationSound, PresentationStatus, PresentationViewReport,
 };
 use super::hub::{
-    AGENT_KIND, COMPANION_PAGE_KIND, DESKTOP_KINDS, HELD_KINDS, HELD_QUESTION_KIND, LEAD_REPORT_KIND, LINK_CLICK_KIND,
-    LINK_SNAPSHOT_KIND, NAME_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_ACCEPT_KIND, PAGE_CONTENT_KIND,
-    PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS, PAGE_LINKS_KIND,
-    PAGE_PDF_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS, PROGRESS_KINDS, SUPPORTED_KINDS, URL_OPEN_KIND,
-    URL_OPEN_NAMES_KIND, VIEW_REPORT_KIND,
+    AGENT_KIND, APPEARANCE_KIND, COMPANION_PAGE_KIND, DESKTOP_KINDS, HELD_KINDS, HELD_QUESTION_KIND, LEAD_REPORT_KIND,
+    LINK_CLICK_KIND, LINK_SNAPSHOT_KIND, NAME_KIND, NO_OVERLAYS_KIND, OFFER_ID_KIND, OPT_IN_KINDS, PAGE_ACCEPT_KIND,
+    PAGE_CONTENT_KIND, PAGE_DETACHED_KIND, PAGE_DOCUMENT_KIND, PAGE_EXPAND_KIND, PAGE_FILES_KIND, PAGE_KINDS,
+    PAGE_LINKS_KIND, PAGE_PDF_KIND, PAGE_TEXT_KIND, PANE_INPUT_KIND, PICK_KINDS, PROGRESS_KINDS, SUPPORTED_KINDS,
+    URL_OPEN_KIND, URL_OPEN_NAMES_KIND, VIEW_REPORT_KIND,
 };
 use super::origin_rename::{NOT_CONNECTED, NOT_PRESENTER, OriginRename, PendingRenames, TOO_LONG};
 use super::peer::RemotePeer;
@@ -99,6 +100,20 @@ pub fn viewer_kinds(pages: bool) -> Vec<String> {
         .map(|kind| (*kind).to_owned())
         .collect()
 }
+
+/// The pages of an origin that a viewer shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewerPages {
+    None,
+    /// The pages over their session's own panes only: a phone, which opens no row for a page companion or a link click.
+    InPlace,
+    /// Those, and the page companions and link clicks that open rows of the viewer's own.
+    WithRows,
+}
+
+/// The page kinds whose frames only a viewer with rows of its own can follow: a page companion's row, and a forwarded
+/// click with the file or refusal it answers.
+const ROW_KINDS: [&str; 3] = [COMPANION_PAGE_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND];
 
 /// One launch of the bridge, as the transport's reports name it: the row, the client (a row's client is recreated
 /// when the row comes back, and a late report from the previous one's bridge must not reach the new one) and the
@@ -195,11 +210,20 @@ pub enum ClientEffect {
     /// What one pane runs ([`AGENT_KIND`]), only for a client that asked for it
     /// ([`PresentationClient::set_shows_agents`]).
     Agent(PresentationAgent),
+    /// The origin's terminal look, only for a client that asked for it ([`PresentationClient::set_takes_look`]); `None`
+    /// from an origin that sent none.
+    Look(Option<Box<PresentationAppearance>>),
     /// The origin removed the session for good; the client has stopped and never reconnects.
     Ended,
     /// The origin answered [`PresentationClient::ping`], behind every frame it queued before.
     Acked,
     Warn(String),
+}
+
+impl ClientEffect {
+    fn look(look: PresentationAppearance) -> Self {
+        Self::Look(Some(Box::new(look)))
+    }
 }
 
 /// Keeps one attached session's presentation stream up (upstream's `RemotePresentationClient`).
@@ -225,8 +249,8 @@ pub struct PresentationClient {
     connection: Option<RemoteConnection>,
     /// `None` until reported, so a new client's first report reaches the row whatever an earlier client left on it.
     mode: Option<PresentationMode>,
-    /// The hello lists the page kinds ([`viewer_kinds`]).
-    shows_pages: bool,
+    /// The page kinds that the hello lists ([`viewer_kinds`]).
+    pages: ViewerPages,
     /// The app the stream reaches, whose own name for a capability the hello lists ([`PresentationClient::set_peer`]).
     peer: RemotePeer,
     /// [`PICK_KINDS`] while the hello lists them ([`PresentationClient::set_shows_picks`]), else empty.
@@ -244,6 +268,8 @@ pub struct PresentationClient {
     pending: PendingBatch,
     /// The [`OPT_IN_KINDS`] the hello lists; [`AGENT_KIND`]'s frames are reported only when it is one.
     opt_in: Vec<&'static str>,
+    /// See [`PresentationClient::set_device`].
+    device: Option<PresentationDevice>,
     /// The kinds the origin's last hello answer listed, kept after its link goes so what is said about that link's
     /// work still follows them ([`PresentationClient::origin_speaks`]); `None` before any answer.
     origin_kinds: Option<Vec<String>>,
@@ -311,7 +337,7 @@ impl PresentationClient {
             warned_reason: None,
             connection: None,
             mode: None,
-            shows_pages: false,
+            pages: ViewerPages::None,
             peer: RemotePeer::Ngterm,
             pick_kinds: &[],
             held_kinds: &[],
@@ -320,6 +346,7 @@ impl PresentationClient {
             renames: None,
             pending: PendingBatch::default(),
             opt_in: Vec::new(),
+            device: None,
             origin_kinds: None,
             sent_leads: None,
             desktop_kinds: &[],
@@ -339,7 +366,16 @@ impl PresentationClient {
 
     /// Whether this machine shows handed-over pages, which the next hello says.
     pub fn set_shows_pages(&mut self, shows_pages: bool) {
-        self.shows_pages = shows_pages;
+        self.set_pages(if shows_pages {
+            ViewerPages::WithRows
+        } else {
+            ViewerPages::None
+        });
+    }
+
+    /// Which pages this viewer shows, which the next hello says.
+    pub fn set_pages(&mut self, pages: ViewerPages) {
+        self.pages = pages;
     }
 
     /// The app the stream reaches: toward agterm, a hello that lists the page kinds also lists [`PAGE_FORWARD_KIND`],
@@ -369,7 +405,7 @@ impl PresentationClient {
     }
 
     /// Whether this viewer shows the progress of an origin's panes and jobs, which the next hello says
-    /// ([`PROGRESS_KINDS`]). Off by default: the mobile apps draw none yet.
+    /// ([`PROGRESS_KINDS`]). Off by default.
     pub fn set_shows_progress(&mut self, shows_progress: bool) {
         self.progress_kinds = if shows_progress { &PROGRESS_KINDS } else { &[] };
     }
@@ -396,6 +432,17 @@ impl PresentationClient {
     /// so an origin hands them to a viewer beside it that shows them.
     pub fn set_refuses_overlays(&mut self, refuses_overlays: bool) {
         self.set_opt_in(NO_OVERLAYS_KIND, refuses_overlays);
+    }
+
+    /// Whether this viewer takes the origin's terminal look (the mobile apps): the next hello lists
+    /// [`APPEARANCE_KIND`], and the look is reported as [`ClientEffect::Look`].
+    pub fn set_takes_look(&mut self, takes_look: bool) {
+        self.set_opt_in(APPEARANCE_KIND, takes_look);
+    }
+
+    /// The device that the next hello names (the mobile apps); a desktop names none.
+    pub fn set_device(&mut self, device: Option<PresentationDevice>) {
+        self.device = device;
     }
 
     /// Whether this viewer opens in its own browser the web addresses programs on the origin ask for (desktop): the
@@ -452,8 +499,12 @@ impl PresentationClient {
         if self.observes() {
             return OBSERVER_KINDS.map(str::to_owned).to_vec();
         }
-        let mut kinds = viewer_kinds(self.shows_pages);
-        if self.shows_pages && self.peer == RemotePeer::Agterm {
+        let shows_pages = self.pages != ViewerPages::None;
+        let mut kinds = viewer_kinds(shows_pages);
+        if self.pages == ViewerPages::InPlace {
+            kinds.retain(|kind| !ROW_KINDS.contains(&kind.as_str()));
+        }
+        if shows_pages && self.peer == RemotePeer::Agterm {
             kinds.push(PAGE_FORWARD_KIND.to_owned());
         }
         kinds.extend(self.pick_kinds.iter().map(|kind| (*kind).to_owned()));
@@ -770,6 +821,9 @@ impl PresentationClient {
         if let Some(respawns) = snapshot.respawns {
             effects.push(ClientEffect::Respawns(respawns, true));
         }
+        if self.opt_in.contains(&APPEARANCE_KIND) {
+            effects.push(ClientEffect::Look(snapshot.appearance));
+        }
         // after the respawns, which replace a terminal held at its exit: such a terminal takes no report
         effects.extend(snapshot.progress.into_iter().flatten().map(ClientEffect::Progress));
     }
@@ -846,6 +900,7 @@ impl PresentationClient {
             Body::LinkSnapshot(snapshot) => effects.push(ClientEffect::LinkSnapshot(snapshot)),
             Body::Agent(agent) if self.opt_in.contains(&AGENT_KIND) => effects.push(ClientEffect::Agent(agent)),
             Body::UrlOpen(open) if self.opt_in.contains(&URL_OPEN_KIND) => effects.push(ClientEffect::OpenUrl(open.url)),
+            Body::Appearance(look) if self.opt_in.contains(&APPEARANCE_KIND) => effects.push(ClientEffect::look(look)),
             Body::PendingChunk(chunk) => self.pending.add(&chunk),
             Body::PendingCommit => self.apply_pending(effects),
             Body::PresenterAcquire
@@ -869,10 +924,9 @@ impl PresentationClient {
             | Body::PageDetached(_)
             | Body::PageState(_)
             | Body::PageResult(_)
-            // listed only when this viewer shows agents or opens addresses, so never sent to another
+            // listed only when this viewer takes them, so never sent to another
             | Body::Agent(_)
             | Body::UrlOpen(_)
-            // only a phone lists it, and that end is not built yet
             | Body::Appearance(_)
             | Body::Unknown(_) => {}
         }
@@ -957,7 +1011,7 @@ impl PresentationClient {
             } else {
                 PresentationMode::Presenter
             },
-            device: None,
+            device: self.device.map(|device| device.wire_name().to_owned()),
         };
         self.send(Body::Hello(hello), link.as_ref());
         self.link = Some(link);
@@ -1284,6 +1338,20 @@ mod tests {
         harness.close("gone");
         assert!(!harness.client.link_speaks(LINK_CLICK_KIND), "with no link");
         assert!(harness.client.origin_speaks(LINK_CLICK_KIND));
+    }
+
+    #[test]
+    fn a_viewer_without_rows_is_offered_no_companion_and_no_link_click() {
+        let hello = |pages| {
+            let mut client = PresentationClient::new(Uuid::new_v4(), 1, Vec::new(), Some(1));
+            client.set_pages(pages);
+            client.hello_kinds()
+        };
+        let (phone, desktop) = (hello(ViewerPages::InPlace), hello(ViewerPages::WithRows));
+        assert!(phone.iter().any(|kind| kind == PAGE_TEXT_KIND));
+        let mut missing: Vec<&String> = desktop.iter().filter(|kind| !phone.contains(kind)).collect();
+        missing.sort();
+        assert_eq!(missing, [COMPANION_PAGE_KIND, LINK_CLICK_KIND, LINK_SNAPSHOT_KIND]);
     }
 
     #[test]
@@ -2299,6 +2367,37 @@ mod tests {
             for phone in [super::super::hub::ASKS_ONLY_KIND, super::super::hub::APPEARANCE_KIND] {
                 assert!(!kinds.iter().any(|listed| listed == phone), "{phone}");
             }
+        }
+    }
+
+    #[test]
+    fn a_phone_names_its_device_and_takes_the_look_that_any_other_viewer_drops() {
+        let look = || PresentationAppearance {
+            background: Some("#101010".to_owned()),
+            ..PresentationAppearance::default()
+        };
+        for phone in [true, false] {
+            let mut harness = Harness::new(Some(1));
+            harness.client.set_takes_look(phone);
+            harness.client.set_device(phone.then_some(PresentationDevice::Android));
+            harness.start();
+            let Body::Hello(hello) = harness.transport.link(0).0.borrow().sent[0].body.clone() else {
+                panic!("the first frame is the hello")
+            };
+            assert_eq!(hello.device.as_deref(), phone.then_some("android"));
+            assert_eq!(hello.kinds.iter().any(|kind| kind == APPEARANCE_KIND), phone);
+            harness.connect(PresentationSnapshot::default(), 7, PresentationMode::Mirror);
+            harness.deliver(&line(Body::Appearance(look()), 7, 2));
+            let looks: Vec<_> = harness
+                .effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    ClientEffect::Look(look) => Some(look.as_deref().cloned()),
+                    _ => None,
+                })
+                .collect();
+            let wanted = if phone { vec![None, Some(look())] } else { Vec::new() };
+            assert_eq!(looks, wanted);
         }
     }
 

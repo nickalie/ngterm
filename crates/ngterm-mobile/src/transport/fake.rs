@@ -15,7 +15,10 @@ use ngterm_term::GridSize;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::russh::CONNECTION_LOST;
-use super::{Channel, ChannelEnd, ChannelOutput, ChannelPeer, Connection, Learned, Transport, TransportError};
+use super::{
+    Channel, ChannelEnd, ChannelOutput, ChannelPeer, Connection, Learned, LoggedIn, Login, LoginError, Transport,
+    TransportError,
+};
 use crate::api::Machine;
 
 /// A command's scripted answer: its output, then its end.
@@ -87,9 +90,23 @@ struct State {
     closed: Vec<String>,
     execs: Vec<Exec>,
     opened: VecDeque<Opened>,
+    /// Where forwards were opened to, in order.
+    forwards: Vec<(String, u16)>,
+    /// What each forward to come answers in turn; one without an answer opens.
+    forward_answers: VecDeque<TransportError>,
+    /// The far ends of the forwards opened, oldest first.
+    forwarded: VecDeque<ChannelPeer>,
     /// Every connection made, by its number, until it is closed or lost.
     links: HashMap<u64, Link>,
     last_link: u64,
+    /// The pairing logins made, in order.
+    logins: Vec<Login>,
+    /// Their answers in turn: the host key verified, or why the login failed. One without an answer is unreachable.
+    login_answers: VecDeque<Result<String, LoginError>>,
+    /// The `authorized_keys` lines of the app's keys, by key id.
+    authorized: HashMap<String, String>,
+    /// The pinned host keys, by machine id.
+    pins: HashMap<String, String>,
 }
 
 /// One connection's shared part: what closing or losing it ends.
@@ -111,6 +128,28 @@ struct OpenChannel {
 }
 
 impl State {
+    /// A new connection of `machine_id`: its number, and what resolves once it goes.
+    fn link(&mut self, machine_id: &str) -> (u64, watch::Receiver<bool>) {
+        self.last_link += 1;
+        let (gone, lost) = watch::channel(false);
+        let link = Link {
+            machine_id: machine_id.to_owned(),
+            gone,
+            channels: Vec::new(),
+        };
+        self.links.insert(self.last_link, link);
+        (self.last_link, lost)
+    }
+
+    /// The gate of a connect to `host`, while the host is held.
+    fn gate(&mut self, host: &str) -> Option<oneshot::Receiver<()>> {
+        self.held.contains(host).then(|| {
+            let (open, gate) = oneshot::channel();
+            self.gates.push((host.to_owned(), open));
+            gate
+        })
+    }
+
     /// Ends connection `id`, if still up: its channels end as lost for `reason` and take no more input, as russh's
     /// do, and later execs fail.
     fn end_link(&mut self, id: u64, reason: &str) -> bool {
@@ -241,6 +280,54 @@ impl FakeTransport {
         }
     }
 
+    /// Loses the newest connection of `machine_id` alone, as [`FakeTransport::drop_connections`] loses them all.
+    pub fn drop_newest_connection(&self, machine_id: &str) {
+        let mut state = self.lock();
+        let own = state.links.iter().filter(|(_, link)| link.machine_id == machine_id);
+        if let Some(newest) = own.map(|(id, _)| *id).max() {
+            state.end_link(newest, CONNECTION_LOST);
+        }
+    }
+
+    /// Answers the pairing logins to come with `answers` in turn: the host key verified, or why the login fails.
+    pub fn answer_logins(&self, answers: impl IntoIterator<Item = Result<String, LoginError>>) {
+        self.lock().login_answers.extend(answers);
+    }
+
+    /// The pairing logins made so far, in order, failed and held ones included.
+    #[must_use]
+    pub fn logins(&self) -> Vec<Login> {
+        self.lock().logins.clone()
+    }
+
+    /// Gives the app a key `key_id` whose public half is the `authorized_keys` line `line`.
+    pub fn hold_key(&self, key_id: &str, line: &str) {
+        self.lock().authorized.insert(key_id.to_owned(), line.to_owned());
+    }
+
+    /// The pinned host keys, by machine id.
+    #[must_use]
+    pub fn pins(&self) -> HashMap<String, String> {
+        self.lock().pins.clone()
+    }
+
+    /// Fails the forwards to come with `failures` in turn; the ones after them open.
+    pub fn fail_forwards(&self, failures: impl IntoIterator<Item = TransportError>) {
+        self.lock().forward_answers.extend(failures);
+    }
+
+    /// Where the forwards so far went, refused ones included.
+    #[must_use]
+    pub fn forwards(&self) -> Vec<(String, u16)> {
+        self.lock().forwards.clone()
+    }
+
+    /// The far ends of the forwards opened since the last call, oldest first.
+    #[must_use]
+    pub fn take_forwarded(&self) -> Vec<ChannelPeer> {
+        self.lock().forwarded.drain(..).collect()
+    }
+
     /// The unscripted channels opened since the last call, oldest first.
     #[must_use]
     pub fn take_opened(&self) -> Vec<Opened> {
@@ -267,15 +354,7 @@ impl Transport for FakeTransport {
         let connected = if let Some(refusal) = state.refusals.get(&machine.host) {
             Err(refusal.clone())
         } else {
-            state.last_link += 1;
-            let id = state.last_link;
-            let (gone, lost) = watch::channel(false);
-            let link = Link {
-                machine_id: machine.id.clone(),
-                gone,
-                channels: Vec::new(),
-            };
-            state.links.insert(id, link);
+            let (id, lost) = state.link(&machine.id);
             Ok(FakeConnection {
                 learned: std::cell::Cell::default(),
                 id,
@@ -284,17 +363,53 @@ impl Transport for FakeTransport {
                 lost,
             })
         };
-        let gate = state.held.contains(&machine.host).then(|| {
-            let (open, gate) = oneshot::channel();
-            state.gates.push((machine.host.clone(), open));
-            gate
-        });
+        let gate = state.gate(&machine.host);
         async move {
             if let Some(gate) = gate {
                 let _ = gate.await;
             }
             connected
         }
+    }
+
+    async fn log_in(&self, login: &Login) -> Result<LoggedIn<FakeConnection>, LoginError> {
+        let (answer, gate) = {
+            let mut state = self.lock();
+            state.logins.push(login.clone());
+            let answer = state.login_answers.pop_front();
+            (answer, state.gate(&login.host))
+        };
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        let host_key = answer.unwrap_or_else(|| Err(LoginError::Unreachable("no answer scripted".to_owned())))?;
+        let (id, lost) = self.lock().link(&login.machine_id);
+        Ok(LoggedIn {
+            connection: FakeConnection {
+                learned: std::cell::Cell::default(),
+                id,
+                machine_id: login.machine_id.clone(),
+                state: Arc::clone(&self.state),
+                lost,
+            },
+            host_key,
+        })
+    }
+
+    fn authorized_key(&self, key_id: &str) -> Result<String, String> {
+        self.lock()
+            .authorized
+            .get(key_id)
+            .cloned()
+            .ok_or_else(|| format!("no key {key_id}"))
+    }
+
+    fn pinned_host_key(&self, machine_id: &str) -> Option<String> {
+        self.lock().pins.get(machine_id).cloned()
+    }
+
+    fn pin_host_key(&self, machine_id: &str, fingerprint: &str) {
+        self.lock().pins.insert(machine_id.to_owned(), fingerprint.to_owned());
     }
 }
 
@@ -307,6 +422,28 @@ pub struct FakeConnection {
     state: Arc<Mutex<State>>,
     lost: watch::Receiver<bool>,
     learned: std::cell::Cell<Learned>,
+}
+
+impl FakeConnection {
+    fn forwarded(&self, host: &str, port: u16) -> Result<Channel, TransportError> {
+        let mut state = lock(&self.state);
+        if !state.links.contains_key(&self.id) {
+            return Err(TransportError::Closed);
+        }
+        state.forwards.push((host.to_owned(), port));
+        if let Some(failure) = state.forward_answers.pop_front() {
+            return Err(failure);
+        }
+        let (channel, peer) = Channel::pair();
+        if let Some(link) = state.links.get_mut(&self.id) {
+            link.channels.push(OpenChannel {
+                output: peer.output.downgrade(),
+                refused: Arc::clone(&peer.refused),
+            });
+        }
+        state.forwarded.push_back(peer);
+        Ok(channel)
+    }
 }
 
 impl Connection for FakeConnection {
@@ -363,6 +500,10 @@ impl Connection for FakeConnection {
         }
         peer.end(script.end).await;
         Ok(channel)
+    }
+
+    fn forward(&self, host: &str, port: u16) -> impl Future<Output = Result<Channel, TransportError>> {
+        std::future::ready(self.forwarded(host, port))
     }
 
     fn close(&self) {

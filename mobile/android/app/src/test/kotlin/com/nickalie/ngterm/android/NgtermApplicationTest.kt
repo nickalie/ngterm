@@ -15,6 +15,7 @@ import com.nickalie.ngterm.core.ffi.EventSink
 import com.nickalie.ngterm.core.ffi.HostKeyStore
 import com.nickalie.ngterm.core.ffi.KeyVault
 import com.nickalie.ngterm.core.ffi.MobileCoreInterface
+import com.nickalie.ngterm.core.ffi.PhoneDevice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -109,6 +110,15 @@ class NgtermApplicationTest {
         stored { graph.settings.update { it.copy(connectTimeout = 45) } }
         waitFor { sent() == listOf(10u, 45u) }
         assertEquals(45u, core.connectTimeoutSecs())
+    }
+
+    @Test
+    fun theCoreFollowsADesktopsWindowsForAnAndroidDeviceFromTheStart() {
+        val core = (app.graph.connections.core as StartupMobileCore).fake
+
+        fun sent(method: String) = core.calls.filter { it.method == method }.map { it.args.single() }
+        assertEquals(listOf(true), sent("followWindows"))
+        assertEquals(listOf(PhoneDevice.ANDROID), sent("setDevice"))
     }
 
     private fun waitFor(done: () -> Boolean) {

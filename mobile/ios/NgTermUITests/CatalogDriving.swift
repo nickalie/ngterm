@@ -100,6 +100,30 @@ internal enum CatalogDriving {
         XCTAssertFalse(chatView.exists, "\(what)'s context menu offers Chat view")
     }
 
+    /// A tap on the page row `row` opens its page, whose bar's Close leaves it: the row stays on the machine's list.
+    @MainActor
+    internal static func expectATapOpensThePage(_ row: XCUIElement, of name: String, in app: XCUIApplication) {
+        row.tap()
+        let bar = app.descendants(matching: .any)["page-bar"].firstMatch
+        FakeApp.expect(bar, "the page of \(name)", lasting: wait)
+        FakeApp.expect(app.webViews.firstMatch, "the content of \(name)", lasting: wait)
+        FakeApp.attachScreen("page-\(name)")
+        app.buttons["page-close"].tap()
+        FakeApp.expectGone(bar, "the page of \(name)", lasting: wait)
+        backToTheList(in: app)
+        expectInList(row, "the row \(name) after its page", in: app)
+    }
+
+    /// The context menu of the page row `row` offers Attach, Rename session and End session, and is left open.
+    @MainActor
+    internal static func expectAPageMenu(of row: XCUIElement, _ what: String, in app: XCUIApplication) {
+        row.press(forDuration: longPress)
+        FakeApp.expect(app.buttons["Rename session…"], "Rename session in \(what)'s context menu")
+        XCTAssertTrue(app.buttons["Attach"].exists, "\(what)'s context menu has no Attach")
+        XCTAssertTrue(app.buttons["End session"].exists, "\(what)'s context menu has no End session")
+        XCTAssertFalse(app.buttons["Duplicate session"].exists, "\(what)'s context menu offers Duplicate session")
+    }
+
     /// Opens Rename session from the open context menu, and finds Rename off for the same name and a blank one.
     ///
     /// The field starts from `name`, the session's own, and is left blank.
@@ -180,7 +204,7 @@ internal enum CatalogDriving {
     @MainActor
     internal static func addMachine(_ machine: E2EMachine, in app: XCUIApplication) {
         FakeApp.showMachines(in: app)
-        app.buttons["add-machine"].tap()
+        FakeApp.openMachineForm(in: app)
         E2EMachine.fill("machine-label", with: label, in: app)
         E2EMachine.fill("machine-host", with: machine.host, in: app)
         E2EMachine.fill("machine-port", with: machine.port, in: app)

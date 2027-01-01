@@ -147,7 +147,7 @@ internal struct SessionModelTests {
         let model = model()
         world.core.failNext("endSession", with: .Remote(reason: "the session is busy"))
         #expect(await !model.end())
-        #expect(model.notice == "the session is busy")
+        #expect(model.notice == "The session is busy.")
         model.dismissNotice()
         #expect(model.notice == nil)
         #expect(await model.end())

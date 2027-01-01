@@ -5,7 +5,7 @@
 /// stays. Once the last one has left (and only after one was shown: a background launch does nothing), it asks what
 /// the app holds (``LifecycleHold``):
 /// - nothing: it suspends at once;
-/// - attached sessions: it keeps a ``BackgroundGrace``, and suspends once it runs out;
+/// - attached sessions, or a pairing under way: it keeps a ``BackgroundGrace``, and suspends once it runs out;
 /// - a machine waiting for the user to sign in: it doesn't suspend, for the connect must still be there when they have.
 ///
 /// What the app holds can change in the background (a sign-in ends); ``holdsChanged()`` looks again. A scene back in
@@ -71,7 +71,7 @@ public final class Lifecycle {
         settle()
     }
 
-    /// What the app holds changed (its attached sessions, a sign-in): in the background, it looks again.
+    /// What the app holds changed (its attached sessions, a pairing, a sign-in): in the background, it looks again.
     public func holdsChanged() {
         settle()
     }
@@ -88,7 +88,7 @@ public final class Lifecycle {
         case .signIn:
             endGrace()
 
-        case .sessions:
+        case .pairing, .sessions:
             guard !isGraceRunning else {
                 return
             }

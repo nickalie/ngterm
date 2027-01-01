@@ -79,6 +79,8 @@ pub mod tag {
     pub const STREAM: &str = "ngterm_mobile::stream";
     /// Shown panes: attach, lead and role, ends.
     pub const PANE: &str = "ngterm_mobile::pane";
+    /// Pages: opened, closed and why, never what one shows, loads or asks.
+    pub const PAGE: &str = "ngterm_mobile::page";
     /// The agent chat view: its state and why an action was held or refused.
     pub const CHAT: &str = "ngterm_mobile::chat";
     /// Input to a pane's terminal: sent or dropped, never what.

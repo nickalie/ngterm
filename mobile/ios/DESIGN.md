@@ -170,10 +170,14 @@ Screen titles, list headers, buttons and empty states use the system's own style
 
 ## Motion
 
-`Motion.swift`. Motion answers an action and shows what changed; nothing moves on its own, and nothing loops. 120 ms
-for a selection or a tint, 220 ms for a panel. With **Reduce Motion** on, every animation of the app's is a cut
-(`Motion.animation(_:reduceMotion:)`); the system's own transitions follow the setting themselves. Nothing depends on
-an animation finishing.
+`Motion.swift`. Motion answers an action and shows what changed; nothing moves on its own but what a program asks to
+move (below). 120 ms for a selection or a tint, 220 ms for a panel. With **Reduce Motion** on, every animation of the
+app's is a cut (`Motion.animation(_:reduceMotion:)`); the system's own transitions follow the setting themselves.
+Nothing depends on an animation finishing.
+
+Two things loop, because a program says so: a status its origin blinks fades its glyph to 20% and back, 500 ms each way,
+as the desktop does (`Blinking`; its word stands still), and the `ProgressLine` of work with no known end sweeps along
+its track. With Reduce Motion on both stand still.
 
 **Reduce Transparency:** the app's translucent surfaces are system materials (`.regularMaterial`), which turn opaque
 by themselves.
@@ -189,18 +193,20 @@ by themselves.
 | `AgentStatusBadge` | an origin's agent status, its color lifted to read on every ground; a label may say more ("2 waiting") |
 | `MachineRow` | a machine: name (a heading), connection badge, mono address, what the state means with its one action (`RowAction`) at the line's end, and a slot for its sessions' statuses. At accessibility sizes the badge goes under the name and the action under the line. VoiceOver reads it as one element, with the action as its custom action |
 | `PeerBadge` | the app a machine runs, or a session is one of, when it isn't ngterm ("agterm"): the word in secondary ink inside a hairline 6 pt outline, so it reads as a fact about the machine, not a status or an action. It takes no tap; what that app lacks is its VoiceOver hint and, with a pointer, its tooltip, and the screen with room says it in full |
-| `SessionRow` | a session: name, its app's `PeerBadge` when its machine's own app is another (on a Mac that runs both; with it, the badge and the mark go under the name at accessibility sizes), the Attached mark (link glyph and "Attached" in verdigris), its line (context, working directory, or "Companion of …"), its status slot, or an `UnderWayLabel` while it is ended or duplicated; a companion is indented (a machine's list indents every companion; the machines' column, one more step, only one under its attached parent); a row that opens nothing here (a session that ended with no running scratch, a page row) is inert: its name in `secondaryText`, its line saying why |
+| `SessionRow` | a session: name, its app's `PeerBadge` when its machine's own app is another (on a Mac that runs both; with it, the badge and the mark go under the name at accessibility sizes), the Attached mark (link glyph and "Attached" in verdigris), its line (context, working directory, or "Companion of …"), its status slot, or an `UnderWayLabel` while it is ended or duplicated; a companion is indented (a machine's list indents every companion; the machines' column, one more step, only one under its attached parent); a row that opens nothing here (a session that ended with no running scratch) is inert: its name in `secondaryText`, its line saying why. Under the status, the title of a question it holds (`detail` in `attention`, two lines at most, read as "Asks: …") and its program's `ProgressLine` |
+| `ProgressLine` | a program's progress (OSC 9;4): a 3 pt line in the tint, as far as its percentage, or a part that sweeps when the program doesn't say; `failed` once it stopped with an error, `secondaryText` while paused. Read as "40 percent done", "Working", "Stopped with an error" or "Paused" |
 | `CompanionsToggle` | a session row's control over its companions, at the row's end: `chevron.down` while they show, `chevron.forward` while they are collapsed (the forward one mirrors right to left), in `secondaryText` at `statusWord`'s size, a 44 pt square, a borderless button so the row's selection stays the row's. VoiceOver reads what a tap does ("Hide the companions of api", "Show the 3 companions of api") and the state it leaves (Expanded, Collapsed); with Reduce Motion the change is a cut |
 | `CompanionsCount` | how many companions a collapsed session hides, under its status: "3 companions" (inflected: "1 companion"), `detail` in `secondaryText` |
 | `UnderWayLabel` | what is under way in a status's place: a mini spinner and its word ("Ending", "Duplicating") in `statusWord`, `secondaryText`; read as the word |
 | `StatePanel` | what a screen shows instead of content, on `ContentUnavailableView`, scrolling when it doesn't fit (the largest text sizes): `.loading`, `.empty`, `.error`, `.offline`, each with the one action that moves on and at most one quieter one under it; the glyph (`idle` unless the state has a tone) is decorative, and the title is a heading of its own |
 | `Banner` | a strip about the whole screen while it stays usable: glyph, message, note, optional action and dismiss; the text wraps and the actions go under it when they don't fit beside it; announced to VoiceOver when it appears |
-| `Cover` | a veil (a system material) over a pane that can't be used as it is: glyph or spinner, title (a heading), what it means, the action that fixes it; it takes every touch, and `covered(by:)` hides the pane under it from VoiceOver |
+| `Cover` | a veil (a system material) over a pane that can't be used as it is: glyph or spinner, title (a heading), what it means, the action that fixes it; it takes every touch, and `covered(by:)` hides the pane under it from VoiceOver. A condition hides a view with `hiddenFromVoiceOver(when:)`, never with `accessibilityHidden(false)`, which can show what a view inside it hides |
 | `confirmingDestructive` | the system's confirmation dialog before what can't be undone; its destructive button repeats the action's words |
 | `prominentAction()` | the filled button: the tint, with `onTint` for its label |
 | `ngtermTheme()` | the tint and the fonts on a view tree |
 | `ValuePlate` | a value compared character by character (a key's line, a fingerprint, a command) under its label, mono and selectable, with its actions under it, on the grouped ground's raised surface |
 | `CopyButton` | puts a value on the clipboard, then says Copied for 2 s (VoiceOver says it too), and tells its caller it copied |
+| `SecretCover` (features) | a plain ground over a page whose contents nobody but the user may see (an exported key's passphrases, a pairing), while the app isn't in front or its screen is recorded or shared, which it then says |
 | `InlineProblem` | what is wrong, said where it happened (under a field, under a step): the failed glyph and the fix, in `failed` |
 
 Rules the components hold to:
@@ -393,7 +399,8 @@ iOS's own: the keyboard's accessory, on the keyboard's own ground, not a Materia
     | A lift where UIKit says "inside" sends the key | UIKit counts a touch about 70 pt off a control as inside, so a swipe across keys sent the first one | the key's own bounds, and a move past 10 pt loses the touch |
     | An arrow's first key on the lift too, like the others | a hold to move the cursor would wait for the repeat delay to move at all | its first key once held 100 ms, the repeat as before |
   - **Sticky Ctrl and Alt:** a tap holds the modifier for the next key, a second locks it, a third lets it go, each with
-    a selection tick. Shape carries the state, never color alone: an outline 1.5 pt in the tint holds for the next key,
+    a selection tick. A paste lets go of one held for the next key, and a held Ctrl swaps in a Latin layout, the only
+    letters it reaches. Shape carries the state, never color alone: an outline 1.5 pt in the tint holds for the next key,
     a tint fill (`onTint` legend) locks. VoiceOver reads "Off", "On for the next key" or "Locked on"; each key is a
     keyboard key with its name ("Escape", "Vertical bar", "Hide keyboard").
 - **A hardware keyboard:** what types plainly goes through the system's text input, so dead keys and input methods
@@ -431,7 +438,8 @@ A full-screen cover while the app has no key (or can't read its keys), in a `Nav
   goes, iOS offers to keep the text of its secure fields in Passwords.
 - **Add this key to your machines:** the three numbered steps, the public key's plate with Copy and Share
   (`ShareLink`), the fingerprint, the plate of the command that appends it, and **Done**, which ends the first run.
-  The machine form pushes the same screen without Done.
+  Under the steps a note says that a pairing code does all of this. The machine form pushes the same screen without
+  the note and without Done.
 - **States:** the keys are read before the cover goes up, so there is no loading state. Keys that can't be read (the
   file is there, but not readable yet) are no first run: the cover says "Your keys couldn't be read" with the system's
   reason and **Retry** (`StatePanel.error`), never the welcome, so no second key is made over them. A retry that reads
@@ -448,17 +456,49 @@ The first column: an inset grouped `List` of `MachineRow`s, its selection the ma
 - **A Mac running agterm** (its listing says so; one with no sessions listed yet says nothing) has a `PeerBadge`
   after its address; at accessibility sizes it goes under the address. A Mac that runs both apps is ngterm's and has
   no badge here: its agterm sessions carry their own (A machine's sessions, below).
+- **Needs you:** above the machines, while a connected one has them, the sessions that wait for the user (blocked, or
+  holding a question), under one header with their count: a `SessionRow` each, its line the machine, the window when the
+  machine has several, and the parent. A tap opens the question (below), or the session when it holds none, attached
+  first. With nothing waiting there is no header, and a search shows none.
 - **Attached sessions** under a machine (the column's role as the phone's Sessions page, and beside a session) follow
   the machine's tree: a parent with attached companions under it has their `CompanionsToggle`, the same kept choice
   as on the machine's own list. The column is then `.searchable` ("Search sessions"): the search of A machine's
   sessions over the attached sessions, showing only the machines with a session it finds, or the system's
   `ContentUnavailableView.search` when none has one.
-- **Add machine** is the toolbar's `+`. A row's context menu has Connect or Disconnect, Edit, and Remove; swiping it
-  removes it at once, and a banner at the list's end offers **Undo** for 10 s (the machine comes back where it was,
-  with its pinned key). Removing doesn't confirm: Undo is the safety.
+- **Add machine** is the toolbar's `+`: it opens Pairing (below), and from there the form. A row's context menu has
+  Connect or Disconnect, Edit, and Remove; swiping it removes it at once, and a banner at the list's end offers **Undo**
+  for 10 s (the machine comes back where it was, with its pinned key). Removing doesn't confirm: Undo is the safety.
 - **States:** empty ("No machines yet", with Add machine), offline (a banner over the list or the empty state; the
   list stays usable), and error (a change the store couldn't write: a failed banner at the list's end, dismissible).
   The stores read at launch, so the list has no loading state.
+
+**Pairing** (`Pairing/`) is the sheet that Add machine opens, titled "Add machine", with **Close**. Each page is one
+scrolling column at most 520 pt wide, with the words, the order and the ways on of the Android app:
+
+- **The code's page** says where the code is ("On the machine, open ngterm's Settings, choose Phones, then Add
+  Phone."), shows `ngtermctl phone pair` on a plate for a machine with no desktop app, and holds this device's name on
+  the machine (mono, wrapping at large text sizes; spaces and quotes go as they are typed, as the machine drops them)
+  and the key when there is more than one (a menu). Then three ways, one under the other: **Scan the code** (prominent), **Paste the code**, **Enter
+  the details by hand** (both quiet), which puts the form in this page's place in the same sheet. Scan and Paste wait
+  for a name and a key.
+- **The camera** is asked for only on the tap on Scan. A refused camera, or one that can't be opened, says so over the
+  ways (`InlineProblem`), with **Open settings** after a refusal. A device with no camera that scans shows no Scan.
+- **Scanning** is the system's scanner (VisionKit) in a square plate, with what to point it at, **Paste the code** and
+  **Stop scanning**. A text that is no pairing code says so under the picture, and the scan goes on.
+- **Paste the code** reads the clipboard as the terminal's paste does, so iOS may ask to allow it. The system's
+  `PasteButton` would not ask, but its one word can't say what it pastes.
+- **Under way:** "Pairing with build-01.lan", the mono address, a spinner with where the pairing is, and **Cancel**,
+  which goes back to the code's page. A question that a login waits on takes the page's place (Connect prompts, below:
+  the host key's, with "The pairing code names this key.", and the sign-in's), not a sheet over the sheet. When the
+  machine confirms each device, its six digits stand in the mono face at the large title's size, in two groups of three,
+  with "Check that build-01.lan shows the same digits, and confirm there."; VoiceOver reads digit by digit. A swipe
+  doesn't close the sheet meanwhile, the screen stays on while the digits show, and in the background the pairing goes
+  on for the grace that attached sessions have.
+- **Ended:** the check in the tint or the failed glyph, what happened and what to do, and the way on as the prominent
+  action: **Show its sessions**, **Retry** when the same code may still work, **Use another code** when it can't,
+  **Done** for a machine already in the list. A host key that the code doesn't name shows on a plate and has no way
+  past.
+- **What stays hidden:** the code never shows. `SecretCover` hides the camera's picture and a pairing under way.
 
 **Add machine / Edit machine** is a sheet with a `Form`: name, host, port and user (the last three mono), the key (a
 choice only when the app has more than one, each with where it came from and its fingerprint) with **Show public
@@ -473,8 +513,9 @@ Sheets over the app, one at a time (a host key first, then a sign-in), each a pa
 the tone's glyph, the question as a heading, the machine's mono address (read by VoiceOver in words: "nick at
 build-01.lan, port 22"), what it means, then its plates and actions.
 
-- **Trust build-01?** The fingerprint, the command that prints the machine's own (with Copy), **Trust and connect**
-  and **Don't connect**. Swiping the sheet away is Don't connect.
+- **Trust build-01?** The fingerprint (in a pairing with "The pairing code names this key." under it), the command that
+  prints the machine's own (with the port when it is not 22, and with Copy), **Trust and connect** and **Don't
+  connect**. Swiping the sheet away is Don't connect.
 - **build-01 asks you to sign in:** the machine's message with its link (tappable, and Copy link), "Waiting for you to
   sign in" with a spinner, **Open link** and **Don't connect**. The link opens in Safari's view inside the app
   (`SFSafariViewController`), so the app stays in the foreground while the user signs in; the sheet goes by itself
@@ -499,7 +540,15 @@ session** is the toolbar's `+` while the machine is connected.
 - **Search:** the list is `.searchable` ("Search sessions"), where the system places the field. Every word must be in a
   session's name, working directory, context or status (case does not count); a companion that matches keeps its
   parents over it, and a collapsed family with a match inside opens while the search holds (its toggle steps aside
-  meanwhile). A search that finds none shows the system's `ContentUnavailableView.search` over the list.
+  meanwhile). A search that finds none shows the system's `ContentUnavailableView.search` over the list. While Recent
+  has another choice than All sessions, "Nothing recent" (below) takes its place: it says that no recent session
+  matches and which sessions the search covers, with **All sessions**, which keeps the search.
+- **Recent** (`RecentChoice`): over the groups, in the tint, how far back the list goes, with a menu of All sessions,
+  Last 5 minutes, Last 15 minutes and Last hour: the sessions that are busy, wait for the user or changed in that time.
+  One choice serves every machine until the app's process ends, and the list is looked at again every 30 s. With none
+  left: "Nothing recent" with **All sessions**. Only a machine that cannot time its statuses (agterm, an ngterm that
+  predates them) is said to give no change times, never one whose sessions had no status yet or one that has not told
+  the app.
 - **Collapse:** a session with companions starts open; its `CompanionsToggle` hides them, at every depth, and its row
   says how many (`CompanionsCount`). The choice is kept on the device across restarts (`CollapsedSessionsStore`), for
   the session on that machine, and holds in the machines' column too.
@@ -510,7 +559,8 @@ session** is the toolbar's `+` while the machine is connected.
   `FormHint` headings, not the system's grey. A row's line is the context, else the working directory; its status is
   the `AgentStatusBadge`; while its End or its Duplicate runs it says "Ending" or "Duplicating" with a spinner
   (`UnderWayLabel`). The Attached mark stays off the rows: the group's heading says it.
-- **Actions:** a tap attaches the session and opens it. The context menu has Attach or Detach, Duplicate session
+- **Actions:** a tap attaches the session and opens it; on a row that holds a question it opens the question, and Attach
+  in the menu still opens the session. The context menu has Attach or Detach, Duplicate session
   (below), Chat view (The session, below) and **End session**; the swipe actions (VoiceOver's row actions) End
   session and, when attached, Detach. End session confirms (`confirmingDestructive`: "End api?", "It stops on
   build-01, with everything running in it. This can't be undone."); Detach doesn't. The swipe's End has no
@@ -519,14 +569,16 @@ session** is the toolbar's `+` while the machine is connected.
   with no refresh (new, closed and renamed sessions, workspace order). While the catalog stream isn't up, a banner
   over the list (under the offline and out-of-date ones) says so in words about the list, not the machine, whose
   link stays up: `connecting` "Connecting the live list" ("Changes on build-01 show here once it connects."),
-  `offline` "The live list is disconnected" (the core's reason, then "Retrying."), and `attention` "The list doesn't
+  `offline` "Live updates stopped" (the core's reason, then "Trying again."), and `attention` "The list doesn't
   update live" (the core's reason why it never will: the list stays the plain listing). No action: the core retries
   on its own, and pull to refresh still lists the machine. Upstream's words are a strip over the remote window's
   terminals ("Connecting to build-01…", "Disconnected: …. Retrying.").
-- **A session that ended, a page row:** a headless machine's catalog keeps a session whose panes are gone ("Ended on
-  build-01", upstream's row line) and lists page rows ("File page", "Web page"). Neither shows a terminal here, so the
-  row is inert: it takes no selection, and its context menu drops Attach, Duplicate session and Chat view, keeping
-  Rename session and End session (which closes its record there). An ended session whose server scratch still runs
+- **A page session:** a machine's catalog lists its page sessions ("File page", "Web page"). A tap opens the page (A
+  page session, below), and the row then has the Attached mark. Its context menu holds Attach (or Detach), Rename
+  session and End session: a page has no Duplicate session or Chat view.
+- **A session that ended:** a headless machine's catalog keeps a session whose panes are gone ("Ended on build-01",
+  upstream's row line). It shows no terminal here, so the row is inert: it takes no selection, and its context menu
+  drops Attach, Duplicate session and Chat view, keeping Rename session and End session (which closes its record there). An ended session whose server scratch still runs
   keeps "Ended on build-01" but is not inert: a tap opens it on that scratch, as upstream does, and its menu holds
   Attach (or Detach), Rename session and End session.
 - **Rename session…** (`pencil`, in a row's context menu) opens a sheet built as New named session's: the name
@@ -610,10 +662,11 @@ compact: the selected pane alone                regular: the origin's split
   lifts it. When the agent ends, or its chat ends or can't open (an origin without the chat view), the pane shows its
   terminal and the switch offers the chat back while the agent is still announced. A pane without an agent, or every
   pane of a session with its chat view off, has no switch. Switching never resizes the pane or moves its lead.
-- **More** (`ellipsis`): Detach at once, Duplicate session (the copy opens in this view's place, or in a window of
-  its own from a session's window: Sessions, above), Open in New Window (where the device has windows), Chat view,
-  and End session, which confirms ("End api?", as the sessions list does). A session that ended has no Duplicate
-  session or Chat view, as its row menu, whether or not it shows a scratch.
+- **More** (`ellipsis`): Compose text (`square.and.pencil`, while the selected pane shows its terminal), Detach at once,
+  Duplicate session (the copy opens in this view's place, or in a window of its own from a session's window: Sessions,
+  above), Open in New Window (where the device has windows), Chat view, and End session, which confirms ("End api?", as
+  the sessions list does). A session that ended has no Duplicate session or Chat view, as its row menu, whether or not
+  it shows a scratch.
 - **Chat view** (`ChatViewToggle`, in every live session's menu: More, and a machine's list's context menu): the
   session's own Agent chat view, a toggle the system's menu draws with a checkmark while the session's panes running an
   agent show as a chat. It is there only while Settings' Agent chat view is on: off, no menu has it and every pane
@@ -656,15 +709,64 @@ compact: the selected pane alone                regular: the origin's split
   takes the touches, with a card along the pane's bottom (`secondarySystemBackground`, the medium radius, the glyph at its leading edge), announced as it comes.
   Reconnecting: `wifi.exclamationmark`, "Connection to build-01 lost", "Reconnecting… · tap to retry now", and the
   core's reason (the words of ssh, of the machine or of the core) after a fixed "ssh: ", in the mono face on one line,
-  cut at its end ("ssh: Connection timed out"); a tap on the card or the scrim tries again now (VoiceOver: a button, "Retries now"). Ended (the session ended on its machine, or has no live
+  cut at its end ("ssh: the machine did not answer in time"); a tap on the card or the scrim tries again now (VoiceOver: a button, "Retries now"). Ended (the session ended on its machine, or has no live
   session there, while this app did not end it; it goes when the pane attaches again): `xmark.circle`, "api
   on build-01 ended", **Close** (detaches it and the view closes).
 - **States:** "Opening api" (a spinner) before the layout; "build-01's ngterm can't share live sessions" with
   **Detach**; "api is gone" ("It ended on build-01, so there is nothing left to show.", **Close**) once the machine's
   list dropped it while it was open. A session its machine removed for good (the stream's `ended`: closed on the
-  origin) closes with no word: no gone state, no exited cover; it is detached and leaves the lists. Detached some
-  other way, the view closes (an iPad's session window too).
+  origin) closes with no word: no gone state, no exited cover; it is detached and leaves the lists. Only an open
+  compose sheet holds it as gone (Text for the terminal, below). Detached some other way, the view closes (an iPad's
+  session window too).
+- **A page** (`Pages/`, `PageCover`): an HTML page, a web page, a Markdown file, an image, a text file, a log or a PDF
+  that the machine opened covers the pane it belongs to, or the whole session, below the navigation bar. Under it the
+  terminal gives up its keyboard and is hidden from VoiceOver. The page has a bar of its own (`PageBar`) on the
+  secondary ground, which a page opened without chrome has too, as a phone has no key that closes it: **Close page**
+  (`xmark`), the page's name (`banner`) over its title (`note`), **Go back in the page** and **Go forward in the page**
+  (a page with navigation; off where there is no step), **Find in page** (a text file, a log), **Reload page** and
+  **Hide page** (`eye.slash`). Each is a glyph in a 44 pt square; at the accessibility sizes the name has a line of its
+  own over them. The page draws on its own ground, and its content is the machine's: no color of ours goes on it.
+  The ground follows the light or dark one of the terminal. A document that has its colors from the app gets the new
+  ground with its next load. If the machine refuses that load, the text stays on the ground that it came with, and thus
+  readable.
+  - Until it has loaded once: "Loading guide.html" (a spinner), or "guide.html couldn't be loaded" with the reason and
+    **Retry**. A later load that fails leaves the page as it was, under a failed `Banner` with **Retry**. Retry tries
+    that load again: after a refused link or a refused step back it asks for the refused file, and the page that shows
+    stays until the answer comes. In a PDF page, Retry reads the file from the machine again. **Reload page** always
+    loads the page that shows.
+  - **Hidden:** a strip under the HUD, on the secondary ground: "guide.html is hidden" and **Show**. The page stays
+    loaded.
+  - **Files:** a page that asks for files says so in an attention `Banner`, once: "This page asks for files", "You can't
+    add files to a page on this device. Add them on a computer."
+  - **Links:** what the page may not open itself is offered in an alert, "Open in the browser?" with the whole address,
+    **Open** and Cancel. Nothing opens unasked, and a link never opens another app.
+  - A page that its machine closes or takes back, or that closes itself (`window.close()`), goes with no word, and the
+    terminal shows again.
+- **A page session** (`PageSessionView`): its page fills the detail column, with the same bar but no Hide. "Opening
+  docs" (a spinner) before the page comes; "Connection to build-01 lost" as a `Banner` over the page while the core
+  tries again; "docs couldn't be opened" with the reason, **Retry** and **Close**; "docs is gone" with **Close** once it
+  ended on its machine. Close leaves the page on its machine.
 - **Screen awake:** while a session shows and Settings' Keep screen on is set, the idle timer is off (across windows).
+
+### Text for the terminal (`Compose/`)
+
+Compose text leads the open session's More while its selected pane shows a terminal. It is a sheet over the session for
+text that is easier to write whole than to type into a program.
+
+- **Content:** a navigation bar ("Text for docs-site") with **Cancel** and **Insert**, and one text area in the
+  terminal's face on the raised grouped surface (12 pt corners), filling the sheet, the keyboard open on it. It is
+  UIKit's text view: a shell reads what was typed, so nothing corrects, capitalizes or makes quotes and dashes smart.
+  Dictation works as in any field.
+- **Insert** pastes the text with no Enter after it and closes the sheet. Text that could run a command asks first, in
+  the paste's own words (`PasteConfirmation`).
+- **The draft belongs to its pane.** While the pane takes no typing (its link dropped, another device has control) or
+  another pane is selected, one line under the text says why and Insert rests; the text stays. So it does while the
+  pane shows its chat (its agent started, or went on to another conversation): the line says to show the terminal. A
+  pane that couldn't be shown has no chat on the screen, thus typing is paused there too. A pane that closed, whose
+  program exited, or whose session ended takes the text no more: the line says to copy it. A session closed on its
+  origin leaves the open sheet as it is, with "api is gone" under it, and its view closes with the sheet.
+- **Closing** the sheet with a swipe keeps the draft for the next Compose text on that pane, while the app runs. Cancel
+  and Insert let it go. An ask or a pick takes the sheet's place while it is open, and the text comes back after it.
 
 ### The chat (`Chat/`)
 
@@ -751,7 +853,7 @@ SF Pro. The behavior is Android's (`ui/chat/`); the look is the system's grounds
   MB at most, refused before a byte is read when larger). Over the pill: "Uploading shot.png", the percentage and
   **Cancel upload** over a progress bar; "Saving shot.png" with no Cancel once every byte has gone; done, the stored
   path goes in at the cursor with a space on each side (quoted when it holds a space); stopped short, "Couldn't attach
-  shot.png: …" in `failed` with Dismiss. Cancel goes through the core's cancel token (`UploadCancel`), as a Swift task's
+  shot.png. …" in `failed` with Dismiss. Cancel goes through the core's cancel token (`UploadCancel`), as a Swift task's
   cancel can't stop the core's call.
 - **The `/` menu** (`SlashCommandMenu`): a `/` at the start of the field, with no space or line break after it, opens
   it over the foot of the rows (over the card while one waits); what follows narrows it, ranked by the core's
@@ -816,6 +918,25 @@ reaches the user and that a question can be answered from the notification, then
 app is open, for a short time after it, and from a refresh now and then: iOS keeps no connection up in the
 background). **Turn on notifications** (prominent) raises the system's question; **Not now** (quiet), or a swipe,
 leaves it for Settings.
+
+### A question from a list (`Questions/`)
+
+A desktop holds an agent's question for its phones when nobody is at it. The question is on its session in the
+machine's listing, so it is answered from Needs you or the session's row, with no pane attached.
+
+- **The sheet** is the ask's page (`AskQuestion`) under a navigation bar with **Close** ("Question"), with, over the
+  title, "From docs-site" (`plateLabel`) and the terminal's text around the question (`note` on a plate, ten lines at
+  most); over the buttons, one line on where it stands; and after them **Open session**, quiet.
+- **The line over the buttons** counts down to the question's return ("Goes back to the terminal in 4 min", then
+  seconds), says "Sending your answer" while the buttons rest, or, as an `InlineProblem`, that the answer wasn't taken.
+  What was typed stays, also while the sheet is closed, and a button sends it again.
+- **Over:** a question answered elsewhere, handed back or out of time gives way to one sentence with Open session. After
+  an answer with no reply it says that the machine didn't confirm it. The user's own answer, opened again before the
+  machine's next listing, reads as taken.
+- **Closing** answers nothing, by the button or a swipe: only the question's own buttons do, so a swipe can't answer an
+  agent by accident. Each window has its own question open (`MachinesModel.questions`), and all of them share the
+  answers (`QuestionAnswers`): a question opened again has what was typed, and shows its answer on its way, taken, or
+  why it failed.
 
 ### Settings (`Settings/`)
 
@@ -1014,3 +1135,9 @@ down. Until the app can read the user's choices (before the device's first unloc
 Plain verbs, sentence case, no filler. Name things by what the user sees: "Machines", "Add machine", "End session",
 "Take control". Errors say what happened and the fix ("ngtermctl isn't on build-01: install ngterm there and make
 sure ngtermctl is on the PATH of ssh logins"). Numbers carry units ("in 4 s").
+
+A reason of the core shows as a full sentence (`Sentence`, the one place that makes it), alone or after another
+sentence, never after a colon: "build-01 couldn't be reached. The machine refused the connection." It has no error
+number, and it names no address that the screen already shows. Two places show a reason as it is, after a colon: the
+reconnecting panel's "ssh: " line, and a key that couldn't be imported, stored or exported ("This isn't a private key
+ngterm can use: unknown key format").

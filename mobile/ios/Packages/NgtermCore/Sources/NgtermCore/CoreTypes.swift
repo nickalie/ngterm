@@ -97,6 +97,36 @@ public typealias PaneMouseButton = NgtermCoreBindings.PaneMouseButton
 public typealias PeerCapabilities = NgtermCoreBindings.PeerCapabilities
 /// The app on a machine's far side: ngterm, or upstream agterm with fewer features.
 public typealias PeerKind = NgtermCoreBindings.PeerKind
+/// What a page's web view must do.
+public typealias PageCommand = NgtermCoreBindings.PageCommand
+/// The cookie a page's web view gets before its first load; its value is a secret.
+public typealias PageCookie = NgtermCoreBindings.PageCookie
+/// Why a page went: closed here, taken back by its machine, or lost with its connection.
+public typealias PageEnd = NgtermCoreBindings.PageEnd
+/// Why a page's read or request failed, in words for the page.
+public typealias PageError = NgtermCoreBindings.PageError
+/// A file that a page read from its machine.
+public typealias PageFile = NgtermCoreBindings.PageFile
+/// A handler that a page's scripts post to, in the one world that has it.
+public typealias PageHandler = NgtermCoreBindings.PageHandler
+/// How a page's load stands.
+public typealias PageLoad = NgtermCoreBindings.PageLoad
+/// What a page's web view does with a navigation.
+public typealias PageNavigation = NgtermCoreBindings.PageNavigation
+/// What a page's web view did.
+public typealias PageReport = NgtermCoreBindings.PageReport
+/// A script to install in a page.
+public typealias PageScript = NgtermCoreBindings.PageScript
+/// How a page session stands.
+public typealias PageSessionState = NgtermCoreBindings.PageSessionState
+/// All that a page's web view is made with.
+public typealias PageSetup = NgtermCoreBindings.PageSetup
+/// Where a navigation of a page would land: the main frame, another frame, or a new window.
+public typealias PageTarget = NgtermCoreBindings.PageTarget
+/// Where the text of a page's HTML file is, and the policy of the answer there.
+public typealias PageText = NgtermCoreBindings.PageText
+/// The colors that the pages are drawn in.
+public typealias PageTheme = NgtermCoreBindings.PageTheme
 /// A shown pane: its machine, its session and its identity there.
 public typealias PaneRef = NgtermCoreBindings.PaneRef
 /// A shown pane's role at its session.
@@ -115,12 +145,32 @@ public typealias ListedSession = NgtermCoreBindings.ListedSession
 public typealias ShownSession = NgtermCoreBindings.ShownSession
 /// A session collapsed on one machine.
 public typealias CollapsedSession = NgtermCoreBindings.CollapsedSession
+/// A machine's sessions, as ``waitingSessions(_:)`` takes them.
+public typealias MachineSessions = NgtermCoreBindings.MachineSessions
+/// A session that waits for the user, listed apart from its machine's list.
+public typealias WaitingSession = NgtermCoreBindings.WaitingSession
 /// The user's answer to a pick: an item, the search text, or none.
 public typealias PickReply = NgtermCoreBindings.PickReply
 /// One row a pick shows: an item, or the search text as the answer.
 public typealias PickRow = NgtermCoreBindings.PickRow
+/// What a pairing code says about its machine, without its credential.
+public typealias PairingOffer = NgtermCoreBindings.PairingOffer
+/// How a pairing ended.
+public typealias PairingOutcome = NgtermCoreBindings.PairingOutcome
+/// A pairing that the app asks for.
+public typealias PairingRequest = NgtermCoreBindings.PairingRequest
+/// Where a pairing is.
+public typealias PairingStep = NgtermCoreBindings.PairingStep
+/// The kind of phone that the app runs on.
+public typealias PhoneDevice = NgtermCoreBindings.PhoneDevice
 /// This app's role on an attached session.
 public typealias PresentationRole = NgtermCoreBindings.PresentationRole
+/// A question that a machine holds for the phones.
+public typealias HeldQuestion = NgtermCoreBindings.HeldQuestion
+/// The terminal look of an attached session's machine: its colors and cursor.
+public typealias HostLook = NgtermCoreBindings.HostLook
+/// What became of the answer to a held question.
+public typealias QuestionOutcome = NgtermCoreBindings.QuestionOutcome
 /// One question's answer: the option labels picked, and the text typed into its free-form option.
 public typealias QuestionAnswer = NgtermCoreBindings.QuestionAnswer
 /// An ask from an attached session.
@@ -143,6 +193,10 @@ public typealias RemoteHud = NgtermCoreBindings.RemoteHud
 public typealias RemoteLayout = NgtermCoreBindings.RemoteLayout
 /// A notification from an attached session.
 public typealias RemoteNotice = NgtermCoreBindings.RemoteNotice
+/// The progress that the program of a pane reports.
+public typealias RemoteProgress = NgtermCoreBindings.RemoteProgress
+/// A page that a machine opened: over a pane, over a whole session, or as a page session.
+public typealias RemotePage = NgtermCoreBindings.RemotePage
 /// A session as a machine's tree lists it.
 public typealias RemoteSession = NgtermCoreBindings.RemoteSession
 /// An attached session's agent status.

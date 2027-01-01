@@ -8,11 +8,16 @@ import SwiftUI
 ///
 /// A button answers with the draft (``AskDraft/reply(to:button:)``); a line field's Return presses the default button,
 /// or the one answering button.
+///
+/// A question a machine holds, opened from a list (``QuestionSurroundings``), says whose it is over its title and where
+/// its answer stands over the buttons, and offers its session after them; no button answers while an answer is on its
+/// way.
 public struct AskQuestion: View {
     private static let width: Double = 520
 
     private let ask: RemoteAsk
     @Binding private var draft: AskDraft
+    private let surroundings: QuestionSurroundings?
     private let onAnswer: @MainActor (AskReply) -> Void
 
     /// The page.
@@ -23,6 +28,9 @@ public struct AskQuestion: View {
                     .font(.title2)
                     .foregroundStyle(StatusTone.attention.color.color)
                     .accessibilityHidden(true)
+                if let surroundings {
+                    QuestionOrigin(session: surroundings.session, context: surroundings.context)
+                }
                 Text(verbatim: ask.title)
                     .font(.title2.bold())
                     .fixedSize(horizontal: false, vertical: true)
@@ -39,8 +47,16 @@ public struct AskQuestion: View {
                 if let list = ask.choices {
                     AskChoiceList(list: list, draft: $draft)
                 }
+                if let surroundings {
+                    QuestionStanding(answering: surroundings.answering, secondsLeft: surroundings.secondsLeft)
+                }
                 AskButtons(ask: ask, onPress: press)
+                    .disabled(!isEnabled)
                     .padding(.top, Spacing.small)
+                if let surroundings {
+                    WideButton(String(localized: "Open session"), action: surroundings.onOpenSession)
+                        .accessibilityIdentifier("question-open-session")
+                }
             }
             .frame(maxWidth: Self.width, alignment: .leading)
             .padding(.horizontal, Spacing.xLarge)
@@ -59,15 +75,35 @@ public struct AskQuestion: View {
         return { press(buttonId) }
     }
 
+    private var isEnabled: Bool {
+        surroundings?.answering.takesAnswer ?? true
+    }
+
     /// The question of `ask`, its input in `draft`; a button runs `onAnswer` with its answer.
     @preconcurrency
     public init(ask: RemoteAsk, draft: Binding<AskDraft>, onAnswer: @escaping @MainActor (AskReply) -> Void) {
+        self.init(ask: ask, draft: draft, surroundings: nil, onAnswer: onAnswer)
+    }
+
+    /// The question of `ask`, its input in `draft`, amid the `surroundings` of one a machine holds; a button runs
+    /// `onAnswer` with its answer.
+    internal init(
+        ask: RemoteAsk,
+        draft: Binding<AskDraft>,
+        surroundings: QuestionSurroundings?,
+        onAnswer: @escaping @MainActor (AskReply) -> Void
+    ) {
         self.ask = ask
         _draft = draft
+        self.surroundings = surroundings
         self.onAnswer = onAnswer
     }
 
     private func press(_ buttonId: String) {
+        // a field's Return comes here too
+        guard isEnabled else {
+            return
+        }
         onAnswer(draft.reply(to: ask, button: buttonId))
     }
 }

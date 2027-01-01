@@ -28,7 +28,8 @@ internal struct SessionsSummary: View {
                         status: group.status,
                         colorHex: group.first.statusColor,
                         shape: group.first.statusShape,
-                        label: "\(group.count) \(AgentState.word(for: group.status).lowercased())"
+                        label: "\(group.count) \(AgentState.word(for: group.status).lowercased())",
+                        blinks: group.blinks
                     )
                 }
                 if idle > 0 {
@@ -47,8 +48,9 @@ internal struct SessionsSummary: View {
             }
             if let index = found.firstIndex(where: { $0.status == status }) {
                 found[index].count += 1
+                found[index].blinks = found[index].blinks || session.statusBlink == true
             } else {
-                found.append(StatusGroup(status: status, first: session))
+                found.append(StatusGroup(status: status, first: session, blinks: session.statusBlink == true))
             }
         }
         return found

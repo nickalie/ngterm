@@ -263,6 +263,11 @@ Linux build unless it names another OS.
   A page session (top-level or a companion) is saved and restored with its page, as upstream's are (#930), through the
   same page entry; a page already open on a desktop origin before a viewer attached stays there;
   a page comes back from its original source, without its in-page state. Rust-only capability `pages-survive`.
+- Another difference from upstream: a page without a read grant that loads itself again (`location.reload()`, a link or
+  a form to itself, a refresh) shows its file as the file is now, as after `session overlay reload`, and keeps the query
+  and the fragment of its address. Upstream builds such a page from text at `about:blank`, which holds nothing, so there
+  it becomes empty. Here such a page has an address of its own (`ngterm-text`) that the app answers with the file, read
+  again for each load. The engine does each load, and the app does not tell the page's own loads from its own.
 - No bundled theme of its own: upstream ships its `agterm` theme and starts a fresh install on it; this build ships
   Ghostty's theme catalog only, so a fresh install starts on Ghostty's built-in colors (the "default ghostty" row),
   and a settings file that still names `agterm` (a build from before the rename seeded it) loads on them too.
@@ -641,7 +646,7 @@ and how this build does it where the OS matters:
   machine goes to that machine as `link.click` while this one presents the session; the origin resolves it with the
   pane's directory and opens only a page, here. A refusal (`link.refused`, or a reason found here) shows a HUD that
   hides after 5 s, or plays the alert sound when a HUD, a cover, a zoomed terminal or this machine's own hidden page is
-  in the way. The reveal chord is refused. The Android and iOS apps show no pages, so they do not list the kind.
+  in the way. The reveal chord is refused. The Android and iOS apps send no such click, so they do not list the kind.
 - Status shapes (v0.41): triangle-down, play, seal, bolt and bell, drawn as outlines traced after SF Symbols on Linux,
   Windows and Android; a viewer that does not list `status.shapes` gets only the six shapes it decodes.
 - The checkmark status shape (v0.42): `session status --shape checkmark`, pick items and Settings; drawn as a heavy
@@ -1778,9 +1783,10 @@ mobile core over its own ssh channels, and each only sends that Mac the command 
 ### Phones
 
 `ngtermctl phone` gives a phone an ssh login to this host. It is local: it edits the `authorized_keys` file of the user
-and opens no control socket. The code is in `crates/ngterm-core/src/phones/` and `crates/ngterm-ctl/src/phone/`. No
-released phone app reads the code yet, and `phone pair` says so. Until an app does, add the key that the app shows to
-`authorized_keys` by hand.
+and opens no control socket. The code is in `crates/ngterm-core/src/phones/` and `crates/ngterm-ctl/src/phone/`. The
+Android app (`mobile/android`, `ui/pairing`) and the iOS app (`mobile/ios`, `Pairing/`) read the code. An older app does
+not: then add the key that the app shows to `authorized_keys` by hand. `phone pair` prints the app version that it
+needs.
 
 - `phone pair` makes a new key and adds a line for it to `authorized_keys`. The line lets that key run only
   `ngtermctl phone redeem ID`, and sshd refuses it after five minutes. The QR code holds the key, the address, the port,
@@ -1816,8 +1822,13 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
 - `NGTERM_SSH_FIXTURE=DIR` gives the commands and the Settings page `DIR` in place of the home and of sshd's directory. A
   relative `DIR` is under the working directory. It is for tests:
   `conformance/tests/cli/test_phone_cli.py` pairs a phone with a private sshd there.
-- Settings > Phones shows only with `NGTERM_PHONES_PAGE=1` in the environment of the app, until a phone app that reads
-  the code is released. The page lists and removes phones. Add Phone shows a code that adds one phone in one scan: unlike
+- The phone's side is `crates/ngterm-mobile/src/pairing.rs` (`MobileCore::pair`). It logs in with the key of the code,
+  sends its own key, reports the digits, and then logs in with its own key. Only after that login does it pin the host
+  key. The code can only make the check of the host key stronger: a key that the code does not list stops the pairing,
+  and a key that it lists still waits for the user, as at each first connection. The code is a credential, so no log and
+  no error text has it. The Android app scans it with CameraX and ZXing, which use no Google Play services, or takes it
+  from the clipboard.
+- Settings > Phones lists and removes phones. Add Phone shows a code that adds one phone in one scan: unlike
   `phone pair`, it asks for no digits, as upstream. The page is `crates/ngterm-gpui/src/settings/phones.rs`. What it does
   on the host is `PhoneDesk` in `crates/ngterm-core/src/phones/desk.rs`.
 - The dialog removes its code when it closes. If that fails, the app tries again each second until the code expires, also
@@ -1831,7 +1842,8 @@ released phone app reads the code yet, and `phone pair` says so. Until an app do
 ### Held questions
 
 When nobody can answer a question of Claude Code in its terminal, the host holds the question for the list of a paired
-phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-core/src/commands/question.rs`.
+phone (v0.46). The apps show it with the machines ("Needs you") and in the list of the machine. The rules are in
+`crates/ngterm-core/src/commands/question.rs`.
 
 - The installer adds a `PreToolUse` hook for `AskUserQuestion` with a time limit of 3600 s. The hook runs
   `ngterm-claude-question.sh`, or on Windows `ngterm-claude-question.ps1`
@@ -1861,6 +1873,12 @@ phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-
   phone answered first, the key goes to the agent. A viewer decides from the last list of the origin, as upstream.
 - A phone gets the question in the `question` field of the `activity` catalog, and answers with `question answer`. It
   sends `question presence` while it shows the pane, because each ssh command of a phone is a new connection.
+- The core of the apps (`crates/ngterm-mobile/src/questions.rs` and `actor/presence.rs`) reads the field and answers
+  through `MobileCore::answer_question`. It marks each shown pane, also one whose chat is open, and renews the mark each
+  10 s: the host drops a mark after 30 s. It clears the mark when the pane is hidden and before the app suspends.
+- The list of the phone follows the `activity` catalog of a headless machine. `MobileCore::follow_windows` also follows
+  the catalogs of all windows of a desktop that serves them. The apps turn it on when they start, and a desktop that
+  does not serve them keeps its plain listing.
 - A subagent, a worker agent and a background job of Claude Code always ask in the terminal.
 
 ## Android
@@ -1869,7 +1887,7 @@ phone (v0.46). No phone app shows the list yet. The rules are in `crates/ngterm-
 `crates/ngterm-mobile`, which Kotlin reaches through UniFFI. It is remote-only: it runs no sessions of its own, and
 reaches machines running ngterm (`ngterm-headless` on a server, or a desktop instance) over ssh, as File ▸ Attach Remote
 does, and Macs running upstream agterm ([An agterm origin](#an-agterm-origin)): their machine card, sessions screen and
-session bar carry an "agterm" badge (on the sessions screen and the session bar a tap says what agterm lacks), and their sessions offer no chat view. It lists a machine's live sessions (an `ngterm-headless` machine's list follows its catalog live, its ended sessions and page rows marked and never attached; the machine's list and the attached list search their sessions and collapse a session's companions, a choice kept across restarts), makes, duplicates, renames and ends them, and attaches them: their panes (one at a time on a
+session bar carry an "agterm" badge (on the sessions screen and the session bar a tap says what agterm lacks), and their sessions offer no chat view. It lists a machine's live sessions (an `ngterm-headless` machine's list follows its catalog live, its ended sessions marked and never attached, and its page rows open their pages ([Pages on a phone](#pages-on-a-phone)); the machine's list and the attached list search their sessions and collapse a session's companions, a choice kept across restarts), makes, duplicates, renames and ends them, and attaches them: their panes (one at a time on a
 phone, the origin's split on a tablet), status, context, HUD and notifications. Asks show as dialogs, or as
 notification actions while the app is in the background; a foreground service keeps attached sessions connected. A
 pick bound to a session (`pick --session`) shows as a sheet over that session, and one that a headless machine held
@@ -1892,11 +1910,12 @@ scripts/build-android.sh :koverHtmlReportDebugJvm :koverXmlReportDebugJvm   # bo
 scripts/build-android.sh installGithubDebug    # onto the device or emulator adb sees
 scripts/test-mobile-e2e.sh            # the mobile core against a real ngterm-headless behind a private sshd, typing into a session of conformance's stand-in agterm Mac, and one machine that runs both, which a second ngterm-headless lists and attaches (Linux; python3 runs its fake agent and the stand-in)
 scripts/test-mobile-e2e.sh --coverage DIR   # the headless app's e2e line coverage into DIR, as CI's headless-e2e job (cargo-llvm-cov)
-scripts/test-android-e2e.sh [TEST...]  # the app on the device adb sees, against a real ngterm-headless behind a private sshd (with the mobile e2e's stand-in Claude Code on its PATH), conformance's stand-in agterm Mac on a second port, on a third one host that runs both, and on a fourth a Mac whose agterm is not in Live sessions mode (Linux); it puts the phone AVD in a phone's shape first (no hardware keyboard, the display's own density)
+scripts/test-android-e2e.sh [TEST...]  # the app on the device adb sees, against a real ngterm-headless behind a private sshd (with the mobile e2e's stand-in Claude Code on its PATH), conformance's stand-in agterm Mac on a second port, on a third one host that runs both, on a fourth a Mac whose agterm is not in Live sessions mode, and beside them a machine that pairs phones by a code (scripts/lib/pairing_desk.py) (Linux); it puts the phone AVD in a phone's shape first (no hardware keyboard, the display's own density)
 ```
 
 `build-android.sh` builds `libngterm_mobile.so` for arm64-v8a and x86_64 through cargo-ndk, generates the Kotlin
-bindings from it and runs Gradle; everything it generates stays under `mobile/android/core/build/`. The debug APK is
+bindings from it (corrected so that half of a surrogate pair goes to the core as U+FFFD, where UniFFI's own converter
+throws) and runs Gradle; everything it generates stays under `mobile/android/core/build/`. The debug APK is
 `mobile/android/app/build/outputs/apk/github/debug/app-github-debug.apk`.
 
 The app comes in two distributions (product flavors): `github`, the APK GitHub releases carry and the one every debug
@@ -1945,10 +1964,96 @@ module, whose docs hold the format, the rotation and the privacy rules) and the 
 sheet) and Clear logs. The log lives in the app's no-backup files and holds no typed text, terminal output, chat
 messages, keys, passphrases or host key fingerprints.
 
-Not in v1: HTML pages and program overlays (refused, as a viewer that can't show them refuses them), Kitty images
+Not in v1: program overlays (refused, as a viewer that can't show them refuses them), Kitty images
 (the pane reports no support), passwords and jump hosts (public-key auth to the machine itself only), Nerd Font
 symbols, a GPU renderer (the terminal is drawn on a Compose canvas), editing the layout from the phone, and Play Store
 publishing. A Windows machine can't be reached, as from Attach Remote.
+
+### Pages on a phone
+
+The core `ngterm-mobile` presents the pages of a machine as a desktop viewer does, and both apps show them. An app that
+does not call `show_pages` refuses each page, as before.
+
+- The core has each rule of a page: `src/pages/` makes the setup of its web view (JavaScript, scripts, worlds,
+  handlers, content rules), answers its file reads and its bridge requests over the page-serve channel, and decides
+  each navigation. The app makes a web view with that setup alone, does the commands of the core and reports what the
+  web view did. `src/pages/setup.rs` `named` is the one place that depends on the app of the origin.
+- A page on the loopback of its origin loads through a forward of the core, which carries only the one address and port
+  of the page and ends with it. The docs of `src/pages/forward.rs` say what keeps another page and another app out of
+  it, and which pages it refuses. When the phone's key does not permit the forward, the core runs `ngtermctl phone
+  upgrade --key` on the origin and tries one time more. A page session on the loopback is refused, as on a desktop.
+- A page of an HTML file's text (a clicked HTML file) can load itself again by a refresh, a link or a form. As on a
+  desktop, it then shows its file as the file is now. `PageSetup.text` names the one address where the web view loads
+  the text, and each load there is a new read of the core. The policy of each answer there is a CSP `sandbox`, which
+  leaves the page no origin, no store and no cookies. The core refuses the text address of each other page, and a frame
+  at the page's own. Upstream's way, the text at `about:blank`, stays for Markdown, text, log and image pages, whose
+  markup is the app's.
+- The web data of a page goes with the page: iOS keeps it in memory, and Android keeps it on the disk while the page is
+  open. The log gets no address, content or request of a page.
+- A phone gives a page no files (`--accept-files`), no camera or microphone, no new window and no download.
+
+Android's web view has no content rules, no script worlds and no scheme of its own for a page. The package `page/` of
+the app keeps each limit in another way. `PageLimitsDeviceTest`, `PageAheadDeviceTest` and `PageStoreDeviceTest` prove
+them with pages that try to pass them:
+
+- The files of a page have an `https` origin that no name server knows (`PageAddresses`), because the web view gives all
+  pages of a custom scheme one origin.
+- The text of an HTML file keeps the address that the core gives it (`ngterm-text`). Measured in a web view: the app
+  answers each load of such an address (script, link, refresh, form with GET or POST, a step back), and no speculation
+  rule loads it ahead. Without the `sandbox` its pages have the one origin of the scheme and a store, with it they have
+  neither (`PageTextDeviceTest`).
+- The app reads the content rules of the core itself (`ContentRules`), and it refuses rules that it does not know. It
+  checks each request that the web view shows it. A Content-Security-Policy (`PagePolicy`) stops what the web view
+  does not show: redirects, web sockets, workers and beacons. The policy cannot name one host to leave out. Thus a
+  page behind a forward reaches its own server, and other servers over TLS only.
+- The app refuses each request that the web view makes before a navigation (`PageAccess`): a prefetch, a prerender, a
+  speculation rule in the page or in a header, a link hint with a fetch. The web view follows a redirect of such a
+  request and asks neither the app nor the policy, thus the cookie of a forward would go to another port. The browser
+  marks each such request with `Sec-Purpose`, and the app reads no value of it. The navigation itself loads as before.
+- Two things pass both checks on a page whose own scripts run, as in the web views of iOS, macOS and Windows: a link hint
+  (`preconnect`) opens a connection and sends nothing on it, and a WebRTC connection sends its own packets. Neither
+  carries the cookie of a forward. A document cannot do either: its scripts are off, and the core removes its links.
+- The system plays an HLS playlist outside the page and its policy. Its parts can be on another port of the phone, and
+  the requests for them can carry the cookie of the forward. Thus the app asks the server of a forward for each of its
+  media files first, and permits only a file that it saw to be no playlist (`Playlists`). It asks the listener of the
+  forward directly, with no name server and no proxy of the phone. Two lists still come to the player:
+  - a list of the page's own server, if that server gives the player another answer than the app, or sends the request
+    through another server and back;
+  - a list of another server, also after a redirect to `https`. The app does not look at it, because the player sends
+    the cookies of that other server.
+- The policy also stops the scripts of a page whose JavaScript is off, because the scripts of the app must run.
+- The bridge is a message listener for the origin of the page only, and the app takes a message from the main frame
+  only (`PageMessages`). The page can find that listener, but only a page with its JavaScript on can use it, and such a
+  page may call the bridge.
+- Each page has a profile of its own, on the disk, because a web view has none in memory. The app removes its data when
+  the page closes. The data of a page whose app process ended stays until the next start of the app, which removes the
+  profiles that are left (`PageStores`). A new profile can have the directory of an earlier one: Chromium writes the
+  name of a profile to the disk some seconds late, and an app that ended before that loses the name. Thus the app
+  empties the store of a new page, and loads nothing before the web view says that the store is empty.
+- The cookie of a forward is `SameSite=None`, because a web view else sends it with no POST from another site, and a
+  sign-in that ends with one gets the 403 of the forward.
+- A web view asks no one before it gives a page the motion sensors. The app itself uses none, so
+  `NgtermApplication.getSystemService` gives out no sensor service, and the web view finds no sensors.
+- A web view without these functions shows no page, and the page says why.
+- A process of the web view that ends in the first moments of its start gives no `onRenderProcessGone`. If Android had
+  no connection to it, the one sign is `onRenderProcessUnresponsive`, about 30 seconds after the load. If Chromium did
+  not know its pid, the one sign is a progress of 100 with no word of how the load ended. While no document shows, the
+  app takes each sign for an ended process. After the first sign the web view goes at once: a web view that stays gives
+  its ended process to the next one. A first load that is a download can give the second sign before `onDownloadStart`.
+  Thus the web view stays after that sign, and what it says later takes the place of "The page stopped unexpectedly"
+  (`WebPageBrowser.over`). If it says nothing more, the next load gets a new web view.
+- The system's `PdfRenderer` draws the pages of a PDF file as pictures, in a process with no permissions
+  (`PdfService`). Each file has a process of its own. Before Android 10 the open files share one, and a
+  page still draws its own file only. The PDF.js of the desktop is a part of WPE WebKit, so the core cannot serve it.
+- A page can be on `http`, so the app permits clear text (`network_security_config.xml`). The updater refuses an
+  address that is not `https`.
+
+The device tests of `page/` need no machine:
+
+```sh
+scripts/build-android.sh :app:connectedGithubDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.package=com.nickalie.ngterm.android.page
+```
 
 ### Agent chat view
 
@@ -2005,6 +2110,9 @@ as before, with no error. A Windows origin can't be reached at all yet, as above
 26 and later) over the same Rust core, which Swift reaches through UniFFI. It does what the Android app does (see
 [Android](#android) for the machines, the key and what isn't in v1), with these differences:
 
+- Add machine scans a [pairing code](#phones) with VisionKit's scanner, or takes it from the clipboard
+  (`Pairing/` in its features package). A simulator has no camera, so there the page has no Scan; the UI tests pair on
+  the fake core (`FakePairingWorld`).
 - Its [agent chat view](#agent-chat-view) is the same, in the session's toolbar (Show terminal / Show chat) and its More
   menu (Chat view); the paperclip offers the photo picker and the document picker, and a hardware keyboard sends with
   ⌘Return.

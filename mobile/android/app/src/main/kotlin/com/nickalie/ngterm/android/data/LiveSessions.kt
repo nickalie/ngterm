@@ -10,6 +10,7 @@ import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneRole
 import com.nickalie.ngterm.core.ffi.RemoteHud
 import com.nickalie.ngterm.core.ffi.RemoteLayout
+import com.nickalie.ngterm.core.ffi.RemoteProgress
 import com.nickalie.ngterm.core.ffi.RemoteStatus
 import com.nickalie.ngterm.core.ffi.StreamState
 import kotlinx.coroutines.CoroutineScope
@@ -77,7 +78,13 @@ data class LiveSession(
     val agents: Map<String, PaneAgent> = emptyMap(),
     val statusSaid: Boolean = false,
     val contextSaid: Boolean = false,
-)
+    /** The progress that each pane's program shows, by pane id. */
+    val progresses: Map<String, RemoteProgress> = emptyMap(),
+) {
+    /** The session's one progress for a list's row: its first pane's that shows any, in its layout's order. */
+    val progress: RemoteProgress?
+        get() = layout?.panes?.firstNotNullOfOrNull(progresses::get) ?: progresses.values.firstOrNull()
+}
 
 /** Where a shown pane's new frames go: its view's state (`TerminalState`). Called on the core's thread. */
 interface PaneFrames {
@@ -98,8 +105,8 @@ fun interface ClipboardWriter {
 
 /**
  * What the core tells the app about the attached sessions and their shown panes, kept per session in [sessions]: the
- * stream's state, status, context, layout and HUD, each pane's role, cover, end and title, and the agents the panes
- * run. A shown pane's frames
+ * stream's state, status, context, layout and HUD, each pane's role, cover, end and title, the agents the panes
+ * run and the progress their programs show. A shown pane's frames
  * go to the [PaneFrames] [route]d to it, and a program's clipboard write goes to [clipboard] (in [scope]), whose status
  * the program learns once the clipboard took it or refused it (the core answers writes to the selection or primary
  * clipboard, which Android has none of). A detached session's
@@ -183,6 +190,13 @@ class LiveSessions(
             is MobileEvent.PaneEnded, is MobileEvent.PaneNotice,
             -> {
                 paneEvent(event)
+            }
+
+            is MobileEvent.PaneProgress -> {
+                session(event.machineId, event.sessionId) {
+                    val others = progresses - event.paneId
+                    copy(progresses = event.progress?.let { others + (event.paneId to it) } ?: others)
+                }
             }
 
             is MobileEvent.SessionEnded -> {

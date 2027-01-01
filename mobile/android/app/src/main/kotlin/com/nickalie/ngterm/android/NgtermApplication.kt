@@ -14,15 +14,26 @@ import com.nickalie.ngterm.android.data.Connections
 import com.nickalie.ngterm.android.data.CrashLogger
 import com.nickalie.ngterm.android.data.Diagnostics
 import com.nickalie.ngterm.android.data.LiveSessions
+import com.nickalie.ngterm.android.data.LockedKeys
 import com.nickalie.ngterm.android.data.LogTag
 import com.nickalie.ngterm.android.data.MachineStore
 import com.nickalie.ngterm.android.data.NativeKeyMaker
 import com.nickalie.ngterm.android.data.NotificationPrefs
 import com.nickalie.ngterm.android.data.OpenRequests
+import com.nickalie.ngterm.android.data.Pages
+import com.nickalie.ngterm.android.data.PhoneName
 import com.nickalie.ngterm.android.data.Picks
+import com.nickalie.ngterm.android.data.Questions
 import com.nickalie.ngterm.android.data.SessionChatViews
 import com.nickalie.ngterm.android.data.SessionList
 import com.nickalie.ngterm.android.data.SettingsStore
+import com.nickalie.ngterm.android.data.retryLockedKeys
+import com.nickalie.ngterm.android.page.IsolatedPdfReader
+import com.nickalie.ngterm.android.page.PageStores
+import com.nickalie.ngterm.android.page.PageTools
+import com.nickalie.ngterm.android.page.SystemPageEngine
+import com.nickalie.ngterm.android.page.SystemProfiles
+import com.nickalie.ngterm.android.page.WebPageBrowser
 import com.nickalie.ngterm.android.platform.AndroidClipboard
 import com.nickalie.ngterm.android.platform.AndroidKeystoreWrapper
 import com.nickalie.ngterm.android.platform.Foreground
@@ -54,12 +65,12 @@ import java.io.File
 /**
  * The app's process: it makes the [AppGraph] on first use (not in `onCreate`, so the JVM tests, which run this class
  * without the native library, never load the core), with what works beside the screens: the network's nudges, the
- * notifications ([Alerts]), the foreground service while sessions are attached ([LinkKeeper]), and the core's
- * connections closed while the app is in the background with nothing attached and no sign-in under way ([IdleKeeper]).
- * Its [updates] (the GitHub build's) stand apart from the graph, so the background check and the installer's answers
- * never start the core. The graph's first step opens the diagnostic log, so the core's own lines reach it from its
- * first connect, and from then on the app's start, its coming to the screen and leaving it, the network and an
- * uncaught exception are logged ([Diagnostics]).
+ * notifications ([Alerts]), the foreground service while sessions are attached or page sessions open ([LinkKeeper]),
+ * and the core's connections closed while the app is in the background with nothing attached, no page session open and
+ * no sign-in under way ([IdleKeeper]). Its [updates] (the GitHub build's) stand apart from the graph, so the background
+ * check and the installer's answers never start the core. The graph's first step opens the diagnostic log, so the
+ * core's own lines reach it from its first connect, and from then on the app's start, its coming to the screen and
+ * leaving it, the network and an uncaught exception are logged ([Diagnostics]).
  */
 class NgtermApplication :
     Application(),
@@ -78,43 +89,37 @@ class NgtermApplication :
         CrashLogger.install()
     }
 
+    // the app uses no sensor, and a web view, which looks for them here, gives them to a page without a question
+    override fun getSystemService(name: String): Any? =
+        if (name == SENSOR_SERVICE) null else super.getSystemService(name)
+
     private fun makeGraph(): AppGraph {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val logs = openLog()
         val vault = KeystoreKeyVault(File(noBackupFilesDir, "keys"), AndroidKeystoreWrapper())
         val pins = PinnedHostKeys(store("host_keys"))
+        val lockedKeys = LockedKeys(vault)
         val connections =
-            Connections(scope, SystemClock::elapsedRealtime) { sink -> MobileCore(sink, vault, pins) }
+            Connections(scope, SystemClock::elapsedRealtime) { sink -> MobileCore(sink, lockedKeys, pins) }
+        retryLockedKeys(scope, foreground.visible, lockedKeys, connections)
         val network = NetworkMonitor(this, connections::networkChanged).also { it.start() }
         scope.logStates(network)
         val clipboard = AndroidClipboard(this)
         val live = LiveSessions(scope, connections, clipboard)
         val settings = SettingsStore(store("settings"))
+        connections.showWindows()
         connections.followConnectTimeout(settings.settings.map { it.connectTimeout })
         val machines = MachineStore(store("machines"))
         val asks = Asks(scope, connections)
         val chatViews = SessionChatViews(store("session_chat_views"), settings.settings)
         val panes = SessionPanes(scope, connections, live, settings = settings.settings)
+        val pages = makePages(scope, connections)
         val prefs = NotificationPrefs(store("notifications"))
         Alerts(scope, connections, asks, machines.machines, prefs.enabled, Notifications(this), live.sessions)
-        LinkKeeper(scope, connections.attached) { LinkService.start(this) }
-        IdleKeeper(
-            scope,
-            foreground.visible,
-            connections.attached,
-            connections.signingIn,
-            connections::suspend,
-            connections::resume,
-        )
+        keepLinks(scope, connections, pages)
         return AppGraph(
             machines = machines,
-            keys =
-                AppKeys(
-                    store = store("keys"),
-                    vault = vault,
-                    maker = NativeKeyMaker,
-                    comment = keyComment(),
-                ),
+            keys = AppKeys(store("keys"), vault, NativeKeyMaker, comment = "ngterm@${PhoneName.ofModel(Build.MODEL)}"),
             pins = pins,
             connections = connections,
             clipboardReads =
@@ -125,8 +130,10 @@ class NgtermApplication :
                     clipboard = clipboard,
                 ),
             panes = panes,
+            pages = pages,
             chats = PaneChats(scope, connections, live, panes.shown, chatViews),
             asks = asks,
+            questions = Questions(scope, connections),
             picks = Picks(scope, connections),
             sessionList = SessionList(store("collapsed_sessions"), { shownStatusWord(it, ::getString) }),
             notificationPrefs = prefs,
@@ -135,7 +142,40 @@ class NgtermApplication :
             online = network.online,
             logs = logs,
             updates = updates,
+            phoneName = PhoneName.ofModel(Build.MODEL),
         )
+    }
+
+    private fun keepLinks(
+        scope: CoroutineScope,
+        connections: Connections,
+        pages: Pages,
+    ) {
+        LinkKeeper(scope, pages.holding) { LinkService.start(this) }
+        IdleKeeper(
+            scope,
+            foreground.visible,
+            pages.holding,
+            connections.signingIn,
+            connections::suspend,
+            connections::resume,
+        )
+    }
+
+    // the pages of the machines, each in a web view of its own; what the pages of an ended process left goes first
+    private fun makePages(
+        scope: CoroutineScope,
+        connections: Connections,
+    ): Pages {
+        val stores = PageStores(File(noBackupFilesDir, "pages"), SystemProfiles(this))
+        val tools = PageTools(this, SystemPageEngine, stores, IsolatedPdfReader(this))
+        val pages =
+            Pages(scope, connections) { page, setup, host ->
+                WebPageBrowser(page, setup, connections.core, scope, tools, host)
+            }
+        scope.launch { stores.sweep() }
+        pages.showPages()
+        return pages
     }
 
     // the process's log, in storage no backup takes, with the line every later one is read against
@@ -167,15 +207,4 @@ class NgtermApplication :
     }
 
     private fun store(name: String) = PreferenceDataStoreFactory.create { preferencesDataStoreFile(name) }
-
-    // the public key's comment, which shows in a machine's authorized_keys: whose key it is
-    private fun keyComment(): String {
-        val device =
-            Build.MODEL
-                .orEmpty()
-                .replace(Regex("[^A-Za-z0-9._-]+"), "-")
-                .trim('-')
-                .ifEmpty { "android" }
-        return "ngterm@$device"
-    }
 }

@@ -135,6 +135,30 @@ internal struct ComponentSnapshotTests {
         snapshot(list, named: "sessions", variant: variant, height: variant == .accessibility ? 1_200 : 480)
     }
 
+    @Test("a session's question and its program's progress", arguments: SnapshotVariant.allCases)
+    internal func sessionWork(variant: SnapshotVariant) {
+        let list = List {
+            SessionRow(name: "docs-site", line: "Rewrite the install guide", question: "Where should it go?") {
+                AgentStatusBadge(status: "blocked", blinks: true)
+            }
+            ForEach(
+                [
+                    WorkProgress(.working, percent: 40),
+                    WorkProgress(.working),
+                    WorkProgress(.failed),
+                    WorkProgress(.paused, percent: 70),
+                ],
+                id: \.self
+            ) { progress in
+                SessionRow(name: "api-refactor", line: "~/src/api", progress: progress) {
+                    AgentStatusBadge(status: "active")
+                }
+            }
+        }
+        .environment(\.standsStill, true)
+        snapshot(list, named: "session-work", variant: variant, height: variant == .accessibility ? 1_400 : 640)
+    }
+
     @Test("companions controls", arguments: SnapshotVariant.allCases)
     internal func companions(variant: SnapshotVariant) {
         let gallery = VStack(alignment: .leading, spacing: Spacing.small) {

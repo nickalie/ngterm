@@ -82,7 +82,7 @@ class HeldAskAndDetachE2eTest {
     private fun SessionLinkDriver.openFromMachine(name: String) {
         compose.onAllNodesWithText(text(R.string.nav_machines))[0].performClick()
         awaitText(MACHINE)
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         awaitText(name)
         compose.onAllNodesWithText(name)[0].performClick()
     }

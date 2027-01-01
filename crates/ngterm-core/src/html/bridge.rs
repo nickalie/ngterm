@@ -188,6 +188,26 @@ pub fn files_relay_script() -> String {
     )
 }
 
+/// The guard every frame of every page runs: it keeps a page from file choosers and from files pasted onto it, where
+/// the engine cannot refuse them itself. It is defence in depth, not a boundary: the module docs of `ngterm-gpui`'s
+/// `html_overlay/webview2/bridge.rs` name its known escapes. It takes every function it calls before the page's
+/// scripts run, each bound to `call` so that no later property read reaches the page's replacements: a page replacing
+/// `Event.prototype.preventDefault`, `composedPath`, `Array.prototype.some`, an input's `type` or
+/// `HTMLInputElement[Symbol.hasInstance]` afterwards changes nothing. An input is a file input by its own `type`
+/// getter, whose brand check refuses anything but an input element. A detached input's click never reaches the
+/// window's listener, so `click()` and `dispatchEvent` of a `click` (Chromium runs a file input's activation for a
+/// page's synthetic click, and for no other untrusted event) on a file input are refused, and so is its
+/// `showPicker()`; a click inside a closed shadow root is hidden from the window's `composedPath`, so a root made by
+/// `attachShadow` gets the window's listener too. The page only ever sees the guarded methods, and replacing them gives
+/// it no way back to the originals in this realm. `document.open()` removes the window's listeners, so it, `write` and
+/// `writeln` put them back.
+///
+/// One listener decides on every paste: one with files ends before the page hears it, and only text with an image
+/// beside it, as of a spreadsheet's cells, still goes into the field. The script's value is a function that makes the
+/// listener report each paste it ends to an accepting page's host, which also ends a paste that shows
+/// nothing, as a plain-text paste of files does.
+pub const GUARD_SCRIPT: &str = include_str!("../../../../resources/html/file-guard.js");
+
 /// Each needs more than one request and reply: a stream handed over, or work done after the reply.
 const REFUSED: [Command; 6] = [
     Command::Live(LiveCmd::Present),

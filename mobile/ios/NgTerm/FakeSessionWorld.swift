@@ -15,8 +15,9 @@
     /// `work`, each with one pane, listed as the core lists them: parents first, companions after them.
     ///
     /// When asked, on the cue ``FakeCues/Cue/paneDrop``, the link of the first pane drops (a retry of it attaches it
-    /// again at once); on ``FakeCues/Cue/sessionEnd``, the session is closed on its origin: its pane exits 1, then its
-    /// stream ends it for good, as the real core reports a session closed there.
+    /// again at once); on ``FakeCues/Cue/askComes``, its origin asks ``deployAsk``; on
+    /// ``FakeCues/Cue/sessionEnd``, the session is closed on its origin: its pane exits 1, then its stream ends it for
+    /// good, as the real core reports a session closed there.
     ///
     /// The first session made there (``copyId``: a Duplicate's first copy, or New session's first session) has one
     /// pane, `P1`, which another device leads as it is shown, and which this device leads once it takes control; when
@@ -33,7 +34,7 @@
         /// The id of a Duplicate's first copy, or of the first session New session makes, as the fake core names it.
         internal static let copyId = "fake-1"
         /// Why the first Duplicate fails, when the launch asks for it.
-        internal static let duplicateRefusal = "split could not copy work"
+        internal static let duplicateRefusal = "the machine could not copy work"
         private static let paneIds = ["P1", "P2"]
 
         /// The question the origin asks when the launch asks for it.
@@ -96,12 +97,16 @@
             cue: @escaping @Sendable (FakeCues.Cue) async -> Void
         ) {
             let pane = PaneRef(machineId: machineId, sessionId: sessionId, paneId: "P1")
-            let reason = "Connection reset by peer"
+            let reason = "the machine closed the connection"
             core.retryEvents[pane] = [.paneAttached(pane: pane), .paneNotice(pane: pane, notice: nil)]
             Task {
                 await cue(.paneDrop)
                 core.emit(.paneEnded(pane: pane, end: .lost(reason: reason)))
                 core.emit(.paneNotice(pane: pane, notice: .reconnecting(reason: reason)))
+            }
+            Task {
+                await cue(.askComes)
+                core.emit(askEvent)
             }
             Task {
                 await cue(.sessionEnd)

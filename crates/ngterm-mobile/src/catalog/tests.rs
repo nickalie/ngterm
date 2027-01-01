@@ -1,7 +1,8 @@
 use ngterm_core::catalog::frames::{
     self, CatalogChange, CatalogFrame, CatalogHello, CatalogPage, CatalogPane, CatalogScratch, CatalogSession,
-    CatalogSessionFields, CatalogSnapshot, CatalogWorkspace, Lifecycle,
+    CatalogSessionFields, CatalogSnapshot, CatalogStatus, CatalogWorkspace, Lifecycle,
 };
+use ngterm_core::remote::frames::PresentationPane;
 use ngterm_proto::{CatalogVersions, ControlLiveEndpoint, ControlRemoteTree};
 use serde_json::json;
 use uuid::Uuid;
@@ -224,9 +225,13 @@ fn a_snapshot_connects_and_each_next_revision_moves_the_rows() {
     let moved = mirror.receive(delta(5, renamed(1, "build", &main)));
     assert!(moved.moved);
     assert_eq!(names(&mirror), ["build"]);
-    assert!(mirror.reaches(EPOCH, 5));
-    assert!(!mirror.reaches(EPOCH, 6));
-    assert!(!mirror.reaches("E2", 5));
+    assert_eq!(
+        mirror.position(),
+        Some(Position {
+            epoch: EPOCH.to_owned(),
+            rev: 5
+        })
+    );
 }
 
 /// Upstream's server-kept flag and tint (#999): a `session.changed` carries them, and the mirrored row reads them.
@@ -305,7 +310,7 @@ fn an_unknown_change_moves_the_cursor_past_it_and_a_ping_is_acked() {
         rev: Some(5),
     };
     assert!(mirror.receive(unknown).moved);
-    assert!(mirror.reaches(EPOCH, 5));
+    assert_eq!(mirror.position().map(|position| position.rev), Some(5));
     assert_eq!(mirror.receive(CatalogFrame::Ping).reply, Some(CatalogFrame::Ack));
     assert_eq!(mirror.receive(CatalogFrame::Ack), Received::default());
 }
@@ -447,12 +452,10 @@ fn the_versions_a_machine_advertises_decide_whether_it_serves_a_catalog() {
 
 #[test]
 fn the_hello_asks_for_page_rows() {
-    let line = hello_line();
-    assert_eq!(line.last(), Some(&b'\n'));
-    let value: serde_json::Value = serde_json::from_slice(&line).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&frames::encode(&super::hello()).unwrap()).unwrap();
     assert_eq!(
         value,
-        json!({"kind": "hello", "hello": {"version": 1, "pageRows": true}})
+        json!({"kind": "hello", "hello": {"version": 1, "pageRows": true, "activity": true}})
     );
 }
 
@@ -632,7 +635,6 @@ fn a_receipt_settles_the_operation_by_its_outcome() {
     assert_eq!(
         settle("box", "End Session", &receipt("applied", Some(7), None), None),
         Settled::Applied {
-            epoch: EPOCH.to_owned(),
             rev: Some(7),
             reply: None
         }
@@ -709,7 +711,7 @@ fn each_operation_names_its_words_and_keeps_user_text_an_operand() {
 }
 
 #[test]
-fn a_row_of_the_marked_root_is_a_top_level_session() {
+fn a_row_of_the_marked_root_is_a_top_level_session_and_comes_first() {
     let mut root = workspace(7, "", vec![terminal(1, "top", None)]);
     root.root = Some(true);
     let catalog = snapshot(1, vec![workspace(9, "work", vec![terminal(2, "main", None)]), root]);
@@ -717,5 +719,124 @@ fn a_row_of_the_marked_root_is_a_top_level_session() {
         .into_iter()
         .map(|row| (row.name, row.workspace_root))
         .collect();
-    assert_eq!(shown, [("main".to_owned(), false), ("top".to_owned(), true)]);
+    assert_eq!(shown, [("top".to_owned(), true), ("main".to_owned(), false)]);
+}
+
+// MARK: - activity
+
+fn with_activity(workspaces: Vec<CatalogWorkspace>) -> CatalogSnapshot {
+    CatalogSnapshot {
+        epoch: format!("{EPOCH}.activity"),
+        ..snapshot(4, workspaces)
+    }
+}
+
+/// `session` blocked since 1.5 s after the epoch, with a held question.
+pub(crate) fn asking(mut session: CatalogSession, question: &str) -> CatalogSession {
+    session.fields.status = Some(CatalogStatus {
+        state: AgentStatus::Blocked,
+        pane: PresentationPane::Identity(crate::questions::tests::PANE),
+        color: Some("#ff0000".to_owned()),
+        shape: Some("square".to_owned()),
+        blink: Some(true),
+    });
+    session.fields.status_since = Some(1.5);
+    session.fields.context = Some("the parser".to_owned());
+    session.fields.question = Some(crate::questions::tests::question(question));
+    session
+}
+
+#[test]
+fn a_catalog_with_activity_gives_the_status_its_time_the_context_and_the_question() {
+    let mut idle = terminal(2, "idle", None);
+    idle.fields.status = asking(terminal(2, "idle", None), "q")
+        .fields
+        .status
+        .map(|status| CatalogStatus {
+            state: AgentStatus::Idle,
+            ..status
+        });
+    let mut ended = asking(ended(3, "old"), "q3");
+    ended.fields.context = Some(String::new());
+    let rows = rows(
+        &with_activity(vec![workspace(
+            9,
+            "work",
+            vec![asking(terminal(1, "main", None), "q1"), idle, ended],
+        )]),
+        None,
+    );
+    let main = &rows[0];
+    assert_eq!(main.status.as_deref(), Some("blocked"));
+    assert_eq!(main.status_color.as_deref(), Some("#ff0000"));
+    assert_eq!(main.status_shape.as_deref(), Some("square"));
+    assert_eq!(main.status_blink, Some(true));
+    assert_eq!(main.status_since_ms, Some(1500));
+    assert_eq!(main.context.as_deref(), Some("the parser"));
+    assert_eq!(main.question.as_ref().map(|held| held.ask.id.as_str()), Some("q1"));
+    assert_eq!(
+        (&rows[1].status, &rows[1].status_color),
+        (&None, &None),
+        "an idle session shows none"
+    );
+    assert_eq!(
+        (&rows[2].question, &rows[2].context),
+        (&None, &None),
+        "an ended one asks nothing"
+    );
+}
+
+#[test]
+fn the_status_of_the_listing_shows_only_when_the_catalog_has_no_activity() {
+    let tree: ControlRemoteTree = serde_json::from_value(json!({
+        "endpoint": {"executable": "/ngterm-session", "socketDirectory": "/tmp/ngterm-live-x"},
+        "sessions": [{
+            "id": uuid_string(id(1)), "name": "main", "windowID": "w1", "windowName": "one", "workspaceID": "ws1",
+            "workspaceName": "work", "cwd": "/repo", "panes": [], "status": "active", "context": "listed",
+        }],
+    }))
+    .unwrap();
+    let work = || vec![workspace(9, "work", vec![terminal(1, "main", None)])];
+    let plain = rows(&snapshot(4, work()), Some(&tree));
+    assert_eq!(
+        (plain[0].status.as_deref(), plain[0].context.as_deref()),
+        (Some("active"), Some("listed"))
+    );
+    let live = rows(&with_activity(work()), Some(&tree));
+    assert_eq!((&live[0].status, &live[0].context), (&None, &None));
+    assert_eq!(
+        (live[0].window_name.as_str(), live[0].window_id.as_deref()),
+        ("one", Some("w1"))
+    );
+}
+
+#[test]
+fn an_operation_on_a_catalog_with_activity_names_the_servers_own_epoch_and_no_revision() {
+    let mut mirror = Mirror::new("box");
+    mirror.subscribing();
+    assert_eq!(mirror.position(), None);
+    mirror.receive(CatalogFrame::Snapshot(with_activity(vec![workspace(
+        9,
+        "work",
+        vec![terminal(1, "main", None)],
+    )])));
+    let position = Position {
+        epoch: EPOCH.to_owned(),
+        rev: 0,
+    };
+    assert_eq!(mirror.position(), Some(position));
+    let main = uuid_string(id(1));
+    let end = Operation::EndSession { id: main.clone() };
+    let rename = |name: &str| Operation::RenameSession {
+        id: main.clone(),
+        name: name.to_owned(),
+    };
+    assert!(mirror.shows(&rename(" ma\nin ")) && !mirror.shows(&rename("build")));
+    assert!(mirror.shows(&rename("")), "no name of its own");
+    assert!(mirror.shows(&Operation::NewSession { name: None }));
+    assert!(!mirror.shows(&end));
+    mirror.forget(&main);
+    assert!(mirror.shows(&end));
+    mirror.connection_lost("gone".to_owned());
+    assert!(!mirror.shows(&end), "a lost stream shows nothing new");
 }

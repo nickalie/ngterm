@@ -22,6 +22,7 @@ public struct PublicKeyView<Footer: View>: View {
                         .accessibilityAddTraits(.isHeader)
                 }
                 steps
+                pairingNote
                 ValuePlate(String(localized: "Public key"), value: key.authorizedKey) {
                     CopyButton(key.authorizedKey)
                     ShareLink(item: key.authorizedKey, subject: Text("ngterm public key")) {
@@ -36,17 +37,7 @@ public struct PublicKeyView<Footer: View>: View {
                     CopyButton(command)
                 }
                 footer
-                if let onDone {
-                    Button {
-                        onDone()
-                    } label: {
-                        Text("Done")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .prominentAction()
-                    .padding(.top, Spacing.small)
-                    .accessibilityIdentifier("key-done")
-                }
+                doneButton
             }
             .frame(maxWidth: OnboardingLayout.width, alignment: .leading)
             .padding(.horizontal, Spacing.xLarge)
@@ -57,6 +48,31 @@ public struct PublicKeyView<Footer: View>: View {
         .accessibilityIdentifier("public-key-page")
         .navigationTitle(onDone == nil ? String(localized: "Public key") : "")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder private var doneButton: some View {
+        if let onDone {
+            Button {
+                onDone()
+            } label: {
+                Text("Done")
+                    .frame(maxWidth: .infinity)
+            }
+            .prominentAction()
+            .padding(.top, Spacing.small)
+            .accessibilityIdentifier("key-done")
+        }
+    }
+
+    @ViewBuilder private var pairingNote: some View {
+        if onDone != nil {
+            FormHint(
+                String(
+                    localized: "A pairing code does all of this for you: choose Done, then Add machine, and scan it."
+                ),
+                .note
+            )
+        }
     }
 
     // the key's fingerprint under its label, each a text of its own: one footnote text with the fingerprint as a mono

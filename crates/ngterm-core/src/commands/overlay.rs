@@ -26,7 +26,7 @@ use super::{Outcome, args_of, session_store, with_id};
 use crate::Core;
 use crate::error::{ControlError, Noun};
 use crate::html::text_page::{self, TextLog};
-use crate::html::{self, HtmlNavigation, HtmlSource};
+use crate::html::{self, HtmlNavigation, HtmlSource, errors};
 use crate::model::{
     OVERLAY_HIDDEN, OverlayPane, OverlayPointResizeFailure, OverlayPointSize, OverlayProgram, OverlayVisibilityMode,
     PaneOverlayOpenFailure, Session, is_valid_color_hex,
@@ -93,7 +93,6 @@ const TAIL_WITH_LINE: &str = "session.overlay.open: --tail and --follow-file can
 const TAIL_RANGE: &str = "session.overlay.open: --tail must be 1...100000";
 const ACCEPT_FILES_REQUIRES_HTML: &str = "session.overlay.open: --accept-files requires --html";
 const ACCEPT_FILES_REQUIRES_JS: &str = "session.overlay.open: --accept-files requires --js";
-const NAVIGATION: &str = "session.overlay.navigate requires back, forward, browser or finder";
 const SUBMIT_VALUE: &str = "session.overlay.submit requires a value";
 const INVALID_PAGE_ID: &str = "invalid page id";
 /// A program's command and directory reach its terminal as C strings (its environment and working directory), so a
@@ -147,7 +146,7 @@ pub(crate) fn dispatch(core: &mut Core, cmd: SessionCmd, request: &Request) -> O
                 .to
                 .as_deref()
                 .and_then(HtmlNavigation::from_wire)
-                .ok_or_else(|| ControlError::rejected(NAVIGATION))?;
+                .ok_or_else(|| ControlError::rejected(errors::NAVIGATION))?;
             let pane = parse_overlay_pane(args.pane.as_deref())?;
             overlay_page::navigate(core, target, window, pane, navigation)
         }

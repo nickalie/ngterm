@@ -1,6 +1,5 @@
 package com.nickalie.ngterm.android.ui.session
 
-import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
@@ -11,6 +10,7 @@ import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.testMachine
 import com.nickalie.ngterm.core.fake.FakePane
 import com.nickalie.ngterm.core.fake.fakeSession
+import com.nickalie.ngterm.core.ffi.MobileEvent
 import com.nickalie.ngterm.core.ffi.MobileException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +26,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
-import org.robolectric.Shadows.shadowOf
 
 /** A session link tapped in the open session: which session it opens and attaches, and when it does neither. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -76,6 +75,9 @@ class SessionLinkViewModelTest {
         }
     }
 
+    // the state follows its flows on the thread that changed one of them last, which need not be the test's
+    private fun SessionViewModel.awaitOpen(key: SessionKey?) = eventually { state.value.open?.key == key }
+
     @Test
     fun aSessionLinkAttachesTheSessionItNamesAndOpensIt() {
         attached("s1", "s2")
@@ -83,18 +85,40 @@ class SessionLinkViewModelTest {
         model.open(key)
         val linked = SessionKey("m1", "s2")
         model.openLinked(linked)
-        eventually {
-            model.state.value.open
-                ?.key == linked
-        }
+        model.awaitOpen(linked)
         assertEquals(setOf("s1", "s2"), test.connections.attached.value["m1"])
 
         model.openLinked(key)
-        eventually {
-            model.state.value.open
-                ?.key == key
-        }
+        model.awaitOpen(key)
         assertEquals("an attached one is opened as it is", setOf("s1", "s2"), test.connections.attached.value["m1"])
+    }
+
+    @Test
+    fun aSessionLinkToAPageSessionOpensItsPage() {
+        attached("s1", "s2")
+        val rows = listOf(fakeSession("s1"), fakeSession("s2", name = "docs").copy(page = "url"))
+        test.core.emit(MobileEvent.Tree("m1", rows, null))
+        val model = model()
+        model.open(key)
+        val linked = SessionKey("m1", "s2")
+        model.openLinked(linked)
+        eventually { (model.state.value.open as? OpenSession.Page)?.name == "docs" }
+        assertEquals(1, test.core.calls.count { it.method == "openPageSession" })
+        assertEquals(setOf("s1"), test.connections.attached.value["m1"])
+        val listed =
+            model.state.value.sessions
+                .first { it.key == linked }
+        assertEquals("url", listed.page)
+
+        // a detach of its row leaves it, and its view closes
+        model.detach(linked)
+        eventually { model.state.value.open == null }
+        assertEquals(1, test.core.calls.count { it.method == "closePageSession" })
+        model.openLinked(linked)
+        eventually { model.state.value.open is OpenSession.Page }
+        model.end(linked)
+        eventually { model.state.value.open == null }
+        assertEquals(1, test.core.calls.count { it.method == "endSession" })
     }
 
     @Test
@@ -105,23 +129,15 @@ class SessionLinkViewModelTest {
         test.core.failNext("attachSession", MobileException.Remote("the session has ended on m1"))
         model.openLinked(SessionKey("m1", "s2"))
         eventually { model.notice.value != null }
-        assertEquals("the session has ended on m1", model.notice.value)
+        assertEquals("The session has ended on m1.", model.notice.value)
         assertEquals(setOf("s1"), test.connections.attached.value["m1"])
-        assertEquals(
-            key,
-            model.state.value.open
-                ?.key,
-        )
+        model.awaitOpen(key)
 
         val asked = test.core.calls.count { it.method == "attachSession" }
         model.close()
+        model.awaitOpen(null)
         model.openLinked(key)
-        shadowOf(Looper.getMainLooper()).idle()
-        assertEquals(
-            key,
-            model.state.value.open
-                ?.key,
-        )
+        model.awaitOpen(key)
         assertEquals(
             "an attached session is not attached again",
             asked,
@@ -141,6 +157,7 @@ class SessionLinkViewModelTest {
         model.openLinked(SessionKey("m1", "s2"))
         eventually { test.core.calls.any { it.method == "attachSession" } }
         model.close()
+        model.awaitOpen(null)
         gate.complete(Unit)
         eventually {
             "s2" in
@@ -158,11 +175,7 @@ class SessionLinkViewModelTest {
         test.core.failNext("attachSession", MobileException.Remote("the session is gone"))
         model.openLinked(SessionKey("m1", "s2"))
         eventually { model.notice.value != null }
-        assertEquals("the session is gone", model.notice.value)
-        assertEquals(
-            key,
-            model.state.value.open
-                ?.key,
-        )
+        assertEquals("The session is gone.", model.notice.value)
+        model.awaitOpen(key)
     }
 }

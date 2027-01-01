@@ -37,6 +37,10 @@ public struct MachineSessions: Hashable, Sendable {
     public var catalog: CatalogState?
     /// What the search and the collapsed sessions leave; `nil` shows every session, open.
     public var filter: SessionsFilter?
+    /// How far back the list goes.
+    public var recent = RecentSpan.all
+    /// What the attached sessions' programs show of their work, by session id.
+    public var progress: [String: RemoteProgress] = [:]
 
     /// What the app the machine runs lacks, for the list's footer, or, on a machine that runs ngterm beside it, what
     /// the app of its first listed session that isn't ngterm's lacks; `nil` when every session is ngterm's.

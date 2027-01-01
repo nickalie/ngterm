@@ -50,7 +50,7 @@ internal struct ChatModelTests {
         pane.actionError = .Refused(reason: "the pane runs no agent the chat can answer")
         chat.send()
         await Wait.until { !chat.snapshot.isBusy }
-        #expect(chat.snapshot.problem == .refused(reason: "the pane runs no agent the chat can answer"))
+        #expect(chat.snapshot.problem == .refused(reason: "The pane runs no agent the chat can answer."))
         chat.problemShown()
         #expect(chat.snapshot.problem == nil)
     }

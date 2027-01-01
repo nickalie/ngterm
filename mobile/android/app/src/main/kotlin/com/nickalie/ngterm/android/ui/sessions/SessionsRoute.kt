@@ -69,7 +69,13 @@ fun SessionsRoute(
     Box(modifier = modifier.fillMaxSize()) {
         val ready = state as? SessionsUiState.Ready
         if (ready != null) {
-            SessionsScreen(ready.sessions, actions, now = graph.connections.clock, starting = busy)
+            SessionsScreen(
+                ready.sessions,
+                actions,
+                now = graph.connections.clock,
+                starting = busy,
+                query = viewModel.query,
+            )
             creating?.let {
                 NewSessionDialog(
                     machine = ready.sessions.machine.title,
@@ -112,6 +118,8 @@ private fun rememberActions(
             onChatView = viewModel::setChatView,
             onSearch = viewModel::search,
             onCollapse = viewModel::collapse,
+            onRecent = viewModel::showRecent,
+            onQuestion = viewModel::openQuestion,
         )
     }
 }

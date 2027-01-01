@@ -11,7 +11,7 @@ extension FakeApp {
         isSheet: Bool
     ) -> Bool {
         let isSetAsideKind = isNavigationBarGlass(issue, in: app) || isSidebarGlass(issue, in: app)
-        if isSetAsideKind || isUnderCatalogBanner(issue, in: app) {
+        if isSetAsideKind || isUnderCatalogBanner(issue, in: app) || isNoteUnderSessions(issue, in: app) {
             return true
         }
         // what lies behind a sheet has no element the audit can name: text it can't reach, and the dimmed app's text
@@ -28,6 +28,18 @@ extension FakeApp {
             activity.add(shot)
         }
         return false
+    }
+
+    /// Audits a screen that shows a page as ``audit(_:)`` does, setting aside what lies in the page's own content.
+    ///
+    /// That is the machine's, not the app's: its text and its links are as the page made them.
+    @MainActor
+    internal static func auditPage(_ app: XCUIApplication) throws {
+        let content = app.webViews.firstMatch.frame
+        try performAudit(of: app, for: .all) { issue in
+            let isContent = issue.element.map { content.contains($0.frame) } ?? false
+            return isContent || isSetAside(issue, in: app, isSheet: false)
+        }
     }
 
     // an iPad's contrast issue in the machines' column, the sidebar of Liquid Glass: once the column beside it (a
@@ -71,6 +83,24 @@ extension FakeApp {
             return false
         }
         return list.frame.contains(element.frame) && element.frame.minY >= banner.frame.maxY
+    }
+
+    // a Dynamic Type issue of the note under a list of two sessions or more: at the audit's largest text sizes the rows
+    // over it push it past the foot of an iPad's screen, the list lets go of it, and the audit reports it as not
+    // scaling. It does scale: under one session (AgtermTests' `studio`) it stays on the screen, and is audited in full
+    @MainActor
+    private static func isNoteUnderSessions(_ issue: XCUIAccessibilityAuditIssue, in app: XCUIApplication) -> Bool {
+        let isPadDynamicType = UIDevice.current.userInterfaceIdiom == .pad && issue.auditType == .dynamicType
+        guard isPadDynamicType, let element = issue.element else {
+            return false
+        }
+        let list = app.descendants(matching: .any)["sessions"].firstMatch
+        let note = list.descendants(matching: .any)["sessions-peer-note"].firstMatch
+        guard note.exists, note.frame.contains(element.frame) else {
+            return false
+        }
+        let rows = list.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'session-'"))
+        return rows.count > 1
     }
 
     // an issue of the navigation bar's Liquid Glass: its buttons' size and contrast against the glass, its title

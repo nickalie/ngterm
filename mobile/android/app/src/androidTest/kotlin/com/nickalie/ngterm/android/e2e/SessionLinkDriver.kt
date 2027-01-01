@@ -5,6 +5,7 @@ import android.util.Base64
 import android.util.Log
 import android.view.KeyEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -29,8 +31,11 @@ import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.Socket
 import java.util.UUID
+import java.util.zip.GZIPOutputStream
 
 /**
  * What the session pane's end-to-end tests do as a person does on a phone, against a real ngterm machine: sign in
@@ -115,7 +120,12 @@ internal class SessionLinkDriver {
     fun openANewSession(name: String) {
         signIn()
         addMachine()
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
+        startASession(name)
+    }
+
+    /** From a machine's list of sessions: a new session [name], open and with the focus. */
+    fun startASession(name: String) {
         awaitText(text(R.string.machine_sessions_new))
         compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
         awaitText(text(R.string.new_session_create))
@@ -132,19 +142,32 @@ internal class SessionLinkDriver {
         compose.waitForIdle()
     }
 
+    /** A key made on the device, which no machine knows yet. */
+    fun makeAKey() {
+        awaitText(text(R.string.welcome_create))
+        compose.onNodeWithText(text(R.string.welcome_create)).performClick()
+        awaitText(text(R.string.key_done))
+        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
+        awaitText(text(R.string.machines_add))
+    }
+
+    /** A call at the desk of the machine that phones pair with (scripts/lib/pairing_desk.py). */
+    fun callTheDesk(): Socket = Socket("127.0.0.1", arguments.getString(DESK).orEmpty().toInt())
+
     private fun signIn() {
         val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
         awaitText(text(R.string.welcome_import))
         compose.onNodeWithText(text(R.string.welcome_import)).performClick()
         compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
+        // the keyboard slides in now and moves the button away from a touch
+        compose.onNodeWithText(text(R.string.import_action)).performSemanticsAction(SemanticsActions.OnClick)
         awaitText(text(R.string.key_done))
         compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
         awaitText(text(R.string.machines_add))
     }
 
     private fun addMachine() {
-        compose.onAllNodesWithText(text(R.string.machines_add))[0].performClick()
+        compose.openMachineForm()
         compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
         compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
         compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
@@ -156,11 +179,16 @@ internal class SessionLinkDriver {
     }
 
     // runs [script] in the session's shell, typed as one short line any login shell runs: its text goes base64, and
-    // it runs from a file, so it reads the terminal and not its own text
+    // it runs from a file, so it reads the terminal and not its own text. A long one is packed: the whole line must
+    // stay on the screen over the soft keyboard, and each key takes its time
     fun run(script: String) {
-        val encoded = Base64.encodeToString(script.toByteArray(), Base64.NO_WRAP)
+        val plain = script.toByteArray()
+        val packed = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(plain) } }.toByteArray()
+        val pack = packed.size < plain.size
+        val encoded = Base64.encodeToString(if (pack) packed else plain, Base64.NO_WRAP)
+        val unpack = if (pack) "|gunzip" else ""
         // the line goes in short pieces, each once the shell echoed the one before, so a lost key fails at its piece
-        val pieces = listOf("echo ") + encoded.chunked(TYPED_PIECE) + "|base64 -d>qa-run.sh;sh qa-run.sh"
+        val pieces = listOf("echo ") + encoded.chunked(TYPED_PIECE) + "|base64 -d$unpack>qa-run.sh;sh qa-run.sh"
         var typed = ""
         pieces.forEach { piece ->
             instrumentation.typeKeys(piece)
@@ -244,6 +272,7 @@ internal class SessionLinkDriver {
         private const val PORT = "e2ePort"
         private const val USER = "e2eUser"
         private const val KEY = "e2eKey"
+        private const val DESK = "e2eDeskPort"
 
         const val MACHINE = "qa-links"
         const val UNKNOWN = "0E2B7C1A-5D4F-4E3B-9A61-7C2D8F0B1A23"

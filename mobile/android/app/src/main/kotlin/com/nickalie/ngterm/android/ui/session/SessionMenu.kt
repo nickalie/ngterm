@@ -29,7 +29,9 @@ import com.nickalie.ngterm.android.ui.components.ConfirmDialog
  * An attached session's More menu, named for the session [name]: Detach ([onDetach]), Duplicate session
  * ([onDuplicate], taking no tap unless [canDuplicate]), Chat view ([chatView], flipped through [onChatView]; off and
  * saying why on a machine whose app has none, [noChatOn]; not there while Settings' is off, [chatViewItem]) and End
- * session ([onEnd]). A session that [ended] has no Duplicate session or Chat view, as its row menu has none.
+ * session ([onEnd]). A session with no [terminal] of its own (it ended, or it is a page) has no Duplicate session or
+ * Chat view, as its row menu has none.
+ * Compose text ([onCompose]) leads the open session's menu while a terminal of it is selected.
  */
 @Composable
 internal fun SessionMenu(
@@ -42,8 +44,9 @@ internal fun SessionMenu(
     canDuplicate: Boolean = true,
     onDuplicate: () -> Unit = {},
     noChatOn: String? = null,
-    ended: Boolean = false,
+    terminal: Boolean = true,
     chatViewItem: Boolean = true,
+    onCompose: (() -> Unit)? = null,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     Box(modifier = modifier) {
@@ -55,6 +58,15 @@ internal fun SessionMenu(
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (onCompose != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.session_compose)) },
+                    onClick = {
+                        open = false
+                        onCompose()
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.machine_sessions_detach)) },
                 onClick = {
@@ -62,13 +74,13 @@ internal fun SessionMenu(
                     onDetach()
                 },
             )
-            if (!ended) {
+            if (terminal) {
                 DuplicateItem(canDuplicate) {
                     open = false
                     onDuplicate()
                 }
             }
-            if (!ended && chatViewItem) {
+            if (terminal && chatViewItem) {
                 ChatViewItem(chatView, noChatOn) { on ->
                     open = false
                     onChatView(on)

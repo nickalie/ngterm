@@ -4,12 +4,16 @@ import NgtermPlatform
 
 @testable import NgtermFeatures
 
-/// The app's graph over fakes, as mobile/android's `TestGraph`: the core a ``FakeMobileCore`` pinning in memory, the
-/// stores real ones in a directory of the test's own, the keys made by a ``FakeKeyMaker`` and kept in memory, the
-/// network a ``TestPathSource``, the clock a ``TestClock``, the clipboard a ``MemoryClipboard``, the notifications a
-/// ``RecordingNotices``, the diagnostic log a ``MemoryAppLog`` (``log``), the device's owner a ``FakeDeviceAuth``, an
-/// exported key's clipboard a ``MemoryKeyClipboard``, and the background refresh's core another ``FakeMobileCore``
-/// (``refreshCore``), which keeps the sessions of ``core``. ``remove()`` deletes the directory.
+/// The app's graph over fakes, with stores in a directory of the test's own.
+///
+/// As mobile/android's `TestGraph`: the core is a ``FakeMobileCore`` pinning in memory, the keys are made by a
+/// ``FakeKeyMaker`` and kept in memory, the network is a ``TestPathSource``, the clock a ``TestClock``, the clipboard a
+/// ``MemoryClipboard``, the notifications a ``RecordingNotices``, the diagnostic log a ``MemoryAppLog`` (``log``), the
+/// device's owner a ``FakeDeviceAuth``, an exported key's clipboard a ``MemoryKeyClipboard``, the camera a
+/// ``FakeCamera`` with ``TestPairing``'s codes, and the background refresh's core another ``FakeMobileCore``
+/// (``refreshCore``) with the same sessions, and what draws the pages ``FakeBrowsers``.
+///
+/// The keys the core would read come from a ``LockedVault``. ``remove()`` deletes the directory.
 ///
 /// A graph made over another's `directory` reads the files that one wrote, as a process started afresh does.
 @MainActor
@@ -24,7 +28,11 @@ internal final class TestGraph {
     internal let notices = RecordingNotices()
     internal let log = MemoryAppLog()
     internal let auth = FakeDeviceAuth()
+    internal let camera = FakeCamera()
     internal let keyClipboard = MemoryKeyClipboard()
+    internal let browsers = FakeBrowsers()
+    internal let deviceVault = LockedVault()
+    internal let lockedKeys: LockedKeys
     internal let core: FakeMobileCore
     internal let refreshCore: FakeMobileCore
     internal let graph: AppGraph
@@ -42,10 +50,15 @@ internal final class TestGraph {
     /// The graph over the stores in `directory`.
     internal init(directory: URL) {
         self.directory = directory
+        lockedKeys = LockedKeys(deviceVault)
         core = FakeMobileCore(hosts: pins)
         let refreshing = FakeMobileCore(hosts: pins)
         refreshCore = refreshing
         let main = core
+        let drawn = browsers
+        let browser: Pages.BrowserMaker = { page, _, _, offer, close in
+            drawn.make(page, offer: offer, close: close)
+        }
         graph = AppGraph(
             machines: MachineStore(directory: directory),
             settings: SettingsStore(directory: directory),
@@ -66,9 +79,15 @@ internal final class TestGraph {
                 clipboard: keyClipboard,
                 files: KeyExportFiles(directory: Self.staging(in: directory))
             ),
+            pairing: TestPairing.services(camera: camera),
             clock: clock.read,
             log: log,
-            logExports: directory.appending(path: "export")
+            logExports: directory.appending(path: "export"),
+            lockedKeys: lockedKeys,
+            screenAwake: ScreenAwake { _ in
+                // the tests' screen never dims
+            },
+            pageBrowsers: browser
         )
     }
 

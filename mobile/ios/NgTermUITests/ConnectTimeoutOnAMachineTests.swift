@@ -144,7 +144,7 @@ internal final class ConnectTimeoutOnAMachineTests: XCTestCase {
         in app: XCUIApplication
     ) {
         FakeApp.showMachines(in: app)
-        app.buttons["add-machine"].tap()
+        FakeApp.openMachineForm(in: app)
         E2EMachine.fill("machine-label", with: label, in: app)
         E2EMachine.fill("machine-host", with: host, in: app)
         E2EMachine.fill("machine-port", with: String(port), in: app)

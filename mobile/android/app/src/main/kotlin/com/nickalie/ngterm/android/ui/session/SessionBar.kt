@@ -46,14 +46,14 @@ import com.nickalie.ngterm.android.ui.theme.StatusTone
 import com.nickalie.ngterm.core.ffi.StreamState
 
 /**
- * The session view's one bar, under the status bar: Back ([onBack], a phone's), the session's name over its state
- * (the agent's status while the stream is live, the stream's own state while it isn't) and its context, the pane
- * switcher ([onSelectPane]; [focused] marked; [alone] where a tab also toggles the split, see [PaneSwitcher]), the
- * view switch while the focused pane runs an agent ([view], how it shows now; [onView] asks for the other), and More:
- * Detach ([onDetach], at once), Duplicate session ([onDuplicate]; "Duplicating" stands in for the state while it
- * runs), Chat view (the session's, flipped through [onChatView]; off on an app without one) and End session ([onEnd],
- * once confirmed). A session of a machine running another app than ngterm has that app's [PeerBadge] after its name,
- * whose tap says what the app lacks. Text
+ * The session view's one bar, under the status bar: Back ([onBack], a phone's), the session's name over its state (the
+ * agent's status while the stream is live, the stream's own state while it isn't) and its context, the pane switcher
+ * ([onSelectPane], `null` under a page; [focused] marked; [alone] where a tab also toggles the split, see
+ * [PaneSwitcher]), the view switch while the focused pane runs an agent ([view], how it shows now; [onView] asks for
+ * the other), and More: Detach ([onDetach], at once), Duplicate session ([onDuplicate]; "Duplicating" stands in for the
+ * state while it runs), Chat view (the session's, flipped through [onChatView]; off on an app without one) and End
+ * session ([onEnd], once confirmed). A session of a machine running another app than ngterm has that app's [PeerBadge]
+ * after its name, whose tap says what the app lacks. More leads with Compose text while [onCompose] opens it. Text
  * waiting to be typed ([held]) shows in the name's place while there is no extra-keys row to hold it.
  */
 @Composable
@@ -61,7 +61,7 @@ fun SessionBar(
     session: AttachedSession,
     focused: String?,
     onBack: (() -> Unit)?,
-    onSelectPane: (String) -> Unit,
+    onSelectPane: ((String) -> Unit)?,
     onDetach: () -> Unit,
     onEnd: () -> Unit,
     modifier: Modifier = Modifier,
@@ -71,6 +71,7 @@ fun SessionBar(
     onChatView: (Boolean) -> Unit = {},
     onDuplicate: () -> Unit = {},
     held: String = "",
+    onCompose: (() -> Unit)? = null,
 ) {
     val spacing = NgtermTheme.spacing
     Row(
@@ -117,7 +118,7 @@ fun SessionBar(
             alone = alone,
         )
         view?.let { ViewSwitch(it, onView) }
-        BarMenu(session, onDetach, onChatView, onEnd, onDuplicate)
+        BarMenu(session, onDetach, onChatView, onEnd, onDuplicate, onCompose)
     }
 }
 
@@ -129,6 +130,7 @@ private fun BarMenu(
     onChatView: (Boolean) -> Unit,
     onEnd: () -> Unit,
     onDuplicate: () -> Unit,
+    onCompose: (() -> Unit)?,
 ) {
     var confirming by rememberSaveable { mutableStateOf(false) }
     SessionMenu(
@@ -140,8 +142,9 @@ private fun BarMenu(
         canDuplicate = session.canDuplicate,
         onDuplicate = onDuplicate,
         noChatOn = session.noChatOn,
-        ended = session.ended,
+        terminal = !session.ended && session.page == null,
         chatViewItem = session.chatViewItem,
+        onCompose = onCompose,
     )
     if (confirming) {
         EndSessionDialog(
@@ -210,7 +213,7 @@ private fun StateBadge(
     }
     when (session.live.connection) {
         StreamState.Connected -> {
-            session.status?.let { AgentStatusBadge(it.text, it.color, it.shape, modifier) }
+            session.status?.let { AgentStatusBadge(it.text, it.color, it.shape, modifier, blinks = it.blinks) }
         }
 
         StreamState.Connecting -> {

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.ui.chat.PaneView
+import com.nickalie.ngterm.android.ui.page.PageActions
 import com.nickalie.ngterm.android.ui.terminal.TerminalKeyboard
 import com.nickalie.ngterm.core.ffi.PaneRef
 import com.nickalie.ngterm.core.ffi.PaneSize
@@ -42,21 +43,24 @@ internal fun rememberPaneActions(
     keyboard: TerminalKeyboard,
     session: AttachedSession,
     actions: SessionViewActions,
+    onFocus: (String) -> Unit,
+    pages: PageActions,
 ): PaneActions {
     val key = session.key
-    return remember(keyboard, session.machine, session.name, actions, key) {
+    return remember(keyboard, session.machine, session.name, actions, key, onFocus, pages) {
         PaneActions(
             keyboard = keyboard,
             machine = session.machine,
             session = session.name,
             onShow = actions.onShow,
             onRetry = actions.onRetry,
-            onFocus = { actions.onFocus(key, it) },
+            onFocus = onFocus,
             onTakeLead = actions.onTakeLead,
             onDetach = { actions.onDetach(key) },
             onShowTerminal = { actions.onView(it, PaneView.Terminal) },
             onSessionLink = { actions.onSessionLink(SessionKey(key.machineId, it)) },
             onRetryNow = actions.onRetryNow,
+            pages = pages,
         )
     }
 }

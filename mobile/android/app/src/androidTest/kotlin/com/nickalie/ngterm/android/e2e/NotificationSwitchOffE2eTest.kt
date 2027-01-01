@@ -190,7 +190,7 @@ class NotificationSwitchOffE2eTest {
     }
 
     private fun addMachine() {
-        compose.onAllNodesWithText(text(R.string.machines_add))[0].performClick()
+        compose.openMachineForm()
         compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
         compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
         compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
@@ -202,7 +202,7 @@ class NotificationSwitchOffE2eTest {
     }
 
     private fun openANewSession() {
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         awaitText(text(R.string.machine_sessions_new))
         compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
         awaitText(text(R.string.new_session_create))
@@ -261,18 +261,20 @@ class NotificationSwitchOffE2eTest {
         /**
          * Typed into the session's shell (fish; `%s` is a space to `input text`), a line each, since a long line loses
          * its end: `t` names this session, as the origin's active one is another; `g` is a script that waits until
-         * the machine lists a session named by its argument. Separate processes (fish runs a `begin` block in the
-         * foreground) ask and set waiting once the test makes [FIRST_GO], and set finished once it makes [SECOND_GO].
+         * the machine lists a session named by its argument, a pattern that does not match its own text: the
+         * terminal's title holds the typed line, and the list holds the title. Separate processes (fish runs a `begin`
+         * block in the foreground) ask and set waiting once the test makes [FIRST_GO], and set finished once it makes
+         * [SECOND_GO].
          */
         val SIGNALS =
             listOf(
                 "set%s-x%st%s\$NGTERM_SESSION_ID",
                 "set%s-x%sg%s(mktemp)",
                 "echo%s'while%snot%sngtermctl%stree|string%smatch%s-qr%s\$argv[1];sleep%s1;end'>\$g",
-                "fish%s-c%s'fish%s\$g%sqago1;ngtermctl%sask%sopen%sQaUp%s" +
+                "fish%s-c%s'fish%s\$g%sqag[o]1;ngtermctl%sask%sopen%sQaUp%s" +
                     "--button%syes%s--button%sno%s--target%s\$t'%s&",
-                "fish%s-c%s'fish%s\$g%sqago1;ngtermctl%ssession%sstatus%sblocked%s--target%s\$t'%s&",
-                "fish%s-c%s'fish%s\$g%sqago2;ngtermctl%ssession%sstatus%scompleted%s--target%s\$t'%s&",
+                "fish%s-c%s'fish%s\$g%sqag[o]1;ngtermctl%ssession%sstatus%sblocked%s--target%s\$t'%s&",
+                "fish%s-c%s'fish%s\$g%sqag[o]2;ngtermctl%ssession%sstatus%scompleted%s--target%s\$t'%s&",
             )
 
         const val FIRST_GO = "qago1"

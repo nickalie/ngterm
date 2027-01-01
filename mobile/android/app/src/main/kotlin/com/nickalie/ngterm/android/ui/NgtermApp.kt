@@ -30,10 +30,12 @@ import com.nickalie.ngterm.android.data.AppSettings
 import com.nickalie.ngterm.android.data.Diagnostics
 import com.nickalie.ngterm.android.data.LogTag
 import com.nickalie.ngterm.android.data.OpenTarget
+import com.nickalie.ngterm.android.data.Pages
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.ui.asks.AskPrompt
 import com.nickalie.ngterm.android.ui.asks.NotificationPermissionPrompt
 import com.nickalie.ngterm.android.ui.asks.PickPrompt
+import com.nickalie.ngterm.android.ui.asks.QuestionPrompt
 import com.nickalie.ngterm.android.ui.chat.ChatViewModel
 import com.nickalie.ngterm.android.ui.chat.KeepDrafts
 import com.nickalie.ngterm.android.ui.machines.HostKeySheet
@@ -47,6 +49,9 @@ import com.nickalie.ngterm.android.ui.onboarding.OnboardingActions
 import com.nickalie.ngterm.android.ui.onboarding.OnboardingFlow
 import com.nickalie.ngterm.android.ui.onboarding.OnboardingStep
 import com.nickalie.ngterm.android.ui.onboarding.OnboardingViewModel
+import com.nickalie.ngterm.android.ui.page.PageActions
+import com.nickalie.ngterm.android.ui.page.PageColors
+import com.nickalie.ngterm.android.ui.page.ShownPages
 import com.nickalie.ngterm.android.ui.session.AttachedActions
 import com.nickalie.ngterm.android.ui.session.AttachedUiState
 import com.nickalie.ngterm.android.ui.session.KeepScreenOn
@@ -59,6 +64,7 @@ import com.nickalie.ngterm.android.ui.session.rememberAloneSessions
 import com.nickalie.ngterm.android.ui.settings.SettingsRoute
 import com.nickalie.ngterm.android.ui.terminal.ClipboardReadPrompt
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
+import com.nickalie.ngterm.android.ui.terminal.rememberComposeDrafts
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.android.ui.updates.UpdatePrompt
 import com.nickalie.ngterm.core.ffi.PaneRef
@@ -80,17 +86,21 @@ val AppDestinations =
     )
 
 /** The Sessions destination's state, as [NgtermApp] collects it from its [SessionViewModel]. */
+@Suppress("LongParameterList") // the destination's one state: a parameter per part it shows
 private class SessionsUi(
     val state: AttachedUiState,
     val panes: Map<PaneRef, TerminalState>,
     val failures: Map<PaneRef, String>,
     val notice: String?,
     val chats: Map<PaneRef, ChatViewModel>,
+    val query: String,
+    val pages: ShownPages,
 )
 
 /**
  * The app over [graph]: the first run until it has a key, then [AdaptiveScaffold] over the top-level destinations,
- * with the host-key question, a program's clipboard read, the session on screen's ask, the notification permission and
+ * with the host-key question, a program's clipboard read, the session on screen's ask,
+ * a held question opened from a list, the notification permission and
  * the update sheet (an update notification's tap) as sheets over whichever is shown. Sessions holds the attached
  * sessions and the session view, and the rail and the sidebar list the attached sessions on every destination;
  * Settings sets them up and shows the loaded core's [coreVersion], and an open session keeps the screen on when
@@ -130,10 +140,11 @@ fun NgtermApp(
             val notice by sessions.notice.collectAsStateWithLifecycle()
             val chats by sessions.chats.collectAsStateWithLifecycle()
             val actions = remember(sessions) { AttachedActions.of(sessions, onOpenMachines = { select(MACHINES) }) }
+            val pages = shownPages(graph.pages, sessions)
             val target by graph.opens.pending.collectAsStateWithLifecycle()
             LaunchedEffect(target) {
                 target?.let { opened ->
-                    select(goTo(opened, sessions, graph.connections.attached.value))
+                    select(goTo(opened, sessions, graph.pages.holding.value))
                     graph.opens.consume(opened)
                 }
             }
@@ -144,17 +155,16 @@ fun NgtermApp(
                 layout = layout,
                 selected = selected,
                 onSelect = select,
-                sessions = SessionsUi(attached, panes, failures, notice, chats),
+                sessions = SessionsUi(attached, panes, failures, notice, chats, sessions.query, pages),
                 actions = actions,
                 modifier = modifier,
             )
             val state by machines.state.collectAsStateWithLifecycle()
             ConnectPrompts(state, onAnswerHostKey = machines::answerHostKey, onCancelSignIn = machines::disconnect)
-            ClipboardReadPrompt(graph)
-            AskPrompt(graph)
-            PickPrompt(graph)
-            NotificationPermissionPrompt(graph)
-            UpdatePrompt(graph.updates)
+            Prompts(graph) { key ->
+                sessions.openLinked(key)
+                select(SESSIONS)
+            }
         }
 
         else -> {
@@ -162,6 +172,32 @@ fun NgtermApp(
             OnboardingFlow(step, actions, modifier)
         }
     }
+}
+
+// the pages as the sessions' screens show them, on the app's colors
+@Composable
+private fun shownPages(
+    pages: Pages,
+    sessions: SessionViewModel,
+): ShownPages {
+    val state by pages.state.collectAsStateWithLifecycle()
+    val actions = remember(pages, sessions) { PageActions.of(pages, onLeave = sessions::leavePage) }
+    PageColors(pages)
+    return ShownPages(state, actions)
+}
+
+// the sheets over whichever destination is shown; [onOpen] goes to the session of a question
+@Composable
+private fun Prompts(
+    graph: AppGraph,
+    onOpen: (SessionKey) -> Unit,
+) {
+    ClipboardReadPrompt(graph)
+    AskPrompt(graph)
+    QuestionPrompt(graph, onOpen)
+    PickPrompt(graph)
+    NotificationPermissionPrompt(graph)
+    UpdatePrompt(graph.updates)
 }
 
 // the questions a connect waits on, one sheet at a time: a host key question first, then a machine's sign-in
@@ -247,14 +283,14 @@ private fun Frame(
     val open = sessions.state.open
     val settingsFlow = remember(graph) { graph.settings.settings.catch { emit(AppSettings()) } }
     val settings by settingsFlow.collectAsStateWithLifecycle(AppSettings())
-    if (selected == SESSIONS && open is OpenSession.Live && settings.keepScreenOn) KeepScreenOn()
-    val openSession = { key: SessionKey ->
-        actions.onOpen(key)
-        onSelect(SESSIONS)
-    }
+    val shows = open is OpenSession.Live || open is OpenSession.Page
+    if (selected == SESSIONS && shows && settings.keepScreenOn) KeepScreenOn()
+    val then = { open: (SessionKey) -> Unit -> { key: SessionKey -> open(key).also { onSelect(SESSIONS) } } }
+    val openSession = then(actions.onOpen)
     val groups = sessions.state.groups
     // the sessions showing a pane alone, kept through a trip to another destination
     val alone = rememberAloneSessions()
+    val drafts = rememberComposeDrafts(graph.drafts)
     AdaptiveScaffold(
         destinations = AppDestinations,
         selected = selected,
@@ -279,7 +315,7 @@ private fun Frame(
         ) { destination ->
             when (destination) {
                 MACHINES -> {
-                    MachinesRoute(graph, onOpenSession = openSession)
+                    MachinesRoute(graph, onOpenSession = openSession, onReachSession = then(actions.onSessionLink))
                 }
 
                 SESSIONS -> {
@@ -293,6 +329,9 @@ private fun Frame(
                         extraKeys = settings.extraKeys,
                         chats = sessions.chats,
                         alone = alone,
+                        drafts = drafts,
+                        query = sessions.query,
+                        pages = sessions.pages,
                     )
                 }
 
