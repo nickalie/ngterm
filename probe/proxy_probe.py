@@ -1,0 +1,282 @@
+"""Probe 1377: what each browser switch does to loopback and to another host under each system proxy setting."""
+import ctypes, json, os, re, socket, statistics, subprocess, sys, threading, time
+from ctypes import wintypes
+from pathlib import Path
+
+EXE, OUT = sys.argv[1], Path(sys.argv[2])
+OUT.mkdir(parents=True, exist_ok=True)
+WEB, SOCKS = 18080, 18081
+seen, lock = [], threading.Lock()
+
+
+def note(what, line):
+    with lock:
+        seen.append((time.time() * 1000, what, line))
+
+
+PAGES = {}
+
+
+def answer(conn, port):
+    conn.settimeout(5)
+    try:
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = conn.recv(4096)
+            if not chunk:
+                return
+            data += chunk
+        line = data.split(b"\r\n", 1)[0].decode("latin1")
+        note(f"http:{port}", line)
+        target = line.split(" ")[1]
+        kind, body = "text/html", "<title>page</title>ok"
+        if target.endswith(".pac") or target.endswith("wpad.dat"):
+            kind = "application/x-ns-proxy-autoconfig"
+            how = f"SOCKS5 127.0.0.1:{SOCKS}" if "socks" in target else f"PROXY 127.0.0.1:{WEB}"
+            body = f'function FindProxyForURL(url, host) {{ if (host == "other.test") return "{how}"; return "DIRECT"; }}'
+        elif "/input/" in target:
+            body = PAGES["render"](target)
+        conn.sendall(f"HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {len(body)}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}".encode())
+    except OSError:
+        pass
+    finally:
+        conn.close()
+
+
+def socks(conn, _):
+    conn.settimeout(5)
+    try:
+        first = conn.recv(1)
+        note("socks", f"version {first[0] if first else None}")
+    except OSError:
+        pass
+    finally:
+        conn.close()
+
+
+def listen(port, serve):
+    server = socket.socket()
+    server.bind(("127.0.0.1", port))
+    server.listen(64)
+
+    def loop():
+        while True:
+            conn, _ = server.accept()
+            threading.Thread(target=serve, args=(conn, port), daemon=True).start()
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
+# MARK: the system's proxy (WinINet's per-connection options, which WinHTTP and Chromium read)
+class Option(ctypes.Structure):
+    class Value(ctypes.Union):
+        _fields_ = [("number", wintypes.DWORD), ("text", wintypes.LPWSTR), ("time", wintypes.FILETIME)]
+
+    _fields_ = [("option", wintypes.DWORD), ("value", Value)]
+
+
+class Options(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("connection", wintypes.LPWSTR), ("count", wintypes.DWORD),
+                ("error", wintypes.DWORD), ("options", ctypes.POINTER(Option))]
+
+
+def system_proxy(flags, server="", bypass="", pac=""):
+    items = (Option * 4)()
+    items[0].option, items[0].value.number = 1, flags
+    items[1].option, items[1].value.text = 2, server
+    items[2].option, items[2].value.text = 3, bypass
+    items[3].option, items[3].value.text = 4, pac
+    options = Options(ctypes.sizeof(Options), None, 4, 0, items)
+    wininet = ctypes.WinDLL("wininet", use_last_error=True)
+    if not wininet.InternetSetOptionW(None, 75, ctypes.byref(options), ctypes.sizeof(options)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    wininet.InternetSetOptionW(None, 39, None, 0)
+    wininet.InternetSetOptionW(None, 37, None, 0)
+
+
+HOSTS = Path(os.environ["SystemRoot"]) / "System32/drivers/etc/hosts"
+HOSTS_TEXT = HOSTS.read_text()
+
+
+def wpad_host(on):
+    HOSTS.write_text(HOSTS_TEXT + ("\n127.0.0.1 wpad\n" if on else ""))
+    subprocess.run(["ipconfig", "/flushdns"], capture_output=True)
+
+
+DIRECT, MANUAL, PAC, DETECT = 1, 2, 4, 8
+CONFIGS = {
+    "detect": lambda: system_proxy(DIRECT | DETECT),
+    "off": lambda: system_proxy(DIRECT),
+    "manual": lambda: system_proxy(DIRECT | MANUAL, server=f"127.0.0.1:{WEB}", bypass="<local>"),
+    "pac": lambda: system_proxy(DIRECT | PAC, pac=f"http://127.0.0.1:{WEB}/proxy.pac"),
+    "pac-socks5": lambda: system_proxy(DIRECT | PAC, pac=f"http://127.0.0.1:{WEB}/socks.pac"),
+    "detect+manual": lambda: system_proxy(DIRECT | DETECT | MANUAL, server=f"127.0.0.1:{WEB}", bypass="<local>"),
+    "wpad": lambda: (wpad_host(True), system_proxy(DIRECT | DETECT)),
+}
+SWITCHES = {
+    "today": ("", ""),
+    "bypass-list": ("", "--proxy-bypass-list=127.0.0.1;localhost;[::1]"),
+    "system-resolver": ("SystemProxyResolver,", "--use-system-proxy-resolver"),
+    "winhttp-resolver": ("", "--winhttp-proxy-resolver"),
+    "no-proxy": ("", "--no-proxy-server"),
+}
+
+
+def run(test, plan, features, switches, log, limit=400):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NGTERM_")}
+    env |= {"PROBE_PLAN": "\n".join(plan), "PROBE_FEATURES": features, "PROBE_SWITCHES": switches}
+    with open(OUT / f"{log}.err", "w") as err:
+        try:
+            done = subprocess.run([EXE, "--exact", f"html_overlay::webview2::native::native_tests::{test}", "--ignored",
+                                   "--nocapture", "--test-threads=1"], env=env, stdout=subprocess.PIPE, stderr=err,
+                                  text=True, timeout=limit)
+            text = done.stdout
+        except subprocess.TimeoutExpired as late:
+            text = (late.stdout or b"").decode() if isinstance(late.stdout, bytes) else late.stdout or ""
+            print(f"  {log}: no end in {limit} s", flush=True)
+    return [json.loads(line.split("PROBE ", 1)[1]) for line in text.splitlines() if "PROBE {" in line]
+
+
+def brief(values):
+    values = [round(v) for v in values if v is not None]
+    return f"{min(values)}/{round(statistics.median(values))}/{max(values)}" if values else "-"
+
+
+def netlog(path):
+    """The waits for the PAC decision in the net-log, in ms, and the last proxy settings in force."""
+    try:
+        text = path.read_text(errors="replace")
+        try:
+            log = json.loads(text)
+        except ValueError:
+            log = json.loads(text.rstrip().rstrip(",") + "]}")
+    except (OSError, ValueError) as err:
+        return f"net-log unreadable: {err}"
+    names = {v: k for k, v in log["constants"]["logEventTypes"].items()}
+    begun, waits, kinds = {}, [], {}
+    for event in log["events"]:
+        name = names.get(event["type"], "")
+        if "PROXY" in name or "WPAD" in name or "PAC_FILE" in name:
+            kinds[name] = kinds.get(name, 0) + 1
+        if name == "PROXY_RESOLUTION_SERVICE_WAITING_FOR_INIT_PAC":
+            key = event["source"]["id"]
+            if event["phase"] == 1:
+                begun[key] = int(event["time"])
+            elif key in begun:
+                waits.append(int(event["time"]) - begun.pop(key))
+    return f"INIT_PAC waits {brief(waits)} of {len(waits)}; {kinds}"
+
+
+def proxies():
+    rows = []
+    for config, apply in CONFIGS.items():
+        wpad_host(False)
+        apply()
+        time.sleep(1)
+        for switch, (features, switches) in SWITCHES.items():
+            if switch == "no-proxy" and config != "detect":
+                continue
+            if switch == "bypass-list" and config not in ("detect", "manual", "pac"):
+                continue
+            rounds = 6 if config == "detect" and switch in ("today", "system-resolver") else 3
+            tag = f"{config}-{switch}"
+            plan = ["text|0|first"]
+            for index in range(rounds):
+                plan += [f"text|0|{tag}-t{index}", f"url|0|http://127.0.0.1:{WEB}/loop-{tag}-{index}",
+                         f"url|0|http://localhost:{WEB}/name-{tag}-{index}", f"url|0|http://other.test/other-{tag}-{index}"]
+                if config in ("detect", "wpad") and switch == "today":
+                    plan.append(f"url|3500|http://127.0.0.1:{WEB}/warm-{tag}-{index}")
+            log = OUT / f"{tag}.netlog.json"
+            with lock:
+                seen.clear()
+            results = run("probe_loads", plan, features, f"{switches} --log-net-log={log}", tag)
+            time.sleep(1.5)
+            waits = {}
+            for got in results:
+                what = got["what"]
+                kind = "text" if got["kind"] == "text" else re.match(r"http://[^/]+/([a-z]+)-", what).group(1)
+                if what == "first":
+                    kind = "first-text"
+                path = what.rsplit("/", 1)[-1]
+                with lock:
+                    hits = [(at, where, line) for at, where, line in seen if path in line]
+                arrival = hits[0][0] - got["asked"] if hits else None
+                waits.setdefault(kind, []).append((arrival, got["completed"] - got["asked"], got["success"],
+                                                   bool(hits) and "http://other" in hits[0][2], got["made"] - got["begun"]))
+            with lock:
+                socks5 = sum(1 for _, where, _ in seen if where == "socks")
+                pacs = sum(1 for _, _, line in seen if ".pac" in line or "wpad.dat" in line)
+            print(f"== {config} | {switch}  (ms min/median/max)", flush=True)
+            for kind, got in waits.items():
+                print(f"   {kind:10} request {brief([g[0] for g in got]):>16}  completed {brief([g[1] for g in got]):>16}"
+                      f"  ok {sum(g[2] for g in got)}/{len(got)}  through-proxy {sum(g[3] for g in got)}"
+                      f"  make {brief([g[4] for g in got])}", flush=True)
+            print(f"   pac fetches {pacs}, socks connections {socks5}; {netlog(log)}", flush=True)
+            rows.append({"config": config, "switch": switch, "waits": waits, "pac": pacs, "socks": socks5})
+    (OUT / "proxies.json").write_text(json.dumps(rows, indent=1))
+    wpad_host(False)
+    system_proxy(DIRECT | DETECT)
+
+
+# MARK: input around the first frame
+def render(target):
+    block = int((re.search(r"b=(\d+)", target) or [0, 0])[1])
+    paint = "p=1" in target
+    late = f"requestAnimationFrame(() => {{ const t = performance.now(); while (performance.now() - t < {block}); }});" if block else ""
+    drawn = """new PerformanceObserver(() => { document.title = "page-ready"; }).observe({type: "paint", buffered: true});"""
+    ready = drawn if paint else 'document.title = "page-ready";'
+    if "/click" in target:
+        return f"""<!doctype html><title>loading</title><body><script>
+addEventListener("load", () => {{ {late} document.body.insertAdjacentHTML("beforeend",
+ "<a href='/input/next' style='position:fixed;left:0;top:0;width:100px;height:100px'>next</a>"); {ready} }});</script>"""
+    if "/wheel" in target:
+        return f"""<!doctype html><title>loading</title><body style="height: 6000px; margin: 0"><script>
+addEventListener("load", () => {{ scrollTo(0, 2000); {late}
+ addEventListener("scroll", () => {{ if (scrollY < 2000) document.title = "page-scrolled"; }});
+ {'document.body.insertAdjacentHTML("beforeend", "<p style=position:fixed;top:0>page</p>");' if paint else ""} {ready} }});</script>"""
+    return "<title>next</title>next"
+
+
+PAGES["render"] = render
+
+
+def inputs(label):
+    base = f"http://127.0.0.1:{WEB}/input"
+    for name, features, switches in [("today", "", ""), ("pre-commit", "", "--allow-pre-commit-input")]:
+        plan = []
+        for action in ("click", "wheel"):
+            plan += [f"{action}|80|{base}/{action}?b=0&p=0&i=", f"{action}|80|{base}/{action}?b=0&p=1&i=",
+                     f"{action}|12|{base}/{action}?b=700&p=0&i=", f"{action}|12|{base}/{action}?b=700&p=1&i="]
+        plan.append("click|60|site")
+        results = run("probe_input", plan, features, switches, f"input-{label}-{name}", 600)
+        table = {}
+        for got in results:
+            key = f"{got['action']} {got['url'].split('?')[-1].split('&i')[0]}"
+            table.setdefault(key, []).append(got)
+        print(f"== input | {label} | {name}", flush=True)
+        for key, got in table.items():
+            lost = [g for g in got if not g["ok"]]
+            print(f"   {key:22} lost {len(lost)}/{len(got)}  recovered by a second {sum(g['again'] for g in lost)}"
+                  f"  answer {brief([g['took'] for g in got if g['ok']])}  load {brief([g['load'] for g in got])}", flush=True)
+        (OUT / f"input-{label}-{name}.json").write_text(json.dumps(results, indent=1))
+
+
+def main():
+    listen(WEB, answer)
+    listen(SOCKS, socks)
+    try:
+        listen(80, answer)
+    except OSError as err:
+        print(f"port 80 is taken: {err}", flush=True)
+    system_proxy(DIRECT)
+    inputs("quiet")
+    burn = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(os.cpu_count() * 2)]
+    try:
+        inputs("busy")
+    finally:
+        for process in burn:
+            process.kill()
+    proxies()
+
+
+main()

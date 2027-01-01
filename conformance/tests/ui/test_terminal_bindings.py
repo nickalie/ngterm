@@ -440,3 +440,59 @@ def test_the_wheel_over_a_page_scrolls_the_page_not_its_sessions_terminal(ctl, u
             assert below == 0, f"the terminal of the session the page covers scrolled: {below} rows below its viewport"
         finally:
             ctl.request("session.overlay.close", sid)
+
+
+PROBE_PAGE = """<!doctype html><title>loading</title><body style="height: 6000px; margin: 0">
+<script>
+addEventListener("load", () => {
+  scrollTo(0, 2000);
+  addEventListener("scroll", () => { if (scrollY < 2000) document.title = "page-scrolled"; });
+  LATE
+  READY
+});
+</script>"""
+PROBE_LATE = "requestAnimationFrame(() => { const t = performance.now(); while (performance.now() - t < 700); });"
+PROBE_DRAWN = """new PerformanceObserver(() => { document.title = "page-ready"; }).observe({type: "paint", buffered: true});
+  document.body.insertAdjacentHTML("beforeend", "<p style='position: fixed; top: 0'>page</p>");"""
+
+
+@pytest.mark.covers("session.overlay.open", "session.text", "behavior:pane.wheel-scroll")
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("drawn", [False, True])
+def test_probe_page_wheel(ctl, ui, late, drawn):
+    import json
+    import os
+    import time
+
+    page = ctl.instance.root / "probe-page.html"
+    ready = PROBE_DRAWN if drawn else 'document.title = "page-ready";'
+    page.write_text(PROBE_PAGE.replace("LATE", PROBE_LATE if late else "").replace("READY", ready), encoding="utf-8")
+
+    def titled(title, limit):
+        until = time.monotonic() + limit
+        while time.monotonic() < until:
+            tree = assert_ok(ctl.request("tree"))
+            (shown,) = find_session(tree, sid)["htmlOverlays"]
+            if shown.get("title") == title:
+                return True
+        return False
+
+    with _cat(ctl) as sid, open(os.environ["PROBE_OUT"], "a", encoding="utf-8") as out:
+        for index in range(10 if late else 30):
+            asked = time.monotonic()
+            assert_ok(ctl.request("session.overlay.open", sid, html=str(page), javascript=True))
+            loaded = titled("page-ready", 20)
+            load = time.monotonic() - asked
+            view = ui.find("htmlOverlay.page")
+            ui.scroll(view, -5)
+            turned = time.monotonic() - asked - load
+            ok = titled("page-scrolled", 3)
+            again = False
+            if not ok:
+                ui.scroll(view, -5)
+                again = titled("page-scrolled", 3)
+            row = {"late": late, "drawn": drawn, "index": index, "loaded": loaded, "load": round(load, 3),
+                   "turned": round(turned, 3), "ok": ok, "again": again}
+            print(json.dumps(row), file=out, flush=True)
+            ctl.request("session.overlay.close", sid)
+            ctl.wait_tree(lambda tree: "htmlOverlays" not in find_session(tree, sid))

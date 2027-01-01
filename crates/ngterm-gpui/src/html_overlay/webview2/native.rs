@@ -650,6 +650,15 @@ const BROWSER_ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartS
      --enable-features=PreloadingConfig:preloading_config/%5B%7B%22preloading_type%22%3A%22NoStatePrefetch%22%2C\
      %22preloading_predictor%22%3A%22LinkRel%22%2C%22holdback%22%3Atrue%7D%5D";
 
+fn probe_arguments() -> String {
+    let features = std::env::var("PROBE_FEATURES").unwrap_or_default();
+    format!(
+        "{} {}",
+        BROWSER_ARGUMENTS.replace("--enable-features=", &format!("--enable-features={features}")),
+        std::env::var("PROBE_SWITCHES").unwrap_or_default()
+    )
+}
+
 /// The wry version whose default browser switches `BROWSER_ARGUMENTS` copies.
 #[cfg(test)]
 const WRY_VERSION: &str = "0.57.1";
@@ -692,7 +701,7 @@ fn web_view(
     loop {
         let mut context = WebContext::new(Some(store.user_data.clone()));
         let mut builder = dress(WebViewBuilder::new_with_web_context(&mut context))
-            .with_additional_browser_args(BROWSER_ARGUMENTS)
+            .with_additional_browser_args(probe_arguments())
             .with_focused(false)
             .with_devtools(false)
             .with_incognito(store.private)

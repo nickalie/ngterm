@@ -2141,3 +2141,173 @@ fn invalid_specifications(parent: isize, environment: &ICoreWebView2Environment,
         "the clear reports why it could not start"
     );
 }
+
+// MARK: - probe 1377
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+        * 1000.0
+}
+
+/// Pumps until `ready` or `limit`; whether it came.
+fn came(limit: Duration, mut ready: impl FnMut() -> bool) -> bool {
+    let until = Instant::now() + limit;
+    while !ready() {
+        if Instant::now() > until {
+            return false;
+        }
+        let _ = pump_for(Duration::from_millis(1));
+    }
+    true
+}
+
+#[test]
+#[ignore = "probe"]
+fn probe_loads() {
+    // SAFETY: this test thread's own apartment.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let dir = tempfile::tempdir().unwrap();
+    let parent = host_window().unwrap();
+    let mut environment = None;
+    for (index, item) in std::env::var("PROBE_PLAN").unwrap().lines().enumerate() {
+        let mut parts = item.splitn(3, '|');
+        let (kind, wait, what) = (parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap());
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        let mut page = spec(parent, dir.path(), &reports);
+        page.store.environment.clone_from(&environment);
+        page.store.profile = format!("probe-{index}");
+        page.block_network = false;
+        page.grant = None;
+        page.zoom = 1.0;
+        page.trusted_document_script = None;
+        page.text_channel = false;
+        page.text
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .replace("<title>Text</title>text".into());
+        let begun = now_ms();
+        let native = Native::create(&page).unwrap();
+        let made = now_ms();
+        if environment.is_none() {
+            environment = Some(native.environment());
+        }
+        came(Duration::from_millis(wait.parse().unwrap()), || false);
+        let asked = now_ms();
+        if kind == "text" {
+            native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
+        } else {
+            native.load_url(what);
+        }
+        let mut success = false;
+        came(Duration::from_secs(20), || {
+            reports.borrow().iter().any(|report| match report {
+                Report::Completed { success: loaded, .. } => {
+                    success = *loaded;
+                    true
+                }
+                _ => false,
+            })
+        });
+        let completed = now_ms();
+        println!(
+            "PROBE {}",
+            serde_json::json!({"kind": kind, "what": what, "begun": begun, "made": made, "asked": asked,
+                "completed": completed, "success": success})
+        );
+        if index == 0 {
+            native.keep_profile();
+        }
+    }
+    drop(ANCHOR.take());
+    came(Duration::from_secs(2), || false);
+}
+
+#[test]
+#[ignore = "probe"]
+fn probe_input() {
+    use super::super::super::ahead_site::AheadSite;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MoveWindow, SW_SHOWNOACTIVATE, ShowWindow};
+
+    // SAFETY: this test thread's own apartment.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let dir = tempfile::tempdir().unwrap();
+    let window = test_window(
+        "ngterm-probe-input",
+        Some(DefWindowProcW),
+        WS_POPUP,
+        std::ptr::null_mut(),
+    );
+    // SAFETY: this thread's own window.
+    unsafe { MoveWindow(window, 0, 0, 640, 480, 1) };
+    // SAFETY: as above.
+    unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let mut page = spec(window.expose_provenance().cast_signed(), dir.path(), &reports);
+    page.block_network = false;
+    page.grant = None;
+    page.text = None;
+    page.zoom = 1.0;
+    page.trusted_document_script = None;
+    page.text_channel = false;
+    page.visible = true;
+    let native = Native::create(&page).unwrap();
+    let site = AheadSite::start().unwrap();
+    for item in std::env::var("PROBE_PLAN").unwrap().lines() {
+        let mut parts = item.splitn(3, '|');
+        let (action, count, url) = (parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap());
+        let expected = if action == "click" { "next" } else { "page-scrolled" };
+        let titled = |title: &str| {
+            reports
+                .borrow()
+                .iter()
+                .any(|report| matches!(report, Report::Title(got) if got == title))
+        };
+        let send = || {
+            if action == "click" {
+                for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+                    let click = serde_json::json!({"type": kind, "x": 10, "y": 10, "button": "left", "clickCount": 1});
+                    native.devtools_now("Input.dispatchMouseEvent", &click).unwrap();
+                }
+            } else {
+                let wheel = serde_json::json!({"type": "mouseWheel", "x": 100, "y": 100, "deltaX": 0, "deltaY": -500});
+                native.devtools_now("Input.dispatchMouseEvent", &wheel).unwrap();
+            }
+        };
+        for index in 0..count.parse::<u32>().unwrap() {
+            let asked = Instant::now();
+            let ready = if url == "site" {
+                reports.borrow_mut().clear();
+                native.load_url(&site.address());
+                came(Duration::from_secs(15), || {
+                    reports
+                        .borrow()
+                        .iter()
+                        .any(|report| matches!(report, Report::Completed { success: true, .. }))
+                })
+            } else {
+                reports.borrow_mut().clear();
+                native.load_url(&format!("{url}{index}"));
+                came(Duration::from_secs(15), || titled("page-ready"))
+            };
+            let load = asked.elapsed().as_millis();
+            let sent = Instant::now();
+            send();
+            let ok = came(Duration::from_secs(3), || titled(expected));
+            let took = sent.elapsed().as_millis();
+            let again = !ok && {
+                send();
+                came(Duration::from_secs(3), || titled(expected))
+            };
+            println!(
+                "PROBE {}",
+                serde_json::json!({"action": action, "url": url, "index": index, "ready": ready, "load": load,
+                    "ok": ok, "took": took, "again": again})
+            );
+        }
+    }
+}
