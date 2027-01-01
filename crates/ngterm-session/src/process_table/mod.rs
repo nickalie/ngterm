@@ -133,7 +133,7 @@ pub struct ConsoleMember {
     pub pid: i32,
     /// The pid of the process that started it, which can be gone.
     pub parent: i32,
-    /// On the system clock, as [`ngterm_host::OwnLine::since`].
+    /// On the system clock, as [`ngterm_host::OwnReport::Line`].
     pub started: SystemTime,
     /// Its argv; `None` when it cannot be read (gone, or protected).
     pub argv: Option<Vec<String>>,
@@ -165,7 +165,7 @@ impl ConsoleMember {
 /// - A program in another process group than the shell's is in the background: `start /b` of `cmd.exe` and `&` of an
 ///   MSYS shell start a native program with `CREATE_NEW_PROCESS_GROUP`.
 /// - A program that `line` does not let hold the foreground ([`CommandLine::can_hold_foreground`]) is in the background:
-///   `Start-Process -NoNewWindow`, a prompt helper. This needs a shell that signs its lines, the PowerShell of a live
+///   `Start-Process -NoNewWindow`, a prompt helper. This needs a shell that signs its reports, the PowerShell of a live
 ///   pane.
 ///
 /// The parent of an MSYS program is an MSYS fork that is gone, so nothing tells who started it. It counts only when no

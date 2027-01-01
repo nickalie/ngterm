@@ -171,60 +171,27 @@ fn a_copy_of_a_command_line_gets_the_end_of_its_own_program() {
     }
 }
 
-/// `O` is a start that the shell of the pane signed, `C` one with no signature, `D0` an end with the code 0, `A` a prompt,
-/// and `P` the start of the program asked about. Each comes one second after the one before, or 1 ms with `~`. The app
-/// reads a mark with `+` 400 ms late.
 #[test]
-fn a_program_can_hold_the_foreground_only_while_its_own_line_runs() {
-    let (start, system) = (Instant::now(), SystemTime::now());
-    for (marks, holds) in [
-        ("P", true),
-        ("A O P", true),
-        ("A O P D0 A", false),
-        ("A O P D0 A O", false),
-        ("A O D0 P", false),
-        ("A O D0 P O", false),
-        ("A P O", false),
-        // the next line is already in the input
-        ("A O P ~D0 ~A ~O", false),
-        ("A O D0 ~A ~+O ~P", true),
-        // a shell in the program
-        ("A O P A", true),
-        ("A O P A C D0 A", true),
-        ("A O P A C D0 A C", true),
-        ("A O P D0 A C", true),
-        ("A O P D0 A C D0 A", true),
-        ("A O A P", false),
-        ("A O A C P", true),
-        ("A O P A C D0 A D0 A O", false),
-        // a program in the background before a line with a shell in its program
-        ("A O P D0 A O A C D0 A", false),
-        // a shell that signs nothing
-        ("A P", true),
-        ("A P A C", true),
-        ("A A C D0 A A P", true),
-        // the app starts again while the program runs
-        ("P C D0 A", true),
-        ("P D0 A O D0 A", false),
+fn only_a_signed_report_tells_which_program_can_hold_the_foreground() {
+    let (at, since) = (Instant::now(), SystemTime::now());
+    let step = Duration::from_millis(1);
+    for (own_report, older, newer) in [
+        (None, true, true),
+        (Some(OwnReport::Prompt), false, false),
+        (Some(OwnReport::Line { since }), false, true),
     ] {
-        let (mut line, mut passed, mut program) = (CommandLine::default(), Duration::ZERO, system);
-        for mark in marks.split_whitespace() {
-            let (step, mark) = mark.strip_prefix('~').map_or((1000, mark), |mark| (1, mark));
-            let (late, mark) = mark.strip_prefix('+').map_or((0, mark), |mark| (400, mark));
-            passed += Duration::from_millis(step);
-            let read = passed + Duration::from_millis(late);
-            let at = start + read;
-            match mark {
-                "O" => line.start_own((at, system + read), system + passed),
-                "C" => line.start(at, false),
-                "P" => program = system + passed,
-                "A" => line.finish(CommandEnd { at, code: None }),
-                _ => line.finish(CommandEnd {
-                    at,
-                    code: mark[1..].parse().ok(),
-                }),
-            }
+        let mut line = CommandLine {
+            own_report,
+            ..CommandLine::default()
+        };
+        // a shell in a program reports a prompt, a start and an end
+        for code in [None, Some(0)] {
+            assert!(!line.can_hold_foreground(since) || older, "{line:?}");
+            assert_eq!(line.can_hold_foreground(since - step), older, "{line:?}");
+            assert_eq!(line.can_hold_foreground(since + step), newer, "{line:?}");
+            line.finish(CommandEnd { at, code });
+            line.start(at, false);
         }
-        assert_eq!(line.can_hold_foreground(program), holds, "{marks}");
+        assert_eq!(line.own_report, own_report);
     }
 }

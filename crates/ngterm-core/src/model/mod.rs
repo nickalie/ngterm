@@ -81,7 +81,7 @@ pub use html_overlay::{
     TextLogFollowFailure, TextSearchFailure, TextWrapFailure,
 };
 pub use navigation::{NewSessionPlacement, SessionNavigation, WorkspaceNavigation, stops_attention_navigation};
-pub use ngterm_host::{CommandEnd, CommandLine};
+pub use ngterm_host::{CommandEnd, CommandLine, OwnReport};
 pub(crate) use outbox::next_emission;
 pub use outbox::{EventPayload, ModelEvent, Outbox, RecentClosedChange, SaveRequest, WatermarkRemoval};
 pub use overlay::{HudOpening, HudState, OverlayPane, OverlayProgram, OverlaySlot};

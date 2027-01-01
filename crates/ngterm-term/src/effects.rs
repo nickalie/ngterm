@@ -27,11 +27,11 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
-use ngterm_core::live::shell_integration::own_start;
+use ngterm_core::live::shell_integration::own_report;
 use ngterm_core::model::progress::{PaneProgress, ProgressState};
-use ngterm_core::model::{CommandEnd, CommandLine};
+use ngterm_core::model::{CommandEnd, CommandLine, OwnReport};
 use ngterm_ghostty_vt as vt;
 use vt::ReadScope;
 
@@ -523,10 +523,13 @@ impl vt::Effects for PaneEffects {
         let at = Instant::now();
         let mut line = self.command_line.lock().unwrap_or_else(PoisonError::into_inner);
         match mark {
-            vt::CommandMark::Started { text } => match own_start(&text) {
-                Some(since) => line.start_own((at, SystemTime::now()), since),
-                None => line.start(at, !text.is_empty()),
-            },
+            vt::CommandMark::Started { text } => {
+                let own = own_report(&text);
+                line.own_report = own.or(line.own_report);
+                if own != Some(OwnReport::Prompt) {
+                    line.start(at, own.is_none() && !text.is_empty());
+                }
+            }
             vt::CommandMark::Prompt => line.finish(CommandEnd { at, code: None }),
             vt::CommandMark::Ended(code) => line.finish(CommandEnd { at, code }),
         }
