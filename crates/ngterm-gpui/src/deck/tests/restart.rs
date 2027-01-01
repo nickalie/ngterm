@@ -192,5 +192,6 @@ fn a_hidden_split_promoted_on_the_primarys_exit_gets_a_primary_terminal(cx: &mut
             "the exited primary is dropped"
         );
     });
+    h.state.core.finish_pane_ends();
     assert!(host.kills().is_empty(), "the split's live session keeps running");
 }
