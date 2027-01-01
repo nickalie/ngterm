@@ -254,8 +254,13 @@ impl LibraryPersistence {
     ///
     /// A directory or one of its entries could not be read, which is not the answer "none".
     pub fn stray_window_ids(&self, indexed: &HashSet<Uuid>) -> std::io::Result<Vec<Uuid>> {
-        let mut strays = window_ids_in(&self.windows_directory(), "json")?;
-        strays.extend(window_ids_in(&self.directory, UNSAVED_EXTENSION)?);
+        self.stray_windows(indexed, parse_uuid_string)
+    }
+
+    /// [`Self::stray_window_ids`] of the files whose stem `parse` takes.
+    fn stray_windows(&self, indexed: &HashSet<Uuid>, parse: ParseStem) -> std::io::Result<Vec<Uuid>> {
+        let mut strays = window_ids_in(&self.windows_directory(), "json", parse)?;
+        strays.extend(window_ids_in(&self.directory, UNSAVED_EXTENSION, parse)?);
         strays.retain(|id| !indexed.contains(id) && !self.removed.contains(id));
         strays.sort_by_key(|id| uuid_string(*id));
         strays.dedup();
@@ -318,19 +323,16 @@ impl LibraryPersistence {
     }
 
     /// Lists each unindexed window as a closed one: only a listed window can be opened or deleted, and its panes keep
-    /// their live sessions until then.
+    /// their live sessions until then. As in the recovery, a file under another spelling of its id is none.
     fn list_lost_windows(&self, library: &mut WindowLibrary) {
         let indexed = library.windows().iter().map(|info| info.id).collect();
-        let strays = self.stray_window_ids(&indexed).unwrap_or_else(|error| {
+        let strays = self.stray_windows(&indexed, parse_own_stem).unwrap_or_else(|error| {
             tracing::warn!(%error, "listing the windows that the index lacks failed");
             Vec::new()
         });
         for id in strays {
-            // a file under another spelling of the id would come back after each deletion
-            if self.is_marked_unsaved(id) || self.window_path(id).exists() {
-                let name = library.default_window_name();
-                library.insert_window(WindowInfo { id, name });
-            }
+            let name = library.default_window_name();
+            library.insert_window(WindowInfo { id, name });
         }
     }
 
@@ -854,10 +856,19 @@ fn lists_panes_of(saved: &[u8], snapshot: &Snapshot) -> bool {
                 .all(|pane| pane.is_some_and(|pane| listed.contains(&pane)))
 }
 
+/// Reads the window id in the stem of a file name.
+type ParseStem = fn(&str) -> Option<Uuid>;
+
+/// The id in `stem` when it is spelled as [`LibraryPersistence::window_path`] spells it. The name decides, not a look at
+/// that path: a file system that ignores case finds each spelling there.
+fn parse_own_stem(stem: &str) -> Option<Uuid> {
+    parse_uuid_string(stem).filter(|id| uuid_string(*id) == stem)
+}
+
 /// The ids of the windows with a `<ID>.<extension>` file in `directory`, none when it does not exist.
-fn window_ids_in(directory: &Path, extension: &str) -> std::io::Result<Vec<Uuid>> {
+fn window_ids_in(directory: &Path, extension: &str, parse: ParseStem) -> std::io::Result<Vec<Uuid>> {
     match fs::read_dir(directory) {
-        Ok(entries) => listed_window_ids(entries.map(|entry| entry.map(|entry| entry.path())), extension),
+        Ok(entries) => listed_window_ids(entries.map(|entry| entry.map(|entry| entry.path())), extension, parse),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }
@@ -867,12 +878,13 @@ fn window_ids_in(directory: &Path, extension: &str) -> std::io::Result<Vec<Uuid>
 fn listed_window_ids(
     paths: impl Iterator<Item = std::io::Result<PathBuf>>,
     extension: &str,
+    parse: ParseStem,
 ) -> std::io::Result<Vec<Uuid>> {
     let paths: Vec<PathBuf> = paths.collect::<Result<_, _>>()?;
     Ok(paths
         .iter()
         .filter(|path| path.extension().is_some_and(|found| found == extension))
-        .filter_map(|path| parse_uuid_string(path.file_stem()?.to_str()?))
+        .filter_map(|path| parse(path.file_stem()?.to_str()?))
         .collect())
 }
 
@@ -894,7 +906,7 @@ fn window_file_ids(directory: &Path) -> Option<Vec<Uuid>> {
         names
             .iter()
             .filter_map(|name| name.strip_suffix(".json"))
-            .filter_map(|stem| parse_uuid_string(stem).filter(|id| uuid_string(*id) == stem))
+            .filter_map(parse_own_stem)
             .collect(),
     )
 }
@@ -921,9 +933,27 @@ mod tests {
         let id = Uuid::new_v4();
         let file = || Ok(PathBuf::from(format!("windows/{}.json", uuid_string(id))));
         let other = || Ok(PathBuf::from("windows/notes.txt"));
-        assert_eq!(listed_window_ids([file(), other()].into_iter(), "json").unwrap(), [id]);
-        let failed = Err(std::io::Error::other("bad entry"));
-        assert!(listed_window_ids([file(), failed].into_iter(), "json").is_err());
+        let listed =
+            |paths: [std::io::Result<PathBuf>; 2]| listed_window_ids(paths.into_iter(), "json", parse_uuid_string);
+        assert_eq!(listed([file(), other()]).unwrap(), [id]);
+        assert!(listed([file(), Err(std::io::Error::other("bad entry"))]).is_err());
+    }
+
+    /// A file system that ignores case also finds the other spellings at the path of the window.
+    #[test]
+    fn only_the_exact_name_of_a_window_file_gives_a_window_to_list() {
+        let (own, other) = (Uuid::from_u128(0xa), Uuid::from_u128(0xb));
+        let names = [uuid_string(own), uuid_string(other).to_lowercase()];
+        let paths = || {
+            names
+                .iter()
+                .map(|name| Ok(PathBuf::from(format!("windows/{name}.json"))))
+        };
+        assert_eq!(listed_window_ids(paths(), "json", parse_own_stem).unwrap(), [own]);
+        assert_eq!(
+            listed_window_ids(paths(), "json", parse_uuid_string).unwrap(),
+            [own, other]
+        );
     }
 
     /// Recovery rewrites a window whose captures it disarmed after the strip landed (upstream's `store.save()` in
