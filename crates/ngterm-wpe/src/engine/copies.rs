@@ -1,26 +1,42 @@
 //! The order of the copies and the pastes of all pages. The pages share one clipboard, but each keeps only the order of
 //! its own input ([`super::order`]).
 //!
-//! - A copy waits for the copies and the pastes of other pages that came before it, and a paste for the copies. A page
-//!   that hangs holds them only for a short time.
+//! - A copy waits for the copies of other pages before it, and a paste for all copies before it, but only for those
+//!   newer than the last one that is made. A page that hangs holds them only for a short time.
+//! - A copy that comes later than that does not replace a newer one: the consumer gets the newer one again.
 //! - A paste brings the text of the last copy before it: what the consumer handed over, or what a page copied and the
-//!   desktop did not have yet. No copy after the paste changes that.
+//!   desktop did not have yet. That text stays on the clipboard until the page answered the paste.
 
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::page::Page;
+use crate::event::Event;
 use crate::spec::ViewId;
 
-/// How long after an earlier use of the clipboard a copy still waits for it: less than a paste, which can wait for that
-/// copy too.
+/// How long after an earlier copy a copy still waits for it: less than a paste, which can wait for both.
 const COPY_LIMIT: Duration = Duration::from_millis(500);
 /// The same for a paste, which then gets the text that it has.
 const PASTE_LIMIT: Duration = Duration::from_secs(1);
 
 thread_local! {
     static USES: RefCell<Uses> = RefCell::default();
+}
+
+/// What a page put on the clipboard.
+#[derive(Debug, Clone)]
+pub(super) struct Content {
+    pub(super) text: Rc<str>,
+    pub(super) html: Option<Rc<str>>,
+}
+
+impl Content {
+    fn report(&self) {
+        if let Some(events) = super::with(|engine| engine.events.clone()) {
+            let (text, html) = (self.text.to_string(), self.html.as_deref().map(str::to_owned));
+            super::send(&events, Event::Clipboard { text, html });
+        }
+    }
 }
 
 /// A copy or a paste that the user asked a page for.
@@ -36,7 +52,7 @@ struct Use {
     answer: OnceCell<Option<(u64, Rc<str>)>>,
 }
 
-/// The earlier uses of the clipboard that a copy or a paste waits for.
+/// The earlier copies that a copy or a paste waits for.
 #[derive(Debug, Default)]
 pub(super) struct Turn {
     earlier: Vec<Rc<Use>>,
@@ -47,9 +63,11 @@ pub(super) struct Turn {
 
 impl Turn {
     /// When the wait is over at the latest; `None` when it is over.
-    fn ends(&self, now: Instant) -> Option<Instant> {
+    pub(super) fn ends(&self, now: Instant) -> Option<Instant> {
         self.earlier
             .iter()
+            .rev()
+            .take_while(|earlier| !matches!(earlier.answer.get(), Some(Some(_))))
             .filter(|earlier| earlier.answer.get().is_none())
             .map(|earlier| earlier.asked + self.limit)
             .filter(|end| *end > now)
@@ -60,32 +78,16 @@ impl Turn {
         self.ends(Instant::now()).is_none()
     }
 
-    /// The text of the last of them that copied one since.
-    pub(super) fn copied(&self) -> Option<&str> {
-        self.earlier.iter().rev().find_map(|earlier| {
-            let (change, text) = earlier.answer.get()?.as_ref()?;
-            (*change > self.changes).then_some(&**text)
-        })
-    }
-
-    /// Lets `page`, which holds what waits, go on when the time is over.
-    pub(super) fn wake(&self, page: &Rc<Page>) {
-        let Some(end) = self.ends(Instant::now()) else {
-            return;
-        };
-        let page = Rc::downgrade(page);
-        glib::MainContext::ref_thread_default().spawn_local(async move {
-            while let Some(left) = end
-                .checked_duration_since(Instant::now())
-                .filter(|left| !left.is_zero())
-            {
-                // a timeout counts whole milliseconds
-                glib::timeout_future(left + Duration::from_millis(1)).await;
-            }
-            if let Some(page) = page.upgrade() {
-                page.release_held();
-            }
-        });
+    /// The text of the last of them that copied one, if that was since.
+    pub(super) fn copied(&self) -> Option<&Rc<str>> {
+        let mut made = self
+            .earlier
+            .iter()
+            .rev()
+            .filter_map(|earlier| earlier.answer.get()?.as_ref());
+        made.next()
+            .filter(|(change, _)| *change > self.changes)
+            .map(|(_, text)| text)
     }
 }
 
@@ -110,7 +112,11 @@ struct Uses {
     taken: u64,
     /// How many of them are not on the desktop's clipboard yet, as far as the consumer said.
     on_the_way: u64,
-    last: Option<Rc<str>>,
+    /// The last of them, and the one before it.
+    last: Option<Content>,
+    before: Option<Content>,
+    /// The texts of the pastes that their pages have and did not answer, the last one put on the clipboard at the end.
+    pasting: Vec<(ViewId, Rc<str>)>,
 }
 
 impl Uses {
@@ -126,49 +132,62 @@ impl Uses {
         }));
     }
 
-    fn earlier(&self, limit: Duration, waits_for: impl Fn(&Use) -> bool) -> Turn {
-        let earlier = self.pending.iter().filter(|earlier| waits_for(earlier));
+    fn turn(&self, limit: Duration, waits_for: impl Fn(&Use) -> bool) -> Turn {
+        let newer = |earlier: &&Rc<Use>| earlier.copies && earlier.number > self.copied && waits_for(earlier);
         Turn {
-            earlier: earlier.cloned().collect(),
+            earlier: self.pending.iter().filter(newer).cloned().collect(),
             limit,
             changes: self.changes,
         }
     }
 
     fn copy(&mut self, view: ViewId) -> Turn {
-        let turn = self.earlier(COPY_LIMIT, |earlier| earlier.view != view);
+        let turn = self.turn(COPY_LIMIT, |earlier| earlier.view != view);
         self.ask(view, true);
         turn
     }
 
     fn hand_over(&self, text: String) -> HandedText {
-        let newer = self.last.clone().filter(|_| self.on_the_way > 0);
+        let newer = self.last.as_ref().filter(|_| self.on_the_way > 0);
         HandedText {
-            text: newer.unwrap_or_else(|| text.into()),
-            turn: self.earlier(PASTE_LIMIT, |earlier| earlier.copies && earlier.number > self.copied),
+            text: newer.map_or_else(|| text.into(), |newer| Rc::clone(&newer.text)),
+            turn: self.turn(PASTE_LIMIT, |_| true),
         }
     }
 
-    fn changed(&mut self, text: &str) {
+    fn changed(&mut self, content: Content) {
         self.changes += 1;
         self.on_the_way += 1;
-        self.last = Some(text.into());
+        self.before = self.last.replace(content);
     }
 
     /// `view` answered its first use. The clipboard does not say which page changed it, but a page's change comes
-    /// directly before its answer.
+    /// directly before its answer. Returns whether that was a copy older than one that is made.
     fn answered(&mut self, view: ViewId) -> bool {
         let Some(index) = self.pending.iter().position(|earlier| earlier.view == view) else {
             return false;
         };
         let answered = self.pending.remove(index);
         let mut text = None;
-        if answered.copies && self.changes > self.taken.max(answered.changes) {
+        let mut late = false;
+        if !answered.copies {
+            self.pasting.retain(|(page, _)| *page != view);
+        } else if self.changes > self.taken.max(answered.changes) {
             self.taken = self.changes;
+            late = answered.number < self.copied;
             self.copied = self.copied.max(answered.number);
-            text = self.last.clone().map(|text| (self.changes, text));
+            text = self.last.as_ref().map(|last| (self.changes, Rc::clone(&last.text)));
         }
-        answered.answer.set(text).is_ok()
+        let _ = answered.answer.set(text);
+        late
+    }
+
+    /// Takes the last change back, which a late copy made: what the clipboard had before it, as a change of its own.
+    fn take_back(&mut self) -> Option<Content> {
+        let before = self.before.clone()?;
+        self.changed(before.clone());
+        self.taken = self.changes;
+        Some(before)
     }
 }
 
@@ -195,9 +214,20 @@ pub(super) fn hand_over_primary(text: String) -> HandedText {
     }
 }
 
-/// A page put `text` on the clipboard, which the consumer hears of.
-pub(super) fn changed(text: &str) {
-    USES.with_borrow_mut(|uses| uses.changed(text));
+/// Page `view` gets a paste of `text`, which goes on the clipboard now.
+pub(super) fn pasting(view: ViewId, text: &Rc<str>) {
+    USES.with_borrow_mut(|uses| uses.pasting.push((view, Rc::clone(text))));
+}
+
+/// The text that the clipboard must have for a paste that its page did not answer.
+pub(super) fn text_of_the_paste() -> Option<Rc<str>> {
+    USES.with_borrow(|uses| uses.pasting.last().map(|(_, text)| Rc::clone(text)))
+}
+
+/// A page put `content` on the clipboard: the consumer hears of it.
+pub(super) fn changed(content: Content) {
+    content.report();
+    USES.with_borrow_mut(|uses| uses.changed(content));
 }
 
 /// The consumer put a text of [`changed`] on the desktop's clipboard.
@@ -207,13 +237,21 @@ pub(super) fn on_the_desktop() {
 
 /// Page `view` answered its first copy or paste.
 pub(super) fn answered(view: ViewId) {
-    USES.with_borrow_mut(|uses| uses.answered(view));
+    let newer = USES.with_borrow_mut(|uses| uses.answered(view).then(|| uses.take_back()).flatten());
+    if let Some(newer) = newer {
+        newer.report();
+    }
     release();
 }
 
-/// Page `view` answers no more: it or its web process is gone.
+/// Page `view` answers no more: it or its web process is gone. This takes no change back, as the last one can be of a
+/// script of another page.
 pub(super) fn ended(view: ViewId) {
-    USES.with_borrow_mut(|uses| while uses.answered(view) {});
+    USES.with_borrow_mut(|uses| {
+        while uses.pending.iter().any(|earlier| earlier.view == view) {
+            uses.answered(view);
+        }
+    });
     release();
 }
 

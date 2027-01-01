@@ -1652,16 +1652,20 @@ read yet. It does not wait for that page, as a page that hangs would then block 
 A paste gets the last copy that the user made before it, and no later one (`engine::copies`). The engine keeps one order
 of the copy shortcuts, the copy commands and the pastes of all pages:
 
-- A copy waits until the other pages answered the copies and the pastes before it, but only until 500 ms after each of
-  them.
-- A paste waits for the copies before it, until 1 s after each of them. It does not wait for a copy that is older than
-  one that is made. If none of them gives a text, the paste brings the text of the desktop.
+- A copy waits until the other pages answered the copies before it, but only until 500 ms after each of them.
+- A paste waits for all copies before it, until 1 s after each of them.
+- Neither waits for a copy that is older than one that is made.
+- If no copy before a paste gives a text, the paste brings the text of the desktop.
+- When a page that hangs makes its copy after a newer one, the app gets that copy, and then the newer one again.
+- The text of a paste stays on the clipboard of the engine until the page answered the paste. A copy in that time goes to
+  the app only.
 - Each copy goes to the app, which puts it on the desktop's clipboard and tells the engine (`copy_taken`). A text that
   the app read before that is too old: the engine pastes the copy instead. It pastes the text only.
 - The primary selection of a middle click waits for no copy, and no copy replaces it.
 
-A page that hangs longer still puts its late copy on the desktop, over a newer one. The engine also does not know when
-another program copied: its copy in that second can lose to the copy of a busy page, on the desktop too.
+The engine does not know when another program copied: its copy can lose to the late copy of a busy page, on the desktop
+too. `WebKit` also does not say which page changed the clipboard. The engine takes a change for the copy whose page
+answers next, so a busy page with nothing to copy can take the change of a script of another page for its own.
 
 `WebKit` scrolls a page for the wheel on a thread that does not wait for the page's scripts. So a wheel turn with a
 button down waits until the page answered the press, as the press would else hit what the scroll put below the pointer. A

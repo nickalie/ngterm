@@ -139,16 +139,16 @@ pub fn paste_after_a_copy_that_does_not_come(h: &Harness, _: &Context) -> Outcom
 }
 
 /// A paste keeps its text when the user copies in another page after it, whatever still holds the paste: keys of its
-/// page before it, its page that did not read the clipboard yet, or a copy of a third page before it.
+/// page before it, its page that did not read the clipboard for a long time, or a copy of a third page before it.
 pub fn copy_after_a_paste(h: &Harness, _: &Context) -> Outcome {
     for by in ["key", "command"] {
         let view = empty(h)?;
         let other = selected(h, "later")?;
         if by == "key" {
-            slow_next(h, view, "keydown", 300)?;
+            slow_next(h, view, "keydown", 1200)?;
             paste(h, view, "one");
         } else {
-            slow_next(h, view, "mousemove", 300)?;
+            slow_next(h, view, "mousemove", 1200)?;
             pointer(h, view, PointerKind::Move, Modifiers::empty());
             h.host.set_clipboard("one".to_owned());
             h.host.editing_command(view, EditingCommand::Paste);
@@ -175,8 +175,8 @@ pub fn copy_after_a_paste(h: &Harness, _: &Context) -> Outcome {
     Ok(())
 }
 
-/// Of the copies in a busy page and then in an idle one, a paste brings the last, also when the busy page comes too
-/// late.
+/// Of the copies in a busy page and then in an idle one, a paste brings the last. The desktop has it at the end too, also
+/// when the busy page comes too late.
 pub fn copies_in_two_pages(h: &Harness, _: &Context) -> Outcome {
     for busy in [300, 1500] {
         let note = |error| format!("busy for {busy} ms: {error}");
@@ -188,8 +188,16 @@ pub fn copies_in_two_pages(h: &Harness, _: &Context) -> Outcome {
         chord(h, second, COPY);
         paste(h, view, "OLD");
         value_is(h, view, "a.value", "second").map_err(note)?;
-        let last = if busy == 300 { "second" } else { "first" };
-        copied(h, last).map_err(note)?;
+        for text in if busy == 300 {
+            ["first", "second"]
+        } else {
+            ["second", "first"]
+        } {
+            copied(h, text).map_err(note)?;
+        }
+        if busy > 300 {
+            copied(h, "second").map_err(note)?;
+        }
         for view in [first, second, view] {
             h.host.close_view(view);
         }

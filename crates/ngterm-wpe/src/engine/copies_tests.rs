@@ -9,16 +9,23 @@ fn pasted(handed: &HandedText) -> &str {
     handed.turn.copied().unwrap_or(&handed.text)
 }
 
+fn change(uses: &mut Uses, text: &str) {
+    uses.changed(Content {
+        text: text.into(),
+        html: Some(format!("<b>{text}</b>").into()),
+    });
+}
+
 fn paste(uses: &mut Uses, view: ViewId, desktop: &str) -> HandedText {
     let handed = uses.hand_over(desktop.to_owned());
     uses.ask(view, false);
     handed
 }
 
-/// `view` makes the copy that it was asked for.
-fn make(uses: &mut Uses, view: ViewId, text: &str) {
-    uses.changed(text);
-    assert!(uses.answered(view));
+/// `view` makes the copy that it was asked for. Returns whether that was older than one that is made.
+fn make(uses: &mut Uses, view: ViewId, text: &str) -> bool {
+    change(uses, text);
+    uses.answered(view)
 }
 
 #[test]
@@ -39,23 +46,25 @@ fn a_paste_waits_for_the_copy_before_it_and_no_later_change_replaces_its_text() 
     assert!(uses.copy(A).has_come());
     let handed = paste(&mut uses, B, "OLD");
     assert!(!handed.turn.has_come());
-    uses.changed("by a script");
+    change(&mut uses, "by a script");
     make(&mut uses, A, "new");
     assert!(handed.turn.has_come());
-    uses.changed("later");
+    change(&mut uses, "later");
     assert_eq!(pasted(&handed), "new");
 }
 
 #[test]
-fn a_copy_after_a_paste_does_not_change_its_text() {
-    let mut uses = Uses::default();
-    let handed = paste(&mut uses, A, "one");
-    let turn = uses.copy(B);
-    assert!(!turn.has_come(), "the page of the paste did not read the clipboard yet");
-    assert!(uses.answered(A));
-    assert!(turn.has_come());
-    make(&mut uses, B, "two");
-    assert_eq!(pasted(&handed), "one");
+fn the_clipboard_keeps_the_text_of_each_paste_until_its_page_answers() {
+    for view in [A, B] {
+        super::paste(view);
+        super::pasting(view, &"one".into());
+    }
+    assert!(super::copy(C).has_come(), "a copy waits for no paste");
+    super::answered(B);
+    assert_eq!(text_of_the_paste().as_deref(), Some("one"), "A did not answer");
+    super::ended(A);
+    assert_eq!(text_of_the_paste(), None);
+    super::ended(C);
 }
 
 #[test]
@@ -70,8 +79,8 @@ fn copies_of_two_pages_go_one_after_the_other_and_the_last_one_is_pasted() {
     assert!(turn.has_come());
     make(&mut uses, B, "second");
     assert!(!handed.turn.has_come());
-    assert!(uses.answered(A), "the last copy had nothing to copy");
-    assert!(handed.turn.has_come());
+    uses.answered(A);
+    assert!(handed.turn.has_come(), "the last copy had nothing to copy");
     assert_eq!(pasted(&handed), "second");
 }
 
@@ -88,6 +97,51 @@ fn a_paste_does_not_wait_for_a_copy_older_than_one_that_is_made() {
 }
 
 #[test]
+fn a_late_copy_gives_the_clipboard_back_to_what_came_before_it() {
+    let mut uses = Uses::default();
+    uses.copy(A);
+    uses.copy(C);
+    uses.copy(B);
+    assert!(!make(&mut uses, B, "newer"));
+    change(&mut uses, "by a script");
+    for late in [A, C] {
+        assert!(make(&mut uses, late, "older"));
+        let back = uses.take_back().unwrap();
+        assert_eq!(
+            (&*back.text, back.html.as_deref()),
+            ("by a script", Some("<b>by a script</b>"))
+        );
+        assert_eq!(pasted(&uses.hand_over("OLD".to_owned())), "by a script");
+    }
+    uses.copy(A);
+    assert!(!make(&mut uses, A, "newest"), "the next copy is not late");
+}
+
+#[test]
+fn a_paste_that_waited_for_two_copies_goes_with_the_newer_one_when_that_is_made() {
+    let mut uses = Uses::default();
+    uses.copy(A);
+    uses.copy(B);
+    let handed = paste(&mut uses, C, "OLD");
+    make(&mut uses, B, "newer");
+    assert!(handed.turn.has_come());
+    make(&mut uses, A, "older");
+    assert_eq!(pasted(&handed), "newer");
+}
+
+#[test]
+fn a_text_that_has_the_newer_copy_does_not_lose_to_the_older_one() {
+    let mut uses = Uses::default();
+    uses.copy(A);
+    uses.copy(B);
+    change(&mut uses, "newer");
+    let handed = paste(&mut uses, C, "OLD");
+    uses.answered(B);
+    make(&mut uses, A, "older");
+    assert_eq!(pasted(&handed), "newer");
+}
+
+#[test]
 fn a_copy_that_found_nothing_leaves_the_text_that_an_earlier_page_copied_alone() {
     let mut uses = Uses::default();
     uses.copy(A);
@@ -95,8 +149,8 @@ fn a_copy_that_found_nothing_leaves_the_text_that_an_earlier_page_copied_alone()
     make(&mut uses, B, "text of B");
     let turn = uses.copy(C);
     let handed = paste(&mut uses, C, "OLD");
-    assert!(uses.answered(A));
-    assert!(uses.answered(C));
+    assert!(!uses.answered(A), "the change is not of A");
+    uses.answered(C);
     assert_eq!((pasted(&handed), turn.copied()), ("text of B", None));
 }
 
@@ -117,10 +171,10 @@ fn a_text_from_before_the_desktop_had_the_copy_loses_to_it() {
 fn a_text_from_after_the_desktop_had_the_copy_wins_also_before_the_page_answers() {
     let mut uses = Uses::default();
     uses.copy(A);
-    uses.changed("new");
+    change(&mut uses, "new");
     uses.on_the_way -= 1;
     let handed = paste(&mut uses, B, "of another program");
-    assert!(uses.answered(A));
+    uses.answered(A);
     assert_eq!(pasted(&handed), "of another program");
 }
 

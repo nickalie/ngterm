@@ -134,7 +134,7 @@ pub(crate) fn run(
                 return;
             }
         };
-        interaction::watch_clipboard(&display, events.clone());
+        interaction::watch_clipboard(&display);
         ENGINE.with(|engine| {
             engine.replace(Some(Engine {
                 display,

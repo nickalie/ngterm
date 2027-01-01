@@ -20,6 +20,7 @@ use async_channel::Sender;
 use glib::prelude::*;
 use glib::translate::{ToGlibPtr, from_glib_none};
 
+use super::copies::{self, Content};
 use super::platform::Display;
 use super::webkit::{WebView, c_string};
 use super::{send, token, with};
@@ -35,8 +36,9 @@ const TEXT_FORMAT: &str = "text/plain;charset=utf-8";
 const HTML_FORMAT: &str = "text/html";
 
 thread_local! {
-    /// The engine is putting the consumer's text on the clipboard: that change is not a page's copy.
-    static SEEDING: Cell<bool> = const { Cell::new(false) };
+    /// The last content that the engine itself put on the clipboard, which is not a page's copy. This keeps a reference,
+    /// so that no content of a page gets its address.
+    static OWN: Cell<*mut platform::WPEClipboardContent> = const { Cell::new(std::ptr::null_mut()) };
 }
 
 glib::wrapper! {
@@ -76,22 +78,29 @@ fn clipboard(display: &Display) -> Option<Clipboard> {
     Some(unsafe { from_glib_none(raw) })
 }
 
-/// Reports every change a page makes to the display's clipboard on `events`.
-pub(super) fn watch_clipboard(display: &Display, events: Sender<Event>) {
+/// Reports every change a page makes to the display's clipboard.
+pub(super) fn watch_clipboard(display: &Display) {
     let Some(clipboard) = clipboard(display) else {
         tracing::warn!("the WPE display has no clipboard: a page's copy stays in the page");
         return;
     };
-    clipboard.connect_notify_local(Some("change-count"), move |clipboard, _| {
-        if SEEDING.get() {
+    clipboard.connect_notify_local(Some("change-count"), |clipboard, _| {
+        let raw: *mut platform::WPEClipboard = clipboard.to_glib_none().0;
+        // a flag around the change is not enough: a change in this handler makes `GObject` run it again after its end
+        // SAFETY: a live clipboard; only the address of its content is read.
+        if unsafe { platform::wpe_clipboard_get_content(raw) } == OWN.get() {
             return;
         }
-        let Some(text) = read_text(clipboard, TEXT_FORMAT) else {
-            return;
-        };
-        let html = read_text(clipboard, HTML_FORMAT);
-        super::copies::changed(&text);
-        send(&events, Event::Clipboard { text, html });
+        if let Some(text) = read_text(clipboard, TEXT_FORMAT) {
+            copies::changed(Content {
+                text: text.into(),
+                html: read_text(clipboard, HTML_FORMAT).map(Into::into),
+            });
+        }
+        // a page that reads the clipboard late must not find this copy, which is newer than its paste
+        if let Some(text) = copies::text_of_the_paste() {
+            put_text(clipboard, &text);
+        }
     });
 }
 
@@ -123,21 +132,25 @@ pub(super) const fn takes_handed_text(command: &ViewCommand) -> bool {
 
 /// Puts `text` on the display's clipboard.
 pub(super) fn set_clipboard(display: &Display, text: &str) {
-    let Some(clipboard) = clipboard(display) else {
-        return;
-    };
+    if let Some(clipboard) = clipboard(display) {
+        put_text(&clipboard, text);
+    }
+}
+
+fn put_text(clipboard: &Clipboard, text: &str) {
     let text = c_string(text);
     // SAFETY: a fresh content of ours, which `set_text` copies the NUL-terminated text into.
     let content = unsafe { platform::wpe_clipboard_content_new() };
     // SAFETY: as above.
     unsafe { platform::wpe_clipboard_content_set_text(content, text.as_ptr()) };
-    SEEDING.set(true);
+    let previous = OWN.replace(content);
     let raw: *mut platform::WPEClipboard = clipboard.to_glib_none().0;
     // SAFETY: a live clipboard and content; the clipboard takes its own reference.
     unsafe { platform::wpe_clipboard_set_content(raw, content) };
-    SEEDING.set(false);
-    // SAFETY: drops our reference.
-    unsafe { platform::wpe_clipboard_content_unref(content) };
+    if !previous.is_null() {
+        // SAFETY: drops the reference that `OWN` had.
+        unsafe { platform::wpe_clipboard_content_unref(previous) };
+    }
 }
 
 // MARK: - option popups

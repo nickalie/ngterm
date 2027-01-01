@@ -9,7 +9,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_channel::Sender;
 use glib::prelude::*;
@@ -54,7 +54,7 @@ struct Delivery {
     time: u32,
     /// The text for a paste, unless a copy of its turn replaces it.
     handed_text: Option<Rc<str>>,
-    /// What a copy or a paste waits for in other pages.
+    /// The earlier copies that it waits for: those of other pages for a copy, those of all pages for a paste.
     turn: Turn,
 }
 
@@ -231,16 +231,33 @@ impl Page {
         let Some(path) = path else {
             return self.run(delivery);
         };
-        if delivery.turn.has_come() {
+        if let Some(end) = delivery.turn.ends(Instant::now()) {
+            self.order.borrow_mut().hold(path, delivery);
+            self.release_at(end);
+        } else {
             let admitted = self.order.borrow_mut().admit(path, delivery);
             if let Some(delivery) = admitted {
                 self.run(delivery);
             }
-        } else {
-            delivery.turn.wake(self);
-            self.order.borrow_mut().hold(path, delivery);
         }
         self.ask_for_proof();
+    }
+
+    /// Lets the held input go on at `end`, when a wait for earlier copies is over.
+    fn release_at(self: &Rc<Self>, end: Instant) {
+        let page = Rc::downgrade(self);
+        glib::MainContext::ref_thread_default().spawn_local(async move {
+            while let Some(left) = end
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+            {
+                // a timeout counts whole milliseconds
+                glib::timeout_future(left + Duration::from_millis(1)).await;
+            }
+            if let Some(page) = page.upgrade() {
+                page.release_held();
+            }
+        });
     }
 
     /// Asks the page for the next proof that the order wants, one at a time.
@@ -324,7 +341,9 @@ impl Page {
         if let Some(text) = &delivery.handed_text
             && let Some(display) = super::with(|engine| engine.display.clone())
         {
-            super::interaction::set_clipboard(&display, delivery.turn.copied().unwrap_or(text));
+            let text = delivery.turn.copied().unwrap_or(text);
+            copies::pasting(self.id, text);
+            super::interaction::set_clipboard(&display, text);
         }
         match delivery.command {
             ViewCommand::Load(load) => self.load(load),
