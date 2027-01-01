@@ -4,10 +4,15 @@ import XCTest
 ///
 /// The origin of `work` on `split` asks whether to deploy as the session is attached. Its sheet shows over the session
 /// view, passes the accessibility audit, and goes once answered; the origin then says what it does with the answer as
-/// the session's context, which proves the answer reached the core. Swiping the sheet away answers Escape. The question
-/// about notifying shows once, as the first session is attached.
+/// the session's context, which proves the answer reached the core. Swiping the sheet away answers Escape. On a phone,
+/// an ask that comes after the user went back to the machines opens no sheet there, and shows once its session does.
+/// The question about notifying shows once, as the first session is attached.
 internal final class AskTests: XCTestCase {
     private static let question = "Deploy api to production?"
+    // from the session to the machines: two steps back, and one more for a tap that did not take
+    private static let backs = 3
+    // how long no sheet may open over the machines
+    private static let quiet: TimeInterval = 10
 
     // the app on `work`'s session view, with `arguments` besides the fake session's
     @MainActor
@@ -43,6 +48,31 @@ internal final class AskTests: XCTestCase {
             .press(forDuration: 0.05, thenDragTo: foot, withVelocity: .fast, thenHoldForDuration: 0)
         FakeApp.expectGone(heading, "the ask's sheet", lasting: 10)
         FakeApp.expect(FakeApp.element(containing: "Deploy called off", in: app), "the origin escaping")
+    }
+
+    @MainActor
+    internal func testAnAskThatComesOverTheMachinesWaitsForItsSession() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "an iPad shows the session beside the machines")
+        let app = openSession(["-ngterm-fake-session-end"])
+        FakeApp.expect(app.descendants(matching: .any)["session-title"].firstMatch, "the session view")
+        let machines = app.buttons["add-machine"]
+        for _ in 0..<Self.backs where ScreenRead.now({ ScreenRead.isShown(machines) }) == .doesNotHold {
+            app.buttons["BackButton"].firstMatch.tap()
+        }
+        FakeApp.expect(machines, "the machines")
+
+        FakeApp.cue("ask-comes")
+        let heading = app.staticTexts[Self.question]
+        let sheet = ScreenRead.step(lasting: Self.quiet).poll { ScreenRead.isShown(heading) }
+        if sheet.held {
+            FakeApp.attachScreen("the sheet over the machines")
+        }
+        XCTAssertEqual(sheet.answer, .doesNotHold, "the ask's sheet opened over the machines")
+
+        app.descendants(matching: .any)["sidebar-session-work"].firstMatch.tap()
+        FakeApp.expect(heading, "the ask's sheet over its session")
+        app.buttons["ask-button-deploy"].tap()
+        FakeApp.expect(FakeApp.element(containing: "Deploying to production", in: app), "the origin acting on it")
     }
 
     @MainActor
