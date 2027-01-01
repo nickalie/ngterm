@@ -533,8 +533,10 @@ fn lay_out(
 }
 
 /// Logical pixels to whole device pixels (floored, as a surface's pixel size is).
-fn device_from(logical: f32, scale: f32) -> u32 {
-    let device = (logical * scale).floor().max(0.0);
+pub(crate) fn device_from(logical: f32, scale: f32) -> u32 {
+    // GPUI lays out in whole device pixels, and the division by a scale such as 1.75 can come back a hair under one
+    let slack = 0.01;
+    let device = (logical * scale + slack).floor().max(0.0);
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,

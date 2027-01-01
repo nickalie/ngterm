@@ -395,13 +395,9 @@ fn painted_and_drawn_grids(
     loader.load_text("hud", &config_overlay(None, 1.0));
     let config = TerminalConfig::from_ghostty(&loader.finish().finalize(false, &[]).config);
     let rect = PanelStyle::of(slot).unwrap().panel_frame(pane);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_precision_loss,
-        clippy::cast_sign_loss,
-        reason = "a small panel's pixels"
-    )]
-    let device = |logical: i32| (logical as f32 * scale).floor() as u32;
+    #[expect(clippy::cast_precision_loss, reason = "a small panel's pixels")]
+    let laid_out = |logical: i32| (logical as f32 * scale).round() / scale;
+    let device = |logical: i32| crate::terminal::device_from(laid_out(logical), scale);
     let metrics = crate::terminal::CellMetrics::calc(&crate::terminal::FaceMetrics {
         cell_width: f64::from(cell.0),
         ascent: f64::from(cell.1),
@@ -443,6 +439,7 @@ fn the_panels_terminal_has_each_row_and_column_the_painter_was_given() {
             ((12, 29), 1.25),
             ((15, 34), 1.5),
             ((17, 40), 1.75),
+            ((20, 48), 1.75),
             ((20, 46), 2.0),
         ] {
             for height in (20..520).step_by(3) {
