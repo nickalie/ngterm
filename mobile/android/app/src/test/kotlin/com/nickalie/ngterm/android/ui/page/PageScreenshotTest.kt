@@ -25,6 +25,7 @@ import com.nickalie.ngterm.android.ui.session.AttachedSession
 import com.nickalie.ngterm.android.ui.session.OpenSession
 import com.nickalie.ngterm.android.ui.session.SessionScreen
 import com.nickalie.ngterm.android.ui.session.SessionViewActions
+import com.nickalie.ngterm.android.ui.terminal.HasLook
 import com.nickalie.ngterm.android.ui.terminal.SelectingPane
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
@@ -135,6 +136,7 @@ class PageScreenshotTest(
             made.values.forEach { (pane, state) -> pane.onWake = state::dirty }
             onDispose { made.values.forEach { (pane, _) -> pane.onWake = null } }
         }
+        for ((_, state) in made.values) HasLook(state, NgtermTheme.terminal)
         return made.mapValues { it.value.second }
     }
 
