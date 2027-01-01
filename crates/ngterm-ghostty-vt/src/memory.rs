@@ -374,7 +374,9 @@ mod tests {
         source.vt_write(format!("\x1b_Gm=1;{part}\x1b\\").repeat(1365).as_bytes());
         let snapshot = source.encode_snapshot().unwrap();
         let mut terminal =
-            Terminal::decode_bounded_snapshot(&snapshot, crate::SnapshotOptions::default(), LIMIT).unwrap();
+            Terminal::restore_bounded_snapshot(snapshot, crate::SnapshotOptions::default(), LIMIT).unwrap();
+        assert!(terminal.history_pending());
+        while terminal.restore_history_page().unwrap().is_some() {}
         assert_eq!(terminal.kitty_image_storage_limit(), LIMIT);
         assert!(terminal.kitty_graphics().unwrap().image(1).is_some());
         assert!(terminal.bound_images().unwrap(), "{:?}", terminal.allocated());

@@ -446,7 +446,8 @@ fn imported_terminal(
                 kitty_image_storage_limit: None,
             };
             let mut terminal =
-                vt::Terminal::decode_bounded_snapshot(vt, options, KITTY_STORAGE_LIMIT).map_err(vt_error)?;
+                vt::Terminal::restore_bounded_snapshot(vt.to_vec(), options, KITTY_STORAGE_LIMIT).map_err(vt_error)?;
+            while terminal.restore_history_page().map_err(vt_error)?.is_some() {}
             if (terminal.cols(), terminal.rows()) != (size.cols, size.rows) {
                 terminal.resize(size.cols, size.rows, 0, 0).map_err(vt_error)?;
             }

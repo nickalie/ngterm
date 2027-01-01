@@ -139,37 +139,13 @@ impl Terminal {
     /// input over [`SnapshotOptions::max_continuation_bytes`], [`Error::OutOfMemory`] when the state cannot be
     /// allocated.
     pub fn decode_snapshot(bytes: &[u8], options: SnapshotOptions) -> Result<Self, Error> {
-        Self::decode(bytes, options, None)
-    }
-
-    /// [`Terminal::decode_snapshot`] into a [`Terminal::bounded`] of `images` bytes of storage, in place of the limit
-    /// in `options`. The bounds start after the decode, so no state of the snapshot is refused for them;
-    /// [`Terminal::bound_images`] then lets go of what is over them.
-    ///
-    /// # Errors
-    ///
-    /// As [`Terminal::decode_snapshot`].
-    pub fn decode_bounded_snapshot(bytes: &[u8], options: SnapshotOptions, images: u64) -> Result<Self, Error> {
-        let options = SnapshotOptions {
-            kitty_image_storage_limit: Some(images),
-            ..options
-        };
-        let terminal = Self::decode(bytes, options, Some(Bounded::new(usize::MAX)))?;
-        if let Some(memory) = &terminal.memory {
-            memory.limit(largest_block(images));
-        }
-        Ok(terminal)
-    }
-
-    fn decode(bytes: &[u8], options: SnapshotOptions, memory: Option<Bounded>) -> Result<Self, Error> {
-        let allocator = memory.as_ref().map_or(std::ptr::null(), Bounded::as_ptr);
-        let decoder = decoder(bytes, options, allocator)?;
+        let decoder = decoder(bytes, options, std::ptr::null())?;
         let mut raw: ffi::GhosttyTerminal = std::ptr::null_mut();
         // SAFETY: the decoder is live and has not started; `raw` is a valid out-pointer, set to null on every error.
         Error::check(unsafe { ffi::ghostty_snapshot_decoder_decode(decoder.ptr(), &raw mut raw) })?;
         // FINISH validated: the decoder no longer borrows the terminal or the bytes
         drop(decoder);
-        Self::from_raw(raw, memory)
+        Self::from_raw(raw, None, None)
     }
 
     /// Decode a snapshot through its READY marker into a new terminal (no effects installed), ready to render and to
@@ -179,18 +155,37 @@ impl Terminal {
     ///
     /// As [`Terminal::decode_snapshot`].
     pub fn restore_snapshot(bytes: Vec<u8>, options: SnapshotOptions) -> Result<Self, Error> {
+        Self::restore(bytes, options, None)
+    }
+
+    /// [`Terminal::restore_snapshot`] into a [`Terminal::bounded`] of `images` bytes of storage, in place of the limit
+    /// in `options`. The bounds start when the restoration ends, so no state of the snapshot is refused for them;
+    /// [`Terminal::bound_images`] then lets go of what is over them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Terminal::decode_snapshot`].
+    pub fn restore_bounded_snapshot(bytes: Vec<u8>, options: SnapshotOptions, images: u64) -> Result<Self, Error> {
+        let options = SnapshotOptions {
+            kitty_image_storage_limit: Some(images),
+            ..options
+        };
+        Self::restore(bytes, options, Some(Bounded::new(usize::MAX)))
+    }
+
+    fn restore(bytes: Vec<u8>, options: SnapshotOptions, memory: Option<Bounded>) -> Result<Self, Error> {
         let source = bytes.into_boxed_slice();
+        let allocator = memory.as_ref().map_or(std::ptr::null(), Bounded::as_ptr);
         // the boxed bytes stay where they are when the box moves into the terminal below
-        let decoder = decoder(&source, options, std::ptr::null())?;
+        let decoder = decoder(&source, options, allocator)?;
         let mut raw: ffi::GhosttyTerminal = std::ptr::null_mut();
         // SAFETY: the decoder is live and has not started; `raw` is a valid out-pointer, set to null on every error.
         Error::check(unsafe { ffi::ghostty_snapshot_decoder_ready(decoder.ptr(), &raw mut raw) })?;
-        let mut terminal = Self::from_raw(raw, None)?;
-        terminal.history = Some(PendingHistory {
+        let history = PendingHistory {
             decoder,
             _source: source,
-        });
-        Ok(terminal)
+        };
+        Self::from_raw(raw, Some(history), memory)
     }
 
     /// Whether snapshot history or image pixels are still being restored ([`Terminal::restore_snapshot`]).
@@ -277,19 +272,26 @@ impl Terminal {
             ffi::GHOSTTY_SUCCESS => match progress(decoder) {
                 Ok(step) => Ok(Some(step)),
                 Err(error) => {
-                    self.history = None;
+                    self.end_restoration();
                     Err(error)
                 }
             },
             ffi::GHOSTTY_NO_VALUE => {
-                self.history = None;
+                self.end_restoration();
                 Ok(None)
             }
             failed => {
                 // the decoder is poisoned: only freeing it is allowed
-                self.history = None;
+                self.end_restoration();
                 Err(Error::check(failed).err().unwrap_or(Error::Unknown(failed)))
             }
+        }
+    }
+
+    fn end_restoration(&mut self) {
+        self.history = None;
+        if let Some(memory) = &self.memory {
+            memory.limit(largest_block(self.kitty_image_storage_limit()));
         }
     }
 }
