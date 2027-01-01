@@ -115,6 +115,18 @@ fn message_strips_control_characters_from_the_name() {
     assert_eq!(message("Agent\u{07}Reset", "exit 1"), "AgentReset: exit 1");
 }
 
+/// Upstream's `CommandFailure.cleaned` drops the break, which joins the two lines.
+#[test]
+fn message_keeps_the_lines_of_a_reason_apart() {
+    assert_eq!(
+        message(
+            "Attach Remote",
+            "Connection timed out during banner exchange\r\nConnection to 127.0.0.1 port 56509 timed out\r\n"
+        ),
+        "Attach Remote: Connection timed out during banner exchange Connection to 127.0.0.1 port 56509 timed out"
+    );
+}
+
 #[test]
 fn message_truncates_the_name_and_keeps_the_reason() {
     let message = message(&"n".repeat(400), "exit 1");

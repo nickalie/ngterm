@@ -11,6 +11,7 @@ use ngterm_core::model::{AskAlignment, AskChoiceForm, AskForm, AskStyle, MAX_ASK
 use ngterm_core::paths::Env;
 use ngterm_core::phones::{AuthorizedPhones, HostIdentity};
 use ngterm_core::remote::frames::{PresentationAsk, PresentationPane};
+use ngterm_core::terminal_text::one_line;
 use ngterm_proto::command::{AskCmd, SessionCmd};
 use ngterm_proto::{
     Args, AskButton, AskChoice, Command, ControlAskOutcome, ControlAskResult, MAX_REQUEST_LINE_BYTES, Request,
@@ -233,15 +234,6 @@ impl Choice {
 fn has_controls(text: &str, allowed: Option<char>) -> bool {
     text.chars()
         .any(|character| character.is_ascii_control() && Some(character) != allowed)
-}
-
-/// `text` with each of its line breaks as one space.
-fn one_line(text: &str) -> String {
-    let breaks = ['\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
-    text.split(breaks)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// What the runner needs from outside.
