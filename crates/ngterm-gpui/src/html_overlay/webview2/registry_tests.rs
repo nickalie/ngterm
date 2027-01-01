@@ -779,11 +779,27 @@ fn the_pump_moves_the_native_window_and_buries_released_web_views(cx: &mut TestA
     sync_later(page.id());
     settle_until(cx, || !probe.take().is_empty());
 
-    bury(page.native().unwrap(), Some(folder.clone()));
+    bury(page.native().unwrap(), Some(folder.clone()), false);
     assert!(!probe.dropped(), "the page still holds it");
     cx.update(|cx| page.close(cx));
     assert!(!page.active() && page.native().is_none());
     settle_until(cx, || probe.dropped() && folder_is_gone(&folder));
+}
+
+#[gpui_kit::test]
+fn a_closed_page_that_holds_the_keyboard_hands_it_back_before_its_web_view_goes(cx: &mut TestAppContext) {
+    pumped(cx);
+    let source = url_overlay();
+    let model = Model::new(&source);
+    for (holds, calls) in [(true, vec![Call::FocusParent]), (false, Vec::new())] {
+        let (page, probe) = realized(&source, &model);
+        cx.update(|cx| page.report(Report::Focus(holds), cx));
+        cx.run_until_parked();
+        probe.take();
+        cx.update(|cx| page.close(cx));
+        settle_until(cx, || probe.dropped());
+        assert_eq!(probe.take(), calls, "holds the keyboard: {holds}");
+    }
 }
 
 #[gpui_kit::test]
@@ -1629,7 +1645,7 @@ fn shutdown_lets_the_pages_go_and_refuses_what_comes_after() {
         let id = page.id();
         drop(page);
         let (buried, buried_probe) = FakeView::made();
-        with(|registry| registry.graveyard.push((buried, None)));
+        with(|registry| registry.graveyard.push((buried, None, false)));
         shutdown();
         assert!(self::page(id).is_none());
         assert_eq!(PageHost.web_views_unavailable().as_deref(), Some("the app is quitting"));

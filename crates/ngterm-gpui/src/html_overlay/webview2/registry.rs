@@ -114,7 +114,7 @@ struct Registry {
     covered: HashMap<AnyWindowHandle, bool>,
     windows: HashMap<AnyWindowHandle, isize>,
     /// Released pages' web views, closed by the pump, and the in-memory profile folders they leave.
-    graveyard: Vec<(Rc<dyn NativeView>, Option<PathBuf>)>,
+    graveyard: Vec<(Rc<dyn NativeView>, Option<PathBuf>, bool)>,
 }
 
 thread_local! {
@@ -299,7 +299,10 @@ fn run(job: Job, cx: &mut AsyncApp) {
         Job::HtmlRead { page, uri, reply } => cx.update(|_| html_read(page, &uri, reply)),
         Job::Bury => {
             let buried = with(|registry| std::mem::take(&mut registry.graveyard));
-            for (native, folder) in buried {
+            for (native, folder, holds_keyboard) in buried {
+                if holds_keyboard {
+                    native.focus_parent();
+                }
                 drop(native);
                 if let Some(folder) = folder {
                     store::remove_later(folder);
@@ -602,9 +605,11 @@ pub fn sync_later(id: Uuid) {
     send(Job::Sync(id));
 }
 
-/// A released page's web view, closed by the pump, and the in-memory profile folder it leaves.
-pub fn bury(native: Rc<dyn NativeView>, folder: Option<PathBuf>) {
-    with(|registry| registry.graveyard.push((native, folder)));
+/// A released page's web view, closed by the pump, and the in-memory profile folder it leaves. One that holds the
+/// keyboard hands it back first: Windows leaves a window without the keyboard when the child that has it goes, and
+/// then gives it keys but no text (`WM_SYSKEYDOWN`, `WM_SYSCHAR`).
+pub fn bury(native: Rc<dyn NativeView>, folder: Option<PathBuf>, holds_keyboard: bool) {
+    with(|registry| registry.graveyard.push((native, folder, holds_keyboard)));
     send(Job::Bury);
 }
 

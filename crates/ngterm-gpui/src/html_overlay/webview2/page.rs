@@ -645,7 +645,7 @@ impl Page {
         if let Some(bounds) = wanted.bounds.filter(|bounds| applied.bounds != Some(*bounds)) {
             native.set_bounds(bounds);
         }
-        let holds = self.native_focused.get() && !self.keyboard_handed_back.get();
+        let holds = self.holds_keyboard_unreturned();
         // a page about to hide hands the keyboard back first; a hidden one still can hold it from a late focus report
         if !wanted.focused && holds {
             self.keyboard_handed_back.set(true);
@@ -659,6 +659,10 @@ impl Page {
             self.unpaired_click.set(Some((ClickReport::Pump, Instant::now())));
             native.focus();
         }
+    }
+
+    fn holds_keyboard_unreturned(&self) -> bool {
+        self.native_focused.get() && !self.keyboard_handed_back.get()
     }
 
     /// The element took the keyboard for the web view and lost it before a frame showed it: no focus listener runs, so
@@ -710,7 +714,7 @@ impl Page {
     pub fn realized(&self, native: Rc<dyn NativeView>) {
         self.building.set(false);
         if !self.active() {
-            registry::bury(native, self.private_folder());
+            registry::bury(native, self.private_folder(), false);
             return;
         }
         let parent = self.laid_out.get().parent;
@@ -2003,7 +2007,7 @@ impl Page {
         }
         files::closed(self);
         if let Some(native) = self.native.take() {
-            registry::bury(native, self.private_folder());
+            registry::bury(native, self.private_folder(), self.holds_keyboard_unreturned());
         }
         if let Some(element) = self.element() {
             element.update(cx, PageView::release);
