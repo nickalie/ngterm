@@ -34,7 +34,8 @@
 #                  also one right before another (0011); the focus kept on X11 while another client grabs the keyboard
 #                  (0012); the text read with the image beside it on X11 (0013); a file drag on X11 with its position in
 #                  logical pixels, its list of files past 4096 bytes, taken one time in each drag and waited for at the
-#                  drop, and no move at its exit (0014)
+#                  drop, and no move at its exit (0014); the HTML clipboard offer of 0001 removed: HTML goes with the
+#                  per-MIME writes of 0008 (0016)
 #   gpui-pre-windows the native key behind each key event GPUI dispatches on Windows (its scan code, the layout's
 #                  unshifted character, the modifiers with Shift and those the layout used up, the text before Ctrl
 #                  transformations), which GPUI's `Keystroke` drops, for the terminal's physical-key bindings and the
