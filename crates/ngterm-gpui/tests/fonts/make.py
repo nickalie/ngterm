@@ -1,5 +1,5 @@
 """Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, 13 text fonts and five color
-fonts. It also writes the six fonts of the weight tests (src/terminal/font/tests/weight.rs).
+fonts. It also writes the seven fonts of the weight tests (src/terminal/font/tests/weight.rs).
 
 Usage: uv run --with fonttools==4.60.1 crates/ngterm-gpui/tests/fonts/make.py
 """
@@ -77,7 +77,17 @@ def build_variable(file, family, postscript, codepoints, weights, default):
 
 
 def build(
-    file, family, postscript, codepoints, colr=None, width=1000, weight=400, alternate=None, bitmaps=False, joined=()
+    file,
+    family,
+    postscript,
+    codepoints,
+    colr=None,
+    width=1000,
+    weight=400,
+    alternate=None,
+    feature="ss01",
+    bitmaps=False,
+    joined=(),
 ):
     cmap = {codepoint: f"u{codepoint:04X}" for codepoint in codepoints}
     layers = [f"{name}.layer" for name in cmap.values()] if colr is not None else []
@@ -100,7 +110,7 @@ def build(
     font.setupOS2(**metrics, usWidthClass=width_class, usWeightClass=weight)
     font.setupPost()
     if alternate:
-        font.addOpenTypeFeatures(f"feature ss01 {{ sub u{alternate:04X} by {alternates[0]}; }} ss01;")
+        font.addOpenTypeFeatures(f"feature {feature} {{ sub u{alternate:04X} by {alternates[0]}; }} {feature};")
     if ligatures:
         rules = " ".join(f"sub {glyphs} by {name};" for name, glyphs in ligatures.items())
         font.addOpenTypeFeatures(f"feature ccmp {{ {rules} }} ccmp;")
@@ -154,10 +164,13 @@ OTHER = [ord("m"), 0x0416, ALEF, 0x2764]
 build_variable("other-variable-text.ttf", "Weight Test Fallback", "WeightTestFallback", OTHER, [300, 600], 300)
 
 # the font of a script by the fallback names of cosmic-text, a usual fallback font with the long vowel mark and the full
-# stop alone, and a font with no glyph for a mark or a selector
+# stop alone (and a peh), and a font with no glyph for a mark or a selector
 SA, LONG_VOWEL, KA, GA, VOICED, KUZU, SELECTOR = 0x30B5, 0x30FC, 0x304B, 0x304C, 0x3099, 0x845B, 0xE0100
 FULL_STOP = 0x3002
+BEH, PEH = 0x0628, 0x067E
 KANA = [ord("m"), SA, LONG_VOWEL, KA, GA, VOICED, KUZU, SELECTOR, FULL_STOP]
 build("kana-text.ttf", "Noto Sans CJK JP", "NotoSansCJKjp-Regular", KANA)
-build("long-vowel-text.ttf", "DejaVu Sans", "DejaVuSans", [ord("m"), LONG_VOWEL, FULL_STOP])
+build("long-vowel-text.ttf", "DejaVu Sans", "DejaVuSans", [ord("m"), LONG_VOWEL, FULL_STOP, PEH])
 build("precomposed-text.ttf", "Composed Test Text", "ComposedTestText", [ord("m"), KA, GA, KUZU])
+# a beh with another form before a letter that it joins
+build("joined-text.ttf", "Joined Test Text", "JoinedTestText", [ord("m"), BEH], alternate=BEH, feature="init")

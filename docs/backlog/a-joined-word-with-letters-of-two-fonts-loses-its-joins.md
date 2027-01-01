@@ -12,9 +12,12 @@ On Linux, take a font that has the basic Arabic letters but not U+067E (peh), an
 - the first font is variable, the text is not at the weight of its face (for example a bold text), and the second font is
   a font of the system. At the weight of the face, the letters join.
 
-Cause: the text system gives each such letter to its font through a span. cosmic-text shapes each span with another font
-as a text of its own, and harfrust gets no context from the letters next to it.
+The letters also lose their joins where the weight changes in the word, if its font has a `wght` axis. An example is a
+name in the sidebar while the search shows a part of it in semibold. A static font of the system keeps the joins there.
 
-Not fixed: a font with only some letters of a joined script is rare. A word that comes fully from one font is correct.
+Cause: the text system gives each such letter to its font through a span. cosmic-text shapes each span with another font
+or weight as a text of its own, and harfrust gets no context from the letters next to it.
+
+Not fixed: a font with only some letters of a joined script is rare, and so is a change of the weight in such a word.
 The correction must shape the whole word with each of its fonts and then put the glyphs together. cosmic-text does not
 give that function, thus the patch must call harfrust itself. The review of task 2446 found this case.

@@ -4,16 +4,19 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{Font, FontFallbacks, FontWeight, LineLayout, TestAppContext, TextRun, font, px};
+use gpui_kit::{Font, FontFallbacks, FontWeight, LineLayout, TestAppContext, font, px};
 use gpui_wgpu::CosmicTextSystem;
 use ngterm_core::ghostty_config;
 
 use super::super::super::metrics;
 use super::super::{DEFAULT_FAMILY, Fonts};
 use super::app_with;
-use super::emoji::{COLOR, OTHER_TEXT, OTHER_TEXT_FAMILY, drawn_as_text, drawn_in_color, layout, paint, shape};
+use super::emoji::{
+    COLOR, OTHER_TEXT, OTHER_TEXT_FAMILY, TONELESS_TEXT, TONELESS_TEXT_FAMILY, drawn_as_text, drawn_in_color, layout,
+    layout_parts, paint, shape,
+};
 #[cfg(target_os = "linux")]
-use super::emoji::{Drawn, TEXT};
+use super::emoji::{Drawn, TEXT, shape_parts};
 
 /// The axis goes from 300 to 700, and 400 is the default.
 const VARIABLE: &[u8] = include_bytes!("../../../../tests/fonts/variable-text.ttf");
@@ -34,12 +37,19 @@ const EMOJI_BOLD_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/emoji-bol
 /// Kana, a kanji and a full stop, a voiced sound mark and a variation selector, in the family that cosmic-text takes for
 /// kana on Linux.
 const KANA_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/kana-text.ttf");
-/// The long vowel mark and the full stop alone, in a family that cosmic-text takes for each script on Linux.
+/// The long vowel mark, the full stop and the peh alone, in a family that cosmic-text takes for each script on Linux.
 #[cfg(target_os = "linux")]
 const LONG_VOWEL_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/long-vowel-text.ttf");
 /// Two kana and the kanji of `KANA_TEXT`, without the mark and the selector.
 const PRECOMPOSED_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/precomposed-text.ttf");
 const PRECOMPOSED_FAMILY: &str = "Composed Test Text";
+/// A beh with another form before a letter that it joins, in a family that is not a usual fallback.
+#[cfg(target_os = "linux")]
+const JOINED_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/joined-text.ttf");
+#[cfg(target_os = "linux")]
+const JOINED_FAMILY: &str = "Joined Test Text";
+/// The bold face of the family of `TONELESS_TEXT`. The two have the heart.
+const BOLD_HEART_TEXT: &[u8] = include_bytes!("../../../../tests/fonts/system-bold-text.ttf");
 const ALEF: &str = "\u{627}";
 const HEART: &str = "\u{2764}";
 
@@ -118,17 +128,7 @@ fn two_weights_of_one_text_in_one_line_keep_their_own_glyphs() {
         let glyph = shape(&mut cx, font, "m")[0];
         paint(&system, glyph)
     });
-    let run = |font: &Font| TextRun {
-        len: 1,
-        font: font.clone(),
-        color: gpui_kit::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let runs = [run(&regular), run(&bold)];
-    let window = cx.add_empty_window();
-    let line = window.update(|window, _| window.text_system().layout_line("mm", px(16.0), &runs, None));
+    let line = layout_parts(&mut cx, &[(&regular, "m"), (&bold, "m")]);
     assert_width(&line, &[400.0, 700.0]);
     let fonts: Vec<_> = line.runs.iter().map(|run| run.font_id).collect();
     assert_eq!(fonts, [&regular, &bold].map(|font| cx.text_system().resolve_font(font)));
@@ -265,6 +265,45 @@ fn a_character_of_no_script_keeps_its_fallback_font_at_each_weight() {
     }
 }
 
+/// The search of the sidebar draws a part of a name in semibold.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_word_with_two_weights_has_the_fallback_font_and_the_forms_of_the_whole_word() {
+    let (_, mut cx) = app(&[VARIABLE, KANA_TEXT, LONG_VOWEL_TEXT, JOINED_TEXT]);
+    let regular = at(VARIABLE_FAMILY, 400.0);
+    for (first, second) in [("\u{30B5}", "\u{30FC}"), ("\u{628}", "\u{628}")] {
+        let word = shape(&mut cx, &regular, &format!("{first}{second}"));
+        assert!(drawn_as_text(&word), "{word:?}");
+        let alone = [first, second].map(|part| shape(&mut cx, &regular, part)[0]);
+        let is_drawn_alone = |drawn: &Drawn| {
+            alone
+                .iter()
+                .any(|part| (part.font, part.glyph) == (drawn.font, drawn.glyph))
+        };
+        assert!(!word.iter().all(is_drawn_alone), "{word:?} and {alone:?}");
+        for weights in [[600.0, 400.0], [400.0, 600.0], [500.0, 700.0]] {
+            let [first_font, second_font] = weights.map(|weight| at(VARIABLE_FAMILY, weight));
+            let parts = [(&first_font, first), (&second_font, second)];
+            assert_eq!(shape_parts(&mut cx, &parts), word, "{first}{second} at {weights:?}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_word_beside_one_at_another_weight_keeps_its_joined_letters() {
+    let (_, mut cx) = app(&[VARIABLE, KANA_TEXT, LONG_VOWEL_TEXT, JOINED_TEXT]);
+    let joined = font(JOINED_FAMILY);
+    // another font has the second letter
+    let word = "\u{628}\u{67E}";
+    let alone = shape(&mut cx, &joined, word);
+    let beh = |line: &[Drawn], byte| line.iter().find(|glyph| glyph.byte == byte).map(|glyph| glyph.glyph);
+    assert_ne!(beh(&alone, 0), beh(&shape(&mut cx, &joined, "\u{628}"), 0), "{alone:?}");
+    let bold = at(VARIABLE_FAMILY, 700.0);
+    let line = shape_parts(&mut cx, &[(&bold, "\u{30B5} "), (&joined, word)]);
+    assert_eq!(beh(&line, 4), beh(&alone, 0), "{line:?}");
+}
+
 /// The shaper joins a letter and its mark to one glyph, and draws nothing for a selector that the font does not have.
 #[test]
 fn a_configured_font_keeps_a_cluster_with_a_mark_or_a_selector_at_each_weight() {
@@ -279,6 +318,34 @@ fn a_configured_font_keeps_a_cluster_with_a_mark_or_a_selector_at_each_weight() 
                 drawn.iter().all(|glyph| glyph.font == configured),
                 "{cluster} at {weight}: {drawn:?}"
             );
+        }
+    }
+}
+
+/// A family of the config gives its face nearest to the text.
+#[test]
+fn the_text_form_of_an_emoji_keeps_its_fallback_font_at_each_weight_of_a_variable_font() {
+    let heart = "\u{2764}\u{FE0E}";
+    for (faces, family, drawn_weights) in [
+        (&[VARIABLE, OTHER_TEXT, EMOJI_BOLD_TEXT], None, [400.0; 3]),
+        (&[VARIABLE, TONELESS_TEXT, BOLD_HEART_TEXT], None, [400.0; 3]),
+        (
+            &[VARIABLE, TONELESS_TEXT, BOLD_HEART_TEXT],
+            Some(TONELESS_TEXT_FAMILY),
+            [400.0, 700.0, 700.0],
+        ),
+    ] {
+        let (system, mut cx) = app(faces);
+        for (weight, drawn_weight) in [400.0, 600.0, 700.0].into_iter().zip(drawn_weights) {
+            let font = at(VARIABLE_FAMILY, weight);
+            let font = match family {
+                Some(family) => with_fallback(font, family),
+                None => font,
+            };
+            let drawn = shape(&mut cx, &font, heart);
+            assert!(!drawn.is_empty() && drawn[0].glyph != 0, "{font:?}: {drawn:?}");
+            let (reported, _) = system.font_weight_and_style(drawn[0].font).unwrap();
+            assert_eq!(reported, FontWeight(drawn_weight), "{font:?}");
         }
     }
 }
