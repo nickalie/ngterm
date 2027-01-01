@@ -31,7 +31,7 @@
 //! ▸ Interface element's ([`crate::interface_glyph`]).
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -39,10 +39,11 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    AnyElement, App, AssetSource, ClickEvent, Context, Decorations, Div, EntityId, EventEmitter, Font, FontWeight,
-    Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _,
-    Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, WindowButton,
-    WindowButtonLayout, WindowControlArea, WindowControls, div, prelude::FluentBuilder as _, px, svg,
+    AnyElement, App, AssetSource, ClickEvent, Context, Decorations, Div, Entity, EntityId, EventEmitter, Font,
+    FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement as _, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    WeakEntity, Window, WindowButton, WindowButtonLayout, WindowControlArea, WindowControls, div,
+    prelude::FluentBuilder as _, px, svg,
 };
 use ngterm_core::Core;
 use ngterm_core::app_actions::ActionEffect;
@@ -552,7 +553,7 @@ pub struct Titlebar {
 #[derive(Default)]
 struct MenuTrack {
     open: Cell<bool>,
-    popup: Cell<Option<EntityId>>,
+    popup: RefCell<Option<WeakEntity<PopupMenu>>>,
     /// The popup last built: a kept one is built again at each opening.
     last: Cell<Option<EntityId>>,
 }
@@ -563,21 +564,22 @@ impl MenuTrack {
     /// nothing.
     fn set_open(&self, open: bool, poster: &Poster) {
         if self.open.replace(open) != open {
-            self.popup.set(None);
+            self.popup.take();
             post(poster, |_| {});
         }
     }
 
     /// Popup `popup` now shows the menu; whether it is new, not one kept from an earlier opening.
-    fn built(&self, popup: EntityId) -> bool {
-        self.popup.set(Some(popup));
-        self.last.replace(Some(popup)) != Some(popup)
+    fn built(&self, popup: &Entity<PopupMenu>) -> bool {
+        self.popup.replace(Some(popup.downgrade()));
+        let id = Some(popup.entity_id());
+        self.last.replace(id) != id
     }
 
     /// Popup `popup` was released: the menu it showed is closed, unless another popup shows it by now.
     fn released(&self, popup: EntityId, poster: &Poster) {
-        if self.popup.get() == Some(popup) {
-            self.popup.set(None);
+        let shows = self.popup.borrow().as_ref().map(|popup| popup.entity_id());
+        if shows == Some(popup) {
             self.set_open(false, poster);
         }
     }
@@ -608,6 +610,14 @@ impl Titlebar {
     #[must_use]
     pub fn menu_open(&self) -> bool {
         self.menu.open.get()
+    }
+
+    /// Dismisses the open app menu, as an item's click does after running it.
+    pub(crate) fn dismiss_menu(&self, cx: &mut App) {
+        let popup = self.menu.popup.borrow().as_ref().and_then(WeakEntity::upgrade);
+        if let Some(popup) = popup {
+            popup.update(cx, |_, cx| cx.emit(gpui_kit::DismissEvent));
+        }
     }
 
     /// What the bar shows, as last synced.
@@ -1198,7 +1208,7 @@ impl Titlebar {
                 gpui_kit::Anchor::TopRight,
                 move |popup: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
                     let id = cx.entity_id();
-                    if built.built(id) {
+                    if built.built(&cx.entity()) {
                         let (track, poster) = (Rc::clone(&built), released.clone());
                         cx.on_release(move |_, _| track.released(id, &poster)).detach();
                     }
