@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use ngterm_proto::AppIdentity;
 
 use super::*;
+use crate::clusters::tests::CLUSTERS;
 use crate::model::{NewSession, StatusPane, WindowLibrary};
 use crate::persist::AppSettings;
 use crate::{CoreConfig, CoreState, WindowRequest};
@@ -708,4 +709,20 @@ fn an_attention_row_reveals_the_pane_in_its_own_window_when_another_holds_the_sa
     assert!(scratch(&core, a), "the other window's copy is left alone");
     assert_eq!(core.library().store(b).unwrap().selected_session_id(), Some(session));
     assert_eq!(core.library().store(a).unwrap().selected_session_id(), None);
+}
+
+#[test]
+fn a_long_workspace_name_ends_in_a_whole_cluster() {
+    for cluster in CLUSTERS {
+        let title = |count| {
+            let parts = TitlebarParts {
+                workspace_name: Some(cluster.repeat(count)),
+                ..parts()
+            };
+            compose(&parts, ToolbarMode::Normal).title
+        };
+        let kept = cluster.repeat(WORKSPACE_NAME_LIMIT);
+        assert_eq!(title(WORKSPACE_NAME_LIMIT), format!("{kept} — api"));
+        assert_eq!(title(WORKSPACE_NAME_LIMIT + 1), format!("{kept}… — api"));
+    }
 }

@@ -1,6 +1,7 @@
 //! Ported from upstream's `HudMarkdownTests`.
 
 use super::*;
+use crate::clusters::tests::{CLUSTERS, whole};
 
 fn plain(source: &str) -> Vec<String> {
     lines(source)
@@ -595,4 +596,32 @@ fn visible_text_needs_a_non_space_cell() {
     assert!(!renders_visible_text(""));
     assert!(!renders_visible_text("   \n\n"));
     assert!(!renders_visible_text("&nbsp;"));
+}
+
+#[test]
+fn a_row_is_split_and_clipped_between_clusters() {
+    // the markdown text is composed before it is laid out
+    for cluster in CLUSTERS.map(|cluster| cluster.nfc().collect::<String>()) {
+        let cluster = cluster.as_str();
+        let size = cell_count(cluster);
+        let text = cluster.repeat(12);
+        // the indent of a code row takes 4 cells
+        for width in size + 4..size * 12 {
+            for source in [text.clone(), format!("```\n{text}\n```")] {
+                for row in rows(&lines(&source), width) {
+                    whole(joined(&row).trim_start(), cluster);
+                }
+            }
+            let shown = joined(&clipped(&[run(&text, none())], width));
+            let kept = shown.strip_suffix('…').expect("cut");
+            assert_eq!(whole(kept, cluster), (width - 1) / size);
+        }
+    }
+    assert_eq!(clipped(&[run(CLUSTERS[1], none())], 3), [run("…", none())]);
+}
+
+#[test]
+fn a_cluster_of_two_styles_stays_on_one_row() {
+    let row = [run("ab👍", Style::BOLD), run("\u{1f3fd}c", none())];
+    assert_eq!(clipped(&row, 4), [run("ab", Style::BOLD), run("…", none())]);
 }

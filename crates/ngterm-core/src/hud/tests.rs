@@ -1,11 +1,14 @@
 //! Ported from upstream's `HudTests` (the spec, vocabulary and layout halves; the JSON coding tests belong to the
 //! protocol layer).
 
+use unicode_normalization::UnicodeNormalization as _;
+
 use super::layout::{
     HORIZONTAL_PADDING, NO_TEXT_COLOR, SPINNER_WIDTH, VERTICAL_PADDING, body_lines, cell_count, height_percent,
     height_points, markdown_body, width_percent, wrap, wrap_columns,
 };
 use super::*;
+use crate::clusters::tests::{CLUSTERS, whole};
 
 fn spec(message: &str) -> HudSpec {
     HudSpec::new(message)
@@ -757,4 +760,24 @@ fn pane_frames_merge_only_what_the_other_has() {
     assert_eq!(frames.pane(false), Some(frame(1.0)));
     assert_eq!(frames.pane(true), Some(frame(3.0)));
     assert_eq!(frames.detail, Some(frame(4.0)));
+}
+
+#[test]
+fn a_long_word_is_split_between_clusters_and_a_cluster_wider_than_the_row_inside_itself() {
+    for cluster in CLUSTERS {
+        let composed: String = cluster.nfc().collect();
+        let size = cell_count(&composed);
+        let word = format!("x{}", cluster.repeat(30));
+        for columns in size + 1..MAX_COLUMNS {
+            let rows = wrap(&word, columns);
+            assert_eq!(rows.concat(), format!("x{}", composed.repeat(30)));
+            for row in &rows {
+                whole(row.trim_start_matches('x'), &composed);
+                assert!(cell_count(row) <= columns, "{row} in {columns}");
+            }
+        }
+    }
+    let family = CLUSTERS[1];
+    assert_eq!(wrap(family, 3).concat(), family);
+    assert_eq!(wrap(family, 3).len(), 2);
 }

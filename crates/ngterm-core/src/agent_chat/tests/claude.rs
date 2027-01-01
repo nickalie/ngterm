@@ -775,6 +775,19 @@ fn oversized_output_is_capped_on_a_char_boundary() {
 }
 
 #[test]
+fn oversized_output_ends_in_a_whole_cluster() {
+    for cluster in crate::clusters::tests::CLUSTERS {
+        let output = cluster.repeat(OUTPUT_CAP);
+        let events = parse_bytes(&mut ClaudeParser::new(), call_and_result(&output).as_bytes());
+        let capped = tool(&events[1]).output.as_deref().unwrap();
+        assert_eq!(
+            crate::clusters::tests::whole(capped, cluster),
+            OUTPUT_CAP / cluster.len()
+        );
+    }
+}
+
+#[test]
 fn non_utf8_output_keeps_the_rest_of_the_line() {
     let mut bytes = call_and_result("before XX after").into_bytes();
     let at = bytes.windows(2).position(|pair| pair == b"XX").unwrap();
