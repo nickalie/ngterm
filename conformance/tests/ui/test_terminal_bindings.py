@@ -402,14 +402,18 @@ def test_the_wheel_scrolls_the_split_pane_under_the_pointer_not_the_focused_one(
         assert below == 0, f"the focused pane scrolled too: {below} rows below its viewport"
 
 
-# a page taller than its view, scrolled down a way once loaded: its title says when it is ready and when a wheel
-# turned up over it moves it back
+# a page taller than its view, scrolled down a way once loaded: its title says when that is drawn and when a wheel
+# turned up over it moves it back. The load can end before the first frame, and a wheel turned in between scrolls
+# nothing, so the text comes with the scroll and the page is ready at its first contentful paint
 WHEEL_PAGE = """<!doctype html><title>loading</title><body style="height: 6000px; margin: 0">
 <script>
 addEventListener("load", () => {
   scrollTo(0, 2000);
   addEventListener("scroll", () => { if (scrollY < 2000) document.title = "page-scrolled"; });
-  document.title = "page-ready";
+  new PerformanceObserver((list) => {
+    if (list.getEntriesByName("first-contentful-paint").length) document.title = "page-ready";
+  }).observe({type: "paint", buffered: true});
+  document.body.insertAdjacentHTML("beforeend", "<p style='position: fixed; top: 0'>page</p>");
 });
 </script>"""
 
