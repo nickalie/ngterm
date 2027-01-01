@@ -46,8 +46,9 @@ pub const WINDOW_PADDING: (f64, f64) = (8.0, 6.0);
 /// frames are in pixels, and upstream's Mac has one pixel in a point.
 const PIXELS_PER_POINT: f64 = 96.0 / 72.0;
 
-/// A cell of a font family (`None` for the default monospace) at a point size, width and height in points, for a
-/// session no terminal draws yet (upstream's `ControlServer.cellSize(family:size:)`).
+/// A cell of a font family (`None` for the default monospace) at a point size, width and height in the frontend's
+/// logical pixels (upstream's points), for a session no terminal draws yet (upstream's
+/// `ControlServer.cellSize(family:size:)`).
 pub type CellEstimator = Box<dyn Fn(Option<&str>, f64) -> (f64, f64)>;
 
 /// One armed auto-hide: the HUD of `session` comes down after `delay` unless an open, update or close superseded it.

@@ -70,7 +70,7 @@ pub fn cell_estimator(text: Arc<TextSystem>) -> ngterm_core::CellEstimator {
 pub struct PanelStyle {
     /// The pane fraction the panel takes across.
     pub width_fraction: f64,
-    /// The pane fraction it takes down, when no height in points was measured.
+    /// The pane fraction it takes down, when no height in pixels was measured.
     pub height_fraction: f64,
     /// The measured height, which wins over the fraction.
     pub height_points: Option<f64>,
