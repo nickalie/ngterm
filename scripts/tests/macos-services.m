@@ -262,6 +262,9 @@ static void checkServices(void) {
     [window makeFirstResponder:page];
     ngterm_web_focus_parent((__bridge void *)page);
     assert(window.firstResponder == second);
+    [window makeFirstResponder:first];
+    ngterm_web_focus_parent((__bridge void *)page);
+    assert(window.firstResponder == first);
     ngterm_web_theme((__bridge void *)page,
                      "window.ngtermThemeInstalled=true;");
     [page loadHTMLString:

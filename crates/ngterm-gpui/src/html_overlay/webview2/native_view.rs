@@ -30,7 +30,8 @@ pub trait NativeView {
     fn set_visible(&self, visible: bool);
     /// Gives the web view the keyboard.
     fn focus(&self);
-    /// Hands the keyboard back to the window.
+    /// Hands the keyboard back to the window if the web view has it, or if nothing in the window does. The system says
+    /// so: a focus report comes late, or not at all.
     fn focus_parent(&self);
     /// Moves the web view into window `parent` (its session went to another window).
     fn reparent(&self, parent: isize);

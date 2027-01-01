@@ -113,11 +113,8 @@ struct Registry {
     /// in one).
     covered: HashMap<AnyWindowHandle, bool>,
     windows: HashMap<AnyWindowHandle, isize>,
-    /// The page whose web view has the keyboard of each native window, or gets it: a web view reports its focus later
-    /// than the pump gives it, and a page can close between the two.
-    keyboards: HashMap<Option<isize>, Uuid>,
     /// Released pages' web views, closed by the pump, and the in-memory profile folders they leave.
-    graveyard: Vec<(Uuid, Rc<dyn NativeView>, Option<PathBuf>)>,
+    graveyard: Vec<(Rc<dyn NativeView>, Option<PathBuf>)>,
 }
 
 thread_local! {
@@ -302,11 +299,8 @@ fn run(job: Job, cx: &mut AsyncApp) {
         Job::HtmlRead { page, uri, reply } => cx.update(|_| html_read(page, &uri, reply)),
         Job::Bury => {
             let buried = with(|registry| std::mem::take(&mut registry.graveyard));
-            for (id, native, folder) in buried {
-                if was_given_keyboard(id) {
-                    keyboard_left(id);
-                    native.focus_parent();
-                }
+            for (native, folder) in buried {
+                native.focus_parent();
                 drop(native);
                 if let Some(folder) = folder {
                     store::remove_later(folder);
@@ -609,29 +603,11 @@ pub fn sync_later(id: Uuid) {
     send(Job::Sync(id));
 }
 
-/// The web view of page `id` has the keyboard of native window `parent`, or gets it: no other page there has it now.
-pub fn keyboard_given(id: Uuid, parent: Option<isize>) {
-    with(|registry| {
-        registry.keyboards.retain(|_, page| *page != id);
-        registry.keyboards.insert(parent, id);
-    });
-}
-
-/// The web view of page `id` lost the keyboard, or the pump hands it back.
-pub fn keyboard_left(id: Uuid) {
-    with(|registry| registry.keyboards.retain(|_, page| *page != id));
-}
-
-/// Whether page `id` was the last one of its native window to get the keyboard, and did not give it back since.
-pub fn was_given_keyboard(id: Uuid) -> bool {
-    with(|registry| registry.keyboards.values().any(|page| *page == id))
-}
-
-/// The web view of released page `id`, closed by the pump, and the in-memory profile folder it leaves. One that has the
-/// keyboard hands it back first: Windows leaves a window without the keyboard when the child that has it goes, and
-/// then gives it keys but no text (`WM_SYSKEYDOWN`, `WM_SYSCHAR`).
-pub fn bury(id: Uuid, native: Rc<dyn NativeView>, folder: Option<PathBuf>) {
-    with(|registry| registry.graveyard.push((id, native, folder)));
+/// A released page's web view, closed by the pump, and the in-memory profile folder it leaves. It hands the keyboard
+/// back first: Windows leaves a window without the keyboard when the child that has it goes, and then gives it keys but
+/// no text (`WM_SYSKEYDOWN`, `WM_SYSCHAR`).
+pub fn bury(native: Rc<dyn NativeView>, folder: Option<PathBuf>) {
+    with(|registry| registry.graveyard.push((native, folder)));
     send(Job::Bury);
 }
 
