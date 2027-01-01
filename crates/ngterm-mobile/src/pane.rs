@@ -37,8 +37,8 @@
 //! - **A pane shown with no grid** (0 columns or rows) waits without a terminal and attaches once the view gives it
 //!   one ([`crate::api::Pane::resize`]).
 //! - **Kitty images** are off (`kitty_image_limit` 0: the attach client's probe reports no support) unless the app
-//!   draws them ([`crate::MobileCore::show_images`], [`crate::images`]). An attach starts with none: the replay of the
-//!   screen has the text only.
+//!   draws them ([`crate::MobileCore::show_images`], [`crate::images`]). Those of the session follow the text of
+//!   an attach (`attach_bridge::IMAGES_VARIABLE`).
 
 mod clipboard;
 mod consent;
