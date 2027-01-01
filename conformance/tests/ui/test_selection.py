@@ -106,12 +106,18 @@ def test_a_copy_as_html_gives_a_target_to_a_safe_link_alone(ctl, ui, program, cl
     text = "safe unsafe orange"
     program.show(f"{at(COL, ROW)}{_link('https://example.com/', 'safe')} {_link('javascript:alert(1)', 'unsafe')} "
                  "\x1b[38;5;208morange")
-    program.drag((COL, ROW), (COL + len(text) - 1, ROW))
-    _wait_selected(ctl, program.sid, text)
     copied = clipboard(ctl)
-    ui.press(COPY)
-    copied.wait_text(text)
+    copied.set_text(COPIED_BEFORE)
+    with configured(ctl, "copy-on-select = primary\n"):
+        program.drag((COL, ROW), (COL + len(text) - 1, ROW))
+        _wait_selected(ctl, program.sid, text)
+        assert copied.text() == COPIED_BEFORE, "the selection alone reached the clipboard"
+        ui.press(COPY)
+        copied.wait_text(text)
     html = copied.data("text/html").decode()
+    if sys.platform.startswith("linux"):
+        assert copied.primary("UTF8_STRING").decode() == text
+        assert copied.primary("text/html").decode() == html, "the drag made another copy than the chord"
     links = re.findall(r'<a href="([^"]*)">([^<]*)</a>', html)
     assert links == [("https://example.com/", "safe"), ("#", "unsafe")]
     # a document that takes the paste knows no palette, so the color itself must be there

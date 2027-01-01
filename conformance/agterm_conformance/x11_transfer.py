@@ -11,7 +11,8 @@ does the reader of what the app copied:
   the XdndAware window under it, and goes through enter, position, the receiver's read of the data, drop and the
   receiver's finish. `case` changes this: "leave" leaves and "early" drops before the source answers the receiver's
   request for the data, and "refuse" refuses that request.
-- `read_clipboard(display, target)` asks CLIPBOARD's owner for `target`, as a program that pastes does.
+- `read_clipboard(display, target, selection)` asks the owner of CLIPBOARD, or of another `selection`, for `target`, as
+  a program that pastes does.
 
 All use python-xlib, which the atspi driver already needs."""
 
@@ -94,9 +95,11 @@ def drop_files(display: str, x: int, y: int, paths: Sequence[Path], *, case: str
         raise RuntimeError(f"the drop failed: {result.stdout}{result.stderr}")
 
 
-def read_clipboard(display: str, target: str) -> bytes | None:
-    """What CLIPBOARD's owner on `display` gives for `target`; None when it has no owner or does not offer it."""
-    result = subprocess.run(_command("read", target), env=_env(display), capture_output=True, timeout=READ_TIMEOUT + 5)
+def read_clipboard(display: str, target: str, selection: str = "CLIPBOARD") -> bytes | None:
+    """What the owner of `selection` on `display` gives for `target`; None when it has no owner or does not offer it."""
+    result = subprocess.run(
+        _command("read", target, selection), env=_env(display), capture_output=True, timeout=READ_TIMEOUT + 5,
+    )
     if result.returncode == NOT_OFFERED:
         return None
     if result.returncode != 0:
@@ -156,7 +159,7 @@ def _read_clipboard(args: Sequence[str]) -> None:
     display = xdisplay.Display()
     window = display.screen().root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
     result = display.intern_atom("CONFORMANCE_READ")
-    window.convert_selection(display.intern_atom("CLIPBOARD"), display.intern_atom(args[0]), result, X.CurrentTime)
+    window.convert_selection(display.intern_atom(args[1]), display.intern_atom(args[0]), result, X.CurrentTime)
     display.flush()
     end = time.monotonic() + READ_TIMEOUT
     while time.monotonic() < end:

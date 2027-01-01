@@ -128,6 +128,12 @@ class X11Clipboard(Clipboard):
 
         return read_clipboard(self.display, mime)
 
+    def primary(self, target: str) -> bytes | None:
+        """What the primary selection offers as `target`, which a middle-click pastes in another program."""
+        from agterm_conformance.x11_transfer import read_clipboard
+
+        return read_clipboard(self.display, target, "PRIMARY")
+
     def close(self) -> None:
         if self._owner is not None:
             self._owner.close()
