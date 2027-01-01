@@ -748,6 +748,22 @@ def test_a_page_sessions_own_close_closes_its_row_once_and_waits_for_a_pending_p
     assert_ok(ctl.request("workspace.delete", wid))
 
 
+@pytest.mark.since("0.42.0")
+@pytest.mark.covers("session.page")
+def test_page_sessions_that_close_themselves_in_a_row_leave_the_app_answering(ctl):
+    wid, (target,) = _workspace(ctl)
+    path = _closing_page_file(ctl)
+    # each close stays undoable for some seconds, so the closed rows are held at the same time
+    for _ in range(3):
+        page = assert_ok(ctl.request("session.page", target, html=str(path), javascript=True))["id"]
+        ctl.wait_tree(lambda tree, page=page: page not in session_ids(tree, wid))
+    for _ in range(5):
+        other = assert_ok(ctl.request("workspace.new"))["id"]
+        assert_ok(ctl.request("workspace.delete", other))
+    assert session_ids(ctl.tree(), wid) == [target]
+    assert_ok(ctl.request("workspace.delete", wid))
+
+
 # -- Convert to Companion
 
 
