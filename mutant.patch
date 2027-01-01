@@ -1,0 +1,41 @@
+diff --git a/crates/ngterm-gpui/src/chrome/button.rs b/crates/ngterm-gpui/src/chrome/button.rs
+index ba6bfc5..11bebb7 100644
+--- a/crates/ngterm-gpui/src/chrome/button.rs
++++ b/crates/ngterm-gpui/src/chrome/button.rs
+@@ -437,7 +437,7 @@ fn remember_keyboard(trigger: &FocusHandle, window: &Window, cx: &mut App) {
+     let taken_by = keyboard.taken_by.replace(trigger.downgrade());
+     let borrowed = focused
+         .as_ref()
+-        .is_some_and(|focused| focused == trigger || taken_by.is_some_and(|taken_by| taken_by == *focused));
++        .is_some_and(|focused| focused == trigger || (std::env::var_os("QA_MUTANT").is_none() && taken_by.is_some_and(|taken_by| taken_by == *focused)));
+     if keyboard.open.is_empty() && !borrowed {
+         keyboard.before = focused;
+     }
+diff --git a/crates/ngterm-gpui/src/html_overlay/webview2/native.rs b/crates/ngterm-gpui/src/html_overlay/webview2/native.rs
+index 2dc4b90..df3e7ce 100644
+--- a/crates/ngterm-gpui/src/html_overlay/webview2/native.rs
++++ b/crates/ngterm-gpui/src/html_overlay/webview2/native.rs
+@@ -600,7 +600,23 @@ impl NativeView for Native {
+     }
+ 
+     fn focus_parent(&self) {
++        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{KEYEVENTF_KEYUP, VK_MENU, keybd_event};
++        use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+         let parent = self.parent.get();
++        match std::env::var("QA_MUTANT").as_deref() {
++            Ok("never") => return,
++            Ok("steal") => {
++                // SAFETY: a mutant of the QA probe: takes the keyboard whatever has it.
++                unsafe {
++                    keybd_event(VK_MENU as u8, 0, 0, 0);
++                    keybd_event(VK_MENU as u8, 0, KEYEVENTF_KEYUP, 0);
++                    SetForegroundWindow(parent);
++                    SetFocus(parent);
++                }
++                return;
++            }
++            _ => {}
++        }
+         // SAFETY: reads this thread's focus window, which a browser's child window can be: a child of another process
+         // shares the input queue of its parent.
+         let focused = unsafe { GetFocus() };
