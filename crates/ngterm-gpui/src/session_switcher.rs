@@ -332,11 +332,17 @@ impl SessionSwitcher {
                     .text_color(dim)
                     .child(SharedString::from(candidate.subtitle.clone())),
             );
+        // upstream names the cloud "Remote"
+        let description = if candidate.remote {
+            format!("Remote · {}", candidate.subtitle)
+        } else {
+            candidate.subtitle.clone()
+        };
         div()
             .id(("session-switcher-row", index))
             .role(gpui_kit::Role::ListItem)
             .aria_label(SharedString::from(candidate.title.clone()))
-            .aria_description(SharedString::from(candidate.subtitle.clone()))
+            .aria_description(SharedString::from(description))
             .aria_selected(index == self.switcher.index())
             .flex()
             .flex_row()
