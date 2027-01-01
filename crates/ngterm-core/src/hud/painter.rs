@@ -18,6 +18,8 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
+use crate::terminal_text::stripping_escapes;
+
 /// Hides the cursor while the panel paints.
 pub const START: &str = "\x1b[?25l";
 /// Shows it again and resets the attributes when the painter stops (the script's exit trap).
@@ -102,9 +104,9 @@ fn interval(field: &str) -> Option<Duration> {
     Some(Duration::try_from_secs_f64(seconds).ok()?.max(MIN_INTERVAL))
 }
 
-/// Code points, the unit the app measured the lines in.
+/// Code points, the unit the app measured the lines in, without the codes that dim the count of the hidden rows.
 fn width(text: &str) -> i64 {
-    i64::try_from(text.chars().count()).unwrap_or(i64::MAX)
+    i64::try_from(stripping_escapes(text).chars().count()).unwrap_or(i64::MAX)
 }
 
 /// The rows of a block and how many lines they took.

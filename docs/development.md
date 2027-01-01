@@ -282,11 +282,13 @@ Linux build unless it names another OS.
   running in the session server, so the tree still reports it `backedByLive`. Sessions made at runtime start at
   once, shown or not. With no other unshown session that spawns, upstream's launch spawn pacer has nothing to pace,
   and the build has none.
-- Two texts differ from upstream by choice, so that a narrow pane and an error of more than one line stay readable:
+- Some texts differ from upstream by choice, so that a small pane and an error of more than one line stay readable:
   - A plain HUD wraps at the width of the widest panel that its pane permits, at most 60 columns, as a markdown HUD does
     (capability `hud-fits-pane`). Upstream always wraps it at 60, and a narrower panel breaks the rows inside a word. A
-    resized pane wraps the message again. The rows of a HUD higher than 80% of its pane do not fit: the last ones write
-    over each other on its last line.
+    resized pane wraps the message again.
+  - A panel is at most 80% of its pane high. A plain HUD with more rows shows the first ones, and the last line
+    counts the others ("… 3 more"), as upstream does for a markdown HUD only. Upstream writes the other rows of a
+    plain one over each other on the last line.
   - A line break or a tab inside the reason of a failure (`CommandFailure.cleaned`) is one space, so two lines of ssh do
     not join ("peerConnection reset"). Upstream drops both. `ngterm-core`'s `terminal_text::one_line` does this for each
     reason inside a sentence. `ngtermctl` prints a whole answer of ssh with its lines.
