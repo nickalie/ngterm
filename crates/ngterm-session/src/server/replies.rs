@@ -109,7 +109,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use ngterm_core::title_admission::is_notice;
+use ngterm_core::remote::reconnect::is_notice;
 use ngterm_ghostty_vt as vt;
 use ngterm_pty::ReadPause;
 use vt::{Boundaries, ReadCandidate, ReadScope, StringEnd};

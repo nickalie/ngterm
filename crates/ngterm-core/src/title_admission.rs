@@ -5,11 +5,8 @@
 //!
 //! One value per pane, guarded by the caller: [`TitleAdmission::admit`] runs where the title is reported (the pane's
 //! IO thread), [`TitleAdmission::complete`] where the queued title is taken (the frontend draining the pane's events).
-//! The reserved-prefix titles a pane's attach client and remote wrapper write ([`is_notice`]) are reports, never the
-//! pane's title, and bypass the admission.
-
-use crate::live::lead::LeadNotice;
-use crate::remote::reconnect::RemoteLinkNotice;
+//! The reserved-prefix titles a pane's attach client and remote wrapper write
+//! ([`is_notice`](crate::remote::reconnect::is_notice)) are reports, never the pane's title, and bypass the admission.
 
 /// The titles of one pane queued and not yet taken.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -38,12 +35,6 @@ impl TitleAdmission {
     pub fn complete(&mut self) {
         self.pending = self.pending.saturating_sub(1);
     }
-}
-
-/// Whether `title` is a lead or remote-link notice (a report under a reserved prefix), which bypasses the admission.
-#[must_use]
-pub fn is_notice(title: &str) -> bool {
-    LeadNotice::parse(title).is_some() || RemoteLinkNotice::parse(title).is_some()
 }
 
 /// Ported from upstream's `TitleAdmissionTests`.
@@ -98,14 +89,5 @@ mod tests {
         let mut admission = TitleAdmission::new();
         admission.complete();
         assert_eq!(admitted(&mut admission, &["T", "T"]), [true, false]);
-    }
-
-    #[test]
-    fn lead_and_remote_link_notices_are_told_from_titles() {
-        assert!(is_notice("ngterm-live-role;n1:leader:1"));
-        assert!(is_notice(&RemoteLinkNotice::title("n1")));
-        for title in ["build", "", "ngterm-live-role;", "ngterm-remote;n1"] {
-            assert!(!is_notice(title), "{title}");
-        }
     }
 }
