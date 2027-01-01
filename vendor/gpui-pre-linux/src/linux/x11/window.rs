@@ -1251,10 +1251,20 @@ impl X11WindowStatePtr {
         }
     }
 
+    /// Draws what changed since the last frame, so that text which no key brings goes to the element that has the
+    /// focus now (ngterm patch 0017).
+    fn draw_before_text(&self) {
+        self.refresh(RequestFrameOptions {
+            before_text: true,
+            ..Default::default()
+        });
+    }
+
     pub fn handle_ime_commit(&self, text: String) {
         if self.is_blocked() {
             return;
         }
+        self.draw_before_text();
         let mut state = self.state.borrow_mut();
         if let Some(mut input_handler) = state.input_handler.take() {
             drop(state);
@@ -1268,6 +1278,7 @@ impl X11WindowStatePtr {
         if self.is_blocked() {
             return;
         }
+        self.draw_before_text();
         let mut state = self.state.borrow_mut();
         if let Some(mut input_handler) = state.input_handler.take() {
             drop(state);
