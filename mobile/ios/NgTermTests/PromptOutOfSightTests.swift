@@ -14,6 +14,7 @@ import UIKit
 @Suite("the sheet over a session out of sight")
 internal struct PromptOutOfSightTests {
     // `work` attached and on screen in the app's frame
+    @MainActor
     private struct Shown {
         let graph: AppGraph
         let core: FakeMobileCore
