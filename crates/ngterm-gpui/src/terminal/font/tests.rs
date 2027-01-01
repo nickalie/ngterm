@@ -77,6 +77,18 @@ fn a_style_with_its_own_families_falls_back_to_the_regular_ones_after_the_defaul
     assert_eq!(fallbacks, Some(expected.to_vec()));
 }
 
+/// The text system loads a family again for each different list of families.
+#[test]
+fn the_styles_of_a_loaded_config_share_one_list_of_families() {
+    let mut config = ngterm_core::ghostty_config::GhosttyConfig::default();
+    config.font.family = vec!["Hack".into(), "DejaVu Sans".into()];
+    config.finalize();
+    let fonts = Fonts::resolve(&config.font, &|_| true, &|_| true);
+    for font in [&fonts.bold, &fonts.italic, &fonts.bold_italic] {
+        assert_eq!(font.fallbacks, fonts.regular.fallbacks);
+    }
+}
+
 #[test]
 fn the_configured_families_do_not_change_the_saved_form_of_a_fallback_list() {
     let fallbacks = FontFallbacks::from_fonts(vec!["Hack".into()]).with_configured_families(vec!["Hack".into()]);
