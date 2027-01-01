@@ -44,8 +44,9 @@ public protocol PageCoreClient: AnyObject, Sendable {
     /// What the web view of a page did.
     func pageReport(pageId: String, report: PageReport) throws
 
-    /// The file at `address`, which has the page's own scheme; it throws why the page does not get it
-    /// (``PageError/Refused(reason:)``).
+    /// The file at `address`, which has the scheme of the page's files or is the address of its text.
+    ///
+    /// It throws why the page does not get it (``PageError/Refused(reason:)``).
     nonisolated(nonsending) func pageResource(pageId: String, address: String) async throws -> PageFile
 
     /// The answer, as JSON, to the request `body`, the JSON that the page's main frame posted to the handler that

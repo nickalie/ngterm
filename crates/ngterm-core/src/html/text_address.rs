@@ -1,6 +1,7 @@
 //! The address of an HTML file that its page shows from its text: one that the app answers with the file as it is then,
 //! so that the page can load itself again (a script, a refresh, a link, a form). The policy judges that address as the
-//! `about:blank` upstream shows the text at, and each engine keeps the page there without an origin.
+//! `about:blank` upstream shows the text at. WPE gives the page there no origin, and a phone does the same with a policy.
+//! `WKWebView` on macOS and `WebView2` have no such rule: there, only the address keeps the page from the others.
 
 use url::{Position, Url};
 use uuid::Uuid;
