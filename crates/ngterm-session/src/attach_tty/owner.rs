@@ -476,25 +476,25 @@ impl Relay {
 
     /// The metadata sent when it changed, as a config reload when its colours did (module docs).
     fn send_metadata(&mut self, fx: &mut Effects) {
-        let before = self.sent.clone();
-        if let Some(metadata) = self.changed_metadata() {
-            let message = if same_colours(&metadata, &before) {
-                Outgoing::Metadata
-            } else {
+        if let Some((metadata, reload)) = self.changed_metadata() {
+            let message = if reload {
                 Outgoing::ConfigReload
+            } else {
+                Outgoing::Metadata
             };
             fx.outgoing.push(message(metadata));
         }
     }
 
-    /// The metadata when it changed, taken as sent.
-    fn changed_metadata(&mut self) -> Option<ReplyMetadata> {
+    /// The metadata when it changed, taken as sent, and whether its colours did.
+    fn changed_metadata(&mut self) -> Option<(ReplyMetadata, bool)> {
         let metadata = self.metadata();
         if metadata == self.sent {
             return None;
         }
+        let reload = !same_colours(&metadata, &self.sent);
         self.sent = metadata.clone();
-        Some(metadata)
+        Some((metadata, reload))
     }
 
     /// Program output excludes clipboard operations resolved through delegation. Snapshots replay recovery values.
@@ -751,14 +751,15 @@ impl Relay {
     }
 
     /// The outer terminal's grid changed, with its window's pixels when the terminal reports them; the metadata to send
-    /// with the grid when it changed too (none while the probe is under way: its fence sends it).
+    /// with the grid when it changed too, and whether as a config reload (none while the probe is under way: its fence
+    /// sends it).
     pub fn resize(
         &mut self,
         grid: GridSize,
         pixels: Option<(u32, u32)>,
         now: Instant,
         fx: &mut Effects,
-    ) -> Option<ReplyMetadata> {
+    ) -> Option<(ReplyMetadata, bool)> {
         self.grid = grid;
         self.window_cell = window_cell(grid, pixels);
         if self.window_cell.is_none() && self.fences_work == Some(true) {

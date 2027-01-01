@@ -638,8 +638,8 @@ fn the_cell_size_follows_the_window_and_is_sent_when_it_changes() {
     let grid = GridSize { cols: 100, rows: 50 };
     let changed = relay.resize(grid, Some((1000, 1000)), now, &mut fx);
     assert_eq!(
-        changed.map(|metadata| (metadata.cell_width_px, metadata.cell_height_px)),
-        Some((10, 20)),
+        changed.map(|(metadata, reload)| (metadata.cell_width_px, metadata.cell_height_px, reload)),
+        Some((10, 20, false)),
         "sent with the grid"
     );
     assert_eq!(relay.resize(grid, Some((1000, 1000)), now, &mut fx), None);
@@ -661,6 +661,21 @@ fn the_cell_size_follows_the_window_and_is_sent_when_it_changes() {
     );
     relay.answer(Answer::CellSize { width: 20, height: 40 }, now, &mut fx);
     assert!(!relay.answering(now));
+}
+
+#[test]
+fn colours_that_came_after_the_probe_was_given_up_go_with_a_new_grid_as_a_config_reload() {
+    let now = Instant::now();
+    let mut relay = Relay::new(None, GRID, None);
+    let mut fx = Effects::default();
+    relay.start(true, now, &mut fx);
+    relay.tick(now + PROBE_GIVE_UP, &mut fx);
+    assert_eq!(facts_sent(&mut relay, vec![ground(WHITE)]), []);
+    let (metadata, reload) = relay
+        .resize(GridSize { cols: 100, rows: 50 }, Some((1000, 1000)), now, &mut fx)
+        .unwrap();
+    assert_eq!((metadata.background, metadata.cell_width_px), (Some(WHITE), 10));
+    assert!(reload, "a program in mode 2031 gets a report of its new colours");
 }
 
 #[test]
