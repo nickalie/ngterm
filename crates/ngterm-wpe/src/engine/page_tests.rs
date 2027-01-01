@@ -76,18 +76,9 @@ fn a_move_with_a_button_down_is_a_drag() {
                 modifiers,
             };
             let command = ViewCommand::Input(Input::Pointer(pointer));
-            assert_eq!(path_of_command(command), Some(expected), "{kind:?} {modifiers:?}");
+            assert_eq!(path_of(&command), Some(expected), "{kind:?} {modifiers:?}");
         }
     }
-}
-
-fn path_of_command(command: ViewCommand) -> Option<Path> {
-    path_of(&Delivery {
-        command,
-        time: 0,
-        handed_text: None,
-        copies: None,
-    })
 }
 
 #[test]
@@ -113,22 +104,14 @@ fn the_shortcuts_and_commands_of_a_copy_and_a_cut_count_as_copies() {
             keycode: None,
             modifiers,
         };
-        assert_eq!(
-            path_of_command(ViewCommand::Input(Input::Key(key))),
-            Some(expected),
-            "{key:?}"
-        );
+        assert_eq!(path_of(&ViewCommand::Input(Input::Key(key))), Some(expected), "{key:?}");
     }
     for (command, expected) in [
         (EditingCommand::Copy, Path::Copy),
         (EditingCommand::Cut, Path::Copy),
         (EditingCommand::SelectAll, Path::Direct),
     ] {
-        assert_eq!(
-            path_of_command(ViewCommand::Editing(command)),
-            Some(expected),
-            "{command:?}"
-        );
+        assert_eq!(path_of(&ViewCommand::Editing(command)), Some(expected), "{command:?}");
     }
 }
 
@@ -150,7 +133,7 @@ fn only_a_wheel_with_a_button_down_waits_for_the_press() {
             modifiers,
         };
         assert_eq!(
-            path_of_command(ViewCommand::Input(Input::Scroll(scroll))),
+            path_of(&ViewCommand::Input(Input::Scroll(scroll))),
             Some(expected),
             "{modifiers:?}"
         );

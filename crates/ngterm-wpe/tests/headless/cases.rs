@@ -215,6 +215,18 @@ pub const CASES: &[(&str, Case)] = &[
         crate::copies::paste_after_a_copy_that_does_not_come,
     ),
     (
+        "a_copy_in_another_page_after_a_paste_does_not_change_it",
+        crate::copies::copy_after_a_paste,
+    ),
+    (
+        "a_paste_gets_the_last_copy_of_two_pages",
+        crate::copies::copies_in_two_pages,
+    ),
+    (
+        "a_paste_directly_after_a_styled_copy_brings_text_only",
+        crate::copies::paste_after_a_styled_copy,
+    ),
+    (
         "the_wheel_with_a_button_down_scrolls_after_the_press",
         crate::copies::wheel_with_the_button_down,
     ),

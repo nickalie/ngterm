@@ -29,9 +29,11 @@ pub(super) enum Path {
     Direct,
     /// Past both queues: a command that copies or cuts.
     Copy,
-    /// Past both queues or through the key queue: input method text, as `WebKit` picks, and a paste that brings its
-    /// text, which must not replace the text of an earlier paste that the page did not answer.
+    /// Past both queues or through the key queue: input method text, as `WebKit` picks.
     Text,
+    /// The same: a paste that brings its text, which must not replace the text of an earlier paste that the page did
+    /// not answer.
+    Paste,
     /// Past both queues: a turn of the wheel with a button down, which must not move the page below the press.
     HeldWheel,
     /// Past both queues, and kept only behind input that is held.
@@ -39,8 +41,8 @@ pub(super) enum Path {
 }
 
 impl Path {
-    pub(super) const fn copies(self) -> bool {
-        matches!(self, Self::CopyKey | Self::Copy)
+    const fn uses_clipboard(self) -> bool {
+        matches!(self, Self::CopyKey | Self::Copy | Self::Paste)
     }
 }
 
@@ -64,12 +66,9 @@ pub(super) struct Proof {
 /// The events that the page may not have answered, and the input `T` held behind them.
 pub(super) struct Order<T> {
     pointers: VecDeque<Pointer>,
-    /// The keys and what waits for an answer as they do: for each, if it copies.
+    /// The keys and what waits for an answer as they do: for each, if it copies or pastes.
     keys: VecDeque<bool>,
     held: VecDeque<(Path, T)>,
-    /// The copies that came in, and those of them that the page answered.
-    copies: u64,
-    copied: u64,
 }
 
 impl<T> Default for Order<T> {
@@ -78,8 +77,6 @@ impl<T> Default for Order<T> {
             pointers: VecDeque::new(),
             keys: VecDeque::new(),
             held: VecDeque::new(),
-            copies: 0,
-            copied: 0,
         }
     }
 }
@@ -87,7 +84,6 @@ impl<T> Default for Order<T> {
 impl<T> Order<T> {
     /// `input` to hand to `WebKit` now; `None` when it is held.
     pub(super) fn admit(&mut self, path: Path, input: T) -> Option<T> {
-        self.copies += u64::from(path.copies());
         if self.held.is_empty() && self.is_free(path) {
             self.sent(path);
             return Some(input);
@@ -104,16 +100,6 @@ impl<T> Order<T> {
     /// The first held input.
     pub(super) fn next(&self) -> Option<&T> {
         self.held.front().map(|(_, input)| input)
-    }
-
-    /// The number of the last copy that came in, while the page did not answer it.
-    pub(super) fn pending_copy(&self) -> Option<u64> {
-        (self.copied < self.copies).then_some(self.copies)
-    }
-
-    /// Whether the page answered copy `number`.
-    pub(super) fn has_copied(&self, number: u64) -> bool {
-        self.copied >= number
     }
 
     /// The next held input that may go now.
@@ -147,24 +133,17 @@ impl<T> Order<T> {
         })
     }
 
-    /// The page gave `proof`.
-    pub(super) fn answered(&mut self, proof: Proof) {
+    /// The page gave `proof`. Returns whether it answered a copy or a paste.
+    pub(super) fn answered(&mut self, proof: Proof) -> bool {
         if proof.pointer {
             self.pointers.pop_front();
         }
-        if proof.key && self.keys.pop_front() == Some(true) {
-            self.copied += 1;
-        }
+        proof.key && self.keys.pop_front() == Some(true)
     }
 
     /// The web process is gone, and `WebKit`'s queues with it: what was held.
     pub(super) fn clear(&mut self) -> impl Iterator<Item = T> + use<T> {
-        let ended = Self {
-            copies: self.copies,
-            copied: self.copies,
-            ..Self::default()
-        };
-        std::mem::replace(self, ended).held.into_iter().map(|(_, input)| input)
+        std::mem::take(self).held.into_iter().map(|(_, input)| input)
     }
 
     fn clicked(&self) -> bool {
@@ -184,7 +163,7 @@ impl<T> Order<T> {
             Path::Hover | Path::Drag | Path::Follower => true,
             Path::Button => self.keys.is_empty() && !self.needs_a_later_button(),
             Path::Key | Path::CopyKey | Path::HeldWheel => !self.clicked(),
-            Path::Direct | Path::Copy | Path::Text => self.keys.is_empty() && !self.clicked(),
+            Path::Direct | Path::Copy | Path::Text | Path::Paste => self.keys.is_empty() && !self.clicked(),
         }
     }
 
@@ -213,7 +192,9 @@ impl<T> Order<T> {
                     late: false,
                 });
             }
-            Path::Key | Path::CopyKey | Path::Copy | Path::Text => self.keys.push_back(path.copies()),
+            Path::Key | Path::CopyKey | Path::Copy | Path::Text | Path::Paste => {
+                self.keys.push_back(path.uses_clipboard());
+            }
             Path::Direct | Path::HeldWheel | Path::Follower => {}
         }
     }

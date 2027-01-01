@@ -138,6 +138,84 @@ pub fn paste_after_a_copy_that_does_not_come(h: &Harness, _: &Context) -> Outcom
     Ok(())
 }
 
+/// A paste keeps its text when the user copies in another page after it, whatever still holds the paste: keys of its
+/// page before it, its page that did not read the clipboard yet, or a copy of a third page before it.
+pub fn copy_after_a_paste(h: &Harness, _: &Context) -> Outcome {
+    for by in ["key", "command"] {
+        let view = empty(h)?;
+        let other = selected(h, "later")?;
+        if by == "key" {
+            slow_next(h, view, "keydown", 300)?;
+            paste(h, view, "one");
+        } else {
+            slow_next(h, view, "mousemove", 300)?;
+            pointer(h, view, PointerKind::Move, Modifiers::empty());
+            h.host.set_clipboard("one".to_owned());
+            h.host.editing_command(view, EditingCommand::Paste);
+        }
+        chord(h, other, COPY);
+        value_is(h, view, "a.value", "one").map_err(|error| format!("by {by}: {error}"))?;
+        copied(h, "later")?;
+        h.host.close_view(view);
+        h.host.close_view(other);
+    }
+
+    let first = selected(h, "new")?;
+    let view = empty(h)?;
+    let other = selected(h, "later")?;
+    slow_next(h, first, "keydown", 300)?;
+    chord(h, first, COPY);
+    paste(h, view, "OLD");
+    chord(h, other, COPY);
+    value_is(h, view, "a.value", "new")?;
+    copied(h, "later")?;
+    for view in [first, view, other] {
+        h.host.close_view(view);
+    }
+    Ok(())
+}
+
+/// Of the copies in a busy page and then in an idle one, a paste brings the last, also when the busy page comes too
+/// late.
+pub fn copies_in_two_pages(h: &Harness, _: &Context) -> Outcome {
+    for busy in [300, 1500] {
+        let note = |error| format!("busy for {busy} ms: {error}");
+        let first = selected(h, "first")?;
+        let second = selected(h, "second")?;
+        let view = empty(h)?;
+        slow_next(h, first, "keydown", busy)?;
+        chord(h, first, COPY);
+        chord(h, second, COPY);
+        paste(h, view, "OLD");
+        value_is(h, view, "a.value", "second").map_err(note)?;
+        let last = if busy == 300 { "second" } else { "first" };
+        copied(h, last).map_err(note)?;
+        for view in [first, second, view] {
+            h.host.close_view(view);
+        }
+    }
+    Ok(())
+}
+
+/// A paste brings text only, also when the copy with its style is not on the desktop yet.
+pub fn paste_after_a_styled_copy(h: &Harness, _: &Context) -> Outcome {
+    let view = empty(h)?;
+    h.evaluate(
+        view,
+        "document.body.innerHTML = '<div id=from><b>bold</b></div><div id=to contenteditable></div>'; \
+         getSelection().selectAllChildren(document.getElementById('from')); \
+         addEventListener('keyup', () => document.getElementById('to').focus(), { once: true }); true",
+        None,
+    )?;
+    chord(h, view, COPY);
+    // nobody takes the engine's events meanwhile
+    std::thread::sleep(Duration::from_millis(300));
+    paste(h, view, "OLD");
+    value_is(h, view, "document.getElementById('to').innerHTML", "bold")?;
+    h.host.close_view(view);
+    Ok(())
+}
+
 const IN_BUTTON: (f64, f64) = (50.0, 40.0);
 const RED: (u8, u8, u8) = (0xc0, 0x30, 0x30);
 const BLUE: (u8, u8, u8) = (0x30, 0x30, 0xc0);

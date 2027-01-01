@@ -9,14 +9,13 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_channel::Sender;
 use glib::prelude::*;
 use glib::translate::ToGlibPtr;
 
-use super::copies::{self, Copies};
-use super::interaction::HandedText;
+use super::copies::{self, HandedText, Turn};
 use super::order::{Order, Path, Proof};
 use super::platform::{Display, Link, View};
 use super::webkit::{
@@ -53,10 +52,10 @@ struct Delivery {
     command: ViewCommand,
     /// When it came.
     time: u32,
-    /// The clipboard's text for a paste.
-    handed_text: Option<HandedText>,
-    /// What a paste waits for in other pages.
-    copies: Option<Copies>,
+    /// The text for a paste, unless a copy of its turn replaces it.
+    handed_text: Option<Rc<str>>,
+    /// What a copy or a paste waits for in other pages.
+    turn: Turn,
 }
 
 /// A page's web view and what it was built with.
@@ -84,8 +83,6 @@ pub(crate) struct Page {
     /// The number of the proof that the page was asked for; `None` while none is.
     awaited_proof: Cell<Option<u64>>,
     last_proof: Cell<u64>,
-    /// When the last copy was asked for.
-    copy_asked: Cell<Instant>,
 }
 
 impl Page {
@@ -139,7 +136,6 @@ impl Page {
             order: std::cell::RefCell::default(),
             awaited_proof: Cell::new(None),
             last_proof: Cell::new(0),
-            copy_asked: Cell::new(Instant::now()),
         });
         if let Some(background) = spec.background {
             page.web_view.set_background_color(background);
@@ -216,40 +212,35 @@ impl Page {
 
     /// Runs one command, input in the order it came ([`super::order`]).
     pub(crate) fn apply(self: &Rc<Self>, command: ViewCommand) {
-        let handed_text = super::take_handed_text(&command);
-        let after_copies = handed_text.as_ref().is_some_and(HandedText::follows_copies);
+        let (path, handed_text, turn) = match super::take_handed_text(&command) {
+            Some(HandedText { text, turn }) => {
+                copies::paste(self.id);
+                (Some(Path::Paste), Some(text), turn)
+            }
+            None => match path_of(&command) {
+                Some(path @ (Path::CopyKey | Path::Copy)) => (Some(path), None, copies::copy(self.id)),
+                path => (path, None, Turn::default()),
+            },
+        };
         let delivery = Delivery {
             time: event_time(),
-            copies: after_copies.then(|| Copies::before_a_paste_into(self.id)).flatten(),
             handed_text,
+            turn,
             command,
         };
-        let Some(path) = path_of(&delivery) else {
+        let Some(path) = path else {
             return self.run(delivery);
         };
-        if path.copies() {
-            self.copy_asked.set(Instant::now());
-        }
-        if let Some(copies) = &delivery.copies {
-            copies.end_wait_of(self);
+        if delivery.turn.has_come() {
+            let admitted = self.order.borrow_mut().admit(path, delivery);
+            if let Some(delivery) = admitted {
+                self.run(delivery);
+            }
+        } else {
+            delivery.turn.wake(self);
             self.order.borrow_mut().hold(path, delivery);
-            return self.ask_for_proof();
-        }
-        let admitted = self.order.borrow_mut().admit(path, delivery);
-        if let Some(delivery) = admitted {
-            self.run(delivery);
         }
         self.ask_for_proof();
-    }
-
-    /// The number of the last copy that the page still has to make, and when it was asked for.
-    pub(super) fn pending_copy(&self) -> Option<(u64, Instant)> {
-        let number = self.order.borrow().pending_copy()?;
-        Some((number, self.copy_asked.get()))
-    }
-
-    pub(super) fn has_copied(&self, number: u64) -> bool {
-        self.closed.get() || self.order.borrow().has_copied(number)
     }
 
     /// Asks the page for the next proof that the order wants, one at a time.
@@ -290,10 +281,9 @@ impl Page {
             return;
         }
         self.awaited_proof.set(None);
-        let copying = self.order.borrow().pending_copy().is_some();
-        self.order.borrow_mut().answered(proof);
-        if copying {
-            copies::changed();
+        let used_clipboard = self.order.borrow_mut().answered(proof);
+        if used_clipboard {
+            copies::answered(self.id);
         }
         self.release_held();
     }
@@ -301,8 +291,12 @@ impl Page {
     /// Runs the held input that may go now.
     pub(super) fn release_held(self: &Rc<Self>) {
         while !self.closed.get() {
-            let waits = |delivery: &Delivery| delivery.copies.as_ref().is_some_and(|copies| !copies.are_made());
-            if self.order.borrow().next().is_some_and(waits) {
+            if self
+                .order
+                .borrow()
+                .next()
+                .is_some_and(|delivery| !delivery.turn.has_come())
+            {
                 break;
             }
             let released = self.order.borrow_mut().release();
@@ -322,7 +316,7 @@ impl Page {
                 self.run(delivery);
             }
         }
-        copies::changed();
+        copies::ended(self.id);
     }
 
     /// Hands `delivery` to `WebKit`.
@@ -330,7 +324,7 @@ impl Page {
         if let Some(text) = &delivery.handed_text
             && let Some(display) = super::with(|engine| engine.display.clone())
         {
-            text.put(&display);
+            super::interaction::set_clipboard(&display, delivery.turn.copied().unwrap_or(text));
         }
         match delivery.command {
             ViewCommand::Load(load) => self.load(load),
@@ -797,12 +791,9 @@ const fn navigation_type_of(kind: webkit::WebKitNavigationType) -> NavigationTyp
 /// The buttons that `WebKit` reads from a move's modifiers.
 const DRAG_BUTTONS: Modifiers = Modifiers::BUTTON1.union(Modifiers::BUTTON2).union(Modifiers::BUTTON3);
 
-/// How `delivery` reaches the page; `None` for one that acts on the view and waits for no input.
-const fn path_of(delivery: &Delivery) -> Option<Path> {
-    if delivery.handed_text.is_some() {
-        return Some(Path::Text);
-    }
-    match &delivery.command {
+/// How `command` reaches the page; `None` for one that acts on the view and waits for no input.
+const fn path_of(command: &ViewCommand) -> Option<Path> {
+    match command {
         ViewCommand::Input(Input::Pointer(pointer)) => Some(match pointer.kind {
             PointerKind::Enter | PointerKind::Leave | PointerKind::Move
                 if pointer.modifiers.intersects(DRAG_BUTTONS) =>

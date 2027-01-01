@@ -1649,12 +1649,19 @@ and a paste waits until the page answered the one before it, so two pastes in a 
 for each page, but all pages share the clipboard: a paste into another page can replace a text that a busy page did not
 read yet. It does not wait for that page, as a page that hangs would then block the pastes of all others.
 
-A paste gets the last copy that the user made before it, also when the desktop does not have it yet (`engine::copies`).
-Each copy of a page goes to the app, which puts it on the desktop's clipboard and tells the engine (`copy_taken`). A text
-that the app read before that is too old: the engine pastes the copy instead. The primary selection of a middle click is
-never too old. A paste also waits for the copy shortcuts and commands that other pages did not answer, but only until 1 s
-after the copy. A page that hangs longer does not hold it, and it brings the text of the desktop. The wait does not know
-when another program copied: its copy in that second can lose to the copy of a busy page, on the desktop too.
+A paste gets the last copy that the user made before it, and no later one (`engine::copies`). The engine keeps one order
+of the copy shortcuts, the copy commands and the pastes of all pages:
+
+- A copy waits until the other pages answered the copies and the pastes before it, but only until 500 ms after each of
+  them.
+- A paste waits for the copies before it, until 1 s after each of them. It does not wait for a copy that is older than
+  one that is made. If none of them gives a text, the paste brings the text of the desktop.
+- Each copy goes to the app, which puts it on the desktop's clipboard and tells the engine (`copy_taken`). A text that
+  the app read before that is too old: the engine pastes the copy instead. It pastes the text only.
+- The primary selection of a middle click waits for no copy, and no copy replaces it.
+
+A page that hangs longer still puts its late copy on the desktop, over a newer one. The engine also does not know when
+another program copied: its copy in that second can lose to the copy of a busy page, on the desktop too.
 
 `WebKit` scrolls a page for the wheel on a thread that does not wait for the page's scripts. So a wheel turn with a
 button down waits until the page answered the press, as the press would else hit what the scroll put below the pointer. A

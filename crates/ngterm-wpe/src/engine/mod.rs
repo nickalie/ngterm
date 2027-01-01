@@ -61,7 +61,7 @@ struct Engine {
     /// The `<select>` popups shown, until answered or closed.
     menus: HashMap<MenuToken, interaction::OptionMenuObject>,
     /// The desktop's text, until the paste that it was handed over for comes.
-    handed_text: Option<interaction::HandedText>,
+    handed_text: Option<copies::HandedText>,
     network_filter: NetworkFilter,
     next_token: u64,
 }
@@ -205,12 +205,12 @@ fn apply(command: Command) {
         Command::Reply(token, reply) => reply_script_message(token, reply),
         Command::Scheme(token, response) => finish_scheme_request(token, &response),
         Command::Clipboard(text) => {
-            with(|engine| engine.handed_text = Some(interaction::HandedText::clipboard(text)));
+            with(|engine| engine.handed_text = Some(copies::hand_over(text)));
         }
         Command::Primary(text) => {
-            with(|engine| engine.handed_text = Some(interaction::HandedText::primary(text)));
+            with(|engine| engine.handed_text = Some(copies::hand_over_primary(text)));
         }
-        Command::CopyTaken => interaction::copy_taken(),
+        Command::CopyTaken => copies::on_the_desktop(),
         Command::OptionMenu(token, index) => interaction::choose_option(token, index),
         Command::Quit => {}
     }
@@ -437,7 +437,7 @@ fn close_view(id: ViewId) {
     }
     if let Some(page) = page {
         page.close();
-        copies::changed();
+        copies::ended(id);
     }
 }
 
@@ -452,7 +452,7 @@ fn drain<K: Copy + Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>, matches: im
 }
 
 /// The desktop's text that was handed over for `command`, if it is a paste.
-fn take_handed_text(command: &ViewCommand) -> Option<interaction::HandedText> {
+fn take_handed_text(command: &ViewCommand) -> Option<copies::HandedText> {
     if !interaction::takes_handed_text(command) {
         return None;
     }

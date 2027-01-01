@@ -33,7 +33,7 @@ fn a_key_with_no_click_before_it_goes_at_once() {
 
 #[test]
 fn what_follows_a_click_waits_until_the_page_answered_the_press_and_the_release() {
-    for path in [Path::Key, Path::Direct, Path::Text] {
+    for path in [Path::Key, Path::Direct, Path::Text, Path::Paste] {
         let mut order = sent(&[Path::Button, Path::Button]);
         assert_eq!(order.admit(path, "input"), None, "{path:?}");
         assert_eq!(order.release(), None, "{path:?}");
@@ -136,14 +136,14 @@ fn a_key_after_two_quick_clicks_can_wait_for_a_rendering_update() {
 
 #[test]
 fn a_paste_with_its_text_waits_for_the_paste_before_it() {
-    let mut order = sent(&[Path::Text]);
-    assert_eq!(order.admit(Path::Text, "paste"), None);
+    let mut order = sent(&[Path::Paste]);
+    assert_eq!(order.admit(Path::Paste, "paste"), None);
     assert_eq!(settle(&mut order), [(false, vec!["paste"]), (false, vec![])]);
 }
 
 #[test]
 fn a_click_and_a_command_wait_for_the_keys_before_them() {
-    for path in [Path::Button, Path::Direct, Path::Text] {
+    for path in [Path::Button, Path::Direct, Path::Text, Path::Paste] {
         let mut order = sent(&[Path::Key, Path::Key]);
         assert_eq!(order.admit(path, "input"), None, "{path:?}");
         assert_eq!(
@@ -227,57 +227,25 @@ fn a_wheel_with_no_button_down_passes_a_click_that_the_page_did_not_answer() {
 }
 
 #[test]
-fn a_copy_is_pending_until_the_page_answered_its_key_or_its_command() {
-    for path in [Path::CopyKey, Path::Copy] {
+fn the_answer_to_a_copy_or_a_paste_is_told_from_the_others() {
+    for path in [Path::CopyKey, Path::Copy, Path::Paste] {
         let mut order = Named::default();
-        assert_eq!(order.pending_copy(), None);
-        if path == Path::CopyKey {
-            order.admit(Path::Key, "control down");
-        }
-        assert_eq!(order.admit(path, "copy"), Some("copy"));
+        order.admit(Path::Key, "control down");
+        order.admit(path, "use");
         order.admit(Path::Key, "up");
-        assert_eq!(order.pending_copy(), Some(1), "{path:?}");
-        let mut proofs = 0;
-        while order.pending_copy().is_some() {
-            let proof = order.wanted().expect("the copy waits");
-            order.answered(proof);
-            proofs += 1;
+        let mut answers = Vec::new();
+        while let Some(proof) = order.wanted() {
+            answers.push(order.answered(proof));
+            while order.release().is_some() {}
         }
-        assert!(order.has_copied(1));
-        assert_eq!(proofs, if path == Path::CopyKey { 2 } else { 1 }, "{path:?}");
+        assert_eq!(answers, [false, true, false], "{path:?}");
     }
-}
-
-#[test]
-fn a_held_copy_is_pending_and_a_later_one_does_not_make_an_earlier_one_pending_again() {
-    let mut order = sent(&[Path::Button]);
-    assert_eq!(order.admit(Path::CopyKey, "one"), None);
-    assert_eq!(order.pending_copy(), Some(1));
-    assert_eq!(order.admit(Path::CopyKey, "two"), None);
-    assert_eq!(order.pending_copy(), Some(2));
-    for _ in 0..2 {
-        let proof = order.wanted().expect("the click and the first copy wait");
-        order.answered(proof);
-        while order.release().is_some() {}
-    }
-    assert!(order.has_copied(1));
-    assert!(!order.has_copied(2));
-}
-
-#[test]
-fn a_lost_web_process_has_no_pending_copy() {
-    let mut order = sent(&[Path::CopyKey]);
-    assert_eq!(order.clear().count(), 0);
-    assert_eq!(order.pending_copy(), None);
-    assert!(order.has_copied(1));
-    order.admit(Path::CopyKey, "next");
-    assert_eq!(order.pending_copy(), Some(2));
 }
 
 #[test]
 fn what_follows_a_held_paste_waits_with_it() {
     let mut order = Named::default();
-    order.hold(Path::Text, "paste");
+    order.hold(Path::Paste, "paste");
     assert_eq!(order.next(), Some(&"paste"));
     assert_eq!(order.admit(Path::Key, "key"), None);
     assert_eq!(order.release(), Some("paste"));
