@@ -381,6 +381,13 @@ fn menu_button(button: Stateful<Div>, open: bool, press: Option<FocusHandle>, re
     button
         .aria_has_popup(gpui_kit::accesskit::HasPopup::Menu)
         .aria_expanded(open)
+        .when_some(press.clone().filter(|_| returns), |button, focus| {
+            // UIA focuses a control before it presses it
+            button.on_a11y_action(gpui_kit::accesskit::Action::Focus, move |_, window, cx| {
+                remember_keyboard(&focus, window, cx);
+                window.focus(&focus, cx);
+            })
+        })
         .when_some(press, |button, focus| {
             MENU_PRESSES.iter().fold(button, |button, &action| {
                 let focus = focus.clone();
@@ -420,11 +427,12 @@ fn menu_keyboard<'a>(window: &Window, cx: &'a mut App) -> &'a mut MenuKeyboard {
 }
 
 /// A press on `trigger` is about to take the keyboard: what holds it now gets it back when the menu closes. While a
-/// menu of the window is open, the keyboard is in that menu, so the record from before the first menu stays.
+/// menu of the window is open, the keyboard is in that menu, so the record from before the first menu stays. So does
+/// the record of a trigger that assistive technology focused before this press.
 fn remember_keyboard(trigger: &FocusHandle, window: &Window, cx: &mut App) {
-    let focused = window.focused(cx).filter(|focused| focused != trigger);
+    let focused = window.focused(cx);
     let keyboard = menu_keyboard(window, cx);
-    if keyboard.open.is_empty() {
+    if keyboard.open.is_empty() && focused.as_ref() != Some(trigger) {
         keyboard.before = focused;
     }
 }
