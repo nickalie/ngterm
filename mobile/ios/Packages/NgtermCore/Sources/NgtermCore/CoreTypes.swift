@@ -123,6 +123,8 @@ public typealias PageSessionState = NgtermCoreBindings.PageSessionState
 public typealias PageSetup = NgtermCoreBindings.PageSetup
 /// Where a navigation of a page would land: the main frame, another frame, or a new window.
 public typealias PageTarget = NgtermCoreBindings.PageTarget
+/// Where the text of a page's HTML file is, and the policy of the answer there.
+public typealias PageText = NgtermCoreBindings.PageText
 /// The colors that the pages are drawn in.
 public typealias PageTheme = NgtermCoreBindings.PageTheme
 /// A shown pane: its machine, its session and its identity there.

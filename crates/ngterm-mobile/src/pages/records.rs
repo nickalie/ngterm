@@ -166,6 +166,8 @@ pub struct PageSetup {
     pub javascript: bool,
     /// The address scheme whose reads go to [`crate::MobileCore::page_resource`].
     pub scheme: String,
+    /// Where the page's document is, when that is the text of an HTML file.
+    pub text: Option<PageText>,
     pub handlers: Vec<PageHandler>,
     pub scripts: Vec<PageScript>,
     /// The world [`PageCommand::Run`] runs in.
@@ -176,6 +178,16 @@ pub struct PageSetup {
     pub content_rules: Option<String>,
     /// The cookie to put into the page's store before its first load.
     pub cookie: Option<PageCookie>,
+}
+
+/// The text of an HTML file that is a page's document. The page can load it again by itself (a script, a refresh, a
+/// link, a form), so each load of its address is a new read of [`crate::MobileCore::page_resource`].
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PageText {
+    /// The one address of its scheme that the core answers this page, with any query.
+    pub address: String,
+    /// The Content-Security-Policy that each answer there must carry: it leaves the page no origin.
+    pub policy: String,
 }
 
 /// A handler the page's scripts post to.

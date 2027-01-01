@@ -111,6 +111,10 @@ fn posted(body: &Value) -> PageReport {
     PageReport::Posted { body: body.to_string() }
 }
 
+fn document() -> Page {
+    page(&json!({"document": {"path": "/a.html"}}))
+}
+
 #[test]
 fn each_kind_of_page_loads_its_own_way() {
     let mut page = url_page();
@@ -125,10 +129,13 @@ fn each_kind_of_page_loads_its_own_way() {
     html.load_original();
     let expected = format!("ngterm-page://{}/srv/a%20b.html", html.id());
     assert_eq!(commands(&mut html), [PageCommand::Load { address: expected }]);
+    let mut document = document();
+    document.load_original();
+    let address = text_uri(document.id());
+    assert_eq!(commands(&mut document), [PageCommand::Load { address }]);
     for source in [
         json!({"markdown": {"path": "/a.md"}}),
         json!({"image": {"path": "/a.png", "width": 4, "height": 3}}),
-        json!({"document": {"path": "/a.html"}}),
         json!({"pdf": {"path": "/a.pdf"}}),
     ] {
         let mut page = self::page(&source);
@@ -221,6 +228,66 @@ fn a_page_reads_only_its_own_files() {
     let mut document = self::page(&json!({"document": {"path": "/srv/a.html"}}));
     let address = own("/srv/a.html", &document);
     assert_eq!(document.resource(&address), refused);
+}
+
+#[test]
+fn a_page_of_an_html_files_text_loads_itself() {
+    let mut page = document();
+    page.load_original();
+    commands(&mut page);
+    let own = text_uri(page.id());
+    for address in [own.clone(), format!("{own}?a=b"), own.clone()] {
+        let decided = page.navigation(&address, PageTarget::MainFrame, false);
+        assert_eq!(decided, PageNavigation::Allow, "{address}");
+        let read = page.resource(&address);
+        assert!(matches!(read, Ok(Resource::Text(_))), "{address}: {read:?}");
+        loads(&mut page, &address);
+        assert_eq!(page.record().load, PageLoad::Loaded);
+    }
+    let state = page.state();
+    assert!(
+        !format!("{state:?}").contains("ngterm-text"),
+        "its machine hears no such address: {state:?}"
+    );
+
+    page.report(PageReport::Started);
+    page.report(PageReport::Failed {
+        reason: "no such file".to_owned(),
+    });
+    let reason = "no such file".to_owned();
+    assert_eq!(page.record().load, PageLoad::Failed { reason });
+}
+
+#[test]
+fn a_text_address_is_the_main_frames_of_its_own_page_alone() {
+    let mut page = document();
+    let own = text_uri(page.id());
+    let other = text_uri(document().id());
+    for (address, target, clicked) in [
+        (&other, PageTarget::MainFrame, false),
+        (&other, PageTarget::MainFrame, true),
+        (&format!("{own}b.html"), PageTarget::MainFrame, true),
+        (&own, PageTarget::Subframe, false),
+        (&own, PageTarget::NewWindow, true),
+    ] {
+        let decided = page.navigation(address, target, clicked);
+        assert_eq!(decided, PageNavigation::Refuse, "{address} {target:?}");
+    }
+    let refused = Err(viewer::NOT_THIS_PAGE.to_owned());
+    assert_eq!(page.resource(&other), refused);
+    assert_eq!(page.resource(&format!("{own}b.html")), refused);
+    for source in [
+        json!({"markdown": {"path": "/a.md"}}),
+        json!({"text": {"path": "/a.txt"}}),
+        json!({"file": {"path": "/srv/index.html"}}),
+        json!({"url": {"_0": "https://example.com/a"}}),
+    ] {
+        let mut page = self::page(&source);
+        let own = text_uri(page.id());
+        let decided = page.navigation(&own, PageTarget::MainFrame, false);
+        assert_eq!(decided, PageNavigation::Refuse, "{source}");
+        assert_eq!(page.resource(&own), refused, "{source}");
+    }
 }
 
 #[test]

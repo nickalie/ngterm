@@ -5,6 +5,7 @@ import com.nickalie.ngterm.core.fake.fakePageSetup
 import com.nickalie.ngterm.core.ffi.PageCookie
 import com.nickalie.ngterm.core.ffi.PageHandler
 import com.nickalie.ngterm.core.ffi.PageScript
+import com.nickalie.ngterm.core.ffi.PageText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -95,6 +96,17 @@ class PageRulesTest {
         assertFalse("script-src" in forwarded)
         assertNull(PagePolicy.of(fakePageSetup(javascript = true), own, null))
         assertEquals("script-src 'none'", PagePolicy.of(fakePageSetup(), own, null))
+    }
+
+    @Test
+    fun aPageOfATextKeepsTheCoresPolicyAndMaySendAFormToItself() {
+        val text = PageText("ngterm-text://a/", "sandbox allow-scripts")
+        val policy = PagePolicy.of(fakePageSetup(contentRules = noNetwork, text = text), "https://a", null)
+        assertEquals(
+            "sandbox allow-scripts; default-src 'self' https://a data: blob: 'unsafe-inline'; " +
+                "form-action ngterm-text:; script-src 'none'",
+            policy,
+        )
     }
 
     @Test
