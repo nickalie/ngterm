@@ -540,7 +540,8 @@ mod tests {
             offer.add_mime_type(clipboard.self_mime());
             assert_eq!(
                 clipboard.read_offer(&offer, primary, &["text/plain"]),
-                [rep("text/plain", b"exact")]
+                [rep("text/plain", b"alias")],
+                "the name that states UTF-8 wins"
             );
         }
     }
@@ -566,8 +567,10 @@ mod tests {
                 "image/png"
             ]
         );
-        assert_eq!(served_to_reader(&clipboard, &mut event_loop, false, "UTF8_STRING"), "héllo".as_bytes());
-        assert_eq!(served_to_reader(&clipboard, &mut event_loop, false, "image/png"), binary);
+        for mime in clipboard.offered(false) {
+            let expected = if mime == "image/png" { &binary[..] } else { "héllo".as_bytes() };
+            assert_eq!(served_to_reader(&clipboard, &mut event_loop, false, &mime), expected, "{mime}");
+        }
         assert!(served_to_reader(&clipboard, &mut event_loop, false, "text/html").is_empty());
         // the primary selection keeps its own offer
         assert_eq!(clipboard.offered(true), TEXT_MIME_TYPES);
@@ -579,6 +582,8 @@ mod tests {
         clipboard.set(ClipboardItem::new_string("plain".into()));
         assert_eq!(clipboard.offered(false), TEXT_MIME_TYPES);
         assert_eq!(clipboard.own_representations(false), [rep("text/plain", b"plain")]);
-        assert_eq!(served_to_reader(&clipboard, &mut event_loop, false, "text/plain"), b"plain");
+        for mime in TEXT_MIME_TYPES {
+            assert_eq!(served_to_reader(&clipboard, &mut event_loop, false, mime), b"plain", "{mime}");
+        }
     }
 }

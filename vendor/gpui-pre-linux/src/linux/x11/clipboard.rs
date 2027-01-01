@@ -63,7 +63,9 @@ x11rb::atom_manager! {
         CLIPBOARD_MANAGER,
         SAVE_TARGETS,
         TARGETS,
+        MULTIPLE,
         ATOM,
+        ATOM_PAIR,
         INCR,
 
         UTF8_STRING,
@@ -203,6 +205,12 @@ struct ClipboardData {
     format: Atom,
 }
 
+/// A target that the owner of a selection offers, and the part that it gives (ngterm).
+struct Offer<'a> {
+    target: Atom,
+    part: &'a ClipboardData,
+}
+
 enum ReadSelNotifyResult {
     GotData(ClipboardData),
     IncrStarted,
@@ -309,16 +317,18 @@ impl Inner {
         // if we are the current owner, we can get the current clipboard ourselves
         if self.is_owner(selection)? {
             let data = self.selection_of(selection).data.read();
-            if let Some(data_list) = &*data {
-                for data in data_list {
-                    for format in formats {
-                        if *format == data.format {
-                            return Ok(data.clone());
-                        }
+            return self
+                .offers(data.as_deref().unwrap_or_default())
+                .iter()
+                .find(|offer| formats.contains(&offer.target))
+                .map(|offer| {
+                    let (format, bytes) = self.converted(offer);
+                    ClipboardData {
+                        bytes: bytes.into_owned(),
+                        format,
                     }
-                }
-            }
-            return Err(Error::ContentNotAvailable);
+                })
+                .ok_or(Error::ContentNotAvailable);
         }
         let reader = XContext::new(&self.display)?;
 
@@ -402,12 +412,11 @@ impl Inner {
     /// owns the selection, else the owner's `TARGETS`; none without an owner.
     fn targets(&self, selection: ClipboardKind) -> Result<Vec<(Atom, String)>> {
         let atoms: Vec<Atom> = if self.is_owner(selection)? {
-            self.selection_of(selection)
-                .data
-                .read()
-                .as_ref()
-                .map(|list| list.iter().map(|data| data.format).collect())
-                .unwrap_or_default()
+            let data = self.selection_of(selection).data.read();
+            self.offers(data.as_deref().unwrap_or_default())
+                .iter()
+                .map(|offer| offer.target)
+                .collect()
         } else {
             let reader = XContext::new(&self.display)?;
             match self.read_single(&reader, selection, self.atoms.TARGETS) {
@@ -424,6 +433,48 @@ impl Inner {
             targets.push((atom, self.query_atom_name(atom)?));
         }
         Ok(targets)
+    }
+
+    /// Each target that `parts` give, one time each, in the order of `TARGETS` (ngterm). The list and the answers both
+    /// come from here. A text has each name that other programs ask for, UTF-8 first: some take the first name they know.
+    fn offers<'a>(&self, parts: &'a [ClipboardData]) -> Vec<Offer<'a>> {
+        let text_names = [
+            self.atoms.UTF8_STRING,
+            self.atoms.UTF8_MIME_0,
+            self.atoms.UTF8_MIME_1,
+            self.atoms.TEXT_MIME_UNKNOWN,
+            self.atoms.STRING,
+            self.atoms.TEXT,
+        ];
+        let mut offers: Vec<Offer<'a>> = Vec::with_capacity(parts.len() + text_names.len());
+        for part in parts {
+            let names = if part.format == self.atoms.UTF8_STRING {
+                &text_names[..]
+            } else {
+                std::slice::from_ref(&part.format)
+            };
+            for &target in names {
+                if offers.iter().all(|offer| offer.target != target) {
+                    offers.push(Offer { target, part });
+                }
+            }
+        }
+        offers
+    }
+
+    /// The type and the bytes that `offer` gives (ngterm). `STRING` is ISO Latin-1, and the answer to `TEXT` names the
+    /// encoding that the owner selects. A character outside Latin-1 becomes `?`, as in Qt, thus the answer is never
+    /// larger than the text, which passed the size check.
+    fn converted<'a>(&self, offer: &Offer<'a>) -> (Atom, Cow<'a, [u8]>) {
+        let bytes = &offer.part.bytes;
+        let latin1 = [self.atoms.STRING, self.atoms.TEXT].contains(&offer.target);
+        if latin1 && offer.part.format == self.atoms.UTF8_STRING {
+            let text = String::from_utf8_lossy(bytes);
+            let latin1 = text.chars().map(|c| u8::try_from(c).unwrap_or(b'?')).collect();
+            (self.atoms.STRING, Cow::Owned(latin1))
+        } else {
+            (offer.target, Cow::Borrowed(bytes))
+        }
     }
 
     fn parse_formats(bytes: &[u8]) -> Vec<Atom> {
@@ -739,70 +790,78 @@ impl Inner {
             }
         };
 
-        let success;
-        // we are asked for a list of supported conversion targets
-        if event.target == self.atoms.TARGETS {
-            log::trace!(
-                "Handling TARGETS, dst property is {}",
-                self.atom_name(event.property)
-            );
-            let mut targets = Vec::with_capacity(10);
-            targets.push(self.atoms.TARGETS);
-            targets.push(self.atoms.SAVE_TARGETS);
-            let data = self.selection_of(selection).data.read();
-            if let Some(data_list) = &*data {
-                for data in data_list {
-                    targets.push(data.format);
-                    if data.format == self.atoms.UTF8_STRING {
-                        // When we are storing a UTF8 string,
-                        // add all equivalent formats to the supported targets
-                        targets.push(self.atoms.UTF8_MIME_0);
-                        targets.push(self.atoms.UTF8_MIME_1);
-                    }
-                }
-            }
-            self.server
-                .conn
-                .change_property32(
-                    PropMode::REPLACE,
-                    event.requestor,
-                    event.property,
-                    // TODO: change to `AtomEnum::ATOM`
-                    self.atoms.ATOM,
-                    &targets,
-                )
+        let success = if event.target == self.atoms.MULTIPLE {
+            self.answer_multiple(&event, selection)?
+        } else {
+            self.answer(event.requestor, selection, event.target, event.property)?
+        };
+        self.notify_selection(event, success)
+    }
+
+    /// Puts what `target` gives on `property` of `requestor`; `false` if `selection` does not offer it.
+    fn answer(&self, requestor: u32, selection: ClipboardKind, target: Atom, property: Atom) -> Result<bool> {
+        let data = self.selection_of(selection).data.read();
+        // without data, we lost the ownership after the other side requested the selection
+        let offers = self.offers(data.as_deref().unwrap_or_default());
+        let conn = &self.server.conn;
+        if target == self.atoms.TARGETS {
+            log::trace!("Handling TARGETS, dst property is {}", self.atom_name(property));
+            let targets: Vec<Atom> = [self.atoms.TARGETS, self.atoms.SAVE_TARGETS, self.atoms.MULTIPLE]
+                .into_iter()
+                .chain(offers.iter().map(|offer| offer.target))
+                .collect();
+            conn.change_property32(PropMode::REPLACE, requestor, property, self.atoms.ATOM, &targets)
                 .map_err(into_unknown)?;
-            self.server.conn.flush().map_err(into_unknown)?;
-            success = true;
         } else {
             log::trace!("Handling request for (probably) the clipboard contents.");
-            let data = self.selection_of(selection).data.read();
-            if let Some(data_list) = &*data {
-                success = match data_list.iter().find(|d| d.format == event.target) {
-                    Some(data) => {
-                        self.server
-                            .conn
-                            .change_property8(
-                                PropMode::REPLACE,
-                                event.requestor,
-                                event.property,
-                                event.target,
-                                &data.bytes,
-                            )
-                            .map_err(into_unknown)?;
-                        self.server.conn.flush().map_err(into_unknown)?;
-                        true
-                    }
-                    None => false,
-                };
-            } else {
-                // This must mean that we lost ownership of the data
-                // since the other side requested the selection.
-                // Let's respond with the property set to none.
-                success = false;
+            let Some(offer) = offers.iter().find(|offer| offer.target == target) else {
+                return Ok(false);
+            };
+            let (format, bytes) = self.converted(offer);
+            conn.change_property8(PropMode::REPLACE, requestor, property, format, &bytes)
+                .map_err(into_unknown)?;
+        }
+        conn.flush().map_err(into_unknown)?;
+        Ok(true)
+    }
+
+    /// Answers each pair of a target and a property that the requestor lists (ngterm), and sets the property of a
+    /// refused pair to none (ICCCM 2.6.2). The clipboard managers of MATE and Cinnamon save a copy only this way.
+    fn answer_multiple(&self, event: &SelectionRequestEvent, selection: ClipboardKind) -> Result<bool> {
+        let conn = &self.server.conn;
+        let mut pairs: Vec<Atom> = conn
+            .get_property(false, event.requestor, event.property, self.atoms.ATOM_PAIR, 0, u32::MAX / 4)
+            .map_err(into_unknown)?
+            .reply()
+            .map_err(into_unknown)?
+            .value32()
+            .map(Iterator::collect)
+            .unwrap_or_default();
+        if pairs.len() < 2 {
+            return Ok(false);
+        }
+        for [target, property] in pairs.as_chunks_mut::<2>().0 {
+            let given = *property != NONE
+                && *target != self.atoms.MULTIPLE
+                && self
+                    .answer(event.requestor, selection, *target, *property)
+                    .unwrap_or_else(|error| {
+                        log::warn!("Failed to serve one target of a clipboard request: {error}");
+                        false
+                    });
+            if !given {
+                *property = NONE;
             }
         }
-        self.notify_selection(event, success)
+        conn.change_property32(
+            PropMode::REPLACE,
+            event.requestor,
+            event.property,
+            self.atoms.ATOM_PAIR,
+            &pairs,
+        )
+        .map_err(into_unknown)?;
+        Ok(true)
     }
 
     fn notify_selection(&self, event: SelectionRequestEvent, success: bool) -> Result<()> {
@@ -1165,32 +1224,23 @@ impl Clipboard {
         self.inner.is_owner(selection).unwrap_or(false)
     }
 
-    /// Owns `selection` with exactly `representations` (ngterm: `write_clipboard_representations`): `text/plain` under
-    /// the UTF-8 text targets, UTF-8 first, any other type under its own atom; none leaves the selection empty.
+    /// Owns `selection` with exactly `representations` (ngterm: `write_clipboard_representations`): `text/plain` as
+    /// `set_text` owns a text, any other type under its own atom; none leaves the selection empty.
     pub(crate) fn set_representations(
         &self,
         representations: Vec<crate::linux::ClipboardRepresentation>,
         selection: ClipboardKind,
         wait: WaitConfig,
     ) -> Result<()> {
-        let mut data = Vec::with_capacity(representations.len() + 2);
+        let mut data = Vec::with_capacity(representations.len());
         for representation in representations {
             self.inner.validate_size(representation.data.len())?;
-            if representation.mime == "text/plain" {
-                for format in [
-                    self.inner.atoms.UTF8_MIME_0,
-                    self.inner.atoms.TEXT_MIME_UNKNOWN,
-                    self.inner.atoms.UTF8_STRING,
-                ] {
-                    data.push(ClipboardData {
-                        bytes: representation.data.clone(),
-                        format,
-                    });
-                }
-                continue;
-            }
             data.push(ClipboardData {
-                format: self.inner.intern(&representation.mime)?,
+                format: if representation.mime == "text/plain" {
+                    self.inner.atoms.UTF8_STRING
+                } else {
+                    self.inner.intern(&representation.mime)?
+                },
                 bytes: representation.data,
             });
         }
@@ -1231,13 +1281,14 @@ impl Clipboard {
                 continue;
             };
             let bytes = match &reader {
-                None => self
-                    .inner
-                    .selection_of(selection)
-                    .data
-                    .read()
-                    .as_ref()
-                    .and_then(|list| list.iter().find(|data| data.format == atom).map(|data| data.bytes.clone())),
+                None => {
+                    let data = self.inner.selection_of(selection).data.read();
+                    self.inner
+                        .offers(data.as_deref().unwrap_or_default())
+                        .iter()
+                        .find(|offer| offer.target == atom)
+                        .map(|offer| self.inner.converted(offer).1.into_owned())
+                }
                 Some(reader) => match self.inner.read_single(reader, selection, atom) {
                     Ok(data) => Some(data.bytes),
                     Err(Error::ContentNotAvailable) => None,
@@ -1464,6 +1515,10 @@ impl Error {
     }
 }
 
+/// Held by each test that owns a selection: the tests share one X server (ngterm).
+#[cfg(test)]
+pub(super) static SELECTIONS: Mutex<()> = parking_lot::const_mutex(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1474,6 +1529,164 @@ mod tests {
             mime: mime.to_owned(),
             data: data.to_vec(),
         }
+    }
+
+    /// A target and its answer: the type and the bytes.
+    type Answer<'a> = (&'a str, &'a str, &'a [u8]);
+
+    /// "é" is in Latin-1, and "€" is not.
+    const TEXT: &str = "h\u{e9}llo \u{20ac}";
+    const TEXT_ANSWERS: [Answer<'static>; 6] = [
+        ("UTF8_STRING", "UTF8_STRING", TEXT.as_bytes()),
+        ("text/plain;charset=utf-8", "text/plain;charset=utf-8", TEXT.as_bytes()),
+        ("text/plain;charset=UTF-8", "text/plain;charset=UTF-8", TEXT.as_bytes()),
+        ("text/plain", "text/plain", TEXT.as_bytes()),
+        ("STRING", "STRING", b"h\xe9llo ?"),
+        ("TEXT", "STRING", b"h\xe9llo ?"),
+    ];
+
+    /// Another X11 client, which owns no selection.
+    fn client(display: &str) -> Clipboard {
+        Clipboard {
+            inner: Arc::new(Inner::new(display).expect("an X connection")),
+        }
+    }
+
+    /// Asks the owner of `selection` for `target` as another program does: the name of the answer's type and the bytes.
+    fn ask(reader: &Clipboard, selection: ClipboardKind, target: &str) -> Option<(String, Vec<u8>)> {
+        let inner = &reader.inner;
+        let requestor = XContext::new(&inner.display).unwrap();
+        match inner.read_single(&requestor, selection, inner.intern(target).unwrap()) {
+            Ok(data) => Some((inner.query_atom_name(data.format).unwrap(), data.bytes)),
+            Err(Error::ContentNotAvailable) => None,
+            Err(error) => panic!("{target}: {error}"),
+        }
+    }
+
+    /// The names in `TARGETS`, without the three that name no data.
+    fn listed(reader: &Clipboard, selection: ClipboardKind) -> Vec<String> {
+        let (_, bytes) = ask(reader, selection, "TARGETS").expect("TARGETS");
+        Inner::parse_formats(&bytes)
+            .into_iter()
+            .map(|atom| reader.inner.query_atom_name(atom).unwrap())
+            .filter(|name| !["TARGETS", "SAVE_TARGETS", "MULTIPLE"].contains(&name.as_str()))
+            .collect()
+    }
+
+    #[test]
+    #[ignore = "needs an X server: run under xvfb-run"]
+    fn each_listed_target_gives_its_data_and_no_other_name_gives_any() {
+        let _alone = SELECTIONS.lock();
+        let display = std::env::var("DISPLAY").expect("an X display");
+        let (owner, reader) = (foreign_owner(&display), client(&display));
+        let others: [Answer; 2] = [
+            ("text/html", "text/html", b"<b>"),
+            ("application/x-own", "application/x-own", &[0, 255]),
+        ];
+        for selection in [ClipboardKind::Clipboard, ClipboardKind::Primary] {
+            for with_others in [false, true] {
+                let mut expected = TEXT_ANSWERS.to_vec();
+                if with_others {
+                    let mut parts = vec![rep("text/plain", TEXT.as_bytes())];
+                    parts.extend(others.iter().map(|(mime, _, data)| rep(mime, data)));
+                    owner.set_representations(parts, selection, WaitConfig::None).unwrap();
+                    expected.extend(others);
+                } else {
+                    owner.set_text(Cow::Borrowed(TEXT), selection, WaitConfig::None).unwrap();
+                }
+                let names: Vec<_> = expected.iter().map(|(name, ..)| *name).collect();
+                assert_eq!(listed(&reader, selection), names, "{selection:?}");
+                for (name, kind, data) in expected {
+                    assert_eq!(
+                        ask(&reader, selection, name),
+                        Some((kind.to_owned(), data.to_vec())),
+                        "{selection:?} {name}"
+                    );
+                }
+                assert_eq!(ask(&reader, selection, "COMPOUND_TEXT"), None);
+                assert_eq!(ask(&reader, selection, "image/png"), None);
+            }
+            owner
+                .set_representations(vec![rep("text/html", b"<b>")], selection, WaitConfig::None)
+                .unwrap();
+            assert_eq!(listed(&reader, selection), ["text/html"], "a copy without text offers none");
+            assert_eq!(ask(&reader, selection, "UTF8_STRING"), None);
+        }
+    }
+
+    #[test]
+    #[ignore = "needs an X server: run under xvfb-run"]
+    fn a_text_is_read_whole_and_listed_one_time_by_its_owner_and_by_others() {
+        let _alone = SELECTIONS.lock();
+        let display = std::env::var("DISPLAY").expect("an X display");
+        let (owner, reader) = (foreign_owner(&display), client(&display));
+        let selection = ClipboardKind::Primary;
+        owner.set_text(Cow::Borrowed(TEXT), selection, WaitConfig::None).unwrap();
+        for program in [&owner, &reader] {
+            assert_eq!(program.get_any(selection).unwrap().text().as_deref(), Some(TEXT));
+            assert_eq!(
+                program.mime_types(selection).unwrap(),
+                ["text/plain;charset=utf-8", "text/plain"]
+            );
+            for mime in ["text/plain", "STRING", "TEXT", "UTF8_STRING"] {
+                assert_eq!(
+                    program.read_mimes(selection, &[mime.to_owned()]).unwrap(),
+                    [rep(mime, TEXT.as_bytes())]
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs an X server: run under xvfb-run"]
+    fn a_clipboard_manager_saves_a_copy_with_one_request_for_all_its_targets() {
+        let _alone = SELECTIONS.lock();
+        let display = std::env::var("DISPLAY").expect("an X display");
+        let (owner, reader) = (foreign_owner(&display), client(&display));
+        owner
+            .set_text(Cow::Borrowed(TEXT), ClipboardKind::Clipboard, WaitConfig::None)
+            .unwrap();
+        let (inner, manager) = (&reader.inner, XContext::new(&display).unwrap());
+        let list = inner.intern("NGTERM_TEST_LIST").unwrap();
+        let wanted: Vec<Atom> = ["UTF8_STRING", "image/png", "MULTIPLE", "STRING"]
+            .map(|name| inner.intern(name).unwrap())
+            .to_vec();
+        // the manager receives each target on the property of the same name
+        let pairs: Vec<Atom> = wanted.iter().flat_map(|&target| [target, target]).collect();
+        let conn = &manager.conn;
+        conn.change_property32(PropMode::REPLACE, manager.win_id, list, inner.atoms.ATOM_PAIR, &pairs)
+            .unwrap();
+        conn.convert_selection(
+            manager.win_id,
+            inner.atoms.CLIPBOARD,
+            inner.atoms.MULTIPLE,
+            list,
+            Time::CURRENT_TIME,
+        )
+        .unwrap();
+        conn.flush().unwrap();
+        let deadline = Instant::now() + LONG_TIMEOUT_DUR;
+        let notify = loop {
+            match conn.poll_for_event().unwrap() {
+                Some(Event::SelectionNotify(notify)) => break notify,
+                _ => assert!(Instant::now() < deadline, "no answer"),
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(notify.property, list);
+        let property = |name: Atom| {
+            conn.get_property(false, manager.win_id, name, AtomEnum::ANY, 0, u32::MAX / 4)
+                .unwrap()
+                .reply()
+                .unwrap()
+        };
+        let answered: Vec<Atom> = property(list).value32().unwrap().collect();
+        assert_eq!(
+            answered,
+            [wanted[0], wanted[0], wanted[1], NONE, wanted[2], NONE, wanted[3], wanted[3]]
+        );
+        assert_eq!(property(wanted[0]).value, TEXT.as_bytes());
+        assert_eq!(property(wanted[3]).value, b"h\xe9llo ?");
     }
 
     /// Another X11 client owning the selection, served by its own thread.
@@ -1487,12 +1700,10 @@ mod tests {
     #[test]
     #[ignore = "needs an X server: run under xvfb-run"]
     fn oversized_writes_are_refused_and_a_failed_transfer_does_not_stop_x11() {
+        let _alone = SELECTIONS.lock();
         let display = std::env::var("DISPLAY").expect("an X display");
         let owner = foreign_owner(&display);
-        let reader = Clipboard {
-            inner: Arc::new(Inner::new(&display).expect("an X connection")),
-        };
-        // PRIMARY keeps this test independent of the regular CLIPBOARD round trip.
+        let reader = client(&display);
         let selection = ClipboardKind::Primary;
         let mime = "application/x-ngterm-large";
         let wanted = [mime.to_owned()];
@@ -1540,12 +1751,10 @@ mod tests {
     #[test]
     #[ignore = "needs an X server: run under xvfb-run"]
     fn an_image_is_read_with_the_text_beside_it() {
+        let _alone = SELECTIONS.lock();
         let display = std::env::var("DISPLAY").expect("an X display");
         let owner = foreign_owner(&display);
-        let reader = Clipboard {
-            inner: Arc::new(Inner::new(&display).expect("an X connection")),
-        };
-        // the secondary selection keeps this test independent of the others
+        let reader = client(&display);
         let selection = ClipboardKind::Secondary;
         let picture = |item: &ClipboardItem| match item.entries().last() {
             Some(ClipboardEntry::Image(image)) => Some((image.format, image.bytes.clone())),
@@ -1576,11 +1785,10 @@ mod tests {
     #[test]
     #[ignore = "needs an X server: run under xvfb-run"]
     fn representations_round_trip_between_x11_clients() {
+        let _alone = SELECTIONS.lock();
         let display = std::env::var("DISPLAY").expect("an X display");
         let owner = foreign_owner(&display);
-        let reader = Clipboard {
-            inner: Arc::new(Inner::new(&display).expect("an X connection")),
-        };
+        let reader = client(&display);
         let binary: Vec<u8> = (0..2048u32).map(|i| (i * 7 % 256) as u8).collect();
         let parts = vec![
             rep("text/plain", "héllo".as_bytes()),
