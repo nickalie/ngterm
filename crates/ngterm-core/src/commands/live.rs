@@ -221,6 +221,16 @@ impl Core {
         std::mem::take(&mut self.live.replacements)
     }
 
+    /// Whether the frontend is still to replace the terminal of the pane carrying `token`
+    /// ([`Core::take_pane_replacements`]).
+    #[must_use]
+    pub fn awaits_replacement(&self, token: &str) -> bool {
+        self.live
+            .replacements
+            .iter()
+            .any(|replacement| replacement.token == token)
+    }
+
     /// The quit a command asked for, once: the frontend quits after the command's reply went out.
     pub fn take_live_quit(&mut self) -> Option<LiveQuit> {
         self.live.quit.take()

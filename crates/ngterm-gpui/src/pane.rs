@@ -387,7 +387,8 @@ fn pane_report(event: &PaneEvent, ran: Ran, hostname: &str) -> Vec<Report> {
 
 /// What a terminal reports on its way to the model: the first one posts a main-loop task, and that task takes every
 /// one that waits by then, in order. So a terminal has at most one task in the loop, however fast its program reports,
-/// and a quit, a request or another pane waits for that one at most.
+/// and a quit, a request or another pane waits for that one at most. Only what [`land_reports`] puts off until the
+/// terminal is replaced has a second one.
 #[derive(Debug)]
 pub struct Waiting<T>(Arc<Mutex<Vec<T>>>);
 
@@ -444,7 +445,8 @@ pub fn post_report(
 }
 
 /// Lands `reports` in order. Titles, directories, notifications and progress settle once, together: after the last
-/// report, or before one that settles by itself.
+/// report, or before one that settles by itself. What follows a report that has the terminal replaced (a lead's role)
+/// lands in a task of its own, after the windows' sync that replaces it and takes its claim.
 fn land_reports(
     state: &mut AppState,
     session: Uuid,
@@ -454,7 +456,8 @@ fn land_reports(
 ) {
     let mut changed = false;
     let mut only_progress = true;
-    for (report, focus) in reports {
+    let mut reports = reports.into_iter();
+    for (report, focus) in reports.by_ref() {
         match report {
             Report::Progress(_) if exit.is_claimed() => {}
             Report::Progress(progress) => {
@@ -462,7 +465,11 @@ fn land_reports(
             }
             Report::Pane(report) => {
                 only_progress = false;
-                changed |= state.take_pane_report(session, token, &report);
+                let landed = state.take_pane_report(session, token, &report);
+                changed |= landed;
+                if landed && state.core.awaits_replacement(token) {
+                    break;
+                }
             }
             Report::Notification { title, body } => {
                 only_progress = false;
@@ -478,6 +485,13 @@ fn land_reports(
         }
     }
     state.reports_landed(changed, only_progress);
+    let rest: Vec<_> = reports.collect();
+    if !rest.is_empty() {
+        let (token, exit) = (token.to_owned(), exit.clone());
+        post(&state.poster().clone(), move |state: &mut AppState| {
+            land_reports(state, session, &token, rest, &exit);
+        });
+    }
 }
 
 /// Lands a report that settles by itself.
