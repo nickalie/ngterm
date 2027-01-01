@@ -103,6 +103,15 @@ pub enum ClientEvent {
     /// The output before it ended with a Kitty graphics command the client, as the reply owner, is to answer in its
     /// epoch `epoch` ([`super::replies`]).
     KittyBarrier { id: u64, epoch: u64 },
+    /// The snapshot of `epoch` left the images `listed` transparent: their pixels are to follow (`Pane::send_images`).
+    ImagesDue {
+        epoch: u64,
+        listed: super::snapshot::Listed,
+    },
+    /// A part of those pixels, for the client's terminal as output.
+    Images { epoch: u64, data: Vec<u8> },
+    /// The client's terminal took the last of them, in `epoch`; for the client's writer alone.
+    ImagesTaken { epoch: u64 },
     /// The client's queue was full: the output, size changes, delegated requests and unsent snapshot it held were
     /// dropped, output from `offset` on was not queued, and nothing but role and reply-ownership changes, the
     /// session's last snapshot and its exit is queued after this until the client is resynced (`Pane::resync`).
@@ -141,6 +150,10 @@ struct Queue {
     /// later overflow that drops the resync's snapshot unsent keeps it, so the clipboard writes the client missed
     /// since then still reach it with the next one (`super::recovery`).
     missed_since: Option<u64>,
+    /// The client shows images.
+    images: bool,
+    /// The newest [`ClientEvent::ImagesTaken`], kept aside so that a client cannot fill its queue with them.
+    images_taken: Option<u64>,
 }
 
 impl Queue {
@@ -154,6 +167,8 @@ impl Queue {
             epoch: 0,
             resyncs: VecDeque::new(),
             missed_since: None,
+            images: false,
+            images_taken: None,
         }
     }
 
@@ -195,7 +210,11 @@ impl Queue {
                 stops = stops.min(*offset);
                 false
             }
-            ClientEvent::Delegated { .. } | ClientEvent::KittyBarrier { .. } => false,
+            ClientEvent::Delegated { .. }
+            | ClientEvent::KittyBarrier { .. }
+            | ClientEvent::ImagesDue { .. }
+            | ClientEvent::Images { .. }
+            | ClientEvent::ImagesTaken { .. } => false,
             ClientEvent::Role { .. }
             | ClientEvent::ReplyOwner { .. }
             | ClientEvent::Overflowed { .. }
@@ -294,7 +313,9 @@ impl Queue {
     }
 
     fn pop(&mut self) -> Option<ClientEvent> {
-        let event = self.events.pop_front()?;
+        let Some(event) = self.events.pop_front() else {
+            return self.images_taken.take().map(|epoch| ClientEvent::ImagesTaken { epoch });
+        };
         match &event {
             ClientEvent::Output { data, .. } => self.bytes -= data.len(),
             // the snapshot that brings the client back carries what it missed
@@ -520,6 +541,51 @@ impl Clients {
         epoch
     }
 
+    /// The client `id` shows images.
+    pub fn want_images(&mut self, id: ClientId) {
+        if let Some(slot) = self.slot(id) {
+            slot.with(|queue| queue.images = true);
+        }
+    }
+
+    /// Whether the client `id` shows images.
+    #[must_use]
+    pub fn wants_images(&self, id: ClientId) -> bool {
+        self.slot(id).is_some_and(|slot| slot.lock().images)
+    }
+
+    /// Queue what the snapshot just queued for the client `id` left transparent.
+    pub(super) fn images_due(&mut self, id: ClientId, listed: super::snapshot::Listed) {
+        if let Some(slot) = self.slot(id).filter(|_| !listed.is_empty()) {
+            slot.with(|queue| {
+                queue.push_in_epoch(|epoch| ClientEvent::ImagesDue { epoch, listed });
+            });
+        }
+    }
+
+    /// Queue a part of the images of `epoch` for the client `id`; false, nothing queued, when it is not attached, or
+    /// fell behind, or was sent another snapshot.
+    pub(super) fn images(&mut self, id: ClientId, epoch: u64, data: Vec<u8>) -> bool {
+        let Some(slot) = self.slot(id) else {
+            return false;
+        };
+        let mut queued = false;
+        slot.with(|queue| {
+            queued = queue.epoch == epoch
+                && queue
+                    .push_in_epoch(|epoch| ClientEvent::Images { epoch, data })
+                    .is_some();
+        });
+        queued
+    }
+
+    /// The client `id` took the last images it was sent, in `epoch`.
+    pub(super) fn images_taken(&mut self, id: ClientId, epoch: u64) {
+        if let Some(slot) = self.slot(id) {
+            slot.with(|queue| queue.images_taken = Some(epoch));
+        }
+    }
+
     fn slot(&self, id: ClientId) -> Option<&Arc<Slot>> {
         self.slots
             .iter()
@@ -628,6 +694,40 @@ mod tests {
         assert_eq!(drain(&one), expected);
         assert_eq!(drain(&two), expected);
         assert_eq!(one.try_recv(), Err(RecvError::Timeout));
+    }
+
+    #[test]
+    fn images_come_in_their_epoch_alone_and_their_answers_once() {
+        let mut clients = Clients::new(4);
+        let client = clients.attach(1);
+        assert_eq!(clients.snapshot(1, 0, SIZE, Vec::new()), Some(1));
+        assert!(!clients.images(1, 2, b"later".to_vec()), "another epoch");
+        assert!(!clients.images(9, 1, b"none".to_vec()), "no such client");
+        assert!(clients.images(1, 1, b"abcdefgh".to_vec()));
+        clients.images_taken(1, 1);
+        clients.images_taken(1, 1);
+        clients.output(0, b"x");
+        let events = drain(&client);
+        assert_eq!(
+            events[1..],
+            [
+                ClientEvent::Images {
+                    epoch: 1,
+                    data: b"abcdefgh".to_vec()
+                },
+                ClientEvent::Output {
+                    offset: 0,
+                    data: b"x".to_vec()
+                },
+                ClientEvent::ImagesTaken { epoch: 1 },
+            ]
+        );
+        assert!(clients.images(1, 1, b"ab".to_vec()));
+        clients.output(1, b"abc");
+        clients.output(4, b"de");
+        assert_eq!(clients.overflowed(1), Some(true));
+        assert!(!clients.images(1, 1, b"cd".to_vec()), "a client that fell behind");
+        assert_eq!(drain(&client), [ClientEvent::Overflowed { offset: 1 }]);
     }
 
     #[test]

@@ -9,12 +9,12 @@ use std::io::{self, Read};
 
 use ngterm_session::protocol::{
     ApiCall, ApiError, ApiErrorKind, ApiReply, ApiRequest, ApiResponse, AttachClientMessage, AttachRefusal,
-    AttachRequest, AttachServerMessage, CAPABILITY_HANDOFF_REQUEST, ColorScheme, Control, ControlError, DelegatedReply,
-    DelegatedRequest, ErrorCode, ExitStatus, Frame, FrameKind, FramingError, GridSize, HEADER_LEN, HandoffRequest,
-    HandoffResult, Hello, JobProcess, KillOutcome, KillResult, LeadRole, MAGIC, MAX_CONTROL_SIZE, MAX_FRAME_SIZE,
-    MAX_MESSAGE_SIZE, Managed, PROTOCOL_VERSION, ReplyMetadata, RetireResult, Rgb, Role, Screen, SessionRecord,
-    SessionSpec, Welcome, check_hello, encode_control, encode_message, read_frame, welcome, write_control,
-    write_message,
+    AttachRequest, AttachServerMessage, CAPABILITY_HANDOFF_REQUEST, CAPABILITY_IMAGES, CAPABILITY_IMAGES_REMOTE,
+    ColorScheme, Control, ControlError, DelegatedReply, DelegatedRequest, ErrorCode, ExitStatus, Frame, FrameKind,
+    FramingError, GridSize, HEADER_LEN, HandoffRequest, HandoffResult, Hello, Images, JobProcess, KillOutcome,
+    KillResult, LeadRole, MAGIC, MAX_CONTROL_SIZE, MAX_FRAME_SIZE, MAX_MESSAGE_SIZE, Managed, PROTOCOL_VERSION,
+    ReplyMetadata, RetireResult, Rgb, Role, Screen, SessionRecord, SessionSpec, Welcome, check_hello, encode_control,
+    encode_message, read_frame, welcome, write_control, write_message,
 };
 use serde::de::DeserializeOwned;
 use serde::ser::SerializeTuple;
@@ -302,6 +302,10 @@ fn every_attach_server_message_round_trips() {
             status: ExitStatus::Unknown,
         },
         AttachServerMessage::Shutdown { reason: None },
+        AttachServerMessage::Images {
+            epoch: 3,
+            data: b"\x1b_Ga=f\x1b\\".to_vec(),
+        },
         AttachServerMessage::Shutdown {
             reason: Some("update".into()),
         },
@@ -1240,4 +1244,18 @@ fn clipboard_data_keeps_its_postcard_byte_vector_layout() {
         postcard::from_bytes::<ngterm_session::protocol::ClipboardRepresentation>(&[1, b'x', 2, 0, 255]).unwrap(),
         contents
     );
+}
+
+#[test]
+fn a_client_gets_the_images_that_its_hello_asks_for() -> TestResult {
+    roundtrip_message(&AttachClientMessage::ImagesTaken { epoch: 3 })?;
+    let of = |names: &[&str]| Images::of(&names.iter().map(|&name| name.to_owned()).collect::<Vec<_>>());
+    assert_eq!(of(&[]), None, "an older client");
+    assert_eq!(of(&["another.v1", CAPABILITY_IMAGES]), Some(Images::Local));
+    assert_eq!(of(&[CAPABILITY_IMAGES, CAPABILITY_IMAGES_REMOTE]), Some(Images::Remote));
+    assert_eq!(Images::Remote.budget(), 16 << 20);
+    for images in [Images::Local, Images::Remote] {
+        assert_eq!(of(&[images.capability()]), Some(images));
+    }
+    Ok(())
 }

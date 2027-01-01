@@ -46,8 +46,8 @@
 //!   before the answers to its later queries (Kitty's detection sends a query, then DA1, and takes DA1 coming first as
 //!   no support). A barrier ends empty past [`KITTY_WAIT`], when the owner changes, falls behind, leaves or withdraws
 //!   `kitty_graphics`, or past [`HELD_LIMIT`] or [`BARRIER_LIMIT`]. Binary handoffs retain images and placements in the
-//!   server. Attach/resync use formatter snapshots, which carry no images or glyph registrations, so an image is not
-//!   shown again to a client that attaches later.
+//!   server. Attach/resync use formatter snapshots, which carry no glyph registrations; the images follow them
+//!   (`pane/images.rs`), and ask for no answer.
 //!
 //! Every reply, whichever thread makes it (a read of the PTY, a client's answer or completion, a resize, a deadline),
 //! is queued in the pane's [`Outlet`] under the pane's lock, in that lock's order; one thread, the pane's helper, takes
@@ -741,6 +741,8 @@ pub struct Replies {
     scanner: vt::Scanner,
     /// Payload classification at the terminal position (the consent scanner can look ahead).
     graphics: vt::Scanner,
+    /// Whether the program sent only the first parts of an image so far, on the primary screen and on the alternate one.
+    image_data_due: [bool; 2],
     /// While a read waits: its dispatch byte, then the output read after it.
     parked: Vec<u8>,
     pending: Option<Pending>,
@@ -811,6 +813,7 @@ impl Replies {
             facts,
             scanner: vt::Scanner::default(),
             graphics: vt::Scanner::default(),
+            image_data_due: [false; 2],
             parked: Vec::new(),
             pending: None,
             deferred_read: None,
@@ -823,6 +826,12 @@ impl Replies {
             wait,
             kitty_wait,
         }
+    }
+
+    /// Whether the data of an image that the program sends in parts is still to come on `screen` (1: the alternate one).
+    #[must_use]
+    pub(super) fn image_data_due(&self, screen: usize) -> bool {
+        self.image_data_due[screen]
     }
 
     #[must_use]
@@ -1119,6 +1128,8 @@ impl State {
             };
             self.advance(chunk);
             if kitty {
+                let due = &mut self.replies.image_data_due[usize::from(self.terminal.alternate_screen())];
+                *due = self.replies.graphics.kitty_data_due(*due);
                 self.barrier(discard);
             }
             bytes = rest;

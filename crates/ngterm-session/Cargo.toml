@@ -17,6 +17,8 @@ ngterm-host.workspace = true
 ngterm-pty.workspace = true
 # The attach client's OSC 52 answers of its outer terminal.
 base64.workspace = true
+# The pixels of images. Ghostty refuses a deflate block with no distance code, which miniz_oxide writes and a zlib does not.
+flate2 = { workspace = true, features = ["zlib-rs"] }
 interprocess.workspace = true
 postcard.workspace = true
 serde.workspace = true

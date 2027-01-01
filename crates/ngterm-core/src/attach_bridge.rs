@@ -13,6 +13,10 @@ pub mod text;
 
 pub const VERSION: u32 = 1;
 pub const VARIABLE: &str = "NGTERM_ATTACH_BRIDGE";
+/// Set to [`IMAGES_VALUE`] beside [`VARIABLE`] by a viewer whose pane can show images, for the attach to ask for those
+/// that are on the screen already. An origin that does not know it sends none.
+pub const IMAGES_VARIABLE: &str = "NGTERM_ATTACH_IMAGES";
+pub const IMAGES_VALUE: &str = "1";
 pub const PREFIX: &[u8] = b"\x1b]777;ngterm-attach;";
 pub const BODY_PREFIX: &[u8] = b"777;ngterm-attach;";
 /// The same envelope framed as an APC, as a viewer sends one to an origin that reads it ([`Message::ApcInput`]): a

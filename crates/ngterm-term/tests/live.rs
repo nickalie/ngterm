@@ -1161,6 +1161,60 @@ fn a_live_panes_kitty_query_is_answered_by_the_panes_terminal() -> TestResult {
     Ok(())
 }
 
+/// Prints a picture of 300 x 200 pixels, each of its own color, through `pane` from a file of `live`.
+#[cfg(unix)]
+fn print_picture(live: &Live, pane: &Pane) -> TestResult {
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(picture());
+    std::fs::write(
+        live.home.path().join("picture"),
+        format!("\x1b_Ga=T,i=7,f=32,s=300,v=200,c=30,r=5,q=2;{data}\x1b\\\r\npic-ture\r\n"),
+    )?;
+    pane.write(b"cat picture\r")?;
+    wait_text(pane, "pic-ture");
+    Ok(())
+}
+
+#[cfg(unix)]
+fn picture() -> Vec<u8> {
+    (0..300_u32 * 200)
+        .flat_map(|at| {
+            let [_, red, green, blue] = at.wrapping_mul(0x9E37_79B1).to_be_bytes();
+            [red, green, blue, 255]
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+fn wait_picture(pane: &Pane) {
+    let expected = picture();
+    wait_frame(pane, |frame| {
+        let view = &frame.kitty;
+        view.placements.len() == 1 && view.images.iter().any(|image| image.pixels[..] == expected[..])
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reattach_of_a_live_pane_shows_the_image_that_was_on_the_screen() -> TestResult {
+    let live = Live::new()?;
+    let configuration = live.configuration()?;
+    let pane = live.pane(&configuration)?;
+    wait_frame(&pane, prompt_painted);
+    print_picture(&live, &pane)?;
+    wait_picture(&pane);
+    drop(pane);
+    wait_detached(&live, &configuration.daemon_name)?;
+    let again = live.pane(&configuration)?;
+    wait_picture(&again);
+    let mut without = PaneConfig::new(SIZE);
+    without.kitty_image_limit = 0;
+    let bare = live.pane_with(&configuration, &without)?;
+    wait_text(&bare, "pic-ture");
+    assert!(bare.frame().frame.kitty.images.is_empty());
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn a_live_panes_multipart_clipboard_write_is_delegated_once_and_completed_natively() -> TestResult {
@@ -1291,8 +1345,19 @@ fn viewer(live: &Live, executable: &Path, osc_input: bool) -> TestResult<Pane> {
 }
 
 fn viewer_with(live: &Live, executable: &Path, configure: impl FnOnce(&mut PaneConfig)) -> TestResult<Pane> {
+    viewer_of(live, Uuid::new_v4(), executable, configure, false)
+}
+
+/// A viewer pane of the session of the pane `identity`, whose launch asks for the session's `images` or not.
+fn viewer_of(
+    live: &Live,
+    identity: Uuid,
+    executable: &Path,
+    configure: impl FnOnce(&mut PaneConfig),
+    images: bool,
+) -> TestResult<Pane> {
     let lead = LeadAttachment::new(true);
-    let configuration = live.configuration_with(Some(lead.clone()))?;
+    let configuration = live.configuration_for(identity, Some(lead.clone()))?;
     let attach = live_attach(&configuration, None, None, &[] as &[&str]);
     let mut command = ngterm_term::PaneCommand::new(executable)
         .arg("attach-bridge")
@@ -1309,6 +1374,12 @@ fn viewer_with(live: &Live, executable: &Path, configure: impl FnOnce(&mut PaneC
         ngterm_core::attach_bridge::VARIABLE,
         ngterm_core::attach_bridge::variable(&lead.nonce),
     );
+    if images {
+        command = command.env(
+            ngterm_core::attach_bridge::IMAGES_VARIABLE,
+            ngterm_core::attach_bridge::IMAGES_VALUE,
+        );
+    }
     let mut config = PaneConfig::new(SIZE);
     config.attach_bridge = Some(lead.nonce);
     configure(&mut config);
@@ -1435,6 +1506,25 @@ fn a_program_on_a_windows_origin_gets_the_keys_of_a_viewer_with_their_modifiers_
         let expected = typed.join("\n");
         key_log::wait(&format!("native {native_keys}"), got, |log| log.ends_with(&expected));
     }
+    Ok(())
+}
+
+/// The image comes only to a viewer whose launch says that it shows images, as ngterm's do.
+#[cfg(unix)]
+#[test]
+fn a_second_viewer_shows_the_image_that_was_on_the_origins_screen() -> TestResult {
+    let live = Live::new()?;
+    let identity = Uuid::new_v4();
+    let first = viewer_of(&live, identity, &live.runtime.executable, |_| {}, true)?;
+    print_picture(&live, &first)?;
+    wait_picture(&first);
+    let second = viewer_of(&live, identity, &live.runtime.executable, |_| {}, true)?;
+    wait_picture(&second);
+    let older = viewer_of(&live, identity, &live.runtime.executable, |_| {}, false)?;
+    wait_text(&older, "pic-ture");
+    older.write(&typed("echo still-\"\"here", ""))?;
+    wait_text(&older, "still-here");
+    assert!(older.frame().frame.kitty.images.is_empty());
     Ok(())
 }
 

@@ -894,6 +894,7 @@ fn an_attach_creates_its_session_with_the_origins_environment_directory_and_shel
         prepared,
         Prepared {
             bridge_nonce: None,
+            images: None,
             directory: std::path::absolute("/tmp/live").unwrap(),
             name: "p-x".to_owned(),
             spec: SessionSpec {
@@ -925,7 +926,10 @@ fn reattach(name: &str) -> AttachRequest {
 #[test]
 fn attaching_again_stops_once_no_request_is_made() {
     let root = tempfile::tempdir().unwrap();
-    assert!(matches!(attach_again(&root.path().join("live"), || None), Ok(None)));
+    assert!(matches!(
+        attach_again(&Client::new(root.path().join("live")), || None),
+        Ok(None)
+    ));
 }
 
 /// With no server to attach to, the client tries again until [`REATTACH_WAIT`] is over, then ends with why.
@@ -934,7 +938,7 @@ fn attaching_again_without_a_server_gives_up_after_its_wait() {
     let root = tempfile::tempdir().unwrap();
     let directory = root.path().join("live");
     let started = Instant::now();
-    let error = attach_again(&directory, || Some(reattach("x"))).unwrap_err();
+    let error = attach_again(&Client::new(&directory), || Some(reattach("x"))).unwrap_err();
     assert!(started.elapsed() >= REATTACH_WAIT, "{:?}", started.elapsed());
     assert_eq!(
         reattach_failure("x", &error),
@@ -1013,8 +1017,10 @@ fn explicit_bridge_prepare_requires_a_supported_nonce_and_strips_it_from_the_ses
         .push((ngterm_core::attach_bridge::VARIABLE.into(), "1:viewer-nonce".into()));
     let normal = prepare(&contract, "pane", Vec::new(), origin.clone()).unwrap();
     assert!(normal.bridge_nonce.is_none());
+    let viewed = origin.clone();
     let bridge = prepare_bridge(&contract, "pane", Vec::new(), origin).unwrap();
     assert_eq!(bridge.bridge_nonce.as_deref(), Some("viewer-nonce"));
+    assert_eq!(bridge.images, None, "a viewer that asks for no images");
     assert!(
         !bridge
             .spec
@@ -1022,6 +1028,22 @@ fn explicit_bridge_prepare_requires_a_supported_nonce_and_strips_it_from_the_ses
             .iter()
             .any(|(key, _)| key == ngterm_core::attach_bridge::VARIABLE)
     );
+    for (value, images) in [("1", Some(Images::Remote)), ("0", None)] {
+        let mut asking = viewed.clone();
+        asking
+            .env
+            .push((ngterm_core::attach_bridge::IMAGES_VARIABLE.into(), value.into()));
+        let asking = prepare_bridge(&contract, "pane", Vec::new(), asking).unwrap();
+        assert_eq!(asking.images, images);
+        assert!(
+            asking
+                .spec
+                .env
+                .iter()
+                .all(|(key, _)| key != ngterm_core::attach_bridge::IMAGES_VARIABLE),
+            "the session's programs do not get it"
+        );
+    }
 }
 
 #[test]

@@ -39,8 +39,9 @@
 //!
 //! The snapshot is the server's formatter snapshot, the one the CLI and remote attaches take, not libghostty-vt's
 //! binary codec: the codec decodes into a new terminal of the server's settings (the pane's has the frontend's theme,
-//! scrollback limits, Kitty storage and effects), both ends would have to run one pin with a wire choice for it, and
-//! at the pin it carries no Kitty images either.
+//! scrollback limits, Kitty storage and effects), and both ends would have to run one pin with a wire choice for it. The
+//! images of the session come after that snapshot, as Kitty commands that the server makes ([`AttachEvent::Images`]),
+//! when the pane shows images. The IO worker asks for the next part once it fed one to the terminal.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -58,8 +59,8 @@ use ngterm_session::client::{
     AttachEvent, AttachReader, AttachWriter, Attachment, Barrier, Client, ClientError, Delegated,
 };
 use ngterm_session::protocol::{
-    self as wire, AttachRefusal, AttachRequest, Clear, DelegatedReply, ExitStatus, LeadRole, Managed, ReplyMetadata,
-    SessionSpec,
+    self as wire, AttachRefusal, AttachRequest, Clear, DelegatedReply, ExitStatus, Images, LeadRole, Managed,
+    ReplyMetadata, SessionSpec,
 };
 use ngterm_session::server::spawn::{StartError, StartOptions};
 use ngterm_session::server::{lead, snapshot};
@@ -142,6 +143,11 @@ pub(crate) enum LiveMail {
         request: Delegated,
         connection: u64,
     },
+    /// The terminal took the images of `epoch`: the next part may come.
+    Images {
+        epoch: u64,
+        connection: u64,
+    },
     /// A managed pane's role report, after the snapshot it waited for.
     Role(String),
 }
@@ -207,6 +213,10 @@ enum Message {
     Complete {
         barrier: Barrier,
         data: Vec<u8>,
+        connection: u64,
+    },
+    ImagesTaken {
+        epoch: u64,
         connection: u64,
     },
 }
@@ -666,7 +676,8 @@ fn send(writer: &AttachWriter, connection: u64, message: Message) -> Result<(), 
             data,
             connection: of,
         } if of == connection => writer.complete(barrier, data).map(drop),
-        Message::Answer { .. } | Message::Complete { .. } => Ok(()),
+        Message::ImagesTaken { epoch, connection: of } if of == connection => writer.images_taken(epoch),
+        Message::Answer { .. } | Message::Complete { .. } | Message::ImagesTaken { .. } => Ok(()),
     }
 }
 
@@ -690,6 +701,7 @@ pub(crate) fn handle(live: &Live, shared: &Shared, mail: LiveMail) {
                 connection,
             });
         }
+        LiveMail::Images { epoch, connection } => live.post(Message::ImagesTaken { epoch, connection }),
         LiveMail::Delegated { request, connection } => {
             let id = live.next_read.fetch_add(1, Ordering::AcqRel) + 1;
             let event = delegated_event(id, &request.request);
@@ -875,12 +887,18 @@ impl Reader {
 
     fn attach(&self, session: &Prepared, claim: Claim) -> Result<Option<Attachment>, ClientError> {
         let request = |create| (!self.live.leaving()).then(|| self.request(session, create, claim));
+        let images = self
+            .live
+            .kitty_graphics
+            .load(Ordering::Acquire)
+            .then_some(Images::Local);
+        let client = Client::new(&session.directory).showing(images);
         match claim {
             Claim::AsAsked => {
-                let client = Client::new(&session.directory).starting(StartOptions::new(&session.executable));
+                let client = client.starting(StartOptions::new(&session.executable));
                 attach_first(&client, || request(session.creation()))
             }
-            Claim::IfLed(_) => attach_again(&session.directory, || request(None)),
+            Claim::IfLed(_) => attach_again(&client, || request(None)),
         }
     }
 
@@ -984,6 +1002,12 @@ impl Reader {
                     if let Some(mail) = role_hold.snapshot_end() {
                         mailbox.deliver_live(mail);
                     }
+                }
+                AttachEvent::Images { epoch, data } => {
+                    let mut filtered = Vec::new();
+                    output_filter.feed(&data, &mut filtered);
+                    mailbox.deliver(&filtered);
+                    mailbox.deliver_live(LiveMail::Images { epoch, connection });
                 }
                 AttachEvent::ReplyOwner { .. } => mailbox.deliver_live(LiveMail::Owner),
                 AttachEvent::KittyBarrier(barrier) => {

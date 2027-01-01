@@ -54,7 +54,8 @@ use crate::attach_tty::owner::{Effects, Outgoing, Relay};
 use crate::attach_tty::{CLOSE_BUDGET, Output, Tty, TtyEvent, TtyEvents};
 use crate::client::{AttachEvent, AttachReader, AttachWriter, Attachment, Client, ClientError};
 use crate::protocol::{
-    AttachRefusal, AttachRequest, Clear, ClipboardPaste, ExitStatus, FramingError, LeadRole, Managed, SessionSpec,
+    AttachRefusal, AttachRequest, Clear, ClipboardPaste, ExitStatus, FramingError, Images, LeadRole, Managed,
+    SessionSpec,
 };
 use crate::server::spawn::StartOptions;
 use crate::server::{EXIT_FAILED, snapshot};
@@ -192,6 +193,8 @@ impl Origin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prepared {
     pub bridge_nonce: Option<String>,
+    /// What a viewer that shows images takes of the session's ([`ngterm_core::attach_bridge::IMAGES_VARIABLE`]).
+    pub images: Option<Images>,
     /// The namespace directory, absolute.
     pub directory: PathBuf,
     pub name: String,
@@ -224,8 +227,12 @@ pub fn prepare_bridge(contract: &Contract, name: &str, argv: Vec<String>, origin
             message: Some("attach-bridge requires a supported NGTERM_ATTACH_BRIDGE=<version>:<nonce>".into()),
         })?
         .to_owned();
+    let images = variable(&origin.env, ngterm_core::attach_bridge::IMAGES_VARIABLE)
+        .filter(|value| *value == ngterm_core::attach_bridge::IMAGES_VALUE)
+        .map(|_| Images::Remote);
     let mut prepared = prepare(contract, name, argv, origin)?;
     prepared.bridge_nonce = Some(nonce);
+    prepared.images = images;
     Ok(prepared)
 }
 
@@ -255,7 +262,10 @@ pub fn prepare(contract: &Contract, name: &str, argv: Vec<String>, origin: Origi
     let name = contract.session_name(name).map_err(usage)?;
     let Origin { env, cwd, executable } = origin;
     let mut env = with_fish_data_dirs(env);
-    env.retain(|(key, _)| !same_variable(key, ngterm_core::attach_bridge::VARIABLE));
+    env.retain(|(key, _)| {
+        !same_variable(key, ngterm_core::attach_bridge::VARIABLE)
+            && !same_variable(key, ngterm_core::attach_bridge::IMAGES_VARIABLE)
+    });
     let argv = if argv.is_empty() {
         default_argv(variable(&env, "SHELL").map(std::ffi::OsStr::new))
     } else {
@@ -263,6 +273,7 @@ pub fn prepare(contract: &Contract, name: &str, argv: Vec<String>, origin: Origi
     };
     Ok(Prepared {
         bridge_nonce: None,
+        images: None,
         directory,
         name,
         spec: SessionSpec {
@@ -335,7 +346,7 @@ fn closed(error: &ClientError) -> bool {
     }
 }
 
-/// Attaches again to a session of `directory`'s server after its connection ended, without creating it (module
+/// Attaches again to a session of `client`'s server after its connection ended, without creating it (module
 /// docs): for up to [`REATTACH_WAIT`], each try with the request `request` makes; `None` once it makes none (the
 /// client left).
 ///
@@ -343,10 +354,9 @@ fn closed(error: &ClientError) -> bool {
 ///
 /// [`AttachRefusal::Gone`] at once, or why the last try in that time failed.
 pub fn attach_again(
-    directory: &Path,
+    client: &Client,
     mut request: impl FnMut() -> Option<AttachRequest>,
 ) -> Result<Option<Attachment>, ClientError> {
-    let client = Client::new(directory);
     let deadline = Instant::now() + REATTACH_WAIT;
     loop {
         let Some(request) = request() else {
@@ -670,8 +680,13 @@ impl<'a> Loop<'a> {
         Ok(())
     }
 
+    /// The client of the session's server, with the images that the viewer and its terminal show.
+    fn client(&self) -> Client {
+        Client::new(&self.session.directory).showing(self.session.images)
+    }
+
     fn first_attach(&mut self) -> Result<(), Outcome> {
-        let client = Client::new(&self.session.directory).starting(StartOptions::new(&self.session.executable));
+        let client = self.client().starting(StartOptions::new(&self.session.executable));
         let guard_line = gone_guard_line(&self.session.spec.argv);
         let request = || {
             Some(AttachRequest {
@@ -918,6 +933,7 @@ impl<'a> Loop<'a> {
             }
             Ok(Some(AttachEvent::SnapshotChunk(data))) => self.relay.output(&data, &mut fx),
             Ok(Some(AttachEvent::Output { data, .. })) => self.relay.delegated_output(&data, &mut fx),
+            Ok(Some(AttachEvent::Images { epoch, data })) => self.relay.images(epoch, &data, now, &mut fx),
             Ok(Some(AttachEvent::Role { role, generation })) => {
                 self.role = Some(role);
                 self.relay.role(role, generation, now, &mut fx);
@@ -948,7 +964,7 @@ impl<'a> Loop<'a> {
     /// Attaches again to the session after its connection ended (module docs); a session found gone ended, as at its
     /// exit.
     fn reattach(&mut self) -> Result<(), Outcome> {
-        let attachment = attach_again(&self.session.directory, || {
+        let attachment = attach_again(&self.client(), || {
             Some(AttachRequest {
                 name: self.session.name.clone(),
                 create: None,
@@ -998,6 +1014,7 @@ impl<'a> Loop<'a> {
                 }
                 Outgoing::Answer(request, reply) => writer.map(|writer| writer.answer(request, reply).map(drop)),
                 Outgoing::Complete(barrier, data) => writer.map(|writer| writer.complete(barrier, data).map(drop)),
+                Outgoing::ImagesTaken(epoch) => writer.map(|writer| writer.images_taken(epoch)),
                 Outgoing::Metadata(metadata) => writer.map(|writer| writer.metadata(metadata)),
                 Outgoing::ConfigReload(metadata) => writer.map(|writer| writer.config_reloaded(metadata)),
             };
@@ -1194,7 +1211,11 @@ fn spawn_reader(mut reader: AttachReader, connection: Connection) {
                 ending.exited(status);
             }
             let bytes = match &event {
-                Ok(Some(AttachEvent::Output { data, .. } | AttachEvent::SnapshotChunk(data))) => data.len(),
+                Ok(Some(
+                    AttachEvent::Output { data, .. }
+                    | AttachEvent::SnapshotChunk(data)
+                    | AttachEvent::Images { data, .. },
+                )) => data.len(),
                 _ => 0,
             };
             let last = ends_stream(&event);
