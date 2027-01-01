@@ -278,7 +278,7 @@ class ChatViewModelTest {
         emit(event("u1", user("one")), live)
         bed.test.core.failNext("loadOlder", MobileException.Remote("the origin failed to read the page"))
         chat.loadOlder()
-        assertEquals(OlderPages.Failed("the origin failed to read the page"), state().older)
+        assertEquals(OlderPages.Failed("The origin failed to read the page."), state().older)
         chat.loadOlder()
         assertEquals(OlderPages.AtStart, state().older)
     }
@@ -487,7 +487,7 @@ class ChatViewModelTest {
         val errors =
             mapOf(
                 PaneInputException.Refused("another action is on its way") to
-                    ChatProblem.Refused("another action is on its way"),
+                    ChatProblem.Refused("Another action is on its way."),
                 PaneInputException.Backpressure() to ChatProblem.NotReading,
                 PaneInputException.Closed() to ChatProblem.Closed,
             )

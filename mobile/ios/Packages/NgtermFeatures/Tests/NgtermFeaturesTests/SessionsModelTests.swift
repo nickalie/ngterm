@@ -110,7 +110,7 @@ internal struct SessionsModelTests {
         #expect(model.state?.ending.isEmpty == true)
         test.core.failNext("endSession", with: .Remote(reason: "no session with that id"))
         await model.end(sessionId: "s2")?.value
-        #expect(model.notice == "no session with that id")
+        #expect(model.notice == "No session with that id.")
         #expect(ids(model) == ["s2"])
         model.dismissNotice()
         #expect(model.notice == nil)
@@ -158,7 +158,7 @@ internal struct SessionsModelTests {
             return .here
         }.value
         #expect(!opened)
-        #expect(model.notice == "the session is gone")
+        #expect(model.notice == "The session is gone.")
         #expect(model.state?.attached.isEmpty == true)
     }
 
@@ -170,7 +170,7 @@ internal struct SessionsModelTests {
         let model = model()
         model.connect()
         await Wait.until { model.state?.failure != nil }
-        #expect(SessionsBody(try #require(model.state)) == .missingCli(reason: Self.missingCli))
+        #expect(SessionsBody(try #require(model.state)) == .missingCli(reason: "\(Self.missingCli)."))
         // installed now: Retry lists it
         await model.refresh()
         await test.settled()
@@ -178,7 +178,7 @@ internal struct SessionsModelTests {
         #expect(SessionsBody(try #require(model.state)) == .empty(failure: nil))
         test.core.failNext("listSessions", with: .Remote(reason: "build-01 gave no answer"))
         await model.refresh()
-        #expect(SessionsBody(try #require(model.state)) == .empty(failure: "build-01 gave no answer"))
+        #expect(SessionsBody(try #require(model.state)) == .empty(failure: "build-01 gave no answer."))
         #expect(!model.isRefreshing)
     }
 

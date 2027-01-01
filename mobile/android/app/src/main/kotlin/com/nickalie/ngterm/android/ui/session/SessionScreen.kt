@@ -5,7 +5,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -19,9 +18,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -36,19 +32,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nickalie.ngterm.android.R
 import com.nickalie.ngterm.android.data.ExtraKeysChoice
 import com.nickalie.ngterm.android.data.SessionKey
+import com.nickalie.ngterm.android.data.session
 import com.nickalie.ngterm.android.ui.chat.ChatViewModel
 import com.nickalie.ngterm.android.ui.chat.PaneView
 import com.nickalie.ngterm.android.ui.components.ErrorState
 import com.nickalie.ngterm.android.ui.components.PanelAction
+import com.nickalie.ngterm.android.ui.components.underCover
+import com.nickalie.ngterm.android.ui.page.HiddenPages
+import com.nickalie.ngterm.android.ui.page.PageCover
+import com.nickalie.ngterm.android.ui.page.ShownPages
+import com.nickalie.ngterm.android.ui.terminal.ComposeDrafts
 import com.nickalie.ngterm.android.ui.terminal.CompositionStrip
 import com.nickalie.ngterm.android.ui.terminal.ExtraKeysRow
 import com.nickalie.ngterm.android.ui.terminal.TerminalKeyboard
@@ -56,10 +54,11 @@ import com.nickalie.ngterm.android.ui.terminal.TerminalShortcuts
 import com.nickalie.ngterm.android.ui.terminal.TerminalState
 import com.nickalie.ngterm.android.ui.terminal.extraKeysHeight
 import com.nickalie.ngterm.android.ui.terminal.hardwareKeyboardAttached
+import com.nickalie.ngterm.android.ui.terminal.pasted
+import com.nickalie.ngterm.android.ui.terminal.rememberComposeDrafts
 import com.nickalie.ngterm.android.ui.terminal.rememberTerminalKeyboard
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 import com.nickalie.ngterm.core.ffi.PaneRef
-import com.nickalie.ngterm.core.ffi.PaneSize
 import com.nickalie.ngterm.core.ffi.StreamState
 
 /**
@@ -73,7 +72,11 @@ import com.nickalie.ngterm.core.ffi.StreamState
  * move between the panes and the sessions. [views] says how each pane running an agent shows (by pane id), and the bar
  * switches the selected one's; a pane in chat view draws its open chat from [chats] (by pane) in its terminal's place.
  * The extra keys type into no chat, and step aside while every pane on screen is one; its terminal's grid then still
- * leaves them their room, so switching between the chat and the terminal never resizes the pane.
+ * leaves them their room, so switching between the chat and the terminal never resizes the pane. The bar's Compose
+ * text opens the selected terminal's draft in [drafts] over the session.
+ *
+ * A page of [pages] covers the pane, or all the panes, that its machine opened it over, and a strip stands for a
+ * hidden one. Nothing typed reaches what a page covers, and nothing selects another pane under a page that covers all.
  *
  * The [focused] pane is the selected one, the only one anything typed reaches: a tab, a swipe, a chord and a touch
  * on a pane ask [SessionViewActions.onFocus] to select it, and the keyboard's target and the input focus follow the
@@ -93,21 +96,24 @@ fun SessionScreen(
     views: Map<String, PaneView> = emptyMap(),
     chats: Map<PaneRef, ChatViewModel> = emptyMap(),
     alone: Boolean = false,
+    drafts: ComposeDrafts = rememberComposeDrafts(),
+    pages: ShownPages = ShownPages(),
 ) {
     val key = session.key
     val live = session.live
     val ids = live.layout?.panes.orEmpty()
     val splittable = splittable(live.layout, compact)
-    val spots = ids.map { id -> spot(key, id, panes, failures, session).inView(views[id], chats) }
-    val focus by rememberUpdatedState({ id: String -> actions.onFocus(key, id) })
+    val spots = ids.map { id -> session.spot(id, panes, failures, pages.state).inView(views[id], chats) }
+    val over = pages.state.over(key)
+    val focus = rememberSelect(over != null) { id -> actions.onFocus(key, id) }
     val move: (Boolean) -> Unit = { forward -> ids.cyclicNeighbor(focused, forward)?.let(focus) }
     val selected = focused?.let { PaneRef(key.machineId, key.sessionId, it) }
-    // the keys type into the selected pane's terminal, not into a chat
-    val typed = selected?.takeIf { views[it.paneId] != PaneView.Chat }
+    // the keys type into the selected pane's terminal, not into a chat, nor into what a page covers
+    val typed = selected?.takeIf { over == null && spots.typesInto(it) }
     // with one pane the pane chords have nowhere to go: they are the program's
     SessionKeyboard(keyboard, typed?.let(panes::get), move.takeIf { ids.size > 1 }, actions)
     val onTab = tabTap(splittable, alone, focused, { actions.onAlone(key, it) }, focus)
-    val chatsOnly = chatsOnly(visiblePanes(ids, focused, splittable && !alone), views)
+    val keyless = over != null || spots.typesNowhere(visiblePanes(ids, focused, splittable && !alone))
     BoxWithConstraints(
         modifier
             .fillMaxSize()
@@ -119,13 +125,13 @@ fun SessionScreen(
         // a short window (a phone on its side with the soft keyboard up) keeps its rows for the terminal
         val roomy = maxHeight >= HudRoom
         val keysHeight = extraKeysHeight(extraKeys, maxWidth)
-        val reserve = if (chatsOnly) keysHeight else 0.dp
+        val reserve = if (keyless) keysHeight else 0.dp
         Column(Modifier.fillMaxSize()) {
             SessionBar(
                 session = session,
                 focused = focused,
                 onBack = actions.onBack,
-                onSelectPane = onTab,
+                onSelectPane = onTab.takeIf { over == null },
                 alone = alone.takeIf { splittable },
                 onDetach = { actions.onDetach(key) },
                 onEnd = { actions.onEnd(key) },
@@ -135,15 +141,33 @@ fun SessionScreen(
                 onDuplicate = { actions.onDuplicate(key) },
                 // with no row to hold it; over chats alone the keyboard has no terminal, so nothing is held
                 held = if (keysHeight == 0.dp) keyboard.target?.composing.orEmpty() else "",
+                onCompose = typed?.let { { drafts.start(it) } },
             )
             live.hud?.takeIf { roomy }?.let { HudBanner(it, Modifier.padding(NgtermTheme.spacing.sm)) }
+            if (roomy) HiddenPages(pages, key)
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                val paneActions = rememberPaneActions(keyboard, session, actions)
-                Panes(session, spots, focused, compact, splittable && !alone, paneActions, move, reserve)
+                val paneActions = rememberPaneActions(keyboard, session, actions, focus, pages.actions)
+                Box(Modifier.fillMaxSize().underCover(over != null)) {
+                    val split = splittable && !alone
+                    Panes(session, spots, focused, compact, split, paneActions, move, reserve, over?.id)
+                }
+                over?.let { PageCover(it, pages.actions) }
             }
-            if (!chatsOnly) ExtraKeysRow(keyboard, layout = extraKeys)
+            if (!keyless) ExtraKeysRow(keyboard, layout = extraKeys)
         }
     }
+    Composing(session, drafts, typed, spots, onInsert = keyboard::pasted)
+}
+
+// what a chord, a tab, a swipe, a touch and the Tab key select a pane through: under a page of the whole session
+// ([covered]), nothing selects a pane unseen
+@Composable
+private fun rememberSelect(
+    covered: Boolean,
+    onFocus: (String) -> Unit,
+): (String) -> Unit {
+    val select by rememberUpdatedState({ id: String -> if (!covered) onFocus(id) })
+    return remember { { id: String -> select(id) } }
 }
 
 // the origin's axis of two panes one over the other: the divider runs horizontally
@@ -152,7 +176,7 @@ private const val STACKED = "horizontal"
 // the least height the session view shows the origin's HUD in: below it the HUD would take the terminal's last rows
 private val HudRoom = 320.dp
 
-// the panes, or what stands in for them before the layout arrives
+// the panes, or what stands in for them before the layout arrives; [over] is the page that covers all of them
 @Composable
 private fun Panes(
     session: AttachedSession,
@@ -163,6 +187,7 @@ private fun Panes(
     actions: PaneActions,
     move: (Boolean) -> Unit,
     reserve: Dp,
+    over: String?,
 ) {
     val layout = session.live.layout
     when {
@@ -170,11 +195,12 @@ private fun Panes(
             val ids = spots.map { it.ref.paneId }
             val requesters = remember(ids) { ids.associateWith { FocusRequester() } }
             val selected = spots.firstOrNull { it.ref.paneId == focused }
-            val ready = selected?.state != null
+            val ready = selected?.state != null && !selected.underPage
             // the pane that has the input focus, which may still be one the selection has left; a switch between the
             // split and a pane alone builds the panes' views anew, so none of them holds it then
             var holder by remember(split) { mutableStateOf<String?>(null) }
-            FollowFocus(focused, ready, selected?.chatView == true, split, holder, requesters)
+            val cover = over ?: selected?.page?.id
+            FollowFocus(focused, ready, selected?.chatView == true, split, cover, holder, requesters)
             // stacked halves share the extra keys' room between them
             val stacked = split && layout.axis == STACKED
             val slotReserve = if (stacked) reserve / 2 else reserve
@@ -216,7 +242,9 @@ private fun Panes(
         }
 
         else -> {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Opening(session.name) }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Opening(stringResource(R.string.session_opening, session.name))
+            }
         }
     }
 }
@@ -277,7 +305,8 @@ private fun SessionKeyboard(
 // selection left ([holder]) lets it go without the soft keyboard opening, so the next tap on any pane focuses it
 // afresh. While the selected pane has no terminal, a hardware keyboard's focus goes to its slot, which takes only the
 // chords, so typing goes nowhere and the chords still move away. A pane switched between its terminal and its chat
-// ([chat]), or between the split and alone ([split]), takes it again in its new view
+// ([chat]), or between the split and alone ([split]), takes it again in its new view. A page that comes over the
+// selected pane, or goes from it ([cover], the page's id), took the focus with it: the pane takes it again
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FollowFocus(
@@ -285,6 +314,7 @@ private fun FollowFocus(
     ready: Boolean,
     chat: Boolean,
     split: Boolean,
+    cover: String?,
     holder: String?,
     requesters: Map<String, FocusRequester>,
 ) {
@@ -292,7 +322,7 @@ private fun FollowFocus(
     val hardware = hardwareKeyboardAttached()
     val now by rememberUpdatedState(FocusFacts(imeUp || hardware, hardware, holder))
     val focusManager = LocalFocusManager.current
-    LaunchedEffect(focused, ready, chat, split) {
+    LaunchedEffect(focused, ready, chat, split, cover) {
         if (focused == null) return@LaunchedEffect
         // the pane's view joins the composition in this frame: its requester is attached in the next
         withFrameNanos { }
@@ -321,55 +351,6 @@ private data class FocusFacts(
     val hardware: Boolean,
     val holder: String?,
 )
-
-@Composable
-private fun Opening(
-    name: String,
-    modifier: Modifier = Modifier,
-) {
-    val label = stringResource(R.string.session_opening, name)
-    Column(
-        modifier = modifier.padding(NgtermTheme.spacing.xl),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(NgtermTheme.spacing.lg),
-    ) {
-        CircularProgressIndicator()
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier =
-                Modifier.semantics {
-                    contentDescription = label
-                    liveRegion = LiveRegionMode.Polite
-                },
-        )
-    }
-}
-
-private fun spot(
-    key: SessionKey,
-    paneId: String,
-    panes: Map<PaneRef, TerminalState>,
-    failures: Map<PaneRef, String>,
-    session: AttachedSession,
-): PaneSpot {
-    val ref = PaneRef(key.machineId, key.sessionId, paneId)
-    return PaneSpot(ref, panes[ref], session.live.panes[paneId], failures[ref], session.taking)
-}
-
-// the panes on screen: both halves of a [split], else the selected one (or the first)
-private fun visiblePanes(
-    ids: List<String>,
-    focused: String?,
-    split: Boolean,
-): List<String> = if (split) ids else listOfNotNull(focused?.takeIf { it in ids } ?: ids.firstOrNull())
-
-// the spot as its view shows it: a chat in chat view, with the chat once it is open
-private fun PaneSpot.inView(
-    view: PaneView?,
-    chats: Map<PaneRef, ChatViewModel>,
-): PaneSpot = if (view == PaneView.Chat) copy(chatView = true, chat = chats[ref]) else this
 
 /**
  * The item after (or before) [current], wrapping around (from the first when [current] isn't here); `null` with fewer

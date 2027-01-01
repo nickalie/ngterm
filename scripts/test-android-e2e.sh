@@ -22,7 +22,11 @@
 # On a fourth port it answers as a Mac whose agterm is not in Live sessions mode (AgtermNotLiveE2eTest): a third
 # stand-in agterm with restore mode none and no session, so the app says why it lists nothing.
 #
-# On exit it stops the instance and sshd by the pids they recorded, ends the stand-in agterms' processes (those with
+# A second sshd with no forced command is the machine that a phone pairs with (PairingE2eTest): the test gets a code
+# from its desk (scripts/lib/pairing_desk.py), and its keys file is the instance's too, so an agent's question is held
+# for the phone that paired.
+#
+# On exit it stops the instance and the two sshds by the pids they recorded, ends the stand-in agterms' processes (those with
 # their private homes), ends every session of the private namespace through that namespace's own session server and
 # removes the namespace's directory, and drops the port reverses. The scratch directory is removed after a pass and
 # kept after a failure (headless.log, sshd/sshd.log). With --evidence DIR, the tests' screenshots and the
@@ -182,15 +186,18 @@ WORK="$(mktemp -d "$ROOT/ae2e.XXXXXX")"
 WORK="$(cd "$WORK" && pwd -P)"
 USER_NAME="$(id -un)"
 PRIVATE=(env -i "NGTERM_STATE_DIR=$WORK/s" "HOME=$WORK/home" "PATH=$WORK/bin:$WORK/stage/bin:/usr/bin:/bin"
-  SHELL=/bin/bash "USER=$USER_NAME" "LOGNAME=$USER_NAME" LANG=C.UTF-8)
+  "NGTERM_SSH_FIXTURE=$WORK/pair" SHELL=/bin/bash "USER=$USER_NAME" "LOGNAME=$USER_NAME" LANG=C.UTF-8)
 PORT=
 AGTERM_PORT=
 BOTH_PORT=
 OFF_PORT=
+PAIR_PORT=
+DESK_PORT=
 AGTERM="$WORK/agterm"
 BOTH="$WORK/both"
 OFF="$WORK/agterm-off"
 sshd_pid=
+desk_pid=
 
 # of the given pids (all this user's when none is given), those of the processes the logins of the stand-in agterm
 # machines (the agterm Mac, the not-Live Mac) and of the host that runs both started: each has that machine's private
@@ -225,6 +232,11 @@ reap() {
       kill -TERM "$pid" 2>/dev/null || true
     fi
   done
+  # this shell's own child until the wait; it ends its sshd
+  if [[ -n "$desk_pid" ]]; then
+    kill -TERM "$desk_pid" 2>/dev/null || true
+    wait "$desk_pid" 2>/dev/null || true
+  fi
   if [[ -s "$WORK/live-dir" && -x "$session" ]]; then
     namespace="$(<"$WORK/live-dir")"
     names="$("${PRIVATE[@]}" "NGTERM_LIVE_DIR=$namespace" "$session" list --short 2>/dev/null || true)"
@@ -260,6 +272,8 @@ reap() {
   [[ -z "$AGTERM_PORT" ]] || "$ADB" reverse --remove "tcp:$AGTERM_PORT" >/dev/null 2>&1 || true
   [[ -z "$BOTH_PORT" ]] || "$ADB" reverse --remove "tcp:$BOTH_PORT" >/dev/null 2>&1 || true
   [[ -z "$OFF_PORT" ]] || "$ADB" reverse --remove "tcp:$OFF_PORT" >/dev/null 2>&1 || true
+  [[ -z "$PAIR_PORT" ]] || "$ADB" reverse --remove "tcp:$PAIR_PORT" >/dev/null 2>&1 || true
+  [[ -z "$DESK_PORT" ]] || "$ADB" reverse --remove "tcp:$DESK_PORT" >/dev/null 2>&1 || true
 }
 collect() {
   [[ -n "$EVIDENCE" ]] || return 0
@@ -288,7 +302,7 @@ trap 'exit 143' TERM
 
 SOCKET="$WORK/s/ngterm.sock"
 scripts/stage.sh "$WORK/stage" --profile debug
-mkdir -p "$WORK/s" "$WORK/home" "$WORK/sshd" "$WORK/bin"
+mkdir -p "$WORK/s" "$WORK/home" "$WORK/sshd" "$WORK/pair" "$WORK/bin"
 printf '#!/bin/sh\nexec %q -I %q --standalone "$@"\n' "$(command -v python3)" \
   "$NATIVE_ROOT/crates/ngterm-mobile/tests/support/fake_agent.py" >"$WORK/bin/e2e-claude"
 chmod 755 "$WORK/bin/e2e-claude"
@@ -417,7 +431,7 @@ StrictModes no
 PermitUserRC no
 PermitUserEnvironment no
 PermitTTY yes
-AllowTcpForwarding no
+AllowTcpForwarding local
 AllowAgentForwarding no
 X11Forwarding no
 PrintMotd no
@@ -458,6 +472,19 @@ done
 "$ADB" reverse "tcp:$BOTH_PORT" "tcp:$BOTH_PORT" >/dev/null
 "$ADB" reverse "tcp:$OFF_PORT" "tcp:$OFF_PORT" >/dev/null
 
+python3 -I scripts/lib/pairing_desk.py "$WORK/pair" "$SSHD" "$WORK/stage/bin/ngtermctl" "NGTERM_STATE_DIR=$WORK/s" \
+  "HOME=$WORK/home" "PATH=$WORK/bin:$WORK/stage/bin:/usr/bin:/bin" "NGTERM_SSH_FIXTURE=$WORK/pair" \
+  </dev/null >"$WORK/pair/desk.log" 2>&1 &
+desk_pid=$!
+for ((i = 0; i < 1800; i++)); do
+  [[ -s "$WORK/pair/ports" ]] && break
+  kill -0 "$desk_pid" 2>/dev/null || die "the pairing desk ended: $WORK/pair/desk.log"
+  sleep 0.1
+done
+read -r PAIR_PORT DESK_PORT <"$WORK/pair/ports" || die "the pairing desk never answered: $WORK/pair/desk.log"
+"$ADB" reverse "tcp:$PAIR_PORT" "tcp:$PAIR_PORT" >/dev/null
+"$ADB" reverse "tcp:$DESK_PORT" "tcp:$DESK_PORT" >/dev/null
+
 "$ADB" shell rm -rf "$DEVICE_EVIDENCE"
 "$ADB" shell mkdir -p "$DEVICE_EVIDENCE"
 "$ADB" logcat -c || true
@@ -479,6 +506,7 @@ for test in "${TESTS[@]}"; do
     -Pandroid.testInstrumentationRunnerArguments.e2eAgtermPort="$AGTERM_PORT" \
     -Pandroid.testInstrumentationRunnerArguments.e2eBothPort="$BOTH_PORT" \
     -Pandroid.testInstrumentationRunnerArguments.e2eAgtermOffPort="$OFF_PORT" \
+    -Pandroid.testInstrumentationRunnerArguments.e2eDeskPort="$DESK_PORT" \
     -Pandroid.testInstrumentationRunnerArguments.e2eUser="$USER_NAME" \
     -Pandroid.testInstrumentationRunnerArguments.e2eKey="$(base64 -w0 "$WORK/client_ed25519")"
 done

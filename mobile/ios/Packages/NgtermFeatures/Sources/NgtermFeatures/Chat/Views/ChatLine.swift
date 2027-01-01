@@ -46,7 +46,7 @@ internal struct ChatLine<Details: View>: View {
                 .foregroundStyle(glyphColor)
                 .frame(width: ChatStyle.glyphSize, height: ChatStyle.glyphSize)
                 .accessibilityLabel(glyphLabel ?? "")
-                .accessibilityHidden(glyphLabel == nil)
+                .hiddenFromVoiceOver(when: glyphLabel == nil)
             VStack(alignment: .leading, spacing: Spacing.xxSmall) {
                 Text(title)
                     .font(titleFont)

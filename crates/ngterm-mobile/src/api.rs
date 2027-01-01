@@ -11,6 +11,7 @@ mod pane;
 
 use std::sync::Arc;
 
+use ngterm_core::remote::replica_page::NOT_SHOWN;
 use tokio::sync::oneshot;
 
 pub(crate) use self::pane::PaneSlot;
@@ -19,18 +20,24 @@ pub use self::pane::{
     PaneMouseButton, PaneSendOutcome, PaneSize, PaneWheel, PaneWheelOutcome,
 };
 
-use crate::actor::{Actor, Command};
+use crate::actor::{Actor, Command, PageAsk};
 use crate::applog::LoggedSink;
 use crate::chat::input::InputTiming;
 use crate::chat::{AgentCommand, ChatEvent, ChatState, UploadCancel};
 use crate::keys::{self, ExportProtection, KeyError, KeyPair};
+use crate::pages::{
+    PageCommand, PageEnd, PageError, PageFile, PageNavigation, PageReport, PageSessionState, PageSetup, PageTarget,
+    PageTheme, RemotePage,
+};
+use crate::pairing::{PairingOutcome, PairingRequest, PairingStep};
 use crate::pane::{
     ClipboardPart, ClipboardReply, ClipboardWriteStatus, PaneClipboard, PaneEnd, PaneNotice, PaneRef, PaneRole,
 };
 use crate::presentation::{
-    AskReply, PickReply, PresentationRole, RemoteAsk, RemoteHud, RemoteLayout, RemoteNotice, RemotePick, RemoteStatus,
-    StreamState,
+    AskReply, HostLook, PhoneDevice, PickReply, PresentationRole, RemoteAsk, RemoteHud, RemoteLayout, RemoteNotice,
+    RemotePick, RemoteProgress, RemoteStatus, StreamState,
 };
+use crate::questions::QuestionOutcome;
 use crate::sessions::RemoteSession;
 use crate::transport::Transport;
 use crate::transport::russh::{ConnectTimeout, RusshTransport};
@@ -107,6 +114,8 @@ pub enum MobileEvent {
         message: String,
         url: String,
     },
+    /// Where the pairing of `machine_id` is ([`MobileCore::pair`]).
+    Pairing { machine_id: String, step: PairingStep },
     /// A machine's sessions as it last listed them (after [`MobileCore::list_sessions`], a create, or an end), in the
     /// order to show them: no page companions, parents before their companions. A listing that finishes after its
     /// connection closed or was replaced, or after a later listing or an end landed, is stale and not reported.
@@ -278,6 +287,43 @@ pub enum MobileEvent {
         pane_id: String,
         agent: Option<String>,
         conversation_id: Option<String>,
+    },
+    /// The progress of a program in a pane of an attached session; `None` once it is over.
+    PaneProgress {
+        machine_id: String,
+        session_id: String,
+        pane_id: String,
+        progress: Option<RemoteProgress>,
+    },
+    /// The terminal look of an attached session's machine, while [`MobileCore::use_host_look`] takes it; `None` is the
+    /// app's own look.
+    SessionLook {
+        machine_id: String,
+        session_id: String,
+        look: Option<HostLook>,
+    },
+    /// Whether the machine keeps the questions of a shown pane in its terminal. Until it does, an agent there may still
+    /// ask on the session's row ([`RemoteSession::question`]).
+    QuestionPresence { pane: PaneRef, kept: bool },
+    /// A page opened ([`crate::pages`]): make a web view with `setup` alone, then do the page's
+    /// [`MobileEvent::PageCommand`]s in order. Only an app that called [`MobileCore::show_pages`] gets pages.
+    PageOpened { page: RemotePage, setup: PageSetup },
+    /// What an open page shows changed.
+    PageChanged { page: RemotePage },
+    /// A page went: its web view and its browser store go with it.
+    PageClosed {
+        machine_id: String,
+        session_id: String,
+        page_id: String,
+        end: PageEnd,
+    },
+    /// The web view of a page must do this.
+    PageCommand { page_id: String, command: PageCommand },
+    /// A page session the app opened ([`MobileCore::open_page_session`]) changed state.
+    PageSession {
+        machine_id: String,
+        session_id: String,
+        state: PageSessionState,
     },
     /// Events of a pane's open chat ([`MobileCore::open_chat`]), in order: the backlog, `live`, then each new one.
     /// A later event with an id already shown updates that item; a `reset` drops everything shown.
@@ -451,6 +497,22 @@ impl MobileCore {
     }
 }
 
+impl MobileCore {
+    fn page(&self, ask: PageAsk) -> Result<(), MobileError> {
+        self.actor.post(Command::Page(ask))
+    }
+
+    async fn ask_page<R>(
+        &self,
+        ask: impl FnOnce(oneshot::Sender<Result<R, PageError>>) -> PageAsk,
+    ) -> Result<R, PageError> {
+        let (reply, answer) = oneshot::channel();
+        let gone = || PageError::from(NOT_SHOWN.to_owned());
+        self.page(ask(reply)).map_err(|_| gone())?;
+        answer.await.unwrap_or_else(|_| Err(gone()))
+    }
+}
+
 #[uniffi::export]
 impl MobileCore {
     /// Connects `machine`, answered once it is connected (at once when it already is; a connect of the same machine in
@@ -520,6 +582,229 @@ impl MobileCore {
             fingerprint,
             trust,
         })
+    }
+
+    /// Pairs with the machine of a pairing code ([`crate::pairing`]): installs the phone's key there and pins its host
+    /// key. The steps arrive as [`MobileEvent::Pairing`]. A host key that the code lists still waits for the user, as a
+    /// [`MobileEvent::HostKeyUnknown`] that [`MobileCore::answer_host_key`] answers. The app saves the machine of a
+    /// [`PairingOutcome::Paired`] and connects it. A retry with the same request keeps the host key that the first try
+    /// verified. A suspend stops the pairing, and [`MobileCore::resume`] starts it again.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Cancelled`] when [`MobileCore::cancel_pairing`] or another pairing of the same machine id ended
+    /// it, or [`MobileError::Stopped`].
+    pub async fn pair(&self, request: PairingRequest) -> Result<PairingOutcome, MobileError> {
+        let (reply, answer) = oneshot::channel();
+        self.actor.post(Command::Pair { request, reply })?;
+        answer.await.unwrap_or(Err(MobileError::Stopped))
+    }
+
+    /// Cancels the pairing of `machine_id`. Nothing is pinned after it, also when the machine accepts the phone later.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn cancel_pairing(&self, machine_id: String) -> Result<(), MobileError> {
+        self.actor.post(Command::CancelPairing { machine_id })
+    }
+
+    /// Whether the catalogs of a desktop's windows are followed live, as a headless machine's is; off at first. The rows
+    /// arrive as [`MobileEvent::Tree`], in the order of the windows, and the stream's state as
+    /// [`MobileEvent::Catalog`]. A desktop that does not serve its windows keeps its plain listing.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn follow_windows(&self, follow: bool) -> Result<(), MobileError> {
+        self.actor.post(Command::FollowWindows(follow))
+    }
+
+    /// The kind of this phone, which a desktop shows on a pane that the phone leads. The app gives it once, before it
+    /// attaches a session.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn set_device(&self, device: PhoneDevice) -> Result<(), MobileError> {
+        self.actor.post(Command::SetDevice(device))
+    }
+
+    /// Whether the app shows the attached sessions with their machines' colors and cursor (the app's own setting); off
+    /// at first. The looks arrive as [`MobileEvent::SessionLook`].
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn use_host_look(&self, uses_look: bool) -> Result<(), MobileError> {
+        self.actor.post(Command::UseHostLook(uses_look))
+    }
+
+    /// Whether the app shows the pages of its machines ([`crate::pages`]); off at first, and then a machine keeps its
+    /// pages to itself. The app says so once, before it attaches a session.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn show_pages(&self, shows: bool) -> Result<(), MobileError> {
+        self.page(PageAsk::Show(shows))
+    }
+
+    /// The colors the pages are drawn in, those open now included.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn set_page_theme(&self, theme: PageTheme) -> Result<(), MobileError> {
+        self.page(PageAsk::Theme(theme))
+    }
+
+    /// Shows the page session `session_id` of `machine_id` ([`RemoteSession::page`]) until
+    /// [`MobileCore::close_page_session`]. Its state arrives as [`MobileEvent::PageSession`] and its page as
+    /// [`MobileEvent::PageOpened`]. A lost connection comes back by itself; a session that failed is opened again.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn open_page_session(&self, machine_id: String, session_id: String) -> Result<(), MobileError> {
+        self.page(PageAsk::OpenSession { machine_id, session_id })
+    }
+
+    /// Leaves a page session. The session stays on its machine.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn close_page_session(&self, machine_id: String, session_id: String) -> Result<(), MobileError> {
+        self.page(PageAsk::CloseSession { machine_id, session_id })
+    }
+
+    /// Closes a page, on its machine too; a page session is only left.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn close_page(&self, page_id: String) -> Result<(), MobileError> {
+        self.page(PageAsk::Close { page_id })
+    }
+
+    /// Hides a page, which stays loaded, or shows it again. A page session never hides.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn hide_page(&self, page_id: String, hidden: bool) -> Result<(), MobileError> {
+        self.page(PageAsk::Hide { page_id, hidden })
+    }
+
+    /// Loads again what a page shows.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn reload_page(&self, page_id: String) -> Result<(), MobileError> {
+        self.page(PageAsk::Reload { page_id })
+    }
+
+    /// Goes a step back in a page, or `forward`. Nothing happens on a page that shows no
+    /// [`RemotePage::navigation`], or with no such step.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn navigate_page(&self, page_id: String, forward: bool) -> Result<(), MobileError> {
+        self.page(PageAsk::Navigate { page_id, forward })
+    }
+
+    /// Opens the search field of a page that shows a text file or a log. Nothing happens on any other page.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn search_page(&self, page_id: String) -> Result<(), MobileError> {
+        self.page(PageAsk::Search { page_id })
+    }
+
+    /// What the web view of a page did.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::Stopped`] when the core has stopped.
+    pub fn page_report(&self, page_id: String, report: PageReport) -> Result<(), MobileError> {
+        self.page(PageAsk::Report { page_id, report })
+    }
+
+    /// The file at `address`, which has the scheme of the page's files ([`PageSetup::scheme`]) or is the address of its
+    /// text ([`PageText::address`](crate::pages::PageText::address)).
+    ///
+    /// # Errors
+    ///
+    /// Why the page does not get it.
+    pub async fn page_resource(&self, page_id: String, address: String) -> Result<PageFile, PageError> {
+        self.ask_page(|reply| PageAsk::Resource {
+            page_id,
+            address,
+            reply,
+        })
+        .await
+    }
+
+    /// The answer, as JSON, to the request `body`, the JSON the page's main frame posted to the handler that replies
+    /// ([`crate::pages::PageHandler::replies`]). Never pass a request of another frame.
+    ///
+    /// # Errors
+    ///
+    /// Why it was refused, for the page.
+    pub async fn page_request(&self, page_id: String, body: String) -> Result<String, PageError> {
+        self.ask_page(|reply| PageAsk::Request { page_id, body, reply }).await
+    }
+
+    /// What the web view of a page must do with a navigation to `address`, before it loads anything; `clicked` when the
+    /// user followed a link. A page that is gone refuses each one.
+    pub async fn page_navigation(
+        &self,
+        page_id: String,
+        address: String,
+        target: PageTarget,
+        clicked: bool,
+    ) -> PageNavigation {
+        let (reply, answer) = oneshot::channel();
+        let ask = PageAsk::Navigation {
+            page_id,
+            address,
+            target,
+            clicked,
+            reply,
+        };
+        match self.page(ask) {
+            Ok(()) => answer.await.unwrap_or(PageNavigation::Refuse),
+            Err(_) => PageNavigation::Refuse,
+        }
+    }
+
+    /// Answers the question `question_id` that `machine_id` holds for the phones on `pane_id`
+    /// ([`RemoteSession::question`]). The machine takes one answer.
+    ///
+    /// # Errors
+    ///
+    /// [`MobileError::NotConnected`], [`MobileError::Remote`] when the answer could not be sent, or
+    /// [`MobileError::Stopped`].
+    pub async fn answer_question(
+        &self,
+        machine_id: String,
+        pane_id: String,
+        question_id: String,
+        answer: AskReply,
+    ) -> Result<QuestionOutcome, MobileError> {
+        let (reply, outcome) = oneshot::channel();
+        self.actor.post(Command::AnswerQuestion {
+            machine_id,
+            pane_id,
+            question_id,
+            answer,
+            reply,
+        })?;
+        outcome.await.unwrap_or(Err(MobileError::Stopped))
     }
 
     /// `machine_id`'s sessions, as its `ngtermctl live tree` lists them for a picker: no page companions, parents
@@ -1075,8 +1360,8 @@ mod tests {
     use futures_lite::future::{block_on, poll_once};
     use ngterm_core::model::{AskAlignment, AskStyle};
     use ngterm_core::remote::frames::{
-        self, Body, PresentationAsk, PresentationAskAnswer, PresentationFrame, PresentationHello, PresentationMode,
-        PresentationSnapshot,
+        self, Body, PresentationAppearance, PresentationAsk, PresentationAskAnswer, PresentationFrame,
+        PresentationHello, PresentationMode, PresentationSnapshot,
     };
     use ngterm_core::remote::ssh::{present_tail, tree_tail};
 
@@ -1186,6 +1471,50 @@ mod tests {
             }
         }
         (bytes, others)
+    }
+
+    #[test]
+    fn each_call_about_a_page_that_is_not_shown_is_answered() {
+        let (core, _transport, events) = connected();
+        let page = || "no such page".to_owned();
+        core.show_pages(true).unwrap();
+        core.set_page_theme(PageTheme::default()).unwrap();
+        core.close_page(page()).unwrap();
+        core.hide_page(page(), true).unwrap();
+        core.reload_page(page()).unwrap();
+        core.navigate_page(page(), true).unwrap();
+        core.search_page(page()).unwrap();
+        core.page_report(page(), PageReport::Started).unwrap();
+
+        let gone = PageError::from(NOT_SHOWN.to_owned());
+        let file = block_on(core.page_resource(page(), "ngterm-page://a/b".to_owned()));
+        assert_eq!(file, Err(gone.clone()));
+        assert_eq!(block_on(core.page_request(page(), "{}".to_owned())), Err(gone));
+        let address = "https://example.com/".to_owned();
+        let navigation = block_on(core.page_navigation(page(), address, PageTarget::MainFrame, true));
+        assert_eq!(navigation, PageNavigation::Refuse);
+        assert!(events.try_iter().next().is_none(), "no page, no event");
+    }
+
+    #[test]
+    fn a_page_session_opens_and_closes_through_the_facade() {
+        let (core, transport, events) = connected();
+        core.show_pages(true).unwrap();
+        core.open_page_session("m1".to_owned(), SESSION.to_owned()).unwrap();
+        let opening = next(&events, |event| match event {
+            MobileEvent::PageSession { session_id, state, .. } => Some((session_id, state)),
+            _ => None,
+        });
+        assert_eq!(opening, (SESSION.to_owned(), PageSessionState::Opening));
+        let claim = opened(&transport);
+        assert!(claim.command.contains("page-attach"), "{}", claim.command);
+        core.close_page_session("m1".to_owned(), SESSION.to_owned()).unwrap();
+        let deadline = Instant::now() + WAIT;
+        while block_on(claim.peer.data(b"{}".to_vec())) {
+            assert!(Instant::now() < deadline, "the claim outlives its session");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(events.try_iter().next().is_none(), "the app closed it itself");
     }
 
     #[test]
@@ -1306,19 +1635,19 @@ mod tests {
         peer
     }
 
-    /// The origin's hello (this app presenting) and snapshot, then `ask`.
     fn present_ask(peer: &ChannelPeer, ask: PresentationAsk) {
+        present(peer, Body::AskRequest(ask));
+    }
+
+    /// The origin's hello (this app presenting) and snapshot, then `last`.
+    fn present(peer: &ChannelPeer, last: Body) {
         let hello = Body::Hello(PresentationHello {
             version: frames::VERSION,
             kinds: Vec::new(),
             mode: PresentationMode::Presenter,
             device: None,
         });
-        let bodies = [
-            hello,
-            Body::Snapshot(PresentationSnapshot::default()),
-            Body::AskRequest(ask),
-        ];
+        let bodies = [hello, Body::Snapshot(PresentationSnapshot::default()), last];
         for (rev, body) in (1..).zip(bodies) {
             let line = frames::encode(&PresentationFrame {
                 generation: 1,
@@ -1328,6 +1657,72 @@ mod tests {
             .unwrap();
             assert!(block_on(peer.data(line)));
         }
+    }
+
+    #[test]
+    fn an_attached_session_learns_the_phone_and_gives_its_look_when_the_app_takes_it() {
+        let (core, transport, events) = connected();
+        assert_eq!(core.set_device(PhoneDevice::Iphone), Ok(()));
+        assert_eq!(core.use_host_look(true), Ok(()));
+        let mut peer = attached(&core, &transport);
+        let hello = loop {
+            match peer.try_input() {
+                Some(ChannelInput::Data(line)) => {
+                    break frames::decode(line.strip_suffix(b"\n").unwrap()).unwrap().body;
+                }
+                Some(_) => {}
+                None => thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        let Body::Hello(hello) = hello else {
+            panic!("the first frame is the hello")
+        };
+        assert_eq!(hello.device.as_deref(), Some("iphone"));
+
+        let look = PresentationAppearance {
+            background: Some("#101010".to_owned()),
+            ..PresentationAppearance::default()
+        };
+        present(&peer, Body::Appearance(look));
+        let look = |events: &Receiver<MobileEvent>| {
+            next(events, |event| match event {
+                MobileEvent::SessionLook { look, .. } => Some(look.and_then(|look| look.background)),
+                _ => None,
+            })
+        };
+        assert_eq!(look(&events), Some(0xFF10_1010));
+        assert_eq!(core.use_host_look(false), Ok(()));
+        assert_eq!(look(&events), None, "the app's own look");
+    }
+
+    #[test]
+    fn the_calls_of_a_paired_phone_reach_the_actor_and_answer() {
+        let (core, transport, _events) = connected();
+        let request = PairingRequest {
+            machine_id: "m2".to_owned(),
+            code: "not a code".to_owned(),
+            key_id: "key".to_owned(),
+            device_name: "phone".to_owned(),
+            machines: Vec::new(),
+        };
+        assert_eq!(block_on(core.pair(request)), Ok(PairingOutcome::NotACode));
+        assert_eq!(core.cancel_pairing("m2".to_owned()), Ok(()));
+
+        let answer = |machine: &str| {
+            let reply = AskReply::default();
+            block_on(core.answer_question(machine.to_owned(), PANE.to_owned(), "q1".to_owned(), reply))
+        };
+        assert_eq!(answer("m1"), Ok(QuestionOutcome::Ended), "the machine holds none");
+        assert_eq!(
+            answer("m2"),
+            Err(MobileError::NotConnected {
+                machine_id: "m2".to_owned()
+            })
+        );
+
+        let _peer = attached(&core, &transport);
+        assert_eq!(core.follow_windows(true), Ok(()));
+        assert!(opened(&transport).command.contains("version"), "the desktop is asked");
     }
 
     /// The first ask answer the core wrote down `peer`.

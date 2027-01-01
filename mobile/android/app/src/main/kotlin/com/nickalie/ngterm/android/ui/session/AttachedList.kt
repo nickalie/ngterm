@@ -38,12 +38,14 @@ import com.nickalie.ngterm.android.R
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.ui.components.AgentStatusBadge
 import com.nickalie.ngterm.android.ui.components.BusBar
+import com.nickalie.ngterm.android.ui.components.OutlineTag
 import com.nickalie.ngterm.android.ui.components.SectionHeader
 import com.nickalie.ngterm.android.ui.components.SessionRow
 import com.nickalie.ngterm.android.ui.components.StatusGlyph
 import com.nickalie.ngterm.android.ui.components.agentStatusLook
 import com.nickalie.ngterm.android.ui.components.agentStatusWord
 import com.nickalie.ngterm.android.ui.sessions.UnderWay
+import com.nickalie.ngterm.android.ui.sessions.pageKind
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
 
 /**
@@ -84,6 +86,7 @@ fun AttachedList(
                     companions = session.companions,
                     collapsed = session.collapsed,
                     onCollapse = if (session.collapsible) ({ onCollapse(session.key, it) }) else null,
+                    progress = session.live.progress,
                     menu = {
                         SessionMenu(
                             name = session.name,
@@ -94,7 +97,7 @@ fun AttachedList(
                             canDuplicate = session.canDuplicate,
                             onDuplicate = { onDuplicate(session.key) },
                             noChatOn = session.noChatOn,
-                            ended = session.ended,
+                            terminal = !session.ended && session.page == null,
                             chatViewItem = session.chatViewItem,
                         )
                     },
@@ -126,6 +129,7 @@ fun ColumnScope.SidebarSessions(
                     selected = session.key == open,
                     companionOf = session.companionOf,
                     nested = session.nested,
+                    progress = session.live.progress,
                 ) { Status(session) }
             }
         }
@@ -192,7 +196,7 @@ private fun RailSession(
             verticalArrangement = Arrangement.spacedBy(NgtermTheme.spacing.xs),
         ) {
             val look = agentStatusLook(status?.text, status?.color, status?.shape)
-            StatusGlyph(look.shape, look.color)
+            StatusGlyph(look.shape, look.color, blinks = status?.blinks == true)
             Text(
                 text = session.name,
                 style = MaterialTheme.typography.labelSmall,
@@ -214,7 +218,8 @@ private fun Status(
     if (session.duplicating) {
         UnderWay(stringResource(R.string.machine_sessions_duplicating), modifier)
     } else {
-        session.status?.let { AgentStatusBadge(it.text, it.color, it.shape, modifier) }
+        session.status?.let { AgentStatusBadge(it.text, it.color, it.shape, modifier, blinks = it.blinks) }
+            ?: session.page?.let { OutlineTag(pageKind(it), modifier) }
     }
 }
 

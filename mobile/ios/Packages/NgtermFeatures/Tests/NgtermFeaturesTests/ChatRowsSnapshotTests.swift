@@ -193,7 +193,7 @@ internal struct ChatRowsSnapshotTests {
             }
             OlderHeader(older: .loading, cwd: nil, onRetry: ScreenSnapshot.ignore)
             OlderHeader(older: .atStart, cwd: "~/docs-site", onRetry: ScreenSnapshot.ignore)
-            OlderHeader(older: .failed(reason: "the link went"), cwd: nil, onRetry: ScreenSnapshot.ignore)
+            OlderHeader(older: .failed(reason: "The link went."), cwd: nil, onRetry: ScreenSnapshot.ignore)
             ChatSending()
         }
         ScreenSnapshot.check(view, named: "chat-strips", variant: .light)
@@ -213,7 +213,7 @@ internal struct ChatRowsSnapshotTests {
                 onDismiss: ScreenSnapshot.ignore
             )
             UploadLine(
-                upload: .failed(name: "shot.png", problem: .refused(reason: "the disk is full")),
+                upload: .failed(name: "shot.png", problem: .refused(reason: "The disk is full.")),
                 onCancel: ScreenSnapshot.ignore,
                 onDismiss: ScreenSnapshot.ignore
             )

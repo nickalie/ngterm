@@ -153,7 +153,7 @@ class TerminalKeyboard(
     internal val holdsSticky get() = ctrl != Sticky.Off || alt != Sticky.Off
 
     /** The sticky modifiers' bits for a key pressed now; a modifier armed once lets go with it. */
-    private fun takeSticky(): Int {
+    internal fun takeSticky(): Int {
         var bits = 0
         for (modifier in StickyModifier.entries) {
             val state = sticky(modifier)
@@ -257,6 +257,11 @@ class TerminalKeyboard(
     private companion object {
         const val ENTER = "enter"
     }
+}
+
+/** A paste went to the program: a modifier armed once was for a key, not for what comes after it. */
+internal fun TerminalKeyboard.pasted() {
+    takeSticky()
 }
 
 /**

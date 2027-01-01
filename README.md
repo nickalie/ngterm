@@ -37,7 +37,8 @@ status and notifications. A server with no display can host sessions too.
 
 **Your agents on your phone.** The Android and iOS apps connect over ssh to view and drive your sessions. A pane
 running Claude Code, Codex or Pi can appear as a chat: send prompts, answer permission requests and attach photos or
-files from your phone.
+files from your phone. You also see the pages that they open: a report, an image, a log or a web app that runs on
+that machine.
 
 **Two ideas to learn.** Workspaces hold sessions, and a session can split in two. A scratch terminal, floating
 overlays, and companion sessions pinned under their parent cover the rest.
@@ -151,8 +152,12 @@ Remote Window…**, or run `ngtermctl window remote open HOST`. A window opens w
 workspaces, sessions and their status. If that computer has several windows, the menu asks which one; with
 `ngtermctl`, add `--origin-window W` to name one.
 
-**From a phone**, the app creates an ssh key on first launch and shows the line to add to `~/.ssh/authorized_keys` on
-each machine. Then add the machine by host, port and user.
+**From a phone**, pair with a code. On the computer, open **Settings ▸ Phones** and choose **Add Phone…**; on a server,
+run `ngtermctl phone pair`. In the app, tap **Add machine** and scan the code, or paste it. To remove a phone later, use
+the same settings page or `ngtermctl phone remove`.
+
+You can also add a machine by hand. The app creates an ssh key on first launch and shows the line to add to
+`~/.ssh/authorized_keys` on each machine. Then enter the machine's host, port and user.
 
 Paste or drop files, folders or a copied image into a session from another machine, and ngterm copies them to that
 machine first, then types their paths there. The other machine needs an ngterm with this feature. Files are kept for

@@ -26,6 +26,9 @@ internal struct CoreChoice {
     /// With the fake core, the launch argument that saves a machine with a session of two panes
     /// (``FakeSessionWorld``).
     internal static let fakeSessionArgument = "-ngterm-fake-session"
+    /// With the fake session, the launch argument that has its origin open a page over it, and lists a page session
+    /// beside it (``FakePagesWorld``).
+    internal static let fakePagesArgument = "-ngterm-fake-pages"
     /// With the fake session, the launch argument that has its origin ask a question as it is attached.
     internal static let fakeAskArgument = "-ngterm-fake-ask"
     /// With the fake session, the launch argument that has Claude Code run in its first pane (``FakeChatWorld``).
@@ -38,8 +41,8 @@ internal struct CoreChoice {
     /// With the fake core, the launch argument that saves a Mac whose agterm is not in Live sessions mode
     /// (``FakeAgtermWorld/seedNotLive(_:core:keyId:)``).
     internal static let fakeAgtermNotLiveArgument = "-ngterm-fake-agterm-not-live"
-    /// With the fake session, the launch argument that drops its first pane's link and ends it on the origin, each on
-    /// its cue (``FakeSessionWorld/script(_:cue:)``).
+    /// With the fake session, the launch argument that drops its first pane's link, has its origin ask, and ends it on
+    /// the origin, each on its cue (``FakeSessionWorld/script(_:cue:)``).
     internal static let fakeSessionEndArgument = "-ngterm-fake-session-end"
     /// With the fake session, the launch argument that has the first Duplicate fail.
     internal static let fakeDuplicateFailsArgument = "-ngterm-fake-duplicate-fails"
@@ -58,6 +61,14 @@ internal struct CoreChoice {
     /// With the fake core, the launch argument that saves a headless machine with an ended session whose server
     /// scratch runs (``FakeEndedScratchWorld``).
     internal static let fakeEndedScratchArgument = "-ngterm-fake-ended-scratch"
+    /// With the fake core, the launch argument that puts a pairing code on the clipboard and scripts its pairing
+    /// (``FakePairingWorld``).
+    internal static let fakePairingArgument = "-ngterm-fake-pairing"
+    /// With the fake pairing, the launch argument that has its machine ask the user to sign in after the host key.
+    internal static let fakePairingSignInArgument = "-ngterm-fake-pairing-sign-in"
+    /// With the fake core, the launch argument that saves a machine whose session holds a question
+    /// (``FakeQuestionWorld``).
+    internal static let fakeQuestionArgument = "-ngterm-fake-question"
     /// With the fake core, the launch argument whose next argument is the directory the diagnostic log and its
     /// shared files go to (`log/` and `export/` in it), for a UI test to read them; else the launch's own.
     internal static let fakeLogArgument = "-ngterm-fake-log"
@@ -101,9 +112,10 @@ internal struct CoreChoice {
         // opened before the core, so the core's first lines are in it
         let log = AppLogs.open(in: .applicationSupportDirectory.appending(path: "logs", directoryHint: .isDirectory))
         let pins = KeychainHostKeys()
+        let vault = LockedKeys(KeychainKeyVault())
         let core: LiveMobileCore
         do {
-            core = try LiveMobileCore(vault: KeychainKeyVault(), hosts: pins)
+            core = try LiveMobileCore(vault: vault, hosts: pins)
         } catch {
             // the core's actor thread could not start: there is nothing the app can do without it
             fatalError("the mobile core could not start: \(error)")
@@ -120,7 +132,8 @@ internal struct CoreChoice {
                 try LiveMobileCore(vault: KeychainKeyVault(), hosts: pins)
             },
             log: log,
-            logExports: .temporaryDirectory.appending(path: "logs-export", directoryHint: .isDirectory)
+            logExports: .temporaryDirectory.appending(path: "logs-export", directoryHint: .isDirectory),
+            lockedKeys: vault
         )
     }
 }

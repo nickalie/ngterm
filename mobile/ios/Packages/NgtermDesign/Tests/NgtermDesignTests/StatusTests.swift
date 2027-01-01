@@ -89,6 +89,7 @@ internal struct StatusTests {
         #expect(RGB(parsing: "red") == nil)
         #expect(RGB(parsing: "#fff") == nil)
         #expect(RGB(parsing: "#gg0000") == nil)
+        #expect(RGB(parsing: "#\u{FF26}f8800") == nil, "a fullwidth F is no digit of a color")
         #expect(orange.description == "#ff8800")
     }
 }

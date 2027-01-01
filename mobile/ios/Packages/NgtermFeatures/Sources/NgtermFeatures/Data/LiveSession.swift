@@ -25,6 +25,16 @@ public struct LiveSession: Hashable, Sendable {
     public var isContextSaid: Bool
     /// The agents its panes run, by pane id.
     public var agents: [String: PaneAgent] = [:]
+    /// The progress that each pane's program shows, by pane id.
+    public var progresses: [String: RemoteProgress] = [:]
+
+    /// The session's one progress for a list's row: the first pane's that shows any, in its layout's order.
+    public var progress: RemoteProgress? {
+        if let layout {
+            return layout.panes.lazy.compactMap { pane in progresses[pane] }.first
+        }
+        return progresses.values.first
+    }
 
     /// A session nothing has been said of yet: its stream connecting.
     public init() {

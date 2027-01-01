@@ -92,7 +92,8 @@ fun AskSheet(
  * An ask's question: the attention diamond, its title and message, its form (a text field, or a choice list with its
  * free-form row), then its buttons in the origin's order, one per line: the default filled, the destructive in the
  * error color, the cancel button quiet, the rest outlined. A button answers with [draft] ([askReply]); a line field's
- * Enter presses the default button (or the one answering button).
+ * Enter presses the default button (or the one answering button). Not [enabled], neither answers. A held question has
+ * a [lead] over its title, a [note] over the buttons and [more] after them.
  */
 @Composable
 fun AskQuestion(
@@ -101,9 +102,13 @@ fun AskQuestion(
     onDraft: (AskDraft) -> Unit,
     onAnswer: (AskReply) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    lead: @Composable () -> Unit = {},
+    note: @Composable () -> Unit = {},
+    more: @Composable () -> Unit = {},
 ) {
     val spacing = NgtermTheme.spacing
-    val press = { button: String -> onAnswer(askReply(ask, button, draft)) }
+    val press = { button: String -> if (enabled) onAnswer(askReply(ask, button, draft)) }
     Column(
         modifier =
             modifier
@@ -115,6 +120,7 @@ fun AskQuestion(
         verticalArrangement = Arrangement.spacedBy(spacing.lg),
     ) {
         StatusGlyph(StatusShape.Diamond, NgtermTheme.status.attention, size = 20.dp)
+        lead()
         Text(
             text = ask.title,
             style = MaterialTheme.typography.headlineSmall,
@@ -132,8 +138,10 @@ fun AskQuestion(
             AnswerField(input, draft, onDraft, onDone = enterButton(ask)?.let { button -> { press(button) } })
         }
         ask.choices?.let { list -> ChoiceList(list, draft, onDraft) }
+        note()
         Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
-            ask.buttons.forEach { button -> AskButton(ask, button, onClick = { press(button.id) }) }
+            ask.buttons.forEach { button -> AskButton(ask, button, enabled, onClick = { press(button.id) }) }
+            more()
         }
     }
 }
@@ -149,6 +157,7 @@ private fun enterButton(ask: RemoteAsk): String? =
 private fun AskButton(
     ask: RemoteAsk,
     button: RemoteAskButton,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -162,11 +171,11 @@ private fun AskButton(
                 } else {
                     ButtonDefaults.buttonColors()
                 }
-            Button(onClick = onClick, modifier = wide, colors = filled) { Text(button.label) }
+            Button(onClick = onClick, modifier = wide, enabled = enabled, colors = filled) { Text(button.label) }
         }
 
         button.id == ask.cancelId -> {
-            TextButton(onClick = onClick, modifier = wide) { Text(button.label) }
+            TextButton(onClick = onClick, modifier = wide, enabled = enabled) { Text(button.label) }
         }
 
         else -> {
@@ -176,13 +185,15 @@ private fun AskButton(
                 } else {
                     ButtonDefaults.outlinedButtonColors()
                 }
-            OutlinedButton(onClick = onClick, modifier = wide, colors = outlined) { Text(button.label) }
+            OutlinedButton(onClick = onClick, modifier = wide, enabled = enabled, colors = outlined) {
+                Text(button.label)
+            }
         }
     }
 }
 
 // the draft as saved state: the text, the checked ids, whether the free-form row is picked and the pick it took over
-private fun draftSaver(ask: RemoteAsk) =
+internal fun draftSaver(ask: RemoteAsk) =
     listSaver<MutableState<AskDraft>, Any?>(
         save = { listOf(it.value.text, ArrayList(it.value.checked), it.value.otherSelected, it.value.previousPick) },
         restore = { saved ->

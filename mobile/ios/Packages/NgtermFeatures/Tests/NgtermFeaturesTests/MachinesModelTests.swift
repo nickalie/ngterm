@@ -34,6 +34,36 @@ internal struct MachinesModelTests {
         #expect(test.path.isStarted)
     }
 
+    @Test("the graph tells the core the device, follows the desktops' windows and shows pages before it connects")
+    internal func followsWindows() async throws {
+        defer { test.remove() }
+        try test.seed(TestGraph.machine(keyId: "k1"))
+        test.graph.start()
+        await Wait.until { test.connects() == 1 }
+        let told = test.core.calls.filter { $0.method != "setConnectTimeoutSecs" }.prefix(4)
+        #expect(told.map(\.method) == ["setDevice", "followWindows", "showPages", "connect"])
+        #expect(told.first == FakeCall("setDevice", [PhoneDevice.iphone]))
+    }
+
+    @Test("the sessions that wait are those of the connected machines, blocked or holding a question")
+    internal func waiting() async throws {
+        defer { test.remove() }
+        let asking = TestQuestions.plain(expiresMs: nil)
+        for id in ["m1", "m2"] {
+            let machine = TestGraph.machine(id: id, label: "box-\(id)", host: "\(id).lan", keyId: "k1")
+            try test.seed(machine)
+            test.core.sessions[id] = [fakeSession(id: "s2"), asking]
+            await test.connections.connect(machine.core).value
+        }
+        await test.settled()
+        let model = MachinesModel(graph: test.graph)
+        #expect(model.waiting.map(\.key.machineId) == ["m1", "m2"])
+        #expect(model.waiting.map(\.session.id) == ["s1", "s1"])
+        #expect(model.waiting.first?.machineLabel == "box-m1")
+        test.connections.disconnect(machineId: "m1")
+        #expect(model.waiting.map(\.key.machineId) == ["m2"])
+    }
+
     @Test("a saved machine is stored and connected; edited, it connects anew")
     internal func save() async throws {
         defer { test.remove() }

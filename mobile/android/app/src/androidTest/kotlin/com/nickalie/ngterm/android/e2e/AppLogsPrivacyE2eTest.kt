@@ -181,7 +181,7 @@ class AppLogsPrivacyE2eTest {
         label: String,
         port: String,
     ) {
-        compose.onAllNodesWithText(text(R.string.machines_add))[0].performClick()
+        compose.openMachineForm()
         compose.onNodeWithText(text(R.string.form_label)).performTextInput(label)
         compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
         compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(port)
@@ -190,7 +190,7 @@ class AppLogsPrivacyE2eTest {
     }
 
     private fun openANewSession() {
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         awaitText(text(R.string.machine_sessions_new))
         compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
         awaitText(text(R.string.new_session_create))

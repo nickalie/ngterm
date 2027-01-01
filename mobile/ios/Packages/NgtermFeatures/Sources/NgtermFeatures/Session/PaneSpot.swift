@@ -28,14 +28,36 @@ public struct PaneSpot {
 
     /// What covers it, if anything: a chat only a failed show's, since reading a chat never takes control.
     public var cover: PaneCover? {
-        let found = PaneCover.of(live, hasTerminal: shown != nil, failure: failure, isTaking: isTakingLead)
         guard isChatView else {
-            return found
+            return terminalCover
         }
-        if case .failed = found {
-            return found
+        if case .failed = terminalCover {
+            return terminalCover
         }
         return nil
+    }
+
+    /// Why a composed text can't go into its terminal now, if it can't, as its state and what is on the screen say.
+    internal var composeBlock: ComposeBlock? {
+        switch terminalCover {
+        case .ended, .exited:
+            .closed
+
+        case .failed:
+            // it covers the chat too
+            .paused
+
+        case .attaching, .follower, .reconnecting, .taking:
+            isChatView ? .chat : .paused
+
+        case nil:
+            isChatView ? .chat : nil
+        }
+    }
+
+    // what covers its terminal, if anything, also while its chat shows in the terminal's place
+    private var terminalCover: PaneCover? {
+        PaneCover.of(live, hasTerminal: shown != nil, failure: failure, isTaking: isTakingLead)
     }
 
     /// The pane `ref`, `shown` or not yet, with its `live` state and its show's `failure`; in chat view

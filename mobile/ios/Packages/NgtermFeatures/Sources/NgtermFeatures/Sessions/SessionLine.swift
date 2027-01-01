@@ -5,9 +5,9 @@ import NgtermCore
 /// the companions under it: how many (``companions``), whether they are hidden (``isCollapsed``) and whether the row
 /// offers to hide or show them (``isCollapsible``: not while a search match among them holds them open).
 ///
-/// A headless machine's catalog lists sessions that ended there and page rows too: neither shows a terminal here, so
-/// neither is attached (``isAttachable``), and the row's line says what it is. An ended session whose server scratch
-/// still runs is the exception: it opens on that scratch.
+/// A machine's catalog lists page sessions too, and the row's line says what kind of page each is: a tap opens the
+/// page. It also lists sessions that ended there, which show nothing here and are not attached (``isAttachable``). An
+/// ended session whose server scratch still runs is the exception: it opens on that scratch.
 public struct SessionLine: Hashable, Sendable, Identifiable {
     /// An action of a session row's context menu.
     public enum MenuItem: Hashable, Sendable {
@@ -44,15 +44,22 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
     public let isCollapsed: Bool
     /// Whether its row offers to hide or show its companions.
     public let isCollapsible: Bool
+    /// What its program shows of its work, while the session is attached.
+    public let progress: RemoteProgress?
 
-    /// Whether a tap attaches and opens it: a page row has no terminal, and a session that ended has nothing to show
-    /// unless its server scratch still runs.
+    /// The title of the question it holds for the user: a tap opens the question, not the session.
+    public var question: String? {
+        session.question?.ask.title
+    }
+
+    /// Whether a tap attaches and opens it: a session that ended has nothing to show unless its server scratch still
+    /// runs.
     public var isAttachable: Bool {
         Self.isAttachable(session)
     }
 
     /// What the row's context menu offers, in order: a row that opens nothing here has only Rename session and End
-    /// session, and an ended one that opens on its scratch has no Duplicate session or Chat view.
+    /// session, and a page session, or an ended one that opens on its scratch, has no Duplicate session or Chat view.
     ///
     /// Chat view shows only while Settings' Agent chat view is on (`ChatViewToggle` hides it at other times).
     public var menu: [MenuItem] {
@@ -60,7 +67,9 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
             return [.rename, .end]
         }
         let open: MenuItem = isAttached ? .detach : .attach
-        return session.ended ? [open, .rename, .end] : [open, .duplicate, .chatView, .rename, .end]
+        return session.ended || session.page != nil
+            ? [open, .rename, .end]
+            : [open, .duplicate, .chatView, .rename, .end]
     }
 
     /// The session's id.
@@ -89,7 +98,8 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
 
     /// `session` as a companion of `companionOf` (or not), attached or not, being ended or duplicated or not, whether
     /// it `canDuplicate`, its app when its machine's own is another (`peer`), the machine it is on (`host`), and its
-    /// `companions`, hidden or not (`isCollapsed`), behind a control or not (`isCollapsible`).
+    /// `companions`, hidden or not (`isCollapsed`), behind a control or not (`isCollapsible`), and its program's
+    /// `progress`.
     public init(
         session: RemoteSession,
         companionOf: String?,
@@ -101,24 +111,26 @@ public struct SessionLine: Hashable, Sendable, Identifiable {
         host: String = "",
         companions: Int = 0,
         isCollapsed: Bool = false,
-        isCollapsible: Bool = false
+        isCollapsible: Bool = false,
+        progress: RemoteProgress? = nil
     ) {
         self.session = session
         self.companionOf = companionOf
         self.isAttached = isAttached
         self.isEnding = isEnding
         self.isDuplicating = isDuplicating
-        self.canDuplicate = canDuplicate && Self.isAttachable(session) && !session.ended
+        self.canDuplicate = canDuplicate && !session.ended && session.page == nil
         self.peer = peer
         self.host = host
         self.companions = companions
         self.isCollapsed = isCollapsed
         self.isCollapsible = isCollapsible
+        self.progress = progress
     }
 
-    // a page row has no terminal, and a session that ended shows only its server scratch, while that runs
+    // a session that ended shows only its server scratch, while that runs
     private static func isAttachable(_ session: RemoteSession) -> Bool {
-        session.page == nil && (!session.ended || session.scratch != nil)
+        !session.ended || session.scratch != nil
     }
 
     // a page row's kind as the catalog names it: a file the machine shows, or a web address

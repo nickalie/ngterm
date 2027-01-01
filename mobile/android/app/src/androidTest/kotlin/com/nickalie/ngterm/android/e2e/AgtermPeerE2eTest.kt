@@ -141,7 +141,7 @@ class AgtermPeerE2eTest {
         screenshot("cards")
 
         // its sessions screen: the badge, whose tap and long press show what agterm lacks
-        compose.onNodeWithText(MACHINE).performClick()
+        compose.openMachineCard(MACHINE)
         awaitText(SESSION)
         showsTheNoteOnTapAndLongPress("agterm machine's sessions screen", heading = MACHINE)
 
@@ -226,7 +226,7 @@ class AgtermPeerE2eTest {
         label: String,
         port: String,
     ) {
-        compose.onAllNodesWithText(text(R.string.machines_add))[0].performClick()
+        compose.openMachineForm()
         compose.onNodeWithText(text(R.string.form_label)).performTextInput(label)
         compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
         compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(port)

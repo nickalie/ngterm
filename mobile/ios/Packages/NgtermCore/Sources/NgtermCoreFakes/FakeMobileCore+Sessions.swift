@@ -147,6 +147,7 @@
                 state.shown = state.shown.filter { $0.key.machineId != machineId || $0.key.sessionId != sessionId }
                 state.chats = state.chats.filter { $0.machineId != machineId || $0.sessionId != sessionId }
             }
+            closePages { !$0.isSession && $0.machineId == machineId && $0.sessionId == sessionId }
         }
 
         /// Shows a pane of a session of the machine's last listing: the one shown already, or the factory's.

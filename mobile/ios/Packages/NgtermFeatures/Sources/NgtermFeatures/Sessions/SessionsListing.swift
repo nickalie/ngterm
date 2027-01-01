@@ -1,6 +1,6 @@
 /// What a machine's sessions screen shows while the machine is connected, from the first listing's reading on: the
-/// sessions, and the panel over them that says what is under way, that there are none, that the search finds none, or
-/// why the first listing failed.
+/// sessions, and the panel over them that says what is under way, that there are none, that the search finds none, that
+/// none is recent, or why the first listing failed.
 ///
 /// The list stays in place under the panel, so its scroll view keeps its identity from the reading or a failed first
 /// listing to the sessions (and between none and some): a scroll view put in its place builds the toolbar's items
@@ -16,8 +16,11 @@ internal struct SessionsListing {
         case empty(failure: String?)
         /// The first listing failed (`.listFailed` or `.missingCli`); Retry lists again.
         case problem(SessionsBody)
-        /// The search for `query` finds no session.
+        /// The search for `query` over all sessions finds none.
         case noMatch(query: String)
+        /// The recent choice leaves none, or none that the search finds; `failure` is why the last refresh failed, if
+        /// it did.
+        case noneRecent(NoneRecent, failure: String?)
     }
 
     /// The sessions this app has attached, by family.
@@ -46,6 +49,10 @@ internal struct SessionsListing {
 
         case .noMatch(let query, let failure):
             self.init(attached: [], topLevel: [], others: [], failure: failure, panel: .noMatch(query: query))
+
+        case .noneRecent(let none, let failure):
+            let shown = Panel.noneRecent(none, failure: failure)
+            self.init(attached: [], topLevel: [], others: [], failure: nil, panel: shown)
 
         case .sessions(let attached, let topLevel, let others, let failure):
             self.init(attached: attached, topLevel: topLevel, others: others, failure: failure, panel: nil)

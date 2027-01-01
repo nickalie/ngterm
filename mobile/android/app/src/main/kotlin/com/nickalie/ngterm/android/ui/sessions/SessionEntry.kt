@@ -40,10 +40,12 @@ import com.nickalie.ngterm.core.ffi.RemoteSession
  * its agent's status, the control over its companions when it has any, and a menu with Attach or Detach, Duplicate
  * session, Chat view, Rename session and End session ([onAskEnd]: the screen confirms it). Tapping it attaches it (the
  * session view opens from there once it lands). While its End or its Duplicate is under way it says so instead of its
- * status. An ended session says "Ended on build-01" and a page row its kind; neither takes a tap, and their menus hold
- * only Rename session and End session (and Detach while an ended session is still attached). An ended session whose
+ * status. A page session's row shows its kind, and a tap opens its page; its menu holds Attach (or Detach), Rename
+ * session and End session. An ended session says "Ended on build-01" and takes no tap, and its menu holds only Rename
+ * session and End session (and Detach while it is still attached). An ended session whose
  * server scratch still runs takes a tap and opens on that scratch; its menu holds Attach (or Detach), Rename session
- * and End session.
+ * and End session. A session that holds a question for the user shows its title, and a tap opens the question; Attach
+ * in the menu opens the session.
  */
 @Composable
 internal fun SessionEntry(
@@ -54,20 +56,15 @@ internal fun SessionEntry(
     modifier: Modifier = Modifier,
 ) {
     val session = line.session
-    val page = session.page != null
+    val question = session.question?.ask?.title
     SessionRow(
         name = session.name,
-        onClick = { actions.onOpen(session.id) },
+        onClick = { if (question == null) actions.onOpen(session.id) else actions.onQuestion(session.id) },
         modifier = modifier,
-        context =
-            if (page) {
-                stringResource(R.string.machine_sessions_page_note)
-            } else {
-                session.context?.takeIf { it.isNotBlank() } ?: session.cwd.takeIf { it.isNotBlank() }
-            },
-        enabled = session.attachable,
-        // the Attached group's heading says it: the mark would only crowd the row
-        attached = false,
+        context = detail(session),
+        enabled = session.attachable || question != null,
+        progress = line.progress,
+        question = question,
         companionOf = line.companionOf,
         peer = line.peer,
         companions = line.companions,
@@ -77,7 +74,7 @@ internal fun SessionEntry(
             SessionMenu(
                 name = session.name,
                 attachable = session.attachable,
-                ended = session.ended,
+                terminal = !session.ended && session.page == null,
                 attached = line.attached,
                 ending = line.ending,
                 onAttach = { actions.onOpen(session.id) },
@@ -93,34 +90,52 @@ internal fun SessionEntry(
             )
         },
     ) {
-        when {
-            line.ending -> {
-                UnderWay(stringResource(R.string.machine_sessions_ending))
-            }
-
-            line.duplicating -> {
-                UnderWay(stringResource(R.string.machine_sessions_duplicating))
-            }
-
-            session.ended -> {
-                StatusBadge(StatusTone.Offline, label = stringResource(R.string.machine_sessions_ended, machine))
-            }
-
-            page -> {
-                OutlineTag(pageKind(session))
-            }
-
-            !session.status.isNullOrBlank() -> {
-                AgentStatusBadge(session.status.orEmpty(), session.statusColor, session.statusShape)
-            }
-        }
+        Standing(line, machine)
     }
 }
 
 @Composable
-private fun pageKind(session: RemoteSession): String =
+private fun Standing(
+    line: SessionLine,
+    machine: String,
+) {
+    val session = line.session
+    when {
+        line.ending -> {
+            UnderWay(stringResource(R.string.machine_sessions_ending))
+        }
+
+        line.duplicating -> {
+            UnderWay(stringResource(R.string.machine_sessions_duplicating))
+        }
+
+        session.ended -> {
+            StatusBadge(StatusTone.Offline, label = stringResource(R.string.machine_sessions_ended, machine))
+        }
+
+        session.page != null -> {
+            OutlineTag(pageKind(session.page))
+        }
+
+        !session.status.isNullOrBlank() -> {
+            AgentStatusBadge(
+                session.status.orEmpty(),
+                session.statusColor,
+                session.statusShape,
+                blinks = session.statusBlink == true,
+            )
+        }
+    }
+}
+
+private fun detail(session: RemoteSession): String? =
+    session.context?.takeIf { it.isNotBlank() } ?: session.cwd.takeIf { it.isNotBlank() }
+
+/** What kind of page a page session of [page] (the machine's word) shows. */
+@Composable
+internal fun pageKind(page: String?): String =
     stringResource(
-        when (session.page) {
+        when (page) {
             "file" -> R.string.machine_sessions_page_file
             "url" -> R.string.machine_sessions_page_url
             else -> R.string.machine_sessions_page
@@ -151,7 +166,7 @@ internal fun UnderWay(
 private fun SessionMenu(
     name: String,
     attachable: Boolean,
-    ended: Boolean,
+    terminal: Boolean,
     attached: Boolean,
     ending: Boolean,
     onAttach: () -> Unit,
@@ -191,8 +206,8 @@ private fun SessionMenu(
                     },
                 )
             }
-            // an ended session's scratch is no session to copy or chat with
-            if (attachable && !ended) {
+            // an ended session's scratch and a page are no session to copy or chat with
+            if (attachable && terminal) {
                 DuplicateItem(enabled = canDuplicate && !ending) {
                     open = false
                     onDuplicate()

@@ -92,7 +92,7 @@ internal struct CatalogSnapshotTests {
 
     @Test("Rename session, renaming, and after a rename whose outcome is unknown")
     internal func renameStates() {
-        let unknown = "build-01 did not answer Rename Session; its outcome is unknown until build-01 can be asked"
+        let unknown = "build-01 did not answer Rename Session; its outcome is unknown until build-01 can be asked."
         for (name, state) in [
             ("rename-session-renaming", RenameState(sessionId: "s1", name: "api-refactor", isRunning: true)),
             ("rename-session-failed", RenameState(sessionId: "s1", name: "api-refactor", failure: unknown)),

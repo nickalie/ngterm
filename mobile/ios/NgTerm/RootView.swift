@@ -5,8 +5,8 @@ import SwiftUI
 /// A main window: the app's frame over its own navigation, and the questions over it, in Settings' appearance.
 ///
 /// The first run shows over it while the app has no key (or says why its keys couldn't be read), then the questions the
-/// machines' connects wait on, the programs' clipboard reads, and the question about notifying as the first session is
-/// attached. A notification's tap brings its machine, session and pane here.
+/// machines' connects wait on, the programs' clipboard reads, a held question opened from a list, and the question
+/// about notifying as the first session is attached. A notification's tap brings its machine, session and pane here.
 ///
 /// The machines' list shows each machine's attached sessions under it: beside a session in a regular width, and as a
 /// page of its own in a compact one, where it is the phone's view of every attached session (mobile/android's
@@ -32,6 +32,7 @@ internal struct RootView: View {
                 scaffold.show(machine: machineId)
             }
             .attachedSessions(shown: scaffold.session?.key, onOpen: open)
+            .needsYou(onReach: reach)
         } sessions: { machineId in
             SessionsColumn(graph: graph, machineId: machineId, scaffold: scaffold, machines: machines)
                 .id(machineId)
@@ -47,6 +48,7 @@ internal struct RootView: View {
         }
         .connectPrompts(machines)
         .clipboardReadPrompt(graph)
+        .questionPrompt(machines.questions, onOpenSession: reach)
         .notificationPermissionPrompt(graph)
         .appAppearance(graph)
         .onChange(of: graph.openRequests.pending, initial: true) { _, target in
@@ -110,6 +112,11 @@ internal struct RootView: View {
             open(key, pane: target.paneId)
             return
         }
+        if graph.connections.trees[target.machineId]?.first(where: { $0.id == sessionId })?.page != nil {
+            graph.pages.open(key)
+            open(key)
+            return
+        }
         // the connects start with the graph, which may not have started yet
         graph.start()
         tapAttach = Task {
@@ -120,6 +127,11 @@ internal struct RootView: View {
                 open(key, pane: target.paneId)
             }
         }
+    }
+
+    // shows the session `key`, which may not be attached yet
+    private func reach(_ key: SessionKey) {
+        go(to: OpenTarget(machineId: key.machineId, sessionId: key.sessionId))
     }
 
     // whether this window shows the sessions of `machine` and no session, as a tap leaves it

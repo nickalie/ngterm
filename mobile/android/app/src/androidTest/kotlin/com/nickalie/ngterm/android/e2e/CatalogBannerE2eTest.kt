@@ -17,7 +17,8 @@ import org.junit.runner.RunWith
 
 /**
  * While a headless machine's catalog cannot be reached, its sessions list keeps its rows under a banner that says
- * "Disconnected: REASON. Retrying."; once the machine answers again, the banner goes and the list is live again.
+ * "Live updates stopped. REASON Trying again."; once the machine answers again, the banner goes and the list is live
+ * again.
  *
  * The machine's ngterm-headless stops (SIGSTOP) once its tree shows a rename that the phone made from the open list,
  * so the stream goes silent while ssh stays up, and it goes on (SIGCONT) after [HELD_S] seconds. The machine then

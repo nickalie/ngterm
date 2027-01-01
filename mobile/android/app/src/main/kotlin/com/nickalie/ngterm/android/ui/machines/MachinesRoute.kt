@@ -34,11 +34,17 @@ import com.nickalie.ngterm.android.data.Link
 import com.nickalie.ngterm.android.data.SessionKey
 import com.nickalie.ngterm.android.ui.components.ScreenExit
 import com.nickalie.ngterm.android.ui.onboarding.PublicKeyScreen
+import com.nickalie.ngterm.android.ui.pairing.PairingRoute
 import com.nickalie.ngterm.android.ui.sessions.SessionsRoute
+import com.nickalie.ngterm.core.ffi.WaitingSession
 
 /** A screen of the Machines destination, above the list. */
 private sealed interface MachinesPage {
     val route: String
+
+    data object Pair : MachinesPage {
+        override val route = "pair"
+    }
 
     data object Add : MachinesPage {
         override val route = "add"
@@ -72,6 +78,7 @@ private sealed interface MachinesPage {
         fun of(route: String): MachinesPage? {
             val arg = route.substringAfter(':')
             return when (route.substringBefore(':')) {
+                "pair" -> Pair
                 "add" -> Add
                 "edit" -> Edit(arg)
                 "sessions" -> Sessions(arg)
@@ -110,15 +117,18 @@ class PageViewModels : ViewModel() {
 }
 
 /**
- * The Machines destination: the home and the screens it opens (a machine's sessions, Add and Edit machine, a key's
- * public half, a changed host key), stacked, with back returning down the stack, and the removal's Undo. The stack
- * and each screen's fields survive a configuration change and a trip up the stack and back.
+ * The Machines destination: the home and the screens it opens (a machine's sessions, pairing by a code, Add and Edit
+ * machine, a key's public half, a changed host key), stacked, with back returning down the stack, and the removal's
+ * Undo. The stack
+ * and each screen's fields survive a configuration change and a trip up the stack and back. [onReachSession] opens a
+ * session that may not be attached yet.
  */
 @Composable
 fun MachinesRoute(
     graph: AppGraph,
     modifier: Modifier = Modifier,
     onOpenSession: (SessionKey) -> Unit = {},
+    onReachSession: (SessionKey) -> Unit = onOpenSession,
     viewModel: MachinesViewModel = viewModel { MachinesViewModel(graph) },
     pages: PageViewModels = viewModel { PageViewModels() },
 ) {
@@ -139,8 +149,14 @@ fun MachinesRoute(
         routes.lastOrNull()?.also(holder::removeState)?.let(pages::clear)
         stack = routes.dropLast(1).joinToString("|")
     }
+    // [page] in place of the top one: back goes to what was under that
+    val replace = { page: MachinesPage ->
+        routes.lastOrNull()?.also(holder::removeState)?.let(pages::clear)
+        pages.clear(page.route)
+        stack = (routes.dropLast(1) + page.route).joinToString("|")
+    }
     BackHandler(enabled = routes.isNotEmpty(), onBack = pop)
-    val actions = machineActions(viewModel, push)
+    val actions = machineActions(viewModel, push).copy(onWaiting = { answerOrOpen(graph, it, onReachSession) })
     val snackbar = remember { SnackbarHostState() }
     RemovalUndo(removed, snackbar, viewModel::undoRemove, viewModel::forgetRemoval)
     Box(modifier = modifier.fillMaxSize()) {
@@ -165,6 +181,7 @@ fun MachinesRoute(
                     },
                     onShowKey = { push(MachinesPage.PublicKey(it)) },
                     onPop = pop,
+                    onReplace = replace,
                     onOpenSession = onOpenSession,
                 )
             }
@@ -178,7 +195,7 @@ private fun machineActions(
     viewModel: MachinesViewModel,
     push: (MachinesPage) -> Unit,
 ) = MachineActions(
-    onAdd = { push(MachinesPage.Add) },
+    onAdd = { push(MachinesPage.Pair) },
     onOpen = { push(MachinesPage.Sessions(it)) },
     onEdit = { push(MachinesPage.Edit(it)) },
     onConnect = viewModel::connect,
@@ -187,6 +204,20 @@ private fun machineActions(
     onReviewHostKey = { push(MachinesPage.HostKeyChanged(it)) },
     onRetryRead = viewModel::retry,
 )
+
+// what a session waits with: its question opens as a sheet; one that is blocked in its terminal opens there
+private fun answerOrOpen(
+    graph: AppGraph,
+    waiting: WaitingSession,
+    onReachSession: (SessionKey) -> Unit,
+) {
+    val session = waiting.session
+    if (session.question != null) {
+        graph.questions.show(waiting.machineId, session)
+    } else {
+        onReachSession(SessionKey(waiting.machineId, session.id))
+    }
+}
 
 // the snackbar that offers to undo the removal of [removed]
 @Composable
@@ -235,6 +266,7 @@ private fun Page(
     onRemovePin: (String) -> Unit,
     onShowKey: (String) -> Unit,
     onPop: () -> Unit,
+    onReplace: (MachinesPage) -> Unit,
     onOpenSession: (SessionKey) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -252,6 +284,16 @@ private fun Page(
                 onBack = onPop,
                 onReviewHostKey = { actions.onReviewHostKey(page.id) },
                 onOpenSession = onOpenSession,
+                modifier = modifier,
+            )
+        }
+
+        MachinesPage.Pair -> {
+            PairingRoute(
+                graph = graph,
+                onClose = onPop,
+                onManual = { onReplace(MachinesPage.Add) },
+                onOpen = { onReplace(MachinesPage.Sessions(it)) },
                 modifier = modifier,
             )
         }
@@ -274,17 +316,7 @@ private fun Page(
             if (item == null) {
                 Gone(state is MachinesUiState.Loading, onPop)
             } else {
-                MachineFormScreen(
-                    initial = MachineDraft.of(item.machine),
-                    editing = true,
-                    keys = keys.orEmpty(),
-                    pinned = pins[item.machine.id],
-                    connectTimeout = connectTimeout,
-                    onSave = { onSave(it, item.machine.id) },
-                    onClose = onPop,
-                    onShowKey = onShowKey,
-                    modifier = modifier,
-                )
+                EditPage(item, keys, pins, connectTimeout, onSave, onPop, onShowKey, modifier)
             }
         }
 
@@ -296,6 +328,30 @@ private fun Page(
             KeyPage(keys?.firstOrNull { it.id == page.keyId }, loading = keys == null, onPop, modifier)
         }
     }
+}
+
+@Composable
+private fun EditPage(
+    item: MachineItem,
+    keys: List<AppKey>?,
+    pins: Map<String, String>,
+    connectTimeout: Int,
+    onSave: (MachineDraft, String?) -> Unit,
+    onClose: () -> Unit,
+    onShowKey: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MachineFormScreen(
+        initial = MachineDraft.of(item.machine),
+        editing = true,
+        keys = keys.orEmpty(),
+        pinned = pins[item.machine.id],
+        connectTimeout = connectTimeout,
+        onSave = { onSave(it, item.machine.id) },
+        onClose = onClose,
+        onShowKey = onShowKey,
+        modifier = modifier,
+    )
 }
 
 // a changed host key's hard stop, while the machine's key is still the changed one

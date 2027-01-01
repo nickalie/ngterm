@@ -152,6 +152,9 @@ open class FakePane(
     /** A gate the next chat action waits at once taken, until the test completes it (an action on its way). */
     @Volatile var gate: CompletableDeferred<Unit>? = null
 
+    /** What a paste throws instead, when set (a program that doesn't read its input, say). */
+    @Volatile var pasteError: PaneInputException? = null
+
     /** The chat actions taken, in order. */
     val actions: MutableList<FakeAction> = Collections.synchronizedList(mutableListOf())
 
@@ -222,6 +225,7 @@ open class FakePane(
         text: String,
         allowUnsafe: Boolean,
     ): PaneSendOutcome {
+        pasteError?.let { throw it }
         take(FakeInput.Paste(text, allowUnsafe))
         return when {
             text.isEmpty() -> PaneSendOutcome.EMPTY

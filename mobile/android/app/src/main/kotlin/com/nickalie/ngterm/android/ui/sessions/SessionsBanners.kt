@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.nickalie.ngterm.android.R
+import com.nickalie.ngterm.android.data.sentence
 import com.nickalie.ngterm.android.ui.components.Banner
 import com.nickalie.ngterm.android.ui.components.SectionAction
 import com.nickalie.ngterm.android.ui.theme.NgtermTheme
@@ -48,11 +49,14 @@ private fun CatalogBanner(
         }
 
         is CatalogState.Disconnected -> {
-            Banner(StatusTone.Offline, stringResource(R.string.machine_sessions_catalog_disconnected, catalog.reason))
+            Banner(
+                StatusTone.Offline,
+                stringResource(R.string.machine_sessions_catalog_disconnected, sentence(catalog.reason)),
+            )
         }
 
         is CatalogState.Refused -> {
-            Banner(StatusTone.Error, catalog.reason)
+            Banner(StatusTone.Error, sentence(catalog.reason))
         }
 
         CatalogState.Connected -> {}

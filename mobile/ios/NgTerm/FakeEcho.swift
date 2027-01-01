@@ -30,10 +30,18 @@
                 .bytes()
         }
 
-        /// Keeps typed text for the screen and reports that the pane changed.
+        /// Keeps typed and pasted text for the screen and reports that the pane changed.
         internal func take(_ input: FakeInput) {
-            if case .typed(let text) = input {
+            switch input {
+            case .typed(let text):
                 typed.withLock { $0 += text }
+
+            case .paste(let text, let allowUnsafe) where allowUnsafe || !text.contains(where: \.isNewline):
+                // the screen has one line for it
+                typed.withLock { $0 += text.split(whereSeparator: \.isNewline).joined(separator: " ") }
+
+            default:
+                break
             }
             core?.emit(.paneDirty(pane: ref))
         }

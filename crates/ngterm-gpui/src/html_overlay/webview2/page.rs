@@ -223,7 +223,7 @@ impl Latest {
 enum NetworkGate {
     /// No filter is needed, or it is in place: the page loads at once.
     Open,
-    /// The filter is being installed; a document read meanwhile loads from its address, `pending`, once it is.
+    /// The filter is being installed; the last load asked for meanwhile, of the address `pending`, starts once it is.
     Waiting { pending: Option<String> },
     /// The filter could not be installed: the page loads nothing.
     Failed,
@@ -238,9 +238,8 @@ impl NetworkGate {
         }
     }
 
-    /// A document was read and loads from `address`: the address when it loads now, `None` while it waits for the
-    /// filter's report.
-    fn document_read(&mut self, address: String) -> Result<Option<String>, &'static str> {
+    /// The page loads from `address`: the address when it loads now, `None` while it waits for the filter's report.
+    fn load_from(&mut self, address: String) -> Result<Option<String>, &'static str> {
         match self {
             Self::Open => Ok(Some(address)),
             Self::Waiting { pending } => {
@@ -251,7 +250,7 @@ impl NetworkGate {
         }
     }
 
-    /// The filter is in place: the gate opens, and gives the address of a document read meanwhile, which loads now.
+    /// The filter is in place: the gate opens, and gives the address asked for meanwhile, which loads now.
     fn installed(&mut self) -> Option<String> {
         let Self::Waiting { pending } = self else {
             return None;
@@ -265,6 +264,19 @@ impl NetworkGate {
 impl PageState {
     fn active(&self) -> bool {
         self.life != Life::Released
+    }
+
+    /// Whether `uri` is the address of this page's own text. Any other text address is another page's or a site's.
+    fn own_text(&self, uri: &str) -> bool {
+        self.overlay.text_loaded() && scheme::text_page(uri) == Some(self.overlay.id)
+    }
+
+    /// The address of a refused navigation as the app spells it: only the page's own text reads as `about:blank`.
+    fn refused_uri(&self, uri: &str) -> String {
+        if scheme::is_text_address(uri) && !self.own_text(uri) {
+            return uri.to_owned();
+        }
+        scheme::app_uri(uri)
     }
 
     /// The file on the machine that opened this page that `url` names, when this is a Markdown link page shown for
@@ -335,7 +347,8 @@ pub struct Page {
     /// What ngterm's scripts in the page sign their messages with.
     nonce: String,
     grant: Grant,
-    /// The text a file page without a grant shows.
+    /// The document that the app built, which the text protocol serves; an HTML file is read for each load instead
+    /// ([`registry::html_read`]).
     text: Text,
     native: RefCell<Option<Rc<dyn NativeView>>>,
     /// The pump is making the web view.
@@ -537,7 +550,7 @@ impl Page {
         &self.grant
     }
 
-    /// The text the page's text protocol serves.
+    /// The document the app built, which the page's text protocol serves.
     pub fn text(&self) -> &Text {
         &self.text
     }
@@ -794,15 +807,18 @@ impl Page {
     // MARK: - the navigation policy
 
     /// The shared policy's decision on `navigation` and its address as the app spells it; `None` for an address that
-    /// is never asked about (a real `file:` one would bypass the grant, the text protocol serves nothing else) or does
-    /// not parse. A link page's link that its source cannot read is not part of it: [`Self::allows`] checks that.
+    /// is never asked about (a real `file:` one would bypass the grant, a text address serves only the main frame of
+    /// the page it names) or does not parse. A link page's link that its source cannot read is not part of it:
+    /// [`Self::allows`] checks that.
     fn decision(&self, navigation: &Navigation, target: HtmlNavigationTarget) -> Option<(HtmlNavigationDecision, Url)> {
-        if navigation.uri.starts_with("file:") || scheme::is_text_resource(&navigation.uri) {
+        if navigation.uri.starts_with("file:") {
             return None;
         }
         let url = app_url(&navigation.uri)?;
         let state = self.state.try_borrow().ok()?;
-        if !state.active() {
+        // a page's text is its main frame's alone
+        let own = target != HtmlNavigationTarget::Subframe && state.own_text(&navigation.uri);
+        if !state.active() || scheme::is_text_address(&navigation.uri) && !own {
             return None;
         }
         let user = self.clicked(navigation, &state.overlay);
@@ -1089,7 +1105,8 @@ impl Page {
             if (!self.clicked(navigation, &state.overlay) || navigation.redirect)
                 && state.overlay.markdown_links.is_none()
             {
-                state.load.refused(&scheme::app_uri(&navigation.uri));
+                let refused = state.refused_uri(&navigation.uri);
+                state.load.refused(&refused);
             }
             let reason = Self::refusal(&mut state, navigation);
             state.load.handle(&LoadEvent::Interrupted(reason))
@@ -1169,19 +1186,13 @@ impl Page {
             Some(Settled::Shown(end)) => (end, false),
             None => return,
         };
-        // the document a link page shows now is the refusal's text, not a file to keep
+        // the document shown now is the refusal's text, which `WebView2` can also end as an error page
         if http >= 400
-            && self.overlay().markdown_links.is_some()
             && let Some(message) = self.protocol_refusal()
         {
             return self.fail(message);
         }
-        let event = if success && http >= 400 {
-            match self.protocol_refusal() {
-                Some(message) => LoadEvent::Failed(message),
-                None => LoadEvent::Finished,
-            }
-        } else if success {
+        let event = if success {
             LoadEvent::Finished
         } else if !own {
             LoadEvent::Interrupted(error_text(status))
@@ -1648,9 +1659,9 @@ impl Page {
         }
     }
 
-    /// Loads the page's source (upstream's `loadOriginal`): a URL as is, a granted file through the grant's protocol, a
-    /// file without a grant from its text (read again each time) through the text protocol, a replica's file through
-    /// its own protocol; a page without its store loads nothing and fails.
+    /// Loads the page's source (upstream's `loadOriginal`): a URL as is, a granted file through the grant's protocol,
+    /// an HTML file without a grant from its text through the text protocol, a replica's file through its own protocol;
+    /// a page without its store loads nothing and fails.
     fn load_original(&self) {
         let generation = self.document_generation.next();
         let source = {
@@ -1681,7 +1692,6 @@ impl Page {
             source @ (HtmlSource::Image { .. }
             | HtmlSource::Markdown { .. }
             | HtmlSource::Text { .. }
-            | HtmlSource::Document { .. }
             | HtmlSource::Pdf { .. }) => {
                 registry::read_document(self.id, generation, source);
                 return;
@@ -1698,7 +1708,13 @@ impl Page {
                     None => return self.fail(format!("not an absolute path: {path}")),
                 }
             }
-            HtmlSource::File { path, grant_root: None } => return self.load_text(&path),
+            // the protocol reads the file for each load of this one address, which replaces the text shown (`scheme`)
+            HtmlSource::File { grant_root: None, .. }
+            | HtmlSource::Document { .. }
+            | HtmlSource::Replica {
+                content: ReplicaContent::Document,
+                ..
+            } => return self.show(scheme::text_address(self.id)),
             // a replica's files come from the machine that opened it: an HTML file or a link page's Markdown files read
             // through its own protocol, any other page built here from its fetched bytes
             HtmlSource::Replica { .. } if let Some(grant) = links => {
@@ -1721,15 +1737,6 @@ impl Page {
             HtmlSource::Unreadable { reason } => return self.fail(reason),
         };
         native.load_url(&address);
-    }
-
-    /// Loads file `path`'s text through the text protocol, at the one address that replaces the text shown (module
-    /// docs of `scheme`).
-    fn load_text(&self, path: &str) {
-        match std::fs::read_to_string(path) {
-            Ok(html) => self.show(self.text_document(html)),
-            Err(error) => self.fail(error.to_string()),
-        }
     }
 
     pub(super) fn document_loaded(&self, generation: u64, result: Result<Built, String>) {
@@ -1799,10 +1806,10 @@ impl Page {
         super::super::documents::serves_staged(&self.state.borrow().overlay.source)
     }
 
-    /// Loads a built document from `address`, once the network filter it waits for is in place.
+    /// Loads a document the app reads or built from `address`, once the network filter it waits for is in place.
     fn show(&self, address: String) {
         let Some(native) = self.native() else { return };
-        let load = self.state.borrow_mut().network.document_read(address);
+        let load = self.state.borrow_mut().network.load_from(address);
         match load {
             Ok(Some(address)) => native.load_url(&address),
             Ok(None) => {}
@@ -1810,7 +1817,7 @@ impl Page {
         }
     }
 
-    /// The web view's network filter is in place: the document read while it was installed loads now.
+    /// The web view's network filter is in place: the address asked for while it was installed loads now.
     fn network_filter_installed(&self) {
         let pending = self.state.borrow_mut().network.installed();
         if let (Some(address), Some(native)) = (pending, self.native()) {
@@ -2200,15 +2207,15 @@ mod tests {
         let mut gate = NetworkGate::Waiting { pending: None };
         assert_eq!(gate.installed(), None);
         assert_eq!(gate, NetworkGate::Open);
-        assert_eq!(gate.document_read("a".to_owned()), Ok(Some("a".to_owned())));
+        assert_eq!(gate.load_from("a".to_owned()), Ok(Some("a".to_owned())));
     }
 
     #[test]
     fn a_read_ahead_of_the_filter_loads_once_it_is_in_place() {
         let mut gate = NetworkGate::Waiting { pending: None };
-        assert_eq!(gate.document_read("a".to_owned()), Ok(None));
-        assert_eq!(gate.document_read("b".to_owned()), Ok(None));
-        assert_eq!(gate.installed().as_deref(), Some("b"), "the latest read loads");
+        assert_eq!(gate.load_from("a".to_owned()), Ok(None));
+        assert_eq!(gate.load_from("b".to_owned()), Ok(None));
+        assert_eq!(gate.installed().as_deref(), Some("b"), "the latest address loads");
         assert_eq!(gate, NetworkGate::Open);
         assert_eq!(gate.installed(), None);
     }
@@ -2216,10 +2223,7 @@ mod tests {
     #[test]
     fn a_failed_filter_keeps_the_page_from_loading() {
         let mut gate = NetworkGate::Failed;
-        assert_eq!(
-            gate.document_read("a".to_owned()),
-            Err(errors::NETWORK_FILTER_UNAVAILABLE)
-        );
+        assert_eq!(gate.load_from("a".to_owned()), Err(errors::NETWORK_FILTER_UNAVAILABLE));
         assert_eq!(gate.installed(), None);
         assert_eq!(gate, NetworkGate::Failed);
     }

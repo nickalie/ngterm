@@ -42,6 +42,8 @@ public final class TerminalView: UIView {
     /// The keyboard it takes while it is the first responder, which every terminal on screen shares.
     public let keyboard: TerminalKeyboard
 
+    /// Every layout the user has, and a Latin one while the extra keys hold Ctrl (``TerminalKeyboard/target``).
+    @objc public var keyboardType = UIKeyboardType.default
     /// No automatic capitals: a terminal types commands and passwords.
     @objc public var autocapitalizationType = UITextAutocapitalizationType.none
     /// No autocorrection.
@@ -435,9 +437,7 @@ public final class TerminalView: UIView {
 
     /// Paste: the clipboard's text goes to the program, once the user says yes when it could run a command.
     override public func paste(_: Any?) {
-        if selection.pasteClipboard(), let text = selection.unsafePaste {
-            confirmPaste(text)
-        }
+        pasteClipboard()
     }
 
     /// Select All: everything on screen and in the scrollback.

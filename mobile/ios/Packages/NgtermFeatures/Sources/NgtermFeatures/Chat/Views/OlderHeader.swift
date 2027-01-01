@@ -31,7 +31,7 @@ internal struct OlderHeader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             case .failed(let reason):
-                Text(String(localized: "Couldn't load earlier messages: \(reason)"))
+                Text(String(localized: "Couldn't load earlier messages. \(reason)"))
                     .font(.footnote)
                     .foregroundStyle(Palette.failed.color)
                     .frame(maxWidth: .infinity, alignment: .leading)

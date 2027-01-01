@@ -7,47 +7,32 @@ import SwiftUI
 /// Done closes it.
 ///
 /// It pushes a key's public half (with Use for every machine under it), the import, and, once the device's owner has
-/// unlocked it, a key's export, which locks again however its screen is left. A key just made or brought
-/// opens its public half in place of where Settings was. Whether the app may notify is read again each time the app
-/// comes back to the foreground, so a change in the system's settings shows. A change the stores couldn't keep shows
-/// as a banner at the sheet's foot until it is dismissed. While a pushed page takes the form out of the window, the
-/// form stays as it was (``FormFacts``): what changed meanwhile shows once it is back in the window.
+/// unlocked it, a key's export, which locks again however its screen is left. A key just made or brought opens its
+/// public half in place of where Settings was, after a page that comes or goes has settled (``NewKeyOpener``). Whether
+/// the app may notify is read again each time the app comes back to the foreground, so a change in the system's
+/// settings shows. A change the stores couldn't keep shows as a banner at the sheet's foot until it is dismissed.
 public struct SettingsView: View {
     @Environment(\.dismiss)
     private var dismiss
-    @Environment(\.scenePhase)
-    private var scenePhase
 
     private let coreVersion: String
     @State private var model: SettingsModel
     @State private var navigation: SettingsNavigation
-    // what the form shows while it is out of the window; nil while it is in one
-    @State private var covered: FormFacts?
 
     /// The body of the view.
     public var body: some View {
-        let facts = covered ?? FormFacts(model)
+        // it reads nothing that changes but the path: SwiftUI drops a page set soon after other passes of this body
         NavigationStack(path: pages) {
-            Form {
-                TerminalSection(model: model)
-                ChoiceSections(model: model)
-                ConnectionsSection(model: model)
-                AgentsSection(model: model)
-                NotificationsSection(model: model, facts: facts)
-                ClipboardSection(model: model, facts: facts)
-                keysSection(facts)
-                if model.hasLog {
-                    DiagnosticsSection()
-                }
-                AboutSection(coreVersion: coreVersion)
+            SettingsForm(model: model, coreVersion: coreVersion) { keyId in
+                navigation.path.append(.publicKey(keyId))
+            } onExport: { keyId in
+                startExport(keyId)
+            } onImport: {
+                model.startImport()
+                navigation.path.append(.importKey)
             }
-            .accessibilityIdentifier("settings-form")
             .background {
-                WindowPresence { isInWindow in
-                    covered = isInWindow ? nil : FormFacts(model)
-                }
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
+                presence(of: nil)
             }
             .modifier(ExportNotices(model: model.export, onUnlocked: showExport))
             .navigationTitle(String(localized: "Settings"))
@@ -61,39 +46,22 @@ public struct SettingsView: View {
             }
             .navigationDestination(for: SettingsPage.self) { page in
                 destination(page)
+                    .background {
+                        presence(of: page)
+                    }
             }
         }
         .ngtermTheme()
-        .safeAreaInset(edge: .bottom) {
-            if let failure = model.failure {
-                Banner(.failed, message: failure) {
-                    model.dismissFailure()
-                }
-                .padding(Spacing.large)
-            }
-        }
+        .modifier(FailureBanner(model: model))
         .onAppear {
             navigation.shown()
         }
-        .task {
-            await model.readPermission()
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                Task {
-                    await model.readPermission()
-                }
-            }
-        }
+        .modifier(PermissionReads(model: model))
         .onDisappear {
             model.export.close()
             model.closeImport()
         }
-        .onChange(of: model.newKey) { _, keyId in
-            if let keyId {
-                showNewKey(keyId)
-            }
-        }
+        .modifier(NewKeyOpener(model: model, navigation: navigation, onOpen: showNewKey))
     }
 
     // the pushed pages, as the stack changes them: leaving the export locks it, and leaving the import empties its
@@ -145,18 +113,6 @@ public struct SettingsView: View {
         _navigation = State(initialValue: SettingsNavigation(diagnostics: model.diagnostics))
     }
 
-    // the keys, each pushing its public half or its export, and the import
-    private func keysSection(_ facts: FormFacts) -> some View {
-        KeysSection(model: model, facts: facts) { keyId in
-            navigation.path.append(.publicKey(keyId))
-        } onExport: { keyId in
-            startExport(keyId)
-        } onImport: {
-            model.startImport()
-            navigation.path.append(.importKey)
-        }
-    }
-
     // opens a key just made or brought in place of what showed; an export it replaces locks again
     private func showNewKey(_ keyId: String) {
         let heldExport = navigation.path.contains(where: \.isExport)
@@ -165,7 +121,21 @@ public struct SettingsView: View {
         if heldExport {
             model.export.close()
         }
-        model.newKeyShown()
+    }
+
+    // tells the stack when the screen of `page`, nil for the form, is up; a new key whose page is the top then shows
+    private func presence(of page: SettingsPage?) -> some View {
+        ScreenPresence { screen, isUp in
+            navigation.screen(of: page, isUp: isUp) { [weak screen] in
+                screen?.isLeaving ?? false
+            }
+            if navigation.isSettled, let keyId = model.newKey, page == .publicKey(keyId) {
+                model.newKeyShown()
+            }
+        }
+        .id(page)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
     }
 
     // asks the owner to unlock `keyId`, and shows its export once they did

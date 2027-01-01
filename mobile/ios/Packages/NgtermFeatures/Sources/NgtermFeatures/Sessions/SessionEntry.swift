@@ -4,13 +4,15 @@ import SwiftUI
 /// One session's row: its name, its context (or its working directory) or the parent it is a companion of, and its
 /// agent's status; "Ending" or "Duplicating" with a spinner while its End or its Duplicate is under way.
 ///
-/// A tap attaches it and opens it (the list's selection). Its context menu has Attach or Detach, Duplicate session
-/// (`onDuplicate`: the copy opens in control; no tap while a create is under way), Chat view (checked while its panes
-/// running an agent show as a chat), Rename session (`onRename`: the screen's sheet) and End session; its swipe
+/// A tap attaches it and opens it (the list's selection), or opens the question it holds for the user (`onQuestion`),
+/// whose title it shows; Attach in the menu opens the session then. Its context menu has Attach or Detach, Duplicate
+/// session (`onDuplicate`: the copy opens in control; no tap while a create is under way), Chat view (checked while its
+/// panes running an agent show as a chat), Rename session (`onRename`: the screen's sheet) and End session; its swipe
 /// actions, End session and, when attached, Detach, which VoiceOver offers as the row's actions. End session only asks
 /// (`onAskEnd`): the screen confirms it.
 ///
-/// A row that opens nothing here (a session that ended, a page row) is inert: no Attach, Duplicate or Chat view, only
+/// A page session's row opens its page: Attach or Detach, Rename session and End session. A row that opens nothing here
+/// (a session that ended) is inert: no Attach, Duplicate or Chat view, only
 /// Rename session and End session (which closes its record there). A session that ended while its server scratch runs
 /// opens on that scratch: Attach or Detach, Rename session and End session.
 ///
@@ -20,6 +22,9 @@ internal struct SessionEntry: View {
     internal let line: SessionLine
     internal let chatView: ChatViewChoice
     internal let onOpen: @MainActor () -> Void
+    internal var onQuestion: @MainActor () -> Void = {
+        // a row with no question has none to open
+    }
     internal let onDetach: @MainActor () -> Void
     internal let onDuplicate: @MainActor () -> Void
     internal let onRename: @MainActor () -> Void
@@ -30,7 +35,15 @@ internal struct SessionEntry: View {
 
     internal var body: some View {
         HStack(spacing: Spacing.small) {
-            row
+            if line.question == nil {
+                row
+            } else {
+                // a button of its own: a list's selection would hold the row, and take no second tap on it
+                Button(action: onQuestion) {
+                    row.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
             if line.isCollapsible {
                 CompanionsToggle(name: line.session.name, companions: line.companions, isCollapsed: line.isCollapsed) {
                     onCollapse(!line.isCollapsed)
@@ -65,10 +78,17 @@ internal struct SessionEntry: View {
             isEnding: line.isEnding,
             isDuplicating: line.isDuplicating,
             peer: line.peer?.badge,
-            isInert: !line.isAttachable
+            isInert: !line.isAttachable && line.question == nil,
+            question: line.question,
+            progress: line.progress?.work
         ) {
             if let status = session.status, !status.allSatisfy(\.isWhitespace) {
-                AgentStatusBadge(status: status, colorHex: session.statusColor, shape: session.statusShape)
+                AgentStatusBadge(
+                    status: status,
+                    colorHex: session.statusColor,
+                    shape: session.statusShape,
+                    blinks: session.statusBlink == true
+                )
             }
             if line.isCollapsed {
                 CompanionsCount(line.companions)

@@ -1,6 +1,7 @@
 import NgtermDesign
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Attach, inside the pill (mobile/android's `AttachButton`): the paperclip opens a menu of the system's pickers (Photo
 /// or video, the photo picker; File, the document picker), neither needing a permission; what the user picks goes to
@@ -51,12 +52,16 @@ internal struct AttachButton: View {
         }
     }
 
-    // a photo or video from the photo picker: named for its kind, as the picker gives no file name
-    private static func picked(_ item: PhotosPickerItem) -> PickedFile {
-        let type = item.supportedContentTypes.first
+    /// The name of a photo or video of `type`: its kind's, as the photo picker gives no file name.
+    internal static func name(of type: UTType?) -> String {
         let ext = type?.preferredFilenameExtension ?? "jpg"
         let stem = type?.conforms(to: .movie) == true ? "video" : "photo"
-        return PickedFile(name: "\(stem).\(ext)", size: nil) {
+        return "\(stem).\(ext)"
+    }
+
+    // a photo or video from the photo picker
+    private static func picked(_ item: PhotosPickerItem) -> PickedFile {
+        PickedFile(name: name(of: item.supportedContentTypes.first), size: nil) {
             // a file, not bytes: a long video would fill the memory before it could be refused as too large
             guard let media = try await item.loadTransferable(type: PickedMedia.self) else {
                 throw UploadProblem.unreadable
@@ -65,9 +70,11 @@ internal struct AttachButton: View {
         }
     }
 
-    // a file from the document picker: its own name and size, read while its security scope is open, no more than
-    // one byte past the cap, so a file whose size wasn't known still can't fill the memory before it is refused
-    private static func picked(_ url: URL) -> PickedFile {
+    /// A file from the document picker: its own name and size, read while its security scope is open.
+    ///
+    /// It reads no more than one byte past the cap, so a file whose size wasn't known still can't fill the memory
+    /// before it is refused.
+    internal static func picked(_ url: URL) -> PickedFile {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
         return PickedFile(name: url.lastPathComponent, size: size) {
             let isScoped = url.startAccessingSecurityScopedResource()

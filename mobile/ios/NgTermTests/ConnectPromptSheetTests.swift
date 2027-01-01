@@ -40,32 +40,13 @@ internal struct ConnectPromptSheetTests {
         return (window, host)
     }
 
-    // swipes the sheet `host` shows away, as the user's swipe down ends it
-    private static func swipeAway(_ host: UIViewController) throws {
-        let sheet = try #require(host.presentedViewController)
-        let presentation = try #require(sheet.presentationController)
-        let delegate = presentation.delegate
-        #expect(delegate?.presentationControllerShouldDismiss?(presentation) ?? true, "the sheet can be swiped away")
-        delegate?.presentationControllerWillDismiss?(presentation)
-        sheet.dismiss(animated: false)
-        delegate?.presentationControllerDidDismiss?(presentation)
-    }
-
-    // whether `host` shows a sheet that has come up and isn't going (one question's sheet gives way to the next's)
-    private static func showsSheet(_ host: UIViewController) -> Bool {
-        guard let sheet = host.presentedViewController else {
-            return false
-        }
-        return !sheet.isBeingPresented && !sheet.isBeingDismissed
-    }
-
     // waits until the sheet `host` shows has gone and a sheet has come up again for the sign-in `model` asks for: a new
     // question is a new sheet
     private static func untilSignInSheet(_ model: MachinesModel, _ host: UIViewController) async throws {
         var hasGone = false
         try await until {
-            hasGone = hasGone || !showsSheet(host)
-            return hasGone && asksToSignIn(model) && showsSheet(host)
+            hasGone = hasGone || !AppWindow.showsSheet(host)
+            return hasGone && asksToSignIn(model) && AppWindow.showsSheet(host)
         }
     }
 
@@ -128,7 +109,7 @@ internal struct ConnectPromptSheetTests {
         let model = try connecting([Self.machine("signin", host: "signin.lan")])
         let (window, host) = try Self.show(model)
         defer { window.isHidden = true }
-        try await Self.until { model.prompt != nil && Self.showsSheet(host) }
+        try await Self.until { model.prompt != nil && AppWindow.showsSheet(host) }
         let asked = try #require(model.prompt)
         #expect(asked == .hostKey(machine: asked.machine, fingerprint: FakeWorld.signInHostKey))
         #expect(host.presentedViewController != nil, "the host key's question shows in a sheet")
@@ -137,7 +118,7 @@ internal struct ConnectPromptSheetTests {
         model.answerHostKey(machineId: "signin", fingerprint: FakeWorld.signInHostKey, trust: true)
         try await Self.untilSignInSheet(model, host)
         #expect(Self.asksToSignIn(model))
-        #expect(Self.showsSheet(host), "the sign-in shows in a sheet")
+        #expect(AppWindow.showsSheet(host), "the sign-in shows in a sheet")
 
         // the connect ends (a sheet's Don't connect answers the same): the sheet goes
         model.disconnect(machineId: "signin")
@@ -152,8 +133,8 @@ internal struct ConnectPromptSheetTests {
         let model = try connecting([Self.machine("build", host: "build-01.lan")])
         let (window, host) = try Self.show(model)
         defer { window.isHidden = true }
-        try await Self.until { model.prompt != nil && Self.showsSheet(host) }
-        try Self.swipeAway(host)
+        try await Self.until { model.prompt != nil && AppWindow.showsSheet(host) }
+        try AppWindow.swipeAway(host)
         try await Self.until { Self.link(model, "build") == .offline }
         #expect(Self.link(model, "build") == .offline)
         #expect(model.prompt == nil)
@@ -165,11 +146,11 @@ internal struct ConnectPromptSheetTests {
         let model = try connecting([Self.machine("signin", host: "signin.lan")])
         let (window, host) = try Self.show(model)
         defer { window.isHidden = true }
-        try await Self.until { model.prompt != nil && Self.showsSheet(host) }
+        try await Self.until { model.prompt != nil && AppWindow.showsSheet(host) }
         model.answerHostKey(machineId: "signin", fingerprint: FakeWorld.signInHostKey, trust: true)
         try await Self.untilSignInSheet(model, host)
-        #expect(Self.showsSheet(host), "the sign-in shows in a sheet")
-        try Self.swipeAway(host)
+        #expect(AppWindow.showsSheet(host), "the sign-in shows in a sheet")
+        try AppWindow.swipeAway(host)
         try await Self.until { Self.link(model, "signin") == .offline }
         #expect(Self.link(model, "signin") == .offline)
         #expect(model.prompt == nil)

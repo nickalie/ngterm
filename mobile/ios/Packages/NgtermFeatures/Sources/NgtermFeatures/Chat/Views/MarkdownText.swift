@@ -83,7 +83,7 @@ internal struct MarkdownText: View {
             HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
                 Text(verbatim: marker)
                     .monospacedDigit()
-                    .accessibilityHidden(marker == MarkdownBlock.bullet)
+                    .hiddenFromVoiceOver(when: marker == MarkdownBlock.bullet)
                 Text(Self.styled(text))
                     .fixedSize(horizontal: false, vertical: true)
             }

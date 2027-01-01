@@ -77,6 +77,11 @@ fun PublicKeyScreen(
             CopyButton(command)
         }
         if (onDone != null) {
+            Text(
+                text = stringResource(R.string.key_pair_note),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Button(onClick = onDone, modifier = Modifier.fillMaxWidth().padding(top = spacing.sm)) {
                 Text(stringResource(R.string.key_done))
             }

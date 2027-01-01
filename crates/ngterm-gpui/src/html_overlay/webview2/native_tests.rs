@@ -387,6 +387,7 @@ fn spec(parent: isize, dir: &Path, reports: &Rc<RefCell<Vec<Report>>>) -> Spec {
         text_channel: true,
         grant: Some(Grant::default()),
         replica: None,
+        html: None,
         text: Some(Text::default()),
         block_network: true,
         accept_files: false,

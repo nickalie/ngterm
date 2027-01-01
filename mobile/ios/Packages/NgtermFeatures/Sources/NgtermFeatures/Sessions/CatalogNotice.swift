@@ -3,8 +3,8 @@ import NgtermDesign
 
 /// What a machine's sessions screen says of its catalog stream while the list does not follow the machine live.
 ///
-/// It is upstream's `windowNotice`, on the phone: connecting, disconnected with why and that it retries, or refused
-/// with why. The machine's link is up all the while, so the words name the live list, not the machine.
+/// It is upstream's `windowNotice`, on the phone: connecting, stopped with why and that it tries again, or
+/// refused with why. The machine's link is up all the while, so the words name the live list, not the machine.
 public struct CatalogNotice: Hashable, Sendable {
     /// The banner's tone.
     public let tone: StatusTone
@@ -26,30 +26,13 @@ public struct CatalogNotice: Hashable, Sendable {
 
         case .disconnected(let reason):
             tone = .offline
-            message = String(localized: "The live list is disconnected")
-            note = String(localized: "\(Self.sentence(Self.capitalized(reason, keeping: machine))) Retrying.")
+            message = String(localized: "Live updates stopped")
+            note = String(localized: "\(Sentence.of(reason, keeping: machine)) Trying again.")
 
         case .refused(let reason):
             tone = .attention
             message = String(localized: "The list doesn't update live")
-            note = Self.sentence(reason)
+            note = Sentence.of(reason, keeping: machine)
         }
-    }
-
-    // a reason that starts with the machine's name keeps the case of that name
-    private static func capitalized(_ reason: String, keeping machine: String) -> String {
-        let name = machine.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !name.isEmpty, reason.hasPrefix(name) {
-            return reason
-        }
-        return reason.prefix(1).uppercased() + reason.dropFirst()
-    }
-
-    // the core's reason as a sentence of its own
-    private static func sentence(_ text: String) -> String {
-        guard let last = text.last, !".!?".contains(last) else {
-            return text
-        }
-        return text + "."
     }
 }

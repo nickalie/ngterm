@@ -105,7 +105,7 @@ class SessionsRouteTest {
         compose.awaitText("build-01 isn't connected")
         test.core.failNext("connect", MobileException.Unreachable("host refused connection"))
         compose.onNodeWithText("Connect").performClick()
-        compose.awaitText("host refused connection")
+        compose.awaitText("Host refused connection.")
         compose.onNodeWithText("New session").assertDoesNotExist()
         compose.onNodeWithText("Retry").performClick()
         compose.awaitText("No sessions on build-01")
@@ -119,7 +119,7 @@ class SessionsRouteTest {
         compose.awaitText("You're offline")
         test.core.failNext("connect", MobileException.Unreachable("network unavailable"))
         compose.onNodeWithText("Retry").performClick()
-        compose.awaitText("network unavailable")
+        compose.awaitText("Network unavailable.")
         assertEquals(1, calls("connect"))
     }
 
@@ -146,7 +146,7 @@ class SessionsRouteTest {
         test.core.failNext("listSessions", MobileException.Remote("session store unavailable"))
         route()
         compose.awaitText("Can't list the sessions on build-01")
-        compose.onNodeWithText("session store unavailable").assertExists()
+        compose.onNodeWithText("Session store unavailable.").assertExists()
         test.core.failNext("listSessions", MobileException.Remote("ngtermctl: command not found"))
         compose.onNodeWithText("Retry").performClick()
         compose.awaitText("ngtermctl isn't on build-01")
@@ -269,17 +269,17 @@ class SessionsRouteTest {
         compose.awaitText("build")
         test.core.failNext("attachSession", MobileException.Remote("attach refused"))
         compose.onNodeWithText("build").performClick()
-        compose.awaitText("attach refused")
+        compose.awaitText("Attach refused.")
         assertTrue(opened.isEmpty())
         compose.onNodeWithContentDescription("Dismiss").performClick()
-        gone("attach refused")
+        gone("Attach refused.")
         val vm = ViewModelProvider(compose.activity)["sessions:m1", SessionsViewModel::class.java]
         compose.waitUntil(ROUTE_WAIT_MS) { vm.notice.value == null }
         compose.onNodeWithText("build").performClick()
         compose.waitUntil(ROUTE_WAIT_MS) { opened.size == 1 }
         assertEquals(SessionKey("m1", "s1"), opened.single())
         compose.waitForIdle()
-        compose.onNodeWithText("attach refused").assertDoesNotExist()
+        compose.onNodeWithText("Attach refused.").assertDoesNotExist()
     }
 
     @Test
@@ -324,9 +324,9 @@ class SessionsRouteTest {
         compose.awaitText("You're offline. Connected machines reconnect when the network is back.")
         test.core.failNext("listSessions", MobileException.Remote("refresh refused"))
         runBlocking { test.connections.listSessions("m1") }
-        compose.awaitText("The list may be out of date: refresh refused")
+        compose.awaitText("The list may be out of date. Refresh refused.")
         compose.onNodeWithText("Retry").performClick()
-        gone("The list may be out of date: refresh refused")
+        gone("The list may be out of date. Refresh refused.")
         compose.onAllNodesWithText("New session")[0].performTouchInput { longClick() }
         compose.awaitText("New session on build-01")
         compose.onNodeWithText("Cancel").performClick()
@@ -453,10 +453,10 @@ class SessionsRouteTest {
         compose.onNodeWithText("build").assertExists()
         test.core.failNext("listSessions", MobileException.Remote("listing timed out"))
         runBlocking { test.connections.listSessions("m1") }
-        compose.awaitText("The list may be out of date: listing timed out")
+        compose.awaitText("The list may be out of date. Listing timed out.")
         compose.onNodeWithText("build").assertExists()
         compose.onNodeWithText("Retry").performClick()
-        gone("The list may be out of date: listing timed out")
+        gone("The list may be out of date. Listing timed out.")
         compose.onNodeWithText("build").performClick()
         compose.waitUntil(ROUTE_WAIT_MS) { opened.isNotEmpty() }
         assertEquals(SessionKey("m1", "s1"), opened.single())

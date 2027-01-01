@@ -46,7 +46,7 @@ internal struct ChatProblemBanner: View {
             String(localized: "This pane isn't on screen any more, so nothing was sent.")
 
         case .refused(let reason):
-            String(localized: "Not sent: \(reason)")
+            String(localized: "Not sent. \(reason)")
         }
     }
 }

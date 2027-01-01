@@ -906,13 +906,13 @@ kinds; `since("0.47.0")`.
 host with no `windows` kind keeps the list of today.
 **Conformance:** crate tests on the fakes and against a real `ngterm-headless`.
 
-- [ ] Read a pairing code, redeem it, show the digits, check the host key and save the machine.
-- [ ] Read the window list, `activity`, `statusSince`, the status look, progress and held questions.
-- [ ] Answer a question through `question answer`. Send `question presence` while the pane or the chat is open.
-- [ ] A filter gives sessions that are busy, wait or were recently active. A second list gives the sessions that wait
+- [x] Read a pairing code, redeem it, show the digits, check the host key and save the machine.
+- [x] Read the window list, `activity`, `statusSince`, the status look, progress and held questions.
+- [x] Answer a question through `question answer`. Send `question presence` while the pane or the chat is open.
+- [x] A filter gives sessions that are busy, wait or were recently active. A second list gives the sessions that wait
   for the user on all machines.
-- [ ] Take the theme and cursor of the host only when the app setting permits it.
-- [ ] Checks: `cargo test` and clippy for `ngterm-mobile`; new tests for the new code, with the Swift cases named
+- [x] Take the theme and cursor of the host only when the app setting permits it.
+- [x] Checks: `cargo test` and clippy for `ngterm-mobile`; new tests for the new code, with the Swift cases named
   above; the iOS tests on a CI runner.
 
 ### Task 36: Android: pairing, questions, lists and compose
@@ -929,18 +929,18 @@ reference. **Swift tests:** `ios/Tests/{ComposeSheetTests,PaneAskTests}.swift`.
 cards, top-level sessions first, the lead card.
 **Conformance:** unit, screenshot and e2e tests of the Android section in docs/development.md.
 
-- [ ] Scan a pairing code with the camera or paste it. The manual way stays.
-- [ ] The session list has the recent filter, "Needs you", progress, and the status shape, color and blink of the
+- [x] Scan a pairing code with the camera or paste it. The manual way stays.
+- [x] The session list has the recent filter, "Needs you", progress, and the status shape, color and blink of the
   host.
-- [ ] A held question opens as a sheet from the list. The pane is not necessary.
-- [ ] A compose sheet for terminal input: more than one line, the keyboard features of the system, and the text stays
+- [x] A held question opens as a sheet from the list. The pane is not necessary.
+- [x] A compose sheet for terminal input: more than one line, the keyboard features of the system, and the text stays
   when the link drops.
-- [ ] Confirm the small upstream corrections and add what is absent: Ctrl on any key (#1250), a drag that scrolls a
+- [x] Confirm the small upstream corrections and add what is absent: Ctrl on any key (#1250), a drag that scrolls a
   full-screen program and a keyboard switch (#1192), the phone name in the device list (#1246), a second try for the
   device key when the app comes to the front (#1242).
-- [ ] The first of Task 36 and Task 37 to land shows Settings > Phones on the desktop (Task 30).
-- [ ] UI work goes through the `frontend-design` skill and stays in DESIGN.md.
-- [ ] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
+- [x] The first of Task 36 and Task 37 to land shows Settings > Phones on the desktop (Task 30).
+- [x] UI work goes through the `frontend-design` skill and stays in DESIGN.md.
+- [x] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
   line; the Android unit tests, and the emulator for the screens.
 
 ### Task 37: iOS: pairing, questions, lists and compose
@@ -955,8 +955,8 @@ cards, top-level sessions first, the lead card.
 **ngterm's own:** as Task 36. Examples of present parts: `FlingDecay`, the HUD `remaining` time.
 **Conformance:** unit, snapshot and UI tests of the iOS section in docs/development.md.
 
-- [ ] The same six items as Task 36. Use the system code scanner and say in Info.plist why the camera is necessary.
-- [ ] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
+- [x] The same six items as Task 36. Use the system code scanner and say in Info.plist why the camera is necessary.
+- [x] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
   line; the iOS tests on a CI runner.
 
 ### Task 38: `ngterm-mobile` and iOS: pages on the phone (#1215, #1233)
@@ -972,13 +972,13 @@ cards, top-level sessions first, the lead card.
 not declare that it shows pages.
 **Conformance:** crate tests against `ngterm-headless`; iOS unit and UI tests.
 
-- [ ] Show HTML pages with their bridge, URL pages, markdown, image, text, log and PDF pages, and page sessions. The
+- [x] Show HTML pages with their bridge, URL pages, markdown, image, text, log and PDF pages, and page sessions. The
   page covers the pane below a bar with close, the name, navigation and hide.
-- [ ] A page on the loopback of the origin goes through a local port on the ssh connection of the app. When the key
+- [x] A page on the loopback of the origin goes through a local port on the ssh connection of the app. When the key
   does not permit it, run `phone upgrade --key` and try one time more.
-- [ ] The bridge rules are those of the desktop: a page gets no more access on a phone. A page with `--accept-files`
+- [x] The bridge rules are those of the desktop: a page gets no more access on a phone. A page with `--accept-files`
   shows with no way to add files.
-- [ ] Checks: `cargo test` and clippy for `ngterm-mobile`; new tests for the new code, with the Swift cases named
+- [x] Checks: `cargo test` and clippy for `ngterm-mobile`; new tests for the new code, with the Swift cases named
   above; the conformance cases of the Conformance line; the iOS tests on a CI runner.
 
 ### Task 39: Android: pages on the phone
@@ -992,9 +992,9 @@ bindings and `ui/session/`.
 **ngterm's own:** the Android WebView shows no PDF: use PDF.js from Task 21 or the `PdfRenderer` of the system.
 **Conformance:** Android unit and e2e tests.
 
-- [ ] The same pages and rules as Task 38. Give the bridge only to the main frame of the page that the app opened, and
+- [x] The same pages and rules as Task 38. Give the bridge only to the main frame of the page that the app opened, and
   clear the WebView data when the page closes.
-- [ ] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
+- [x] Checks: new tests for the new code, with the Swift cases named above; the conformance cases of the Conformance
   line; the Android unit tests, and the emulator for the screens.
 
 ### Task 40: Alerts on the phones

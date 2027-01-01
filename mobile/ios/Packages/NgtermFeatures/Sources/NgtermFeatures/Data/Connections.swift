@@ -20,7 +20,16 @@ public final class Connections {
     private static let millisecondsPerSecond: Double = 1_000
 
     /// Each machine's link, by id; a machine missing from it is ``Link/offline``.
-    public private(set) var links: [String: Link] = [:]
+    public private(set) var links: [String: Link] = [:] {
+        didSet {
+            if isSigningIn != oldValue.values.contains(where: \.isSignIn) {
+                for watcher in signInWatchers {
+                    watcher()
+                }
+            }
+        }
+    }
+
     /// Each connected machine's sessions as it last listed them, by id, its attached sessions under the names their
     /// streams last said.
     public internal(set) var trees: [String: [RemoteSession]] = [:]
@@ -36,6 +45,8 @@ public final class Connections {
     public internal(set) var catalogs: [String: CatalogState] = [:]
     // the edited machines whose old connection's catalog events still come, until the core has each edit: how many
     @ObservationIgnored internal var catalogHolds: [String: Int] = [:]
+    /// Where each pairing under way is, by the id its machine gets (``pair(_:)``).
+    public internal(set) var pairings: [String: PairingStep] = [:]
     /// The app each machine runs, by id, as its connection's last listing with a session named it.
     ///
     /// A machine not here runs ngterm or hasn't said. A machine that runs both apps is ngterm's: ``sessionPeers`` names
@@ -59,7 +70,7 @@ public final class Connections {
     /// The clock a reconnect counts down by.
     @ObservationIgnored public let clock: @Sendable () -> Date
     // the record each machine was last connected with: a connect with another replaces the connection
-    @ObservationIgnored private var records: [String: Machine] = [:]
+    @ObservationIgnored internal private(set) var records: [String: Machine] = [:]
     // each machine's listing generation, bumped by every listing that lands and every connection that goes: a listing
     // failure counts only while no newer listing or connection has overtaken the call that failed
     @ObservationIgnored private var generations: [String: UInt64] = [:]
@@ -81,17 +92,14 @@ public final class Connections {
     // the app's other parts that take the core's events (the live sessions), and those that follow the attached set
     @ObservationIgnored private var listeners: [@MainActor (MobileEvent) -> Void] = []
     @ObservationIgnored private var attachedWatchers: [@MainActor ([String: Set<String>]) -> Void] = []
+    @ObservationIgnored private var signInWatchers: [@MainActor () -> Void] = []
+    @ObservationIgnored private var disconnectWatchers: [@MainActor (String) -> Void] = []
     /// How many of the core's events have been taken so far (for the tests, which wait for the stream to drain).
     @ObservationIgnored internal private(set) var handledEvents = 0
 
     /// Whether any machine's connect waits for the user to sign in (``Link/signIn(message:url:isReconnecting:)``).
     public var isSigningIn: Bool {
-        links.values.contains { link in
-            if case .signIn = link {
-                return true
-            }
-            return false
-        }
+        links.values.contains(where: \.isSignIn)
     }
 
     /// The connections over `core`, whose events it takes from now on; a reconnect counts down by `clock`.
@@ -118,20 +126,12 @@ public final class Connections {
         return renamed == after
     }
 
-    // the machine an event about a connection is about: its state, its questions, its listing
-    private static func machineId(of event: MobileEvent) -> String? {
-        switch event {
-        case .machineState(let machineId, _),
-            .hostKeyUnknown(let machineId, _),
-            .hostKeyChanged(let machineId, _, _),
-            .signInRequested(let machineId, _, _),
-            .tree(let machineId, _, _),
-            .catalog(let machineId, _):
-            machineId
-
-        default:
-            nil
-        }
+    /// Follows the sessions of a desktop's windows as they change, with the questions they hold, and tells each machine
+    /// that an iPhone or iPad answers them.
+    internal func showWindows() {
+        // a core that has stopped follows nothing
+        try? core.setDevice(.iphone)
+        try? core.followWindows(true)
     }
 
     /// The link of `machineId`.
@@ -150,6 +150,16 @@ public final class Connections {
     @preconcurrency
     public func watchAttached(_ watcher: @escaping @MainActor ([String: Set<String>]) -> Void) {
         attachedWatchers.append(watcher)
+    }
+
+    /// Calls `watcher` each time ``isSigningIn`` changes from now on, however the sign-in ended.
+    internal func watchSignIns(_ watcher: @escaping @MainActor () -> Void) {
+        signInWatchers.append(watcher)
+    }
+
+    /// Calls `watcher` with a machine's id each time its connection is closed here, or replaced after an edit.
+    internal func watchDisconnects(_ watcher: @escaping @MainActor (String) -> Void) {
+        disconnectWatchers.append(watcher)
     }
 
     /// Connects `machine` (or retries it at once), then lists its sessions for ``trees``.
@@ -233,6 +243,7 @@ public final class Connections {
         attached[machineId] = nil
         forgetPeers(machineId)
         streamNames = streamNames.filter { $0.key.machineId != machineId }
+        tellDisconnected(machineId)
     }
 
     /// `machineId` signs in with the key `keyId` from its next connection attempt, a reconnect included; its
@@ -273,11 +284,13 @@ public final class Connections {
     /// An event about a machine with no record is dropped: it was told before a ``disconnect(machineId:)`` that the
     /// stream delivers after it (a Connected that would show a closed connection, a question about a cancelled
     /// connect). ``connect(_:)`` keeps the record before it calls the core, and a suspend keeps it, so every other
-    /// event finds one.
+    /// event finds one; those of a pairing under way are about a machine that has none yet.
     internal func receive(_ event: MobileEvent) {
         defer { handledEvents += 1 }
-        if let machineId = Self.machineId(of: event), records[machineId] == nil {
-            return
+        if let machineId = Self.machineId(of: event) {
+            guard records[machineId] != nil || pairings[machineId] != nil else {
+                return
+            }
         }
         switch event {
         case .machineState(let machineId, let state):
@@ -303,6 +316,14 @@ public final class Connections {
 
         case .catalog(let machineId, let state):
             receivedCatalog(machineId, state)
+
+        case .pairing(let machineId, let step):
+            // one the stream delivers after its pairing ended is stale
+            if pairings[machineId] != nil {
+                pairings[machineId] = step
+                // the login that asked its question is over
+                links[machineId] = nil
+            }
 
         default:
             break
@@ -350,7 +371,7 @@ public final class Connections {
             links[machineId] = .reconnecting(retryAt: retryAt)
 
         case .unreachable(let reason):
-            failed(machineId, reason)
+            failed(machineId, Sentence.of(reason))
         }
     }
 
@@ -399,6 +420,21 @@ public final class Connections {
         for sessionId in (attached[machineId] ?? []).sorted() {
             detach(machineId: machineId, sessionId: sessionId)
         }
+        tellDisconnected(machineId)
+    }
+
+    private func tellDisconnected(_ machineId: String) {
+        for watcher in disconnectWatchers {
+            watcher(machineId)
+        }
+    }
+
+    /// Forgets the pairing that made `machineId`, and the question its login asked.
+    internal func endPairing(_ machineId: String) {
+        declined.remove(machineId)
+        // before the pairing goes: a sign-in that ends in the background leaves the grace to the new machine's connect
+        links[machineId] = nil
+        pairings[machineId] = nil
     }
 
     private func bump(_ machineId: String) {

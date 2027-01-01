@@ -10,7 +10,12 @@ internal struct SessionStateBadge: View {
         switch session.live.connection {
         case .connected:
             if let status = session.status {
-                AgentStatusBadge(status: status.text, colorHex: status.color, shape: status.shape)
+                AgentStatusBadge(
+                    status: status.text,
+                    colorHex: status.color,
+                    shape: status.shape,
+                    blinks: status.blinks
+                )
             }
 
         case .connecting:

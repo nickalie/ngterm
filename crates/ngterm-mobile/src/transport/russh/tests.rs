@@ -1,6 +1,8 @@
 //! The russh transport against an in-process russh server: keys from a test vault, host keys pinned in a test store,
 //! and exec channels whose commands the server scripts.
 
+mod pairing;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -8,7 +10,7 @@ use std::time::Duration;
 
 use ::russh::keys::{Algorithm, HashAlg, PrivateKey, PublicKey};
 use ::russh::server::{self, Auth, ChannelOpenHandle, Msg, Session, VerifiedPublicKey};
-use ::russh::{ChannelId, Sig};
+use ::russh::{ChannelId, ChannelOpenFailure, Sig};
 use futures_lite::future::zip;
 use ngterm_term::GridSize;
 use tokio::net::TcpListener;
@@ -29,6 +31,10 @@ use crate::transport::{
 
 const USER: &str = "nick";
 const KEY_ID: &str = "phone";
+/// A port that the server lets no key forward to.
+const FORBIDDEN_PORT: u32 = 1;
+/// A port that nothing answers at.
+const CLOSED_PORT: u32 = 2;
 
 // --- the server ---------------------------------------------------------------------------------------------------
 
@@ -145,6 +151,8 @@ struct Script {
     banner: Option<String>,
     /// How long the answer to the client's key waits.
     auth_hold: Duration,
+    /// Whether the log has a line for each key that a client authenticates with.
+    logs_auth: bool,
 }
 
 impl Handler {
@@ -233,6 +241,9 @@ impl server::Handler for Handler {
     }
 
     async fn auth_publickey(&mut self, user: &str, key: VerifiedPublicKey<'_>) -> Result<Auth, Self::Error> {
+        if self.script.logs_auth {
+            self.record("auth".to_owned());
+        }
         tokio::time::sleep(self.script.auth_hold).await;
         if user == USER && key.public_key.key_data() == self.authorized.key_data() {
             Ok(Auth::Accept)
@@ -255,6 +266,28 @@ impl server::Handler for Handler {
                 tokio::time::sleep(delay).await;
                 reply.accept().await;
             });
+        }
+        Ok(())
+    }
+
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: ::russh::Channel<Msg>,
+        host: &str,
+        port: u32,
+        _origin: &str,
+        _origin_port: u32,
+        reply: ChannelOpenHandle,
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        self.record(format!("forward {host}:{port}"));
+        match port {
+            FORBIDDEN_PORT => reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await,
+            CLOSED_PORT => reply.reject(ChannelOpenFailure::ConnectFailed).await,
+            _ => {
+                self.commands.insert(channel.id(), "cat".to_owned());
+                reply.accept().await;
+            }
         }
         Ok(())
     }
@@ -698,9 +731,9 @@ fn a_machine_that_never_answers_times_out() {
 
         assert_eq!(
             connected.err(),
-            Some(TransportError::Unreachable(format!(
-                "127.0.0.1:{port} did not answer in time"
-            )))
+            Some(TransportError::Unreachable(
+                "the machine did not answer in time".to_owned()
+            ))
         );
         drop(listener);
     });
@@ -934,10 +967,9 @@ fn a_banner_without_a_link_changes_nothing() {
         let connected = fixture.transport.connect(&machine(held.port)).await;
         assert_eq!(
             connected.err(),
-            Some(TransportError::Unreachable(format!(
-                "127.0.0.1:{} did not answer in time",
-                held.port
-            ))),
+            Some(TransportError::Unreachable(
+                "the machine did not answer in time".to_owned()
+            )),
             "the network deadline still counts"
         );
 
@@ -1012,6 +1044,7 @@ fn a_connect_already_dropped_asks_nothing() {
             token: 7,
             withdrawn: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             pinned: None,
+            pairing: None,
             hosts: Arc::clone(&fixture.transport.hosts),
             sink: Arc::clone(&fixture.transport.sink),
             challenges: Arc::clone(&fixture.transport.challenges),
@@ -1094,6 +1127,39 @@ fn exec_with_a_pty_sends_its_size_and_resizes() {
             server.log(),
             ["pty xterm-256color 80x24 800x480", "resize 100x30 1000x600"]
         );
+    });
+}
+
+#[test]
+fn a_forward_carries_bytes_to_the_named_port_and_back() {
+    run(async {
+        let fixture = fixture(quick());
+        let server = TestServer::start(&fixture.public).await;
+        let connection = connected(&fixture, &server).await;
+
+        let mut channel = connection.forward("localhost", 5173).await.unwrap();
+        assert!(channel.writer.write(b"GET / HTTP/1.1"));
+        assert!(channel.writer.eof());
+
+        assert_eq!(drain(&mut channel).await.0, b"GET / HTTP/1.1".to_vec());
+        assert_eq!(server.log(), ["forward localhost:5173"]);
+    });
+}
+
+#[test]
+fn a_forward_tells_a_key_that_forbids_it_from_a_port_that_nothing_answers() {
+    run(async {
+        let fixture = fixture(quick());
+        let server = TestServer::start(&fixture.public).await;
+        let connection = connected(&fixture, &server).await;
+
+        let forbidden = connection.forward("localhost", 1).await.unwrap_err();
+        assert!(matches!(forbidden, TransportError::Prohibited(_)), "{forbidden:?}");
+        let closed = connection.forward("localhost", 2).await.unwrap_err();
+        assert!(matches!(closed, TransportError::Rejected(_)), "{closed:?}");
+
+        let mut channel = connection.exec("echo still here", None).await.unwrap();
+        assert_eq!(drain(&mut channel).await.0, b"still here".to_vec());
     });
 }
 
@@ -1555,6 +1621,81 @@ fn a_connect_logs_the_keys_class_and_how_it_ended_never_the_key_or_a_fingerprint
 }
 
 #[test]
+fn a_port_that_refuses_and_a_machine_that_hangs_up_have_their_own_words() {
+    run(async {
+        let fixture = fixture(quick());
+        let closed = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        assert_eq!(
+            fixture.transport.connect(&machine(port)).await.err(),
+            Some(TransportError::Unreachable(
+                "the machine refused the connection".to_owned()
+            ))
+        );
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::task::spawn_local(async move { while listener.accept().await.is_ok() {} });
+        assert_eq!(
+            fixture.transport.connect(&machine(port)).await.err(),
+            Some(TransportError::Unreachable(
+                "the machine closed the connection".to_owned()
+            ))
+        );
+    });
+}
+
+#[test]
+fn a_failures_words_name_no_code_no_address_and_nothing_of_the_library() {
+    use std::io::{Error as IoError, ErrorKind};
+
+    let io = |kind: ErrorKind| ::russh::Error::IO(IoError::new(kind, "10.0.0.7:22 (os error 111)"));
+    let lookup = "failed to lookup address information: Name or service not known";
+    for (error, words) in [
+        (io(ErrorKind::ConnectionRefused), "the machine refused the connection"),
+        (io(ErrorKind::TimedOut), "the machine did not answer in time"),
+        (io(ErrorKind::NetworkUnreachable), "no network leads to the machine"),
+        (
+            io(ErrorKind::HostUnreachable),
+            "the machine was not found on the network",
+        ),
+        (io(ErrorKind::ConnectionAborted), "the connection was lost"),
+        (io(ErrorKind::ConnectionReset), "the machine closed the connection"),
+        (io(ErrorKind::PermissionDenied), "the connection to the machine failed"),
+        (
+            ::russh::Error::IO(IoError::other(lookup)),
+            "the machine's name was not found",
+        ),
+        (::russh::Error::Disconnect, "the machine closed the connection"),
+        (::russh::Error::KeepaliveTimeout, "the machine did not answer in time"),
+        (::russh::Error::Kex, "the connection to the machine failed"),
+    ] {
+        assert_eq!(super::words(&error), words, "{error:?}");
+    }
+}
+
+#[test]
+fn a_connect_with_no_way_to_the_machine_is_no_route_with_words_for_its_cause() {
+    use std::io::ErrorKind;
+
+    let unopened = |kind: ErrorKind| super::unopened(&kind.into());
+    let no_route = |words: &str| TransportError::NoRoute(words.to_owned());
+    assert_eq!(
+        unopened(ErrorKind::HostUnreachable),
+        no_route("the machine was not found on the network")
+    );
+    assert_eq!(
+        unopened(ErrorKind::NetworkUnreachable),
+        no_route("no network leads to the machine")
+    );
+    assert_eq!(
+        unopened(ErrorKind::ConnectionRefused),
+        TransportError::Unreachable("the machine refused the connection".to_owned())
+    );
+}
+
+#[test]
 fn a_failed_connects_class_names_its_cause_without_its_wording() {
     use super::failure_class;
 
@@ -1571,7 +1712,7 @@ fn a_failed_connects_class_names_its_cause_without_its_wording() {
     );
     assert_eq!(failure_class(&refused(HOST_KEY_CHANGED)), "host-key-changed");
     assert_eq!(failure_class(&unreachable(SIGN_IN_UNFINISHED)), "sign-in-unfinished");
-    assert_eq!(failure_class(&super::timed_out(&machine(22))), "no-answer-in-time");
+    assert_eq!(failure_class(&super::timed_out()), "no-answer-in-time");
     assert_eq!(
         failure_class(&refused("nick@box did not accept the key")),
         "key-not-accepted"

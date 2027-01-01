@@ -275,7 +275,8 @@ class Alerts(
                 when (val state = event.state) {
                     is MachineState.Unreachable -> {
                         // a changed host key is the reason the core gives up: its own alert says more
-                        if (event.machineId !in keyChanged) lost(event.machineId, LostReason.Unreachable(state.reason))
+                        val reason = LostReason.Unreachable(sentence(state.reason))
+                        if (event.machineId !in keyChanged) lost(event.machineId, reason)
                     }
 
                     MachineState.Connected -> {

@@ -21,7 +21,7 @@ use crate::phone::{Client, GRID, MACHINE_ID, MACHINE_LABEL, WAIT, block_on, poll
 const WINDOW: &str = "11111111-1111-4111-8111-111111111111";
 const PAGES_WORKSPACE: &str = "pages";
 const WORK_WORKSPACE: &str = "work";
-const FILE_PAGE: &str = "33333333-3333-4333-8333-333333333333";
+pub(crate) const FILE_PAGE: &str = "33333333-3333-4333-8333-333333333333";
 const URL_PAGE: &str = "44444444-4444-4444-8444-444444444444";
 const TERMINAL: &str = "66666666-6666-4666-8666-666666666666";
 /// The machine's file of operation receipts, in its state dir.
@@ -289,7 +289,7 @@ fn a_session_whose_live_session_is_lost_stays_listed_as_ended(world: &World, pho
 
 impl Client {
     /// Takes in events until the last listing's rows satisfy `done`; answers them.
-    fn wait_rows(&mut self, what: &str, done: impl Fn(&[RemoteSession]) -> bool) -> Vec<RemoteSession> {
+    pub(crate) fn wait_rows(&mut self, what: &str, done: impl Fn(&[RemoteSession]) -> bool) -> Vec<RemoteSession> {
         self.wait(what, |seen| seen.trees.last().is_some_and(|rows| done(rows)));
         last_rows(self)
     }

@@ -50,9 +50,9 @@ class SessionStatesScreenshotTest {
     private val empty = SampleSessions.copy(sessions = emptyList(), attached = emptySet(), ending = emptySet())
     private val missing = SampleSessions.copy(sessions = null, failure = "/bin/sh: 1: ngtermctl: not found")
     private val unreachable =
-        SampleSessions.copy(link = Link.Unreachable("build-01.lan:22: connection refused"), sessions = null)
+        SampleSessions.copy(link = Link.Unreachable("The machine refused the connection."), sessions = null)
     private val duplicating = SampleSessions.copy(ending = emptySet(), duplicating = "s4", creating = true)
-    private val stale = SampleSessions.copy(failure = "build-01 gave no answer (Connection reset by peer)")
+    private val stale = SampleSessions.copy(failure = "The machine closed the connection.")
 
     // the core's rows for the sample, api-refactor's companion hidden when [collapsed]
     private fun shown(
@@ -64,7 +64,7 @@ class SessionStatesScreenshotTest {
         shown =
             showSessions(
                 "m1",
-                SampleSessions.sessions.orEmpty().map { it.listed },
+                SampleSessions.sessions.orEmpty().map { it.listed(waits = false) },
                 query,
                 listOfNotNull(CollapsedSession("m1", "s1").takeIf { collapsed }),
             ),
@@ -87,7 +87,7 @@ class SessionStatesScreenshotTest {
                         fakeSession("p2", name = "grafana").copy(cwd = "", page = "url"),
                     ),
             ending = emptySet(),
-            catalog = CatalogState.Disconnected("connection reset by peer"),
+            catalog = CatalogState.Disconnected("the machine closed the connection"),
         )
 
     @Test

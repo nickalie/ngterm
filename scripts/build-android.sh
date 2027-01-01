@@ -110,6 +110,14 @@ TARGET="${CARGO_TARGET_DIR:-$NATIVE_ROOT/target}"
 rm -rf "$BINDINGS"
 "$TARGET/debug/uniffi-bindgen" generate --library "$JNI_LIBS/x86_64/libngterm_mobile.so" --language kotlin \
   --no-format --out-dir "$BINDINGS"
+# text cut by another app can hold half of a surrogate pair, on which UniFFI's string converter throws: each such half
+# goes to the core as U+FFFD instead
+KOTLIN="$BINDINGS/com/nickalie/ngterm/core/ffi/ngterm_mobile.kt"
+REPORTS='onMalformedInput(CodingErrorAction.REPORT)'
+REPLACES='onMalformedInput(CodingErrorAction.REPLACE).replaceWith("\\uFFFD".toByteArray())'
+grep -qF "$REPORTS" "$KOTLIN" || die "UniFFI's string converter changed: see to its halves of surrogate pairs"
+sed "s/$REPORTS/$REPLACES/" "$KOTLIN" >"$KOTLIN.new"
+mv "$KOTLIN.new" "$KOTLIN"
 
 if ((GRADLE)) && has_task ${BUILD[@]+"${BUILD[@]}"}; then
   gradle "${BUILD[@]}"

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -148,7 +149,7 @@ class SessionsFlowTest {
     }
 
     @Test
-    fun theCatalogsRowsShowLiveAndAnEndedOrPageRowIsNotAttached() {
+    fun theCatalogsRowsShowLiveAnEndedRowIsNotAttachedAndAPageRowOpensItsPage() {
         test.core.sessions["m1"] = mutableListOf(fakeSession("s1", name = "build"))
         openMachine()
         compose.awaitText("build")
@@ -164,15 +165,18 @@ class SessionsFlowTest {
         compose.awaitDescription("Ended on build-01")
         compose.onNodeWithText("File page").assertExists()
         compose.onNodeWithText("build").performClick()
-        compose.onNodeWithText("notes.md").performClick()
         compose.waitForIdle()
         assertEquals(null, test.connections.attached.value["m1"])
         assertEquals(0, test.core.calls.count { it.method == "attachSession" })
-        compose.onNodeWithContentDescription("More options for notes.md").performClick()
-        compose.onNodeWithText("Attach").assertDoesNotExist()
+        compose.onNodeWithContentDescription("More options for notes.md").performScrollTo().performClick()
         compose.onNodeWithText("Duplicate session").assertDoesNotExist()
+        compose.onNodeWithText("Chat view").assertDoesNotExist()
         compose.onNodeWithText("Rename session").assertExists()
         compose.onNodeWithText("End session").assertExists()
+        compose.onNodeWithText("Attach").performClick()
+        compose.awaitText("Opening notes.md")
+        assertEquals(0, test.core.calls.count { it.method == "attachSession" })
+        assertEquals(1, test.core.calls.count { it.method == "openPageSession" })
     }
 
     // a catalog row whose panes are gone while its server scratch runs
@@ -240,9 +244,9 @@ class SessionsFlowTest {
         test.core.emit(MobileEvent.Catalog("m1", CatalogState.Connecting))
         compose.awaitText("Connecting to build-01…")
         test.core.emit(MobileEvent.Catalog("m1", CatalogState.Disconnected("connection reset")))
-        compose.awaitText("Disconnected: connection reset. Retrying.")
+        compose.awaitText("Live updates stopped. Connection reset. Trying again.")
         test.core.emit(MobileEvent.Catalog("m1", CatalogState.Refused("build-01 runs an older ngterm")))
-        compose.awaitText("build-01 runs an older ngterm")
+        compose.awaitText("build-01 runs an older ngterm.")
         test.core.emit(MobileEvent.Catalog("m1", CatalogState.Connected))
         gone("build-01 runs an older ngterm")
         compose.onNodeWithText("build").assertExists()
@@ -260,7 +264,7 @@ class SessionsFlowTest {
         compose.onNodeWithText("Name").performTextClearance()
         compose.onNodeWithText("Name").performTextInput("api")
         compose.onNode(hasText("Rename") and hasAnyAncestor(isDialog())).performClick()
-        compose.awaitText("build-01 did not run Rename")
+        compose.awaitText("build-01 did not run Rename.")
         compose.onNode(hasText("Rename") and hasAnyAncestor(isDialog())).performClick()
         gone("Rename build")
         compose.awaitText("api")
