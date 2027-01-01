@@ -84,7 +84,7 @@ mod stream;
 mod text;
 mod wheel;
 
-pub use actions::{CodepointMap, FormatRegion, Replacement, SelectionAdjust, TextFormat};
+pub use actions::{CodepointMap, FormatRegion, HtmlCopy, Replacement, SelectionAdjust, TextFormat};
 #[cfg(feature = "screen-read")]
 pub use active::ActiveScreen;
 /// Native clipboard write completion statuses from the terminal protocol.
