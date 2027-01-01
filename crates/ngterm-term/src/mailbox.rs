@@ -15,17 +15,19 @@
 //!   deadlines, so a clipboard wait never hides them.
 //! - A live pane's reader queues the attach stream's events that must follow the output before them
 //!   (`crate::session_io::LiveMail`) in order with it (`Mailbox::deliver_live`); they count no bytes.
+//! - The pane's events wait for the frontend here too ([`crate::events`]), so the take that makes room in a full queue
+//!   is what wakes the worker that waits for it ([`Mailbox::await_room`]).
 //!
-//! Lock rule: under the mailbox's lock only the event queue's ([`crate::events`]) is taken, by the check that
-//! [`Mailbox::await_frontend`] runs. Nothing calls into the VT, the actor or the frontend's wake while holding it, and
-//! nothing calls the mailbox while holding the event queue's lock, which is the leaf.
+//! Lock rule: the mailbox's lock is a leaf. Nothing calls into the VT, the actor or the frontend's wake while holding
+//! it.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use crate::effects::ClipboardAnswer;
+use crate::effects::{ClipboardAnswer, PaneEvent};
+use crate::events::EventQueue;
 #[cfg(feature = "local")]
 use crate::session_io::LiveMail;
 
@@ -89,10 +91,10 @@ pub(crate) enum Answer {
     Idle,
 }
 
-/// What the wait for the frontend to take the pane's events came to.
+/// What the wait for room among the pane's events came to.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Room {
-    /// The queue has room, or the program ended and its exit is not reported yet: its last output waits for nobody.
+    /// The output goes on: the queue is not full, or the program ended and its exit is not among the events yet.
     Free,
     Shutdown,
     /// The deadline passed first.
@@ -120,11 +122,10 @@ enum OutputEnd {
 enum Program {
     #[default]
     Attached,
-    /// The embedder detached the pane, and the program runs on.
-    Detached,
     /// The program ended, and its exit is not among the events yet.
     Exiting,
-    ExitReported,
+    /// The exit is among the events, or the embedder detached the pane. Something may still print.
+    Detached,
 }
 
 #[derive(Debug, Default)]
@@ -134,6 +135,8 @@ struct State {
     pending: usize,
     answers: Vec<(u64, ClipboardAnswer)>,
     eof: OutputEnd,
+    /// What the frontend did not take yet.
+    events: EventQueue,
     program: Program,
     shutdown: bool,
     animation_deadline: Option<Instant>,
@@ -214,15 +217,32 @@ impl Mailbox {
         });
     }
 
-    /// The child exited: clipboard requests are denied ([`Mailbox::deny_requests`]), and the output before the exit
-    /// report does not wait for the frontend to take events, until [`Mailbox::exit_reported`].
+    /// The child exited: clipboard requests are denied ([`Mailbox::deny_requests`]), and the output does not wait for
+    /// room among the events until the exit is one of them.
     pub(crate) fn child_exited(&self) {
         self.post(|state| state.program = Program::Exiting);
     }
 
-    /// The exit is among the events: what a process that outlives the program prints waits for the frontend again.
-    pub(crate) fn exit_reported(&self) {
-        self.post(|state| state.program = Program::ExitReported);
+    /// Queue `event` for the frontend.
+    pub(crate) fn push_event(&self, event: PaneEvent) {
+        let mut state = self.lock();
+        if matches!(event, PaneEvent::Exited(_)) {
+            state.program = Program::Detached;
+        }
+        state.events.push(event);
+    }
+
+    /// The oldest events, `most` of them at most, and whether more wait. Wakes a worker in [`Mailbox::await_room`].
+    pub(crate) fn take_events(&self, most: usize) -> (Vec<PaneEvent>, bool) {
+        let mut state = self.lock();
+        if state.events.is_full() {
+            self.changed.notify_all();
+        }
+        state.events.take(most)
+    }
+
+    pub(crate) fn events_full(&self) -> bool {
+        self.lock().events.is_full()
     }
 
     /// The pane goes away: the worker stops at its next look.
@@ -366,19 +386,14 @@ impl Mailbox {
         }
     }
 
-    /// The frontend took events: a worker in [`Mailbox::await_frontend`] looks again.
-    pub(crate) fn events_taken(&self) {
-        self.post(|_| {});
-    }
-
-    /// The worker waits until `free` holds, looked at again after each [`Mailbox::events_taken`], or until `deadline`.
-    pub(crate) fn await_frontend(&self, deadline: Option<Instant>, free: impl Fn() -> bool) -> Room {
+    /// The worker waits while the events are full, or until `deadline`.
+    pub(crate) fn await_room(&self, deadline: Option<Instant>) -> Room {
         let mut state = self.lock();
         loop {
             if state.shutdown {
                 return Room::Shutdown;
             }
-            if state.program == Program::Exiting || free() {
+            if state.program == Program::Exiting || !state.events.is_full() {
                 return Room::Free;
             }
             if Self::expired(&mut state, deadline) {
@@ -447,43 +462,46 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_for_the_frontend_ends_when_it_took_events_at_the_exit_and_at_a_shutdown() {
+    fn a_full_event_queue_holds_the_worker_except_before_the_exit_report() {
         let (mailbox, _) = mailbox();
-        assert_eq!(mailbox.await_frontend(None, || true), Room::Free);
-        let passed = Instant::now();
-        assert_eq!(mailbox.await_frontend(Some(passed), || false), Room::Idle);
+        let fill = || {
+            let note = PaneEvent::Notification {
+                title: String::new(),
+                body: "n".to_owned(),
+            };
+            (0..crate::events::BATCH).for_each(|_| mailbox.push_event(note.clone()));
+        };
+        let passed = Some(Instant::now());
+        assert_eq!(mailbox.await_room(passed), Room::Free);
+        fill();
+        assert_eq!(mailbox.await_room(passed), Room::Idle);
 
-        let room = AtomicBool::new(false);
-        let (waits, waiting) = std::sync::mpsc::channel();
-        std::thread::scope(|scope| {
-            let wait = scope.spawn(|| {
-                mailbox.await_frontend(None, || {
-                    let _ = waits.send(());
-                    room.load(Ordering::Acquire)
-                })
-            });
-            waiting.recv().unwrap();
-            room.store(true, Ordering::Release);
-            mailbox.events_taken();
-            assert_eq!(wait.join().unwrap(), Room::Free);
-        });
+        assert_eq!(mailbox.take_events(1).0.len(), 1);
+        assert_eq!(mailbox.await_room(passed), Room::Free);
+
+        fill();
         mailbox.deny_requests();
         assert_eq!(
-            mailbox.await_frontend(Some(passed), || false),
+            mailbox.await_room(passed),
             Room::Idle,
             "a detached pane's program still waits"
         );
         mailbox.child_exited();
-        assert_eq!(mailbox.await_frontend(None, || false), Room::Free);
-        mailbox.exit_reported();
+        assert_eq!(mailbox.await_room(passed), Room::Free);
+        mailbox.push_event(PaneEvent::Exited(crate::ExitStatus {
+            code: 0,
+            unknown: false,
+            signal: None,
+            held: false,
+        }));
         assert_eq!(
-            mailbox.await_frontend(Some(passed), || false),
+            mailbox.await_room(passed),
             Room::Idle,
             "what outlives the program waits"
         );
         assert_eq!(mailbox.await_answer(1, None), Answer::ChildExited);
         mailbox.shutdown();
-        assert_eq!(mailbox.await_frontend(None, || false), Room::Shutdown);
+        assert_eq!(mailbox.await_room(passed), Room::Shutdown);
     }
 
     #[test]

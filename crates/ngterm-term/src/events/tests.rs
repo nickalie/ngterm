@@ -17,7 +17,7 @@ fn notification(body: &str) -> PaneEvent {
 }
 
 fn queued(events: impl IntoIterator<Item = PaneEvent>) -> Vec<PaneEvent> {
-    let queue = EventQueue::default();
+    let mut queue = EventQueue::default();
     events.into_iter().for_each(|event| queue.push(event));
     queue.take(usize::MAX).0
 }
@@ -139,7 +139,7 @@ fn a_bell_joins_the_one_that_waits() {
 
 #[test]
 fn what_does_not_merge_is_taken_in_batches_and_in_order() {
-    let queue = EventQueue::default();
+    let mut queue = EventQueue::default();
     let events: Vec<PaneEvent> = (0..=BATCH).map(|n| notification(&n.to_string())).collect();
     events[..BATCH - 1].iter().cloned().for_each(|event| queue.push(event));
     assert!(!queue.is_full());

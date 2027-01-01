@@ -1,7 +1,7 @@
 //! What a pane reports to its frontend ([`PaneEvent`]) and the [`vt::Effects`] that produce it.
 //!
 //! Every callback runs on the IO thread inside `vt_write`, with the pane's VT lock held. They copy what they need into
-//! the event queue (a push never blocks, `crate::events`) and return; replies to the program go to the PTY actor's outbox,
+//! the pane's mailbox (a push never blocks) and return; replies to the program go to the PTY actor's outbox,
 //! never a blocking write under the lock. The one exception is the render-hold callback: it takes the capture lock
 //! (VT → capture, the pane's only lock order, so it can wait only for a paint's conversion, never deadlock) and
 //! captures the held frame there, as `terminal.h` asks.
@@ -34,7 +34,7 @@ use ngterm_core::model::{CommandEnd, CommandLine};
 use ngterm_ghostty_vt as vt;
 use vt::ReadScope;
 
-use crate::events::EventQueue;
+use crate::mailbox::Mailbox;
 use crate::outlet::ReplyOutlet;
 use crate::render::{Capture, Rgb, rgb};
 
@@ -354,7 +354,7 @@ pub(crate) fn scheme_of(slot: &AtomicBool) -> ColorScheme {
 
 /// The pane's [`vt::Effects`].
 pub(crate) struct PaneEffects {
-    pub events: Arc<EventQueue>,
+    pub mailbox: Arc<Mailbox>,
     pub command_line: Arc<Mutex<CommandLine>>,
     pub replies: Arc<ReplyOutlet>,
     pub capture: Arc<Mutex<Capture>>,
@@ -367,7 +367,7 @@ pub(crate) struct PaneEffects {
 
 impl PaneEffects {
     fn send(&self, event: PaneEvent) {
-        self.events.push(event);
+        self.mailbox.push_event(event);
     }
 
     #[cfg(test)]
@@ -566,10 +566,11 @@ impl vt::Effects for PaneEffects {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mailbox::ReadPause;
 
     fn pane_effects(armed: Option<ArmedRead>) -> PaneEffects {
         PaneEffects {
-            events: Arc::default(),
+            mailbox: Arc::new(Mailbox::new(ReadPause::new())),
             command_line: Arc::default(),
             replies: Arc::default(),
             capture: Arc::new(Mutex::new(Capture::new().unwrap())),
