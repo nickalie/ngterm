@@ -1076,6 +1076,26 @@ fn a_clear_away_from_a_prompt_clears_the_same_rows_in_a_client_that_drew_at_anot
     Ok(())
 }
 
+/// The session takes the grid of a client that leads by its clear, and the clear is done at that grid.
+#[cfg(unix)]
+#[test]
+fn a_clear_that_takes_the_lead_is_drawn_at_the_grid_of_its_client() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let line = "0123456789".repeat(6);
+    let program = format!("{OLD_ROWS}printf '{line}'; dd bs=1 count=1 >/dev/null 2>&1; printf ' after.'; sleep 60");
+    let (pane, creator) = Pane::spawn(config("clear-lead", dir.path(), script(&program)))?;
+    let mut leader = Client::new(creator);
+    leader.expect(&line);
+    let mut narrow = Viewer::join(&pane, GridSize { cols: 50, rows: 24 })?;
+    assert!(pane.clear(narrow.client.id(), Clear::Screen));
+    assert_eq!(pane.leader(), Some(narrow.client.id()));
+    assert!(pane.input(narrow.client.id(), b"x")?);
+    narrow.expect("after.");
+    assert_eq!(screen(&pane), "0123456789 after.");
+    assert_eq!(whole_text(&mut narrow.terminal), "0123456789 after.");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn a_clear_inside_a_sequence_waits_for_its_end_and_keeps_the_output_after_it() -> TestResult {
