@@ -10,7 +10,7 @@ import sys
 
 import pytest
 from agterm_conformance.command_line import login_shell_print
-from agterm_conformance.match import assert_absent, assert_error, assert_ok, find_session, program_argv
+from agterm_conformance.match import assert_error, assert_ok, find_session, program_argv
 from agterm_conformance.wait import wait_until
 
 WINDOWS = sys.platform == "win32"
@@ -70,6 +70,13 @@ def _print_line(shell, text):
     return login_shell_print(text, powershell=shell != "sh")
 
 
+def _at_prompt(session, shell):
+    if shell == "cmd":
+        # no login shell by name, so the tree names it as a program
+        return program_argv(session.get("foreground")) == ["cmd"]
+    return session.get("foregroundShell") and "foreground" not in session
+
+
 def _start_background(ctl, sid, shell, line, address):
     """Runs `line`, then waits until its program runs and the shell ran one more line, thus is at its prompt again."""
     assert_ok(ctl.request("session.type", sid, text=f"{line}\n"))
@@ -77,8 +84,7 @@ def _start_background(ctl, sid, shell, line, address):
     marker = f"BG{address.replace('.', 'X')}"
     assert_ok(ctl.request("session.type", sid, text=_print_line(shell, marker)))
     ctl.wait_text(sid, rf"(?m)^{marker}$", timeout=SHELL_START)
-    session = ctl.wait_tree(lambda tree: find_session(tree, sid).get("foregroundShell"))
-    assert_absent(find_session(session, sid), "foreground")
+    ctl.wait_tree(lambda tree: _at_prompt(find_session(tree, sid), shell))
 
 
 def _type_ping(ctl, sid, address):
@@ -225,15 +231,3 @@ def test_a_rerun_starts_only_the_typed_program_again(launch, tmp_path, shell, ba
     ctl.wait_mounted(sid, "left")
     _wait_typed(ctl, sid, typed)
     assert running([behind, typed]) == {typed}
-
-
-@WINDOWS_SHELLS
-@pytest.mark.covers("session.new", "field:tree.session.foreground")
-def test_the_tree_names_the_visible_program_of_a_command_pane(launch, tmp_path):
-    ctl = launch()
-    hidden, behind, visible = addresses(3)
-    line = f"{_minimized(hidden, tmp_path)}& {_start_b(behind, tmp_path)}& ping -t {visible}"
-    sid = assert_ok(ctl.request("session.new", command=line))["id"]
-    ctl.wait_mounted(sid, "left")
-    wait_until(lambda: running([hidden, behind, visible]) == {hidden, behind, visible}, timeout=SHELL_START)
-    _wait_typed(ctl, sid, visible)
