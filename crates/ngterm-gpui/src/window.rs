@@ -976,8 +976,8 @@ impl WindowView {
 
     /// Renders the model: the deck's pages, the sidebar, the title, the GUI ask, the picker, the palette, the search
     /// bar, the switcher and the popovers' rows. A modal holds the keyboard while the model's modal slot (the window's
-    /// picker or GUI ask) or its palette is up, or one of the window's alerts or popovers; while the sidebar's row menu
-    /// holds it the deck moves no focus. Whether the core needs a settle for the focus the deck gave.
+    /// picker or GUI ask) or its palette is up, or one of the window's alerts or popovers; while a menu of the sidebar
+    /// or the app menu holds it the deck moves no focus. Whether the core needs a settle for the focus the deck gave.
     #[must_use = "a focus report the core took needs a settle"]
     pub fn sync(&mut self, core: &mut Core, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let id = self.id;
@@ -1022,7 +1022,7 @@ impl WindowView {
         focused
     }
 
-    /// Whether the sidebar's row menu or the app menu is open: it holds the keyboard and is drawn over the content.
+    /// Whether a menu of the sidebar or the app menu is open: it holds the keyboard and is drawn over the content.
     fn menu_open(&self, cx: &App) -> bool {
         self.sidebar.read(cx).menu_open() || self.titlebar.read(cx).menu_open()
     }

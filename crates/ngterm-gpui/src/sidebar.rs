@@ -167,9 +167,8 @@ pub struct Sidebar {
     /// Where a Shift-click extends the selection from: the session row clicked last without Shift, or the model's
     /// selected session once a selection made elsewhere leaves that row out.
     anchor: Option<Uuid>,
-    /// The row menu holding the keyboard, while it lives: its entity goes with the trigger's element state, so a
-    /// menu dropped without a dismiss (its row gone, the sidebar hidden) stops holding it.
-    menu: Option<WeakEntity<PopupMenu>>,
+    /// The menu holding the keyboard, a row's or the footer's.
+    menu: Option<OpenMenu>,
     editing: Option<Editing>,
     pending_toggle: Option<Task<()>>,
     /// The workspace row under the pointer, which shows its "+".
@@ -178,6 +177,22 @@ pub struct Sidebar {
     scroll: ScrollHandle,
     /// The window's search field, drawn atop the column while the toolbar is hidden.
     search_field: Option<(Entity<crate::sidebar_search::SearchField>, [Subscription; 2])>,
+}
+
+/// What opened a menu of the sidebar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuOwner {
+    Row,
+    /// The footer's add-session button.
+    AddSession,
+}
+
+/// An open menu of the sidebar, while it lives: its popup goes with the element state of what opened it, so a menu
+/// dropped without a dismiss (its row or button gone, the sidebar hidden) stops holding the keyboard.
+struct OpenMenu {
+    owner: MenuOwner,
+    popup: WeakEntity<PopupMenu>,
+    _released: Subscription,
 }
 
 impl Sidebar {
@@ -274,30 +289,52 @@ impl Sidebar {
             .map(|editing| editing.input.read(cx).value().to_string())
     }
 
-    /// Whether a row menu holds the keyboard: the window's deck moves no focus until it closes.
+    /// Whether a row menu or the footer's add-session menu holds the keyboard: the window's deck moves no focus until
+    /// it closes.
     #[must_use]
     pub fn menu_open(&self) -> bool {
-        self.menu.as_ref().is_some_and(|menu| menu.upgrade().is_some())
+        self.menu.as_ref().is_some_and(|menu| menu.popup.upgrade().is_some())
     }
 
-    /// Row menu `menu` opened, replacing any other.
-    fn menu_opened(&mut self, menu: WeakEntity<PopupMenu>) {
-        self.menu = Some(menu);
+    /// The menu of `owner` opened in `popup`, replacing any other.
+    fn menu_opened(&mut self, owner: MenuOwner, popup: &Entity<PopupMenu>, cx: &mut Context<Self>) {
+        let id = popup.entity_id();
+        self.menu = Some(OpenMenu {
+            owner,
+            popup: popup.downgrade(),
+            _released: cx.observe_release(popup, move |this, _, _| this.menu_closed(id)),
+        });
     }
 
-    /// Row menu `menu` closed, dismissed or dropped: a sync lands the focus move the deck held for it (a
+    /// The menu in popup `popup` closed, dismissed or dropped: a sync lands the focus move the deck held for it (a
     /// right-click's narrowed selection shows another session). A menu another one replaced changes nothing.
-    fn menu_closed(&mut self, menu: EntityId) {
-        if self.menu.as_ref().is_some_and(|open| open.entity_id() == menu) {
-            self.menu = None;
+    fn menu_closed(&mut self, popup: EntityId) {
+        self.close_menu_if(|open| open.popup.entity_id() == popup);
+    }
+
+    /// The footer's add-session menu opened in `popup`, as the sidebar is drawn.
+    fn add_session_menu_opened(&mut self, popup: &Entity<PopupMenu>, cx: &mut Context<Self>) {
+        self.menu_opened(MenuOwner::AddSession, popup, cx);
+        // the window drew this frame without the menu: a sync tells its pages that the menu covers them
+        self.post(|_| {});
+    }
+
+    /// The footer's add-session menu closed. Its popup can outlive it: a press on the open button keeps the popup for
+    /// the next opening.
+    fn add_session_menu_closed(&mut self) {
+        self.close_menu_if(|open| open.owner == MenuOwner::AddSession);
+    }
+
+    fn close_menu_if(&mut self, closed: impl FnOnce(&OpenMenu) -> bool) {
+        if self.menu.take_if(|open| closed(open)).is_some() {
             self.post(|_| {});
         }
     }
 
-    /// Dismisses the open row menu, as an item's click does after running it (tests).
+    /// Dismisses the open menu, as an item's click does after running it (tests).
     #[cfg(test)]
     pub(crate) fn dismiss_menu(&self, cx: &mut App) {
-        if let Some(menu) = self.menu.as_ref().and_then(WeakEntity::upgrade) {
+        if let Some(menu) = self.menu.as_ref().and_then(|menu| menu.popup.upgrade()) {
             menu.update(cx, |_, cx| cx.emit(gpui_kit::DismissEvent));
         }
     }
@@ -339,6 +376,10 @@ impl Sidebar {
         }
         store.note_sidebar_expansion(open.workspaces);
         self.context = SidebarContext::take(store, &settings, tint_placement);
+        if !self.shown || !self.context.footer.new_session {
+            // its popup goes with a frame drawn later, which may be long in coming
+            self.add_session_menu_closed();
+        }
         let selected = store.selected_session_id();
         self.context.menu.remote = core.remote_window_facts(id);
         self.show(rows, selected, cx);
