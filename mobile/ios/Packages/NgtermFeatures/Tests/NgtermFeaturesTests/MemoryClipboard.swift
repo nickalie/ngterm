@@ -5,16 +5,20 @@ import NgtermTerminal
 /// A clipboard in memory, for tests: no system pasteboard, so nothing asks to allow a paste.
 ///
 /// Its text is ``held``; a program's writes and reads see ``parts``, every type it holds (text as `text/plain`, which
-/// is ``held``).
+/// is ``held``). Each change of what it holds is a new clip, as on a device.
 @MainActor
 internal final class MemoryClipboard: TerminalClipboard {
     /// What it holds.
-    internal var held: String?
+    internal var held: String? {
+        didSet { changeCount += 1 }
+    }
     /// Every write, in order (`nil`: emptied).
     internal private(set) var writes: [String?] = []
 
     /// Every type it holds but its text.
-    internal var others: [ClipboardPart] = []
+    internal var others: [ClipboardPart] = [] {
+        didSet { changeCount += 1 }
+    }
 
     /// Every type it holds, text first.
     internal var parts: [ClipboardPart] {
@@ -26,10 +30,15 @@ internal final class MemoryClipboard: TerminalClipboard {
     }
 
     /// Whether what it holds is marked sensitive.
-    internal var isSensitive = false
+    internal var isSensitive = false {
+        didSet { changeCount += 1 }
+    }
 
-    /// Its change count; a test moves it to stand for a clipboard changing under a read.
-    internal var changeCount = 0
+    /// Its change count.
+    internal private(set) var changeCount = 0
+
+    /// How many times its data was read.
+    internal private(set) var reads = 0
 
     /// Every program's write, in order (none: emptied).
     internal private(set) var partWrites: [[ClipboardPart]] = []
@@ -52,7 +61,8 @@ internal final class MemoryClipboard: TerminalClipboard {
     }
 
     internal func read(_ mimes: [String]) -> [ClipboardPart] {
-        mimes.compactMap { mime in parts.first { $0.mime == mime } }
+        reads += 1
+        return mimes.compactMap { mime in parts.first { $0.mime == mime } }
     }
 
     internal func write(_ contents: [ClipboardPart]) -> ClipboardWriteStatus {

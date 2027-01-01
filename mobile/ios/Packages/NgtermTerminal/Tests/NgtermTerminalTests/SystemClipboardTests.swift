@@ -88,7 +88,9 @@ internal struct SystemClipboardTests {
             #expect(!clipboard.isSensitive)
             let plain = clipboard.take(["text/plain"], list: false)
             let listing = ClipboardPart(mime: "text/plain", data: Data("ls -la".utf8))
-            #expect(plain == ClipboardTake(contents: [listing], types: [], sensitive: false))
+            let count = pasteboard.changeCount
+            #expect(plain == ClipboardTake(contents: [listing], types: [], sensitive: false, changeCount: count))
+            #expect(taken.changeCount != count, "each clip has a count of its own")
             #expect(!clipboard.take([], list: false).sensitive)
         }
     }
@@ -96,7 +98,9 @@ internal struct SystemClipboardTests {
     @Test("a clipboard that changes under a read is read again, and one that keeps changing reads as sensitive")
     internal func changing() {
         let once = ChangingClipboard(changes: 1)
-        #expect(once.take(["text/plain"], list: false).sensitive == false)
+        let settled = once.take(["text/plain"], list: false)
+        #expect(!settled.sensitive)
+        #expect(settled.changeCount == 1, "the count of the clip it kept")
         #expect(once.reads == 2)
         let always = ChangingClipboard(changes: .max)
         let taken = always.take(["text/plain"], list: false)
