@@ -61,7 +61,7 @@ pub fn visible_range(range: Range<usize>, shown: usize) -> Option<Range<usize>> 
 pub(crate) mod tests {
     use std::sync::Arc;
 
-    use gpui_kit::{IndentAdjustment, LineFragment, ShapedGlyph, TextRun, WrappedLine};
+    use gpui_kit::{IndentAdjustment, LineFragment, TextRun, WrapBoundary};
     use unicode_segmentation::UnicodeSegmentation as _;
 
     use super::*;
@@ -269,27 +269,57 @@ pub(crate) mod tests {
         });
     }
 
-    /// Whether no cluster of `text` has a glyph at the end of one line and another at the start of the next.
-    fn wraps_between_clusters(text: &str, line: &WrappedLine) -> bool {
-        line.wrap_boundaries().iter().all(|wrap| {
-            let glyphs = &line.runs()[wrap.run_ix].glyphs;
-            let cluster = |glyph: &ShapedGlyph| text.grapheme_indices(true).rfind(|(start, _)| *start <= glyph.index);
-            cluster(&glyphs[wrap.glyph_ix - 1]) != cluster(&glyphs[wrap.glyph_ix])
-        })
+    /// The rows of `text` in a place of `width`: for each one, the start of each cluster that has a glyph in it.
+    fn painted_rows(text: &str, width: f32, window: &Window) -> Vec<Vec<usize>> {
+        let runs = [window.text_style().to_run(text.len())];
+        let lines = window
+            .text_system()
+            .shape_text(text.to_owned().into(), px(13.0), &runs, Some(px(width)), None)
+            .expect("shaped");
+        let [line] = lines.as_slice() else {
+            panic!("{text:?} has a line break");
+        };
+        let starts = cluster_starts(text);
+        let mut rows = vec![Vec::new()];
+        for (run_ix, run) in line.runs().iter().enumerate() {
+            for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+                if line.wrap_boundaries().contains(&WrapBoundary { run_ix, glyph_ix }) {
+                    rows.push(Vec::new());
+                }
+                let cluster = starts[starts.partition_point(|start| *start <= glyph.index) - 1];
+                let row = rows.last_mut().expect("a row");
+                if row.last() != Some(&cluster) {
+                    row.push(cluster);
+                }
+            }
+        }
+        rows
     }
 
-    fn assert_lines_start_with_whole_clusters(cx: &mut gpui_kit::TestAppContext) {
+    fn cluster_starts(text: &str) -> Vec<usize> {
+        text.grapheme_indices(true).map(|(start, _)| start).collect()
+    }
+
+    fn assert_rows_hold_whole_clusters(cx: &mut gpui_kit::TestAppContext) {
         let cx = cx.add_empty_window();
         cx.update(|window, _| {
+            // no width is an exact sum of characters, which a walk can round up
+            let widths = || (1_u16..200).map(|width| f32::from(width) + 0.5);
             for (name, text) in cluster_texts() {
-                for width in (1_u16..200).map(f32::from) {
-                    let runs = [window.text_style().to_run(text.len())];
-                    let lines = window
-                        .text_system()
-                        .shape_text(text.clone().into(), px(13.0), &runs, Some(px(width)), None)
-                        .expect("shaped");
-                    let whole = lines.iter().all(|line| wraps_between_clusters(&text, line));
-                    assert!(whole, "{name} in {width}");
+                for width in widths() {
+                    let rows = painted_rows(&text, width, window);
+                    // a cluster in two rows is here two times
+                    assert_eq!(rows.concat(), cluster_starts(&text), "{name} in {width}");
+                }
+            }
+            for (name, cluster) in CLUSTERS {
+                let text = cluster.repeat(40);
+                let wide = text_width(window, &cluster.into(), 13.0, window.text_style().font());
+                for width in widths() {
+                    let fit = (1_u16..=40).take_while(|count| f32::from(*count) * wide < width);
+                    let starts = cluster_starts(&text);
+                    let full: Vec<_> = starts.chunks(fit.count().max(1)).collect();
+                    assert_eq!(painted_rows(&text, width, window), full, "{name} in {width}");
                 }
             }
         });
@@ -297,14 +327,14 @@ pub(crate) mod tests {
 
     #[gpui_kit::test]
     fn no_line_starts_inside_a_cluster(cx: &mut gpui_kit::TestAppContext) {
-        assert_lines_start_with_whole_clusters(cx);
+        assert_rows_hold_whole_clusters(cx);
     }
 
     #[test]
     fn no_line_starts_inside_a_cluster_whose_last_character_is_drawn_first() {
         let text = Arc::new(ShapedFonts::default());
         let mut cx = gpui_kit::TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, text);
-        assert_lines_start_with_whole_clusters(&mut cx);
+        assert_rows_hold_whole_clusters(&mut cx);
     }
 
     #[gpui_kit::test]
