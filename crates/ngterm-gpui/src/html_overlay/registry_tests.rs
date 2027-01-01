@@ -1101,6 +1101,13 @@ fn clipboard_events_offer_text_with_or_without_html(cx: &mut TestAppContext) {
         });
         assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some("copied"));
     }
+    assert_eq!(
+        crate::terminal::copied_mimes(),
+        [
+            ("text/plain".to_owned(), b"copied".to_vec()),
+            ("text/html".to_owned(), b"<b>copied</b>".to_vec()),
+        ]
+    );
     cx.update(|cx| copy_link(Uuid::new_v4(), cx));
     assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some("copied"));
     let page = register(&url_overlay(), Storage::Ephemeral);
