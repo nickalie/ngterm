@@ -893,6 +893,7 @@ fn a_late_report_of_the_decks_focus_leaves_a_later_focus_request(cx: &mut TestAp
     left_takes_the_keyboard(&driven, cx);
     driven.model.drain();
     driven.page.sync_native();
+    assert_eq!(driven.view.take(), [Call::FocusParent], "no report is necessary");
     let jobs = registry::jobs_for_the_test();
     cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
     cx.run_until_parked();
@@ -1032,7 +1033,7 @@ fn a_late_focus_report_of_a_hidden_page_gives_the_keyboard_back(cx: &mut TestApp
     assert_eq!(driven.view.take(), [Call::Focus]);
     cx.update(|_, cx| driven.page.apply(&driven.overlay, false, cx));
     driven.page.sync_native();
-    assert_eq!(driven.view.take(), [Call::Visible(false)]);
+    assert_eq!(driven.view.take(), [Call::FocusParent, Call::Visible(false)]);
     let jobs = registry::jobs_for_the_test();
     cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
     assert!(
@@ -1041,6 +1042,36 @@ fn a_late_focus_report_of_a_hidden_page_gives_the_keyboard_back(cx: &mut TestApp
     );
     driven.page.sync_native();
     assert_eq!(driven.view.take(), [Call::FocusParent]);
+}
+
+/// A click runs `window.close()`: the web view reports the loss of the keyboard as its own window goes, and the page
+/// stays for the undo time of the closed session. `framed`: a frame and the pump come between the click and the close.
+fn a_page_that_closed_itself_hands_the_keyboard_back(framed: bool, cx: &mut TestAppContext) {
+    let (driven, cx) = shown_right_pane_page(cx);
+    cx.cx.update(|cx| driven.page.report(Report::Focus(true), cx));
+    if framed {
+        cx.run_until_parked();
+        driven.page.sync_native();
+    }
+    cx.cx.update(|cx| {
+        driven.page.report(Report::Focus(false), cx);
+        driven.page.report(Report::CloseRequested, cx);
+        driven.page.apply(&driven.overlay, false, cx);
+    });
+    driven.page.sync_native();
+    assert_eq!(driven.view.take(), [Call::FocusParent, Call::Visible(false)]);
+    driven.page.sync_native();
+    assert!(driven.view.take().is_empty(), "the pump hands it back once");
+}
+
+#[gpui_kit::test]
+fn a_page_that_closed_itself_hands_back_the_keyboard_that_it_reported_lost(cx: &mut TestAppContext) {
+    a_page_that_closed_itself_hands_the_keyboard_back(true, cx);
+}
+
+#[gpui_kit::test]
+fn a_page_that_closed_itself_before_a_frame_hands_the_keyboard_back(cx: &mut TestAppContext) {
+    a_page_that_closed_itself_hands_the_keyboard_back(false, cx);
 }
 
 /// A focus request that takes the window's keyboard after a click into the web view, before a frame drew the element
