@@ -11,8 +11,8 @@ use bitflags::bitflags;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use unicode_normalization::UnicodeNormalization;
 
-use super::layout::{MAX_COLUMNS, cell_count, row_end};
-use crate::clusters;
+use super::layout::MAX_COLUMNS;
+use crate::cells;
 use crate::link_policy::{self, LinkDisposition};
 
 bitflags! {
@@ -143,15 +143,14 @@ pub fn link_target(raw: &str) -> Option<String> {
 pub fn expand_tabs(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut column = 0;
-    for scalar in line.chars() {
-        if scalar == '\t' {
+    for (index, stretch) in line.split('\t').enumerate() {
+        if index > 0 {
             let pad = TAB_WIDTH - column % TAB_WIDTH;
             out.extend(std::iter::repeat_n(' ', pad));
             column += pad;
-        } else {
-            out.push(scalar);
-            column += 1;
         }
+        out.push_str(stretch);
+        column += cells::count(stretch);
     }
     out
 }
@@ -570,7 +569,7 @@ impl Walker {
                 }
                 Container::List { .. } => {}
                 Container::Item { id, marker } => {
-                    let pad = " ".repeat(cell_count(marker));
+                    let pad = " ".repeat(cells::count(marker));
                     lead.push_str(if self.seen_items.insert(*id) { marker } else { &pad });
                     hang.push_str(&pad);
                 }
@@ -648,10 +647,13 @@ fn framed(row: &[Vec<Run>], widths: &[usize]) -> Vec<Run> {
     runs
 }
 
-/// One painted cell: a scalar with its run's style and link.
+/// One painted scalar with its run's style and link.
 #[derive(Debug, Clone, Copy)]
-struct Cell<'a> {
+struct Glyph<'a> {
     scalar: char,
+    /// The cells of the whole character ([`cells::Cluster`]) on its first scalar, 0 on the others: a row that ends
+    /// before a scalar with cells ends between two characters.
+    cells: usize,
     style: Style,
     link: Option<&'a str>,
 }
@@ -688,9 +690,8 @@ pub fn rows(lines: &[Line], width: usize) -> Vec<Vec<Run>> {
         .collect()
 }
 
-/// Clips `rows` to a `columns` x `limit` budget. A row too wide keeps the whole grapheme clusters that fit
-/// `columns - 1` cells and ends in `…`; too many rows keep `limit - 1` and end in a dimmed `… N more`, N counting every
-/// hidden row.
+/// Clips `rows` to a `columns` x `limit` budget. A row too wide keeps the whole characters that fit `columns - 1` cells
+/// and ends in `…`; too many rows keep `limit - 1` and end in a dimmed `… N more`, N counting every hidden row.
 #[must_use]
 pub fn fitted(rows: &[Vec<Run>], columns: usize, limit: usize) -> Vec<Vec<Run>> {
     if limit == 0 || columns == 0 {
@@ -714,17 +715,20 @@ pub fn clipped(row: &[Run], columns: usize) -> Vec<Run> {
     if columns == 0 {
         return Vec::new();
     }
-    let text: String = row.iter().map(|run| run.text.as_str()).collect();
-    let kept = cell_count(clusters::within_chars(&text, columns - 1));
-    let mut out = merged(cells(row).into_iter().take(kept));
+    let glyphs = glyphs(row);
+    let mut out = merged(glyphs[..row_end(&glyphs, columns - 1)].iter().copied());
     out.push(Run::new(ELLIPSIS, Style::empty()));
     out
 }
 
-/// The cells `row` paints, in [`cell_count`]'s unit.
+/// The cells `row` paints. A character can go on in the next run.
 #[must_use]
 pub fn width(row: &[Run]) -> usize {
-    row.iter().map(|run| cell_count(&run.text)).sum()
+    cells::count(&text(row))
+}
+
+fn text(row: &[Run]) -> String {
+    row.iter().map(|run| run.text.as_str()).collect()
 }
 
 /// Encodes `row` for the painter. A style change emits only the codes it needs, and every style opened is closed
@@ -795,7 +799,7 @@ fn transition(current: Style, next: Style) -> String {
 }
 
 fn wrapped(line: &Line, width: usize) -> Vec<Vec<Run>> {
-    let lead_width = cell_count(&line.lead);
+    let lead_width = cells::count(&line.lead);
     match line.kind {
         LineKind::Rule => {
             let glyphs = RULE_GLYPH.repeat(width.saturating_sub(lead_width).max(MIN_RULE_WIDTH));
@@ -805,13 +809,13 @@ fn wrapped(line: &Line, width: usize) -> Vec<Vec<Run>> {
         LineKind::Code | LineKind::Text => {
             let limits = Limits {
                 first: width.saturating_sub(lead_width).max(1),
-                rest: width.saturating_sub(cell_count(&line.hang)).max(1),
+                rest: width.saturating_sub(cells::count(&line.hang)).max(1),
             };
-            let cells = cells(&line.runs);
+            let glyphs = fitting(glyphs(&line.runs), limits.first.min(limits.rest));
             let broken = if line.kind == LineKind::Code {
-                hard_wrapped(&cells, limits)
+                hard_wrapped(&glyphs, limits)
             } else {
-                word_wrapped(&cells, limits)
+                word_wrapped(&glyphs, limits)
             };
             broken
                 .into_iter()
@@ -822,21 +826,50 @@ fn wrapped(line: &Line, width: usize) -> Vec<Vec<Run>> {
     }
 }
 
-/// How many of `cells` a row of `limit` holds, without a part of a grapheme cluster ([`row_end`]).
-fn row_cells(cells: &[Cell<'_>], limit: usize) -> usize {
-    if cells.len() <= limit {
-        return cells.len();
-    }
-    // the cell after the row tells if a cluster goes on
-    let text: String = cells[..=limit].iter().map(|cell| cell.scalar).collect();
-    cell_count(&text[..row_end(&text, limit)])
+/// `glyphs` with an ellipsis for each character wider than `limit` cells, so that every row takes one.
+fn fitting(glyphs: Vec<Glyph<'_>>, limit: usize) -> Vec<Glyph<'_>> {
+    let mut replaced = false;
+    glyphs
+        .into_iter()
+        .filter_map(|glyph| {
+            if glyph.cells > 0 {
+                replaced = glyph.cells > limit;
+                return Some(if replaced {
+                    Glyph {
+                        scalar: '…',
+                        cells: 1,
+                        ..glyph
+                    }
+                } else {
+                    glyph
+                });
+            }
+            (!replaced).then_some(glyph)
+        })
+        .collect()
 }
 
-fn hard_wrapped<'a>(cells: &[Cell<'a>], limits: Limits) -> Vec<Vec<Cell<'a>>> {
-    let mut rows: Vec<Vec<Cell<'a>>> = Vec::new();
-    let mut rest = cells;
+/// How many of `glyphs` a row of `limit` cells holds, no character in part.
+fn row_end(glyphs: &[Glyph<'_>], limit: usize) -> usize {
+    let mut used = 0;
+    glyphs
+        .iter()
+        .position(|glyph| {
+            used += glyph.cells;
+            used > limit
+        })
+        .unwrap_or(glyphs.len())
+}
+
+fn cells_of(glyphs: &[Glyph<'_>]) -> usize {
+    glyphs.iter().map(|glyph| glyph.cells).sum()
+}
+
+fn hard_wrapped<'a>(glyphs: &[Glyph<'a>], limits: Limits) -> Vec<Vec<Glyph<'a>>> {
+    let mut rows: Vec<Vec<Glyph<'a>>> = Vec::new();
+    let mut rest = glyphs;
     loop {
-        let (row, tail) = rest.split_at(row_cells(rest, limits.at(rows.len())));
+        let (row, tail) = rest.split_at(row_end(rest, limits.at(rows.len())));
         rows.push(row.to_vec());
         rest = tail;
         if rest.is_empty() {
@@ -848,26 +881,26 @@ fn hard_wrapped<'a>(cells: &[Cell<'a>], limits: Limits) -> Vec<Vec<Cell<'a>>> {
 /// Breaks at spaces, carrying each word's styles across the break, and splits a word longer than the row. Spaces are
 /// kept as written, the line's leading ones included, since code spans and raw HTML carry their spacing as content;
 /// they are dropped at a row break and at the line's end.
-fn word_wrapped<'a>(cells: &[Cell<'a>], limits: Limits) -> Vec<Vec<Cell<'a>>> {
-    let mut rows: Vec<Vec<Cell<'a>>> = Vec::new();
-    let mut current: Vec<Cell<'a>> = Vec::new();
-    for (index, (separator, word)) in words(cells).into_iter().enumerate() {
-        let mut word: &[Cell<'a>] = if index == 0 {
-            &cells[separator.start..word.end]
+fn word_wrapped<'a>(glyphs: &[Glyph<'a>], limits: Limits) -> Vec<Vec<Glyph<'a>>> {
+    let mut rows: Vec<Vec<Glyph<'a>>> = Vec::new();
+    let mut current: Vec<Glyph<'a>> = Vec::new();
+    for (index, (separator, word)) in words(glyphs).into_iter().enumerate() {
+        let mut word: &[Glyph<'a>] = if index == 0 {
+            &glyphs[separator.start..word.end]
         } else {
-            &cells[word]
+            &glyphs[word]
         };
-        let separator = &cells[separator];
+        let separator = &glyphs[separator];
         if !current.is_empty() {
-            if current.len() + separator.len() + word.len() <= limits.at(rows.len()) {
+            if cells_of(&current) + cells_of(separator) + cells_of(word) <= limits.at(rows.len()) {
                 current.extend_from_slice(separator);
                 current.extend_from_slice(word);
                 continue;
             }
             rows.push(std::mem::take(&mut current));
         }
-        while word.len() > limits.at(rows.len()) {
-            let (row, tail) = word.split_at(row_cells(word, limits.at(rows.len())));
+        while cells_of(word) > limits.at(rows.len()) {
+            let (row, tail) = word.split_at(row_end(word, limits.at(rows.len())));
             rows.push(row.to_vec());
             word = tail;
         }
@@ -879,13 +912,13 @@ fn word_wrapped<'a>(cells: &[Cell<'a>], limits: Limits) -> Vec<Vec<Cell<'a>>> {
     rows
 }
 
-/// Splits `cells` at spaces: each word's range paired with the range of the spaces before it.
-fn words(cells: &[Cell<'_>]) -> Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+/// Splits `glyphs` at spaces: each word's range paired with the range of the spaces before it.
+fn words(glyphs: &[Glyph<'_>]) -> Vec<(std::ops::Range<usize>, std::ops::Range<usize>)> {
     let mut out = Vec::new();
     let mut separator_start = 0;
     let mut word_start: Option<usize> = None;
-    for (index, cell) in cells.iter().enumerate() {
-        match (cell.scalar == ' ', word_start) {
+    for (index, glyph) in glyphs.iter().enumerate() {
+        match (glyph.scalar == ' ', word_start) {
             (true, Some(start)) => {
                 out.push((separator_start..start, start..index));
                 word_start = None;
@@ -896,32 +929,39 @@ fn words(cells: &[Cell<'_>]) -> Vec<(std::ops::Range<usize>, std::ops::Range<usi
         }
     }
     if let Some(start) = word_start {
-        out.push((separator_start..start, start..cells.len()));
+        out.push((separator_start..start, start..glyphs.len()));
     }
     out
 }
 
-fn cells(runs: &[Run]) -> Vec<Cell<'_>> {
+fn glyphs(runs: &[Run]) -> Vec<Glyph<'_>> {
+    let text = text(runs);
+    let counts = cells::clusters(&text)
+        .into_iter()
+        .flat_map(|cluster| std::iter::once(cluster.cells).chain(cluster.text.chars().skip(1).map(|_| 0)));
     runs.iter()
-        .flat_map(|run| {
-            run.text.chars().map(|scalar| Cell {
-                scalar,
-                style: run.style,
-                link: run.link.as_deref(),
-            })
+        .flat_map(|run| run.text.chars().map(move |scalar| (run, scalar)))
+        .zip(counts)
+        .map(|((run, scalar), cells)| Glyph {
+            scalar,
+            cells,
+            style: run.style,
+            link: run.link.as_deref(),
         })
         .collect()
 }
 
-fn merged<'a>(cells: impl IntoIterator<Item = Cell<'a>>) -> Vec<Run> {
+fn merged<'a>(glyphs: impl IntoIterator<Item = Glyph<'a>>) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
-    for cell in cells {
+    for glyph in glyphs {
         match runs.last_mut() {
-            Some(last) if last.style == cell.style && last.link.as_deref() == cell.link => last.text.push(cell.scalar),
+            Some(last) if last.style == glyph.style && last.link.as_deref() == glyph.link => {
+                last.text.push(glyph.scalar);
+            }
             _ => runs.push(Run {
-                text: cell.scalar.to_string(),
-                style: cell.style,
-                link: cell.link.map(str::to_owned),
+                text: glyph.scalar.to_string(),
+                style: glyph.style,
+                link: glyph.link.map(str::to_owned),
             }),
         }
     }

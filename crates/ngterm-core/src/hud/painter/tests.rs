@@ -61,10 +61,14 @@ fn markdown_rows_print_verbatim_at_one_offset() {
 }
 
 #[test]
-fn widths_count_code_points() {
+fn widths_count_cells() {
     assert_eq!(
         first("20 4 0 0 1 - 0\nпривет мир\n"),
         format!("{HOME}{E}\x1b[5Cпривет мир{RESET}")
+    );
+    assert_eq!(
+        first("20 6 1 0 1 - 0 |\n接続中\n\n\u{1b}[2m… 2 more\u{1b}[22m\n👍🏽\n"),
+        format!("{HOME}{E}\x1b[6C| 接続中{E}{E}\x1b[6C\x1b[2m\u{1b}[2m… 2 more\u{1b}[22m{E}\x1b[9C\x1b[2m👍🏽{RESET}")
     );
 }
 

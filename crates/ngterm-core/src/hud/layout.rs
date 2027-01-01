@@ -2,11 +2,13 @@
 //! `HudPaneFrame(s)` and `HudPanelSize`): message to a cell box, cell box to the pane percentages the overlay slot
 //! understands, and the exact bytes the painter ([`super::painter`], upstream's `hud.sh`) reads.
 
+use std::borrow::Cow;
+
 use unicode_normalization::UnicodeNormalization;
 
 use super::markdown::{self, Run, Style};
 use super::{HudPosition, HudSpec, HudSpinner};
-use crate::clusters;
+use crate::cells;
 use crate::model::is_valid_color_hex;
 
 /// Widest content line before wrapping; the frame padding sits outside it.
@@ -156,21 +158,39 @@ fn spinner_gutter(spec: &HudSpec) -> usize {
     if spec.spinner.is_some() { SPINNER_WIDTH } else { 0 }
 }
 
-/// The gutter in a panel `columns` wide: none, and no spinner, where it leaves no column for text.
-fn panel_gutter(columns: usize, spec: &HudSpec) -> usize {
-    if columns > SPINNER_WIDTH {
-        spinner_gutter(spec)
+/// The columns the widest character of `spec`'s text takes, which a panel gives it before the spinner and the padding.
+fn least_columns(spec: &HudSpec) -> usize {
+    let widest = |text: &str| cells::clusters(text).iter().map(|cluster| cluster.cells).max();
+    let message = if spec.markdown {
+        let lines = markdown::lines(&spec.message);
+        lines
+            .iter()
+            .flat_map(|line| &line.runs)
+            .filter_map(|run| widest(&run.text))
+            .max()
     } else {
+        widest(&spec.message)
+    };
+    message.max(spec.detail.as_deref().and_then(widest)).unwrap_or(0).max(1)
+}
+
+/// The gutter in a panel `columns` wide: none, and no spinner, where it leaves no room for text.
+fn panel_gutter(columns: usize, spec: &HudSpec) -> usize {
+    let gutter = spinner_gutter(spec);
+    if gutter > 0 && columns < gutter + least_columns(spec) {
         0
+    } else {
+        gutter
     }
 }
 
-/// The columns of a panel `columns` wide beside its padding and the spinner's gutter, at least one (upstream has no
-/// minimum, and its markdown panel is blank there).
+/// The columns of a panel `columns` wide beside its padding and the spinner's gutter, at least the ones its widest
+/// character takes (upstream has no minimum, and its markdown panel is blank there).
 fn free_columns(columns: usize, spec: &HudSpec) -> usize {
-    columns
-        .saturating_sub(HORIZONTAL_PADDING * 2 + panel_gutter(columns, spec))
-        .max(1)
+    match columns.saturating_sub(HORIZONTAL_PADDING * 2 + panel_gutter(columns, spec)) {
+        few @ 0..2 => few.max(least_columns(spec).min(columns)),
+        free => free,
+    }
 }
 
 /// The cell box `spec`'s panel needs: the content wrapped at `wrap_columns` plus the frame padding (upstream's
@@ -185,7 +205,7 @@ pub fn box_for(spec: &HudSpec, wrap_columns: usize) -> Grid {
     } else {
         body_lines(spec, wrap_columns)
             .iter()
-            .map(|line| cell_count(line))
+            .map(|line| cells::count(line))
             .collect()
     };
     let content = (widths.iter().copied().max().unwrap_or(0) + spinner_gutter(spec)).max(1);
@@ -422,22 +442,23 @@ pub fn body_lines(spec: &HudSpec, columns: usize) -> Vec<String> {
 }
 
 /// Breaks `text` into lines of at most `columns` cells, a newline being a hard break, splitting a word longer than
-/// the line. Blank lines are dropped, which keeps the single empty line in [`rendered_body`] unambiguous. The text is
-/// precomposed first, or a combining accent counts as a cell of its own.
+/// the line between two characters. Blank lines are dropped, which keeps the single empty line in [`rendered_body`]
+/// unambiguous. The text is precomposed first, as [`text_length`] counts it.
 #[must_use]
 pub fn wrap(text: &str, columns: usize) -> Vec<String> {
     let width = columns.max(1);
     let precomposed: String = text.nfc().collect();
     let mut lines = Vec::new();
-    for paragraph in precomposed.split('\n').filter(|paragraph| !paragraph.is_empty()) {
+    let text = fitting(&precomposed, width);
+    for paragraph in text.split('\n').filter(|paragraph| !paragraph.is_empty()) {
         let mut current = String::new();
         for chunk in paragraph.split(' ').filter(|chunk| !chunk.is_empty()) {
             let mut word = chunk;
-            while cell_count(word) > width {
+            while cells::count(word) > width {
                 if !current.is_empty() {
                     lines.push(std::mem::take(&mut current));
                 }
-                let (row, rest) = word.split_at(row_end(word, width));
+                let (row, rest) = word.split_at(cells::row(word, width).len());
                 lines.push(row.to_owned());
                 word = rest;
             }
@@ -446,7 +467,7 @@ pub fn wrap(text: &str, columns: usize) -> Vec<String> {
             }
             if current.is_empty() {
                 word.clone_into(&mut current);
-            } else if cell_count(&current) + 1 + cell_count(word) <= width {
+            } else if cells::count(&current) + 1 + cells::count(word) <= width {
                 current.push(' ');
                 current.push_str(word);
             } else {
@@ -460,23 +481,25 @@ pub fn wrap(text: &str, columns: usize) -> Vec<String> {
     lines
 }
 
-/// Where a row of `width` cells ends in a longer `word`: between two grapheme clusters, or inside one that is wider
-/// than the row. Upstream splits between any two scalars, thus a long word of emoji can take more rows here.
-pub(super) fn row_end(word: &str, width: usize) -> usize {
-    match clusters::within_chars(word, width).len() {
-        0 => word.char_indices().nth(width).map_or(word.len(), |(end, _)| end),
-        end => end,
+/// `text` with an ellipsis for each character wider than a row of `width` cells.
+fn fitting(text: &str, width: usize) -> Cow<'_, str> {
+    if width > 1 {
+        return Cow::Borrowed(text);
     }
+    cells::clusters(text)
+        .iter()
+        .map(|cluster| {
+            if cluster.cells > width {
+                markdown::ELLIPSIS
+            } else {
+                cluster.text
+            }
+        })
+        .collect()
 }
 
-/// The unit both the core and the painter count in: Unicode scalars (`${#line}` under a UTF-8 locale), not grapheme
-/// clusters and not display columns.
-#[must_use]
-pub fn cell_count(text: &str) -> usize {
-    text.chars().count()
-}
-
-/// [`cell_count`] of the precomposed text: the unit [`HudSpec::MAX_TEXT_LENGTH`] caps, on the form [`wrap`] lays out.
+/// The unit [`HudSpec::MAX_TEXT_LENGTH`] caps: the Unicode scalars of the precomposed text, upstream's count, and not
+/// the cells it takes.
 #[must_use]
 pub fn text_length(text: &str) -> usize {
     text.nfc().count()
