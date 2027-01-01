@@ -502,8 +502,8 @@ pub(super) fn cursor_colors(
     )
 }
 
-/// The owner sizes the grid to its `screen` (device pixels) and gives the pane that size, starting it the first time
-/// (deferred out of prepaint). The padding the grid sits in.
+/// Gives the pane its grid, the owner's ([`TerminalView::set_grid`]) or the one that fits `screen` (device pixels),
+/// starting it the first time (deferred out of prepaint). The padding the grid sits in.
 fn lay_out(
     shared: &Rc<Shared>,
     screen: (u32, u32),

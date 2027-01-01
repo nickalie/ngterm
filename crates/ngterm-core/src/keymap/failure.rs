@@ -1,8 +1,8 @@
 //! A failed custom command's HUD text (upstream's `CommandFailure.swift`): the panel's first line from the command's
 //! name and failure reason, and its detail from the tail of what the command wrote to stderr.
 //!
-//! The runner posts the panel without the control dispatcher's text validation, so every string here is already
-//! [`one_line`] and capped at [`HudSpec::MAX_TEXT_LENGTH`]. An unstripped CSI would paint outside the panel.
+//! The panel opens through the control dispatcher, which refuses a text with a control character or over
+//! [`HudSpec::MAX_TEXT_LENGTH`]. Every string here is already [`one_line`] and capped, or no panel would show.
 
 use crate::clusters;
 use crate::hud::{HudSpec, text_length};
