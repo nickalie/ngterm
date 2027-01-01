@@ -208,12 +208,12 @@ pub struct ProgramStatus {
 }
 
 /// A step of a command that a shell integration reports (OSC 133).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandMark {
     /// The shell draws a prompt.
     Prompt,
-    /// The command line starts. `with_text` if the shell told its text, as fish 4.0.1 and later do.
-    Started { with_text: bool },
+    /// The command line starts, with its text if the shell told it, as fish 4.0.1 and later do, else empty.
+    Started { text: String },
     /// The command line ended, with its exit code when the shell sent one.
     Ended(Option<i32>),
 }
@@ -592,7 +592,8 @@ unsafe extern "C" fn semantic_prompt(
     let mark = match event.kind {
         ffi::GHOSTTY_SEMANTIC_PROMPT_PROMPT_START => CommandMark::Prompt,
         ffi::GHOSTTY_SEMANTIC_PROMPT_OUTPUT_START => CommandMark::Started {
-            with_text: event.command.len > 0,
+            // SAFETY: the event's strings are valid for the call.
+            text: unsafe { lossy(event.command) }.into_owned(),
         },
         ffi::GHOSTTY_SEMANTIC_PROMPT_COMMAND_END => CommandMark::Ended(event.has_exit_code.then_some(event.exit_code)),
         _ => return,

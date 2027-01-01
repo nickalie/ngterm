@@ -33,6 +33,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use crate::command_restore::basename;
 use crate::paths::{self, Env};
@@ -62,6 +63,8 @@ const PWSH_SCRIPT: &str = "ngterm.ps1";
 pub const PWSH_LOAD: &str = "if ($env:NGTERM_PWSH_INTEGRATION) { try { . ([scriptblock]::Create(\
     [System.IO.File]::ReadAllText($env:NGTERM_PWSH_INTEGRATION))) } catch { \
     Microsoft.PowerShell.Utility\\Write-Warning \"ngterm: the shell integration did not load: $_\" } }";
+/// What the PowerShell integration puts ahead of the time in the text of its start mark (OSC 133;C).
+const PWSH_SIGNATURE: &str = "ngterm:";
 /// PowerShell's flags before the `-Command` that loads the integration: no banner, and an interactive shell once the
 /// command ran. `-Login` (Unix only, where it must come first) makes it a login shell, as the server makes zsh and fish
 /// one; Windows has no login profiles, and Windows PowerShell 5.1 refuses the flag.
@@ -664,6 +667,23 @@ pub fn rearm(shell: LoginShell, environment: &BTreeMap<String, String>) -> Optio
     Some(steps)
 }
 
+/// The time in the `text` of a start mark that the integration of the pane's own PowerShell signed
+/// (`ngterm_host::OwnLine::since`). `None` for the text of another shell, which can be one in a program.
+#[must_use]
+pub fn own_start(text: &str) -> Option<SystemTime> {
+    filetime(text.strip_prefix(PWSH_SIGNATURE)?.parse().ok()?)
+}
+
+/// `time`, a Windows `FILETIME` (steps of 100 ns from 1601), on the system clock.
+#[must_use]
+pub fn filetime(time: u64) -> Option<SystemTime> {
+    let since_epoch = Duration::from_nanos(time.checked_mul(100)?).checked_sub(EPOCH_AS_FILETIME)?;
+    SystemTime::UNIX_EPOCH.checked_add(since_epoch)
+}
+
+/// The 134774 days from 1601 to 1970.
+const EPOCH_AS_FILETIME: Duration = Duration::from_hours(134_774 * 24);
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1145,6 +1165,23 @@ mod tests {
              shell integration did not load: $_\" } }"
         );
         assert!(PWSH_LOAD.contains(&format!("$env:{PWSH_INTEGRATION_VARIABLE}")));
+    }
+
+    #[test]
+    fn only_a_signed_start_mark_is_of_the_panes_own_shell() {
+        let since = SystemTime::UNIX_EPOCH + Duration::from_millis(1500);
+        assert_eq!(own_start("ngterm:116444736015000000"), Some(since));
+        for text in [
+            "",
+            "ls -l",
+            "ngterm",
+            "ngterm:",
+            "ngterm:-1",
+            "ngterm:1",
+            "ngterm:18446744073709551615",
+        ] {
+            assert_eq!(own_start(text), None, "{text:?}");
+        }
     }
 
     #[test]

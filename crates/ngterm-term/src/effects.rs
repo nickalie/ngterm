@@ -27,8 +27,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
+use ngterm_core::live::shell_integration::own_start;
 use ngterm_core::model::progress::{PaneProgress, ProgressState};
 use ngterm_core::model::{CommandEnd, CommandLine};
 use ngterm_ghostty_vt as vt;
@@ -522,7 +523,10 @@ impl vt::Effects for PaneEffects {
         let at = Instant::now();
         let mut line = self.command_line.lock().unwrap_or_else(PoisonError::into_inner);
         match mark {
-            vt::CommandMark::Started { with_text } => line.start(at, with_text),
+            vt::CommandMark::Started { text } => match own_start(&text) {
+                Some(since) => line.start_own((at, SystemTime::now()), since),
+                None => line.start(at, !text.is_empty()),
+            },
             vt::CommandMark::Prompt => line.finish(CommandEnd { at, code: None }),
             vt::CommandMark::Ended(code) => line.finish(CommandEnd { at, code }),
         }

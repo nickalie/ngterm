@@ -6,7 +6,6 @@
 //! argv in the seed ([`PaneInput::Replay`]) until the frontend types it, quoted for the shell the pane runs
 //! ([`crate::shell_dialect`]), where upstream types its POSIX line into any shell.
 
-use crate::live::shell_integration::PWSH_INTEGRATION_VARIABLE;
 use crate::shell_dialect::ShellDialect;
 
 /// The login shells read as "no program to restore": a shell held the pane, nothing to re-run. Upstream's, and
@@ -128,21 +127,6 @@ pub fn is_command_wrapper(argv: &[String]) -> bool {
 fn is_cmd(program: &str) -> bool {
     let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
     name.eq_ignore_ascii_case("cmd.exe") || name.eq_ignore_ascii_case("cmd")
-}
-
-/// Whether the shell `argv` reports its own command lines (OSC 133), so the reports in its terminal are not those of a
-/// program in it, such as the shell of an `ssh`. On Windows, only the integration of a live pane reports them, and only
-/// a PowerShell and a bash show it in their argv.
-#[must_use]
-pub fn reports_command_lines(argv: &[String]) -> bool {
-    let Some(first) = argv.first() else {
-        return false;
-    };
-    let name = shell_name(basename(first));
-    if PowerShellHost::of(name).is_some() {
-        return argv.iter().any(|arg| arg.contains(PWSH_INTEGRATION_VARIABLE));
-    }
-    name.eq_ignore_ascii_case("bash") && argv.iter().any(|arg| arg == "--posix")
 }
 
 /// The argv of a Windows process's `command_line` when it runs a line through `cmd.exe /D /S /C`
@@ -1485,29 +1469,6 @@ mod tests {
             "a program keeps its argv as it is"
         );
         assert_eq!(shell_name(".exe"), ".exe");
-    }
-
-    #[test]
-    fn a_shell_without_the_integration_reports_no_command_lines() {
-        use crate::live::shell_integration::LoginShell;
-
-        for shell in ["pwsh.exe", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"] {
-            assert!(!reports_command_lines(&argv(&[shell, "-NoLogo"])), "{shell}");
-            assert!(
-                reports_command_lines(&LoginShell::Pwsh.login_arguments(shell)),
-                "{shell}"
-            );
-        }
-        let bash = "C:/Program Files/Git/bin/bash.exe";
-        assert!(reports_command_lines(&LoginShell::Bash.login_arguments(bash)));
-        for shell in [
-            &[r"C:\WINDOWS\system32\cmd.exe"][..],
-            &[bash, "--login", "-i"],
-            &["sh.exe"],
-            &[],
-        ] {
-            assert!(!reports_command_lines(&argv(shell)), "{shell:?}");
-        }
     }
 
     #[test]
