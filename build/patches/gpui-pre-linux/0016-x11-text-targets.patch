@@ -1,0 +1,307 @@
+The HTML clipboard call of 0001 (`with_clipboard_html`) has no caller: each copy with HTML is a per-MIME write (0008).
+This patch removes it.
+scripts/vendor-gpui.sh applies this after 0014.
+
+diff -ruN a/src/gpui_linux.rs b/src/gpui_linux.rs
+--- a/src/gpui_linux.rs
++++ b/src/gpui_linux.rs
+@@ -2,7 +2,7 @@
+ mod linux;
+ 
+ pub use linux::{
+-    ClipboardHtml, ClipboardMimeError, ClipboardRepresentation, ClipboardTarget, HTML_MIME_TYPE, NativeInput, NativeKey,
+-    clipboard_mime_types, current_native_input, current_platform, is_text_mime, linux_platform, read_clipboard_mimes,
+-    with_clipboard_html, write_clipboard_representations, x11_scale_factor, x11_window_maximized, x11_window_minimized,
++    ClipboardMimeError, ClipboardRepresentation, ClipboardTarget, NativeInput, NativeKey, clipboard_mime_types,
++    current_native_input, current_platform, is_text_mime, linux_platform, read_clipboard_mimes,
++    write_clipboard_representations, x11_scale_factor, x11_window_maximized, x11_window_minimized,
+ };
+diff -ruN a/src/linux/clipboard_html.rs b/src/linux/clipboard_html.rs
+--- a/src/linux/clipboard_html.rs
++++ b/src/linux/clipboard_html.rs
+@@ -1,38 +0,0 @@
+-//! An HTML representation of a clipboard write (an ngterm patch): GPUI's `ClipboardItem` carries text and images
+-//! only, while a terminal copies a selection as `text/html` too (Ghostty's `copy_to_clipboard:html` and `:mixed`).
+-//!
+-//! [`with_clipboard_html`] installs the HTML for the clipboard writes its closure makes on this thread (the platform's
+-//! `write_to_clipboard` / `write_to_primary` take it): the Wayland data source and the X11 selection owner then offer
+-//! `text/html` beside the item's text, or instead of it. Nothing changes for a write outside the closure.
+-
+-use std::cell::RefCell;
+-
+-/// The MIME type (and X11 target) the HTML is offered under.
+-pub const HTML_MIME_TYPE: &str = "text/html";
+-
+-/// The HTML a clipboard write offers.
+-#[derive(Clone, Debug, PartialEq, Eq)]
+-pub struct ClipboardHtml {
+-    /// The `text/html` data.
+-    pub html: String,
+-    /// Whether the item's text is offered too (`false`: `text/html` alone).
+-    pub with_text: bool,
+-}
+-
+-thread_local! {
+-    static PENDING: RefCell<Option<ClipboardHtml>> = const { RefCell::new(None) };
+-}
+-
+-/// Runs `write` (a `write_to_clipboard` or `write_to_primary`) with `html` offered beside, or instead of, its text.
+-pub fn with_clipboard_html<R>(html: ClipboardHtml, write: impl FnOnce() -> R) -> R {
+-    let previous = PENDING.replace(Some(html));
+-    let result = write();
+-    PENDING.set(previous);
+-    result
+-}
+-
+-/// The HTML the clipboard write being made offers, taken once.
+-#[cfg_attr(not(any(feature = "wayland", feature = "x11")), allow(dead_code))]
+-pub(crate) fn take_clipboard_html() -> Option<ClipboardHtml> {
+-    PENDING.take()
+-}
+diff -ruN a/src/linux/wayland/clipboard.rs b/src/linux/wayland/clipboard.rs
+--- a/src/linux/wayland/clipboard.rs
++++ b/src/linux/wayland/clipboard.rs
+@@ -12,7 +12,7 @@
+ 
+ use crate::linux::platform::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
+ use crate::linux::clipboard_mime::{listed_mimes, offered_mimes, served, source_data, source_type};
+-use crate::linux::{ClipboardHtml, ClipboardMimeError, ClipboardRepresentation, HTML_MIME_TYPE, take_clipboard_html};
++use crate::linux::{ClipboardMimeError, ClipboardRepresentation};
+ use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
+ 
+ /// Text mime types that we'll offer to other programs.
+@@ -31,9 +31,6 @@
+     // Internal clipboard
+     contents: Option<ClipboardItem>,
+     primary_contents: Option<ClipboardItem>,
+-    // The HTML offered with them (ngterm: `with_clipboard_html`)
+-    html: Option<ClipboardHtml>,
+-    primary_html: Option<ClipboardHtml>,
+     // Exactly what a per-MIME write offers (ngterm: `write_clipboard_representations`)
+     representations: Option<Vec<ClipboardRepresentation>>,
+     primary_representations: Option<Vec<ClipboardRepresentation>>,
+@@ -152,8 +149,6 @@
+ 
+             contents: None,
+             primary_contents: None,
+-            html: None,
+-            primary_html: None,
+             representations: None,
+             primary_representations: None,
+ 
+@@ -166,13 +161,11 @@
+ 
+     pub fn set(&mut self, item: ClipboardItem) {
+         self.contents = Some(item);
+-        self.html = take_clipboard_html();
+         self.representations = None;
+     }
+ 
+     pub fn set_primary(&mut self, item: ClipboardItem) {
+         self.primary_contents = Some(item);
+-        self.primary_html = take_clipboard_html();
+         self.primary_representations = None;
+     }
+ 
+@@ -198,42 +191,33 @@
+             });
+         if primary {
+             self.primary_contents = text;
+-            self.primary_html = None;
+             self.primary_representations = Some(representations);
+         } else {
+             self.contents = text;
+-            self.html = None;
+             self.representations = Some(representations);
+         }
+         Ok(())
+     }
+ 
+-    /// What this client's own selection holds, per MIME: a per-MIME write's representations, else the item's text
+-    /// and HTML.
++    /// What this client's own selection holds, per MIME: a per-MIME write's representations, else the item's text.
+     fn own_representations(&self, primary: bool) -> Vec<ClipboardRepresentation> {
+-        let (representations, contents, html) = if primary {
+-            (&self.primary_representations, &self.primary_contents, &self.primary_html)
++        let (representations, contents) = if primary {
++            (&self.primary_representations, &self.primary_contents)
+         } else {
+-            (&self.representations, &self.contents, &self.html)
++            (&self.representations, &self.contents)
+         };
+         if let Some(representations) = representations {
+             return representations.clone();
+         }
+-        let mut own = Vec::new();
+-        let with_text = html.as_ref().is_none_or(|html| html.with_text);
+-        if with_text && let Some(text) = contents.as_ref().and_then(ClipboardItem::text) {
+-            own.push(ClipboardRepresentation {
++        contents
++            .as_ref()
++            .and_then(ClipboardItem::text)
++            .map(|text| ClipboardRepresentation {
+                 mime: "text/plain".into(),
+                 data: text.into_bytes(),
+-            });
+-        }
+-        if let Some(html) = html {
+-            own.push(ClipboardRepresentation {
+-                mime: HTML_MIME_TYPE.into(),
+-                data: html.html.clone().into_bytes(),
+-            });
+-        }
+-        own
++            })
++            .into_iter()
++            .collect()
+     }
+ 
+     /// The MIME types the clipboard (`primary`: the primary selection) advertises.
+@@ -293,24 +277,18 @@
+             .collect()
+     }
+ 
+-    /// The MIME types the clipboard (`primary`: the primary selection) offers: the text types, `text/html` with an
+-    /// HTML representation, or `text/html` alone.
++    /// The MIME types the clipboard (`primary`: the primary selection) offers: those of a per-MIME write, else the text
++    /// types.
+     pub fn offered(&self, primary: bool) -> Vec<String> {
+         let representations = if primary {
+             &self.primary_representations
+         } else {
+             &self.representations
+         };
+-        if let Some(representations) = representations {
+-            return offered_mimes(representations);
++        match representations {
++            Some(representations) => offered_mimes(representations),
++            None => TEXT_MIME_TYPES.map(str::to_owned).to_vec(),
+         }
+-        let html = if primary { &self.primary_html } else { &self.html };
+-        let offered = match html {
+-            Some(html) if html.with_text => TEXT_MIME_TYPES.into_iter().chain([HTML_MIME_TYPE]).collect(),
+-            Some(_) => vec![HTML_MIME_TYPE],
+-            None => TEXT_MIME_TYPES.to_vec(),
+-        };
+-        offered.into_iter().map(str::to_owned).collect()
+     }
+ 
+     pub fn set_offer(&mut self, data_offer: Option<DataOffer<WlDataOffer>>) {
+@@ -334,12 +312,6 @@
+             }
+             return;
+         }
+-        if mime_type == HTML_MIME_TYPE
+-            && let Some(html) = &self.html
+-        {
+-            self.send_bytes(fd, html.html.as_bytes().to_owned());
+-            return;
+-        }
+         if let Some(text) = self.contents.as_ref().and_then(|contents| contents.text()) {
+             self.send_bytes(fd, text.as_bytes().to_owned());
+         }
+@@ -352,12 +324,6 @@
+             }
+             return;
+         }
+-        if mime_type == HTML_MIME_TYPE
+-            && let Some(html) = &self.primary_html
+-        {
+-            self.send_bytes(fd, html.html.as_bytes().to_owned());
+-            return;
+-        }
+         if let Some(text) = self
+             .primary_contents
+             .as_ref()
+diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
+--- a/src/linux/x11/client.rs
++++ b/src/linux/x11/client.rs
+@@ -1915,9 +1915,8 @@
+         let state = self.0.borrow_mut();
+         state
+             .clipboard
+-            .set_text_with_html(
++            .set_text(
+                 std::borrow::Cow::Owned(item.text().unwrap_or_default()),
+-                crate::linux::take_clipboard_html(),
+                 clipboard::ClipboardKind::Primary,
+                 clipboard::WaitConfig::None,
+             )
+@@ -1929,9 +1928,8 @@
+         let mut state = self.0.borrow_mut();
+         state
+             .clipboard
+-            .set_text_with_html(
++            .set_text(
+                 std::borrow::Cow::Owned(item.text().unwrap_or_default()),
+-                crate::linux::take_clipboard_html(),
+                 clipboard::ClipboardKind::Clipboard,
+                 clipboard::WaitConfig::None,
+             )
+diff -ruN a/src/linux/x11/clipboard.rs b/src/linux/x11/clipboard.rs
+--- a/src/linux/x11/clipboard.rs
++++ b/src/linux/x11/clipboard.rs
+@@ -77,7 +77,7 @@
+         TEXT,
+         TEXT_MIME_UNKNOWN: b"text/plain",
+ 
+-        HTML: b"text/html",
++        // HTML: b"text/html",
+         // URI_LIST: b"text/uri-list",
+ 
+         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
+@@ -1063,32 +1063,6 @@
+         self.inner.write(data, selection, wait)
+     }
+ 
+-    /// `message`, with an HTML representation offered as `text/html` beside it or instead of it (ngterm:
+-    /// `with_clipboard_html`).
+-    pub(crate) fn set_text_with_html(
+-        &self,
+-        message: Cow<'_, str>,
+-        html: Option<crate::linux::ClipboardHtml>,
+-        selection: ClipboardKind,
+-        wait: WaitConfig,
+-    ) -> Result<()> {
+-        let Some(html) = html else {
+-            return self.set_text(message, selection, wait);
+-        };
+-        let mut data = Vec::with_capacity(2);
+-        if html.with_text {
+-            data.push(ClipboardData {
+-                bytes: message.into_owned().into_bytes(),
+-                format: self.inner.atoms.UTF8_STRING,
+-            });
+-        }
+-        data.push(ClipboardData {
+-            bytes: html.html.into_bytes(),
+-            format: self.inner.atoms.HTML,
+-        });
+-        self.inner.write(data, selection, wait)
+-    }
+-
+     fn image_format_atom(&self, format: ImageFormat) -> Atom {
+         match format {
+             ImageFormat::Png => self.inner.atoms.PNG__MIME,
+diff -ruN a/src/linux.rs b/src/linux.rs
+--- a/src/linux.rs
++++ b/src/linux.rs
+@@ -1,4 +1,3 @@
+-mod clipboard_html;
+ mod clipboard_mime;
+ mod dispatcher;
+ mod display_connection;
+@@ -20,13 +19,11 @@
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ mod xdg_desktop_portal;
+ 
+-pub use clipboard_html::{ClipboardHtml, HTML_MIME_TYPE, with_clipboard_html};
+ pub use clipboard_mime::{
+     ClipboardMimeError, ClipboardRepresentation, ClipboardTarget, clipboard_mime_types, is_text_mime,
+     read_clipboard_mimes, write_clipboard_representations,
+ };
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+-pub(crate) use clipboard_html::take_clipboard_html;
+ pub use dispatcher::*;
+ pub use native_key::{NativeInput, NativeKey, current_native_input};
+ pub use window_state::{x11_scale_factor, x11_window_maximized, x11_window_minimized};

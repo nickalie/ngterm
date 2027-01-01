@@ -1,4 +1,3 @@
-mod clipboard_html;
 mod clipboard_mime;
 mod dispatcher;
 mod display_connection;
@@ -20,13 +19,11 @@ mod x11;
 #[cfg(any(feature = "wayland", feature = "x11"))]
 mod xdg_desktop_portal;
 
-pub use clipboard_html::{ClipboardHtml, HTML_MIME_TYPE, with_clipboard_html};
 pub use clipboard_mime::{
     ClipboardMimeError, ClipboardRepresentation, ClipboardTarget, clipboard_mime_types, is_text_mime,
     read_clipboard_mimes, write_clipboard_representations,
 };
 #[cfg(any(feature = "wayland", feature = "x11"))]
-pub(crate) use clipboard_html::take_clipboard_html;
 pub use dispatcher::*;
 pub use native_key::{NativeInput, NativeKey, current_native_input};
 pub use window_state::{x11_scale_factor, x11_window_maximized, x11_window_minimized};
