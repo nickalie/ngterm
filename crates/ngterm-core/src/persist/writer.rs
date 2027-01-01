@@ -124,10 +124,6 @@ pub(crate) fn update_mark(path: &Path, mark: &Path, complete: impl Fn(&[u8]) -> 
         delete(mark);
         return Ok(());
     }
-    create_mark(mark)
-}
-
-pub(crate) fn create_mark(mark: &Path) -> io::Result<()> {
     // no sync: the mark protects live sessions, which a power loss ends too
     File::create(mark).map(drop)
 }

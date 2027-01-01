@@ -810,6 +810,57 @@ fn a_closed_window_gets_the_mark_that_the_disk_refused_when_its_save_fails() {
     });
 }
 
+/// The disk refuses the mark and the last save of a closed window, and the save in sync then decides what its file holds.
+fn a_closed_window_whose_mark_the_disk_refused_gets_none_once_its_file_is_complete(save_in_sync_lands: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut persistence = LibraryPersistence::new(dir.path());
+    let mut library = persistence.bootstrap("/home/user");
+    let window = library.active_window_id().unwrap();
+    let old = library.store(window).unwrap().sessions().next().unwrap().pane_identity;
+    library.new_window(Some("other"));
+    let (file, index) = (persistence.window_path(window), persistence.index_path());
+    let (disk, sync) = Disk::new();
+    start_with(dir.path(), sync);
+    let mark = dir
+        .path()
+        .join(format!("{}.unsaved", crate::pane_env::uuid_string(window)));
+    fs::create_dir(&mark).unwrap();
+    let new = uuid::Uuid::new_v4();
+    set_pane(&mut library, window, new);
+    assert!(persistence.save_window(&mut library, window));
+    disk.stuck();
+
+    let kept = fs::read(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    set_pane(&mut library, window, if save_in_sync_lands { new } else { old });
+    persistence.close_window(&mut library, window);
+    fs::remove_dir(&file).unwrap();
+    fs::write(&file, kept).unwrap();
+    disk.done
+        .send(if save_in_sync_lands { Ok(()) } else { broken() })
+        .unwrap();
+    assert_eq!(wait(&file), save_in_sync_lands);
+    persistence.mark_late_failures(&library, &take_failures());
+    fs::remove_dir(&mark).unwrap();
+    assert_eq!(persistence.read_window_checked(window).unwrap().lost_tree, None);
+
+    assert!(persistence.save_index(&library));
+    disk.take(Ok(()));
+    assert!(wait(&index));
+    assert!(!lost_after_a_crash(dir.path(), window));
+}
+
+#[test]
+fn a_refused_mark_is_not_made_after_an_older_save_completes_the_file() {
+    run_alone(|| a_closed_window_whose_mark_the_disk_refused_gets_none_once_its_file_is_complete(true));
+}
+
+#[test]
+fn a_refused_mark_is_not_made_for_a_pane_that_only_an_older_save_lists() {
+    run_alone(|| a_closed_window_whose_mark_the_disk_refused_gets_none_once_its_file_is_complete(false));
+}
+
 /// A mark beside a complete file would stop each prune after a crash.
 #[test]
 fn a_save_that_lands_while_the_mark_is_updated_leaves_no_mark() {
