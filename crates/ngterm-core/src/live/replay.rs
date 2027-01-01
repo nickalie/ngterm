@@ -30,14 +30,15 @@
 //!
 //! The hooks of the shell integration do not run in a script, so the forms above report the start and the status of the
 //! command as the integration does (OSC 133;C and D), which upstream's do not: the quit capture asks how a restored
-//! program ended. bash's trap reports the status too: a final shell without the integration never does.
+//! program ended. bash's trap reports the status too: a final shell without the integration never does. PowerShell's form
+//! reports the start, and the integration that it loaded reports the status at the next prompt.
 //!
 //! PowerShell, a Rust-only extension, has no `exec`: its replay runs in the shell `-NoExit` keeps
 //! ([`LoginShell::script_flags`]), so the script re-arms the integration's variable and loads the integration first,
-//! then runs the command (`& 'program' 'argument'`, or a durable line as a script block). Loading it first keeps the
-//! prompt integrated however the command ends: a Ctrl+C stops the rest of a `-Command` script, not only the command.
-//! Only language syntax and .NET calls, so no alias or function of the user's takes it over. The command is
-//! [`powershell_call`]'s (`crate::shell_dialect`, which a rerun restore types into a PowerShell pane too): words
+//! then reports the start and runs the command (`& 'program' 'argument'`, or a durable line as a script block).
+//! Loading it first keeps the prompt integrated however the command ends: a Ctrl+C stops the rest of a `-Command`
+//! script, not only the command. Only language syntax, .NET calls and module-qualified cmdlets, so no alias or function
+//! of the user's takes it over. The command is [`powershell_call`]'s (`crate::shell_dialect`, which a rerun restore types into a PowerShell pane too): words
 //! single-quoted ([`powershell_quoted`]), and an argv that PowerShell's argument passings would not all hand on alike
 //! (an empty argument, whitespace, a double quote) run in a scope of its own under the legacy passing, each argument
 //! quoted for the C runtime's split, which hands it on whole on Windows PowerShell 5.1 and every PowerShell 7, on every
@@ -243,6 +244,12 @@ fn fish_data_dirs(root: &str) -> String {
     .join("; ")
 }
 
+/// Reports the start of a replay and lets the next prompt report its end. Without `PSReadLine` the integration reports no
+/// start of a later line, so this one is not reported too.
+const PWSH_STARTED: &str = "& { $state = Microsoft.PowerShell.Utility\\Get-Variable -Name __NgtermIntegration \
+    -Scope Global -ValueOnly -ErrorAction Ignore ; if ($state -and $state.ReadLine) { $state.Running = $true ; \
+    [System.Console]::Write(\"$([char]27)]133;C$([char]7)\") } }";
+
 /// PowerShell's replay: the re-armed variables, the integration loaded, then the command, in the shell that stays.
 fn render_powershell(statement: &str, shell: &FinalShell<'_>) -> String {
     let mut steps: Vec<String> = shell
@@ -256,6 +263,7 @@ fn render_powershell(statement: &str, shell: &FinalShell<'_>) -> String {
         })
         .collect();
     steps.push(PWSH_LOAD.to_owned());
+    steps.push(PWSH_STARTED.to_owned());
     steps.push(statement.to_owned());
     steps.join(" ; ")
 }
@@ -923,8 +931,9 @@ mod tests {
             Rearm::Unset("STALE"),
         ];
         let shell = pwsh_shell(&rearm, r"C:\Program Files\PowerShell\7\pwsh.exe");
-        let prefix =
-            format!(r"$env:NGTERM_PWSH_INTEGRATION = 'C:\it''s\ngterm.ps1' ; $env:STALE = $null ; {PWSH_LOAD} ; ");
+        let prefix = format!(
+            r"$env:NGTERM_PWSH_INTEGRATION = 'C:\it''s\ngterm.ps1' ; $env:STALE = $null ; {PWSH_LOAD} ; {PWSH_STARTED} ; "
+        );
         // an argv the argument passings would hand on differently runs in a scope of its own, under the legacy
         // passing, its arguments quoted for the C runtime's split
         assert_eq!(

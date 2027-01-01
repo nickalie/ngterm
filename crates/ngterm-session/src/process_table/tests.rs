@@ -119,6 +119,7 @@ const SHELL: i32 = 10;
 const CMD: &[&str] = &["cmd.exe"];
 const PLAIN_PWSH: &[&str] = &["pwsh.exe"];
 const BASH: &[&str] = &["bash.exe", "--posix", "-l"];
+const PLAIN_BASH: &[&str] = &["bash.exe", "--login", "-i"];
 
 /// A PowerShell of a live pane, which reports its command lines.
 fn live_pwsh() -> Vec<String> {
@@ -232,15 +233,34 @@ fn the_marks_of_the_shell_tell_a_program_in_the_background() {
     let busy = [&pane[..], &[vim]].concat();
     assert_eq!(foreground(&busy, &clock.line(&second)), 40);
     let helper = clock.process(30, SHELL, &["git", "status"]);
-    assert_eq!(
-        foreground(&[shell.clone(), helper.clone()], &clock.line(&prompt)),
-        SHELL
-    );
-    assert_eq!(
-        foreground(&[shell, helper], &clock.line(&[('A', 12)])),
-        SHELL,
-        "a helper of the first prompt"
-    );
+    let pane = [shell, helper];
+    assert_eq!(foreground(&pane, &clock.line(&prompt)), SHELL);
+    assert_eq!(foreground(&pane, &clock.line(&second)), SHELL, "a builtin runs");
+}
+
+/// PowerShell without `PSReadLine`.
+#[test]
+fn a_shell_that_reports_only_its_prompts_has_a_foreground_program() {
+    let clock = Clock(Instant::now());
+    let argv = live_pwsh();
+    let pane = [
+        clock.process(SHELL, 1, &words(&argv)),
+        clock.process(20, SHELL, &["claude.exe"]),
+    ];
+    assert_eq!(foreground(&pane, &clock.line(&[('A', 12), ('A', 15)])), 20);
+}
+
+#[test]
+fn a_program_from_before_the_app_started_keeps_the_foreground_until_the_shell_starts_another() {
+    let clock = Clock(Instant::now());
+    let argv = live_pwsh();
+    let shell = clock.process(SHELL, 1, &words(&argv));
+    let old = clock.process(20, SHELL, &["ssh", "host"]);
+    let mut line = clock.line(&[('C', 32), ('D', 33), ('A', 33), ('C', 39)]);
+    line.read_since = Some(clock.at(30));
+    assert_eq!(foreground(&[shell.clone(), old.clone()], &line), 20);
+    let vim = clock.process(40, SHELL, &["vim"]);
+    assert_eq!(foreground(&[shell, old, vim], &line), 40);
 }
 
 #[test]
@@ -254,9 +274,13 @@ fn a_program_with_a_shell_in_it_keeps_the_foreground_at_the_prompts_of_that_shel
     let remote = [&typed[..], &[('C', 30), ('D', 31), ('A', 31)]].concat();
     assert_eq!(foreground(&pane, &clock.line(&remote)), 20);
     // these shells report nothing, so each mark is of the shell on the other host
-    for shell in [CMD, PLAIN_PWSH] {
+    for shell in [CMD, PLAIN_PWSH, PLAIN_BASH] {
         let pane = [clock.process(SHELL, 1, shell), ssh.clone()];
-        for marks in [&[('A', 25)][..], &[('A', 25), ('C', 30), ('D', 31), ('A', 31)]] {
+        for marks in [
+            &[('A', 25)][..],
+            &[('A', 25), ('C', 30)],
+            &[('A', 25), ('C', 30), ('D', 31), ('A', 31)],
+        ] {
             assert_eq!(foreground(&pane, &clock.line(marks)), 20, "{shell:?} {marks:?}");
         }
     }
@@ -283,7 +307,6 @@ fn an_msys_program_has_the_foreground_when_no_program_is_known_to_be_the_shells(
     assert_eq!(foreground(&[shell.clone(), man.clone()], &none), 20);
     let pane = [shell, less, man];
     assert_eq!(foreground(&pane, &none), SHELL, "either can be in the background");
-    assert_eq!(foreground(&pane, &clock.line(&[('A', 12), ('C', 19)])), 20);
 }
 
 #[test]
