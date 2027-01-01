@@ -85,26 +85,7 @@
             }
             let machines = MachineStore(directory: directory)
             if arguments.contains(CoreChoice.fakeSessionArgument) {
-                FakeSessionWorld.seed(
-                    machines,
-                    core: core,
-                    keyId: key.id,
-                    asks: arguments.contains(CoreChoice.fakeAskArgument),
-                    companion: arguments.contains(CoreChoice.fakeCompanionArgument),
-                    chatCue: arguments.contains(CoreChoice.fakeChatArgument) ? cue : nil
-                )
-                if arguments.contains(CoreChoice.fakeImageArgument) {
-                    FakeImageWorld.seed(core)
-                }
-                if arguments.contains(CoreChoice.fakePagesArgument) {
-                    FakePagesWorld.seed(core, cue: cue)
-                }
-                if arguments.contains(CoreChoice.fakeSessionEndArgument) {
-                    FakeSessionWorld.script(core, cue: cue)
-                }
-                if arguments.contains(CoreChoice.fakeDuplicateFailsArgument) {
-                    core.failNext("duplicateSession", with: .Remote(reason: FakeSessionWorld.duplicateRefusal))
-                }
+                seedSession(machines, core: core, arguments: arguments, cue: cue)
             }
             if arguments.contains(CoreChoice.fakeAgtermArgument) {
                 FakeAgtermWorld.seed(machines, core: core, keyId: key.id)
@@ -154,6 +135,36 @@
                 core.emit(read(pane: next, canRemember: false))
             }
             return graph
+        }
+
+        // the machine `split` with its session, and what the launch arguments ask of the session
+        @MainActor
+        private static func seedSession(
+            _ machines: MachineStore,
+            core: FakeMobileCore,
+            arguments: [String],
+            cue: @escaping @Sendable (FakeCues.Cue) async -> Void
+        ) {
+            FakeSessionWorld.seed(
+                machines,
+                core: core,
+                keyId: key.id,
+                asks: arguments.contains(CoreChoice.fakeAskArgument),
+                companion: arguments.contains(CoreChoice.fakeCompanionArgument),
+                chatCue: arguments.contains(CoreChoice.fakeChatArgument) ? cue : nil
+            )
+            if arguments.contains(CoreChoice.fakeImageArgument) {
+                FakeImageWorld.seed(core)
+            }
+            if arguments.contains(CoreChoice.fakePagesArgument) {
+                FakePagesWorld.seed(core, cue: cue)
+            }
+            if arguments.contains(CoreChoice.fakeSessionEndArgument) {
+                FakeSessionWorld.script(core, cue: cue)
+            }
+            if arguments.contains(CoreChoice.fakeDuplicateFailsArgument) {
+                core.failNext("duplicateSession", with: .Remote(reason: FakeSessionWorld.duplicateRefusal))
+            }
         }
 
         // the calls of `core` that wait for a cue, as the launch arguments ask
