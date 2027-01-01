@@ -225,6 +225,47 @@ fn a_pane_overlay_covers_its_pane_and_gives_the_keyboard_back_when_closed(cx: &m
     assert!(h.focused(session, &token), "the pane takes the keyboard back");
 }
 
+/// The lead cover of a pane below an overlay takes the lead for no press and no click, and the overlay keeps the
+/// keyboard. When the overlay closes, a press takes the pane again.
+#[gpui_kit::test]
+fn the_lead_cover_below_an_overlay_hears_no_press_and_no_click(cx: &mut TestAppContext) {
+    const COVER: &str = "pane-lead-cover-left";
+
+    let resources = live_resources();
+    let (mut h, session, _, _) = covered_live_pane(cx, resources.path());
+    h.cx.activate_a11y();
+    for pane in [Some("left"), None] {
+        h.dispatch(Command::Session(SessionCmd::OverlayOpen), session, |args| {
+            args.command = Some("exec cat".to_owned());
+            args.pane = pane.map(str::to_owned);
+            args.size_percent = pane.is_none().then_some(50);
+        });
+        h.turn();
+        let tree = h.cx.a11y_tree_update().expect("the accessibility tree of the deck");
+        let cover = tree.nodes.iter().any(|(_, node)| node.author_id() == Some(COVER));
+        assert_eq!(cover, pane.is_none(), "a pane overlay hides the cover: {pane:?}");
+        if cover {
+            crate::chrome::button::tests::press_id(h.cx, COVER);
+        }
+        // beside the floating program
+        h.cx.simulate_click(gpui_kit::point(px(20.), px(20.)), gpui_kit::Modifiers::default());
+        h.turn();
+        assert!(h.state.core.take_pane_replacements().is_empty(), "{pane:?}");
+        let keyboard = match pane {
+            Some(_) => pane_overlays(&mut h, session)[0].2,
+            None => program(&mut h, session).unwrap().1,
+        };
+        assert!(keyboard, "the overlay keeps the keyboard: {pane:?}");
+        h.dispatch(Command::Session(SessionCmd::OverlayClose), session, |args| {
+            args.pane = pane.map(str::to_owned);
+        });
+        h.turn();
+    }
+    crate::chrome::button::tests::press_id(h.cx, COVER);
+    h.turn();
+    assert_eq!(h.state.core.take_pane_replacements().len(), 1);
+}
+
 /// A replica of a job on a Windows origin runs in that origin's pseudoconsole: its overlay's launch, session-wide or
 /// over a pane, takes the program's legacy keys, and a local program's does not.
 #[gpui_kit::test]
