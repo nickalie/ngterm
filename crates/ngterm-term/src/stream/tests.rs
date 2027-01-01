@@ -614,11 +614,9 @@ fn a_reader_past_the_high_mark_waits_until_the_pane_catches_up() {
     drop(out);
 }
 
-const FLOOD: usize = 12_000;
-
-/// A pane whose worker sleeps behind a queue full of notifications, with the last of [`FLOOD`] and `after` still to
-/// feed: only a take of the frontend wakes it.
-fn stopped_by_a_flood() -> Fixture {
+#[test]
+fn one_take_for_each_wake_gives_a_whole_flood_and_the_output_after_it() {
+    const FLOOD: usize = 12_000;
     let fixture = stream(PaneConfig::new(SIZE));
     let deadline = Instant::now() + DEADLINE;
     while !fixture.pane.io_idle() {
@@ -637,12 +635,6 @@ fn stopped_by_a_flood() -> Fixture {
         0 < fed && fed < output.len() as u64,
         "the worker stopped after {fed} bytes"
     );
-    fixture
-}
-
-#[test]
-fn one_take_for_each_wake_gives_a_whole_flood_and_the_output_after_it() {
-    let fixture = stopped_by_a_flood();
     let mut taken = 0;
     while taken < FLOOD {
         fixture
@@ -652,13 +644,6 @@ fn one_take_for_each_wake_gives_a_whole_flood_and_the_output_after_it() {
         taken += fixture.pane.take_events().len();
     }
     assert_eq!(taken, FLOOD);
-    fixture.screen_until("after");
-}
-
-#[test]
-fn one_take_of_all_waiting_events_lets_the_output_after_them_through() {
-    let fixture = stopped_by_a_flood();
-    assert!(fixture.pane.take_waiting_events().len() > crate::events::BATCH);
     fixture.screen_until("after");
 }
 

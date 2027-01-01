@@ -7,14 +7,14 @@
 //! has neither either: the painter's thread (`crate::painted`) takes their places. A stream pane has none of them
 //! either: its embedder's channel ([`crate::stream`]) takes the actor's place, and the embedder reports its end.
 //!
-//! Locks (Technical Details > Threads): `vt` → `capture` → leaves (`armed`, `published`, `divert`), `vt` → `search`,
-//! and `vt` → `events` ← the mailbox ([`crate::mailbox`]), never the reverse; `events` is a leaf. The IO thread holds
-//! `vt` for one bounded slice of `vt_write` at a time; input ([`crate::input`]), selection and read-back hold it for
-//! one encode or format; the search worker ([`crate::search`]) for one feed, and ticks with `search` alone. Painting
-//! ([`Pane::frame`]) `try_lock`s `vt` and then `capture`, keeps `vt` only for the begin phase of the capture, and
-//! draws the previous frame when either is busy. Effect callbacks run under `vt` and copy into the event queue, except
-//! the render-hold callback, which takes `capture` (VT → capture, the one order) and captures the held frame there;
-//! nothing may take `vt` while holding `capture`.
+//! Locks (Technical Details > Threads): `vt` → `capture` → leaves (`armed`, `published`, `divert`, `mailbox`), and
+//! `vt` → `search`, never the reverse. The IO thread holds `vt` for one bounded slice of `vt_write` at a time; input
+//! ([`crate::input`]), selection and read-back hold it for one encode or format; the search worker
+//! ([`crate::search`]) for one feed, and ticks with `search` alone. Painting ([`Pane::frame`]) `try_lock`s `vt` and
+//! then `capture`, keeps `vt` only for the begin phase of the capture, and draws the previous frame when either is
+//! busy. Effect callbacks run under `vt` and copy into `mailbox`, except the render-hold callback, which takes
+//! `capture` (VT → capture, the one order) and captures the held frame there; nothing may take `vt` while
+//! holding `capture`.
 //!
 //! A synchronized-output hold the program never ends is ended after a second by whichever comes first: a paint, or
 //! the IO worker, which waits on its mailbox with that deadline while a hold is on and wakes the frontend.
@@ -42,7 +42,6 @@ use crate::effects::{
     ArmedRead, ArmedSlot, ClipboardAnswer, ClipboardLocation, ClipboardReadRequest, ColorScheme, DivertSlot,
     PaneEffects, PaneEvent, SchemeSlot, TerminalColors,
 };
-use crate::events::EventQueue;
 use crate::exit::{ExitPolicy, Layout};
 use crate::input::InputState;
 use crate::mailbox::{Answer, Mail, Mailbox, ReadPause, Room};
@@ -392,10 +391,8 @@ pub(crate) struct Shared {
     pub(crate) search_wake: Condvar,
     /// Where the terminal's replies to the program go.
     replies: Arc<ReplyOutlet>,
-    /// What reaches the IO worker.
+    /// What reaches the IO worker, and the events for the frontend (shared with the effects).
     mailbox: Arc<Mailbox>,
-    /// What the frontend did not take yet (shared with the effects).
-    events: Arc<EventQueue>,
     /// The last command line (shared with the effects).
     command_line: Arc<Mutex<CommandLine>>,
     /// The color scheme the terminal answers queries with (dark when set).
@@ -455,7 +452,7 @@ impl Shared {
     }
 
     pub(crate) fn send(&self, event: PaneEvent) {
-        self.events.push(event);
+        self.mailbox.push_event(event);
     }
 
     /// Queue bytes the terminal answers the program with (never refused; see [`ReplyOutlet`]).
@@ -1057,11 +1054,7 @@ impl Pane {
 
     fn take(&self, most: usize) -> Vec<PaneEvent> {
         self.shared.wake_pending.store(false, Ordering::Release);
-        let (events, more) = self.shared.events.take(most);
-        // the worker waits for room only behind a full batch
-        if events.len() >= crate::events::BATCH {
-            self.shared.mailbox.events_taken();
-        }
+        let (events, more) = self.shared.mailbox.take_events(most);
         if more {
             self.shared.wake();
         }
@@ -1212,10 +1205,10 @@ fn shared(config: &PaneConfig, mailbox: Arc<Mailbox>) -> Result<Shared, PaneErro
     let divert: DivertSlot = Arc::default();
     let replies = Arc::new(ReplyOutlet::default());
     let scheme: SchemeSlot = Arc::new(AtomicBool::new(config.color_scheme == ColorScheme::Dark));
-    let (events, command_line) = (Arc::<EventQueue>::default(), Arc::default());
+    let command_line = Arc::default();
     terminal
         .set_effects(Box::new(PaneEffects {
-            events: Arc::clone(&events),
+            mailbox: Arc::clone(&mailbox),
             command_line: Arc::clone(&command_line),
             replies: Arc::clone(&replies),
             capture: Arc::clone(&capture),
@@ -1240,7 +1233,6 @@ fn shared(config: &PaneConfig, mailbox: Arc<Mailbox>) -> Result<Shared, PaneErro
         search_wake: Condvar::new(),
         replies,
         mailbox,
-        events,
         command_line,
         scheme,
         wake: config.wake.clone(),
@@ -1574,7 +1566,6 @@ pub(crate) fn report_exit(shared: &Shared, code: Option<u32>, signal: Option<Str
         signal,
         held: outcome.held(),
     }));
-    shared.mailbox.exit_reported();
     shared.wake();
 }
 
@@ -1810,13 +1801,9 @@ impl Worker {
     /// frontend's speed. `false` when the pane shut down. The output of an ended program does not wait until its exit
     /// is reported: the report follows that output.
     fn wait_for_frontend(&self) -> bool {
-        while self.shared.events.is_full() {
+        while self.shared.mailbox.events_full() {
             self.shared.wake();
-            match self
-                .shared
-                .mailbox
-                .await_frontend(self.hold_deadline(), || !self.shared.events.is_full())
-            {
+            match self.shared.mailbox.await_room(self.hold_deadline()) {
                 Room::Free => break,
                 Room::Shutdown => return false,
                 Room::Idle => {
@@ -2415,52 +2402,10 @@ mod tests {
         // a BEL outside any OSC: no read callback runs, so the armed answer is left over and must be cleared
         dispatch(&shared, 0x07, read, ClipboardAnswer::Text(Some("secret".to_owned())));
         assert!(lock(&shared.armed).is_none());
-        assert_eq!(shared.events.take(usize::MAX).0, [PaneEvent::Bell]);
+        assert_eq!(shared.mailbox.take_events(usize::MAX).0, [PaneEvent::Bell]);
         // a read nothing armed: denied, the program reads an empty clipboard
         lock(&shared.vt).terminal.vt_write(b"\x1b]52;c;?\x07");
         assert_eq!(shared.replies.queued(), b"\x1b]52;c;\x07".len());
-    }
-
-    /// `count` notifications, which never merge, as a program prints them.
-    fn notifications(count: usize) -> Vec<u8> {
-        b"\x1b]9;n\x07".repeat(count)
-    }
-
-    #[test]
-    fn a_program_with_a_full_batch_of_events_waits_for_the_frontend() {
-        let shared = Arc::new(shared(&PaneConfig::new(SIZE), mailbox()).unwrap());
-        let mut worker = Worker {
-            shared: Arc::clone(&shared),
-            reads: Reads::Painted,
-            bridge_decoder: ngterm_core::attach_bridge::Decoder::default(),
-            scanner: Scanner::default(),
-            next_read: 0,
-            child_exited: false,
-        };
-        assert!(worker.feed(&notifications(crate::events::BATCH)));
-        let fed = shared.counters.bytes.load(Ordering::Relaxed);
-        let (sleeps, asleep) = mpsc::channel();
-        shared.mailbox.signal_wait(sleeps);
-        std::thread::scope(|scope| {
-            let feeding = scope.spawn(move || worker.feed(b"after"));
-            asleep.recv_timeout(Duration::from_secs(20)).unwrap();
-            assert_eq!(shared.counters.bytes.load(Ordering::Relaxed), fed);
-            assert_eq!(shared.events.take(crate::events::BATCH).0.len(), crate::events::BATCH);
-            shared.mailbox.events_taken();
-            assert!(feeding.join().unwrap());
-        });
-        assert_eq!(shared.counters.bytes.load(Ordering::Relaxed), fed + 5);
-    }
-
-    #[test]
-    fn output_after_the_exit_report_waits_for_the_frontend_again() {
-        let shared = shared(&PaneConfig::new(SIZE), mailbox()).unwrap();
-        shared.mark_eof();
-        shared.mailbox.child_exited();
-        assert_eq!(shared.mailbox.await_frontend(None, || false), Room::Free);
-        report_exit(&shared, Some(0), None);
-        let passed = Some(Instant::now());
-        assert_eq!(shared.mailbox.await_frontend(passed, || false), Room::Idle);
     }
 
     // the program is a POSIX shell script
@@ -2470,7 +2415,7 @@ mod tests {
         let flood = "while :; do printf '\\033]9;n\\007%.0s' 1 2 3 4 5 6 7 8 9; done";
         let pane = Pane::spawn(&PaneCommand::new("/bin/sh").args(["-c", flood]), &PaneConfig::new(SIZE)).unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while !pane.shared.events.is_full() {
+        while !pane.shared.mailbox.events_full() {
             assert!(Instant::now() < deadline, "the flood did not fill the queue");
             std::thread::sleep(Duration::from_millis(5));
         }

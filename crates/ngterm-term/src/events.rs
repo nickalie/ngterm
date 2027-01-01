@@ -11,12 +11,10 @@
 //!
 //! Every other event stays, and no report is merged across one, so a notification, a clipboard request or the exit
 //! sees the title and the directory that the program set before it. What does not merge is bounded by the IO worker,
-//! which feeds no more output while [`EventQueue::is_full`] (Ghostty's `surfaceMessageWriter` waits for its app mailbox
-//! the same way). Only between the end of the program and its exit report does the output not wait
-//! ([`crate::mailbox::Mailbox::child_exited`]).
+//! which waits while the queue is full (`crate::mailbox::Mailbox::await_room`), as Ghostty's `surfaceMessageWriter`
+//! waits for its app mailbox.
 
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use ngterm_core::model::naming::sanitized;
 use ngterm_core::remote::reconnect::is_notice;
@@ -29,37 +27,33 @@ pub(crate) const BATCH: usize = 1024;
 /// How many events back a new one looks for those it replaces.
 const LOOK_BACK: usize = 16;
 
+/// The events that wait for the frontend, under the lock of the pane's mailbox.
 #[derive(Debug, Default)]
 pub(crate) struct EventQueue {
-    waiting: Mutex<VecDeque<PaneEvent>>,
+    waiting: VecDeque<PaneEvent>,
 }
 
 impl EventQueue {
-    fn lock(&self) -> MutexGuard<'_, VecDeque<PaneEvent>> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn push(&self, event: PaneEvent) {
-        let mut waiting = self.lock();
-        if event == PaneEvent::Bell && recent(&waiting).any(|(_, earlier)| *earlier == PaneEvent::Bell) {
+    pub(crate) fn push(&mut self, event: PaneEvent) {
+        let waiting = &mut self.waiting;
+        if event == PaneEvent::Bell && recent(waiting).any(|(_, earlier)| *earlier == PaneEvent::Bell) {
             return;
         }
-        for index in replaced(&waiting, &event) {
+        for index in replaced(waiting, &event) {
             waiting.remove(index);
         }
         waiting.push_back(event);
     }
 
     /// The oldest events, `most` of them at most, and whether more wait.
-    pub(crate) fn take(&self, most: usize) -> (Vec<PaneEvent>, bool) {
-        let mut waiting = self.lock();
-        let count = waiting.len().min(most);
-        let taken = waiting.drain(..count).collect();
-        (taken, !waiting.is_empty())
+    pub(crate) fn take(&mut self, most: usize) -> (Vec<PaneEvent>, bool) {
+        let count = self.waiting.len().min(most);
+        let taken = self.waiting.drain(..count).collect();
+        (taken, !self.waiting.is_empty())
     }
 
     pub(crate) fn is_full(&self) -> bool {
-        self.lock().len() >= BATCH
+        self.waiting.len() >= BATCH
     }
 }
 
