@@ -237,44 +237,30 @@ fn a_character_of_no_script_keeps_its_fallback_font_at_each_weight() {
     let (_, mut cx) = app(&[VARIABLE, KANA_TEXT, LONG_VOWEL_TEXT]);
     let regular = at(VARIABLE_FAMILY, 400.0);
     // a stop after a space is in the word before it, and one at the end of a line from right to left is not
-    let [word, alone, after_space, other_direction] = [
+    let texts = [
         "\u{30B5}\u{30FC}",
         "\u{30FC}",
         "\u{30B5} \u{3002}",
         "\u{200F} \u{30B5}\u{3002}",
-    ]
-    .map(|text| shape(&mut cx, &regular, text));
-    assert!(drawn_as_text(&word) && word[0].font == word[1].font, "{word:?}");
-    assert!(drawn_as_text(&alone) && alone[0].font != word[1].font, "{alone:?}");
+        // next to text that the font has itself, and after the mark alone
+        "m \u{30FC} \u{30B5}\u{30FC}m \u{416}",
+    ];
+    let lines = texts.map(|text| shape(&mut cx, &regular, text));
+    let [word, alone, after_space, other_direction, _] = &lines;
+    assert!(drawn_as_text(word) && word[0].font == word[1].font, "{word:?}");
+    assert!(drawn_as_text(alone) && alone[0].font != word[1].font, "{alone:?}");
     let font_at = |line: &[Drawn], byte| line.iter().find(|glyph| glyph.byte == byte).map(|glyph| glyph.font);
-    assert_eq!(font_at(&after_space, 4), Some(word[0].font), "{after_space:?}");
-    assert_eq!(font_at(&other_direction, 7), Some(alone[0].font), "{other_direction:?}");
+    assert_eq!(font_at(after_space, 4), Some(word[0].font), "{after_space:?}");
+    assert_eq!(font_at(other_direction, 7), Some(alone[0].font), "{other_direction:?}");
     for weight in [500.0, 600.0, 700.0] {
         let font = at(VARIABLE_FAMILY, weight);
-        // also next to text that the font has itself, and after the mark alone
-        for text in [
-            "\u{30FC}",
-            "\u{30B5}\u{30FC}",
-            "m \u{30FC} \u{30B5}\u{30FC}m \u{416}",
-            "\u{200F} \u{30B5}\u{3002}",
-            "\u{30B5} \u{3002}",
-        ] {
-            let drawn = shape(&mut cx, &font, text);
-            let expected = shape(&mut cx, &regular, text);
-            assert_eq!(drawn.len(), expected.len(), "{text} at {weight}");
-            for (glyph, expected) in drawn.iter().zip(&expected) {
-                let is_own = expected.font == cx.text_system().resolve_font(&regular);
-                let expected_font = if is_own {
-                    cx.text_system().resolve_font(&font)
-                } else {
-                    expected.font
-                };
-                assert_eq!(
-                    (glyph.glyph, glyph.font),
-                    (expected.glyph, expected_font),
-                    "{text} at {weight}"
-                );
+        let [own, own_at_weight] = [&regular, &font].map(|font| cx.text_system().resolve_font(font));
+        for (text, line) in texts.iter().zip(&lines) {
+            let mut expected = line.clone();
+            for glyph in expected.iter_mut().filter(|glyph| glyph.font == own) {
+                glyph.font = own_at_weight;
             }
+            assert_eq!(shape(&mut cx, &font, text), expected, "{text} at {weight}");
         }
     }
 }
