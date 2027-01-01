@@ -5,8 +5,6 @@
 
 use std::borrow::Cow;
 
-use crate::model::naming::sanitized;
-
 const ESC: char = '\u{1b}';
 const BEL: char = '\u{07}';
 
@@ -53,7 +51,7 @@ pub fn is_line_break(c: char) -> bool {
 pub fn one_line(text: &str) -> String {
     stripping_escapes(text)
         .split(is_line_break)
-        .map(|line| sanitized(&line.replace('\t', " ")).trim().to_owned())
+        .map(|line| line.replace('\t', " ").replace(char::is_control, "").trim().to_owned())
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join(" ")

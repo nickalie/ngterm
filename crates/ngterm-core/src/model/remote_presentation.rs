@@ -22,6 +22,7 @@ use crate::remote::frames::{
     Body, PresentationLayout, PresentationMode, PresentationName, PresentationPane, PresentationStatus,
 };
 use crate::remote::status_clear::{PresentationClearReason, PresentationSeen};
+use crate::terminal_text::one_line;
 
 /// What attaching one of the origin's panes again takes (upstream's `RemoteBinding.Origin`): taking the lead back is a
 /// fresh attach, and the pane's first command line cannot be reused, since it carries that attachment's nonce.
@@ -137,7 +138,8 @@ impl RemoteConnection {
                 "Connecting to {host} for status, context, notifications, dialogs and overlays"
             )),
             Self::Failed(reason) => Some(format!(
-                "Lost the connection to {host} ({reason}), retrying. Close and reattach the session to retry now."
+                "Lost the connection to {host} ({}), retrying. Close and reattach the session to retry now.",
+                one_line(reason)
             )),
         }
     }
@@ -934,6 +936,13 @@ mod tests {
                 .row_notice("box")
                 .unwrap(),
             "Lost the connection to box (exit 255), retrying. Close and reattach the session to retry now."
+        );
+        assert_eq!(
+            RemoteConnection::Failed("Connection reset by peer\r\n\u{1b}[31mlost\u{1b}[0m".to_owned())
+                .row_notice("box")
+                .unwrap(),
+            "Lost the connection to box (Connection reset by peer lost), retrying. Close and reattach the session to \
+             retry now."
         );
         assert!(RemoteConnection::Connecting.row_notice("box").unwrap().contains("box"));
     }

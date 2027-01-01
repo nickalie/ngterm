@@ -368,6 +368,37 @@ fn a_page_member_refused_as_unreadable_waits_for_the_next_list() {
 }
 
 #[test]
+fn a_handed_page_that_gets_no_answer_says_what_ssh_said_on_one_line() {
+    let mut viewer = following(&[]);
+    viewer.refuse_page_attach("Connection reset by peer\r\n\u{1b}[31mConnection lost\u{1b}[0m\r\n");
+    viewer.fixture.core.take_notifications();
+    let companion = crate::remote::frames::PresentationCompanion {
+        session: CHILD.to_owned(),
+    };
+    viewer.fixture.core.attach_handed_companion(viewer.session, &companion);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !viewer.fixture.core.remote.viewer.handed_companions.is_empty() {
+        assert!(std::time::Instant::now() < deadline, "the handover never finished");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        viewer.fixture.core.remote_tick(std::time::Instant::now());
+    }
+    let bodies: Vec<String> = viewer
+        .fixture
+        .core
+        .take_notifications()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            crate::NotificationEffect::App { body, .. } => Some(body),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        bodies,
+        ["Could not show a page companion from origin: Connection reset by peer Connection lost"]
+    );
+}
+
+#[test]
 fn a_page_member_handed_over_under_another_session_waits_and_under_this_row_is_shown_beneath_it() {
     let handover = |parent: &str| handover(parent, false);
     let list = json!({"kind": "companions", "companions": {"members": [{"id": CHILD, "kind": "page"}]}});
