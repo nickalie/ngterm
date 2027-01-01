@@ -369,15 +369,6 @@ impl Viewer {
         });
     }
 
-    /// The origin gives `session overlay page-attach` no answer from now on, ssh printing `stderr`.
-    pub(super) fn refuse_page_attach(&self, stderr: &str) {
-        *self.runner.page_attach.lock().unwrap() = Some(RemoteCommandResult {
-            status: 255,
-            stdout: String::new(),
-            stderr: stderr.to_owned(),
-        });
-    }
-
     /// Holds the origin's next companion create until the answer the returned sender gives.
     pub(super) fn gate_create(&self) -> std::sync::mpsc::Sender<RemoteCommandResult> {
         let (send, receive) = std::sync::mpsc::channel();
