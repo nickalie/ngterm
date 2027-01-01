@@ -2022,8 +2022,11 @@ fn loads_nothing_ahead(parent: isize, store: Store, javascript: bool) {
     if javascript {
         main_script(&native, "document.forms[0].submit()");
         take_report(&reports, |r| matches!(r, Report::Title(title) if title == "form"));
-        // the form's load can end after its title, and its end is not the next load's
-        take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+        if std::env::var_os("PROBE_OLD").is_some() {
+            reports.borrow_mut().clear();
+        } else {
+            take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
+        }
         native.load_url(&site.address());
         take_report(&reports, |r| matches!(r, Report::Completed { success: true, .. }));
     }
@@ -2141,4 +2144,161 @@ fn invalid_specifications(parent: isize, environment: &ICoreWebView2Environment,
         result.lock().unwrap().take().unwrap().is_err(),
         "the clear reports why it could not start"
     );
+}
+
+// MARK: - probe 1377
+
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+        * 1000.0
+}
+
+/// Pumps until `ready` or `limit`; whether it came.
+fn came(limit: Duration, mut ready: impl FnMut() -> bool) -> bool {
+    let until = Instant::now() + limit;
+    while !ready() {
+        if Instant::now() > until {
+            return false;
+        }
+        let _ = pump_for(Duration::from_millis(1));
+    }
+    true
+}
+
+fn probe_page(parent: isize, dir: &Path, environment: Option<&ICoreWebView2Environment>, profile: &str) -> Spec {
+    let mut page = spec(parent, dir, &Rc::default());
+    page.store.environment = environment.cloned();
+    page.store.profile = profile.to_owned();
+    page.block_network = false;
+    page.grant = None;
+    page.text = None;
+    page.zoom = 1.0;
+    page.trusted_document_script = None;
+    page.text_channel = false;
+    page
+}
+
+/// What a warm profile costs and gives: a page that posts a tick each 20 ms is shown, a hidden web view then makes the
+/// profile of the next page, and the next page loads on it or on a new one.
+#[test]
+#[ignore = "probe"]
+fn probe_spare() {
+    // SAFETY: this test thread's own apartment.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let dir = tempfile::tempdir().unwrap();
+    let parent = host_window().unwrap();
+    let web = std::env::var("PROBE_WEB").unwrap();
+    let ticks: Rc<RefCell<Vec<Instant>>> = Rc::default();
+    let first = probe_page(parent, dir.path(), None, "first");
+    let keeper = Native::create(&first).unwrap();
+    keeper.load_url("about:blank");
+    keeper.keep_profile();
+    let environment = keeper.environment();
+    for index in 0..std::env::var("PROBE_ROUNDS").unwrap().parse::<u32>().unwrap() {
+        let mut shown = probe_page(parent, dir.path(), Some(&environment), &format!("shown-{index}"));
+        shown.visible = true;
+        let heard = Rc::clone(&ticks);
+        shown.post = Rc::new(move |report| {
+            if matches!(report, Report::Message(_)) {
+                heard.borrow_mut().push(Instant::now());
+            }
+        });
+        let shown = Native::create(&shown).unwrap();
+        shown.load_url(&format!("{web}/tick"));
+        assert!(came(Duration::from_secs(20), || ticks.borrow().len() > 20));
+        came(Duration::from_secs(1), || false);
+        let gap = |from: Instant| {
+            let ticks = ticks.borrow();
+            let after: Vec<_> = ticks.iter().filter(|at| **at >= from).copied().collect();
+            std::iter::once(from)
+                .chain(after.iter().copied())
+                .zip(after.iter().copied())
+                .map(|(one, next)| next.saturating_duration_since(one).as_millis())
+                .max()
+                .unwrap_or_default()
+        };
+        let quiet = Instant::now();
+        came(Duration::from_secs(2), || false);
+        let calm = gap(quiet);
+        let warm = index % 2 == 0;
+        let profile = format!("next-{index}");
+        let before = now_ms();
+        let begun = Instant::now();
+        let spare = warm.then(|| {
+            let store = Store {
+                environment: Some(environment.clone()),
+                user_data: dir.path().to_path_buf(),
+                profile: profile.clone(),
+                private: true,
+            };
+            web_view(&store, parent, |builder| builder.with_visible(false)).unwrap()
+        });
+        let made = begun.elapsed().as_millis();
+        came(Duration::from_secs(4), || false);
+        let stall = gap(begun);
+        let after = now_ms();
+        let done = Rc::new(Cell::new(false));
+        let mut next = probe_page(parent, dir.path(), Some(&environment), &profile);
+        let ended = Rc::clone(&done);
+        next.post = Rc::new(move |report| {
+            if matches!(report, Report::Completed { .. }) {
+                ended.set(true);
+            }
+        });
+        let began = Instant::now();
+        let next = Native::create(&next).unwrap();
+        let create = began.elapsed().as_millis();
+        drop(spare);
+        let asked = now_ms();
+        next.load_url(&format!("{web}/spare-{index}-end"));
+        came(Duration::from_secs(20), || done.get());
+        println!(
+            "PROBE {}",
+            serde_json::json!({"index": index, "warm": warm, "spare_made": made, "calm_gap": calm, "stall": stall,
+                "before": before, "after": after, "create": create, "asked": asked, "completed": now_ms()})
+        );
+        drop((next, shown));
+        ticks.borrow_mut().clear();
+    }
+    drop(ANCHOR.take());
+    came(Duration::from_secs(2), || false);
+}
+
+/// The click test alone, many times: `PROBE_OLD` has the wait that took the form's end for the next load's.
+#[test]
+#[ignore = "probe"]
+fn probe_ahead() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MoveWindow, SW_SHOWNOACTIVATE, ShowWindow};
+
+    // SAFETY: this test thread's own apartment.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let dir = tempfile::tempdir().unwrap();
+    let window = test_window(
+        "ngterm-probe-ahead",
+        Some(DefWindowProcW),
+        WS_POPUP,
+        std::ptr::null_mut(),
+    );
+    // SAFETY: this thread's own window.
+    unsafe { MoveWindow(window, 0, 0, 640, 480, 1) };
+    // SAFETY: as above.
+    unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+    let parent = window.expose_provenance().cast_signed();
+    let keeper = Native::create(&probe_page(parent, dir.path(), None, "first")).unwrap();
+    let environment = keeper.environment();
+    for index in 0..std::env::var("PROBE_ROUNDS").unwrap().parse::<u32>().unwrap() {
+        let store = Store {
+            environment: Some(environment.clone()),
+            user_data: dir.path().to_path_buf(),
+            profile: format!("ahead-{index}"),
+            private: true,
+        };
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            loads_nothing_ahead(parent, store, true)
+        }));
+        println!("PROBE {}", serde_json::json!({"index": index, "ok": ran.is_ok()}));
+    }
 }
