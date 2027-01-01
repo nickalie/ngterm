@@ -104,16 +104,14 @@ pub(crate) fn defers() -> bool {
     WRITER.get().is_some_and(|writer| !writer.lock().closed)
 }
 
-/// Every content that a crash before the next save of `path` lands can leave there.
-pub(crate) fn contents(path: &Path) -> Vec<io::Result<Vec<u8>>> {
+/// Whether every content that a crash before the next save of `path` lands can leave there is `complete`. Of the saves
+/// that wait, only those that no incomplete one follows still delete `mark`.
+pub(crate) fn vouch(path: &Path, mark: &Path, complete: impl Fn(&[u8]) -> bool) -> bool {
     // the disk last: a save that lands in between is then in both
-    let waiting = WRITER
+    WRITER
         .get()
-        .map(|writer| writer.lock().unsynced(path))
-        .unwrap_or_default();
-    let mut contents: Vec<_> = waiting.iter().map(|bytes| Ok(bytes.to_vec())).collect();
-    contents.push(fs::read(path));
-    contents
+        .is_none_or(|writer| writer.lock().vouch(path, mark, &complete))
+        && fs::read(path).is_ok_and(|bytes| complete(&bytes))
 }
 
 /// The content of `path` as the last [`save`] or [`remove`] left it.
@@ -153,13 +151,6 @@ pub fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Keeps `mark` when the saves that wait land: it now says what they lack.
-pub(crate) fn keep(mark: &Path) {
-    if let Some(writer) = WRITER.get() {
-        writer.lock().keep(mark);
-    }
-}
-
 /// Waits until nothing of `path` waits; false when its last save failed after it was accepted, which
 /// [`take_failure`] then gives.
 pub(crate) fn wait(path: &Path) -> bool {
@@ -196,8 +187,9 @@ pub(crate) fn settle(limit: Duration) {
 
 /// Ends the writer at the quit: waits up to `limit` for the disk, then puts what is left in place with no sync.
 pub fn finish(limit: Duration) {
-    if let Some(writer) = WRITER.get() {
-        writer.finish(limit);
+    if let Some(unflushed) = WRITER.get().and_then(|writer| writer.finish(limit)) {
+        // a thread: the flush can hold the delete; when the process ends first, a later launch deletes the file
+        let _ = std::thread::Builder::new().spawn(move || delete(&unflushed));
     }
 }
 
@@ -287,11 +279,6 @@ impl Queue {
         waiting.filter_map(Step::save).chain(&self.syncing)
     }
 
-    fn unsynced(&self, path: &Path) -> Vec<Arc<[u8]>> {
-        let saves = self.saves().filter(|save| save.path == path);
-        saves.map(|save| Arc::clone(&save.bytes)).collect()
-    }
-
     fn pending(&self, path: &Path) -> Option<Pending> {
         if let Some(Step::Remove(_)) = self.step(path) {
             return Some(Pending::Removed);
@@ -303,11 +290,16 @@ impl Queue {
         unmarked.then_some(Pending::Removed)
     }
 
-    fn keep(&mut self, mark: &Path) {
-        let waiting = self.waiting.iter_mut().filter_map(Step::save_mut);
-        for save in waiting.chain(&mut self.syncing) {
-            save.mark.take_if(|unmarked| unmarked == mark);
+    fn vouch(&mut self, path: &Path, mark: &Path, complete: impl Fn(&[u8]) -> bool) -> bool {
+        let mut all = true;
+        let waiting = self.waiting.iter_mut().chain(&mut self.last).rev();
+        for save in waiting.filter_map(Step::save_mut).chain(&mut self.syncing) {
+            if save.path == path {
+                all &= complete(&save.bytes);
+                save.mark = all.then(|| mark.to_owned());
+            }
         }
+        all
     }
 
     /// Adds `step` at the end and returns the one of the same file that it replaces.
@@ -359,7 +351,7 @@ fn not_first() -> io::Error {
     io::Error::other("a file that must be saved first was not saved")
 }
 
-fn delete(path: &Path) {
+pub(super) fn delete(path: &Path) {
     if let Err(error) = fs::remove_file(path)
         && error.kind() != io::ErrorKind::NotFound
     {
@@ -507,7 +499,8 @@ impl StateWriter {
             .0
     }
 
-    fn finish(&self, limit: Duration) {
+    /// Returns the temporary file whose sync still runs, when a copy is in place of it.
+    fn finish(&self, limit: Duration) -> Option<PathBuf> {
         let mut queue = self.settle(limit);
         queue.closed = true;
         let syncing = queue.syncing.take();
@@ -515,12 +508,12 @@ impl StateWriter {
         if files > 0 {
             tracing::warn!(files, "the disk is slow: the last state files are written with no sync");
         }
-        let mut copied = None;
+        let mut unflushed = None;
         if let Some(mut save) = syncing {
             // a copy: Windows holds a rename of the file whose flush still runs until the flush ends; with no room for
             // one, that file itself
             if let Ok((_, temporary)) = write_temporary(&save.path, &save.bytes) {
-                copied = Some(std::mem::replace(&mut save.temporary, temporary));
+                unflushed = Some(std::mem::replace(&mut save.temporary, temporary));
             }
             queue.land(save, Ok(()));
         }
@@ -533,11 +526,8 @@ impl StateWriter {
                 Step::Remove(path) => delete(&path),
             }
         }
-        // last, for a flush can hold the delete; on Windows the next launch deletes the file
-        if let Some(temporary) = copied.filter(|_| cfg!(unix)) {
-            delete(&temporary);
-        }
         self.shared.changed.notify_all();
+        unflushed
     }
 }
 
