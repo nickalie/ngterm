@@ -191,6 +191,8 @@ fn a_program_in_the_background_of_a_cmd_never_has_the_foreground() -> TestResult
         |group| *group == program,
     );
     assert!(runs("600").is_some() && runs("601").is_some());
+    let group: Vec<i32> = table.group(shell.pid()).iter().map(|member| member.pid).collect();
+    assert_eq!(Some(group), program.map(|program| vec![shell.pid(), program]));
     Ok(())
 }
 

@@ -277,6 +277,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
     use std::process::Command;
+    use std::time::Duration;
 
     use super::*;
     use crate::live::shell_integration::own_report;
@@ -1162,8 +1163,9 @@ mod tests {
         );
     }
 
-    /// A shell with a line reader signs each start and each prompt. A start is later than each program of the line before,
-    /// also if the line was in the input already. Without a line reader, it signs nothing.
+    /// A shell with a line reader signs each start and each prompt, until another reader replaces that of the integration.
+    /// A start is later than each program of the line before, and 16 ms before each program of its own line, also if the
+    /// line was in the input already. Without a line reader, it signs nothing.
     #[test]
     fn a_powershell_replay_signs_its_reports_only_with_a_line_reader() {
         let Some(pwsh) = pwsh() else {
@@ -1189,7 +1191,8 @@ mod tests {
             let script = format!(
                 "Microsoft.PowerShell.Management\\Remove-Item -Path Function:\\PSConsoleHostReadLine -ErrorAction \
                  Ignore ; {reader} ; {replay} ; \
-                 foreach ($line in 1..9) {{ [System.Console]::Write((prompt)) ; {read} ; {program} }}"
+                 foreach ($line in 1..9) {{ [System.Console]::Write((prompt)) ; {read} ; {program} }} ; \
+                 {reader} ; [System.Console]::Write((prompt))"
             );
             let output = run_pwsh(&pwsh, &script, &dir.path().join("unused"));
             let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1206,7 +1209,7 @@ mod tests {
                 assert!(signed.is_empty() && ends == 0, "{stdout:?}");
                 continue;
             }
-            assert_eq!((signed.len(), ends), (19, 9), "{stdout:?}");
+            assert_eq!((signed.len(), ends), (19, 10), "{stdout:?}");
             let time = |report: &OwnReport| match report {
                 OwnReport::Line { since } => Some(*since),
                 OwnReport::Prompt => None,
@@ -1226,6 +1229,12 @@ mod tests {
                 times[0].is_some() && times.is_sorted_by(|before, after| before < after),
                 "{stdout:?}"
             );
+            let early = times.as_chunks::<2>().0.iter().map(|[start, program]| {
+                let gap = program.unwrap().duration_since(start.unwrap());
+                gap.unwrap()
+            });
+            let least = early.min().unwrap();
+            assert!(least >= Duration::from_millis(16), "{least:?}");
         }
     }
 

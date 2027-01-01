@@ -242,6 +242,25 @@ fn an_msys_program_has_the_foreground_when_no_program_is_known_to_be_the_shells(
     assert_eq!(foreground(&[shell.clone(), man.clone()], &none), 20);
     let pane = [shell, less, man];
     assert_eq!(foreground(&pane, &none), SHELL, "either can be in the background");
+    let [_, _, man] = pane;
+    let pane = [clock.process(SHELL, 1, PWSH), clock.process(11, SHELL, BASH), man];
+    assert_eq!(foreground(&pane, &none), 20, "in an MSYS shell that the user typed");
+}
+
+/// A server whose starter ended, as `pg_ctl start` leaves one.
+#[test]
+fn a_program_that_an_ended_program_left_is_in_the_background() {
+    let clock = Clock::now();
+    let none = CommandLine::default();
+    for shell in [CMD, PWSH] {
+        let shell = clock.process(SHELL, 1, shell);
+        let server = clock.process(20, 999, &["postgres.exe"]);
+        let worker = clock.process(21, 20, &["bash.exe", "-c", "archive"]);
+        let vim = clock.process(30, SHELL, &["vim"]);
+        let left = [shell, server, worker];
+        assert_eq!(foreground(&left, &none), SHELL);
+        assert_eq!(foreground(&[&left[..], &[vim]].concat(), &none), 30);
+    }
 }
 
 #[test]

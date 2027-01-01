@@ -34,7 +34,7 @@
 //! Windows has no process groups and no terminal foreground: the terminal reports a stand-in process
 //! (`ngterm-session`'s `console_foreground`: the one program that the facts of Windows show in the foreground, else the
 //! shell), and the process table models the rest as above, so the same two reads apply. A process the app started onto its pseudoconsole stands in
-//! for the session leader, and a process with its descendants for its group. A `--command` pane runs its line through
+//! for the session leader, and a process with its descendants that are not in the background for its group. A `--command` pane runs its line through
 //! `cmd.exe /D /S /C`, which has no job control: the stand-in is then that wrapper, so the `tree` looks past it
 //! ([`is_command_wrapper`]) and the capture refuses it, as it refuses `/bin/sh -c`.
 
