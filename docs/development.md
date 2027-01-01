@@ -757,8 +757,9 @@ and how this build does it where the OS matters:
 - `tree.snapshotUnsaved` (v0.41) reports a window whose state saves keep failing. Not in upstream: while the
   file of a window on the disk lacks a pane, because such a save failed or still waits for the disk,
   `<window id>.unsaved` in the state dir records it. The record goes when the file lists each pane again. If a launch
-  finds that record, the launch reap and `live prune` end nothing until that window is deleted. A pane admits one queued
-  title at a time, and the OS window title changes at most twice a second (v0.41.1).
+  finds that record, the launch reap and `live prune` end nothing until that window is deleted. A launch also lists each
+  file in `windows/` that `windows.json` does not name as a closed window, because a crash can come between the two. A
+  pane admits one queued title at a time, and the OS window title changes at most twice a second (v0.41.1).
 - `session go --to N` (v0.42) selects the Nth session in sidebar order, the order that next and previous use.
 - Back and forward (v0.46.1): each window keeps the last 50 sessions that the person at the window selected, in memory
   only. Back and Forward step through them: the Navigate menu, the palette, `session_back` and `session_forward`,
