@@ -41,7 +41,9 @@
 #
 # On the phone AVD scripts/setup-android.sh made, the script first puts the emulator in a phone's shape (the display's
 # own density, no hardware keyboard), so the tests meet the soft keyboard and the extra-keys row a phone user has; it
-# holds until the emulator restarts and needs no undoing. Any other device or AVD runs as it is.
+# holds until the emulator restarts and needs no undoing. The AVD also keeps `hide_error_dialogs` on, which stays after
+# a restart: the system's dialog about another app that failed takes the keys of a test. Any other device or AVD runs
+# as it is.
 #
 # Usage: scripts/test-android-e2e.sh [--profile release|debug] [--evidence DIR] [TEST...]
 #   TEST: a class or Class#method of com.nickalie.ngterm.android.e2e (default: every class of the package), each
@@ -117,6 +119,8 @@ phone_shape() {
   [[ "$ANDROID_SERIAL" == emulator-* ]] || return 0
   avd="$("$ADB" emu avd name 2>/dev/null | head -n 1 | tr -d '\r')"
   [[ "$avd" == "$ANDROID_AVD_PHONE" ]] || return 0
+  # the dialog of a launcher that does not respond takes the focus, and the keys of a test, from the app
+  "$ADB" shell settings put global hide_error_dialogs 1 || die "cannot turn off the system's error dialogs on $avd"
   # a query that fails is not "no override": the run stops rather than test at a density nobody checked
   density="$("$ADB" shell wm density)" || die "cannot read the display density of $avd"
   if [[ "$density" == *Override* ]]; then
