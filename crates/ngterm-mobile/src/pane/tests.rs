@@ -1,5 +1,6 @@
-//! The pane's pure parts: its terminal's configuration and the gone guard's line at the end of a channel's output.
-//! The attach, its threads and how it ends run through the actor (`actor/pane_tests.rs`).
+//! The pane without the actor: its terminal's configuration, the gone guard's line at the end of a channel's output,
+//! the slot, the writer's end, and the drain before a chat action (through the actor, a wake can apply the events
+//! first). The attach, its threads and how it ends run through the actor (`actor/pane_tests.rs`).
 
 use std::rc::Rc;
 use std::sync::Arc;
