@@ -59,10 +59,13 @@ pub fn visible_range(range: Range<usize>, shown: usize) -> Option<Range<usize>> 
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use gpui_kit::{IndentAdjustment, LineFragment, TextRun};
+    use std::sync::Arc;
+
+    use gpui_kit::{IndentAdjustment, LineFragment, ShapedGlyph, TextRun, WrappedLine};
     use unicode_segmentation::UnicodeSegmentation as _;
 
     use super::*;
+    use crate::sidebar::tests::ShapedFonts;
 
     /// What a place of `width` shows of `text`: GPUI's own cut.
     pub(crate) fn shown(text: &str, width: f32, size: f32, font: &Font, window: &Window) -> String {
@@ -211,17 +214,29 @@ pub(crate) mod tests {
         let cx = cx.add_empty_window();
         cx.update(|window, _| {
             // U+0600 is one cluster with the character after it
-            for lines in [1, 2] {
-                let text = "ab\u{600}. , cdefghijklmnopq";
-                let width = if lines == 1 { 60.0 } else { 40.0 };
-                let (line, _) = cut(text, width, lines, TruncateFrom::End, window);
-                let kept = line.strip_suffix('…').expect("cut");
-                assert_whole(text, 0, kept, "after the trim");
+            for (text, width, lines, expected) in [
+                ("ab\u{600}. , cdefghijklmnopq", 60.0, 1, "ab\u{600}.…"),
+                ("abcd \u{600}. ,efghijkl", 40.0, 2, "abcd \u{600}.…"),
+                ("ab\n\u{600}. ,e\nmore", 40.0, 2, "ab\n\u{600}.…"),
+            ] {
+                assert_eq!(
+                    cut(text, width, lines, TruncateFrom::End, window).0,
+                    expected,
+                    "{text:?}"
+                );
             }
-            assert_eq!(
-                cut("ab\u{600}. , cdefghijklmnopq", 60.0, 1, TruncateFrom::End, window).0,
-                "ab\u{600}.…"
-            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_line_break_after_a_cluster_cuts_before_it_when_the_ellipsis_has_no_room(cx: &mut gpui_kit::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| {
+            // the second line is 46.8 wide, and 54.6 with the ellipsis
+            let text = "ab\ncd\u{1f1fa}\u{1f1f8}\nmore";
+            for (width, expected) in [(50.0, "ab\ncd…"), (55.0, "ab\ncd\u{1f1fa}\u{1f1f8}…")] {
+                assert_eq!(cut(text, width, 2, TruncateFrom::End, window).0, expected, "{width}");
+            }
         });
     }
 
@@ -254,8 +269,16 @@ pub(crate) mod tests {
         });
     }
 
-    #[gpui_kit::test]
-    fn no_line_starts_inside_a_cluster(cx: &mut gpui_kit::TestAppContext) {
+    /// Whether no cluster of `text` has a glyph at the end of one line and another at the start of the next.
+    fn wraps_between_clusters(text: &str, line: &WrappedLine) -> bool {
+        line.wrap_boundaries().iter().all(|wrap| {
+            let glyphs = &line.runs()[wrap.run_ix].glyphs;
+            let cluster = |glyph: &ShapedGlyph| text.grapheme_indices(true).rfind(|(start, _)| *start <= glyph.index);
+            cluster(&glyphs[wrap.glyph_ix - 1]) != cluster(&glyphs[wrap.glyph_ix])
+        })
+    }
+
+    fn assert_lines_start_with_whole_clusters(cx: &mut gpui_kit::TestAppContext) {
         let cx = cx.add_empty_window();
         cx.update(|window, _| {
             for (name, text) in cluster_texts() {
@@ -265,15 +288,23 @@ pub(crate) mod tests {
                         .text_system()
                         .shape_text(text.clone().into(), px(13.0), &runs, Some(px(width)), None)
                         .expect("shaped");
-                    for line in &lines {
-                        for wrap in line.wrap_boundaries() {
-                            let start = line.runs()[wrap.run_ix].glyphs[wrap.glyph_ix].index;
-                            assert_whole(&text, start, &text[start..], &format!("{name} in {width}"));
-                        }
-                    }
+                    let whole = lines.iter().all(|line| wraps_between_clusters(&text, line));
+                    assert!(whole, "{name} in {width}");
                 }
             }
         });
+    }
+
+    #[gpui_kit::test]
+    fn no_line_starts_inside_a_cluster(cx: &mut gpui_kit::TestAppContext) {
+        assert_lines_start_with_whole_clusters(cx);
+    }
+
+    #[test]
+    fn no_line_starts_inside_a_cluster_whose_last_character_is_drawn_first() {
+        let text = Arc::new(ShapedFonts::default());
+        let mut cx = gpui_kit::TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, text);
+        assert_lines_start_with_whole_clusters(&mut cx);
     }
 
     #[gpui_kit::test]
