@@ -205,7 +205,7 @@ mod tests {
             draft: None,
             owner: AskOwner::Session(Uuid::new_v4()),
             look: Look {
-                family: None,
+                families: Vec::new(),
                 size: 13.0,
                 foreground: Rgb::WHITE,
                 background: Rgb::BLACK,

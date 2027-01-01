@@ -25,7 +25,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use gpui_kit::{Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, Styled, TextSystem, font};
+use gpui_kit::{Font, FontFallbacks, FontFeatures, FontStyle, FontWeight, TextSystem, font};
 use ngterm_core::ghostty_config;
 
 #[cfg(test)]
@@ -149,23 +149,6 @@ impl Fonts {
             (true, true) => &self.bold_italic,
         }
     }
-}
-
-/// The mark of a `family` that the user configured, for a text that is not in a terminal: the family keeps its own glyph of
-/// an emoji, as in the terminal. The color font draws an emoji in a font without the mark (GPUI patch 0003 of
-/// gpui-pre-wgpu).
-#[must_use]
-pub fn configured(family: &str) -> FontFallbacks {
-    FontFallbacks::default().with_configured_families(vec![family.to_owned()])
-}
-
-/// Draws the text of `element` in a `family` that the user configured.
-#[must_use]
-pub fn in_configured_family<E: Styled>(mut element: E, family: String) -> E {
-    let style = element.text_style();
-    style.font_fallbacks = Some(configured(&family));
-    style.font_family = Some(family.into());
-    element
 }
 
 /// The families of a style in their order: its own ones, [`DEFAULT_FAMILIES`], then the `regular` ones if the style has
