@@ -61,10 +61,8 @@ impl CatalogState {
 #[must_use]
 pub fn version_refusal(host: &str, versions: Option<&CatalogVersions>, app: Option<&AppIdentity>) -> Option<String> {
     let Some(versions) = versions else {
-        let (name, server) = match peer::window_peer(host) {
-            RemotePeer::Ngterm => ("ngterm", "ngterm-headless"),
-            RemotePeer::Agterm => ("agterm", peer::agterm::SERVER),
-        };
+        let peer = peer::window_peer(host);
+        let (name, server) = (peer.name(), peer::server_program(peer));
         let build = app.map_or_else(|| format!("an {name}"), |app| format!("{name} {}", app.version));
         return Some(format!(
             "{host} runs {build}, which cannot serve a remote window; update {name} there or run {server}"
@@ -145,6 +143,17 @@ impl CatalogStream {
     #[must_use]
     pub fn peer(&self) -> RemotePeer {
         peer::window_peer(&self.host)
+    }
+
+    /// The program that serves the catalog: the app of a desktop origin, else the headless server (upstream's
+    /// `originIsMac ? "agterm" : "agterm-server"`).
+    #[must_use]
+    pub fn program(&self) -> &'static str {
+        if self.desktop_origin {
+            self.peer().name()
+        } else {
+            peer::server_program(self.peer())
+        }
     }
 
     #[must_use]
