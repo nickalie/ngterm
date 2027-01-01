@@ -10,6 +10,9 @@ import time
 
 import pytest
 from agterm_conformance.match import assert_ok, find_session
+from agterm_conformance.painted_pane import at
+from agterm_conformance.recording_program import RecordingProgram
+from agterm_conformance.x11_keyboard import chord_click_chord
 
 pytestmark = [
     pytest.mark.requires("private-clipboard", reason="the order is the WPE engine's, and the pastes use its clipboard"),
@@ -153,6 +156,38 @@ def test_a_paste_right_after_a_copy_in_another_page_gets_the_text_of_the_copy(ct
         ui.press_in_front("ctrl+c")
         ui.mouse_click(right)
         ui.press_in_front("ctrl+v", "k")
+        _pane_page(ctl, sid, "right", text="copiedk")
+        desktop.wait_text("copied")
+    finally:
+        ctl.request("session.close", sid)
+
+
+@pytest.mark.covers("ui:htmlOverlay.page", "session.overlay.open", "behavior:pane.mouse-selection")
+def test_a_paste_in_a_page_right_after_a_copy_in_a_pane_gets_the_text_of_the_copy(ctl, ui, clipboard):
+    """The click and the paste wait in the app's input queue while it takes the copy."""
+    desktop = clipboard(ctl)
+    program = RecordingProgram(ctl, ui)
+    sid = assert_ok(ctl.request("session.new", command=program.command))["id"]
+    try:
+        ctl.wait_mounted(sid, "left")
+        program.show(f"{at(4, 6)}copied")
+        assert_ok(ctl.request("session.split", sid, mode="on"))
+        ctl.wait_mounted(sid, "right")
+        path = ctl.instance.root / "copy-page.html"
+        path.write_text(COPY_PAGE % ("", "right", 0), encoding="utf-8")
+        assert_ok(ctl.request("session.overlay.open", sid, pane="right", html=str(path), javascript=True))
+        _pane_page(ctl, sid, "right", text="")
+        ui.mouse_double_click(ui.window(), offset=program.offset(6, 6))
+
+        def selected(response):
+            assert assert_ok(response) == {"text": "copied"}
+            return True
+
+        ctl.wait_response("session.copy", sid, selected, pane="left")
+        desktop.set_text("old")
+        left, top, width, height = ui.frame("htmlOverlay.page")
+        chord_click_chord(ui, "ctrl+shift+c", (left + width / 2, top + height / 2), "ctrl+v")
+        ui.press_in_front("k")
         _pane_page(ctl, sid, "right", text="copiedk")
         desktop.wait_text("copied")
     finally:

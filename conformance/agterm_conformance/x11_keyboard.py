@@ -1,5 +1,6 @@
 """Keys on the X display of a Linux ui instance that `ui.press` cannot send: one that stays down, so that the X server
-repeats it, a dead key, which the display's US layout does not have, and a second layout."""
+repeats it, a dead key, which the display's US layout does not have, a second layout, and chords with a click between
+them and no pause."""
 
 from __future__ import annotations
 
@@ -34,6 +35,24 @@ def held_down(ui: Any, key: str) -> Iterator[None]:
         keyboard.sync()
         time.sleep(NO_AUTOREPEAT)
         keyboard.close()
+
+
+def chord_click_chord(ui: Any, first: str, at: tuple[float, float], second: str) -> None:
+    """`first`, a click at the point `at` of the display and `second`, quicker than an app that draws takes its input:
+    `ui.mouse_click` lets the app see the pointer before it presses."""
+    from Xlib import X
+    from Xlib.ext import xtest
+
+    from agterm_conformance.drivers.atspi import key_symbol, modifier_symbols
+    from agterm_conformance.drivers.base import parse_chord
+
+    keys = [(key_symbol(chord.key), modifier_symbols(chord)) for chord in map(parse_chord, (first, second))]
+    ui._activate()
+    ui._keys(*keys[0])
+    xtest.fake_input(ui.connection, X.MotionNotify, x=round(at[0]), y=round(at[1]))
+    xtest.fake_input(ui.connection, X.ButtonPress, 1)
+    xtest.fake_input(ui.connection, X.ButtonRelease, 1)
+    ui._keys(*keys[1])
 
 
 @contextlib.contextmanager
