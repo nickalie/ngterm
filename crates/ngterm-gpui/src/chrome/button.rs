@@ -408,6 +408,8 @@ fn menu_button(button: Stateful<Div>, open: bool, press: Option<FocusHandle>, re
 #[derive(Default)]
 struct MenuKeyboard {
     before: Option<FocusHandle>,
+    /// The trigger that got the keyboard last: assistive technology can focus it and then press another one.
+    taken_by: Option<WeakFocusHandle>,
     open: Vec<WeakFocusHandle>,
 }
 
@@ -427,12 +429,16 @@ fn menu_keyboard<'a>(window: &Window, cx: &'a mut App) -> &'a mut MenuKeyboard {
 }
 
 /// A press on `trigger` is about to take the keyboard: what holds it now gets it back when the menu closes. While a
-/// menu of the window is open, the keyboard is in that menu, so the record from before the first menu stays. So does
-/// the record of a trigger that assistive technology focused before this press.
+/// menu of the window is open, the keyboard is in that menu, so the record from before the first menu stays. So it
+/// does while a trigger has the keyboard: a trigger only borrows it.
 fn remember_keyboard(trigger: &FocusHandle, window: &Window, cx: &mut App) {
     let focused = window.focused(cx);
     let keyboard = menu_keyboard(window, cx);
-    if keyboard.open.is_empty() && focused.as_ref() != Some(trigger) {
+    let taken_by = keyboard.taken_by.replace(trigger.downgrade());
+    let borrowed = focused
+        .as_ref()
+        .is_some_and(|focused| focused == trigger || taken_by.is_some_and(|taken_by| taken_by == *focused));
+    if keyboard.open.is_empty() && !borrowed {
         keyboard.before = focused;
     }
 }

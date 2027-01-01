@@ -793,6 +793,39 @@ fn a_second_menu_that_assistive_technology_focused_and_opened_gives_the_keyboard
     assert!(holds_keyboard(cx, &field), "the field has the keyboard again");
 }
 
+/// Assistive technology can focus one menu button and then press another: no button is what held the keyboard before.
+#[gpui_kit::test]
+fn a_menu_button_that_was_only_focused_does_not_get_the_keyboard_of_another_menu(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::Action;
+
+    type Open = fn(&mut gpui_kit::VisualTestContext);
+    let opens: [(&str, Open); 3] = [
+        ("focus and expand", |cx| {
+            for action in [Action::Focus, Action::Expand] {
+                act_on_node(cx, "menu", action, |node| node.label() == Some("menu"));
+                cx.run_until_parked();
+            }
+        }),
+        ("expand", |cx| {
+            act_on_node(cx, "menu", Action::Expand, |node| node.label() == Some("menu"));
+            cx.run_until_parked();
+        }),
+        ("the pointer", |cx| click(cx, "menu")),
+    ];
+    let (mut window, field) = return_probe(cx);
+    let cx = &mut window;
+    cx.activate_a11y();
+    cx.run_until_parked();
+    for (name, open) in opens {
+        act_on_node(cx, "other", Action::Focus, |node| node.label() == Some("other"));
+        cx.run_until_parked();
+        open(cx);
+        assert!(cx.debug_bounds("pick").is_some(), "{name}: the menu is open");
+        escape(cx);
+        assert!(holds_keyboard(cx, &field), "{name}: the field has the keyboard again");
+    }
+}
+
 /// An assistive technology's press opens a second menu over an open one, as it sends no press outside the first;
 /// once the second menu closes, the field holds the keyboard again, not the second trigger.
 #[gpui_kit::test]
