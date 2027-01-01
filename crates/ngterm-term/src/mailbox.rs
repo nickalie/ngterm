@@ -386,7 +386,8 @@ impl Mailbox {
         }
     }
 
-    /// The worker waits while the events are full, or until `deadline`.
+    /// The worker waits while the events are full, or until `deadline`; not between the program's end and its exit
+    /// report.
     pub(crate) fn await_room(&self, deadline: Option<Instant>) -> Room {
         let mut state = self.lock();
         loop {

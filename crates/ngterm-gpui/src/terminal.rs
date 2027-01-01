@@ -2,8 +2,8 @@
 //! show it (plan > Task 13; Technical Details > Frame, Surface).
 //!
 //! - [`Terminal`] (a GPUI entity) owns the pane's pump: one foreground task woken through a one-token channel by the
-//!   pane's IO thread (`PaneConfig::wake`) and by the Surface. Each wake drains the pane's events (re-emitted as
-//!   [`TerminalEvent::Pane`]), runs the queued work that needs the app (the clipboard, events), and notifies the views.
+//!   pane's IO thread (`PaneConfig::wake`) and by the Surface. Each wake takes a batch of the pane's events (re-emitted
+//!   as [`TerminalEvent::Pane`]), runs the queued work that needs the app (the clipboard, events), and notifies the views.
 //! - [`Shared`] is the plain main-thread state the entity, its views and the [`TerminalSurface`] share: the pane once
 //!   spawned, the live font size and cell metrics (computed synchronously through the app's text system, so the core
 //!   reads the right font and cell size right after an action), the owner's scale factor and grid, the queued work.

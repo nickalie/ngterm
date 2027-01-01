@@ -3,16 +3,19 @@
 //!
 //! A report goes only when a later one leaves nothing of it to see:
 //!
-//! - A title replaces the titles before it. A title that can be a working directory replaces them only as far as the
-//!   last one that differs: the model drops a title that equals the pane's directory, and the one before it stays.
-//! - A working directory replaces the ones before it with the same host, since a refused host changes nothing.
+//! - A title replaces the titles before it. The model drops one that equals the pane's directory at that moment, so a
+//!   title that can be a working directory leaves the last one that differs, and those before the last directory.
+//! - A working directory replaces the ones before it with the same host, since a refused host changes nothing, but
+//!   only back to the last title that can be a directory: whether the model drops that title depends on the directory
+//!   before it. So a flood that alternates the two does not merge.
 //! - A progress report replaces the one before it in the same state: `progress` events tell of each state change.
 //! - Colors replace colors, and a bell joins the one that waits.
 //!
 //! Every other event stays, and no report is merged across one, so a notification, a clipboard request or the exit
 //! sees the title and the directory that the program set before it. What does not merge is bounded by the IO worker,
 //! which waits while the queue is full (`crate::mailbox::Mailbox::await_room`), as Ghostty's `surfaceMessageWriter`
-//! waits for its app mailbox.
+//! waits for its app mailbox. Only between the program's end and its exit report does the output not wait
+//! (`crate::mailbox::Mailbox::child_exited`).
 
 use std::collections::VecDeque;
 
