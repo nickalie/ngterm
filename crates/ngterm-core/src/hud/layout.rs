@@ -20,7 +20,8 @@ pub const FILE_ENV_KEY: &str = "NGTERM_HUD_FILE";
 /// Frame padding in cells, on both sides of the content.
 pub const HORIZONTAL_PADDING: usize = 2;
 pub const VERTICAL_PADDING: usize = 1;
-/// Cells the spinner glyph and its trailing space claim, so turning the spinner on cannot rewrap text.
+/// Cells the spinner glyph and its trailing space claim beside the text, so turning the spinner on rewraps only a
+/// message that the pane's widest panel bounds.
 pub const SPINNER_WIDTH: usize = 2;
 /// The header's spelling for "no text color": never empty, since the painter word-splits the header.
 pub const NO_TEXT_COLOR: &str = "-";
@@ -155,8 +156,8 @@ fn spinner_gutter(spec: &HudSpec) -> usize {
     if spec.spinner.is_some() { SPINNER_WIDTH } else { 0 }
 }
 
-/// The cell box `spec`'s panel needs: the content wrapped at `wrap_columns` (a plain message always wraps at
-/// [`MAX_COLUMNS`]) plus the frame padding (upstream's `box(for:wrapColumns:)`).
+/// The cell box `spec`'s panel needs: the content wrapped at `wrap_columns` plus the frame padding (upstream's
+/// `box(for:wrapColumns:)`, which wraps a plain message at [`MAX_COLUMNS`] in any pane).
 #[must_use]
 pub fn box_for(spec: &HudSpec, wrap_columns: usize) -> Grid {
     let widths: Vec<usize> = if spec.markdown {
@@ -165,7 +166,10 @@ pub fn box_for(spec: &HudSpec, wrap_columns: usize) -> Grid {
             .map(|row| markdown::width(row))
             .collect()
     } else {
-        body_lines(spec).iter().map(|line| cell_count(line)).collect()
+        body_lines(spec, wrap_columns)
+            .iter()
+            .map(|line| cell_count(line))
+            .collect()
     };
     let content = (widths.iter().copied().max().unwrap_or(0) + spinner_gutter(spec)).max(1);
     Grid {
@@ -188,14 +192,11 @@ pub fn panel_size(spec: &HudSpec, pane: &PaneMetrics) -> HudPanelSize {
     }
 }
 
-/// The width a markdown message wraps at before its panel exists: the text columns of the widest panel this pane
-/// allows, at the caller's percent clamped as the store clamps it. [`MAX_COLUMNS`] for a plain message and for an
-/// unmeasured pane.
+/// The width a message wraps at before its panel exists: the text columns of the widest panel this pane allows, at the
+/// caller's percent clamped as the store clamps it. [`MAX_COLUMNS`] for an unmeasured pane, and upstream's for every
+/// plain message, whose rows a narrower panel breaks inside a word or loses.
 #[must_use]
 pub fn wrap_columns(spec: &HudSpec, pane: &PaneMetrics) -> usize {
-    if !spec.markdown {
-        return MAX_COLUMNS;
-    }
     let widest = HudPanelSize::new(
         spec.size_percent.map_or_else(
             || max_width_percent(spec),
@@ -207,16 +208,16 @@ pub fn wrap_columns(spec: &HudSpec, pane: &PaneMetrics) -> usize {
 }
 
 /// What a panel `columns` wide leaves for text once its padding and the spinner's gutter are taken, bounded by
-/// [`MAX_COLUMNS`] only while the app measures the width.
+/// [`MAX_COLUMNS`] but for a markdown message at a width the caller set.
 #[must_use]
 pub fn text_columns(columns: usize, spec: &HudSpec) -> usize {
     let available = columns
         .saturating_sub(HORIZONTAL_PADDING * 2 + spinner_gutter(spec))
         .max(1);
-    if spec.size_percent.is_none() {
-        available.min(MAX_COLUMNS)
-    } else {
+    if spec.markdown && spec.size_percent.is_some() {
         available
+    } else {
+        available.min(MAX_COLUMNS)
     }
 }
 
@@ -262,10 +263,11 @@ pub fn panel_grid(size: &HudPanelSize, pane: &PaneMetrics) -> Option<Grid> {
     let height = size
         .height_points
         .unwrap_or(pane.pane_height * float(size.height_percent) / 100.0);
+    // the size was built from whole cells, and the division can land a hair under the integer
+    let slack = 0.001;
     Some(Grid {
-        columns: whole_cells((width - pane.padding_width * 2.0) / pane.cell_width)?,
-        // the points were built from whole rows, and the division can land a hair under the integer
-        rows: whole_cells((height - pane.padding_height * 2.0) / pane.cell_height + 0.001)?,
+        columns: whole_cells((width - pane.padding_width * 2.0) / pane.cell_width + slack)?,
+        rows: whole_cells((height - pane.padding_height * 2.0) / pane.cell_height + slack)?,
     })
 }
 
@@ -315,7 +317,7 @@ pub fn rendered_body(spec: &HudSpec, grid: Grid, owner_pid: u32) -> String {
         let body = markdown_body(spec, grid);
         (body.lines, body.block_width)
     } else {
-        (body_lines(spec), 0)
+        (body_lines(spec, text_columns(grid.columns, spec)), 0)
     };
     let mut out = format!(
         "{} {} {} {owner_pid} {interval} {} {block_width}{frames}\n",
@@ -371,11 +373,11 @@ pub fn markdown_body(spec: &HudSpec, grid: Grid) -> MarkdownBody {
     MarkdownBody { lines, block_width }
 }
 
-/// A plain spec's body: the wrapped message, then one empty line and the wrapped detail when there is one.
+/// A plain spec's body at `columns`: the wrapped message, then one empty line and the wrapped detail when there is one.
 #[must_use]
-pub fn body_lines(spec: &HudSpec) -> Vec<String> {
-    let mut lines = wrap(&spec.message, MAX_COLUMNS);
-    let detail = wrap(spec.detail.as_deref().unwrap_or_default(), MAX_COLUMNS);
+pub fn body_lines(spec: &HudSpec, columns: usize) -> Vec<String> {
+    let mut lines = wrap(&spec.message, columns);
+    let detail = wrap(spec.detail.as_deref().unwrap_or_default(), columns);
     if detail.is_empty() {
         return lines;
     }
