@@ -263,4 +263,15 @@ fn focus_membership_marks_and_a_rows_badge_are_drawn_and_the_scrim_closes(cx: &m
     cx.simulate_click(gpui_kit::point(px(5.), px(5.)), gpui_kit::Modifiers::default());
     cx.run_until_parked();
     assert_eq!(*requests.borrow(), [Request::Close]);
+    requests.borrow_mut().clear();
+    // the panel covers the center of this low window
+    cx.simulate_resize(gpui_kit::size(px(800.), px(80.)));
+    cx.run_until_parked();
+    crate::chrome::button::tests::press_id(cx, "palette-scrim");
+    cx.run_until_parked();
+    assert_eq!(
+        *requests.borrow(),
+        [Request::Close],
+        "a press of assistive technology on Dismiss"
+    );
 }

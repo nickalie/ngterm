@@ -279,6 +279,89 @@ fn the_picker_filters_moves_and_answers_once(cx: &mut TestAppContext) {
     assert_eq!(answers[0].index, Some(1), "the caller's index");
 }
 
+struct FrameProbe {
+    dismissed: Rc<std::cell::Cell<u32>>,
+    scroll: ScrollHandle,
+}
+
+impl Render for FrameProbe {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let metrics = Metrics::default();
+        let dismissed = Rc::clone(&self.dismissed);
+        frame(
+            Frame {
+                ids: Ids {
+                    scrim: "pick-scrim",
+                    panel: "pick-palette",
+                },
+                placement: Placement::of(window.viewport_size(), 0.0, PANEL_WIDTH, metrics),
+                header: div().h(px(40.)).into_any_element(),
+                rows: Vec::new(),
+                footer: None,
+                scroll: &self.scroll,
+                metrics,
+                colors: crate::chrome::current(cx),
+            },
+            move |_, _| dismissed.set(dismissed.get() + 1),
+        )
+    }
+}
+
+/// The panel covers the center of "Dismiss", so a press of assistive technology must not go through the pointer.
+#[gpui_kit::test]
+fn the_scrim_dismisses_one_time_for_a_press_and_for_a_click_beside_the_panel(cx: &mut TestAppContext) {
+    use gpui_kit::{Modifiers, point};
+
+    cx.update(gpui_kit::init);
+    let dismissed: Rc<std::cell::Cell<u32>> = Rc::default();
+    let count = Rc::clone(&dismissed);
+    let (_, cx) = cx.add_window_view(move |_, _| FrameProbe {
+        dismissed: count,
+        scroll: ScrollHandle::new(),
+    });
+    cx.simulate_resize(gpui_kit::size(px(800.), px(80.)));
+    cx.run_until_parked();
+    cx.activate_a11y();
+    let (scrim, panel) = (
+        cx.debug_bounds("pick-scrim").unwrap(),
+        cx.debug_bounds("pick-palette").unwrap(),
+    );
+    assert!(panel.contains(&scrim.center()), "{panel:?} over {scrim:?}");
+
+    crate::chrome::button::tests::press_id(cx, "pick-scrim");
+    assert_eq!(dismissed.get(), 1, "a press of assistive technology");
+
+    let beside = point(px(5.), px(5.));
+    cx.simulate_mouse_down(beside, MouseButton::Left, Modifiers::default());
+    assert_eq!(dismissed.get(), 2, "the pointer acts at its press");
+    cx.simulate_mouse_up(beside, MouseButton::Left, Modifiers::default());
+    assert_eq!(dismissed.get(), 2, "and not at its release");
+
+    cx.simulate_click(panel.center(), Modifiers::default());
+    assert_eq!(dismissed.get(), 2, "a click in the panel");
+}
+
+#[gpui_kit::test]
+fn a_press_on_dismiss_cancels_the_pick(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let answers: Rc<RefCell<Vec<ControlPickResult>>> = Rc::default();
+    let seen = Rc::clone(&answers);
+    let resolve: Resolve = Rc::new(move |result| seen.borrow_mut().push(result));
+    let (_, cx) = cx.add_window_view(move |window, cx| {
+        let metrics = (0.0, Metrics::default());
+        Picker::new(&pick(false), &AppSettings::default(), metrics, resolve, window, cx)
+    });
+    // the panel covers the center of this low window
+    cx.simulate_resize(gpui_kit::size(px(800.), px(80.)));
+    cx.run_until_parked();
+    cx.activate_a11y();
+    crate::chrome::button::tests::press_id(cx, "pick-scrim");
+    assert_eq!(
+        *answers.borrow(),
+        [ControlPickResult::outcome(ControlPickOutcome::Cancelled)]
+    );
+}
+
 /// A pick item's status fields draw its glyph trailing the row through the sidebar's helpers: per-call color and shape
 /// win, an unknown shape takes the configured one, and an idle, unknown or absent status draws nothing.
 #[gpui_kit::test]
