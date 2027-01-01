@@ -63,6 +63,7 @@ fn one_line_makes_each_run_of_line_breaks_one_space() {
         ("one\ttwo", "one two"),
         ("one  two", "one  two"),
         ("\u{1b}[31mone\u{1b}[0m\u{7}two", "onetwo"),
+        ("\u{9b}one\u{7f}\u{80}two\u{9f}", "onetwo"),
         ("\r\n \t", ""),
     ] {
         assert_eq!(one_line(text), expected, "{text:?}");
