@@ -146,7 +146,7 @@ trusted_certificate=""
 trusted_hash=""
 cleanup() {
   if [[ -n "$keychain" ]]; then
-    security list-keychains -d user -s "${search_list[@]}" || true
+    security list-keychains -d user -s ${search_list[@]+"${search_list[@]}"} || true
     security delete-keychain "$keychain" || true
   fi
   if [[ -n "$trusted_certificate" ]]; then
@@ -170,7 +170,7 @@ open_keychain() {
   security set-keychain-settings -lut 21600 "$keychain"
   security unlock-keychain -p "$password" "$keychain"
   KEYCHAIN_PASSWORD="$password"
-  security list-keychains -d user -s "$keychain" "${search_list[@]}"
+  security list-keychains -d user -s "$keychain" ${search_list[@]+"${search_list[@]}"}
 }
 
 # import_identity P12 PASSWORD: imports it into the keychain and prints its certificate's SHA-1, by which codesign and

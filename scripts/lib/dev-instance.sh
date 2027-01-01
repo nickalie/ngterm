@@ -51,8 +51,9 @@ run_dev_instance() {
   # WPE WebKit, docs/development.md > WPE WebKit)
   local profile_args=()
   [[ "$profile" == release ]] && profile_args=(--release)
-  (cd "$NATIVE_ROOT" && cargo build "${profile_args[@]}" "${WORKSPACE_WITHOUT_WPE[@]}" \
-    && cargo build "${profile_args[@]}" -p ngterm-gpui "${WEB_WORKER_BUILD[@]}")
+  # Bash 3.2 (macOS) treats an empty array as unset under nounset.
+  (cd "$NATIVE_ROOT" && cargo build ${profile_args[@]+"${profile_args[@]}"} "${WORKSPACE_WITHOUT_WPE[@]}" \
+    && cargo build ${profile_args[@]+"${profile_args[@]}"} -p ngterm-gpui ${WEB_WORKER_BUILD[@]+"${WEB_WORKER_BUILD[@]}"})
   "$NATIVE_ROOT/scripts/stage.sh" "$root/stage" --profile "$profile"
   local app="$root/stage/bin/ngterm$exe" ctl="$root/stage/bin/ngtermctl$exe"
   [[ -x "$app" ]] || die "no bin/ngterm$exe staged in $root/stage"
@@ -77,13 +78,13 @@ EOF
   trap - EXIT
   if ((windows)); then
     # MSYS's exec would run the app as a child under a pid of its own: start it, print its Windows pid, wait for it
-    "$app" "${args[@]}" &
+    "$app" ${args[@]+"${args[@]}"} &
     local child=$!
     echo "  pid:    $(cat "/proc/$child/winpid") (stop it with: taskkill /F /PID <pid>)" >&2
     wait "$child"
   else
     # exec keeps this pid
     echo "  pid:    $$ (stop it with: kill <pid>)" >&2
-    exec "$app" "${args[@]}"
+    exec "$app" ${args[@]+"${args[@]}"}
   fi
 }
