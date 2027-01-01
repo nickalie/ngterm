@@ -1,0 +1,234 @@
+Each cut of a line is between two grapheme clusters (GPUI patch for each text of ngterm-gpui that is too long for its
+place: a name in the sidebar, the title bar, a list). GPUI cuts at the start, in the middle or at the end after a walk
+through the single characters. Thus a flag lost its second letter, and a joined emoji, a skin tone, a keycap or a letter
+with marks lost a part. The walk stays, and the cut then moves to the edge of its cluster. The wrap before the last line
+of `truncate_wrapped_line` and the wrap of a shaped line do the same as `wrap_line`: a line starts with a whole cluster.
+The width of a cluster stays the sum of its characters, thus a joined emoji counts as wider than it is.
+scripts/vendor-gpui.sh applies this after 0009.
+
+diff -ruN a/src/text_system/line_layout.rs b/src/text_system/line_layout.rs
+--- a/src/text_system/line_layout.rs
++++ b/src/text_system/line_layout.rs
+@@ -12,6 +12,7 @@
+         atomic::{AtomicUsize, Ordering},
+     },
+ };
++use unicode_segmentation::UnicodeSegmentation;
+ 
+ use super::LineWrapper;
+ 
+@@ -212,12 +213,23 @@
+         let WrapScratch {
+             glyph_indices,
+             break_indices,
++            cluster_starts,
+         } = scratch;
++        // A font without a glyph for a whole grapheme cluster draws it with several glyphs. Only
++        // the first one can start a line.
++        let is_ascii = text.is_ascii();
++        cluster_starts.clear();
++        if !is_ascii {
++            cluster_starts.extend(text.grapheme_indices(true).map(|(index, _)| index));
++        }
++        let starts_cluster =
++            |index: &usize| is_ascii || cluster_starts.binary_search(index).is_ok();
+         glyph_indices.clear();
+         glyph_indices.extend(
+             self.runs
+                 .iter()
+-                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index)),
++                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
++                .filter(starts_cluster),
+         );
+         break_indices.clear();
+         break_indices
+@@ -235,6 +247,7 @@
+                     )
+                 })
+             })
++            .filter(|(_, index, _)| starts_cluster(index))
+             .dedup_by(|(_, previous_index, ..), (_, index, ..)| previous_index == index)
+             .peekable();
+ 
+@@ -488,6 +501,7 @@
+ struct WrapScratch {
+     glyph_indices: FxHashSet<usize>,
+     break_indices: Vec<usize>,
++    cluster_starts: Vec<usize>,
+ }
+ 
+ #[derive(Default)]
+diff -ruN a/src/text_system/line_wrapper.rs b/src/text_system/line_wrapper.rs
+--- a/src/text_system/line_wrapper.rs
++++ b/src/text_system/line_wrapper.rs
+@@ -1,7 +1,7 @@
+ use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px};
+ use collections::HashMap;
+ use std::{borrow::Cow, iter, sync::Arc};
+-use unicode_segmentation::UnicodeSegmentation;
++use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
+ 
+ /// Determines whether to truncate text from the start or end.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+@@ -236,7 +236,8 @@
+ 
+     /// Determines if a line should be truncated based on its width.
+     ///
+-    /// Returns the truncation index in `line`.
++    /// Returns the truncation index in `line`, the start of a grapheme cluster: from the end, the
++    /// first one the truncation removes, and from the start, the last one.
+     pub fn should_truncate_line(
+         &mut self,
+         line: &str,
+@@ -262,7 +263,7 @@
+                     width += char_width;
+ 
+                     if width.floor() > truncate_width {
+-                        return Some(truncate_ix);
++                        return Some(cluster_start(line, truncate_ix));
+                     }
+                 }
+             }
+@@ -276,7 +277,7 @@
+                     width += char_width;
+ 
+                     if width.floor() > truncate_width {
+-                        return Some(truncate_ix);
++                        return Some(cluster_start(line, truncate_ix));
+                     }
+                 }
+             }
+@@ -336,6 +337,8 @@
+             back_start_ix = ix;
+         }
+ 
++        let front_end_ix = cluster_start(line, front_end_ix);
++        let back_start_ix = cluster_end(line, back_start_ix);
+         if front_end_ix >= back_start_ix {
+             return Some((0, line.len()));
+         }
+@@ -380,12 +383,11 @@
+             let result = match truncate_from {
+                 TruncateFrom::Start => SharedString::from(format!(
+                     "{truncation_affix}{}",
+-                    &line[line.ceil_char_boundary(truncate_ix + 1)..]
++                    &line[cluster_end(&line, line.ceil_char_boundary(truncate_ix + 1))..]
+                 )),
+                 TruncateFrom::End => SharedString::from(format!(
+                     "{}{truncation_affix}",
+-                    line[..truncate_ix]
+-                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation())
++                    trim_clusters(&line[..truncate_ix])
+                 )),
+                 TruncateFrom::Middle => unreachable!("Middle truncation is handled above"),
+             };
+@@ -451,8 +453,7 @@
+                 if line >= max_lines - 1 && !text[ix + 1..].trim().is_empty() {
+                     // Newline on the last allowed line with real content
+                     // below. Truncate here.
+-                    let truncated = text[..truncate_ix]
+-                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
++                    let truncated = trim_clusters(&text[..cluster_start(&text, truncate_ix)]);
+                     let result = SharedString::from(format!("{truncated}{truncation_affix}"));
+                     let mut runs = runs.to_vec();
+                     update_runs_after_truncation(
+@@ -478,7 +479,10 @@
+ 
+             let char_width = self.width_for_char(c);
+ 
+-            if is_break && first_non_whitespace_ix.is_some() {
++            if is_break
++                && first_non_whitespace_ix.is_some()
++                && cluster_start(&text, ix) == ix
++            {
+                 last_candidate_ix = ix;
+                 last_candidate_width = width;
+             }
+@@ -491,7 +495,12 @@
+ 
+             if line < max_lines - 1 {
+                 // Before the last line: replicate wrap_line's boundary logic.
+-                if width > wrap_width && ix > last_wrap_ix {
++                // As there, an oversized cluster stays whole.
++                if width > wrap_width
++                    && ix > last_wrap_ix
++                    && (last_candidate_ix > last_wrap_ix
++                        || cluster_start(&text, ix) > last_wrap_ix)
++                {
+                     if let (None, Some(first_nw)) = (indent, first_non_whitespace_ix) {
+                         indent = Some(Self::MAX_INDENT.min((first_nw - last_wrap_ix) as u32));
+                     }
+@@ -501,8 +510,12 @@
+                         width -= last_candidate_width;
+                         last_candidate_ix = 0;
+                     } else {
+-                        last_wrap_ix = ix;
+-                        width = char_width;
++                        last_wrap_ix = cluster_start(&text, ix);
++                        width = text[last_wrap_ix..ix]
++                            .chars()
++                            .map(|c| self.width_for_char(c))
++                            .sum::<Pixels>()
++                            + char_width;
+                     }
+ 
+                     if let Some(ind) = indent {
+@@ -520,8 +533,7 @@
+                 }
+ 
+                 if width > wrap_width {
+-                    let truncated = text[..truncate_ix]
+-                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
++                    let truncated = trim_clusters(&text[..cluster_start(&text, truncate_ix)]);
+                     let result = SharedString::from(format!("{truncated}{truncation_affix}"));
+                     let mut runs = runs.to_vec();
+                     update_runs_after_truncation(
+@@ -583,6 +595,48 @@
+     }
+ }
+ 
++/// The start of the grapheme cluster around `index`; `index` itself between two clusters.
++#[inline]
++fn cluster_start(text: &str, index: usize) -> usize {
++    match text.as_bytes().get(index.saturating_sub(1)..=index) {
++        // The usual case, in which `index` cannot be inside a cluster.
++        Some([before, after]) if before.is_ascii() && after.is_ascii() && *before != b'\r' => index,
++        _ => cluster_start_slow(text, index),
++    }
++}
++
++fn cluster_start_slow(text: &str, index: usize) -> usize {
++    let mut cursor = GraphemeCursor::new(index, text.len(), true);
++    match cursor.is_boundary(text, 0) {
++        Ok(false) => cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0),
++        _ => index,
++    }
++}
++
++/// The end of the grapheme cluster around `index`; `index` itself between two clusters.
++#[inline]
++fn cluster_end(text: &str, index: usize) -> usize {
++    let start = cluster_start(text, index);
++    if start == index {
++        return index;
++    }
++    GraphemeCursor::new(start, text.len(), true)
++        .next_boundary(text, 0)
++        .ok()
++        .flatten()
++        .unwrap_or(text.len())
++}
++
++/// `text` without the clusters of only white space and ASCII punctuation at its end.
++fn trim_clusters(text: &str) -> &str {
++    let trimmed =
++        text.trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
++    if trimmed.len() == text.len() {
++        return text;
++    }
++    &text[..cluster_end(text, trimmed.len())]
++}
++
+ fn update_runs_after_truncation(
+     result: &str,
+     ellipsis: &str,
