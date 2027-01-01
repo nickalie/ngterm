@@ -95,15 +95,13 @@ pub(crate) fn served<'a>(representations: &'a [ClipboardRepresentation], mime: &
         .map(|representation| representation.data.as_slice())
 }
 
-/// The owner's type to read a request of `mime` from among `offered`: the type itself, or for a text type the first
-/// text target offered (UTF-8 ones first).
+/// The owner's type to read a request of `mime` from among `offered`: the type itself, or for a text type the best
+/// text target offered. UTF-8 ones are first: `STRING` is Latin-1, and GTK gives a bare `text/plain` as ASCII with
+/// escapes.
 #[must_use]
 pub(crate) fn source_type<'a>(offered: &'a [String], mime: &str) -> Option<&'a str> {
-    if let Some(exact) = offered.iter().find(|offer| *offer == mime) {
-        return Some(exact);
-    }
     if !is_text_mime(mime) {
-        return None;
+        return offered.iter().find(|offer| *offer == mime).map(String::as_str);
     }
     [
         "text/plain;charset=utf-8",
@@ -257,6 +255,13 @@ mod tests {
         assert_eq!(source_type(&offered, "text/html"), None);
         let bare: Vec<String> = vec!["text/plain".into()];
         assert_eq!(source_type(&bare, "text/plain;charset=utf-8"), Some("text/plain"));
+        // what GTK 4 offers for a text: only the UTF-8 names have each character
+        let gtk: Vec<String> = ["TEXT", "STRING", "text/plain", "text/plain;charset=utf-8"]
+            .map(String::from)
+            .to_vec();
+        for mime in ["text/plain", "STRING", "TEXT"] {
+            assert_eq!(source_type(&gtk, mime), Some("text/plain;charset=utf-8"));
+        }
         // a legacy owner's Latin-1 `STRING` reads as UTF-8; other sources are served as read
         let latin: Vec<String> = vec!["STRING".into()];
         let source = source_type(&latin, "text/plain").unwrap();

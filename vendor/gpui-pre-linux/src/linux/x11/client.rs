@@ -3035,6 +3035,7 @@ mod tests {
     fn failed_mime_write_preserves_cached_text_while_the_client_owns_the_clipboard() {
         use crate::linux::{ClipboardRepresentation, ClipboardTarget};
 
+        let _alone = clipboard::SELECTIONS.lock();
         let event_loop = calloop::EventLoop::<'static, ()>::try_new().unwrap();
         let (common, _main_receiver, _power_receiver) = LinuxCommon::new(event_loop.get_signal());
         let environment = GraphicalEnvironment {
