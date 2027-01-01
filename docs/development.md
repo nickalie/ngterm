@@ -750,8 +750,7 @@ and how this build does it where the OS matters:
 - Workspace name weight (v0.47.1): `sidebar workspace-weight light|regular|medium|semibold|bold`, tree
   `sidebarWorkspaceWeight` and Settings ▸ Appearance ▸ Workspace name weight set how heavy each window's sidebar draws
   its workspace names. Medium is the default, and regular is the weight of the session names. A font without the weight
-  shows its nearest one. GPUI on Linux draws a variable font (Adwaita Sans) in its default weight alone, so there the
-  names keep one weight.
+  shows its nearest one. A variable font, such as Adwaita Sans, has each weight of its axis.
 - Live panes (v0.41) start the shell the ghostty config's `command` names in place of the login shell: zsh and fish
   as upstream, bash and PowerShell too (`pwsh.exe` or `powershell.exe` on Windows). The quit-time capture of what Live
   panes run gives a slow session server 300 ms.
@@ -1227,7 +1226,7 @@ Some GPUI dependencies are patched in the tree rather than built: `vendor/calloo
 `vendor/gpui-pre{,-wgpu,-linux,-windows}` (GPUI's dmabuf external surfaces for the HTML overlays, the font metrics
 accessors and the coverage masks the terminal's sprites paint with, the native key behind each key event on Linux and
 Windows, a file drag that counts as mouse input and its position and list on X11, a line cut or wrapped only between grapheme clusters, per-MIME clipboard access, the retry while another
-program holds the Windows clipboard, the color font of an emoji cluster and the fallback fonts without letters on Linux, xdg-output geometry and X11 window state, a press of assistive technology that acts on its own control) are verified crates.io sources plus `build/patches/<crate>`, recreated by
+program holds the Windows clipboard, the color font of an emoji cluster, the fallback fonts without letters and the weights of a variable font on Linux, xdg-output geometry and X11 window state, a press of assistive technology that acts on its own control) are verified crates.io sources plus `build/patches/<crate>`, recreated by
 `scripts/vendor-calloop.sh` and `scripts/vendor-gpui.sh` (`--check` compares, as CI does; `vendor-gpui.sh --diff`
 turns edits under `vendor/` back into the patch files). `vendor/portable-pty` (the PTY and child under `ngterm-pty`:
 ConPTY from kernel32 only, herdr's fixes for malformed Windows environments and directories on `PATH`, the child

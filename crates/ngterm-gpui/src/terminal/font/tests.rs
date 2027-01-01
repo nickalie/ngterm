@@ -12,6 +12,7 @@ use super::{DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY, embedded_faces, register_embe
 
 mod emoji;
 mod letterless;
+mod weight;
 
 /// A test app whose text system knows only the embedded fonts.
 fn embedded_only() -> TestAppContext {
