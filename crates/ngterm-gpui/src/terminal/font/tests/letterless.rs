@@ -5,9 +5,9 @@
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
 
-#[cfg(target_os = "linux")]
-use gpui_kit::px;
 use gpui_kit::{Font, TestAppContext};
+#[cfg(target_os = "linux")]
+use gpui_kit::{FontStyle, PlatformTextSystem as _, px};
 #[cfg(target_os = "linux")]
 use gpui_wgpu::CosmicTextSystem;
 use ngterm_core::ghostty_config;
@@ -19,8 +19,8 @@ use super::app_with;
 use super::embedded_only;
 #[cfg(target_os = "linux")]
 use super::emoji::{
-    COLOR, COLOR_V1, EMOJI_TEXT, OTHER_COLOR, OTHER_TEXT, OTHER_TEXT_FAMILY, TEXT, drawn_as_text, drawn_in_color,
-    installed_app, layout, shape, with_installed,
+    COLOR, COLOR_V1, EMOJI_TEXT, OTHER_COLOR, OTHER_TEXT, OTHER_TEXT_FAMILY, PLAIN_TEXT, TEXT, drawn_as_text,
+    drawn_in_color, installed_app, layout, shape, with_installed,
 };
 
 #[cfg(target_os = "linux")]
@@ -350,11 +350,13 @@ fn a_family_with_letters_in_its_bold_face_alone_is_the_font_of_the_bold_text_alo
 
 /// cosmic-text takes the first of two faces with equal values.
 #[cfg(target_os = "linux")]
-fn check_equal_faces(faces: &[&[u8]], test: &str, expected: &str) {
-    with_installed(faces, test, || {
+#[test]
+fn a_face_with_letters_behind_an_equal_one_without_them_is_not_the_font_of_the_text() {
+    let test = "letterless::a_face_with_letters_behind_an_equal_one_without_them_is_not_the_font_of_the_text";
+    with_installed(&[SCRIPT_TEXT, SCRIPT_LETTERS_TEXT], test, || {
         let mut cx = installed_app();
         let font = fonts(&cx, &[SCRIPT_TEXT_FAMILY]).regular;
-        assert_eq!(font.family.as_ref(), expected);
+        assert_eq!(font.family.as_ref(), DEFAULT_FAMILY);
         let letters = shape(&mut cx, &font, "m1");
         let primary = cx.text_system().resolve_font(&font);
         assert!(drawn_as_text(&letters), "{letters:?}");
@@ -362,16 +364,88 @@ fn check_equal_faces(faces: &[&[u8]], test: &str, expected: &str) {
     });
 }
 
+/// The face of an italic text is the oblique one, if the family has no italic one.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_face_with_letters_behind_an_equal_one_without_them_is_not_the_font_of_the_text() {
-    let test = "letterless::a_face_with_letters_behind_an_equal_one_without_them_is_not_the_font_of_the_text";
-    check_equal_faces(&[SCRIPT_TEXT, SCRIPT_LETTERS_TEXT], test, DEFAULT_FAMILY);
+fn an_oblique_face_without_letters_is_the_face_of_the_italic_text() {
+    let test = "letterless::an_oblique_face_without_letters_is_the_face_of_the_italic_text";
+    let oblique = restyled(SCRIPT_TEXT, 400, OBLIQUE, 5);
+    with_installed(&[SCRIPT_LETTERS_TEXT, &oblique], test, || {
+        let system = Arc::new(CosmicTextSystem::new(DEFAULT_FAMILY));
+        let mut cx = app_with(system.clone());
+        let fonts = fonts(&cx, &[SCRIPT_TEXT_FAMILY]);
+        assert_eq!(fonts.regular.family.as_ref(), SCRIPT_TEXT_FAMILY);
+        assert_eq!(fonts.italic.family.as_ref(), DEFAULT_FAMILY);
+        let alef = shape(&mut cx, &fonts.italic, "\u{627}");
+        assert!(drawn_as_text(&alef), "{alef:?}");
+        let (_, style) = system.font_weight_and_style(alef[0].font).unwrap();
+        assert_eq!(style, FontStyle::Oblique);
+    });
 }
 
+/// The bits of `fsSelection` in the OS/2 table.
+#[cfg(target_os = "linux")]
+const UPRIGHT: u16 = 1 << 6;
+#[cfg(target_os = "linux")]
+const ITALIC: u16 = 1;
+#[cfg(target_os = "linux")]
+const OBLIQUE: u16 = 1 << 9;
+
+/// `face` with other values in its OS/2 table.
+#[cfg(target_os = "linux")]
+fn restyled(face: &[u8], weight: u16, selection: u16, width: u16) -> Vec<u8> {
+    let mut face = face.to_vec();
+    let record = face.windows(4).position(|tag| tag == b"OS/2").unwrap();
+    let table = u32::from_be_bytes(face[record + 8..record + 12].try_into().unwrap()) as usize;
+    // the bit of an oblique face is in version 4
+    for (field, value) in [(0, 4), (4, weight), (6, width), (62, selection)] {
+        face[table + field..table + field + 2].copy_from_slice(&value.to_be_bytes());
+    }
+    face
+}
+
+/// font-kit chooses the face of a font for GPUI. Of two equal faces, the first one counts.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_face_with_letters_before_an_equal_one_without_them_is_the_font_of_the_text() {
-    let test = "letterless::a_face_with_letters_before_an_equal_one_without_them_is_the_font_of_the_text";
-    check_equal_faces(&[SCRIPT_LETTERS_TEXT, SCRIPT_TEXT], test, SCRIPT_TEXT_FAMILY);
+fn the_check_for_a_character_reads_the_face_of_the_font() {
+    const HEART: char = '\u{2764}';
+    let values = [
+        (400, UPRIGHT, 5),
+        (400, ITALIC, 5),
+        (400, OBLIQUE, 5),
+        (400, ITALIC, 3),
+        (400, UPRIGHT, 4),
+        (400, UPRIGHT, 7),
+        (300, UPRIGHT, 5),
+        (500, UPRIGHT, 5),
+        (600, UPRIGHT, 5),
+        (900, UPRIGHT, 5),
+    ];
+    for with_heart in values {
+        for without in values {
+            let face = |face, (weight, selection, width)| restyled(face, weight, selection, width);
+            let system = CosmicTextSystem::new_without_system_fonts(DEFAULT_FAMILY);
+            system
+                .add_fonts(vec![
+                    face(OTHER_TEXT, with_heart).into(),
+                    face(PLAIN_TEXT, without).into(),
+                ])
+                .unwrap();
+            for style in [FontStyle::Normal, FontStyle::Italic, FontStyle::Oblique] {
+                for weight in [300.0, 400.0, 500.0, 700.0] {
+                    let font = Font {
+                        weight: gpui_kit::FontWeight(weight),
+                        style,
+                        ..gpui_kit::font(OTHER_TEXT_FAMILY)
+                    };
+                    let taken = system.font_id(&font).unwrap();
+                    assert_eq!(
+                        system.font_has_char(&font, HEART),
+                        system.glyph_for_char(taken, HEART).is_some(),
+                        "{with_heart:?} has the heart, {without:?} has not: {style:?}, {weight}"
+                    );
+                }
+            }
+        }
+    }
 }
