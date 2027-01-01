@@ -1,5 +1,5 @@
 """Writes the fonts of the emoji tests (src/terminal/font/tests/emoji.rs): boxes, 13 text fonts and five color
-fonts.
+fonts. It also writes the three fonts of the weight tests (src/terminal/font/tests/weight.rs).
 
 Usage: uv run --with fonttools==4.60.1 crates/ngterm-gpui/tests/fonts/make.py
 """
@@ -8,10 +8,12 @@ import struct
 import zlib
 from pathlib import Path
 
+from fontTools.designspaceLib import AxisDescriptor, DesignSpaceDocument, SourceDescriptor
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib.tables.DefaultTable import DefaultTable
 from fontTools.ttLib.tables.otTables import PaintFormat
+from fontTools.varLib import build as merge_masters
 
 HERE = Path(__file__).parent
 CHECK_MARK = 0x2714
@@ -60,6 +62,20 @@ def bitmap_tables(first, last):
     return {"CBLC": struct.pack(">HHI", 3, 0, 1) + size + index, "CBDT": struct.pack(">HH", 3, 0) + glyph * count}
 
 
+def build_variable(file, family, postscript, codepoints, weights, default):
+    """A font with a weight axis. A glyph of the weight W has the width 200 + W."""
+    space = DesignSpaceDocument()
+    low, high = min(weights), max(weights)
+    space.addAxis(AxisDescriptor(tag="wght", name="Weight", minimum=low, default=default, maximum=high))
+    for weight in weights:
+        master = build(None, family, postscript, codepoints, width=200 + weight, weight=weight)
+        space.addSource(SourceDescriptor(font=master, name=str(weight), location={"Weight": weight}))
+    font, _, _ = merge_masters(space)
+    font.recalcTimestamp = False
+    font["head"].modified = font["head"].created
+    font.save(HERE / file)
+
+
 def build(
     file, family, postscript, codepoints, colr=None, width=1000, weight=400, alternate=None, bitmaps=False, joined=()
 ):
@@ -79,7 +95,7 @@ def build(
     font.setupHorizontalMetrics({name: (width, 0 if name in empty else 50) for name in order})
     font.setupHorizontalHeader(ascent=800, descent=-200)
     font.setupNameTable({"familyName": family, "styleName": "Regular", "psName": postscript})
-    width_class = 5 if width == 1000 else 3
+    width_class = 3 if width == 500 else 5
     metrics = {"sTypoAscender": 800, "sTypoDescender": -200, "usWinAscent": 800, "usWinDescent": 200}
     font.setupOS2(**metrics, usWidthClass=width_class, usWeightClass=weight)
     font.setupPost()
@@ -100,6 +116,8 @@ def build(
         for tag, data in bitmap_tables(order.index("space") + 1, order.index("space") + len(cmap)).items():
             font.font[tag] = DefaultTable(tag)
             font.font[tag].data = data
+    if file is None:
+        return font.font
     font.save(HERE / file)
 
 
@@ -115,6 +133,7 @@ build("emoji-bold-text.ttf", "Noto Emoji", "NotoEmoji-Bold", EMOJI, weight=700)
 build("emoji-condensed-text.ttf", "Noto Emoji", "NotoEmoji-Condensed", EMOJI, width=500)
 build("toneless-text.ttf", "DejaVu Sans", "DejaVuSans", [code for code in TEXT if code != SKIN_TONE])
 build("system-bold-text.ttf", "DejaVu Sans", "DejaVuSans-Bold", [ord("m"), 0x2764], weight=700)
+build("system-bold-script-text.ttf", "DejaVu Sans", "DejaVuSans-Bold", [ord("m"), ALEF], weight=700)
 # a family with letters in its bold file alone, and a second regular file that has them
 build("script-text.ttf", "Script Test Text", "ScriptTestText-Regular", [ord("1"), ALEF, 0x2764])
 build("script-letters-text.ttf", "Script Test Text", "ScriptTestText-Letters", [ord("1"), ord("m"), ALEF])
@@ -128,3 +147,8 @@ build("color-bitmap.ttf", "Noto Color Emoji", "NotoColorEmoji", COLOR, bitmaps=T
 build("other-color.ttf", "Emoji Test Color", "EmojiTestColor", COLOR, bitmaps=True)
 # the format that GPUI does not draw: its outlines are empty
 build("color-v1.ttf", "Noto Color Emoji", "NotoColorEmoji", COLOR, colr=1)
+
+build_variable("variable-text.ttf", "Weight Test Text", "WeightTestText", [ord("m"), 0x0416], [300, 400, 700], 400)
+# a second family with more characters, an axis that ends before bold, and a default that is not the regular weight
+OTHER = [ord("m"), 0x0416, ALEF, 0x2764]
+build_variable("other-variable-text.ttf", "Weight Test Fallback", "WeightTestFallback", OTHER, [300, 600], 300)

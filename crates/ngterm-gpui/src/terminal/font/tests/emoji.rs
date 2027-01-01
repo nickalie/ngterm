@@ -120,7 +120,7 @@ fn shape_cells(cx: &mut TestAppContext, font: &Font, cells: &[&str]) -> Vec<Vec<
     drawn
 }
 
-fn paint(system: &CosmicTextSystem, drawn: Drawn) -> Vec<u8> {
+pub(super) fn paint(system: &CosmicTextSystem, drawn: Drawn) -> Vec<u8> {
     let params = RenderGlyphParams {
         font_id: drawn.font,
         glyph_id: GlyphId(drawn.glyph),
