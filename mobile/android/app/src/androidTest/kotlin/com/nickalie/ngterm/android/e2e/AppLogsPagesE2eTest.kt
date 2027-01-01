@@ -3,7 +3,6 @@ package com.nickalie.ngterm.android.e2e
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -14,8 +13,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -102,7 +99,7 @@ class AppLogsPagesE2eTest {
 
     @Test
     fun theLogsPageShowsItsOwnLineAsTheNewestEachTimeItOpens() {
-        signInAndListSessions(String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT)))
+        signInAndListSessions()
 
         compose.onAllNodesWithText(text(R.string.nav_settings))[0].performClick()
         openLogs()
@@ -190,23 +187,9 @@ class AppLogsPagesE2eTest {
             .fetchSemanticsNodes()
             .firstNotNullOfOrNull { node -> node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") }
 
-    private fun signInAndListSessions(key: String) {
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(MACHINE)
+    private fun signInAndListSessions() {
+        compose.signIn()
+        compose.addMachine(MACHINE)
         compose.openMachineCard(MACHINE)
         awaitText(text(R.string.machine_sessions_new))
     }

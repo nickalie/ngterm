@@ -1,11 +1,13 @@
 package com.nickalie.ngterm.android.e2e
 
+import android.view.KeyEvent
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.nickalie.ngterm.android.R
 import com.nickalie.ngterm.android.e2e.SessionLinkDriver.Companion.CONNECT_WAIT_MS
 import org.junit.Assert.assertFalse
@@ -69,7 +71,7 @@ class BadgeResetSplitE2eTest {
 
             showTheSplitPane(splitTab)
             screenshot("split-focused")
-            shell("input keyevent KEYCODE_ENTER")
+            InstrumentationRegistry.getInstrumentation().pressKey(KeyEvent.KEYCODE_ENTER)
             compose.waitForIdle()
             compose.onNode(mainTab).performClick()
             awaitTerminal("badge-after=0")

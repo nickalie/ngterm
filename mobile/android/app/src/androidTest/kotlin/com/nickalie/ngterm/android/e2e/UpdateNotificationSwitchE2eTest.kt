@@ -3,7 +3,6 @@ package com.nickalie.ngterm.android.e2e
 import android.app.NotificationManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import android.util.Log
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -14,7 +13,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -102,7 +100,7 @@ class UpdateNotificationSwitchE2eTest {
     @Test
     fun theAppUpdatesSwitchDecidesWhetherTheUpdateNoticeIsUp() {
         val updates = checkNotNull(updates())
-        signIn()
+        compose.signIn()
         val found = awaitCheck(updates)
         assumeTrue("GitHub offers no newer release ($found)", found is UpdateState.Available)
         // the start's check may still be announcing; this one returns only after its own announce step
@@ -148,25 +146,11 @@ class UpdateNotificationSwitchE2eTest {
             .config
             .getOrNull(TOGGLE)
 
-    private fun signIn() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.nav_settings))
-    }
-
     private fun updates(): AppUpdates? = (context.applicationContext as NgtermApplication).graph.updates
 
     private fun manager() = context.getSystemService(NotificationManager::class.java)
 
     private fun noticeUp(): Boolean = manager().activeNotifications.any { it.tag == UPDATE_TAG }
-
-    private fun awaitText(text: String) =
-        compose.waitUntil(WAIT_MS) { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
 
     private fun text(id: Int): String = context.getString(id)
 

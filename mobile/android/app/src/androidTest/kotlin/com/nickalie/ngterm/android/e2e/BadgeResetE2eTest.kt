@@ -1,6 +1,8 @@
 package com.nickalie.ngterm.android.e2e
 
+import android.view.KeyEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -41,8 +43,9 @@ class BadgeResetE2eTest {
             )
             awaitTerminal("badge-before=1")
             screenshot("badge-raised")
-            shell("input text x")
-            shell("input keyevent KEYCODE_ENTER")
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            instrumentation.typeKeys("x")
+            instrumentation.pressKey(KeyEvent.KEYCODE_ENTER)
             awaitTerminal("badge-after=0")
             screenshot("badge-cleared")
         }

@@ -2,16 +2,9 @@ package com.nickalie.ngterm.android.e2e
 
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -82,40 +75,14 @@ class AgtermNotLiveE2eTest {
 
     @Test
     fun anAgtermOutsideLiveSessionsModeSaysWhyItListsNothing() {
-        signIn()
-        addMachine(MACHINE, arguments.getString(OFF_PORT).orEmpty())
+        compose.signIn()
+        compose.addMachine(MACHINE, arguments.getString(OFF_PORT).orEmpty())
         compose.openMachineCard(MACHINE)
 
         awaitText(text(R.string.machine_sessions_empty_title, MACHINE))
         awaitText(HINT)
         assertEquals("the hint shows once", 1, nodes(hasText(HINT)))
         screenshot("not-live")
-    }
-
-    private fun signIn() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-    }
-
-    private fun addMachine(
-        label: String,
-        port: String,
-    ) {
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(label)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(port)
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(label)
     }
 
     private fun nodes(matcher: SemanticsMatcher): Int = compose.onAllNodes(matcher).fetchSemanticsNodes().size

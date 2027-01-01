@@ -2,22 +2,14 @@ package com.nickalie.ngterm.android.e2e
 
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import android.util.Log
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -105,7 +97,9 @@ class SoftKeyboardSwitchE2eTest {
 
     @Test
     fun typingReachesTheShellAfterTheKeyboardSwitchesAwayAndBack() {
-        signInAndOpenANewSession()
+        compose.signIn()
+        compose.addMachine(MACHINE)
+        compose.openANewSession(MACHINE, SESSION)
         showKeyboard()
         typeAndExpectTheAnswer(1)
 
@@ -133,46 +127,6 @@ class SoftKeyboardSwitchE2eTest {
         toVoiceTypingAndBack()
         typeAndExpectTheAnswer(6)
         screenshot("passed")
-    }
-
-    private fun signInAndOpenANewSession() {
-        val host = arguments.getString(HOST).orEmpty()
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(host)
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(MACHINE)
-        compose.openMachineCard(MACHINE)
-        awaitText(text(R.string.machine_sessions_new))
-        // a long press names it, so the test finds it again in the list
-        compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
-        awaitText(text(R.string.new_session_create))
-        compose.onNodeWithText(text(R.string.new_session_name)).performTextInput(SESSION)
-        compose.onNodeWithText(text(R.string.new_session_create)).performClick()
-        awaitTerminal()
-        notNowToNotifications()
-    }
-
-    /** The first attach asks for notifications (Android 13 and later): Not now, as one may answer. */
-    private fun notNowToNotifications() {
-        val title = hasText(text(R.string.notifications_ask_title))
-        val asked =
-            runCatching {
-                compose.waitUntil(ASK_WAIT_MS) { compose.onAllNodes(title).fetchSemanticsNodes().isNotEmpty() }
-            }.isSuccess
-        if (asked) compose.onNodeWithText(text(R.string.notifications_ask_later)).performClick()
     }
 
     private fun leaveAndReopenTheSession() {
@@ -240,15 +194,7 @@ class SoftKeyboardSwitchE2eTest {
         compose.waitUntil(CONNECT_WAIT_MS) { compose.onAllNodes(terminal()).fetchSemanticsNodes().isNotEmpty() }
 
     /** The focused terminal's screen as TalkBack reads it: its rows, one per line. */
-    private fun terminalText(): String =
-        runCatching {
-            compose
-                .onAllNodes(terminal())
-                .fetchSemanticsNodes()
-                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text) }
-                .flatten()
-                .joinToString("\n") { it.text }
-        }.getOrDefault("")
+    private fun terminalText(): String = compose.terminalText()
 
     private fun awaitText(text: String) =
         compose.waitUntil(CONNECT_WAIT_MS) { compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
@@ -283,6 +229,5 @@ class SoftKeyboardSwitchE2eTest {
         const val EVIDENCE_DIR = "/data/local/tmp/ngterm-e2e"
         const val ANSWER_WAIT_MS = 10_000L
         const val CONNECT_WAIT_MS = 60_000L
-        const val ASK_WAIT_MS = 5_000L
     }
 }

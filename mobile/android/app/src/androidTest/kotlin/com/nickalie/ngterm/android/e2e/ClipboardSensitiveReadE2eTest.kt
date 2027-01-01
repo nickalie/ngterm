@@ -5,20 +5,13 @@ import android.content.ClipboardManager
 import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.util.Log
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nickalie.ngterm.android.MainActivity
@@ -35,10 +28,8 @@ import org.junit.rules.RuleChain
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import org.junit.runner.RunWith
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
-import java.util.zip.GZIPOutputStream
 
 /**
  * A clip marked sensitive is never handed to a program unasked, end to end. A program in a live session on a real
@@ -54,7 +45,7 @@ import java.util.zip.GZIPOutputStream
  * screen clears its key from the clipboard when it is left, and a program in a pane that is not shown cannot read the
  * clipboard, so no path through the screens leaves the exported key on the clipboard for a shown pane's read.
  *
- * The program is a small Python reader that the test types into the session's shell (`r.py`): it puts the terminal in
+ * The program is a small Python reader that the test puts on the machine (`r.py`): it puts the terminal in
  * raw mode, sends the read, waits for the answer and prints one line, `R:<label>:<status>:<bytes>:<sha-256 prefix>`,
  * which the test reads from the terminal's screen. The machine is the private `ngterm-headless` behind the private
  * `sshd` that `scripts/test-android-e2e.sh` starts; without the script's arguments the test is skipped.
@@ -65,8 +56,8 @@ class ClipboardSensitiveReadE2eTest {
     private val arguments = InstrumentationRegistry.getArguments()
     private val compose = createAndroidComposeRule<MainActivity>()
 
-    // the test's own keyboard, which passes the keys of `input text` to the app as they come; the device's keyboard
-    // takes the first one as a hardware keyboard's and switches over, and the keys typed meanwhile are lost
+    // the test's own keyboard, which passes the keys of a hardware keyboard to the app as they come; the device's
+    // keyboard switches over at the first one, and the keys typed meanwhile are lost
     private val keyboards = QaKeyboards(instrumentation)
 
     private val stack =
@@ -117,12 +108,10 @@ class ClipboardSensitiveReadE2eTest {
 
     @Test
     fun aSensitiveClipIsAskedForEachReadUnderAGrantAndOnAnAlwaysAllowedMachine() {
-        signIn()
-        addMachine()
-        openANewSession()
-        compose.waitUntil(CONNECT_WAIT_MS) { terminalText().isNotBlank() }
-        // with no hardware keyboard, only a tap gives the terminal the focus that the typed keys need
-        compose.onNode(terminal()).performClick()
+        compose.signIn()
+        compose.addMachine(MACHINE)
+        compose.openANewSession(MACHINE, SESSION)
+        compose.awaitPrompt()
         keyboards.awaitShown(compose::waitForIdle)
         putTheReaderOnTheMachine()
 
@@ -245,17 +234,13 @@ class ClipboardSensitiveReadE2eTest {
         assertEquals(what, 0, nodes(hasText(text(R.string.clipboard_read_title, SESSION))))
     }
 
-    // the reader, typed into the shell as a gzip in base64 and unpacked into the session's working directory
     private fun putTheReaderOnTheMachine() {
-        val packed = ByteArrayOutputStream()
-        GZIPOutputStream(packed).use { it.write(READER.trimIndent().toByteArray()) }
-        val encoded = Base64.encodeToString(packed.toByteArray(), Base64.NO_WRAP)
-        // the reader's own line says it was unpacked whole; the login shell may be bash or fish: only what both read
-        type("echo $encoded|base64 -d|gunzip>r.py&&python3 r.py ready")
+        putOnTheMachine("r.py", READER.trimIndent() + "\n")
+        read("ready")
         compose.waitUntil(CONNECT_WAIT_MS) { "R:ready:READY" in terminalText() }
     }
 
-    private fun read(arguments: String) = type("python3 r.py $arguments")
+    private fun read(arguments: String) = compose.typeLine("python3 ~/r.py $arguments")
 
     /** What the reader printed for [label]: its status, its byte count and its SHA-256 prefix. */
     private fun result(label: String): String {
@@ -294,49 +279,6 @@ class ClipboardSensitiveReadE2eTest {
 
     private fun clipboard() = instrumentation.targetContext.getSystemService(ClipboardManager::class.java)
 
-    private fun signIn() {
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-    }
-
-    private fun addMachine() {
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(MACHINE)
-    }
-
-    private fun openANewSession() {
-        compose.openMachineCard(MACHINE)
-        awaitText(text(R.string.machine_sessions_new))
-        compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
-        awaitText(text(R.string.new_session_create))
-        compose.onNodeWithText(text(R.string.new_session_name)).performTextInput(SESSION)
-        compose.onNodeWithText(text(R.string.new_session_create)).performClick()
-        compose.waitUntil(CONNECT_WAIT_MS) { nodes(terminal()) > 0 }
-        // the first attach asks for notifications (Android 13 and later): Not now, as one may answer
-        val title = hasText(text(R.string.notifications_ask_title))
-        val asked = runCatching { compose.waitUntil(ASK_WAIT_MS) { nodes(title) > 0 } }.isSuccess
-        if (asked) compose.onNodeWithText(text(R.string.notifications_ask_later)).performClick()
-    }
-
-    // types [line] and Enter into the terminal, as a hardware keyboard does, in pieces the input command takes
-    private fun type(line: String) {
-        compose.waitForIdle()
-        line.chunked(TYPE_CHUNK).forEach { shell("input text ${it.replace(" ", "%s")}") }
-        shell("input keyevent KEYCODE_ENTER")
-    }
-
     private fun tap(label: String) = compose.onNodeWithText(label).performScrollTo().performClick()
 
     private fun remember() = text(R.string.clipboard_read_remember)
@@ -345,15 +287,7 @@ class ClipboardSensitiveReadE2eTest {
 
     private fun terminal(): SemanticsMatcher = hasContentDescription(text(R.string.terminal_description))
 
-    private fun terminalText(): String =
-        runCatching {
-            compose
-                .onAllNodes(terminal())
-                .fetchSemanticsNodes()
-                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text) }
-                .flatten()
-                .joinToString("\n") { it.text }
-        }.getOrDefault("")
+    private fun terminalText(): String = compose.terminalText()
 
     private fun awaitText(
         text: String,
@@ -433,10 +367,8 @@ class ClipboardSensitiveReadE2eTest {
         """
 
         const val SHA_PREFIX = 12
-        const val TYPE_CHUNK = 120
         const val EVIDENCE_DIR = "/data/local/tmp/ngterm-e2e"
         const val CONNECT_WAIT_MS = 60_000L
         const val RESULT_WAIT_MS = 60_000L
-        const val ASK_WAIT_MS = 5_000L
     }
 }

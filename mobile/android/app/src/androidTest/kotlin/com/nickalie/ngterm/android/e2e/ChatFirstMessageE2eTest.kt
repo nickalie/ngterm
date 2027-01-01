@@ -1,7 +1,6 @@
 package com.nickalie.ngterm.android.e2e
 
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import android.util.Log
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -11,14 +10,9 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nickalie.ngterm.android.MainActivity
@@ -99,17 +93,13 @@ class ChatFirstMessageE2eTest {
 
     @Test
     fun aLongFirstMessageReachesANamedClaudeSessionAndADraftSurvivesTheTerminal() {
-        signIn()
-        addMachine()
-        openANewSession()
+        compose.signIn()
+        compose.addMachine(MACHINE)
+        compose.openANewSession(MACHINE, SESSION)
 
         // Claude Code, started in the session's shell as a person starts it: the pane turns into its chat
-        compose.waitUntil(CONNECT_WAIT_MS) { terminalText().isNotBlank() }
-        // with no hardware keyboard, only a tap gives the terminal the focus that the typed keys need; the test rule
-        // runs what the tap starts only when the test asks
-        compose.onNode(terminal()).performClick()
-        compose.waitForIdle()
-        type(AGENT_COMMAND)
+        compose.awaitPrompt()
+        compose.typeLine(AGENT_COMMAND)
         compose.waitUntil(CONNECT_WAIT_MS) { nodes(composer()) > 0 }
         awaitText(text(R.string.chat_empty_title))
         screenshot("opened")
@@ -149,49 +139,6 @@ class ChatFirstMessageE2eTest {
         screenshot("back")
     }
 
-    private fun signIn() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-    }
-
-    private fun addMachine() {
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(MACHINE)
-    }
-
-    private fun openANewSession() {
-        compose.openMachineCard(MACHINE)
-        awaitText(text(R.string.machine_sessions_new))
-        compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
-        awaitText(text(R.string.new_session_create))
-        compose.onNodeWithText(text(R.string.new_session_name)).performTextInput(SESSION)
-        compose.onNodeWithText(text(R.string.new_session_create)).performClick()
-        compose.waitUntil(CONNECT_WAIT_MS) { nodes(terminal()) > 0 }
-        // the first attach asks for notifications (Android 13 and later): Not now, as one may answer
-        val title = hasText(text(R.string.notifications_ask_title))
-        val asked = runCatching { compose.waitUntil(ASK_WAIT_MS) { nodes(title) > 0 } }.isSuccess
-        if (asked) compose.onNodeWithText(text(R.string.notifications_ask_later)).performClick()
-    }
-
-    // types [command] and Enter into the terminal, as a hardware keyboard does
-    private fun type(command: String) {
-        shell("input text $command")
-        shell("input keyevent KEYCODE_ENTER")
-    }
-
     private fun chatViewState(): ToggleableState? =
         compose
             .onNode(hasText(text(R.string.session_chat_view)) and SemanticsMatcher.keyIsDefined(TOGGLE))
@@ -210,15 +157,7 @@ class ChatFirstMessageE2eTest {
     // the row of a message the user sent, as TalkBack reads it
     private fun said(message: String): String = text(R.string.chat_you_said, message)
 
-    private fun terminalText(): String =
-        runCatching {
-            compose
-                .onAllNodes(terminal())
-                .fetchSemanticsNodes()
-                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text) }
-                .flatten()
-                .joinToString("\n") { it.text }
-        }.getOrDefault("")
+    private fun terminalText(): String = compose.terminalText()
 
     // the terminal's text with its rows joined, so a message reads the same however the agent wrapped it
     private fun terminalWords(): String = terminalText().split(Regex("\\s+")).joinToString(" ")
@@ -295,6 +234,5 @@ class ChatFirstMessageE2eTest {
 
         const val EVIDENCE_DIR = "/data/local/tmp/ngterm-e2e"
         const val CONNECT_WAIT_MS = 60_000L
-        const val ASK_WAIT_MS = 5_000L
     }
 }

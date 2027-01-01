@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.content.ClipboardManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasSetTextAction
@@ -140,8 +141,8 @@ class KeyExportImportE2eTest {
         assertNotNull("the system asks for the screen lock before the export opens", prompt)
         val entry = device.wait(Until.findObject(By.clazz("android.widget.EditText").pkg(SYSTEM_UI)), WAIT_MS)
         assertNotNull("the prompt takes the PIN", entry)
-        shell("input text $PIN")
-        shell("input keyevent KEYCODE_ENTER")
+        instrumentation.typeKeys(PIN)
+        instrumentation.pressKey(KeyEvent.KEYCODE_ENTER)
     }
 
     private fun publicKeyLine(): String =

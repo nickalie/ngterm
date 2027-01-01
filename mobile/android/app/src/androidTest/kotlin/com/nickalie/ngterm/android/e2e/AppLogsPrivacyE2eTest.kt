@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import android.util.Log
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -19,8 +18,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -111,14 +108,11 @@ class AppLogsPrivacyE2eTest {
 
     @Test
     fun theLogTellsWhatHappenedAndHoldsNothingTypedPastedOrPrinted() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        signIn(key)
-        addMachine(MACHINE, arguments.getString(PORT).orEmpty())
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(MACHINE)
+        val key = clientKey()
+        compose.signIn()
+        compose.addMachine(MACHINE)
         // a machine nobody answers at: its card says so
-        addMachine(REFUSED_MACHINE, REFUSED_PORT)
+        compose.saveMachine(REFUSED_MACHINE, REFUSED_PORT)
         awaitText(REFUSED_MACHINE)
         val unreachable = text(R.string.machine_unreachable)
         compose.waitUntil(CONNECT_WAIT_MS) {
@@ -126,7 +120,7 @@ class AppLogsPrivacyE2eTest {
         }
         screenshot("unreachable")
 
-        openANewSession()
+        compose.openANewSession(MACHINE, SESSION)
         typeAtTheShell()
         pasteIntoTheShell()
         assertNoLinePerKey()
@@ -158,42 +152,6 @@ class AppLogsPrivacyE2eTest {
         screenshot("cleared")
     }
 
-    private fun signIn(key: String) {
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-    }
-
-    private fun addMachine(
-        label: String,
-        port: String,
-    ) {
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(label)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(port)
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-    }
-
-    private fun openANewSession() {
-        compose.openMachineCard(MACHINE)
-        awaitText(text(R.string.machine_sessions_new))
-        compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
-        awaitText(text(R.string.new_session_create))
-        compose.onNodeWithText(text(R.string.new_session_name)).performTextInput(SESSION)
-        compose.onNodeWithText(text(R.string.new_session_create)).performClick()
-        compose.waitUntil(CONNECT_WAIT_MS) { nodes(terminal()) > 0 }
-        // the first attach asks for notifications (Android 13 and later): Not now, as one may answer
-        val title = hasText(text(R.string.notifications_ask_title))
-        val asked = runCatching { compose.waitUntil(ASK_WAIT_MS) { nodes(title) > 0 } }.isSuccess
-        if (asked) compose.onNodeWithText(text(R.string.notifications_ask_later)).performClick()
-    }
-
     // a sum on the soft keyboard, whose answer only the shell prints, then a word on a hardware keyboard
     private fun typeAtTheShell() {
         compose.waitUntil(CONNECT_WAIT_MS) { terminalText().isNotBlank() }
@@ -208,7 +166,7 @@ class AppLogsPrivacyE2eTest {
         }
         keyboards.tapKey(QaKeyboard.keyDescription(QaKeyboard.ENTER))
         awaitTerminal("the shell's answer to the sum") { text -> text.lines().any { it.trim() == PRINTED } }
-        shell("input text $HARDWARE_TYPED")
+        instrumentation.typeKeys(HARDWARE_TYPED)
         awaitTerminal("the word typed on a hardware keyboard") { HARDWARE_TYPED in it }
     }
 
@@ -362,15 +320,7 @@ class AppLogsPrivacyE2eTest {
 
     private fun terminal(): SemanticsMatcher = hasContentDescription(text(R.string.terminal_description))
 
-    private fun terminalText(): String =
-        runCatching {
-            compose
-                .onAllNodes(terminal())
-                .fetchSemanticsNodes()
-                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text) }
-                .flatten()
-                .joinToString("\n") { it.text }
-        }.getOrDefault("")
+    private fun terminalText(): String = compose.terminalText()
 
     private fun awaitTerminal(
         what: String,
@@ -472,6 +422,5 @@ class AppLogsPrivacyE2eTest {
         const val EVIDENCE_DIR = "/data/local/tmp/ngterm-e2e"
         const val ANSWER_WAIT_MS = 15_000L
         const val CONNECT_WAIT_MS = 60_000L
-        const val ASK_WAIT_MS = 5_000L
     }
 }

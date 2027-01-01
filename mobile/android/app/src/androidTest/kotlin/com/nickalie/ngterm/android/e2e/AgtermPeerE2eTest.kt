@@ -2,10 +2,7 @@ package com.nickalie.ngterm.android.e2e
 
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import android.util.Log
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -16,12 +13,8 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -112,26 +105,21 @@ class AgtermPeerE2eTest {
 
     @Test
     fun anAgtermMacsSessionIsListedAttachedAndEndedWithoutAChatViewBesideAnNgtermMachine() {
-        signIn()
+        compose.signIn()
 
         // an ngterm machine first, with a session of its own: its listing is in, and says ngterm
-        addMachine(NGTERM_MACHINE, arguments.getString(PORT).orEmpty())
+        compose.addMachine(NGTERM_MACHINE, arguments.getString(PORT).orEmpty())
         compose.onNodeWithText(NGTERM_MACHINE).performClick()
         awaitText(text(R.string.machine_sessions_new))
         assertNoNotedBadge("ngterm machine's sessions screen")
-        compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
-        awaitText(text(R.string.new_session_create))
-        compose.onNodeWithText(text(R.string.new_session_name)).performTextInput(NGTERM_SESSION)
-        compose.onNodeWithText(text(R.string.new_session_create)).performClick()
-        awaitTerminal()
-        notNowToNotifications()
+        compose.startSession(NGTERM_SESSION)
         // the ngterm session's bar: no badge, and Chat view offered in its menu
         assertNoNotedBadge("ngterm session's bar")
         assertEveryMenuOffersChatView(NGTERM_SESSION)
         toMachines()
 
         // the agterm Mac: its card says which app it runs once its listing is in; the ngterm card says nothing
-        addMachine(MACHINE, arguments.getString(AGTERM_PORT).orEmpty())
+        compose.addMachine(MACHINE, arguments.getString(AGTERM_PORT).orEmpty())
         compose.waitUntil(CONNECT_WAIT_MS) { nodes(card(MACHINE) and hasText(AGTERM)) == 1 }
         assertEquals(
             "the ngterm machine's card has an agterm badge",
@@ -151,7 +139,7 @@ class AgtermPeerE2eTest {
         // attached through agterm's zmx, where agterm's own window leads the pane: covered, with Take control. The
         // cover takes the terminal out of the tree, so the terminal is no sign of the attach
         compose.onNodeWithText(SESSION).performClick()
-        notNowToNotifications()
+        compose.notNowToNotifications()
         val takeControl = text(R.string.session_take_control)
         val offered = runCatching { awaitText(takeControl) }.isSuccess
         screenshot("covered")
@@ -209,32 +197,6 @@ class AgtermPeerE2eTest {
         // the keyboard away, for the bar and its menus
         device.pressBack()
         compose.waitForIdle()
-    }
-
-    private fun signIn() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-    }
-
-    private fun addMachine(
-        label: String,
-        port: String,
-    ) {
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(label)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(port)
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(label)
     }
 
     /**
@@ -336,15 +298,6 @@ class AgtermPeerE2eTest {
         awaitText(text(R.string.machines_add))
     }
 
-    /** The first attach asks for notifications (Android 13 and later): Not now, as one may answer. */
-    private fun notNowToNotifications() {
-        val title = hasText(text(R.string.notifications_ask_title))
-        val asked = runCatching { compose.waitUntil(ASK_WAIT_MS) { nodes(title) > 0 } }.isSuccess
-        if (asked) compose.onNodeWithText(text(R.string.notifications_ask_later)).performClick()
-    }
-
-    private fun awaitTerminal() = compose.waitUntil(CONNECT_WAIT_MS) { nodes(terminal()) > 0 }
-
     private fun nodes(matcher: SemanticsMatcher): Int = compose.onAllNodes(matcher).fetchSemanticsNodes().size
 
     // the badge that explains itself: its spoken label is "agterm. <the note>"
@@ -356,15 +309,7 @@ class AgtermPeerE2eTest {
 
     private fun terminal(): SemanticsMatcher = hasContentDescription(text(R.string.terminal_description))
 
-    private fun terminalText(): String =
-        runCatching {
-            compose
-                .onAllNodes(terminal())
-                .fetchSemanticsNodes()
-                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text) }
-                .flatten()
-                .joinToString("\n") { it.text }
-        }.getOrDefault("")
+    private fun terminalText(): String = compose.terminalText()
 
     private fun awaitText(text: String) = compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasText(text)) > 0 }
 
@@ -409,7 +354,6 @@ class AgtermPeerE2eTest {
         const val CONNECT_WAIT_MS = 60_000L
         const val NOTE_WAIT_MS = 5_000L
         const val ANSWER_WAIT_MS = 10_000L
-        const val ASK_WAIT_MS = 5_000L
         const val SYSTEM_BACKS = 2
     }
 }

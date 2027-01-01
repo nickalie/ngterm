@@ -2,7 +2,6 @@ package com.nickalie.ngterm.android.e2e
 
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import android.util.Base64
 import android.util.Log
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -12,14 +11,9 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nickalie.ngterm.android.MainActivity
@@ -99,9 +93,9 @@ class ChatApprovedCommandE2eTest {
 
     @Test
     fun yesShowsWorkingAndStopWhileTheApprovedCommandRunsAndNoLeavesNothingWorking() {
-        signIn()
-        addMachine()
-        openANewSession()
+        compose.signIn()
+        compose.addMachine(MACHINE)
+        compose.openANewSession(MACHINE, SESSION)
         startTheAgent()
 
         // Yes: Working and Stop at once, and for the whole run
@@ -210,58 +204,11 @@ class ChatApprovedCommandE2eTest {
 
     private fun workingLine(): String = text(R.string.chat_activity_working, text(R.string.chat_agent_claude))
 
-    private fun signIn() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-    }
-
-    private fun addMachine() {
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(MACHINE)
-    }
-
-    private fun openANewSession() {
-        compose.openMachineCard(MACHINE)
-        awaitText(text(R.string.machine_sessions_new))
-        compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
-        awaitText(text(R.string.new_session_create))
-        compose.onNodeWithText(text(R.string.new_session_name)).performTextInput(SESSION)
-        compose.onNodeWithText(text(R.string.new_session_create)).performClick()
-        compose.waitUntil(CONNECT_WAIT_MS) { nodes(terminal()) > 0 }
-        // the first attach asks for notifications (Android 13 and later): Not now, as one may answer
-        val title = hasText(text(R.string.notifications_ask_title))
-        val asked = runCatching { compose.waitUntil(ASK_WAIT_MS) { nodes(title) > 0 } }.isSuccess
-        if (asked) compose.onNodeWithText(text(R.string.notifications_ask_later)).performClick()
-    }
-
     // the stand-in Claude Code, started in the session's shell: the pane turns into its chat
     private fun startTheAgent() {
-        compose.waitUntil(CONNECT_WAIT_MS) { terminalText().isNotBlank() }
-        // with no hardware keyboard, only a tap gives the terminal the focus that the typed keys need; the test rule
-        // runs what the tap starts only when the test asks
-        compose.onNode(terminal()).performClick()
-        compose.waitForIdle()
-        type(AGENT_COMMAND)
-        shell("input keyevent KEYCODE_ENTER")
+        compose.awaitPrompt()
+        compose.typeLine(AGENT_COMMAND)
         compose.waitUntil(CONNECT_WAIT_MS) { nodes(composer()) > 0 }
-    }
-
-    // types [word] into the terminal, as a hardware keyboard does
-    private fun type(word: String) {
-        shell("input text $word")
     }
 
     private fun nodes(matcher: SemanticsMatcher): Int = compose.onAllNodes(matcher).fetchSemanticsNodes().size
@@ -285,15 +232,7 @@ class ChatApprovedCommandE2eTest {
 
     private fun terminal(): SemanticsMatcher = hasContentDescription(text(R.string.terminal_description))
 
-    private fun terminalText(): String =
-        runCatching {
-            compose
-                .onAllNodes(terminal())
-                .fetchSemanticsNodes()
-                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text) }
-                .flatten()
-                .joinToString("\n") { it.text }
-        }.getOrDefault("")
+    private fun terminalText(): String = compose.terminalText()
 
     // what the pane shows, in either view: every text and spoken label on screen
     private fun paneText(): String =
@@ -313,8 +252,6 @@ class ChatApprovedCommandE2eTest {
                         node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
                 }.joinToString("\n")
         }.getOrDefault("")
-
-    private fun awaitText(text: String) = compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasText(text)) > 0 }
 
     private fun text(
         id: Int,
@@ -360,7 +297,6 @@ class ChatApprovedCommandE2eTest {
 
         const val EVIDENCE_DIR = "/data/local/tmp/ngterm-e2e"
         const val CONNECT_WAIT_MS = 60_000L
-        const val ASK_WAIT_MS = 5_000L
 
         /** How soon after the answer the session shows what it led to. */
         const val ANSWER_WAIT_MS = 5_000L

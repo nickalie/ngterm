@@ -1,12 +1,9 @@
 package com.nickalie.ngterm.android.e2e
 
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import android.util.Log
-import android.view.KeyEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -15,19 +12,12 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nickalie.ngterm.android.MainActivity
 import com.nickalie.ngterm.android.R
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.rules.ExternalResource
@@ -58,7 +48,6 @@ internal class SessionLinkDriver {
     private val runId = UUID.randomUUID().toString().take(RUN_ID_LENGTH)
     val session = "qa-links-work-$runId"
     val linked = "qa-links-target-$runId"
-    private var scriptsRun = 0
 
     private val stack =
         object : ExternalResource() {
@@ -120,28 +109,16 @@ internal class SessionLinkDriver {
     }
 
     fun openANewSession(name: String) {
-        signIn()
-        addMachine()
+        compose.signIn()
+        compose.addMachine(MACHINE)
         compose.openMachineCard(MACHINE)
         startASession(name)
     }
 
-    /** From a machine's list of sessions: a new session [name], open and with the focus. */
+    /** From a machine's list of sessions: a new session [name], open, with the focus and its shell at the prompt. */
     fun startASession(name: String) {
-        awaitText(text(R.string.machine_sessions_new))
-        compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
-        awaitText(text(R.string.new_session_create))
-        compose.onNodeWithText(text(R.string.new_session_name)).performTextInput(name)
-        compose.onNodeWithText(text(R.string.new_session_create)).performClick()
-        compose.waitUntil(CONNECT_WAIT_MS) { nodes(terminal()) > 0 }
-        // the first attach asks for notifications (Android 13 and later): Not now, as one may answer
-        val title = hasText(text(R.string.notifications_ask_title))
-        val asked = runCatching { compose.waitUntil(ASK_WAIT_MS) { nodes(title) > 0 } }.isSuccess
-        if (asked) compose.onNodeWithText(text(R.string.notifications_ask_later)).performClick()
-        compose.waitUntil(CONNECT_WAIT_MS) { terminalText().isNotBlank() }
-        // with no hardware keyboard, only a tap gives the terminal the focus that the typed keys need
-        compose.onNode(terminal()).performClick()
-        compose.waitForIdle()
+        compose.startSession(name)
+        compose.awaitPrompt()
     }
 
     /** A key made on the device, which no machine knows yet. */
@@ -149,62 +126,15 @@ internal class SessionLinkDriver {
         awaitText(text(R.string.welcome_create))
         compose.onNodeWithText(text(R.string.welcome_create)).performClick()
         awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
+        compose.press(R.string.key_done)
         awaitText(text(R.string.machines_add))
     }
 
     /** A call at the desk of the machine that phones pair with (scripts/lib/pairing_desk.py). */
     fun callTheDesk(): Socket = Socket("127.0.0.1", arguments.getString(DESK).orEmpty().toInt())
 
-    private fun signIn() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        // the keyboard slides in now and moves the button away from a touch
-        compose.onNodeWithText(text(R.string.import_action)).performSemanticsAction(SemanticsActions.OnClick)
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-    }
-
-    private fun addMachine() {
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(MACHINE)
-    }
-
-    // runs [script] in the session's shell: the machine has it as a file, and only the line that starts it is typed, so
-    // it reads the terminal and not its own text
-    fun run(script: String) {
-        // a name of its own for each script: the echo of an earlier line is not taken for the echo of this one
-        val file = "qa-run-${++scriptsRun}.sh"
-        putOnTheMachine(file, script)
-        val line = "sh ~/$file"
-        instrumentation.typeKeys(line)
-        val echoed =
-            runCatching {
-                compose.waitUntil(CONNECT_WAIT_MS) { line in terminalText().replace("\n", "") }
-            }.isSuccess
-        assertTrue("the shell never echoed $line:\n${terminalText()}", echoed)
-        instrumentation.pressKey(KeyEvent.KEYCODE_ENTER)
-    }
-
-    /** Writes [text] to [file] in the home directory of the machine, through scripts/lib/pairing_desk.py. */
-    fun putOnTheMachine(
-        file: String,
-        text: String,
-    ) = Socket("127.0.0.1", arguments.getString(SCRIPTS).orEmpty().toInt()).use { machine ->
-        val bytes = text.toByteArray()
-        machine.getOutputStream().write("$file ${bytes.size}\n".toByteArray() + bytes)
-        assertEquals("the machine did not take $file", "ok", machine.getInputStream().bufferedReader().readLine())
-    }
+    // runs [script] in the session's shell from a file, so it reads the terminal and not its own text
+    fun run(script: String) = compose.runOnTheMachine(script)
 
     // a finger's tap on the screen's first cell, which the programs above cover with their link
     fun tapTheTopLeftCell() {
@@ -228,15 +158,7 @@ internal class SessionLinkDriver {
                 .joinToString("\n") { it.text }
         }.getOrDefault("")
 
-    fun terminalText(): String =
-        runCatching {
-            compose
-                .onAllNodes(terminal())
-                .fetchSemanticsNodes()
-                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text) }
-                .flatten()
-                .joinToString("\n") { it.text }
-        }.getOrDefault("")
+    fun terminalText(): String = compose.terminalText()
 
     fun awaitTerminal(needle: String) {
         val shown = runCatching { compose.waitUntil(CONNECT_WAIT_MS) { needle in terminalText() } }.isSuccess
@@ -291,7 +213,6 @@ internal class SessionLinkDriver {
         private const val USER = "e2eUser"
         private const val KEY = "e2eKey"
         private const val DESK = "e2eDeskPort"
-        private const val SCRIPTS = "e2eScriptsPort"
 
         const val MACHINE = "qa-links"
         const val UNKNOWN = "0E2B7C1A-5D4F-4E3B-9A61-7C2D8F0B1A23"

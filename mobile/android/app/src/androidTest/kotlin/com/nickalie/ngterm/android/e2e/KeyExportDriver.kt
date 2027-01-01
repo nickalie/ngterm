@@ -3,6 +3,7 @@ package com.nickalie.ngterm.android.e2e
 import android.app.KeyguardManager
 import android.content.ClipboardManager
 import android.os.ParcelFileDescriptor
+import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasAnyAncestor
@@ -131,8 +132,8 @@ internal class KeyExportDriver {
     /** Answers the system's prompt with the test's PIN. */
     fun unlock() {
         awaitLockPrompt()
-        shell("input text $PIN")
-        shell("input keyevent KEYCODE_ENTER")
+        instrumentation.typeKeys(PIN)
+        instrumentation.pressKey(KeyEvent.KEYCODE_ENTER)
     }
 
     /** The system's file screen for a new document, up. */

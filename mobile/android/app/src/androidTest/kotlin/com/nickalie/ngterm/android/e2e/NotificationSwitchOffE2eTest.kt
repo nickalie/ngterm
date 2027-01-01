@@ -3,7 +3,6 @@ package com.nickalie.ngterm.android.e2e
 import android.app.NotificationManager
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import android.util.Log
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -12,14 +11,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -102,15 +96,11 @@ class NotificationSwitchOffE2eTest {
 
     @Test
     fun aSwitchTurnedOffTakesItsNotificationsDown() {
-        signIn()
-        addMachine()
-        openANewSession()
-        compose.waitUntil(CONNECT_WAIT_MS) { terminalText().isNotBlank() }
-        // with no hardware keyboard, only a tap gives the terminal the focus that the typed keys need
-        compose.onNode(terminal()).performClick()
-        compose.waitForIdle()
-        awaitShell()
-        SIGNALS.forEach(::type)
+        compose.signIn()
+        compose.addMachine(MACHINE)
+        compose.openANewSession(MACHINE, SESSION)
+        compose.awaitPrompt()
+        compose.runOnTheMachine(SIGNALS)
 
         // out of the session, to Settings, before the signals come: there they post
         compose.onNode(hasContentDescription(text(R.string.action_back))).performClick()
@@ -163,53 +153,6 @@ class NotificationSwitchOffE2eTest {
         }
     }
 
-    // fish drops what is typed while it starts, so a line goes only once it answers one
-    private fun awaitShell() {
-        val deadline = System.currentTimeMillis() + CONNECT_WAIT_MS
-        while (READY !in terminalText()) {
-            check(System.currentTimeMillis() < deadline) { "the shell never answered" }
-            type(PING)
-            runCatching { compose.waitUntil(PING_WAIT_MS) { READY in terminalText() } }
-        }
-    }
-
-    private fun type(line: String) {
-        shell("input text $line")
-        shell("input keyevent KEYCODE_ENTER")
-    }
-
-    private fun signIn() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-    }
-
-    private fun addMachine() {
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(MACHINE)
-    }
-
-    private fun openANewSession() {
-        compose.openMachineCard(MACHINE)
-        awaitText(text(R.string.machine_sessions_new))
-        compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
-        awaitText(text(R.string.new_session_create))
-        compose.onNodeWithText(text(R.string.new_session_name)).performTextInput(SESSION)
-        compose.onNodeWithText(text(R.string.new_session_create)).performClick()
-    }
-
     private fun manager() = context.getSystemService(NotificationManager::class.java)
 
     private fun NotificationManager.activeIds() = activeNotifications.map { it.id }
@@ -220,17 +163,7 @@ class NotificationSwitchOffE2eTest {
 
     private fun nodes(matcher: SemanticsMatcher): Int = compose.onAllNodes(matcher).fetchSemanticsNodes().size
 
-    private fun terminal(): SemanticsMatcher = hasContentDescription(text(R.string.terminal_description))
-
-    private fun terminalText(): String =
-        runCatching {
-            compose
-                .onAllNodes(terminal())
-                .fetchSemanticsNodes()
-                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text) }
-                .flatten()
-                .joinToString("\n") { it.text }
-        }.getOrDefault("")
+    private fun terminalText(): String = compose.terminalText()
 
     private fun awaitText(text: String) = compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasText(text)) > 0 }
 
@@ -258,31 +191,20 @@ class NotificationSwitchOffE2eTest {
         const val MACHINE = "qa-switch"
         const val SESSION = "qa-switch-work"
 
-        /**
-         * Typed into the session's shell (fish; `%s` is a space to `input text`), a line each, since a long line loses
-         * its end: `t` names this session, as the origin's active one is another; `g` is a script that waits until
-         * the machine lists a session named by its argument, a pattern that does not match its own text: the
-         * terminal's title holds the typed line, and the list holds the title. Separate processes (fish runs a `begin`
-         * block in the foreground) ask and set waiting once the test makes [FIRST_GO], and set finished once it makes
-         * [SECOND_GO].
-         */
-        val SIGNALS =
-            listOf(
-                "set%s-x%st%s\$NGTERM_SESSION_ID",
-                "set%s-x%sg%s(mktemp)",
-                "echo%s'while%snot%sngtermctl%stree|string%smatch%s-qr%s\$argv[1];sleep%s1;end'>\$g",
-                "fish%s-c%s'fish%s\$g%sqag[o]1;ngtermctl%sask%sopen%sQaUp%s" +
-                    "--button%syes%s--button%sno%s--target%s\$t'%s&",
-                "fish%s-c%s'fish%s\$g%sqag[o]1;ngtermctl%ssession%sstatus%sblocked%s--target%s\$t'%s&",
-                "fish%s-c%s'fish%s\$g%sqag[o]2;ngtermctl%ssession%sstatus%scompleted%s--target%s\$t'%s&",
-            )
-
         const val FIRST_GO = "qago1"
         const val SECOND_GO = "qago2"
 
-        /** Typed until the shell prints [READY], which the typed line itself does not hold. */
-        const val PING = "string%supper%sqaready"
-        const val READY = "QAREADY"
+        /**
+         * Runs in the session's shell, and names its session, as the origin's active one is another. Jobs of its own
+         * ask and set waiting when the machine lists the session [FIRST_GO], and set finished when it lists
+         * [SECOND_GO].
+         */
+        const val SIGNALS =
+            "t=\$NGTERM_SESSION_ID\n" +
+                "listed() { until ngtermctl tree | grep -q \"\$1\"; do sleep 1; done; }\n" +
+                "(listed $FIRST_GO; ngtermctl ask open QaUp --button yes --button no --target \"\$t\") &\n" +
+                "(listed $FIRST_GO; ngtermctl session status blocked --target \"\$t\") &\n" +
+                "(listed $SECOND_GO; ngtermctl session status completed --target \"\$t\") &\n"
 
         val TOGGLE = SemanticsProperties.ToggleableState
 
@@ -290,7 +212,5 @@ class NotificationSwitchOffE2eTest {
 
         const val EVIDENCE_DIR = "/data/local/tmp/ngterm-e2e"
         const val CONNECT_WAIT_MS = 60_000L
-
-        const val PING_WAIT_MS = 3_000L
     }
 }

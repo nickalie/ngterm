@@ -2,10 +2,7 @@ package com.nickalie.ngterm.android.e2e
 
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import android.util.Log
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -14,14 +11,8 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -109,8 +100,8 @@ class BothAppsE2eTest {
 
     @Test
     fun aMachineRunningBothAppsListsTheSessionsOfBothAndEachWorksAsItsAppDoes() {
-        signIn()
-        addMachine()
+        compose.signIn()
+        compose.addMachine(MACHINE, arguments.getString(BOTH_PORT).orEmpty())
 
         // one listing asked both apps: agterm's session is there before ngterm has any of this test's
         compose.openMachineCard(MACHINE)
@@ -118,12 +109,7 @@ class BothAppsE2eTest {
 
         // New session on a machine that runs both goes to ngterm: no badge on its bar, Chat view in its menu, and
         // what is typed reaches its shell
-        compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
-        awaitText(text(R.string.new_session_create))
-        compose.onNodeWithText(text(R.string.new_session_name)).performTextInput(NGTERM_SESSION)
-        compose.onNodeWithText(text(R.string.new_session_create)).performClick()
-        awaitTerminal()
-        notNowToNotifications()
+        compose.startSession(NGTERM_SESSION)
         assertEquals("the ngterm session's bar has an agterm badge", 0, badges())
         assertEveryMenuOffersChatView(NGTERM_SESSION)
         typeAndExpectTheAnswer(NGTERM_STEP, "the ngterm session")
@@ -184,30 +170,6 @@ class BothAppsE2eTest {
         assertEquals("an agterm badge stays with no agterm session listed", 0, badges())
         assertEveryMenuOffersChatView(NGTERM_SESSION)
         screenshot("agterm-lists-nothing")
-    }
-
-    private fun signIn() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-    }
-
-    private fun addMachine() {
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        val port = arguments.getString(BOTH_PORT).orEmpty()
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(port)
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(MACHINE)
     }
 
     /**
@@ -314,15 +276,6 @@ class BothAppsE2eTest {
         awaitText(text(R.string.machines_add))
     }
 
-    /** The first attach asks for notifications (Android 13 and later): Not now, as one may answer. */
-    private fun notNowToNotifications() {
-        val title = hasText(text(R.string.notifications_ask_title))
-        val asked = runCatching { compose.waitUntil(ASK_WAIT_MS) { nodes(title) > 0 } }.isSuccess
-        if (asked) compose.onNodeWithText(text(R.string.notifications_ask_later)).performClick()
-    }
-
-    private fun awaitTerminal() = compose.waitUntil(CONNECT_WAIT_MS) { nodes(terminal()) > 0 }
-
     // a pane can open under the cover at once, which hides the terminal from the test until control is taken
     private fun awaitTerminalOrCover() =
         compose.waitUntil(CONNECT_WAIT_MS) {
@@ -347,15 +300,7 @@ class BothAppsE2eTest {
 
     private fun terminal(): SemanticsMatcher = hasContentDescription(text(R.string.terminal_description))
 
-    private fun terminalText(): String =
-        runCatching {
-            compose
-                .onAllNodes(terminal())
-                .fetchSemanticsNodes()
-                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text) }
-                .flatten()
-                .joinToString("\n") { it.text }
-        }.getOrDefault("")
+    private fun terminalText(): String = compose.terminalText()
 
     private fun awaitText(text: String) = compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasText(text)) > 0 }
 
@@ -401,7 +346,6 @@ class BothAppsE2eTest {
         const val CONNECT_WAIT_MS = 60_000L
         const val MENU_WAIT_MS = 5_000L
         const val COVER_WAIT_MS = 8_000L
-        const val ASK_WAIT_MS = 5_000L
         const val SYSTEM_BACKS = 2
         const val MENU_BACKS = 3
     }

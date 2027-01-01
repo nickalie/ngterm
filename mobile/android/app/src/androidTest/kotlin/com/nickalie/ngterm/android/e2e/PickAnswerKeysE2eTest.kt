@@ -1,5 +1,6 @@
 package com.nickalie.ngterm.android.e2e
 
+import android.view.KeyEvent
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -39,7 +40,7 @@ class PickAnswerKeysE2eTest {
             awaitText("QaGo")
             compose.onNode(searchField).performClick()
             compose.waitForIdle()
-            shell("input keyevent KEYCODE_ENTER")
+            InstrumentationRegistry.getInstrumentation().pressKey(KeyEvent.KEYCODE_ENTER)
             awaitGone("QaGo")
             awaitTerminal("answered-go")
 

@@ -2,15 +2,12 @@ package com.nickalie.ngterm.android.e2e
 
 import android.content.ClipboardManager
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
@@ -84,8 +81,7 @@ class AppLogsE2eTest {
 
     @Test
     fun theLogShowsAConnectAndIsCopiedAndShared() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        signInAndListSessions(key)
+        signInAndListSessions()
 
         compose.onAllNodesWithText(text(R.string.nav_settings))[0].performClick()
         awaitText(text(R.string.settings_logs))
@@ -100,33 +96,19 @@ class AppLogsE2eTest {
         awaitText(text(R.string.action_copied))
         val copied = copiedText()
         for (line in CONNECT_LINES) assertTrue("the copied lines hold \"$line\":\n$copied", line in copied)
-        assertClean(copied, key)
+        assertClean(copied, clientKey())
 
         val whole = compose.shareTheLog().readText()
         screenshot("share-sheet")
         for (line in CONNECT_LINES) assertTrue("the exported log holds \"$line\"", line in whole)
         assertTrue("the exported log holds the copy too", "logs: copied the shown lines" in whole)
-        assertClean(whole, key)
+        assertClean(whole, clientKey())
         device.pressBack()
     }
 
-    private fun signInAndListSessions(key: String) {
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(MACHINE)
+    private fun signInAndListSessions() {
+        compose.signIn()
+        compose.addMachine(MACHINE)
         compose.openMachineCard(MACHINE)
         awaitText(text(R.string.machine_sessions_new))
     }

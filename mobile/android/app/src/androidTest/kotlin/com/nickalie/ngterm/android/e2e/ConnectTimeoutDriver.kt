@@ -2,7 +2,6 @@ package com.nickalie.ngterm.android.e2e
 
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import android.util.Base64
 import android.util.Log
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -116,16 +115,7 @@ internal class ConnectTimeoutDriver(
             .around(compose)
             .around(evidence)
 
-    fun signIn() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-    }
+    fun signIn() = compose.signIn()
 
     /** Fills Add machine as a person types it, [timeout] empty for none; Save is left to the caller. */
     fun fillNewMachine(

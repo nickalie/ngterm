@@ -4,12 +4,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.ParcelFileDescriptor
-import android.util.Base64
 import android.util.Log
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
@@ -18,16 +15,9 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.performTouchInput
 import androidx.core.content.ContextCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -108,13 +98,11 @@ class StatusCheckmarkE2eTest {
 
     @Test
     fun aCheckmarkStatusShowsACheckAndABellStatusABell() {
-        signIn()
-        addMachine()
-        openANewSession()
-        focusTheTerminal()
-        awaitShell()
-        type(TARGET)
-        type(status(DONE_WIRE, "checkmark"))
+        compose.signIn()
+        compose.addMachine(MACHINE)
+        compose.openANewSession(MACHINE, SESSION)
+        compose.awaitPrompt()
+        compose.runOnTheMachine(status(DONE_WIRE, "checkmark"))
         awaitBadge(done())
         inBothThemes("session-bar", done()) { assertGlyph("the session bar, $it", done(), StatusShape.Checkmark) }
 
@@ -140,8 +128,8 @@ class StatusCheckmarkE2eTest {
         tap(text(R.string.nav_sessions))
         awaitText(SESSION)
         tap(SESSION)
-        focusTheTerminal()
-        type(status(DONE_WIRE, "bell"))
+        compose.awaitPrompt()
+        compose.runOnTheMachine(status(DONE_WIRE, "bell"))
         compose.waitUntil(CONNECT_WAIT_MS) {
             runCatching { bestShapes(done()).let { it.isNotEmpty() && it.all(StatusShape.Bell::equals) } }
                 .getOrDefault(false)
@@ -153,13 +141,6 @@ class StatusCheckmarkE2eTest {
     }
 
     private fun done() = text(R.string.agent_completed)
-
-    private fun focusTheTerminal() {
-        compose.waitUntil(CONNECT_WAIT_MS) { terminalText().isNotBlank() }
-        // with no hardware keyboard, only a tap gives the terminal the focus that the typed keys need
-        compose.onNode(terminal()).performClick()
-        compose.waitForIdle()
-    }
 
     // a click through semantics: the soft keyboard may cover a tablet's rail, where an injected touch fails
     private fun tap(label: String) {
@@ -333,68 +314,11 @@ class StatusCheckmarkE2eTest {
     private fun awaitBadge(label: String) =
         compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasContentDescription(label)) > 0 }
 
-    // fish drops what is typed while it starts, so a line goes only once it answers one
-    private fun awaitShell() {
-        val deadline = System.currentTimeMillis() + CONNECT_WAIT_MS
-        while (READY !in terminalText()) {
-            check(System.currentTimeMillis() < deadline) { "the shell never answered" }
-            type(PING)
-            runCatching { compose.waitUntil(PING_WAIT_MS) { READY in terminalText() } }
-        }
-    }
-
-    private fun type(line: String) {
-        shell("input text $line")
-        shell("input keyevent KEYCODE_ENTER")
-    }
-
-    private fun signIn() {
-        val key = String(Base64.decode(arguments.getString(KEY), Base64.DEFAULT))
-        awaitText(text(R.string.welcome_import))
-        compose.onNodeWithText(text(R.string.welcome_import)).performClick()
-        compose.onNodeWithText(text(R.string.import_key_label)).performTextInput(key)
-        compose.onNodeWithText(text(R.string.import_action)).performScrollTo().performClick()
-        awaitText(text(R.string.key_done))
-        compose.onNodeWithText(text(R.string.key_done)).performScrollTo().performClick()
-        awaitText(text(R.string.machines_add))
-    }
-
-    private fun addMachine() {
-        compose.openMachineForm()
-        compose.onNodeWithText(text(R.string.form_label)).performTextInput(MACHINE)
-        compose.onNodeWithText(text(R.string.form_host)).performTextInput(arguments.getString(HOST).orEmpty())
-        compose.onNodeWithText(text(R.string.form_port)).performTextReplacement(arguments.getString(PORT).orEmpty())
-        compose.onNodeWithText(text(R.string.form_user)).performTextInput(arguments.getString(USER).orEmpty())
-        compose.onNodeWithText(text(R.string.form_save)).performClick()
-        awaitText(text(R.string.hostkey_trust))
-        compose.onNodeWithText(text(R.string.hostkey_trust)).performClick()
-        awaitText(MACHINE)
-    }
-
-    private fun openANewSession() {
-        compose.openMachineCard(MACHINE)
-        awaitText(text(R.string.machine_sessions_new))
-        compose.onAllNodesWithText(text(R.string.machine_sessions_new))[0].performTouchInput { longClick() }
-        awaitText(text(R.string.new_session_create))
-        compose.onNodeWithText(text(R.string.new_session_name)).performTextInput(SESSION)
-        compose.onNodeWithText(text(R.string.new_session_create)).performClick()
-    }
-
     private fun graph() = (context.applicationContext as NgtermApplication).graph
 
     private fun nodes(matcher: SemanticsMatcher): Int = compose.onAllNodes(matcher).fetchSemanticsNodes().size
 
-    private fun terminal(): SemanticsMatcher = hasContentDescription(text(R.string.terminal_description))
-
-    private fun terminalText(): String =
-        runCatching {
-            compose
-                .onAllNodes(terminal())
-                .fetchSemanticsNodes()
-                .mapNotNull { it.config.getOrNull(SemanticsProperties.Text) }
-                .flatten()
-                .joinToString("\n") { it.text }
-        }.getOrDefault("")
+    private fun terminalText(): String = compose.terminalText()
 
     private fun awaitText(text: String) = compose.waitUntil(CONNECT_WAIT_MS) { nodes(hasText(text)) > 0 }
 
@@ -422,20 +346,13 @@ class StatusCheckmarkE2eTest {
         const val MACHINE = "qa-check"
         const val SESSION = "qa-check-work"
 
-        /** Typed into the session's shell (fish; `%s` is a space to `input text`): `t` names this session. */
-        const val TARGET = "set%s-x%st%s\$NGTERM_SESSION_ID"
-
         /** The agent status `completed`, which without a shape of its own the app draws as a star. */
         const val DONE_WIRE = "completed"
 
         fun status(
             status: String,
             shape: String,
-        ) = "ngtermctl%ssession%sstatus%s$status%s--shape%s$shape%s--target%s\$t"
-
-        /** Typed until the shell prints [READY], which the typed line itself does not hold. */
-        const val PING = "string%supper%sqaready"
-        const val READY = "QAREADY"
+        ) = "ngtermctl session status $status --shape $shape --target \"\$NGTERM_SESSION_ID\"\n"
 
         /** StatusGlyph's size in a badge. */
         const val GLYPH_DP = 12f
@@ -454,6 +371,5 @@ class StatusCheckmarkE2eTest {
 
         const val EVIDENCE_DIR = "/data/local/tmp/ngterm-e2e"
         const val CONNECT_WAIT_MS = 60_000L
-        const val PING_WAIT_MS = 3_000L
     }
 }
