@@ -1,6 +1,7 @@
 //! The server's explicit hooks install works without starting an instance, even while its state directory is locked,
 //! and a staged build's start installs the skill and hooks by itself.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read as _};
 use std::net::{TcpListener, TcpStream};
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use ngterm_app::integrations::claude_version;
 use ngterm_core::state_lock::StateDirectoryLock;
 #[cfg(unix)]
 use ngterm_host::fakes::write_executable;
@@ -180,19 +182,29 @@ fn an_install_in_a_terminal_outlives_the_job_control_of_a_bash_login_shell() {
 const HUNG_AGENT_REPORTS_TO: &str = "HUNG_AGENT_REPORTS_TO";
 
 /// The program of the fake `claude` of [`HungClaude`], and nothing without its variable. It hangs until the test ends
-/// its connection, for a minute at most.
+/// its connection, for three minutes at most.
 #[test]
 fn a_hung_agent() {
     let Ok(address) = std::env::var(HUNG_AGENT_REPORTS_TO) else {
         return;
     };
     let mut test = TcpStream::connect(address).unwrap();
-    test.set_read_timeout(Some(Duration::from_mins(1))).unwrap();
+    test.set_read_timeout(Some(Duration::from_mins(3))).unwrap();
     let _ = test.read(&mut [0]);
 }
 
-/// An install whose `claude --version` hangs in two processes, the fake `claude` and a child of it. Each holds a
-/// connection to the test, which the system closes as the process ends.
+/// The program that a test ends during its probe, and nothing without the variable. It stands in for the installer,
+/// whose limit of 3 s can come before both processes of `claude` run.
+#[test]
+fn a_caller_of_a_hung_probe() {
+    if std::env::var_os(HUNG_AGENT_REPORTS_TO).is_some() {
+        let environment: HashMap<String, String> = std::env::vars().collect();
+        let _ = claude_version::detect_with_timeout(&environment, Duration::from_mins(5));
+    }
+}
+
+/// A `claude --version` that hangs in two processes, the fake `claude` and a child of it. Each holds a connection to
+/// the test, which the system closes as the process ends.
 struct HungClaude {
     dir: tempfile::TempDir,
     agents: TcpListener,
@@ -226,9 +238,15 @@ impl HungClaude {
         Ok(Self { dir, agents })
     }
 
-    fn installer(&self) -> io::Result<Command> {
-        let mut command = installer(&self.dir.path().join("home"), &self.dir.path().join("state"));
+    /// [`a_caller_of_a_hung_probe`] as a program that probes this `claude`.
+    fn caller(&self) -> io::Result<Command> {
+        let mut command = headless(
+            &std::env::current_exe()?,
+            &self.dir.path().join("home"),
+            &self.dir.path().join("state"),
+        );
         command
+            .args(["--exact", "a_caller_of_a_hung_probe"])
             .env("SHELL", self.dir.path().join("bin/login-shell"))
             .env("PATH", self.dir.path().join("bin"))
             .env(HUNG_AGENT_REPORTS_TO, self.agents.local_addr()?.to_string())
@@ -238,26 +256,29 @@ impl HungClaude {
         Ok(command)
     }
 
-    /// The connections of both processes, once `claude` hangs.
-    fn hung(&self) -> io::Result<[TcpStream; 2]> {
-        Ok([self.connection()?, self.connection()?])
+    /// The connections of both processes once `claude` hangs, or none if they do not come while `waits`.
+    fn hung(&self, waits: impl Fn() -> bool) -> Option<[TcpStream; 2]> {
+        Some([self.connection(&waits)?, self.connection(&waits)?])
     }
 
-    fn connection(&self) -> io::Result<TcpStream> {
-        let deadline = Instant::now() + Duration::from_mins(1);
+    fn connection(&self, waits: impl Fn() -> bool) -> Option<TcpStream> {
         loop {
-            match self.agents.accept() {
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                accepted => {
-                    let (agent, _) = accepted?;
-                    agent.set_nonblocking(false)?;
-                    return Ok(agent);
-                }
+            let last = !waits();
+            if let Ok((agent, _)) = self.agents.accept() {
+                agent.set_nonblocking(false).ok()?;
+                return Some(agent);
             }
+            if last {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
+}
+
+fn for_a_minute() -> impl Fn() -> bool {
+    let deadline = Instant::now() + Duration::from_mins(1);
+    move || Instant::now() < deadline
 }
 
 /// Each of `agents` ends well before it does so by itself.
@@ -274,13 +295,13 @@ fn assert_ended(agents: [TcpStream; 2], how: &str) -> io::Result<()> {
 }
 
 #[test]
-fn ctrl_c_ends_the_install_and_the_probe_that_hangs() {
+fn ctrl_c_ends_the_caller_and_the_probe_that_hangs() {
     let claude = HungClaude::new().unwrap();
-    let installer = claude.installer().unwrap();
-    let mut command = ngterm_pty::Command::new(installer.get_program())
-        .args(installer.get_args())
+    let caller = claude.caller().unwrap();
+    let mut command = ngterm_pty::Command::new(caller.get_program())
+        .args(caller.get_args())
         .env_clear();
-    for (name, value) in installer.get_envs() {
+    for (name, value) in caller.get_envs() {
         command = command.env(name, value.unwrap());
     }
     let ngterm_pty::Spawned { master, mut child } =
@@ -292,7 +313,7 @@ fn ctrl_c_ends_the_install_and_the_probe_that_hangs() {
     });
     let terminal = ngterm_pty::Actor::spawn(ngterm_pty::ActorConfig::new("hung-probe", master, answer_cursor)).unwrap();
 
-    let agents = claude.hung().unwrap();
+    let agents = claude.hung(for_a_minute()).unwrap();
     terminal.write_input(b"\x03").unwrap();
 
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -300,7 +321,7 @@ fn ctrl_c_ends_the_install_and_the_probe_that_hangs() {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
-        assert!(Instant::now() < deadline, "the install outlived Ctrl+C");
+        assert!(Instant::now() < deadline, "the caller outlived Ctrl+C");
         std::thread::sleep(Duration::from_millis(5));
     };
     #[cfg(unix)]
@@ -313,25 +334,37 @@ fn ctrl_c_ends_the_install_and_the_probe_that_hangs() {
 
 #[cfg(unix)]
 #[test]
-fn a_signal_ends_the_install_and_the_probe_that_hangs() {
+fn a_signal_ends_the_caller_and_the_probe_that_hangs() {
     for signal in [libc::SIGTERM, libc::SIGHUP, libc::SIGKILL] {
         let claude = HungClaude::new().unwrap();
-        let mut installer = claude.installer().unwrap().spawn().unwrap();
-        let agents = claude.hung().unwrap();
+        let mut caller = claude.caller().unwrap().spawn().unwrap();
+        let agents = claude.hung(for_a_minute()).unwrap();
         // SAFETY: plain `kill(2)` on the child, which is not yet reaped; no memory is passed.
-        assert_eq!(unsafe { libc::kill(installer.id().cast_signed(), signal) }, 0);
-        assert_eq!(installer.wait().unwrap().signal(), Some(signal));
+        assert_eq!(unsafe { libc::kill(caller.id().cast_signed(), signal) }, 0);
+        assert_eq!(caller.wait().unwrap().signal(), Some(signal));
         assert_ended(agents, &format!("signal {signal}")).unwrap();
     }
 }
 
+/// A limit that comes before both processes run shows nothing, so the next probe gets a longer one.
 #[test]
 fn the_limit_of_a_probe_ends_each_process_of_it() {
-    let claude = HungClaude::new().unwrap();
-    let mut installer = claude.installer().unwrap().spawn().unwrap();
-    let agents = claude.hung().unwrap();
-    assert!(installer.wait().unwrap().success());
-    assert_ended(agents, "the limit").unwrap();
+    let agents = [1, 4, 16, 64].map(Duration::from_secs).into_iter().find_map(|limit| {
+        let claude = HungClaude::new().unwrap();
+        let environment: HashMap<String, String> = claude
+            .caller()
+            .unwrap()
+            .get_envs()
+            .map(|(name, value)| (name.to_str().unwrap().into(), value.unwrap().to_str().unwrap().into()))
+            .collect();
+        std::thread::scope(|scope| {
+            let probe = scope.spawn(|| claude_version::detect_with_timeout(&environment, limit));
+            let agents = claude.hung(|| !probe.is_finished());
+            assert_eq!(probe.join().unwrap(), None);
+            agents
+        })
+    });
+    assert_ended(agents.expect("both processes of claude in a limit"), "the limit").unwrap();
 }
 
 #[test]
