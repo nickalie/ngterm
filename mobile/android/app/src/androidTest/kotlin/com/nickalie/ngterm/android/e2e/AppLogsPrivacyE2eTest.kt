@@ -179,9 +179,14 @@ class AppLogsPrivacyE2eTest {
         compose.onNodeWithText(text(R.string.terminal_paste)).performClick()
         awaitTerminal("the pasted line") { PASTED in it }
         keyboards.tapKey(QaKeyboard.keyDescription(QaKeyboard.ENTER))
-        keyboards.tapKeys("cat")
+        // fish keeps what comes before the program has the terminal, so the program says when that is
+        putOnTheMachine(READER, "echo $READS\nexec cat\n")
+        keyboards.tapKeys("sh")
+        keyboards.tapKey(QaKeyboard.keyDescription(QaKeyboard.SPACE))
+        keyboards.tapKeys(READER)
         keyboards.tapKey(QaKeyboard.keyDescription(QaKeyboard.ENTER))
-        // cat is reading once it says a line back: the line shows twice, as typed and as cat wrote it
+        awaitTerminal("the program that reads") { READS in it }
+        // the line shows twice, as typed and as cat wrote it
         keyboards.tapKeys(ECHOED)
         keyboards.tapKey(QaKeyboard.keyDescription(QaKeyboard.ENTER))
         awaitTerminal("cat's copy of a typed line") { text -> text.lines().count { it.trim() == ECHOED } >= 2 }
@@ -369,6 +374,8 @@ class AppLogsPrivacyE2eTest {
         const val PASTED = "qa-paste-mk8v"
         const val HELD_PASTE = "qa-held-mk4w"
         const val ECHOED = "qa-echo-mk1c"
+        const val READER = "qa-cat"
+        const val READS = "qa-reads"
 
         /** What is typed a key at a time: on the soft keyboard, on a hardware one, into a program. */
         val TYPED_MARKERS = listOf(SOFT_TYPED, HARDWARE_TYPED, ECHOED)
