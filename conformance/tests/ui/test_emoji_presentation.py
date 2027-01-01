@@ -218,27 +218,28 @@ def test_the_sidebar_the_title_bar_and_a_list_show_a_bare_emoji_in_color_with_fe
     # the font of the interface has both characters, and nobody configured it
     pane = pane_with("color.ttf")
     ctl, ui = pane.ctl, pane.ui
+    name = BARE["bare heart"] + BY_DEFAULT["grinning face"]
 
-    def check_text(name, in_color):
-        def until(boxes):
-            def check(picture):
-                for place, box in boxes.items():
-                    assert (picture.bounds(RED, box) is not None) == in_color, f"{place}: {name!r}"
+    def until(boxes):
+        def check(picture):
+            for place, box in boxes.items():
+                face = picture.bounds(RED, box)
+                assert face is not None, f"{place}: the color font does not draw the face"
+                left, top, right, bottom = face
+                # an icon is before the text, and its thin lines do not fill this box
+                heart = picture.ink((2 * left - right, top, left, bottom), (0, 255, 0), BLACK)
+                assert heart.mean > 0.7, f"{place}: the heart before the face is blank or in color"
 
-            pane.until(f"{name!r} in the interface", check)
+        pane.until(f"{name!r} in the interface", check)
 
-        assert_ok(ctl.request("session.rename", pane.sid, name=name))
-        row = wait_until(lambda: next((row for row in ui.all("session-row") if ui.text(row) == name), None))
-        _, top, right, bottom = _box(ui, "sidebar-toggle-button")
-        _, _, width, _ = ui.frame(ui.window())
-        until({"sidebar": _box(ui, row), "title bar": (right, top, width, bottom)})
-        # the list dims the rest of the window
-        pick = assert_ok(ctl.request("pick.open", items=[{"id": "emoji", "label": name}]))["id"]
-        try:
-            until({"list": _box(ui, "palette-item-emoji")})
-        finally:
-            ctl.request("pick.cancel", pick)
-        ui.absent("pick-palette")
-
-    check_text(BY_DEFAULT["grinning face"], True)
-    check_text(BARE["bare heart"], False)
+    assert_ok(ctl.request("session.rename", pane.sid, name=name))
+    row = wait_until(lambda: next((row for row in ui.all("session-row") if ui.text(row) == name), None))
+    _, top, right, bottom = _box(ui, "sidebar-toggle-button")
+    _, _, width, _ = ui.frame(ui.window())
+    until({"sidebar": _box(ui, row), "title bar": (right, top, width, bottom)})
+    # the list dims the rest of the window
+    pick = assert_ok(ctl.request("pick.open", items=[{"id": "emoji", "label": name}]))["id"]
+    try:
+        until({"list": _box(ui, "palette-item-emoji")})
+    finally:
+        ctl.request("pick.cancel", pick)
