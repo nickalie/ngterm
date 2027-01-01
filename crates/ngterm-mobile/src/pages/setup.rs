@@ -2,17 +2,23 @@
 //! the desktop's; this is the one place that puts them together for a phone.
 
 use ngterm_core::html::bridge::{GUARD_SCRIPT, HANDLER_NAME, RELAY_SCRIPT, WORLD, adapter_script, helper_script};
+use ngterm_core::html::text_address::{shows_html_text, text_uri};
 use ngterm_core::html::{HtmlOverlay, HtmlOverlayTheme, HtmlPageKind, REPLICA_SCHEME, renderer, text_bridge};
 use ngterm_core::remote::page_tunnel::TunnelPlan;
 use ngterm_core::remote::peer::RemotePeer;
 use serde_json::json;
 
-use super::records::{PageCookie, PageHandler, PageScript, PageSetup};
+use super::records::{PageCookie, PageHandler, PageScript, PageSetup, PageText};
 
 const THEME_WORLD: &str = "ngterm-theme";
 
 /// The rules of a page that must not reach the network, as the desktop's `WebKit` blocks it.
 const NO_NETWORK: &str = r#"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftps?://"},"action":{"type":"block"}}]"#;
+
+/// What leaves a page's text no origin, and thus no store and no cookies, as on the desktop. The scripts of the app and
+/// a page's own refresh stop without `allow-scripts`, and the others are how the app hears of a form, a link to a new
+/// window and a download.
+const NO_ORIGIN: &str = "sandbox allow-downloads allow-forms allow-popups allow-scripts";
 
 /// The rules of a page that loads through its forward at `plan`: it reaches no other port of that host. A cookie knows
 /// no port, so whatever listens there would get the page's secret. `WebKit` matches the whole address, with the user
@@ -150,6 +156,10 @@ pub(super) fn setup(
     PageSetup {
         javascript: overlay.flags.javascript,
         scheme: REPLICA_SCHEME.to_owned(),
+        text: shows_html_text(&overlay.source).then(|| PageText {
+            address: text_uri(overlay.id),
+            policy: NO_ORIGIN.to_owned(),
+        }),
         handlers,
         scripts: scripts(overlay, app, theme),
         renderer_world: renderer::WORLD.to_owned(),
@@ -320,6 +330,25 @@ mod tests {
                 r"^ws://([^/?#]*@)?app\.localhost/"
             ]
         );
+    }
+
+    #[test]
+    fn only_a_page_of_an_html_files_text_has_an_address_for_it_with_no_origin() {
+        let document = replica(ReplicaContent::Document, false);
+        let text = made(&document).text.unwrap();
+        assert_eq!(text.address, format!("ngterm-text://{}/", document.id));
+        let mut policy = text.policy.split(' ');
+        assert_eq!(policy.next(), Some("sandbox"));
+        assert!(policy.all(|token| token != "allow-same-origin"));
+        for content in [
+            ReplicaContent::Html,
+            ReplicaContent::Markdown,
+            ReplicaContent::Text { line: None },
+            ReplicaContent::Image { width: 1, height: 1 },
+            ReplicaContent::Pdf,
+        ] {
+            assert_eq!(made(&replica(content, true)).text, None, "{content:?}");
+        }
     }
 
     #[test]

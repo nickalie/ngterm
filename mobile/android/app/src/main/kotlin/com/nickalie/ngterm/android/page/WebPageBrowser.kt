@@ -54,7 +54,7 @@ internal class WebPageBrowser(
     private val app = tools.app
     private val main = ContextCompat.getMainExecutor(app)
     private val words = PageWords(app)
-    private val addresses = PageAddresses(setup.scheme, page.id)
+    private val addresses = PageAddresses(setup.scheme, page.id, setup.text?.address)
     private val rules = setup.contentRules?.let(ContentRules::of)
     private val loads =
         PageLoads(::report, host::broken, { scope.launch { changeGround() } }, host::downloadRefused)

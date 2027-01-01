@@ -9,6 +9,7 @@ import com.nickalie.ngterm.core.ffi.PageNavigation
 import com.nickalie.ngterm.core.ffi.PageReport
 import com.nickalie.ngterm.core.ffi.PageScript
 import com.nickalie.ngterm.core.ffi.PageSetup
+import com.nickalie.ngterm.core.ffi.PageText
 import com.nickalie.ngterm.core.ffi.RemotePage
 import java.util.concurrent.ConcurrentHashMap
 
@@ -122,16 +123,19 @@ fun fakePage(
     )
 
 /** What a page's web view is made with: the page's own scheme alone, with its JavaScript off unless [javascript]. */
+@Suppress("LongParameterList") // the parts of a setup, each of which a test may leave out
 fun fakePageSetup(
     javascript: Boolean = false,
     handlers: List<PageHandler> = emptyList(),
     scripts: List<PageScript> = emptyList(),
     contentRules: String? = null,
     cookie: PageCookie? = null,
+    text: PageText? = null,
 ): PageSetup =
     PageSetup(
         javascript = javascript,
         scheme = "ngterm-page",
+        text = text,
         handlers = handlers,
         scripts = scripts,
         rendererWorld = "ngterm-renderer",

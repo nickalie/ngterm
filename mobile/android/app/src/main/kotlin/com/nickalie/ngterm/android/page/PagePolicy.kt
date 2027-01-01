@@ -17,13 +17,18 @@ internal object PagePolicy {
         own: String,
         forward: String?,
     ): String? {
+        val text = setup.text
+        // the page of a text may send a form to itself: the core knows its address from the others of the scheme
+        val forms = text?.let { it.address.substringBefore("//") } ?: "'none'"
         val reach =
             when {
                 setup.cookie != null -> forwarded(checkNotNull(forward))
-                setup.contentRules != null -> "default-src 'self' $own data: blob: 'unsafe-inline'; form-action 'none'"
+                setup.contentRules != null -> "default-src 'self' $own data: blob: 'unsafe-inline'; form-action $forms"
                 else -> null
             }
-        return listOfNotNull(reach, NO_SCRIPTS.takeIf { !setup.javascript }).joinToString("; ").ifEmpty { null }
+        return listOfNotNull(text?.policy, reach, NO_SCRIPTS.takeIf { !setup.javascript })
+            .joinToString("; ")
+            .ifEmpty { null }
     }
 
     // a cookie knows no port, so whatever listens on another port of the phone's loopback would get the page's secret.

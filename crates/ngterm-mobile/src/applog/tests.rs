@@ -478,6 +478,7 @@ fn page_events() -> Vec<MobileEvent> {
     let setup = PageSetup {
         javascript: true,
         scheme: "ngterm-page".to_owned(),
+        text: None,
         handlers: Vec::new(),
         scripts: vec![script],
         renderer_world: private(),

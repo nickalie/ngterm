@@ -45,6 +45,16 @@ async fn serves(peer: &mut ChannelPeer, path: &str, mime_type: &str, bytes: &[u8
     serve(peer, &PageServeFrame::End { id }).await;
 }
 
+/// Refuses the page's next read of a file for `error`.
+async fn fails(peer: &mut ChannelPeer, error: &str) {
+    let asked = wait_for(|| served(peer).pop()).await;
+    let PageServeFrame::Resource { id, .. } = asked else {
+        panic!("{asked:?}")
+    };
+    let error = error.to_owned();
+    serve(peer, &PageServeFrame::Failure { id, error }).await;
+}
+
 /// The document that the app is told to show next.
 async fn document(origin: &Origin) -> String {
     wait_for(|| {
@@ -405,19 +415,33 @@ async fn a_page_that_is_gone_answers_each_call_and_does_nothing() {
 }
 
 #[tokio::test]
-async fn a_document_on_an_android_phone_has_no_live_link() {
+async fn each_load_of_a_document_reads_its_file_again_as_its_phone_can_show_it() {
     paused(async {
         for (device, live) in [(PhoneDevice::Android, false), (PhoneDevice::Iphone, true)] {
             let mut origin = Origin::start(true).await;
             origin.actor.post(Command::SetDevice(device));
             let path = "/srv/a.html".to_owned();
-            origin.open(page(1, PresentationPageSource::Document { path })).await;
+            let (page, _) = origin.open(page(1, PresentationPageSource::Document { path })).await;
+            let own = format!("ngterm-text://{}/", page.id.to_lowercase());
             let mut channel = origin.channel();
-            let file = b"<link rel=preconnect href=http://127.0.0.1:1><p>text";
-            serves(&mut channel.peer, "/srv/a.html", "text/html", file).await;
-            let html = document(&origin).await;
-            assert!(html.contains("<p>text"), "{html}");
-            assert_eq!(html.contains("<link "), live, "{device:?}: {html}");
+            for (address, text) in [
+                (own.clone(), "one"),
+                (own.clone(), "two"),
+                (format!("{own}?a=b"), "three"),
+            ] {
+                let answer = read(&origin, &page, &address);
+                let file = format!("<link rel=preconnect href=http://127.0.0.1:1><p>{text}");
+                serves(&mut channel.peer, "/srv/a.html", "text/html", file.as_bytes()).await;
+                let shown = answer.await.unwrap().unwrap();
+                assert_eq!(shown.mime_type, "text/html; charset=utf-8");
+                let html = String::from_utf8(shown.bytes).unwrap();
+                assert!(html.contains(&format!("<p>{text}")), "{html}");
+                assert!(html.contains("default-src 'none'"), "{html}");
+                assert_eq!(html.contains("<link "), live, "{device:?}: {html}");
+            }
+            let answer = read(&origin, &page, &own);
+            fails(&mut channel.peer, "no such file").await;
+            assert!(answer.await.unwrap().is_err(), "a file that is gone");
         }
     })
     .await;

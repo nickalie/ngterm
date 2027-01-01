@@ -40,11 +40,13 @@
         handlers: [PageHandler] = [],
         scripts: [PageScript] = [],
         contentRules: String? = nil,
-        cookie: PageCookie? = nil
+        cookie: PageCookie? = nil,
+        text: PageText? = nil
     ) -> PageSetup {
         PageSetup(
             javascript: javascript,
             scheme: "ngterm-page",
+            text: text,
             handlers: handlers,
             scripts: scripts,
             rendererWorld: "ngterm-renderer",
