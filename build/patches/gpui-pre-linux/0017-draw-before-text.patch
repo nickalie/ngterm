@@ -1,0 +1,93 @@
+Draw the changes before the text of an input method on X11 and Wayland (build/patches/gpui-pre/0015), so that a commit or
+a composition right after a focus move goes to the element that has the focus now.
+scripts/vendor-gpui.sh applies this after 0016.
+
+diff -ruN a/src/linux/wayland/window.rs b/src/linux/wayland/window.rs
+--- a/src/linux/wayland/window.rs
++++ b/src/linux/wayland/window.rs
+@@ -965,6 +965,7 @@
+             require_presentation,
+             signal_at,
+             signal_source,
++            before_text: false,
+         });
+         self.update_ime_enabled();
+         drop(callbacks);
+@@ -1491,10 +1492,26 @@
+         }
+     }
+ 
++    /// Draws what changed since the last frame, so that text which no key brings goes to the element that has the
++    /// focus now (ngterm patch 0017).
++    fn draw_before_text(&self) {
++        let Some(mut request_frame) = self.callbacks.borrow_mut().request_frame.take() else {
++            return;
++        };
++        request_frame(RequestFrameOptions {
++            before_text: true,
++            ..Default::default()
++        });
++        self.callbacks.borrow_mut().request_frame = Some(request_frame);
++    }
++
+     pub fn handle_ime(&self, ime: ImeInput) {
+         if self.is_blocked() {
+             return;
+         }
++        if matches!(ime, ImeInput::InsertText(_) | ImeInput::SetMarkedText(_)) {
++            self.draw_before_text();
++        }
+         let mut state = self.state.borrow_mut();
+         if let Some(mut input_handler) = state.input_handler.take() {
+             drop(state);
+diff -ruN a/src/linux/x11/client.rs b/src/linux/x11/client.rs
+--- a/src/linux/x11/client.rs
++++ b/src/linux/x11/client.rs
+@@ -841,6 +841,7 @@
+                         force_render: false,
+                         signal_at: None,
+                         signal_source: FrameRequestSource::NativeCallback,
++                        before_text: false,
+                     });
+                 }
+             }
+@@ -2202,6 +2203,7 @@
+                                 force_render: false,
+                                 signal_at: PlatformFrameSignal::capture(|| instant),
+                                 signal_source: FrameRequestSource::LocalSchedule,
++                                before_text: false,
+                             });
+                         }
+                         xcb_connection
+diff -ruN a/src/linux/x11/window.rs b/src/linux/x11/window.rs
+--- a/src/linux/x11/window.rs
++++ b/src/linux/x11/window.rs
+@@ -1251,10 +1251,20 @@
+         }
+     }
+ 
++    /// Draws what changed since the last frame, so that text which no key brings goes to the element that has the
++    /// focus now (ngterm patch 0017).
++    fn draw_before_text(&self) {
++        self.refresh(RequestFrameOptions {
++            before_text: true,
++            ..Default::default()
++        });
++    }
++
+     pub fn handle_ime_commit(&self, text: String) {
+         if self.is_blocked() {
+             return;
+         }
++        self.draw_before_text();
+         let mut state = self.state.borrow_mut();
+         if let Some(mut input_handler) = state.input_handler.take() {
+             drop(state);
+@@ -1268,6 +1278,7 @@
+         if self.is_blocked() {
+             return;
+         }
++        self.draw_before_text();
+         let mut state = self.state.borrow_mut();
+         if let Some(mut input_handler) = state.input_handler.take() {
+             drop(state);

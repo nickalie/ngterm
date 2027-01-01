@@ -1124,6 +1124,20 @@ impl VisualTestContext {
         self.run_until_parked();
     }
 
+    /// Holds the frames of the app's windows, as a platform does while input waits: a change stays undrawn until the
+    /// next frame is due. Otherwise a test window draws each change at once (ngterm patch 0015).
+    pub fn hold_frames(&mut self, hold: bool) {
+        self.app.borrow_mut().mode = if hold { GpuiMode::Production } else { GpuiMode::test() };
+        // the changes held until now draw with the next update
+        self.update(|_, _| ());
+    }
+
+    /// Simulates text that the platform gives the window with no key event, as an input method, a text expander or a
+    /// screen keyboard does (ngterm patch 0015).
+    pub fn simulate_text(&mut self, text: &str) {
+        self.cx.test_window(self.window).simulate_text(text);
+    }
+
     /// Simulates the user blurring the window.
     pub fn deactivate_window(&mut self) {
         if Some(self.window) == self.test_platform.active_window() {

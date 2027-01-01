@@ -1,0 +1,189 @@
+Text that comes with no key event goes to the element that has the focus now. The platform gives such text to the input
+handler of the last frame. After a focus move with no frame between, this is the handler of the old element, or none
+behind a menu, and the text was lost or went to the wrong element. `dispatch_key_event` draws the changes before a key,
+but nothing did this for text.
+
+`RequestFrameOptions::before_text` asks the window for the same draw, without a presentation. A frame can move the focus
+again (a menu that is gone gives it back), thus the window draws at most three frames. A run of text draws one frame
+until the next normal frame, input event or focus move. A composition stays in the element that it began in.
+
+`VisualTestContext::hold_frames` and `simulate_text` show the fault in a test: a test window draws each change at once,
+and a platform does not.
+scripts/vendor-gpui.sh applies this after 0014.
+
+diff -ruN a/src/app/test_context.rs b/src/app/test_context.rs
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -1124,6 +1124,20 @@
+         self.run_until_parked();
+     }
+ 
++    /// Holds the frames of the app's windows, as a platform does while input waits: a change stays undrawn until the
++    /// next frame is due. Otherwise a test window draws each change at once (ngterm patch 0015).
++    pub fn hold_frames(&mut self, hold: bool) {
++        self.app.borrow_mut().mode = if hold { GpuiMode::Production } else { GpuiMode::test() };
++        // the changes held until now draw with the next update
++        self.update(|_, _| ());
++    }
++
++    /// Simulates text that the platform gives the window with no key event, as an input method, a text expander or a
++    /// screen keyboard does (ngterm patch 0015).
++    pub fn simulate_text(&mut self, text: &str) {
++        self.cx.test_window(self.window).simulate_text(text);
++    }
++
+     /// Simulates the user blurring the window.
+     pub fn deactivate_window(&mut self) {
+         if Some(self.window) == self.test_platform.active_window() {
+diff -ruN a/src/platform/test/window.rs b/src/platform/test/window.rs
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -382,6 +382,19 @@
+         !result.propagate
+     }
+ 
++    /// Gives `text` to the window with no key event, in the steps of a platform (ngterm patch 0015).
++    pub(crate) fn simulate_text(&self, text: &str) {
++        self.simulate_frame_request(RequestFrameOptions {
++            before_text: true,
++            ..Default::default()
++        });
++        let input_handler = self.0.lock().input_handler.take();
++        if let Some(mut input_handler) = input_handler {
++            input_handler.replace_text_in_range(None, text);
++            self.0.lock().input_handler = Some(input_handler);
++        }
++    }
++
+     pub fn external_drag_files(&self) -> Vec<(PathBuf, bool)> {
+         self.0.lock().external_drag_files.clone()
+     }
+diff -ruN a/src/platform.rs b/src/platform.rs
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1111,6 +1111,9 @@
+     pub signal_at: Option<Instant>,
+     /// Distinguishes native callbacks from local scheduling requests.
+     pub signal_source: FrameRequestSource,
++    /// Text that no key event brought comes next: only draw what changed, so that the text goes to the element that
++    /// has the focus now. Nothing is presented, and a composition keeps the element it began in (ngterm patch 0015).
++    pub before_text: bool,
+ }
+ 
+ /// Preserves the first platform frame request time across coalesced notifications.
+@@ -2281,6 +2284,11 @@
+         self.handler.apple_press_and_hold_enabled()
+     }
+ 
++    /// Whether a composition is in progress, from inside an update.
++    pub(crate) fn is_composing(&mut self, window: &mut Window, cx: &mut App) -> bool {
++        self.handler.marked_text_range(window, cx).is_some()
++    }
++
+     /// Ends a composition from inside an update, where [`Self::unmark_text`]
+     /// cannot borrow the app.
+     pub(crate) fn unmark_text_during_update(&mut self, window: &mut Window, cx: &mut App) {
+diff -ruN a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -94,6 +94,9 @@
+     height: Pixels(750.),
+ };
+ 
++/// The frames drawn at most before text that no key event brought (ngterm patch 0015).
++const MAX_FRAMES_BEFORE_TEXT: usize = 3;
++
+ /// Represents the two different phases when dispatching events.
+ #[derive(Default, Copy, Clone, Debug, Eq, PartialEq)]
+ pub enum DispatchPhase {
+@@ -1326,6 +1329,9 @@
+     /// input session can restart the IME connection).
+     last_text_input_configuration: Option<TextInputConfiguration>,
+     focused_text_input: Option<FocusId>,
++    /// The focus of the last frame, if it was drawn for text that no key event brought and no input event came since
++    /// (ngterm patch 0015).
++    drew_before_text: Option<Option<FocusId>>,
+     pub(crate) image_cache_stack: Vec<AnyImageCache>,
+     pub(crate) rendered_frame: Frame,
+     pub(crate) next_frame: Frame,
+@@ -1979,6 +1985,20 @@
+             let mut deferred_force_render = false;
+             let mut frame_pacer = FramePacer::default();
+             move |request_frame_options| {
++                if request_frame_options.before_text {
++                    deferred_force_render |= request_frame_options.force_render;
++                    // a frame and its effects can move the focus once more: a popup that is gone gives it back
++                    for _ in 0..MAX_FRAMES_BEFORE_TEXT {
++                        let drew = !draw_in_progress()
++                            && handle
++                                .update(&mut cx, |_, window, cx| window.draw_before_text(cx))
++                                .unwrap_or(false);
++                        if !drew {
++                            break;
++                        }
++                    }
++                    return;
++                }
+                 #[cfg(feature = "profiler")]
+                 let (_foreground_turn, window_id) = {
+                     let foreground_turn = profiler::journal::foreground_turn();
+@@ -2518,6 +2538,7 @@
+             requested_autoscroll: None,
+             last_text_input_configuration: None,
+             focused_text_input: None,
++            drew_before_text: None,
+             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
+             next_frame_callbacks,
+@@ -3922,6 +3943,7 @@
+         cx.entities.clear_accessed();
+         debug_assert!(self.rendered_entity_stack.is_empty());
+         self.invalidator.set_dirty(false);
++        self.drew_before_text = None;
+         self.requested_autoscroll = None;
+ 
+         // Restore the previously-used input handler.
+@@ -6250,6 +6272,7 @@
+         #[cfg(feature = "profiler")]
+         self.window_profiler.begin_input(event.kind_name());
+         let update_count_before = self.invalidator.update_count();
++        self.drew_before_text = None;
+         // Track input modality for focus-visible styling and hover suppression.
+         // Hover is suppressed during keyboard modality so that keyboard navigation
+         // doesn't show hover highlights on the item under the mouse cursor.
+@@ -6679,6 +6702,35 @@
+         }
+     }
+ 
++    /// Draws what changed, as [`Self::dispatch_key_event`] does for a key, and returns whether it drew. The platform
++    /// gives text to the input handler of the last frame, which after a focus move is another element's, or none.
++    /// A run of text draws once between two frames unless the focus moves, so a long snippet stays fast. A focus-lost
++    /// listener moves the focus without a refresh, thus a clean window can need the frame too.
++    fn draw_before_text(&mut self, cx: &mut App) -> bool {
++        let mut input_handler = self.platform_window.take_input_handler();
++        let composing = input_handler
++            .as_mut()
++            .is_some_and(|handler| handler.is_composing(self, cx));
++        let has_focus = input_handler
++            .as_ref()
++            .is_some_and(|handler| handler.focus_id() == self.focus);
++        if let Some(input_handler) = input_handler {
++            self.platform_window.set_input_handler(input_handler);
++        }
++        let focus = self.focus;
++        let needs_frame = if has_focus {
++            self.invalidator.is_dirty() && self.drew_before_text.is_none()
++        } else {
++            self.drew_before_text != Some(focus)
++        };
++        if composing || !needs_frame {
++            return false;
++        }
++        self.draw(cx).clear(cx);
++        self.drew_before_text = Some(focus);
++        true
++    }
++
+     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
+         if self.invalidator.is_dirty() {
+             self.draw(cx).clear(cx);

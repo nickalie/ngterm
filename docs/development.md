@@ -1227,10 +1227,10 @@ Ghostty's sprite font through qwertty-term (both MIT); `crates/ngterm-gpui/tests
 images with Ghostty's license.
 
 Some GPUI dependencies are patched in the tree rather than built: `vendor/calloop` and
-`vendor/gpui-pre{,-wgpu,-linux,-windows}` (GPUI's dmabuf external surfaces for the HTML overlays, the font metrics
+`vendor/gpui-pre{,-wgpu,-linux,-windows,-macos}` (GPUI's dmabuf external surfaces for the HTML overlays, the font metrics
 accessors and the coverage masks the terminal's sprites paint with, the native key behind each key event on Linux and
 Windows, a file drag that counts as mouse input and its position and list on X11, a line cut or wrapped only between grapheme clusters, per-MIME clipboard access, the retry while another
-program holds the Windows clipboard, the color font of an emoji cluster, the fallback fonts without letters and the weights of a variable font on Linux, xdg-output geometry and X11 window state, a press of assistive technology that acts on its own control) are verified crates.io sources plus `build/patches/<crate>`, recreated by
+program holds the Windows clipboard, the color font of an emoji cluster, the fallback fonts without letters and the weights of a variable font on Linux, xdg-output geometry and X11 window state, a press of assistive technology that acts on its own control, the changes drawn before text that comes with no key event) are verified crates.io sources plus `build/patches/<crate>`, recreated by
 `scripts/vendor-calloop.sh` and `scripts/vendor-gpui.sh` (`--check` compares, as CI does; `vendor-gpui.sh --diff`
 turns edits under `vendor/` back into the patch files). `vendor/portable-pty` (the PTY and child under `ngterm-pty`:
 ConPTY from kernel32 only, herdr's fixes for malformed Windows environments and directories on `PATH`, the child

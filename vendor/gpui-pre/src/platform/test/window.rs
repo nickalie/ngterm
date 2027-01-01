@@ -382,6 +382,19 @@ impl TestWindow {
         !result.propagate
     }
 
+    /// Gives `text` to the window with no key event, in the steps of a platform (ngterm patch 0015).
+    pub(crate) fn simulate_text(&self, text: &str) {
+        self.simulate_frame_request(RequestFrameOptions {
+            before_text: true,
+            ..Default::default()
+        });
+        let input_handler = self.0.lock().input_handler.take();
+        if let Some(mut input_handler) = input_handler {
+            input_handler.replace_text_in_range(None, text);
+            self.0.lock().input_handler = Some(input_handler);
+        }
+    }
+
     pub fn external_drag_files(&self) -> Vec<(PathBuf, bool)> {
         self.0.lock().external_drag_files.clone()
     }

@@ -1111,6 +1111,9 @@ pub struct RequestFrameOptions {
     pub signal_at: Option<Instant>,
     /// Distinguishes native callbacks from local scheduling requests.
     pub signal_source: FrameRequestSource,
+    /// Text that no key event brought comes next: only draw what changed, so that the text goes to the element that
+    /// has the focus now. Nothing is presented, and a composition keeps the element it began in (ngterm patch 0015).
+    pub before_text: bool,
 }
 
 /// Preserves the first platform frame request time across coalesced notifications.
@@ -2279,6 +2282,11 @@ impl PlatformInputHandler {
     #[allow(dead_code)]
     pub fn apple_press_and_hold_enabled(&mut self) -> bool {
         self.handler.apple_press_and_hold_enabled()
+    }
+
+    /// Whether a composition is in progress, from inside an update.
+    pub(crate) fn is_composing(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        self.handler.marked_text_range(window, cx).is_some()
     }
 
     /// Ends a composition from inside an update, where [`Self::unmark_text`]

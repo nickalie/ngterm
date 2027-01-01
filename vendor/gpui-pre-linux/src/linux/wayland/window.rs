@@ -965,6 +965,7 @@ impl WaylandWindowStatePtr {
             require_presentation,
             signal_at,
             signal_source,
+            before_text: false,
         });
         self.update_ime_enabled();
         drop(callbacks);
@@ -1491,9 +1492,25 @@ impl WaylandWindowStatePtr {
         }
     }
 
+    /// Draws what changed since the last frame, so that text which no key brings goes to the element that has the
+    /// focus now (ngterm patch 0017).
+    fn draw_before_text(&self) {
+        let Some(mut request_frame) = self.callbacks.borrow_mut().request_frame.take() else {
+            return;
+        };
+        request_frame(RequestFrameOptions {
+            before_text: true,
+            ..Default::default()
+        });
+        self.callbacks.borrow_mut().request_frame = Some(request_frame);
+    }
+
     pub fn handle_ime(&self, ime: ImeInput) {
         if self.is_blocked() {
             return;
+        }
+        if matches!(ime, ImeInput::InsertText(_) | ImeInput::SetMarkedText(_)) {
+            self.draw_before_text();
         }
         let mut state = self.state.borrow_mut();
         if let Some(mut input_handler) = state.input_handler.take() {

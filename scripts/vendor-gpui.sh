@@ -16,7 +16,8 @@
 #                  the pointer, which `on_a11y_press_behind` tells of the press (0011); the fallback fonts that come
 #                  before the primary one, and whether a font has a character itself, for a first family without letters
 #                  (0012); each cut and each wrap of a line between two grapheme clusters (0013); the painted shadows of a
-#                  frame, for tests (0014)
+#                  frame, for tests (0014); the changes drawn before text that no key event brings, so that the text goes
+#                  to the element that has the focus now, and a test window that holds its frames (0015)
 #   gpui-pre-wgpu  the renderer's side of external surfaces (dmabufs imported through wgpu-hal Vulkan, acquired from
 #                  the foreign queue family and copied on the GPU into a texture of its own; CPU pixels uploaded by
 #                  damaged rectangles) and the Vulkan device opened with VK_EXT_image_drm_format_modifier and
@@ -46,7 +47,7 @@
 #                  drop, and no move at its exit (0014); a key held on X11 while the focus moves to another window of the
 #                  app, whose next press there is an autorepeat (0015); each name in the TARGETS of an X11 copy gives
 #                  data, MULTIPLE for the clipboard managers, and the HTML clipboard offer of 0001 removed: HTML goes
-#                  with the per-MIME writes of 0008 (0016)
+#                  with the per-MIME writes of 0008 (0016); the changes drawn before the text of an input method (0017)
 #   gpui-pre-windows the native key behind each key event GPUI dispatches on Windows (its scan code, the layout's
 #                  unshifted character, the modifiers with Shift and those the layout used up, the text before Ctrl
 #                  transformations), which GPUI's `Keystroke` drops, for the terminal's physical-key bindings and the
@@ -56,12 +57,14 @@
 #                  (0003); the clipboard opened again for a short time while another program holds it (0004); the side
 #                  of each held modifier and the character of a console key record on the native key (0005); the
 #                  accent of a pending dead key dropped when the app takes the next key (0006); a new cursor style shown
-#                  under a resting pointer (0007)
+#                  under a resting pointer (0007); the changes drawn before the text of a `WM_CHAR` or an input
+#                  method (0008)
 #   gpui-pre-macos the platform lock released for a menu item whose tag names no action, which deadlocked the main
 #                  thread on ngterm's own AppKit menu bar (0001); a pop-up window without a title bar opened as a
 #                  borderless panel with a shadow, the quick terminal's (0002), at the floating level (0003);
 #                  a modifier pressed again after the window lost the keyboard (0004); the press that
-#                  activates the window told from each later one (0005)
+#                  activates the window told from each later one (0005); the changes drawn before the text of an input
+#                  context (0006)
 #
 # Each source is the crates.io archive of GPUI_VERSION, verified against SHA256 below: the release's crates.io
 # checksum (the `cksum` of its version's line in the crates.io index, https://index.crates.io/gp/ui/<crate>, also what

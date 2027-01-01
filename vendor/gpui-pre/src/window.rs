@@ -94,6 +94,9 @@ pub const DEFAULT_ADDITIONAL_WINDOW_SIZE: Size<Pixels> = Size {
     height: Pixels(750.),
 };
 
+/// The frames drawn at most before text that no key event brought (ngterm patch 0015).
+const MAX_FRAMES_BEFORE_TEXT: usize = 3;
+
 /// Represents the two different phases when dispatching events.
 #[derive(Default, Copy, Clone, Debug, Eq, PartialEq)]
 pub enum DispatchPhase {
@@ -1326,6 +1329,9 @@ pub struct Window {
     /// input session can restart the IME connection).
     last_text_input_configuration: Option<TextInputConfiguration>,
     focused_text_input: Option<FocusId>,
+    /// The focus of the last frame, if it was drawn for text that no key event brought and no input event came since
+    /// (ngterm patch 0015).
+    drew_before_text: Option<Option<FocusId>>,
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
     pub(crate) next_frame: Frame,
@@ -1979,6 +1985,20 @@ impl Window {
             let mut deferred_force_render = false;
             let mut frame_pacer = FramePacer::default();
             move |request_frame_options| {
+                if request_frame_options.before_text {
+                    deferred_force_render |= request_frame_options.force_render;
+                    // a frame and its effects can move the focus once more: a popup that is gone gives it back
+                    for _ in 0..MAX_FRAMES_BEFORE_TEXT {
+                        let drew = !draw_in_progress()
+                            && handle
+                                .update(&mut cx, |_, window, cx| window.draw_before_text(cx))
+                                .unwrap_or(false);
+                        if !drew {
+                            break;
+                        }
+                    }
+                    return;
+                }
                 #[cfg(feature = "profiler")]
                 let (_foreground_turn, window_id) = {
                     let foreground_turn = profiler::journal::foreground_turn();
@@ -2518,6 +2538,7 @@ impl Window {
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
+            drew_before_text: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame_callbacks,
@@ -3922,6 +3943,7 @@ impl Window {
         cx.entities.clear_accessed();
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
+        self.drew_before_text = None;
         self.requested_autoscroll = None;
 
         // Restore the previously-used input handler.
@@ -6250,6 +6272,7 @@ impl Window {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         let update_count_before = self.invalidator.update_count();
+        self.drew_before_text = None;
         // Track input modality for focus-visible styling and hover suppression.
         // Hover is suppressed during keyboard modality so that keyboard navigation
         // doesn't show hover highlights on the item under the mouse cursor.
@@ -6677,6 +6700,35 @@ impl Window {
         } else {
             InputPreference::KeyBindings
         }
+    }
+
+    /// Draws what changed, as [`Self::dispatch_key_event`] does for a key, and returns whether it drew. The platform
+    /// gives text to the input handler of the last frame, which after a focus move is another element's, or none.
+    /// A run of text draws once between two frames unless the focus moves, so a long snippet stays fast. A focus-lost
+    /// listener moves the focus without a refresh, thus a clean window can need the frame too.
+    fn draw_before_text(&mut self, cx: &mut App) -> bool {
+        let mut input_handler = self.platform_window.take_input_handler();
+        let composing = input_handler
+            .as_mut()
+            .is_some_and(|handler| handler.is_composing(self, cx));
+        let has_focus = input_handler
+            .as_ref()
+            .is_some_and(|handler| handler.focus_id() == self.focus);
+        if let Some(input_handler) = input_handler {
+            self.platform_window.set_input_handler(input_handler);
+        }
+        let focus = self.focus;
+        let needs_frame = if has_focus {
+            self.invalidator.is_dirty() && self.drew_before_text.is_none()
+        } else {
+            self.drew_before_text != Some(focus)
+        };
+        if composing || !needs_frame {
+            return false;
+        }
+        self.draw(cx).clear(cx);
+        self.drew_before_text = Some(focus);
+        true
     }
 
     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
