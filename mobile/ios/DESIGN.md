@@ -941,6 +941,9 @@ shows, the ask is a sheet over it; out of sight it is a notification (below).
 - **Dismissing** the sheet with a swipe answers as the cancel button does (the origin gets Escape). A sheet whose ask
   went (answered elsewhere, ended on the origin, taken back as the app suspends) goes by itself. A draft outlives its
   sheet while the ask is open.
+- **Out of sight** no sheet opens over the lists or in the background. A sheet closes unanswered when its session goes
+  out of sight, and it opens again when the user comes back and the ask is still open. A pick and the compose sheet do
+  the same.
 
 **A pick** (`PickQuestion`, `Data/Picks.swift`) is what an origin hands over for `ngtermctl pick --session` while
 this app presents the session, or what a headless origin held for its next presenter. It shares the ask's sheet and

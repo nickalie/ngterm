@@ -8,12 +8,15 @@ import SwiftUI
 ///
 /// A swipe closes the compose sheet and keeps its draft.
 ///
+/// A sheet opens only while the session is on screen (``AskPresence``): a prompt that came meanwhile opens as the user
+/// comes back to the session, or to the app.
+///
 /// The view tells ``Asks`` whether its session is on screen: shown, and its window not in the background. The answer,
 /// or a swipe that dismisses the sheet (which the origin gets as Escape, or a pick as a cancel), goes to the core
 /// once; a sheet whose ask or pick went (answered elsewhere, dismissed, taken back) goes by itself, and so does one
-/// whose view goes (another session opened in its place, its window closed), leaving its ask or pick open. An ask's
-/// draft is ``Asks``', kept with the open ask rather than with this view, so one that left the screen comes back as
-/// the user left it.
+/// whose view goes (another session opened in its place, its window closed, a step back to the lists), leaving its ask,
+/// pick or compose sheet open for the view's return. An ask's draft is ``Asks``', kept with the open ask rather than
+/// with this view, so one that left the screen comes back as the user left it.
 internal struct AskPrompt: ViewModifier {
     @Environment(\.scenePhase)
     private var phase
@@ -22,7 +25,6 @@ internal struct AskPrompt: ViewModifier {
     internal let key: SessionKey
     internal let model: SessionModel?
     @State private var shown: SessionPrompt?
-    @State private var isVisible = false
     @State private var presence = AskPresence()
 
     private var first: SessionPrompt? {
@@ -35,14 +37,13 @@ internal struct AskPrompt: ViewModifier {
         return model?.composer.map(SessionPrompt.compose)
     }
 
-    // a sheet the user swiped away escapes its ask or cancels its pick; one closed because its prompt went is left be
+    // a sheet the user swiped away escapes its ask, cancels its pick or closes its draft; one closed because its prompt
+    // or its view went is left be
     private var presented: Binding<SessionPrompt?> {
         Binding {
             shown
         } set: { open in
-            if open == nil, case .compose = shown {
-                model?.closeCompose()
-            } else if open == nil, let gone = shown {
+            if open == nil, let gone = shown {
                 escapeIfSwiped(gone)
             }
             shown = open
@@ -52,18 +53,18 @@ internal struct AskPrompt: ViewModifier {
     internal func body(content: Content) -> some View {
         content
             .onAppear {
-                isVisible = true
+                presence.isVisible = true
                 report()
             }
             .onDisappear {
-                isVisible = false
+                presence.isVisible = false
                 report()
             }
             .onChange(of: phase) {
                 report()
             }
-            .onChange(of: first, initial: true) { _, open in
-                shown = open
+            .onChange(of: first, initial: true) {
+                settle()
             }
             .sheet(item: presented) { prompt in
                 question(prompt)
@@ -72,9 +73,13 @@ internal struct AskPrompt: ViewModifier {
     }
 
     private func report() {
-        let isShown = isVisible && phase != .background
-        presence.isShown = isShown
-        graph.asks.showing(key, isShown: isShown)
+        presence.isInBackground = phase == .background
+        graph.asks.showing(key, isShown: presence.isShown)
+        settle()
+    }
+
+    private func settle() {
+        shown = presence.prompt(first: first, shown: shown)
     }
 
     // A sheet also goes as the view it hangs on goes, which SwiftUI may tell through the same binding, and before the
@@ -83,6 +88,7 @@ internal struct AskPrompt: ViewModifier {
         let view = presence
         let asks = graph.asks
         let picks = graph.picks
+        let composing = model
         Task { @MainActor in
             guard view.isShown else {
                 return
@@ -93,8 +99,10 @@ internal struct AskPrompt: ViewModifier {
                     asks.answer(open.key, askId: open.ask.id, reply: AskDraft.escaped)
                 }
 
-            case .compose:
-                break
+            case .compose(let composer):
+                if composing?.composer == composer {
+                    composing?.closeCompose()
+                }
 
             case .pick(let open):
                 if picks.find(open.key, pickId: open.pick.id) != nil {
