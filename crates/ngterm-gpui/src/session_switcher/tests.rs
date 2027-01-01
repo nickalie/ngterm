@@ -100,6 +100,39 @@ fn a_walk_freezes_its_rows_and_shows_until_it_ends(cx: &mut TestAppContext) {
     assert!(!shown(cx), "Escape ends it");
 }
 
+/// Upstream's rows take no click, so assistive technology only reads them.
+#[gpui_kit::test]
+fn assistive_technology_reads_the_rows_and_the_highlighted_one(cx: &mut TestAppContext) {
+    use gpui_kit::accesskit::{Action, Node};
+
+    let (switcher, cx) =
+        cx.add_window_view(|_, _| SessionSwitcher::new(Uuid::new_v4(), crate::state::detached_poster()));
+    cx.activate_a11y();
+    switcher.update(cx, |switcher, cx| {
+        switcher.set_candidates(vec![candidate("a"), candidate("b"), candidate("c")], true);
+        switcher.press(SwitchKey::Tab { reverse: false }, cx);
+    });
+    let rows = |cx: &mut gpui_kit::VisualTestContext| -> Vec<(String, Option<bool>)> {
+        cx.run_until_parked();
+        let tree = cx.a11y_tree_update().expect("the switcher's accessibility tree");
+        let items = tree.nodes.iter().map(|(_, node)| node);
+        items
+            .filter(|node| node.role() == gpui_kit::Role::ListItem)
+            .map(|node: &Node| {
+                assert_eq!(node.description(), Some("work · ~"));
+                assert!(!node.supports_action(Action::Click), "nothing to press");
+                (node.label().unwrap_or_default().to_owned(), node.is_selected())
+            })
+            .collect()
+    };
+    let highlighted = |name: &str| ["a", "b", "c"].map(|row| (row.to_owned(), Some(row == name)));
+    assert_eq!(rows(cx), highlighted("b"));
+    switcher.update(cx, |switcher, cx| {
+        switcher.press(SwitchKey::Tab { reverse: false }, cx);
+    });
+    assert_eq!(rows(cx), highlighted("c"));
+}
+
 /// A walk's rows follow their sessions' status while it lasts, in the frozen order, and draw the glyph trailing.
 #[gpui_kit::test]
 fn a_walks_rows_follow_the_live_status(cx: &mut TestAppContext) {
