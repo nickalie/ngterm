@@ -157,9 +157,13 @@ impl LibraryPersistence {
     }
 
     fn mark_unsaved(&mut self, id: Uuid) {
-        // no sync: the mark protects live sessions, which a power loss ends too
-        match fs::File::create(self.unsaved_path(id)) {
-            Ok(_) => {
+        let marked = writer::create_mark(&self.unsaved_path(id));
+        self.note_mark(id, marked);
+    }
+
+    fn note_mark(&mut self, id: Uuid, marked: std::io::Result<()>) {
+        match marked {
+            Ok(()) => {
                 self.unmarked.remove(&id);
             }
             Err(error) => {
@@ -183,13 +187,10 @@ impl LibraryPersistence {
     /// Makes window `id`'s mark say whether its file lacks a pane of `snapshot`, now or after a save that waits: a
     /// crash or a failed save can leave each of them.
     fn update_mark(&mut self, id: Uuid, snapshot: &Snapshot) {
-        let mark = self.unsaved_path(id);
-        if writer::vouch(&self.window_path(id), &mark, |saved| lists_panes_of(saved, snapshot)) {
-            self.unmarked.remove(&id);
-            writer::delete(&mark);
-        } else {
-            self.mark_unsaved(id);
-        }
+        let marked = writer::update_mark(&self.window_path(id), &self.unsaved_path(id), |saved| {
+            lists_panes_of(saved, snapshot)
+        });
+        self.note_mark(id, marked);
     }
 
     /// Whether window `id`'s file can lack a pane of its last tree: by its mark, or by a late failure that
