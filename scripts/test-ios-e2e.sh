@@ -106,7 +106,7 @@ for test in "${TESTS[@]}"; do
   ((${#methods[@]})) || die "scripts/test-ios-e2e.sh: $test has no test method"
   EXPANDED+=("${methods[@]}")
 done
-TESTS=("${EXPANDED[@]}")
+TESTS=(${EXPANDED[@]+"${EXPANDED[@]}"})
 [[ "$(uname -s)" == Darwin ]] || die "scripts/test-ios-e2e.sh: the iOS e2e test runs on macOS (Xcode)"
 # the evidence directory is made and resolved now, before anything starts and before the cd below
 if [[ -n "$EVIDENCE" ]]; then

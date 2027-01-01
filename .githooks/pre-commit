@@ -34,7 +34,7 @@ done < <(grep -o '"manifest_path":"[^"]*"' <<<"$metadata" | cut -d '"' -f 4)
 
 in_workspace() {
   local package
-  for package in "${packages[@]}"; do
+  for package in ${packages[@]+"${packages[@]}"}; do
     [[ -z "$package" || "$1" == "$package"/* ]] && return 0
   done
   return 1
@@ -72,7 +72,7 @@ done
   else
     # `git add` of the whole file would also stage the edits left out of this commit.
     printf 'Fix: cargo fmt --all, then git add -p only the hunks for this commit; these also have unstaged edits:\n' >&2
-    printf '  %s\n' "${partial[@]}" >&2
+    printf '  %s\n' ${partial[@]+"${partial[@]}"} >&2
   fi
   exit 1
 }

@@ -701,7 +701,7 @@ case "$OP" in
     CLAIMED=1
     TREE="$(copy_tree)"
     copied="$(($(date +%s) - began)) s"
-    printf -v command_words '%q ' "${COMMAND[@]}"
+    printf -v command_words '%q ' ${COMMAND[@]+"${COMMAND[@]}"}
     # the archive's build number: the scratch copy has no Git history (a --env of the same name comes after it)
     env_lines=""
     build_number="$(git -C "$NATIVE_ROOT" rev-list --count HEAD 2>/dev/null || true)"

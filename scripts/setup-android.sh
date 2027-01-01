@@ -53,7 +53,7 @@ find_jdk21() {
   if [[ -x /usr/libexec/java_home ]]; then
     candidates+=("$(/usr/libexec/java_home -v 21 2>/dev/null || true)")
   fi
-  for candidate in "${candidates[@]}"; do
+  for candidate in ${candidates[@]+"${candidates[@]}"}; do
     if [[ -n "$candidate" && -x "$candidate/bin/java" && -x "$candidate/bin/javac" ]] &&
       [[ "$(java_major "$candidate/bin/java")" == 21 ]]; then
       echo "$candidate"

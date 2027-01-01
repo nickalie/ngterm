@@ -115,7 +115,7 @@ mkdir -p "$CARGO_TARGET_DIR"
 find "$CARGO_TARGET_DIR" -maxdepth 1 -name '*.profraw' -delete
 
 messages="$CARGO_TARGET_DIR/unit-coverage-build.jsonl"
-if ! cargo test --tests --no-run --message-format=json "${select[@]}" >"$messages"; then
+if ! cargo test --tests --no-run --message-format=json ${select[@]+"${select[@]}"} >"$messages"; then
   echo "unit-coverage: the build failed" >&2
   exit 2
 fi
@@ -124,7 +124,7 @@ if ((${#test_args[@]})); then
   test_args=(-- "${test_args[@]}")
 fi
 # Bash 3.2 treats an empty array as unset under nounset.
-cargo test --tests --no-fail-fast "${select[@]}" ${test_args[@]+"${test_args[@]}"} || status=1
+cargo test --tests --no-fail-fast ${select[@]+"${select[@]}"} ${test_args[@]+"${test_args[@]}"} || status=1
 
 if ! PYTHONPATH="$NATIVE_ROOT/conformance" "$python" -m agterm_conformance.code_coverage unit --messages "$messages" \
   --profiles "$CARGO_TARGET_DIR" --repo "$NATIVE_ROOT" --out "$out" ${crates[@]+"${crates[@]}"}; then

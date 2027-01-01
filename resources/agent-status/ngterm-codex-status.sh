@@ -286,7 +286,7 @@ spawned_run() {
   if [ -n "$codex_cmd" ]; then
     read -r -a argv <<<"$codex_cmd"
     [ -n "$codex_host" ] && [ "${#argv[@]}" -gt 1 ] && argv=("${argv[@]:1}")
-    codex_argv_run "${argv[@]}"
+    codex_argv_run ${argv[@]+"${argv[@]}"}
     case "$codex_run" in
       tui) return 1 ;;
       exec-resume) return 0 ;;

@@ -92,7 +92,7 @@ gradle() {
 }
 
 if ((GRADLE)) && has_task ${CLEAN[@]+"${CLEAN[@]}"}; then
-  gradle "${CLEAN[@]}"
+  gradle ${CLEAN[@]+"${CLEAN[@]}"}
 fi
 GENERATED="$ANDROID_DIR/core/build/generated"
 JNI_LIBS="$GENERATED/jniLibs"
@@ -120,5 +120,5 @@ sed "s/$REPORTS/$REPLACES/" "$KOTLIN" >"$KOTLIN.new"
 mv "$KOTLIN.new" "$KOTLIN"
 
 if ((GRADLE)) && has_task ${BUILD[@]+"${BUILD[@]}"}; then
-  gradle "${BUILD[@]}"
+  gradle ${BUILD[@]+"${BUILD[@]}"}
 fi

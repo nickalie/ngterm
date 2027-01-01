@@ -11,7 +11,7 @@ socket=${AGT_SOCKET:-${NGTERM_SOCKET:-}}
 ctl() {
   local args=("$@")
   [ -n "$socket" ] && args+=(--socket "$socket")
-  "$NGTERMCTL" "${args[@]}"
+  "$NGTERMCTL" ${args[@]+"${args[@]}"}
 }
 
 dry_run=false

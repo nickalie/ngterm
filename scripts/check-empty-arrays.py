@@ -7,11 +7,12 @@ script with "NAME[@]: unbound variable". Linux has a newer bash, so nothing ther
 The check reads each bash script of the repository that sets `-u`, and scripts/lib/, whose callers set it. In these it
 looks at each array that can start empty (`NAME=()` or `NAME=("$@")`), in the same file or as a global of scripts/lib/.
 An expansion of such an array needs the form `${NAME[@]+"${NAME[@]}"}`, or a count of `${#NAME[@]}` that protects it:
-- before it on the same line: `((${#NAME[@]} == 0)) || ...` or `((${#NAME[@]})) && ...`;
+- at the start of its line, with no other list operator between: `((${#NAME[@]} == 0)) || ...` or
+  `((${#NAME[@]})) && ...`;
 - at the start of its block: `if ((${#NAME[@]})); then` or `((${#NAME[@]} == 0)) || {`;
 - above it in the same block: `((${#NAME[@]})) ||`, then `die`, `usage`, `exit`, `return`, `continue` or `NAME=(...)`.
-The indentation shows where a block ends. NEVER_EMPTY names the commands whose array always has an element there,
-OTHER_HOSTS the scripts that no Mac runs.
+The indentation shows where a block ends. There is no list of exceptions: an array that always has an element for a
+different reason gets the form too. OTHER_HOSTS names the scripts that no Mac runs.
 
 Usage: scripts/check-empty-arrays.py [--self-test]
 """
@@ -33,50 +34,23 @@ OTHER_HOSTS = {
     "scripts/test-mobile-e2e.sh": "Linux",
 }
 
-NEVER_EMPTY = {
-    (".githooks/pre-commit", 'for package in "${packages[@]}"'): "the workspace has packages",
-    (".githooks/pre-commit", """'  %s\\n' "${partial[@]}\""""): "the else of a count of 0",
-    ("cookbook/close-ended-remote-sessions/close-ended-remote-sessions.sh", '"$NGTERMCTL" "${args[@]}"'):
-        "each call names a command",
-    ("cookbook/go-to-navigator/go-to-navigator.sh", '"$NGTERMCTL" "${args[@]}"'): "each call names a command",
-    ("cookbook/go-to-navigator/go-to-navigator.sh", 'ctl "${args[@]}"'): "each call names a command",
-    ("resources/agent-status/ngterm-codex-status.sh", 'codex_argv_run "${argv[@]}"'): "codex_cmd names a program",
-    ("scripts/build-android.sh", 'gradle "${BUILD[@]}"'): "has_task found a task in it",
-    ("scripts/build-android.sh", 'gradle "${CLEAN[@]}"'): "has_task found a task in it",
-    ("scripts/build-ios.sh", 'failed+=("${LINT_ANALYZE_FAILED[@]}")'): "lint_analyze failed, and it names what failed",
-    ("scripts/build-ios.sh", 'analyzer_args "${analyzed[@]}"'): "it gets the lines of a text that is not empty",
-    ("scripts/build-ios.sh", '"$ANALYZE_SINCE" "${compiled[@]}"'): "the app has Swift sources",
-    ("scripts/build-ios.sh", 'touch "${compiled[@]}"'): "the app has Swift sources",
-    ("scripts/build-ios.sh", 'CURRENT_PROJECT_VERSION="$build" "${signing[@]}"'): "both branches set it",
-    ("scripts/build-ios.sh", 'check_suppression_reasons "${sources[@]}"'): "the app has Swift sources",
-    ("scripts/build-ios.sh", '--configuration .swift-format "${sources[@]}"'): "the app has Swift sources",
-    ("scripts/build-ios.sh", '-create-xcframework "${xcframework_args[@]}"'): "IOS_TARGETS is a list of constants",
-    ("scripts/ios-mac-run.sh", """'%q ' "${COMMAND[@]}\""""): "the parse of `run` refuses an empty one",
-    ("scripts/setup-android.sh", 'for candidate in "${candidates[@]}"'): "it gets constant paths",
-    ("scripts/sign-macos.sh", 'notarytool submit "$1" "${NOTARY[@]}"'): "set before notarize=true, and only then used",
-    ("scripts/sign-macos.sh", 'notarytool wait "$1" "${NOTARY[@]}"'): "set before notarize=true, and only then used",
-    ("scripts/sign-macos.sh", 'notarytool log "$1" "${NOTARY[@]}"'): "set before notarize=true, and only then used",
-    ("scripts/sign-macos.sh", 'for name in "${submissions[@]}"'): "each architecture adds its files for the notary",
-    ("scripts/test-ios-e2e.sh", 'TESTS=("${EXPANDED[@]}")'): "TESTS has a default, and each test adds an element",
-    ("scripts/unit-coverage.sh", '--message-format=json "${select[@]}"'): "it is --workspace when no crate is named",
-    ("scripts/unit-coverage.sh", '--no-fail-fast "${select[@]}"'): "it is --workspace when no crate is named",
-}
-
 STARTS_EMPTY = re.compile(r'(?:^|[\s;])(\w+)=\((?:"\$@")?\)')
 GLOBAL_STARTS_EMPTY = re.compile(r'^(\w+)=\((?:"\$@")?\)', re.MULTILINE)
 EXPANSION = re.compile(r"\$\{(\w+)\[[@*]\]\}")
 GUARDED = re.compile(r'\$\{(\w+)\[([@*])\]\+"\$\{\1\[\2\]\}"\}')
 SOME = r'(?:\(\(|\[ ")\$\{#(\w+)\[@\]\}(?:(?: >|" -gt) \d+)?(?:\)\)| \])'
 ZERO = r"\(\(\$\{#(\w+)\[@\]\} == 0\)\)"
-PROTECTS_LINE = (re.compile(rf"{SOME} && "), re.compile(rf"{ZERO} \|\| "))
-PROTECTS_BLOCK = (re.compile(rf"(?:el)?if {SOME}[^|]*; then$"), re.compile(rf"{ZERO} \|\| \{{$"))
-PROTECTS_REST = re.compile(rf"{SOME} \|\| (?:(?:die|usage|exit|return|continue)\b|\1=\([^)])")
+AND_ONLY = r"(?:[^;&|]|&&)*"  # what follows a count that is true runs only if it is
+PROTECTS_LINE = (re.compile(rf"{SOME} && {AND_ONLY}"), re.compile(rf"{ZERO} \|\| [^;&|]*"))
+PROTECTS_BLOCK = (re.compile(rf"(?:el)?if {SOME}{AND_ONLY}; then"), re.compile(rf"{ZERO} \|\| \{{"))
+FILL = r'\1=\((?:[\w./-]|"(?!\$[@{]))'  # its first word is a literal or "$x", which is one element
+PROTECTS_REST = re.compile(rf"{SOME} \|\| (?:(?:die|usage|exit|return|continue)\b|{FILL})")
 NOUNSET = re.compile(r"^\s*set -\w*u", re.MULTILINE)
 BASH = re.compile(r"#!.*\bbash\b|# shellcheck shell=bash")
 
 
 def unprotected(text, empty):
-    """(line number, line, array) of each expansion of the arrays `empty` in `text` that nothing protects."""
+    """(line number, array) of each expansion of the arrays `empty` in `text` that nothing protects."""
     found = []
     protected = {}  # array: the least indentation of the lines that its count protects
     for number, line in enumerate(text.splitlines(), 1):
@@ -86,14 +60,15 @@ def unprotected(text, empty):
         indent = len(line) - len(line.lstrip())
         reset = STARTS_EMPTY.findall(line)
         protected = {name: least for name, least in protected.items() if indent >= least and name not in reset}
-        rest = GUARDED.sub("", line)
+        rest = GUARDED.sub("", code)
         for expansion in EXPANSION.finditer(rest):
             name = expansion[1]
-            counted = any(name in count.findall(rest, 0, expansion.start()) for count in PROTECTS_LINE)
-            if name in empty and name not in protected and not counted and (number, code, name) not in found:
-                found.append((number, code, name))
+            counts = [count.fullmatch(rest, 0, expansion.start()) for count in PROTECTS_LINE]
+            counted = name in protected or any(count and count[1] == name for count in counts)
+            if name in empty and not counted and (number, name) not in found:
+                found.append((number, name))
         for count in PROTECTS_BLOCK:
-            if match := count.match(code):
+            if match := count.fullmatch(code):
                 protected.setdefault(match[1], indent + 1)
         if match := PROTECTS_REST.match(code):
             protected.setdefault(match[1], indent)
@@ -101,7 +76,7 @@ def unprotected(text, empty):
 
 
 def findings(scripts):
-    """(path, line number, line, array) of each expansion that bash 3.2 can refuse, of the {path: text} `scripts`."""
+    """(path, line number, array) of each expansion that bash 3.2 can refuse, of the {path: text} `scripts`."""
     libraries = [text for path, text in scripts.items() if path.startswith(LIBRARY)]
     shared = {name for text in libraries for name in GLOBAL_STARTS_EMPTY.findall(text)}
     return [(path, *entry) for path, text in scripts.items() if path.startswith(LIBRARY) or NOUNSET.search(text)
@@ -121,21 +96,11 @@ def repository_scripts():
 
 
 def check():
-    faults = []
-    used = set()
-    for path, number, line, name in findings(repository_scripts()):
-        exempt = {key for key in NEVER_EMPTY if key[0] == path and f"${{{name}[" in key[1] and key[1] in line}
-        used |= exempt
-        if not exempt:
-            faults.append((path, number, name))
+    faults = findings(repository_scripts())
     for path, number, name in faults:
         print(f'{path}:{number}: bash 3.2 stops at ${{{name}[@]}} when the array is empty: '
               f'write ${{{name}[@]+"${{{name}[@]}}"}}', file=sys.stderr)
-    unused = NEVER_EMPTY.keys() - used
-    for path, command in sorted(unused):
-        print(f"scripts/check-empty-arrays.py: NEVER_EMPTY has `{command}` of {path}, which needs no entry",
-              file=sys.stderr)
-    return 1 if faults or unused else 0
+    return 1 if faults else 0
 
 
 def self_test():
@@ -149,6 +114,14 @@ def self_test():
         ("a count on the same line", 'a=()\n((${#a[@]} == 0)) || run "${a[@]}"\n', []),
         ("a count that only prints", 'a=()\necho "${#a[@]} of ${a[*]}"\n', ["a"]),
         ("a count with the wrong sense", 'a=()\n((${#a[@]})) || run "${a[@]}"\n', ["a"]),
+        ("a count that runs the command", 'a=()\n((${#a[@]})) && x && run "${a[@]}"\n', []),
+        ("a count before the or of an and", 'a=()\n((${#a[@]})) && x || run "${a[@]}"\n', ["a"]),
+        ("a count before the and of an or", 'a=()\n((${#a[@]} == 0)) || x && run "${a[@]}"\n', ["a"]),
+        ("a count of some before a new command", 'a=()\n((${#a[@]})) && x; run "${a[@]}"\n', ["a"]),
+        ("a count of none before a new command", 'a=()\n((${#a[@]} == 0)) || x; run "${a[@]}"\n', ["a"]),
+        ("a count that is negated", 'a=()\n! ((${#a[@]})) && run "${a[@]}"\n', ["a"]),
+        ("in the else of an if on one line",
+         'a=()\nif ((${#a[@]})) && x; then y; else run "${a[@]}"; fi\n', ["a"]),
         ("inside an if", 'a=()\nif ((${#a[@]})); then\n  run "${a[@]}"\nfi\n', []),
         ("inside an if of [", 'a=()\nif [ "${#a[@]}" -gt 0 ]; then\n  run "${a[@]}"\nfi\n', []),
         ("after an if", 'a=()\nif ((${#a[@]})); then\n  b=1\nfi\nrun "${a[@]}"\n', ["a"]),
@@ -158,6 +131,10 @@ def self_test():
         ("inside a group", 'a=()\n((${#a[@]} == 0)) || {\n  run "${a[@]}"\n}\n', []),
         ("after a count that stops", 'a=()\n((${#a[@]})) || die "none"\nrun "${a[@]}"\n', []),
         ("after a count that fills", 'a=()\n((${#a[@]})) || a=(x)\nrun "${a[@]}"\n', []),
+        ("after a fill from a variable", 'a=()\n((${#a[@]})) || a=("$x")\nrun "${a[@]}"\n', []),
+        ("after a fill from the arguments", 'a=()\n((${#a[@]})) || a=("$@")\nrun "${a[@]}"\n', ["a"]),
+        ("after a fill from an array",
+         'a=()\n((${#a[@]})) || a=(${b[@]+"${b[@]}"})\nrun "${a[@]}"\n', ["a"]),
         ("after a count that only reports", 'a=()\n((${#a[@]})) || echo "none"\nrun "${a[@]}"\n', ["a"]),
         ("after an if below a count that stops",
          'a=()\n((${#a[@]})) || exit 0\nif ((${#a[@]})); then\n  b=1\nfi\nrun "${a[@]}"\n', []),
@@ -174,11 +151,10 @@ def self_test():
     ]
     library = {"scripts/lib/x.sh": "# shellcheck shell=bash\nshared=()\nf() {\n  local own=()\n}\n"}
     for label, body, expected in cases:
-        names = [name for _, _, _, name in findings({**library, "scripts/x.sh": strict + body})]
+        names = [name for _, _, name in findings({**library, "scripts/x.sh": strict + body})]
         assert names == expected, f"{label}: {names}, not {expected}"
     assert not findings({"scripts/x.sh": '#!/usr/bin/env bash\na=()\nrun "${a[@]}"\n'}), "a script without set -u"
-    assert findings({"scripts/lib/x.sh": 'a=()\nrun "${a[@]}"\n'}) == [
-        ("scripts/lib/x.sh", 2, 'run "${a[@]}"', "a")]
+    assert findings({"scripts/lib/x.sh": 'a=()\nrun "${a[@]}"\n'}) == [("scripts/lib/x.sh", 2, "a")]
     print("check-empty-arrays: self-test passed")
     return 0
 

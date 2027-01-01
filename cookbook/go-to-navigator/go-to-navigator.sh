@@ -13,13 +13,13 @@ window=${AGT_WINDOW_ID:-}
 ctl() {
   local args=("$@")
   [ -n "$socket" ] && args+=(--socket "$socket")
-  "$NGTERMCTL" "${args[@]}"
+  "$NGTERMCTL" ${args[@]+"${args[@]}"}
 }
 # Commands that address a window take this one's: a chord fires in the window it was pressed in.
 wctl() {
   local args=("$@")
   [ -n "$window" ] && args+=(--window "$window")
-  ctl "${args[@]}"
+  ctl ${args[@]+"${args[@]}"}
 }
 
 tree=$(wctl tree --json | jq -c '.result.tree')

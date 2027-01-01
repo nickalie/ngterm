@@ -212,19 +212,19 @@ decode() {
 # notary_submit FILE: uploads it to the notary service and prints the submission id
 notary_submit() {
   local output
-  output="$(xcrun notarytool submit "$1" "${NOTARY[@]}" --output-format json)" || die "notarytool submit $1 failed"
+  output="$(xcrun notarytool submit "$1" ${NOTARY[@]+"${NOTARY[@]}"} --output-format json)" || die "notarytool submit $1 failed"
   python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["id"])' "$output"
 }
 
 # notary_wait ID FILE: waits for the submission; anything but Accepted prints the notary log and fails
 notary_wait() {
   local output status
-  output="$(xcrun notarytool wait "$1" "${NOTARY[@]}" --timeout 90m --output-format json)" || true
+  output="$(xcrun notarytool wait "$1" ${NOTARY[@]+"${NOTARY[@]}"} --timeout 90m --output-format json)" || true
   status="$(python3 -I -c 'import json, sys; print(json.loads(sys.argv[1]).get("status", ""))' "$output" 2>/dev/null)" \
     || status=""
   if [[ "$status" != Accepted ]]; then
     echo "::error::notarization of $2: ${status:-no status} ($output)" >&2
-    xcrun notarytool log "$1" "${NOTARY[@]}" >&2 || true
+    xcrun notarytool log "$1" ${NOTARY[@]+"${NOTARY[@]}"} >&2 || true
     exit 1
   fi
   echo "→ notarized $2" >&2
@@ -351,14 +351,14 @@ package() {
   # 7: the DMGs, PKGs and loose binaries together; the DMGs and PKGs stapled
   if [[ "$notarize" == true ]]; then
     ids=()
-    for name in "${submissions[@]}"; do
+    for name in ${submissions[@]+"${submissions[@]}"}; do
       ids+=("$(notary_submit "$name")")
       labels+=("$(basename "$name")")
     done
     for index in "${!ids[@]}"; do
       notary_wait "${ids[$index]}" "${labels[$index]}"
     done
-    for name in "${submissions[@]}"; do
+    for name in ${submissions[@]+"${submissions[@]}"}; do
       [[ "$name" == *.zip ]] || staple "$name"
     done
   fi

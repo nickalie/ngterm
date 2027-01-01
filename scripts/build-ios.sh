@@ -269,7 +269,7 @@ build_core() {
   for target in "${IOS_TARGETS[@]}"; do
     xcframework_args+=(-library "$TARGET/$target/$PROFILE/libngterm_mobile.a" -headers "$HEADERS")
   done
-  xcodebuild -create-xcframework "${xcframework_args[@]}" -output "$STAGING/NgtermCoreFFI.xcframework" >/dev/null
+  xcodebuild -create-xcframework ${xcframework_args[@]+"${xcframework_args[@]}"} -output "$STAGING/NgtermCoreFFI.xcframework" >/dev/null
 }
 
 # What step 7 writes into Generated/: the outputs of steps 3 to 6, or a cached core's.
@@ -412,6 +412,7 @@ action_lint() {
     sources+=("$source")
     [[ "$(basename "$source")" == Package.swift ]] || compiled+=("$source")
   done < <(lint_sources)
+  ((${#sources[@]})) || die "build-ios.sh: lint found no Swift source"
 
   echo "lint: suppression reasons" >&2
   if ! check_suppression_reasons "${sources[@]}"; then
@@ -426,17 +427,17 @@ action_lint() {
 
   analyzer_args
   if [[ -z "$ANALYZE_SINCE" ]]; then
-    lint_analyze || failed+=("${LINT_ANALYZE_FAILED[@]}")
-  elif ! changed="$(changed_lint_sources "$ANALYZE_SINCE" "${compiled[@]}")"; then
+    lint_analyze || failed+=(${LINT_ANALYZE_FAILED[@]+"${LINT_ANALYZE_FAILED[@]}"})
+  elif ! changed="$(changed_lint_sources "$ANALYZE_SINCE" ${compiled[@]+"${compiled[@]}"})"; then
     echo "lint: the analyzer reads every Swift source: the SwiftLint config changed, or no diff to $ANALYZE_SINCE" >&2
-    lint_analyze || failed+=("${LINT_ANALYZE_FAILED[@]}")
+    lint_analyze || failed+=(${LINT_ANALYZE_FAILED[@]+"${LINT_ANALYZE_FAILED[@]}"})
   elif [[ -z "$changed" ]]; then
     echo "lint: SwiftLint analyzer: no Swift source changed since $ANALYZE_SINCE" >&2
   else
     while IFS= read -r source; do analyzed+=("$source"); done <<<"$changed"
-    analyzer_args "${analyzed[@]}"
+    analyzer_args ${analyzed[@]+"${analyzed[@]}"}
     echo "lint: the analyzer reads the ${#analyzed[@]} Swift sources changed since $ANALYZE_SINCE" >&2
-    lint_analyze || failed+=("${LINT_ANALYZE_FAILED[@]}")
+    lint_analyze || failed+=(${LINT_ANALYZE_FAILED[@]+"${LINT_ANALYZE_FAILED[@]}"})
   fi
 
   if ((${#failed[@]})); then
@@ -454,7 +455,7 @@ lint_analyze() {
   # touching them makes an incremental build recompile their modules
   echo "lint: SwiftLint analyzer (building)" >&2
   mkdir -p "$BUILD_DIR"
-  touch "${compiled[@]}"
+  touch ${compiled[@]+"${compiled[@]}"}
   if project_xcodebuild build-for-testing "${SIMULATOR_BUILD[@]}" >"$log" 2>&1; then
     # the analyzer type-checks every file of the log in SourceKit, in its own process and on several threads at once,
     # and loading the macro plugins (Swift Testing's) into that process crashed it most runs on Xcode 27.2 ("unowned
@@ -1043,7 +1044,7 @@ action_archive() {
   fi
   rm -rf "$archive"
   project_xcodebuild archive -scheme NgTerm -configuration Release -destination "generic/platform=iOS" \
-    -archivePath "$archive" -quiet MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" "${signing[@]}"
+    -archivePath "$archive" -quiet MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" ${signing[@]+"${signing[@]}"}
   app="$archive/Products/Applications/NgTerm.app"
   check_no_fakes "$app/NgTerm" "$archive/dSYMs/NgTerm.app.dSYM/Contents/Resources/DWARF/NgTerm"
   plutil -extract ITSAppUsesNonExemptEncryption raw -o - "$app/Info.plist" >/dev/null ||
