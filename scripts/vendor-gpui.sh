@@ -10,8 +10,8 @@
 #                  element, and a test window's accessibility a test can turn on (E2E coverage Task 7, 0006);
 #                  platform IME coordinate push recording in tests (0007); an accessibility action a test sends to
 #                  its window, as AT-SPI or UIA does (0008); a file drag from the system as mouse input, so that a
-#                  drop after a key press reaches its target (0009); the families of a `FontFallbacks` that the app
-#                  adds itself, so that the text system knows the ones of the user (0010); a press of assistive
+#                  drop after a key press reaches its target (0009); the families of a `FontFallbacks` that the user
+#                  configured, so that the text system knows them from the ones of the app (0010); a press of assistive
 #                  technology that runs the click listeners of its own control, and nothing under a layer that takes
 #                  the pointer, which `on_a11y_press_behind` tells of the press (0011); the fallback fonts that come
 #                  before the primary one, and whether a font has a character itself, for a first family without letters

@@ -65,7 +65,7 @@ pub(crate) mod tests {
     use unicode_segmentation::UnicodeSegmentation as _;
 
     use super::*;
-    use crate::sidebar::tests::ShapedFonts;
+    use crate::shaped_fonts::ShapedFonts;
 
     /// What a place of `width` shows of `text`: GPUI's own cut.
     pub(crate) fn shown(text: &str, width: f32, size: f32, font: &Font, window: &Window) -> String {

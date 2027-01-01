@@ -137,9 +137,19 @@ fn paint(system: &CosmicTextSystem, drawn: Drawn) -> Vec<u8> {
 
 /// The default family with `fallback` as a second `font-family`.
 fn with_fallback(fallback: &str) -> Font {
+    let families = vec![fallback.to_owned()];
     Font {
-        fallbacks: Some(FontFallbacks::from_fonts(vec![fallback.to_owned()])),
+        fallbacks: Some(FontFallbacks::from_fonts(families.clone()).with_configured_families(families)),
         ..font(DEFAULT_FAMILY)
+    }
+}
+
+/// `family` as the one `font-family`.
+#[cfg(target_os = "linux")]
+fn configured_font(family: &'static str) -> Font {
+    Font {
+        fallbacks: Some(super::super::configured(family)),
+        ..font(family)
     }
 }
 
@@ -338,7 +348,7 @@ fn a_text_font_that_the_user_configured_draws_an_emoji_by_default() {
     let test = "emoji::a_text_font_that_the_user_configured_draws_an_emoji_by_default";
     with_installed(&[TEXT, OTHER_TEXT, BOLD_TEXT, COLOR], test, || {
         let mut cx = installed_app();
-        for font in [with_fallback(OTHER_TEXT_FAMILY), font(OTHER_TEXT_FAMILY)] {
+        for font in [with_fallback(OTHER_TEXT_FAMILY), configured_font(OTHER_TEXT_FAMILY)] {
             let heart = shape(&mut cx, &font, "\u{2764}\u{FE0E}");
             for font in styles(&font) {
                 let drawn = shape(&mut cx, &font, "\u{1F600}");
@@ -355,6 +365,41 @@ fn a_text_font_that_the_user_configured_draws_an_emoji_by_default() {
         }
         let drawn = shape(&mut cx, &font(DEFAULT_FAMILY), "\u{1F600}");
         assert!(drawn_in_color(&drawn), "nobody configured the text font: {drawn:?}");
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_font_of_the_interface_leaves_an_emoji_by_default_to_the_color_font() {
+    let test = "emoji::a_font_of_the_interface_leaves_an_emoji_by_default_to_the_color_font";
+    with_installed(&[TONELESS_TEXT, COLOR], test, || {
+        let mut cx = installed_app();
+        // GPUI finds the installed font for a family that is missing
+        for font in [font(TONELESS_TEXT_FAMILY), font("Missing Sans")] {
+            for font in styles(&font) {
+                let interface = cx.text_system().resolve_font(&font);
+                for emoji in ["\u{1F600}", "\u{26A1}", "\u{2764}\u{FE0F}"] {
+                    let drawn = shape(&mut cx, &font, emoji);
+                    assert!(
+                        drawn_in_color(&drawn),
+                        "{font:?}, {}: {drawn:?}",
+                        emoji.escape_unicode()
+                    );
+                }
+                for text in [
+                    "m",
+                    "1",
+                    "\u{2764}",
+                    "\u{2764}\u{FE0E}",
+                    "\u{1F600}\u{FE0E}",
+                    "\u{2705}",
+                ] {
+                    let drawn = shape(&mut cx, &font, text);
+                    assert!(drawn_as_text(&drawn), "{font:?}, {}: {drawn:?}", text.escape_unicode());
+                    assert_eq!(drawn[0].font, interface, "{font:?}, {}", text.escape_unicode());
+                }
+            }
+        }
     });
 }
 
