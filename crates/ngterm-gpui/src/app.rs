@@ -708,6 +708,7 @@ fn shut_down(shell: &Shell, cx: &mut App) {
     if shell.shut_down.replace(true) {
         return;
     }
+    tracing::info!("quit: it starts");
     // a quit past request_quit (GPUI's loop ended on its own) still ends the web worker as a quit
     crate::html_overlay::mark_quitting();
     // the layout the keyboard-layout lock replaced comes back before anything else goes
