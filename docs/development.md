@@ -1542,12 +1542,15 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
 - A session server that does not answer (a stopped process, a host that hangs) loses no end that the app decided. The
   kill thread lists the sessions first. If that listing gets no answer in 3 s, no kill goes out, the command answers as
   usual, and the app records the end as owed. The thread keeps one listing open, which the server answers when it goes
-  on. Then the main loop makes the kill, unless the session is in use again: a pane has it, for example after an undo or
-  a reopen, it is newer than the close, or a client is still attached after one second. A pane that opens again in the
-  stall takes its end back. A kill that the server answers with a failure gets one more try. The kills of the launch
-  reap and of the scratches of a previous run follow the same rule. The record is only in memory: a quit does not wait
-  for the server, and the next launch treats the session as each other orphan. It ends the session, or keeps it if a
-  Recent Closed entry can open it again. `live prune` and `live kill` with no answer decide nothing and report an error.
+  on. Then the main loop decides, and a thread makes the kill as for each close, but no answer waits for it. The session
+  stays if it is in use again: a pane has it, for example after a reopen, it is newer than the close, or a client is
+  still attached after one second. It also stays if the file of a window cannot be read, because that window can have
+  the pane. A pane that opens again in the stall takes its end back. A kill that the server answers with a failure gets
+  one more try. The kills of the launch reap and of the scratches of a previous run follow the same rule. As in the
+  reap, a launch with live sessions off ends a session although a pane has its name. The record is only in memory: a
+  quit does not wait for a server that does not answer, and the next launch treats the session as each other orphan. It
+  ends the session, or keeps it if a Recent Closed entry can open it again. `live prune` and `live kill` with no answer
+  decide nothing and report an error.
   Upstream logs a kill that got no answer and leaves the session to the reap of the next launch.
 - The app's live panes attach in process through the server's client library: the session's snapshot, then its raw
   output, into the pane's own libghostty-vt terminal. `ngterm-session attach` is the attach contract's terminal

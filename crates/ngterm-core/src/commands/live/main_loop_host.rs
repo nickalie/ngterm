@@ -199,6 +199,13 @@ mod tests {
     }
 
     #[test]
+    fn the_host_hears_which_daemons_are_given_up() {
+        let (inner, host) = wrapped(None);
+        host.disown(&["one".to_owned()]);
+        assert_eq!(inner.disowned(), ["one"]);
+    }
+
+    #[test]
     fn a_listing_with_a_long_wait_left_takes_at_most_the_client_s_own_timeout() {
         let (inner, host) = wrapped(Some(Instant::now() + Duration::from_secs(60)));
         host.list().unwrap();

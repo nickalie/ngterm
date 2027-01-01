@@ -87,8 +87,8 @@ impl Core {
     }
 
     /// Ends the live session of the server scratch `identity`, which its session's close or a replacement dropped.
-    /// As for a closed pane, nothing waits for the end; a failed kill is logged, and the next server start ends the
-    /// daemon.
+    /// As for a closed pane, nothing waits for the end, and one that the session server did not confirm is tried again
+    /// when that server answers ([`super::endings`]). The next start ends what is left after that, or after a quit.
     pub fn end_scratch(&self, identity: Uuid) {
         self.end_daemons(vec![scratch_daemon_name(identity)]);
     }
