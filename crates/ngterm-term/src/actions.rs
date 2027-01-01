@@ -11,6 +11,8 @@
 //! change at the same offset, and a reattach brings no old row back. A server or an origin too old to do so leaves it to
 //! the pane alone.
 
+use std::sync::Arc;
+
 use ngterm_core::attach_bridge::Clear;
 use ngterm_ghostty_vt as vt;
 
@@ -137,41 +139,75 @@ impl Pane {
     /// do. An existing region may format to an empty string.
     #[must_use]
     pub fn format(&self, region: FormatRegion, format: TextFormat, trim: bool) -> Option<String> {
-        self.formatted(region, format, trim, &CodepointMap::default())
+        formatted(
+            &mut lock(&self.shared().vt),
+            region,
+            format,
+            trim,
+            &CodepointMap::default(),
+        )
     }
 
     /// The selection as Ghostty copies it to a clipboard: [`Self::format`] with `codepoints` replaced, which Ghostty
     /// does for a copy alone, not for a written file, a search or a read.
     #[must_use]
     pub fn copy_selection(&self, format: TextFormat, trim: bool, codepoints: &CodepointMap) -> Option<String> {
-        self.formatted(FormatRegion::Selection, format, trim, codepoints)
+        let mut vt = lock(&self.shared().vt);
+        formatted(&mut vt, FormatRegion::Selection, format, trim, codepoints)
     }
 
-    fn formatted(
-        &self,
-        region: FormatRegion,
-        format: TextFormat,
-        trim: bool,
-        codepoints: &CodepointMap,
-    ) -> Option<String> {
-        let options = vt::CopyOptions {
-            format: match format {
-                TextFormat::Plain => vt::Format::Plain,
-                TextFormat::Vt => vt::Format::Vt,
-                TextFormat::Html | TextFormat::MixedHtml => vt::Format::Html,
-            },
-            unwrap: true,
+    /// What makes the HTML of a copy on another thread, for a selection too large to format on the caller's.
+    #[must_use]
+    pub fn html_copy(&self, trim: bool, codepoints: Arc<CodepointMap>) -> HtmlCopy {
+        HtmlCopy {
+            shared: Arc::clone(self.shared()),
             trim,
-            screen_colors: format != TextFormat::MixedHtml,
             codepoints,
-        };
-        let mut vt = lock(&self.shared().vt);
-        let region = engine_region(&vt.terminal, region)?;
-        vt.terminal
-            .format_copy(region, options)
-            .map_err(|err| tracing::warn!(%err, "formatting the terminal's text failed"))
-            .ok()?
+        }
     }
+}
+
+/// The HTML of a `mixed` copy whose plain text was already read ([`Pane::html_copy`]). It does not keep the pane alive.
+pub struct HtmlCopy {
+    shared: Arc<Shared>,
+    trim: bool,
+    codepoints: Arc<CodepointMap>,
+}
+
+impl HtmlCopy {
+    /// The HTML of the selection; `None` when the selection no longer reads `text`, so that both parts of a copy
+    /// always say the same.
+    #[must_use]
+    pub fn beside(&self, text: &str) -> Option<String> {
+        let mut vt = lock(&self.shared.vt);
+        let mut selected = |format| formatted(&mut vt, FormatRegion::Selection, format, self.trim, &self.codepoints);
+        (selected(TextFormat::Plain)? == text).then(|| selected(TextFormat::MixedHtml))?
+    }
+}
+
+fn formatted(
+    vt: &mut Vt,
+    region: FormatRegion,
+    format: TextFormat,
+    trim: bool,
+    codepoints: &CodepointMap,
+) -> Option<String> {
+    let options = vt::CopyOptions {
+        format: match format {
+            TextFormat::Plain => vt::Format::Plain,
+            TextFormat::Vt => vt::Format::Vt,
+            TextFormat::Html | TextFormat::MixedHtml => vt::Format::Html,
+        },
+        unwrap: true,
+        trim,
+        screen_colors: format != TextFormat::MixedHtml,
+        codepoints,
+    };
+    let region = engine_region(&vt.terminal, region)?;
+    vt.terminal
+        .format_copy(region, options)
+        .map_err(|err| tracing::warn!(%err, "formatting the terminal's text failed"))
+        .ok()?
 }
 
 /// The engine's region for `region`; `None` when it does not exist.

@@ -224,6 +224,27 @@ fn only_a_copy_of_the_selection_replaces_codepoints() {
 }
 
 #[test]
+fn the_html_of_a_copy_goes_beside_the_text_of_the_same_selection_alone() {
+    let fixture = spawn("printf '\\033[31m\u{2500} a'; exec sleep 5").unwrap();
+    wait_text(&fixture.pane, "\u{2500} a");
+    let pane = &fixture.pane;
+    let mut map = CodepointMap::default();
+    map.add(0x2500, 0x2500, Replacement::Text("->".to_owned()));
+    let copy = pane.html_copy(true, std::sync::Arc::new(map.clone()));
+    assert_eq!(copy.beside("-> a"), None, "no selection");
+    let select = |end| {
+        pane.select(GridPoint::viewport(0, 0), GridPoint::viewport(end, 0), false)
+            .unwrap();
+    };
+    select(2);
+    let html = pane.copy_selection(TextFormat::MixedHtml, true, &map);
+    assert!(html.is_some());
+    assert_eq!(copy.beside("-> a"), html);
+    select(0);
+    assert_eq!(copy.beside("-> a"), None);
+}
+
+#[test]
 fn mouse_reporting_reads_back() {
     let fixture = spawn("exec sleep 5").unwrap();
     assert!(fixture.pane.mouse_reporting());
