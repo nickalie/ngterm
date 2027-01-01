@@ -41,10 +41,12 @@ if pool:
     env["pool"] = sorted(os.listdir(os.path.dirname(pool)))
 with open(os.environ["TOOL_LOG"], "a") as log:
     log.write(json.dumps(["cargo", args, env]) + "\\n")
-if args == ["--list"]:
-    print("Installed Commands:\\n    build")
+if args[-1:] == ["--list"]:
+    color = args[args.index("--color") + 1] if "--color" in args else os.environ.get("CARGO_TERM_COLOR")
+    bold, end = ("\\033[1m\\033[96m", "\\033[0m") if color == "always" else ("", "")
+    print(f"Installed Commands:\\n    {{bold}}build{{end}}")
     if HAS_LLVM_COV:
-        print("    llvm-cov")
+        print(f"    {{bold}}llvm-cov{{end}}")
 elif args[:2] == ["llvm-cov", "show-env"] and not HAS_LLVM_COV:
     sys.exit("error: no such command: `llvm-cov`")
 elif args[:2] == ["llvm-cov", "show-env"] and "SHOW_ENV_ERROR" in os.environ:
@@ -332,6 +334,13 @@ def test_a_coverage_run_without_cargo_llvm_cov_stops_before_the_build(checkout: 
         2, "mobile e2e: cargo-llvm-cov is missing (cargo install cargo-llvm-cov)\n"
     )
     assert checkout.cargo("build") == checkout.cargo("test") == []
+
+
+@pytest.mark.parametrize("color", ["always", "never", "auto"])
+def test_the_color_setting_of_the_caller_does_not_hide_cargo_llvm_cov(checkout: Checkout, color: str) -> None:
+    result = checkout.run("--coverage", "report", CARGO_TERM_COLOR=color)
+    assert result.returncode == 0, result.stderr
+    assert len(checkout.report()) == 1
 
 
 def test_a_coverage_run_with_a_failed_show_env_stops_before_the_build(checkout: Checkout) -> None:

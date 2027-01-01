@@ -7,7 +7,8 @@
 # in a variable first: `set -e` does not see a failure inside `eval "$(...)"`.
 llvm_cov_env() { # LABEL
   local label="$1" commands libdir tools
-  commands="$(cargo --list)" || return 2
+  # --color never: with CARGO_TERM_COLOR=always, as CI sets it, color codes touch the name and the match fails
+  commands="$(cargo --color never --list)" || return 2
   if [[ ! "$commands" =~ (^|[[:space:]])llvm-cov([[:space:]]|$) ]]; then
     echo "$label: cargo-llvm-cov is missing (cargo install cargo-llvm-cov)" >&2
     return 2

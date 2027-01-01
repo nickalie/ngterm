@@ -21,10 +21,12 @@ args = sys.argv[1:]
 HAS_LLVM_COV = os.path.exists(os.path.join(os.path.dirname(sys.argv[0]), "cargo-llvm-cov"))
 with open(os.environ["TOOL_LOG"], "a") as log:
     log.write(json.dumps(["cargo", *args]) + "\\n")
-if args == ["--list"]:
-    print("Installed Commands:\\n    build")
+if args[-1:] == ["--list"]:
+    color = args[args.index("--color") + 1] if "--color" in args else os.environ.get("CARGO_TERM_COLOR")
+    bold, end = ("\\033[1m\\033[96m", "\\033[0m") if color == "always" else ("", "")
+    print(f"Installed Commands:\\n    {bold}build{end}")
     if HAS_LLVM_COV:
-        print("    llvm-cov")
+        print(f"    {bold}llvm-cov{end}")
 elif args[0] == "metadata":
     print(json.dumps({"target_directory": os.environ["TEST_TARGET"]}))
 elif args[:2] == ["llvm-cov", "show-env"] and not HAS_LLVM_COV:
@@ -206,6 +208,12 @@ def test_without_cargo_llvm_cov_the_script_stops_before_the_build(checkout: Chec
     assert assert_stopped_before_the_build(checkout) == (
         "unit-coverage: cargo-llvm-cov is missing (cargo install cargo-llvm-cov)\n"
     )
+
+
+@pytest.mark.parametrize("color", ["always", "never", "auto"])
+def test_the_color_setting_of_the_caller_does_not_hide_cargo_llvm_cov(checkout: Checkout, color: str) -> None:
+    result = checkout.run("-p", "ngterm-proto", CARGO_TERM_COLOR=color)
+    assert (result.returncode, result.stderr) == (0, "")
 
 
 @pytest.mark.parametrize("tool", ["llvm-cov", "llvm-profdata"])
