@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::json;
+use super::{json, writer};
 use crate::model::StatusReset;
 
 /// The settings file's name in the state directory.
@@ -805,7 +805,7 @@ impl SettingsStore {
     /// The decoded file; `None` for a missing one. A leading UTF-8 BOM is dropped, as in the hand-edited config files
     /// (`hooks::read_config_text`).
     fn read(path: &Path) -> Result<Option<AppSettings>, String> {
-        let data = match std::fs::read(path) {
+        let data = match writer::read(path) {
             Ok(data) => data,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("{SETTINGS_FILE_NAME} could not be read: {error}")),
@@ -835,6 +835,19 @@ impl SettingsStore {
             value["restoreMode"] = unknown.stored.clone().into();
         }
         json::save_json(&self.path(), &value)
+    }
+
+    /// Waits for the disk to take the last [`Self::save`].
+    ///
+    /// # Errors
+    ///
+    /// The file did not land.
+    pub(crate) fn wait(&self) -> std::io::Result<()> {
+        let path = self.path();
+        if writer::wait(&path) {
+            return Ok(());
+        }
+        Err(writer::take_failure(&path).unwrap_or_else(|| std::io::Error::other("the settings did not land")))
     }
 }
 

@@ -5,7 +5,7 @@
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use ngterm_host::fakes::FakeProcessLauncher;
+use ngterm_host::fakes::{FakeProcessLauncher, run_alone};
 use ngterm_proto::command::{CatalogCmd, RecentCmd, SessionCmd, WindowCmd, WorkspaceCmd};
 use ngterm_proto::{Args, CatalogReceipt, Command, Request, Response};
 use uuid::Uuid;
@@ -21,7 +21,7 @@ use crate::commands::panes::PaneReport;
 use crate::live::daemon_name;
 use crate::live::lead::LeadNotice;
 use crate::model::Session;
-use crate::persist::RestoreMode;
+use crate::persist::{RestoreMode, writer};
 use crate::{CoreTask, Dispatched, ProcessHost};
 
 const HOST: &str = "box";
@@ -962,6 +962,38 @@ fn deleting_a_window_removes_its_receipts_file() {
     }
     assert!(live.fixture.core.save_waiting_operations());
     assert!(!receipts_file(state.path(), window).exists());
+}
+
+/// A save of the receipts that the disk still has to take does not bring the file of a deleted window back.
+#[test]
+fn deleting_a_window_removes_receipts_that_wait_for_the_disk() {
+    run_alone(|| {
+        let state = tempfile::tempdir().unwrap();
+        let mut live = live_with(0, RestoreMode::Live);
+        live.fixture
+            .core
+            .serve_origin_windows(HOST.to_owned(), Some(state.path()));
+        let window = live.fixture.window;
+        let _other = live.fixture.core.library_mut().new_window(Some("other"));
+        let file = receipts_file(state.path(), window);
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        writer::start_with(
+            state.path(),
+            Box::new(move |_| {
+                let _ = held.lock().unwrap().recv();
+                Ok(())
+            }),
+        );
+        writer::save(&file, b"{}".to_vec()).unwrap();
+        let delete = live
+            .fixture
+            .send(Command::Window(WindowCmd::Delete), Some(&wire(window)), Args::default());
+        assert!(delete.ok, "{delete:?}");
+        drop(release);
+        writer::finish(std::time::Duration::from_secs(20));
+        assert!(!file.exists());
+    });
 }
 
 /// A closed window's table is never written, not even by the quit's write of the waiting tables.

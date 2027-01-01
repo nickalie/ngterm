@@ -332,7 +332,7 @@ pub fn write_settings_config(path: &Path, text: &str) -> io::Result<bool> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    crate::persist::json::write_atomic(path, text.as_bytes())?;
+    crate::persist::json::write_derived(path, text.as_bytes())?;
     Ok(true)
 }
 
