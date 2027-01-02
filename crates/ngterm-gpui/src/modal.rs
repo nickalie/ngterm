@@ -970,7 +970,10 @@ fn open_guarded(
         queue.len() == 1
     });
     if front {
-        alert.update(cx, |alert, cx| alert.take_keyboard(window, cx));
+        alert.update(cx, |alert, cx| {
+            alert.follow(window, cx);
+            alert.take_keyboard(window, cx);
+        });
     }
     window.refresh();
     alert
