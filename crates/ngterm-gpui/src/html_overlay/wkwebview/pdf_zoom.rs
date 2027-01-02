@@ -217,11 +217,13 @@ impl PdfZoom {
 
     /// Whether the viewer chose `page_zoom` itself.
     fn is_first_view(&self, page_zoom: f64, view: View) -> bool {
-        if self.first.is_some() && (self.turns > PATIENCE || same(page_zoom, self.set)) {
-            return false;
+        if self.turns > PATIENCE {
+            return self.first.is_none();
         }
+        // the same number can mean another size after a resize, so it must be set again
+        let set_here = self.first.is_some() && same(page_zoom, self.set);
         let computed = self.file.scale(view).map(|scale| scale / view.size.0);
-        self.turns > PATIENCE || computed.is_some_and(|scale| same(page_zoom, scale))
+        !set_here && computed.is_some_and(|scale| same(page_zoom, scale))
     }
 
     fn apply(&mut self) -> Step {
