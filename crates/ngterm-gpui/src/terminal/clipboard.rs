@@ -10,7 +10,7 @@
 //!   [`ClipboardPromptPolicy`] remembers a "this session" choice per direction across every terminal. Requests from
 //!   the same terminal for the same direction wait behind its one open prompt, so a program looping OSC 52 cannot stack
 //!   prompts, while another terminal always gets its own (one Allow never authorizes another terminal's access).
-//! - The prompt is upstream's warning alert over the requesting terminal's window ([`crate::modal::open_alert`]):
+//! - The prompt is upstream's warning alert over the requesting terminal's window ([`crate::modal::open_program_alert`]):
 //!   the heading and message for the direction, Deny (Escape) and Allow (the default, Return), and the "Don't ask
 //!   again this session" check, which remembers the answer for the direction. A terminal with no window to ask in is
 //!   refused.
@@ -435,7 +435,7 @@ fn present_kitty(
                 let Some(decided) = decided.take() else {
                     return;
                 };
-                crate::modal::open_alert_with(
+                crate::modal::open_program_alert(
                     window,
                     spec,
                     Some(preview.into()),
@@ -457,7 +457,6 @@ fn present_kitty(
 }
 
 /// Opens a prompt in a task of its own: a copy by the user handles the requests before it while the window is in use.
-/// On Linux, the input that waits goes before the task. On Windows, the prompt can open first and take that input.
 fn open_in_own_task(cx: &App, open: impl FnOnce(&mut App) + 'static) {
     cx.spawn(async move |cx| cx.update(open)).detach();
 }
@@ -492,9 +491,10 @@ fn present(key: PromptKey, id: u64, cx: &mut App) {
     let shown = super::keyboard::window_of(key.terminal).and_then(|handle| {
         handle
             .update(cx, |_, window, cx| {
-                crate::modal::open_alert(
+                crate::modal::open_program_alert(
                     window,
                     spec,
+                    None,
                     move |reply, window, cx| {
                         // without a window, the user did not choose the answer
                         let remember = reply.checked && window.is_some();

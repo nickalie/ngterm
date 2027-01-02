@@ -184,6 +184,70 @@ fn escape_answers_with_the_cancel_button_and_the_next_alert_comes_up(cx: &mut Te
     assert!(!cx.update(|window, cx| alert_open(window.window_handle(), cx)));
 }
 
+fn open_programs(cx: &mut VisualTestContext, answers: &Answers) -> Entity<Alert> {
+    let answers = Rc::clone(answers);
+    let spec = AlertSpec::confirm("program", "", "Allow");
+    let done = move |answer, _: Option<&mut Window>, _: &mut App| answers.borrow_mut().push(answer);
+    let alert = cx.update(|window, cx| open_program_alert(window, spec, None, done, cx));
+    cx.run_until_parked();
+    alert
+}
+
+#[gpui_kit::test]
+fn a_click_before_a_programs_prompt_is_on_the_screen_answers_nothing(cx: &mut TestAppContext) {
+    let cx = host(cx);
+    let answers = Answers::default();
+    open_programs(cx, &answers);
+    let allow = cx.debug_bounds("alert-button-1").unwrap().center();
+    cx.simulate_click(allow, gpui_kit::Modifiers::default());
+    assert!(answers.borrow().is_empty());
+    for _ in 0..2 {
+        crate::terminal::run_frame(cx);
+    }
+    cx.simulate_click(allow, gpui_kit::Modifiers::default());
+    assert_eq!(answers.borrow().len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_programs_prompt_behind_an_alert_takes_no_key_until_it_is_on_the_screen(cx: &mut TestAppContext) {
+    let cx = host(cx);
+    let (first, second) = (Answers::default(), Answers::default());
+    open(cx, AlertSpec::confirm("first", "", "Close"), &first);
+    let prompt = open_programs(cx, &second);
+    for _ in 0..2 {
+        crate::terminal::run_frame(cx);
+    }
+    cx.simulate_keystrokes("enter enter");
+    assert_eq!((first.borrow().len(), second.borrow().len()), (1, 0));
+    for _ in 0..2 {
+        crate::terminal::run_frame(cx);
+    }
+    assert!(focused(cx, &prompt));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(second.borrow().len(), 1);
+}
+
+#[gpui_kit::test]
+fn the_key_that_answers_a_programs_prompt_never_answers_the_next_one(cx: &mut TestAppContext) {
+    use clock::system::{INPUT, NOW};
+    let cx = host(cx);
+    let answers = Answers::default();
+    open_programs(cx, &answers);
+    open_programs(cx, &answers);
+    let mut press_after_frames = |shown, pressed| {
+        NOW.set(Some(shown));
+        for _ in 0..2 {
+            crate::terminal::run_frame(cx);
+        }
+        INPUT.set(pressed);
+        cx.simulate_keystrokes("enter enter");
+        answers.borrow().len()
+    };
+    assert_eq!(press_after_frames(10, 11), 1);
+    assert_eq!(press_after_frames(20, 20), 1);
+    assert_eq!(press_after_frames(30, 21), 2);
+}
+
 #[gpui_kit::test]
 fn a_window_that_goes_cancels_every_alert_it_queues_and_no_other_windows(cx: &mut TestAppContext) {
     let kept = Answers::default();

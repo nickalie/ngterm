@@ -76,7 +76,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyWindowHandle, App, Global, KeyContext, KeyUpEvent, KeystrokeEvent, Subscription, WeakFocusHandle, Window,
+    AnyWindowHandle, App, FocusHandle, Global, KeyContext, KeyUpEvent, KeystrokeEvent, Subscription, WeakFocusHandle,
+    Window,
 };
 use ngterm_core::Core;
 use ngterm_core::ghostty_config::binds::KeyAction;
@@ -710,8 +711,28 @@ pub(crate) fn sequence_is_live() -> bool {
     })
 }
 
-/// The interceptor (module docs).
+/// The interceptor (module docs). A key that the user made before a program's prompt was on the screen goes to the
+/// terminal that had the keyboard then, and to nothing else.
 fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    let repeats = |before: &FocusHandle| {
+        let stroke = KeyStroke::new(&event.keystroke, &input::current_source(&event.keystroke), false);
+        #[cfg(test)]
+        let stroke = simulated_repeat(stroke);
+        crate::terminal::repeats_held(before, &stroke)
+    };
+    let late = crate::modal::with_keyboard_of_late_key(window, cx, repeats, |window, cx| {
+        if crate::terminal::with_keyboard(window).is_some() {
+            intercept_in(&[], event, window, cx);
+        }
+    });
+    if late {
+        cx.stop_propagation();
+    } else {
+        intercept_in(&event.context_stack, event, window, cx);
+    }
+}
+
+fn intercept_in(contexts: &[KeyContext], event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     ROUTER.with_borrow_mut(|router| router.pressed = None);
     // GPUI's keystroke for a lone modifier pressed and released: the modifier change it stands for goes on to the
     // listeners (a link under the pointer goes dark), never to the keymap or the terminal
@@ -739,7 +760,7 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let in_app = matches!(holder, Holder::App(_));
     let (chord_held, strays) =
         ROUTER.with_borrow_mut(|router| (router.holds_chord(&stroke), router.strays(&stroke, holder)));
-    let held_back = chord_held || strays && (!in_app || acts_in_app(&event.keystroke, &event.context_stack));
+    let held_back = chord_held || strays && (!in_app || acts_in_app(&event.keystroke, contexts));
     // the window's own keys first: Ctrl+Tab's switcher, the picker's, palette's and search bar's fields; their release
     // is theirs too
     let own_key = !(replay || chord_held || held_back && in_app);
@@ -754,7 +775,7 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         cx.stop_propagation();
         return;
     }
-    if !replay && keeps_from_keymap(&event.context_stack) {
+    if !replay && keeps_from_keymap(contexts) {
         ROUTER.with_borrow_mut(|router| router.leave(&stroke));
         if held_back {
             cx.stop_propagation();

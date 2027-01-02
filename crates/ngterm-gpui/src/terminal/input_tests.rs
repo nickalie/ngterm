@@ -3445,6 +3445,144 @@ fn a_program_that_wants_the_clipboard_asks_after_the_keys_that_follow_a_copy_by_
     }
 }
 
+/// A program that asks to write `program` at the first byte, and shows each later one. The terminal holds what it shows
+/// until the prompt has its answer.
+const ASKS_FOR_THE_CLIPBOARD: &str = "stty raw -echo; printf 'ready'; dd bs=1 count=1 >/dev/null 2>&1; \
+                                      printf '\\033]52;c;cHJvZ3JhbQ==\\007'; exec cat -v";
+
+/// A terminal under its window's alert, as the window's view draws them.
+struct UnderAlert(Entity<TerminalView>);
+
+impl Render for UnderAlert {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let alert = crate::modal::alert_layer(window.window_handle(), cx);
+        div().size_full().child(self.0.clone()).children(alert)
+    }
+}
+
+/// Runs the app, but presents no frame, until the prompt of [`ASKS_FOR_THE_CLIPBOARD`] is open.
+fn prompt_off_screen(cx: &mut TestAppContext) -> Fixture<'_> {
+    prompt_of(cx, ASKS_FOR_THE_CLIPBOARD)
+}
+
+fn prompt_of<'a>(cx: &'a mut TestAppContext, program: &str) -> Fixture<'a> {
+    let keys = "clipboard-write = ask\nkeybind = ctrl+shift+v=paste_from_clipboard\n";
+    let mut f = fixture(cx, program, config(keys));
+    let view = f.view.clone();
+    f.cx.update(|window, cx| window.replace_root(cx, |_, _| UnderAlert(view)));
+    f.focus();
+    f.cx.write_to_clipboard(ClipboardItem::new_string("mine".into()));
+    f.pane().write(b"x").unwrap();
+    let deadline = Instant::now() + DEADLINE;
+    while !f.alert_open() {
+        assert!(Instant::now() < deadline, "no prompt");
+        std::thread::sleep(Duration::from_millis(5));
+        f.cx.run_until_parked();
+    }
+    f
+}
+
+fn prompt_has_keyboard(f: &mut Fixture<'_>) -> bool {
+    f.cx.update(|window, cx| {
+        crate::modal::front_alert(window.window_handle(), cx)
+            .is_some_and(|alert| alert.read(cx).holds_keyboard(window, cx))
+    })
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_and_a_paste_before_a_prompt_is_on_the_screen_go_to_the_program(cx: &mut TestAppContext) {
+    let mut f = prompt_off_screen(cx);
+    f.type_keys("enter ctrl-shift-v");
+    assert!(f.alert_open() && !prompt_has_keyboard(&mut f));
+    f.settle(prompt_has_keyboard);
+    f.type_keys("enter");
+    let text = f.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(text.as_deref(), Some("program"), "Enter on the prompt allows");
+    f.wait_painted("^Mmine");
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_key_from_before_the_prompt_was_on_the_screen_that_comes_late_goes_to_the_program(cx: &mut TestAppContext) {
+    use crate::modal::clock::system::{INPUT, NOW};
+    let mut f = prompt_off_screen(cx);
+    NOW.set(Some(7));
+    f.settle(prompt_has_keyboard);
+    let (keymap, _) = parse_keymap("", &linux_defaults());
+    keymap_dispatch::load_keymap(&keymap);
+    let window = f.cx.update(|window, _| window.window_handle());
+    keymap_dispatch::register_window(window, KeyOrigin::Window(uuid::Uuid::from_u128(1)));
+    let _ = keymap_dispatch::take_fired();
+    INPUT.set(7);
+    f.type_keys("enter ctrl-shift-t ctrl-shift-v");
+    let fired = keymap_dispatch::take_fired();
+    assert!(matches!(&fired[..], [Fired::Builtin(action)] if action.name() == "new_session"));
+    keymap_dispatch::unregister_window(window);
+    assert!(f.alert_open() && prompt_has_keyboard(&mut f));
+    INPUT.set(8);
+    f.type_keys("enter");
+    let text = f.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(text.as_deref(), Some("program"), "a later Enter allows");
+    f.wait_painted("^Mmine");
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn the_repeats_and_the_release_of_a_late_key_follow_its_press_to_the_program(cx: &mut TestAppContext) {
+    use crate::modal::clock::system::{INPUT, NOW};
+    // Kitty flags 11: each key as an escape code, with its repeats and its release
+    let program = ASKS_FOR_THE_CLIPBOARD.replace("printf 'ready'", "printf '\\033[>11uready'");
+    let mut f = prompt_of(cx, &program);
+    NOW.set(Some(7));
+    f.settle(prompt_has_keyboard);
+    let press = |f: &mut Fixture<'_>| {
+        f.cx.update(|window, cx| window.dispatch_keystroke(keystroke("enter"), cx));
+    };
+    INPUT.set(7);
+    press(&mut f);
+    INPUT.set(8);
+    keymap_dispatch::simulate_repeats(true);
+    press(&mut f);
+    keymap_dispatch::simulate_repeats(false);
+    f.cx.simulate_event(gpui_kit::KeyUpEvent {
+        keystroke: keystroke("enter"),
+    });
+    assert!(f.alert_open() && prompt_has_keyboard(&mut f));
+    f.type_keys("enter");
+    assert!(!f.alert_open(), "the next press answers");
+    f.wait_painted("^[[13u^[[13;1:2u^[[13;1:3u");
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_prompt_waits_for_the_keyboard_until_the_composition_in_the_terminal_ends(cx: &mut TestAppContext) {
+    let mut f = prompt_off_screen(cx);
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    shared.set_preedit(Some("か".to_owned()));
+    for _ in 0..4 {
+        super::run_frame(f.cx);
+    }
+    assert!(f.alert_open() && !prompt_has_keyboard(&mut f));
+    shared.set_preedit(None);
+    f.settle(prompt_has_keyboard);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_prompt_of_a_hidden_window_takes_the_keys_after_the_window_is_shown(cx: &mut TestAppContext) {
+    use crate::modal::clock::system::{INPUT, NOW};
+    let mut f = prompt_off_screen(cx);
+    // a hidden window gets no frame, and the clock goes on
+    NOW.set(Some(1 << 33));
+    f.activate();
+    assert!(f.alert_open() && !prompt_has_keyboard(&mut f));
+    f.settle(prompt_has_keyboard);
+    INPUT.set((1 << 33) + 1);
+    f.type_keys("enter");
+    assert!(!f.alert_open());
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_selection_without_text_copies_nothing(cx: &mut TestAppContext) {
