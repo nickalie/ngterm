@@ -45,8 +45,8 @@ pub(super) fn connect_unchecked(socket: &Path) -> io::Result<Connection> {
     UnixStream::connect(socket)
 }
 
-/// `POLLOUT` is asked for macOS alone: it reports a hangup only for an event that was asked for, and its `POLLIN` takes the
-/// end of the client's writes for one.
+/// Asked before the answer is written. `POLLOUT` is for macOS alone: it reports a hangup only for an event that was asked
+/// for, and its `POLLIN` takes the end of the client's writes for one.
 pub(super) fn peer_gone(connection: &Connection) -> bool {
     let mut probe = libc::pollfd {
         fd: connection.as_raw_fd(),
@@ -55,7 +55,9 @@ pub(super) fn peer_gone(connection: &Connection) -> bool {
     };
     // SAFETY: `probe` is one live `pollfd`, and its descriptor is the connection's, borrowed for the call.
     let ready = unsafe { libc::poll(&raw mut probe, 1, 0) };
-    ready > 0 && probe.revents & libc::POLLHUP != 0
+    // macOS reports no hangup for a client that shut down while a child process has its socket, and drops what is written
+    let shut_down = cfg!(target_vendor = "apple") && ready == 0;
+    shut_down || (ready > 0 && probe.revents & libc::POLLHUP != 0)
 }
 
 pub(super) fn pair() -> io::Result<(Connection, Connection)> {
