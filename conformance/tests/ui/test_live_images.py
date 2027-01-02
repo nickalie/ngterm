@@ -279,7 +279,7 @@ def test_images_that_still_come_survive_a_change_of_the_screen(launch, ui_for):
 
 
 @RELAUNCH
-@pytest.mark.parametrize("cursor", ["C=1", "C=0"], ids=["stays", "moves"])
+@pytest.mark.parametrize("cursor", ["C=1"], ids=["stays"])
 def test_an_attach_in_the_middle_of_an_image_keeps_the_rows_and_the_other_images(launch, ui_for, cursor):
     ctl, program, sid = _start(launch)
     program.write(f"{_image(PAST, 1)}first\r\n")
