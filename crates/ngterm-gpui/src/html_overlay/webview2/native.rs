@@ -13,9 +13,9 @@
 //! or tasks (`registry`'s pump hands it to the main loop, `outside`).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroIsize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -30,32 +30,35 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT, COREWEBVIEW2_PROCESS_FAILED_KIND,
     COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_WEB_ERROR_STATUS,
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2,
-    ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_22, ICoreWebView2ContextMenuItem,
-    ICoreWebView2ContextMenuItemCollection, ICoreWebView2Controller, ICoreWebView2Environment,
-    ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
-    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2NavigationStartingEventArgs3, ICoreWebView2Profile2,
-    ICoreWebView2Settings7, ICoreWebView2WebResourceRequest, ICoreWebView2WebResourceRequestedEventArgs,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+    CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_22,
+    ICoreWebView2ContextMenuItem, ICoreWebView2ContextMenuItemCollection, ICoreWebView2Controller,
+    ICoreWebView2Environment, ICoreWebView2EnvironmentOptions, ICoreWebView2NavigationCompletedEventArgs,
+    ICoreWebView2NavigationCompletedEventArgs2, ICoreWebView2NavigationStartingEventArgs,
+    ICoreWebView2NavigationStartingEventArgs3, ICoreWebView2Profile2, ICoreWebView2Settings7,
+    ICoreWebView2WebResourceRequest, ICoreWebView2WebResourceRequestedEventArgs,
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler, ContentLoadingEventHandler,
-    ContextMenuRequestedEventHandler, DevToolsProtocolEventReceivedEventHandler, DocumentTitleChangedEventHandler,
-    FocusChangedEventHandler, HistoryChangedEventHandler, NavigationCompletedEventHandler,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
-    ScriptDialogOpeningEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
-    WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
+    ContextMenuRequestedEventHandler, CoreWebView2EnvironmentOptions, CreateCoreWebView2EnvironmentCompletedHandler,
+    DevToolsProtocolEventReceivedEventHandler, DocumentTitleChangedEventHandler, FocusChangedEventHandler,
+    HistoryChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, ProcessFailedEventHandler, ScriptDialogOpeningEventHandler,
+    SourceChangedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler,
+    WindowCloseRequestedEventHandler, take_pwstr,
 };
-use windows::core::{BOOL, HRESULT, HSTRING, Interface as _, PWSTR, Result as ComResult};
+use windows::Win32::Foundation::E_POINTER;
+use windows::core::{BOOL, HRESULT, HSTRING, Interface as _, PCWSTR, PWSTR, Result as ComResult};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{
-    PermissionResponse, Rect, RequestAsyncResponder, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
+    PermissionResponse, Rect, RequestAsyncResponder, WebView, WebViewBuilder, WebViewBuilderExtWindows,
     WebViewExtWindows,
 };
 
 use super::super::policy::{self, GrantRoot};
 use super::bridge;
-use super::native_view::NativeView;
+use super::native_view::{Browser, NativeView};
 use super::preloading;
 use super::scheme;
 use super::store;
@@ -180,11 +183,12 @@ pub type Text = Arc<Mutex<Option<String>>>;
 /// How a protocol the registry reads for is answered: the address asked for and the responder.
 pub type PageRead = Arc<dyn Fn(String, RequestAsyncResponder) + Send + Sync>;
 
-/// Where a page's store is: the environment the pages share once one exists, else the folder a new one keeps its
-/// data in, and the profile.
+/// Where a page's store is: the environment the browser's pages share once one exists, else the folder a new one keeps
+/// its data in, and the profile.
 #[derive(Clone)]
 pub struct Store {
     pub environment: Option<ICoreWebView2Environment>,
+    pub browser: Browser,
     pub user_data: PathBuf,
     pub profile: String,
     /// An `InPrivate` profile: kept in memory.
@@ -638,9 +642,9 @@ impl NativeView for Native {
     }
 }
 
-/// The browser switches of every web view: wry's defaults, which a value of ours replaces, and paint holding off.
+/// The browser switches of every web view: wry's defaults and paint holding off.
 /// wry's defaults are a copy of the `--disable-features` value in `webview2::InnerWebView::create_environment` of wry
-/// `WRY_VERSION`; compare them again when wry changes.
+/// `WRY_VERSION`, as the rest of [`options`] is of its options; compare them again when wry changes.
 /// After each load Chromium holds paint until the first contentful paint, up to 500 ms, and drops the wheel meanwhile,
 /// so a page that draws no text lost a scroll turned as it loaded; `WKWebView` holds no input.
 ///
@@ -694,17 +698,17 @@ fn web_view(
     let environment = prepared(store)?;
     let deadline = Instant::now() + OLD_BROWSER;
     loop {
-        let mut context = WebContext::new(Some(store.user_data.clone()));
-        let mut builder = dress(WebViewBuilder::new_with_web_context(&mut context))
-            .with_additional_browser_args(BROWSER_ARGUMENTS)
-            .with_focused(false)
-            .with_devtools(false)
-            .with_incognito(store.private)
-            .with_profile_name(store.profile.clone());
-        if let Some(environment) = environment.clone() {
-            builder = builder.with_environment(environment);
-        }
-        match builder.build_as_child(&Parent(parent)) {
+        let shared = environment.clone().map_or_else(|| new_environment(store), Ok);
+        let made = shared.map_err(wry::Error::WebView2Error).and_then(|environment| {
+            dress(WebViewBuilder::new())
+                .with_environment(environment)
+                .with_focused(false)
+                .with_devtools(false)
+                .with_incognito(store.private)
+                .with_profile_name(store.profile.clone())
+                .build_as_child(&Parent(parent))
+        });
+        match made {
             Err(err) if environment.is_none() && other_switches(&err) && Instant::now() < deadline => {
                 tracing::debug!("the browser of another ngterm version still runs");
                 pump_for(OLD_BROWSER_RETRY)?;
@@ -712,6 +716,53 @@ fn web_view(
             made => return made.map_err(|err| err.to_string()),
         }
     }
+}
+
+/// What `browser` starts with: wry's own options, [`BROWSER_ARGUMENTS`], and the tracking prevention of Edge for web pages
+/// alone. With it, a browser whose start reads the tracker lists from a cold disk waits for them up to five seconds, its
+/// limit, before the first page; a profile's own level does not end that wait.
+fn options(browser: Browser) -> CoreWebView2EnvironmentOptions {
+    let options = CoreWebView2EnvironmentOptions::default();
+    // SAFETY: nothing else has the options yet.
+    unsafe { options.set_additional_browser_arguments(BROWSER_ARGUMENTS.to_owned()) };
+    // SAFETY: as above.
+    unsafe { options.set_language(system_language()) };
+    // SAFETY: as above.
+    unsafe { options.set_enable_tracking_prevention(browser == Browser::Web) };
+    options
+}
+
+/// The user's display language, as a locale name.
+fn system_language() -> String {
+    use windows_sys::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES};
+
+    let mut name = [0u16; 85];
+    // SAFETY: a query with no arguments.
+    let language = u32::from(unsafe { GetUserDefaultUILanguage() });
+    // SAFETY: writes at most the buffer's length into it, its final NUL included.
+    let written = unsafe { LCIDToLocaleName(language, name.as_mut_ptr(), 85, LOCALE_ALLOW_NEUTRAL_NAMES) };
+    let length = usize::try_from(written).unwrap_or_default().saturating_sub(1);
+    String::from_utf16_lossy(&name[..length])
+}
+
+/// A new environment on `store`'s user data folder. The browser process starts with its first web view.
+fn new_environment(store: &Store) -> Result<ICoreWebView2Environment, webview2_com::Error> {
+    let (sender, answer) = std::sync::mpsc::channel();
+    let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, environment| {
+        let made = result.and_then(|()| environment.ok_or_else(|| E_POINTER.into()));
+        let _ = sender.send(made);
+        Ok(())
+    }));
+    // SAFETY: a COM call on this thread's apartment, its strings alive for the call.
+    unsafe {
+        CreateCoreWebView2EnvironmentWithOptions(
+            PCWSTR::null(),
+            &HSTRING::from(store.user_data.as_path()),
+            &ICoreWebView2EnvironmentOptions::from(options(store.browser)),
+            &handler,
+        )
+    }?;
+    Ok(webview2_com::wait_with_pump(answer)??)
 }
 
 /// Whether `WebView2` refused a web view for the switches of the browser that runs (`ERROR_INVALID_STATE`).
@@ -772,8 +823,12 @@ fn prepared(store: &Store) -> Result<Option<ICoreWebView2Environment>, String> {
     }
     if store.private || !preloading::is_off(&folder) {
         if !store.private && environment.is_none() {
-            let starter = store::page_profile();
-            environment = Some(anchor(&starter, true, &store.user_data, None)?.1);
+            let starter = Store {
+                profile: store::page_profile(),
+                private: true,
+                ..store.clone()
+            };
+            environment = Some(anchor(&starter)?.1);
         }
         preloading::turn_off(&folder)?;
     }
@@ -1529,16 +1584,10 @@ fn serve_text(text: &Text, uri: &str) -> wry::http::Response<std::borrow::Cow<'s
 /// window's messages while an anchor is made (module docs). The environment it ran in, for the pages after it.
 pub fn clear_profile(
     _parent: isize,
-    store: Store,
+    store: &Store,
     done: Box<dyn FnOnce(Result<(), String>)>,
 ) -> Option<ICoreWebView2Environment> {
-    let Store {
-        environment,
-        user_data,
-        profile,
-        ..
-    } = store;
-    let (webview, environment) = match anchor(&profile, false, &user_data, environment) {
+    let (webview, environment) = match anchor(store) {
         Ok(anchor) => anchor,
         Err(err) => {
             done(Err(err));
@@ -1590,44 +1639,34 @@ fn start_clear(profile: &ICoreWebView2Profile2, done: Box<dyn FnOnce(Result<(), 
 /// The browser process has the same life: it ends a moment after its last web view closes, and a next page then starts
 /// a new one, the seconds of a cold start every time the last page closed. So with no saved store to anchor, the first
 /// in-memory page's profile is anchored and keeps the browser for the next page ([`hold_profile`]). A profile of its own
-/// does the same before a saved store that has no setting yet ([`prepared`]).
+/// does the same before a saved store that has no setting yet ([`prepared`]). Each browser has an anchor of its own.
 struct Anchor {
     profile: String,
     view: WebView,
 }
 
 thread_local! {
-    static ANCHOR: RefCell<Option<Anchor>> = const { RefCell::new(None) };
+    /// The anchor of each browser, by its user data folder.
+    static ANCHORS: RefCell<HashMap<PathBuf, Anchor>> = RefCell::default();
     /// The profile of the anchor being made: its page may close while the make pumps messages.
     static ANCHORING: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The anchor's hidden window, once made: it lives as long as the app.
     static HOST: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
-/// The web view and environment of `profile`'s anchor (in `user_data`, in memory when `private`), made (in `environment`,
-/// the pages' own) when there is none for the profile. Pumps the window's messages while it is made.
-fn anchor(
-    profile: &str,
-    private: bool,
-    user_data: &Path,
-    environment: Option<ICoreWebView2Environment>,
-) -> Result<(ICoreWebView2, ICoreWebView2Environment), String> {
-    let kept = ANCHOR.with_borrow(|anchor| {
-        anchor
-            .as_ref()
-            .filter(|anchor| anchor.profile == profile)
+/// The web view and environment of the anchor of `store`'s profile, made when its browser has none for the profile. Pumps
+/// the window's messages while it is made.
+fn anchor(store: &Store) -> Result<(ICoreWebView2, ICoreWebView2Environment), String> {
+    let kept = ANCHORS.with_borrow(|anchors| {
+        anchors
+            .get(&store.user_data)
+            .filter(|anchor| anchor.profile == store.profile)
             .map(|anchor| (anchor.view.webview(), anchor.view.environment()))
     });
     if let Some(kept) = kept {
         return Ok(kept);
     }
     let parent = host_window()?;
-    let store = Store {
-        environment,
-        user_data: user_data.to_path_buf(),
-        profile: profile.to_owned(),
-        private,
-    };
     let bounds = Bounds {
         x: 0.0,
         y: 0.0,
@@ -1635,16 +1674,17 @@ fn anchor(
         height: 1.0,
     };
     let view = {
-        let _anchoring = Anchoring::mark(profile);
-        web_view(&store, parent, |builder| {
+        let _anchoring = Anchoring::mark(&store.profile);
+        web_view(store, parent, |builder| {
             builder.with_visible(false).with_bounds(bounds.rect())
         })?
     };
     let made = (view.webview(), view.environment());
-    let replaced = ANCHOR.replace(Some(Anchor {
-        profile: profile.to_owned(),
+    let anchor = Anchor {
+        profile: store.profile.clone(),
         view,
-    }));
+    };
+    let replaced = ANCHORS.with_borrow_mut(|anchors| anchors.insert(store.user_data.clone(), anchor));
     drop(replaced);
     Ok(made)
 }
@@ -1708,34 +1748,41 @@ fn host_window() -> Result<isize, String> {
 
 /// Makes the anchor beside page web view `native`, never before its first load started, since making one waits on
 /// `WebView2` (over a second on CI for the saved store's first), unless an anchor already keeps the browser
-/// ([`anchor_profile`]).
+/// ([`anchors_profile`]).
 fn hold_profile(store: &Store, native: &Native) {
-    let Some(profile) = anchor_profile(store, ANCHOR.with_borrow(Option::is_some)) else {
+    if !anchors_profile(
+        store,
+        ANCHORS.with_borrow(|anchors| anchors.contains_key(&store.user_data)),
+    ) {
         return;
+    }
+    let store = Store {
+        environment: Some(native.environment()),
+        ..store.clone()
     };
-    if let Err(err) = anchor(profile, store.private, &store.user_data, Some(native.environment())) {
+    if let Err(err) = anchor(&store) {
         tracing::warn!(err, "WebView2 could not make the anchor");
     }
 }
 
-/// The profile the anchor beside a page on `store` holds, if one is made (`anchored`: one exists): the page's own.
-/// For an in-memory page, a profile of its own keeps the browser just as well, and a new one would stall it: `WebView2`
-/// made a further in-memory profile beside a loading page in about five seconds on a third of CI's instances, and held
-/// the page's load until then.
-fn anchor_profile(store: &Store, anchored: bool) -> Option<&str> {
-    (!(store.private && anchored)).then_some(store.profile.as_str())
+/// Whether an anchor is made beside a page on `store` (`anchored`: its browser has one), which holds the page's own
+/// profile. For an in-memory page, a profile of its own keeps the browser just as well, and a new one would stall it:
+/// `WebView2` made a further in-memory profile beside a loading page in about five seconds on a third of CI's instances,
+/// and held the page's load until then.
+const fn anchors_profile(store: &Store, anchored: bool) -> bool {
+    !(store.private && anchored)
 }
 
-/// Whether the anchor holds profile `profile`, or is being made for it, whose folder then stays until the next start
+/// Whether an anchor holds profile `profile`, or is being made for it, whose folder then stays until the next start
 /// sweeps it.
 pub fn anchors(profile: &str) -> bool {
     ANCHORING.with_borrow(|anchoring| anchoring.as_deref() == Some(profile))
-        || ANCHOR.with_borrow(|anchor| anchor.as_ref().is_some_and(|anchor| anchor.profile == profile))
+        || ANCHORS.with_borrow(|anchors| anchors.values().any(|anchor| anchor.profile == profile))
 }
 
-/// Lets the anchor go at the quit without closing it, as the pages' web views are (`registry::shutdown`).
-pub fn forget_anchor() {
-    std::mem::forget(ANCHOR.take());
+/// Lets the anchors go at the quit without closing them, as the pages' web views are (`registry::shutdown`).
+pub fn forget_anchors() {
+    std::mem::forget(ANCHORS.take());
 }
 
 #[cfg(test)]
@@ -1746,6 +1793,7 @@ mod tests {
     fn store(profile: &str, private: bool) -> Store {
         Store {
             environment: None,
+            browser: Browser::Local,
             user_data: std::env::temp_dir(),
             profile: profile.to_owned(),
             private,
@@ -1753,12 +1801,32 @@ mod tests {
     }
 
     #[test]
-    fn the_anchor_takes_the_pages_own_profile_and_an_in_memory_one_only_once() {
-        let page = store::page_profile();
-        assert_eq!(anchor_profile(&store(&page, true), false), Some(page.as_str()));
-        assert_eq!(anchor_profile(&store(&page, true), true), None);
-        let saved = store::saved_profile(uuid::Uuid::new_v4());
-        assert_eq!(anchor_profile(&store(&saved, false), true), Some(saved.as_str()));
+    fn a_page_is_anchored_and_an_in_memory_one_only_once() {
+        let page = store(&store::page_profile(), true);
+        assert!(anchors_profile(&page, false));
+        assert!(!anchors_profile(&page, true));
+        let saved = store(&store::saved_profile(uuid::Uuid::new_v4()), false);
+        assert!(anchors_profile(&saved, true));
+    }
+
+    #[test]
+    fn only_the_browser_of_the_web_pages_prevents_tracking() {
+        for (browser, prevents) in [(Browser::Web, true), (Browser::Local, false)] {
+            let options = options(browser);
+            // SAFETY: this test alone has the options.
+            assert_eq!(unsafe { options.enable_tracking_prevention() }, prevents, "{browser:?}");
+            // SAFETY: as above.
+            assert_eq!(unsafe { options.additional_browser_arguments() }, BROWSER_ARGUMENTS);
+        }
+    }
+
+    #[test]
+    fn the_browser_speaks_the_display_language() {
+        let language = system_language();
+        assert!(
+            language.len() >= 2 && language.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'),
+            "{language:?}"
+        );
     }
 
     #[test]

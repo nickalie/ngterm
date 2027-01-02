@@ -1,4 +1,4 @@
-//! The pages by id, the `WebView2` environment and the stores pages are built on, the page requests waiting on an
+//! The pages by id, the `WebView2` environments and the stores pages are built on, the page requests waiting on an
 //! answer, and the pump (upstream's `HtmlOverlayRegistry`; the WPE host's `registry.rs` on `WebView2`). It lives on
 //! GPUI's main thread; every borrow is short and never spans a call into a page or a web view, which may come back
 //! here.
@@ -33,7 +33,7 @@ use uuid::Uuid;
 use super::super::panel::{PanelColors, TerminalColors};
 use super::super::policy;
 use super::native::{self, Environment, Report, Spec, Store};
-use super::native_view::{self, NativeView, ReadReply};
+use super::native_view::{self, Browser, NativeView, ReadReply};
 use super::page::{Page, Storage};
 use super::view::PageView;
 use super::{runtime, scheme, store};
@@ -88,8 +88,8 @@ struct Registry {
     state_dir: Option<PathBuf>,
     /// Why no page can run: no runtime, or `WebView2`'s browser process ended.
     failure: Option<String>,
-    /// The environment every page shares once the first web view made one.
-    environment: Option<Environment>,
+    /// The environment that the pages of each browser share once its first web view made one.
+    environments: Vec<(Browser, Environment)>,
     /// The profile folders closed pages left behind in an earlier run were removed.
     swept: bool,
     /// The page zoom every page shows at; `None` before the first settle (actual size).
@@ -115,6 +115,13 @@ struct Registry {
     windows: HashMap<AnyWindowHandle, isize>,
     /// Released pages' web views, closed by the pump, and the in-memory profile folders they leave.
     graveyard: Vec<(Rc<dyn NativeView>, Option<PathBuf>)>,
+}
+
+impl Registry {
+    fn environment(&self, browser: Browser) -> Option<Environment> {
+        let mut environments = self.environments.iter();
+        environments.find_map(|(of, environment)| (*of == browser).then(|| environment.clone()))
+    }
 }
 
 thread_local! {
@@ -332,7 +339,7 @@ pub fn shutdown() {
     #[cfg(windows)]
     {
         super::outside::quit();
-        super::native::forget_anchor();
+        super::native::forget_anchors();
     }
     let (pages, buried) = with(|registry| {
         registry.failure = Some("the app is quitting".to_owned());
@@ -345,7 +352,8 @@ pub fn shutdown() {
     std::mem::forget(buried);
 }
 
-/// `WebView2`'s browser process ended while the app ran: every page fails, for good, and a clear in flight with them.
+/// A browser process of `WebView2` ended while the app ran: every page fails, for good, also one in the other browser, and
+/// a clear in flight with them.
 pub fn engine_ended() {
     let pages = with(|registry| {
         if registry.failure.is_some() {
@@ -478,11 +486,7 @@ fn build(id: Uuid) {
     };
     match native_view::create(&spec) {
         Ok((native, environment)) => {
-            if let Some(environment) = environment {
-                with(|registry| {
-                    registry.environment.get_or_insert(environment);
-                });
-            }
+            keep_environment(spec.store.browser, environment);
             // a closed in-memory page's folder is buried with its web view, so the anchor must not hold its profile
             let anchors = page.active() || page.uses_saved_store();
             page.realized(Rc::clone(&native));
@@ -498,21 +502,37 @@ fn build(id: Uuid) {
     }
 }
 
-/// The store `profile` lives in (`private`: in memory); the first one sweeps the profile folders closed pages left.
-fn store_for(profile: String, private: bool) -> Result<Store, String> {
+/// Keeps the `environment` a web view of `browser` ran in for the browser's later ones, unless it has one.
+fn keep_environment(browser: Browser, environment: Option<Environment>) {
+    if let Some(environment) = environment {
+        with(|registry| {
+            if registry.environment(browser).is_none() {
+                registry.environments.push((browser, environment));
+            }
+        });
+    }
+}
+
+/// The store `profile` of `browser` lives in (`private`: in memory); the first one sweeps the profile folders that closed
+/// pages left in either browser.
+fn store_for(browser: Browser, profile: String, private: bool) -> Result<Store, String> {
     let (state_dir, environment, swept) = with(|registry| {
         let swept = std::mem::replace(&mut registry.swept, true);
-        (registry.state_dir.clone(), registry.environment.clone(), swept)
+        let environment = registry.environment(browser);
+        (registry.state_dir.clone(), environment, swept)
     });
-    let user_data = store::user_data_folder(&state_dir.ok_or_else(|| NO_STATE.to_owned())?);
-    if !swept && environment.is_none() {
-        for folder in store::page_profile_folders(&user_data) {
-            let _ = std::fs::remove_dir_all(folder);
+    let state_dir = state_dir.ok_or_else(|| NO_STATE.to_owned())?;
+    if !swept {
+        for browser in [Browser::Web, Browser::Local] {
+            for folder in store::page_profile_folders(&store::user_data_folder(&state_dir, browser)) {
+                let _ = std::fs::remove_dir_all(folder);
+            }
         }
     }
     Ok(Store {
         environment,
-        user_data,
+        browser,
+        user_data: store::user_data_folder(&state_dir, browser),
         profile,
         private,
     })
@@ -528,7 +548,7 @@ fn spec(page: &Rc<Page>) -> Result<Spec, String> {
         }
         Storage::Ephemeral => page.private_profile().to_owned(),
     };
-    let store = store_for(profile, *page.storage() == Storage::Ephemeral)?;
+    let store = store_for(page.browser(), profile, *page.storage() == Storage::Ephemeral)?;
     let placement = page.wanted();
     let parent = placement.parent.ok_or_else(|| "the page has no window".to_owned())?;
     let jobs = with(|registry| registry.jobs.clone()).ok_or_else(|| "the pages have no pump".to_owned())?;
@@ -608,14 +628,18 @@ pub fn bury(native: Rc<dyn NativeView>, folder: Option<PathBuf>) {
     send(Job::Bury);
 }
 
-/// Where a page's in-memory profile `profile` keeps its folder; none while the anchor holds it (the next start sweeps it).
-pub fn page_profile_folder(profile: &str) -> Option<PathBuf> {
+/// Where the in-memory profile `profile` of a page in `browser` keeps its folder; none while an anchor holds it (the next
+/// start sweeps it).
+pub fn page_profile_folder(profile: &str, browser: Browser) -> Option<PathBuf> {
     let state_dir = with(|registry| registry.state_dir.clone())?;
     #[cfg(windows)]
     if native::anchors(profile) {
         return None;
     }
-    Some(store::profile_folder(&store::user_data_folder(&state_dir), profile))
+    Some(store::profile_folder(
+        &store::user_data_folder(&state_dir, browser),
+        profile,
+    ))
 }
 
 /// Whether a layer the app draws covers `window` (`set_covered`).
@@ -805,18 +829,14 @@ fn clear() {
         run_cleared(Err(errors::PERSISTENT_UNAVAILABLE.to_owned()));
         return;
     };
-    let store = match store_for(profile, false) {
+    let store = match store_for(Browser::Web, profile, false) {
         Ok(store) => store,
         Err(failure) => return run_cleared(Err(failure)),
     };
     let done = Box::new(move |result| {
         let _ = jobs.try_send(Job::Cleared(result));
     });
-    if let Some(environment) = native_view::clear_profile(parent, store, done) {
-        with(|registry| {
-            registry.environment.get_or_insert(environment);
-        });
-    }
+    keep_environment(Browser::Web, native_view::clear_profile(parent, &store, done));
 }
 
 fn run_cleared(result: Result<(), String>) {

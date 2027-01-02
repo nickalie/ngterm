@@ -481,6 +481,7 @@ fn a_saved_profile(stage: &Stage) {
     let id = Uuid::new_v4();
     let store = Store {
         environment: None,
+        browser: Browser::Web,
         user_data: PathBuf::new(),
         profile: format!("ngterm-{id}"),
         private: false,
@@ -494,7 +495,7 @@ fn a_saved_profile(stage: &Stage) {
     let slot = Arc::clone(&answer);
     let environment = native_view::clear_profile(
         stage.parent_handle(),
-        store,
+        &store,
         Box::new(move |result| *slot.lock().unwrap() = Some(result)),
     );
     assert!(environment.is_some());

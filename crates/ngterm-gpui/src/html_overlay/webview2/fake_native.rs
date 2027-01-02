@@ -193,8 +193,8 @@ impl FakeEngine {
         Ok(view)
     }
 
-    pub(super) fn clear_profile(&self, parent: isize, store: Store, done: Done) -> Option<Environment> {
-        self.clears.borrow_mut().push((parent, store));
+    pub(super) fn clear_profile(&self, parent: isize, store: &Store, done: Done) -> Option<Environment> {
+        self.clears.borrow_mut().push((parent, store.clone()));
         self.done.replace(Some(done));
         None
     }

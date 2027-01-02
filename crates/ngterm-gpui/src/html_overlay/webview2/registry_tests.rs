@@ -298,7 +298,10 @@ fn a_mounted_page_is_made_by_the_pump_placed_and_loaded(cx: &mut TestAppContext)
     assert_eq!(spec.parent, 7);
     assert!(spec.store.private);
     assert_eq!(spec.store.profile, page(source.id).unwrap().private_profile());
-    assert_eq!(spec.store.user_data, store::user_data_folder(directory.path()));
+    assert_eq!(
+        spec.store.user_data,
+        store::user_data_folder(directory.path(), Browser::Web)
+    );
     assert_eq!(spec.bounds, None, "never drawn yet");
     assert!(!spec.visible);
     assert!(spec.grant.is_none() && spec.text.is_none() && spec.replica.is_none());
@@ -813,7 +816,7 @@ fn a_web_view_made_for_a_closed_page_is_buried_with_its_folder(cx: &mut TestAppC
     let source = url_overlay();
     let model = Model::new(&source);
     let page = page_of(&source, Storage::Ephemeral, &model);
-    let folder = page_profile_folder(page.private_profile()).unwrap();
+    let folder = page_profile_folder(page.private_profile(), Browser::Web).unwrap();
     assert_eq!(page.private_folder().as_deref(), Some(folder.as_path()));
     std::fs::create_dir_all(&folder).unwrap();
     cx.update(|cx| page.close(cx));
@@ -825,22 +828,68 @@ fn a_web_view_made_for_a_closed_page_is_buried_with_its_folder(cx: &mut TestAppC
 
 #[cfg(windows)]
 #[test]
-fn a_new_environment_sweeps_the_folders_closed_pages_left_only_once() {
+fn the_first_store_sweeps_the_folders_closed_pages_left_in_both_browsers() {
     fake_native::install();
     let directory = TempDir::new().unwrap();
     state_dir_at(directory.path());
-    let user_data = store::user_data_folder(directory.path());
-    let left = store::profile_folder(&user_data, &store::page_profile());
-    std::fs::create_dir_all(&left).unwrap();
-    let store = store_for("profile".to_owned(), true).unwrap();
+    let [web, local] = [Browser::Web, Browser::Local].map(|browser| store::user_data_folder(directory.path(), browser));
+    let left = [&web, &local].map(|user_data| store::profile_folder(user_data, &store::page_profile()));
+    for folder in &left {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let store = store_for(Browser::Local, "profile".to_owned(), true).unwrap();
     assert_eq!(
-        (store.user_data, store.profile, store.private),
-        (user_data.clone(), "profile".to_owned(), true)
+        (store.browser, store.user_data, store.profile, store.private),
+        (Browser::Local, local, "profile".to_owned(), true)
     );
-    assert!(!left.exists());
-    std::fs::create_dir_all(&left).unwrap();
-    store_for("profile".to_owned(), false).unwrap();
-    assert!(left.exists(), "only the first store sweeps");
+    for folder in &left {
+        assert!(!folder.exists());
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    store_for(Browser::Web, "profile".to_owned(), false).unwrap();
+    assert!(left.iter().all(|folder| folder.exists()), "only the first store sweeps");
+}
+
+/// Tracking prevention is a browser's, so a page in the wrong one either loses it on the web or waits for it at a cold
+/// start.
+#[gpui_kit::test]
+fn only_a_web_page_runs_in_the_browser_that_prevents_tracking(cx: &mut TestAppContext) {
+    let engine = pumped(cx);
+    let _workers = jobs_for_the_test();
+    let directory = TempDir::new().unwrap();
+    state_dir_at(directory.path());
+    let path = || "page".to_owned();
+    let replica = |content| HtmlSource::Replica { path: path(), content };
+    let local = [
+        HtmlSource::File {
+            path: path(),
+            grant_root: None,
+        },
+        HtmlSource::Image { path: path() },
+        HtmlSource::Markdown { path: path() },
+        HtmlSource::Text {
+            path: path(),
+            line: None,
+        },
+        HtmlSource::Document { path: path() },
+        HtmlSource::Pdf { path: path() },
+        replica(ReplicaContent::Html),
+        replica(ReplicaContent::Markdown),
+    ];
+    let web = url_overlay();
+    let pages = local
+        .into_iter()
+        .map(|source| (overlay(source), Browser::Local))
+        .chain([(web, Browser::Web)]);
+    for (index, (source, browser)) in pages.enumerate() {
+        let model = Model::new(&source);
+        let page = page_of(&source, Storage::Ephemeral, &model);
+        page.place_in(3);
+        build(page.id());
+        let store = &engine.spec(index).store;
+        assert_eq!(store.browser, browser, "{:?}", source.source);
+        assert_eq!(store.user_data, store::user_data_folder(directory.path(), browser));
+    }
 }
 
 // MARK: - the model's value

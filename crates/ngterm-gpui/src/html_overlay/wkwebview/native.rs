@@ -1,6 +1,6 @@
 //! `WKWebView` through wry, with native navigation and UI delegates enforcing the page policy.
 use super::super::policy::GrantRoot;
-use super::native_view::NativeView;
+use super::native_view::{Browser, NativeView};
 use super::scheme;
 use raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
 use std::cell::Cell;
@@ -153,6 +153,7 @@ pub struct Store {
         reason = "the shared registry fills it; WKWebView keeps its stores by profile alone"
     )]
     pub environment: Option<Environment>,
+    pub browser: Browser,
     #[cfg_attr(
         not(test),
         expect(
@@ -657,13 +658,9 @@ fn build(spec: &Spec) -> Result<WebView, String> {
     let _ = view.zoom(spec.zoom);
     Ok(view)
 }
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "shared native host API transfers the store to the clear operation"
-)]
 pub fn clear_profile(
     _parent: isize,
-    store: Store,
+    store: &Store,
     done: Box<dyn FnOnce(Result<(), String>) + Send>,
 ) -> Option<Environment> {
     type Done = Box<dyn FnOnce(Result<(), String>) + Send>;
