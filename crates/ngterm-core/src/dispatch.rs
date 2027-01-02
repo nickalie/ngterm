@@ -21,7 +21,8 @@ use crate::events::{ControlEvents, EventRing, PaneFocusTimer, ReadOptions, TreeC
 use crate::identity::InstalledSource;
 use crate::model::PendingCloseTimer;
 use crate::model::{AppStore, WindowLibrary};
-use crate::persist::{AppSettings, DebouncedSave, LibraryPersistence, writer};
+use crate::persist::writer::{self, Landing};
+use crate::persist::{AppSettings, DebouncedSave, LibraryPersistence};
 use crate::projection::{TreeContext, control_tree};
 use crate::resolve::Resolver;
 use crate::windows::{WindowRequest, WindowState};
@@ -265,7 +266,7 @@ pub fn decode_request(line: &[u8]) -> Result<Request, ControlError> {
     serde_json::from_value(value).map_err(|error| ControlError::InvalidRequest(error.to_string()))
 }
 
-fn result_of(value: &impl Serialize) -> Result<Response, ControlError> {
+pub(crate) fn result_of(value: &impl Serialize) -> Result<Response, ControlError> {
     serde_json::to_value(value)
         .map(Response::with_result)
         .map_err(|_| ControlError::Encode)
@@ -537,18 +538,13 @@ impl Core {
         }
     }
 
-    /// Writes open window `id`'s snapshot now and waits for the disk (upstream's `saveChecked`); whether it landed. True
-    /// when the model is kept in memory only, with nothing to write.
-    pub(crate) fn save_window_checked(&mut self, id: Uuid) -> bool {
-        let landed = self.save_window(id)
-            && self
-                .persistence
-                .as_ref()
-                .is_none_or(|persistence| persistence.wait_for_window(id));
-        if !landed {
-            self.mark_late_failures();
-        }
-        landed
+    /// Writes open window `id`'s snapshot now (upstream's `saveChecked`) and follows it to the disk
+    /// ([`commands::landing::after_landing`]); `None` when the save was not taken. Nothing to follow when the model is
+    /// kept in memory only.
+    pub(crate) fn save_window_followed(&mut self, id: Uuid) -> Option<Vec<Landing>> {
+        let taken = self.save_window(id);
+        let persistence = self.persistence.as_ref();
+        taken.then(|| persistence.map_or_else(Vec::new, |persistence| persistence.follow_window(id).into()))
     }
 
     /// Writes open window `id`'s snapshot now, without a wait for the disk. Whether the save was taken.
@@ -687,23 +683,29 @@ impl Core {
 
     /// Writes `mode` as the restore mode of the NEXT launch, the legacy boolean dropped (upstream's
     /// `SettingsModel.setRestoreMode`). Unlike [`Core::update_settings`] a failed write rolls memory back, so no read
-    /// promises a next launch the disk will not deliver. Whether it landed.
+    /// promises a next launch the disk will not deliver; a write that fails later does it in [`Core::settle_unlanded`].
+    /// Whether the write was taken.
     pub fn save_restore_mode(&mut self, mode: crate::persist::RestoreMode) -> bool {
+        self.save_restore_mode_followed(mode).is_some()
+    }
+
+    /// [`Core::save_restore_mode`], followed to the disk; `None` when the write was not taken.
+    pub(crate) fn save_restore_mode_followed(&mut self, mode: crate::persist::RestoreMode) -> Option<Vec<Landing>> {
         let before = self.settings.clone();
         self.settings.choose_restore_mode(mode);
         let Some(persistence) = &self.persistence else {
-            return true;
+            return Some(Vec::new());
         };
         let store = crate::persist::SettingsStore::new(persistence.directory());
-        let saved = store.save(&self.persisted_settings()).and_then(|()| store.wait());
-        match saved {
-            Ok(()) => true,
-            Err(err) => {
-                tracing::warn!(%err, "could not write the restore mode");
-                self.settings = before;
-                false
-            }
+        if let Err(err) = store.save(&self.persisted_settings()) {
+            tracing::warn!(%err, "could not write the restore mode");
+            self.settings = before;
+            return None;
         }
+        let saves = vec![store.follow()];
+        let written = self.settings.clone();
+        self.restore.unlanded_mode.push(before, written, saves.clone());
+        Some(saves)
     }
 
     /// Clears every session's font size in every window, closed ones' files included (upstream's
@@ -1106,7 +1108,6 @@ impl Core {
             Command::Events(EventsCmd::Read) => self.read_events(request.args.as_ref()),
             Command::Version => result_of(&self.version()),
             Command::Tree => self.requested_tree(request),
-            Command::Restore(cmd) => result_or_success(commands::restore::dispatch_group(self, cmd, request)?),
             Command::Browser(BrowserCmd::Links) => result_of(&commands::browser::links(self, request)?),
             Command::Browser(BrowserCmd::Open) => result_of(&commands::browser::open(self, request)?),
             Command::Debug(DebugCmd::Appearance) => result_of(&commands::debug::appearance(self, request)?),
@@ -1116,8 +1117,9 @@ impl Core {
             Command::Recent(cmd) => result_or_success(commands::recent::dispatch(self, cmd, request)?),
             Command::Agent(cmd) => result_of(&commands::agent::dispatch(self, cmd, request)?),
             Command::Catalog(cmd) => commands::catalog::dispatch(self, cmd, request),
-            // `browser.clear` and `config.reload` start through `deferred`
+            // `browser.clear`, `config.reload` and the restore group start through `deferred`
             cmd @ (Command::Browser(BrowserCmd::Clear)
+            | Command::Restore(_)
             | Command::Config(_)
             | Command::Live(_)
             | Command::Update(_)

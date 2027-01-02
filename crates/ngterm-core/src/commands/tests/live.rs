@@ -305,7 +305,7 @@ fn save_over(live: &mut Live, window: Uuid, file: &Path) {
     if file.is_dir() {
         std::fs::remove_dir(file).unwrap();
     }
-    assert!(live.core().save_window_checked(window));
+    assert!(live.core().save_window(window));
 }
 
 /// A local window always has a file, so a missing, damaged or unreadable one hides panes: their live sessions are
@@ -401,7 +401,7 @@ fn with_saved_window() -> (Live, tempfile::TempDir, Uuid) {
     let (mut live, state, window, _) = with_closed_window();
     live.core().open_window(window);
     live.core().commit();
-    assert!(live.core().save_window_checked(window));
+    assert!(live.core().save_window(window));
     (live, state, window)
 }
 
@@ -468,7 +468,7 @@ fn a_save_that_lands_after_a_failed_one_keeps_the_reap_working() {
         let guard = ReadOnly::new(&state.path().join("windows"));
         let daemon = newer_session(&mut live, window);
         drop(guard);
-        assert!(live.core().save_window_checked(window));
+        assert!(live.core().save_window(window));
         end(live.core(), window);
         let ended = ended_with_an_orphan(&mut live, state.path(), name);
         assert!(!ended.contains(&daemon), "{name}: {ended:?}");
@@ -482,7 +482,7 @@ fn a_failed_last_save_without_a_newer_pane_keeps_the_reap_working() {
         let (mut live, state, window) = with_saved_window();
         saved_pane(&mut live, window);
         let guard = ReadOnly::new(&state.path().join("windows"));
-        assert!(!live.core().save_window_checked(window), "{name}");
+        assert!(!live.core().save_window(window), "{name}");
         end(live.core(), window);
         drop(guard);
         let ended = ended_with_an_orphan(&mut live, state.path(), name);
@@ -591,7 +591,7 @@ fn a_failed_save_the_disk_could_not_record_is_recorded_with_the_next_write() {
         ("a remote window", |core| {
             let (remote, _) = core.library_mut().new_remote_window("box");
             core.library_mut().store_mut(remote).unwrap().catalog_mirrored = true;
-            core.save_window_checked(remote)
+            core.save_window(remote)
         }),
         ("the index", |core| {
             core.persistence.as_mut().unwrap().save_index(&core.library)

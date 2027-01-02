@@ -275,8 +275,8 @@ impl Served {
         self.hub.subscriber_count() > 0 || self.activity_watched()
     }
 
-    /// Writes the table with `write`, a save of [`writer`]; whether it was taken ([`Self::landed`] waits for the disk). A
-    /// failed write keeps the table in memory and marks it unsaved.
+    /// Writes the table with `write`, a save of [`writer`]; whether it was taken ([`Self::follow`] tells when it is on
+    /// the disk). A failed write keeps the table in memory and marks it unsaved.
     pub(crate) fn save(&mut self, write: fn(&Path, Vec<u8>) -> std::io::Result<()>) -> bool {
         let Some(path) = &self.table_path else {
             self.unsaved = false;
@@ -292,9 +292,10 @@ impl Served {
         !self.unsaved
     }
 
-    /// Waits for the disk to take the last [`Self::save`]; whether it did.
-    pub(crate) fn landed(&self) -> bool {
-        !self.unsaved && self.table_path.as_deref().is_none_or(writer::wait)
+    /// Follows the last [`Self::save`] to the disk; `None` when it was not taken.
+    pub(crate) fn follow(&self) -> Option<Vec<writer::Landing>> {
+        let path = self.table_path.as_deref();
+        (!self.unsaved).then(|| path.map(writer::follow).into_iter().collect())
     }
 
     /// Marks the table when `failures` has it. An unsaved table then waits for its windows: one of them can be there too.

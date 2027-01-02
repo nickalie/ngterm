@@ -534,6 +534,17 @@ impl AppSettings {
         self.restore_mode_unknown = None;
     }
 
+    pub(crate) fn same_restore_mode(&self, other: &Self) -> bool {
+        self.restore_mode == other.restore_mode && self.restore_mode_unknown == other.restore_mode_unknown
+    }
+
+    /// Takes back a [`Self::choose_restore_mode`]: the restore mode is the one of `before`.
+    pub(crate) fn put_back_restore_mode(&mut self, before: Self) {
+        self.restore_mode = before.restore_mode;
+        self.restore_running_command = before.restore_running_command;
+        self.restore_mode_unknown = before.restore_mode_unknown;
+    }
+
     /// Clears a theme slot naming [`AppSettings::LEGACY_DEFAULT_THEME`], so a file a build from before the rename
     /// seeded loads on ghostty's built-in colors instead of a theme no catalog holds; a save then writes it cleared.
     /// A theme of that name the user put in one of `theme_dirs` (`ghostty_config::theme_dirs`) is theirs and kept.
@@ -837,17 +848,9 @@ impl SettingsStore {
         json::save_json(&self.path(), &value)
     }
 
-    /// Waits for the disk to take the last [`Self::save`].
-    ///
-    /// # Errors
-    ///
-    /// The file did not land.
-    pub(crate) fn wait(&self) -> std::io::Result<()> {
-        let path = self.path();
-        if writer::wait(&path) {
-            return Ok(());
-        }
-        Err(writer::take_failure(&path).unwrap_or_else(|| std::io::Error::other("the settings did not land")))
+    /// Follows the last [`Self::save`] to the disk.
+    pub(crate) fn follow(&self) -> writer::Landing {
+        writer::follow(&self.path())
     }
 }
 

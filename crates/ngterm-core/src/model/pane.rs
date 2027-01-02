@@ -143,6 +143,11 @@ pub struct PaneRestore {
 }
 
 impl PaneRestore {
+    /// Whether the pins say the same; the captured commands can differ.
+    pub(crate) fn same_pin(&self, other: &Self) -> bool {
+        self.command == other.command && self.agent_ended == other.agent_ended
+    }
+
     /// Fills the captured argv from anything but a sample.
     pub(crate) fn set_foreground(&mut self, argv: Option<Vec<String>>) {
         self.foreground = argv;

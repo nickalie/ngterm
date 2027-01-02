@@ -11,19 +11,23 @@
 //! `restore.mode`, `restore.capture` and `restore.clear`: the restore policy and the app-global captures (upstream's
 //! `ControlDispatcher+Zmx.swift` `restoreMode` parse and `ControlServer.swift`'s `readRestoreMode`, `setRestoreMode`,
 //! `captureRestoreCommands` and `clearRestoreCommands`). Each capture and clear is acknowledged only once every open
-//! window's write landed: the write is the whole effect.
+//! window's write landed: the write is the whole effect. Every command here that writes waits for the disk as
+//! [`super::landing`] says.
 
 use ngterm_proto::command::RestoreCmd;
-use ngterm_proto::{ControlResult, Request};
+use ngterm_proto::{ControlResult, Request, Response};
 use uuid::Uuid;
 
-use super::{Outcome, args_of, not_found, parse_pane, session_store, unknown_pane_id};
+use super::landing::after_landing;
+use super::{args_of, not_found, parse_pane, session_store, unknown_pane_id};
 use crate::Core;
 use crate::command_restore::{MAX_PIN_BYTES, has_control_character};
+use crate::dispatch::{Dispatched, result_of};
 use crate::error::{ControlError, Noun};
 use crate::model::{AppStore, PaneAddress, Session, StatusPane};
 use crate::pane_env::uuid_string;
 use crate::persist::RestoreMode;
+use crate::persist::writer::Landing;
 use crate::resolve::ACTIVE;
 use crate::restore::capture::CaptureKind;
 
@@ -65,7 +69,11 @@ impl Pin {
 /// Answers `session.restore`: the mode, then the pane selector, then the target; a `--pane-id` resolves against the
 /// session's live terminals, and an unknown one with no `--pane` beside it is refused rather than pinning the main
 /// pane by accident.
-pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Outcome {
+pub(crate) fn begin(core: &mut Core, request: &Request) -> Dispatched {
+    pin_pane(core, request).unwrap_or_else(|error| Dispatched::done(Err(error)))
+}
+
+fn pin_pane(core: &mut Core, request: &Request) -> Result<Dispatched, ControlError> {
     let args = args_of(request);
     let pin = match parse_pin(args.mode.as_deref(), args.command.as_deref())? {
         Pin::Unpin if args.before.is_some() => Pin::Release,
@@ -95,21 +103,11 @@ pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Outcome {
     // a pin is re-typed on every launch, so it is acknowledged only once it is on disk: written now, and put back
     // when the write fails (upstream's `saveChecked` rollback)
     let changed = applies && pin.apply(store, pane, id);
+    let written = store.session(id).filter(|_| changed);
+    let written = written.and_then(|session| session.pane_restore(pane)).cloned();
     if applies && matches!(pin, Pin::Ended(_)) {
         // a sample that still reads would write the ended agent's command back
         core.restore.capture_generation += 1;
-    }
-    if changed && !saved_now(core, id) {
-        if let Some(store) = core
-            .library()
-            .window_holding_session(id)
-            .and_then(|window| core.library_mut().store_mut(window))
-        {
-            store.put_back_pane_restore(previous, pane, id);
-        }
-        return Err(ControlError::rejected(
-            "failed to save the restore override, the previous value is still in effect",
-        ));
     }
     let text = (applies && pin.value().is_some() && mode == RestoreMode::None).then(|| {
         format!(
@@ -117,19 +115,27 @@ pub(crate) fn dispatch(core: &mut Core, request: &Request) -> Outcome {
             mode.wire_name()
         )
     });
-    Ok(ControlResult {
+    let result = ControlResult {
         id: Some(uuid_string(id)),
         text,
         pane: Some(pane.as_str().to_owned()),
         ..ControlResult::default()
-    })
-}
-
-/// Writes the window holding session `id` now; whether it landed.
-fn saved_now(core: &mut Core, id: Uuid) -> bool {
-    core.library()
-        .window_holding_session(id)
-        .is_some_and(|window| core.save_window_checked(window))
+    };
+    let result = result_of(&result)?;
+    let Some(written) = written else {
+        return Ok(Dispatched::Done(result));
+    };
+    let window = core.library().window_holding_session(id);
+    let saves = window.and_then(|window| core.save_window_followed(window));
+    if let Some(saves) = &saves {
+        let unlanded = core.restore.unlanded_pins.entry((id, pane)).or_default();
+        unlanded.push(previous, written, saves.clone());
+    } else if let Some(store) = window.and_then(|window| core.library_mut().store_mut(window)) {
+        store.put_back_pane_restore(&written, previous, pane, id);
+    }
+    Ok(after_landing(core, saves, result, |_| {
+        ControlError::rejected("failed to save the restore override, the previous value is still in effect").into()
+    }))
 }
 
 /// Whether the dispatcher refuses `args` before any session resolves.
@@ -162,41 +168,43 @@ fn parse_pin(mode: Option<&str>, command: Option<&str>) -> Result<Pin, ControlEr
     }
 }
 
-/// Answers `restore.mode`, `restore.capture` and `restore.clear`; `None` is a bare ok.
-pub(crate) fn dispatch_group(
-    core: &mut Core,
-    cmd: RestoreCmd,
-    request: &Request,
-) -> Result<Option<ControlResult>, ControlError> {
-    match cmd {
-        RestoreCmd::Mode => mode(core, args_of(request).mode.as_deref()).map(Some),
-        RestoreCmd::Capture => capture(core).map(Some),
-        RestoreCmd::Clear => clear(core).map(|()| None),
-    }
+/// Starts `restore.mode`, `restore.capture` and `restore.clear`.
+pub(crate) fn begin_group(core: &mut Core, cmd: RestoreCmd, request: &Request) -> Dispatched {
+    let started = match cmd {
+        RestoreCmd::Mode => mode(core, args_of(request).mode.as_deref()),
+        RestoreCmd::Capture => capture(core),
+        RestoreCmd::Clear => Ok(clear(core)),
+    };
+    started.unwrap_or_else(|error| Dispatched::done(Err(error)))
 }
 
 /// `restore.mode`: the policy, or the mode for the NEXT launch written first. The mode parses strictly, unlike the
 /// settings' tolerant decode: a typo must not select `none`, whose next launch reaps every live daemon.
-fn mode(core: &mut Core, raw: Option<&str>) -> Result<ControlResult, ControlError> {
+fn mode(core: &mut Core, raw: Option<&str>) -> Result<Dispatched, ControlError> {
+    core.settle_unlanded();
+    let mut saves = Some(Vec::new());
     if let Some(raw) = raw {
         let mode = RestoreMode::from_wire(raw)
             .ok_or_else(|| ControlError::rejected(format!("invalid restore mode: {raw}")))?;
-        if !core.save_restore_mode(mode) {
-            return Err(ControlError::rejected(format!(
-                "could not save the restore mode; settings keep {}",
-                core.settings().effective_restore_mode().wire_name()
-            )));
-        }
+        saves = core.save_restore_mode_followed(mode);
     }
-    Ok(ControlResult {
+    // the answer of this save, also when a newer mode comes while it waits
+    let status = result_of(&ControlResult {
         restore: Some(core.restore_status()),
         ..ControlResult::default()
-    })
+    })?;
+    Ok(after_landing(core, saves, status, |core| {
+        ControlError::rejected(format!(
+            "could not save the restore mode; settings keep {}",
+            core.settings().effective_restore_mode().wire_name()
+        ))
+        .into()
+    }))
 }
 
 /// `restore.capture`: every open pane's foreground program captured now, one outside its pane's directory too, which a
 /// sample leaves out. Only with `rerun` configured for the next launch.
-fn capture(core: &mut Core) -> Result<ControlResult, ControlError> {
+fn capture(core: &mut Core) -> Result<Dispatched, ControlError> {
     let configured = core.configured_restore_mode();
     if configured != RestoreMode::Rerun {
         return Err(ControlError::rejected(format!(
@@ -207,23 +215,25 @@ fn capture(core: &mut Core) -> Result<ControlResult, ControlError> {
     let ids = core.library().open_ids();
     let captured = core.capture_windows(&ids, CaptureKind::OnDemand, &|| true);
     let plural = if captured == 1 { "" } else { "s" };
-    if !core.save_open_windows_checked() {
-        return Err(ControlError::rejected(format!(
-            "captured {captured} pane{plural} but at least one window's save failed; failed windows keep their argv \
-             in memory until they save successfully"
-        )));
-    }
-    Ok(ControlResult {
+    let saves = core.save_open_windows_followed();
+    let done = result_of(&ControlResult {
         count: Some(i64::try_from(captured).unwrap_or(i64::MAX)),
         text: Some(format!("captured {captured} pane{plural}")),
         ..ControlResult::default()
-    })
+    })?;
+    Ok(after_landing(core, saves, done, move |_| {
+        ControlError::rejected(format!(
+            "captured {captured} pane{plural} but at least one window's save failed; failed windows keep their argv \
+             in memory until they save successfully"
+        ))
+        .into()
+    }))
 }
 
 /// `restore.clear`: every open pane's captured command dropped, the armed ones included (the socket can take this
 /// before the later windows' terminals spawn); the `session.restore` pins stay. In `rerun` and `live` it lasts until the
 /// next sample or exit capture.
-fn clear(core: &mut Core) -> Result<(), ControlError> {
+fn clear(core: &mut Core) -> Dispatched {
     core.restore.capture_generation += 1;
     for id in core.library().open_ids() {
         if let Some(store) = core.library.store_mut(id) {
@@ -232,13 +242,14 @@ fn clear(core: &mut Core) -> Result<(), ControlError> {
                 .for_each(Session::clear_captured_foreground_commands);
         }
     }
-    if !core.save_open_windows_checked() {
-        return Err(ControlError::rejected(
+    let saves = core.save_open_windows_followed();
+    after_landing(core, saves, Response::success(), |_| {
+        ControlError::rejected(
             "cleared every open pane but at least one window's save failed; those windows keep their captured \
              commands on disk until they save successfully",
-        ));
-    }
-    Ok(())
+        )
+        .into()
+    })
 }
 
 impl Core {
@@ -248,14 +259,14 @@ impl Core {
         self.restore_launch().status(self.configured_restore_mode())
     }
 
-    /// Writes every open window now (upstream's `saveAllOpenChecked`); whether every write landed.
-    fn save_open_windows_checked(&mut self) -> bool {
-        // every window is written, a failed one included
-        let mut saved = true;
-        for id in self.library().open_ids() {
-            saved &= self.save_window_checked(id);
-        }
-        saved
+    /// Writes every open window now (upstream's `saveAllOpenChecked`) and follows them to the disk; `None` when a save
+    /// was not taken.
+    fn save_open_windows_followed(&mut self) -> Option<Vec<Landing>> {
+        let open = self.library().open_ids();
+        // every window is written, also after one that is refused
+        let saves: Vec<_> = open.into_iter().map(|id| self.save_window_followed(id)).collect();
+        let saves: Option<Vec<_>> = saves.into_iter().collect();
+        Some(saves?.concat())
     }
 }
 

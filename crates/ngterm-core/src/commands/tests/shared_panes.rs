@@ -393,7 +393,7 @@ fn a_removed_window_whose_file_stays_holds_nothing() {
         }
         let path = shared.core.persistence.as_ref().unwrap().window_path(window);
         if !closed_first {
-            assert!(shared.core.save_window_checked(window));
+            assert!(shared.core.save_window(window));
         }
         let saved = std::fs::read(&path).unwrap();
 
