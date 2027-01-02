@@ -43,7 +43,7 @@ internal struct ExportKeyView: View {
             .padding(.vertical, Spacing.large)
             .frame(maxWidth: .infinity)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .scrollDismissesKeyboard(ProbeDismiss.mode)
         .background(Color(uiColor: .systemGroupedBackground))
         .disabled(work.isBusy)
         .modifier(

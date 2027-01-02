@@ -43,7 +43,7 @@ import tempfile
 import time
 
 IDLE_TIMED_OUT = "App animations complete notification not received"
-POLL = 5
+POLL = 1
 COMMAND_TIMEOUT = 120
 SUMMARY = "summary.txt"
 
@@ -206,6 +206,37 @@ def diagnose(out, app, apps, running=pids):
         save(where, "animations.txt", ["lldb", "--batch", "-O", KEEP_GOING, "-p", str(pid), "-s", script])
 
 
+def answer_requests(app, running, seen):
+    """Probe 2632: the test asks for a dump with a file request-<label>, and waits for done-<label>."""
+    probe = os.environ["PROBE_DIR"]
+    for request in sorted(glob.glob(os.path.join(probe, "request-*"))):
+        label = os.path.basename(request)[len("request-") :]
+        os.rename(request, os.path.join(probe, "taken-" + label))
+        where = os.path.join(probe, label)
+        os.makedirs(where, exist_ok=True)
+        if label == "stress":
+            for _ in range(3):
+                subprocess.Popen(["yes"], stdout=subprocess.DEVNULL, start_new_session=True)
+        else:
+            for path in seen:
+                try:
+                    with open(path, encoding="utf-8", errors="replace") as log:
+                        tail = log.readlines()[-150:]
+                    with open(os.path.join(where, "runner-tail.txt"), "a", encoding="utf-8") as kept:
+                        kept.writelines(tail)
+                except OSError:
+                    pass
+            here = os.path.dirname(os.path.abspath(__file__))
+            symbols = "1" if label == "control-symbols" else "0"
+            for pid in running(app):
+                lldb = ["env", "PROBE_SYMBOLS=" + symbols, "lldb", "--batch", "-O", KEEP_GOING, "-p", str(pid)]
+                lldb += ["-o", "command script import " + os.path.join(here, "probe_idle_lldb.py")]
+                save(where, "app-" + str(pid) + ".txt", lldb, timeout=300)
+                if label.startswith("stall"):
+                    save(where, "app-" + str(pid) + ".sample.txt", ["sample", str(pid), "3"])
+        open(os.path.join(probe, "done-" + label), "w", encoding="utf-8").close()
+
+
 def watch(bundles, out, parent_alive, app="NgTerm", poll=POLL, examine=diagnose, running=pids, read=read_stalls):
     """Watches the runs until `parent_alive` says no. `running` lists the pids of the processes named `app`."""
     os.makedirs(out, exist_ok=True)
@@ -227,12 +258,8 @@ def watch(bundles, out, parent_alive, app="NgTerm", poll=POLL, examine=diagnose,
                 report.write(text)
             os.replace(os.path.join(out, SUMMARY + ".new"), os.path.join(out, SUMMARY))
         now = sum(count for stalls in seen.values() for count in stalls.values())
-        if now > total:
-            total = now
-            fresh = [pid for pid in running(app) if pid not in examined]
-            examined.update(fresh)
-            if fresh:
-                examine(out, app, fresh)
+        total = now
+        answer_requests(app, running, seen)
         if not alive:
             return 0
         time.sleep(poll)
