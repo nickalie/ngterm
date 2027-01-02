@@ -3253,3 +3253,43 @@ fn a_hover_flag_change_moves_the_pointer_out_or_back_in() {
         "the flag coming back after an exit event with no paint between is a return"
     );
 }
+
+/// The first key asks for the lead and is no input, as in upstream. The next keys wait for the lead.
+#[gpui_kit::test]
+fn the_keys_after_the_one_that_takes_the_lead_reach_the_program_once_the_pane_leads(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
+    h.cx.simulate_keystrokes("a b c");
+    h.turn();
+    let replacements = h.state.core.take_pane_replacements();
+    assert_eq!(replacements.len(), 1, "one takeover");
+    let (deck, state) = (h.deck.clone(), &mut h.state);
+    assert!(h.cx.update(|window, cx| {
+        deck.update(cx, |deck, cx| {
+            deck.replace_pane(&mut state.core, &replacements[0], window, cx)
+        })
+    }));
+    h.state.core.pane_replaced(&replacements[0]);
+    h.cx.simulate_keystrokes("d");
+    h.until("the fresh terminal to start", |h| h.realized(session, StatusPane::Left));
+    h.cx.simulate_keystrokes("e");
+    let fresh = h.shared(session, &token);
+    assert!(!Rc::ptr_eq(&fresh, &shared));
+    let text = |fresh: &Rc<Shared>| fresh.pane().unwrap().frame().frame.lines().join("\n");
+    assert!(
+        !text(&fresh).contains('b'),
+        "the program gets nothing before the pane leads"
+    );
+
+    let nonce = replacements[0]
+        .env
+        .iter()
+        .find(|(key, _)| key == "NGTERM_LIVE_MANAGED")
+        .unwrap()
+        .1
+        .clone();
+    let report = ngterm_core::PaneReport::Title(format!("ngterm-live-role;{nonce}:leader:1"));
+    h.state.report_pane(session, &token, &report);
+    h.until("the keys in the program", |_| text(&fresh).contains("bcde"));
+    assert!(!text(&fresh).contains('a'), "the key that asked is no input");
+}
