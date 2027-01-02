@@ -151,9 +151,17 @@ def _relaunch(launch, ctl, sid):
     return ctl
 
 
+def _save(picture):
+    if folder := os.environ.get("PROBE_PICTURES"):
+        os.makedirs(folder, exist_ok=True)
+        name = "".join(c if c.isalnum() else "-" for c in os.environ["PYTEST_CURRENT_TEST"].rpartition("::")[2])
+        picture.image.save(os.path.join(folder, name + ".png"))
+
+
 def _look(ui):
     """The rows of the window's pane, its cursor, and where each image is."""
     text, picture = ui.terminal_text(), Picture.of_window(ui)
+    _save(picture)
     images = {KEYS.index(color): box for color in KEYS if (box := picture.solid(color))}
     return [line.rstrip() for line in text.lines], text.caret, images
 
@@ -210,6 +218,7 @@ def test_a_photo_at_a_prompt_shows_again_after_a_relaunch(launch, ui_for, tmp_pa
 
     def photographed(ui):
         picture = Picture.of_window(ui)
+        _save(picture)
         box = picture.solid(PAST)
         assert box, "no photo"
         seen = picture.image.crop(box)
