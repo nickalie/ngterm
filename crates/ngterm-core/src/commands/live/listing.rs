@@ -237,6 +237,11 @@ impl Listings {
         InPlace(Arc::clone(self), outer)
     }
 
+    /// A step waits on for something else than a listing, and changed nothing.
+    pub(crate) fn wait_on(&self) {
+        self.lock().queue.waited_on = true;
+    }
+
     /// Whether a step since the last call only waited on.
     pub(crate) fn take_waited_on(&self) -> bool {
         mem::take(&mut self.lock().queue.waited_on)

@@ -136,6 +136,69 @@ fn a_failed_sync_keeps_the_old_file_and_is_told_until_a_save_lands() {
 }
 
 #[test]
+fn a_follower_hears_when_its_save_or_a_newer_one_is_on_the_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a");
+    let (writer, disk) = writer(dir.path());
+    let follow = |bytes: usize| {
+        writer.save(&path, vec![0; bytes], Kind::Plain).unwrap();
+        writer.lock().follow(&path)
+    };
+    let in_sync = follow(1);
+    disk.stuck();
+    let [replaced, newest] = [follow(2), follow(3)];
+    disk.done.send(broken()).unwrap();
+    disk.stuck();
+    assert_eq!([&in_sync, &replaced, &newest].map(Landing::landed), [None; 3]);
+    disk.done.send(Ok(())).unwrap();
+    assert!(writer.wait(&path));
+    assert_eq!([&in_sync, &replaced, &newest].map(Landing::landed), [Some(true); 3]);
+
+    let refused = follow(4);
+    disk.take(broken());
+    assert!(!writer.wait(&path));
+    assert_eq!(
+        [&refused, &writer.lock().follow(&path)].map(Landing::landed),
+        [Some(false); 2]
+    );
+    writer.save(&dir.path().join("first"), vec![0; 5], Kind::Plain).unwrap();
+    disk.stuck();
+    let removed = follow(6);
+    writer.remove(&path).unwrap();
+    assert_eq!(removed.landed(), Some(false));
+}
+
+#[test]
+fn a_follower_of_a_file_that_a_failed_one_drops_hears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, last) = (dir.path().join("first"), dir.path().join("last"));
+    let (writer, disk) = writer(dir.path());
+    writer.save(&first, vec![0; 1], Kind::Plain).unwrap();
+    disk.stuck();
+    writer.save(&last, vec![0; 2], Kind::Last).unwrap();
+    let follower = writer.lock().follow(&last);
+    disk.done.send(broken()).unwrap();
+    assert!(!writer.wait(&last));
+    assert_eq!(follower.landed(), Some(false));
+}
+
+#[test]
+fn a_finish_with_no_sync_tells_no_follower_that_its_file_is_on_the_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["in-sync", "waiting", "last"].map(|name| dir.path().join(name));
+    let (writer, disk) = writer(dir.path());
+    let mut followers = Vec::new();
+    for (path, kind) in paths.iter().zip([Kind::Plain, Kind::Plain, Kind::Last]) {
+        writer.save(path, b"x".to_vec(), kind).unwrap();
+        followers.push(writer.lock().follow(path));
+    }
+    disk.stuck();
+    writer.finish(MOMENT);
+    assert!(paths.iter().all(|path| path.exists()));
+    assert!(followers.iter().all(|follower| follower.landed().is_none()));
+}
+
+#[test]
 fn a_removal_follows_the_saves_that_wait() {
     let dir = tempfile::tempdir().unwrap();
     let (path, other) = (dir.path().join("a.json"), dir.path().join("b.json"));

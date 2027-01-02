@@ -10,7 +10,8 @@
 //! - A file that a save makes obsolete goes when that save is on the disk ([`save_and_delete`]): the mark that says what
 //!   a file lacks, the files of a window that the index no longer names.
 //! - [`read`], [`try_exists`] and [`remove`] see a waiting save as done.
-//! - [`wait`] is for a caller that must know that its file is on the disk.
+//! - [`follow`] is for a caller that must know that its file is on the disk. It gives a [`Landing`] to look at later,
+//!   so the main loop goes on meanwhile.
 //! - [`settle`] and [`finish`] are the quit's: both wait a short time, and [`finish`] then renames what is left with no
 //!   sync.
 //!
@@ -42,6 +43,26 @@ pub(crate) struct Failure {
     error: io::Error,
     /// What the file did not get.
     pub(crate) bytes: Arc<[u8]>,
+}
+
+/// Tells when a save is on the disk ([`follow`]).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Landing(Arc<OnceLock<bool>>);
+
+impl Landing {
+    pub(crate) fn ended(landed: bool) -> Self {
+        Self(Arc::new(landed.into()))
+    }
+
+    /// Whether the save, or a newer one of its file, is on the disk; `None` while the disk works on it, and after a
+    /// [`finish`] that did not wait for it.
+    pub(crate) fn landed(&self) -> Option<bool> {
+        self.0.get().copied()
+    }
+
+    fn end(self, landed: bool) {
+        let _ = self.0.set(landed);
+    }
 }
 
 static WRITER: OnceLock<StateWriter> = OnceLock::new();
@@ -177,6 +198,14 @@ pub(crate) fn take_failure(path: &Path) -> Option<io::Error> {
     Some(failure.error)
 }
 
+/// Follows the last [`save`] of `path` to the disk.
+#[expect(dead_code, reason = "the commands that wait for the disk use it in the next change")]
+pub(crate) fn follow(path: &Path) -> Landing {
+    WRITER
+        .get()
+        .map_or_else(|| Landing::ended(true), |writer| writer.lock().follow(path))
+}
+
 /// Every file whose last save did not land after it was accepted, all at once: a failed file and the last ones that it
 /// dropped are given together.
 pub(crate) fn take_failures() -> Failures {
@@ -219,6 +248,7 @@ struct Save {
     temporary: PathBuf,
     /// Deleted when the file is in place.
     obsolete: Vec<PathBuf>,
+    followers: Vec<Landing>,
 }
 
 enum Step {
@@ -309,6 +339,27 @@ impl Queue {
         obsolete.then_some(Pending::Removed)
     }
 
+    fn follow(&mut self, path: &Path) -> Landing {
+        let waiting = self.waiting.iter_mut().chain(&mut self.last).rev();
+        let mut saves = waiting.filter_map(Step::save_mut).chain(&mut self.syncing);
+        let Some(save) = saves.find(|save| save.path == path) else {
+            return Landing::ended(!self.failures.contains_key(path));
+        };
+        let landing = Landing::default();
+        save.followers.push(landing.clone());
+        landing
+    }
+
+    /// Hands the followers of a save that will not land to the newer step of its file, which has their content too.
+    fn pass_on(&mut self, save: &mut Save) {
+        let followers = std::mem::take(&mut save.followers);
+        let mut waiting = self.waiting.iter_mut().chain(&mut self.last);
+        match waiting.find(|step| step.path() == save.path).and_then(Step::save_mut) {
+            Some(newer) => newer.followers.extend(followers),
+            None => followers.into_iter().for_each(|follower| follower.end(false)),
+        }
+    }
+
     /// Whether each save of `path` that waits is `complete`. Only those that no incomplete one follows still delete
     /// `mark`.
     fn vouch(&mut self, path: &Path, mark: &Path, complete: impl Fn(&[u8]) -> bool) -> bool {
@@ -336,12 +387,19 @@ impl Queue {
         } else {
             self.waiting.push_back(step);
         }
-        waited.or(waited_last)
+        let mut replaced = waited.or(waited_last);
+        if let Some(save) = replaced.as_mut().and_then(Step::save_mut) {
+            self.pass_on(save);
+        }
+        replaced
     }
 
     fn land(&mut self, save: Save, synced: io::Result<()>) {
         match synced.and_then(|()| fs::rename(&save.temporary, &save.path)) {
-            Ok(()) => save.obsolete.iter().for_each(|path| delete(path)),
+            Ok(()) => {
+                save.obsolete.iter().for_each(|path| delete(path));
+                save.followers.into_iter().for_each(|follower| follower.end(true));
+            }
             Err(error) => {
                 let _ = fs::remove_file(&save.temporary);
                 self.fail(save, error);
@@ -350,9 +408,10 @@ impl Queue {
     }
 
     /// Records the failed `save` and drops the last saves, unless a newer step of its file waits.
-    fn fail(&mut self, save: Save, error: io::Error) {
+    fn fail(&mut self, mut save: Save, error: io::Error) {
         tracing::warn!(%error, path = %save.path.display(), "a state file was not saved");
         if self.step(&save.path).is_some() {
+            self.pass_on(&mut save);
             return;
         }
         for step in std::mem::take(&mut self.last) {
@@ -364,6 +423,7 @@ impl Queue {
     }
 
     fn record(&mut self, save: Save, error: io::Error) {
+        save.followers.into_iter().for_each(|follower| follower.end(false));
         let bytes = save.bytes;
         self.failures.insert(save.path, Failure { error, bytes });
     }
@@ -474,6 +534,7 @@ impl StateWriter {
             bytes: bytes.into(),
             temporary,
             obsolete: kind.obsolete().to_vec(),
+            followers: Vec::new(),
         };
         let step = Step::Save(save, file);
         let last = matches!(kind, Kind::Last);
@@ -530,7 +591,11 @@ impl StateWriter {
     fn finish(&self, limit: Duration) -> Option<PathBuf> {
         let mut queue = self.settle(limit);
         queue.closed = true;
-        let syncing = queue.syncing.take();
+        let mut syncing = queue.syncing.take();
+        let Queue { waiting, last, .. } = &mut *queue;
+        let unsynced = waiting.iter_mut().chain(last).filter_map(Step::save_mut);
+        // no sync follows, so nobody may hear that these files are on the disk
+        unsynced.chain(&mut syncing).for_each(|save| save.followers.clear());
         let files = queue.waiting.len() + queue.last.len() + usize::from(syncing.is_some());
         if files > 0 {
             tracing::warn!(files, "the disk is slow: the last state files are written with no sync");
