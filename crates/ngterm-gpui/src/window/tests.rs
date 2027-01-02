@@ -1467,22 +1467,15 @@ fn the_add_session_menu_keeps_the_keyboard_while_the_shown_session_changes(cx: &
 
 #[gpui_kit::test]
 fn a_find_bar_that_comes_up_under_an_open_menu_closes_the_menu(cx: &mut TestAppContext) {
-    use ngterm_core::model::{SearchReport, StatusPane};
-
     let mut s = shell(cx);
     s.cx.activate_a11y();
-    let session = s.active().unwrap();
-    let bar_holds = |s: &mut Shell<'_>| s.holds(|view, cx| Some(view.search_bar().read(cx).focus_handle(cx)));
     for menu in ["add-session", "app-menu-button"] {
         s.click(menu);
         s.settle();
         assert_eq!(s.menus_drawn(), 1, "{menu}");
-        s.search(|search| {
-            search.apply(StatusPane::Left, SearchReport::Started(None));
-        });
-        s.settle();
+        s.start_search();
         assert_eq!(s.menus_drawn(), 0, "{menu}");
-        assert!(bar_holds(&mut s), "{menu}: the bar has the keyboard");
+        assert!(s.bar_holds(), "{menu}: the bar has the keyboard");
 
         s.click(menu);
         s.settle();
@@ -1490,15 +1483,143 @@ fn a_find_bar_that_comes_up_under_an_open_menu_closes_the_menu(cx: &mut TestAppC
         s.cx.simulate_keystrokes("escape");
         s.settle();
         assert_eq!(s.menus_drawn(), 0, "{menu}: Escape closes it");
-        assert!(bar_holds(&mut s), "{menu}: the bar has the keyboard back");
+        assert!(s.bar_holds(), "{menu}: the bar has the keyboard back");
 
-        let token = s.view.read_with(s.cx, |view, cx| {
+        s.end_search();
+        assert!(s.terminal_focused(), "{menu}: the terminal has the keyboard back");
+    }
+}
+
+/// Each way to open a menu and show `var` under it: the right-click on its row, or a selection made elsewhere.
+const MENUS_OVER_VAR: [&str; 3] = ["row menu", "add-session", "app-menu-button"];
+
+impl Shell<'_> {
+    fn bar_holds(&mut self) -> bool {
+        self.holds(|view, cx| Some(view.search_bar().read(cx).focus_handle(cx)))
+    }
+
+    fn start_search(&mut self) {
+        use ngterm_core::model::{SearchReport, StatusPane};
+        self.search(|search| {
+            search.apply(StatusPane::Left, SearchReport::Started(None));
+        });
+    }
+
+    /// The shown pane reports the end of its search.
+    fn end_search(&mut self) {
+        let session = self.active().unwrap();
+        let token = self.view.read_with(self.cx, |view, cx| {
             view.deck().read(cx).shown_terminal().unwrap().token().to_owned()
         });
-        s.state.core.report_search(session, &token, SearchReport::Ended);
-        s.state.settle();
+        let ended = ngterm_core::model::SearchReport::Ended;
+        self.state.core.report_search(session, &token, ended);
+        self.state.settle();
+        self.settle();
+    }
+
+    fn open_menu_over_var(&mut self, menu: &'static str) {
+        let var = self.session("var").unwrap();
+        if menu == "row menu" {
+            self.open_var_row_menu();
+            self.settle();
+        } else {
+            self.click(menu);
+            self.settle();
+            self.select(var);
+        }
+        assert_eq!(self.active(), Some(var), "{menu}");
+        assert_eq!(self.menus_drawn(), 1, "{menu} stays open");
+        assert!(!self.bar_holds() && !self.terminal_focused(), "{menu} has the keyboard");
+    }
+}
+
+#[gpui_kit::test]
+fn a_find_bar_shown_with_its_session_gets_the_keyboard_when_the_menu_closes(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    let (u, var) = (s.session("u").unwrap(), s.session("var").unwrap());
+    s.select(var);
+    s.start_search();
+    for bar_before in [false, true] {
+        if bar_before {
+            s.select(u);
+            s.start_search();
+        }
+        for menu in MENUS_OVER_VAR {
+            s.select(u);
+            assert_eq!(s.bar_holds(), bar_before, "{menu}");
+            s.open_menu_over_var(menu);
+            s.cx.simulate_keystrokes("escape");
+            s.settle();
+            assert_eq!(s.menus_drawn(), 0, "{menu}: Escape closes it");
+            assert!(s.bar_holds(), "{menu}: the bar has the keyboard");
+            s.cx.simulate_keystrokes("x");
+            s.settle();
+            assert!(s.bar_holds(), "{menu}: the bar keeps it");
+        }
+        let mut needle = String::new();
+        s.search(|search| needle = std::mem::take(&mut search.needle));
+        assert_eq!(needle, "xxx", "the typed text is the needle");
+    }
+}
+
+#[gpui_kit::test]
+fn a_find_bar_gone_before_the_menu_closes_leaves_the_terminal_the_keyboard(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    let (u, var) = (s.session("u").unwrap(), s.session("var").unwrap());
+    for menu in MENUS_OVER_VAR {
+        s.select(var);
+        s.start_search();
+        s.select(u);
+        s.open_menu_over_var(menu);
+        s.end_search();
+        s.cx.simulate_keystrokes("escape");
         s.settle();
-        assert!(s.terminal_focused(), "{menu}: the terminal has the keyboard back");
+        assert!(s.terminal_focused(), "{menu}");
+
+        s.start_search();
+        assert!(s.bar_holds(), "{menu}");
+        s.open_menu_over_var(menu);
+        s.end_search();
+        s.cx.simulate_keystrokes("escape");
+        s.settle();
+        assert!(s.terminal_focused(), "{menu}: opened from the bar");
+    }
+}
+
+#[gpui_kit::test]
+fn a_rename_from_the_row_menu_keeps_the_keyboard_from_the_find_bar(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    let (u, var) = (s.session("u").unwrap(), s.session("var").unwrap());
+    s.select(var);
+    s.start_search();
+    s.select(u);
+    s.open_menu_over_var("row menu");
+    let sidebar = s.view.read_with(s.cx, |view, _| view.sidebar().clone());
+    sidebar.update_in(s.cx, |sidebar, window, cx| {
+        sidebar.begin_rename(var, window, cx);
+        sidebar.dismiss_menu(cx);
+    });
+    s.settle();
+    assert_eq!(s.menus_drawn(), 0);
+    assert!(s.holds(|view, cx| view.sidebar().read(cx).keyboard_owner(cx)));
+}
+
+#[gpui_kit::test]
+fn a_search_started_under_a_menu_after_the_session_changed_takes_the_keyboard(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    let u = s.session("u").unwrap();
+    for menu in MENUS_OVER_VAR {
+        s.select(u);
+        s.open_menu_over_var(menu);
+        s.start_search();
+        assert_eq!(s.menus_drawn(), 0, "{menu} closes");
+        assert!(s.bar_holds(), "{menu}: the bar has the keyboard");
+        s.end_search();
+        assert!(s.terminal_focused(), "{menu}");
     }
 }
 
