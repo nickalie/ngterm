@@ -1768,7 +1768,12 @@ impl Page {
             Ok(Built::Picture(picture)) => staged(super::super::documents::PICTURE_SEGMENT, picture)
                 .and_then(|address| Url::parse(&address).ok())
                 .map(|src| self.text_document(ngterm_core::html::image_page::html_at(&src))),
-            Ok(Built::Pdf(file)) => staged(pdf_page::SEGMENT, file),
+            Ok(Built::Pdf(file)) => {
+                if let Some(native) = self.native() {
+                    native.will_load_pdf(&file.bytes);
+                }
+                staged(pdf_page::SEGMENT, file)
+            }
             Err(failure) => return self.fail(failure),
         };
         let Some(address) = shown else {

@@ -88,6 +88,9 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 # The Quartz event fields the native key adapter's test sets on the key events it builds (ngterm-gpui's
 # `tests/macos_key_event.rs`), the objc2 project's crate GPUI's macOS backend already links.
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std"] }
+# The snapshot a `WKWebView` hands a block, which the PDF page's test measures (ngterm-gpui's
+# `html_overlay/wkwebview/native_webkit_tests.rs`), the objc2 project's crate wry already links.
+block2 = { version = "0.6", default-features = false, features = ["std"] }
 # The UTF-16 strings interprocess takes a named pipe's security descriptor in (ngterm-session, ngterm-server, Windows).
 widestring = "1.2"
 # ngterm-session's server start from inside a Windows job that refuses breakaway: WMI's `Win32_Process.Create`, as

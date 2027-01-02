@@ -11,6 +11,7 @@ mod native;
 mod native_view;
 #[path = "webview2/page.rs"]
 mod page;
+mod pdf_zoom;
 #[path = "webview2/registry.rs"]
 mod registry;
 mod scheme;

@@ -51,6 +51,8 @@ pub trait NativeView {
     fn go_back(&self);
     fn go_forward(&self);
     fn set_zoom(&self, zoom: f64);
+    /// The next load shows the PDF file `bytes`.
+    fn will_load_pdf(&self, _bytes: &[u8]) {}
     fn set_background(&self, color: (u8, u8, u8));
     /// The engine draws its own parts of the page (a PDF page's margins and toolbar) dark, or light.
     fn set_dark(&self, dark: bool);

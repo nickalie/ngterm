@@ -125,8 +125,6 @@ impl Model {
 
 /// A one-page PDF with a web link over most of the page, a text field, a note, and a script as its open action.
 pub(super) fn pdf() -> Vec<u8> {
-    use std::io::Write as _;
-
     let content = "BT /F1 24 Tf 40 120 Td (ngterm pdf page) Tj ET";
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (this.getField\\('f'\\).value = 'ran';) >> /AcroForm << /Fields [7 0 R] >> >>".to_owned(),
@@ -138,6 +136,13 @@ pub(super) fn pdf() -> Vec<u8> {
         "<< /Type /Annot /Subtype /Widget /FT /Tx /T (f) /V (still) /Rect [10 5 200 30] >>".to_owned(),
         "<< /Type /Annot /Subtype /Text /Name /Note /Contents (a note) /Rect [220 8 240 28] >>".to_owned(),
     ];
+    pdf_of(&objects)
+}
+
+/// A PDF file of `objects`, numbered from 1; the first is its catalog.
+pub(super) fn pdf_of(objects: &[String]) -> Vec<u8> {
+    use std::io::Write as _;
+
     let mut bytes = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {

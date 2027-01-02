@@ -1,12 +1,13 @@
 //! `WKWebView` through wry, with native navigation and UI delegates enforcing the page policy.
 use super::super::policy::GrantRoot;
 use super::native_view::{Browser, NativeView};
+use super::pdf_zoom::{self, PdfZoom, Step};
 use super::scheme;
 use raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex, PoisonError};
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect, RequestAsyncResponder, WebView, WebViewBuilder, WebViewBuilderExtDarwin, WebViewExtMacOS};
@@ -219,6 +220,95 @@ struct Callbacks {
     decide: Decide,
     post: Post,
     take_key: TakeKey,
+    /// Of a PDF page.
+    pdf: Option<Rc<PdfScale>>,
+}
+
+/// The scale of a PDF page's web view, which follows [`PdfZoom`].
+struct PdfScale {
+    view: objc2::rc::Retained<wry::WryWebView>,
+    zoom: RefCell<PdfZoom>,
+}
+
+impl PdfScale {
+    fn pointer(&self) -> *mut c_void {
+        objc2::rc::Retained::as_ptr(&self.view).cast_mut().cast()
+    }
+
+    /// The web view's `pageZoom` and its place.
+    fn shown(&self) -> (f64, pdf_zoom::View) {
+        let mut shown = [0.0; 4];
+        // SAFETY: a main-thread web view; the adapter writes the four numbers before it returns.
+        unsafe { ngterm_pdf_shown(self.pointer(), shown.as_mut_ptr()) };
+        let [page_zoom, width, height, points_per_inch] = shown;
+        let view = pdf_zoom::View {
+            size: (width, height),
+            points_per_inch,
+        };
+        (page_zoom, view)
+    }
+
+    fn set_zoom(self: &Rc<Self>, zoom: f64) {
+        let step = self.zoom.borrow_mut().zoom(zoom);
+        self.go(step);
+    }
+
+    fn report(&self, report: &Report) {
+        match report {
+            Report::Committed => self.zoom.borrow_mut().committed(),
+            Report::Completed { success: true, .. } => self.zoom.borrow_mut().loaded(),
+            _ => {}
+        }
+    }
+
+    fn turn(self: &Rc<Self>) {
+        let (page_zoom, view) = self.shown();
+        let step = self.zoom.borrow_mut().look(page_zoom, view.size);
+        self.go(step);
+    }
+
+    fn go(self: &Rc<Self>, step: Step) {
+        match step {
+            Step::Nothing => {}
+            Step::Set(page_zoom) => {
+                // SAFETY: a main-thread web view.
+                unsafe { ngterm_pdf_zoom(self.pointer(), page_zoom) };
+            }
+            Step::Ask(number) => self.ask(number),
+        }
+    }
+
+    fn ask(self: &Rc<Self>, number: u64) {
+        extern "C" fn answered(context: *mut c_void, json: *const c_char, _error: *const c_char) {
+            // SAFETY: the Box leaked for this question, which the adapter answers exactly once on the main thread.
+            let (scale, number) = *unsafe { Box::from_raw(context.cast::<(Weak<PdfScale>, u64)>()) };
+            let Some(scale) = scale.upgrade() else { return };
+            let size = (!json.is_null())
+                // SAFETY: the adapter passes null or a live NUL-terminated JSON string for this call.
+                .then(|| unsafe { CStr::from_ptr(json) })
+                .and_then(|json| serde_json::from_slice(json.to_bytes()).ok());
+            let (page_zoom, view) = scale.shown();
+            let step = scale.zoom.borrow_mut().answered(number, size, page_zoom, view);
+            scale.go(step);
+        }
+        // the viewer takes the size of its element, which is up to date after this read
+        const SIZE: &CStr =
+            c"const { offsetWidth, offsetHeight } = document.embeds[0] ?? document.body; return [offsetWidth, offsetHeight];";
+        const WORLD: &CStr = c"ngterm-pdf";
+        let context = Box::into_raw(Box::new((Rc::downgrade(self), number))).cast();
+        // SAFETY: a main-thread web view; the adapter copies both strings and answers the context once.
+        unsafe { ngterm_web_world_call(self.pointer(), SIZE.as_ptr(), WORLD.as_ptr(), context, answered) };
+    }
+}
+
+/// What the viewer will choose its scale from in the PDF file `bytes`.
+fn read_pdf(bytes: &[u8]) -> pdf_zoom::File {
+    // the height counts only in a document that can show whole, and one of more pages is far too tall for that
+    const PAGES: usize = 64;
+    let mut sizes = [(0.0, 0.0); PAGES];
+    // SAFETY: the adapter reads `bytes` and writes at most `PAGES` pairs during this call.
+    let count = unsafe { ngterm_pdf_pages(bytes.as_ptr(), bytes.len(), sizes.as_mut_ptr().cast(), PAGES) };
+    usize::try_from(count).map_or(pdf_zoom::File::Locked, |count| pdf_zoom::File::of(&sizes[..count]))
 }
 unsafe extern "C" {
     fn ngterm_web_attach(
@@ -249,7 +339,12 @@ unsafe extern "C" {
         context: *mut c_void,
         done: extern "C" fn(*mut c_void, *const c_char, *const c_char),
     );
-    fn ngterm_web_pdf(delegate: *mut c_void);
+    fn ngterm_web_pdf(delegate: *mut c_void, turn: extern "C" fn(*mut c_void));
+    /// The sizes of up to `limit` pages, each a width and a height; how many there are, or -1 behind a password.
+    fn ngterm_pdf_pages(bytes: *const u8, length: usize, sizes: *mut f64, limit: usize) -> i32;
+    /// The web view's `pageZoom`, width, height and points per inch.
+    fn ngterm_pdf_shown(view: *mut c_void, shown: *mut f64);
+    fn ngterm_pdf_zoom(view: *mut c_void, page_zoom: f64);
     fn ngterm_web_dark(view: *mut c_void, dark: bool);
     fn ngterm_web_block_network(
         view: *mut c_void,
@@ -349,7 +444,17 @@ extern "C" fn report(context: *mut c_void, json: *const c_char) {
         },
         _ => return,
     };
+    if let Some(pdf) = &callbacks.pdf {
+        pdf.report(&event);
+    }
     (callbacks.post)(event);
+}
+extern "C" fn pdf_turn(context: *mut c_void) {
+    // SAFETY: the delegate is detached before its stable callback Box is dropped.
+    let callbacks = unsafe { &*context.cast::<Callbacks>() };
+    if let Some(pdf) = &callbacks.pdf {
+        pdf.turn();
+    }
 }
 extern "C" fn take_key(context: *mut c_void, code: u32) -> bool {
     // SAFETY: the delegate is detached before its stable callback Box is dropped.
@@ -377,7 +482,7 @@ extern "C" fn called(context: *mut c_void, json: *const c_char, error: *const c_
 pub struct Native {
     view: WebView,
     delegate: *mut c_void,
-    _callbacks: Box<Callbacks>,
+    callbacks: Box<Callbacks>,
     post: Post,
 }
 impl Drop for Native {
@@ -416,6 +521,12 @@ impl Native {
             decide: spec.decide.clone(),
             post: spec.post.clone(),
             take_key: spec.take_key.clone(),
+            pdf: spec.pdf.map(|_| {
+                Rc::new(PdfScale {
+                    view: view.webview(),
+                    zoom: RefCell::new(PdfZoom::new(spec.zoom)),
+                })
+            }),
         });
         // SAFETY: the stable Box lives until the delegate is detached in Drop.
         let delegate = unsafe {
@@ -436,12 +547,12 @@ impl Native {
         let native = Self {
             view,
             delegate,
-            _callbacks: callbacks,
+            callbacks,
             post: spec.post.clone(),
         };
         if let Some(dark) = spec.pdf {
             // SAFETY: the live delegate marks itself and its web view.
-            unsafe { ngterm_web_pdf(delegate) };
+            unsafe { ngterm_web_pdf(delegate, pdf_turn) };
             native.set_dark(dark);
         }
         Ok(native)
@@ -482,7 +593,16 @@ impl NativeView for Native {
         let _ = self.view.go_forward();
     }
     fn set_zoom(&self, zoom: f64) {
-        let _ = self.view.zoom(zoom);
+        if let Some(pdf) = &self.callbacks.pdf {
+            pdf.set_zoom(zoom);
+        } else {
+            let _ = self.view.zoom(zoom);
+        }
+    }
+    fn will_load_pdf(&self, bytes: &[u8]) {
+        if let Some(pdf) = &self.callbacks.pdf {
+            pdf.zoom.borrow_mut().will_load(read_pdf(bytes));
+        }
     }
     fn set_background(&self, (r, g, b): (u8, u8, u8)) {
         let _ = self.view.set_background_color((r, g, b, 255));
@@ -655,7 +775,9 @@ fn build(spec: &Spec) -> Result<WebView, String> {
         .build_as_child(&Parent(spec.parent))
         .map_err(|err| err.to_string())?;
     dropped_on.set(objc2::rc::Retained::as_ptr(&view.webview()).cast_mut().cast());
-    let _ = view.zoom(spec.zoom);
+    if spec.pdf.is_none() {
+        let _ = view.zoom(spec.zoom);
+    }
     Ok(view)
 }
 pub fn clear_profile(
