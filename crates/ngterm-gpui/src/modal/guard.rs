@@ -2,7 +2,9 @@
 //! so a key that they made before it was on the screen is not an answer: it goes to what had the keyboard, in its order.
 //!
 //! - What had the keyboard keeps it until the prompt was presented and the older input is gone. Thus that input takes
-//!   its usual way, also the text of an input method or a dead key, and a composition ends where it started.
+//!   its usual way, also the text of an input method.
+//! - An open composition or a dead key can wait for the user without end, so the prompt does not wait for it. What is
+//!   composed goes in as it is, where it started, and the prompt takes the keyboard ([`end_composition`]).
 //! - Windows and macOS can run a task before input that waits. There each input has the time when the user made it, and
 //!   the prompt waits while the system holds an older one ([`clock::older_input_waits`]).
 //! - Elsewhere no input has a time here. The loop reads the input before it runs the task of its next turn, and that
@@ -10,9 +12,9 @@
 //! - Older input that the system delivers even later never answers: a key takes the keyboard back to where it was
 //!   ([`super::return_keyboard`]), and a click does nothing.
 
-use gpui_kit::{App, Context, WeakEntity, Window};
+use gpui_kit::{App, BorrowAppContext as _, Context, WeakEntity, Window};
 
-use super::{Alert, clock};
+use super::{Alert, Alerts, clock};
 
 /// Whether an alert can take the user's input.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -42,7 +44,9 @@ impl Guard {
         match self {
             Self::Open => true,
             Self::Unseen | Self::Awaited | Self::Drawing => false,
-            Self::Seen(shown) | Self::Ready(shown) => shown.is_none_or(clock::input_is_after),
+            // with no time, older input can still come until the prompt had its turn
+            Self::Seen(shown) => shown.is_some_and(clock::input_is_after),
+            Self::Ready(shown) => shown.is_none_or(clock::input_is_after),
         }
     }
 }
@@ -75,25 +79,24 @@ impl Alert {
     }
 }
 
-/// Gives the alert the keyboard in the next task, or after the first frame with no older input and no composition in
-/// the terminal that has the keyboard.
+/// Gives the alert the keyboard in the next task, or after the first frame with no older input.
 fn take_turn(alert: WeakEntity<Alert>, shown: Option<clock::Time>, window: &Window, cx: &App) {
     window
         .spawn(cx, async move |cx| {
             // not in an update of the app: the system can call the app while it looks
             let waits = shown.is_some_and(clock::older_input_waits);
             let _ = cx.update(|window, cx| {
-                if waits || crate::terminal::composes(window) {
+                if waits {
                     take_turn_after_a_frame(alert, shown, window);
-                    return;
-                }
-                let _ = alert.update(cx, |alert, cx| {
-                    // an answered alert has no more use for the keyboard
-                    if alert.done.is_some() {
+                } else if is_open(&alert, cx) {
+                    end_composition(window, cx);
+                    let _ = alert.update(cx, |alert, cx| {
                         alert.guard = Guard::Ready(shown);
                         alert.take_keyboard(window, cx);
-                    }
-                });
+                    });
+                    // the window does not know yet that the alert has the keyboard
+                    cx.update_default_global::<Alerts, _>(|_, _| ());
+                }
             });
         })
         .detach();
@@ -101,8 +104,29 @@ fn take_turn(alert: WeakEntity<Alert>, shown: Option<clock::Time>, window: &Wind
 
 pub(super) fn take_turn_after_a_frame(alert: WeakEntity<Alert>, shown: Option<clock::Time>, window: &Window) {
     window.on_next_frame(move |window, cx| {
-        if alert.read_with(cx, |alert, _| alert.done.is_some()).unwrap_or(false) {
+        if is_open(&alert, cx) {
             take_turn(alert, shown, window, cx);
         }
     });
+}
+
+/// Whether the alert has no answer yet.
+fn is_open(alert: &WeakEntity<Alert>, cx: &App) -> bool {
+    alert.read_with(cx, |alert, _| alert.done.is_some()).unwrap_or(false)
+}
+
+/// Types what an input method or a dead key composes into what has the keyboard, as it is now.
+fn end_composition(window: &mut Window, cx: &mut App) {
+    // the windows of the app have one dead key, which is for the active one
+    #[cfg(windows)]
+    let accent = window
+        .is_window_active()
+        .then(crate::input_source::take_pending_accent)
+        .unwrap_or_default();
+    #[cfg(not(windows))]
+    let accent = String::new();
+    crate::terminal::end_composition(window, cx);
+    window.end_composition(&accent, cx);
+    #[cfg(target_os = "macos")]
+    crate::macos::discard_marked_text(window, cx);
 }

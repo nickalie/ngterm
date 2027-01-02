@@ -86,7 +86,7 @@ pub use clipboard::{ClipboardPrompts, REMEMBER, prompt_alert, prompt_text};
 pub use colors::{CellPaint, Mark, Palette, Pick};
 pub use element::{Layer as PaintLayer, PlacedGlyph, ShapedRow, TerminalElement};
 pub use font::{DEFAULT_FAMILIES, DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY, register_embedded as register_embedded_fonts};
-pub(crate) use keyboard::composes;
+pub(crate) use keyboard::end_composition;
 #[cfg(test)]
 pub(crate) use keyboard::tests::windows_key;
 pub use keyboard::{key_down, typing_surface, with_keyboard};

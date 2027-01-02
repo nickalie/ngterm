@@ -14,9 +14,9 @@
 //!   it dims the window, takes every click and keeps every key while it has the keyboard (the key monitor leaves an
 //!   `NgtermAlert` context alone), which a prompt of a program gets later ([`guard`]). Alerts of one window queue: the
 //!   next comes up once the front one is answered. The window's view draws the front one ([`alert_layer`]); the
-//!   [`Alerts`] registry tells observers when one opens or closes, which is how the window gives the keyboard back to
-//!   the shown terminal once the last one is answered. A window that goes, closed by the app or by the system, cancels
-//!   its alerts.
+//!   [`Alerts`] registry tells observers when one opens, closes or gets the keyboard later. Thus the window gives the
+//!   keyboard back to the shown terminal when one closes and the next one cannot have it yet, or none is left. A
+//!   window that goes, closed by the app or by the system, cancels its alerts.
 //! - The keyboard's focus in a panel of controls: [`focus`].
 
 use std::collections::HashMap;
@@ -1059,15 +1059,20 @@ pub fn alert_layer(window: AnyWindowHandle, cx: &App) -> Option<AnyElement> {
     )
 }
 
+/// Whether `window` shows an alert that can have the keyboard. Until a prompt of a program can, the keyboard moves as
+/// if the prompt were not there ([`guard`]).
+#[must_use]
+pub fn alert_takes_keyboard(window: AnyWindowHandle, cx: &App) -> bool {
+    front_alert(window, cx).is_some_and(|alert| alert.read(cx).guard.is_up())
+}
+
 /// Keeps the keyboard on `window`'s front alert (a menu that closed after its item opened one may have taken it back).
 /// Whether an alert is there that can have the keyboard.
 pub fn refocus_alert(window: &mut Window, cx: &mut App) -> bool {
-    front_alert(window.window_handle(), cx).is_some_and(|alert| {
-        alert.update(cx, |alert, cx| {
-            alert.take_keyboard(window, cx);
-            alert.guard.is_up()
-        })
-    })
+    if let Some(alert) = front_alert(window.window_handle(), cx) {
+        alert.update(cx, |alert, cx| alert.take_keyboard(window, cx));
+    }
+    alert_takes_keyboard(window.window_handle(), cx)
 }
 
 /// Gives the keyboard of `window`'s prompt back to what had it before, if the user made the input that the app handles

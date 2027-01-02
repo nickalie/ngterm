@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    ActivateKeyboardLayout, GetKeyboardLayout, GetKeyboardLayoutList, HKL, KLF_SETFORPROCESS,
+    ActivateKeyboardLayout, GetKeyboardLayout, GetKeyboardLayoutList, HKL, KLF_SETFORPROCESS, ToUnicode, VK_SPACE,
 };
 
 use super::{Backend, Failure, KeyboardLayout};
@@ -27,6 +27,26 @@ pub struct KeyboardLayouts;
 /// `text` as a nul-terminated UTF-16 string.
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
+}
+
+/// Takes the accent of the dead key that waits for the next key of this thread; empty with none.
+pub fn take_pending_accent() -> String {
+    const SPACE_SCAN: u32 = 0x39;
+    let mut text = [0u16; 8];
+    // SAFETY: a 256-byte keyboard state and a live buffer of 8 units.
+    let length = unsafe {
+        ToUnicode(
+            u32::from(VK_SPACE),
+            SPACE_SCAN,
+            [0; 256].as_ptr(),
+            text.as_mut_ptr(),
+            8,
+            0,
+        )
+    };
+    let text = String::from_utf16_lossy(&text[..usize::try_from(length).unwrap_or(0)]);
+    // a Space with no accent
+    if text == " " { String::new() } else { text }
 }
 
 /// The installed layouts' handles.

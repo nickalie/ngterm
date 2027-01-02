@@ -391,7 +391,8 @@ impl WindowView {
         }
     }
 
-    /// An alert opening or closing (anywhere: the registry is the app's) is the window's to re-sync.
+    /// An alert opening, closing or getting the keyboard (anywhere: the registry is the app's) is the window's to
+    /// re-sync.
     fn observe_alerts(window: &mut Window, cx: &mut Context<Self>) -> Subscription {
         let mut front = None;
         cx.observe_global_in::<crate::modal::Alerts>(window, move |view, window, cx| {
@@ -921,8 +922,9 @@ impl WindowView {
         self.focus_terminal(window, cx);
     }
 
-    /// Gives the keyboard to what should hold it while the window has it: the window's alert, picker, GUI ask, palette,
-    /// popover or Settings popup while one is up, else the shown terminal (a new window's first focus, which the window manager gives the window itself:
+    /// Gives the keyboard to what should hold it while the window has it: the window's alert if it can have the keyboard
+    /// yet ([`crate::modal::alert_takes_keyboard`]), else the picker, GUI ask, palette, popover or Settings popup while
+    /// one is up, else the shown terminal (a new window's first focus, which the window manager gives the window itself:
     /// a new window maps without an activation request of its own).
     pub fn focus_terminal(&self, window: &mut Window, cx: &mut App) {
         if crate::modal::refocus_alert(window, cx) {
@@ -977,8 +979,9 @@ impl WindowView {
 
     /// Renders the model: the deck's pages, the sidebar, the title, the GUI ask, the picker, the palette, the search
     /// bar, the switcher and the popovers' rows. A modal holds the keyboard while the model's modal slot (the window's
-    /// picker or GUI ask) or its palette is up, or one of the window's alerts or popovers; while a menu of the sidebar
-    /// or the app menu holds it the deck moves no focus. Whether the core needs a settle for the focus the deck gave.
+    /// picker or GUI ask) or its palette is up, or a popover or an alert that can have the keyboard; while a menu of the
+    /// sidebar or the app menu holds it the deck moves no focus. Whether the core needs a settle for the focus the deck
+    /// gave.
     #[must_use = "a focus report the core took needs a settle"]
     pub fn sync(&mut self, core: &mut Core, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let id = self.id;
@@ -992,7 +995,8 @@ impl WindowView {
             // an alert that closed over the Settings popup gives it the keyboard back
             self.focus_settings(window, cx);
         }
-        let modal = dialog || alert || popover || self.settings.is_some();
+        let alert_holds = crate::modal::alert_takes_keyboard(window.window_handle(), cx);
+        let modal = dialog || alert_holds || popover || self.settings.is_some();
         let held = self.menu_open(cx);
         let owner = self.sidebar.read(cx).keyboard_owner(cx);
         let keeper = self.search_field.read(cx).focus_handle(cx);
@@ -1005,10 +1009,8 @@ impl WindowView {
             let focused = deck.reconcile(core, modal, window, cx);
             (focused, deck.shown() != before)
         });
-        if alert {
-            // a menu closing after its item opened the alert may have taken the keyboard back
-            crate::modal::refocus_alert(window, cx);
-        }
+        // a menu closing after its item opened an alert may have taken the keyboard back
+        crate::modal::refocus_alert(window, cx);
         // after the deck, which may have given a terminal the keyboard: a bar that came up takes it unless a modal
         // holds it, or a menu over a session that just came up: the deck gives it to the bar when the menu closes
         let waits = modal || (held && moved);
@@ -1048,7 +1050,7 @@ impl WindowView {
             || self.palette.is_some()
             || self.settings.is_some()
             || self.popovers.read(cx).is_open()
-            || crate::modal::alert_open(window.window_handle(), cx);
+            || crate::modal::alert_takes_keyboard(window.window_handle(), cx);
         if dialog || !window.last_input_was_keyboard() || self.menu_open(cx) {
             return;
         }
