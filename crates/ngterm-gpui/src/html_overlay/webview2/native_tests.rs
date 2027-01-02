@@ -2221,3 +2221,115 @@ fn invalid_specifications(parent: isize, environment: &ICoreWebView2Environment,
         "the clear reports why it could not start"
     );
 }
+
+// MARK: - probe 2914
+
+/// Opens and closes pages as lines on stdin ask: `open|variant|folder|profile|private|address|switches` or `close`. Each
+/// page is made as the app makes it; `default` starts the browser on its default profile before the web page's.
+#[test]
+#[ignore = "probe"]
+fn probe_starts() {
+    use std::io::BufRead as _;
+
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL, ICoreWebView2Profile3,
+    };
+
+    // SAFETY: this test thread's own apartment.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let parent = host_window().unwrap();
+    let (sender, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let _ = sender.send(line.unwrap());
+        }
+    });
+    let mut pages: Vec<Native> = Vec::new();
+    loop {
+        let line = match lines.try_recv() {
+            Ok(line) => line,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                let _ = pump_for(Duration::from_millis(5));
+                continue;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+        };
+        let asked: Vec<&str> = line.trim().split('|').collect();
+        if asked[0] == "close" {
+            pages.clear();
+            println!("PROBE {}", serde_json::json!({"closed": true}));
+            continue;
+        }
+        let variant = asked[1];
+        let begun = Instant::now();
+        PROBE_SWITCHES.set(asked[6].to_owned());
+        let reports = Rc::new(RefCell::new(Vec::new()));
+        let mut page = spec(parent, Path::new(asked[2]), &reports);
+        page.store.browser = if variant == "local" {
+            Browser::Local
+        } else {
+            Browser::Web
+        };
+        page.store.profile = store::page_profile();
+        page.block_network = false;
+        page.grant = None;
+        page.trusted_document_script = None;
+        page.text_channel = false;
+        let first = (variant == "default").then(|| {
+            let environment = new_environment(&page.store).unwrap();
+            page.store.environment = Some(environment.clone());
+            WebViewBuilder::new()
+                .with_environment(environment)
+                .with_visible(false)
+                .with_focused(false)
+                .build_as_child(&Parent(parent))
+                .unwrap()
+        });
+        let environment_made = begun.elapsed().as_millis();
+        if variant == "local" {
+            page.text
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .replace("<title>Text</title>text".into());
+        } else {
+            page.text = None;
+        }
+        let native = Native::create(&page).unwrap();
+        let created = begun.elapsed().as_millis();
+        drop(first);
+        if variant == "local" {
+            native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
+        } else {
+            native.load_url(asked[5]);
+        }
+        let until = Instant::now() + Duration::from_secs(40);
+        let mut success = None;
+        while success.is_none() && Instant::now() < until {
+            let _ = pump_for(Duration::from_millis(1));
+            success = reports.borrow().iter().find_map(|report| match report {
+                Report::Completed { success, .. } => Some(*success),
+                _ => None,
+            });
+        }
+        let loaded = begun.elapsed().as_millis();
+        let mut level = COREWEBVIEW2_TRACKING_PREVENTION_LEVEL::default();
+        // SAFETY: COM calls on the web view's own thread, into a local.
+        unsafe {
+            let profile = native.webview().cast::<ICoreWebView2_13>().unwrap().Profile().unwrap();
+            let profile = profile.cast::<ICoreWebView2Profile3>().unwrap();
+            profile.PreferredTrackingPreventionLevel(&raw mut level).unwrap();
+        }
+        println!(
+            "PROBE {}",
+            serde_json::json!({"ahead": 0, "environment": environment_made, "created": created, "loaded": loaded,
+                "success": success, "level": level.0})
+        );
+        pages.push(native);
+    }
+}
+
+thread_local! {
+    pub(super) static PROBE_SWITCHES: RefCell<String> = RefCell::default();
+}

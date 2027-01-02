@@ -724,7 +724,14 @@ fn web_view(
 fn options(browser: Browser) -> CoreWebView2EnvironmentOptions {
     let options = CoreWebView2EnvironmentOptions::default();
     // SAFETY: nothing else has the options yet.
-    unsafe { options.set_additional_browser_arguments(BROWSER_ARGUMENTS.to_owned()) };
+    #[cfg(test)]
+    let arguments = format!(
+        "{BROWSER_ARGUMENTS} {}",
+        native_tests::PROBE_SWITCHES.with_borrow(Clone::clone)
+    );
+    #[cfg(not(test))]
+    let arguments = BROWSER_ARGUMENTS.to_owned();
+    unsafe { options.set_additional_browser_arguments(arguments.trim_end().to_owned()) };
     // SAFETY: as above.
     unsafe { options.set_language(system_language()) };
     // SAFETY: as above.
