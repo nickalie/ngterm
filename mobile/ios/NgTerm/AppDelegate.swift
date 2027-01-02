@@ -14,9 +14,10 @@ import UserNotifications
 internal final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     /// The launch argument that turns off UIKit's view animations in a Debug build, for the UI tests.
     ///
-    /// Before each action, XCTest waits until the app's view animations have stopped. On the iPad simulator a
-    /// system animation sometimes never reports its end (UIKit's in-process animation manager gets no more
-    /// frames), and then each action waits 2 x 60 s. Without view animations, XCTest finds none to wait for.
+    /// Before each action, XCTest waits until the app's view animations have stopped: it counts their starts less
+    /// their stops. On the iPad simulator Core Animation sometimes reports one start twice, so the count never comes
+    /// back to zero, and each action then waits 2 x 60 s for the rest of the process's life. Without view animations
+    /// (``StillViews``), XCTest has none to count.
     internal static let stillArgument = "-ngterm-no-animations"
 
     /// The launch argument that makes a Debug build lay its windows out as soon as the text size changes, for the UI
@@ -43,7 +44,7 @@ internal final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     override internal init() {
         #if DEBUG
             if ProcessInfo.processInfo.arguments.contains(Self.stillArgument) {
-                UIView.setAnimationsEnabled(false)
+                StillViews.hold()
             }
         #endif
         let choice = CoreChoice(arguments: ProcessInfo.processInfo.arguments)

@@ -53,8 +53,8 @@ internal enum FakeApp {
     private static func start(_ arguments: [String]) -> XCUIApplication {
         let isPad = UIDevice.current.userInterfaceIdiom == .pad
         let app = XCUIApplication()
-        // the app's view animations off (AppDelegate.stillArgument): on the iPad simulator a system animation
-        // sometimes never ends, and XCTest then waits 2 x 60 s at each action for it. And a text size change laid out
+        // the app's view animations off (AppDelegate.stillArgument): on the iPad simulator XCTest sometimes counts one
+        // that ended as still there, and then waits 2 x 60 s at each action for it. And a text size change laid out
         // at once (AppDelegate.textSizeArgument): a Dynamic Type audit reads each size about 0.1 s after it sets it.
         app.launchArguments = arguments + [stillArgument, textSizeArgument]
         app.launch()
