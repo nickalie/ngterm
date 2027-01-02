@@ -827,6 +827,8 @@ def test_an_agent_that_a_shutdown_ended_before_the_app_keeps_its_row(any_mode, s
     ended, _ = machine.command_agent("claude")
     assert_ok(machine.ctl.request("session.type", ended, text="/exit\n"))
     wait_until(lambda: ended not in machine.rows(), timeout=15)
+    # a power loss loses a change that still waits for the disk
+    wait_until(lambda: ended.upper() not in machine.saved(), timeout=20)
 
     machine.end(machine.pids(), signal.SIGTERM)
     wait_until(lambda: machine.rows().isdisjoint(sid for sid, _ in agents), timeout=10)
