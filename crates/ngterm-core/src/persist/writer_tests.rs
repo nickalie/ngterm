@@ -902,8 +902,10 @@ fn a_save_that_lands_while_the_mark_is_updated_leaves_no_mark() {
         disk.stuck();
         update_mark(&path, &mark, |bytes| {
             if bytes == b"old" {
+                let queue = WRITER.get().unwrap().shared.queue.try_lock();
+                assert!(queue.is_err(), "the save cannot land before the mark is there");
+                drop(queue);
                 disk.done.send(Ok(())).unwrap();
-                std::thread::sleep(MOMENT);
             }
             bytes == b"all"
         })

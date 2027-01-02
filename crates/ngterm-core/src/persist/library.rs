@@ -236,7 +236,8 @@ impl LibraryPersistence {
 
     /// The windows on disk the index does not list, by their file or by the mark that it lacks panes, sorted by id: a
     /// stale index hides a surviving window's file, whose panes would otherwise read as unclaimed. A missing directory
-    /// holds none, and a removed window's leftover file is none.
+    /// holds none, and a removed window's leftover file is none. Each spelling of an id in a file name counts, because a
+    /// file that is not found here lets the prune end its live sessions.
     ///
     /// # Errors
     ///
@@ -956,6 +957,17 @@ mod tests {
             listed_window_ids(paths(), "json", parse_uuid_string).unwrap(),
             [own, other]
         );
+    }
+
+    #[test]
+    fn a_stray_window_is_found_by_each_spelling_of_its_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let persistence = LibraryPersistence::new(dir.path());
+        let id = Uuid::from_u128(0xa);
+        fs::create_dir(persistence.windows_directory()).unwrap();
+        let name = format!("{}.json", uuid_string(id).to_lowercase());
+        fs::write(persistence.windows_directory().join(name), "{}").unwrap();
+        assert_eq!(persistence.stray_window_ids(&HashSet::new()).unwrap(), [id]);
     }
 
     /// Recovery rewrites a window whose captures it disarmed after the strip landed (upstream's `store.save()` in
