@@ -731,18 +731,16 @@ void ngterm_pdf_shown(void *pointer, double shown[4]) {
   shown[3] =
       screen.frame.size.width / (CGDisplayScreenSize(display).width / 25.4);
 }
-int ngterm_pdf_pages(const uint8_t *bytes, size_t length, double *sizes,
-                     size_t limit) {
+size_t ngterm_pdf_pages(const uint8_t *bytes, size_t length, double *sizes,
+                        size_t limit) {
   CFDataRef data = CFDataCreateWithBytesNoCopy(NULL, bytes, (CFIndex)length,
                                                kCFAllocatorNull);
   CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
   CGPDFDocumentRef file = CGPDFDocumentCreateWithProvider(provider);
-  int count = 0;
-  if (file && !CGPDFDocumentIsUnlocked(file))
-    count = -1;
-  else if (file)
-    count = (int)MIN(CGPDFDocumentGetNumberOfPages(file), limit);
-  for (int i = 0; i < count; i++) {
+  size_t count = 0;
+  if (file && CGPDFDocumentIsUnlocked(file))
+    count = MIN(CGPDFDocumentGetNumberOfPages(file), limit);
+  for (size_t i = 0; i < count; i++) {
     CGPDFPageRef page = CGPDFDocumentGetPage(file, i + 1);
     CGSize size = CGPDFPageGetBoxRect(page, kCGPDFCropBox).size;
     BOOL turned = CGPDFPageGetRotationAngle(page) % 180 != 0;

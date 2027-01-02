@@ -469,7 +469,11 @@ fn a_pdf_page_loads_its_file_once_behind_the_network_filter(cx: &mut TestAppCont
         bytes: b"%PDF-1.7".to_vec(),
     };
     page.document_loaded(generation, Ok(Built::Pdf(file)));
-    assert!(pdf.view.take().is_empty(), "the filter is not in place yet");
+    assert_eq!(
+        pdf.view.take(),
+        [Call::WillLoadPdf(b"%PDF-1.7".to_vec())],
+        "the filter is not in place yet"
+    );
     pdf.report(Report::NetworkFilterInstalled, cx);
     let app = ngterm_core::html::replica_url(page.id(), &format!("/pdf/{generation}")).unwrap();
     let address = scheme::staged_address(&app).unwrap();

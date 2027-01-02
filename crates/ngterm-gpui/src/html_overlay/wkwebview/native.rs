@@ -283,21 +283,21 @@ impl PdfScale {
             // SAFETY: the Box leaked for this question, which the adapter answers exactly once on the main thread.
             let (scale, number) = *unsafe { Box::from_raw(context.cast::<(Weak<PdfScale>, u64)>()) };
             let Some(scale) = scale.upgrade() else { return };
-            let size = (!json.is_null())
+            let page = (!json.is_null())
                 // SAFETY: the adapter passes null or a live NUL-terminated JSON string for this call.
                 .then(|| unsafe { CStr::from_ptr(json) })
                 .and_then(|json| serde_json::from_slice(json.to_bytes()).ok());
             let (page_zoom, view) = scale.shown();
-            let step = scale.zoom.borrow_mut().answered(number, size, page_zoom, view);
+            let step = scale.zoom.borrow_mut().answered(number, page, page_zoom, view);
             scale.go(step);
         }
         // the viewer takes the size of its element, which is up to date after this read
-        const SIZE: &CStr =
-            c"const { offsetWidth, offsetHeight } = document.embeds[0] ?? document.body; return [offsetWidth, offsetHeight];";
+        const PAGE: &CStr = c"const { offsetWidth, offsetHeight } = document.embeds[0] ?? document.body; \
+            return [[offsetWidth, offsetHeight], !!document.querySelector('#annotationContainer .password-form')];";
         const WORLD: &CStr = c"ngterm-pdf";
         let context = Box::into_raw(Box::new((Rc::downgrade(self), number))).cast();
         // SAFETY: a main-thread web view; the adapter copies both strings and answers the context once.
-        unsafe { ngterm_web_world_call(self.pointer(), SIZE.as_ptr(), WORLD.as_ptr(), context, answered) };
+        unsafe { ngterm_web_world_call(self.pointer(), PAGE.as_ptr(), WORLD.as_ptr(), context, answered) };
     }
 }
 
@@ -308,7 +308,7 @@ fn read_pdf(bytes: &[u8]) -> pdf_zoom::File {
     let mut sizes = [(0.0, 0.0); PAGES];
     // SAFETY: the adapter reads `bytes` and writes at most `PAGES` pairs during this call.
     let count = unsafe { ngterm_pdf_pages(bytes.as_ptr(), bytes.len(), sizes.as_mut_ptr().cast(), PAGES) };
-    usize::try_from(count).map_or(pdf_zoom::File::Locked, |count| pdf_zoom::File::of(&sizes[..count]))
+    pdf_zoom::File::of(&sizes[..count])
 }
 unsafe extern "C" {
     fn ngterm_web_attach(
@@ -340,8 +340,8 @@ unsafe extern "C" {
         done: extern "C" fn(*mut c_void, *const c_char, *const c_char),
     );
     fn ngterm_web_pdf(delegate: *mut c_void, turn: extern "C" fn(*mut c_void));
-    /// The sizes of up to `limit` pages, each a width and a height; how many there are, or -1 behind a password.
-    fn ngterm_pdf_pages(bytes: *const u8, length: usize, sizes: *mut f64, limit: usize) -> i32;
+    /// The sizes of up to `limit` pages, each a width and a height; how many there are, none behind a password.
+    fn ngterm_pdf_pages(bytes: *const u8, length: usize, sizes: *mut f64, limit: usize) -> usize;
     /// The web view's `pageZoom`, width, height and points per inch.
     fn ngterm_pdf_shown(view: *mut c_void, shown: *mut f64);
     fn ngterm_pdf_zoom(view: *mut c_void, page_zoom: f64);

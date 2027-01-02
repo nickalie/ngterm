@@ -19,6 +19,7 @@ use super::native_view::NativeView;
 pub(super) enum Call {
     Theme(String),
     Load(String),
+    WillLoadPdf(Vec<u8>),
     Reload,
     Back,
     Forward,
@@ -89,6 +90,9 @@ impl NativeView for FakeView {
     }
     fn load_url(&self, address: &str) {
         self.record(Call::Load(address.to_owned()));
+    }
+    fn will_load_pdf(&self, bytes: &[u8]) {
+        self.record(Call::WillLoadPdf(bytes.to_vec()));
     }
     fn reload(&self) {
         self.record(Call::Reload);

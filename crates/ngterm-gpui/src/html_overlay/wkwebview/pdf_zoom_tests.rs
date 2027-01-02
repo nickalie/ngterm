@@ -8,6 +8,7 @@ struct Viewer {
     layout: f64,
     scale: f64,
     page_zoom: f64,
+    locked: bool,
 }
 
 const SCREEN: f64 = 110.0;
@@ -27,9 +28,23 @@ impl Viewer {
             layout: 0.0,
             scale: 1.0,
             page_zoom: 1.0,
+            locked: false,
         };
         viewer.choose();
         viewer
+    }
+
+    /// The viewer asks for the password of a file with `pages`.
+    fn load_locked(pages: &[Size], view: View) -> Self {
+        let mut viewer = Self::load(pages, view);
+        viewer.set(1.0);
+        viewer.locked = true;
+        viewer
+    }
+
+    fn unlock(&mut self) {
+        self.locked = false;
+        self.choose();
     }
 
     fn paper(&self) -> f64 {
@@ -67,7 +82,8 @@ fn go(zoom: &mut PdfZoom, viewer: &mut Viewer, step: Step) {
         Step::Nothing => {}
         Step::Set(page_zoom) => viewer.set(page_zoom),
         Step::Ask(number) => {
-            let step = zoom.answered(number, Some(viewer.view.size), viewer.page_zoom, viewer.view);
+            let page = Page(viewer.view.size, viewer.locked);
+            let step = zoom.answered(number, Some(page), viewer.page_zoom, viewer.view);
             assert!(!matches!(step, Step::Ask(_)));
             go(zoom, viewer, step);
         }
@@ -78,6 +94,13 @@ fn turns(zoom: &mut PdfZoom, viewer: &mut Viewer) {
     for _ in 0..4 {
         let step = zoom.look(viewer.page_zoom, viewer.view.size);
         go(zoom, viewer, step);
+    }
+}
+
+/// The viewer chooses no scale after this.
+fn settle(zoom: &mut PdfZoom, viewer: &mut Viewer) {
+    for _ in 0..PATIENCE {
+        turns(zoom, viewer);
     }
 }
 
@@ -167,7 +190,7 @@ fn a_moving_edge_and_an_old_layout_set_no_scale() {
         "one question at a time"
     );
     assert_eq!(
-        zoom.answered(number, Some((900.0, 500.0)), viewer.page_zoom, at),
+        zoom.answered(number, Some(Page((900.0, 500.0), false)), viewer.page_zoom, at),
         Step::Nothing
     );
     viewer.view = at;
@@ -187,7 +210,7 @@ fn an_answer_from_before_a_zoom_is_dropped() {
     };
     set_zoom(&mut zoom, &mut viewer, 1.1);
     assert_eq!(
-        zoom.answered(number, Some(viewer.view.size), before * 3.0, viewer.view),
+        zoom.answered(number, Some(Page(viewer.view.size, false)), before * 3.0, viewer.view),
         Step::Nothing
     );
     turns(&mut zoom, &mut viewer);
@@ -208,6 +231,22 @@ fn the_users_own_scale_stays_until_the_next_zoom() {
     assert_near(viewer.page(), Viewer::load(SMALL, viewer.view).page() * 1.1);
 }
 
+/// The user can choose the scale of the first view too, with Actual Size in the menu of the viewer.
+#[test]
+fn the_users_own_scale_stays_also_when_it_is_the_first_views() {
+    for pages in [SLIDE, SMALL, PAPER, MIXED] {
+        let mut viewer = Viewer::load(pages, view(1600.0, 900.0));
+        let first = viewer.page();
+        let mut zoom = opened(1.5, File::of(pages), &mut viewer);
+        settle(&mut zoom, &mut viewer);
+        viewer.choose();
+        turns(&mut zoom, &mut viewer);
+        assert_near(viewer.page(), first);
+        set_zoom(&mut zoom, &mut viewer, 1.1);
+        assert_near(viewer.page(), first * 1.1);
+    }
+}
+
 /// The viewer opens the file a moment after the load, and its scale then replaces a zoom set before.
 #[test]
 fn a_file_opened_after_the_load_gets_the_zoom() {
@@ -225,16 +264,25 @@ fn a_file_opened_after_the_load_gets_the_zoom() {
 #[test]
 fn a_file_opened_by_its_password_gets_the_zoom() {
     assert_eq!(File::of(&[]), File::Unreadable);
-    let mut viewer = Viewer::load(SMALL, view(900.0, 700.0));
-    let first = viewer.page();
-    viewer.set(1.0);
-    let mut zoom = opened(2.0, File::Locked, &mut viewer);
-    viewer.choose();
-    turns(&mut zoom, &mut viewer);
-    assert_near(viewer.page(), first * 2.0);
-    viewer.set(viewer.page_zoom * 1.3);
-    turns(&mut zoom, &mut viewer);
-    assert_near(viewer.page(), first * 2.6);
+    for pages in [SMALL, PAPER] {
+        for app_zoom in [1.0, 2.0] {
+            let mut viewer = Viewer::load_locked(pages, view(900.0, 700.0));
+            let mut zoom = opened(app_zoom, File::Unreadable, &mut viewer);
+            settle(&mut zoom, &mut viewer);
+            viewer.unlock();
+            let first = viewer.page();
+            settle(&mut zoom, &mut viewer);
+            assert_near(viewer.page(), first * app_zoom);
+            viewer.set(viewer.page_zoom * 1.3);
+            turns(&mut zoom, &mut viewer);
+            assert_near(viewer.page(), first * app_zoom * 1.3);
+            for to in [1.5, 1.0] {
+                set_zoom(&mut zoom, &mut viewer, to);
+                turns(&mut zoom, &mut viewer);
+                assert_near(viewer.page(), first * to);
+            }
+        }
+    }
 }
 
 /// A viewer that does not choose its scale as computed: its own first scale counts.
@@ -244,9 +292,7 @@ fn another_first_scale_is_the_first_view_too() {
         let mut viewer = Viewer::load(SMALL, view(900.0, 700.0));
         viewer.set(1.7);
         let mut zoom = opened(2.0, file, &mut viewer);
-        for _ in 0..PATIENCE {
-            turns(&mut zoom, &mut viewer);
-        }
+        settle(&mut zoom, &mut viewer);
         assert_near(viewer.page_zoom, 3.4);
     }
 }
