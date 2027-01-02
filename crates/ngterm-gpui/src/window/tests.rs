@@ -1580,6 +1580,16 @@ impl Shell<'_> {
         })
     }
 
+    /// The token of the shown session's `pane`, if it has a terminal.
+    fn pane_token(&mut self, pane: ngterm_core::model::StatusPane) -> Option<String> {
+        let session = self.active()?;
+        self.view.read_with(self.cx, |view, cx| {
+            let shown = view.deck().read(cx).page(session)?;
+            let terminal = shown.panes().iter().find(|terminal| terminal.spec.pane == pane)?;
+            Some(terminal.token().to_owned())
+        })
+    }
+
     fn session_command(&mut self, command: ngterm_proto::command::SessionCmd, args: ngterm_proto::Args) {
         let session = self.active().unwrap();
         let response = self.state.core.dispatch(&ngterm_proto::Request {
@@ -1669,19 +1679,18 @@ fn a_click_on_a_pane_that_closes_a_menu_wins_over_a_change_under_the_menu(cx: &m
     s.cx.activate_a11y();
     s.session_command(SessionCmd::Split, Args::default());
     let (left, right) = (gpui_kit::point(px(480.), px(480.)), gpui_kit::point(px(700.), px(480.)));
-    let scratch = |mode: &str| Args {
-        mode: Some(mode.to_owned()),
-        ..Args::default()
-    };
     for menu in MENUS_OVER_VAR {
-        for closes_scratch in [false, true] {
-            s.click_before_the_frame(if closes_scratch { right } else { left });
-            if closes_scratch {
-                s.session_command(SessionCmd::Scratch, scratch("on"));
+        for ends_scratch in [false, true] {
+            s.click_before_the_frame(if ends_scratch { right } else { left });
+            if ends_scratch {
+                s.session_command(SessionCmd::Scratch, Args::default());
             }
             s.open_menu(menu);
-            if closes_scratch {
-                s.session_command(SessionCmd::Scratch, scratch("off"));
+            if ends_scratch {
+                let (session, token) = (s.active().unwrap(), s.pane_token(StatusPane::Scratch).unwrap());
+                s.state.pane_exited(session, &token);
+                s.settle();
+                assert_eq!(s.pane_token(StatusPane::Scratch), None, "its terminal went");
             } else {
                 let focus_right = Args {
                     pane: Some("right".to_owned()),
@@ -1694,7 +1703,7 @@ fn a_click_on_a_pane_that_closes_a_menu_wins_over_a_change_under_the_menu(cx: &m
             assert_eq!(s.menus_drawn(), 0, "{menu}: the click closes it");
             assert!(
                 s.pane_holds(StatusPane::Left),
-                "{menu}: the clicked pane has the keyboard, scratch: {closes_scratch}"
+                "{menu}: the clicked pane has the keyboard, scratch: {ends_scratch}"
             );
             let store = s.state.core.library().store(s.window).unwrap();
             let split = &store.session(s.active().unwrap()).unwrap().split;

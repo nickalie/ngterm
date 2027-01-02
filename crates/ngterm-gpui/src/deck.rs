@@ -1352,7 +1352,7 @@ impl Deck {
             .terminal(session, token)
             .is_some_and(|pane| pane.view.read(cx).is_shown());
         let focused = Some((session, token.to_owned()));
-        if !shown || !self.user_moved(&focused, pressed) {
+        if !shown || !self.user_moved(focused.as_ref(), pressed) {
             return;
         }
         self.set_focused(focused);
@@ -1363,8 +1363,12 @@ impl Deck {
     /// Whether the user moved the keyboard to `focused`. A focus that the deck gave itself, or that a closed popup gave
     /// back, is known already and counts as no move. A press (`pressed`) under a popup is a move even then: the model
     /// may name another pane by now. Without a popup the focus listener reports the press.
-    fn user_moved(&self, focused: &Option<(Uuid, String)>, pressed: bool) -> bool {
-        if pressed { self.held } else { self.focused != *focused }
+    fn user_moved(&self, focused: Option<&(Uuid, String)>, pressed: bool) -> bool {
+        if pressed {
+            self.held
+        } else {
+            self.focused.as_ref() != focused
+        }
     }
 
     /// Posts the model `report` of a focus move the user made, unless a later focus move overtakes it before it runs;
@@ -1398,7 +1402,7 @@ impl Deck {
             .get(&session)
             .is_some_and(|page| page.overlays.shows(key, cx));
         let focused = Some((session, key.to_owned()));
-        if !shown || !self.user_moved(&focused, pressed) {
+        if !shown || !self.user_moved(focused.as_ref(), pressed) {
             return;
         }
         self.set_focused(focused);
