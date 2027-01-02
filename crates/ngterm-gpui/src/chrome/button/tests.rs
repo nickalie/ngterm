@@ -870,9 +870,8 @@ fn a_context_menu_opened_over_a_menu_gives_the_keyboard_back_to_the_field(cx: &m
     assert!(holds_keyboard(cx, &field), "the field holds the keyboard again");
 }
 
-/// The same menu opened again over a context menu that the first opening was under: the context menu gives the
-/// keyboard back to that first opening's closed popup as it closes, and the field holds the keyboard once the second
-/// opening closes.
+/// The same menu opened again over a context menu that the first opening was under: each menu gives the keyboard back
+/// to the field as it closes.
 #[gpui_kit::test]
 fn a_menu_opened_again_over_a_context_menu_gives_the_keyboard_back_to_the_field(cx: &mut TestAppContext) {
     let (mut window, field) = return_probe(cx);
