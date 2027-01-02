@@ -1945,8 +1945,8 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
 - The shape of the cursor and its blink come back too, when the program set them (DECSCUSR, `CSI ?12l`). If it set none,
   each client shows the `cursor-style` of its own user. The server has no config of its viewers, so the default cursor
   of its terminals is a hollow block that blinks, which no program can ask for. A snapshot writes each other shape as
-  the choice of the program. A program that asks for the shape (DECRQSS) and has set none gets a block that blinks,
-  Ghostty's default.
+  the choice of the program. A program that asks for the shape (DECRQSS) and has set none gets a block with the
+  blink of the reply owner's user. The block blinks if that user set none.
 - A user who sets `cursor-style-blink` keeps that blink when a program changes DEC mode 12 (`CSI ?12h`, `CSI ?12l`), as
   in Ghostty, and the program reads it back (DECRQM). DECSCUSR still has its own blink. So the two choices of a program
   stay apart (`ProgramBlink` of `ngterm-ghostty-vt`), and a snapshot carries both. Each client tells the server its
