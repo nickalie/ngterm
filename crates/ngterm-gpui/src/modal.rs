@@ -589,11 +589,18 @@ impl Alert {
         self.focus.contains_focused(window, cx) || self.focus_handle(cx).is_focused(window)
     }
 
-    /// Gives the alert the keyboard, if it can have it yet.
+    /// Gives the alert, which is in front, the keyboard when its [`guard`] permits it.
     fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.guard.is_up() && !self.holds_keyboard(window, cx) {
-            self.before = self.before.take().or_else(|| window.focused(cx));
-            window.focus(&self.focus_handle(cx), cx);
+        match self.guard {
+            Guard::Unseen => {
+                self.guard = Guard::Waits;
+                guard::appear(cx.weak_entity(), window);
+            }
+            Guard::Up(_) if !self.holds_keyboard(window, cx) => {
+                self.before = window.focused(cx);
+                window.focus(&self.focus_handle(cx), cx);
+            }
+            Guard::Waits | Guard::Up(_) => {}
         }
     }
 
@@ -714,9 +721,6 @@ impl Alert {
         let next = cx.update_default_global::<Alerts, _>(|alerts, _| alerts.remove(handle, id));
         if let Some(window) = window.as_deref_mut() {
             if let Some(next) = next {
-                if let Some(before) = self.before.take() {
-                    window.focus(&before, cx);
-                }
                 next.update(cx, |next, cx| next.take_keyboard(window, cx));
             }
             window.refresh();
@@ -827,8 +831,7 @@ impl Alert {
 }
 
 impl Render for Alert {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.follow(window, cx);
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = crate::chrome::current(cx);
         let dim_ink = crate::chrome::color(colors.foreground, crate::chrome::DIM_ALPHA);
         let checks: Vec<AnyElement> = (0..self.spec.checks.len())
@@ -935,7 +938,7 @@ pub fn open_alert(
     done: impl FnOnce(AlertAnswer, Option<&mut Window>, &mut App) + 'static,
     cx: &mut App,
 ) -> Entity<Alert> {
-    open_guarded(window, spec, None, Guard::Open, done, cx)
+    open_guarded(window, spec, None, Guard::OPEN, done, cx)
 }
 
 /// [`open_alert`] for a prompt that a program caused: only what the user does with the prompt on the screen answers it
@@ -969,10 +972,7 @@ fn open_guarded(
         queue.len() == 1
     });
     if front {
-        alert.update(cx, |alert, cx| {
-            alert.follow(window, cx);
-            alert.take_keyboard(window, cx);
-        });
+        alert.update(cx, |alert, cx| alert.take_keyboard(window, cx));
     }
     window.refresh();
     alert
@@ -1082,7 +1082,7 @@ pub fn return_keyboard(window: &mut Window, cx: &mut App) -> bool {
         return false;
     };
     alert.update(cx, |alert, cx| {
-        let Guard::Ready(shown) = alert.guard else {
+        let Guard::Up(shown) = alert.guard else {
             return false;
         };
         if alert.guard.takes_input() || !alert.holds_keyboard(window, cx) {
@@ -1091,7 +1091,7 @@ pub fn return_keyboard(window: &mut Window, cx: &mut App) -> bool {
         let Some(before) = alert.before.take() else {
             return false;
         };
-        alert.guard = Guard::Seen(shown);
+        alert.guard = Guard::Waits;
         window.focus(&before, cx);
         guard::take_turn_after_a_frame(cx.weak_entity(), shown, window);
         true
