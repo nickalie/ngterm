@@ -2,7 +2,8 @@ Synced animations with a frame limit draw at the ticks of their shared clock. GP
 `with_max_fps` a timer of its own that starts at its last draw, so N blinks that began apart ask for N times the frames,
 and a frame draws the whole window. With `repeat_synced` the views now wait together for the next multiple of the interval
 on the clock that `repeat_synced` already shares, on one timer, and all of them change in one frame. Other animations
-keep their timer. An upstream candidate (Zed). scripts/vendor-gpui.sh applies this after 0015.
+keep their timer. `Window::scene_animates` tells a test if a sprite moves without a draw. An upstream candidate (Zed).
+scripts/vendor-gpui.sh applies this after 0015.
 
 diff -ruN a/src/app.rs b/src/app.rs
 --- a/src/app.rs
@@ -82,3 +83,19 @@ diff -ruN a/src/elements/animation.rs b/src/elements/animation.rs
                      Some(max_fps) if max_fps.is_finite() && max_fps > 0.0 => {
                          if !state.delayed_frame_pending.get() {
                              state.delayed_frame_pending.set(true);
+diff -ruN a/src/window.rs b/src/window.rs
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3358,6 +3358,12 @@
+         self.rendered_frame.scene.quads.clone()
+     }
+ 
++    /// Returns whether a timed transformation moves a sprite of the most recently rendered frame.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn scene_animates(&self) -> bool {
++        self.scene_animation_interval.get().is_some()
++    }
++
+     /// Returns the underlines in the most recently rendered frame's scene.
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn painted_underlines(&self) -> Vec<Underline> {

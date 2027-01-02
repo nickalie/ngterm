@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px, relative, rgb,
+    AnyElement, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TimedTransformation, Transformation, div, point, px, relative, rgb,
+    svg,
 };
 use ngterm_core::model::progress::{PaneProgress, ProgressState, ShownProgress};
 
@@ -41,26 +42,41 @@ fn share(progress: PaneProgress) -> f32 {
         .map_or(1., |percent| f32::from(percent.min(100)) / 100.)
 }
 
-/// Where the sliding segment starts at `delta` of a pass: from out of sight on the left to out of sight on the right.
-fn segment_at(delta: f32) -> f32 {
-    delta * (1. + SEGMENT) - SEGMENT
+/// The segment that slides over a bar `width` wide, from out of sight on the left to out of sight on the right. GPUI
+/// moves it in the scene it has: a frame of the window for each step would lay out every view again.
+fn sliding(width: f32, ink: Hsla) -> AnyElement {
+    let segment = (width * SEGMENT).round().max(HEIGHT);
+    let shape = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{segment}" height="{HEIGHT}"><rect width="{segment}" height="{HEIGHT}" rx="{RADIUS}"/></svg>"#
+    );
+    let at = |x: f32| Transformation::translate(point(px(x), px(0.)));
+    svg()
+        .debug_selector(|| "session-progress-sliding".to_owned())
+        .data(shape.as_bytes())
+        .absolute()
+        .top_0()
+        .left_0()
+        .w(px(segment))
+        .h(px(HEIGHT))
+        .text_color(ink)
+        .with_timed_transformation(
+            TimedTransformation::new(PASS)
+                // GPUI drops a sprite that starts outside its clip, and its animation with it
+                .from(at(1. - segment))
+                .to(at(width))
+                .with_max_fps(FPS),
+        )
+        .into_any_element()
 }
 
-pub(super) fn bar(shown: ShownProgress, animate: bool) -> impl IntoElement {
+/// The bar of `shown`, `width` wide.
+pub(super) fn bar(shown: ShownProgress, width: f32, animate: bool) -> impl IntoElement {
     let label = SharedString::from(shown.label());
     let value = label.clone();
     let ink = fill(shown.progress.state);
     let part = div().absolute().top_0().h_full().rounded(px(RADIUS)).bg(ink);
     let part: AnyElement = match (shown.progress.state, animate) {
-        (ProgressState::Indeterminate, true) => part
-            .w(relative(SEGMENT))
-            .debug_selector(|| "session-progress-sliding".to_owned())
-            .with_animation(
-                "session-progress-slide",
-                Animation::new(PASS).repeat().with_max_fps(FPS),
-                |part, delta| part.left(relative(segment_at(delta))),
-            )
-            .into_any_element(),
+        (ProgressState::Indeterminate, true) => sliding(width, ink),
         (ProgressState::Indeterminate, false) => part
             .w(relative(SEGMENT))
             .left(relative((1. - SEGMENT) / 2.))
@@ -106,11 +122,5 @@ mod tests {
         let inks = [ProgressState::Set, ProgressState::Error, ProgressState::Pause].map(fill);
         assert!(inks[0] != inks[1] && inks[1] != inks[2] && inks[0] != inks[2]);
         assert_eq!(fill(ProgressState::Indeterminate), inks[0]);
-    }
-
-    #[test]
-    fn the_segment_enters_from_the_left_and_leaves_on_the_right() {
-        assert!((segment_at(0.) + SEGMENT).abs() < f32::EPSILON);
-        assert!((segment_at(1.) - 1.).abs() < 0.0001);
     }
 }

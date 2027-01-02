@@ -4,7 +4,9 @@
 //! hover "+", the footer's toggles, the close confirmation, the divider, and the status glyph's states. The sidebar's
 //! posts land on a recording loop the test runs against the app state, then the sidebar syncs as the window would.
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{
@@ -1495,12 +1497,17 @@ fn status_glyphs_show_for_a_status_and_go_when_idle(cx: &mut TestAppContext) {
     assert!(row_bounds.contains(&glyph.center()), "the glyph sits in its row");
     assert!(cx.debug_bounds("agent-status-blinking").is_some(), "it blinks");
     // the desktop's reduced motion stills it
-    cx.update(|_, cx| cx.set_global(crate::status_glyph::Motion { animations: false }));
-    h.settle(cx);
+    let motion = |cx: &mut VisualTestContext, animations| {
+        cx.update(|window, cx| {
+            cx.set_global(crate::status_glyph::Motion { animations });
+            window.refresh();
+        });
+        cx.run_until_parked();
+    };
+    motion(cx, false);
     assert!(cx.debug_bounds("agent-status-blinking").is_none());
     assert!(cx.debug_bounds("agent-status-still").is_some(), "reduced motion: still");
-    cx.update(|_, cx| cx.set_global(crate::status_glyph::Motion { animations: true }));
-    h.settle(cx);
+    motion(cx, true);
     assert!(cx.debug_bounds("agent-status-blinking").is_some(), "it blinks again");
     h.store_mut().set_agent_indicator(AgentIndicator::default(), srv);
     h.settle(cx);
@@ -2177,6 +2184,16 @@ fn progress(state: ProgressState, percent: Option<u8>) -> PaneProgress {
 }
 
 /// Reports `progress` for `id`'s left pane, whose terminal it starts, and lands it.
+/// Counts the redraws `view` asks for from now on.
+fn counted(view: &Entity<Sidebar>, cx: &mut VisualTestContext) -> Rc<Cell<usize>> {
+    let count = Rc::new(Cell::new(0));
+    let counter = Rc::clone(&count);
+    cx.update(|_, cx| {
+        cx.observe(view, move |_, _| counter.set(counter.get() + 1)).detach();
+    });
+    count
+}
+
 fn put_progress(h: &mut Harness, id: Uuid, progress: Option<PaneProgress>, cx: &mut VisualTestContext) {
     let session = h.store_mut().session_mut(id).unwrap();
     if !session.surface.is_present() {
@@ -2229,6 +2246,13 @@ fn an_indeterminate_bar_slides_and_stands_still_while_the_desktop_reduces_motion
     cx.update(|_, cx| cx.set_global(crate::status_glyph::Motion { animations: true }));
     put_progress(&mut h, srv, Some(progress(ProgressState::Indeterminate, None)), cx);
     assert!(cx.debug_bounds("session-progress-sliding").is_some());
+    let redraws = counted(&h.view, cx);
+    for _ in 0..20 {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+    }
+    assert_eq!(redraws.get(), 0, "the slide draws the sidebar again");
+    assert!(cx.update(|window, _| window.scene_animates()), "the segment moves");
     cx.update(|window, cx| {
         cx.set_global(crate::status_glyph::Motion { animations: false });
         window.refresh();
@@ -2236,6 +2260,7 @@ fn an_indeterminate_bar_slides_and_stands_still_while_the_desktop_reduces_motion
     h.view.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     assert!(cx.debug_bounds("session-progress-sliding").is_none());
+    assert!(!cx.update(|window, _| window.scene_animates()));
     let (bar, still) = (bounds(cx, "session-progress"), bounds(cx, "session-progress-still"));
     assert!(
         (still.center().x - bar.center().x).abs() <= px(1.),

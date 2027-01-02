@@ -371,7 +371,7 @@ impl Sidebar {
                 .left_0()
                 .right_0()
                 .top(px(progress_top(row, self.look, window)))
-                .child(progress::bar(shown, status_glyph::animations_enabled(cx)))
+                .child(progress::bar(shown, available, status_glyph::animations_enabled(cx)))
         });
         div()
             .relative()
