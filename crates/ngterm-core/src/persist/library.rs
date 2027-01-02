@@ -635,7 +635,8 @@ impl LibraryPersistence {
                 self.update_mark(id, &snapshot);
                 return Some(false);
             }
-            self.unmarked.remove(&id);
+            // the save can still wait, so a mark that the disk refused stays due
+            self.unmarked.entry(id).and_modify(|tree| *tree = snapshot);
             if let Some(store) = library.store_mut(id) {
                 store.sessions_mut().for_each(Session::drop_unsaved_foreground_samples);
             }
