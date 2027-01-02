@@ -4,6 +4,10 @@ use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_TRACKING_PREVENTION_LEVEL, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
+    COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE, ICoreWebView2Profile3,
+};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
@@ -137,11 +141,6 @@ fn web_and_local_pages_keep_a_browser_each_in_an_isolated_process() {
 #[test]
 #[ignore = "run by web_and_local_pages_keep_a_browser_each_in_an_isolated_process"]
 fn two_browsers_child() {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
-        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE, ICoreWebView2Profile3,
-    };
-
     if !crate::system_window::tests::is_child("html_overlay::webview2::native::native_tests::two_browsers_child") {
         return;
     }
@@ -149,15 +148,6 @@ fn two_browsers_child() {
     assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
     let dir = tempfile::tempdir().unwrap();
     let parent = host_window().unwrap();
-    let level = |native: &Native| {
-        // SAFETY: a COM call on the web view's own thread.
-        let profile = unsafe { native.webview().cast::<ICoreWebView2_13>().unwrap().Profile() }.unwrap();
-        let profile = profile.cast::<ICoreWebView2Profile3>().unwrap();
-        let mut level = COREWEBVIEW2_TRACKING_PREVENTION_LEVEL::default();
-        // SAFETY: as above, into a local.
-        unsafe { profile.PreferredTrackingPreventionLevel(&raw mut level) }.unwrap();
-        level
-    };
     let browsers = [Browser::Web, Browser::Local].map(|browser| {
         let mut page = spec(parent, dir.path(), &Rc::default());
         page.store.browser = browser;
@@ -166,7 +156,7 @@ fn two_browsers_child() {
         let native = Native::create(&page).unwrap();
         native.keep_profile();
         let pid = browser_pid(&native);
-        let level = level(&native);
+        let level = tracking_prevention(&native);
         page.store.environment = Some(native.environment());
         drop(native);
         (page, pid, level)
@@ -199,6 +189,58 @@ fn two_browsers_child() {
         // SAFETY: the process handle opened above is closed exactly once.
         unsafe { windows_sys::Win32::Foundation::CloseHandle(browser) };
     }
+    let host = std::ptr::with_exposed_provenance_mut(HOST.replace(0).cast_unsigned());
+    // SAFETY: destroys only the hidden window made above, after its web views were dropped.
+    assert_ne!(unsafe { DestroyWindow(host) }, 0);
+    // SAFETY: balances this thread's successful apartment initialization.
+    unsafe { CoUninitialize() };
+    profiles_released(dir);
+}
+
+/// The tracking prevention that the profile of `native` has.
+fn tracking_prevention(native: &Native) -> COREWEBVIEW2_TRACKING_PREVENTION_LEVEL {
+    // SAFETY: a COM call on the web view's own thread.
+    let profile = unsafe { native.webview().cast::<ICoreWebView2_13>().unwrap().Profile() }.unwrap();
+    let profile = profile.cast::<ICoreWebView2Profile3>().unwrap();
+    let mut level = COREWEBVIEW2_TRACKING_PREVENTION_LEVEL::default();
+    // SAFETY: as above, into a local.
+    unsafe { profile.PreferredTrackingPreventionLevel(&raw mut level) }.unwrap();
+    level
+}
+
+#[test]
+fn web_and_local_pages_open_together_in_an_overridden_folder_in_an_isolated_process() {
+    crate::system_window::tests::run_child("html_overlay::webview2::native::native_tests::overridden_folder_child");
+}
+
+/// An override of the user data folder leaves one browser for both types of page, which then has the tracking prevention.
+#[test]
+#[ignore = "run by web_and_local_pages_open_together_in_an_overridden_folder_in_an_isolated_process"]
+fn overridden_folder_child() {
+    if !crate::system_window::tests::is_child("html_overlay::webview2::native::native_tests::overridden_folder_child") {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // SAFETY: this child process runs this test alone, and no browser of it runs yet.
+    unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir.path().join("override")) };
+    // SAFETY: the browser owns this child test thread's STA and leaves it after every COM object is dropped.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let parent = host_window().unwrap();
+    let pages = [Browser::Local, Browser::Web].map(|browser| {
+        let mut page = spec(parent, dir.path(), &Rc::default());
+        page.store.browser = browser;
+        page.store.user_data = store::user_data_folder(dir.path(), browser);
+        page.store.profile = store::page_profile();
+        Native::create(&page).unwrap()
+    });
+    assert_eq!(browser_pid(&pages[0]), browser_pid(&pages[1]));
+    for page in &pages {
+        assert_eq!(
+            tracking_prevention(page),
+            COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED
+        );
+    }
+    drop(pages);
     let host = std::ptr::with_exposed_provenance_mut(HOST.replace(0).cast_unsigned());
     // SAFETY: destroys only the hidden window made above, after its web views were dropped.
     assert_ne!(unsafe { DestroyWindow(host) }, 0);

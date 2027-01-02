@@ -15,7 +15,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroIsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -33,10 +33,10 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
     CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2_11, ICoreWebView2_13, ICoreWebView2_22,
     ICoreWebView2ContextMenuItem, ICoreWebView2ContextMenuItemCollection, ICoreWebView2Controller,
-    ICoreWebView2Environment, ICoreWebView2EnvironmentOptions, ICoreWebView2NavigationCompletedEventArgs,
-    ICoreWebView2NavigationCompletedEventArgs2, ICoreWebView2NavigationStartingEventArgs,
-    ICoreWebView2NavigationStartingEventArgs3, ICoreWebView2Profile2, ICoreWebView2Settings7,
-    ICoreWebView2WebResourceRequest, ICoreWebView2WebResourceRequestedEventArgs,
+    ICoreWebView2Environment, ICoreWebView2Environment7, ICoreWebView2EnvironmentOptions,
+    ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
+    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2NavigationStartingEventArgs3, ICoreWebView2Profile2,
+    ICoreWebView2Settings7, ICoreWebView2WebResourceRequest, ICoreWebView2WebResourceRequestedEventArgs,
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
@@ -745,8 +745,31 @@ fn system_language() -> String {
     String::from_utf16_lossy(&name[..length])
 }
 
-/// A new environment on `store`'s user data folder. The browser process starts with its first web view.
+/// A new environment for `store`. The browser process starts with its first web view. `WEBVIEW2_USER_DATA_FOLDER` or a
+/// policy can put both browsers in one folder, where `WebView2` refuses a second set of options: the web pages' serve all.
 fn new_environment(store: &Store) -> Result<ICoreWebView2Environment, webview2_com::Error> {
+    let environment = environment_with(store, store.browser)?;
+    if store.browser == Browser::Web || keeps_folder(&environment, store) {
+        return Ok(environment);
+    }
+    environment_with(store, Browser::Web)
+}
+
+/// Whether `environment` uses the folder that `store` asked for, by its name: `WebView2` can spell the path its own way.
+fn keeps_folder(environment: &ICoreWebView2Environment, store: &Store) -> bool {
+    let folder = environment.cast::<ICoreWebView2Environment7>().and_then(|environment| {
+        // SAFETY: a COM getter on the environment's own thread, into a local.
+        string(|value| unsafe { environment.UserDataFolder(value) })
+    });
+    folder.is_ok_and(|folder| {
+        Path::new(&folder)
+            .ancestors()
+            .any(|at| at.file_name() == store.user_data.file_name())
+    })
+}
+
+/// An environment on `store`'s folder with the options of `browser`.
+fn environment_with(store: &Store, browser: Browser) -> Result<ICoreWebView2Environment, webview2_com::Error> {
     let (sender, answer) = std::sync::mpsc::channel();
     let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, environment| {
         let made = result.and_then(|()| environment.ok_or_else(|| E_POINTER.into()));
@@ -758,7 +781,7 @@ fn new_environment(store: &Store) -> Result<ICoreWebView2Environment, webview2_c
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
             &HSTRING::from(store.user_data.as_path()),
-            &ICoreWebView2EnvironmentOptions::from(options(store.browser)),
+            &ICoreWebView2EnvironmentOptions::from(options(browser)),
             &handler,
         )
     }?;
