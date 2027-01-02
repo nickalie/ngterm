@@ -203,6 +203,8 @@ pub enum TitlebarEvent {
     /// The maximize button or a double click on the bar: the window maximizes or restores, through its own requests
     /// ([`crate::window_zoom`]).
     ToggleZoom,
+    /// The app menu closed.
+    MenuClosed,
 }
 
 /// Where a popover opened by a click on the bar hangs from: the pointer's x at the bar's bottom edge, or the middle of
@@ -1197,6 +1199,7 @@ impl Titlebar {
         };
         let (track, poster) = (Rc::clone(&self.menu), self.poster.clone());
         let (built, released) = (Rc::clone(&track), poster.clone());
+        let closing = titlebar.clone();
         ChromeButton::new("app-menu-button")
             .flex_shrink_0()
             .size(BUTTON)
@@ -1222,7 +1225,12 @@ impl Titlebar {
                 },
             )
             // a sync either way: the deck holds the keyboard while it is open and gives it back once it closes
-            .on_menu_open_change(move |opened, _, _| track.set_open(*opened, &poster))
+            .on_menu_open_change(move |opened, _, cx| {
+                track.set_open(*opened, &poster);
+                if let Some(bar) = closing.upgrade().filter(|_| !opened) {
+                    bar.update(cx, |_, cx| cx.emit(TitlebarEvent::MenuClosed));
+                }
+            })
     }
 
     /// The window controls of one side.
