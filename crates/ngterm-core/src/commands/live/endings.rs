@@ -24,6 +24,7 @@ use crate::commands::process::CorePoster;
 use crate::commands::restart_live::HANGUP_GRACE;
 use crate::live::{daemon_name, scratch_daemon_name};
 
+use super::clock::Clock;
 use super::listing::Listings;
 use super::main_loop_host::LISTING;
 
@@ -126,6 +127,7 @@ struct Worker {
     endings: Endings,
     host: Arc<dyn SessionHost>,
     listings: Arc<Listings>,
+    clock: Clock,
     /// Runs the main loop, whose commit carries out the due ends. Without one they wait for the next commit.
     poster: Option<CorePoster>,
 }
@@ -151,9 +153,9 @@ impl Worker {
     }
 
     fn end(&self, ending: &Ending) {
-        let asked = Instant::now();
+        let asked = self.clock.now();
         let listed = self.host.list_within(LISTING);
-        if listed.is_err() && ran_out(asked, LISTING) {
+        if listed.is_err() && self.ran_out(asked, LISTING) {
             // no kill goes out: it could reach the server after a pane opened the session again
             let names = ending.owe(self.host.as_ref());
             tracing::warn!(
@@ -172,7 +174,7 @@ impl Worker {
             .and_then(|records| foreground_jobs(self.host.as_ref(), &records, &names));
         self.kill(ends);
         ending.killed();
-        wait_for_jobs(self.host.as_ref(), jobs.as_deref());
+        self.wait_for_jobs(jobs.as_deref());
     }
 
     /// A failed kill is logged, and its ends are owed while they have a try left.
@@ -203,14 +205,14 @@ impl Worker {
         }
         let mut broken = false;
         while let Some(owed) = self.endings.owed() {
-            let asked = Instant::now();
+            let asked = self.clock.now();
             match self.list_once_left(&owed) {
                 Ok(records) => {
                     broken = false;
                     self.endings.land(&owed, records);
                     self.commit_soon();
                 }
-                Err(_) if ran_out(asked, STALL) => {}
+                Err(_) if self.ran_out(asked, STALL) => {}
                 Err(_) if !broken => broken = true,
                 Err(error) => {
                     tracing::warn!(%error, "the owed ends of removed panes' daemons wait: the session list is broken");
@@ -225,13 +227,27 @@ impl Worker {
     /// before it reads that the client of the closed pane left.
     fn list_once_left(&self, names: &BTreeSet<String>) -> Result<Vec<LiveSessionRecord>, HostError> {
         let mut records = self.host.list_within(STALL)?;
-        let until = Instant::now() + HANGUP_GRACE;
+        let until = self.clock.now() + HANGUP_GRACE;
         let used = |record: &LiveSessionRecord| names.contains(&record.name) && is_used(record);
-        while records.iter().any(used) && Instant::now() < until {
+        while records.iter().any(used) && self.clock.now() < until {
             std::thread::sleep(POLL);
             records = self.host.list_within(STALL)?;
         }
         Ok(records)
+    }
+
+    /// Whether a listing that failed did so for want of an answer: a broken one fails in milliseconds.
+    fn ran_out(&self, asked: Instant, limit: Duration) -> bool {
+        self.clock.now() >= asked + limit / 2
+    }
+
+    /// A program that ignores the hangup survives, so the wait has a limit. Unknown jobs (`None`) take all of it.
+    fn wait_for_jobs(&self, jobs: Option<&[ProcessRecord]>) {
+        let deadline = self.clock.now() + HANGUP_GRACE;
+        let running = || jobs.is_none_or(|jobs| !jobs.is_empty() && self.host.job_running(jobs));
+        while self.clock.now() < deadline && running() {
+            std::thread::sleep(POLL);
+        }
     }
 
     fn commit_soon(&self) {
@@ -247,11 +263,6 @@ fn spawn(work: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
         .name("ngterm.pane-end".to_owned())
         .spawn(move || tracing::dispatcher::with_default(&log, work))
         .map(drop)
-}
-
-/// Whether a listing that failed did so for want of an answer: a broken one fails in milliseconds.
-fn ran_out(asked: Instant, limit: Duration) -> bool {
-    asked.elapsed() >= limit / 2
 }
 
 fn names_of(ends: &[End]) -> Vec<String> {
@@ -413,15 +424,6 @@ fn foreground_jobs(
     Some(jobs)
 }
 
-/// A program that ignores the hangup survives, so the wait has a limit. Unknown jobs (`None`) take all of it.
-fn wait_for_jobs(host: &dyn SessionHost, jobs: Option<&[ProcessRecord]>) {
-    let deadline = Instant::now() + HANGUP_GRACE;
-    let running = || jobs.is_none_or(|jobs| !jobs.is_empty() && host.job_running(jobs));
-    while Instant::now() < deadline && running() {
-        std::thread::sleep(POLL);
-    }
-}
-
 impl Core {
     /// Ends the daemons `names` of removed panes with no wait for them; nothing without a session host.
     pub(super) fn end_daemons(&self, names: Vec<String>) {
@@ -448,6 +450,7 @@ impl Core {
             endings: self.live.endings.clone(),
             host: Arc::clone(self.live.daemons.as_ref()?),
             listings: Arc::clone(&self.live.listings),
+            clock: self.live.clock.clone(),
             poster: self.processes.host.as_ref().map(|host| Arc::clone(&host.poster)),
         })
     }
