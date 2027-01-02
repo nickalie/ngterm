@@ -1623,6 +1623,50 @@ fn a_search_started_under_a_menu_after_the_session_changed_takes_the_keyboard(cx
     }
 }
 
+#[gpui_kit::test]
+fn the_search_chord_over_an_open_menu_closes_the_menu(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    s.cx.activate_a11y();
+    for menu in MENUS_OVER_VAR {
+        if menu == "row menu" {
+            s.open_var_row_menu();
+        } else {
+            s.click(menu);
+        }
+        s.settle();
+        assert_eq!(s.menus_drawn(), 1, "{menu}");
+        s.search_chord();
+        assert!(s.search_field_holds(), "{menu}: the field has the keyboard");
+        assert_eq!(s.menus_drawn(), 0, "{menu}");
+        s.cx.simulate_keystrokes("escape");
+        s.settle();
+        assert!(s.terminal_focused(), "{menu}: the terminal has the keyboard back");
+    }
+}
+
+#[gpui_kit::test]
+fn an_add_session_menu_that_assistive_technology_opens_closes_the_row_menu(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    for dialog in [false, true] {
+        s.open_var_row_menu();
+        s.settle();
+        press_id(s.cx, "add-session");
+        s.settle();
+        assert_eq!(s.menus_drawn(), 1, "one menu of the sidebar is open");
+        assert!(!s.terminal_focused(), "and it has the keyboard");
+        if dialog {
+            open_gui_ask(&mut s);
+            assert_eq!(s.menus_drawn(), 0, "the ask closes it");
+        }
+        s.cx.simulate_keystrokes(if dialog { "enter" } else { "escape" });
+        s.settle();
+        assert_eq!(s.menus_drawn(), 0);
+        assert!(s.terminal_focused(), "the terminal has the keyboard back");
+    }
+}
+
 /// The sidebar hides and shows again between two frames, as a zoom that ends at once does it.
 #[gpui_kit::test]
 fn an_add_session_menu_whose_button_goes_for_less_than_a_frame_closes(cx: &mut TestAppContext) {

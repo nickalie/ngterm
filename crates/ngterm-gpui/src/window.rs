@@ -1029,8 +1029,9 @@ impl WindowView {
         focused
     }
 
-    /// Closes the open menus: a dialog or the find bar took the keyboard from them, and they would not get it back.
-    fn dismiss_menus(&self, cx: &mut Context<Self>) {
+    /// Closes the open menus: a dialog, the find bar or the search field took the keyboard from them, and they would not
+    /// get it back.
+    pub(crate) fn dismiss_menus(&self, cx: &mut Context<Self>) {
         self.sidebar.update(cx, |sidebar, cx| sidebar.dismiss_menu(cx));
         self.titlebar.update(cx, |bar, cx| bar.dismiss_menu(cx));
     }
