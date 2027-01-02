@@ -766,7 +766,7 @@ impl Core {
         }
         self.attach_catalog_pages(window);
         if view_changed && !restored {
-            self.save_window_checked(window);
+            self.save_window(window);
         }
     }
 
