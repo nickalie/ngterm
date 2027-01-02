@@ -1272,7 +1272,6 @@ fn a_composition_shows_at_the_cursor_and_its_commit_is_typed(cx: &mut TestAppCon
 }
 
 /// A terminal with the keyboard, where the input method composes "にほ".
-#[cfg(target_os = "macos")]
 fn composing(cx: &mut TestAppContext) -> (Fixture<'_>, Rc<super::Shared>) {
     let mut f = fixture(cx, "stty -echo -icanon; printf 'ready\\r\\n'; exec cat", config(""));
     f.cx.update(|window, _| window.activate_window());
@@ -3619,6 +3618,26 @@ fn a_prompt_types_the_open_composition_into_the_terminal_and_takes_the_keyboard(
     f.type_keys("enter");
     assert!(!f.alert_open(), "the first Enter answers");
     f.wait_painted("M-cM-^AM-^K");
+}
+
+/// The prompt is no key press: what is composed must not take the lead of a covered pane or close a held exit.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_prompt_drops_the_composition_and_the_accent_in_a_terminal_that_holds_its_keys(cx: &mut TestAppContext) {
+    let (mut f, shared) = composing(cx);
+    let pressed = Rc::new(std::cell::Cell::new(0));
+    let counted = Rc::clone(&pressed);
+    shared.hold_keys(Some(KeyHold::input_key(move || counted.set(counted.get() + 1))));
+    let end = |f: &mut Fixture<'_>, accent: &str| {
+        f.cx.update(|window, cx| crate::modal::guard::end_composition(accent, window, cx));
+        f.cx.run_until_parked();
+    };
+    end(&mut f, "^");
+    assert_eq!((shared.preedit(), pressed.get()), (None, 0));
+    shared.hold_keys(None);
+    end(&mut f, "~");
+    f.wait_painted("~");
+    assert!(!f.painted().contains(['に', '^']), "{}", f.painted());
 }
 
 #[gpui_kit::test]

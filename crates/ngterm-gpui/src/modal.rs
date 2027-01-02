@@ -35,7 +35,7 @@ use crate::split::Rect;
 
 pub(crate) mod clock;
 pub mod focus;
-mod guard;
+pub(crate) mod guard;
 
 use guard::Guard;
 

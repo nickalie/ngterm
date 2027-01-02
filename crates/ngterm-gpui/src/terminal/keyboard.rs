@@ -133,11 +133,14 @@ fn focused(window: &Window) -> Option<(WeakEntity<TerminalView>, Rc<Shared>)> {
     })
 }
 
-/// Types what the terminal that holds `window`'s keyboard composes. The caller ends the composition of the system.
-pub fn end_composition(window: &Window, cx: &mut App) {
-    if let Some((view, _)) = focused(window) {
-        let _ = view.update(cx, TerminalView::type_composition);
-    }
+/// Types what the terminal that holds `window`'s keyboard composes, or drops it if the terminal holds its keys; whether
+/// the terminal does. The caller ends the composition of the system in the same way.
+pub fn end_composition(window: &Window, cx: &mut App) -> bool {
+    let Some((view, shared)) = focused(window) else {
+        return false;
+    };
+    let _ = view.update(cx, TerminalView::type_composition);
+    shared.holds_keys()
 }
 
 /// The [`Shared::key`] of the terminal that holds `window`'s keyboard, also of one whose program is gone.
