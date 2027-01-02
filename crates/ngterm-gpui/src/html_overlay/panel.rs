@@ -351,20 +351,21 @@ pub fn close_on_escape(id: Uuid, poster: &Poster) {
 /// app's chords had it first, a bare Esc or Ctrl+. (⌘. on macOS, by what the key types with ⌘ held) closes a viewer
 /// page, and the page drops every other key, as the document under the failure is not what the user sees. Whether the
 /// page failed.
-pub fn failed_key(overlay: &HtmlOverlay, stroke: &KeyStroke, poster: &Poster) -> bool {
+pub fn failed_key(overlay: &HtmlOverlay, stroke: &KeyStroke, poster: &Poster, cx: &mut App) -> bool {
     if overlay.load_state != HtmlLoadState::Failed {
         return false;
     }
     if stroke.action == KeyAction::Press && cancels_failed(stroke) {
         close_on_escape(overlay.id, poster);
+        crate::main_loop::run_after_own_key(cx);
     }
     true
 }
 
 /// [`failed_key`] while the keyboard is on the failure itself (its error text, its Reload) and not on the page: only
 /// the keys that close the page are taken, so the text keeps its selection and copy keys.
-pub fn failure_key(overlay: &HtmlOverlay, stroke: &KeyStroke, poster: &Poster) -> bool {
-    cancels_failed(stroke) && failed_key(overlay, stroke, poster)
+pub fn failure_key(overlay: &HtmlOverlay, stroke: &KeyStroke, poster: &Poster, cx: &mut App) -> bool {
+    cancels_failed(stroke) && failed_key(overlay, stroke, poster, cx)
 }
 
 fn cancels_failed(stroke: &KeyStroke) -> bool {

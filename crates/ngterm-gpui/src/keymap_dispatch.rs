@@ -817,13 +817,11 @@ fn intercept_in(contexts: &[KeyContext], event: &KeystrokeEvent, window: &mut Wi
     }
 }
 
-/// What has the keyboard at a press. In a part of the app the press can pick, run or answer something that gives the
-/// keyboard to a pane, so what it posts runs before the next key. The notices of the press come first: a field sends an
-/// edit in one, and a task that runs before it takes the edit back.
+/// What has the keyboard at a press. What a part of the app posts for the press runs before the next key.
 fn holder_of_press(window: &Window, cx: &mut App) -> Holder {
     let holder = Holder::of(window, cx);
     if matches!(holder, Holder::App(_)) {
-        cx.defer(crate::main_loop::run_after_input);
+        crate::main_loop::run_after_own_key(cx);
     }
     holder
 }

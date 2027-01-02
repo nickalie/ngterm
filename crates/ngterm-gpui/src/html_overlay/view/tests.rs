@@ -2166,6 +2166,19 @@ fn a_failed_viewer_closes_on_a_bare_escape_or_ctrl_period(cx: &mut TestAppContex
     assert_eq!(harness.engine_keys(), []);
 }
 
+/// The next key can come in the same pass of the system's queue, so nothing parks between the key and the check.
+#[gpui_kit::test]
+fn the_key_that_closes_a_failed_page_closes_it_before_the_next_key(cx: &mut TestAppContext) {
+    let (harness, model, cx) = failed_viewer(cx);
+    let model = Rc::new(std::cell::RefCell::new(model));
+    let queued = Rc::clone(&model);
+    cx.update(|_, cx| crate::main_loop::set_input_turn(move |_| queued.borrow_mut().drain(), cx));
+    let escape = gpui_kit::Keystroke::parse("escape").unwrap();
+    cx.update(|window, cx| window.dispatch_keystroke(escape, cx));
+    let model = model.borrow();
+    assert!(model.state.core.html_overlay_slot(harness.overlay.id).is_none());
+}
+
 /// A web page keeps Esc: a failed one closes on none.
 #[gpui_kit::test]
 fn a_failed_web_page_stays_open_on_escape(cx: &mut TestAppContext) {

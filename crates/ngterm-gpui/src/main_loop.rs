@@ -144,6 +144,12 @@ struct InputTurn(Rc<dyn Fn(&mut App)>);
 
 impl Global for InputTurn {}
 
+/// Makes `turn` what the queued tasks of an input event are.
+#[cfg(all(test, feature = "html", target_os = "linux"))]
+pub(crate) fn set_input_turn(turn: impl Fn(&mut App) + 'static, cx: &mut App) {
+    cx.set_global(InputTurn(Rc::new(turn)));
+}
+
 /// Runs the queued tasks at the end of this input event: the system can hand over the next key in the same pass, and
 /// that key belongs to what this event gave the keyboard to.
 pub fn run_after_input(cx: &mut App) {
@@ -152,6 +158,13 @@ pub fn run_after_input(cx: &mut App) {
             turn(cx);
         }
     });
+}
+
+/// As [`run_after_input`], for a key that the app itself takes and no program gets: it can pick, close or answer
+/// something that gives the keyboard to a pane. The notices of the press come first: a field sends an edit in one, and a
+/// task that runs before it takes the edit back.
+pub fn run_after_own_key(cx: &mut App) {
+    cx.defer(run_after_input);
 }
 
 /// As [`run_after_input`], for a mouse button: the press can move the focus itself, and the listeners that tell the deck
