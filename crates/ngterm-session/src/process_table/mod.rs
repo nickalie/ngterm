@@ -40,7 +40,7 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
-mod msys;
+pub mod msys;
 #[cfg(windows)]
 mod windows;
 
