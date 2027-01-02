@@ -42,11 +42,6 @@ impl Viewer {
         viewer
     }
 
-    fn unlock(&mut self) {
-        self.locked = false;
-        self.choose();
-    }
-
     fn paper(&self) -> f64 {
         self.pages[0].0 * self.view.points_per_inch / 72.0 / self.view.size.0
     }
@@ -261,6 +256,7 @@ fn a_file_opened_after_the_load_gets_the_zoom() {
     }
 }
 
+/// The viewer chooses its scale a moment after the password opens the file.
 #[test]
 fn a_file_opened_by_its_password_gets_the_zoom() {
     assert_eq!(File::of(&[]), File::Unreadable);
@@ -269,7 +265,9 @@ fn a_file_opened_by_its_password_gets_the_zoom() {
             let mut viewer = Viewer::load_locked(pages, view(900.0, 700.0));
             let mut zoom = opened(app_zoom, File::Unreadable, &mut viewer);
             settle(&mut zoom, &mut viewer);
-            viewer.unlock();
+            viewer.locked = false;
+            turns(&mut zoom, &mut viewer);
+            viewer.choose();
             let first = viewer.page();
             settle(&mut zoom, &mut viewer);
             assert_near(viewer.page(), first * app_zoom);
