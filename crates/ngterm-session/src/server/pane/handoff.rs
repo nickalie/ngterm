@@ -961,32 +961,38 @@ mod tests {
         wait_prompt(&pane);
         assert!(pane.freeze());
         pane.quiesce(Duration::from_secs(5)).unwrap();
-        let both = [VtEncoding::Binary, VtEncoding::Formatter].as_slice();
-        let binary = &both[..1];
-        for (encodings, owned, output, next) in [
-            (both, Some(false), "", ""),
-            (both, Some(false), "\x1b[1 q\x1b[?12l", ""),
+        for (owned, output, next) in [
+            (Some(false), "", ""),
+            (Some(false), "\x1b[1 q\x1b[?12l", ""),
             // the last shape is of the screen that went away
-            (both, Some(true), "\x1b[6 q\x1b[?1049h\x1b[2 q\x1b[0 q\x1b[?1049l", ""),
-            (binary, None, "\x1b[?12s\x1b[?12l", "\x1b[?12r"),
+            (Some(true), "\x1b[6 q\x1b[?1049h\x1b[2 q\x1b[0 q\x1b[?1049l", ""),
+            (None, "\x1b[?12s\x1b[?12l", "\x1b[?12r"),
         ] {
             pane.set_cursor_blink(owner, owned, false);
             pane.print(format!("\x1bc{output}").as_bytes()).unwrap();
             let users = [None, Some(true), Some(false)];
-            for (encoding, user) in encodings
-                .iter()
-                .flat_map(|encoding| users.map(|user| (*encoding, user)))
+            for (encoding, user) in [VtEncoding::Binary, VtEncoding::Formatter]
+                .into_iter()
+                .flat_map(|encoding| users.map(|user| (encoding, user)))
             {
                 let cut = pane.cut(encoding).unwrap();
                 let mut taken = imported_with(encoding, &cut.vt, size, cut.state.blink).unwrap();
+                let case = format!("{encoding:?}, {output:?}, {user:?}");
+                // what the program reads back is what the next client shows, before a client sets its own blink
+                assert_eq!(taken.mode(BLINK), taken.program_blink().shown(None), "{case}");
+                taken.vt_write(next.as_bytes());
+                assert_eq!(taken.mode(BLINK), taken.program_blink().shown(None), "{case}, {next:?}");
+                if encoding == VtEncoding::Formatter && !next.is_empty() {
+                    // no saved mode crosses there
+                    continue;
+                }
                 let mut stayed = vt::Terminal::new(size.cols, size.rows).unwrap();
                 stayed.set_default_cursor(vt::CursorStyle::Block, None).unwrap();
                 stayed.vt_write(output.as_bytes());
+                stayed.vt_write(next.as_bytes());
                 for terminal in [&mut taken, &mut stayed] {
-                    terminal.vt_write(next.as_bytes());
                     terminal.follow_blink(user, false).unwrap();
                 }
-                let case = format!("{encoding:?}, {output:?}, {user:?}");
                 assert_eq!(taken.mode(BLINK), stayed.mode(BLINK), "{case}");
             }
         }
