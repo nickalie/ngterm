@@ -316,7 +316,9 @@ fn members(pids: impl Iterator<Item = u32>) -> Vec<ConsoleMember> {
     if members.iter().any(ConsoleMember::is_msys_shell) {
         let consoles = Consoles::read();
         for member in &mut members {
-            member.msys = u32::try_from(member.pid).ok().and_then(|pid| consoles.process(pid));
+            member.msys_foreground = u32::try_from(member.pid)
+                .ok()
+                .and_then(|pid| consoles.foreground_has(pid));
         }
     }
     members
@@ -334,7 +336,7 @@ fn member(pid: u32) -> Option<ConsoleMember> {
         console: console_host(&process),
         group: open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)
             .and_then(|process| process_group(process.as_raw_handle())),
-        msys: None,
+        msys_foreground: None,
     })
 }
 
@@ -679,7 +681,7 @@ mod wow64 {
 }
 
 /// A `T` read from `address` in `process`; `None` when the read fails or comes up short.
-fn read_remote<T: Copy>(process: HANDLE, address: *const c_void) -> Option<T> {
+pub(super) fn read_remote<T: Copy>(process: HANDLE, address: *const c_void) -> Option<T> {
     if address.is_null() {
         return None;
     }

@@ -104,18 +104,18 @@ impl Clock {
             argv: Some(strings(argv)),
             console: Some(CONSOLE),
             group: Some(GROUP),
-            msys: None,
+            msys_foreground: None,
         }
     }
 
-    /// An MSYS shell, which leads a process group of its terminal.
+    /// An MSYS shell that waits for a job, which has the foreground of the terminal.
     fn msys_shell(self, pid: i32, parent: i32, argv: &[&str]) -> ConsoleMember {
-        in_msys_group(pid, false, self.process(pid, parent, argv))
+        in_msys_foreground(false, self.process(pid, parent, argv))
     }
 
-    /// An MSYS program, whose parent is gone, as the typed job of its terminal.
+    /// An MSYS program, whose parent is gone, in the foreground of its terminal.
     fn msys_program(self, pid: i32, argv: &[&str]) -> ConsoleMember {
-        in_msys_group(pid, true, self.process(pid, 999, argv))
+        in_msys_foreground(true, self.process(pid, 999, argv))
     }
 
     /// Git Bash, and `bash` typed in PowerShell and in `bash`, whose fork is gone. The last process is the shell in use.
@@ -129,16 +129,9 @@ impl Clock {
     }
 }
 
-/// `member` in the MSYS process group that the process `leader` leads.
-fn in_msys_group(leader: i32, has_foreground: bool, member: ConsoleMember) -> ConsoleMember {
-    let msys_pid = |pid: i32| u32::try_from(pid + 7000).unwrap();
-    let msys = MsysProcess {
-        pid: msys_pid(member.pid),
-        group: msys_pid(leader),
-        has_foreground,
-    };
+fn in_msys_foreground(has_foreground: bool, member: ConsoleMember) -> ConsoleMember {
     ConsoleMember {
-        msys: Some(msys),
+        msys_foreground: Some(has_foreground),
         ..member
     }
 }
@@ -282,31 +275,26 @@ fn an_msys_program_has_the_foreground_when_no_program_is_known_to_be_the_shells(
     assert_eq!(foreground(&pane, &none), 20, "in an MSYS shell that the user typed");
 }
 
-/// `sleep 600 &` in Git Bash, which gives it no process group of Windows.
+/// `sleep 600 &` in Git Bash, which gives it no process group of Windows, and `exec > >(tee log)`, or `&` in a startup
+/// file, whose program stays in the group of the shell.
 #[test]
-fn an_msys_program_in_the_background_of_its_terminal_never_has_the_foreground() {
+fn an_msys_program_that_is_no_typed_job_never_has_the_foreground() {
     let clock = Clock::now();
     let none = CommandLine::default();
-    for mut pane in clock.panes_of_msys_shells() {
-        pane.push(in_msys_group(20, false, clock.process(20, 999, &["sleep", "600"])));
-        assert_eq!(foreground(&pane, &none), SHELL, "{pane:?}");
-        pane.push(clock.msys_program(30, &["sleep", "700"]));
-        assert_eq!(foreground(&pane, &none), 30, "{pane:?}");
-    }
-}
-
-/// `exec > >(tee log)`, or `server &` in a startup file, which has no job control.
-#[test]
-fn an_msys_program_in_the_group_of_a_shell_never_has_the_foreground() {
-    let clock = Clock::now();
-    let none = CommandLine::default();
-    for mut pane in clock.panes_of_msys_shells() {
-        let shell = pane.last().unwrap().pid;
-        let in_shell = |has_foreground| in_msys_group(shell, has_foreground, clock.process(20, 999, &["tee", "log"]));
-        pane.push(in_shell(true));
-        assert_eq!(foreground(&pane, &none), SHELL, "{pane:?}");
-        pane.pop();
-        pane.extend([in_shell(false), clock.msys_program(30, &["sleep", "700"])]);
+    for waiting in clock.panes_of_msys_shells() {
+        let background = in_msys_foreground(false, clock.process(20, 999, &["sleep", "600"]));
+        for shares_the_group in [false, true] {
+            let mut pane = waiting.clone();
+            pane.last_mut().unwrap().msys_foreground = Some(true);
+            pane.push(in_msys_foreground(shares_the_group, background.clone()));
+            assert_eq!(foreground(&pane, &none), SHELL, "{pane:?}");
+        }
+        let window = ConsoleMember {
+            console: Some(4004),
+            ..in_msys_foreground(true, clock.process(25, 998, BASH))
+        };
+        let typed = clock.msys_program(30, &["sleep", "700"]);
+        let pane = [&waiting[..], &[background, window, typed]].concat();
         assert_eq!(foreground(&pane, &none), 30, "{pane:?}");
     }
 }
@@ -318,8 +306,8 @@ fn an_msys_program_in_the_group_of_a_fork_of_the_shell_has_the_foreground() {
     let none = CommandLine::default();
     for mut pane in clock.panes_of_msys_shells() {
         let shell = pane.last().unwrap().pid;
-        pane.push(in_msys_group(20, true, clock.process(20, shell, BASH)));
-        pane.push(in_msys_group(20, true, clock.process(21, 999, &["sleep", "600"])));
+        pane.push(in_msys_foreground(true, clock.process(20, shell, BASH)));
+        pane.push(clock.msys_program(21, &["sleep", "600"]));
         assert_eq!(foreground(&pane, &none), 21, "{pane:?}");
     }
 }
@@ -359,7 +347,7 @@ fn an_msys_shell_elsewhere_gives_the_foreground_to_no_program_that_an_ended_one_
         let typed = clock.msys_shell(20, SHELL, BASH);
 
         let orphan = clock.msys_shell(20, 999, BASH);
-        let child = in_msys_group(21, true, clock.process(21, 20, &["node", "server.js"]));
+        let child = in_msys_foreground(true, clock.process(21, 20, &["node", "server.js"]));
         assert_eq!(foreground(&[shell.clone(), orphan, child], &none), SHELL);
 
         let window = ConsoleMember {

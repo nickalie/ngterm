@@ -1,5 +1,5 @@
-//! The process groups of MSYS and Cygwin programs, and which of them has the foreground of its console. Windows does not
-//! know these groups: `bash` gives each job one, and tells the terminal which of them has the foreground (`tcsetpgrp`).
+//! Which MSYS and Cygwin programs are in the foreground process group of their console. Windows does not know these
+//! groups: `bash` gives each job one, and tells the terminal which of them has the foreground (`tcsetpgrp`).
 //!
 //! The runtime (`msys-2.0.dll`, `cygwin1.dll`) keeps both facts in memory that its processes share. Each installation of
 //! it has an object directory of Windows, `\BaseNamedObjects\<runtime>-<key>`, and in it:
@@ -28,11 +28,10 @@ use windows_sys::Wdk::Storage::FileSystem::{
 use windows_sys::Wdk::System::Memory::NtOpenSection;
 use windows_sys::Win32::Foundation::{HANDLE, NTSTATUS, UNICODE_STRING};
 use windows_sys::Win32::Storage::FileSystem::READ_CONTROL;
-use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows_sys::Win32::System::Memory::{FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, UnmapViewOfFile};
+use windows_sys::Win32::System::Memory::{FILE_MAP_READ, MapViewOfFile, UnmapViewOfFile};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-use super::MsysProcess;
+use super::windows::read_remote;
 
 /// `CYGWIN_VERSION_DLL_IDENTIFIER` and the version of the shared data, as the name of a directory starts.
 const RUNTIMES: [&str; 2] = ["msys-2.0S5-", "cygwin1S5-"];
@@ -46,7 +45,6 @@ mod terminal {
     pub const SESSION: usize = 0;
     pub const FOREGROUND: usize = 8;
     pub const DEVICE: usize = 16;
-    pub const SIZE: usize = 20;
 }
 
 /// The fields of `_pinfo`, as offsets in bytes: those after the name of the program follow its 32256 UTF-16 units.
@@ -55,7 +53,6 @@ mod process {
     pub const GROUP: usize = 24 + 2 * 32_256 + 8;
     pub const SESSION: usize = GROUP + 4;
     pub const TERMINAL: usize = GROUP + 8;
-    pub const SIZE: usize = GROUP + 12;
 }
 
 /// The consoles that MSYS and Cygwin programs use now.
@@ -81,26 +78,23 @@ impl Consoles {
         Self(installations.flat_map(consoles_of).collect())
     }
 
-    /// The Windows process `pid`, when it is an MSYS or Cygwin one on one of these consoles.
-    pub fn process(&self, pid: u32) -> Option<MsysProcess> {
-        self.0.iter().find_map(|console| console.process(pid))
+    /// Whether the Windows process `pid` is in the foreground process group of its console; `None` when it is no MSYS or
+    /// Cygwin process on one of these.
+    pub fn foreground_has(&self, pid: u32) -> Option<bool> {
+        self.0.iter().find_map(|console| console.foreground_has(pid))
     }
 }
 
 impl Console {
-    fn process(&self, pid: u32) -> Option<MsysProcess> {
+    fn foreground_has(&self, pid: u32) -> Option<bool> {
+        use process::{GROUP, PID, SESSION, TERMINAL};
+
         let msys_pid: u32 = link_target(&self.objects, &format!("winpid.{pid}"))?.parse().ok()?;
-        let record = View::open(&self.objects, &format!("cygpid.{msys_pid}"), process::SIZE)?;
+        let record = open_section(&self.objects, &format!("cygpid.{msys_pid}"))?;
         // a program that `nohup` or `env` replaced with a native one has two Windows pids, and the record has the last
-        let is_read = record.field(process::PID)? == msys_pid;
-        let is_here =
-            record.field(process::TERMINAL)? == self.device && record.field(process::SESSION)? == self.session;
-        let group = record.field(process::GROUP)?;
-        (is_read && is_here).then_some(MsysProcess {
-            pid: msys_pid,
-            group,
-            has_foreground: group == self.foreground,
-        })
+        let [read_pid, session, device, group] = fields(&record, [PID, SESSION, TERMINAL, GROUP])?;
+        let is_here = (read_pid, session, device) == (msys_pid, self.session, self.device);
+        is_here.then_some(group == self.foreground)
     }
 }
 
@@ -110,12 +104,14 @@ fn consoles_of(objects: OwnedHandle) -> Vec<Console> {
     let mut names = names(&objects);
     names.retain(|name| name.contains("-cons0x"));
     let console = |name: &String| {
-        let state = View::open(&objects, name, terminal::SIZE)?;
+        let state = open_section(&objects, name)?;
+        let [session, foreground, device] =
+            fields(&state, [terminal::SESSION, terminal::FOREGROUND, terminal::DEVICE])?;
         Some(Console {
             objects: Rc::clone(&objects),
-            session: state.field(terminal::SESSION)?,
-            foreground: state.field(terminal::FOREGROUND)?,
-            device: state.field(terminal::DEVICE)?,
+            session,
+            foreground,
+            device,
         })
     };
     names.iter().filter_map(console).collect()
@@ -155,6 +151,10 @@ fn open_own(function: Open, access: u32, directory: &OwnedHandle, name: &str) ->
 
 fn open_directory(parent: Option<&OwnedHandle>, name: &str) -> Option<OwnedHandle> {
     open(NtOpenDirectoryObject, DIRECTORY_ACCESS, parent, name)
+}
+
+fn open_section(directory: &OwnedHandle, name: &str) -> Option<OwnedHandle> {
+    open_own(NtOpenSection, FILE_MAP_READ, directory, name)
 }
 
 /// The names of the objects in `directory`.
@@ -224,43 +224,22 @@ fn link_target(directory: &OwnedHandle, name: &str) -> Option<String> {
     (status >= 0).then(|| String::from_utf16_lossy(written))
 }
 
-/// Memory that the processes of the runtime share, which this one only reads.
-struct View {
-    address: MEMORY_MAPPED_VIEW_ADDRESS,
-    size: usize,
-}
-
-impl View {
-    /// `None` also when the memory `name` in `directory` has fewer than `size` bytes.
-    fn open(directory: &OwnedHandle, name: &str, size: usize) -> Option<Self> {
-        Self::of(&open_own(NtOpenSection, FILE_MAP_READ, directory, name)?, size)
+/// The fields at `offsets` of the memory `section`. `None` when it ends before one of them, or has no memory there: a
+/// read of such a page through a pointer would end this process, so the system copies them.
+fn fields<const N: usize>(section: &OwnedHandle, offsets: [usize; N]) -> Option<[u32; N]> {
+    let size = offsets.iter().max()? + size_of::<u32>();
+    // SAFETY: `section` is an open section with read access.
+    let view = unsafe { MapViewOfFile(section.as_raw_handle(), FILE_MAP_READ, 0, 0, size) };
+    if view.Value.is_null() {
+        return None;
     }
-
-    fn of(section: &OwnedHandle, size: usize) -> Option<Self> {
-        // SAFETY: `section` is an open section with read access. The view stays after its handle is closed.
-        let address = unsafe { MapViewOfFile(section.as_raw_handle(), FILE_MAP_READ, 0, 0, size) };
-        (!address.Value.is_null()).then_some(Self { address, size })
-    }
-
-    /// `None` when the page of the field has no memory: a read of it through a pointer would end this process.
-    fn field(&self, offset: usize) -> Option<u32> {
-        assert!(offset + size_of::<u32>() <= self.size);
-        let address = self.address.Value.cast_const().wrapping_byte_add(offset);
-        let mut field = 0_u32;
-        // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing and is always valid.
-        let current = unsafe { GetCurrentProcess() };
-        // SAFETY: `field` is writable for its size, and the system examines `address` itself. The count of the bytes is
-        // not asked for, as the call fails on a partial read.
-        let ok = unsafe { ReadProcessMemory(current, address, (&raw mut field).cast(), size_of::<u32>(), null_mut()) };
-        (ok != 0).then_some(field)
-    }
-}
-
-impl Drop for View {
-    fn drop(&mut self) {
-        // SAFETY: the address is that of the view, which only this value ends.
-        unsafe { UnmapViewOfFile(self.address) };
-    }
+    // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing and is always valid.
+    let current = unsafe { GetCurrentProcess() };
+    let fields = offsets.map(|offset| read_remote(current, view.Value.cast_const().wrapping_byte_add(offset)));
+    // SAFETY: the address is that of the view, which nothing uses after this.
+    unsafe { UnmapViewOfFile(view) };
+    let is_read = fields.iter().all(Option::is_some);
+    is_read.then(|| fields.map(Option::unwrap_or_default))
 }
 
 #[cfg(test)]
@@ -281,13 +260,9 @@ mod tests {
 
     #[test]
     fn a_field_with_no_memory_is_no_answer_and_no_crash() {
-        let field = |pages| {
-            View::of(&section(pages), terminal::SIZE)
-                .unwrap()
-                .field(terminal::DEVICE)
-        };
-        assert_eq!(field(SEC_COMMIT), Some(0));
-        assert_eq!(field(SEC_RESERVE), None);
+        assert_eq!(fields(&section(SEC_COMMIT), [0, 16]), Some([0, 0]));
+        assert_eq!(fields(&section(SEC_RESERVE), [0, 16]), None);
+        assert_eq!(fields(&section(SEC_COMMIT), [0, 1 << 12]), None, "after the end");
     }
 
     #[test]
