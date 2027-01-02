@@ -492,7 +492,7 @@ pub struct Deck {
     /// A field that keeps the keyboard through a selection change made elsewhere (the sidebar's search field): only an
     /// explicit refocus takes it away.
     keeper: Option<FocusHandle>,
-    /// The find bar's field: a popup that closes may give it the keyboard back, and then it keeps it.
+    /// The field of the find bar that is up: a popup that closes may give it the keyboard back, and then it keeps it.
     find: Option<FocusHandle>,
     look: Look,
     /// The deck's bounds in the window at the last layout, which a GUI ask is anchored in.
@@ -638,8 +638,9 @@ impl Deck {
     /// the selection it narrowed is still on its way): until it closes the deck moves no focus, then it gives the
     /// shown terminal the keyboard the popup handed back, unless the popup's item gave it to `owner` (the sidebar's
     /// live rename field); an alert the item opened is a modal, which the deck waits on until it closes. The find
-    /// bar's field keeps a keyboard the popup gave back to it when nothing moved meanwhile; any other focus outside
-    /// the terminals (a handle the popup restored to a field gone meanwhile) does not keep it.
+    /// bar's field keeps a keyboard the popup gave back to it when nothing moved meanwhile, and gets it when its
+    /// session came up meanwhile; any other focus outside the terminals (a handle the popup restored to a field gone
+    /// meanwhile) does not keep it.
     pub fn hold_keyboard(&mut self, held: bool, owner: Option<FocusHandle>) {
         // a popup that closes hands the keyboard back to the shown terminal even when nothing moved meanwhile: the
         // popup may have kept it (a dismissed menu, a dialog its item opened)
@@ -649,10 +650,10 @@ impl Deck {
     }
 
     /// Names the field that keeps the keyboard through a selection change (the deck's `keeper`) and the find bar's
-    /// field, which keeps the keyboard a closed popup gave back to it.
-    pub fn set_fields(&mut self, keeper: FocusHandle, find: FocusHandle) {
+    /// field while the bar is up, which keeps the keyboard a closed popup gave back to it.
+    pub fn set_fields(&mut self, keeper: FocusHandle, find: Option<FocusHandle>) {
         self.keeper = Some(keeper);
-        self.find = Some(find);
+        self.find = find;
     }
 
     /// The page of session `session`.
@@ -1109,7 +1110,8 @@ impl Deck {
     /// (upstream focuses the active session after a select or a create, and the focused pane within it), or when
     /// `refocus` (a `session.focus` asked for it, wherever focus sits now); with none shown the focus leaves the
     /// hidden terminals. While a modal holds the keyboard nothing is focused or unfocused, and the next show after it
-    /// focuses again. The pane given the keyboard, as (session, pane token).
+    /// focuses again. A page that came up under a popup with its find bar gives the bar the keyboard, as the bar takes
+    /// it without a popup. The pane given the keyboard, as (session, pane token).
     fn show(
         &mut self,
         shown: Option<Uuid>,
@@ -1158,7 +1160,9 @@ impl Deck {
             // the search field keeps typing where it is; the next move after it lets go lands
             return None;
         }
-        if let Some((_, handle)) = target {
+        let arrived = released && !refocus && self.focused.as_ref().is_some_and(|(focused, _)| *focused != id);
+        let find = self.find.clone().filter(|_| arrived);
+        if let Some(handle) = find.or(target.map(|(_, handle)| handle)) {
             window.focus(&handle, cx);
         }
         self.set_focused(desired.clone());

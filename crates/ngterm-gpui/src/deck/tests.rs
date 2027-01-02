@@ -934,7 +934,8 @@ fn a_held_keyboard_stays_with_its_popup_until_it_closes(cx: &mut TestAppContext)
 
     // the find bar had the keyboard, and the popup gives it back there though nothing moved: the bar keeps it
     let (keeper, find) = (focus_elsewhere(&mut h), focus_elsewhere(&mut h));
-    h.deck.update(h.cx, |deck, _| deck.set_fields(keeper, find.clone()));
+    h.deck
+        .update(h.cx, |deck, _| deck.set_fields(keeper, Some(find.clone())));
     let _menu = focus_elsewhere(&mut h);
     hold(&mut h, true, None);
     h.turn();
@@ -3071,8 +3072,7 @@ fn a_scratch_that_opens_shapes_its_pointer_by_the_keys_held_now(cx: &mut TestApp
     let session = ids[0];
     h.until("the pane to start", |h| h.realized(session, StatusPane::Left));
     let search = focus_elsewhere(&mut h);
-    h.deck
-        .update(h.cx, |deck, _| deck.set_fields(search.clone(), search.clone()));
+    h.deck.update(h.cx, |deck, _| deck.set_fields(search.clone(), None));
     h.cx.simulate_modifiers_change(block_keys());
     h.dispatch(Command::Session(SessionCmd::Scratch), session, |_| {});
     h.until("the scratch to start", |h| h.realized(session, StatusPane::Scratch));

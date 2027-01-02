@@ -345,8 +345,6 @@ impl WindowView {
         let search_field = cx.new(|cx| crate::sidebar_search::SearchField::new(id, poster.clone(), window, cx));
         titlebar.update(cx, |bar, _| bar.set_search_field(search_field.clone()));
         sidebar.update(cx, |bar, cx| bar.set_search_field(search_field.clone(), window, cx));
-        let (keeper, find) = (search_field.read(cx).focus_handle(cx), search.read(cx).focus_handle(cx));
-        deck.update(cx, |deck, _| deck.set_fields(keeper, find));
         let switcher = cx.new(|_| SessionSwitcher::new(id, poster.clone()));
         // both draw nothing while hidden, and neither takes a click: attached for good
         let layers = vec![
@@ -994,17 +992,23 @@ impl WindowView {
         let modal = dialog || alert || popover || self.settings.is_some();
         let held = self.menu_open(cx);
         let owner = self.sidebar.read(cx).keyboard_owner(cx);
-        let focused = self.deck.update(cx, |deck, cx| {
+        let keeper = self.search_field.read(cx).focus_handle(cx);
+        let find = crate::search::shown_key(core, id).map(|_| self.search.read(cx).focus_handle(cx));
+        let (focused, moved) = self.deck.update(cx, |deck, cx| {
+            let before = deck.shown();
+            deck.set_fields(keeper, find);
             deck.hold_keyboard(held, owner);
-            deck.reconcile(core, modal, window, cx)
+            let focused = deck.reconcile(core, modal, window, cx);
+            (focused, deck.shown() != before)
         });
         if alert {
             // a menu closing after its item opened the alert may have taken the keyboard back
             crate::modal::refocus_alert(window, cx);
         }
         // after the deck, which may have given a terminal the keyboard: a bar that came up takes it unless a modal
-        // holds it
-        self.search.update(cx, |bar, cx| bar.sync(core, !modal, window, cx));
+        // holds it, or a menu over a session that just came up: the deck gives it to the bar when the menu closes
+        let waits = modal || (held && moved);
+        self.search.update(cx, |bar, cx| bar.sync(core, !waits, window, cx));
         if modal || self.search.read(cx).focus_handle(cx).is_focused(window) {
             self.dismiss_menus(cx);
         }

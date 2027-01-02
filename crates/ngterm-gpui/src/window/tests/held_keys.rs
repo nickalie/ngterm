@@ -140,7 +140,7 @@ impl Shell<'_> {
         shown.trim().trim_start_matches("ready").to_owned()
     }
 
-    fn select(&mut self, session: Uuid) {
+    pub(super) fn select(&mut self, session: Uuid) {
         let select = Command::Session(ngterm_proto::command::SessionCmd::Select);
         self.request(select, Some(session.to_string()), Args::default());
     }
