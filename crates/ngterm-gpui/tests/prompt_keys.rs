@@ -1,5 +1,6 @@
 //! The keys that wait for the app while a program asks for the clipboard, in a real window: the user made them before
 //! the prompt was on the screen, thus they go to the program and never answer it. A key after that answers the prompt.
+//! In some cases the user makes them during the first frame of the prompt, and only their time tells that.
 //! The keys come through the system's own queue, and the main thread is busy while they arrive. It runs without a
 //! harness because GPUI wants the main thread.
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -41,11 +42,14 @@ mod prompt_keys {
     const HIDDEN: Duration = Duration::from_secs(1);
     const ROUNDS: usize = 5;
     /// What the main thread is busy with and for how long. The input comes in the middle.
-    const CASES: [(Work, Input, Duration); 4] = [
+    const CASES: [(Work, Input, Duration); 7] = [
         (Work::Frame, Input::Enter, Duration::from_millis(50)),
         (Work::Frame, Input::Paste, Duration::from_millis(50)),
         (Work::Task, Input::Enter, Duration::from_millis(50)),
         (Work::Task, Input::Paste, Duration::from_millis(50)),
+        (Work::Prompt, Input::Enter, Duration::from_millis(50)),
+        (Work::Prompt, Input::Paste, Duration::from_millis(50)),
+        (Work::Prompt, Input::Text, Duration::from_millis(50)),
     ];
 
     /// The argument that makes this binary the program of the pane.
@@ -63,6 +67,8 @@ mod prompt_keys {
     enum Input {
         Enter,
         Paste,
+        /// Text with no key of its own on Windows, as an on-screen keyboard sends it. A letter on macOS.
+        Text,
     }
 
     impl Input {
@@ -71,6 +77,7 @@ mod prompt_keys {
             match self {
                 Self::Enter => "0d",
                 Self::Paste => "7070",
+                Self::Text => "71",
             }
         }
     }
@@ -80,6 +87,8 @@ mod prompt_keys {
     enum Work {
         Frame,
         Task,
+        /// The first frame of the prompt.
+        Prompt,
     }
 
     /// Asks to write the clipboard at each [`ASK`], on a new line, and shows each other byte there.
@@ -128,29 +137,36 @@ mod prompt_keys {
     #[cfg(windows)]
     fn press(input: Input) {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW, SendInput,
-            VK_CONTROL, VK_RETURN, VK_SHIFT,
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
+            MapVirtualKeyW, SendInput, VK_CONTROL, VK_RETURN, VK_SHIFT,
         };
         let chord: &[u16] = match input {
             Input::Enter => &[VK_RETURN],
             Input::Paste => &[VK_CONTROL, VK_SHIFT, 0x56],
+            Input::Text => &[0],
         };
         let scan = |key: u16| {
             // SAFETY: a plain call with plain arguments.
             let code = unsafe { MapVirtualKeyW(u32::from(key), MAPVK_VK_TO_VSC) };
             u16::try_from(code).unwrap()
         };
-        let event = |key: u16, flags: u32| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: key,
-                    wScan: scan(key),
-                    dwFlags: flags,
-                    time: 0,
-                    dwExtraInfo: 0,
+        let event = |key: u16, flags: u32| {
+            let (scan, text) = match input {
+                Input::Text => (u16::from(b'q'), KEYEVENTF_UNICODE),
+                _ => (scan(key), 0),
+            };
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: key,
+                        wScan: scan,
+                        dwFlags: flags | text,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
                 },
-            },
+            }
         };
         let events: Vec<INPUT> = chord
             .iter()
@@ -191,6 +207,7 @@ mod prompt_keys {
         let (code, flags) = match input {
             Input::Enter => (36, CGEventFlags::empty()),
             Input::Paste => (9, CGEventFlags::MaskCommand),
+            Input::Text => (12, CGEventFlags::empty()),
         };
         for down in [true, false] {
             let event = CGEvent::new_keyboard_event(None, code, down).unwrap();
@@ -204,11 +221,16 @@ mod prompt_keys {
         terminal: Entity<TerminalView>,
         /// When a prompt was first drawn in this round.
         drawn: Option<Instant>,
+        /// What the user does during the first frame of the next prompt.
+        in_prompt: Option<Box<dyn FnOnce()>>,
     }
 
     impl Render for Root {
         fn render(&mut self, window: &mut gpui_kit::Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
             if self.drawn.is_none() && modal::alert_open(window.window_handle(), cx) {
+                if let Some(user) = self.in_prompt.take() {
+                    user();
+                }
                 let root = cx.weak_entity();
                 // after the draw; the draw for a key is presented only with the next frame
                 window.defer(cx, move |_, cx| {
@@ -248,10 +270,14 @@ mod prompt_keys {
         cx.new(|cx| TerminalView::new(&terminal, ViewRole::Owner, cx))
     }
 
-    /// Makes the program ask while the main thread is busy, with `input` in the queue before the thread is free. The time of
-    /// the input.
+    /// Makes the program ask while the main thread is busy, with `input` in the queue before the thread is free. The
+    /// time of the input.
     fn ask_while_busy(pane: &Rc<Pane>, input: Input, busy: Duration) -> Instant {
         pane.write(&[ASK]).unwrap();
+        press_while_busy(input, busy)
+    }
+
+    fn press_while_busy(input: Input, busy: Duration) -> Instant {
         let user = std::thread::spawn(move || {
             std::thread::sleep(busy / 2);
             let pressed = Instant::now();
@@ -352,18 +378,18 @@ mod prompt_keys {
                 .unwrap();
         }
 
+        fn active(&mut self) -> bool {
+            self.window
+                .update(&mut self.cx, |_, window, _| window.is_window_active())
+                .unwrap()
+        }
+
         async fn activate(&mut self) -> Result<(), String> {
             self.cx.update(|cx| cx.activate(true));
             self.window
                 .update(&mut self.cx, |_, window, _| window.activate_window())
                 .unwrap();
-            self.wait("active window", |stage| {
-                stage
-                    .window
-                    .update(&mut stage.cx, |_, window, _| window.is_window_active())
-                    .unwrap()
-            })
-            .await
+            self.wait("active window", Self::active).await
         }
 
         async fn focus_terminal(&mut self) -> Result<(), String> {
@@ -396,6 +422,14 @@ mod prompt_keys {
                         });
                     })
                     .unwrap(),
+                Work::Prompt => {
+                    let asked = Rc::clone(&asked);
+                    let user = move || asked.set(Some(press_while_busy(input, busy)));
+                    self.window
+                        .update(&mut self.cx, |root, _, _| root.in_prompt = Some(Box::new(user)))
+                        .unwrap();
+                    pane.write(&[ASK]).unwrap();
+                }
             }
             self.wait("frame", |_| asked.get().is_some()).await?;
             let answered = |stage: &mut Self| stage.clipboard().as_deref() == Some(FROM_PROGRAM);
@@ -456,6 +490,9 @@ mod prompt_keys {
             self.pane().ok_or("no pane")?.write(&[ASK]).unwrap();
             self.wait("request of a hidden window", Self::prompt_open).await?;
             self.pause(HIDDEN).await;
+            if self.active() || self.prompt_has_keyboard() {
+                return Err("the window is not hidden, or its prompt has the keyboard".to_owned());
+            }
             self.activate().await?;
             self.wait(
                 "prompt with the keyboard after the window was hidden",
@@ -483,7 +520,7 @@ mod prompt_keys {
 
     async fn checks(stage: &mut Stage) -> Result<(), String> {
         stage.wait("program", |stage| stage.line() == "ready").await?;
-        for input in [Input::Enter, Input::Paste] {
+        for input in [Input::Enter, Input::Paste, Input::Text] {
             stage.plain(input).await?;
         }
         let mut failed = false;
@@ -515,7 +552,11 @@ mod prompt_keys {
             let terminal = terminal(cx);
             let window = cx
                 .open_window(WindowOptions::default(), |_, cx| {
-                    cx.new(|_| Root { terminal, drawn: None })
+                    cx.new(|_| Root {
+                        terminal,
+                        drawn: None,
+                        in_prompt: None,
+                    })
                 })
                 .unwrap();
             cx.activate(true);

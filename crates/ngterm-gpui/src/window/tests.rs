@@ -724,12 +724,14 @@ fn ask_held(s: &mut Shell<'_>, dialog: &Entity<AskDialog>) -> bool {
 /// in `answers`.
 fn open_prompt(s: &mut Shell<'_>, answers: &Rc<std::cell::RefCell<Vec<usize>>>) {
     open_prompt_before_the_sync(s, answers);
+    crate::terminal::run_frame(s.cx);
     s.settle();
 }
 
 /// What the window shows right after the sync that closes a menu under the prompt.
 fn open_prompt_and_sync_once(s: &mut Shell<'_>) {
     open_prompt_before_the_sync(s, &Rc::default());
+    crate::terminal::run_frame(s.cx);
     let (view, core) = (s.view.clone(), &mut s.state.core);
     view.update_in(s.cx, |view, window, cx| {
         let _ = view.sync(core, window, cx);
@@ -740,9 +742,10 @@ fn open_prompt_before_the_sync(s: &mut Shell<'_>, answers: &Rc<std::cell::RefCel
     let answers = Rc::clone(answers);
     let spec = crate::terminal::prompt_alert(ngterm_core::clipboard_policy::ClipboardAccess::Read);
     s.cx.update(|window, cx| {
-        crate::modal::open_alert(
+        crate::modal::open_program_alert(
             window,
             spec,
+            None,
             move |answer, _, _| answers.borrow_mut().push(answer.button),
             cx,
         );
@@ -3911,6 +3914,27 @@ fn the_terminal_has_the_keyboard_as_soon_as_an_alert_is_gone(cx: &mut TestAppCon
     assert!(!s.alert_open());
     // before the window's next sync: a key typed now must not be lost
     assert!(s.terminal_focused(), "the terminal has the keyboard back");
+}
+
+#[gpui_kit::test]
+fn the_shown_terminal_has_the_keyboard_until_the_next_prompt_takes_it(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    let shown = s.active().unwrap();
+    let store = s.state.core.library().store(s.window).unwrap();
+    let other = store
+        .sessions()
+        .map(ngterm_core::model::Session::id)
+        .find(|id| *id != shown);
+    s.cx.update(|window, cx| {
+        let spec = crate::modal::AlertSpec::info("first", "");
+        crate::modal::open_alert(window, spec, |_, _, _| {}, cx);
+    });
+    open_prompt_before_the_sync(&mut s, &Rc::default());
+    s.settle();
+    s.select(other.unwrap());
+    assert!(s.alert_open() && !s.terminal_focused());
+    s.cx.update(|window, cx| crate::modal::answer_front_alert(window, "OK", cx));
+    assert!(s.alert_open() && s.terminal_focused());
 }
 
 impl Shell<'_> {

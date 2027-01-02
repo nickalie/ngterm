@@ -132,30 +132,6 @@ fn focused(window: &Window) -> Option<(WeakEntity<TerminalView>, Rc<Shared>)> {
     })
 }
 
-/// The owner view with the keyboard handle `focus`.
-fn owner_of(focus: &FocusHandle) -> Option<(WeakEntity<TerminalView>, Rc<Shared>)> {
-    OWNERS.with_borrow(|owners| {
-        let owner = owners.iter().find(|owner| owner.focus == *focus)?;
-        Some((owner.view.clone(), owner.shared.upgrade()?))
-    })
-}
-
-/// Whether `stroke` is the autorepeat of a key that the program of the terminal at `focus` holds.
-pub fn repeats_held(focus: &FocusHandle, stroke: &KeyStroke) -> bool {
-    stroke.action == KeyAction::Repeat
-        && owner_of(focus)
-            .and_then(|(_, shared)| shared.pane())
-            .is_some_and(|pane| pane.holds_key(&stroke.input()))
-}
-
-/// A key went up in another view: the terminal at `focus` gets the release if its program holds the key.
-pub fn release_held(focus: &FocusHandle, event: &KeyUpEvent, cx: &mut App) {
-    let stroke = KeyStroke::new(&event.keystroke, &super::input::current_source(&event.keystroke), true);
-    if let Some((view, _)) = owner_of(focus) {
-        let _ = view.update(cx, |view, _| view.release(&stroke));
-    }
-}
-
 /// Whether a composition is open in the terminal that holds `window`'s keyboard.
 pub fn composes(window: &Window) -> bool {
     focused(window).is_some_and(|(_, shared)| shared.preedit().is_some())

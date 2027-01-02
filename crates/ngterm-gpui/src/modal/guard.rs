@@ -1,11 +1,14 @@
 //! The input that a prompt of a program can take. The user did not ask for such a prompt ([`super::open_program_alert`]),
 //! so a key that they made before it was on the screen is not an answer: it goes to what had the keyboard, in its order.
 //!
-//! - The prompt takes the keyboard in a task after the frame that first presented it.
-//! - Windows and macOS can run that task before input that waits. There each input has the time when the user made it,
-//!   and the time of the task decides. An older key goes back to the terminal (`keymap_dispatch`).
-//! - Elsewhere no input has a time here, and the loop runs the task after all input that waits.
-//! - A composition in the terminal ends there: the prompt waits for the keyboard until then.
+//! - What had the keyboard keeps it until the prompt was presented and the older input is gone. Thus that input takes
+//!   its usual way, also the text of an input method or a dead key, and a composition ends where it started.
+//! - Windows and macOS can run a task before input that waits. There each input has the time when the user made it, and
+//!   the prompt waits while the system holds an older one ([`clock::older_input_waits`]).
+//! - Elsewhere no input has a time here. The loop reads the input before it runs the task of its next turn, and that
+//!   task gives the prompt the keyboard.
+//! - Older input that the system delivers even later never answers: a key takes the keyboard back to where it was
+//!   ([`super::return_keyboard`]), and a click does nothing.
 
 use gpui_kit::{App, Context, WeakEntity, Window};
 
@@ -22,14 +25,16 @@ pub(super) enum Guard {
     Awaited,
     /// The frame that draws it has started.
     Drawing,
-    /// On the screen since this time. With none, all input from before it is gone.
+    /// On the screen since this time, if the system has one. Older input can wait for what has the keyboard.
     Seen(Option<clock::Time>),
+    /// On the screen since this time, and the older input is gone.
+    Ready(Option<clock::Time>),
 }
 
 impl Guard {
     /// Whether the alert can have the keyboard.
     pub(super) fn is_up(self) -> bool {
-        matches!(self, Self::Open | Self::Seen(_))
+        matches!(self, Self::Open | Self::Ready(_))
     }
 
     /// Whether the input that the app handles now is for the alert.
@@ -37,7 +42,7 @@ impl Guard {
         match self {
             Self::Open => true,
             Self::Unseen | Self::Awaited | Self::Drawing => false,
-            Self::Seen(shown) => shown.is_none_or(clock::input_is_after),
+            Self::Seen(shown) | Self::Ready(shown) => shown.is_none_or(clock::input_is_after),
         }
     }
 }
@@ -59,35 +64,45 @@ impl Alert {
                 self.guard = Guard::Awaited;
                 window
                     .spawn(cx, async move |cx| {
-                        let _ = cx.update(|window, cx| seen(alert, clock::now(), window, cx));
+                        let shown = clock::now();
+                        let _ = alert.update(cx, |alert, _| alert.guard = Guard::Seen(shown));
+                        let _ = cx.update(|window, cx| take_turn(alert, shown, window, cx));
                     })
                     .detach();
             }
-            Guard::Open | Guard::Awaited | Guard::Seen(_) => {}
+            Guard::Open | Guard::Awaited | Guard::Seen(_) | Guard::Ready(_) => {}
         }
     }
 }
 
-fn seen(alert: WeakEntity<Alert>, shown: Option<clock::Time>, window: &mut Window, cx: &mut App) {
-    // an answered alert has no more use for the keyboard
-    let waits = alert.update(cx, |alert, _| {
-        alert.guard = Guard::Seen(shown);
-        alert.done.is_some()
-    });
-    if waits.is_ok_and(|waits| waits) {
-        after_composition(alert, window, cx);
-    }
+/// Gives the alert the keyboard in the next task, or after the first frame with no older input and no composition in
+/// the terminal that has the keyboard.
+fn take_turn(alert: WeakEntity<Alert>, shown: Option<clock::Time>, window: &Window, cx: &App) {
+    window
+        .spawn(cx, async move |cx| {
+            // not in an update of the app: the system can call the app while it looks
+            let waits = shown.is_some_and(clock::older_input_waits);
+            let _ = cx.update(|window, cx| {
+                if waits || crate::terminal::composes(window) {
+                    take_turn_after_a_frame(alert, shown, window);
+                    return;
+                }
+                let _ = alert.update(cx, |alert, cx| {
+                    // an answered alert has no more use for the keyboard
+                    if alert.done.is_some() {
+                        alert.guard = Guard::Ready(shown);
+                        alert.take_keyboard(window, cx);
+                    }
+                });
+            });
+        })
+        .detach();
 }
 
-/// Gives the alert the keyboard at the first frame with no composition in the terminal that has it.
-fn after_composition(alert: WeakEntity<Alert>, window: &mut Window, cx: &mut App) {
-    if crate::terminal::composes(window) {
-        window.on_next_frame(move |window, cx| after_composition(alert, window, cx));
-    } else {
-        let _ = alert.update(cx, |alert, cx| {
-            if alert.done.is_some() {
-                alert.take_keyboard(window, cx);
-            }
-        });
-    }
+pub(super) fn take_turn_after_a_frame(alert: WeakEntity<Alert>, shown: Option<clock::Time>, window: &Window) {
+    window.on_next_frame(move |window, cx| {
+        if alert.read_with(cx, |alert, _| alert.done.is_some()).unwrap_or(false) {
+            take_turn(alert, shown, window, cx);
+        }
+    });
 }

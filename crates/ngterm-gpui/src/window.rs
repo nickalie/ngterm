@@ -393,10 +393,12 @@ impl WindowView {
 
     /// An alert opening or closing (anywhere: the registry is the app's) is the window's to re-sync.
     fn observe_alerts(window: &mut Window, cx: &mut Context<Self>) -> Subscription {
-        let mut alert_up = false;
+        let mut front = None;
         cx.observe_global_in::<crate::modal::Alerts>(window, move |view, window, cx| {
-            let alert = crate::modal::alert_open(window.window_handle(), cx);
-            let closed = std::mem::replace(&mut alert_up, alert) && !alert;
+            let alert = crate::modal::front_alert(window.window_handle(), cx).map(|alert| alert.entity_id());
+            // the next one can be a prompt that does not have the keyboard yet
+            let closed = front.is_some() && front != alert;
+            front = alert;
             // the sync comes after the next keys, which must not be lost
             if closed && !view.menu_open(cx) && view.sidebar.read(cx).keyboard_owner(cx).is_none() {
                 view.focus_terminal(window, cx);
@@ -923,8 +925,7 @@ impl WindowView {
     /// popover or Settings popup while one is up, else the shown terminal (a new window's first focus, which the window manager gives the window itself:
     /// a new window maps without an activation request of its own).
     pub fn focus_terminal(&self, window: &mut Window, cx: &mut App) {
-        if crate::modal::alert_open(window.window_handle(), cx) {
-            crate::modal::refocus_alert(window, cx);
+        if crate::modal::refocus_alert(window, cx) {
             return;
         }
         let held = self

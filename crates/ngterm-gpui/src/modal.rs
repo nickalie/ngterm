@@ -11,12 +11,12 @@
 //!   checks ("Don't ask again this session", the welcome's installs), and a row of buttons (stacked from three on), one
 //!   the default (Return) and one the cancel (Escape); a body taller than the window scrolls under the buttons; Tab and
 //!   the arrows move the keyboard's ring between the checks and the buttons. An alert is modal over its whole window:
-//!   it dims the window, takes every click and keeps every key while it is up (the key monitor leaves an `NgtermAlert`
-//!   context alone). Alerts of one window queue: the next comes up once the front one is answered. The window's view
-//!   draws the front one ([`alert_layer`]); the [`Alerts`] registry tells observers when one opens or closes, which is
-//!   how the window gives the keyboard back to the shown terminal once the last one is answered. A window that goes,
-//!   closed by the app or by the system, cancels its alerts.
-//! - The input that a prompt of a program can take: [`guard`].
+//!   it dims the window, takes every click and keeps every key while it has the keyboard (the key monitor leaves an
+//!   `NgtermAlert` context alone), which a prompt of a program gets later ([`guard`]). Alerts of one window queue: the
+//!   next comes up once the front one is answered. The window's view draws the front one ([`alert_layer`]); the
+//!   [`Alerts`] registry tells observers when one opens or closes, which is how the window gives the keyboard back to
+//!   the shown terminal once the last one is answered. A window that goes, closed by the app or by the system, cancels
+//!   its alerts.
 //! - The keyboard's focus in a panel of controls: [`focus`].
 
 use std::collections::HashMap;
@@ -664,8 +664,12 @@ impl Alert {
             // the field types every other key (Return and Escape were taken on the way down)
             return;
         }
+        if !self.guard.takes_input() {
+            // the system can still make text of it for what has the keyboard back
+            return;
+        }
         cx.stop_propagation();
-        let Some(key) = nav_key(&event.keystroke).filter(|_| self.guard.takes_input()) else {
+        let Some(key) = nav_key(&event.keystroke) else {
             return;
         };
         let stops = self.stops().max(1);
@@ -686,8 +690,8 @@ impl Alert {
         cx.notify();
     }
 
-    /// Ends the alert with `button`: it leaves the window's queue (the next one takes the keyboard) and the answer
-    /// runs. A second answer does nothing.
+    /// Ends the alert with `button`: it leaves the window's queue (the next one takes the keyboard when
+    /// its [`guard`] permits it) and the answer runs. A second answer does nothing.
     pub fn answer(&mut self, button: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.finish(button, Some(window), cx);
     }
@@ -849,11 +853,6 @@ impl Render for Alert {
                 }
             }))
             .on_key_down(cx.listener(Self::key_down))
-            .on_key_up(cx.listener(|alert, event, _, cx| {
-                if let (Guard::Seen(_), Some(before)) = (alert.guard, &alert.before) {
-                    crate::terminal::release_held(before, event, cx);
-                }
-            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .w(px(if self.extra.is_some() { 460. } else { 372. }))
             .max_w_full()
@@ -1061,37 +1060,37 @@ pub fn alert_layer(window: AnyWindowHandle, cx: &App) -> Option<AnyElement> {
 }
 
 /// Keeps the keyboard on `window`'s front alert (a menu that closed after its item opened one may have taken it back).
-pub fn refocus_alert(window: &mut Window, cx: &mut App) {
-    if let Some(alert) = front_alert(window.window_handle(), cx) {
-        alert.update(cx, |alert, cx| alert.take_keyboard(window, cx));
-    }
+/// Whether an alert is there that can have the keyboard.
+pub fn refocus_alert(window: &mut Window, cx: &mut App) -> bool {
+    front_alert(window.window_handle(), cx).is_some_and(|alert| {
+        alert.update(cx, |alert, cx| {
+            alert.take_keyboard(window, cx);
+            alert.guard.is_up()
+        })
+    })
 }
 
-/// Runs `handle` for a key that is not for the program's prompt with the keyboard of `window`, with the keyboard at the
-/// terminal that had it before: a key that the user made before the prompt was on the screen, or the autorepeat of one
-/// that the terminal still holds (`repeats`). Whether it was such a key.
-pub fn with_keyboard_of_late_key(
-    window: &mut Window,
-    cx: &mut App,
-    repeats: impl FnOnce(&FocusHandle) -> bool,
-    handle: impl FnOnce(&mut Window, &mut App),
-) -> bool {
+/// Gives the keyboard of `window`'s prompt back to what had it before, if the user made the input that the app handles
+/// now before the prompt was on the screen. The prompt then waits for its turn again. Whether it did.
+pub fn return_keyboard(window: &mut Window, cx: &mut App) -> bool {
     let Some(alert) = front_alert(window.window_handle(), cx) else {
         return false;
     };
-    let front = alert.read(cx);
-    let Some(before) = front.before.clone() else {
-        return false;
-    };
-    let prompt = matches!(front.guard, Guard::Seen(_)) && front.holds_keyboard(window, cx);
-    if !prompt || front.guard.takes_input() && !repeats(&before) {
-        return false;
-    }
-    let focus = front.focus_handle(cx);
-    window.focus(&before, cx);
-    handle(window, cx);
-    window.focus(&focus, cx);
-    true
+    alert.update(cx, |alert, cx| {
+        let Guard::Ready(shown) = alert.guard else {
+            return false;
+        };
+        if alert.guard.takes_input() || !alert.holds_keyboard(window, cx) {
+            return false;
+        }
+        let Some(before) = alert.before.take() else {
+            return false;
+        };
+        alert.guard = Guard::Seen(shown);
+        window.focus(&before, cx);
+        guard::take_turn_after_a_frame(cx.weak_entity(), shown, window);
+        true
+    })
 }
 
 /// Answers `window`'s front alert with the button labelled `label`, as a click on it; whether one was there.

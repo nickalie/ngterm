@@ -17,9 +17,10 @@
 //! (`crate::settings`) keeps every key, as the GTK build's text fields and dialogs did, except the read-only error text
 //! of a page that failed to load ([`PAGE_CONTEXT`]), over which the keymap operates. A diff page whose file list
 //! holds the keyboard keeps Ctrl-N and Ctrl-P for the list (`html_overlay::file_list_holds_keyboard`), though the app
-//! keymap binds Ctrl-P to the session palette. The exception is a key that a
-//! Windows page's script stopped and the keymap took ([`dispatch_stopped_key`]): it goes to the keymap alone, not to
-//! the window's own keys, a field or a dialog.
+//! keymap binds Ctrl-P to the session palette. There are two exceptions. A key that a
+//! Windows page's script stopped and the keymap took ([`dispatch_stopped_key`]) goes to the keymap alone, not to
+//! the window's own keys, a field or a dialog. A key from before a program's prompt was on the screen takes its way as
+//! if the prompt were not there (`crate::modal::return_keyboard`).
 //!
 //! A key stays with what had the keyboard when it went down ([`Holder`]). Held on while the keyboard moves, it reaches
 //! no other terminal and no other page, also not with its release, and it answers, closes and presses nothing in the
@@ -76,8 +77,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyWindowHandle, App, FocusHandle, Global, KeyContext, KeyUpEvent, KeystrokeEvent, Subscription, WeakFocusHandle,
-    Window,
+    AnyWindowHandle, App, Global, KeyContext, KeyUpEvent, KeystrokeEvent, Subscription, WeakFocusHandle, Window,
 };
 use ngterm_core::Core;
 use ngterm_core::ghostty_config::binds::KeyAction;
@@ -711,24 +711,19 @@ pub(crate) fn sequence_is_live() -> bool {
     })
 }
 
-/// The interceptor (module docs). A key that the user made before a program's prompt was on the screen goes to the
-/// terminal that had the keyboard then, and to nothing else.
+/// The interceptor (module docs).
 fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
-    let repeats = |before: &FocusHandle| {
-        let stroke = KeyStroke::new(&event.keystroke, &input::current_source(&event.keystroke), false);
-        #[cfg(test)]
-        let stroke = simulated_repeat(stroke);
-        crate::terminal::repeats_held(before, &stroke)
-    };
-    let late = crate::modal::with_keyboard_of_late_key(window, cx, repeats, |window, cx| {
-        if crate::terminal::with_keyboard(window).is_some() {
-            intercept_in(&[], event, window, cx);
-        }
-    });
-    if late {
-        cx.stop_propagation();
-    } else {
+    if !crate::modal::return_keyboard(window, cx) {
         intercept_in(&event.context_stack, event, window, cx);
+    } else if crate::terminal::with_keyboard(window).is_some() {
+        intercept_in(&[], event, window, cx);
+    } else {
+        // GPUI sends this key along the path of the prompt
+        cx.stop_propagation();
+        let keystroke = event.keystroke.clone();
+        window.defer(cx, move |window, cx| {
+            window.dispatch_keystroke(keystroke, cx);
+        });
     }
 }
 
