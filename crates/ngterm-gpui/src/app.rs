@@ -1082,15 +1082,17 @@ mod tests {
         let first = held(cx).expect("a pane has the keyboard");
         assert_ne!(first, other);
 
-        press(cx, "ctrl-tab");
-        for modifiers in [gpui_kit::Modifiers::control(), gpui_kit::Modifiers::default()] {
+        let modifiers = |cx: &mut gpui_kit::TestAppContext, modifiers| {
             let event = gpui_kit::PlatformInput::ModifiersChanged(gpui_kit::ModifiersChangedEvent {
                 modifiers,
                 ..gpui_kit::ModifiersChangedEvent::default()
             });
             any.update(cx, |_, window, cx| window.dispatch_event(event, cx))
                 .unwrap();
-        }
+        };
+        modifiers(cx, gpui_kit::Modifiers::control());
+        press(cx, "ctrl-tab");
+        modifiers(cx, gpui_kit::Modifiers::default());
         assert_eq!(held(cx), Some(other), "the release of Control");
 
         crate::terminal::run_frame(&mut drawn);
@@ -1115,10 +1117,30 @@ mod tests {
         assert!(![first, other].contains(&fresh), "New Session");
     }
 
-    /// As [`an_input_that_moves_the_focus_gives_the_keyboard_before_the_next_key`], for a key that answers a held exit.
     #[gpui_kit::test]
     fn the_key_that_closes_a_held_overlay_gives_the_pane_the_keyboard_before_the_next_key(
         cx: &mut gpui_kit::TestAppContext,
+    ) {
+        input_closes_a_held_overlay(cx, |_, window, cx| {
+            window.dispatch_keystroke(gpui_kit::Keystroke::parse("q").unwrap(), cx);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_composed_text_that_closes_a_held_overlay_gives_the_pane_the_keyboard_before_the_next_key(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        input_closes_a_held_overlay(cx, |view, window, cx| {
+            view.update(cx, |view, cx| {
+                gpui_kit::EntityInputHandler::replace_text_in_range(view, None, "q", window, cx);
+            });
+        });
+    }
+
+    /// As [`an_input_that_moves_the_focus_gives_the_keyboard_before_the_next_key`], for `input` on a held exit.
+    fn input_closes_a_held_overlay(
+        cx: &mut gpui_kit::TestAppContext,
+        input: impl FnOnce(&Entity<crate::terminal::TerminalView>, &mut gpui_kit::Window, &mut App),
     ) {
         use ngterm_proto::{Args, Command, command::SessionCmd};
 
@@ -1155,15 +1177,16 @@ mod tests {
                 |view: &mut crate::window::WindowView, _: &mut gpui_kit::Window, cx: &mut gpui_kit::Context<_>| {
                     let deck = view.deck().read(cx);
                     let page = deck.page(deck.shown()?)?;
-                    Some(page.overlays().program()?.terminal().clone())
+                    let program = page.overlays().program()?;
+                    Some((program.terminal().clone(), program.view().clone()))
                 };
             window.update(cx, find).unwrap()
         };
         let deadline = Instant::now() + std::time::Duration::from_secs(20);
-        let program = loop {
+        let (program, view) = loop {
             crate::terminal::run_frame(&mut drawn);
             let started =
-                program(cx).filter(|program| program.read_with(cx, |program, _| program.shared().is_realized()));
+                program(cx).filter(|(program, _)| program.read_with(cx, |program, _| program.shared().is_realized()));
             if let Some(started) = started {
                 break started;
             }
@@ -1182,9 +1205,7 @@ mod tests {
         });
         crate::terminal::run_frame(&mut drawn);
         assert_eq!(pane_with_keyboard(window, cx), None, "the overlay has the keyboard");
-        let key = gpui_kit::Keystroke::parse("q").unwrap();
-        any.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx))
-            .unwrap();
+        any.update(cx, |_, window, cx| input(&view, window, cx)).unwrap();
         assert_eq!(
             pane_with_keyboard(window, cx).map(|(session, pane, _)| (session, pane)),
             under

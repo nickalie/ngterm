@@ -4826,7 +4826,7 @@ fn a_chord_and_composed_text_ask_for_the_lead_and_are_no_input(cx: &mut TestAppC
         shared.set_lead_covered(true);
         shared.hold_keys(Some(KeyHold::every_key(move || {
             counted.set(counted.get() + 1);
-            asking.upgrade().unwrap().ask_lead();
+            asking.upgrade().unwrap().set_lead_asked(true);
         })));
         if by_text {
             f.view.update_in(f.cx, |view, window, cx| {
@@ -4847,6 +4847,27 @@ fn a_chord_and_composed_text_ask_for_the_lead_and_are_no_input(cx: &mut TestAppC
         shared.set_lead_covered(false);
         assert_eq!(f.got("z"), "bz", "by text: {by_text}");
     }
+}
+
+/// Input that waited can move the focus as new input does, and the next key can come before the loop runs.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn input_that_waited_runs_the_queued_tasks_at_its_end(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, RECORD, config(""));
+    f.activate();
+    f.focus();
+    let main_loop = crate::main_loop::GpuiMainLoop::new(f.cx.executor());
+    let count = f.cx.new(|_| 0);
+    f.cx.update(|_, cx| crate::main_loop::drive(main_loop.tasks(), count.clone(), |_, _| {}, cx).detach());
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    shared.set_lead_covered(true);
+    shared.set_lead_asked(true);
+    f.type_keys("a");
+    let counts = ngterm_host::MainLoop::post(&main_loop, Box::new(|count: &mut i32| *count += 1));
+    assert!(counts.is_ok());
+    shared.set_lead_covered(false);
+    f.terminal.update(f.cx, |_, cx| cx.notify());
+    assert_eq!(count.read_with(f.cx, |count, _| *count), 1);
 }
 
 /// A program that ended at once holds its exit, and the text that waited is no answer to "Press any key to close".

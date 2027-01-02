@@ -1,5 +1,6 @@
 //! [`MainLoop`] over GPUI's executors: control connections, the bus and the signal thread post tasks from their own
-//! threads, and one foreground task runs them one at a time, in posting order, with the state the main thread owns.
+//! threads, and one foreground task runs them one at a time, in posting order, with the state the main thread owns. An
+//! input event runs the queued ones at its end ([`run_after_input`]).
 //!
 //! The posting side is a channel sender plus GPUI's background executor for the delayed tasks' timers; the
 //! foreground executor is `!Send` and stays with the consumer ([`drive`]). A delayed task waits in a registry until
@@ -107,7 +108,8 @@ impl<S: 'static> MainLoop<S> for GpuiMainLoop<S> {
 /// Each task gets a pass of GPUI's loop of its own: the consumer yields after every one, so the platform's events
 /// that arrived before a task are handled before it. Without the yield a burst of tasks ran in one pass, and an X11
 /// `ConfigureNotify` a task's own request read into the connection's queue (a `window.resize`) waited behind the
-/// whole burst, so a quit queued in it saved the window's size from before the resize.
+/// whole burst, so a quit queued in it saved the window's size from before the resize. Only an input event runs up to
+/// [`INPUT_TURN_TASKS`] of them in its own pass ([`run_after_input`]).
 pub fn drive<S: 'static>(
     tasks: async_channel::Receiver<MainTask<S>>,
     state: Entity<S>,
@@ -144,27 +146,20 @@ struct InputTurn(Rc<dyn Fn(&mut App)>);
 
 impl Global for InputTurn {}
 
-/// Makes `turn` what the queued tasks of an input event are.
-#[cfg(all(test, feature = "html", target_os = "linux"))]
-pub(crate) fn set_input_turn(turn: impl Fn(&mut App) + 'static, cx: &mut App) {
-    cx.set_global(InputTurn(Rc::new(turn)));
-}
-
 /// Runs the queued tasks at the end of this input event: the system can hand over the next key in the same pass, and
-/// that key belongs to what this event gave the keyboard to.
+/// that key belongs to what this event gave the keyboard to. Each entry of input calls it, whatever takes the input:
+/// the router for a key press, a terminal for composed text, and the window for a modifier or a mouse button.
+///
+/// The notices of the event come first: a field sends an edit in one, and a task that runs before it takes the edit
+/// back.
 pub fn run_after_input(cx: &mut App) {
     cx.defer(|cx| {
-        if let Some(turn) = cx.try_global::<InputTurn>().map(|turn| Rc::clone(&turn.0)) {
-            turn(cx);
-        }
+        cx.defer(|cx| {
+            if let Some(turn) = cx.try_global::<InputTurn>().map(|turn| Rc::clone(&turn.0)) {
+                turn(cx);
+            }
+        });
     });
-}
-
-/// As [`run_after_input`], for a key that the app itself takes and no program gets: it can pick, close or answer
-/// something that gives the keyboard to a pane. The notices of the press come first: a field sends an edit in one, and a
-/// task that runs before it takes the edit back.
-pub fn run_after_own_key(cx: &mut App) {
-    cx.defer(run_after_input);
 }
 
 /// As [`run_after_input`], for a mouse button: the press can move the focus itself, and the listeners that tell the deck

@@ -1077,9 +1077,9 @@ pub fn key_down(
     };
     let on_page = |element: gpui_kit::Entity<PageView>| element.read(cx).focus().is_focused(window);
     if !page.element().is_some_and(on_page) {
-        return super::super::panel::failure_key(&page.overlay(), stroke, page.poster(), cx);
+        return super::super::panel::failure_key(&page.overlay(), stroke, page.poster());
     }
-    if super::super::panel::failed_key(&page.overlay(), stroke, page.poster(), cx) {
+    if super::super::panel::failed_key(&page.overlay(), stroke, page.poster()) {
         return true;
     }
     if !page.holds_native_keyboard() {

@@ -1256,6 +1256,7 @@ impl Render for WindowView {
                 if !event.modifiers.control {
                     view.switcher.update(cx, SessionSwitcher::release);
                 }
+                crate::main_loop::run_after_input(cx);
                 view.deck
                     .update(cx, |deck, cx| deck.modifiers_changed(event.modifiers, window, cx));
             }))

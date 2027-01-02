@@ -3298,6 +3298,7 @@ fn a_hover_flag_change_moves_the_pointer_out_or_back_in() {
 fn the_keys_after_the_one_that_takes_the_lead_reach_the_program_once_the_pane_leads(cx: &mut TestAppContext) {
     the_keys_after_the_ask_reach_the_program(cx, |h, _, _| {
         h.cx.simulate_keystrokes("a");
+        h.turn();
         // held a little too long
         crate::keymap_dispatch::simulate_repeats(true);
         h.cx.simulate_keystrokes("a a");
@@ -3319,6 +3320,8 @@ fn the_keys_after_the_ask_reach_the_program(cx: &mut TestAppContext, ask: impl F
     let resources = live_resources();
     let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
     ask(&mut h, session, &token);
+    // the event runs the queued tasks at its end
+    h.turn();
     h.cx.simulate_keystrokes("b c");
     let nonce = take_over(&mut h, session, "d");
     h.cx.simulate_keystrokes("e");
@@ -3338,12 +3341,16 @@ fn the_keys_after_the_ask_reach_the_program(cx: &mut TestAppContext, ask: impl F
 fn the_key_after_a_takeover_that_failed_asks_again_and_is_no_input(cx: &mut TestAppContext) {
     let resources = live_resources();
     let (mut h, session, token, _) = covered_live_pane(cx, resources.path());
-    h.cx.simulate_keystrokes("a b");
+    h.cx.simulate_keystrokes("a");
+    h.turn();
+    h.cx.simulate_keystrokes("b");
     let nonce = take_over(&mut h, session, "c");
     report_role(&mut h, session, &token, &nonce, "follower");
     assert!(h.shared(session, &token).lead_covered());
 
-    h.cx.simulate_keystrokes("x y");
+    h.cx.simulate_keystrokes("x");
+    h.turn();
+    h.cx.simulate_keystrokes("y");
     let nonce = take_over(&mut h, session, "z");
     // the user still holds the key that asked
     crate::keymap_dispatch::simulate_repeats(true);
@@ -3356,29 +3363,21 @@ fn the_key_after_a_takeover_that_failed_asks_again_and_is_no_input(cx: &mut Test
     assert!(!text.contains(['a', 'b', 'c', 'x']), "{text:?}");
 }
 
-/// The windows can sync for another task while the ask is still in the queue.
-#[gpui_kit::test]
-fn a_sync_before_the_core_has_the_ask_keeps_the_input_after_it(cx: &mut TestAppContext) {
-    the_keys_after_the_ask_reach_the_program(cx, |h, _, _| {
-        h.cx.simulate_keystrokes("a");
-        let (deck, state) = (h.deck.clone(), &mut h.state);
-        h.cx.update(|window, cx| deck.update(cx, |deck, cx| deck.reconcile(&mut state.core, false, window, cx)));
-    });
-}
-
 /// An ask that starts no attach leaves the cover as it was, and the next key asks again.
 #[gpui_kit::test]
 fn a_key_after_an_ask_that_started_nothing_asks_again(cx: &mut TestAppContext) {
     let resources = live_resources();
     let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
     h.cx.simulate_keystrokes("a");
-    h.cx.simulate_keystrokes("b");
     h.turn();
+    h.cx.simulate_keystrokes("b");
     for replacement in h.state.core.take_pane_replacements() {
         h.state.core.replacement_dropped(&replacement);
     }
     h.turn();
-    h.cx.simulate_keystrokes("x y");
+    h.cx.simulate_keystrokes("x");
+    h.turn();
+    h.cx.simulate_keystrokes("y");
     let nonce = take_over(&mut h, session, "z");
     report_role(&mut h, session, &token, &nonce, "leader");
     let fresh = h.shared(session, &token);
@@ -3395,7 +3394,6 @@ fn shown_text(shared: &Shared) -> String {
 /// Runs the one takeover that the core asked for, `typed` between the new terminal and the start of its program; the nonce
 /// of its attachment.
 fn take_over(h: &mut Harness<'_>, session: Uuid, typed: &'static str) -> String {
-    h.turn();
     let replacements = h.state.core.take_pane_replacements();
     assert_eq!(replacements.len(), 1, "one takeover");
     let (deck, state) = (h.deck.clone(), &mut h.state);
@@ -3405,6 +3403,7 @@ fn take_over(h: &mut Harness<'_>, session: Uuid, typed: &'static str) -> String 
         })
     }));
     h.state.core.pane_replaced(&replacements[0]);
+    h.turn();
     h.cx.simulate_keystrokes(typed);
     h.until("the fresh terminal to start", |h| h.realized(session, StatusPane::Left));
     let env = &replacements[0].env;

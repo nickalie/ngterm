@@ -1776,7 +1776,7 @@ fn a_follower_is_covered_and_taken_over_with_the_claim() {
     assert!(report(&mut live, &token, &nonce, "follower", 1));
     let cover = live.core().pane_lead_cover(&token).unwrap();
     assert_eq!(
-        (cover.title, cover.offers_takeover, cover.attaching),
+        (cover.title, cover.offers_takeover, cover.asked),
         ("In use from another machine", true, false)
     );
     let sid = wire(live.session);
@@ -1874,8 +1874,8 @@ fn a_reattach_without_the_claim_reads_reconnecting() {
     unowned_retry(&mut live, &token, &nonce);
     let cover = live.core().pane_lead_cover(&token).unwrap();
     assert_eq!(
-        (cover.title, cover.offers_takeover, cover.attaching),
-        ("Reconnecting…", true, true)
+        (cover.title, cover.offers_takeover, cover.asked),
+        ("Reconnecting…", true, false)
     );
 }
 
@@ -1910,6 +1910,7 @@ fn a_key_on_a_reconnecting_cover_queues_the_claim() {
     let fresh = unowned_retry(&mut live, &token, &nonce);
     assert!(live.fixture.core.take_pane_lead(live.session, &token));
     assert!(live.core().take_pane_replacements().is_empty());
+    assert!(live.core().pane_lead_cover(&token).unwrap().asked);
     // the first report already leads: nothing more to ask
     assert!(report(&mut live, &token, &fresh, "leader", 1));
     assert!(live.core().take_pane_replacements().is_empty());
@@ -1937,7 +1938,7 @@ fn a_key_on_a_reconnecting_cover_takes_over_a_follower_report() {
     assert!(replacements.len() == 1 && claims(&replacements[0]));
     let cover = live.core().pane_lead_cover(&token).unwrap();
     assert_eq!(
-        (cover.title, cover.offers_takeover, cover.attaching),
+        (cover.title, cover.offers_takeover, cover.asked),
         ("Taking over…", false, true)
     );
     assert!(

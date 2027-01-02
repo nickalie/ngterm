@@ -29,8 +29,8 @@
 //!   ([`Early`]) and takes it as new input once it is ready. The input goes with the keyboard: the view that loses the
 //!   keyboard drops it, as no other program may get it. A chord bound to `goto_split` does not wait, as the keys after it
 //!   are for the other pane. A key sequence waits, and the input after one that ended in a `goto_split` is dropped.
-//! - The first input on a cover asks for the lead and is no input for the program, and a key's repeats are none. The input
-//!   after it waits. If the ask fails, that input is dropped, and the next input asks again.
+//! - Input on a cover asks for the lead and is no input for the program, and a key's repeats are none. The input after
+//!   it waits while the lead is on its way. If the pane does not get the lead, that input is dropped.
 //! - Focus reports (mode 1004): the view holds the keyboard and its window is active; sent on each change.
 
 use std::cell::RefCell;
@@ -239,7 +239,7 @@ pub(super) struct KeyState {
     ime_bounds: Option<Bounds<Pixels>>,
     /// The dead key waiting for the next key (macOS).
     dead_keys: DeadKeys,
-    /// The key that handed a held question back or asked for the lead, until its release: its repeats stay off the
+    /// The key that handed a held question back or that a hold took, until its release: its repeats stay off the
     /// program.
     spent: Option<u32>,
     subscriptions: Vec<Subscription>,
@@ -279,7 +279,7 @@ impl KeyPerformer<'_> {
         let shared = self.surface.shared();
         if shared.holds_keys() {
             if self.pane.encodes_key(&self.stroke.input()) {
-                shared.takes_input(self.app);
+                shared.takes_input();
             }
             return;
         }
@@ -301,8 +301,8 @@ enum KeyTaker {
     Terminal,
     /// The terminal has no pane and waits for none.
     Window,
-    /// Nobody: the key gave back the question that the pane held for the phones or asked for the lead, or it repeats such
-    /// a key ([`KeyState::spent`]).
+    /// Nobody: a hold took the key, it gave back the question that the pane held for the phones, or it repeats such a
+    /// key ([`KeyState::spent`]).
     Spent,
 }
 
@@ -430,9 +430,8 @@ impl TerminalView {
         if self.repeats_spent(stroke) {
             return KeyTaker::Spent;
         }
-        let asks = self.shared.lacks_ask();
         let waits = self.awaits_ready();
-        if waits && !asks && self.goes_to_split(stroke) {
+        if waits && self.goes_to_split(stroke) {
             return KeyTaker::Terminal;
         }
         // a paste on a covered pane is refused there and keeps the lead, as upstream's Edit ▸ Paste
@@ -440,16 +439,14 @@ impl TerminalView {
             self.shared.queue(super::Effect::Paste(ClipboardLocation::Standard));
             return KeyTaker::Terminal;
         }
-        let held = self.shared.takes_every_key(cx);
-        if asks && held {
-            self.keys.spent = Some(stroke.identity);
-            return KeyTaker::Spent;
-        }
+        let held = self.shared.takes_every_key();
         if waits {
             self.keys.early.push(EarlyInput::Key(stroke.clone()), now(cx));
-        }
-        if held || waits {
             return KeyTaker::Terminal;
+        }
+        if held {
+            self.keys.spent = Some(stroke.identity);
+            return KeyTaker::Spent;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
             return KeyTaker::Window;
@@ -577,17 +574,23 @@ impl TerminalView {
         }
     }
 
-    /// Whether input waits: the terminal is not ready, or it did not take the input that came before.
+    /// Whether input waits: the terminal is not ready, or it did not take the input that came before. Under a cover it
+    /// waits only for a lead that is on its way, as it asks for the lead otherwise.
     fn awaits_ready(&self) -> bool {
-        self.role == ViewRole::Owner && (self.shared.awaits_input() || !matches!(self.keys.early, Early::Empty))
+        let waits = if self.shared.lead_covered() {
+            self.shared.lead_comes()
+        } else {
+            self.shared.is_unready() || !matches!(self.keys.early, Early::Empty)
+        };
+        self.role == ViewRole::Owner && waits
     }
 
     /// Takes the input that waited, in order, once the terminal is ready and if it still has the keyboard.
     fn take_early_input(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.shared.awaits_input() || matches!(self.keys.early, Early::Empty) {
+        if self.shared.is_unready() || matches!(self.keys.early, Early::Empty) {
             return;
         }
-        let early = self.take_early();
+        let early = std::mem::take(&mut self.keys.early);
         // a program that ended meanwhile gets none, and the input was no answer to the hold
         if !self.focus.is_focused(window) || self.shared.holds_keys() {
             return;
@@ -612,25 +615,18 @@ impl TerminalView {
                 break;
             }
         }
+        crate::main_loop::run_after_input(cx);
         cx.notify();
     }
 
-    fn take_early(&mut self) -> Early {
-        std::mem::take(&mut self.keys.early)
+    /// Drops the input that waited, as its program does not get it.
+    pub(crate) fn drop_early(&mut self) {
+        self.keys.early = Early::Empty;
     }
 
-    /// This view replaces `old` with the keyboard: its terminal takes the lead that the user asked for there, and the
-    /// input that waited.
+    /// This view replaces `old` with the keyboard, and takes the input that waited there.
     pub(crate) fn continue_input(&mut self, old: &mut Self) {
-        self.shared.continue_lead(&old.shared);
-        self.keys.early = old.take_early();
-    }
-
-    /// No attach that can bring the lead of this covered pane is on its way: what waited for a failed ask goes.
-    pub(crate) fn lead_settled(&mut self) {
-        if self.shared.end_failed_ask() {
-            self.take_early();
-        }
+        self.keys.early = std::mem::take(&mut old.keys.early);
     }
 
     /// A key release. The program gets it only for a key that it holds, whatever the app's keymap, the binds, a held
@@ -717,7 +713,7 @@ impl TerminalView {
         if self.keys.held.replace(focused) != Some(focused) {
             if !focused {
                 self.drop_dead_key();
-                self.take_early();
+                self.drop_early();
                 self.release_keys();
             }
             if focused {
@@ -838,10 +834,9 @@ impl TerminalView {
         if text.is_empty() {
             return;
         }
-        let asks = self.shared.lacks_ask();
         let waits = self.awaits_ready();
-        let held = self.shared.takes_input(cx);
-        if waits && !(asks && held) {
+        let held = self.shared.takes_input();
+        if waits {
             self.keys.early.push(EarlyInput::Text(text.to_owned()), now(cx));
         }
         if waits || held {
@@ -974,6 +969,7 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        crate::main_loop::run_after_input(cx);
         if !text.is_empty() {
             self.terminal.update(cx, |_, cx| {
                 cx.emit(super::TerminalEvent::Keystroke(

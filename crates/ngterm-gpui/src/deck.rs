@@ -1354,7 +1354,6 @@ impl Deck {
                     state.settle();
                 }
             });
-            crate::main_loop::run_after_input(cx);
             return;
         }
         let points = pane.shared.font_points();
@@ -2236,7 +2235,7 @@ fn drop_into(terminal: &Entity<Terminal>) -> pane_lead::Dropped {
 fn cover_clicks(poster: &Poster, session: Uuid, pane: &PaneTerminal) -> pane_lead::Clicks {
     let (take_poster, take_token) = (poster.clone(), pane.token().to_owned());
     let (poster, token) = (poster.clone(), pane.token().to_owned());
-    let (terminal, shared) = (pane.terminal.downgrade(), Rc::clone(&pane.shared));
+    let terminal = pane.terminal.downgrade();
     let pressed = move |cx: &mut App| {
         let _ = terminal.update(cx, |_, cx| cx.emit(TerminalEvent::Pressed));
     };
@@ -2244,7 +2243,10 @@ fn cover_clicks(poster: &Poster, session: Uuid, pane: &PaneTerminal) -> pane_lea
     pane_lead::Clicks {
         take: Rc::new(move |_, cx| {
             pressed(cx);
-            ask_lead(&take_poster, session, &take_token, &shared);
+            let token = take_token.clone();
+            post(&take_poster, move |state: &mut AppState| {
+                take_lead(state, session, &token);
+            });
         }),
         retry: Rc::new(move |_, cx| {
             retried(cx);
@@ -2258,15 +2260,10 @@ fn cover_clicks(poster: &Poster, session: Uuid, pane: &PaneTerminal) -> pane_lea
     }
 }
 
-/// Asks the core for the lead of the pane `token` of `session`, whose terminal is `shared`. The state settles in each
-/// case, as the sync after it ends an ask that brought no attach ([`hold_keys`]).
-fn ask_lead(poster: &Poster, session: Uuid, token: &str, shared: &Shared) {
-    let (token, ask) = (token.to_owned(), shared.ask_lead());
-    post(poster, move |state: &mut AppState| {
-        state.core.take_pane_lead(session, &token);
-        ask.store(true, Ordering::Relaxed);
+fn take_lead(state: &mut AppState, session: Uuid, token: &str) {
+    if state.core.take_pane_lead(session, token) {
         state.settle();
-    });
+    }
 }
 
 /// Marks every terminal of `page` holding its keys or not: covered or waiting to be attached again (a key press asks
@@ -2277,8 +2274,8 @@ fn hold_keys(page: &Page, poster: &Poster, cx: &mut App) {
         pane.cover_holds.set(cover.is_some_and(|cover| cover.holds_keys));
         let lead = cover.and_then(|cover| cover.cover.as_ref());
         pane.shared.set_lead_covered(lead.is_some());
-        if lead.is_some_and(|lead| !lead.attaching) {
-            pane.view.update(cx, |view, _| view.lead_settled());
+        if pane.shared.set_lead_asked(lead.is_some_and(|lead| lead.asked)) {
+            pane.view.update(cx, |view, _| view.drop_early());
         }
         refresh_hold(pane, poster, page.session);
         watch_question(pane, page.session);
@@ -2317,11 +2314,9 @@ fn refresh_hold(pane: &PaneTerminal, poster: &Poster, session: Uuid) {
             KeyHold::input_key(run)
         })
     } else if covered {
-        let shared = Rc::downgrade(&pane.shared);
         Some(KeyHold::every_key(move || {
-            if let Some(shared) = shared.upgrade() {
-                ask_lead(&poster, session, &token, &shared);
-            }
+            let token = token.clone();
+            post(&poster, move |state: &mut AppState| take_lead(state, session, &token));
         }))
     } else {
         None

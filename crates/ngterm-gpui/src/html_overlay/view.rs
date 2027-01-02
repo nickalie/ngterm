@@ -461,7 +461,7 @@ impl PageView {
         }
         self.page.user_input(false);
         if !self.engine_gets(native.identity, true) {
-            return panel::failed_key(&self.page.overlay(), native, self.page.poster(), cx);
+            return panel::failed_key(&self.page.overlay(), native, self.page.poster());
         }
         // a viewer steps back one layer per press, and the engine's key carries no repeat for its script to drop
         if held_escape(keystroke, native) && self.page.overlay().source.kind().is_viewer() {

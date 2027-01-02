@@ -728,6 +728,7 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
 }
 
 fn intercept_in(contexts: &[KeyContext], event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    crate::main_loop::run_after_input(cx);
     ROUTER.with_borrow_mut(|router| router.pressed = None);
     // GPUI's keystroke for a lone modifier pressed and released: the modifier change it stands for goes on to the
     // listeners (a link under the pointer goes dark), never to the keymap or the terminal
@@ -750,7 +751,7 @@ fn intercept_in(contexts: &[KeyContext], event: &KeystrokeEvent, window: &mut Wi
     let holder = if replay {
         Holder::Nothing
     } else {
-        holder_of_press(window, cx)
+        Holder::of(window, cx)
     };
     let in_app = matches!(holder, Holder::App(_));
     let (chord_held, strays) =
@@ -817,15 +818,6 @@ fn intercept_in(contexts: &[KeyContext], event: &KeystrokeEvent, window: &mut Wi
     }
 }
 
-/// What has the keyboard at a press. What a part of the app posts for the press runs before the next key.
-fn holder_of_press(window: &Window, cx: &mut App) -> Holder {
-    let holder = Holder::of(window, cx);
-    if matches!(holder, Holder::App(_)) {
-        crate::main_loop::run_after_own_key(cx);
-    }
-    holder
-}
-
 /// Whether `chord` is Ctrl+Tab's, the window's own switcher: never the matcher's.
 #[cfg(all(feature = "html", any(windows, target_os = "macos")))]
 fn is_switcher(chord: &Chord) -> bool {
@@ -883,7 +875,7 @@ fn acts_in_app(keystroke: &gpui_kit::Keystroke, contexts: &[KeyContext]) -> bool
 }
 
 /// Posts what fired; a custom command carries the terminal typed in, read now.
-fn fire(origin: KeyOrigin, fired: Fired, window: &Window, cx: &mut App) {
+fn fire(origin: KeyOrigin, fired: Fired, window: &Window, cx: &App) {
     #[cfg(test)]
     ROUTER.with_borrow_mut(|router| router.fired.push(fired.clone()));
     let Some(poster) = ROUTER.with_borrow(|router| router.poster.clone()) else {
@@ -896,7 +888,6 @@ fn fire(origin: KeyOrigin, fired: Fired, window: &Window, cx: &mut App) {
     state::post(&poster, move |state: &mut AppState| {
         state.keymap_fired(origin, fired, typing);
     });
-    crate::main_loop::run_after_input(cx);
 }
 
 /// What the router did with a press.

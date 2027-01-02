@@ -563,9 +563,9 @@ and how this build does it where the OS matters:
   closes at a key that has input for a program, also at an autorepeat (`KeyHold` in
   `crates/ngterm-gpui/src/terminal.rs`). A program that ended gets no more input, also if a job that it left still has
   the terminal open. A cover and the "any key or click retries now" panel take each key before the bindings, but a
-  covered pane refuses a paste chord and stays covered. The key that asks for the lead is not sent, and its autorepeats
-  are not sent. The input after it waits for the lead. If the pane does not get the lead, that input is dropped, and the
-  next key asks again.
+  covered pane refuses a paste chord and stays covered. The key that a cover takes is not sent, and its autorepeats
+  are not sent. The input after a key that asks for the lead waits for the lead. If the pane does not get the lead, that
+  input is dropped, and the next key asks again.
 - Input for a pane that is not ready waits in order and goes to its program when the pane is ready (`Early` in
   `crates/ngterm-gpui/src/terminal/keyboard.rs`). A pane is not ready until its program starts, or while another
   machine leads it. A chord bound to `goto_split` does not wait. A key sequence waits, and the input after one that ends
@@ -1796,7 +1796,7 @@ small differences):
 - `copy-on-select`, `right-click-action` and `copy_to_clipboard` without a format make a `mixed` copy: the text, and beside it
   the same text as HTML. Each store above holds both parts. A paste in a terminal, `paste_from_selection` and an OSC 52
   read take the text alone. A selection without text copies nothing.
-- A copy by a key or the mouse is on its clipboard before the app takes the next input (`write_copies` in
+- A copy by a key or the mouse is on its clipboard before the app takes the next input (`run_urgent` in
   `keyboard.rs`). Thus a paste directly after it gets the copied text, also in a page or another pane.
 - The HTML of a long text with many colors takes time to make and is several times as large as the text. Above 1 MiB of
   text, `copy-on-select` copies the text alone. `copy_to_clipboard` and `right-click-action` make the HTML for each

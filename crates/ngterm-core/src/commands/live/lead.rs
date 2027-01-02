@@ -201,8 +201,8 @@ pub struct LeadCover {
     /// The cover asks for a key press or click to take the pane over; not while a takeover is on its way or the
     /// pane waits to reconnect.
     pub offers_takeover: bool,
-    /// An attach that can bring the lead is on its way, or waits for its host.
-    pub attaching: bool,
+    /// This machine has asked for the lead: the attach under way claims it, or takes it on its first report.
+    pub asked: bool,
 }
 
 impl Core {
@@ -397,7 +397,7 @@ impl Core {
         Some(LeadCover {
             title,
             offers_takeover: !taking_over && !waiting,
-            attaching: waiting || leads.reattaching(identity),
+            asked: !waiting && (taking_over || leads.claims.contains(&identity)),
         })
     }
 

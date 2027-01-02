@@ -1382,8 +1382,7 @@ pub fn key_down(
     };
     let element = focused.read(cx);
     if !element.focus().is_focused(window) {
-        let page = Rc::clone(element.page());
-        return super::panel::failure_key(&page.overlay(), stroke, page.poster(), cx);
+        return super::panel::failure_key(&element.page().overlay(), stroke, element.page().poster());
     }
     let source = crate::terminal::input::current_source(keystroke);
     focused.update(cx, |element, cx| element.key_down(keystroke, stroke, &source, cx))
