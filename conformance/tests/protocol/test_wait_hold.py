@@ -36,7 +36,8 @@ def _gated_command(marker, gate, lines=None):
     if lines is not None and lines.cmd:
         wait = "ping -n 2 127.0.0.1 > nul"
         return (
-            f"echo {head}^{tail} & {wait} & "
+            # cmd prints a blank before the `&` too
+            f"echo {head}^{tail}& {wait} & "
             f"for /l %i in (0,0,1) do @if exist {lines.quote(gate)} (exit 3) else {wait}"
         )
     if lines is None and WINDOWS:
