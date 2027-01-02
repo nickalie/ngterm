@@ -121,9 +121,15 @@ def _pane_has(ctl, sid, pane, text):
     ctl.wait_text(sid, re.escape(text), pane=pane, all=True)
 
 
-def _pane_gets_the_keyboard(ctl, ui, sid, pane="left"):
-    _pane_has(ctl, sid, pane, _typed(ui))
+def _pane_has_line(ctl, ui, sid, pane, text):
+    """The pane has `text`, and Return ends its line. The answer of `cat` would split text that comes before it."""
+    _pane_has(ctl, sid, pane, text)
     ui.press("return")
+    ctl.wait_text(sid, rf"{re.escape(text)}[\s\S]*{re.escape(text)}", pane=pane, all=True)
+
+
+def _pane_gets_the_keyboard(ctl, ui, sid, pane="left"):
+    _pane_has_line(ctl, ui, sid, pane, _typed(ui))
 
 
 def _typed_across(ui, action):
@@ -374,8 +380,7 @@ def test_text_typed_into_the_other_pane_loses_nothing_while_a_page_closes(ctl, u
         _pane_gets_the_keyboard(ctl, ui, cat)
         typed = _typed_across(ui, close_itself if closes == "script" else lambda: _close(ctl, cat, "right"))
         _gone(ctl, cat, "right")
-        _pane_has(ctl, cat, "left", typed)
-        ui.press("return")
+        _pane_has_line(ctl, ui, cat, "left", typed)
         _pane_gets_the_keyboard(ctl, ui, cat)
         assert not find_session(ctl.tree(), cat).get("splitFocused"), "the close moved the split focus"
 
@@ -581,8 +586,7 @@ def test_a_page_closes_in_a_window_behind_the_one_with_the_keyboard(launch, ui_f
     _pane_gets_the_keyboard(ctl, ui, second)
     typed = _typed_across(ui, lambda: _close(ctl, first))
     _gone(ctl, first, window=behind)
-    _pane_has(ctl, second, "left", typed)
-    ui.press("return")
+    _pane_has_line(ctl, ui, second, "left", typed)
     _pane_gets_the_keyboard(ctl, ui, second)
     ui.mouse_click(_row(ui, "first-row"))
     _pane_gets_the_keyboard(ctl, ui, first)
