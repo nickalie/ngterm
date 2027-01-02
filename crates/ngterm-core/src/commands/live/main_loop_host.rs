@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use ngterm_host::{HostError, KillOutcome, LiveScreen, LiveSessionRecord, ProcessRecord, SessionHost};
 
+use super::clock::Clock;
 use super::endings::Endings;
 use super::listing::{Listed, Listings};
 
@@ -28,6 +29,7 @@ pub(super) struct MainLoopHost {
     restarting: Restarting,
     listings: Arc<Listings>,
     endings: Endings,
+    clock: Clock,
     main_loop: ThreadId,
 }
 
@@ -38,12 +40,14 @@ impl MainLoopHost {
         restarting: Restarting,
         listings: Arc<Listings>,
         endings: Endings,
+        clock: Clock,
     ) -> Self {
         Self {
             inner,
             restarting,
             listings,
             endings,
+            clock,
             main_loop: thread::current().id(),
         }
     }
@@ -61,7 +65,7 @@ impl MainLoopHost {
             .flatten()
             .min()
             .copied()?;
-        Some(due.saturating_duration_since(Instant::now()).min(LISTING))
+        Some(due.saturating_duration_since(self.clock.now()).min(LISTING))
     }
 
     /// The listing a main-loop caller gets without a call to the server ([`Listings::answer`]).
@@ -161,6 +165,7 @@ mod tests {
             restarting,
             Arc::default(),
             Endings::default(),
+            Clock::default(),
         );
         (inner, host)
     }
