@@ -8,6 +8,7 @@ use ngterm_host::{MainLoop, MainLoopClosed, MainTask};
 use windows_sys::Win32::UI::WindowsAndMessaging::WM_ENDSESSION;
 
 use super::*;
+use crate::state::AppState;
 
 const CHILD: &str = "W_GPUI_CONSOLE_CHILD";
 
@@ -51,7 +52,7 @@ fn launch_child() {
     if std::env::var(CHILD).as_deref() != Ok("launch") {
         return;
     }
-    crate::app::LAUNCHING.store(true, Ordering::Release);
+    crate::signals::dead_log::install();
     assert_eq!(console(CTRL_C_EVENT), TRUE);
     thread::sleep(crate::signals::QUIT_LIMIT * 20);
     std::process::exit(7);
@@ -98,6 +99,7 @@ fn console_child() {
     let Ok(first) = std::env::var(CHILD) else {
         return;
     };
+    crate::app::LAUNCHING.store(false, Ordering::Release);
     request_quit("no main loop yet");
     let (sender, tasks) = mpsc::channel();
     let queue: Arc<dyn MainLoop<AppState>> = Arc::new(Queue(sender));

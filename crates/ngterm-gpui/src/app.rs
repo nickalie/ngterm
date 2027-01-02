@@ -275,7 +275,6 @@ pub struct Launch {
 /// Runs the app until it quits; the exit status.
 #[must_use]
 pub fn run(launch: Launch) -> i32 {
-    LAUNCHING.store(true, Ordering::Release);
     // GPUI's Linux default quits when the last window closes, which hiding the quick terminal (a removed layer
     // surface) would trigger: this app quits only through its own quit path
     let app = gpui_kit::application()
@@ -759,7 +758,7 @@ fn drain_session_link(shell: &Shell, state: &Entity<AppState>, cx: &mut App) -> 
 }
 
 /// Set until the launch has started the app.
-pub(crate) static LAUNCHING: AtomicBool = AtomicBool::new(false);
+pub(crate) static LAUNCHING: AtomicBool = AtomicBool::new(true);
 
 /// Whether the launch still runs: a URL the system opens then came with it (upstream's `AppDelegate.launchFinished`),
 /// and a quit cannot reach the main loop (`signals.rs`).
@@ -984,6 +983,25 @@ mod tests {
         assert_eq!(host.codes().len(), 1);
         cx.update(|cx| shut_down(&shell, cx));
         assert!(host.codes().is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_app_is_in_its_launch_until_the_end_of_it() {
+        let status = crate::signals::tests::run_child("app::tests::launch_child");
+        assert!(status.success(), "{status:?}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run by the_app_is_in_its_launch_until_the_end_of_it"]
+    fn launch_child() {
+        if !crate::signals::tests::is_child("app::tests::launch_child") {
+            return;
+        }
+        assert!(is_launching());
+        open_launch_link(None, &crate::state::detached_poster());
+        assert!(!is_launching());
     }
 
     #[cfg(all(feature = "html", target_os = "linux"))]

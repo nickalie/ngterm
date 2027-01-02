@@ -27,17 +27,23 @@ use signal_hook::consts::SIGTERM;
 #[cfg(unix)]
 use signal_hook::iterator::Signals;
 
-#[cfg(unix)]
 use crate::state::{AppState, Poster, post};
 
-/// Gives a launch that still runs [`QUIT_LIMIT`] to end, then ends the process.
+/// Gives a launch that still runs [`QUIT_LIMIT`] to end, then ends the process. Neither this nor its caller logs: the log
+/// file can be on the dead disk too.
 fn end_a_stuck_launch() {
     std::thread::sleep(QUIT_LIMIT);
     if crate::app::is_launching() {
-        tracing::warn!("quit: the launch does not end, so the process ends without it");
         ngterm_app::coverage::write_profile();
         end_process(0);
     }
+}
+
+fn post_quit(poster: &Poster, why: &'static str) {
+    post(poster, move |state: &mut AppState| {
+        tracing::info!("{why}: quitting");
+        state.request_quit();
+    });
 }
 
 /// Ends the process at once, without the exit handlers (`main.rs`, `exit_now`).
@@ -66,6 +72,9 @@ mod windows;
 #[cfg(windows)]
 pub use self::windows::quit_on_termination;
 
+#[cfg(test)]
+#[cfg(any(target_os = "linux", windows))]
+mod dead_log;
 #[cfg(test)]
 #[cfg(target_os = "linux")]
 pub(crate) mod tests;
@@ -99,8 +108,7 @@ pub fn quit_on_sigterm(poster: Poster) -> io::Result<()> {
                 return;
             };
             if signals.forever().next().is_some() {
-                tracing::info!("SIGTERM: quitting");
-                post(&poster, AppState::request_quit);
+                post_quit(&poster, "SIGTERM");
                 end_a_stuck_launch();
             }
         })?;

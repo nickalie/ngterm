@@ -17,7 +17,7 @@ use windows_sys::Win32::System::Console::{
     CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT, SetConsoleCtrlHandler,
 };
 
-use crate::state::{AppState, Poster, post};
+use crate::state::Poster;
 
 /// How long a console's closing or the session's end waits for the orderly shutdown (the quit deadline of
 /// `conformance/docs/rust-build.md`).
@@ -48,10 +48,9 @@ pub fn quit_on_termination(poster: Poster) -> io::Result<()> {
     })
 }
 
-fn request_quit(why: &str) {
-    tracing::info!("{why}: quitting");
+fn request_quit(why: &'static str) {
     if let Some(poster) = POSTER.get() {
-        post(poster, AppState::request_quit);
+        super::post_quit(poster, why);
     }
     if let Err(error) = thread::Builder::new().spawn(super::end_a_stuck_launch) {
         tracing::warn!(%error, "a launch that does not end holds the quit");

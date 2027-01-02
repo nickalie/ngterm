@@ -68,6 +68,7 @@ fn a_sigterm_ends_a_launch_that_does_not_end_and_no_other_app() {
 }
 
 fn terminated(launching: bool) -> ! {
+    super::dead_log::install();
     crate::app::LAUNCHING.store(launching, std::sync::atomic::Ordering::Release);
     super::quit_on_sigterm(crate::state::detached_poster()).unwrap();
     // SAFETY: raising a signal at this process, whose handler is installed.
