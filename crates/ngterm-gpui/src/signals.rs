@@ -3,6 +3,10 @@
 //! stopped) and GPUI's quit. Installed only once this process is the primary: a launch that forwards to a running
 //! ngterm keeps the defaults.
 //!
+//! The launch runs on the main thread, and its first saves wait for the disk, because their results decide what it
+//! restores. A launch that is not over [`QUIT_LIMIT`] after the request ends there, as a kill would end it: the user
+//! changed nothing yet, and each state file is whole.
+//!
 //! - Unix: SIGTERM, waited for on a thread of its own. A second SIGTERM gets the default action, as in the GTK build.
 //! - Windows ([`windows`]): the console's Ctrl+C and Ctrl+Break (a second one gets the default action, as a second
 //!   SIGTERM does) and its closing, and the session's end (`WM_QUERYENDSESSION`/`WM_ENDSESSION`, which Windows sends
@@ -17,6 +21,7 @@ use std::sync::{Arc, mpsc};
 #[cfg(unix)]
 use std::thread;
 
+use ngterm_core::persist::writer::QUIT_LIMIT;
 #[cfg(unix)]
 use signal_hook::consts::SIGTERM;
 #[cfg(unix)]
@@ -24,6 +29,37 @@ use signal_hook::iterator::Signals;
 
 #[cfg(unix)]
 use crate::state::{AppState, Poster, post};
+
+/// Gives a launch that still runs [`QUIT_LIMIT`] to end, then ends the process.
+fn end_a_stuck_launch() {
+    std::thread::sleep(QUIT_LIMIT);
+    if crate::app::is_launching() {
+        tracing::warn!("quit: the launch does not end, so the process ends without it");
+        ngterm_app::coverage::write_profile();
+        end_process(0);
+    }
+}
+
+/// Ends the process at once, without the exit handlers (`main.rs`, `exit_now`).
+pub fn end_process(status: i32) -> ! {
+    #[cfg(unix)]
+    // SAFETY: `_exit` only ends the process; nothing of this process runs after it, so no invariant can break.
+    unsafe {
+        libc::_exit(status)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // the exit code Windows records is the status's bits
+        let code = u32::from_ne_bytes(status.to_ne_bytes());
+        // SAFETY: a pseudo-handle that needs no closing and is always valid.
+        let process = unsafe { GetCurrentProcess() };
+        // SAFETY: the current process's pseudo-handle; nothing of this process runs after the call returns.
+        unsafe { TerminateProcess(process, code) };
+        // TerminateProcess of the current process does not return; should it, the ordinary exit ends it
+        std::process::exit(status)
+    }
+}
 
 #[cfg(windows)]
 mod windows;
@@ -65,6 +101,7 @@ pub fn quit_on_sigterm(poster: Poster) -> io::Result<()> {
             if signals.forever().next().is_some() {
                 tracing::info!("SIGTERM: quitting");
                 post(&poster, AppState::request_quit);
+                end_a_stuck_launch();
             }
         })?;
     let signals = Signals::new([SIGTERM])?;

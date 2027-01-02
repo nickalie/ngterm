@@ -60,6 +60,38 @@ fn sigterm_install_child() {
     eprintln!("survived SIGTERM");
 }
 
+/// The main thread of a launch that waits for a dead disk takes no task from the main loop.
+#[test]
+fn a_sigterm_ends_a_launch_that_does_not_end_and_no_other_app() {
+    assert_eq!(run_child("signals::tests::sigterm_launch_child").code(), Some(0));
+    assert_eq!(run_child("signals::tests::sigterm_launched_child").code(), Some(7));
+}
+
+fn terminated(launching: bool) -> ! {
+    crate::app::LAUNCHING.store(launching, std::sync::atomic::Ordering::Release);
+    super::quit_on_sigterm(crate::state::detached_poster()).unwrap();
+    // SAFETY: raising a signal at this process, whose handler is installed.
+    unsafe { libc::raise(libc::SIGTERM) };
+    std::thread::sleep(super::QUIT_LIMIT * if launching { 20 } else { 2 });
+    std::process::exit(7)
+}
+
+#[test]
+#[ignore = "run by a_sigterm_ends_a_launch_that_does_not_end_and_no_other_app"]
+fn sigterm_launch_child() {
+    if is_child("signals::tests::sigterm_launch_child") {
+        terminated(true);
+    }
+}
+
+#[test]
+#[ignore = "run by a_sigterm_ends_a_launch_that_does_not_end_and_no_other_app"]
+fn sigterm_launched_child() {
+    if is_child("signals::tests::sigterm_launched_child") {
+        terminated(false);
+    }
+}
+
 #[cfg(feature = "html")]
 #[test]
 fn a_sigterm_marks_the_quit_for_the_web_worker_at_once() {

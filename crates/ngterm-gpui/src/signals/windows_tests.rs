@@ -11,26 +11,24 @@ use super::*;
 
 const CHILD: &str = "W_GPUI_CONSOLE_CHILD";
 
+fn run_child(test: &str, first: &str) -> std::process::Output {
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("NGTERM_") {
+            child.env_remove(key);
+        }
+    }
+    child
+        .args(["--exact", test, "--ignored", "--nocapture", "--test-threads=1"])
+        .env(CHILD, first)
+        .output()
+        .unwrap()
+}
+
 #[test]
 fn console_events_post_quit_and_leave_the_second_interrupt_to_windows() {
     for first in ["c", "break"] {
-        let mut child = Command::new(std::env::current_exe().unwrap());
-        for (key, _) in std::env::vars_os() {
-            if key.to_string_lossy().starts_with("NGTERM_") {
-                child.env_remove(key);
-            }
-        }
-        let output = child
-            .args([
-                "--exact",
-                "signals::windows::tests::console_child",
-                "--ignored",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env(CHILD, first)
-            .output()
-            .unwrap();
+        let output = run_child("signals::windows::tests::console_child", first);
         assert!(
             output.status.success(),
             "{first}: {}\n{}",
@@ -38,6 +36,25 @@ fn console_events_post_quit_and_leave_the_second_interrupt_to_windows() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+/// The main thread of a launch that waits for a dead disk takes no task from the main loop.
+#[test]
+fn a_console_event_ends_a_launch_that_does_not_end() {
+    let output = run_child("signals::windows::tests::launch_child", "launch");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}
+
+#[test]
+#[ignore = "run by a_console_event_ends_a_launch_that_does_not_end"]
+fn launch_child() {
+    if std::env::var(CHILD).as_deref() != Ok("launch") {
+        return;
+    }
+    crate::app::LAUNCHING.store(true, Ordering::Release);
+    assert_eq!(console(CTRL_C_EVENT), TRUE);
+    thread::sleep(crate::signals::QUIT_LIMIT * 20);
+    std::process::exit(7);
 }
 
 struct Queue(mpsc::Sender<MainTask<AppState>>);

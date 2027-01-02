@@ -53,6 +53,9 @@ fn request_quit(why: &str) {
     if let Some(poster) = POSTER.get() {
         post(poster, AppState::request_quit);
     }
+    if let Err(error) = thread::Builder::new().spawn(super::end_a_stuck_launch) {
+        tracing::warn!(%error, "a launch that does not end holds the quit");
+    }
 }
 
 /// Gives the orderly shutdown its time: the process ends from the main thread meanwhile.
