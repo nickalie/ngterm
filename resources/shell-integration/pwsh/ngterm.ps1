@@ -78,28 +78,17 @@ $global:__NgtermIntegration = & {
         }
         # whether a C mark waits for its D
         Running  = $false
-        # whether the prompt of this script started for the due prompt, and whether it has not ended since
-        Started  = $false
-        Pending  = $false
-        # whether the wrapped line reader runs, which can run the prompt too (InvokePrompt: Ctrl+L, a transient prompt)
-        Reading  = $false
-        # the pipeline that runs the due prompt, $null before the prompt of this script started in it
+        # whether the shell's prompt is due and this script's has not ended for it: not while the line reader runs
+        Pending  = $true
+        # the pipeline in which the shell ran the prompt of this script for the due prompt, $null if it did not. Its end
+        # state tells if the shell showed the text: a Ctrl+C can still stop it after the prompt returned
         Run      = $null
         RunningPipeline = $runningPipeline
-        # the prompt of this script
+        # the prompt of this script, and the active one
         Own      = $null
         ActivePrompt = {
             $active = Microsoft.PowerShell.Management\Get-Item -LiteralPath Function:\prompt -ErrorAction Ignore
             if ($active) { $active.ScriptBlock }
-        }
-        # whether a Ctrl+C stopped the due prompt: PowerShell drops its text up to the end of the pipeline, thus also
-        # after the prompt returned it. If this script's did not start, only its own place as the prompt proves a stop:
-        # a prompt of the user's can also leave it out
-        Stopped  = {
-            $state = $global:__NgtermIntegration
-            if (-not $state.Started) { return [object]::ReferenceEquals((& $state.ActivePrompt), $state.Own) }
-            if (-not $state.Run) { return $state.Pending }
-            "$($state.Run.PipelineStateInfo.State)" -eq 'Stopped'
         }
         # the status the due prompt read, $null before it read it
         Status   = $null
@@ -154,9 +143,9 @@ $global:__NgtermIntegration = & {
             "PS $($location -replace '\p{Cc}', '')$('>' * ($NestedPromptLevel + 1)) "
         }
         # writes what comes before the prompt's text: the last command's D mark, the directory, the title, the cursor
-        # and the mark $start (A), ahead of what the wrapped prompt writes to the host itself (Write-Host)
+        # and the A mark, or $start in its place, ahead of what the wrapped prompt writes to the host itself (Write-Host)
         Begin = {
-            param($succeeded, $exitCode, $start)
+            param($succeeded, $exitCode, $start = 'A')
             $state = $global:__NgtermIntegration
             $esc = [char]27
             $bel = [char]7
@@ -213,19 +202,15 @@ function global:prompt {
     $run = if ($state.RunningPipeline) {
         $state.RunningPipeline.Invoke([System.Management.Automation.Runspaces.Runspace]::DefaultRunspace, $null)
     }
-    # a redraw shows the prompt that the shell runs: not one that the line reader runs, and not one in a command line,
-    # whose pipeline has the text of that line, and Out-Default after it
-    $due = -not $state.Reading -and
+    # a prompt that the line reader runs (InvokePrompt: Ctrl+L, a transient prompt) or a command line runs (its pipeline
+    # has Out-Default too) is not the one a redraw shows
+    $due = $state.Pending -and
         (-not $run -or ($run.Commands.Count -eq 1 -and $run.Commands[0].CommandText -eq 'prompt'))
-    if ($due) {
-        $state.Run = $run
-        $state.Pending = $true
-        $state.Started = $true
-    }
+    if ($due) { $state.Run = $run }
     $state.Status = $succeeded -and -not $state.CodexFailed
     $state.CodexFailed = $false
     $exitCode = & $state.ExitCode
-    & $state.Begin $state.Status $exitCode 'A'
+    & $state.Begin $state.Status $exitCode
     # the wrapped prompt sees the command's status: its exit code, and $? false through an ignored error
     if ($null -ne $exitCode) { $global:LASTEXITCODE = $exitCode }
     if (-not $state.Status) { Microsoft.PowerShell.Utility\Write-Error -Message 'failed' -ErrorAction Ignore }
@@ -261,30 +246,32 @@ if ($global:__NgtermIntegration.ReadLine) {
         # in a remote session (Enter-PSSession) the shell shows the remote prompt, and the local one never runs
         $remote = $Host -is [System.Management.Automation.Host.IHostSupportsInteractiveSession] -and
             $Host.IsRunspacePushed
-        if (-not $remote -and (& $state.Stopped)) {
-            # a prompt that draws itself (Write-Host) and returns only a space shows PowerShell's own text instead
-            $text = if ($state.Prompt -and "$($state.Text)".Trim()) { $state.Text } else { & $state.DefaultText }
+        $run = $state.Run
+        $shown = if ($run) { "$($run.PipelineStateInfo.State)" -ne 'Stopped' } else { -not $state.Pending }
+        if (-not $shown -and -not $remote) {
             & $state.AwaitBreak
-            # the bare prompt's line cleared first
-            [System.Console]::Write("`r$esc[K")
-            & $state.Begin $state.Status (& $state.ExitCode) 'A'
+            # a prompt of the user's can leave out this script's, so without a run only its own place proves a stop
+            if ($run -or [object]::ReferenceEquals((& $state.ActivePrompt), $state.Own)) {
+                # a prompt that draws itself (Write-Host) and returns only a space shows PowerShell's own text instead
+                $text = if ($state.Prompt -and "$($state.Text)".Trim()) { $state.Text } else { & $state.DefaultText }
+                # the bare prompt's line cleared first
+                [System.Console]::Write("`r$esc[K")
+                & $state.Begin $state.Status (& $state.ExitCode)
+            } else {
+                $text = ''
+                & $state.Begin ($succeeded -and -not $state.CodexFailed) (& $state.ExitCode) 'P'
+                $state.CodexFailed = $false
+            }
             [System.Console]::Write("$text$esc]133;B$bel")
-        } elseif (-not $remote -and -not $state.Started) {
-            & $state.AwaitBreak
-            & $state.Begin ($succeeded -and -not $state.CodexFailed) (& $state.ExitCode) 'P'
-            $state.CodexFailed = $false
-            [System.Console]::Write("$esc]133;B$bel")
         }
-        $state.Reading = $true
+        $state.Run = $null
+        $state.Pending = $false
         try {
             $line = -join @(& $state.ReadLine)
         } finally {
             # the next prompt is due from here
-            $state.Reading = $false
-            $state.Started = $false
-            $state.Pending = $false
-            $state.Run = $null
             $state.Status = $null
+            $state.Pending = $true
         }
         $marks = ''
         if ($state.Cursor) { $marks += "$esc[0 q" }
