@@ -3617,7 +3617,8 @@ fn a_prompt_types_the_open_composition_into_the_terminal_and_takes_the_keyboard(
     INPUT.set(8);
     f.type_keys("enter");
     assert!(!f.alert_open(), "the first Enter answers");
-    f.wait_painted("M-cM-^AM-^K");
+    // the last two of its three bytes: cat on macOS prints the first one as it is
+    f.wait_painted("M-^AM-^K");
 }
 
 /// The prompt is no key press: what is composed must not take the lead of a covered pane or close a held exit.
