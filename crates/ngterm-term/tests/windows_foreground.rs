@@ -256,6 +256,15 @@ fn a_program_in_the_background_of_git_bash_gives_the_pane_to_the_typed_one() -> 
     Ok(())
 }
 
+/// Waits for a process whose argv `is` the wanted one.
+#[track_caller]
+fn wait_process(pane: &Pane, what: &str, is: impl Fn(&[String]) -> bool) -> ProcessEntry {
+    wait_for(pane, what, || {
+        let mut table = read_table()?.into_iter();
+        table.find(|entry| argv(entry.record.pid).is_some_and(|argv| is(&argv)))
+    })
+}
+
 /// Waits until the shell keeps the foreground: its prompt can run programs for a short time.
 #[track_caller]
 fn wait_at_prompt(pane: &Pane, what: &str) {
@@ -286,12 +295,7 @@ fn an_msys_program_in_the_background_of_git_bash_never_has_the_foreground() -> T
         ),
     ] {
         let pane = start(git_bash()?.display().to_string(), &[], "$")?;
-        let wait_process = |wanted: [&str; 2]| {
-            wait_for(&pane, wanted[1], || {
-                let mut table = read_table()?.into_iter();
-                table.find(|entry| argv(entry.record.pid).is_some_and(|argv| is(&argv, wanted)))
-            })
-        };
+        let wait_process = |wanted: [&str; 2]| wait_process(&pane, wanted[1], |argv| is(argv, wanted));
         type_line(&pane, line)?;
         wait_process(background);
         wait_at_prompt(&pane, "the prompt after &");
@@ -303,6 +307,24 @@ fn an_msys_program_in_the_background_of_git_bash_never_has_the_foreground() -> T
 
         type_line(&pane, "fg")?;
         wait_for(&pane, "fg", || foreground(&pane).filter(|argv| is(argv, background)));
+    }
+    Ok(())
+}
+
+/// With no job of its own, such a program is in the process group of the shell, which has the foreground at the prompt.
+#[test]
+fn an_msys_program_in_the_group_of_git_bash_itself_never_has_the_foreground() -> TestResult {
+    let is_sleep = |argv: &[String], time: &str| name(argv) == "sleep" && argv.last().is_some_and(|last| last == time);
+    for (line, background, typed) in [
+        ("exec 9> >(sleep 610711)", "610711", "610712"),
+        ("set +m; sleep 610713 & set -m", "610713", "610714"),
+    ] {
+        let pane = start(git_bash()?.display().to_string(), &[], "$")?;
+        type_line(&pane, line)?;
+        wait_process(&pane, line, |argv| is_sleep(argv, background));
+        wait_at_prompt(&pane, line);
+        type_line(&pane, &format!("sleep {typed}"))?;
+        wait_for(&pane, typed, || foreground(&pane).filter(|argv| is_sleep(argv, typed)));
     }
     Ok(())
 }

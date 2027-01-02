@@ -10,8 +10,12 @@
 
 use std::io;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+use std::ptr::null_mut;
 
-use windows_sys::Win32::Security::{EqualSid, TOKEN_ELEVATION, TOKEN_USER, TokenElevation, TokenUser};
+use windows_sys::Win32::Security::{
+    EqualSid, GetKernelObjectSecurity, GetSecurityDescriptorOwner, OWNER_SECURITY_INFORMATION, PSID, TOKEN_ELEVATION,
+    TOKEN_USER, TokenElevation, TokenUser,
+};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
 use crate::owner_only::{open_token, token_information};
@@ -38,15 +42,62 @@ pub fn owner_only_pipe_sddl() -> io::Result<String> {
 pub fn runs_as_current_user(pid: u32) -> io::Result<bool> {
     let peer = open_process(pid)?;
     let peer_user = token_information(&open_token(peer.as_raw_handle())?, TokenUser)?;
+    // SAFETY: GetTokenInformation(TokenUser) filled the aligned buffer with a TOKEN_USER at its start.
+    let peer_sid = unsafe { &*peer_user.as_ptr().cast::<TOKEN_USER>() }.User.Sid;
+    // SAFETY: the SID points into `peer_user`, which lives until the end of this function.
+    unsafe { is_current_user(peer_sid) }
+}
+
+/// Whether the current process's user owns `object`, a file or an object of the kernel whose handle has `READ_CONTROL`:
+/// a check on one with a known name, which anyone could create first.
+///
+/// # Errors
+///
+/// The owner or the current process's user cannot be read.
+pub fn is_owned_by_current_user(object: &OwnedHandle) -> io::Result<bool> {
+    // a descriptor with an owner alone has a header of 20 bytes and a SID of at most 68
+    let mut descriptor = [0_u64; 16];
+    let size = u32::try_from(size_of_val(&descriptor)).map_err(io::Error::other)?;
+    let mut needed = 0;
+    // SAFETY: `descriptor` is writable for `size` bytes and aligned, and `needed` outlives the call.
+    let read = unsafe {
+        GetKernelObjectSecurity(
+            object.as_raw_handle(),
+            OWNER_SECURITY_INFORMATION,
+            descriptor.as_mut_ptr().cast(),
+            size,
+            &raw mut needed,
+        )
+    };
+    if read == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut owner: PSID = null_mut();
+    let mut defaulted = 0;
+    // SAFETY: the system wrote a valid descriptor; `owner` and `defaulted` outlive the call.
+    if unsafe { GetSecurityDescriptorOwner(descriptor.as_mut_ptr().cast(), &raw mut owner, &raw mut defaulted) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if owner.is_null() {
+        return Ok(false);
+    }
+    // SAFETY: the SID points into `descriptor`, which lives until the end of this function.
+    unsafe { is_current_user(owner) }
+}
+
+/// Whether `sid` is that of the current process's user.
+///
+/// # Safety
+///
+/// `sid` points to a valid SID.
+unsafe fn is_current_user(sid: PSID) -> io::Result<bool> {
     // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing and is always valid.
     let current = unsafe { GetCurrentProcess() };
     let own_user = token_information(&open_token(current)?, TokenUser)?;
     // SAFETY: GetTokenInformation(TokenUser) filled the aligned buffer with a TOKEN_USER at its start.
-    let peer_sid = unsafe { &*peer_user.as_ptr().cast::<TOKEN_USER>() }.User.Sid;
-    // SAFETY: as above.
     let own_sid = unsafe { &*own_user.as_ptr().cast::<TOKEN_USER>() }.User.Sid;
-    // SAFETY: both SIDs point into their buffers, which live until the end of this function.
-    Ok(unsafe { EqualSid(peer_sid, own_sid) } != 0)
+    // SAFETY: the caller gives a valid SID, and the other one points into `own_user`, which is still alive.
+    Ok(unsafe { EqualSid(sid, own_sid) } != 0)
 }
 
 /// Refuses the pipe `pipe` (as the error names it) when the process `server_pid` serving it runs as another user: a
@@ -104,6 +155,22 @@ mod tests {
             assert!(!same, "the System process reads as the current user");
         }
         assert!(runs_as_current_user(u32::MAX - 2).is_err());
+    }
+
+    #[test]
+    fn only_an_object_of_the_current_user_is_its_own() {
+        let directory = tempfile::tempdir().unwrap();
+        let own = directory.path().join("own");
+        std::fs::write(&own, "").unwrap();
+        crate::owner_only::restrict(&own, false).unwrap();
+        let is_own = |path: &std::path::Path| {
+            let file = std::fs::File::open(path).unwrap();
+            is_owned_by_current_user(&OwnedHandle::from(file)).unwrap()
+        };
+        assert!(is_own(&own));
+        // TrustedInstaller owns the files of Windows
+        let root = std::env::var_os("SystemRoot").unwrap();
+        assert!(!is_own(&std::path::Path::new(&root).join("System32").join("ntdll.dll")));
     }
 
     #[test]
