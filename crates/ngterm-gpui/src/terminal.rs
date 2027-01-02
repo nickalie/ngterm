@@ -9,7 +9,7 @@
 //!   reads the right font and cell size right after an action), the owner's scale factor and grid. The Surface has no
 //!   GPUI context (the core calls it inside main-loop tasks): what it cannot do without one goes into one queue for
 //!   all terminals. The pump does it on the next foreground tick, after the core's task, but a copy, a
-//!   `goto_split`, or the start or the end of a search by a key or the mouse at the end of that input
+//!   paste, a `goto_split`, or the start or the end of a search by a key or the mouse at the end of that input
 //!   (`keyboard::run_urgent`); binding actions are accepted for a realized terminal, as the GTK build's were.
 //! - [`TerminalView`] (an entity per view) draws the pane's shared frame with its own row cache. The [`ViewRole::Owner`]
 //!   view lays the grid out, starts the pane at its first nonzero size (deferred out of prepaint, as GTK creates its
@@ -400,11 +400,11 @@ impl Effect {
         )
     }
 
-    /// The next input can depend on it: a copy, or a move of the focus, also the one back from the find bar.
+    /// The next input can depend on it: a copy, a paste, or a move of the focus, also the one back from the find bar.
     fn is_urgent(&self) -> bool {
         matches!(
             self,
-            Self::Copy(..) | Self::CopyHtml { .. } | Self::Emit(TerminalEvent::EndSearch)
+            Self::Copy(..) | Self::CopyHtml { .. } | Self::Paste(_) | Self::Emit(TerminalEvent::EndSearch)
         ) || self.moves_focus()
     }
 }

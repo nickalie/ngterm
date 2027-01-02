@@ -816,6 +816,25 @@ fn local_ctrl_v_still_reaches_the_program(cx: &mut TestAppContext) {
     assert!(!f.painted().contains("must-not-paste"));
 }
 
+/// The system can hand over the next key before the loop has a turn.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_paste_goes_in_before_the_next_key(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, RECORD, config("keybind = ctrl+b=paste_from_selection"));
+    f.cx.write_to_clipboard(ClipboardItem::new_string("PASTE".into()));
+    f.cx.update(|_, cx| {
+        let selected = ClipboardItem::new_string("SELECTED".into());
+        super::selection_clipboard::write(ngterm_term::ClipboardLocation::Selection, selected, cx);
+    });
+    f.focus();
+    f.cx.update(|window, cx| {
+        for key in ["a", "ctrl-shift-v", "b", "ctrl-b", "c"] {
+            window.dispatch_keystroke(keystroke(key), cx);
+        }
+    });
+    assert_eq!(f.got("z"), "aPASTEbSELECTEDcz");
+}
+
 /// The paste chords on a pane another machine leads refuse the paste with the covered text and keep the lead there,
 /// as upstream's Edit ▸ Paste does; any other key still takes the pane over.
 #[gpui_kit::test]

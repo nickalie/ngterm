@@ -115,9 +115,9 @@ fn all_terminals() -> Vec<Rc<Shared>> {
     OWNERS.with_borrow(|owners| owners.iter().filter_map(|owner| owner.shared.upgrade()).collect())
 }
 
-/// Puts the copies of this input on their clipboard at its end, as the next input can be a paste anywhere, and lets a
-/// `goto_split` or a search move the focus, as the next key belongs to what gets it. The work that came before them goes
-/// first, in its order. Whether there was any.
+/// Puts the copies of this input on their clipboard at its end, as the next input can be a paste anywhere, puts its
+/// pastes in before the next key, and lets a `goto_split` or a search move the focus, as the next key belongs to what
+/// gets it. The work that came before them goes first, in its order. Whether there was any.
 pub(crate) fn run_urgent(cx: &mut App) -> bool {
     if EFFECTS.with_borrow(|queued| through_newest_urgent(queued)) == 0 {
         return false;
