@@ -717,6 +717,7 @@ fn web_view(
     dress: impl Fn(WebViewBuilder<'_>) -> WebViewBuilder<'_>,
 ) -> Result<WebView, String> {
     let environment = prepared(store)?;
+    probe("prepared", &store.profile);
     let deadline = Instant::now() + OLD_BROWSER;
     loop {
         let shared = environment.clone().map_or_else(|| new_environment(store), Ok);
@@ -745,7 +746,16 @@ fn web_view(
 fn options(browser: Browser) -> CoreWebView2EnvironmentOptions {
     let options = CoreWebView2EnvironmentOptions::default();
     // SAFETY: nothing else has the options yet.
-    unsafe { options.set_additional_browser_arguments(BROWSER_ARGUMENTS.to_owned()) };
+    unsafe {
+        options.set_additional_browser_arguments(
+            format!(
+                "{BROWSER_ARGUMENTS} {}",
+                std::env::var("PROBE_SWITCHES").unwrap_or_default()
+            )
+            .trim_end()
+            .to_owned(),
+        )
+    };
     // SAFETY: as above.
     unsafe { options.set_language(system_language()) };
     // SAFETY: as above.
@@ -1642,6 +1652,7 @@ pub fn clear_profile(
     store: &Store,
     done: Box<dyn FnOnce(Result<(), String>)>,
 ) -> Option<ICoreWebView2Environment> {
+    probe("call", &store.profile);
     let (webview, environment) = match anchor(store) {
         Ok(anchor) => anchor,
         Err(err) => {
@@ -1649,6 +1660,7 @@ pub fn clear_profile(
             return None;
         }
     };
+    probe("anchor", &store.profile);
     let profile = webview
         .cast::<ICoreWebView2_13>()
         .and_then(|webview| {
@@ -1656,11 +1668,39 @@ pub fn clear_profile(
             unsafe { webview.Profile() }
         })
         .and_then(|profile| profile.cast::<ICoreWebView2Profile2>());
+    probe("profile", &store.profile);
+    let name = store.profile.clone();
+    let done: Box<dyn FnOnce(Result<(), String>)> = Box::new(move |result| {
+        probe("answer", &format!("{name} {result:?}"));
+        done(result);
+    });
     match profile {
-        Ok(profile) => start_clear(&profile, done),
+        Ok(profile) => {
+            start_clear(&profile, done);
+            probe("started", &store.profile);
+        }
         Err(err) => done(Err(err.to_string())),
     }
     Some(environment)
+}
+
+/// Probe 2903: a step with its time.
+fn probe(step: &str, detail: &str) {
+    use std::io::Write as _;
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_micros();
+    let line = format!(
+        "{}\n",
+        serde_json::json!({"pid": std::process::id(), "us": u64::try_from(at).unwrap(), "step": step, "detail": detail})
+    );
+    eprint!("PROBE {line}");
+    if let Ok(path) = std::env::var("PROBE_LOG")
+        && let Ok(mut file) = std::fs::OpenOptions::new().append(true).create(true).open(path)
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
 }
 
 /// Starts the clear of `profile`.

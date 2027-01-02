@@ -2147,7 +2147,7 @@ fn nothing_loads_ahead_of_a_navigation(environment: &ICoreWebView2Environment, d
     let result = Rc::new(RefCell::new(None));
     let done = Rc::clone(&result);
     clear_profile(parent, &saved, Box::new(move |answer| drop(done.replace(Some(answer)))));
-    pump_until(|| result.borrow().is_some());
+    probe_answer(&saved, &result);
     assert_eq!(result.take(), Some(Ok(())));
     loads_nothing_ahead(parent, saved, true);
     drop(ANCHORS.take());
@@ -2307,4 +2307,199 @@ fn invalid_specifications(parent: isize, environment: &ICoreWebView2Environment,
         result.lock().unwrap().take().unwrap().is_err(),
         "the clear reports why it could not start"
     );
+}
+
+// MARK: - probe 2903
+
+type Answered = Rc<RefCell<Option<Result<(), String>>>>;
+
+fn probe_pump(until: Instant, mut ready: impl FnMut() -> bool) -> bool {
+    while !ready() {
+        if Instant::now() > until {
+            return false;
+        }
+        let mut message = MSG::default();
+        // SAFETY: a message buffer owned by this thread; dispatch only its own windows' messages.
+        while unsafe { PeekMessageW(&raw mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
+            // SAFETY: messages just removed from this thread's queue.
+            unsafe { TranslateMessage(&raw const message) };
+            // SAFETY: as above.
+            unsafe { DispatchMessageW(&raw const message) };
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    true
+}
+
+fn probe_anchor(store: &Store) -> ICoreWebView2 {
+    ANCHORS.with_borrow(|anchors| anchors[&store.user_data].view.webview())
+}
+
+fn probe_failures(webview: &ICoreWebView2) {
+    let mut token = 0i64;
+    let handler = ProcessFailedEventHandler::create(Box::new(|_, args| {
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        if let Some(args) = args {
+            // SAFETY: the event's own arguments.
+            unsafe { args.ProcessFailedKind(&raw mut kind) }?;
+        }
+        probe("process-failed", &format!("{kind:?}"));
+        Ok(())
+    }));
+    // SAFETY: a COM registration on the web view's own thread.
+    unsafe { webview.add_ProcessFailed(&handler, &raw mut token) }.unwrap();
+}
+
+fn probe_kind(webview: &ICoreWebView2, kind: i32, label: String) -> Answered {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_BROWSING_DATA_KINDS;
+    let result: Answered = Rc::default();
+    let done = Rc::clone(&result);
+    // SAFETY: COM calls on the web view's own thread.
+    let profile = unsafe { webview.cast::<ICoreWebView2_13>().unwrap().Profile() }.unwrap();
+    let profile = profile.cast::<ICoreWebView2Profile2>().unwrap();
+    probe("kind", &label);
+    let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |answer| {
+        probe("kind-answer", &format!("{label} {answer:?}"));
+        done.replace(Some(answer.map_err(|err| err.to_string())));
+        Ok(())
+    }));
+    // SAFETY: as above.
+    unsafe { profile.ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS(kind), &handler) }.unwrap();
+    result
+}
+
+/// Waits as the test did, and when the answer stays away, asks the browser what still works.
+fn probe_answer(store: &Store, result: &Answered) {
+    let begun = Instant::now();
+    if probe_pump(begun + Duration::from_secs(15), || result.borrow().is_some()) {
+        return;
+    }
+    probe("late", &store.profile);
+    let webview = probe_anchor(store);
+    probe_failures(&webview);
+    devtools(&webview, "Browser.getVersion", &serde_json::json!({}), |answer| {
+        probe("devtools-answer", &format!("{:?}", answer.map(|json| json.len())));
+    });
+    let second = probe_kind(&webview, 64, format!("{} second, cookies", store.profile));
+    let came = probe_pump(begun + Duration::from_secs(150), || result.borrow().is_some());
+    probe(
+        "late-end",
+        &format!("{} came={came} second={:?}", store.profile, second.borrow()),
+    );
+    if !came {
+        drop(webview);
+        drop(ANCHORS.take());
+        let came = probe_pump(Instant::now() + Duration::from_secs(30), || result.borrow().is_some());
+        probe("after-close", &format!("{} came={came}", store.profile));
+    }
+}
+
+/// The steps of `browser_child` up to the clear of `coverage-ahead-saved`, then more clears, each of a new profile.
+#[test]
+#[ignore = "probe"]
+fn probe_clears() {
+    // SAFETY: this test thread's own apartment.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let dir = tempfile::tempdir().unwrap();
+    let parent = host_window().unwrap();
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let spec = spec(parent, dir.path(), &reports);
+    probe("begin", "");
+    let native = Native::create(&spec).unwrap();
+    native.keep_profile();
+    load_and_report(&native, &spec, &reports);
+    let environment = native.environment();
+    saved_profile_clear(parent, &environment, dir.path());
+    local_protocol_pages(parent, &environment, dir.path());
+    a_pdf_page_hides_print_and_save(parent, &environment, dir.path());
+    close_while_loading(parent, &environment, dir.path());
+    close_while_a_subresource_stalls(parent, &environment, dir.path());
+    network_pages(parent, &native, dir.path(), &reports);
+    nothing_loads_ahead_of_a_navigation(&environment, dir.path());
+    let fresh = |name: String| Store {
+        environment: Some(environment.clone()),
+        browser: Browser::Local,
+        user_data: dir.path().to_path_buf(),
+        profile: name,
+        private: false,
+    };
+    for turn in 0..6 {
+        let store = fresh(format!("probe-all-{turn}"));
+        let result: Answered = Rc::default();
+        let done = Rc::clone(&result);
+        clear_profile(parent, &store, Box::new(move |answer| drop(done.replace(Some(answer)))));
+        probe_answer(&store, &result);
+    }
+    for kind in [32, 64, 256, 512, 1024, 2048, 4096, 8192, 32768] {
+        let store = fresh(format!("probe-kind-{kind}"));
+        let (webview, _) = anchor(&store).unwrap();
+        let result = probe_kind(&webview, kind, format!("kind {kind}"));
+        probe_answer(&store, &result);
+    }
+    let pid = browser_pid(&native);
+    // SAFETY: opening only this test's browser, for the wait below.
+    let browser = unsafe { windows_sys::Win32::System::Threading::OpenProcess(0x0010_0000, 0, pid) };
+    drop((native, spec, environment));
+    drop(ANCHORS.take());
+    let ended = probe_pump(Instant::now() + Duration::from_secs(60), || {
+        // SAFETY: the process handle opened above.
+        (unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(browser, 0) }) == 0
+    });
+    probe("end", &format!("browser ended={ended}"));
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn NtSuspendProcess(process: windows_sys::Win32::Foundation::HANDLE) -> i32;
+}
+
+/// What a clear answers when its browser ends, its anchor closes, or its browser hangs: `PROBE_DEATH` names which.
+#[test]
+#[ignore = "probe"]
+fn probe_deaths() {
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess};
+    // SAFETY: this test thread's own apartment.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let how = std::env::var("PROBE_DEATH").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store {
+        environment: None,
+        browser: Browser::Web,
+        user_data: dir.path().join("webview2"),
+        profile: "probe-death".into(),
+        private: false,
+    };
+    let (webview, environment) = anchor(&store).unwrap();
+    probe_failures(&webview);
+    let mut pid = 0;
+    // SAFETY: as in the tests above.
+    unsafe { webview.BrowserProcessId(&raw mut pid) }.unwrap();
+    // SAFETY: opening only this test's browser.
+    let browser = unsafe { OpenProcess(0x0010_0801, 0, pid) };
+    assert!(!browser.is_null());
+    let result: Answered = Rc::default();
+    let done = Rc::clone(&result);
+    clear_profile(0, &store, Box::new(move |answer| drop(done.replace(Some(answer)))));
+    if let Some(wait) = how.strip_prefix("kill") {
+        probe_pump(Instant::now() + Duration::from_millis(wait.parse().unwrap()), || false);
+    }
+    probe("death", &format!("{how} answered before={:?}", result.borrow()));
+    drop(webview);
+    match how.as_str() {
+        "close" => drop(ANCHORS.take()),
+        // SAFETY: this test's own browser.
+        "hang" => assert!(unsafe { NtSuspendProcess(browser) } >= 0),
+        // SAFETY: as above.
+        _ => assert_ne!(unsafe { TerminateProcess(browser, 1) }, 0),
+    }
+    let limit = if how == "hang" { 90 } else { 30 };
+    let came = probe_pump(Instant::now() + Duration::from_secs(limit), || {
+        result.borrow().is_some()
+    });
+    probe("death-end", &format!("{how} came={came} {:?}", result.borrow()));
+    probe_pump(Instant::now() + Duration::from_secs(2), || false);
+    // SAFETY: as above; nothing of this test needs the browser now.
+    unsafe { TerminateProcess(browser, 1) };
+    std::mem::forget(ANCHORS.take());
+    std::mem::forget(environment);
 }
