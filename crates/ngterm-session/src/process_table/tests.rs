@@ -298,7 +298,10 @@ fn an_msys_shell_elsewhere_gives_the_foreground_to_no_program_that_an_ended_one_
         let typed = clock.process(20, SHELL, BASH);
 
         let orphan = clock.process(20, 999, BASH);
-        let child = clock.process(21, 20, &["node", "server.js"]);
+        let child = ConsoleMember {
+            has_msys_foreground: true,
+            ..clock.process(21, 20, &["node", "server.js"])
+        };
         assert_eq!(foreground(&[shell.clone(), orphan, child], &none), SHELL);
 
         let window = ConsoleMember {

@@ -12,20 +12,29 @@
 //! the memory of 3.6.12.
 //!
 //! A record counts only if it has the MSYS pid, the terminal and the session at their offsets, so another layout gives
-//! no wrong answer.
+//! no wrong answer. Each user can make objects in these directories, so an object counts only if the current user owns
+//! it, as the runtime makes its own.
+//!
+//! The group of the shell that leads the session has the foreground at the prompt. What is in it is no typed job, which
+//! has a group of its own: a process substitution, or `&` with no job control (a startup file, `set +m`). Nothing here
+//! tells the same programs in a shell that an MSYS shell started, such as `bash` typed in `bash`.
 
 use std::mem::size_of;
 use std::os::windows::io::{AsRawHandle, FromRawHandle as _, OwnedHandle};
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
 
+use ngterm_core::pipe_security::is_owned_by_current_user;
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
     NtOpenDirectoryObject, NtOpenSymbolicLinkObject, NtQueryDirectoryObject, NtQuerySymbolicLinkObject,
 };
 use windows_sys::Wdk::System::Memory::NtOpenSection;
 use windows_sys::Win32::Foundation::{HANDLE, NTSTATUS, UNICODE_STRING};
+use windows_sys::Win32::Storage::FileSystem::READ_CONTROL;
+use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Memory::{FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, UnmapViewOfFile};
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 /// `CYGWIN_VERSION_DLL_IDENTIFIER` and the version of the shared data, as the name of a directory starts.
 const RUNTIMES: [&str; 2] = ["msys-2.0S5-", "cygwin1S5-"];
@@ -87,9 +96,11 @@ impl Console {
         let msys_pid: u32 = link_target(&self.objects, &format!("winpid.{pid}"))?.parse().ok()?;
         let record = View::open(&self.objects, &format!("cygpid.{msys_pid}"), process::SIZE)?;
         // a program that `nohup` or `env` replaced with a native one has two Windows pids, and the record has the last
-        let is_read = record.field(process::PID) == msys_pid;
-        let is_here = record.field(process::TERMINAL) == self.device && record.field(process::SESSION) == self.session;
-        Some(is_read && is_here && record.field(process::GROUP) == self.foreground)
+        let is_read = record.field(process::PID)? == msys_pid;
+        let is_here =
+            record.field(process::TERMINAL)? == self.device && record.field(process::SESSION)? == self.session;
+        let group = record.field(process::GROUP)?;
+        Some(is_read && is_here && group == self.foreground && group != self.session)
     }
 }
 
@@ -98,17 +109,16 @@ fn consoles_of(objects: OwnedHandle) -> Vec<Console> {
     let objects = Rc::new(objects);
     let mut names = names(&objects);
     names.retain(|name| name.contains("-cons0x"));
-    let states = names
-        .iter()
-        .filter_map(|name| View::open(&objects, name, terminal::SIZE));
-    states
-        .map(|state| Console {
+    let console = |name: &String| {
+        let state = View::open(&objects, name, terminal::SIZE)?;
+        Some(Console {
             objects: Rc::clone(&objects),
-            session: state.field(terminal::SESSION),
-            foreground: state.field(terminal::FOREGROUND),
-            device: state.field(terminal::DEVICE),
+            session: state.field(terminal::SESSION)?,
+            foreground: state.field(terminal::FOREGROUND)?,
+            device: state.field(terminal::DEVICE)?,
         })
-        .collect()
+    };
+    names.iter().filter_map(console).collect()
 }
 
 /// A function of `ntdll.dll` that opens an object of Windows by its name.
@@ -135,6 +145,12 @@ fn open(function: Open, access: u32, directory: Option<&OwnedHandle>, name: &str
     let status = unsafe { function(&raw mut handle, access, &raw const attributes) };
     // SAFETY: the call succeeded, so `handle` is an open handle that only this value closes.
     (status >= 0).then(|| unsafe { OwnedHandle::from_raw_handle(handle) })
+}
+
+/// As [`open`], but `None` also for an object that another user owns.
+fn open_own(function: Open, access: u32, directory: &OwnedHandle, name: &str) -> Option<OwnedHandle> {
+    let object = open(function, access | READ_CONTROL, Some(directory), name)?;
+    is_owned_by_current_user(&object).unwrap_or(false).then_some(object)
 }
 
 fn open_directory(parent: Option<&OwnedHandle>, name: &str) -> Option<OwnedHandle> {
@@ -195,7 +211,7 @@ fn utf16(bytes: &[u8]) -> String {
 
 /// The target of the link `name` in `directory`.
 fn link_target(directory: &OwnedHandle, name: &str) -> Option<String> {
-    let link = open(NtOpenSymbolicLinkObject, SYMBOLIC_LINK_QUERY, Some(directory), name)?;
+    let link = open_own(NtOpenSymbolicLinkObject, SYMBOLIC_LINK_QUERY, directory, name)?;
     let mut units = [0_u16; 24];
     let mut target = UNICODE_STRING {
         Length: 0,
@@ -217,18 +233,26 @@ struct View {
 impl View {
     /// `None` also when the memory `name` in `directory` has fewer than `size` bytes.
     fn open(directory: &OwnedHandle, name: &str, size: usize) -> Option<Self> {
-        let section = open(NtOpenSection, FILE_MAP_READ, Some(directory), name)?;
+        Self::of(&open_own(NtOpenSection, FILE_MAP_READ, directory, name)?, size)
+    }
+
+    fn of(section: &OwnedHandle, size: usize) -> Option<Self> {
         // SAFETY: `section` is an open section with read access. The view stays after its handle is closed.
         let address = unsafe { MapViewOfFile(section.as_raw_handle(), FILE_MAP_READ, 0, 0, size) };
         (!address.Value.is_null()).then_some(Self { address, size })
     }
 
-    fn field(&self, offset: usize) -> u32 {
-        assert!(offset + size_of::<u32>() <= self.size && offset.is_multiple_of(size_of::<u32>()));
-        let field = self.address.Value.cast_const().wrapping_byte_add(offset).cast::<u32>();
-        // SAFETY: the view is readable for `size` bytes from a page boundary, and holds the aligned field. Another
-        // process can write it at any time, hence the volatile read.
-        unsafe { field.read_volatile() }
+    /// `None` when the page of the field has no memory: a read of it through a pointer would end this process.
+    fn field(&self, offset: usize) -> Option<u32> {
+        assert!(offset + size_of::<u32>() <= self.size);
+        let address = self.address.Value.cast_const().wrapping_byte_add(offset);
+        let mut field = 0_u32;
+        // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing and is always valid.
+        let current = unsafe { GetCurrentProcess() };
+        // SAFETY: `field` is writable for its size, and the system examines `address` itself. The count of the bytes is
+        // not asked for, as the call fails on a partial read.
+        let ok = unsafe { ReadProcessMemory(current, address, (&raw mut field).cast(), size_of::<u32>(), null_mut()) };
+        (ok != 0).then_some(field)
     }
 }
 
@@ -236,5 +260,41 @@ impl Drop for View {
     fn drop(&mut self) {
         // SAFETY: the address is that of the view, which only this value ends.
         unsafe { UnmapViewOfFile(self.address) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Memory::{CreateFileMappingW, PAGE_READWRITE, SEC_COMMIT, SEC_RESERVE};
+
+    use super::*;
+
+    fn section(pages: u32) -> OwnedHandle {
+        // SAFETY: the section has no file, no attributes and no name, so the call takes no pointer.
+        let handle =
+            unsafe { CreateFileMappingW(INVALID_HANDLE_VALUE, null(), PAGE_READWRITE | pages, 0, 1 << 12, null()) };
+        assert!(!handle.is_null());
+        // SAFETY: the call succeeded, so `handle` is an open handle that only this value closes.
+        unsafe { OwnedHandle::from_raw_handle(handle) }
+    }
+
+    #[test]
+    fn a_field_with_no_memory_is_no_answer_and_no_crash() {
+        let field = |pages| {
+            View::of(&section(pages), terminal::SIZE)
+                .unwrap()
+                .field(terminal::DEVICE)
+        };
+        assert_eq!(field(SEC_COMMIT), Some(0));
+        assert_eq!(field(SEC_RESERVE), None);
+    }
+
+    #[test]
+    fn an_object_of_another_user_does_not_count() {
+        let directory = open_directory(None, r"\KnownDlls").unwrap();
+        let name = "ntdll.dll";
+        assert!(open(NtOpenSection, FILE_MAP_READ | READ_CONTROL, Some(&directory), name).is_some());
+        assert!(open_own(NtOpenSection, FILE_MAP_READ, &directory, name).is_none());
     }
 }
