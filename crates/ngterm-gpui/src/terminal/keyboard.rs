@@ -552,6 +552,11 @@ impl TerminalView {
                 self.release_keys();
             }
             if focused {
+                // what the input context composes is this view's only if it shows here
+                #[cfg(target_os = "macos")]
+                if self.shared.preedit().is_none() {
+                    crate::macos::discard_marked_text(window, cx);
+                }
                 window.invalidate_character_coordinates();
             }
         }

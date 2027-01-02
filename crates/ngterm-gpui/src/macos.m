@@ -208,6 +208,11 @@ void ngterm_dead_key(unsigned code, bool shift, bool option, bool caps,
   if (![typed getCString:text maxLength:capacity encoding:NSUTF8StringEncoding])
     text[0] = 0;
 }
+// GPUI's window has one input context: a dead key that no terminal took waits
+// there for the next one.
+void ngterm_discard_marked_text(void *view) {
+  [[(__bridge NSView *)view inputContext] discardMarkedText];
+}
 // Device-dependent modifier bits must never overlap our record's low-bit flags.
 unsigned ngterm_key_flags(unsigned long flags, bool repeat, bool ascii,
                           bool dead) {
