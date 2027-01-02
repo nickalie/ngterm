@@ -723,6 +723,11 @@ fn ask_held(s: &mut Shell<'_>, dialog: &Entity<AskDialog>) -> bool {
 /// Opens a clipboard prompt over the window, as a terminal's OSC 52 read does; the buttons it is answered with land
 /// in `answers`.
 fn open_prompt(s: &mut Shell<'_>, answers: &Rc<std::cell::RefCell<Vec<usize>>>) {
+    open_prompt_before_the_sync(s, answers);
+    s.settle();
+}
+
+fn open_prompt_before_the_sync(s: &mut Shell<'_>, answers: &Rc<std::cell::RefCell<Vec<usize>>>) {
     let answers = Rc::clone(answers);
     let spec = crate::terminal::prompt_alert(ngterm_core::clipboard_policy::ClipboardAccess::Read);
     s.cx.update(|window, cx| {
@@ -733,7 +738,6 @@ fn open_prompt(s: &mut Shell<'_>, answers: &Rc<std::cell::RefCell<Vec<usize>>>) 
             cx,
         );
     });
-    s.settle();
 }
 
 #[gpui_kit::test]
@@ -1983,6 +1987,21 @@ fn a_rename_from_the_row_menu_keeps_the_keyboard_from_the_find_bar(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_rename_chosen_with_the_keys_has_the_keyboard_at_once(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    let var = s.session("var").unwrap();
+    s.open_menu("row menu");
+    s.cx.simulate_keystrokes("down down enter");
+    let sidebar = s.view.read_with(s.cx, |view, _| view.sidebar().clone());
+    assert_eq!(sidebar.read_with(s.cx, |sidebar, _| sidebar.editing()), Some(var));
+    for when in ["before the sync", "after it"] {
+        assert!(s.holds(|view, cx| view.sidebar().read(cx).keyboard_owner(cx)), "{when}");
+        s.settle();
+    }
+}
+
+#[gpui_kit::test]
 fn a_search_started_under_a_menu_after_the_session_changed_takes_the_keyboard(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.cx.activate_a11y();
@@ -2612,8 +2631,10 @@ fn a_popover_opened_by_assistive_technology_closes_each_open_menu(cx: &mut TestA
             s.settle();
         }
         assert_eq!(s.menus_drawn(), menus.len(), "{menus:?} are open");
+        s.cx.simulate_keystrokes("down");
         press_id(s.cx, "recent-sessions-button");
         s.settle();
+        assert!(!s.terminal_focused(), "{menus:?}: the popover has the keyboard");
         assert_eq!(s.menus_drawn(), 0, "{menus:?} are closed");
         assert!(
             s.view.read_with(s.cx, |view, _| view.has_layer(Layer::Popover)),
@@ -3916,7 +3937,7 @@ fn what_takes_the_keyboard_from_an_open_menu_closes_the_menu(cx: &mut TestAppCon
     type Step = fn(&mut Shell<'_>);
     let escape: Step = |s| s.cx.simulate_keystrokes("escape");
     let enter: Step = |s| s.cx.simulate_keystrokes("enter");
-    let takers: [(&str, Step, Step); 7] = [
+    let takers: [(&str, Step, Step); 8] = [
         (
             "the palette",
             |s| open_palette(s, ngterm_core::palette::PaletteMode::Actions),
@@ -3925,6 +3946,7 @@ fn what_takes_the_keyboard_from_an_open_menu_closes_the_menu(cx: &mut TestAppCon
         ("a picker", |s| drop(open_pick(s)), escape),
         ("a GUI ask", |s| drop(open_gui_ask(s)), enter),
         ("an alert", |s| open_prompt(s, &Rc::default()), escape),
+        ("the Settings popup", |s| s.open_settings(), escape),
         ("the find bar", |s| s.start_search(), |s| s.end_search()),
         ("the search field", |s| s.search_chord(), escape),
         ("a rename", |s| s.rename_shown(), enter),
@@ -3935,6 +3957,8 @@ fn what_takes_the_keyboard_from_an_open_menu_closes_the_menu(cx: &mut TestAppCon
     for menu in MENUS_OVER_VAR {
         for (taker, take, leave) in takers {
             s.open_menu(menu);
+            // the last input is a key, after which a closed menu gives the keyboard on at once
+            s.cx.simulate_keystrokes("down");
             take(&mut s);
             assert_eq!(s.menus_drawn(), 0, "{taker} closes the {menu}");
             assert!(!s.terminal_focused(), "{taker} has the keyboard, not the {menu}");
@@ -3942,5 +3966,26 @@ fn what_takes_the_keyboard_from_an_open_menu_closes_the_menu(cx: &mut TestAppCon
             s.settle();
             assert!(s.terminal_focused(), "{taker} over the {menu} gave the keyboard back");
         }
+    }
+}
+
+#[gpui_kit::test]
+fn an_alert_that_closes_a_menu_has_the_keyboard_at_once(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    for menu in MENUS_OVER_VAR {
+        s.open_menu(menu);
+        s.cx.simulate_keystrokes("down");
+        open_prompt_before_the_sync(&mut s, &Rc::default());
+        let (view, core) = (s.view.clone(), &mut s.state.core);
+        view.update_in(s.cx, |view, window, cx| {
+            let _ = view.sync(core, window, cx);
+        });
+        assert_eq!(s.menus_drawn(), 0, "the alert closes the {menu}");
+        assert!(!s.terminal_focused(), "the alert has the keyboard, not the {menu}");
+        s.settle();
+        s.cx.simulate_keystrokes("escape");
+        s.settle();
+        assert!(s.terminal_focused(), "{menu}");
     }
 }
