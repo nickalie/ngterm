@@ -3296,9 +3296,30 @@ fn a_hover_flag_change_moves_the_pointer_out_or_back_in() {
 /// The first key asks for the lead and is no input, as in upstream. The next keys wait for the lead.
 #[gpui_kit::test]
 fn the_keys_after_the_one_that_takes_the_lead_reach_the_program_once_the_pane_leads(cx: &mut TestAppContext) {
+    the_keys_after_the_ask_reach_the_program(cx, |h, _, _| {
+        h.cx.simulate_keystrokes("a");
+        // held a little too long
+        crate::keymap_dispatch::simulate_repeats(true);
+        h.cx.simulate_keystrokes("a a");
+        crate::keymap_dispatch::simulate_repeats(false);
+    });
+}
+
+#[gpui_kit::test]
+fn the_keys_after_a_click_that_takes_the_lead_reach_the_program_once_the_pane_leads(cx: &mut TestAppContext) {
+    the_keys_after_the_ask_reach_the_program(cx, |h, session, token| {
+        let clicks = h.deck.read_with(h.cx, |deck, _| {
+            super::cover_clicks(h.state.poster(), session, deck.terminal(session, token).unwrap())
+        });
+        h.cx.update(|window, cx| (clicks.take)(window, cx));
+    });
+}
+
+fn the_keys_after_the_ask_reach_the_program(cx: &mut TestAppContext, ask: impl FnOnce(&mut Harness<'_>, Uuid, &str)) {
     let resources = live_resources();
     let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
-    h.cx.simulate_keystrokes("a b c");
+    ask(&mut h, session, &token);
+    h.cx.simulate_keystrokes("b c");
     h.turn();
     let replacements = h.state.core.take_pane_replacements();
     assert_eq!(replacements.len(), 1, "one takeover");

@@ -563,7 +563,12 @@ and how this build does it where the OS matters:
   closes at a key that has input for a program, also at an autorepeat (`KeyHold` in
   `crates/ngterm-gpui/src/terminal.rs`). A program that ended gets no more input, also if a job that it left still has
   the terminal open. A cover and the "any key or click retries now" panel take each key before the bindings, but a
-  covered pane refuses a paste chord and stays covered.
+  covered pane refuses a paste chord and stays covered. The key that asks for the lead is not sent, and its autorepeats
+  are not sent. The input after it waits for the lead.
+- Input for a pane that is not ready waits in order and goes to its program when the pane is ready (`Early` in
+  `crates/ngterm-gpui/src/terminal/keyboard.rs`). A pane is not ready until its program starts, or while it takes the
+  lead. `goto_split` does not wait. If the pane loses the keyboard, the input is dropped. All of it is also dropped
+  above 1024 inputs, or if the first one waited 10 seconds.
 - `notify` banners get a notification slot of their own per session, replaced and cleared as upstream's
   (freedesktop `replaces_id` and `CloseNotification` on Linux, a toast's group and tag on Windows).
 - Live sessions: a fish login shell claims `live-sessions` as zsh does, with the shell integration's root merged into

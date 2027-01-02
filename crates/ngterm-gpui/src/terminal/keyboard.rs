@@ -5,9 +5,9 @@
 //!   performed through [`TerminalSurface::perform`]), then `ngterm-term`'s encoder (legacy, Kitty or
 //!   win32-input-mode per the terminal's modes). Every key the terminal gets is the terminal's, an `ignore`d one too
 //!   (the window's keymap already passed it, and GPUI's input handler would otherwise type its text); only a key while
-//!   the input method composes, or a key for a terminal with no pane, goes back to the window. Ghostty's app,
-//!   window and tab actions, and its split actions except `goto_split` (the deck moves the pane focus), stay
-//!   unperformed, as libghostty's apprt callbacks left them in the GTK build.
+//!   the input method composes, or a key for a terminal that has no pane and waits for none, goes back to the window.
+//!   Ghostty's app, window and tab actions, and its split actions except `goto_split` (the deck moves the pane focus),
+//!   stay unperformed, as libghostty's apprt callbacks left them in the GTK build.
 //! - A terminal that holds its keys ([`super::KeyHold`]) sends none. A cover takes them before the bindings. A held
 //!   exit closes at a key that no binding keeps and that has input for a program, also at an autorepeat, as in Ghostty.
 //! - Releases come through the view's key-up listener. The pane keeps the one record of the keys that the program saw
@@ -26,8 +26,9 @@
 //!   system a composition and the accent of a dead key are typed when a program's prompt takes the keyboard
 //!   ([`end_composition`]). A terminal that holds its keys drops them instead, as no key was pressed.
 //! - A terminal that is not ready (its program did not start, or it takes the lead that the user asked for) keeps the
-//!   input in order ([`Early`]) and takes it once it is ready. The input goes with the keyboard: the view that loses
-//!   the keyboard drops it, as no other program may get it.
+//!   input in order ([`Early`]) and takes it as new input once it is ready. The input goes with the keyboard: the view
+//!   that loses the keyboard drops it, as no other program may get it. A `goto_split` does not wait, as the keys after
+//!   it are for the other pane. The key that asked for the lead is no input, and its repeats are none.
 //! - Focus reports (mode 1004): the view holds the keyboard and its window is active; sent on each change.
 
 use std::cell::RefCell;
@@ -183,7 +184,7 @@ pub(super) const EARLY_INPUTS: usize = 1024;
 pub(super) const EARLY_WAIT: Duration = Duration::from_secs(10);
 
 /// Input that waits for its terminal.
-pub(crate) enum EarlyInput {
+enum EarlyInput {
     Key(KeyStroke),
     Release(KeyStroke),
     Text(String),
@@ -191,7 +192,7 @@ pub(crate) enum EarlyInput {
 
 /// What the user typed in a terminal that is not ready.
 #[derive(Default)]
-pub(crate) enum Early {
+enum Early {
     #[default]
     Empty,
     /// In order, with the time of the first.
@@ -236,8 +237,9 @@ pub(super) struct KeyState {
     ime_bounds: Option<Bounds<Pixels>>,
     /// The dead key waiting for the next key (macOS).
     dead_keys: DeadKeys,
-    /// The key that handed a held question back, until its release: its repeats stay off the program.
-    handed_back: Option<u32>,
+    /// The key that handed a held question back or asked for the lead, until its release: its repeats stay off the
+    /// program.
+    spent: Option<u32>,
     subscriptions: Vec<Subscription>,
 }
 
@@ -295,7 +297,7 @@ fn can_hand_back(stroke: &KeyStroke) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum KeyTaker {
     Terminal,
-    /// The terminal has no pane.
+    /// The terminal has no pane and waits for none.
     Window,
     /// The question that the pane held for the phones.
     Question,
@@ -389,14 +391,16 @@ impl TerminalView {
     pub(super) fn key_down(&mut self, stroke: &KeyStroke, _window: &mut Window, cx: &mut Context<Self>) -> bool {
         let stroke = stroke.with_option_as_alt(self.shared.config().macos_option_as_alt);
         let stroke = stroke.as_ref();
-        if self.repeats_handed_back(stroke) {
-            return true;
-        }
         // ahead of a composition, so a dead key is the first key too
-        if stroke.composing && can_hand_back(stroke) && self.shared.hand_back_question(cx) {
-            self.keys.handed_back = Some(stroke.identity);
-            cx.notify();
-            return true;
+        if stroke.composing {
+            if self.repeats_spent(stroke) {
+                return true;
+            }
+            if can_hand_back(stroke) && self.shared.hand_back_question(cx) {
+                self.keys.spent = Some(stroke.identity);
+                cx.notify();
+                return true;
+            }
         }
         #[cfg(target_os = "macos")]
         let Some(stroke) = self.compose(stroke, cx) else {
@@ -410,9 +414,7 @@ impl TerminalView {
         }
         let taker = self.take_key(stroke, cx);
         run_urgent(cx);
-        if taker == KeyTaker::Question {
-            self.keys.handed_back = Some(stroke.identity);
-        } else {
+        if taker != KeyTaker::Question {
             let keystroke = super::input::status_keystroke(stroke);
             self.terminal
                 .update(cx, |_, cx| cx.emit(super::TerminalEvent::Keystroke(keystroke)));
@@ -420,10 +422,16 @@ impl TerminalView {
         taker != KeyTaker::Window
     }
 
-    /// Takes a key press that no composition keeps.
+    /// Takes a key press that no composition keeps, a new one or one that waited.
     fn take_key(&mut self, stroke: &KeyStroke, cx: &mut Context<Self>) -> KeyTaker {
+        if self.repeats_spent(stroke) {
+            return KeyTaker::Question;
+        }
         // before the hold, whose key asks for the lead and is no input
         let waits = self.awaits_ready();
+        if waits && self.goes_to_split(stroke) {
+            return KeyTaker::Terminal;
+        }
         // a paste on a covered pane is refused there and keeps the lead, as upstream's Edit ▸ Paste
         if self.shared.lead_covered() && self.pastes(stroke) {
             self.shared.queue(super::Effect::Paste(ClipboardLocation::Standard));
@@ -432,6 +440,8 @@ impl TerminalView {
         let held = self.shared.takes_every_key();
         if waits {
             self.keys.early.push(EarlyInput::Key(stroke.clone()), now(cx));
+        } else if held && self.shared.lead_asked.get() {
+            self.keys.spent = Some(stroke.identity);
         }
         if held || waits {
             return KeyTaker::Terminal;
@@ -475,22 +485,44 @@ impl TerminalView {
         let handed_back = performer.handed_back == Some(true);
         cx.notify();
         if handed_back {
+            self.keys.spent = Some(stroke.identity);
             KeyTaker::Question
         } else {
             KeyTaker::Terminal
         }
     }
 
-    /// Whether `stroke` is an autorepeat of the key that gave a held question back. A fresh press of that key is a new
-    /// one, whose release went elsewhere.
-    fn repeats_handed_back(&mut self, stroke: &KeyStroke) -> bool {
-        if self.keys.handed_back != Some(stroke.identity) {
+    /// Whether `stroke` is an autorepeat of the spent key ([`KeyState::spent`]). A fresh press of that key is a new one,
+    /// whose release went elsewhere.
+    fn repeats_spent(&mut self, stroke: &KeyStroke) -> bool {
+        if self.keys.spent != Some(stroke.identity) {
             return false;
         }
         if stroke.action != KeyAction::Repeat {
-            self.keys.handed_back = None;
+            self.keys.spent = None;
         }
         stroke.action == KeyAction::Repeat
+    }
+
+    /// Whether a binding of `stroke` moves the focus to another pane, which it then does.
+    fn goes_to_split(&self, stroke: &KeyStroke) -> bool {
+        let config = self.shared.config();
+        let bound = self
+            .keys
+            .keyboard
+            .binding(&config.keybinds, &stroke.input().binds_event());
+        let Some(Entry::Leaf(leaf)) = bound else {
+            return false;
+        };
+        let target = leaf.actions.iter().find_map(|action| match action {
+            Action::GotoSplit(focus) if self.shared.split_reaches(*focus) => Some(*focus),
+            _ => None,
+        });
+        if let Some(focus) = target {
+            self.shared
+                .queue(super::Effect::Emit(super::TerminalEvent::GotoSplit(focus)));
+        }
+        target.is_some()
     }
 
     /// Whether `stroke` pastes the clipboard: a binding to `paste_from_clipboard`, or a Ctrl+V on a remote pane that
@@ -558,34 +590,40 @@ impl TerminalView {
         for input in early.into_inputs(now(cx)) {
             match input {
                 EarlyInput::Key(stroke) => {
-                    if self.take_key(&stroke, cx) == KeyTaker::Question {
-                        self.keys.handed_back = Some(stroke.identity);
-                    }
+                    self.take_key(&stroke, cx);
                 }
                 EarlyInput::Release(stroke) => self.release(&stroke),
                 EarlyInput::Text(text) => self.send_text(&text, cx),
             }
             // a paste goes in before the input that came after it
-            for effect in shared.take_effects() {
+            let effects = shared.take_effects();
+            let leaves = effects.iter().any(super::Effect::moves_focus);
+            for effect in effects {
                 self.terminal.update(cx, |_, cx| run_effect(&shared, effect, cx));
+            }
+            // a sequence that ended in a `goto_split`
+            if leaves {
+                break;
             }
         }
         cx.notify();
     }
 
-    pub(crate) fn take_early(&mut self) -> Early {
+    fn take_early(&mut self) -> Early {
         std::mem::take(&mut self.keys.early)
     }
 
-    /// The input that waited in the view this one replaces.
-    pub(crate) fn continue_early(&mut self, early: Early) {
-        self.keys.early = early;
+    /// This view replaces `old` with the keyboard: its terminal takes the lead that the user asked for there, and the
+    /// input that waited.
+    pub(crate) fn continue_input(&mut self, old: &mut Self) {
+        self.shared.continue_lead(&old.shared);
+        self.keys.early = old.take_early();
     }
 
     /// A key release. The program gets it only for a key that it holds, whatever the app's keymap, the binds, a held
     /// question and read-only mode say. A half-typed sequence gets it too, as the press can wait there ([`send_queued`]).
     fn release(&mut self, stroke: &KeyStroke) {
-        self.keys.handed_back.take_if(|key| *key == stroke.identity);
+        self.keys.spent.take_if(|key| *key == stroke.identity);
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
             return;
         };
@@ -726,7 +764,7 @@ impl TerminalView {
     /// A press through the terminal's dead-key composition (`input::DeadKeys`): the key to go on with, or `None` when
     /// the key only composes.
     #[cfg(target_os = "macos")]
-    fn compose<'a>(&mut self, stroke: &'a KeyStroke, cx: &App) -> Option<std::borrow::Cow<'a, KeyStroke>> {
+    fn compose<'a>(&mut self, stroke: &'a KeyStroke, cx: &mut App) -> Option<std::borrow::Cow<'a, KeyStroke>> {
         use super::input::Compose;
         match self.keys.dead_keys.compose(stroke) {
             Compose::Pass => Some(std::borrow::Cow::Borrowed(stroke)),
@@ -776,13 +814,14 @@ impl TerminalView {
     }
 
     /// Text an input method committed: typed, the composition ended.
-    fn commit(&mut self, text: &str, cx: &App) {
+    fn commit(&mut self, text: &str, cx: &mut App) {
         self.keys.dead_keys.clear();
         self.shared.set_preedit(None);
         self.send_text(text, cx);
     }
 
-    fn send_text(&mut self, text: &str, cx: &App) {
+    /// Types `text`, new or that waited. It gives a held question back, and the program gets it too.
+    fn send_text(&mut self, text: &str, cx: &mut App) {
         if text.is_empty() {
             return;
         }
@@ -791,7 +830,11 @@ impl TerminalView {
         if waits {
             self.keys.early.push(EarlyInput::Text(text.to_owned()), now(cx));
         }
-        if waits || held || self.shared.is_readonly() {
+        if waits || held {
+            return;
+        }
+        self.shared.hand_back_question(cx);
+        if self.shared.is_readonly() {
             return;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
@@ -899,14 +942,14 @@ impl EntityInputHandler for TerminalView {
 
     fn accepts_text_input(&self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
         // GPUI on macOS gives a printable key to an active input method first, unless this is false at that key
-        let question = self.keys.handed_back.is_some() || self.shared.holds_question();
+        let question = self.keys.spent.is_some() || self.shared.holds_question();
         if !cfg!(target_os = "macos") || !question {
             return true;
         }
         let keystroke = Keystroke::default();
         let source = super::input::current_source(&keystroke);
         let stroke = KeyStroke::new(&keystroke, &source, false);
-        let repeats = stroke.action == KeyAction::Repeat && self.keys.handed_back == Some(stroke.identity);
+        let repeats = stroke.action == KeyAction::Repeat && self.keys.spent == Some(stroke.identity);
         !(repeats || can_hand_back(&stroke) && self.shared.holds_question())
     }
 
@@ -918,7 +961,6 @@ impl EntityInputHandler for TerminalView {
         cx: &mut Context<Self>,
     ) {
         if !text.is_empty() {
-            self.shared.hand_back_question(cx);
             self.terminal.update(cx, |_, cx| {
                 cx.emit(super::TerminalEvent::Keystroke(
                     ngterm_core::model::StatusKeystroke::Other,

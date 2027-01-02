@@ -1312,9 +1312,9 @@ impl Deck {
         if had_focus && let Some(fresh) = self.terminal(session, token) {
             let handle = fresh.focus_handle(cx);
             window.focus(&handle, cx);
-            fresh.shared.continue_lead(&old.shared);
-            let early = old.view.update(cx, |view, _| view.take_early());
-            fresh.view.update(cx, |view, _| view.continue_early(early));
+            fresh.view.update(cx, |view, cx| {
+                old.view.update(cx, |old, _| view.continue_input(old));
+            });
         }
         cx.notify();
         true

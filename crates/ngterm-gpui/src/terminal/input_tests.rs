@@ -743,11 +743,15 @@ const RECORD: &str = "stty -echo -icanon; printf 'ready\\r\\n'; exec cat > read"
 
 /// A terminal with the keyboard whose launch did not come yet, and that launch, which runs `script`.
 fn not_ready<'a>(cx: &'a mut TestAppContext, script: &str) -> (Fixture<'a>, super::Spawn) {
+    not_ready_with(cx, script, config(""))
+}
+
+fn not_ready_with<'a>(cx: &'a mut TestAppContext, script: &str, config: TerminalConfig) -> (Fixture<'a>, super::Spawn) {
     let dir = tempfile::tempdir().unwrap();
     cx.executor().allow_parking();
     let command = command(script, dir.path());
     let spawn: super::Spawn = Box::new(move |config: PaneConfig| Pane::spawn(&command, &config));
-    let terminal = cx.new(|cx| Terminal::gated(TerminalSpec::default(), config(""), Box::new(|| {}), cx));
+    let terminal = cx.new(|cx| Terminal::gated(TerminalSpec::default(), config, Box::new(|| {}), cx));
     let mut f = mounted(cx, terminal, dir);
     f.activate();
     f.focus();
@@ -4793,6 +4797,73 @@ fn input_for_a_program_that_cannot_start_goes_nowhere(cx: &mut TestAppContext) {
             .iter()
             .any(|event| matches!(event, TerminalEvent::SpawnFailed(_)))
     });
-    f.type_keys("z");
-    assert_eq!(f.painted(), "");
+    f.cx.run_until_parked();
+    let taken = f.view.update_in(f.cx, |view, window, cx| {
+        let stroke = KeyStroke::new(&keystroke("z"), &Source::Keystroke, false);
+        view.key_down(&stroke, window, cx)
+    });
+    assert!(!taken, "the window has the keys of a terminal that waits for nothing");
+}
+
+/// The next key belongs to the other pane, thus the focus does not wait for the program.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_goto_split_acts_before_the_program_starts(cx: &mut TestAppContext) {
+    use ngterm_core::ghostty_config::binds::SplitFocus;
+    use ngterm_core::split_focus::SplitPlace;
+
+    let (mut f, launch) = not_ready_with(cx, RECORD, config("keybind = ctrl+a>h=goto_split:left"));
+    let moves = |f: &Fixture<'_>| {
+        let events = f.events.borrow();
+        let moves = events
+            .iter()
+            .filter(|event| matches!(event, TerminalEvent::GotoSplit(SplitFocus::Left)));
+        moves.count()
+    };
+    f.view.read_with(f.cx, |view, _| {
+        view.shared().set_split_place(Some(SplitPlace {
+            axis: ngterm_core::model::SplitAxis::LeftRight,
+            second: true,
+        }));
+    });
+    f.type_keys("ctrl-alt-left");
+    assert_eq!(moves(&f), 1, "at the press");
+    f.type_keys("x ctrl-a h l s");
+    f.launch(launch);
+    f.settle(|f| moves(f) == 2);
+    let got = f.got("z");
+    assert!(
+        got.ends_with("xz"),
+        "the text after a sequence is for the other pane: {got:?}"
+    );
+}
+
+/// A key that waited follows the rules of a new key: the question takes it and its repeats.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn input_that_waited_gives_a_held_question_back(cx: &mut TestAppContext) {
+    use ngterm_core::ghostty_config::binds::KeyAction;
+
+    for (by_text, expected) in [(false, "z"), (true, "imez")] {
+        let mut cx = cx.clone();
+        let (mut f, launch) = not_ready(&mut cx, RECORD);
+        let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+        let handed_back = Rc::default();
+        let hold = holder(&shared, &handed_back);
+        f.view.update_in(f.cx, |view, window, cx| {
+            if by_text {
+                view.replace_text_in_range(None, "ime", window, cx);
+                return;
+            }
+            let mut stroke = KeyStroke::new(&keystroke("e"), &Source::Keystroke, false);
+            view.key_down(&stroke, window, cx);
+            stroke.action = KeyAction::Repeat;
+            view.key_down(&stroke, window, cx);
+            view.key_down(&stroke, window, cx);
+        });
+        hold();
+        f.launch(launch);
+        f.settle(|_| handed_back.get() == 1);
+        assert_eq!(f.got("z"), expected, "by text: {by_text}");
+    }
 }

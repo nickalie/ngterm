@@ -390,6 +390,12 @@ enum Effect {
     Spawn,
 }
 
+impl Effect {
+    fn moves_focus(&self) -> bool {
+        matches!(self, Self::Emit(TerminalEvent::GotoSplit(_)))
+    }
+}
+
 thread_local! {
     /// The queued work of all terminals, in the order in which it came.
     static EFFECTS: RefCell<Vec<(WeakEntity<Terminal>, Effect)>> = const { RefCell::new(Vec::new()) };
@@ -397,12 +403,9 @@ thread_local! {
 
 /// How much of `queued` goes up to the newest work that the next input can depend on: a copy, or a move of the focus.
 fn through_newest_urgent(queued: &[(WeakEntity<Terminal>, Effect)]) -> usize {
-    let newest = queued.iter().rposition(|(_, effect)| {
-        matches!(
-            effect,
-            Effect::Copy(..) | Effect::CopyHtml { .. } | Effect::Emit(TerminalEvent::GotoSplit(_))
-        )
-    });
+    let newest = queued
+        .iter()
+        .rposition(|(_, effect)| matches!(effect, Effect::Copy(..) | Effect::CopyHtml { .. }) || effect.moves_focus());
     newest.map_or(0, |newest| newest + 1)
 }
 
@@ -853,7 +856,7 @@ impl Shared {
     }
 
     /// This terminal replaces `old` in its pane, where the user may have asked for the lead.
-    pub(crate) fn continue_lead(&self, old: &Self) {
+    fn continue_lead(&self, old: &Self) {
         self.lead_covered.set(old.lead_covered());
         self.lead_asked.set(old.lead_asked.get());
     }
