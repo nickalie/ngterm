@@ -644,7 +644,11 @@ fn a_powershell_signs_its_reports_again_after_each_import_of_the_line_reader() -
         "Start-Process ping -ArgumentList '-n 610 127.0.0.1' -NoNewWindow -RedirectStandardOutput ping.txt",
     )?;
     wait_for_prompt(&mut shell.client, 4);
-    wait_for("the program in the background", || shell.runs("610"), |runs| *runs);
+    wait_for(
+        "the program in the background on the console",
+        || shell.program(&CommandLine::default()),
+        |program| program.as_deref() == Some("610"),
+    );
     assert_eq!(shell.program(&shell.reported()), None);
     shell.type_at_prompt(4, "ping -n 611 127.0.0.1 > out.txt")?;
     shell.wait_for_start(4);
@@ -1157,6 +1161,67 @@ fn a_prompt_that_skips_the_integrations_keeps_its_text_and_gets_its_marks() -> T
         let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07", kept);
         expect_prompt_after(&mut client, b"ok> ", ran);
         pane.kill(true)?;
+    }
+    Ok(())
+}
+
+/// The integration puts its line reader in front of the one of `PSReadLine` also when the preferences of the user stop
+/// a cmdlet that changes something, or ask first.
+#[test]
+fn an_import_of_the_line_reader_keeps_the_signature_under_the_preferences_of_the_user() -> TestResult {
+    for shell in powershells()? {
+        for preference in ["$WhatIfPreference = $true", "$ConfirmPreference = 'Low'"] {
+            let dir = tempfile::tempdir()?;
+            let (pane, mut client) = wrapped_prompt_pane("pwsh-preference", &shell, dir.path(), "")?;
+            type_at_prompt(
+                &pane,
+                &mut client,
+                1,
+                &format!("{preference} ; Import-Module PSReadLine -Force"),
+            )?;
+            let imported = expect_raw_after(&mut client, START_MARK, 0);
+            let prompt = expect_prompt_after(&mut client, b"ok> ", imported);
+            type_at_prompt(&pane, &mut client, 2, "$global:count = $Error.Count ; \"<$count>\"")?;
+            expect_raw_after(&mut client, b"<0>", prompt);
+            assert!(
+                find_end(&client.output, START_MARK, prompt).is_some(),
+                "no signature after {preference}: {:?}",
+                String::from_utf8_lossy(&client.output)
+            );
+            pane.kill(true)?;
+        }
+    }
+    Ok(())
+}
+
+/// A line reader that the user defined, also one of a module, stays at the next prompts of the integration.
+#[test]
+fn a_line_reader_of_the_user_stays() -> TestResult {
+    let reader =
+        "function global:PSConsoleHostReadLine { [System.Console]::Write('<{0}>' -f 'mine') ; & $global:reader }";
+    for shell in powershells()? {
+        for definition in [
+            reader.to_owned(),
+            format!(
+                "$null = New-Module -Name Mine {{ {} }}",
+                reader.replacen("global:", "", 1)
+            ),
+        ] {
+            let dir = tempfile::tempdir()?;
+            let (pane, mut client) = wrapped_prompt_pane("pwsh-reader", &shell, dir.path(), "")?;
+            type_at_prompt(
+                &pane,
+                &mut client,
+                1,
+                &format!("$global:reader = $function:PSConsoleHostReadLine ; {definition}"),
+            )?;
+            let mut shown = expect_raw_after(&mut client, b"<mine>", 0);
+            for prompt in [2, 3] {
+                type_at_prompt(&pane, &mut client, prompt, "'next'")?;
+                shown = expect_raw_after(&mut client, b"<mine>", shown);
+            }
+            pane.kill(true)?;
+        }
     }
     Ok(())
 }
