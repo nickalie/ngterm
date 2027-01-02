@@ -22,7 +22,8 @@
 //!   resync budget, or one no snapshot could be cut for in time, is detached and its connection closed. One that
 //!   overflowed when the session ends is sent the session's last snapshot instead, ahead of its exit;
 //! - for a client that shows images, the pixels of those that a snapshot left transparent, as `Images` messages, while
-//!   no other event waits (`pane/images.rs`);
+//!   no other event waits, and in order with the output an image whose first parts came before the snapshot
+//!   (`pane/images.rs`);
 //! - the session's exit, after which the server closes the connection in order ([`endpoint::close`]): the client
 //!   reads all that came before, the exit, then the connection's end. A client that has not been sent all that by
 //!   [`EXIT_DRAIN`] after the exit (on Windows: has not read it all) is disconnected then, a deadline every client of

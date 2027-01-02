@@ -1100,6 +1100,9 @@ impl State {
         let Some(input) = self.terminal.clear_screen() else {
             return;
         };
+        // as the repaint does at the clients: it also drops the parts of an image that came so far
+        self.terminal.vt_write(vt::KITTY_DELETE_ALL);
+        self.replies.uploads.cleared();
         let shown = snapshot::repaint(&mut self.terminal).unwrap_or_else(|err| {
             tracing::warn!(%err, "a live session's clients show a blank screen after a clear");
             snapshot::BLANK.to_vec()
@@ -1161,7 +1164,10 @@ impl State {
         self.replies.feeding = false;
         match self.terminal.bound_images() {
             Ok(false) => {}
-            Ok(true) => tracing::warn!("too many images in a live session: all of them go"),
+            Ok(true) => {
+                self.replies.uploads = Uploads::default();
+                tracing::warn!("too many images in a live session: all of them go");
+            }
             Err(err) => tracing::warn!(%err, "the images of a flood stay"),
         }
     }

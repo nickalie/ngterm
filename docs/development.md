@@ -1971,7 +1971,8 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
     most half a second. After that, the client gets only the last parts. Its terminal has a stand-in for the first ones,
     so it takes each later command as the terminal of the session does. When the last part comes, the client gets the
     image at once: transparent, with the keys that the program placed it with. Thus the rows below it are right. The
-    pixels follow as above. The attach does not wait for an image that never ends.
+    pixels follow as above. The attach does not wait for an image that never ends. An image that the program sends again
+    under the same id stays until the last part comes, as in the session.
 - A snapshot under a full-screen program holds the screen of the shell too, with its scrollback, so the end of the
   program shows it on each client. The server writes that screen first, in synchronized output (DECSET 2026). A terminal
   that knows this mode paints only the program. The pane ends such a hold after one second, or when its grid changes.

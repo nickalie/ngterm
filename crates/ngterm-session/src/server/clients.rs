@@ -111,7 +111,8 @@ pub enum ClientEvent {
         listed: super::snapshot::Listed,
     },
     /// The output before it ended with the last part of an image whose first parts the client did not get: `data`, for
-    /// the client's terminal as output, puts it there, transparent, and the pixels of `listed` are to follow too.
+    /// the client's terminal as output, puts it there, transparent, and the pixels of `listed` are to follow too. When the
+    /// parts made no image, `data` deletes the one that they replaced.
     ImageLate {
         epoch: u64,
         listed: super::snapshot::Listed,
@@ -579,7 +580,7 @@ impl Clients {
 
     /// Queue what `make` returns ([`ClientEvent::ImageLate`]) for each client that shows images and whose snapshot stands
     /// at `start` of the output or after it. Without such a client, `make` does not run.
-    pub(super) fn image_late(&mut self, start: u64, make: impl FnOnce() -> Option<(super::snapshot::Listed, Vec<u8>)>) {
+    pub(super) fn image_late(&mut self, start: u64, make: impl FnOnce() -> (super::snapshot::Listed, Vec<u8>)) {
         let missed = |slot: &Slot| {
             let queue = slot.lock();
             queue.images && !queue.overflowed && !queue.closed && queue.from >= start
@@ -588,9 +589,7 @@ impl Clients {
         if slots.is_empty() {
             return;
         }
-        let Some((listed, data)) = make() else {
-            return;
-        };
+        let (listed, data) = make();
         for (_, slot) in slots {
             let (listed, data) = (listed.clone(), data.clone());
             slot.with(|queue| {
@@ -792,7 +791,7 @@ mod tests {
         clients.output(13, b"de");
         assert_eq!(clients.overflowed(4), Some(true));
         let listed = crate::server::snapshot::Listed::default();
-        clients.image_late(10, || Some((listed.clone(), b"late".to_vec())));
+        clients.image_late(10, || (listed.clone(), b"late".to_vec()));
         clients.image_late(11, || panic!("no client attached so late"));
         let late = ClientEvent::ImageLate {
             epoch: 1,

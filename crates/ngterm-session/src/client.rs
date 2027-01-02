@@ -596,7 +596,8 @@ pub enum AttachEvent {
     KittyBarrier(Barrier),
     /// A request only the reply owner answers.
     Delegated(Delegated),
-    /// Pixels of the images of the snapshot of `epoch`, for the client's terminal as output, or none. Once the terminal
+    /// Pixels of the images of the snapshot of `epoch`, or an image that was not complete in it, for the client's terminal
+    /// as output at this place, or none. Once the terminal
     /// took them, [`AttachWriter::images_taken`] asks for more.
     Images { epoch: u64, data: Vec<u8> },
     /// The session's program ended; the stream ends.

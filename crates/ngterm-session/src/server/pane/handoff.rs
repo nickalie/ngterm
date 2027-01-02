@@ -919,9 +919,8 @@ mod tests {
             Limits::default(),
         )
         .unwrap();
-        let unfinished = snapshot::Unfinished { replaces: Some(9) };
-        let crossed = (encoding == VtEncoding::Binary).then_some(unfinished);
-        assert_eq!(imported.core.lock().replies.uploads.unfinished(), [crossed, None]);
+        let crossed = encoding == VtEncoding::Binary;
+        assert_eq!(imported.core.lock().replies.uploads.unfinished(), [crossed, false]);
         // not this server's until activated: a drop before would end nothing
         assert!(imported.handed_over.load(Ordering::Acquire));
         #[cfg(windows)]

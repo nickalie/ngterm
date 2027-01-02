@@ -73,7 +73,7 @@ mod history;
 mod images;
 
 pub use cursor::{mark_default as mark_default_cursor, restore_marked};
-pub use images::{LOAD, LOAD_END, Listed, Stored, Unfinished, image_id, late_image};
+pub use images::{LOAD, LOAD_END, Listed, Stored, late_image, no_image};
 
 /// The longest unfinished sequence the session's terminal keeps for a snapshot: the largest default buffer of the
 /// library's APC protocols (`apc.Protocol.maxDefaultBytes`, 65 MiB for a Kitty image), the limit the library's own
@@ -151,8 +151,8 @@ pub fn capture_for(terminal: &mut Terminal, kind: Kind, client: GridSize) -> Res
 }
 
 /// As [`capture_for`], for a client that shows images: each one of the session is there, transparent, and the list says
-/// whose pixels are to follow. `unfinished` has the image, on the primary screen and on the alternate one, that the
-/// program sent only the first parts of.
+/// whose pixels are to follow. `unfinished` says if the program sent only the first parts of an image, on the primary
+/// screen and on the alternate one.
 ///
 /// # Errors
 ///
@@ -161,7 +161,7 @@ pub fn capture_with_images(
     terminal: &mut Terminal,
     kind: Kind,
     client: GridSize,
-    unfinished: [Option<Unfinished>; 2],
+    unfinished: [bool; 2],
 ) -> Result<(Vec<u8>, Listed), SnapshotError> {
     let mut wanted = Wanted {
         unfinished,
@@ -173,7 +173,7 @@ pub fn capture_with_images(
 
 /// The images of a snapshot for a client that shows them ([`capture_with_images`]).
 struct Wanted {
-    unfinished: [Option<Unfinished>; 2],
+    unfinished: [bool; 2],
     listed: Listed,
 }
 
@@ -192,6 +192,10 @@ fn capture_all(
     let mut out = Vec::new();
     if reset {
         out.extend_from_slice(RESYNC_RESET);
+    }
+    if !terminal.alternate_screen() && wanted.as_ref().is_some_and(|wanted| wanted.unfinished[1]) {
+        // the hidden screen keeps its parts, also when a program clears it and shows it again
+        out.extend([b"\x1b[?47h", LOAD, b"\x1b[?47l"].concat());
     }
     let switch = (terminal.alternate_screen() && continuation.is_some()).then(|| alternate_mode(terminal));
     if let Some(mode) = switch {
@@ -254,8 +258,8 @@ fn images_of(
     } else {
         (wanted.unfinished[0], &mut wanted.listed.primary)
     };
-    let mut images = images::Images::read(terminal, client, unfinished.and_then(|image| image.replaces))?;
-    if unfinished.is_some() {
+    let mut images = images::Images::read(terminal, client)?;
+    if unfinished {
         images.visible.extend_from_slice(LOAD);
     }
     *listed = std::mem::take(&mut images.listed);

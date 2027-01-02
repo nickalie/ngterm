@@ -10,7 +10,8 @@
 //! An image that the program sent only the first parts of is not in the terminal yet, and the client gets only its last
 //! parts. [`LOAD`] stands for the first ones, so the client's terminal takes the last parts, and all else that the
 //! program sends, as the session's does, but makes no image of them. When the session's terminal has the image, the
-//! client gets it too ([`late_image`]).
+//! client gets it too ([`late_image`]). Until then both show the image whose id the program uses again. It goes at the
+//! client too when the parts make no image ([`no_image`]).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -37,13 +38,6 @@ pub const LOAD_END: &[u8] = b"\x1b_Gm=0,q=2;\x1b\\";
 
 /// The keys of a command that say where and how it shows an image.
 const DISPLAY_KEYS: &[u8] = b"pcrxywhXYzCUPQHV";
-
-/// An image that the program sent only the first parts of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Unfinished {
-    /// The image whose id it reuses, which goes when the last part comes: a snapshot leaves it out.
-    pub replaces: Option<u32>,
-}
 
 /// The transparent images that a snapshot has, for each screen, in the order to send their pixels in: those on the
 /// visible rows first, the newest first, then those of the history.
@@ -95,18 +89,13 @@ impl Image {
 }
 
 impl Images {
-    /// The images of the screen `terminal` shows, without the one `replaced`, for a client of the grid `client`.
-    pub(super) fn read(
-        terminal: &mut Terminal,
-        client: GridSize,
-        replaced: Option<u32>,
-    ) -> Result<Self, SnapshotError> {
+    /// The images of the screen `terminal` shows, for a client of the grid `client`.
+    pub(super) fn read(terminal: &mut Terminal, client: GridSize) -> Result<Self, SnapshotError> {
         if terminal.kitty_placements() == 0 || (client.cols, client.rows) != (terminal.cols(), terminal.rows()) {
             return Ok(Self::default());
         }
         let above = terminal.total_rows().saturating_sub(usize::from(terminal.rows()));
-        let mut origins = origins(terminal, above)?;
-        origins.retain(|origin| Some(origin.placement.image_id) != replaced);
+        let origins = origins(terminal, above)?;
         let held = origins.iter().any(|origin| origin.placement.is_virtual) && shows_placeholder(terminal)?;
         let images = images(terminal, &origins, |origin| match origin.at {
             Some(at) => {
@@ -264,9 +253,23 @@ pub fn late_image(terminal: &mut Terminal, head: &[u8], generation: u64) -> Opti
     Some((image.stored, data))
 }
 
-/// The id that the program gives an image in the control data `head`.
+/// As [`late_image`], for parts that made no image: it ends [`LOAD`], if the last part did not, and deletes the image
+/// that they replaced, as Ghostty does then. A frame replaces none. `last` is the control data of the command that ended
+/// the parts: a file under the same id shows at a client alone, whose terminal can read it.
 #[must_use]
-pub fn image_id(head: &[u8]) -> Option<u32> {
+pub fn no_image(head: &[u8], last: &[u8]) -> Vec<u8> {
+    let frame = kitty_key(head, b'a') == Some(b"f");
+    let file = matches!(kitty_key(last, b't'), Some(b"f" | b"t" | b"s"));
+    let id = image_id(head);
+    let stays = frame || (file && image_id(last) == id);
+    match id.filter(|_| !stays) {
+        Some(id) => format!("\x1b_Ga=d,d=I,q=2,i={id}\x1b\\").into_bytes(),
+        None => LOAD_END.to_vec(),
+    }
+}
+
+/// The id that the program gives an image in the control data `head`.
+fn image_id(head: &[u8]) -> Option<u32> {
     let id = std::str::from_utf8(kitty_key(head, b'i')?).ok()?.parse().ok()?;
     (id != 0).then_some(id)
 }

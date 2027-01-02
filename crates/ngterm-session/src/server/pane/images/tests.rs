@@ -6,7 +6,7 @@ use ngterm_ghostty_vt::{self as vt, KittyPlacement, PixelRect, Terminal};
 use super::super::tests::{core, png};
 use super::super::{capture, prune_on_drop};
 use super::*;
-use crate::protocol::{GridSize, ReplyMetadata};
+use crate::protocol::{Clear, GridSize, ReplyMetadata};
 use crate::server::clients::{ClientEvent, RecvError, Subscription};
 use crate::server::snapshot::Kind;
 
@@ -802,26 +802,170 @@ fn a_client_shows_what_the_session_makes_of_the_output_after_an_image_that_never
 }
 
 #[test]
-fn a_snapshot_between_two_parts_of_an_image_leaves_out_the_one_that_it_replaces() {
-    for alternate in [false, true] {
-        let core = session();
-        core.read((image('T', 1, 60, "") + "\r\n" + &image('T', 2, 50, "")).as_bytes());
-        let (first, rest) = in_parts(&image('T', 2, 40, ""));
-        // a part in the middle names no image
-        core.read(format!("\x1b[10;10H{first}\x1b_Gm=1;\x1b\\").as_bytes());
-        if alternate {
-            core.read(b"\x1b[?1049h");
+fn an_image_stays_at_a_client_until_the_last_part_of_the_one_that_replaces_it() {
+    let (first, rest) = in_parts(&image('T', 2, 40, ""));
+    let (broken, rest_of_broken) = in_parts(&image('T', 2, 40, ",s=41"));
+    let delete = "\x1b_Ga=d,d=I,i=9,q=2\x1b\\".to_owned();
+    for (case, first, end, images) in [
+        ("a new image", &first, rest, 2),
+        ("no image", &broken, rest_of_broken, 1),
+        ("given up", &first, delete, 1),
+    ] {
+        for (start, back) in UNDER_A_PROGRAM {
+            let core = session();
+            core.read((image('T', 1, 60, "") + "\r\n" + &image('T', 2, 50, "")).as_bytes());
+            // a part in the middle names no image
+            core.read(format!("\x1b[10;10H{first}\x1b_Gm=1;\x1b\\{start}").as_bytes());
+            let mut viewer = attach_at_once(&core);
+            core.read(back.as_bytes());
+            viewer.finish();
+            viewer.assert_shows_the_session(&format!("{case}, before the end {start:?}"));
+            assert_eq!(drawn(&mut viewer.terminal).len(), 2);
+            core.read(format!("{end}below").as_bytes());
+            viewer.finish();
+            viewer.assert_shows_the_session(&format!("{case}, after it {start:?}"));
+            assert_eq!(drawn(&mut viewer.terminal).len(), images, "{case}");
         }
-        let mut viewer = attach_at_once(&core);
-        if alternate {
-            core.read(b"\x1b[?1049l");
-        }
-        viewer.finish();
-        assert_eq!(viewer.pixels(2), None, "{alternate}");
-        core.read(rest.as_bytes());
-        viewer.finish();
-        viewer.assert_shows_the_session(&format!("{alternate}"));
     }
+}
+
+#[test]
+fn an_image_that_is_replaced_while_it_is_sent_does_not_come_two_times() {
+    let core = session();
+    core.read(image('T', 2, 300, "").as_bytes());
+    let (first, rest) = in_parts(&image('T', 2, 200, ""));
+    core.read(first.as_bytes());
+    let mut viewer = attach_at_once(&core);
+    viewer.settle();
+    viewer.take();
+    viewer.settle();
+    assert_eq!(viewer.parts.len(), 1);
+    core.read(rest.as_bytes());
+    viewer.finish();
+    viewer.assert_shows_the_session("the new image");
+    let sent: usize = viewer.parts[1..].iter().sum();
+    assert!(sent < 200 * 200 * 3 * 2, "{sent}");
+}
+
+#[test]
+fn a_part_that_the_session_refuses_opens_no_image() {
+    for first in [
+        "a=f,i=9,f=24,s=1,v=1,m=1;AAAA",
+        "a=T,i=7,f=23,s=1,v=2,m=1;AAAA",
+        "a=T,i=7,I=7,f=24,s=1,v=2,m=1;AAAA",
+        "a=T,i=7,f=24,s=1,v=2,m=1;not base64",
+    ] {
+        let core = session();
+        core.read(format!("{}\x1b_Gq=2,{first}\x1b\\^C\r\n$ ", image('T', 1, 60, "")).as_bytes());
+        assert!(!core.lock().upload_goes_on(), "{first}");
+        let mut viewer = attach_at_once(&core);
+        core.read(format!("{}\r\n$ ", image('T', 3, 40, ",c=8,r=3")).as_bytes());
+        viewer.finish();
+        viewer.assert_shows_the_session(first);
+        assert_eq!(drawn(&mut viewer.terminal).len(), 2);
+    }
+}
+
+#[test]
+fn an_image_over_the_storage_of_the_session_ends_at_a_client_that_got_a_part_of_it() {
+    for id in [0, 2] {
+        let core = session();
+        core.lock().terminal.set_kitty_image_storage_limit(40_000).unwrap();
+        core.read(format!("{}\r\n", image('T', 2, 30, "")).as_bytes());
+        let (first, rest) = in_parts(&image('T', id, 150, ",c=20,r=4"));
+        core.read(first.as_bytes());
+        let mut viewer = attach_at_once(&core);
+        core.read(rest.replacen("m=0", "m=1", 1).as_bytes());
+        core.read(format!("^C\r\n$ {}\r\n$ ", image('T', 3, 40, ",c=8,r=3")).as_bytes());
+        viewer.finish();
+        viewer.assert_shows_the_session(&format!("{id}"));
+        assert!(viewer.pixels(3).is_some());
+    }
+}
+
+#[test]
+fn a_clear_of_the_user_ends_an_image_that_never_ended_everywhere() {
+    for clear in [Clear::Screen, Clear::Terminal] {
+        for prompt in ["$ ", "\x1b]133;A\x07$ \x1b]133;B\x07"] {
+            for id in [0, 3, 7] {
+                let case = format!("{clear:?} {prompt:?} {id}");
+                let core = session();
+                let mut viewers = vec![attach_at_once(&core)];
+                let (first, _) = in_parts(&image('T', id, 50, ",c=20,r=4"));
+                core.read(format!("text\r\n{first}^C\r\n{prompt}").as_bytes());
+                viewers.push(attach_at_once(&core));
+                core.lock().clear(clear);
+                viewers.push(attach_at_once(&core));
+                core.read(format!("{}\r\n{prompt}", image('T', 3, 40, ",c=8,r=3")).as_bytes());
+                for viewer in &mut viewers {
+                    viewer.finish();
+                    viewer.assert_shows_the_session(&case);
+                    assert_eq!(drawn(&mut viewer.terminal).len(), 1, "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_image_that_never_ended_on_the_hidden_screen_takes_the_next_one_there_at_each_client() {
+    for (show, hide) in [("\x1b[?1049h", "\x1b[?1049l"), ("\x1b[?47h", "\x1b[?47l")] {
+        let core = session();
+        let (first, _) = in_parts(&image('T', 2, 50, ",c=20,r=4"));
+        core.read(format!("{}shell{show}{first}{hide}", image('T', 1, 60, "")).as_bytes());
+        let mut viewer = attach_at_once(&core);
+        viewer.finish();
+        viewer.assert_shows_the_session("the shell");
+        for id in [3, 4] {
+            core.read(format!("{show}\x1b[2J\x1b[H{}below", image('T', id, 40, ",c=8,r=3")).as_bytes());
+            viewer.finish();
+            viewer.assert_shows_the_session(&format!("{show:?} {id}"));
+            // the session takes the first one as the last part
+            assert_eq!(drawn(&mut viewer.terminal).len(), usize::from(id == 4));
+            core.read(hide.as_bytes());
+        }
+        viewer.finish();
+        viewer.assert_shows_the_session("the shell again");
+    }
+}
+
+#[test]
+fn an_image_from_a_file_that_takes_the_id_of_an_unfinished_one_stays_at_a_client() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), [1, 2, 3]).unwrap();
+    let path = file.path().canonicalize().unwrap();
+    let path = path.to_str().unwrap();
+    // Ghostty takes no raw device path of Windows
+    let path = STANDARD.encode(path.strip_prefix(r"\\?\").unwrap_or(path));
+    for (id, old) in [(2, true), (3, false)] {
+        let core = session();
+        let (first, _) = in_parts(&image('T', 2, 40, ""));
+        core.read(format!("{}\r\n{first}", image('T', 2, 50, "")).as_bytes());
+        let mut viewer = attach_at_once(&core);
+        viewer.terminal.set_kitty_image_media(true, None, false).unwrap();
+        core.read(format!("\x1b_Ga=T,q=2,t=f,i={id},f=24,s=1,v=1;{path}\x1b\\").as_bytes());
+        viewer.finish();
+        assert_eq!(viewer.pixels(id), Some(vec![1, 2, 3, 255]), "{id}");
+        assert_eq!(viewer.pixels(2).is_some(), old, "{id}");
+    }
+}
+
+#[test]
+fn a_flood_that_drops_the_images_also_drops_the_parts_of_one() {
+    let core = session();
+    let (first, _) = in_parts(&image('T', 2, 50, ",c=20,r=4"));
+    core.read(format!("{}\r\n{first}", image('T', 1, 10, "")).as_bytes());
+    core.read(
+        "\x1b_Ga=p,q=2,i=1,C=1\x1b\\"
+            .repeat(vt::MAX_IMAGE_PLACEMENTS + 1)
+            .as_bytes(),
+    );
+    assert_eq!(core.lock().terminal.kitty_placements(), 0);
+    let mut viewer = attach_at_once(&core);
+    core.read(format!("{}\r\n$ ", image('T', 3, 40, ",c=8,r=3")).as_bytes());
+    viewer.finish();
+    viewer.assert_shows_the_session("after the flood");
+    assert_eq!(drawn(&mut viewer.terminal).len(), 1);
 }
 
 #[test]

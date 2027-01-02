@@ -14,6 +14,7 @@
 //!   them ([`LOAD`]), which such a part ends and starts again.
 //! - An image whose first parts came before the client's snapshot comes after its last part ([`State::graphics_ran`]):
 //!   transparent and placed by the program's own keys, so the rows after it are right at once, then its pixels as above.
+//!   It does not wait for the answer to the part before it. If the parts make no image, the one that they replace goes.
 //! - A command acts on the screen that shows, so each screen has its own queue ([`Queue`]), which goes on where it
 //!   stopped when its screen shows again.
 //! - An image whose pixels change meanwhile is read again. After [`RESTARTS`] the program draws it all the time, and what
@@ -31,12 +32,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-use ngterm_ghostty_vt::{KittyFormat, KittyImage, KittyUpload, Scanner, kitty_key};
+use ngterm_ghostty_vt::{KittyFormat, KittyImage, kitty_key};
 
 use super::{Core, Pane, State, UPLOAD_WAIT};
 use crate::protocol::Images;
 use crate::server::clients::ClientId;
-use crate::server::snapshot::{LOAD, LOAD_END, Listed, Stored, Unfinished, image_id, late_image};
+use crate::server::snapshot::{LOAD, LOAD_END, Listed, Stored, late_image, no_image};
 
 /// The pixels that one command draws, at least one row.
 const BAND: usize = 64 * 1024;
@@ -52,7 +53,9 @@ const LEVEL: Compression = Compression::new(3);
 /// How often an image whose pixels changed is read again.
 const RESTARTS: u32 = 3;
 
-/// The images that the program sent only the first parts of, on the primary screen and on the alternate one.
+/// The images that the program sent only the first parts of, on the primary screen and on the alternate one. The
+/// session's terminal decides if one is open (`Terminal::kitty_upload_open`): it can refuse a part, or drop those that
+/// came.
 #[derive(Debug, Default)]
 pub struct Uploads([Option<Upload>; 2]);
 
@@ -78,39 +81,22 @@ impl Upload {
             at: Instant::now(),
         }
     }
+}
 
-    /// What it replaces; a frame is added to its image.
-    fn unfinished(&self) -> Unfinished {
-        let frame = kitty_key(&self.head, b'a') == Some(b"f");
-        Unfinished {
-            replaces: image_id(&self.head).filter(|_| !frame),
-        }
-    }
+/// Whether a command with this `control` data can be a part of an image; in doubt, it can.
+fn is_part(control: Option<&[u8]>) -> bool {
+    control.is_none_or(|control| matches!(kitty_key(control, b'a'), None | Some(b"t" | b"T" | b"f")))
 }
 
 impl Uploads {
-    /// The terminal ran the command that `scanner` just left on the `alternate` screen or the primary one, up to `offset`
-    /// of the output, and the images there have `generation`: the upload that it was the last part of.
-    fn ran(&mut self, alternate: bool, scanner: &Scanner, offset: u64, generation: u64) -> Option<Upload> {
-        let upload = &mut self.0[usize::from(alternate)];
-        match scanner.kitty_upload() {
-            KittyUpload::Open => {
-                let first = || Upload::new(scanner.kitty_control().to_vec(), offset, generation);
-                let open = upload.get_or_insert_with(first);
-                (open.end, open.generation, open.at) = (offset, generation, Instant::now());
-                None
-            }
-            KittyUpload::Complete => upload.take(),
-            KittyUpload::GivenUp => {
-                *upload = None;
-                None
-            }
-            KittyUpload::Unchanged => None,
-        }
+    /// Whether each screen has one.
+    pub(super) fn unfinished(&self) -> [bool; 2] {
+        self.0.each_ref().map(Option::is_some)
     }
 
-    pub(super) fn unfinished(&self) -> [Option<Unfinished>; 2] {
-        self.0.each_ref().map(|upload| upload.as_ref().map(Upload::unfinished))
+    /// The terminal dropped the parts on the primary screen.
+    pub(in crate::server) fn cleared(&mut self) {
+        self.0[0] = None;
     }
 
     /// For an update handoff: the control data of the first part of each open upload.
@@ -143,36 +129,49 @@ impl State {
     }
 
     /// The output so far ended with a Kitty graphics command that the terminal ran. After the last part of an image, each
-    /// client that did not get the first one gets the image.
+    /// client that did not get the first one gets the image, or loses the one that the parts replaced.
     pub(in crate::server) fn graphics_ran(&mut self) {
         let alternate = self.terminal.alternate_screen();
-        let generation = self
-            .terminal
-            .kitty_graphics()
-            .map_or(0, |graphics| graphics.generation());
-        let replies = &mut self.replies;
-        let Some(upload) = replies
-            .uploads
-            .ran(alternate, &replies.graphics, self.offset, generation)
-        else {
+        let control = self.replies.graphics.kitty_control();
+        let upload = &mut self.replies.uploads.0[usize::from(alternate)];
+        if upload.is_none() && !is_part(control) {
+            return;
+        }
+        if self.terminal.kitty_upload_open() {
+            let graphics = self.terminal.kitty_graphics();
+            let generation = graphics.map_or(0, |graphics| graphics.generation());
+            let first = || Upload::new(control.unwrap_or_default().to_vec(), self.offset, generation);
+            let upload = upload.get_or_insert_with(first);
+            upload.generation = generation;
+            if is_part(control) {
+                (upload.end, upload.at) = (self.offset, Instant::now());
+            }
+            return;
+        }
+        let Some(upload) = upload.take() else {
             return;
         };
         let terminal = &mut self.terminal;
         self.clients.image_late(upload.start, || {
-            let (stored, mut data) = late_image(terminal, &upload.head, upload.generation)?;
+            let mut listed = Listed::default();
+            let mut data = match late_image(terminal, &upload.head, upload.generation) {
+                Some((stored, data)) => {
+                    let screen = if alternate {
+                        &mut listed.alternate
+                    } else {
+                        &mut listed.primary
+                    };
+                    screen.push(stored);
+                    data
+                }
+                None => no_image(&upload.head, control.unwrap_or_default()),
+            };
             if !terminal.at_ground() {
                 // the output stands between the ESC and the \ of the last part: this ends it, and that \ ends this
                 data.pop();
                 data.insert(0, b'\\');
             }
-            let mut listed = Listed::default();
-            let screen = if alternate {
-                &mut listed.alternate
-            } else {
-                &mut listed.primary
-            };
-            screen.push(stored);
-            Some((listed, data))
+            (listed, data)
         });
     }
 }
@@ -216,6 +215,13 @@ impl Queue {
             due: due.into(),
             ..Self::default()
         }
+    }
+
+    /// The image `id` that the client had is replaced.
+    fn forget(&mut self, id: u32) {
+        self.due.retain(|stored| stored.id != id);
+        self.held.retain(|image| image.stored.id != id);
+        self.image.take_if(|image| image.stored.id == id);
     }
 
     fn is_empty(&self) -> bool {
@@ -275,7 +281,10 @@ impl Sender {
     /// The client is sent `bytes` that bring it more transparent images in the same epoch, which it takes as a part.
     pub fn add(&mut self, listed: Listed, bytes: usize) {
         for (queue, images) in self.queues.iter_mut().zip([listed.primary, listed.alternate]) {
-            queue.due.extend(images);
+            for image in images {
+                queue.forget(image.id);
+                queue.due.push_back(image);
+            }
         }
         self.left = self.left.saturating_sub(bytes);
         (self.ready, self.sent_at) = (false, Instant::now());

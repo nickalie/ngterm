@@ -1,5 +1,7 @@
 //! [`Terminal`]: an owned `GhosttyTerminal`.
 
+use std::ffi::c_void;
+
 use crate::effects::{CALLBACKS, EffectsSlot};
 use crate::memory::{Allocated, Bounded, largest_block};
 use crate::scan::blink::{BlinkTracker, ProgramBlink};
@@ -30,6 +32,9 @@ pub enum Scroll {
 const FORM_FEED: &[u8] = b"\x0c";
 /// Kitty graphics: delete every image and placement, quietly.
 pub const KITTY_DELETE_ALL: &[u8] = b"\x1b_Ga=d,d=A,q=2\x1b\\";
+
+/// The C callback for what the library writes to the program.
+pub(crate) type WritePty = unsafe extern "C" fn(ffi::GhosttyTerminal, *mut c_void, *const u8, usize);
 
 /// One VT: parser, screens and scrollback, owned and freed on drop.
 ///
@@ -565,6 +570,26 @@ impl Terminal {
         // SAFETY: `self.raw` is a live terminal owned by `self`, `&mut self` makes this the only call on it, and the
         // pointer and length describe the borrowed slice for the duration of the call.
         unsafe { ffi::ghostty_terminal_vt_write(self.raw.ptr(), bytes.as_ptr(), bytes.len()) };
+    }
+
+    /// Writes `bytes`, which are no output of a program, and gives `write_pty` with `userdata` what the library answers.
+    /// No other callback must run for them: each gets this `userdata`.
+    pub(crate) fn write_with(&mut self, write_pty: WritePty, userdata: *mut c_void, bytes: &[u8]) {
+        let raw = self.raw.ptr();
+        let set = |option, value| {
+            // SAFETY: `self.raw` is live and `&mut self` serializes the call; each option takes the pointer itself.
+            let result = unsafe { ffi::ghostty_terminal_set(raw, option, value) };
+            debug_assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+        };
+        set(ffi::GHOSTTY_TERMINAL_OPT_USERDATA, userdata.cast_const());
+        set(ffi::GHOSTTY_TERMINAL_OPT_WRITE_PTY, write_pty as *const c_void);
+        self.write(bytes);
+        let (slot, callback) = match &self.effects {
+            Some(slot) => (slot.userdata(), crate::effects::write_pty as *const c_void),
+            None => (std::ptr::null(), std::ptr::null()),
+        };
+        set(ffi::GHOSTTY_TERMINAL_OPT_WRITE_PTY, callback);
+        set(ffi::GHOSTTY_TERMINAL_OPT_USERDATA, slot);
     }
 
     /// A new write starts, whose images may take memory again ([`Terminal::bounded`]); nothing for any other terminal.

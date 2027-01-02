@@ -4,6 +4,7 @@
 //! terminal mutably for its whole life: nothing can write the terminal while placements are read or an image's pixels
 //! are borrowed.
 //!
+use std::ffi::c_void;
 use std::marker::PhantomData;
 
 use crate::selection::{Point, PointTag};
@@ -140,6 +141,29 @@ impl Terminal {
     pub fn kitty_graphics(&mut self) -> Option<KittyGraphics<'_>> {
         // SAFETY: the terminal is live and the result borrows `self` mutably, so no mutating call runs while it lives.
         unsafe { KittyGraphics::of(self.as_raw()) }
+    }
+
+    /// Whether the screen that shows has an image that a program sent only the first parts of. The parser must be at
+    /// ground, or right after the ESC that ended a command ([`StringEnd::StEsc`](crate::StringEnd)), and stays there.
+    ///
+    /// The C API does not tell it. This asks with a part of an unknown format, which changes nothing: Ghostty adds it to
+    /// an image that is open, as it has no data, and answers with an error when there is none (`graphics_exec.zig`).
+    pub fn kitty_upload_open(&mut self) -> bool {
+        unsafe extern "C" fn answer(_: ffi::GhosttyTerminal, answered: *mut c_void, _: *const u8, _: usize) {
+            // SAFETY: the userdata is the flag below, which lives through the write that calls this.
+            unsafe { *answered.cast::<bool>() = true };
+        }
+        if self.kitty_image_storage_limit() == 0 {
+            return false;
+        }
+        let part: &[u8] = if self.at_ground() {
+            b"\x1b_Ga=t,I=1,f=1,m=1\x1b\\"
+        } else {
+            b"\\\x1b_Ga=t,I=1,f=1,m=1\x1b"
+        };
+        let mut answered = false;
+        self.write_with(answer, (&raw mut answered).cast(), part);
+        !answered
     }
 }
 
@@ -608,6 +632,80 @@ mod tests {
             }
         );
         assert!(graphics.image(8).is_none());
+    }
+
+    #[test]
+    fn an_upload_is_open_while_ghostty_waits_for_its_next_part() {
+        const WHOLE: &str = "a=t,i=1,f=24,s=1,v=1;AAAA";
+        const FIRST: &str = "a=T,i=2,f=24,s=1,v=2,m=1;AAAA";
+        let long = format!("{}{FIRST}", "s=1,".repeat(2000));
+        let large = format!("m=1;{}", "AAAA".repeat(400));
+        for (commands, open) in [
+            (&[][..], false),
+            (&[WHOLE], false),
+            (&[FIRST], true),
+            (&["a=T,I=2,f=24,s=1,v=2,m=1;AAAA"], true),
+            (&["m=1;AAAA"], true),
+            (&[&long], true),
+            (&[FIRST, "m=1;AA=="], true),
+            (&[FIRST, "a=p,i=1,m=0"], true),
+            (&[FIRST, "a=q,i=1,f=24,s=1,v=1;AAAA"], true),
+            (&[FIRST, "m=0;AAAA"], false),
+            (&[FIRST, "m=0;not base64"], true),
+            (&[FIRST, "a=d"], false),
+            (&[FIRST, "a=t,t=f,i=3,m=1;AAAA"], false),
+            (&[FIRST, &large], false),
+            (&[WHOLE, "a=f,i=1,f=24,s=1,v=1,m=1;AAAA"], true),
+            (&["a=f,i=1,f=24,s=1,v=1,m=1;AAAA"], false),
+            (&["a=t,i=2,f=23,s=1,v=2,m=1;AAAA"], false),
+            (&["a=t,i=2,I=2,f=24,s=1,v=2,m=1;AAAA"], false),
+            (&["a=t,i=2,f=24,s=1,v=2,m=1;not base64"], false),
+        ] {
+            let mut terminal = terminal();
+            terminal.set_kitty_image_storage_limit(1000).unwrap();
+            terminal.set_continuation_limit(64).unwrap();
+            let answers = Answers::default();
+            for effects in [false, true] {
+                if effects {
+                    terminal.set_effects(Box::new(answers.clone())).unwrap();
+                }
+                for command in commands {
+                    terminal.vt_write(format!("\x1b_Gq=2,{command}\x1b\\").as_bytes());
+                }
+                assert_eq!(terminal.kitty_upload_open(), open, "{commands:?}");
+                let (generation, cursor) = (terminal.kitty_graphics().unwrap().generation(), terminal.cursor());
+                // also between the ESC and the \ of a command that changes nothing
+                terminal.vt_write(b"\x1b_Ga=p,q=2,i=9\x1b");
+                assert_eq!(terminal.kitty_upload_open(), open, "{commands:?}");
+                assert_eq!(
+                    terminal.continuation(),
+                    Ok(crate::Continuation::Bytes(b"\x1b".to_vec()))
+                );
+                terminal.vt_write(b"\\");
+                assert!(terminal.at_ground());
+                assert_eq!(terminal.kitty_graphics().unwrap().generation(), generation);
+                assert_eq!(terminal.cursor(), cursor);
+                terminal.vt_write(b"\x1b_Ga=d,d=A,q=2\x1b\\");
+            }
+            assert!(answers.0.lock().unwrap().is_empty());
+            terminal.vt_write(b"\x1b[5n");
+            assert_eq!(*answers.0.lock().unwrap(), b"\x1b[0n", "the effects are back");
+        }
+        let mut off = terminal();
+        off.set_kitty_image_storage_limit(0).unwrap();
+        assert!(!off.kitty_upload_open());
+    }
+
+    #[test]
+    fn a_question_for_an_upload_leaves_the_image_whole() {
+        let mut terminal = terminal();
+        for part in ["a=T,i=7,f=32,s=2,v=1,m=1;AQIDBA==", "m=1;BQY=", "m=0;Bwg="] {
+            assert_eq!(terminal.kitty_upload_open(), !part.starts_with('a'));
+            terminal.vt_write(format!("\x1b_Gq=2,{part}\x1b\\").as_bytes());
+        }
+        let graphics = terminal.kitty_graphics().unwrap();
+        assert_eq!(graphics.image(7).unwrap().pixels, Some(&[1, 2, 3, 4, 5, 6, 7, 8][..]));
+        assert_eq!(graphics.placements().unwrap().len(), 1);
     }
 
     #[test]

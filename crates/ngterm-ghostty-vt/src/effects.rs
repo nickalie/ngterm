@@ -509,7 +509,12 @@ unsafe fn lossy<'a>(string: ffi::GhosttyString) -> std::borrow::Cow<'a, str> {
     String::from_utf8_lossy(unsafe { string_bytes(string) })
 }
 
-unsafe extern "C" fn write_pty(_terminal: ffi::GhosttyTerminal, userdata: *mut c_void, data: *const u8, len: usize) {
+pub(crate) unsafe extern "C" fn write_pty(
+    _terminal: ffi::GhosttyTerminal,
+    userdata: *mut c_void,
+    data: *const u8,
+    len: usize,
+) {
     // SAFETY: the library passes `len` readable bytes at `data` for the call.
     let bytes = unsafe { raw_slice(data, len) };
     // SAFETY: userdata is the terminal's effects slot (set in `Terminal::set_effects`).
