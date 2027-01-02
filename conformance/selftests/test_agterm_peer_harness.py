@@ -9,11 +9,11 @@ import select
 import signal
 import subprocess
 import sys
-import time
 import uuid
+from types import SimpleNamespace
 
 import pytest
-from agterm_conformance import fake_agterm, loopback_ssh
+from agterm_conformance import clock, fake_agterm, loopback_ssh
 from agterm_conformance.loopback_ssh import LoopbackMachine, SshClient, find_program, new_key
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the loopback machine is POSIX only")
@@ -38,13 +38,17 @@ def test_the_sshd_config_listens_on_loopback_alone_and_takes_keys_only(tmp_path)
 COMMAND = """'/bin/sh' '-c' 'echo "$HOME"; echo "$PATH"; echo "${LEAK:-none}"'"""
 
 
-def test_the_forced_command_runs_the_clients_command_in_the_machines_home_and_nothing_inherited(tmp_path):
+def test_the_forced_command_runs_the_clients_command_in_the_machines_home_and_nothing_inherited(
+    tmp_path, monkeypatch
+):
+    # the startup files of the account's shell can set PATH; `/bin/sh -c` reads none
+    monkeypatch.setattr(loopback_ssh, "_account", lambda: SimpleNamespace(pw_name="me", pw_shell="/bin/sh"))
     machine = LoopbackMachine(tmp_path, "box", "key")
     script = machine._write_force_command()
     result = subprocess.run(
         [script],
         # quoted for any login shell, as the viewer's lines are
-        env={"SSH_ORIGINAL_COMMAND": COMMAND, "LEAK": "x"},
+        env={"SSH_ORIGINAL_COMMAND": COMMAND, "LEAK": "x", "HOME": "/caller", "PATH": "/caller/bin:/usr/bin:/bin"},
         capture_output=True,
         text=True,
         check=True,
@@ -120,12 +124,12 @@ def _machine(tmp_path, sessions, daemons):
 
 
 def _run(directory, *argv, input=None):
-    return subprocess.run(
+    return clock.run(
         [sys.executable, "-I", fake_agterm.__file__, str(directory), *argv],
+        30,
         input=input,
         capture_output=True,
         text=True,
-        timeout=30,
     )
 
 
@@ -176,12 +180,12 @@ def test_a_pushed_ended_is_the_streams_last_frame(tmp_path):
             push.write(json.dumps({"kind": "ended"}) + "\n")
             push.write(json.dumps({"kind": "ping"}) + "\n")
 
-        assert stream.wait(timeout=10) == 0
+        assert clock.wait_process(stream, 10) == 0
         rest = [json.loads(line)["kind"] for line in stream.stdout]
         assert rest[-1:] == ["ended"] and set(rest) <= {"ended", "ping"}, rest
     finally:
         stream.kill()
-        stream.wait(timeout=10)
+        clock.wait_process(stream, 10)
 
 
 def test_after_ended_the_stream_sends_no_answer_to_a_viewer():
@@ -455,8 +459,8 @@ class _Attach:
 
     def read(self, needle=None, seconds=20.0):
         """What it printed so far: read until it holds `needle`, or for `seconds` when none is given."""
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline and (needle is None or needle not in self.output):
+        deadline = clock.monotonic() + seconds
+        while clock.monotonic() < deadline and (needle is None or needle not in self.output):
             ready, _, _ = select.select([self.master], [], [], 0.05)
             if ready:
                 try:
@@ -471,7 +475,7 @@ class _Attach:
 
     def close(self):
         self.process.kill()
-        self.process.wait(timeout=10)
+        clock.wait_process(self.process, 10)
         os.close(self.master)
 
 
@@ -563,7 +567,7 @@ def test_a_follower_ends_when_its_daemon_exits(attach):
     state["daemons"] = []
     fake_agterm.save_state(attach.directory, state)
 
-    assert follower.process.wait(timeout=20) == 0
+    assert clock.wait_process(follower.process, 20) == 0
 
 
 def test_a_reconnect_takes_back_a_lead_its_own_dropped_attach_still_holds(attach):
@@ -606,13 +610,13 @@ def test_session_close_with_terminate_hangs_up_the_attach_that_leads_its_daemon(
 
     _run(attach.directory, "agtermctl", "session", "close", "--terminate", "--target", session["id"], "--json")
 
-    assert leader.process.wait(timeout=20) != 0
+    assert clock.wait_process(leader.process, 20) != 0
 
 
 def test_a_daemon_that_ends_is_off_the_saved_state_before_its_leader_is_hung_up(tmp_path, monkeypatch):
     daemon = f"agterm-{uuid.uuid4().hex}"
     directory = _machine(tmp_path, [_session("s", daemon)], [daemon])
-    leader = subprocess.Popen(["sleep", "30"])
+    leader = subprocess.Popen(["cat"], stdin=subprocess.PIPE)
     try:
         fake_agterm._change_lead(directory, daemon, lambda lead: {**lead, "leader": leader.pid, "idle": False})
         seen = []
@@ -630,10 +634,11 @@ def test_a_daemon_that_ends_is_off_the_saved_state_before_its_leader_is_hung_up(
         monkeypatch.setattr(fake_agterm.os, "kill", signal_sent)
         fake_agterm.end_daemons(directory, json.loads((directory / "state.json").read_text()), {daemon}, save)
         assert seen == [("save", False), ("hang up", leader.pid)]
-        assert leader.wait(timeout=10) == -signal.SIGHUP
+        assert clock.wait_process(leader, 10) == -signal.SIGHUP
     finally:
         leader.kill()
-        leader.wait(timeout=10)
+        leader.stdin.close()
+        clock.wait_process(leader, 10)
 
 
 def _paged(tmp_path):
