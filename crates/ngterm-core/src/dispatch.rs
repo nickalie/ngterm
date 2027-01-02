@@ -237,6 +237,13 @@ pub fn settles_after(cmd: Command) -> bool {
     !matches!(cmd, Command::Events(EventsCmd::Read) | Command::Msg(MsgCmd::Read))
 }
 
+/// Whether an answer that `cmd` gets at once leaves nothing to settle: it only reads the model. One that waited for a
+/// listing settles, because the listing can change who leads a pane.
+#[must_use]
+pub fn only_reads(cmd: Command) -> bool {
+    matches!(cmd, Command::Tree | Command::Version)
+}
+
 /// Whether `cmd` runs for the control socket only while its client is there. A `msg.read` with ack takes mail out of the
 /// mailbox, and the answer is then the only copy.
 #[must_use]
@@ -1372,6 +1379,15 @@ mod tests {
         assert!(!settles_after(Command::Msg(MsgCmd::Read)));
         for cmd in [Command::Msg(MsgCmd::Ack), Command::Msg(MsgCmd::Send), Command::Tree] {
             assert!(settles_after(cmd), "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn a_command_that_changes_the_model_is_not_one_that_only_reads() {
+        use ngterm_proto::command::SessionCmd;
+        assert!(only_reads(Command::Tree) && only_reads(Command::Version));
+        for cmd in [Command::Session(SessionCmd::New), Command::Session(SessionCmd::Status)] {
+            assert!(!only_reads(cmd), "{cmd:?}");
         }
     }
 
