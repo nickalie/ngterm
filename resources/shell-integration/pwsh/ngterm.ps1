@@ -77,6 +77,19 @@ $global:__NgtermIntegration = & {
                 -ErrorAction Ignore
             if ($reader) { $reader.ScriptBlock }
         }
+        # puts the line reader of this script back in front of PSReadLine's, which an import of PSReadLine makes the
+        # active one again. Any other reader that replaced it is the user's and stays
+        Rewrap = {
+            $state = $global:__NgtermIntegration
+            $reader = & $state.ActiveReader
+            if (-not $state.OwnReader -or -not $reader -or [object]::ReferenceEquals($reader, $state.Reader) -or
+                -not $reader.Module -or $reader.Module.Name -ne 'PSReadLine') { return }
+            $state.ReadLine = $reader
+            Microsoft.PowerShell.Management\Set-Item -LiteralPath Function:\global:PSConsoleHostReadLine `
+                -Value $state.OwnReader
+            $state.OwnReader = & $state.ActiveReader
+            $state.Reader = $state.OwnReader
+        }
         # whether a C mark waits for its D
         Running  = $false
         # whether the shell's prompt is due and this script's has not ended for it: not while the line reader runs
@@ -164,7 +177,7 @@ $global:__NgtermIntegration = & {
             $esc = [char]27
             $bel = [char]7
             # signed too, on a mark that takes a text: none of the shell's programs has the foreground now. Only the line
-            # reader of this script signs the next start, and an import of PSReadLine replaces it
+            # reader of this script signs the next start, and one of the user's can replace it
             $marks = if ($state.Reader -and [object]::ReferenceEquals((& $state.ActiveReader), $state.Reader)) {
                 "$esc]133;C;cmdline_url=ngterm:prompt$bel"
             } else { '' }
@@ -217,7 +230,10 @@ function global:prompt {
     # a prompt that the line reader runs (InvokePrompt: Ctrl+L, a transient prompt) or a command line runs is not the
     # one a redraw shows
     $due = $state.Pending -and (& $state.ByShell $run 'prompt')
-    if ($due) { $state.Run = $run }
+    if ($due) {
+        $state.Run = $run
+        & $state.Rewrap
+    }
     $state.Status = $succeeded -and -not $state.CodexFailed
     $state.CodexFailed = $false
     $exitCode = & $state.ExitCode
