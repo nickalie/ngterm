@@ -65,7 +65,8 @@ impl Animation {
     /// Limit how often this animation re-renders. Instead of re-rendering on
     /// every frame, the animation schedules its next render `1 / max_fps`
     /// seconds after the current one. Values that are not finite and positive
-    /// are ignored.
+    /// are ignored. Synced animations re-render at the ticks of their shared
+    /// clock, so that animations with one limit share their frames.
     pub fn with_max_fps(mut self, max_fps: f32) -> Self {
         self.max_fps = Some(max_fps);
         self
@@ -434,6 +435,14 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
 
             if !done {
                 match self.animations[animation_ix].max_fps {
+                    Some(max_fps)
+                        if self.animations[animation_ix].synced
+                            && max_fps.is_finite()
+                            && max_fps > 0.0 =>
+                    {
+                        let interval = Duration::from_secs_f32(1.0 / max_fps);
+                        cx.notify_at_next_tick(window.current_view(), interval);
+                    }
                     Some(max_fps) if max_fps.is_finite() && max_fps > 0.0 => {
                         if !state.delayed_frame_pending.get() {
                             state.delayed_frame_pending.set(true);

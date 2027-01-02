@@ -1,0 +1,84 @@
+Synced animations with a frame limit draw at the ticks of their shared clock. GPUI gives each animation with
+`with_max_fps` a timer of its own that starts at its last draw, so N blinks that began apart ask for N times the frames,
+and a frame draws the whole window. With `repeat_synced` the views now wait together for the next multiple of the interval
+on the clock that `repeat_synced` already shares, on one timer, and all of them change in one frame. Other animations
+keep their timer. An upstream candidate (Zed). scripts/vendor-gpui.sh applies this after 0015.
+
+diff -ruN a/src/app.rs b/src/app.rs
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -977,6 +977,8 @@
+     pub(crate) reduce_motion: bool,
+     /// Origin of the shared clock that phase-locks synced repeating animations.
+     pub(crate) synced_animation_epoch: Instant,
++    /// The views that wait for the next tick of each interval on the synced animation clock.
++    synced_ticks: FxHashMap<Duration, FxHashSet<EntityId>>,
+     power_mode: PowerMode,
+     /// Whether the app was created by [`Application::new_inaccessible`]. No
+     /// accesskit APIs will be called when this flag is set.
+@@ -1094,6 +1096,7 @@
+                 cursor_hide_mode: CursorHideMode::default(),
+                 reduce_motion: false,
+                 synced_animation_epoch,
++                synced_ticks: FxHashMap::default(),
+                 power_mode,
+                 accessibility_force_disabled: false,
+ 
+@@ -1500,6 +1503,29 @@
+             .insert(window_handle.id, tracked_entities);
+     }
+ 
++    /// Notifies `view` at the next multiple of `interval` on the synced animation clock, in one update with every
++    /// other view that waits for that tick, so that they share a frame.
++    pub(crate) fn notify_at_next_tick(&mut self, view: EntityId, interval: Duration) {
++        let waiting = self.synced_ticks.entry(interval).or_default();
++        let armed = !waiting.is_empty();
++        waiting.insert(view);
++        if armed {
++            return;
++        }
++        let elapsed = self.background_executor.now() - self.synced_animation_epoch;
++        let into_tick = elapsed.as_nanos() % interval.as_nanos().max(1);
++        let wait = interval - Duration::from_nanos(into_tick as u64);
++        self.spawn(async move |cx| {
++            cx.background_executor().timer(wait).await;
++            cx.update(|cx| {
++                for view in cx.synced_ticks.remove(&interval).unwrap_or_default() {
++                    cx.notify(view);
++                }
++            });
++        })
++        .detach();
++    }
++
+     pub(crate) fn new_observer(&mut self, key: EntityId, value: Handler) -> Subscription {
+         let (subscription, activate) = self.observers.insert_pending(key, value);
+         self.defer(move |_| activate());
+diff -ruN a/src/elements/animation.rs b/src/elements/animation.rs
+--- a/src/elements/animation.rs
++++ b/src/elements/animation.rs
+@@ -65,7 +65,8 @@
+     /// Limit how often this animation re-renders. Instead of re-rendering on
+     /// every frame, the animation schedules its next render `1 / max_fps`
+     /// seconds after the current one. Values that are not finite and positive
+-    /// are ignored.
++    /// are ignored. Synced animations re-render at the ticks of their shared
++    /// clock, so that animations with one limit share their frames.
+     pub fn with_max_fps(mut self, max_fps: f32) -> Self {
+         self.max_fps = Some(max_fps);
+         self
+@@ -434,6 +435,14 @@
+ 
+             if !done {
+                 match self.animations[animation_ix].max_fps {
++                    Some(max_fps)
++                        if self.animations[animation_ix].synced
++                            && max_fps.is_finite()
++                            && max_fps > 0.0 =>
++                    {
++                        let interval = Duration::from_secs_f32(1.0 / max_fps);
++                        cx.notify_at_next_tick(window.current_view(), interval);
++                    }
+                     Some(max_fps) if max_fps.is_finite() && max_fps > 0.0 => {
+                         if !state.delayed_frame_pending.get() {
+                             state.delayed_frame_pending.set(true);

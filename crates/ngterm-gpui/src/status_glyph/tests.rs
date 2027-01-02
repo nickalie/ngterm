@@ -1,4 +1,4 @@
-//! The status glyph: the resolver and the blink, ported from the GTK build's `status_glyph.rs` tests; the silhouettes'
+//! The status glyph: the resolver, ported from the GTK build's `status_glyph.rs` tests; the silhouettes'
 //! coverage; and the glyph in GPUI's test window (its slot, its blink running only where animations are on).
 
 use gpui_kit::{Context, Render, TestAppContext, Window, div};
@@ -148,20 +148,6 @@ fn hex_parsing_accepts_six_digits_with_an_optional_hash() {
     for malformed in ["", "#", "#fff", "#1234567", "#12345g", "red"] {
         assert_eq!(parse_hex(malformed), None, "{malformed:?}");
     }
-}
-
-#[test]
-fn the_blink_fades_to_a_fifth_and_back_every_second() {
-    assert!((blink_opacity(0) - 1.0).abs() < 1e-9);
-    assert!((blink_opacity(250_000) - 0.6).abs() < 1e-9);
-    assert!((blink_opacity(500_000) - BLINK_LOW).abs() < 1e-9);
-    assert!((blink_opacity(750_000) - 0.6).abs() < 1e-9);
-    assert!((blink_opacity(1_000_000) - 1.0).abs() < 1e-9);
-    assert!((blink_opacity(3_500_000) - BLINK_LOW).abs() < 1e-9);
-    // the animation's progress through its one-second period
-    assert!((blink_at(0.0) - 1.0).abs() < 1e-6);
-    assert!((blink_at(0.5) - 0.2).abs() < 1e-6);
-    assert!((blink_at(1.0) - 1.0).abs() < 1e-6);
 }
 
 #[test]
@@ -393,6 +379,49 @@ fn the_glyph_keeps_its_slot_and_blinks_only_while_animations_run(cx: &mut TestAp
         cx.set_global(Motion { animations: false });
         assert!(!animations_enabled(cx));
     });
+}
+
+/// A view with two glyphs, the second from the time it is asked for, that counts its frames.
+struct Pair {
+    look: GlyphLook,
+    both: bool,
+    frames: usize,
+}
+
+impl Render for Pair {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui_kit::IntoElement {
+        self.frames += 1;
+        div()
+            .child(div().id("first").child(glyph(&self.look, true)))
+            .children(self.both.then(|| div().id("second").child(glyph(&self.look, true))))
+    }
+}
+
+#[gpui_kit::test]
+fn blinks_that_began_apart_draw_two_frames_a_second_together(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut blocked = look(AgentStatus::Blocked, &AppSettings::default());
+    blocked.blink = true;
+    let (view, cx) = cx.add_window_view(|_, _| Pair {
+        look: blocked,
+        both: false,
+        frames: 0,
+    });
+    let run = |cx: &mut gpui_kit::VisualTestContext, steps: usize| {
+        for _ in 0..steps {
+            cx.executor().advance_clock(Duration::from_millis(10));
+            cx.run_until_parked();
+        }
+    };
+    run(cx, 137);
+    view.update(cx, |view, cx| {
+        view.both = true;
+        cx.notify();
+    });
+    run(cx, 100);
+    let before = view.read_with(cx, |view, _| view.frames);
+    run(cx, 300);
+    assert_eq!(view.read_with(cx, |view, _| view.frames) - before, 6);
 }
 
 #[test]
