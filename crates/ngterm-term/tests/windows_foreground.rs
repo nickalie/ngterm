@@ -255,3 +255,54 @@ fn a_program_in_the_background_of_git_bash_gives_the_pane_to_the_typed_one() -> 
     assert!(ping_to(background).is_some());
     Ok(())
 }
+
+/// Waits until the shell ran a line after the one before, thus is at its prompt again.
+#[track_caller]
+fn wait_prompt_after(pane: &Pane, round: &str) -> TestResult {
+    type_line(pane, &format!("echo at''prompt{round}"))?;
+    wait_text(pane, &format!("atprompt{round}"));
+    Ok(())
+}
+
+/// `&` of Git Bash gives an MSYS program no process group of Windows, and its parent is gone.
+#[test]
+fn an_msys_program_in_the_background_of_git_bash_never_has_the_foreground() -> TestResult {
+    let sleeps = ["sleep", "610701"];
+    let nohup = ["nohup", "127.61.7.1"];
+    let script = ["sh", "ping -n 600 127.61.7.2; :"];
+    for (line, background, typed_line, typed) in [
+        ("sleep 610701 &", sleeps, "sleep 610702", ["sleep", "610702"]),
+        (
+            "nohup ping -n 600 127.61.7.1 >/dev/null 2>&1 &",
+            nohup,
+            "sh -c 'ping -n 600 127.61.7.2; :'",
+            script,
+        ),
+    ] {
+        let pane = start(git_bash()?.display().to_string(), &[], "$")?;
+        let is = |argv: &[String], [program, last]: [&str; 2]| {
+            name(argv) == program && argv.last().is_some_and(|argument| argument == last)
+        };
+        type_line(&pane, line)?;
+        wait_for(&pane, line, || {
+            let mut table = read_table()?.into_iter().filter_map(|entry| argv(entry.record.pid));
+            table.find(|argv| is(argv, background))
+        });
+        wait_prompt_after(&pane, "1")?;
+        wait_for(&pane, "the shell at its prompt", || {
+            shell_has_the_foreground(&pane).then_some(())
+        });
+
+        type_line(&pane, typed_line)?;
+        wait_for(&pane, typed_line, || foreground(&pane).filter(|argv| is(argv, typed)));
+        pane.write(b"\x03")?;
+        wait_prompt_after(&pane, "2")?;
+        wait_for(&pane, "the shell at its second prompt", || {
+            shell_has_the_foreground(&pane).then_some(())
+        });
+
+        type_line(&pane, "fg")?;
+        wait_for(&pane, "fg", || foreground(&pane).filter(|argv| is(argv, background)));
+    }
+    Ok(())
+}
