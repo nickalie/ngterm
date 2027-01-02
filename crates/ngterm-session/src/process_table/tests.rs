@@ -104,6 +104,15 @@ impl Clock {
             argv: Some(strings(argv)),
             console: Some(CONSOLE),
             group: Some(GROUP),
+            has_msys_foreground: false,
+        }
+    }
+
+    /// An MSYS program, whose parent is gone, in the foreground process group of its terminal.
+    fn msys_program(self, pid: i32, argv: &[&str]) -> ConsoleMember {
+        ConsoleMember {
+            has_msys_foreground: true,
+            ..self.process(pid, 999, argv)
         }
     }
 }
@@ -237,14 +246,29 @@ fn an_msys_program_has_the_foreground_when_no_program_is_known_to_be_the_shells(
     let clock = Clock::now();
     let none = CommandLine::default();
     let shell = clock.process(SHELL, 1, BASH);
-    let man = clock.process(20, 998, &["man", "ls"]);
-    let less = clock.process(21, 999, &["less"]);
+    let man = clock.msys_program(20, &["man", "ls"]);
+    let less = clock.msys_program(21, &["less"]);
     assert_eq!(foreground(&[shell.clone(), man.clone()], &none), 20);
     let pane = [shell, less, man];
-    assert_eq!(foreground(&pane, &none), SHELL, "either can be in the background");
+    assert_eq!(foreground(&pane, &none), SHELL, "a pipeline");
     let [_, _, man] = pane;
     let pane = [clock.process(SHELL, 1, PWSH), clock.process(11, SHELL, BASH), man];
     assert_eq!(foreground(&pane, &none), 20, "in an MSYS shell that the user typed");
+}
+
+/// `sleep 600 &` in Git Bash, which gives it no process group of Windows.
+#[test]
+fn an_msys_program_in_the_background_of_its_terminal_never_has_the_foreground() {
+    let clock = Clock::now();
+    let none = CommandLine::default();
+    for shell in [&[BASH][..], &[PWSH, BASH]] {
+        let shells = shell.iter().zip([SHELL, SHELL + 1]);
+        let mut pane: Vec<_> = shells.map(|(argv, pid)| clock.process(pid, pid - 1, argv)).collect();
+        pane.push(clock.process(20, 999, &["sleep", "600"]));
+        assert_eq!(foreground(&pane, &none), SHELL, "{shell:?} at its prompt");
+        pane.push(clock.msys_program(30, &["sleep", "700"]));
+        assert_eq!(foreground(&pane, &none), 30, "{shell:?}");
+    }
 }
 
 /// A server whose starter ended, as `pg_ctl start` leaves one.
@@ -270,7 +294,7 @@ fn an_msys_shell_elsewhere_gives_the_foreground_to_no_program_that_an_ended_one_
     let none = CommandLine::default();
     for shell in [CMD, PWSH] {
         let shell = clock.process(SHELL, 1, shell);
-        let left = clock.process(21, 999, &["postgres.exe"]);
+        let left = clock.msys_program(21, &["postgres.exe"]);
         let typed = clock.process(20, SHELL, BASH);
 
         let orphan = clock.process(20, 999, BASH);
@@ -303,7 +327,7 @@ fn an_msys_shell_elsewhere_gives_the_foreground_to_no_program_that_an_ended_one_
         let later = clock.process(30, SHELL, BASH);
         let pane = [shell, left, later];
         assert_eq!(foreground(&pane, &none), SHELL, "older than the MSYS shell");
-        let man = clock.process(40, 998, &["man", "ls"]);
+        let man = clock.msys_program(40, &["man", "ls"]);
         assert_eq!(foreground(&[&pane[..], &[man]].concat(), &none), 40);
     }
 }

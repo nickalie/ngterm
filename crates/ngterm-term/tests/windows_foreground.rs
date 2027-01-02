@@ -255,3 +255,54 @@ fn a_program_in_the_background_of_git_bash_gives_the_pane_to_the_typed_one() -> 
     assert!(ping_to(background).is_some());
     Ok(())
 }
+
+/// Waits until the shell keeps the foreground: its prompt can run programs for a short time.
+#[track_caller]
+fn wait_at_prompt(pane: &Pane, what: &str) {
+    wait_for(pane, what, || {
+        let stays = (0..20).all(|_| {
+            std::thread::sleep(Duration::from_millis(25));
+            shell_has_the_foreground(pane)
+        });
+        stays.then_some(())
+    });
+}
+
+/// `&` of Git Bash gives an MSYS program no process group of Windows, and its parent is gone.
+#[test]
+fn an_msys_program_in_the_background_of_git_bash_never_has_the_foreground() -> TestResult {
+    let is = |argv: &[String], [program, last]: [&str; 2]| {
+        name(argv) == program && argv.last().is_some_and(|argument| argument == last)
+    };
+    let sleep = ["sleep", "610702"];
+    for (line, background, typed_line, typed, ends) in [
+        ("sleep 610701 &", ["sleep", "610701"], "sleep 610702", sleep, sleep),
+        (
+            "nohup ping -n 600 127.61.7.1 >/dev/null 2>&1 &",
+            ["nohup", "127.61.7.1"],
+            "sh -c 'ping -n 600 127.61.7.2; :'",
+            ["sh", "ping -n 600 127.61.7.2; :"],
+            ["ping", "127.61.7.2"],
+        ),
+    ] {
+        let pane = start(git_bash()?.display().to_string(), &[], "$")?;
+        let wait_process = |wanted: [&str; 2]| {
+            wait_for(&pane, wanted[1], || {
+                let mut table = read_table()?.into_iter();
+                table.find(|entry| argv(entry.record.pid).is_some_and(|argv| is(&argv, wanted)))
+            })
+        };
+        type_line(&pane, line)?;
+        wait_process(background);
+        wait_at_prompt(&pane, "the prompt after &");
+
+        type_line(&pane, typed_line)?;
+        wait_for(&pane, typed_line, || foreground(&pane).filter(|argv| is(argv, typed)));
+        Sweeper::live().send(Signal::Kill, &[wait_process(ends).record]);
+        wait_at_prompt(&pane, "the prompt after the typed program");
+
+        type_line(&pane, "fg")?;
+        wait_for(&pane, "fg", || foreground(&pane).filter(|argv| is(argv, background)));
+    }
+    Ok(())
+}
