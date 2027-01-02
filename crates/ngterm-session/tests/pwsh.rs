@@ -903,8 +903,14 @@ fn a_ctrl_c_during_the_prompt_leaves_the_integrated_prompt() -> TestResult {
         "the redraw wrote a second D mark: {:?}",
         String::from_utf8_lossy(&client.output)
     );
-    type_at_prompt(&pane, &mut client, 4, &exit_three())?;
-    expect_raw_after(&mut client, b"\x1b]133;D;3\x07", redrawn);
+    // also with no record of the pipeline that ran the prompt: a PowerShell without that method, or a stop before the
+    // prompt recorded it
+    let unrecorded = format!("$global:__NgtermIntegration.RunningPipeline = $null ; {}", exit_three());
+    type_at_prompt(&pane, &mut client, 4, &unrecorded)?;
+    let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07", redrawn);
+    let held = expect_raw_after(&mut client, b"<held>", ran);
+    pane.write(b"\x03")?;
+    expect_prompt_after(&mut client, b"failed> ", held);
     pane.kill(true)?;
     Ok(())
 }
@@ -1084,8 +1090,13 @@ fn a_prompt_that_skips_the_integrations_keeps_its_text_and_gets_its_marks() -> T
         let held = expect_raw_after(&mut client, b"<held>", kept);
         pane.write(b"\x03")?;
         let bare = expect_kept_prompt_after(&mut client, b"PS>", Some(b"\x1b]133;D;0\x07"), held);
-        type_at_prompt(&pane, &mut client, 4, &format!("$global:mode = '' ; {}", exit_three()))?;
-        let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07", bare);
+        // a line reader that wraps the integration's hides the status of the command, so the end has none
+        let wrapped = "$global:mode = 'plain' ; $global:reader = $function:PSConsoleHostReadLine ; \
+                       function global:PSConsoleHostReadLine { $global:seen = $? ; & $global:reader }";
+        type_at_prompt(&pane, &mut client, 4, &format!("{wrapped} ; {}", exit_three()))?;
+        let kept = expect_kept_prompt_after(&mut client, b"plain> ", Some(b"\x1b]133;D\x07"), bare);
+        type_at_prompt(&pane, &mut client, 5, &format!("$global:mode = '' ; {}", exit_three()))?;
+        let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07", kept);
         expect_prompt_after(&mut client, b"ok> ", ran);
         pane.kill(true)?;
     }

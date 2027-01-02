@@ -84,8 +84,20 @@ $global:__NgtermIntegration = & {
         # state tells if the shell showed the text: a Ctrl+C can still stop it after the prompt returned
         Run      = $null
         RunningPipeline = $runningPipeline
-        # the prompt of this script, and the active one
-        Own      = $null
+        # the pipeline that runs now, $null if this PowerShell does not tell
+        Pipeline = {
+            $method = $global:__NgtermIntegration.RunningPipeline
+            if ($method) { $method.Invoke([System.Management.Automation.Runspaces.Runspace]::DefaultRunspace, $null) }
+        }
+        # whether the shell itself calls $function in $pipeline, to show its prompt or read its line: the name is then
+        # the only command. A command line has Out-Default too, and a script has a text of its own
+        ByShell  = {
+            param($pipeline, $function)
+            -not $pipeline -or ($pipeline.Commands.Count -eq 1 -and $pipeline.Commands[0].CommandText -eq $function)
+        }
+        # the prompt and the line reader of this script, and the active prompt
+        OwnPrompt = $null
+        OwnReader = $null
         ActivePrompt = {
             $active = Microsoft.PowerShell.Management\Get-Item -LiteralPath Function:\prompt -ErrorAction Ignore
             if ($active) { $active.ScriptBlock }
@@ -156,7 +168,7 @@ $global:__NgtermIntegration = & {
             } else { '' }
             if ($state.Running) {
                 $state.Ended = [System.DateTime]::UtcNow.ToFileTimeUtc()
-                # a status the stopped prompt did not read yet is left out, not taken for a success
+                # a status that is not known (a stopped prompt did not read it yet) is left out, no success
                 $marks += if ($null -eq $succeeded) { "$esc]133;D$bel" }
                 elseif ($succeeded) { "$esc]133;D;0$bel" }
                 elseif ($exitCode -is [int] -and $exitCode -ne 0) { "$esc]133;D;$exitCode$bel" }
@@ -199,13 +211,10 @@ function global:prompt {
     # first, before any statement replaces it
     $succeeded = $?
     $state = $global:__NgtermIntegration
-    $run = if ($state.RunningPipeline) {
-        $state.RunningPipeline.Invoke([System.Management.Automation.Runspaces.Runspace]::DefaultRunspace, $null)
-    }
-    # a prompt that the line reader runs (InvokePrompt: Ctrl+L, a transient prompt) or a command line runs (its pipeline
-    # has Out-Default too) is not the one a redraw shows
-    $due = $state.Pending -and
-        (-not $run -or ($run.Commands.Count -eq 1 -and $run.Commands[0].CommandText -eq 'prompt'))
+    $run = & $state.Pipeline
+    # a prompt that the line reader runs (InvokePrompt: Ctrl+L, a transient prompt) or a command line runs is not the
+    # one a redraw shows
+    $due = $state.Pending -and (& $state.ByShell $run 'prompt')
     if ($due) { $state.Run = $run }
     $state.Status = $succeeded -and -not $state.CodexFailed
     $state.CodexFailed = $false
@@ -232,7 +241,7 @@ function global:prompt {
     "$text$([char]27)]133;B$([char]7)"
 }
 
-$global:__NgtermIntegration.Own = & $global:__NgtermIntegration.ActivePrompt
+$global:__NgtermIntegration.OwnPrompt = & $global:__NgtermIntegration.ActivePrompt
 
 if ($global:__NgtermIntegration.ReadLine) {
     function global:PSConsoleHostReadLine {
@@ -248,10 +257,11 @@ if ($global:__NgtermIntegration.ReadLine) {
             $Host.IsRunspacePushed
         $run = $state.Run
         $shown = if ($run) { "$($run.PipelineStateInfo.State)" -ne 'Stopped' } else { -not $state.Pending }
-        if (-not $shown -and -not $remote) {
+        # a script that calls this function has no prompt of the shell before it
+        if (-not $shown -and -not $remote -and (& $state.ByShell (& $state.Pipeline) 'PSConsoleHostReadLine')) {
             & $state.AwaitBreak
             # a prompt of the user's can leave out this script's, so without a run only its own place proves a stop
-            if ($run -or [object]::ReferenceEquals((& $state.ActivePrompt), $state.Own)) {
+            if ($run -or [object]::ReferenceEquals((& $state.ActivePrompt), $state.OwnPrompt)) {
                 # a prompt that draws itself (Write-Host) and returns only a space shows PowerShell's own text instead
                 $text = if ($state.Prompt -and "$($state.Text)".Trim()) { $state.Text } else { & $state.DefaultText }
                 # the bare prompt's line cleared first
@@ -259,7 +269,11 @@ if ($global:__NgtermIntegration.ReadLine) {
                 & $state.Begin $state.Status (& $state.ExitCode)
             } else {
                 $text = ''
-                & $state.Begin ($succeeded -and -not $state.CodexFailed) (& $state.ExitCode) 'P'
+                # a function of the user's that wraps this one can change $? first, so D has no status then
+                $status = if ($state.CodexFailed) { $false }
+                elseif ([object]::ReferenceEquals($state.Reader, $state.OwnReader)) { $succeeded }
+                else { $null }
+                & $state.Begin $status (& $state.ExitCode) 'P'
                 $state.CodexFailed = $false
             }
             [System.Console]::Write("$text$esc]133;B$bel")
@@ -282,7 +296,8 @@ if ($global:__NgtermIntegration.ReadLine) {
         [System.Console]::Write($marks)
         $line
     }
-    $global:__NgtermIntegration.Reader = & $global:__NgtermIntegration.ActiveReader
+    $global:__NgtermIntegration.OwnReader = & $global:__NgtermIntegration.ActiveReader
+    $global:__NgtermIntegration.Reader = $global:__NgtermIntegration.OwnReader
 }
 
 # Codex's TUI normally attaches to one background daemon shared by every pane, and the daemon starts hooks with the
