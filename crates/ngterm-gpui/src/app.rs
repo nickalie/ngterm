@@ -1055,6 +1055,97 @@ mod tests {
         assert_eq!((session, pane), (other, StatusPane::Left), "the click on a row");
     }
 
+    /// As [`an_input_that_moves_the_focus_gives_the_keyboard_before_the_next_key`], for keys that a part of the app has.
+    #[gpui_kit::test]
+    fn a_key_of_the_app_that_shows_a_session_gives_it_the_keyboard_before_the_next_key(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let _end = crate::terminal::QuitAtEnd(cx.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let launcher: crate::pane::Launcher = Rc::new(|_| Box::new(|_| Err(ngterm_term::PaneError::Closed)));
+        let (window, other) = cx.update(|cx| split_app(dir.path(), launcher, cx));
+        let any = gpui_kit::AnyWindowHandle::from(window);
+        let mut drawn = gpui_kit::VisualTestContext::from_window(any, cx);
+        drawn.update(|window, _| window.activate_window());
+        crate::terminal::run_frame(&mut drawn);
+        let held = |cx: &mut gpui_kit::TestAppContext| pane_with_keyboard(window, cx).map(|(session, ..)| session);
+        let press = |cx: &mut gpui_kit::TestAppContext, keys: &'static str| {
+            let keystroke = gpui_kit::Keystroke::parse(keys).unwrap();
+            let pressed = keystroke.clone();
+            any.update(cx, |_, window, cx| window.dispatch_keystroke(pressed, cx))
+                .unwrap();
+            let up = gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke });
+            any.update(cx, |_, window, cx| window.dispatch_event(up, cx)).unwrap();
+        };
+        let first = held(cx).expect("a pane has the keyboard");
+        assert_ne!(first, other);
+
+        press(cx, "ctrl-tab");
+        for modifiers in [gpui_kit::Modifiers::control(), gpui_kit::Modifiers::default()] {
+            let event = gpui_kit::PlatformInput::ModifiersChanged(gpui_kit::ModifiersChangedEvent {
+                modifiers,
+                ..gpui_kit::ModifiersChangedEvent::default()
+            });
+            any.update(cx, |_, window, cx| window.dispatch_event(event, cx))
+                .unwrap();
+        }
+        assert_eq!(held(cx), Some(other), "the release of Control");
+
+        crate::terminal::run_frame(&mut drawn);
+        press(cx, "ctrl-p");
+        crate::terminal::run_frame(&mut drawn);
+        assert_eq!(held(cx), None, "the palette has the keyboard");
+        press(cx, "down");
+        press(cx, "enter");
+        assert_eq!(held(cx), Some(first), "Return in the palette");
+
+        crate::terminal::run_frame(&mut drawn);
+        let button = drawn
+            .debug_bounds("add-session")
+            .expect("the button is laid out")
+            .center();
+        drawn.simulate_click(button, gpui_kit::Modifiers::default());
+        crate::terminal::run_frame(&mut drawn);
+        assert_eq!(held(cx), None, "the menu has the keyboard");
+        press(cx, "down");
+        press(cx, "enter");
+        let fresh = held(cx).expect("Return in the menu");
+        assert!(![first, other].contains(&fresh), "New Session");
+    }
+
+    /// A field sends each edit in a task, and a task of an earlier edit must not take a later one back.
+    #[gpui_kit::test]
+    fn quick_edits_of_a_field_all_stay(cx: &mut gpui_kit::TestAppContext) {
+        cx.executor().allow_parking();
+        let _end = crate::terminal::QuitAtEnd(cx.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let launcher: crate::pane::Launcher = Rc::new(|_| Box::new(|_| Err(ngterm_term::PaneError::Closed)));
+        let (window, _) = cx.update(|cx| split_app(dir.path(), launcher, cx));
+        let mut drawn = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        drawn.update(|window, _| window.activate_window());
+        crate::terminal::run_frame(&mut drawn);
+        window
+            .update(cx, |view, window, cx| {
+                let field = view.search_field().clone();
+                field.update(cx, |field, cx| field.focus(window, cx));
+            })
+            .unwrap();
+        crate::terminal::run_frame(&mut drawn);
+        for key in ["a", "b", "c", "d", "backspace", "backspace", "backspace", "e"] {
+            let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+            let pressed = keystroke.clone();
+            drawn.update(|window, cx| window.dispatch_keystroke(pressed, cx));
+            let up = gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke });
+            drawn.update(|window, cx| window.dispatch_event(up, cx));
+        }
+        crate::terminal::run_frame(&mut drawn);
+        let text = window
+            .update(cx, |view, _, cx| view.search_field().read(cx).text(cx))
+            .unwrap();
+        assert_eq!(text, "ae");
+    }
+
     fn answer(shell: &Shell, label: &str, cx: &mut App) {
         let handle = shell
             .windows

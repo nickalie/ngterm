@@ -232,6 +232,7 @@ impl SessionSwitcher {
             post(&self.poster, move |state: &mut AppState| {
                 state.switch_to_session(window, session);
             });
+            crate::main_loop::run_after_input(cx);
             cx.notify();
         }
     }

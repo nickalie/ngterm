@@ -750,7 +750,7 @@ fn intercept_in(contexts: &[KeyContext], event: &KeystrokeEvent, window: &mut Wi
     let holder = if replay {
         Holder::Nothing
     } else {
-        Holder::of(window, cx)
+        holder_of_press(window, cx)
     };
     let in_app = matches!(holder, Holder::App(_));
     let (chord_held, strays) =
@@ -815,6 +815,17 @@ fn intercept_in(contexts: &[KeyContext], event: &KeystrokeEvent, window: &mut Wi
     {
         cx.stop_propagation();
     }
+}
+
+/// What has the keyboard at a press. In a part of the app the press can pick, run or answer something that gives the
+/// keyboard to a pane, so what it posts runs before the next key. The notices of the press come first: a field sends an
+/// edit in one, and a task that runs before it takes the edit back.
+fn holder_of_press(window: &Window, cx: &mut App) -> Holder {
+    let holder = Holder::of(window, cx);
+    if matches!(holder, Holder::App(_)) {
+        cx.defer(crate::main_loop::run_after_input);
+    }
+    holder
 }
 
 /// Whether `chord` is Ctrl+Tab's, the window's own switcher: never the matcher's.
