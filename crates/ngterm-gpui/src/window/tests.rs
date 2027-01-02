@@ -1558,6 +1558,107 @@ fn a_find_bar_shown_with_its_session_gets_the_keyboard_when_the_menu_closes(cx: 
     }
 }
 
+impl Shell<'_> {
+    /// A click at `at` that the window syncs before its next frame, as it can do while input waits.
+    fn click_before_the_frame(&mut self, at: gpui_kit::Point<gpui_kit::Pixels>) {
+        self.cx.hold_frames(true);
+        self.cx.simulate_click(at, gpui_kit::Modifiers::default());
+        self.settle();
+        self.cx.hold_frames(false);
+        self.settle();
+    }
+
+    /// Whether the shown session's `pane` has the keyboard: its overlay if it has one, else its terminal.
+    fn pane_holds(&mut self, pane: ngterm_core::model::StatusPane) -> bool {
+        let session = self.active().unwrap();
+        self.holds(|view, cx| {
+            let shown = view.deck().read(cx).page(session)?;
+            let terminal = shown.panes().iter().find(|terminal| terminal.spec.pane == pane)?;
+            let covering = (pane == ngterm_core::model::StatusPane::Left).then(|| shown.overlays().panes().first());
+            let overlay = covering.flatten().map(|overlay| overlay.focus_handle(cx));
+            Some(overlay.unwrap_or_else(|| terminal.focus_handle(cx)))
+        })
+    }
+
+    fn session_command(&mut self, command: ngterm_proto::command::SessionCmd, args: ngterm_proto::Args) {
+        let session = self.active().unwrap();
+        let response = self.state.core.dispatch(&ngterm_proto::Request {
+            cmd: ngterm_proto::Command::Session(command),
+            target: Some(session.to_string()),
+            args: Some(args),
+        });
+        assert!(response.ok, "{response:?}");
+        self.state.settle();
+        self.settle();
+    }
+}
+
+#[gpui_kit::test]
+fn a_click_on_the_terminal_that_closes_a_menu_keeps_the_keyboard_from_the_find_bar(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    let (u, var) = (s.session("u").unwrap(), s.session("var").unwrap());
+    s.select(var);
+    s.start_search();
+    for menu in MENUS_OVER_VAR {
+        s.select(u);
+        s.open_menu_over_var(menu);
+        s.click_before_the_frame(gpui_kit::point(px(480.), px(480.)));
+        assert_eq!(s.menus_drawn(), 0, "{menu}: the click closes it");
+        assert!(s.terminal_focused(), "{menu}: the clicked terminal has the keyboard");
+    }
+
+    let ask = s.open_terminal_ask();
+    s.select(u);
+    s.open_menu_over_var("row menu");
+    s.click_before_the_frame(gpui_kit::point(px(480.), px(480.)));
+    s.cx.simulate_keystrokes("y");
+    s.settle();
+    assert_eq!(
+        gui_ask_result(&mut s, &ask).id.as_deref(),
+        Some("yes"),
+        "the clicked ask"
+    );
+}
+
+#[gpui_kit::test]
+fn a_click_on_the_other_pane_that_closes_a_menu_moves_the_keyboard_there(cx: &mut TestAppContext) {
+    use ngterm_core::model::StatusPane;
+    use ngterm_proto::{Args, command::SessionCmd};
+
+    cx.executor().allow_parking();
+    let mut s = shell_with(cx, launcher_of(crate::pane::tests::idle_command));
+    s.cx.activate_a11y();
+    s.session_command(SessionCmd::Split, Args::default());
+    for overlay in [false, true] {
+        if overlay {
+            let over_the_left = Args {
+                command: Some("exec cat".to_owned()),
+                pane: Some("left".to_owned()),
+                ..Args::default()
+            };
+            s.session_command(SessionCmd::OverlayOpen, over_the_left);
+        }
+        for menu in MENUS_OVER_VAR {
+            for (pane, x) in [(StatusPane::Left, 480.), (StatusPane::Right, 700.)] {
+                s.click_before_the_frame(gpui_kit::point(px(1180. - x), px(480.)));
+                assert!(!s.pane_holds(pane), "{menu}: {pane:?} starts without the keyboard");
+                s.open_menu(menu);
+                s.click_before_the_frame(gpui_kit::point(px(x), px(480.)));
+                assert_eq!(s.menus_drawn(), 0, "{menu}: the click closes it");
+                assert!(
+                    s.pane_holds(pane),
+                    "{menu}: {pane:?} has the keyboard, overlay: {overlay}"
+                );
+                let var = s.active().unwrap();
+                let store = s.state.core.library().store(s.window).unwrap();
+                let right = store.session(var).unwrap().split.focused;
+                assert_eq!(right, pane == StatusPane::Right, "{menu}: the model follows");
+            }
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn a_row_menu_stays_open_when_its_row_moves(cx: &mut TestAppContext) {
     let mut s = shell(cx);
@@ -3507,39 +3608,39 @@ fn the_terminal_has_the_keyboard_as_soon_as_an_alert_is_gone(cx: &mut TestAppCon
     assert!(s.terminal_focused(), "the terminal has the keyboard back");
 }
 
+impl Shell<'_> {
+    /// Opens an ask over the shown terminal, which `y` answers with `yes`: its id.
+    fn open_terminal_ask(&mut self) -> String {
+        let session = self.active().unwrap();
+        let response = self.state.core.dispatch(&ngterm_proto::Request {
+            cmd: ngterm_proto::Command::Ask(ngterm_proto::command::AskCmd::Open),
+            target: Some(session.to_string()),
+            args: Some(ngterm_proto::Args {
+                title: Some("Deploy?".to_owned()),
+                buttons: Some(vec![ngterm_proto::AskButton {
+                    id: "yes".to_owned(),
+                    label: "Yes".to_owned(),
+                    hotkey: Some("y".to_owned()),
+                }]),
+                ..ngterm_proto::Args::default()
+            }),
+        });
+        assert!(response.ok, "{response:?}");
+        self.state.settle();
+        self.settle();
+        let store = self.state.core.library().store(self.window).unwrap();
+        let pending = store.session(session).unwrap().ask().expect("the ask waits");
+        pending.ask.id.clone()
+    }
+}
+
 #[gpui_kit::test]
 fn a_terminal_ask_gets_the_keys_typed_as_soon_as_an_alert_over_it_is_gone(cx: &mut TestAppContext) {
     let mut s = shell(cx);
-    let session = s.session("var").unwrap();
-    let response = s.state.core.dispatch(&ngterm_proto::Request {
-        cmd: ngterm_proto::Command::Ask(ngterm_proto::command::AskCmd::Open),
-        target: Some(session.to_string()),
-        args: Some(ngterm_proto::Args {
-            title: Some("Deploy?".to_owned()),
-            buttons: Some(vec![ngterm_proto::AskButton {
-                id: "yes".to_owned(),
-                label: "Yes".to_owned(),
-                hotkey: Some("y".to_owned()),
-            }]),
-            ..ngterm_proto::Args::default()
-        }),
-    });
-    assert!(response.ok, "{response:?}");
-    s.state.settle();
-    s.settle();
-    let pending = |s: &Shell<'_>| {
-        let store = s.state.core.library().store(s.window).unwrap();
-        store
-            .session(session)
-            .unwrap()
-            .ask()
-            .map(|pending| pending.ask.id.clone())
-    };
-    let id = pending(&s).expect("the ask waits");
+    let id = s.open_terminal_ask();
     open_prompt(&mut s, &Rc::default());
     s.cx.simulate_keystrokes("escape y");
     s.settle();
-    assert_eq!(pending(&s), None, "the key answered the ask");
     assert_eq!(gui_ask_result(&mut s, &id).id.as_deref(), Some("yes"));
 }
 

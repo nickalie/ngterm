@@ -674,6 +674,28 @@ fn a_focus_request_outlasts_a_pane_pages_queued_focus_report(cx: &mut TestAppCon
     assert!(h.focused(session, &left));
 }
 
+/// The click on a pane page that closes a popup gives the page the keyboard, and the deck syncs before the frame that
+/// runs the focus listeners.
+#[cfg(all(feature = "html", target_os = "linux"))]
+#[gpui_kit::test]
+fn a_pane_page_clicked_to_close_a_popup_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let (mut h, session, left) = pane_page_harness(cx);
+    focus_left_before_the_queued_tasks(&mut h, session);
+    assert!(h.focused(session, &left));
+    let page = pane_page_focus(&mut h, session);
+    super::focus_elsewhere(&mut h);
+    super::hold(&mut h, true, None);
+    h.turn();
+    h.cx.hold_frames(true);
+    h.cx.update(|window, cx| window.focus(&page, cx));
+    super::hold(&mut h, false, None);
+    h.turn();
+    h.cx.hold_frames(false);
+    h.turn();
+    assert!(h.cx.update(|window, _| page.is_focused(window)), "the page keeps it");
+    assert!(h.session(session).split.focused, "the model follows");
+}
+
 /// A press on a pane page reports the split's focus at once, and the deck's report of the focus-in follows with the
 /// frame: a focus request that comes before that report runs holds.
 #[cfg(all(feature = "html", target_os = "linux"))]
