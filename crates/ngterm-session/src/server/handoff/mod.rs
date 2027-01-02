@@ -221,17 +221,19 @@ pub struct BlinkState {
     pub shape: Option<bool>,
     #[serde(default)]
     pub mode: Option<bool>,
+    #[serde(default)]
+    pub saved: bool,
 }
 
 impl From<vt::ProgramBlink> for BlinkState {
-    fn from(vt::ProgramBlink { shape, mode }: vt::ProgramBlink) -> Self {
-        Self { shape, mode }
+    fn from(vt::ProgramBlink { shape, mode, saved }: vt::ProgramBlink) -> Self {
+        Self { shape, mode, saved }
     }
 }
 
 impl From<BlinkState> for vt::ProgramBlink {
-    fn from(BlinkState { shape, mode }: BlinkState) -> Self {
-        Self { shape, mode }
+    fn from(BlinkState { shape, mode, saved }: BlinkState) -> Self {
+        Self { shape, mode, saved }
     }
 }
 
@@ -886,11 +888,12 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_of_an_older_server_has_no_blink_and_a_new_one_keeps_both_choices() {
+    fn a_pane_of_an_older_server_has_no_blink_and_a_new_one_keeps_each_choice() {
         let mut state = pane("ngterm-a", VtEncoding::Binary);
         state.blink = Some(BlinkState {
             shape: Some(true),
             mode: Some(false),
+            saved: true,
         });
         let mut sent = serde_json::to_value(&state).unwrap();
         assert_eq!(serde_json::from_value::<PaneState>(sent.clone()).unwrap(), state);

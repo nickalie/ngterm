@@ -952,12 +952,13 @@ fn a_paste_and_a_config_reload_go_end_to_end_through_the_writer() -> TestResult 
 }
 
 #[test]
-fn a_clear_is_not_sent_to_a_server_that_does_not_know_it() -> TestResult {
+fn a_clear_and_a_cursor_blink_are_not_sent_to_a_server_that_does_not_know_them() -> TestResult {
     let (peer, received) = attach_peer(vec![owner(), Step::Receive])?;
     let Attachment { writer, .. } = Client::new(peer.directory()).attach(request("older", None))?;
     assert!(matches!(next_message(&received)?, AttachClientMessage::Attach(_)));
     assert!(!writer.clears_screen());
     assert!(!writer.clear(Clear::Terminal)?);
+    writer.cursor_blink(Some(true), true)?;
     writer.input(b"next")?;
     assert_eq!(
         next_message(&received)?,

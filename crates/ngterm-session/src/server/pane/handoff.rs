@@ -22,9 +22,9 @@
 //!    output offset, the revision and the replies ready to be written are taken, all under the pane's lock.
 //!
 //! Both encodings carry the primary and the alternate screen. Binary snapshots retain Kitty images, placements and
-//! unfinished chunked loads. The formatter carries neither Kitty graphics nor a cursor the program saved: a later
-//! placement by image id fails, and a restore (`ESC 8`) uses the default cursor until the program moves it. It carries
-//! the cursor an alternate screen returns to (`CSI ?1049l`). Attach/resync also use the formatter, so
+//! unfinished chunked loads. The formatter carries neither Kitty graphics nor a cursor or a mode the program saved: a
+//! later placement by image id fails, and a restore (`ESC 8`, `CSI ?12r`) uses the default until the program saves again.
+//! It carries the cursor an alternate screen returns to (`CSI ?1049l`). Attach/resync also use the formatter, so
 //! reattaching viewers still lose images even when the server retained them through a binary handoff. Neither
 //! encoding carries glyph glossary registrations at this pin.
 //!
@@ -438,7 +438,7 @@ fn imported_terminal(
     replies: &mut Replies,
 ) -> io::Result<vt::Terminal> {
     let term = state.term.as_deref();
-    match state.vt {
+    let mut terminal = match state.vt {
         VtEncoding::Binary => {
             let options = vt::SnapshotOptions {
                 max_continuation_bytes: Some(limits.continuation_limit),
@@ -446,8 +446,7 @@ fn imported_terminal(
                 compress_history: false,
                 kitty_image_storage_limit: None,
             };
-            let mut terminal =
-                snapshot::restore_marked(vt.to_vec(), options, state.blink.map(Into::into)).map_err(vt_error)?;
+            let mut terminal = snapshot::restore_marked(vt.to_vec(), options).map_err(vt_error)?;
             // the snapshot brings its server's limits, and the decode skips each page of the history above them
             terminal.set_scrollback_limits(SCROLLBACK_LIMITS).map_err(vt_error)?;
             while terminal.restore_history_page().map_err(vt_error)?.is_some() {}
@@ -461,7 +460,7 @@ fn imported_terminal(
             if let Ok(vt::Continuation::Bytes(continuation)) = terminal.continuation() {
                 replies.observe(&continuation);
             }
-            Ok(terminal)
+            terminal
         }
         VtEncoding::Formatter => {
             let mut terminal = server_terminal(size, limits.continuation_limit, outlet, replies.facts(), term)?;
@@ -470,9 +469,17 @@ fn imported_terminal(
             terminal.vt_write(vt);
             outlet.discard(false);
             replies.observe(vt);
-            Ok(terminal)
+            terminal
         }
+    };
+    if let Some(mut blink) = state.blink {
+        if state.vt == VtEncoding::Formatter {
+            // no saved mode crosses there, and the two must agree
+            blink.saved = terminal.program_blink().saved;
+        }
+        terminal.restore_program_blink(blink.into());
     }
+    Ok(terminal)
 }
 
 /// Whether this server can drive the handed-over PTY: a resize to the size it has. Not on Windows (module docs: a
@@ -527,6 +534,7 @@ mod tests {
 
     use super::*;
     use crate::protocol::SessionSpec;
+    use crate::server::handoff::BlinkState;
     use crate::server::pane::PaneConfig;
 
     const PATIENCE: Duration = Duration::from_secs(60);
@@ -934,6 +942,49 @@ mod tests {
         crosses(VtEncoding::Formatter);
     }
 
+    /// The reply owner's own blink, which the terminal of the old server shows, is no choice of the program.
+    #[test]
+    fn a_cut_carries_the_blink_that_the_program_chose() {
+        const BLINK: vt::Mode = vt::Mode::dec(12);
+        let namespace = tempfile::tempdir().unwrap();
+        let size = GridSize { cols: 80, rows: 24 };
+        let (pane, creator) = Pane::spawn(PaneConfig::new("blink", namespace.path(), shell(), size)).unwrap();
+        let owner = creator.subscription.id();
+        wait_prompt(&pane);
+        assert!(pane.freeze());
+        pane.quiesce(Duration::from_secs(5)).unwrap();
+        let both = [VtEncoding::Binary, VtEncoding::Formatter].as_slice();
+        let binary = &both[..1];
+        for (encodings, owned, output, next) in [
+            (both, Some(false), "", ""),
+            (both, Some(false), "\x1b[1 q\x1b[?12l", ""),
+            // the last shape is of the screen that went away
+            (both, Some(true), "\x1b[6 q\x1b[?1049h\x1b[2 q\x1b[0 q\x1b[?1049l", ""),
+            (binary, None, "\x1b[?12s\x1b[?12l", "\x1b[?12r"),
+        ] {
+            pane.set_cursor_blink(owner, owned, false);
+            pane.print(format!("\x1bc{output}").as_bytes()).unwrap();
+            for encoding in encodings {
+                let cut = pane.cut(*encoding).unwrap();
+                for user in [None, Some(true), Some(false)] {
+                    let mut taken = imported_with(*encoding, &cut.vt, size, cut.state.blink).unwrap();
+                    let mut stayed = vt::Terminal::new(size.cols, size.rows).unwrap();
+                    stayed.set_default_cursor(vt::CursorStyle::Block, None).unwrap();
+                    stayed.vt_write(output.as_bytes());
+                    for terminal in [&mut taken, &mut stayed] {
+                        terminal.vt_write(next.as_bytes());
+                        terminal.follow_blink(user, false).unwrap();
+                    }
+                    let case = format!("{encoding:?}, {output:?}, {user:?}");
+                    assert_eq!(taken.mode(BLINK), stayed.mode(BLINK), "{case}");
+                    assert_eq!(taken.program_blink().shown(user), stayed.mode(BLINK), "{case}");
+                }
+            }
+        }
+        pane.resume(true);
+        assert!(pane.kill(true).unwrap());
+    }
+
     #[test]
     fn the_rows_before_a_reset_do_not_cross() {
         for encoding in [VtEncoding::Binary, VtEncoding::Formatter] {
@@ -1176,7 +1227,7 @@ mod tests {
         vt: VtEncoding,
         bytes: &[u8],
         size: GridSize,
-        blink: Option<vt::ProgramBlink>,
+        blink: Option<BlinkState>,
     ) -> io::Result<vt::Terminal> {
         let (core, _creator) = super::super::tests::core(crate::protocol::ReplyMetadata::default());
         let mut state = core.lock();
@@ -1190,7 +1241,7 @@ mod tests {
             size,
             cell_width_px: 0,
             cell_height_px: 0,
-            blink: blink.map(Into::into),
+            blink,
             offset: 0,
             revision: 0,
             vt,
@@ -1299,7 +1350,7 @@ mod tests {
             }
             old.vt_write(output);
             let bytes = old.encode_snapshot().unwrap();
-            let mut taken = imported_with(VtEncoding::Binary, &bytes, size, Some(old.program_blink())).unwrap();
+            let mut taken = imported_with(VtEncoding::Binary, &bytes, size, Some(old.program_blink().into())).unwrap();
             let mut stayed = imported(VtEncoding::Formatter, output, size).unwrap();
             let older = imported(VtEncoding::Binary, &bytes, size).unwrap();
             assert_eq!(older.mode(vt::Mode::dec(12)), stayed.mode(vt::Mode::dec(12)), "{case}");

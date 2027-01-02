@@ -2446,6 +2446,24 @@ mod tests {
         assert_eq!(asked(""), on, "a reload gives the default again");
         core.lock().remember_blink(ClientId::MAX, Some(false), false);
         assert_eq!(asked(""), on, "a client that is not attached has no say");
+
+        let follower = u64::MAX;
+        let leads = |client| {
+            let mut state = core.lock();
+            let change = state.lead.input(client, b"a").change;
+            state.apply(&change);
+        };
+        let size = core.lock().size;
+        let _ = core.lock().lead.attach(follower, size, None);
+        core.lock().remember_blink(owner, Some(true), false);
+        for reload in [false, true] {
+            core.lock().remember_blink(follower, Some(false), reload);
+            assert_eq!(asked(""), on, "a client that only follows has no say, reload: {reload}");
+        }
+        leads(follower);
+        assert_eq!(asked(""), off, "the blink follows the lead");
+        leads(owner);
+        assert_eq!(asked(""), on);
     }
 
     #[test]

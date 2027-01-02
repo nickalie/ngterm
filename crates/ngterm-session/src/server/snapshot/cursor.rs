@@ -29,8 +29,9 @@ pub fn mark_default(terminal: &mut Terminal) -> Result<(), Error> {
     terminal.set_default_cursor(CursorStyle::BlockHollow, None)
 }
 
-/// The terminal of `snapshot`, which an update handoff brought ([`Terminal::restore_bounded_snapshot`]), with the mark
-/// and with the blink that the program chose. An older server sends no `program`: then it is what the cursor shows.
+/// The terminal of `snapshot`, which an update handoff brought ([`Terminal::restore_bounded_snapshot`]), with the mark.
+/// The bytes do not hold the blink that the program chose: until [`Terminal::restore_program_blink`], it is what the cursor
+/// shows, which is all that an older server tells.
 ///
 /// A server with the mark hands it over, and nothing changes: a screen can have a shape from before the program went
 /// back to the default. A server from before the mark had a block as its default on each screen. The library gives a new
@@ -43,11 +44,7 @@ pub fn mark_default(terminal: &mut Terminal) -> Result<(), Error> {
 /// # Errors
 ///
 /// As [`Terminal::restore_bounded_snapshot`] and [`mark_default`].
-pub fn restore_marked(
-    mut snapshot: Vec<u8>,
-    options: SnapshotOptions,
-    program: Option<ProgramBlink>,
-) -> Result<Terminal, Error> {
+pub fn restore_marked(mut snapshot: Vec<u8>, options: SnapshotOptions) -> Result<Terminal, Error> {
     let marked = encoded::default_shape(&snapshot) == Some(encoded::BLOCK_HOLLOW);
     if !marked {
         encoded::mark_primary_of_two(&mut snapshot);
@@ -56,10 +53,7 @@ pub fn restore_marked(
     if !marked {
         mark_default(&mut terminal)?;
     }
-    let program = match program {
-        Some(program) => program,
-        None => shown_blink(&mut terminal)?,
-    };
+    let program = shown_blink(&mut terminal)?;
     terminal.restore_program_blink(program);
     Ok(terminal)
 }
@@ -70,11 +64,12 @@ fn shown_blink(terminal: &mut Terminal) -> Result<ProgramBlink, Error> {
         ProgramBlink {
             shape: None,
             mode: (!blinks).then_some(false),
+            ..ProgramBlink::default()
         }
     } else {
         ProgramBlink {
             shape: Some(blinks),
-            mode: None,
+            ..ProgramBlink::default()
         }
     })
 }
@@ -377,12 +372,9 @@ mod tests {
     }
 
     fn crossed(old: &Terminal) -> Terminal {
-        restore_marked(
-            old.encode_snapshot().unwrap(),
-            SnapshotOptions::default(),
-            Some(old.program_blink()),
-        )
-        .unwrap()
+        let mut new = restore_marked(old.encode_snapshot().unwrap(), SnapshotOptions::default()).unwrap();
+        new.restore_program_blink(old.program_blink());
+        new
     }
 
     /// An update hands a terminal over with its default, which a server before this mark did not have.
@@ -410,17 +402,17 @@ mod tests {
         let mut old = Terminal::new(8, 2).unwrap();
         old.vt_write(b"$ \x1b[?1049hfile");
         let snapshot = old.encode_snapshot().unwrap();
-        assert!(restore_marked(snapshot.clone(), SnapshotOptions::default(), None).is_ok());
+        assert!(restore_marked(snapshot.clone(), SnapshotOptions::default()).is_ok());
         for at in 0..snapshot.len() {
             let mut damaged = snapshot.clone();
             damaged[at] ^= 0x01;
             let refused = Terminal::restore_snapshot(damaged.clone(), SnapshotOptions::default()).is_err();
-            let marked = restore_marked(damaged, SnapshotOptions::default(), None);
+            let marked = restore_marked(damaged, SnapshotOptions::default());
             assert_eq!(marked.is_err(), refused, "byte {at}");
         }
         for end in 0..snapshot.len() {
             let refused = Terminal::restore_snapshot(snapshot[..end].to_vec(), SnapshotOptions::default()).is_err();
-            let marked = restore_marked(snapshot[..end].to_vec(), SnapshotOptions::default(), None);
+            let marked = restore_marked(snapshot[..end].to_vec(), SnapshotOptions::default());
             assert_eq!(marked.is_err(), refused, "{end} bytes");
         }
     }
