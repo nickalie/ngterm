@@ -6,11 +6,11 @@
 //!   as [`TerminalEvent::Pane`]), runs the queued work that needs the app (the clipboard, events), and notifies the views.
 //! - [`Shared`] is the plain main-thread state the entity, its views and the [`TerminalSurface`] share: the pane once
 //!   spawned, the live font size and cell metrics (computed synchronously through the app's text system, so the core
-//!   reads the right font and cell size right after an action), the owner's scale factor and grid, the queued work.
-//!   The Surface has no GPUI context (the core calls it inside main-loop tasks): what it cannot do without one is
-//!   queued and the pump does it on the next foreground tick, after the core's task, but a copy by a key or the mouse at
-//!   the end of that input (`keyboard::write_copies`); binding actions are accepted for a realized terminal, as the
-//!   GTK build's were.
+//!   reads the right font and cell size right after an action), the owner's scale factor and grid. The Surface has no
+//!   GPUI context (the core calls it inside main-loop tasks): what it cannot do without one goes into one queue for
+//!   all terminals. The pump does it on the next foreground tick, after the core's task, but a copy by a key or the
+//!   mouse at the end of that input (`keyboard::write_copies`); binding actions are accepted for a realized terminal,
+//!   as the GTK build's were.
 //! - [`TerminalView`] (an entity per view) draws the pane's shared frame with its own row cache. The [`ViewRole::Owner`]
 //!   view lays the grid out, starts the pane at its first nonzero size (deferred out of prepaint, as GTK creates its
 //!   surface on a tick once the area has a size) and resizes it; a [`ViewRole::Viewer`] (the dashboard's second
@@ -70,7 +70,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, InteractiveElement as _,
     IntoElement, ModifiersChangedEvent, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, TextSystem, Window, div, px,
+    Subscription, Task, TextSystem, WeakEntity, Window, div, px,
 };
 use ngterm_core::ghostty_config::binds::{Keybinds, SplitFocus};
 use ngterm_core::ghostty_config::{self, CodepointReplacement, CopyOnSelect, GhosttyConfig};
@@ -387,10 +387,17 @@ enum Effect {
     Spawn,
 }
 
-impl Effect {
-    fn copies(&self) -> bool {
-        matches!(self, Self::Copy(..) | Self::CopyHtml { .. })
-    }
+thread_local! {
+    /// The queued work of all terminals, in the order in which it came.
+    static EFFECTS: RefCell<Vec<(WeakEntity<Terminal>, Effect)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// How much of `queued` goes up to its newest copy.
+fn through_newest_copy(queued: &[(WeakEntity<Terminal>, Effect)]) -> usize {
+    let newest = queued
+        .iter()
+        .rposition(|(_, effect)| matches!(effect, Effect::Copy(..) | Effect::CopyHtml { .. }));
+    newest.map_or(0, |newest| newest + 1)
 }
 
 /// How a new config reached a terminal, which decides what its font size does.
@@ -453,7 +460,7 @@ pub struct Shared {
     laid: Cell<Option<Laid>>,
     /// The grid (columns, rows) the owner gives the terminal in place of the one that fits its view.
     grid: Cell<Option<(u16, u16)>>,
-    effects: RefCell<Vec<Effect>>,
+    terminal: WeakEntity<Terminal>,
     wake: async_channel::Sender<()>,
     /// The first frame was drawn (logged once).
     drew: Cell<bool>,
@@ -916,23 +923,19 @@ impl Shared {
         let _ = self.wake.try_send(());
     }
 
-    /// Whether a copy waits in the queue after its first `older` effects.
-    fn copies_after(&self, older: usize) -> bool {
-        self.effects.borrow().iter().skip(older).any(Effect::copies)
-    }
-
-    /// Takes all effects after the first `older` ones from the queue.
-    fn take_after(&self, older: usize) -> Vec<Effect> {
-        let mut queued = self.effects.borrow_mut();
-        let older = older.min(queued.len());
-        queued.split_off(older)
+    /// Takes this terminal's work from the queue.
+    fn take_effects(&self) -> Vec<Effect> {
+        EFFECTS.with_borrow_mut(|queued| {
+            let own = queued.extract_if(.., |(terminal, _)| *terminal == self.terminal);
+            own.map(|(_, effect)| effect).collect()
+        })
     }
 
     fn queue(&self, effect: Effect) {
         if self.is_torn_down() {
             return;
         }
-        self.effects.borrow_mut().push(effect);
+        EFFECTS.with_borrow_mut(|queued| queued.push((self.terminal.clone(), effect)));
         self.poke();
     }
 
@@ -1078,7 +1081,7 @@ impl Shared {
         self.spawn.borrow_mut().take();
         self.ask.borrow_mut().take();
         self.key_hold.borrow_mut().take();
-        self.effects.borrow_mut().clear();
+        drop(self.take_effects());
         self.kitty.borrow_mut().clear();
         let pane = self.pane.borrow_mut().take();
         drop(pane);
@@ -1157,7 +1160,7 @@ impl Terminal {
             metrics: Cell::new(None),
             laid: Cell::new(None),
             grid: Cell::new(None),
-            effects: RefCell::new(Vec::new()),
+            terminal: cx.weak_entity(),
             wake,
             drew: Cell::new(false),
             preedit: RefCell::new(None),
@@ -1270,33 +1273,22 @@ impl Terminal {
 
     /// One wake: the pane's events, the queued work, and a redraw.
     fn pump(&mut self, cx: &mut Context<Self>) {
-        self.pump_to_copy(cx);
-        let shared = Rc::clone(&self.shared);
-        let effects = std::mem::take(&mut *shared.effects.borrow_mut());
-        for effect in effects {
-            run_effect(&shared, effect, cx);
-        }
-    }
-
-    /// The part of a wake that comes before the first queued copy.
-    fn pump_to_copy(&mut self, cx: &mut Context<Self>) {
-        let shared = Rc::clone(&self.shared);
-        if let Some(pane) = shared.pane() {
-            for event in pane.take_events() {
-                if !clipboard::handle(&shared, &event, cx) {
-                    cx.emit(TerminalEvent::Pane(event));
-                }
-            }
-        }
-        let effects: Vec<_> = {
-            let mut queued = shared.effects.borrow_mut();
-            let end = queued.iter().position(Effect::copies).unwrap_or(queued.len());
-            queued.drain(..end).collect()
-        };
-        for effect in effects {
-            run_effect(&shared, effect, cx);
+        self.take_events(cx);
+        for effect in self.shared.take_effects() {
+            run_effect(&self.shared, effect, cx);
         }
         cx.notify();
+    }
+
+    fn take_events(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = self.shared.pane() else {
+            return;
+        };
+        for event in pane.take_events() {
+            if !clipboard::handle(&self.shared, &event, cx) {
+                cx.emit(TerminalEvent::Pane(event));
+            }
+        }
     }
 }
 

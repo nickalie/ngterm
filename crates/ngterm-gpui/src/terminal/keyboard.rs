@@ -29,15 +29,15 @@ use std::ops::Range;
 use std::rc::{Rc, Weak};
 
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Context, CursorHideMode, Entity, EntityInputHandler, FocusHandle, KeyUpEvent,
-    Keystroke, Pixels, Subscription, UTF16Selection, WeakEntity, Window, point, px, size,
+    AnyWindowHandle, App, Bounds, Context, CursorHideMode, EntityInputHandler, FocusHandle, KeyUpEvent, Keystroke,
+    Pixels, Subscription, UTF16Selection, WeakEntity, Window, point, px, size,
 };
 use ngterm_core::ghostty_config::binds::{Action, Entry, KeyAction, KeyEffect, Keyboard, Mods, Performer, Queued};
 use ngterm_core::keymap::TypingSurface;
 use ngterm_term::{ClipboardLocation, KeyPosition, Pane, SelectionText, Typing};
 
 use super::input::{DeadKeys, KeyStroke};
-use super::{Shared, Terminal, TerminalSurface, TerminalView};
+use super::{EFFECTS, Shared, Terminal, TerminalSurface, TerminalView, run_effect, through_newest_copy};
 
 /// A terminal owner view the interceptor can hand keys to.
 struct Owner {
@@ -105,59 +105,25 @@ fn all_terminals() -> Vec<Rc<Shared>> {
     OWNERS.with_borrow(|owners| owners.iter().filter_map(|owner| owner.shared.upgrade()).collect())
 }
 
-/// A terminal, and how much work its queue had before an input ([`write_copies`]).
-pub(super) struct Waiting {
-    view: WeakEntity<TerminalView>,
-    shared: Rc<Shared>,
-    older: usize,
-}
-
-/// The queues of all terminals with an owner view, before an input.
-pub(super) fn waiting_work() -> Vec<Waiting> {
-    OWNERS.with_borrow(|owners| {
-        let waiting = owners.iter().filter_map(|owner| {
-            let shared = owner.shared.upgrade()?;
-            let older = shared.effects.borrow().len();
-            let view = owner.view.clone();
-            Some(Waiting { view, shared, older })
-        });
-        waiting.collect()
-    })
-}
-
-/// Puts the copies of this input on their clipboard at its end, as the next input can be a paste anywhere. `waiting` is
-/// the [`waiting_work`] before the input: all of it goes before the work of the input.
-pub(super) fn write_copies(waiting: Vec<Waiting>, cx: &mut App) {
-    if !waiting.iter().any(|queue| queue.shared.copies_after(queue.older)) {
+/// Puts the copies of this input on their clipboard at its end, as the next input can be a paste anywhere. The work that
+/// came before them goes first, in its order.
+pub(super) fn write_copies(cx: &mut App) {
+    if EFFECTS.with_borrow(|queued| through_newest_copy(queued)) == 0 {
         return;
     }
     // a prompt for a program's clipboard access needs the window, which is free only then
-    cx.defer(move |cx| {
-        let terminals: Vec<_> = waiting
-            .iter()
-            .filter_map(|queue| Some(queue.view.upgrade()?.read(cx).terminal.clone()))
-            .collect();
-        let newest: Vec<_> = waiting
-            .into_iter()
-            .map(|queue| (queue.shared.take_after(queue.older), queue.shared))
-            .collect();
-        pump_all(&terminals, cx);
-        for (effects, shared) in newest {
-            for effect in effects {
-                shared.queue(effect);
-            }
+    cx.defer(|cx| {
+        let views: Vec<_> =
+            OWNERS.with_borrow(|owners| owners.iter().filter_map(|owner| owner.view.upgrade()).collect());
+        for view in views {
+            let terminal = view.read(cx).terminal.clone();
+            terminal.update(cx, Terminal::take_events);
         }
-        pump_all(&terminals, cx);
+        let queued: Vec<_> = EFFECTS.with_borrow_mut(|queued| queued.drain(..through_newest_copy(queued)).collect());
+        for (terminal, effect) in queued {
+            let _ = terminal.update(cx, |terminal, cx| run_effect(&terminal.shared, effect, cx));
+        }
     });
-}
-
-/// Runs the queues of `terminals`: a paste in one of them does not get a copy that waits in another one.
-fn pump_all(terminals: &[Entity<Terminal>], cx: &mut App) {
-    for pass in [Terminal::pump_to_copy, Terminal::pump] {
-        for terminal in terminals {
-            terminal.update(cx, pass);
-        }
-    }
 }
 
 /// The owner view holding `window`'s keyboard.
@@ -387,9 +353,8 @@ impl TerminalView {
         if stroke.composing {
             return false;
         }
-        let waiting = waiting_work();
         let taker = self.take_key(stroke, cx);
-        write_copies(waiting, cx);
+        write_copies(cx);
         if taker == KeyTaker::Question {
             self.keys.handed_back = Some(stroke.identity);
         } else {

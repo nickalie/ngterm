@@ -724,8 +724,9 @@ fn wait_painted(view: &Entity<TerminalView>, cx: &mut VisualTestContext, needle:
 /// pane's IO thread whose token is in the one-token channel but which has not woken the pump yet turns the queue's own
 /// wake into a no-op, and until that thread goes on the test scheduler has nothing to run.
 pub(super) fn run_queued(terminal: &Entity<Terminal>, cx: &mut VisualTestContext) {
-    let shared = terminal.read_with(cx, |terminal, _| Rc::clone(terminal.shared()));
-    settle(cx, |_| shared.effects.borrow().is_empty());
+    settle(cx, |_| {
+        super::EFFECTS.with_borrow(|queued| queued.iter().all(|(queued, _)| terminal != queued))
+    });
 }
 
 #[gpui_kit::test]
