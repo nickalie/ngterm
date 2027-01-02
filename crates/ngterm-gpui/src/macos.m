@@ -304,6 +304,9 @@ int ngterm_key(unsigned *mods, unsigned *plain, unsigned *command, char *text,
                           command, text, withoutOption, capacity);
 }
 
+double ngterm_uptime(void) { return NSProcessInfo.processInfo.systemUptime; }
+double ngterm_event_time(void) { return NSApp.currentEvent.timestamp; }
+
 @interface NGNotifications : NSObject <UNUserNotificationCenterDelegate>
 @property(nonatomic) void (*clicked)(const char *);
 @end
