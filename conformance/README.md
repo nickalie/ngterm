@@ -167,6 +167,8 @@ compiled regex; the waits dump the inventory on timeout) and act on snapshots:
 - `click` is the accessibility press; `press` posts key chords, `type_text` any printable text through the OS's text
   input; `text`, `set_text`, `focus`, `hover`, `menu`, `menu_item` and `tab` read, write and open what they name;
   `focused_id` reads the id of the element that has the keyboard, and is `None` when that element has no id;
+  `terminal_has_focus` reads if the one terminal text area that the window shows has the keyboard: a prompt of a program
+  takes an answer only after it took the keyboard from there (`atspi` and `uia`);
   `choose` presses an open menu's item and waits for its menu to close, so pointer input after it reaches the app;
   `dismiss` closes the open menu that holds an item with Escape and waits for it to close, as `choose` does;
   `refresh_menu` brings the items of a main menu up to date before a test reads their state. On `ax` it brings the app

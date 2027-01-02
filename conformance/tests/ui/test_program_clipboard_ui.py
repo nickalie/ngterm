@@ -15,6 +15,7 @@ from agterm_conformance.ghostty_config import configured
 from agterm_conformance.kitty_clipboard import PNG, read_request, write_transaction
 from agterm_conformance.match import assert_ok, find_session
 from agterm_conformance.recording_program import RecordingProgram
+from agterm_conformance.wait import wait_until
 
 pytestmark = pytest.mark.clipboard
 
@@ -76,6 +77,7 @@ def start(launch, ui_for):
         if live:
             ctl.wait_tree(lambda tree: find_session(tree, sid).get(ctl.vocabulary.backed_key) is True)
         program.show("ready")
+        wait_until(ui.terminal_has_focus)
         return ctl, ui, program
 
     return started
@@ -84,6 +86,8 @@ def start(launch, ui_for):
 def _answer(ui, prompt, answer):
     heading, body = prompt
     assert ui.text("alert-body") == body
+    # a key from before the prompt has the keyboard goes to the program
+    wait_until(lambda: not ui.terminal_has_focus())
     ui.press(KEYS[answer])
     ui.absent("alert-heading")
 

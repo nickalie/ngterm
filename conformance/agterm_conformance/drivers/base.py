@@ -322,11 +322,18 @@ class Driver(ABC):
         """The text, the caret and the selection of the window's one terminal text area."""
 
         def check() -> TerminalText:
-            areas = [el for el in self._all_elements() if el.role == "text-field" and el.name == "Terminal"]
-            assert len(areas) == 1, f"{len(areas)} terminal text areas"
-            return TerminalText.of(*self._read_text_area(areas[0]))
+            return TerminalText.of(*self._read_text_area(self._terminal_area()))
 
         return self._wait(check, "terminal text area", timeout)
+
+    def terminal_has_focus(self) -> bool:
+        """Whether assistive technology reads the window's one terminal text area as the element with keyboard focus."""
+        return self._has_focus(self._terminal_area())
+
+    def _terminal_area(self) -> Element:
+        areas = [el for el in self._all_elements() if el.role == "text-field" and el.name == "Terminal"]
+        assert len(areas) == 1, f"{len(areas)} terminal text areas"
+        return areas[0]
 
     @action
     def set_text(self, target: str | Element, text: str) -> None:

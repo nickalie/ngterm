@@ -1005,3 +1005,18 @@ def test_the_terminal_text_is_lines_a_caret_and_the_selected_text():
     elements.append(terminal)
     with pytest.raises(ElementNotFound, match='2 terminal text areas'):
         driver.terminal_text()
+
+
+def test_the_terminal_has_the_focus_while_its_text_area_does():
+    from types import SimpleNamespace as NS
+    from agterm_conformance.drivers.atspi import AtspiDriver
+    from agterm_conformance.drivers.base import Element
+    driver = object.__new__(AtspiDriver)
+    driver._native_error, driver.atspi = OSError, NS(StateType=NS(FOCUSED='focused'))
+    def element(name, *states):
+        shown = NS(contains=states.__contains__)
+        return Element(None, 'text-field', name, handle=NS(get_state_set=lambda: shown))
+    driver._all_elements = lambda: [element('Search'), element('Terminal', 'focused')]
+    assert driver.terminal_has_focus()
+    driver._all_elements = lambda: [element('Search', 'focused'), element('Terminal')]
+    assert not driver.terminal_has_focus()
