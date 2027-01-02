@@ -36,7 +36,7 @@ pub struct FooterState {
 }
 
 /// The window as the sidebar's handlers see it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent settings and facts the handlers read one each"

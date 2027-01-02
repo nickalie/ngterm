@@ -34,6 +34,8 @@
 //!
 //! [`TerminalView::set_shown`]: crate::terminal::TerminalView::set_shown
 
+mod drawn;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
@@ -516,6 +518,7 @@ pub struct Deck {
     fonts: crate::dashboard::FontOverrides,
     /// The session whose terminal the window is zoomed into, as last reconciled.
     zoomed: Option<Uuid>,
+    drawn: Option<drawn::Drawn>,
 }
 
 /// An open dashboard as the deck draws it: the cells and the terminal each hosts.
@@ -613,6 +616,7 @@ impl Deck {
             grid_focus: None,
             fonts: crate::dashboard::FontOverrides::default(),
             zoomed: None,
+            drawn: None,
         }
     }
 
@@ -883,7 +887,7 @@ impl Deck {
         }
         if let Some(grid) = grid {
             self.show_grid(core, &grid, modal, window, cx);
-            cx.notify();
+            self.notify_if_drawn_changed(cx);
             return false;
         }
         if self.grid.is_some() {
@@ -892,7 +896,7 @@ impl Deck {
         // a zoom keeps the keyboard on its terminal (upstream's `focusSplitPane` steps aside while zoomed)
         let refocus = zoom.is_none() && shown.is_some_and(|id| core.pane_focus_requested(id));
         let given = self.show(shown, refocus, modal, window, cx);
-        cx.notify();
+        self.notify_if_drawn_changed(cx);
         given.is_some_and(|(session, token)| core.pane_focused(session, &token))
     }
 
@@ -1097,7 +1101,9 @@ impl Deck {
             session.split.ratio = Some(SPLIT_RATIO_DEFAULT);
         }
         let layout = PanePlan::layout(session, sync.zoom);
-        page.state.settle();
+        if page.state.settle() {
+            cx.notify();
+        }
         let on_screen = shown.then_some(&layout);
         page.washes = Washes {
             pane: mute::muted(session, on_screen, sync.look.mute, sync.look.background),

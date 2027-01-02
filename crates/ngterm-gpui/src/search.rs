@@ -191,12 +191,16 @@ impl SearchBar {
                 }
             });
         }
-        self.counter = search.display_text();
+        let counter = search.display_text();
+        let changed = self.counter != counter;
+        self.counter = counter;
         if fresh && focus {
             let handle = self.focus_handle(cx);
             window.focus(&handle, cx);
         }
-        cx.notify();
+        if fresh || changed {
+            cx.notify();
+        }
     }
 
     fn button(

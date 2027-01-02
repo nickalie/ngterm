@@ -143,7 +143,7 @@ impl DropView {
 }
 
 /// What the drop math reads of the window.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DropContext {
     pub locations: HashMap<Uuid, SessionLocation>,
     /// Every workspace in stored order, with its session count.

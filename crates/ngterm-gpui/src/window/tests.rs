@@ -1904,6 +1904,8 @@ fn a_click_into_the_field_of_an_ask_that_closes_a_menu_keeps_the_keyboard_there(
         }
         // a dialog that just came up draws its panel in the frame after it measured the page
         s.settle();
+        s.cx.update(gpui_kit::Window::simulate_next_frame);
+        s.settle();
         let field = s.cx.debug_bounds("ask-input").expect("the field").center();
         s.click_before_the_frame(field);
         assert_eq!(s.menus_drawn(), 0, "the click closes the menu");
@@ -3155,6 +3157,7 @@ fn a_control_gone_with_its_page_leaves_the_keyboard_on_the_settings_popup(cx: &m
 
 mod held_keys;
 mod overlay_visibility;
+mod redraws;
 
 #[gpui_kit::test]
 fn window_commands_resize_toggle_fullscreen_and_restore_keyboard_focus(cx: &mut TestAppContext) {

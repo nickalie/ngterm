@@ -2288,3 +2288,28 @@ fn a_file_dropped_on_an_ordinary_page_reaches_nobody(cx: &mut TestAppContext) {
     drop_file("/tmp/a.txt", cx);
     assert!(harness.web.replies.take().is_empty());
 }
+
+#[gpui_kit::test]
+fn a_page_asks_for_a_frame_only_when_an_apply_changes_what_it_shows(cx: &mut TestAppContext) {
+    let (harness, cx) = harness(cx);
+    let asked = Rc::new(Cell::new(0));
+    let counter = Rc::clone(&asked);
+    cx.update(|_, cx| {
+        cx.observe(&harness.element, move |_, _| counter.set(counter.get() + 1))
+            .detach();
+    });
+    let mut apply = |overlay: &HtmlOverlay, host: Option<&str>, on_screen: bool| {
+        asked.set(0);
+        cx.update(|_, cx| registry::apply(overlay, host, on_screen, cx));
+        cx.run_until_parked();
+        asked.get()
+    };
+    apply(&harness.overlay, None, true);
+    assert_eq!(apply(&harness.overlay, None, true), 0, "nothing changed");
+    let mut failed = harness.overlay.clone();
+    failed.load_state = ngterm_core::html::HtmlLoadState::Failed;
+    assert_eq!(apply(&failed, None, true), 1, "its load failed");
+    assert_eq!(apply(&failed, Some("build-box"), true), 1, "the machine it runs on");
+    assert_eq!(apply(&failed, Some("build-box"), false), 1, "off the screen");
+    assert_eq!(apply(&failed, Some("build-box"), false), 0, "nothing changed again");
+}
