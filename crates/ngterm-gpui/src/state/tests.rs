@@ -417,6 +417,65 @@ fn the_reports_that_wait_land_in_one_task_with_one_settle_and_the_last_ones_show
 }
 
 #[test]
+fn titles_that_come_close_together_settle_once_and_a_directory_does_not_wait() {
+    let (mut state, _, session) = state_with_terminal();
+    let (main_loop, _held) = record(&mut state);
+    let poster = state.poster.clone();
+    let reports = crate::pane::PaneReports::default();
+    let land = |state: &mut AppState, report| {
+        crate::pane::post_report(
+            &poster,
+            session,
+            "T",
+            crate::pane::Report::Pane(report),
+            NotifyFocus::default(),
+            &reports,
+        );
+        for (_, task) in main_loop.take().into_iter().filter(|(delay, _)| delay.is_none()) {
+            task(state);
+        }
+        !state.take_unchanged()
+    };
+    let title = |n: usize| PaneReport::Title(format!("{n} a task"));
+    assert!(land(&mut state, title(0)), "the first title settles at once");
+    for n in 1..20 {
+        assert!(!land(&mut state, title(n)), "title {n} settles alone");
+    }
+    assert!(land(&mut state, PaneReport::Pwd("/other".to_owned())), "a directory");
+}
+
+#[test]
+fn the_last_title_settles_without_another_report() {
+    let (mut state, _, _) = state_with_terminal();
+    let (main_loop, _held) = record(&mut state);
+    state.reports_landed(false, true, false);
+    main_loop.take();
+    for _ in 0..3 {
+        state.reports_landed(false, true, false);
+    }
+    state.take_unchanged();
+    let mut armed = main_loop.take();
+    assert_eq!(armed.len(), 1, "one timer for all titles");
+    let (delay, settle) = armed.remove(0);
+    assert!(delay.is_some_and(|delay| delay <= super::TITLE_SETTLE));
+    settle(&mut state);
+    assert!(!state.take_unchanged(), "the windows follow the titles");
+}
+
+#[test]
+fn a_request_that_only_reads_leaves_the_windows_alone() {
+    let (mut state, _, _) = state_with_terminal();
+    for (cmd, unchanged) in [
+        (Command::Tree, true),
+        (Command::Version, true),
+        (Command::Session(SessionCmd::New), false),
+    ] {
+        assert!(state.handle_request(&Request::new(cmd)).response.ok, "{cmd:?}");
+        assert_eq!(state.take_unchanged(), unchanged, "{cmd:?}");
+    }
+}
+
+#[test]
 fn a_report_lands_before_the_exit_that_follows_it() {
     let (mut state, _, session) = state_with_terminal();
     let (main_loop, _held) = record(&mut state);

@@ -75,6 +75,17 @@ const CATALOG_LIMITS: LineStreamLimits = LineStreamLimits {
     write_timeout: ngterm_core::catalog::WRITE_TIMEOUT,
 };
 
+/// How long the titles of all panes wait for each other before the next settle. A spinner in a title changes about ten
+/// times a second, and each settle goes over every session.
+const TITLE_SETTLE: Duration = Duration::from_millis(100);
+
+/// The settles that titles ask for.
+#[derive(Default)]
+struct TitleSettle {
+    last: Option<Instant>,
+    armed: bool,
+}
+
 /// The stream heartbeats armed on the loop, each re-arming itself while its streams are up.
 #[derive(Default)]
 struct Heartbeats {
@@ -316,6 +327,7 @@ pub struct AppState {
     heartbeats: Heartbeats,
     /// The remote tick (the attached rows' clients, reconnects and attaches) is armed on the loop.
     remote_tick_armed: bool,
+    titles: TitleSettle,
     /// Which checks of the held questions are armed on the loop.
     held_checks: HeldChecks,
     /// Panes the core seeded at their ask, waiting for the frontend to hand them the seed.
@@ -385,6 +397,7 @@ impl AppState {
             frontend: FrontendWork::default(),
             heartbeats: Heartbeats::default(),
             remote_tick_armed: false,
+            titles: TitleSettle::default(),
             held_checks: HeldChecks::default(),
             seeded: Vec::new(),
             link_directories: std::collections::HashMap::new(),
@@ -769,18 +782,46 @@ impl AppState {
     }
 
     /// Lands the outcome of a pane's reports: a settle when one changed what the windows show; else, when they were
-    /// progress only, as [`Self::progress_reported`].
-    pub fn reports_landed(&mut self, changed: bool, only_progress: bool) {
+    /// progress only, as [`Self::progress_reported`]. `titled`: a pane's title changed.
+    pub fn reports_landed(&mut self, changed: bool, titled: bool, only_progress: bool) {
         if self.quitting {
             return;
         }
         if changed {
             self.settle();
+        } else if titled {
+            self.title_reported();
         } else if only_progress {
             self.progress_reported(false);
         } else {
             self.arm_progress_tick();
         }
+    }
+
+    /// Lands a title that the model took: at once, or together with the others that come within [`TITLE_SETTLE`].
+    fn title_reported(&mut self) {
+        let waited = self.titles.last.map(|last| last.elapsed());
+        let Some(rest) = waited.and_then(|waited| TITLE_SETTLE.checked_sub(waited)) else {
+            self.settle_titles();
+            return;
+        };
+        self.landing = Landing::Skip;
+        if self.titles.armed {
+            return;
+        }
+        let Some(main_loop) = self.poster.upgrade() else {
+            return;
+        };
+        let task = Box::new(|state: &mut Self| {
+            state.titles.armed = false;
+            state.settle_titles();
+        });
+        self.titles.armed = main_loop.post_after(rest, task).is_ok();
+    }
+
+    fn settle_titles(&mut self) {
+        self.titles.last = Some(Instant::now());
+        self.settle();
     }
 
     /// Arms the core's next progress tick, when it is due before the one armed already.
@@ -1019,7 +1060,9 @@ impl AppState {
         let ends = self.core.pane_ends_started();
         let dispatched = self.core.begin(request);
         let reply = match dispatched {
-            Dispatched::Done(response) if !ngterm_core::settles_after(request.cmd) => {
+            Dispatched::Done(response)
+                if !ngterm_core::settles_after(request.cmd) || ngterm_core::only_reads(request.cmd) =>
+            {
                 self.landing = Landing::Skip;
                 return Reply::from(response).on_undelivered(self.mail_undo());
             }
