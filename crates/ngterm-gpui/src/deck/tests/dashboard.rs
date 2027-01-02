@@ -8,7 +8,7 @@ use ngterm_core::dashboard::DashboardMember;
 
 use super::*;
 
-fn open_dashboard(h: &mut Harness<'_>, edit: impl FnOnce(&mut Args)) {
+pub(super) fn open_dashboard(h: &mut Harness<'_>, edit: impl FnOnce(&mut Args)) {
     let mut args = Args::default();
     edit(&mut args);
     let response = h.state.core.dispatch(&Request {

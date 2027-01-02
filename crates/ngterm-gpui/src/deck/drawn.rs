@@ -40,11 +40,11 @@ struct DrawnPage {
 }
 
 impl DrawnPage {
-    fn of(page: &Page) -> Self {
+    fn of(page: &Page, covers: Vec<(String, PaneCover)>) -> Self {
         Self {
             session: page.session,
             plan: page.plan.clone(),
-            covers: page.covers.clone(),
+            covers,
             washes: page.washes.clone(),
             panes: page.panes.iter().map(|pane| pane.view.entity_id()).collect(),
             hud: (
@@ -59,6 +59,17 @@ impl DrawnPage {
 }
 
 impl Deck {
+    /// The covers of `page` that are on the screen. The countdown of a hidden one changes each second.
+    fn drawn_covers(&self, page: &Page) -> Vec<(String, PaneCover)> {
+        let shown = page.plan.as_ref().filter(|_| self.shown == Some(page.session));
+        let hosted = self.hosted(page.session);
+        page.covers
+            .iter()
+            .filter(|(token, _)| hosted.contains(&token.as_str()) || shown.is_some_and(|plan| plan.draws(token)))
+            .cloned()
+            .collect()
+    }
+
     /// Asks for a frame if the reconcile changed what the deck draws.
     pub(super) fn notify_if_drawn_changed(&mut self, cx: &mut Context<Self>) {
         let drawn = Drawn {
@@ -77,7 +88,8 @@ impl Deck {
             pages: self
                 .order
                 .iter()
-                .filter_map(|id| self.pages.get(id).map(DrawnPage::of))
+                .filter_map(|id| self.pages.get(id))
+                .map(|page| DrawnPage::of(page, self.drawn_covers(page)))
                 .collect(),
         };
         if self.drawn.as_ref() != Some(&drawn) {

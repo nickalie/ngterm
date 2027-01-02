@@ -1184,6 +1184,38 @@ fn a_screen_reader_gets_no_text_from_below_the_lead_cover(cx: &mut TestAppContex
     assert!(read_aloud(&mut h).is_some(), "the user sees the terminal again");
 }
 
+/// Another client takes and gives back the lead of a pane: the deck draws again only while the pane's cover is on the
+/// screen, on its page or in a cell of the dashboard.
+#[gpui_kit::test]
+fn a_cover_out_of_sight_asks_for_no_frame(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
+    let nonce = first_live_nonce(&h);
+    let asked = Rc::new(std::cell::Cell::new(0));
+    let counter = Rc::clone(&asked);
+    let deck = h.deck.clone();
+    h.cx.update(|_, cx| cx.observe(&deck, move |_, _| counter.set(counter.get() + 1)).detach());
+    let mut covered = true;
+    let mut frames_for_a_role = |h: &mut Harness<'_>| {
+        h.quiet();
+        asked.set(0);
+        covered = !covered;
+        let role = if covered { "follower" } else { "leader" };
+        let report = ngterm_core::PaneReport::Title(format!("ngterm-live-role;{nonce}:{role}:1"));
+        h.state.report_pane(session, &token, &report);
+        h.turn();
+        assert_eq!(shared.lead_covered(), covered);
+        asked.get()
+    };
+    assert!(frames_for_a_role(&mut h) > 0, "on its page");
+    let other = h.store().sessions().map(Session::id).find(|id| *id != session);
+    h.store().select_session(other);
+    assert_eq!(frames_for_a_role(&mut h), 0, "behind another page");
+    assert_eq!(frames_for_a_role(&mut h), 0, "behind another page");
+    dashboard::open_dashboard(&mut h, |args| args.targets = Some(vec![uuid_string(session)]));
+    assert!(frames_for_a_role(&mut h) > 0, "in a cell");
+}
+
 /// A lead mirror (the pane's copy in a second window) shares the pane's cover: the core cannot tell which client leads,
 /// so it holds its keys, and a key takes the pane over as on the pane's other terminal.
 #[gpui_kit::test]
