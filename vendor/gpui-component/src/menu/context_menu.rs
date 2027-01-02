@@ -30,13 +30,14 @@ pub trait ContextMenuExt: InteractiveElement + ParentElement + Styled {
         // The ID must be stable across renders, otherwise the element state
         // (open menu) is lost on every re-render.
         let caller = std::panic::Location::caller();
-        let id = self
-            .interactivity()
-            .element_id
-            .clone()
+        let own_id = self.interactivity().element_id.clone();
+        let shares_state = own_id.is_none();
+        let id = own_id
             .map(|id| ElementId::Name(format!("context-menu-{:?}", id).into()))
             .unwrap_or_else(|| ElementId::CodeLocation(*caller));
-        ContextMenu::new(id, self).menu(f)
+        let mut menu = ContextMenu::new(id, self).menu(f);
+        menu.shares_state = shares_state;
+        menu
     }
 }
 
@@ -50,6 +51,9 @@ pub struct ContextMenu<E: ParentElement + Styled + Sized> {
     // This is not in use, just for style refinement forwarding.
     _ignore_style: StyleRefinement,
     anchor: Anchor,
+    /// The element has no `ElementId`, so it shares its state with the others
+    /// of its call site.
+    shares_state: bool,
 }
 
 impl<E: ParentElement + Styled> ContextMenu<E> {
@@ -61,6 +65,7 @@ impl<E: ParentElement + Styled> ContextMenu<E> {
             menu: None,
             anchor: Anchor::TopLeft,
             _ignore_style: StyleRefinement::default(),
+            shares_state: false,
         }
     }
 
@@ -340,7 +345,11 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
             window.set_focus_handle(trigger_focus, cx);
         }
         let position = request_layout.shared_state.borrow().position;
-        request_layout.draws_menu.set(bounds.contains(&position));
+        // A trigger with its own state is the one that was pressed, also after
+        // it moved away from the press.
+        request_layout
+            .draws_menu
+            .set(!self.shares_state || bounds.contains(&position));
         if let Some(element) = &mut request_layout.element {
             element.prepaint(window, cx);
         }
