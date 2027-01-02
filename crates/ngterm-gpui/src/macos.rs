@@ -44,6 +44,10 @@ unsafe extern "C" {
         text: *mut c_char,
         capacity: u32,
     );
+    /// The time since the system started, in seconds.
+    pub safe fn ngterm_uptime() -> f64;
+    /// When the user made the event that the app handles, on the clock of [`ngterm_uptime`]; 0 with no event.
+    pub safe fn ngterm_event_time() -> f64;
     fn ngterm_discard_marked_text(view: *mut c_void);
     fn ngterm_accessibility_start(changed: extern "C" fn(bool, bool));
     fn ngterm_app_active() -> bool;

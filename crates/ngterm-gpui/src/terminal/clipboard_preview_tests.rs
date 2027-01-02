@@ -229,7 +229,7 @@ fn prompt_over(
     let cx = crate::modal::tests::host(cx);
     let preview = cx.update(|window, cx| {
         let preview = preview(cx);
-        crate::modal::open_alert_with(
+        crate::modal::open_program_alert(
             window,
             super::super::clipboard::kitty_alert(ClipboardAccess::Write, false),
             Some(preview.clone().into()),
@@ -238,7 +238,9 @@ fn prompt_over(
         );
         preview
     });
-    cx.run_until_parked();
+    for _ in 0..2 {
+        super::super::run_frame(cx);
+    }
     (cx, preview)
 }
 

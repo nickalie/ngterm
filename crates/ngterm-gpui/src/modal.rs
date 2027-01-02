@@ -16,6 +16,7 @@
 //!   draws the front one ([`alert_layer`]); the [`Alerts`] registry tells observers when one opens or closes, which is
 //!   how the window gives the keyboard back to the shown terminal once the last one is answered. A window that goes,
 //!   closed by the app or by the system, cancels its alerts.
+//! - The input that a prompt of a program can take: [`guard`].
 //! - The keyboard's focus in a panel of controls: [`focus`].
 
 use std::collections::HashMap;
@@ -32,7 +33,11 @@ use ngterm_core::chrome::{ChromeColors, Rgb};
 
 use crate::split::Rect;
 
+pub(crate) mod clock;
 pub mod focus;
+mod guard;
+
+use guard::Guard;
 
 // MARK: - geometry
 
@@ -516,6 +521,9 @@ pub struct Alert {
     done: Option<AlertDone>,
     /// A view shown under the body (the clipboard prompt's preview), which widens the panel.
     extra: Option<gpui_kit::AnyView>,
+    guard: Guard,
+    /// What had the keyboard before the alert.
+    before: Option<FocusHandle>,
     _field_events: Option<Subscription>,
 }
 
@@ -523,6 +531,7 @@ impl Alert {
     fn new(
         spec: AlertSpec,
         extra: Option<gpui_kit::AnyView>,
+        guard: Guard,
         done: AlertDone,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -553,6 +562,8 @@ impl Alert {
             checked,
             done: Some(done),
             extra,
+            guard,
+            before: None,
             _field_events: field_events,
         }
     }
@@ -576,6 +587,14 @@ impl Alert {
     #[must_use]
     pub fn holds_keyboard(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx) || self.focus_handle(cx).is_focused(window)
+    }
+
+    /// Gives the alert the keyboard, if it can have it yet.
+    fn take_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard.is_up() && !self.holds_keyboard(window, cx) {
+            self.before = self.before.take().or_else(|| window.focused(cx));
+            window.focus(&self.focus_handle(cx), cx);
+        }
     }
 
     /// The view shown under the body, with one.
@@ -646,7 +665,7 @@ impl Alert {
             return;
         }
         cx.stop_propagation();
-        let Some(key) = nav_key(&event.keystroke) else {
+        let Some(key) = nav_key(&event.keystroke).filter(|_| self.guard.takes_input()) else {
             return;
         };
         let stops = self.stops().max(1);
@@ -691,8 +710,10 @@ impl Alert {
         let next = cx.update_default_global::<Alerts, _>(|alerts, _| alerts.remove(handle, id));
         if let Some(window) = window.as_deref_mut() {
             if let Some(next) = next {
-                let focus = next.read(cx).focus_handle(cx);
-                window.focus(&focus, cx);
+                if let Some(before) = self.before.take() {
+                    window.focus(&before, cx);
+                }
+                next.update(cx, |next, cx| next.take_keyboard(window, cx));
             }
             window.refresh();
         }
@@ -802,7 +823,8 @@ impl Alert {
 }
 
 impl Render for Alert {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow(window, cx);
         let colors = crate::chrome::current(cx);
         let dim_ink = crate::chrome::color(colors.foreground, crate::chrome::DIM_ALPHA);
         let checks: Vec<AnyElement> = (0..self.spec.checks.len())
@@ -821,7 +843,17 @@ impl Render for Alert {
             .key_context("NgtermAlert")
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::capture_key))
+            .capture_any_mouse_down(cx.listener(|alert, _, _, cx| {
+                if !alert.guard.takes_input() {
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(Self::key_down))
+            .on_key_up(cx.listener(|alert, event, _, cx| {
+                if let (Guard::Seen(_), Some(before)) = (alert.guard, &alert.before) {
+                    crate::terminal::release_held(before, event, cx);
+                }
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .w(px(if self.extra.is_some() { 460. } else { 372. }))
             .max_w_full()
@@ -904,19 +936,31 @@ pub fn open_alert(
     done: impl FnOnce(AlertAnswer, Option<&mut Window>, &mut App) + 'static,
     cx: &mut App,
 ) -> Entity<Alert> {
-    open_alert_with(window, spec, None, done, cx)
+    open_guarded(window, spec, None, Guard::Open, done, cx)
 }
 
-/// [`open_alert`] with `extra` shown under the body (the clipboard prompt's preview).
-pub fn open_alert_with(
+/// [`open_alert`] for a prompt that a program caused: only what the user does with the prompt on the screen answers it
+/// ([`guard`]). `extra` is shown under the body (the clipboard prompt's preview).
+pub fn open_program_alert(
     window: &mut Window,
     spec: AlertSpec,
     extra: Option<gpui_kit::AnyView>,
     done: impl FnOnce(AlertAnswer, Option<&mut Window>, &mut App) + 'static,
     cx: &mut App,
 ) -> Entity<Alert> {
+    open_guarded(window, spec, extra, Guard::Unseen, done, cx)
+}
+
+fn open_guarded(
+    window: &mut Window,
+    spec: AlertSpec,
+    extra: Option<gpui_kit::AnyView>,
+    guard: Guard,
+    done: impl FnOnce(AlertAnswer, Option<&mut Window>, &mut App) + 'static,
+    cx: &mut App,
+) -> Entity<Alert> {
     let handle = window.window_handle();
-    let alert = cx.new(|cx| Alert::new(spec, extra, Box::new(done), window, cx));
+    let alert = cx.new(|cx| Alert::new(spec, extra, guard, Box::new(done), window, cx));
     let front = cx.update_default_global::<Alerts, _>(|alerts, cx| {
         alerts
             .closed
@@ -926,8 +970,7 @@ pub fn open_alert_with(
         queue.len() == 1
     });
     if front {
-        let focus = alert.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
+        alert.update(cx, |alert, cx| alert.take_keyboard(window, cx));
     }
     window.refresh();
     alert
@@ -1016,12 +1059,36 @@ pub fn alert_layer(window: AnyWindowHandle, cx: &App) -> Option<AnyElement> {
 
 /// Keeps the keyboard on `window`'s front alert (a menu that closed after its item opened one may have taken it back).
 pub fn refocus_alert(window: &mut Window, cx: &mut App) {
-    if let Some(alert) = front_alert(window.window_handle(), cx)
-        && !alert.read(cx).holds_keyboard(window, cx)
-    {
-        let focus = alert.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
+    if let Some(alert) = front_alert(window.window_handle(), cx) {
+        alert.update(cx, |alert, cx| alert.take_keyboard(window, cx));
     }
+}
+
+/// Runs `handle` for a key that is not for the program's prompt with the keyboard of `window`, with the keyboard at the
+/// terminal that had it before: a key that the user made before the prompt was on the screen, or the autorepeat of one
+/// that the terminal still holds (`repeats`). Whether it was such a key.
+pub fn with_keyboard_of_late_key(
+    window: &mut Window,
+    cx: &mut App,
+    repeats: impl FnOnce(&FocusHandle) -> bool,
+    handle: impl FnOnce(&mut Window, &mut App),
+) -> bool {
+    let Some(alert) = front_alert(window.window_handle(), cx) else {
+        return false;
+    };
+    let front = alert.read(cx);
+    let Some(before) = front.before.clone() else {
+        return false;
+    };
+    let prompt = matches!(front.guard, Guard::Seen(_)) && front.holds_keyboard(window, cx);
+    if !prompt || front.guard.takes_input() && !repeats(&before) {
+        return false;
+    }
+    let focus = front.focus_handle(cx);
+    window.focus(&before, cx);
+    handle(window, cx);
+    window.focus(&focus, cx);
+    true
 }
 
 /// Answers `window`'s front alert with the button labelled `label`, as a click on it; whether one was there.

@@ -1814,6 +1814,11 @@ previews what would be disclosed or written (one page per type on Linux and Wind
 macOS) and offers a grant for the program's password in that terminal; OSC 52's "Don't ask again this session" stays
 OSC 52's.
 
+A clipboard prompt takes only the input that the user makes after the prompt is on the screen (`modal/guard.rs` in
+`ngterm-gpui`). An older key or paste goes to the terminal, in its order, and an older click does nothing. Windows and
+macOS tell the age of an input by its time stamp. On Linux the prompt takes the keyboard after the input that waits.
+`crates/ngterm-gpui/tests/prompt_keys.rs` measures this in a real window on Windows and macOS.
+
 The Android and iOS apps take a program's reads and writes the same way, per MIME type, on the device's one clipboard:
 it keeps text, HTML and images (Android's clip with its image behind the app's content URI, iOS's pasteboard item),
 the read's prompt previews what would be disclosed (a page per type on Android, the text and first image on iOS) and

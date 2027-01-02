@@ -88,6 +88,7 @@ pub use element::{Layer as PaintLayer, PlacedGlyph, ShapedRow, TerminalElement};
 pub use font::{DEFAULT_FAMILIES, DEFAULT_FAMILY, Fonts, SYMBOLS_FAMILY, register_embedded as register_embedded_fonts};
 #[cfg(test)]
 pub(crate) use keyboard::tests::windows_key;
+pub(crate) use keyboard::{composes, release_held, repeats_held};
 pub use keyboard::{key_down, typing_surface, with_keyboard};
 pub use links::{Link, LinkKind, follow_link, link_open_mode, sync_link_open_mode};
 pub use metrics::{CellMetrics, DEFAULT_DPI, FaceMetrics, Geometry, Padding, cell_metrics, points_to_px};
