@@ -40,14 +40,10 @@ impl Remote {
     }
 
     fn open_origin(&mut self, host: &str, origin: Option<&str>) -> Response {
-        self.fixture.send(
-            Command::Window(WindowCmd::RemoteOpen),
-            None,
-            args(|a| {
-                a.host = Some(host.to_owned());
-                a.origin_window = origin.map(str::to_owned);
-            }),
-        )
+        self.finish_open(args(|a| {
+            a.host = Some(host.to_owned());
+            a.origin_window = origin.map(str::to_owned);
+        }))
     }
 
     /// A connected window onto `box`'s window `build`, whose first snapshot lists `rows` in workspace `w`.

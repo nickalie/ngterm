@@ -24,6 +24,7 @@ use crate::palette::{PaletteAction, PaletteMode};
 use crate::palette_catalog::PaletteCommand;
 use crate::pane_env::StatusPane;
 use crate::persist::LibraryPersistence;
+use crate::polls::Polls;
 use crate::remote::catalog::{CatalogState, ConnectionNotice, RemoteWindowStrip};
 use crate::remote::catalog::{RemoteWindowViewState, SessionView};
 use crate::remote::frames::PresentationLayout;
@@ -227,11 +228,30 @@ impl Remote {
     }
 
     fn open(&mut self, host: &str) -> Response {
-        self.fixture.send(
-            Command::Window(WindowCmd::RemoteOpen),
-            None,
-            args(|a| a.host = Some(host.to_owned())),
-        )
+        self.finish_open(args(|a| a.host = Some(host.to_owned())))
+    }
+
+    /// Pauses only for the host's answer: once the window is frontmost, no thread but the test's can settle it.
+    fn finish_open(&mut self, args: Args) -> Response {
+        let core = &mut self.fixture.core;
+        let takes = core.frontmost_takes();
+        let mut polls = Polls::new("the host's answer never came");
+        let mut dispatched = core.begin(&Request {
+            cmd: Command::Window(WindowCmd::RemoteOpen),
+            target: None,
+            args: Some(args),
+        });
+        loop {
+            match dispatched {
+                Dispatched::Done(response) => return response,
+                Dispatched::Pending { resume, .. } => {
+                    if core.frontmost_takes() == takes {
+                        polls.again();
+                    }
+                    dispatched = resume(core);
+                }
+            }
+        }
     }
 
     /// Ticks until the probe answered.
