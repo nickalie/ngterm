@@ -1051,9 +1051,12 @@ impl WindowView {
         if dialog || !window.last_input_was_keyboard() || self.menu_open(cx) {
             return;
         }
-        let owner = self.sidebar.read(cx).keyboard_owner(cx);
+        let sidebar = self.sidebar.read(cx);
+        // the sync takes the keyboard from a search field that is off the screen
+        let search = sidebar.is_shown().then(|| self.search_field.read(cx).focus_handle(cx));
+        let fields: Vec<_> = sidebar.keyboard_owner(cx).into_iter().chain(search).collect();
         self.deck
-            .update(cx, |deck, cx| deck.popup_closed_by_key(owner.as_ref(), window, cx));
+            .update(cx, |deck, cx| deck.popup_closed_by_key(&fields, window, cx));
     }
 
     /// The window's dialogs: the GUI ask, the picker, the palette and the popovers. The front one takes the keyboard

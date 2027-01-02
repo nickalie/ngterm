@@ -1709,6 +1709,39 @@ fn escape_gives_the_keyboard_at_once_to_a_dashboard_that_opened_under_the_app_me
 }
 
 #[gpui_kit::test]
+fn escape_gives_the_terminal_the_keyboard_at_once_if_the_search_field_left_the_screen(cx: &mut TestAppContext) {
+    use ngterm_core::zoom::{SurfaceId, ZoomSurface};
+
+    let mut s = shell(cx);
+    s.with_keys();
+    s.cx.activate_a11y();
+    let (window, session) = (s.window, s.active().unwrap());
+    let surface = ZoomSurface::Primary;
+    for zoom in [true, false] {
+        s.search_chord();
+        assert!(s.search_field_holds());
+        s.open_menu("app-menu-button");
+        if zoom {
+            s.state
+                .core
+                .set_zoom_target(window, Some(SurfaceId { session, surface }));
+        } else {
+            let store = s.state.core.library_mut().store_mut(window).unwrap();
+            store.set_sidebar_visible(false);
+        }
+        s.settle();
+        assert_eq!(s.menus_drawn(), 1, "zoom {zoom}: the menu stays open");
+        assert!(!s.terminal_focused(), "zoom {zoom}: the menu keeps the keyboard");
+        s.cx.simulate_keystrokes("escape");
+        assert!(s.terminal_focused(), "zoom {zoom}: at once");
+        s.settle();
+        assert!(s.terminal_focused(), "zoom {zoom}: the sync leaves it there");
+        s.state.core.set_zoom_target(window, None);
+        s.settle();
+    }
+}
+
+#[gpui_kit::test]
 fn escape_on_a_row_menu_over_another_menu_gives_the_field_the_keyboard_back(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.with_keys();

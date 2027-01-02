@@ -660,12 +660,12 @@ impl Deck {
     }
 
     /// A key closed the popup that holds the keyboard: what should have it gets it now, as the next keys can come
-    /// before the sync that ends the hold. That sync keeps the records and tells the model.
-    pub fn popup_closed_by_key(&self, owner: Option<&FocusHandle>, window: &mut Window, cx: &mut App) {
-        let kept = owner.is_some_and(|owner| owner.is_focused(window))
-            || self.keeper.as_ref().is_some_and(|keeper| keeper.is_focused(window))
-            || self.focus_moves.reporting.load(Ordering::Relaxed);
-        if !self.held || (kept && self.grid.is_none()) || crate::quick::holds_keyboard(cx) {
+    /// before the sync that ends the hold. That sync keeps the records and tells the model. Each of `fields` keeps a
+    /// keyboard it has.
+    pub fn popup_closed_by_key(&self, fields: &[FocusHandle], window: &mut Window, cx: &mut App) {
+        let kept =
+            fields.iter().any(|field| field.is_focused(window)) || self.focus_moves.reporting.load(Ordering::Relaxed);
+        if !self.held || kept || crate::quick::holds_keyboard(cx) {
             return;
         }
         if let Some(handle) = self.after_popup(window, cx) {
