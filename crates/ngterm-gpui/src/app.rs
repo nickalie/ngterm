@@ -1129,6 +1129,7 @@ mod tests {
             for cmd in [
                 ngterm_proto::Command::Events(ngterm_proto::command::EventsCmd::Read),
                 ngterm_proto::Command::Msg(ngterm_proto::command::MsgCmd::Read),
+                ngterm_proto::Command::Tree,
             ] {
                 shell.state.update(cx, |state, _| {
                     drop(state.handle_request(&ngterm_proto::Request::new(cmd)));
@@ -1137,7 +1138,8 @@ mod tests {
                 assert_eq!(shell.windows.borrow().iter().count(), 0, "{cmd:?}");
             }
             shell.state.update(cx, |state, _| {
-                drop(state.handle_request(&ngterm_proto::Request::new(ngterm_proto::Command::Tree)));
+                let list = ngterm_proto::Command::Window(ngterm_proto::command::WindowCmd::List);
+                drop(state.handle_request(&ngterm_proto::Request::new(list)));
             });
             land(&shell, &shell.state, cx);
             assert_eq!(shell.windows.borrow().iter().count(), 1);
