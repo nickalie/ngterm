@@ -3195,20 +3195,15 @@ fn the_next_input_finds_each_copy_on_the_clipboard(cx: &mut TestAppContext) {
     let mut f = fixture(
         cx,
         script,
-        config(
-            "copy-on-select = both\nright-click-action = copy\nclick-repeat-interval = 1\n\
-             keybind = all:ctrl+y=copy_to_clipboard\n",
-        ),
+        config("copy-on-select = both\nright-click-action = copy\nclick-repeat-interval = 1\n"),
     );
     f.wait_painted("hello world");
     f.focus();
-    for chord in ["ctrl-shift-c", "ctrl-y"] {
-        select_hello(&mut f);
-        let copied = text_after(&mut f, STANDARD, |window, cx| {
-            window.dispatch_keystroke(keystroke(chord), cx);
-        });
-        assert_eq!(copied.as_deref(), Some("hello"), "{chord}");
-    }
+    select_hello(&mut f);
+    let copied = text_after(&mut f, STANDARD, |window, cx| {
+        window.dispatch_keystroke(keystroke("ctrl-shift-c"), cx);
+    });
+    assert_eq!(copied.as_deref(), Some("hello"), "copy_to_clipboard");
 
     let row = Fixture::at(0, 1).y;
     let (start, end) = (point(px(2. + 6. * 10. + 1.), row), point(px(2. + 10. * 10. + 8.), row));
@@ -3258,16 +3253,20 @@ fn a_copy_directly_after_a_paste_does_not_change_the_paste(cx: &mut TestAppConte
     f.wait_painted("seeded");
 }
 
-#[gpui_kit::test]
-#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_copy_directly_after_a_paste_in_another_pane_does_not_change_the_paste(cx: &mut TestAppContext) {
+/// Two panes side by side, each with its script.
+struct Panes<'a> {
+    left: Entity<TerminalView>,
+    right: Entity<TerminalView>,
+    cx: &'a mut VisualTestContext,
+    _dir: tempfile::TempDir,
+}
+
+/// The panes show `left` and `right` in the first row.
+fn panes<'a>(cx: &'a mut TestAppContext, left: &str, right: &str, options: &str) -> Panes<'a> {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
-    let mut terminal = |token: &str| {
-        let script = format!("stty -echo -icanon; printf '{token}\\r\\n'; exec cat");
-        new_terminal(cx, token, &script, dir.path(), config(""))
-    };
-    let (first, second) = (terminal("first"), terminal("second"));
+    let first = new_terminal(cx, "left", left, dir.path(), config(options));
+    let second = new_terminal(cx, "right", right, dir.path(), config(options));
     let (pair, cx) = cx.add_window_view(|_, cx| Pair {
         left: cx.new(|cx| TerminalView::new(&first, ViewRole::Owner, cx)),
         right: cx.new(|cx| TerminalView::new(&second, ViewRole::Owner, cx)),
@@ -3275,23 +3274,111 @@ fn a_copy_directly_after_a_paste_in_another_pane_does_not_change_the_paste(cx: &
     cx.simulate_scale_factor_change(1.0);
     cx.simulate_resize(size(px(640.), px(480.)));
     let (left, right) = pair.read_with(cx, |pair, _| (pair.left.clone(), pair.right.clone()));
-    wait_view(&left, "first", cx);
-    wait_view(&right, "second", cx);
-    let pane = first.read_with(cx, |terminal, _| terminal.shared().pane().unwrap());
-    pane.select(GridPoint::viewport(0, 0), GridPoint::viewport(4, 0), false)
-        .unwrap();
-    cx.update(|_, cx| {
-        super::selection_clipboard::write(STANDARD, ClipboardItem::new_string("seeded".into()), cx);
-    });
-    for (view, chord) in [(&right, "ctrl-shift-v"), (&left, "ctrl-shift-c")] {
-        cx.update(|window, cx| {
+    wait_view(&left, "left", cx);
+    wait_view(&right, "right", cx);
+    Panes {
+        left,
+        right,
+        cx,
+        _dir: dir,
+    }
+}
+
+impl Panes<'_> {
+    fn pane(&mut self, view: &Entity<TerminalView>) -> Rc<Pane> {
+        view.read_with(self.cx, |view, _| view.shared().pane().unwrap())
+    }
+
+    /// Selects the first `columns` cells of `view`.
+    fn select(&mut self, view: &Entity<TerminalView>, columns: u16) {
+        let end = GridPoint::viewport(columns - 1, 0);
+        self.pane(view).select(GridPoint::viewport(0, 0), end, false).unwrap();
+    }
+
+    fn seed(&mut self, text: &str) {
+        let item = ClipboardItem::new_string(text.into());
+        self.cx
+            .update(|_, cx| super::selection_clipboard::write(STANDARD, item, cx));
+    }
+
+    /// Presses `chord` in `view`. No task of the app runs before the next input.
+    fn press(&mut self, view: &Entity<TerminalView>, chord: &str) {
+        self.cx.update(|window, cx| {
             window.focus(&view.read(cx).focus.clone(), cx);
             window.dispatch_keystroke(keystroke(chord), cx);
         });
     }
-    let copied = cx.read_from_clipboard().and_then(|item| item.text());
-    assert_eq!(copied.as_deref(), Some("first"));
-    wait_view(&right, "seeded", cx);
+
+    fn clipboard(&mut self) -> Option<String> {
+        self.cx.read_from_clipboard().and_then(|item| item.text())
+    }
+}
+
+const SHOWS_LEFT: &str = "stty -echo -icanon; printf 'left\\r\\n'; exec cat";
+const SHOWS_RIGHT: &str = "stty -echo -icanon; printf 'right\\r\\n'; exec cat";
+const COPIES_IN_ALL: &str = "keybind = all:ctrl+y=copy_to_clipboard\n";
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn the_next_input_finds_a_copy_from_a_pane_without_the_keyboard(cx: &mut TestAppContext) {
+    let mut f = panes(cx, SHOWS_LEFT, SHOWS_RIGHT, COPIES_IN_ALL);
+    let (left, right) = (f.left.clone(), f.right.clone());
+    f.select(&left, 4);
+    f.seed("seeded");
+    f.press(&right, "ctrl-y");
+    assert_eq!(f.clipboard().as_deref(), Some("left"));
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_copy_directly_after_a_paste_in_another_pane_does_not_change_the_paste(cx: &mut TestAppContext) {
+    let mut f = panes(cx, SHOWS_LEFT, SHOWS_RIGHT, COPIES_IN_ALL);
+    let (left, right) = (f.left.clone(), f.right.clone());
+    f.select(&left, 4);
+    f.seed("first");
+    f.press(&right, "ctrl-shift-v");
+    f.press(&left, "ctrl-shift-c");
+    assert_eq!(f.clipboard().as_deref(), Some("left"));
+    wait_view(&right, "first", f.cx);
+
+    // each pane has a copy, and the pane that pastes is the second one
+    f.select(&left, 4);
+    f.select(&right, 5);
+    f.seed("second");
+    f.press(&right, "ctrl-shift-v");
+    f.press(&right, "ctrl-y");
+    assert_ne!(f.clipboard().as_deref(), Some("second"));
+    wait_view(&right, "second", f.cx);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_paste_gets_a_copy_that_another_pane_made_before_it_without_an_input(cx: &mut TestAppContext) {
+    let mut f = panes(cx, SHOWS_LEFT, SHOWS_RIGHT, "copy-on-select = clipboard\n");
+    let (left, right) = (f.left.clone(), f.right.clone());
+    f.seed("seeded");
+    let shared = left.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let mut surface = super::TerminalSurface::new(shared);
+    assert!(surface.binding_action("select_all"));
+    f.press(&right, "ctrl-shift-v");
+    wait_view(&right, "left", f.cx);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_copy_replaces_the_text_that_a_program_in_another_pane_wrote_before_it(cx: &mut TestAppContext) {
+    let program = COPIES_ON_ENTER.replace("ready", "left");
+    let mut f = panes(cx, &program, SHOWS_RIGHT, "clipboard-write = allow\n");
+    let (left, right) = (f.left.clone(), f.right.clone());
+    f.select(&right, 5);
+    f.seed("seeded");
+    let pane = f.pane(&left);
+    pane.write(b"\r").unwrap();
+    wait_frame(&pane, "written");
+    f.press(&right, "ctrl-shift-c");
+    assert_eq!(f.clipboard().as_deref(), Some("right"));
+    wait_view(&left, "written", f.cx);
+    assert_eq!(f.clipboard().as_deref(), Some("right"));
 }
 
 #[gpui_kit::test]
