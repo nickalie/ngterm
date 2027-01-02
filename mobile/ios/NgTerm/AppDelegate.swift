@@ -42,6 +42,7 @@ internal final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotific
 
     override internal init() {
         #if DEBUG
+            IdleProbe.install()
             if ProcessInfo.processInfo.arguments.contains(Self.stillArgument) {
                 UIView.setAnimationsEnabled(false)
             }

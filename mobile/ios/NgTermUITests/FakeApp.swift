@@ -56,7 +56,8 @@ internal enum FakeApp {
         // the app's view animations off (AppDelegate.stillArgument): on the iPad simulator a system animation
         // sometimes never ends, and XCTest then waits 2 x 60 s at each action for it. And a text size change laid out
         // at once (AppDelegate.textSizeArgument): a Dynamic Type audit reads each size about 0.1 s after it sets it.
-        app.launchArguments = arguments + [stillArgument, textSizeArgument]
+        let still = arguments.contains("-ngterm-probe-moving") ? [] : [stillArgument]
+        app.launchArguments = arguments + still + [textSizeArgument]
         app.launch()
         if isPad {
             expectLandscape(app)

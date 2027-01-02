@@ -64,14 +64,14 @@ internal final class IdleProbeTests: XCTestCase {
         let key = app.textViews["private-key"]
         let secret = app.secureTextFields["passphrase"]
         let action = app.buttons["import-key-action"]
-        step("open", isControl ? "symbols" : nil) { open.tap() }
-        step("key-tap", isControl ? "key-keyboard" : nil) { key.tap() }
+        step("open", nil) { open.tap() }
+        step("key-tap", nil) { key.tap() }
         step("key-type", nil) { key.typeText("x") }
         for round in 0..<Self.rounds {
             let isHeld = isControl && round == 0
-            step("secret-tap", isHeld ? "secret-keyboard" : nil) { secret.tap() }
+            step("secret-tap", nil) { secret.tap() }
             step("secret-return", isHeld ? "after-return" : nil) { secret.typeText("not-the-passphrase\n") }
-            step("action", isHeld ? "after-action" : nil) { action.tap() }
+            step("action", nil) { action.tap() }
         }
         step("back", nil) { app.navigationBars["Import a key"].buttons.element(boundBy: 0).tap() }
     }
@@ -87,7 +87,7 @@ internal final class IdleProbeTests: XCTestCase {
         while Date.now < end {
             let variant = Self.variants[launch % Self.variants.count]
             hasStalled = false
-            let arguments = variant == "immediately" ? ["-ngterm-probe-immediately"] : []
+            let arguments = variant == "base" ? [] : ["-ngterm-probe-\(variant)"]
             let app = FakeApp.launch(withKey: true, arguments: arguments, for: self)
             log("launch \(launch) \(variant)")
             FakeApp.showMachines(in: app)

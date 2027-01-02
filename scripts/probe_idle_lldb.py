@@ -34,17 +34,6 @@ TREES = (
     '(void)[out appendString:@"\\n\\n"]; } out'
 )
 
-CLASSES = (
-    "NSMutableString *out = (NSMutableString *)[NSMutableString new]; unsigned int n = 0; "
-    "Class *cs = (Class *)(void *)objc_copyClassList(&n); for (unsigned int i = 0; i < n; i++) { "
-    "const char *s = (const char *)class_getName(cs[i]); "
-    'if ((char *)strstr(s, "InProcessAnimation") || (char *)strstr(s, "AnimationsIdle") || '
-    '(char *)strstr(s, "AnimationIdle") || ((char *)strstr(s, "XCT") && (char *)strstr(s, "nimation")) || '
-    '((char *)strstr(s, "XCT") && (char *)strstr(s, "Idle"))) '
-    '(void)[out appendFormat:@"%s\\n", s]; } out'
-)
-
-
 def run(debugger, command):
     result = lldb.SBCommandReturnObject()
     debugger.GetCommandInterpreter().HandleCommand(command, result)
@@ -53,6 +42,19 @@ def run(debugger, command):
 
 def objc(debugger, text):
     return run(debugger, "expr -l objc -O -- " + text)
+
+
+def resolved(debugger, text):
+    target = debugger.GetSelectedTarget()
+    names = {}
+
+    def name(match):
+        if match[1] not in names:
+            address = target.ResolveLoadAddress(int(match[1], 16) - 1)
+            names[match[1]] = address.GetFunction().GetName() or address.GetSymbol().GetName() or match[1]
+        return "\n            " + names[match[1]]
+
+    return re.sub(r" ?@(0x[0-9a-f]+)", name, text)
 
 
 def section(name, text):
@@ -64,23 +66,16 @@ def __lldb_init_module(debugger, _):
     run(debugger, "expr -l objc -- @import UIKit")
     run(debugger, "expr -l objc -- @import QuartzCore")
     section("animations", objc(debugger, LAYERS))
-    names = objc(debugger, CLASSES)
-    section("classes", names)
-    for name in sorted(set(re.findall(r"^[\w.$]+$", names, re.M))):
-        about = objc(
-            debugger,
-            '(id)[(id)NSClassFromString(@"%s") performSelector:(SEL)NSSelectorFromString(@"_methodDescription")]' % name,
+    text = objc(
+        debugger,
+        '(id)[(id)NSClassFromString(@"NgtIdleProbe") performSelector:(SEL)NSSelectorFromString(@"report")]',
+    )
+    section("report", resolved(debugger, text))
+    for state in sorted(set(re.findall(r"OPEN state=(0x[0-9a-f]+)", text))):
+        section(
+            "state " + state,
+            objc(debugger, '(id)[(id)%s performSelector:(SEL)NSSelectorFromString(@"_ivarDescription")]' % state),
         )
-        section("methods of " + name, about)
-        for selector in sorted(set(re.findall(r"\+ \([^)]*\) ((?:shared|default|current)\w*);", about))):
-            section(
-                name + " " + selector,
-                objc(
-                    debugger,
-                    '(id)[(id)[(id)NSClassFromString(@"%s") performSelector:(SEL)NSSelectorFromString(@"%s")] '
-                    'performSelector:(SEL)NSSelectorFromString(@"_ivarDescription")]' % (name, selector),
-                ),
-            )
     section("trees", objc(debugger, TREES))
     section("threads", run(debugger, "thread backtrace all -c 30"))
     if os.environ.get("PROBE_SYMBOLS") == "1":

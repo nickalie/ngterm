@@ -24,10 +24,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { leg: base-stress-1, variants: "base", stress: "1" }
-          - { leg: base-plain-1, variants: "base", stress: "0" }
-          - { leg: both-stress-1, variants: "base,immediately", stress: "1" }
-          - { leg: both-stress-2, variants: "base,immediately", stress: "1" }
+          - { leg: record-base, variants: "base", stress: "0" }
+          - { leg: record-moving, variants: "moving,moving,base", stress: "0" }
     name: ${{ matrix.leg }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
