@@ -722,16 +722,17 @@ fn a_step_that_refuses_a_read_has_no_mail_to_put_back() {
 
     let stall = stall(&mut live);
     let mailbox = format!("{}:{}", wire(live.session), wire(split));
-    let mut waits = live.core().begin(&read_of(&mailbox));
+    let waits = live.core().begin(&read_of(&mailbox));
     stall.answer(Ok(Vec::new()));
     landed(live.core(), 1);
     take(live.core());
-    while let Dispatched::Pending { resume, .. } = waits {
-        waits = live.core().resume(Command::Msg(MsgCmd::Read), resume).0;
-    }
+    let Dispatched::Pending { resume, .. } = waits else {
+        panic!("{waits:?}");
+    };
+    let (refusal, _) = live.core().resume(Command::Msg(MsgCmd::Read), resume);
     assert!(
-        matches!(waits, Dispatched::Done(Response { ok: false, .. })),
-        "{waits:?}"
+        matches!(refusal, Dispatched::Done(Response { ok: false, .. })),
+        "{refusal:?}"
     );
     assert!(live.core().take_taken_mail().is_none(), "a refusal after a wait");
 }
