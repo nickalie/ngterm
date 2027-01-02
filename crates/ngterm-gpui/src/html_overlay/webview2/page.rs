@@ -37,7 +37,7 @@ use super::super::panel::{PanelColors, TerminalColors};
 use super::super::policy::{self, LoadEvent, LoadOutcome, LoadTracker, ThemeChange};
 use super::super::text_page::{self, PageChannel, TextPage};
 use super::native::{Bounds, Grant, Navigation, Report, Text};
-use super::native_view::{self, NativeView};
+use super::native_view::{self, Browser, NativeView};
 use super::view::PageView;
 use super::{bridge, registry, scheme, store};
 use crate::modal::{Alert, AlertButton, AlertSpec};
@@ -486,6 +486,11 @@ impl Page {
         &self.storage
     }
 
+    /// The browser the page's web view runs in.
+    pub fn browser(&self) -> Browser {
+        Browser::of(&self.state.borrow().overlay.source)
+    }
+
     pub fn private_profile(&self) -> &str {
         &self.private_profile
     }
@@ -728,7 +733,7 @@ impl Page {
     /// The in-memory profile's folder this page leaves behind, removed after it.
     pub fn private_folder(&self) -> Option<PathBuf> {
         (self.storage == Storage::Ephemeral)
-            .then(|| registry::page_profile_folder(&self.private_profile))
+            .then(|| registry::page_profile_folder(&self.private_profile, self.browser()))
             .flatten()
     }
 

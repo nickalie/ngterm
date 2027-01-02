@@ -2866,6 +2866,11 @@ differs is where things are kept and how they are reached:
 - The window hides the system title bar: ngterm's own bar carries minimize, maximize and close, moves the window and
   opens its system menu, as on a client-decorated Linux window (`crates/ngterm-gpui/src/titlebar.rs`). `ngterm.exe`
   embeds the app icon (`resources/icons/ngterm.ico`), which the windows, the taskbar and Alt+Tab show.
+- The pages run in two WebView2 browsers, each started by its first page: web pages in the one with Edge's tracking
+  prevention (`<state dir>\browser\webview2`, with the saved logins), the app's own pages and files in one without it
+  (`<state dir>\browser\webview2-local`). With it, a browser that reads the tracker lists from a cold disk waits for
+  them up to five seconds before its first page. A user who opens both types has both browsers, about 56 MB and five
+  processes more.
 - The live-session namespace is `%LOCALAPPDATA%\ngterm\live\<hash>` ([Live sessions](#live-sessions)).
 - Attach Remote runs `ssh` by name, without a console window, where Unix goes through `/usr/bin/env`. A remote pane's
   attach and a remote overlay's job, a `/bin/sh` line on Unix, are `ngtermctl viewer-run WORD` here (the pane's

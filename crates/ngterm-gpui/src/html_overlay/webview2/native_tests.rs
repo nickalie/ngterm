@@ -1,6 +1,7 @@
 //! The browser adapter on a hidden `Win32` parent, with local documents and real `WebView2` reports.
 
 use std::os::windows::fs::OpenOptionsExt as _;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -127,6 +128,85 @@ fn a_page_waits_for_the_browser_of_another_version_in_an_isolated_process() {
     crate::system_window::tests::run_child("html_overlay::webview2::native::native_tests::old_browser_child");
 }
 
+#[test]
+fn web_and_local_pages_keep_a_browser_each_in_an_isolated_process() {
+    crate::system_window::tests::run_child("html_overlay::webview2::native::native_tests::two_browsers_child");
+}
+
+/// A web page's browser has the tracking prevention of Edge, a local page's does not, and each stays for its next page.
+#[test]
+#[ignore = "run by web_and_local_pages_keep_a_browser_each_in_an_isolated_process"]
+fn two_browsers_child() {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
+        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE, ICoreWebView2Profile3,
+    };
+
+    if !crate::system_window::tests::is_child("html_overlay::webview2::native::native_tests::two_browsers_child") {
+        return;
+    }
+    // SAFETY: the browsers own this child test thread's STA and leave it after every COM object is dropped.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let dir = tempfile::tempdir().unwrap();
+    let parent = host_window().unwrap();
+    let level = |native: &Native| {
+        // SAFETY: a COM call on the web view's own thread.
+        let profile = unsafe { native.webview().cast::<ICoreWebView2_13>().unwrap().Profile() }.unwrap();
+        let profile = profile.cast::<ICoreWebView2Profile3>().unwrap();
+        let mut level = COREWEBVIEW2_TRACKING_PREVENTION_LEVEL::default();
+        // SAFETY: as above, into a local.
+        unsafe { profile.PreferredTrackingPreventionLevel(&raw mut level) }.unwrap();
+        level
+    };
+    let browsers = [Browser::Web, Browser::Local].map(|browser| {
+        let mut page = spec(parent, dir.path(), &Rc::default());
+        page.store.browser = browser;
+        page.store.user_data = store::user_data_folder(dir.path(), browser);
+        page.store.profile = store::page_profile();
+        let native = Native::create(&page).unwrap();
+        native.keep_profile();
+        let pid = browser_pid(&native);
+        let level = level(&native);
+        page.store.environment = Some(native.environment());
+        drop(native);
+        (page, pid, level)
+    });
+    assert_eq!(
+        browsers.each_ref().map(|(_, _, level)| *level),
+        [
+            COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
+            COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE
+        ]
+    );
+    assert_ne!(browsers[0].1, browsers[1].1);
+    let watched = Instant::now();
+    pump_until(|| watched.elapsed() >= BROWSER_WATCH);
+    let handles = browsers.map(|(mut page, pid, _)| {
+        page.store.profile = store::page_profile();
+        let next = Native::create(&page).unwrap();
+        assert_eq!(browser_pid(&next), pid, "the next page runs in the browser of its kind");
+        // SAFETY: opening only this test's browser, for the wait below.
+        let browser = unsafe { windows_sys::Win32::System::Threading::OpenProcess(0x0010_0000, 0, pid) };
+        assert!(!browser.is_null());
+        browser
+    });
+    drop(ANCHORS.take());
+    for browser in handles {
+        pump_until(|| {
+            // SAFETY: the process handle opened above, polled without blocking the message loop.
+            (unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(browser, 0) }) == 0
+        });
+        // SAFETY: the process handle opened above is closed exactly once.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(browser) };
+    }
+    let host = std::ptr::with_exposed_provenance_mut(HOST.replace(0).cast_unsigned());
+    // SAFETY: destroys only the hidden window made above, after its web views were dropped.
+    assert_ne!(unsafe { DestroyWindow(host) }, 0);
+    // SAFETY: balances this thread's successful apartment initialization.
+    unsafe { CoUninitialize() };
+    profiles_released(dir);
+}
+
 /// How long the browser is watched past its last page: `WebView2` ends an unheld browser within this.
 const BROWSER_WATCH: Duration = Duration::from_secs(5);
 
@@ -190,7 +270,7 @@ fn last_page_child() {
     assert_eq!(browser_pid(&next), pid, "the next page runs in the same browser");
     drop(next);
     drop((first, second, environment));
-    drop(ANCHOR.take());
+    drop(ANCHORS.take());
     // SAFETY: destroys only the probe window made above, on its own thread.
     assert_ne!(unsafe { DestroyWindow(probe) }, 0);
     // SAFETY: destroys only the hidden parent made above, after its child web views were dropped.
@@ -220,7 +300,8 @@ fn old_browser_child() {
     let parent = host_window().unwrap();
     let mut saved = spec(parent, dir.path(), &Rc::default());
     saved.store.private = false;
-    let mut context = WebContext::new(Some(dir.path().to_path_buf()));
+    saved.store.browser = Browser::Web;
+    let mut context = wry::WebContext::new(Some(dir.path().to_path_buf()));
     let old = WebViewBuilder::new_with_web_context(&mut context)
         .with_additional_browser_args("--disable-features=PaintHolding")
         .with_visible(false)
@@ -257,7 +338,7 @@ fn old_browser_child() {
     let browser = unsafe { windows_sys::Win32::System::Threading::OpenProcess(0x0010_0000, 0, browser_id) };
     assert!(!browser.is_null());
     drop(native);
-    drop(ANCHOR.take());
+    drop(ANCHORS.take());
     pump_until(|| {
         // SAFETY: the process handle opened above, polled without blocking the message loop.
         (unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(browser, 0) }) == 0
@@ -363,7 +444,7 @@ fn test_window(class: &str, procedure: WNDPROC, style: u32, parent: HWND) -> HWN
 /// queue is empty and the timer is due, which a fast make can finish before.
 unsafe extern "system" fn record_anchoring(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if message == WM_APP {
-        ANCHORED_WHILE_MADE.set(Some(anchors("coverage") && ANCHOR.with_borrow(Option::is_none)));
+        ANCHORED_WHILE_MADE.set(Some(anchors("coverage") && ANCHORS.with_borrow(HashMap::is_empty)));
         return 0;
     }
     // SAFETY: the arguments Windows passed this window procedure.
@@ -444,6 +525,7 @@ fn spec(parent: isize, dir: &Path, reports: &Rc<RefCell<Vec<Report>>>) -> Spec {
         parent,
         store: Store {
             environment: None,
+            browser: Browser::Local,
             user_data: dir.to_path_buf(),
             profile: "coverage".into(),
             private: true,
@@ -608,7 +690,7 @@ fn browser_child() {
     browser_failures(&native, &reports, browser);
     drop(native);
     drop(spec);
-    drop(ANCHOR.take());
+    drop(ANCHORS.take());
     // SAFETY: destroy only the hidden parent made above, after all child web views were dropped.
     let destroyed = unsafe { DestroyWindow(std::ptr::with_exposed_provenance_mut(parent.cast_unsigned())) };
     assert_ne!(destroyed, 0);
@@ -1550,7 +1632,7 @@ fn saved_profile_clear(parent: isize, environment: &ICoreWebView2Environment, di
     let done = Arc::clone(&result);
     let returned = super::super::native_view::clear_profile(
         parent,
-        saved.store.clone(),
+        &saved.store,
         Box::new(move |answer| {
             done.lock().unwrap().replace(answer);
         }),
@@ -1563,7 +1645,7 @@ fn saved_profile_clear(parent: isize, environment: &ICoreWebView2Environment, di
         Ok(Some("\"\"".into()))
     );
     drop(native);
-    drop(ANCHOR.take());
+    drop(ANCHORS.take());
 }
 
 fn custom_menu(native: &Native) {
@@ -1966,6 +2048,7 @@ fn nothing_loads_ahead_of_a_navigation(environment: &ICoreWebView2Environment, d
     let parent = window.expose_provenance().cast_signed();
     let store = |profile: &str, private| Store {
         environment: Some(environment.clone()),
+        browser: Browser::Local,
         user_data: dir.to_path_buf(),
         profile: profile.to_owned(),
         private,
@@ -1976,15 +2059,11 @@ fn nothing_loads_ahead_of_a_navigation(environment: &ICoreWebView2Environment, d
     let saved = store("coverage-ahead-saved", false);
     let result = Rc::new(RefCell::new(None));
     let done = Rc::clone(&result);
-    clear_profile(
-        parent,
-        saved.clone(),
-        Box::new(move |answer| drop(done.replace(Some(answer)))),
-    );
+    clear_profile(parent, &saved, Box::new(move |answer| drop(done.replace(Some(answer)))));
     pump_until(|| result.borrow().is_some());
     assert_eq!(result.take(), Some(Ok(())));
     loads_nothing_ahead(parent, saved, true);
-    drop(ANCHOR.take());
+    drop(ANCHORS.take());
     // SAFETY: the window made above, after its pages were dropped.
     assert_ne!(unsafe { DestroyWindow(window) }, 0);
 }
@@ -2131,7 +2210,7 @@ fn invalid_specifications(parent: isize, environment: &ICoreWebView2Environment,
     let done = Arc::clone(&result);
     let environment = super::super::native_view::clear_profile(
         parent,
-        invalid.store,
+        &invalid.store,
         Box::new(move |answer| {
             done.lock().unwrap().replace(answer);
         }),
