@@ -87,6 +87,19 @@ fn screen(h: &mut Harness<'_>, session: Uuid) -> String {
 /// Turns until the screen of `session` shows `text`, or fails with what it shows.
 fn until_shown(h: &mut Harness<'_>, session: Uuid, text: &str) {
     let shown = h.turns_until(|h| screen(h, session).contains(text));
+    if !shown {
+        let before = screen(h, session);
+        let token = h.token(session, StatusPane::Left);
+        let pane = h.shared(session, &token).pane().unwrap();
+        pane.write(b"\x1b[0;0;0;0;0;1_").unwrap();
+        let start = Instant::now();
+        let back = h.turns_until(|h| screen(h, session).contains(text));
+        println!(
+            "PROBE timed out waiting for {text:?}; after a key-up with no key it came: {back}, {:?}\nBEFORE\n{before}\nAFTER\n{}\nEND",
+            start.elapsed(),
+            screen(h, session)
+        );
+    }
     assert!(
         shown,
         "timed out waiting for {text:?}; the screen shows:\n{}",

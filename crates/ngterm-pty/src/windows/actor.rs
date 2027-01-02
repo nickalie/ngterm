@@ -898,6 +898,7 @@ fn next_chunk(shared: &Shared, inner: &Inner, wake_at: Option<Instant>) -> Optio
 /// [`free_held_keys`]. A chunk that does not end inside a sequence is followed by one [`KEY_UP`] when no other chunk comes
 /// within `wake_delay`. Characters go as presses if the console host takes them.
 fn write_loop(shared: &Shared, inner: &Inner, wake_delay: Duration) {
+    let old_wake = std::env::var_os("PROBE_OLD_WAKE").is_some();
     let mut sent_record = false;
     let mut tail = Tail::Whole;
     let mut wake_at = None;
@@ -930,7 +931,7 @@ fn write_loop(shared: &Shared, inner: &Inner, wake_delay: Duration) {
         };
         wake_at = Instant::now()
             .checked_add(wake_delay)
-            .filter(|_| tail == Tail::Whole && bytes != KEY_UP);
+            .filter(|_| (sent_record || !old_wake) && tail == Tail::Whole && bytes != KEY_UP);
         shared.outbox().busy = false;
         shared.outbox_changed.notify_all();
         if let Err(err) = result {
