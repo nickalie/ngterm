@@ -30,6 +30,7 @@ fn callbacks(refuse: &'static str) -> (Box<Callbacks>, Log) {
         decide: Rc::new(move |navigation: &Navigation| refuse.is_empty() || !navigation.uri.contains(refuse)),
         post: Rc::new(move |report| sink.borrow_mut().push(report)),
         take_key: Rc::new(|code| (code == 7).then(|| Keystroke::parse("ctrl-a").unwrap())),
+        pdf: None,
     });
     (callbacks, log)
 }

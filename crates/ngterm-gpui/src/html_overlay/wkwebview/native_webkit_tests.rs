@@ -550,6 +550,141 @@ fn a_pdf_page(stage: &Stage) {
     );
 }
 
+/// A PDF file with one page of `width` by `height` points, a fifth of its width red from top to bottom.
+fn red_column(width: u32, height: u32) -> Vec<u8> {
+    let content = format!("1 0 0 rg {} 0 {} {height} re f", width * 2 / 5, width / 5);
+    crate::html_overlay::test_model::pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Contents 4 0 R >>"),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+    ])
+}
+
+/// The width of what the web view draws red, in points.
+fn red_width(native: &Native) -> f64 {
+    let picture = Rc::new(RefCell::new(None));
+    let taken = Rc::clone(&picture);
+    let done = block2::RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
+        let bytes = if image.is_null() {
+            Vec::new()
+        } else {
+            // SAFETY: the live NSImage of the snapshot, whose TIFF bytes are copied here.
+            let tiff: Retained<objc2_foundation::NSData> = unsafe { msg_send![image, TIFFRepresentation] };
+            tiff.to_vec()
+        };
+        taken.replace(Some(bytes));
+    });
+    let web = web_object(native);
+    let whole: *const AnyObject = std::ptr::null();
+    // SAFETY: the main thread and a live view, which copies the block.
+    let () = unsafe { msg_send![&*web, takeSnapshotWithConfiguration: whole, completionHandler: &*done] };
+    pump_until("the snapshot", || picture.borrow().is_some());
+    let picture = image::load_from_memory(&picture.take().unwrap()).unwrap().to_rgb8();
+    // SAFETY: as above.
+    let frame: NSRect = unsafe { msg_send![&*web, frame] };
+    let red = picture
+        .enumerate_pixels()
+        .filter(|(_, _, pixel)| pixel[0] > 190 && pixel[1] < 100 && pixel[2] < 100)
+        .map(|(x, _, _)| x);
+    let (left, right) = red.fold((u32::MAX, 0), |(left, right), x| (left.min(x), right.max(x + 1)));
+    f64::from(right.saturating_sub(left)) * frame.size.width / f64::from(picture.width())
+}
+
+#[track_caller]
+fn wait_red(native: &Native, what: &str, wanted: f64) {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let width = red_width(native);
+        if (width - wanted).abs() <= 2.0 + wanted * 0.03 {
+            return;
+        }
+        assert!(Instant::now() < end, "{what}: {width} points, want {wanted}");
+    }
+}
+
+fn pdf_view(stage: &Stage, file: &[u8], zoom: f64, (width, height): (f32, f32)) -> Native {
+    let log = Log::default();
+    let served = file.to_vec();
+    let replica: PageRead = Arc::new(move |_, reply: RequestAsyncResponder| {
+        let response = wry::http::Response::builder()
+            .status(200)
+            .header("Content-Type", "application/pdf")
+            .body(served.clone())
+            .unwrap();
+        reply.respond(response);
+    });
+    let spec = Spec {
+        javascript: false,
+        replica: Some(replica),
+        pdf: Some(true),
+        zoom,
+        bounds: Some(Bounds {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        }),
+        ..memory_spec(stage.parent_handle(), &log)
+    };
+    let native = Native::create(&spec).unwrap_or_else(|error| panic!("{error}"));
+    native.will_load_pdf(file);
+    load(
+        &native,
+        &log,
+        &scheme::replica_address(Uuid::new_v4(), "/pdf/1").unwrap(),
+    );
+    native
+}
+
+/// The width of the red column in the first view of `file`, once the viewer opened the file: it stays the same.
+fn first_view(stage: &Stage, file: &[u8], size: (f32, f32)) -> f64 {
+    let native = pdf_view(stage, file, 1.0, size);
+    let mut last = 0.0;
+    let mut same = 0;
+    pump_until("the first view", || {
+        let width = red_width(&native);
+        same = if width > 0.0 && width.to_bits() == f64::to_bits(last) {
+            same + 1
+        } else {
+            0
+        };
+        last = width;
+        same == 10
+    });
+    last
+}
+
+/// The zoom of a PDF page is the size of the document over the first view, at a load, after a step and after a resize.
+fn the_zoom_of_a_pdf_page(stage: &Stage) {
+    const SIZE: (f32, f32) = (640.0, 480.0);
+    for (width, height) in [(300, 400), (800, 450)] {
+        let file = red_column(width, height);
+        let first = first_view(stage, &file, SIZE);
+        let native = pdf_view(stage, &file, 1.0, SIZE);
+        wait_red(&native, "the first view", first);
+        for zoom in [1.1, 2.0, 0.5, 1.0] {
+            native.set_zoom(zoom);
+            wait_red(&native, &format!("zoom {zoom}"), first * zoom);
+        }
+        wait_red(&pdf_view(stage, &file, 2.0, SIZE), "a load at zoom 2", first * 2.0);
+        native.set_zoom(1.5);
+        for size in [(900.0, 700.0), (640.0, 300.0), (250.0, 480.0)] {
+            let there = first_view(stage, &file, size);
+            native.set_bounds(Bounds {
+                x: 0.0,
+                y: 0.0,
+                width: size.0,
+                height: size.1,
+            });
+            wait_red(&native, &format!("zoom 1.5 at {size:?}"), there * 1.5);
+            native.set_zoom(1.0);
+            wait_red(&native, &format!("the reset at {size:?}"), there);
+            native.set_zoom(1.5);
+        }
+    }
+}
+
 /// What a web view cannot be built from.
 fn impossible_pages(stage: &Stage) {
     let log = Log::default();
@@ -569,6 +704,7 @@ fn run() {
     a_locked_down_page(&stage);
     a_saved_profile(&stage);
     a_pdf_page(&stage);
+    the_zoom_of_a_pdf_page(&stage);
     impossible_pages(&stage);
     drop(stage);
 }

@@ -386,6 +386,8 @@ void ngterm_withdraw(const char *identity) {
 @property(nonatomic) BOOL focused;
 // a PDF page: WebKit's viewer hands no script its keys
 @property(nonatomic) BOOL pdf;
+// looks at the scale of a PDF page, which WebKit reports no change of
+@property(nonatomic) void (*pdfTurn)(void *);
 @end
 @implementation NGWebDelegate
 - (void)emit:(NSDictionary *)value {
@@ -700,6 +702,8 @@ void *ngterm_web_attach(void *pointer, void *context,
                                      @"focused" : @(focused)
                                    }];
                                  }
+                                 if (owner.pdfTurn)
+                                   owner.pdfTurn(owner.context);
                                }];
   for (NSString *key in @[ @"URL", @"title", @"canGoBack", @"canGoForward" ])
     [view addObserver:delegate forKeyPath:key options:0 context:nil];
@@ -707,10 +711,48 @@ void *ngterm_web_attach(void *pointer, void *context,
 }
 // A PDF page (upstream's HtmlOverlayPage.applyPdfAppearance and
 // allowsLinkPreview): no link preview loads what a link names.
-void ngterm_web_pdf(void *pointer) {
+void ngterm_web_pdf(void *pointer, void (*turn)(void *)) {
   NGWebDelegate *delegate = (__bridge NGWebDelegate *)pointer;
   delegate.pdf = YES;
+  delegate.pdfTurn = turn;
   delegate.view.allowsLinkPreview = NO;
+}
+void ngterm_pdf_zoom(void *pointer, double zoom) {
+  ((__bridge WKWebView *)pointer).pageZoom = zoom;
+}
+void ngterm_pdf_shown(void *pointer, double shown[4]) {
+  WKWebView *view = (__bridge WKWebView *)pointer;
+  NSScreen *screen = view.window.screen ?: NSScreen.screens.firstObject;
+  CGDirectDisplayID display =
+      [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+  shown[0] = view.pageZoom;
+  shown[1] = view.frame.size.width;
+  shown[2] = view.frame.size.height;
+  shown[3] =
+      screen.frame.size.width / (CGDisplayScreenSize(display).width / 25.4);
+}
+int ngterm_pdf_pages(const uint8_t *bytes, size_t length, double *sizes,
+                     size_t limit) {
+  CFDataRef data = CFDataCreateWithBytesNoCopy(NULL, bytes, (CFIndex)length,
+                                               kCFAllocatorNull);
+  CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+  CGPDFDocumentRef file = CGPDFDocumentCreateWithProvider(provider);
+  int count = 0;
+  if (file && !CGPDFDocumentIsUnlocked(file))
+    count = -1;
+  else if (file)
+    count = (int)MIN(CGPDFDocumentGetNumberOfPages(file), limit);
+  for (int i = 0; i < count; i++) {
+    CGPDFPageRef page = CGPDFDocumentGetPage(file, i + 1);
+    CGSize size = CGPDFPageGetBoxRect(page, kCGPDFCropBox).size;
+    BOOL turned = CGPDFPageGetRotationAngle(page) % 180 != 0;
+    sizes[2 * i] = turned ? size.height : size.width;
+    sizes[2 * i + 1] = turned ? size.width : size.height;
+  }
+  CGPDFDocumentRelease(file);
+  CGDataProviderRelease(provider);
+  CFRelease(data);
+  return count;
 }
 void ngterm_web_dark(void *pointer, bool dark) {
   ((__bridge WKWebView *)pointer).appearance = [NSAppearance
