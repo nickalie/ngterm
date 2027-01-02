@@ -88,10 +88,16 @@ impl Dispatched {
     #[must_use]
     pub fn finish_now(mut self, core: &mut Core) -> Response {
         let _in_place = core.live.listings.in_place();
+        #[cfg(test)]
+        let mut polls = crate::polls::Polls::new("the command never settled");
         loop {
             match self {
                 Self::Done(response) => return response,
-                Self::Pending { resume, .. } => self = resume(core),
+                Self::Pending { resume, .. } => {
+                    #[cfg(test)]
+                    polls.again();
+                    self = resume(core);
+                }
             }
         }
     }
