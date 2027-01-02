@@ -140,11 +140,9 @@ use ngterm_proto::command::SessionCmd;
 use ngterm_proto::{AppIdentity, Args, Command, Request, Response};
 use uuid::Uuid;
 
-use crate::dispatch::Dispatched;
 use crate::model::{AppStore, NewSession, WindowLibrary};
 use crate::pane_env::uuid_string;
 use crate::persist::AppSettings;
-use crate::polls::Polls;
 use crate::{Core, CoreConfig, CoreState};
 
 /// A target no upper-case UUID can start with.
@@ -267,24 +265,12 @@ impl Fixture {
     }
 }
 
-/// [`Core::dispatch`] with a limit on the polls of a command that waits.
 fn send(core: &mut Core, cmd: Command, target: Option<&str>, args: Args) -> Response {
-    let mut dispatched = core.begin(&Request {
+    core.dispatch(&Request {
         cmd,
         target: target.map(str::to_owned),
         args: Some(args),
-    });
-    let _in_place = core.live.listings.in_place();
-    let mut polls = Polls::new("the command never settled");
-    loop {
-        match dispatched {
-            Dispatched::Done(response) => return response,
-            Dispatched::Pending { resume, .. } => {
-                polls.again();
-                dispatched = resume(core);
-            }
-        }
-    }
+    })
 }
 
 /// What a table of commands does to its arguments, for [`args`].
