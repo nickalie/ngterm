@@ -380,6 +380,15 @@ impl Page {
             .map(|pane| (pane.token().to_owned(), pane.focus_handle(cx)))
     }
 
+    /// Whether what takes the keyboard on this page has it, an ask's field and a page's text included.
+    fn holds_keyboard(&self, window: &Window, cx: &App) -> bool {
+        if let Some(ask) = self.ask.as_ref().filter(|ask| ask.wants_focus) {
+            return ask.dialog.read(cx).holds_keyboard(window, cx);
+        }
+        self.keyboard(cx)
+            .is_some_and(|(_, handle)| handle.contains_focused(window, cx))
+    }
+
     /// The page's terminal ask while it shows.
     #[must_use]
     pub fn ask(&self) -> Option<&PageAsk> {
@@ -1150,13 +1159,11 @@ impl Deck {
             self.set_focused(desired);
             return None;
         }
-        if released && !refocus && self.take_click(id, window, cx) {
-            return None;
-        }
         let reporting = !changed && self.focus_moves.reporting.load(Ordering::Relaxed);
+        let holds = self.pages.get(&id).is_some_and(|page| page.holds_keyboard(window, cx));
+        let find_holds = self.find.as_ref().is_some_and(|find| find.is_focused(window));
         // a closed popup may have kept the keyboard though nothing moved (an item that opens nothing)
-        let mut returned = target.iter().map(|(_, handle)| handle).chain(&self.find);
-        let kept = released && !returned.any(|handle| handle.is_focused(window));
+        let kept = released && !holds && !find_holds;
         if ((desired == self.focused && !kept) || reporting) && !refocus {
             return None;
         }
@@ -1166,7 +1173,8 @@ impl Deck {
         }
         let arrived = released && !refocus && self.focused.as_ref().is_some_and(|(focused, _)| *focused != id);
         let find = self.find.clone().filter(|_| arrived);
-        if let Some(handle) = find.or(target.map(|(_, handle)| handle)) {
+        // a click that closed the popup put the keyboard there already, in an ask's field perhaps
+        if !holds && let Some(handle) = find.or(target.map(|(_, handle)| handle)) {
             window.focus(&handle, cx);
         }
         self.set_focused(desired.clone());
@@ -1178,24 +1186,6 @@ impl Deck {
     /// hold named (an alert or a popover holding it is a modal, which the deck never moves the keyboard under).
     fn keyboard_owned(&self, window: &Window) -> bool {
         self.owner.as_ref().is_some_and(|owner| owner.is_focused(window))
-    }
-
-    /// Takes over the keyboard move of the click that closed a popup, when the deck syncs before the next frame: GPUI
-    /// runs the focus listeners only there. Whether an element of `session`'s page has the keyboard that the deck did
-    /// not know of: a popup gives the keyboard back only to the element that the deck knows.
-    fn take_click(&mut self, session: Uuid, window: &Window, cx: &mut Context<Self>) -> bool {
-        let (Some(page), Some(known)) = (self.pages.get(&session), self.focused.clone()) else {
-            return false;
-        };
-        let terminal = page.panes.iter().find(|pane| pane.focus_handle(cx).is_focused(window));
-        if let Some((ask, _)) = page.ask_focus(cx).filter(|(_, handle)| handle.is_focused(window)) {
-            self.set_focused(Some((session, ask)));
-        } else if let Some(token) = terminal.map(|pane| pane.token().to_owned()) {
-            self.terminal_focused(session, &token, cx);
-        } else if let Some((key, pane_generation)) = page.overlays.focused(window, cx) {
-            self.overlay_focused(session, &key, pane_generation, cx);
-        }
-        self.focused.as_ref() != Some(&known)
     }
 
     /// Records where keyboard focus went, counting a move; a user move's report still queued is overtaken.
@@ -1300,6 +1290,10 @@ impl Deck {
         let Some(pane) = self.terminal(session, token) else {
             return;
         };
+        if matches!(event, TerminalEvent::Pressed) {
+            self.terminal_focused(session, token, true, cx);
+            return;
+        }
         if matches!(event, TerminalEvent::FocusFollowsMouse) {
             if self.held {
                 // the popup keeps the keyboard, and the pointer asks again at its next move
@@ -1352,18 +1346,25 @@ impl Deck {
     }
 
     /// The user focused the terminal carrying `token`: the model's split focus follows, when it still shows and no
-    /// later focus move overtook the report before it ran. A focus the deck gave itself was reported already.
-    fn terminal_focused(&mut self, session: Uuid, token: &str, cx: &mut Context<Self>) {
+    /// later focus move overtook the report before it ran. `pressed` and what counts: [`Self::user_moved`].
+    fn terminal_focused(&mut self, session: Uuid, token: &str, pressed: bool, cx: &mut Context<Self>) {
         let shown = self
             .terminal(session, token)
             .is_some_and(|pane| pane.view.read(cx).is_shown());
         let focused = Some((session, token.to_owned()));
-        if !shown || self.focused == focused {
+        if !shown || !self.user_moved(&focused, pressed) {
             return;
         }
         self.set_focused(focused);
         let token = token.to_owned();
         self.report_user_focus(move |state| state.pane_focused(session, &token));
+    }
+
+    /// Whether the user moved the keyboard to `focused`. A focus that the deck gave itself, or that a closed popup gave
+    /// back, is known already and counts as no move. A press (`pressed`) under a popup is a move even then: the model
+    /// may name another pane by now. Without a popup the focus listener reports the press.
+    fn user_moved(&self, focused: &Option<(Uuid, String)>, pressed: bool) -> bool {
+        if pressed { self.held } else { self.focused != *focused }
     }
 
     /// Posts the model `report` of a focus move the user made, unless a later focus move overtakes it before it runs;
@@ -1382,15 +1383,22 @@ impl Deck {
 
     /// The user focused the overlay keyed `key` of `session`, a terminal or a page: the deck keeps it as its focus, and
     /// a pane overlay's (`pane_generation`) moves the split's focus to the pane it covers when no later focus move
-    /// overtook the report (upstream's pane overlay `onFocusChange`, a pane page's `onFocus`). A focus the deck gave
-    /// itself was recorded already.
-    pub fn overlay_focused(&mut self, session: Uuid, key: &str, pane_generation: Option<u64>, cx: &mut Context<Self>) {
+    /// overtook the report (upstream's pane overlay `onFocusChange`, a pane page's `onFocus`). `pressed` and what
+    /// counts: [`Self::user_moved`].
+    pub fn overlay_focused(
+        &mut self,
+        session: Uuid,
+        key: &str,
+        pane_generation: Option<u64>,
+        pressed: bool,
+        cx: &mut Context<Self>,
+    ) {
         let shown = self
             .pages
             .get(&session)
             .is_some_and(|page| page.overlays.shows(key, cx));
         let focused = Some((session, key.to_owned()));
-        if !shown || self.focused == focused {
+        if !shown || !self.user_moved(&focused, pressed) {
             return;
         }
         self.set_focused(focused);
@@ -1525,7 +1533,7 @@ impl Deck {
             };
             let Some(terminal) = page.terminal(token) else { continue };
             let handle = terminal.focus_handle(cx);
-            let clicks = (!plan.backdrop()).then(|| cover_clicks(&self.env.poster, page.session, token));
+            let clicks = (!plan.backdrop()).then(|| cover_clicks(&self.env.poster, page.session, terminal));
             let colors = (self.look.background, self.look.foreground);
             let target = (&handle, drop_into(&terminal.terminal));
             if let Some(cover) = pane_lead::element(cover, slot, colors, target, clicks) {
@@ -2016,7 +2024,7 @@ fn mount_with(
     let handle = view.read(cx).focus_handle(cx);
     let token = spec.token.clone();
     let focus = cx.on_focus(&handle, window, move |deck, _, cx| {
-        deck.terminal_focused(session, &token, cx);
+        deck.terminal_focused(session, &token, false, cx);
     });
     PaneTerminal {
         spec: spec.clone(),
@@ -2176,19 +2184,26 @@ fn drop_into(terminal: &Entity<Terminal>) -> pane_lead::Dropped {
     })
 }
 
-/// What clicks on the cover and the reconnecting card of the pane carrying `token` do: a click on the cover what a key
-/// press on it does, one on the card a retry now that never claims the lead.
-fn cover_clicks(poster: &Poster, session: Uuid, token: &str) -> pane_lead::Clicks {
-    let (take_poster, take_token) = (poster.clone(), token.to_owned());
-    let (poster, token) = (poster.clone(), token.to_owned());
+/// What clicks on the cover and the reconnecting card of `pane` do: a click on the cover what a key press on it does,
+/// one on the card a retry now that never claims the lead. Both are presses of its terminal, which they focus.
+fn cover_clicks(poster: &Poster, session: Uuid, pane: &PaneTerminal) -> pane_lead::Clicks {
+    let (take_poster, take_token) = (poster.clone(), pane.token().to_owned());
+    let (poster, token) = (poster.clone(), pane.token().to_owned());
+    let terminal = pane.terminal.downgrade();
+    let pressed = move |cx: &mut App| {
+        let _ = terminal.update(cx, |_, cx| cx.emit(TerminalEvent::Pressed));
+    };
+    let retried = pressed.clone();
     pane_lead::Clicks {
-        take: Rc::new(move |_, _| {
+        take: Rc::new(move |_, cx| {
+            pressed(cx);
             let token = take_token.clone();
             post(&take_poster, move |state: &mut AppState| {
                 take_lead(state, session, &token);
             });
         }),
-        retry: Rc::new(move |_, _| {
+        retry: Rc::new(move |_, cx| {
+            retried(cx);
             let token = token.clone();
             post(&poster, move |state: &mut AppState| {
                 if state.core.retry_pane_reconnect(&token) {
@@ -2280,4 +2295,4 @@ pub fn merged_env(base: &[(String, String)], overlay: &[(String, String)]) -> Ve
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

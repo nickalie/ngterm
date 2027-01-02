@@ -687,13 +687,27 @@ fn a_pane_page_clicked_to_close_a_popup_keeps_the_keyboard(cx: &mut TestAppConte
     super::hold(&mut h, true, None);
     h.turn();
     h.cx.hold_frames(true);
-    h.cx.update(|window, cx| window.focus(&page, cx));
+    press_pane_page(&mut h, session);
     super::hold(&mut h, false, None);
     h.turn();
     h.cx.hold_frames(false);
     h.turn();
     assert!(h.cx.update(|window, _| page.is_focused(window)), "the page keeps it");
     assert!(h.session(session).split.focused, "the model follows");
+}
+
+/// A left press on the center of the right pane, which a page covers.
+#[cfg(all(feature = "html", target_os = "linux"))]
+fn press_pane_page(h: &mut Harness<'_>, session: Uuid) {
+    let rect = h.deck.read_with(h.cx, |deck, _| {
+        deck.page(session).unwrap().rect(Some(Slot::Split)).unwrap()
+    });
+    #[expect(clippy::cast_possible_truncation, reason = "test coordinates")]
+    let center = gpui_kit::point(
+        px((f64::from(rect.x) + f64::from(rect.width) / 2.0) as f32),
+        px((f64::from(rect.y) + f64::from(rect.height) / 2.0) as f32),
+    );
+    h.cx.simulate_mouse_down(center, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
 }
 
 /// A press on a pane page reports the split's focus at once, and the deck's report of the focus-in follows with the
@@ -704,15 +718,7 @@ fn a_focus_request_outlasts_the_deck_report_after_a_press_on_a_pane_page(cx: &mu
     let (mut h, session, left) = pane_page_harness(cx);
     focus_left_before_the_queued_tasks(&mut h, session);
     assert!(h.focused(session, &left));
-    let rect = h.deck.read_with(h.cx, |deck, _| {
-        deck.page(session).unwrap().rect(Some(Slot::Split)).unwrap()
-    });
-    #[expect(clippy::cast_possible_truncation, reason = "test coordinates")]
-    let center = gpui_kit::point(
-        px((f64::from(rect.x) + f64::from(rect.width) / 2.0) as f32),
-        px((f64::from(rect.y) + f64::from(rect.height) / 2.0) as f32),
-    );
-    h.cx.simulate_mouse_down(center, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::default());
+    press_pane_page(&mut h, session);
     crate::terminal::run_frame(h.cx);
     let mut queued = std::mem::take(&mut *h.posted.0.lock().unwrap()).into_iter();
     let press = queued.next().expect("the press reported the split's focus");

@@ -348,6 +348,8 @@ pub enum TerminalEvent {
     /// in the active window, with no button held. The frontend focuses the pane (Ghostty's `moveFocus`; the deck owns
     /// pane focus); emitted once until the view's focus changes or the pointer leaves it.
     FocusFollowsMouse,
+    /// A left press gave this terminal's owner view the keyboard.
+    Pressed,
     /// A `goto_split` binding that finds another pane: the frontend moves the pane focus there.
     GotoSplit(SplitFocus),
     /// A key press, repeat, or committed text reached the terminal before bindings or the program receive it.
