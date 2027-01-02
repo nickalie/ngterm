@@ -315,8 +315,8 @@ fn members(pids: impl Iterator<Item = u32>) -> Vec<ConsoleMember> {
     let mut members: Vec<ConsoleMember> = pids.filter_map(member).collect();
     if members.iter().any(ConsoleMember::is_msys_shell) {
         let consoles = Consoles::read();
-        for member in members.iter_mut().filter(|member| !member.is_idle_shell()) {
-            member.has_msys_foreground = u32::try_from(member.pid).is_ok_and(|pid| consoles.is_in_foreground(pid));
+        for member in &mut members {
+            member.msys = u32::try_from(member.pid).ok().and_then(|pid| consoles.process(pid));
         }
     }
     members
@@ -334,7 +334,7 @@ fn member(pid: u32) -> Option<ConsoleMember> {
         console: console_host(&process),
         group: open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)
             .and_then(|process| process_group(process.as_raw_handle())),
-        has_msys_foreground: false,
+        msys: None,
     })
 }
 

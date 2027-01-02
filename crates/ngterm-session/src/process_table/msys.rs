@@ -1,5 +1,5 @@
-//! Which MSYS and Cygwin programs are in the foreground process group of their console. Windows does not know these
-//! groups: `bash` gives each job one, and tells the terminal which of them has the foreground (`tcsetpgrp`).
+//! The process groups of MSYS and Cygwin programs, and which of them has the foreground of its console. Windows does not
+//! know these groups: `bash` gives each job one, and tells the terminal which of them has the foreground (`tcsetpgrp`).
 //!
 //! The runtime (`msys-2.0.dll`, `cygwin1.dll`) keeps both facts in memory that its processes share. Each installation of
 //! it has an object directory of Windows, `\BaseNamedObjects\<runtime>-<key>`, and in it:
@@ -14,10 +14,6 @@
 //! A record counts only if it has the MSYS pid, the terminal and the session at their offsets, so another layout gives
 //! no wrong answer. Each user can make objects in these directories, so an object counts only if the current user owns
 //! it, as the runtime makes its own.
-//!
-//! The group of the shell that leads the session has the foreground at the prompt. What is in it is no typed job, which
-//! has a group of its own: a process substitution, or `&` with no job control (a startup file, `set +m`). Nothing here
-//! tells the same programs in a shell that an MSYS shell started, such as `bash` typed in `bash`.
 
 use std::mem::size_of;
 use std::os::windows::io::{AsRawHandle, FromRawHandle as _, OwnedHandle};
@@ -35,6 +31,8 @@ use windows_sys::Win32::Storage::FileSystem::READ_CONTROL;
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Memory::{FILE_MAP_READ, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, UnmapViewOfFile};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+use super::MsysProcess;
 
 /// `CYGWIN_VERSION_DLL_IDENTIFIER` and the version of the shared data, as the name of a directory starts.
 const RUNTIMES: [&str; 2] = ["msys-2.0S5-", "cygwin1S5-"];
@@ -83,16 +81,14 @@ impl Consoles {
         Self(installations.flat_map(consoles_of).collect())
     }
 
-    /// Whether the Windows process `pid` is an MSYS or Cygwin one in the foreground process group of its console.
-    pub fn is_in_foreground(&self, pid: u32) -> bool {
-        self.0
-            .iter()
-            .any(|console| console.foreground_has(pid).unwrap_or(false))
+    /// The Windows process `pid`, when it is an MSYS or Cygwin one on one of these consoles.
+    pub fn process(&self, pid: u32) -> Option<MsysProcess> {
+        self.0.iter().find_map(|console| console.process(pid))
     }
 }
 
 impl Console {
-    fn foreground_has(&self, pid: u32) -> Option<bool> {
+    fn process(&self, pid: u32) -> Option<MsysProcess> {
         let msys_pid: u32 = link_target(&self.objects, &format!("winpid.{pid}"))?.parse().ok()?;
         let record = View::open(&self.objects, &format!("cygpid.{msys_pid}"), process::SIZE)?;
         // a program that `nohup` or `env` replaced with a native one has two Windows pids, and the record has the last
@@ -100,7 +96,11 @@ impl Console {
         let is_here =
             record.field(process::TERMINAL)? == self.device && record.field(process::SESSION)? == self.session;
         let group = record.field(process::GROUP)?;
-        Some(is_read && is_here && group == self.foreground && group != self.session)
+        (is_read && is_here).then_some(MsysProcess {
+            pid: msys_pid,
+            group,
+            has_foreground: group == self.foreground,
+        })
     }
 }
 

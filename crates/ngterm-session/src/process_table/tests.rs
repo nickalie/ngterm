@@ -104,16 +104,42 @@ impl Clock {
             argv: Some(strings(argv)),
             console: Some(CONSOLE),
             group: Some(GROUP),
-            has_msys_foreground: false,
+            msys: None,
         }
     }
 
-    /// An MSYS program, whose parent is gone, in the foreground process group of its terminal.
+    /// An MSYS shell, which leads a process group of its terminal.
+    fn msys_shell(self, pid: i32, parent: i32, argv: &[&str]) -> ConsoleMember {
+        in_msys_group(pid, false, self.process(pid, parent, argv))
+    }
+
+    /// An MSYS program, whose parent is gone, as the typed job of its terminal.
     fn msys_program(self, pid: i32, argv: &[&str]) -> ConsoleMember {
-        ConsoleMember {
-            has_msys_foreground: true,
-            ..self.process(pid, 999, argv)
-        }
+        in_msys_group(pid, true, self.process(pid, 999, argv))
+    }
+
+    /// Git Bash, and `bash` typed in PowerShell and in `bash`, whose fork is gone. The last process is the shell in use.
+    fn panes_of_msys_shells(self) -> [Vec<ConsoleMember>; 3] {
+        let bash = self.msys_shell(SHELL, 1, BASH);
+        [
+            vec![bash.clone()],
+            vec![self.process(SHELL, 1, PWSH), self.msys_shell(11, SHELL, BASH)],
+            vec![bash, self.msys_shell(11, 998, BASH)],
+        ]
+    }
+}
+
+/// `member` in the MSYS process group that the process `leader` leads.
+fn in_msys_group(leader: i32, has_foreground: bool, member: ConsoleMember) -> ConsoleMember {
+    let msys_pid = |pid: i32| u32::try_from(pid + 7000).unwrap();
+    let msys = MsysProcess {
+        pid: msys_pid(member.pid),
+        group: msys_pid(leader),
+        has_foreground,
+    };
+    ConsoleMember {
+        msys: Some(msys),
+        ..member
     }
 }
 
@@ -245,14 +271,14 @@ fn the_shell_keeps_the_foreground_when_more_than_one_program_can_have_it() {
 fn an_msys_program_has_the_foreground_when_no_program_is_known_to_be_the_shells() {
     let clock = Clock::now();
     let none = CommandLine::default();
-    let shell = clock.process(SHELL, 1, BASH);
+    let shell = clock.msys_shell(SHELL, 1, BASH);
     let man = clock.msys_program(20, &["man", "ls"]);
     let less = clock.msys_program(21, &["less"]);
     assert_eq!(foreground(&[shell.clone(), man.clone()], &none), 20);
     let pane = [shell, less, man];
     assert_eq!(foreground(&pane, &none), SHELL, "a pipeline");
     let [_, _, man] = pane;
-    let pane = [clock.process(SHELL, 1, PWSH), clock.process(11, SHELL, BASH), man];
+    let pane = [clock.process(SHELL, 1, PWSH), clock.msys_shell(11, SHELL, BASH), man];
     assert_eq!(foreground(&pane, &none), 20, "in an MSYS shell that the user typed");
 }
 
@@ -261,14 +287,49 @@ fn an_msys_program_has_the_foreground_when_no_program_is_known_to_be_the_shells(
 fn an_msys_program_in_the_background_of_its_terminal_never_has_the_foreground() {
     let clock = Clock::now();
     let none = CommandLine::default();
-    for shell in [&[BASH][..], &[PWSH, BASH]] {
-        let shells = shell.iter().zip([SHELL, SHELL + 1]);
-        let mut pane: Vec<_> = shells.map(|(argv, pid)| clock.process(pid, pid - 1, argv)).collect();
-        pane.push(clock.process(20, 999, &["sleep", "600"]));
-        assert_eq!(foreground(&pane, &none), SHELL, "{shell:?} at its prompt");
+    for mut pane in clock.panes_of_msys_shells() {
+        pane.push(in_msys_group(20, false, clock.process(20, 999, &["sleep", "600"])));
+        assert_eq!(foreground(&pane, &none), SHELL, "{pane:?}");
         pane.push(clock.msys_program(30, &["sleep", "700"]));
-        assert_eq!(foreground(&pane, &none), 30, "{shell:?}");
+        assert_eq!(foreground(&pane, &none), 30, "{pane:?}");
     }
+}
+
+/// `exec > >(tee log)`, or `server &` in a startup file, which has no job control.
+#[test]
+fn an_msys_program_in_the_group_of_a_shell_never_has_the_foreground() {
+    let clock = Clock::now();
+    let none = CommandLine::default();
+    for mut pane in clock.panes_of_msys_shells() {
+        let shell = pane.last().unwrap().pid;
+        let in_shell = |has_foreground| in_msys_group(shell, has_foreground, clock.process(20, 999, &["tee", "log"]));
+        pane.push(in_shell(true));
+        assert_eq!(foreground(&pane, &none), SHELL, "{pane:?}");
+        pane.pop();
+        pane.extend([in_shell(false), clock.msys_program(30, &["sleep", "700"])]);
+        assert_eq!(foreground(&pane, &none), 30, "{pane:?}");
+    }
+}
+
+/// `(sleep 600; ls)`: the fork of the shell leads the group of the job.
+#[test]
+fn an_msys_program_in_the_group_of_a_fork_of_the_shell_has_the_foreground() {
+    let clock = Clock::now();
+    let none = CommandLine::default();
+    for mut pane in clock.panes_of_msys_shells() {
+        let shell = pane.last().unwrap().pid;
+        pane.push(in_msys_group(20, true, clock.process(20, shell, BASH)));
+        pane.push(in_msys_group(20, true, clock.process(21, 999, &["sleep", "600"])));
+        assert_eq!(foreground(&pane, &none), 21, "{pane:?}");
+    }
+}
+
+#[test]
+fn an_msys_program_has_no_foreground_when_the_group_of_its_shell_cannot_be_read() {
+    let clock = Clock::now();
+    let program = clock.msys_program(20, &["sleep", "600"]);
+    let pane = [clock.process(SHELL, 1, BASH), program];
+    assert_eq!(foreground(&pane, &CommandLine::default()), SHELL);
 }
 
 /// A server whose starter ended, as `pg_ctl start` leaves one.
@@ -295,13 +356,10 @@ fn an_msys_shell_elsewhere_gives_the_foreground_to_no_program_that_an_ended_one_
     for shell in [CMD, PWSH] {
         let shell = clock.process(SHELL, 1, shell);
         let left = clock.msys_program(21, &["postgres.exe"]);
-        let typed = clock.process(20, SHELL, BASH);
+        let typed = clock.msys_shell(20, SHELL, BASH);
 
-        let orphan = clock.process(20, 999, BASH);
-        let child = ConsoleMember {
-            has_msys_foreground: true,
-            ..clock.process(21, 20, &["node", "server.js"])
-        };
+        let orphan = clock.msys_shell(20, 999, BASH);
+        let child = in_msys_group(21, true, clock.process(21, 20, &["node", "server.js"]));
         assert_eq!(foreground(&[shell.clone(), orphan, child], &none), SHELL);
 
         let window = ConsoleMember {
@@ -327,7 +385,7 @@ fn an_msys_shell_elsewhere_gives_the_foreground_to_no_program_that_an_ended_one_
         }
         assert_eq!(foreground(&[shell.clone(), left.clone(), typed], &none), 21);
 
-        let later = clock.process(30, SHELL, BASH);
+        let later = clock.msys_shell(30, SHELL, BASH);
         let pane = [shell, left, later];
         assert_eq!(foreground(&pane, &none), SHELL, "older than the MSYS shell");
         let man = clock.msys_program(40, &["man", "ls"]);

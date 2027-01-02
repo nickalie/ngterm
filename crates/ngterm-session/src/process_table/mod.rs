@@ -131,6 +131,15 @@ fn procargs_fields(bytes: &[u8]) -> Option<(Vec<String>, &[u8])> {
     (argv.len() == count).then_some((argv, rest))
 }
 
+/// A process as the MSYS or Cygwin runtime knows it, which has pids and process groups of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MsysProcess {
+    pub pid: u32,
+    pub group: u32,
+    /// Whether `group` is the foreground process group of its terminal.
+    pub has_foreground: bool,
+}
+
 /// One process of a pane, as [`console_foreground`] weighs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleMember {
@@ -145,9 +154,8 @@ pub struct ConsoleMember {
     pub console: Option<usize>,
     /// Its console process group, which gets Ctrl+Break as one; `None` when it cannot be read.
     pub group: Option<u32>,
-    /// Whether it is known to be an MSYS or Cygwin program in the foreground process group of its terminal. Only such a
-    /// shell gives a program a group of this kind.
-    pub has_msys_foreground: bool,
+    /// `None` when it is no MSYS or Cygwin process on a console, or cannot be read.
+    pub msys: Option<MsysProcess>,
 }
 
 impl ConsoleMember {
@@ -164,6 +172,13 @@ impl ConsoleMember {
                 ShellDialect::Posix | ShellDialect::Fish
             )
         })
+    }
+
+    /// Its parent among `members`, which a process that got the pid of the parent later is not.
+    fn parent_in<'a>(&self, members: &'a [Self]) -> Option<&'a Self> {
+        members
+            .iter()
+            .find(|parent| parent.pid == self.parent && parent.started <= self.started)
     }
 
     /// Whether it is known to be on another console than `shell`, or in another console process group.
@@ -197,7 +212,11 @@ impl ConsoleMember {
 /// program is known to be the shell's, and only after the start of an MSYS shell in the foreground: `shell`, or one that
 /// the user typed in it. Each other shell is the parent of what it runs, so a program with no parent there is what an
 /// ended program left. `&` of an MSYS shell gives such a program no process group of Windows, so it also counts only in
-/// the foreground process group of its terminal, as MSYS keeps it ([`ConsoleMember::has_msys_foreground`]).
+/// the foreground process group of its terminal, as MSYS keeps it ([`MsysProcess::has_foreground`]).
+///
+/// At its prompt, an MSYS shell gives the foreground to its own group. A program in that group does not count: it is a
+/// process substitution, or comes from `&` with no job control (a startup file, `set +m`). After `set +m`, a typed
+/// program is in that group too, so the shell keeps the foreground.
 ///
 /// `None` when `shell` is not among `members`.
 #[must_use]
@@ -231,13 +250,15 @@ fn foreground_program<'a>(
         .chain(root.is_msys_shell().then_some(root.started))
         .min();
 
+    let shell_groups = msys_shell_groups(root, members);
+
     let mut known: Vec<&'a ConsoleMember> = Vec::new();
     let mut forked: Vec<&'a ConsoleMember> = Vec::new();
     for origin in &origins {
         let Some(program) = origin.program else { continue };
         let found = if origin.is_known(root) {
             &mut known
-        } else if program.has_msys_foreground && forks_since.is_some_and(|since| since <= origin.top.started) {
+        } else if is_msys_job(program, &shell_groups) && forks_since.is_some_and(|since| since <= origin.top.started) {
             &mut forked
         } else {
             continue;
@@ -253,6 +274,26 @@ fn foreground_program<'a>(
     };
     let readable = only.argv.as_ref().is_some_and(|argv| !argv.is_empty());
     (readable && only.console.is_some() && only.group.is_some()).then_some(only)
+}
+
+/// The process groups that the MSYS shells among `members` lead for themselves. The fork of a shell can lead the group of
+/// a typed job (`(make; ls)`). Its parent is that shell, and a shell that an MSYS program started has no parent.
+fn msys_shell_groups(root: &ConsoleMember, members: &[ConsoleMember]) -> Vec<u32> {
+    let is_shell = |member: &&ConsoleMember| {
+        let has_prompt = member.pid == root.pid || member.is_idle_shell();
+        let is_fork = member.parent_in(members).is_some_and(|parent| parent.msys.is_some());
+        member.is_msys_shell() && has_prompt && !is_fork
+    };
+    let shells = members.iter().filter(is_shell).filter_map(|member| member.msys);
+    let leaders = shells.filter(|shell| shell.pid == shell.group);
+    leaders.map(|shell| shell.group).collect()
+}
+
+/// Whether `program` is in the foreground process group of its terminal as a job, and not in the group of a shell. With
+/// no known group of a shell, nothing tells the two apart.
+fn is_msys_job(program: &ConsoleMember, shell_groups: &[u32]) -> bool {
+    let is_job = |process: MsysProcess| process.has_foreground && !shell_groups.contains(&process.group);
+    !shell_groups.is_empty() && program.msys.is_some_and(is_job)
 }
 
 /// Where a process below the shell of a pane comes from, as far as its parents still show it.
@@ -275,10 +316,9 @@ impl<'a> Origin<'a> {
             if !top.is_idle_shell() {
                 program = Some(top);
             }
-            let parent = members
-                .iter()
-                .find(|parent| parent.pid == top.parent && parent.started <= top.started);
-            let Some(parent) = parent.filter(is_below) else { break };
+            let Some(parent) = top.parent_in(members).filter(is_below) else {
+                break;
+            };
             top = parent;
         }
         Some(Self { member, program, top })

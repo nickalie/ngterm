@@ -311,20 +311,61 @@ fn an_msys_program_in_the_background_of_git_bash_never_has_the_foreground() -> T
     Ok(())
 }
 
+/// Types `line`, which starts `sleep <background>` in the process group of the shell, then a sleep as a job.
+#[track_caller]
+fn only_the_typed_sleep_has_the_foreground(pane: &Pane, line: &str, background: &str, typed: &str) -> TestResult {
+    let is_sleep = |argv: &[String], time: &str| name(argv) == "sleep" && argv.last().is_some_and(|last| last == time);
+    type_line(pane, line)?;
+    wait_process(pane, line, |argv| is_sleep(argv, background));
+    wait_at_prompt(pane, line);
+    type_line(pane, &format!("sleep {typed}"))?;
+    wait_for(pane, typed, || foreground(pane).filter(|argv| is_sleep(argv, typed)));
+    Ok(())
+}
+
 /// With no job of its own, such a program is in the process group of the shell, which has the foreground at the prompt.
 #[test]
 fn an_msys_program_in_the_group_of_git_bash_itself_never_has_the_foreground() -> TestResult {
-    let is_sleep = |argv: &[String], time: &str| name(argv) == "sleep" && argv.last().is_some_and(|last| last == time);
     for (line, background, typed) in [
         ("exec 9> >(sleep 610711)", "610711", "610712"),
         ("set +m; sleep 610713 & set -m", "610713", "610714"),
     ] {
         let pane = start(git_bash()?.display().to_string(), &[], "$")?;
-        type_line(&pane, line)?;
-        wait_process(&pane, line, |argv| is_sleep(argv, background));
-        wait_at_prompt(&pane, line);
-        type_line(&pane, &format!("sleep {typed}"))?;
-        wait_for(&pane, typed, || foreground(&pane).filter(|argv| is_sleep(argv, typed)));
+        only_the_typed_sleep_has_the_foreground(&pane, line, background, typed)?;
     }
+    Ok(())
+}
+
+#[test]
+fn an_msys_program_in_the_group_of_a_bash_in_bash_never_has_the_foreground() -> TestResult {
+    let pane = start(git_bash()?.display().to_string(), &[], "$")?;
+    type_line(&pane, "PS1=in'ner#' bash --norc")?;
+    wait_text(&pane, "inner#");
+    only_the_typed_sleep_has_the_foreground(&pane, "exec 9> >(sleep 610721)", "610721", "610722")
+}
+
+/// A program that the first `bash` left keeps the console of MSYS, whose session stays that of the first one.
+#[test]
+fn an_msys_program_in_the_group_of_a_later_bash_of_cmd_never_has_the_foreground() -> TestResult {
+    let pane = cmd()?;
+    let bash = format!("\"{}\" --norc", git_bash()?.with_file_name("bash.exe").display());
+    let is_left = |argv: &[String]| name(argv) == "sleep" && argv.last().is_some_and(|last| last == "610731");
+    type_line(&pane, "set PS1=fir^st#")?;
+    type_line(&pane, &bash)?;
+    wait_text(&pane, "first#");
+    type_line(&pane, "sleep 610731 &")?;
+    let left = wait_process(&pane, "the program of the first bash", is_left).record.pid;
+    type_line(&pane, "exit")?;
+    wait_for(&pane, "the end of the first bash", || {
+        let shell = pane.pid().and_then(|pid| i32::try_from(pid).ok())?;
+        let is_bash = |pid| argv(pid).is_some_and(|argv| name(&argv) == "bash");
+        let mut started = read_table()?.into_iter().filter(|entry| entry.parent == shell);
+        (!started.any(|entry| is_bash(entry.record.pid))).then_some(())
+    });
+    type_line(&pane, "set PS1=sec^ond#")?;
+    type_line(&pane, &bash)?;
+    wait_text(&pane, "second#");
+    only_the_typed_sleep_has_the_foreground(&pane, "exec 9> >(sleep 610732)", "610732", "610733")?;
+    assert!(argv(left).is_some_and(|argv| is_left(&argv)));
     Ok(())
 }
