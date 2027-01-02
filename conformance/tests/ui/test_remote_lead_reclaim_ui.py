@@ -83,11 +83,11 @@ def _attached(origin, remote_origin, remote_viewer, pane):
 
 
 def _lead_here(ui, remote_viewer, local, pane):
-    """The attach of the origin's scratch follows (`test_attached_scratch`): a key on its cover takes it over."""
+    """The attach of the origin's scratch follows (`test_attached_scratch`): a click on its cover takes it over. No
+    key after it: the pane keeps that key for its program."""
     remote_viewer.wait_tree(lambda tree: _lead(tree, local, pane) in ("leader", "follower"), timeout=OVER_SSH)
     if _lead(remote_viewer.tree(), local, pane) == "follower":
         ui.mouse_click(ui.find(_cover(ui, pane)))
-        ui.press("x")
     remote_viewer.wait_tree(lambda tree: _lead(tree, local, pane) == "leader", timeout=OVER_SSH)
     ui.absent(_cover(ui, pane))
 

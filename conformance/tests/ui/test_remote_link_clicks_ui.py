@@ -131,7 +131,6 @@ def _take_scratch(ui, viewer, local):
     cover = ui.ui_ids.expand("pane-lead-cover-{pane}", pane="scratch")
     frame = ui.frame(ui.find(cover))
     ui.mouse_click(ui.find(cover))
-    ui.press("x")
     viewer.wait_tree(lambda tree: _lead(tree, local) == "leader", timeout=OVER_SSH)
     ui.absent(cover)
     return frame

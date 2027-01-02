@@ -200,7 +200,6 @@ def test_an_attached_sessions_scratch_is_the_origins_scratch(adapter, remote_ori
 
         cover = ui.ui_ids.expand("pane-lead-cover-{pane}", pane="scratch")
         ui.mouse_click(ui.find(cover))
-        ui.press("x")
         remote_viewer.wait_tree(lambda tree: _scratch_lead(tree, local) == "leader", timeout=OVER_SSH)
         ui.absent(cover)
         remote_viewer.wait_tree(lambda tree: find_session(tree, local).get("scratchCwd") == os.fspath(start))
