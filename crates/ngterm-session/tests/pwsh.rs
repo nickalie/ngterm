@@ -1017,6 +1017,62 @@ fn a_ctrl_c_during_a_prompt_that_draws_itself_leaves_powershells_prompt() -> Tes
     Ok(())
 }
 
+/// A prompt that a program draws (starship, oh-my-posh) shows its last text after a Ctrl+C: the signal ends the program
+/// with no text, and the prompt can then run to its end before PowerShell stops it, so there is no stop to draw again.
+#[cfg(unix)]
+#[test]
+fn a_ctrl_c_that_ends_the_program_of_a_prompt_leaves_a_prompt() -> TestResult {
+    let Some(shell) = pwsh()? else {
+        eprintln!("SKIPPED: no pwsh on PATH");
+        return Ok(());
+    };
+    let dir = tempfile::tempdir()?;
+    let resources = staged_resources(dir.path())?;
+    let environment = session_environment(dir.path(), &resources)?;
+    let program = "function global:prompt { $program = if ($global:hold) { 'printf \"<held>\" > /dev/tty ; exec sleep 600' } \
+                   else { 'printf \"ok> \"' } ; -join @(& /bin/sh -c $program) }";
+    let mut argv = vec![shell.clone()];
+    argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
+    argv.push(format!("{program} ; {}", shell_integration::PWSH_LOAD));
+    let (pane, creator) = Pane::spawn(config(
+        "pwsh-prompt-program",
+        dir.path(),
+        session(argv, &environment, dir.path()),
+    ))?;
+    let mut client = Client::new(creator);
+    type_at_prompt(&pane, &mut client, 1, "$global:hold = $true")?;
+    let held = expect_raw_after(&mut client, b"<held>", 0);
+    pane.write(b"\x03")?;
+    expect_raw_after(&mut client, &[b"ok> ", INPUT_MARK].concat(), held);
+    pane.kill(true)?;
+    Ok(())
+}
+
+/// A prompt that draws itself and returns no text looks as it does with no integration: the shell adds its bare `PS>`.
+#[test]
+fn a_prompt_that_draws_itself_and_returns_no_text_gets_the_shells_own() -> TestResult {
+    for shell in powershells()? {
+        let dir = tempfile::tempdir()?;
+        let resources = staged_resources(dir.path())?;
+        let environment = session_environment(dir.path(), &resources)?;
+        let drawn = "function global:prompt { Microsoft.PowerShell.Utility\\Write-Host -NoNewline 'drawn> ' }";
+        let mut argv = vec![shell.clone()];
+        argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
+        argv.push(format!("{drawn} ; {}", shell_integration::PWSH_LOAD));
+        let (pane, creator) = Pane::spawn(config(
+            "pwsh-prompt-no-text",
+            dir.path(),
+            session(argv, &environment, dir.path()),
+        ))?;
+        let mut client = Client::new(creator);
+        let prompt = expect_raw_after(&mut client, PROMPT_MARK, 0);
+        let drawn = expect_raw_after(&mut client, b"drawn> ", prompt);
+        expect_raw_after(&mut client, &[b"PS>", INPUT_MARK].concat(), drawn);
+        pane.kill(true)?;
+    }
+    Ok(())
+}
+
 /// A pane of `shell` whose prompt wraps the integration's `ok> `, as a Python environment's does. `$global:mode` tells it
 /// to hold before or after it runs the integration's, or to show `plain> ` without it.
 fn wrapped_prompt_pane(name: &str, shell: &str, dir: &Path, mode: &str) -> TestResult<(Pane, Client)> {
