@@ -17,10 +17,13 @@ use super::catalog_origin::{land, posting};
 use super::live::{Live, block_kills, live, live_with, live_with_unreadable_table};
 use super::{args, logged, wire};
 use crate::Core;
+use crate::commands::restart_live::HANGUP_GRACE;
 use crate::live::{daemon_name, scratch_daemon_name};
 use crate::persist::RestoreMode;
+use crate::polls::{self, Polls};
 
-const PATIENCE: Duration = Duration::from_secs(5);
+const NO_KILL: &str = "the kill never started";
+const NO_ANSWER: &str = "the close did not answer";
 
 /// A live pane that is closed for good, its kill under way, with what releases the kill.
 fn closing() -> (Live, mpsc::SyncSender<()>) {
@@ -28,7 +31,7 @@ fn closing() -> (Live, mpsc::SyncSender<()>) {
     live.host.set_record(&daemon_name(live.left), Some(1), Some(100), None);
     let (entered, release) = block_kills(&mut live);
     close(&mut live);
-    entered.recv_timeout(PATIENCE).unwrap();
+    polls::recv(&entered, NO_KILL);
     (live, release)
 }
 
@@ -122,7 +125,7 @@ fn a_scratch_starts_only_after_the_older_kill_of_its_name() {
     let scratch = Uuid::new_v4();
     let (entered, release) = block_kills(&mut live);
     live.core().end_scratch(scratch);
-    entered.recv_timeout(PATIENCE).unwrap();
+    polls::recv(&entered, NO_KILL);
     let released = release_later(release);
     assert!(live.core().scratch_seed(scratch, None, false).is_some());
     assert!(
@@ -210,7 +213,7 @@ fn a_close_answers_after_the_end_and_other_requests_answer_at_once() {
         let (entered, release) = block_kills(&mut live);
         let answer = answered(&mut live, cmd, |_| {});
         for _ in 0..kills {
-            entered.recv_timeout(PATIENCE).unwrap();
+            polls::recv(&entered, NO_KILL);
             assert!(waits(&answer), "{cmd:?} answered before the end");
             let ends = live.core().pane_ends_started();
             let tree = live.fixture.send(Command::Tree, None, Args::default());
@@ -218,15 +221,27 @@ fn a_close_answers_after_the_end_and_other_requests_answer_at_once() {
             assert!(answer_after(&mut live, ends).try_recv().is_ok(), "{cmd:?}");
             release.send(()).unwrap();
         }
-        answer.recv_timeout(PATIENCE).unwrap();
+        polls::recv(&answer, NO_ANSWER);
     }
 }
 
+/// Stops the clock of the hangup grace; the time it shows. Much later it goes on past the grace: a test whose main loop
+/// waits for that fails and does not hang.
+fn hold_clock(live: &mut Live) -> Instant {
+    let clock = live.core().live.clock.clone();
+    clock.hold();
+    let held = clock.now();
+    thread::spawn(move || {
+        (0..300).for_each(|_| thread::sleep(Duration::from_millis(100)));
+        clock.advance(HANGUP_GRACE);
+    });
+    held
+}
+
 fn await_kill(live: &Live) {
-    let asked = std::time::Instant::now();
+    let mut polls = Polls::new(NO_KILL);
     while live.host.kills().is_empty() {
-        assert!(asked.elapsed() < PATIENCE, "no kill");
-        thread::yield_now();
+        polls.again();
     }
 }
 
@@ -234,12 +249,14 @@ fn await_kill(live: &Live) {
 #[test]
 fn a_close_answers_after_the_end_of_a_slow_foreground_program() {
     let mut live = live();
+    let held = hold_clock(&mut live);
     set_job(&live);
     let answer = answered(&mut live, SessionCmd::Close, |_| {});
     await_kill(&live);
     assert!(waits(&answer), "the close answered while the program ran");
     live.host.finish_job_process(JOB);
-    answer.recv_timeout(Duration::from_millis(500)).unwrap();
+    polls::recv(&answer, NO_ANSWER);
+    assert_eq!(live.core().live.clock.now(), held, "the close waited for all the grace");
     assert!(live.host.ended().is_empty(), "a close kills no foreground program");
 }
 
@@ -248,17 +265,22 @@ fn a_close_answers_although_its_foreground_program_ignores_the_hangup() {
     let mut live = live();
     set_job(&live);
     let answer = answered(&mut live, SessionCmd::Close, |_| {});
-    answer.recv_timeout(PATIENCE).unwrap();
+    polls::recv(&answer, NO_ANSWER);
     assert!(live.host.ended().is_empty());
 }
 
 /// A foreground program that the host cannot read can still run.
 fn assert_close_does_not_answer_at_once(mut live: Live) {
+    hold_clock(&mut live);
     set_job(&live);
     let answer = answered(&mut live, SessionCmd::Close, |_| {});
     await_kill(&live);
     assert!(waits(&answer), "the close answered with its program not read");
-    answer.recv_timeout(PATIENCE).unwrap();
+    let mut polls = Polls::new(NO_ANSWER);
+    while answer.try_recv().is_err() {
+        live.core().live.clock.advance(HANGUP_GRACE);
+        polls.again();
+    }
 }
 
 #[test]
@@ -277,17 +299,14 @@ fn a_close_that_cannot_read_the_process_table_does_not_answer_at_once() {
 #[test]
 fn only_an_answer_waits_for_a_foreground_program() {
     let mut live = live();
+    hold_clock(&mut live);
     set_job(&live);
+    let ends = live.core().pane_ends_started();
     close(&mut live);
-    let started = std::time::Instant::now();
     live.core().finish_pane_ends();
     let left = live.left;
     assert!(live.core().wrap_configuration(left, None).is_some());
-    assert!(
-        started.elapsed() < Duration::from_millis(700),
-        "{:?}",
-        started.elapsed()
-    );
+    assert!(live.core().pane_ends_run(ends), "the main loop waited for the program");
     assert_eq!(live.host.kills().len(), 1);
 }
 
@@ -333,17 +352,13 @@ fn a_close_that_can_be_undone_answers_at_once() {
     assert!(live.kills().is_empty());
 }
 
-/// The longest that the main loop may stand still for an end that the session server does not answer.
-const AT_ONCE: Duration = Duration::from_secs(1);
-
 type InTheStall = dyn Fn(&mut Live);
 
 /// Waits until `host` was asked for `count` listings with a limit.
 fn await_listings(host: &FakeSessionHost, count: usize) {
-    let asked = Instant::now();
+    let mut polls = Polls::new("the session server was not asked again");
     while host.bounded_listings().len() < count {
-        assert!(asked.elapsed() < PATIENCE, "{:?}", host.bounded_listings());
-        thread::sleep(Duration::from_millis(5));
+        polls.again();
     }
 }
 
@@ -360,6 +375,7 @@ fn stall(live: &mut Live, daemon: &str, end: impl FnOnce(&mut Live), in_the_stal
     // the one that ran out, and the one that stays open
     await_listings(&host, 2);
     in_the_stall(live);
+    assert!(host.holds_lists(), "the main loop waited for the stopped server");
     assert!(host.kills().is_empty(), "a kill went to a stopped server");
     drop(stalled);
     land(live, &posted);
@@ -368,10 +384,9 @@ fn stall(live: &mut Live, daemon: &str, end: impl FnOnce(&mut Live), in_the_stal
 /// [`stall`] in which the pane of `live` closes.
 fn go_on_after_a_stall(live: &mut Live, in_the_stall: impl FnOnce(&mut Live)) {
     let close = |live: &mut Live| {
-        let asked = Instant::now();
         let answer = answered(live, SessionCmd::Close, |_| {});
-        assert!(asked.elapsed() < AT_ONCE, "the close held the main loop");
-        answer.recv_timeout(PATIENCE).expect("the close did not answer");
+        assert!(answer.try_recv().is_err(), "the close held the main loop");
+        polls::recv(&answer, NO_ANSWER);
     };
     let daemon = daemon_name(live.left);
     stall(live, &daemon, close, in_the_stall);
@@ -413,9 +428,8 @@ fn reopen(live: &mut Live) {
 /// [`reopen`], and its terminal starts.
 fn reopen_and_start(live: &mut Live) {
     reopen(live);
-    let (left, asked) = (live.left, Instant::now());
+    let left = live.left;
     assert!(live.core().wrap_configuration(left, None).is_some());
-    assert!(asked.elapsed() < AT_ONCE, "the pane waited for the stopped server");
 }
 
 #[test]
@@ -482,6 +496,7 @@ fn no_answer_waits_for_an_owed_end() {
 #[test]
 fn an_owed_end_waits_for_the_client_of_the_closed_pane_to_leave() {
     let live = close_in_a_stall(|live| {
+        hold_clock(live);
         let (host, daemon) = (Arc::clone(&live.host), daemon_name(live.left));
         host.set_record(&daemon, Some(1), Some(100), None);
         thread::spawn(move || {
@@ -503,8 +518,9 @@ fn a_pane_opened_again_at_once_in_a_stall_takes_its_end_back() {
     let stalled = host.hold_lists();
     let answer = answered(&mut live, SessionCmd::Close, |_| {});
     reopen_and_start(&mut live);
+    assert!(answer.try_recv().is_err(), "the pane waited for the stopped server");
     drop(stalled);
-    answer.recv_timeout(PATIENCE).unwrap();
+    polls::recv(&answer, NO_ANSWER);
     live.core().commit();
     live.core().finish_pane_ends();
     assert!(live.host.kills().is_empty());
@@ -587,20 +603,18 @@ fn a_quit_waits_for_no_stopped_server() {
     let host = Arc::clone(&live.host);
     let _stalled = host.hold_lists();
     let answer = answered(&mut live, SessionCmd::Close, |_| {});
-    let asked = Instant::now();
     live.core().finish_pane_ends();
-    assert!(asked.elapsed() < PATIENCE, "{:?}", asked.elapsed());
+    assert!(host.holds_lists(), "the quit waited for the stopped server");
     assert!(answer.try_recv().is_ok(), "the quit went on with no answer sent");
     assert!(live.host.kills().is_empty());
 }
 
 /// Commits until `daemon` is gone.
 fn await_end(live: &mut Live, daemon: &str) {
-    let asked = Instant::now();
+    let mut polls = Polls::new("the daemon runs on");
     while live.host.session(daemon).is_some() {
-        assert!(asked.elapsed() < PATIENCE, "{daemon} runs on");
         live.core().commit();
-        thread::sleep(Duration::from_millis(5));
+        polls.again();
     }
 }
 
@@ -624,10 +638,9 @@ fn a_kill_that_fails_once_is_tried_again() {
 
 /// Waits until no thread but the test's uses the host, which had `users` before.
 fn await_idle(live: &Live, users: usize) {
-    let asked = Instant::now();
+    let mut polls = Polls::new("a thread asks the host without end");
     while Arc::strong_count(&live.host) > users {
-        assert!(asked.elapsed() < PATIENCE, "a thread asks the host without end");
-        thread::sleep(Duration::from_millis(5));
+        polls.again();
     }
 }
 
