@@ -2,6 +2,7 @@
 
 use ngterm_core::PaneReport;
 use ngterm_core::model::{AgentIndicator, AgentStatus};
+use serde_json::json;
 
 use super::*;
 
@@ -125,5 +126,36 @@ fn each_change_that_shows_draws_a_frame(cx: &mut TestAppContext) {
     for (name, change) in changes {
         assert!(s.frames_for(change) > 0, "{name}");
         assert_eq!(s.frames_for(|_| {}), 0, "after {name}");
+    }
+}
+
+/// What a program or an agent sets on sessions while nobody touches the window.
+#[gpui_kit::test]
+fn each_command_that_changes_a_row_or_the_title_bar_draws_a_frame(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    let hidden = s.session("u").unwrap().to_string();
+    let shown = s.session("var").unwrap().to_string();
+    let workspace = s.store().workspaces()[0].id().to_string();
+    for (cmd, target, args) in [
+        ("session.rename", &hidden, json!({"name": "build"})),
+        ("session.info", &hidden, json!({"mode": "set", "text": "3 agents"})),
+        ("session.info", &hidden, json!({"mode": "clear"})),
+        ("session.tint", &hidden, json!({"mode": "set", "tint": "red"})),
+        ("session.flag", &hidden, json!({"mode": "on"})),
+        ("notify", &hidden, json!({"body": "done"})),
+        ("session.seen", &hidden, json!({})),
+        ("session.context", &shown, json!({"mode": "set", "text": "a review"})),
+        ("session.rename", &shown, json!({"name": "logs"})),
+        ("workspace.rename", &workspace, json!({"name": "servers"})),
+        ("session.new", &workspace, json!({"noSelect": true})),
+        ("session.close", &hidden, json!({})),
+    ] {
+        let request = serde_json::from_value(json!({"cmd": cmd, "target": target, "args": args})).unwrap();
+        let frames = s.frames_for(|s| {
+            let response = s.state.core.dispatch(&request);
+            assert!(response.ok, "{cmd}: {response:?}");
+        });
+        assert!(frames > 0, "{cmd} {args}");
+        assert_eq!(s.frames_for(|_| {}), 0, "after {cmd} {args}");
     }
 }
