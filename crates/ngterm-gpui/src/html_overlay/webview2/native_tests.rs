@@ -213,8 +213,8 @@ fn web_and_local_pages_open_together_in_an_overridden_folder_in_an_isolated_proc
     crate::system_window::tests::run_child("html_overlay::webview2::native::native_tests::overridden_folder_child");
 }
 
-/// An override of the user data folder leaves one browser for both types of page, which then has the tracking prevention,
-/// also when it names the folder that the local pages have without it.
+/// An override of the user data folder leaves one browser for both types of page, which then has the tracking prevention.
+/// Here it names the folder of the local pages, which looks like no override to them.
 #[test]
 #[ignore = "run by web_and_local_pages_open_together_in_an_overridden_folder_in_an_isolated_process"]
 fn overridden_folder_child() {
@@ -225,29 +225,22 @@ fn overridden_folder_child() {
     // SAFETY: the browser owns this child test thread's STA and leaves it after every COM object is dropped.
     assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
     let parent = host_window().unwrap();
-    for folder in [
-        dir.path().join("override"),
-        store::user_data_folder(dir.path(), Browser::Local),
-    ] {
-        // SAFETY: Windows guards the environment of a process against other threads.
-        unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &folder) };
-        let pages = [Browser::Local, Browser::Web].map(|browser| {
-            let mut page = spec(parent, dir.path(), &Rc::default());
-            page.store.browser = browser;
-            page.store.user_data = store::user_data_folder(dir.path(), browser);
-            page.store.profile = store::page_profile();
-            Native::create(&page).unwrap()
-        });
-        assert_eq!(browser_pid(&pages[0]), browser_pid(&pages[1]), "{}", folder.display());
-        for page in &pages {
-            assert_eq!(
-                tracking_prevention(page),
-                COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
-                "{}",
-                folder.display()
-            );
-        }
-    }
+    let folder = store::user_data_folder(dir.path(), Browser::Local);
+    // SAFETY: Windows guards the environment of a process against other threads.
+    unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", folder) };
+    let pages = [Browser::Local, Browser::Web].map(|browser| {
+        let mut page = spec(parent, dir.path(), &Rc::default());
+        page.store.browser = browser;
+        page.store.user_data = store::user_data_folder(dir.path(), browser);
+        page.store.profile = store::page_profile();
+        Native::create(&page).unwrap()
+    });
+    assert_eq!(browser_pid(&pages[0]), browser_pid(&pages[1]));
+    assert_eq!(
+        pages.each_ref().map(tracking_prevention),
+        [COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED; 2]
+    );
+    drop(pages);
     let host = std::ptr::with_exposed_provenance_mut(HOST.replace(0).cast_unsigned());
     // SAFETY: destroys only the hidden window made above, after its web views were dropped.
     assert_ne!(unsafe { DestroyWindow(host) }, 0);

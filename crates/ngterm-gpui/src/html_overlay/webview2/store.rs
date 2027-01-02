@@ -14,11 +14,14 @@ use uuid::Uuid;
 
 use super::native_view::Browser;
 
+/// The name of the web pages' user data folder.
+pub const WEB_FOLDER: &str = "webview2";
+
 /// The user data folder of `browser`'s environment under the state directory: two browsers cannot share one.
 #[must_use]
 pub fn user_data_folder(state_dir: &Path, browser: Browser) -> PathBuf {
     state_dir.join("browser").join(match browser {
-        Browser::Web => "webview2",
+        Browser::Web => WEB_FOLDER,
         Browser::Local => "webview2-local",
     })
 }
