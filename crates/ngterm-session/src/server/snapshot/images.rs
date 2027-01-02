@@ -273,8 +273,13 @@ pub fn replaced_id(head: &[u8]) -> Option<u32> {
     image_id(head).filter(|_| kitty_key(head, b'a') != Some(b"f"))
 }
 
-/// `data` for the screen that a client's terminal does not show, where `alternate` is the one that it shows. Only the
-/// cursor of the hidden screen changes, and each way to show that screen sets it.
+/// `data` for the screen that a client's terminal does not show, where `alternate` is the one that it shows. The cursor
+/// of the hidden screen becomes a copy of the one that shows, also its shape. An open link and the selection end, and
+/// mode 47 changes. At the start of a snapshot this has no effect, as the snapshot then writes the state of the session.
+///
+/// An accepted limit: when a flood drops the parts on the hidden screen, this goes into the middle of the output. Until
+/// its next snapshot, the client can then show the shell with the shape of the program's cursor. Its rows can also move
+/// when the window changes its size before the program ends.
 #[must_use]
 pub fn on_hidden_screen(alternate: bool, data: &[u8]) -> Vec<u8> {
     const SHOW: &[u8] = b"\x1b[?47h";

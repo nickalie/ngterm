@@ -975,7 +975,8 @@ fn a_flood_that_drops_the_images_ends_the_parts_of_one_at_each_client() {
         for (cut, id) in [(0, 0), (0, 2), (2, 2), (20, 2)] {
             let case = format!("{screen:?} {away:?} {cut} {id}");
             let core = session();
-            core.read(format!("{screen}{small}\r\n").as_bytes());
+            // the second one is the image that the parts replace
+            core.read(format!("{screen}{small}{}\r\n", image('T', 2, 10, "")).as_bytes());
             let mut viewers = vec![attach_at_once(&core)];
             // all the pixels, and no end
             let whole = image('T', id, 50, ",c=20,r=4").replacen(';', ",m=1;", 1);
@@ -998,6 +999,9 @@ fn a_flood_that_drops_the_images_ends_the_parts_of_one_at_each_client() {
             for (nth, viewer) in viewers.iter_mut().enumerate() {
                 viewer.finish();
                 assert_eq!(viewer.pixels(3), pixels, "{case}, viewer {nth}");
+                if id == 2 {
+                    assert!(viewer.pixels(2).is_none(), "{case}, viewer {nth}");
+                }
                 assert_eq!(viewer.terminal.cursor(), cursor, "{case}, viewer {nth}");
                 assert_eq!(viewer.answers.load(Ordering::Relaxed), 0, "{case}, viewer {nth}");
             }

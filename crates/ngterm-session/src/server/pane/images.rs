@@ -16,7 +16,8 @@
 //!   transparent and placed by the program's own keys, so the rows after it are right at once, then its pixels as above.
 //!   It does not wait for the answer to the part before it. If the parts make no image, the one that they replace goes.
 //!   When a flood of images makes the session's terminal drop the parts ([`State::images_dropped`]), each client drops
-//!   them at that place of the output.
+//!   them at that place of the output. Accepted limits: a desktop client keeps the other images that the session
+//!   dropped, and parts on the hidden screen end with the side effects of [`on_hidden_screen`].
 //! - A command acts on the screen that shows, so each screen has its own queue ([`Queue`]), which goes on where it
 //!   stopped when its screen shows again.
 //! - An image whose pixels change meanwhile is read again. After [`RESTARTS`] the program draws it all the time, and what
@@ -65,7 +66,8 @@ pub struct Uploads([Option<Upload>; 2]);
 pub struct Upload {
     /// The control data of the first part, which says what the last one does.
     head: Vec<u8>,
-    /// The image that the terminal had under the id of this one.
+    /// The image that the terminal had under the id of this one. After an update handoff, that id also when no image had
+    /// it.
     replaced: Option<u32>,
     /// The offset of the output after the first part.
     start: u64,
