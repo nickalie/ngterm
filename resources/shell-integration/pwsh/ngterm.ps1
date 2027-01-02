@@ -13,6 +13,7 @@
 #   the text the wrapped prompt last returned to the shell (PowerShell's own before that, or for text that is only
 #   white space), so a prompt whose text shows the status shows the last prompt's form, and the D mark the status of
 #   the command before it, once PowerShell's Ctrl+C thread ended, as it flushes the console's input after the stop;
+#   a wrapped prompt that returns no text (a Ctrl+C ended its program) shows that last text, or PS> as the shell does;
 #   a prompt that did not run the one of this script (the user replaced it, a wrapper did not get to it or did not
 #   call it) stays as it is, and gets its marks there: D, then P in place of A, as P does not move the cursor, and B;
 #   not in a remote session, whose prompt the shell shows;
@@ -104,8 +105,9 @@ $global:__NgtermIntegration = & {
         }
         # the status the due prompt read, $null before it read it
         Status   = $null
-        # the text the wrapped prompt last returned when the shell ran it, which a redraw shows: running it again could
-        # hang where a Ctrl+C no longer stops it, so a status the stopped prompt read shows only in the D mark
+        # the text the wrapped prompt last returned when the shell ran it, never an empty one, which a redraw shows:
+        # running it again could hang where a Ctrl+C no longer stops it, so a status the stopped prompt read shows only
+        # in the D mark
         Text     = $null
         ConsoleHost = $consoleHost
         BreakField = $breakField
@@ -236,7 +238,14 @@ function global:prompt {
         & $state.DefaultText
     }
     if ($null -ne $exitCode) { $global:LASTEXITCODE = $exitCode }
-    if ($state.Prompt -and $due) { $state.Text = $text }
+    if ($state.Prompt) {
+        if ($text.Length -eq 0) {
+            # the shell shows PS> for an empty text, and the B mark would hide that
+            $text = if ("$($state.Text)".Trim()) { $state.Text } else { 'PS>' }
+        } elseif ($due) {
+            $state.Text = $text
+        }
+    }
     if ($due) { $state.Pending = $false }
     "$text$([char]27)]133;B$([char]7)"
 }
