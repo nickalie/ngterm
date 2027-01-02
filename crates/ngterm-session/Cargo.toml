@@ -47,6 +47,10 @@ plist.workspace = true
 # The pipe's SDDL, in the UTF-16 string type interprocess takes.
 widestring.workspace = true
 windows-sys = { workspace = true, features = [
+    # the process groups of MSYS programs: the named objects of the MSYS runtime, and its shared memory
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Wdk_System_Memory",
     # the process table's command lines, environment blocks and WoW64 check (`NtQueryInformationProcess`)
     "Wdk_System_Threading",
     "Win32_Foundation",
@@ -67,7 +71,10 @@ windows-sys = { workspace = true, features = [
     "Win32_System_LibraryLoader",
     # `PROCESS_BASIC_INFORMATION`, and the 32-bit strings of a WoW64 process's environment block
     "Win32_System_Kernel",
+    "Win32_System_Memory",
     "Win32_System_Pipes",
+    # the login session of a process (`ProcessIdToSessionId`)
+    "Win32_System_RemoteDesktop",
     # the host's native machine (`IsWow64Process2`), which the login shell's image must run on
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

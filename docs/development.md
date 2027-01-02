@@ -1306,6 +1306,8 @@ endpoint. A live session on Windows runs the pane's selected Git Bash, PowerShel
 it uses a supported `command` from `ghostty.conf`, then PowerShell (`pwsh.exe` from `PATH`, else Windows
 PowerShell's `powershell.exe`). PowerShell uses ngterm's integration; Git Bash uses Ghostty's Bash integration,
 loaded through ngterm's shim (`resources/shell-integration/git-bash`) so that its directory reports carry Windows paths.
+A plain pane on Windows loads no integration. Thus the foreground of a plain Git Bash comes from the process groups of
+MSYS (`crates/ngterm-session/src/process_table/msys.rs`).
 
 ### Windows shell profiles
 

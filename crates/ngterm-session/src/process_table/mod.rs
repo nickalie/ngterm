@@ -40,6 +40,8 @@ pub mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(windows)]
+pub mod msys;
+#[cfg(windows)]
 mod windows;
 
 #[cfg(target_os = "linux")]
@@ -143,6 +145,9 @@ pub struct ConsoleMember {
     pub console: Option<usize>,
     /// Its console process group, which gets Ctrl+Break as one; `None` when it cannot be read.
     pub group: Option<u32>,
+    /// Whether it is known to be an MSYS or Cygwin program in the foreground process group of its terminal. Only such a
+    /// shell gives a program a group of this kind.
+    pub has_msys_foreground: bool,
 }
 
 impl ConsoleMember {
@@ -191,7 +196,8 @@ impl ConsoleMember {
 /// The parent of an MSYS program is an MSYS fork that is gone, so nothing tells who started it. It counts only when no
 /// program is known to be the shell's, and only after the start of an MSYS shell in the foreground: `shell`, or one that
 /// the user typed in it. Each other shell is the parent of what it runs, so a program with no parent there is what an
-/// ended program left.
+/// ended program left. `&` of an MSYS shell gives such a program no process group of Windows, so it also counts only in
+/// the foreground process group of its terminal, as MSYS keeps it ([`ConsoleMember::has_msys_foreground`]).
 ///
 /// `None` when `shell` is not among `members`.
 #[must_use]
@@ -231,7 +237,7 @@ fn foreground_program<'a>(
         let Some(program) = origin.program else { continue };
         let found = if origin.is_known(root) {
             &mut known
-        } else if forks_since.is_some_and(|since| since <= origin.top.started) {
+        } else if program.has_msys_foreground && forks_since.is_some_and(|since| since <= origin.top.started) {
             &mut forked
         } else {
             continue;

@@ -631,23 +631,25 @@ fn a_program_in_the_background_of_a_live_powershell_never_has_the_foreground() -
     Ok(())
 }
 
-/// The import replaces the line reader that signs, so the line of the import is the last one with a signature.
+/// Each import puts the line reader of `PSReadLine` in the place of the one that signs, until the next prompt.
 #[cfg(windows)]
 #[test]
-fn a_program_typed_after_an_import_of_the_line_reader_has_the_foreground() -> TestResult {
+fn a_powershell_signs_its_reports_again_after_each_import_of_the_line_reader() -> TestResult {
     let mut shell = PingShell::start("pwsh-import")?;
+    for prompt in [1, 2] {
+        shell.type_at_prompt(prompt, "Import-Module PSReadLine -Force")?;
+    }
     shell.type_at_prompt(
-        1,
+        3,
         "Start-Process ping -ArgumentList '-n 610 127.0.0.1' -NoNewWindow -RedirectStandardOutput ping.txt",
     )?;
-    shell.type_at_prompt(2, "Import-Module PSReadLine -Force")?;
-    shell.type_at_prompt(3, "ping -n 611 127.0.0.1 > out.txt")?;
-    wait_for("the typed program", || shell.runs("611"), |runs| *runs);
-    shell.client.drain();
+    wait_for_prompt(&mut shell.client, 4);
+    wait_for("the program in the background", || shell.runs("610"), |runs| *runs);
+    assert_eq!(shell.program(&shell.reported()), None);
+    shell.type_at_prompt(4, "ping -n 611 127.0.0.1 > out.txt")?;
+    shell.wait_for_start(4);
     shell.wait_for_program("611");
     assert!(shell.runs("610"));
-    let signed = (0..3).try_fold(0, |from, _| find_end(&shell.client.output, START_MARK, from));
-    assert_eq!(signed, None, "the import did not replace the line reader");
     shell.pane.kill(true)?;
     Ok(())
 }
