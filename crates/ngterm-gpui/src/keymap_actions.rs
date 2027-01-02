@@ -72,7 +72,11 @@ pub fn perform(poster: &Poster, action: FrontendAction, close_grace: bool, cx: &
         // the deck gives the page's element the keyboard (the core asked for the pane focus); its renderer focuses the
         // field
         FrontendAction::FocusPageSearch { page, .. } => crate::html_overlay::focus_page_search(page),
-        FrontendAction::FocusSidebarSearch(window) => focus_sidebar_search(window, cx),
+        FrontendAction::FocusSidebarSearch(window) => {
+            focus_sidebar_search(window, cx);
+            // a sync closes the menu that the field took the keyboard from
+            state::post(poster, |_| {});
+        }
     }
 }
 
@@ -87,7 +91,6 @@ fn focus_sidebar_search(window: Uuid, cx: &mut App) {
         view.search_field()
             .clone()
             .update(cx, |field, cx| field.focus(root, cx));
-        view.dismiss_menus(cx);
     });
     if focused.is_err() {
         tracing::debug!(%window, "the window closed before its search field took the keyboard");

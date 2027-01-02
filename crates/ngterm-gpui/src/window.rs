@@ -994,6 +994,7 @@ impl WindowView {
         let owner = self.sidebar.read(cx).keyboard_owner(cx);
         let keeper = self.search_field.read(cx).focus_handle(cx);
         let find = crate::search::shown_key(core, id).map(|_| self.search.read(cx).focus_handle(cx));
+        let fields = [owner.clone(), Some(keeper.clone()), find.clone()];
         let (focused, moved) = self.deck.update(cx, |deck, cx| {
             let before = deck.shown();
             deck.set_fields(keeper, find);
@@ -1009,8 +1010,10 @@ impl WindowView {
         // holds it, or a menu over a session that just came up: the deck gives it to the bar when the menu closes
         let waits = modal || (held && moved);
         self.search.update(cx, |bar, cx| bar.sync(core, !waits, window, cx));
-        if modal || self.search.read(cx).focus_handle(cx).is_focused(window) {
-            self.dismiss_menus(cx);
+        if modal || fields.iter().flatten().any(|field| field.is_focused(window)) {
+            // a menu that a dialog or a field took the keyboard from would not get it back
+            self.sidebar.update(cx, |sidebar, cx| sidebar.dismiss_menu(cx));
+            self.titlebar.update(cx, |bar, cx| bar.dismiss_menu(cx));
         }
         self.strip = core.remote_window_strip(id);
         let inset = terminal_area_inset(core, id);
@@ -1027,13 +1030,6 @@ impl WindowView {
         self.sync_title(core, dialog || alert, window, cx);
         cx.notify();
         focused
-    }
-
-    /// Closes the open menus: a dialog, the find bar or the search field took the keyboard from them, and they would not
-    /// get it back.
-    pub(crate) fn dismiss_menus(&self, cx: &mut Context<Self>) {
-        self.sidebar.update(cx, |sidebar, cx| sidebar.dismiss_menu(cx));
-        self.titlebar.update(cx, |bar, cx| bar.dismiss_menu(cx));
     }
 
     /// Whether a menu of the sidebar or the app menu is open: it holds the keyboard and is drawn over the content.
