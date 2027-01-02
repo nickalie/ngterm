@@ -36,6 +36,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
 
+use super::msys::Consoles;
 use super::{ConsoleMember, console_foreground};
 use crate::job;
 use crate::job::ProcessEntry;
@@ -242,11 +243,10 @@ fn group_in(leader: ProcessStat, listed: Option<&[ProcessEntry]>) -> Vec<Process
 fn terminal_foreground_in(pid: i32, line: &CommandLine, listed: Option<&[ProcessEntry]>) -> Option<i32> {
     let listed = listed?;
     let shell = listed.iter().find(|entry| entry.record.pid == pid)?.record;
-    let members: Vec<ConsoleMember> = std::iter::once(shell)
+    let pids = std::iter::once(shell)
         .chain(job::descendant_job(pid, listed))
-        .filter_map(|record| member(u32::try_from(record.pid).ok()?))
-        .collect();
-    console_foreground(pid, &members, line)
+        .filter_map(|record| u32::try_from(record.pid).ok());
+    console_foreground(pid, &members(pids), line)
 }
 
 /// The longest environment block read, in UTF-16 units; a block that runs on past it is not read.
@@ -306,9 +306,20 @@ fn read_environment(process: HANDLE, address: usize) -> Option<Vec<u16>> {
 /// command line; one gone or protected meanwhile is left out. `None` once `root` is gone (the pane's program ended).
 #[must_use]
 pub fn job_foreground(root: u32, pids: &[u32], line: &CommandLine) -> Option<u32> {
-    let members: Vec<ConsoleMember> = pids.iter().filter_map(|pid| member(*pid)).collect();
-    let foreground = console_foreground(i32::try_from(root).ok()?, &members, line)?;
+    let foreground = console_foreground(i32::try_from(root).ok()?, &members(pids.iter().copied()), line)?;
     u32::try_from(foreground).ok()
+}
+
+/// The processes `pids` as [`console_foreground`] weighs them.
+fn members(pids: impl Iterator<Item = u32>) -> Vec<ConsoleMember> {
+    let mut members: Vec<ConsoleMember> = pids.filter_map(member).collect();
+    if members.iter().any(ConsoleMember::is_msys_shell) {
+        let consoles = Consoles::read();
+        for member in members.iter_mut().filter(|member| !member.is_idle_shell()) {
+            member.has_msys_foreground = u32::try_from(member.pid).is_ok_and(|pid| consoles.is_in_foreground(pid));
+        }
+    }
+    members
 }
 
 /// Process `pid` as [`console_foreground`] weighs it; `None` when it cannot be opened, or its parent or its creation
@@ -323,6 +334,7 @@ fn member(pid: u32) -> Option<ConsoleMember> {
         console: console_host(&process),
         group: open(pid, PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ)
             .and_then(|process| process_group(process.as_raw_handle())),
+        has_msys_foreground: false,
     })
 }
 
