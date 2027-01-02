@@ -3358,14 +3358,20 @@ fn a_copy_replaces_the_text_that_a_program_in_another_pane_wrote_before_it(cx: &
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_program_that_wants_to_copy_asks_after_the_keys_that_follow_a_copy_by_the_user(cx: &mut TestAppContext) {
+fn a_program_that_wants_the_clipboard_asks_after_the_keys_that_follow_a_copy_by_the_user(cx: &mut TestAppContext) {
     let kitty = COPIES_ON_ENTER.replace(
         "\\033]52;c;cHJvZ3JhbQ==\\007",
         "\\033]5522;type=write\\033\\\\\\033]5522;type=wdata:mime=dGV4dC9wbGFpbg==;cHJvZ3JhbQ==\\033\\\\\
          \\033]5522;type=wdata\\033\\\\",
     );
-    for program in [COPIES_ON_ENTER, &kitty] {
-        let mut f = fixture(cx, program, config("clipboard-write = ask\n"));
+    let kitty_read = "stty -echo -icanon; printf 'ready\\r\\nhello\\r\\n'; read _; \
+                      printf 'written\\033]5522;type=read;dGV4dC9wbGFpbg==\\033\\\\'; read _; exec tr '\\033;' '\\n\\n'";
+    for (program, clipboard, shown) in [
+        (COPIES_ON_ENTER, "program", "answered"),
+        (&kitty, "program", "answered"),
+        (kitty_read, "hello", "aGVsbG8="),
+    ] {
+        let mut f = fixture(cx, program, config("clipboard-read = ask\nclipboard-write = ask\n"));
         f.wait_painted("hello");
         f.focus();
         select_hello(&mut f);
@@ -3378,8 +3384,8 @@ fn a_program_that_wants_to_copy_asks_after_the_keys_that_follow_a_copy_by_the_us
         }
         f.settle(Fixture::alert_open);
         f.answer_alert("Allow", false);
-        f.settle(|f| offered(f, STANDARD).0.as_deref() == Some("program"));
-        f.wait_painted("answered");
+        f.settle(|f| offered(f, STANDARD).0.as_deref() == Some(clipboard));
+        f.wait_painted(shown);
     }
 }
 
