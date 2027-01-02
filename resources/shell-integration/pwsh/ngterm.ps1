@@ -83,12 +83,18 @@ $global:__NgtermIntegration = & {
         # the pipeline that runs the due prompt, $null before the prompt of this script started in it
         Run      = $null
         RunningPipeline = $runningPipeline
+        # the active prompt that last ran the one of this script: that one, or a function of the user's that wraps it
+        Caller   = $null
+        ActivePrompt = {
+            $active = Microsoft.PowerShell.Management\Get-Item -LiteralPath Function:\prompt -ErrorAction Ignore
+            if ($active) { $active.ScriptBlock }
+        }
         # whether a Ctrl+C stopped the due prompt: PowerShell drops its text up to the end of the pipeline, thus also
-        # after the prompt returned it.
+        # after the prompt returned it. A prompt that replaced the one of this script is not ours to draw
         Stopped  = {
             $state = $global:__NgtermIntegration
             if ($state.Run -and "$($state.Run.PipelineStateInfo.State)" -eq 'Stopped') { return $true }
-            $state.Pending
+            $state.Pending -and [object]::ReferenceEquals((& $state.ActivePrompt), $state.Caller)
         }
         # the status the due prompt read, $null before it read it
         Status   = $null
@@ -206,6 +212,7 @@ function global:prompt {
         $state.Run = if ($state.RunningPipeline) {
             $state.RunningPipeline.Invoke([System.Management.Automation.Runspaces.Runspace]::DefaultRunspace, $null)
         }
+        $state.Caller = & $state.ActivePrompt
     }
     $state.Status = $succeeded -and -not $state.CodexFailed
     $state.CodexFailed = $false
@@ -231,6 +238,8 @@ function global:prompt {
     $state.Pending = $false
     "$text$([char]27)]133;B$([char]7)"
 }
+
+$global:__NgtermIntegration.Caller = & $global:__NgtermIntegration.ActivePrompt
 
 if ($global:__NgtermIntegration.ReadLine) {
     function global:PSConsoleHostReadLine {
