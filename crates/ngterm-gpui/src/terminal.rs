@@ -9,7 +9,7 @@
 //!   reads the right font and cell size right after an action), the owner's scale factor and grid. The Surface has no
 //!   GPUI context (the core calls it inside main-loop tasks): what it cannot do without one goes into one queue for
 //!   all terminals. The pump does it on the next foreground tick, after the core's task, but a copy by a key or the
-//!   mouse at the end of that input (`keyboard::write_copies`); binding actions are accepted for a realized terminal,
+//!   mouse at the end of that input (`keyboard::run_urgent`); binding actions are accepted for a realized terminal,
 //!   as the GTK build's were.
 //! - [`TerminalView`] (an entity per view) draws the pane's shared frame with its own row cache. The [`ViewRole::Owner`]
 //!   view lays the grid out, starts the pane at its first nonzero size (deferred out of prepaint, as GTK creates its
@@ -394,11 +394,14 @@ thread_local! {
     static EFFECTS: RefCell<Vec<(WeakEntity<Terminal>, Effect)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// How much of `queued` goes up to its newest copy.
-fn through_newest_copy(queued: &[(WeakEntity<Terminal>, Effect)]) -> usize {
-    let newest = queued
-        .iter()
-        .rposition(|(_, effect)| matches!(effect, Effect::Copy(..) | Effect::CopyHtml { .. }));
+/// How much of `queued` goes up to the newest work that the next input can depend on: a copy, or a move of the focus.
+fn through_newest_urgent(queued: &[(WeakEntity<Terminal>, Effect)]) -> usize {
+    let newest = queued.iter().rposition(|(_, effect)| {
+        matches!(
+            effect,
+            Effect::Copy(..) | Effect::CopyHtml { .. } | Effect::Emit(TerminalEvent::GotoSplit(_))
+        )
+    });
     newest.map_or(0, |newest| newest + 1)
 }
 

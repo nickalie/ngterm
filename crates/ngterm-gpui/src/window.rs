@@ -37,8 +37,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext as _, Context, DismissEvent, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyUpEvent, ModifiersChangedEvent, MouseButton, ParentElement as _, Render, Styled as _, Subscription,
-    Window, div, px, size,
+    IntoElement, KeyUpEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _,
+    Render, Styled as _, Subscription, Window, canvas, div, px, size,
 };
 use ngterm_core::model::{AppStore, Session, WindowLibrary};
 use ngterm_core::title_throttle::{TITLE_WRITE_INTERVAL, TitleStep, TitleThrottle};
@@ -1239,7 +1239,23 @@ impl Render for WindowView {
             .children(layers)
             .children(alert)
             .child(crate::chrome::resize_edges(window))
+            .child(canvas(|_, _, _| (), |_, (), window, _| watch_buttons(window)).absolute())
     }
+}
+
+/// Each press and release of a button acts before the next key. Not a listener of an element, as a popup over it takes
+/// its hover.
+fn watch_buttons(window: &mut Window) {
+    window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
+        if phase.capture() {
+            crate::main_loop::run_after_press(window, cx);
+        }
+    });
+    window.on_mouse_event(|_: &MouseUpEvent, phase, window, cx| {
+        if phase.capture() {
+            crate::main_loop::run_after_press(window, cx);
+        }
+    });
 }
 
 /// The Settings popup centered over a dimmed layer that takes every click; one outside the panel closes it.
