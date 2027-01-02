@@ -2229,7 +2229,9 @@ fn browser_failures(
         );
         result
     };
-    let outlives_the_renderer = clear();
+    let ends = Rc::new(Cell::new(0));
+    let seen = Rc::clone(&ends);
+    on_browser_end(&native.webview(), move || seen.set(seen.get() + 1)).unwrap();
     let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
     // SAFETY: crash only this test web view's renderer, exercising the engine's actual process-failure event.
     unsafe {
@@ -2239,18 +2241,13 @@ fn browser_failures(
     }
     .unwrap();
     take_report(reports, |r| matches!(r, Report::ProcessFailed { browser: false }));
-    pump_until(|| outlives_the_renderer.borrow().is_some());
-    assert_eq!(
-        outlives_the_renderer.take(),
-        Some(Ok(())),
-        "only the browser's end ends a clear"
-    );
     let under_way = clear();
     assert_eq!(*under_way.borrow(), None, "the clear is under way as its browser ends");
     // SAFETY: this handle names only the browser started under this test's temporary profile, opened with terminate access.
     let terminated = unsafe { windows_sys::Win32::System::Threading::TerminateProcess(browser, 0) };
     assert_ne!(terminated, 0);
     take_report(reports, |r| matches!(r, Report::ProcessFailed { browser: true }));
+    assert_eq!(ends.get(), 1, "the failed renderer does not count as the browser's end");
     pump_until(|| under_way.borrow().is_some());
     assert_eq!(under_way.take(), Some(Err(CLEAR_ENDED.to_owned())));
     assert!(

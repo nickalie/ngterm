@@ -1685,23 +1685,28 @@ fn start_clear(webview: &ICoreWebView2, profile: &ICoreWebView2Profile2, done: B
         Ok(())
     }));
     let ended = answer.clone();
-    let process = ProcessFailedEventHandler::create(Box::new(move |_, args| {
-        if let Some(args) = args
-            && browser_exited(&args)?
-        {
-            ended(Err(CLEAR_ENDED.to_owned()));
-        }
-        Ok(())
-    }));
-    let mut token = 0;
-    // SAFETY: a COM registration on the web view's own thread.
-    let started = unsafe { webview.add_ProcessFailed(&process, &raw mut token) }.and_then(|()| {
+    let started = on_browser_end(webview, move || ended(Err(CLEAR_ENDED.to_owned()))).and_then(|()| {
         // SAFETY: a COM call on the web view's own thread; the anchor keeps the profile's web view.
         unsafe { profile.ClearBrowsingDataAll(&handler) }
     });
     if let Err(err) = started {
         answer(Err(err.to_string()));
     }
+}
+
+/// Calls `ended` when the browser process of `webview` ends, and not when another of its processes fails.
+fn on_browser_end(webview: &ICoreWebView2, ended: impl Fn() + 'static) -> ComResult<()> {
+    let process = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+        if let Some(args) = args
+            && browser_exited(&args)?
+        {
+            ended();
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: a COM registration on the web view's own thread.
+    unsafe { webview.add_ProcessFailed(&process, &raw mut token) }
 }
 
 // MARK: - the profile and browser anchor
