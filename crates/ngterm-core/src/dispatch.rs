@@ -232,10 +232,13 @@ pub const OPERATION_RECEIPTS_ERROR: &str = "operation receipts are not taken by 
 
 /// Whether a frontend settles and syncs its windows after a request of `cmd`. The polls an idle follower repeats
 /// (`events.read`, `msg.read`) change nothing a commit or a window reads, so they skip both (upstream's window cache
-/// skip, #955).
+/// skip, #955). A script that watches the app repeats `tree` and `version` the same way.
 #[must_use]
 pub fn settles_after(cmd: Command) -> bool {
-    !matches!(cmd, Command::Events(EventsCmd::Read) | Command::Msg(MsgCmd::Read))
+    !matches!(
+        cmd,
+        Command::Events(EventsCmd::Read) | Command::Msg(MsgCmd::Read) | Command::Tree | Command::Version
+    )
 }
 
 /// Whether `cmd` runs for the control socket only while its client is there. A `msg.read` with ack takes mail out of the
@@ -1368,11 +1371,21 @@ mod tests {
     }
 
     #[test]
-    fn only_the_followers_polls_skip_the_settle() {
-        use ngterm_proto::command::MsgCmd;
-        assert!(!settles_after(Command::Events(EventsCmd::Read)));
-        assert!(!settles_after(Command::Msg(MsgCmd::Read)));
-        for cmd in [Command::Msg(MsgCmd::Ack), Command::Msg(MsgCmd::Send), Command::Tree] {
+    fn only_the_requests_that_change_nothing_skip_the_settle() {
+        use ngterm_proto::command::{MsgCmd, SessionCmd};
+        for cmd in [
+            Command::Events(EventsCmd::Read),
+            Command::Msg(MsgCmd::Read),
+            Command::Tree,
+            Command::Version,
+        ] {
+            assert!(!settles_after(cmd), "{cmd:?}");
+        }
+        for cmd in [
+            Command::Msg(MsgCmd::Ack),
+            Command::Msg(MsgCmd::Send),
+            Command::Session(SessionCmd::Status),
+        ] {
             assert!(settles_after(cmd), "{cmd:?}");
         }
     }

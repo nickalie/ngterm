@@ -417,6 +417,52 @@ fn the_reports_that_wait_land_in_one_task_with_one_settle_and_the_last_ones_show
 }
 
 #[test]
+fn titles_that_come_close_together_settle_once_and_a_directory_does_not_wait() {
+    let (mut state, _, session) = state_with_terminal();
+    let (main_loop, _held) = record(&mut state);
+    let poster = state.poster.clone();
+    let reports = crate::pane::PaneReports::default();
+    let land = |state: &mut AppState, report| {
+        crate::pane::post_report(
+            &poster,
+            session,
+            "T",
+            crate::pane::Report::Pane(report),
+            NotifyFocus::default(),
+            &reports,
+        );
+        for (_, task) in main_loop.take().into_iter().filter(|(delay, _)| delay.is_none()) {
+            task(state);
+        }
+        !state.take_unchanged()
+    };
+    let title = |n: usize| PaneReport::Title(format!("{n} a task"));
+    assert!(land(&mut state, title(0)), "the first title settles at once");
+    for n in 1..20 {
+        assert!(!land(&mut state, title(n)), "title {n} settles alone");
+    }
+    assert!(land(&mut state, PaneReport::Pwd("/other".to_owned())), "a directory");
+}
+
+#[test]
+fn the_last_title_settles_without_another_report() {
+    let (mut state, _, _) = state_with_terminal();
+    let (main_loop, _held) = record(&mut state);
+    state.reports_landed(false, true, false);
+    main_loop.take();
+    for _ in 0..3 {
+        state.reports_landed(false, true, false);
+    }
+    state.take_unchanged();
+    let mut armed = main_loop.take();
+    assert_eq!(armed.len(), 1, "one timer for all titles");
+    let (delay, settle) = armed.remove(0);
+    assert!(delay.is_some_and(|delay| delay <= super::TITLE_SETTLE));
+    settle(&mut state);
+    assert!(!state.take_unchanged(), "the windows follow the titles");
+}
+
+#[test]
 fn a_report_lands_before_the_exit_that_follows_it() {
     let (mut state, _, session) = state_with_terminal();
     let (main_loop, _held) = record(&mut state);
@@ -1766,6 +1812,26 @@ fn a_deferred_step_can_wait_again_and_panics_answer_the_socket() {
         response,
         ngterm_proto::Response::from(ControlError::HandlerPanicked(Command::Tree))
     );
+}
+
+#[test]
+fn a_tree_that_waits_for_a_listing_leaves_the_windows_alone() {
+    let host = Arc::new(ngterm_host::fakes::FakeSessionHost::new());
+    let (mut state, _, _, _dir) = presented_state_on(host);
+    let (main_loop, _held) = record(&mut state);
+    let reply = state.handle_request(&Request::new(Command::Tree));
+    assert!(state.take_unchanged(), "the request");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut steps = 0;
+    while let Some((_, step)) = main_loop.take().pop() {
+        assert!(Instant::now() < deadline, "no answer");
+        step(&mut state);
+        assert!(state.take_unchanged(), "step {steps}");
+        steps += 1;
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(steps > 0, "the tree waits for a listing");
+    assert!(reply.settled().response.ok);
 }
 
 #[test]
@@ -4110,12 +4176,15 @@ fn a_followers_poll_leaves_the_windows_alone_and_a_command_does_not() {
     for cmd in [
         Command::Events(ngterm_proto::command::EventsCmd::Read),
         Command::Msg(ngterm_proto::command::MsgCmd::Read),
+        Command::Tree,
+        Command::Version,
     ] {
         drop(state.handle_request(&Request::new(cmd)));
         assert!(state.take_unchanged(), "{cmd:?}");
         assert!(!state.take_unchanged(), "{cmd:?}");
     }
-    drop(state.handle_request(&Request::new(Command::Tree)));
+    let list = Command::Window(ngterm_proto::command::WindowCmd::List);
+    drop(state.handle_request(&Request::new(list)));
     assert!(!state.take_unchanged());
 }
 

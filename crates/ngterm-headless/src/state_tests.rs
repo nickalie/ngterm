@@ -1111,6 +1111,7 @@ fn a_followers_poll_leaves_the_terminals_to_the_next_task() {
     let polls = [
         Request::new(Command::Events(ngterm_proto::command::EventsCmd::Read)),
         Request::new(Command::Msg(ngterm_proto::command::MsgCmd::Read)),
+        Request::new(Command::Tree),
     ];
     for poll in polls {
         let (mut state, _, _) = fixture();
@@ -1129,7 +1130,8 @@ fn a_followers_poll_leaves_the_terminals_to_the_next_task() {
         drop(state.handle_request(&poll));
         state.land();
         assert_eq!(state.terminals(), 0, "{:?}", poll.cmd);
-        drop(state.handle_request(&Request::new(Command::Tree)));
+        let list = Command::Window(ngterm_proto::command::WindowCmd::List);
+        drop(state.handle_request(&Request::new(list)));
         state.land();
         assert_eq!(state.terminals(), 1, "{:?}", poll.cmd);
         state.teardown();

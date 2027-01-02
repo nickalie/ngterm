@@ -21,6 +21,7 @@ use ngterm_core::model::progress::PaneProgress;
 use ngterm_core::model::{AppStore, ProgramEnd, SearchReport, Session, StatusKeystroke};
 use ngterm_core::pane_env::{self, PaneEnv, SessionPane, StatusPane};
 use ngterm_core::paths::{self, ProcessEnv};
+use ngterm_core::remote::reconnect::is_notice;
 use ngterm_core::restore::spawn_plan::LaunchSeed;
 use ngterm_term::{Launch, PaneEvent};
 use uuid::Uuid;
@@ -445,7 +446,7 @@ pub fn post_report(
 }
 
 /// Lands `reports` in order. Titles, directories, notifications and progress settle once, together: after the last
-/// report, or before one that settles by itself. What follows a report that has the terminal replaced (a lead's role)
+/// report (titles alone possibly later, [`AppState::reports_landed`]), or before one that settles by itself. What follows a report that has the terminal replaced (a lead's role)
 /// lands in a task of its own, after the windows' sync that replaces it and takes its claim.
 fn land_reports(
     state: &mut AppState,
@@ -455,6 +456,7 @@ fn land_reports(
     exit: &ExitClaim,
 ) {
     let mut changed = false;
+    let mut titled = false;
     let mut only_progress = true;
     let mut reports = reports.into_iter();
     for (report, focus) in reports.by_ref() {
@@ -466,7 +468,11 @@ fn land_reports(
             Report::Pane(report) => {
                 only_progress = false;
                 let landed = state.take_pane_report(session, token, &report);
-                changed |= landed;
+                if matches!(&report, PaneReport::Title(title) if !is_notice(title)) {
+                    titled |= landed;
+                } else {
+                    changed |= landed;
+                }
                 if landed && state.core.awaits_replacement(token) {
                     break;
                 }
@@ -477,14 +483,14 @@ fn land_reports(
             }
             report => {
                 only_progress = false;
-                if std::mem::take(&mut changed) {
+                if std::mem::take(&mut changed) | std::mem::take(&mut titled) {
                     state.settle();
                 }
                 land_report(state, session, token, report, exit);
             }
         }
     }
-    state.reports_landed(changed, only_progress);
+    state.reports_landed(changed, titled, only_progress);
     let rest: Vec<_> = reports.collect();
     if !rest.is_empty() {
         let (token, exit) = (token.to_owned(), exit.clone());
