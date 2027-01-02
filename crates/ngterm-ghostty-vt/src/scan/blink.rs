@@ -99,8 +99,10 @@ impl Csi {
     }
 }
 
-/// The length of the sequence at the start of `bytes`, if it is all there and is no command; else 0. Colours are most
-/// of the sequences, and byte by byte they cost much of the time that the terminal needs for them.
+/// How many bytes at the start of `bytes` the tracker can pass at once. They are a whole CSI of printable bytes whose
+/// last byte ends no command here, or an ESC and a printable byte other than `[` and `c`. For all others it is 0, and
+/// the tracker reads them one by one. Colours are most of the sequences, and byte by byte they cost much of the time
+/// that the terminal needs for them.
 fn passed(bytes: &[u8]) -> usize {
     match bytes {
         [ESC, b'[', rest @ ..] => match rest.iter().position(|byte| !matches!(byte, b' '..=b'?')) {
