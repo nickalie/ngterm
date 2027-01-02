@@ -1056,6 +1056,45 @@ mod tests {
         assert_eq!((session, pane), (other, StatusPane::Left), "the click on a row");
     }
 
+    /// As [`an_input_that_moves_the_focus_gives_the_keyboard_before_the_next_key`], for the two ends of a search.
+    #[gpui_kit::test]
+    fn the_keys_that_open_and_close_the_find_bar_move_the_keyboard_before_the_next_key(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let _end = crate::terminal::QuitAtEnd(cx.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let launcher: crate::pane::Launcher = Rc::new(|_| {
+            let command = crate::pane::tests::idle_command();
+            Box::new(move |config| ngterm_term::Pane::spawn(&command, &config))
+        });
+        let (window, _, _shell) = cx.update(|cx| split_app(dir.path(), launcher, cx));
+        let any = gpui_kit::AnyWindowHandle::from(window);
+        let mut drawn = gpui_kit::VisualTestContext::from_window(any, cx);
+        drawn.update(|window, _| window.activate_window());
+        let deadline = Instant::now() + std::time::Duration::from_secs(20);
+        while pane_with_keyboard(window, cx).is_none_or(|(_, _, runs)| !runs) {
+            assert!(Instant::now() < deadline, "the pane did not start");
+            crate::terminal::run_frame(&mut drawn);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let pane = pane_with_keyboard(window, cx);
+        for find in ["ctrl-shift-f", "escape"] {
+            for key in ["ctrl-shift-f", "f", "o", "o"] {
+                let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+                any.update(cx, |_, window, cx| window.dispatch_keystroke(keystroke, cx))
+                    .unwrap();
+            }
+            let text = window.update(cx, |view, _, cx| view.search_bar().read(cx).field().read(cx).value());
+            assert_eq!(text.unwrap(), "foo", "the field gets the keys after Find");
+            let keystroke = gpui_kit::Keystroke::parse(find).unwrap();
+            any.update(cx, |_, window, cx| window.dispatch_keystroke(keystroke, cx))
+                .unwrap();
+            assert_eq!(pane_with_keyboard(window, cx), pane, "{find} in the field");
+            crate::terminal::run_frame(&mut drawn);
+        }
+    }
+
     /// As [`an_input_that_moves_the_focus_gives_the_keyboard_before_the_next_key`], for keys that a part of the app has.
     #[gpui_kit::test]
     fn a_key_of_the_app_that_shows_a_session_gives_it_the_keyboard_before_the_next_key(

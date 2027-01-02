@@ -8,9 +8,9 @@
 //!   spawned, the live font size and cell metrics (computed synchronously through the app's text system, so the core
 //!   reads the right font and cell size right after an action), the owner's scale factor and grid. The Surface has no
 //!   GPUI context (the core calls it inside main-loop tasks): what it cannot do without one goes into one queue for
-//!   all terminals. The pump does it on the next foreground tick, after the core's task, but a copy or a
-//!   `goto_split` by a key or the mouse at the end of that input (`keyboard::run_urgent`); binding actions are accepted
-//!   for a realized terminal, as the GTK build's were.
+//!   all terminals. The pump does it on the next foreground tick, after the core's task, but a copy, a
+//!   `goto_split`, or the start or the end of a search by a key or the mouse at the end of that input
+//!   (`keyboard::run_urgent`); binding actions are accepted for a realized terminal, as the GTK build's were.
 //! - [`TerminalView`] (an entity per view) draws the pane's shared frame with its own row cache. The [`ViewRole::Owner`]
 //!   view lays the grid out, starts the pane at its first nonzero size (deferred out of prepaint, as GTK creates its
 //!   surface on a tick once the area has a size) and resizes it; a [`ViewRole::Viewer`] (the dashboard's second
@@ -36,6 +36,7 @@ mod element;
 mod font;
 pub mod input;
 mod keyboard;
+pub(crate) use keyboard::run_urgent;
 mod keycodes;
 pub mod kitty;
 pub mod link_label;
@@ -391,8 +392,20 @@ enum Effect {
 }
 
 impl Effect {
+    /// The next key is not for this terminal.
     fn moves_focus(&self) -> bool {
-        matches!(self, Self::Emit(TerminalEvent::GotoSplit(_)))
+        matches!(
+            self,
+            Self::Emit(TerminalEvent::GotoSplit(_) | TerminalEvent::StartSearch(_))
+        )
+    }
+
+    /// The next input can depend on it: a copy, or a move of the focus, also the one back from the find bar.
+    fn is_urgent(&self) -> bool {
+        matches!(
+            self,
+            Self::Copy(..) | Self::CopyHtml { .. } | Self::Emit(TerminalEvent::EndSearch)
+        ) || self.moves_focus()
     }
 }
 
@@ -401,11 +414,9 @@ thread_local! {
     static EFFECTS: RefCell<Vec<(WeakEntity<Terminal>, Effect)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// How much of `queued` goes up to the newest work that the next input can depend on: a copy, or a move of the focus.
+/// How much of `queued` goes up to the newest urgent work ([`Effect::is_urgent`]).
 fn through_newest_urgent(queued: &[(WeakEntity<Terminal>, Effect)]) -> usize {
-    let newest = queued
-        .iter()
-        .rposition(|(_, effect)| matches!(effect, Effect::Copy(..) | Effect::CopyHtml { .. }) || effect.moves_focus());
+    let newest = queued.iter().rposition(|(_, effect)| effect.is_urgent());
     newest.map_or(0, |newest| newest + 1)
 }
 

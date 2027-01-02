@@ -569,8 +569,8 @@ and how this build does it where the OS matters:
 - Input for a pane that is not ready waits in order and goes to its program when the pane is ready (`Early` in
   `crates/ngterm-gpui/src/terminal/keyboard.rs`). A pane is not ready until its program starts, or while another
   machine leads it. A chord bound to `goto_split` does not wait. A key sequence waits, and the input after one that ends
-  in `goto_split` is dropped. If the pane loses the keyboard, the input is dropped. All of it is also dropped above 1024
-  inputs, or if the first one waited 10 seconds.
+  in `goto_split` is dropped, as is the input after a chord that starts a search. If the pane loses the keyboard, the
+  input is dropped. All of it is also dropped above 1024 inputs, or if the first one waited 10 seconds.
 - `notify` banners get a notification slot of their own per session, replaced and cleared as upstream's
   (freedesktop `replaces_id` and `CloseNotification` on Linux, a toast's group and tag on Windows).
 - Live sessions: a fish login shell claims `live-sessions` as zsh does, with the shell integration's root merged into

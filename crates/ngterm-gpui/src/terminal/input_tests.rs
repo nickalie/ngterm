@@ -4920,6 +4920,18 @@ fn a_goto_split_acts_before_the_program_starts(cx: &mut TestAppContext) {
     );
 }
 
+/// The text after a start of a search is for the find bar. An Escape ends no search here, and the program gets the rest.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn input_that_waited_ends_at_the_start_of_a_search_and_not_at_an_escape(cx: &mut TestAppContext) {
+    let binds = "keybind = ctrl+b=start_search\nkeybind = performable:escape=end_search";
+    let (mut f, launch) = not_ready_with(cx, RECORD, config(binds));
+    f.type_keys("x escape y ctrl-b l s");
+    f.launch(launch);
+    f.settle(|f| f.events.borrow().contains(&TerminalEvent::StartSearch(String::new())));
+    assert_eq!(f.got("z"), "x\u{1b}yz");
+}
+
 /// A key that waited follows the rules of a new key: the question takes it and its repeats.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]

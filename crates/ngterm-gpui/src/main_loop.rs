@@ -121,9 +121,17 @@ pub fn drive<S: 'static>(
         after(&state, cx);
     });
     let (queued, runs) = (tasks.clone(), Rc::clone(&run));
-    cx.set_global(InputTurn(Rc::new(move |cx| {
+    let pass: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
         for task in std::iter::from_fn(|| queued.try_recv().ok()).take(INPUT_TURN_TASKS) {
             runs(task, cx);
+        }
+    });
+    cx.set_global(InputTurn(Rc::new(move |cx| {
+        pass(cx);
+        // a search that a task starts or ends moves the focus in a second task, which its terminal posts
+        if crate::terminal::run_urgent(cx) {
+            let pass = Rc::clone(&pass);
+            cx.defer(move |cx| pass(cx));
         }
     })));
     cx.spawn(async move |cx| {
@@ -137,8 +145,8 @@ pub fn drive<S: 'static>(
 /// Runs one task and lands it.
 type RunTask<S> = Rc<dyn Fn(MainTask<S>, &mut App)>;
 
-/// The most tasks that one input event runs: its own can post others, and a busy control socket must not hold the next
-/// key back.
+/// The most tasks that one pass of an input event runs, and an event has two passes at most: its own can post others, and
+/// a busy control socket must not hold the next key back.
 const INPUT_TURN_TASKS: usize = 16;
 
 /// Runs the queued tasks now ([`run_after_input`]).

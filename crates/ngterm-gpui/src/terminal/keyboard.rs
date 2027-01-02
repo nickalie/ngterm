@@ -116,11 +116,11 @@ fn all_terminals() -> Vec<Rc<Shared>> {
 }
 
 /// Puts the copies of this input on their clipboard at its end, as the next input can be a paste anywhere, and lets a
-/// `goto_split` move the focus, as the next key belongs to the other pane. The work that came before them goes first, in
-/// its order.
-pub(super) fn run_urgent(cx: &mut App) {
+/// `goto_split` or a search move the focus, as the next key belongs to what gets it. The work that came before them goes
+/// first, in its order. Whether there was any.
+pub(crate) fn run_urgent(cx: &mut App) -> bool {
     if EFFECTS.with_borrow(|queued| through_newest_urgent(queued)) == 0 {
-        return;
+        return false;
     }
     for shared in all_terminals() {
         let _ = shared.terminal.update(cx, Terminal::take_events);
@@ -129,6 +129,7 @@ pub(super) fn run_urgent(cx: &mut App) {
     for (terminal, effect) in queued {
         let _ = terminal.update(cx, |terminal, cx| run_effect(&terminal.shared, effect, cx));
     }
+    true
 }
 
 /// The owner view holding `window`'s keyboard.
@@ -610,7 +611,7 @@ impl TerminalView {
             for effect in effects {
                 self.terminal.update(cx, |_, cx| run_effect(&shared, effect, cx));
             }
-            // a sequence that ended in a `goto_split`
+            // a sequence that ended in a `goto_split`, or a search that started
             if leaves {
                 break;
             }
