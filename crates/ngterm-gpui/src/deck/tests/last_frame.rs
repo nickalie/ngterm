@@ -84,21 +84,29 @@ fn screen(h: &mut Harness<'_>, session: Uuid) -> String {
         .join("\n")
 }
 
+/// Turns until the screen of `session` shows `text`, or fails with what it shows.
+fn until_shown(h: &mut Harness<'_>, session: Uuid, text: &str) {
+    let shown = h.turns_until(|h| screen(h, session).contains(text));
+    assert!(
+        shown,
+        "timed out waiting for {text:?}; the screen shows:\n{}",
+        screen(h, session)
+    );
+}
+
 /// The keys go to the pane of `session`.
 fn assert_keys_go_to(h: &mut Harness<'_>, session: Uuid) {
     let token = h.token(session, StatusPane::Left);
     assert!(h.focused(session, &token), "the shown session has the keyboard");
     h.cx.simulate_keystrokes("k e y");
-    h.until("the keys to reach the shown session", |h| {
-        screen(h, session).contains("key")
-    });
+    until_shown(h, session, "key");
 }
 
 /// The program of `session` got no input until now.
 fn assert_got_nothing(h: &mut Harness<'_>, session: Uuid) {
     let token = h.token(session, StatusPane::Left);
     h.shared(session, &token).pane().unwrap().write(b"end\r").unwrap();
-    h.until("the line of the test", |h| screen(h, session).contains("end"));
+    until_shown(h, session, "end");
     let screen = screen(h, session);
     assert!(screen.trim_start().starts_with("end"), "{screen:?}");
 }
@@ -152,7 +160,7 @@ fn the_wheel_before_the_selected_session_draws_scrolls_nothing(cx: &mut TestAppC
     for line in 0..60 {
         let line = format!("line {line:02}");
         pane.write(format!("{line}\r").as_bytes()).unwrap();
-        h.until("the line", |h| screen(h, ids[0]).contains(&line));
+        until_shown(&mut h, ids[0], &line);
     }
     let at_the_end = || pane.read_text(TextRegion::Viewport).unwrap().contains("line 59");
     let wheel = || {
@@ -206,9 +214,7 @@ fn files_dropped_before_the_selected_session_draws_reach_no_pane(cx: &mut TestAp
         paths,
     });
     h.cx.simulate_event(FileDropEvent::Submit { position: spot() });
-    h.until("the path in the shown session", |h| {
-        screen(h, ids[1]).contains("dropped.txt")
-    });
+    until_shown(&mut h, ids[1], "dropped.txt");
 }
 
 /// A change of a page, a place on the pane that goes with it, and what makes the change.

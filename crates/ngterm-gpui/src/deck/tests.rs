@@ -315,14 +315,21 @@ impl Harness<'_> {
     }
 
     /// Turns until `done` holds (the panes' threads run meanwhile), or fails.
-    fn until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
+    fn until(&mut self, what: &str, done: impl FnMut(&mut Self) -> bool) {
+        assert!(self.turns_until(done), "timed out waiting for {what}");
+    }
+
+    /// Turns until `done` holds or [`DEADLINE`] passes; whether it held.
+    fn turns_until(&mut self, mut done: impl FnMut(&mut Self) -> bool) -> bool {
         let deadline = Instant::now() + DEADLINE;
         loop {
             self.turn();
             if done(self) {
-                return;
+                return true;
             }
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            if Instant::now() >= deadline {
+                return false;
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
     }
