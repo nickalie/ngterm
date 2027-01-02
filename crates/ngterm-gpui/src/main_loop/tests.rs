@@ -185,3 +185,29 @@ fn a_task_closing_the_loop_drops_the_ones_queued_behind_it(cx: &mut TestAppConte
     cx.run_until_parked();
     state.read_with(cx, |seen, _| assert_eq!(*seen, ["quit"]));
 }
+
+#[gpui_kit::test]
+fn the_tasks_of_an_input_event_run_before_the_next_event(cx: &mut TestAppContext) {
+    let (main_loop, state, landed) = driven::<Seen>(cx, Vec::new());
+    for n in 0..3 {
+        main_loop
+            .post(Box::new(move |seen: &mut Seen| seen.push((n, true))))
+            .unwrap();
+    }
+    cx.update(run_after_input);
+    state.read_with(cx, |seen, _| assert_eq!(*seen, [(0, true), (1, true), (2, true)]));
+    assert_eq!(landed.get(), 3, "each one lands");
+}
+
+#[gpui_kit::test]
+fn an_input_event_leaves_a_long_queue_to_the_loop(cx: &mut TestAppContext) {
+    let (main_loop, state, _) = driven::<u32>(cx, 0);
+    let all = u32::try_from(INPUT_TURN_TASKS).unwrap() + 5;
+    for _ in 0..all {
+        main_loop.post(Box::new(|count: &mut u32| *count += 1)).unwrap();
+    }
+    cx.update(run_after_input);
+    state.read_with(cx, |count, _| assert_eq!(*count, all - 5));
+    cx.run_until_parked();
+    state.read_with(cx, |count, _| assert_eq!(*count, all));
+}

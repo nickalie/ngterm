@@ -874,7 +874,7 @@ fn acts_in_app(keystroke: &gpui_kit::Keystroke, contexts: &[KeyContext]) -> bool
 }
 
 /// Posts what fired; a custom command carries the terminal typed in, read now.
-fn fire(origin: KeyOrigin, fired: Fired, window: &Window, cx: &App) {
+fn fire(origin: KeyOrigin, fired: Fired, window: &Window, cx: &mut App) {
     #[cfg(test)]
     ROUTER.with_borrow_mut(|router| router.fired.push(fired.clone()));
     let Some(poster) = ROUTER.with_borrow(|router| router.poster.clone()) else {
@@ -887,6 +887,7 @@ fn fire(origin: KeyOrigin, fired: Fired, window: &Window, cx: &App) {
     state::post(&poster, move |state: &mut AppState| {
         state.keymap_fired(origin, fired, typing);
     });
+    crate::main_loop::run_after_input(cx);
 }
 
 /// What the router did with a press.

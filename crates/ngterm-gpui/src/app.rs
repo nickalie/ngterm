@@ -857,6 +857,11 @@ mod tests {
 
     /// A shell with a private persisted model, a real GPUI loop, and a launcher that starts no process.
     fn test_shell(dir: &Path, cx: &mut App) -> Shell {
+        test_shell_with(dir, Rc::new(|_| Box::new(|_| Err(ngterm_term::PaneError::Closed))), cx)
+    }
+
+    /// [`test_shell`] with its terminals launched by `launcher`.
+    fn test_shell_with(dir: &Path, launcher: crate::pane::Launcher, cx: &mut App) -> Shell {
         gpui_kit::init(cx);
         cx.set_global(crate::status_glyph::Motion::default());
         let env = MapEnv::new()
@@ -879,7 +884,7 @@ mod tests {
                 socket: dir.join("control.sock").to_string_lossy().into_owned(),
                 program_version: "1.2.3".to_owned(),
             },
-            Rc::new(|_| Box::new(|_| Err(ngterm_term::PaneError::Closed))),
+            launcher,
             crate::terminal::TerminalConfig::default(),
             poster,
             Watermarks {
@@ -915,6 +920,139 @@ mod tests {
             })
             .ok()
             .flatten()
+    }
+
+    /// The pane that has the keyboard in the shown session of `window`, and whether it runs.
+    fn pane_with_keyboard(
+        window: gpui_kit::WindowHandle<crate::window::WindowView>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> Option<(uuid::Uuid, ngterm_core::model::StatusPane, bool)> {
+        window
+            .update(cx, |view, window, cx| {
+                let deck = view.deck().read(cx);
+                let session = deck.shown()?;
+                let panes = deck.page(session)?.panes();
+                let pane = panes.iter().find(|pane| pane.focus_handle(cx).is_focused(window))?;
+                Some((session, pane.spec.pane, pane.shared().is_realized()))
+            })
+            .unwrap()
+    }
+
+    /// The app with its loop, its window on a session with a split, and that window's other session, all of it run by
+    /// `launcher`.
+    fn split_app(
+        dir: &Path,
+        launcher: crate::pane::Launcher,
+        cx: &mut App,
+    ) -> (gpui_kit::WindowHandle<crate::window::WindowView>, uuid::Uuid) {
+        use ngterm_proto::{Args, Command, command::SessionCmd};
+
+        let shell = Rc::new(test_shell_with(dir, launcher, cx));
+        crate::keymap_dispatch::init(cx);
+        let other = shell.state.update(cx, |state, _| {
+            state.core.set_keymap_os(ngterm_core::keymap::KeymapOs::Linux);
+            let split = Request {
+                cmd: Command::Session(SessionCmd::Split),
+                target: None,
+                args: Some(Args::default()),
+            };
+            assert!(state.core.dispatch(&split).ok);
+            let window = state.core.library().active_window_id().unwrap();
+            let store = state.core.library_mut().store_mut(window).unwrap();
+            let (workspace, active) = (store.workspaces()[0].id(), store.active_session().unwrap().id());
+            let other = store.add_session(workspace, ngterm_core::model::NewSession::at_cwd("/other"));
+            store.select_session(Some(active));
+            other.unwrap()
+        });
+        let landing = Rc::clone(&shell);
+        main_loop::drive(
+            shell.main_loop.tasks(),
+            shell.state.clone(),
+            move |state, cx| land(&landing, state, cx),
+            cx,
+        )
+        .detach();
+        land(&shell, &shell.state, cx);
+        let windows = shell.windows.borrow();
+        let window = windows.frontmost(&shell.state.read(cx).core).unwrap().handle;
+        (window, other)
+    }
+
+    /// A click whose press and release come with no turn of the loop between or after them.
+    fn click_at_once(
+        window: gpui_kit::AnyWindowHandle,
+        position: gpui_kit::Point<gpui_kit::Pixels>,
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{MouseDownEvent, MouseUpEvent, PlatformInput};
+
+        let (button, click_count) = (gpui_kit::MouseButton::Left, 1);
+        let down = PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            click_count,
+            ..MouseDownEvent::default()
+        });
+        let up = PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            click_count,
+            ..MouseUpEvent::default()
+        });
+        for event in [down, up] {
+            window
+                .update(cx, |_, window, cx| window.dispatch_event(event, cx))
+                .unwrap();
+        }
+    }
+
+    /// The next key can come in the same pass of the system's queue, so nothing parks between the input and the check.
+    #[gpui_kit::test]
+    fn an_input_that_moves_the_focus_gives_the_keyboard_before_the_next_key(cx: &mut gpui_kit::TestAppContext) {
+        use ngterm_core::model::StatusPane;
+
+        cx.executor().allow_parking();
+        let _end = crate::terminal::QuitAtEnd(cx.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let launcher: crate::pane::Launcher = Rc::new(|_| {
+            let command = crate::pane::tests::idle_command();
+            Box::new(move |config| ngterm_term::Pane::spawn(&command, &config))
+        });
+        let (window, other) = cx.update(|cx| split_app(dir.path(), launcher, cx));
+        let any = gpui_kit::AnyWindowHandle::from(window);
+        let mut drawn = gpui_kit::VisualTestContext::from_window(any, cx);
+        drawn.update(|window, _| window.activate_window());
+        // `goto_split` is a binding of a terminal that runs
+        let mut until_it_runs = |cx: &mut gpui_kit::TestAppContext| {
+            let deadline = Instant::now() + std::time::Duration::from_secs(20);
+            while pane_with_keyboard(window, cx).is_none_or(|(_, _, runs)| !runs) {
+                assert!(Instant::now() < deadline, "the pane did not start");
+                crate::terminal::run_frame(&mut drawn);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let held = |cx: &mut gpui_kit::TestAppContext| pane_with_keyboard(window, cx).map(|(_, pane, _)| pane);
+        until_it_runs(cx);
+        assert_eq!(held(cx), Some(StatusPane::Right));
+        for (keys, pane) in [
+            ("ctrl-shift-left", StatusPane::Left),
+            ("ctrl-shift-right", StatusPane::Right),
+            ("ctrl-alt-left", StatusPane::Left),
+        ] {
+            let keystroke = gpui_kit::Keystroke::parse(keys).unwrap();
+            let pressed = keystroke.clone();
+            any.update(cx, |_, window, cx| window.dispatch_keystroke(pressed, cx))
+                .unwrap();
+            assert_eq!(held(cx), Some(pane), "{keys}");
+            let up = gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke });
+            any.update(cx, |_, window, cx| window.dispatch_event(up, cx)).unwrap();
+            until_it_runs(cx);
+        }
+
+        let row = drawn.debug_bounds("row:other").expect("the row is laid out").center();
+        click_at_once(any, row, cx);
+        let (session, pane, _) = pane_with_keyboard(window, cx).expect("a pane has the keyboard");
+        assert_eq!((session, pane), (other, StatusPane::Left), "the click on a row");
     }
 
     fn answer(shell: &Shell, label: &str, cx: &mut App) {

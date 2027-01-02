@@ -7,10 +7,11 @@
 //! its deadline.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use gpui_kit::{App, BackgroundExecutor, Entity, Task};
+use gpui_kit::{App, BackgroundExecutor, Entity, Global, Task, Window};
 use ngterm_host::{MainLoop, MainLoopClosed, MainTask};
 
 /// The delayed tasks waiting for their timers, by id; `None` once the loop is closed.
@@ -113,15 +114,53 @@ pub fn drive<S: 'static>(
     after: impl Fn(&Entity<S>, &mut App) + 'static,
     cx: &mut App,
 ) -> Task<()> {
+    let run: RunTask<S> = Rc::new(move |task, cx| {
+        state.update(cx, |state, _| task(state));
+        after(&state, cx);
+    });
+    let (queued, runs) = (tasks.clone(), Rc::clone(&run));
+    cx.set_global(InputTurn(Rc::new(move |cx| {
+        for task in std::iter::from_fn(|| queued.try_recv().ok()).take(INPUT_TURN_TASKS) {
+            runs(task, cx);
+        }
+    })));
     cx.spawn(async move |cx| {
         while let Ok(task) = tasks.recv().await {
-            cx.update(|cx| {
-                state.update(cx, |state, _| task(state));
-                after(&state, cx);
-            });
+            cx.update(|cx| run(task, cx));
             futures_lite::future::yield_now().await;
         }
     })
+}
+
+/// Runs one task and lands it.
+type RunTask<S> = Rc<dyn Fn(MainTask<S>, &mut App)>;
+
+/// The most tasks that one input event runs: its own can post others, and a busy control socket must not hold the next
+/// key back.
+const INPUT_TURN_TASKS: usize = 16;
+
+/// Runs the queued tasks now ([`run_after_input`]).
+struct InputTurn(Rc<dyn Fn(&mut App)>);
+
+impl Global for InputTurn {}
+
+/// Runs the queued tasks at the end of this input event: the system can hand over the next key in the same pass, and
+/// that key belongs to what this event gave the keyboard to.
+pub fn run_after_input(cx: &mut App) {
+    cx.defer(|cx| {
+        if let Some(turn) = cx.try_global::<InputTurn>().map(|turn| Rc::clone(&turn.0)) {
+            turn(cx);
+        }
+    });
+}
+
+/// As [`run_after_input`], for a mouse button: the press can move the focus itself, and the listeners that tell the deck
+/// so run as the window draws.
+pub fn run_after_press(window: &Window, cx: &mut App) {
+    window.defer(cx, |window, cx| {
+        window.draw(cx).clear(cx);
+        run_after_input(cx);
+    });
 }
 
 #[cfg(test)]

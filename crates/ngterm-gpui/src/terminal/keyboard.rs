@@ -40,7 +40,7 @@ use ngterm_core::keymap::TypingSurface;
 use ngterm_term::{ClipboardLocation, KeyPosition, Pane, SelectionText, Typing};
 
 use super::input::{DeadKeys, KeyStroke};
-use super::{EFFECTS, Shared, Terminal, TerminalSurface, TerminalView, run_effect, through_newest_copy};
+use super::{EFFECTS, Shared, Terminal, TerminalSurface, TerminalView, run_effect, through_newest_urgent};
 
 /// A terminal owner view the interceptor can hand keys to.
 struct Owner {
@@ -108,16 +108,17 @@ fn all_terminals() -> Vec<Rc<Shared>> {
     OWNERS.with_borrow(|owners| owners.iter().filter_map(|owner| owner.shared.upgrade()).collect())
 }
 
-/// Puts the copies of this input on their clipboard at its end, as the next input can be a paste anywhere. The work that
-/// came before them goes first, in its order.
-pub(super) fn write_copies(cx: &mut App) {
-    if EFFECTS.with_borrow(|queued| through_newest_copy(queued)) == 0 {
+/// Puts the copies of this input on their clipboard at its end, as the next input can be a paste anywhere, and lets a
+/// `goto_split` move the focus, as the next key belongs to the other pane. The work that came before them goes first, in
+/// its order.
+pub(super) fn run_urgent(cx: &mut App) {
+    if EFFECTS.with_borrow(|queued| through_newest_urgent(queued)) == 0 {
         return;
     }
     for shared in all_terminals() {
         let _ = shared.terminal.update(cx, Terminal::take_events);
     }
-    let queued: Vec<_> = EFFECTS.with_borrow_mut(|queued| queued.drain(..through_newest_copy(queued)).collect());
+    let queued: Vec<_> = EFFECTS.with_borrow_mut(|queued| queued.drain(..through_newest_urgent(queued)).collect());
     for (terminal, effect) in queued {
         let _ = terminal.update(cx, |terminal, cx| run_effect(&terminal.shared, effect, cx));
     }
@@ -361,7 +362,7 @@ impl TerminalView {
             return false;
         }
         let taker = self.take_key(stroke, cx);
-        write_copies(cx);
+        run_urgent(cx);
         if taker == KeyTaker::Question {
             self.keys.handed_back = Some(stroke.identity);
         } else {

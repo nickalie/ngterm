@@ -1351,6 +1351,7 @@ impl Deck {
                     state.settle();
                 }
             });
+            crate::main_loop::run_after_input(cx);
             return;
         }
         let points = pane.shared.font_points();
