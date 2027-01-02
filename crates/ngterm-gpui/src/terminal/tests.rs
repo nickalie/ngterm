@@ -1019,6 +1019,7 @@ fn the_focused_cursor_blinks_and_an_unfocused_one_does_not(cx: &mut TestAppConte
         "Ghostty's default cursor blinks"
     );
     cx.update(|window, cx| {
+        window.activate_window();
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
     });
@@ -1040,6 +1041,43 @@ fn the_focused_cursor_blinks_and_an_unfocused_one_does_not(cx: &mut TestAppConte
     );
 }
 
+/// A terminal off the screen, or in a window without the keyboard, asks for no frame: its cursor does not blink.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_cursor_out_of_sight_or_in_an_inactive_window_asks_for_no_frame(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let terminal = terminal(cx, "printf 'blink'; exec sleep 5", dir.path());
+    let (view, cx) = cx.add_window_view(|_, cx| TerminalView::new(&terminal, ViewRole::Owner, cx));
+    wait_painted(&view, cx, "blink");
+    cx.update(|window, cx| {
+        window.activate_window();
+        let focus = view.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    cx.run_until_parked();
+    let asked = Rc::new(std::cell::Cell::new(0));
+    let counter = Rc::clone(&asked);
+    cx.update(|_, cx| {
+        cx.observe(&view, move |_, _| counter.set(counter.get() + 1)).detach();
+    });
+    let blinks = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        asked.set(0);
+        for _ in 0..4 {
+            cx.executor().advance_clock(super::BLINK_INTERVAL);
+            cx.run_until_parked();
+        }
+        asked.get()
+    };
+    assert_eq!(blinks(cx), 4, "on the screen");
+    view.update(cx, |view, cx| view.set_shown(false, cx));
+    assert_eq!(blinks(cx), 0, "hidden");
+    view.update(cx, |view, cx| view.set_shown(true, cx));
+    assert_eq!(blinks(cx), 4, "on the screen again");
+    cx.deactivate_window();
+    assert_eq!(blinks(cx), 0, "the window lost the keyboard");
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn a_cursor_a_program_starts_blinking_while_idle_blinks(cx: &mut TestAppContext) {
@@ -1049,6 +1087,7 @@ fn a_cursor_a_program_starts_blinking_while_idle_blinks(cx: &mut TestAppContext)
     let terminal = terminal(cx, script, dir.path());
     let (view, cx) = cx.add_window_view(|_, cx| TerminalView::new(&terminal, ViewRole::Owner, cx));
     cx.update(|window, cx| {
+        window.activate_window();
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
     });
