@@ -1252,7 +1252,7 @@ def marking_machine(request, adapter, launch, tmp_path):
     """The shell reports each command line. No autosave comes between the end of a program and the hangup."""
     if request.param == "bash" and sys.platform == "darwin":
         pytest.skip("Ghostty has no integration for the bash 3.2 of macOS")
-    with shell_machine("rerun", adapter, launch, tmp_path, request.param, autosave_seconds=20) as machine:
+    with shell_machine("rerun", adapter, launch, tmp_path, request.param, autosave_seconds=15) as machine:
         machine.pane_shell = request.param
         yield machine
 
