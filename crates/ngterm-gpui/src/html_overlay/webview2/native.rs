@@ -35,8 +35,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2ContextMenuItem, ICoreWebView2ContextMenuItemCollection, ICoreWebView2Controller,
     ICoreWebView2Environment, ICoreWebView2Environment7, ICoreWebView2EnvironmentOptions,
     ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
-    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2NavigationStartingEventArgs3, ICoreWebView2Profile2,
-    ICoreWebView2Settings7, ICoreWebView2WebResourceRequest, ICoreWebView2WebResourceRequestedEventArgs,
+    ICoreWebView2NavigationStartingEventArgs, ICoreWebView2NavigationStartingEventArgs3,
+    ICoreWebView2ProcessFailedEventArgs, ICoreWebView2Profile2, ICoreWebView2Settings7,
+    ICoreWebView2WebResourceRequest, ICoreWebView2WebResourceRequestedEventArgs,
 };
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
@@ -1152,16 +1153,20 @@ fn wire_navigation(
     let sent = Rc::clone(post);
     let process = ProcessFailedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
-        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-        // SAFETY: the event's own arguments, read on its thread.
-        unsafe { args.ProcessFailedKind(&raw mut kind) }?;
         sent(Report::ProcessFailed {
-            browser: kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+            browser: browser_exited(&args)?,
         });
         Ok(())
     }));
     // SAFETY: as above.
     unsafe { webview.add_ProcessFailed(&process, &raw mut token) }
+}
+
+fn browser_exited(args: &ICoreWebView2ProcessFailedEventArgs) -> ComResult<bool> {
+    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+    // SAFETY: the event's own arguments, read on its thread.
+    unsafe { args.ProcessFailedKind(&raw mut kind) }?;
+    Ok(kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED)
 }
 
 /// Refuses what a page would load past the navigation policy, with a 403 that never reaches the network. The app's
@@ -1657,28 +1662,45 @@ pub fn clear_profile(
         })
         .and_then(|profile| profile.cast::<ICoreWebView2Profile2>());
     match profile {
-        Ok(profile) => start_clear(&profile, done),
+        Ok(profile) => start_clear(&webview, &profile, done),
         Err(err) => done(Err(err.to_string())),
     }
     Some(environment)
 }
 
-/// Starts the clear of `profile`.
-fn start_clear(profile: &ICoreWebView2Profile2, done: Box<dyn FnOnce(Result<(), String>)>) {
-    let answer = Rc::new(RefCell::new(Some(done)));
-    let answered = Rc::clone(&answer);
+const CLEAR_ENDED: &str = "the web engine ended before it emptied the store; restart ngterm and clear it again";
+
+/// Starts the clear of `profile`, which `webview` is on. `WebView2` drops the clear's own callback when the browser
+/// process ends, so that end answers too.
+fn start_clear(webview: &ICoreWebView2, profile: &ICoreWebView2Profile2, done: Box<dyn FnOnce(Result<(), String>)>) {
+    let waiting = Rc::new(RefCell::new(Some(done)));
+    let answer = move |result| {
+        if let Some(done) = waiting.take() {
+            done(result);
+        }
+    };
+    let cleared = answer.clone();
     let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
-        if let Some(done) = answered.take() {
-            done(result.map_err(|err| err.to_string()));
+        cleared(result.map_err(|err| err.to_string()));
+        Ok(())
+    }));
+    let ended = answer.clone();
+    let process = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+        if let Some(args) = args
+            && browser_exited(&args)?
+        {
+            ended(Err(CLEAR_ENDED.to_owned()));
         }
         Ok(())
     }));
-    // SAFETY: a COM call on the web view's own thread; the anchor keeps the profile's web view.
-    let started = unsafe { profile.ClearBrowsingDataAll(&handler) };
-    if let Err(err) = started
-        && let Some(done) = answer.take()
-    {
-        done(Err(err.to_string()));
+    let mut token = 0;
+    // SAFETY: a COM registration on the web view's own thread.
+    let started = unsafe { webview.add_ProcessFailed(&process, &raw mut token) }.and_then(|()| {
+        // SAFETY: a COM call on the web view's own thread; the anchor keeps the profile's web view.
+        unsafe { profile.ClearBrowsingDataAll(&handler) }
+    });
+    if let Err(err) = started {
+        answer(Err(err.to_string()));
     }
 }
 

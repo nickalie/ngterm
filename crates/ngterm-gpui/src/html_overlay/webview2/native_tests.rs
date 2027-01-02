@@ -2222,10 +2222,26 @@ fn browser_failures(
     }
     .unwrap();
     take_report(reports, |r| matches!(r, Report::ProcessFailed { browser: false }));
+    let clear = || {
+        let result = Rc::new(RefCell::new(None));
+        let done = Rc::clone(&result);
+        start_clear(
+            &native.webview(),
+            &profile,
+            Box::new(move |answer| {
+                done.replace(Some(answer));
+            }),
+        );
+        result
+    };
+    let under_way = clear();
+    assert_eq!(*under_way.borrow(), None, "the clear is under way as its browser ends");
     // SAFETY: this handle names only the browser started under this test's temporary profile, opened with terminate access.
     let terminated = unsafe { windows_sys::Win32::System::Threading::TerminateProcess(browser, 0) };
     assert_ne!(terminated, 0);
     take_report(reports, |r| matches!(r, Report::ProcessFailed { browser: true }));
+    pump_until(|| under_way.borrow().is_some());
+    assert_eq!(under_way.take(), Some(Err(CLEAR_ENDED.to_owned())));
     assert!(
         native
             .add_world_script("1", super::super::super::documents::WORLD)
@@ -2255,14 +2271,7 @@ fn browser_failures(
         Err(async_channel::TryRecvError::Closed) => true,
         Err(async_channel::TryRecvError::Empty) => false,
     });
-    let result = Rc::new(RefCell::new(None));
-    let done = Rc::clone(&result);
-    start_clear(
-        &profile,
-        Box::new(move |answer| {
-            done.replace(Some(answer));
-        }),
-    );
+    let result = clear();
     pump_until(|| result.borrow().is_some());
     assert!(
         result.take().unwrap().is_err(),
