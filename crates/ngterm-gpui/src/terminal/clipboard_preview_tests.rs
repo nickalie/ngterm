@@ -238,9 +238,7 @@ fn prompt_over(
         );
         preview
     });
-    for _ in 0..2 {
-        super::super::run_frame(cx);
-    }
+    super::super::run_frame(cx);
     (cx, preview)
 }
 

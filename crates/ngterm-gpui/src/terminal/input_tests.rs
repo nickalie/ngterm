@@ -3495,7 +3495,8 @@ fn a_key_and_a_paste_before_a_prompt_is_on_the_screen_go_to_the_program(cx: &mut
     let mut f = prompt_off_screen(cx);
     f.type_keys("enter ctrl-shift-v");
     assert!(f.alert_open() && !prompt_has_keyboard(&mut f));
-    f.settle(prompt_has_keyboard);
+    super::run_frame(f.cx);
+    assert!(prompt_has_keyboard(&mut f), "the first frame with the prompt is enough");
     f.type_keys("enter");
     let text = f.cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(text.as_deref(), Some("program"), "Enter on the prompt allows");
