@@ -70,6 +70,27 @@ impl Session {
             restore.disarm_foreground();
         }
     }
+
+    /// Puts back what the pane of identity `pane` restored with before the change to `written`, whose write failed. A
+    /// newer pin stays, and so does what else changed while the write waited. Whether anything changed.
+    pub(crate) fn put_back_pane_restore(&mut self, written: &PaneRestore, previous: PaneRestore, pane: Uuid) -> bool {
+        let restore = if self.pane_identity == pane {
+            &mut self.restore
+        } else if self.split_pane_identity == Some(pane) {
+            &mut self.split_restore
+        } else {
+            return false;
+        };
+        if restore == written {
+            *restore = previous;
+        } else if restore.same_pin(written) {
+            restore.command = previous.command;
+            restore.agent_ended = previous.agent_ended;
+        } else {
+            return false;
+        }
+        true
+    }
 }
 
 impl AppStore {
@@ -143,29 +164,6 @@ impl AppStore {
         *restore = ended;
         self.save();
         true
-    }
-
-    /// Puts back what pane `pane` restored with before the change to `written`, whose write failed. A newer pin stays,
-    /// and so does what else changed while the write waited.
-    pub(crate) fn put_back_pane_restore(
-        &mut self,
-        written: &PaneRestore,
-        previous: PaneRestore,
-        pane: StatusPane,
-        id: Uuid,
-    ) {
-        let Some(restore) = self.session_mut(id).and_then(|session| session.pane_restore_mut(pane)) else {
-            return;
-        };
-        if restore == written {
-            *restore = previous;
-        } else if restore.same_pin(written) {
-            restore.command = previous.command;
-            restore.agent_ended = previous.agent_ended;
-        } else {
-            return;
-        }
-        self.save();
     }
 }
 
@@ -306,6 +304,37 @@ mod tests {
                 ..PaneRestore::default()
             };
             assert_eq!(store.session(id).unwrap().pane_restore(pane), Some(&unnamed), "no name");
+        }
+    }
+
+    #[test]
+    fn a_pin_goes_back_to_its_own_pane_after_the_panes_moved() {
+        type Move = fn(&mut AppStore, Uuid);
+        // the pane that had the pin is on the right at first; what each pane has after the move
+        let moves: [(Move, [Option<&str>; 2]); 4] = [
+            (|_, _| {}, [None, Some("old")]),
+            (AppStore::swap_panes_unrealized, [Some("old"), None]),
+            (
+                |store, id| {
+                    store.promote_split(id);
+                },
+                [Some("old"), None],
+            ),
+            (AppStore::close_split, [None, None]),
+        ];
+        for (index, (moves, after)) in moves.into_iter().enumerate() {
+            let (mut store, id) = store_with_session();
+            store.set_split_visibility(id, true, None);
+            let pane = store.session(id).unwrap().split_pane_identity.unwrap();
+            moves(&mut store, id);
+            let session = store.session_mut(id).unwrap();
+            let old = PaneRestore {
+                command: Some("old".to_owned()),
+                ..PaneRestore::default()
+            };
+            let put_back = session.put_back_pane_restore(&PaneRestore::default(), old, pane);
+            let pins = [&session.restore, &session.split_restore].map(|restore| restore.command.as_deref());
+            assert_eq!((put_back, pins), (after != [None, None], after), "move {index}");
         }
     }
 

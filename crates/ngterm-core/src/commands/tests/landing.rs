@@ -55,6 +55,12 @@ impl Disk {
             self.outcomes.send(*outcome).unwrap();
         }
     }
+
+    /// Refuses the save of `file` that waits, and no command looks at it yet.
+    fn refuses(&self, file: &Path) {
+        self.answer(&[false]);
+        assert!(!writer::wait(file));
+    }
 }
 
 fn begin(core: &mut Core, cmd: Command, target: Option<String>, args: Args) -> Dispatched {
@@ -63,12 +69,16 @@ fn begin(core: &mut Core, cmd: Command, target: Option<String>, args: Args) -> D
 }
 
 fn pin(core: &mut Core, line: &str) -> Dispatched {
-    let id = first_session(core);
     let set = args(|a| {
         a.mode = Some("set".to_owned());
         a.command = Some(line.to_owned());
     });
-    begin(core, PIN, Some(wire(id)), set)
+    pin_with(core, set)
+}
+
+fn pin_with(core: &mut Core, args: Args) -> Dispatched {
+    let id = first_session(core);
+    begin(core, PIN, Some(wire(id)), args)
 }
 
 fn choose_mode(core: &mut Core, mode: &str) -> Dispatched {
@@ -286,6 +296,123 @@ fn a_pin_that_a_newer_one_replaced_lands_with_it() {
         assert!(first.ok && second.ok, "{first:?} {second:?}");
         assert_eq!(held.as_deref(), Some("second"));
         assert!(saved.contains("\"second\""), "{saved}");
+    });
+}
+
+#[test]
+fn a_pin_that_changes_nothing_waits_for_the_one_that_it_relies_on() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = persistent_served(dir.path());
+        assert!(pin(&mut core, "old").finish_now(&mut core).ok);
+        let disk = Disk::start(dir.path());
+        let first = pin(&mut core, "new");
+        let repeat = pin(&mut core, "new");
+        // the end of the agent of the old pin, which the new one replaced
+        let release = args(|a| {
+            a.mode = Some("clear".to_owned());
+            a.before = Some("old".to_owned());
+        });
+        let release = pin_with(&mut core, release);
+        let waiting = [first, repeat, release].map(|waits| still_waits(&mut core, PIN, waits));
+        disk.refuses(&file);
+        let late = pin(&mut core, "new");
+        for waits in waiting.into_iter().chain([late]) {
+            assert_eq!(refusal(&waits.finish_now(&mut core)), PIN_REFUSED);
+        }
+        assert_eq!(pinned(&core).as_deref(), Some("old"));
+
+        drop(disk);
+        assert!(pin(&mut core, "new").finish_now(&mut core).ok);
+        let repeat = pin(&mut core, "new");
+        assert!(
+            matches!(&repeat, Dispatched::Done(answer) if answer.ok),
+            "nothing waits: {repeat:?}"
+        );
+    });
+}
+
+#[test]
+fn a_pin_after_one_whose_refusal_nobody_saw_goes_back_to_the_one_on_the_disk() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = persistent_served(dir.path());
+        assert!(pin(&mut core, "old").finish_now(&mut core).ok);
+        let disk = Disk::start(dir.path());
+        let first = pin(&mut core, "first");
+        disk.refuses(&file);
+        let second = pin(&mut core, "second");
+        disk.refuses(&file);
+        drop(disk);
+        for waits in [second, first] {
+            assert_eq!(refusal(&waits.finish_now(&mut core)), PIN_REFUSED);
+        }
+        let _ = core.commit();
+        assert!(nothing_waits(&core) && writer::wait(&file));
+        assert_eq!(pinned(&core).as_deref(), Some("old"));
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.contains("\"old\"") && !saved.contains("\"first\""), "{saved}");
+    });
+}
+
+#[test]
+fn an_undone_close_has_the_pin_on_the_disk_and_not_the_refused_one() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = persistent_served(dir.path());
+        assert!(pin(&mut core, "old").finish_now(&mut core).ok);
+        let disk = Disk::start(dir.path());
+        let waits = pin(&mut core, "refused");
+        let (window, id) = (window(&core), first_session(&core));
+        let store = core.library_mut().store_mut(window).unwrap();
+        assert!(store.soft_close_session(id));
+        disk.refuses(&file);
+        drop(disk);
+        assert_eq!(refusal(&waits.finish_now(&mut core)), PIN_REFUSED);
+        let _ = core.commit();
+        assert!(nothing_waits(&core));
+        assert!(core.library_mut().store_mut(window).unwrap().undo_pending_close(None));
+        let _ = core.commit();
+        assert_eq!(pinned(&core).as_deref(), Some("old"));
+        assert!(writer::wait(&file));
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.contains("\"old\"") && !saved.contains("\"refused\""), "{saved}");
+    });
+}
+
+#[test]
+fn the_pin_of_a_closed_pane_does_not_come_to_the_next_split() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, file) = persistent_served(dir.path());
+        let (window, id) = (window(&core), first_session(&core));
+        let split = |core: &mut Core| {
+            let store = core.library_mut().store_mut(window).unwrap();
+            store.set_split_visibility(id, true, None);
+        };
+        split(&mut core);
+        let mut change = args(|a| {
+            a.mode = Some("set".to_owned());
+            a.command = Some("old".to_owned());
+            a.pane = Some("right".to_owned());
+        });
+        assert!(pin_with(&mut core, change.clone()).finish_now(&mut core).ok);
+        let disk = Disk::start(dir.path());
+        change.mode = Some("clear".to_owned());
+        let waits = pin_with(&mut core, change);
+        core.library_mut().store_mut(window).unwrap().close_split(id);
+        split(&mut core);
+        disk.refuses(&file);
+        drop(disk);
+        assert_eq!(refusal(&waits.finish_now(&mut core)), PIN_REFUSED);
+        let _ = core.commit();
+        assert!(nothing_waits(&core));
+        let session = core.library().store(window).unwrap().session(id).unwrap();
+        assert!(session.split.exists);
+        assert_eq!(
+            (&session.restore.command, &session.split_restore.command),
+            (&None, &None)
+        );
     });
 }
 

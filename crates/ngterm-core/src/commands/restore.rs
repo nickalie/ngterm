@@ -18,7 +18,8 @@ use ngterm_proto::command::RestoreCmd;
 use ngterm_proto::{ControlResult, Request, Response};
 use uuid::Uuid;
 
-use super::landing::after_landing;
+use super::landing::{Unlanded, after_landing};
+use super::relaunch::pane_key;
 use super::{args_of, not_found, parse_pane, session_store, unknown_pane_id};
 use crate::Core;
 use crate::command_restore::{MAX_PIN_BYTES, has_control_character};
@@ -90,11 +91,12 @@ fn pin_pane(core: &mut Core, request: &Request) -> Result<Dispatched, ControlErr
         PaneAddress::UnknownToken(token) => return Err(unknown_pane_id(&token)),
         PaneAddress::Pane(resolved) => resolved.unwrap_or(StatusPane::Left),
     };
-    match pane {
+    let key = match pane {
         StatusPane::Scratch => return Err(ControlError::rejected("the scratch terminal is never restored")),
-        StatusPane::Right if !session.split.exists => return Err(ControlError::rejected("session has no split")),
-        _ => {}
-    }
+        StatusPane::Right if !session.split.exists => None,
+        _ => pane_key(session, pane),
+    };
+    let key = (id, key.ok_or_else(|| ControlError::rejected("session has no split"))?);
     let previous = session.pane_restore(pane).cloned().unwrap_or_default();
     let applies = args
         .before
@@ -122,17 +124,16 @@ fn pin_pane(core: &mut Core, request: &Request) -> Result<Dispatched, ControlErr
         ..ControlResult::default()
     };
     let result = result_of(&result)?;
-    let Some(written) = written else {
-        return Ok(Dispatched::Done(result));
+    let saves = match written {
+        Some(written) => core.save_pin(key, previous, written),
+        // the pin that made this one change nothing can still wait for the disk
+        None => Some(
+            core.restore
+                .unlanded_pins
+                .get(&key)
+                .map_or_else(Vec::new, Unlanded::newest_saves),
+        ),
     };
-    let window = core.library().window_holding_session(id);
-    let saves = window.and_then(|window| core.save_window_followed(window));
-    if let Some(saves) = &saves {
-        let unlanded = core.restore.unlanded_pins.entry((id, pane)).or_default();
-        unlanded.push(previous, written, saves.clone());
-    } else if let Some(store) = window.and_then(|window| core.library_mut().store_mut(window)) {
-        store.put_back_pane_restore(&written, previous, pane, id);
-    }
     Ok(after_landing(core, saves, result, |_| {
         ControlError::rejected("failed to save the restore override, the previous value is still in effect").into()
     }))

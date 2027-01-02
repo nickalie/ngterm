@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use ngterm_proto::Response;
+use uuid::Uuid;
 
 use crate::Core;
 use crate::dispatch::Dispatched;
@@ -80,6 +81,21 @@ impl<T> Unlanded<T> {
         self.0.is_empty()
     }
 
+    /// The saves of the newest change; none when nothing waits.
+    pub(crate) fn newest_saves(&self) -> Vec<Landing> {
+        self.0.last().map_or_else(Vec::new, |change| change.saves.clone())
+    }
+
+    /// Gives the newest change its `saves`. `None` is a save that was not taken: the change goes, with what it wrote and
+    /// the value to put back.
+    pub(crate) fn follow_newest(&mut self, saves: Option<Vec<Landing>>) -> Option<(T, T)> {
+        let Some(saves) = saves else {
+            return self.0.pop().map(|change| (change.written, change.before));
+        };
+        self.0.last_mut()?.saves = saves;
+        None
+    }
+
     /// Forgets the changes that landed and the ones that they replaced. When the disk refused the newest change, gives
     /// what it wrote and the value to put back. A value that came in another way, which no change here wrote as `same`
     /// tells, is not passed over.
@@ -120,11 +136,41 @@ impl Core {
             refused.extend(changes.settle(PaneRestore::same_pin).map(|change| (*pane, change)));
             !changes.is_empty()
         });
-        for ((id, pane), (written, before)) in refused {
-            let window = self.library.window_holding_session(id);
-            if let Some(store) = window.and_then(|window| self.library.store_mut(window)) {
-                store.put_back_pane_restore(&written, before, pane, id);
-            }
+        for (pane, (written, before)) in refused {
+            self.put_back_pin(pane, &written, before);
+        }
+    }
+
+    /// Changes pane `pane` of session `id` from `before` to `written` and saves its window; `None` when the save was
+    /// not taken, and the pane then has `before` again.
+    pub(crate) fn save_pin(
+        &mut self,
+        (id, pane): (Uuid, Uuid),
+        before: PaneRestore,
+        written: PaneRestore,
+    ) -> Option<Vec<Landing>> {
+        let unlanded = self.restore.unlanded_pins.entry((id, pane)).or_default();
+        // before the save, which settles: a change that the disk refused meanwhile still knows what the disk has
+        unlanded.push(before, written, vec![Landing::default()]);
+        let window = self.library.window_holding_session(id);
+        let saves = window.and_then(|window| self.save_window_followed(window));
+        let unlanded = self.restore.unlanded_pins.entry((id, pane)).or_default();
+        if let Some((written, before)) = unlanded.follow_newest(saves.clone()) {
+            self.put_back_pin((id, pane), &written, before);
+        }
+        saves
+    }
+
+    /// A session in a soft close takes it too, for an undo. Its window is not saved: the file keeps the session until the
+    /// close is final.
+    fn put_back_pin(&mut self, (id, pane): (Uuid, Uuid), written: &PaneRestore, before: PaneRestore) {
+        let Some(session) = self.library.held_session_mut(id) else {
+            return;
+        };
+        if session.put_back_pane_restore(written, before, pane)
+            && let Some(store) = self.library.store_for_session_mut(id)
+        {
+            store.save();
         }
     }
 }

@@ -108,9 +108,10 @@ pub(crate) struct RestoreRuntime {
     /// read before it is dropped (`restore::autosave`).
     pub(crate) capture_generation: u64,
     pub(crate) exit_clock: ExitClock,
-    /// The restore modes and the pins whose saves wait for the disk ([`Core::settle_unlanded`]).
+    /// The restore modes and the pins whose saves wait for the disk ([`Core::settle_unlanded`]); a pin by its session and
+    /// pane identity, which stays with a pane that moves.
     pub(crate) unlanded_mode: Unlanded<AppSettings>,
-    pub(crate) unlanded_pins: HashMap<(Uuid, StatusPane), Unlanded<PaneRestore>>,
+    pub(crate) unlanded_pins: HashMap<(Uuid, Uuid), Unlanded<PaneRestore>>,
 }
 
 impl fmt::Debug for RestoreRuntime {
