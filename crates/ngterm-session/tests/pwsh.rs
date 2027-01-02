@@ -1011,49 +1011,38 @@ fn a_ctrl_c_during_a_prompt_that_draws_itself_leaves_powershells_prompt() -> Tes
     Ok(())
 }
 
-/// What keeps the integration's prompt in `$global:inner`.
-const KEEP_INNER: &str =
-    "$global:inner = (Microsoft.PowerShell.Management\\Get-Item -LiteralPath Function:\\prompt).ScriptBlock";
-
-/// A pane of `shell` with the prompt `ok> ` of a profile, the integration, and then `after`.
-fn ok_prompt_pane(name: &str, shell: &str, dir: &Path, after: &str) -> TestResult<(Pane, Client)> {
+/// A pane of `shell` whose prompt wraps the integration's `ok> `, as a Python environment's does. `$global:mode` tells it
+/// to hold before or after it runs the integration's, or to show `plain> ` without it.
+fn wrapped_prompt_pane(name: &str, shell: &str, dir: &Path, mode: &str) -> TestResult<(Pane, Client)> {
     let resources = staged_resources(dir)?;
     let environment = session_environment(dir, &resources)?;
+    let wrapper = "$global:inner = (Microsoft.PowerShell.Management\\Get-Item -LiteralPath Function:\\prompt).ScriptBlock ; \
+                   function global:hold { [System.Console]::Write('<held>') ; \
+                   Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600 } ; \
+                   function global:prompt { if ($global:mode -eq 'plain') { return 'plain' + '> ' } ; \
+                   if ($global:mode -eq 'before') { hold } ; $text = & $global:inner ; \
+                   if ($global:mode -eq 'after') { hold } ; $text }";
     let mut argv = vec![shell.to_owned()];
     argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
     argv.push(format!(
-        "function global:prompt {{ 'ok> ' }} ; {} ; {after}",
+        "$global:mode = '{mode}' ; function global:prompt {{ 'ok> ' }} ; {} ; {wrapper}",
         shell_integration::PWSH_LOAD
     ));
     let (pane, creator) = Pane::spawn(config(name, dir, session(argv, &environment, dir)))?;
     Ok((pane, Client::new(creator)))
 }
 
-/// A Ctrl+C that stops the prompt after the integration's own prompt function ended still leaves the integrated prompt.
-/// PowerShell drops all output of a prompt whose pipeline it stopped, up to the end of that pipeline, and shows its
-/// bare `PS>`. A prompt of the user's that wraps the integration's holds there, so the Ctrl+C always lands after it.
+/// A Ctrl+C that stops the prompt after the integration's own prompt function ended still leaves the integrated prompt:
+/// PowerShell drops the output of a prompt that it stopped at any time before the end of its pipeline.
 #[test]
 fn a_ctrl_c_after_the_integrations_prompt_ended_leaves_the_integrated_prompt() -> TestResult {
     for shell in powershells()? {
         let dir = tempfile::tempdir()?;
-        let wrapper = "$global:hold = $true ; function global:prompt { $text = & $global:inner ; \
-                       if ($global:hold) { [System.Console]::Write('<held>') ; \
-                       Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600 } ; $text }";
-        let (pane, mut client) = ok_prompt_pane(
-            "pwsh-prompt-wrapped",
-            &shell,
-            dir.path(),
-            &format!("{KEEP_INNER} ; {wrapper}"),
-        )?;
+        let (pane, mut client) = wrapped_prompt_pane("pwsh-prompt-wrapped", &shell, dir.path(), "after")?;
         let held = expect_raw_after(&mut client, b"<held>", 0);
         pane.write(b"\x03")?;
         let redrawn = expect_prompt_after(&mut client, b"ok> ", held);
-        type_at_prompt(
-            &pane,
-            &mut client,
-            1,
-            &format!("$global:hold = $false ; {}", exit_three()),
-        )?;
+        type_at_prompt(&pane, &mut client, 1, &format!("$global:mode = '' ; {}", exit_three()))?;
         // the prompt after it ran to its end, and is drawn once
         let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07", redrawn);
         let next = expect_prompt_after(&mut client, b"ok> ", ran);
@@ -1066,7 +1055,7 @@ fn a_ctrl_c_after_the_integrations_prompt_ended_leaves_the_integrated_prompt() -
             String::from_utf8_lossy(&client.output)
         );
         // a line that runs the prompt itself does not hide the stop of the next one
-        type_at_prompt(&pane, &mut client, 3, "$null = prompt ; $global:hold = $true")?;
+        type_at_prompt(&pane, &mut client, 3, "$null = prompt ; $global:mode = 'after'")?;
         let held = expect_raw_after(&mut client, b"<held>", ran_again);
         pane.write(b"\x03")?;
         expect_prompt_after(&mut client, b"ok> ", held);
@@ -1075,66 +1064,27 @@ fn a_ctrl_c_after_the_integrations_prompt_ended_leaves_the_integrated_prompt() -
     Ok(())
 }
 
-/// A prompt that the user defines at the prompt replaces the integration's. The line editor does not draw over it, also
-/// after a command line ran the integration's prompt and a Ctrl+C stopped that line, and the prompt gets its marks.
-#[test]
-fn a_prompt_that_replaces_the_integrations_keeps_its_text_and_gets_its_marks() -> TestResult {
-    for shell in powershells()? {
-        let dir = tempfile::tempdir()?;
-        let (pane, mut client) = ok_prompt_pane("pwsh-prompt-replaced", &shell, dir.path(), KEEP_INNER)?;
-        type_at_prompt(
-            &pane,
-            &mut client,
-            1,
-            &format!("function prompt {{ 'mine' + '> ' }} ; {}", exit_three()),
-        )?;
-        let kept = expect_kept_prompt_after(&mut client, b"mine> ", Some(b"\x1b]133;D;3\x07"), 0);
-        // a line that runs the integration's prompt ends there for the marks, and the next lines have their own end
-        type_at_prompt(
-            &pane,
-            &mut client,
-            2,
-            "$null = & $global:inner ; 'sleep' + 'ing' ; Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600",
-        )?;
-        let sleeping = expect_raw_after(&mut client, b"sleeping", kept);
-        pane.write(b"\x03")?;
-        let kept = expect_kept_prompt_after(&mut client, b"mine> ", None, sleeping);
-        type_at_prompt(&pane, &mut client, 3, "'next-' + 'line'")?;
-        let ran = expect_raw_after(&mut client, b"next-line", kept);
-        expect_kept_prompt_after(&mut client, b"mine> ", Some(b"\x1b]133;D;0\x07"), ran);
-        pane.kill(true)?;
-    }
-    Ok(())
-}
-
-/// A prompt of the user's that runs the integration's only at times gets its marks each time: the line editor does not
-/// draw over the prompt without it, nor over the bare `PS>` of one that a Ctrl+C stopped before it got to it.
+/// The line editor does not draw over a prompt of the user's that did not run the integration's, and marks it: not after
+/// a command line ran the integration's and a Ctrl+C stopped that line, and not over the bare `PS>` of a prompt that a
+/// Ctrl+C stopped before it got to the integration's.
 #[test]
 fn a_prompt_that_skips_the_integrations_keeps_its_text_and_gets_its_marks() -> TestResult {
     for shell in powershells()? {
         let dir = tempfile::tempdir()?;
-        let wrapper = "$global:mode = '' ; function global:prompt { if ($global:mode -eq 'plain') { return 'plain' + '> ' } \
-                       ; if ($global:mode -eq 'hold') { [System.Console]::Write('<held>') ; \
-                       Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600 } ; & $global:inner }";
-        let (pane, mut client) = ok_prompt_pane(
-            "pwsh-prompt-skipped",
-            &shell,
-            dir.path(),
-            &format!("{KEEP_INNER} ; {wrapper}"),
-        )?;
-        let first = expect_prompt_after(&mut client, b"ok> ", 0);
-        type_at_prompt(
-            &pane,
-            &mut client,
-            1,
-            &format!("$global:mode = 'plain' ; {}", exit_three()),
-        )?;
-        let plain = expect_kept_prompt_after(&mut client, b"plain> ", Some(b"\x1b]133;D;3\x07"), first);
-        type_at_prompt(&pane, &mut client, 2, "$null = & $global:inner ; $global:mode = 'hold'")?;
-        let held = expect_raw_after(&mut client, b"<held>", plain);
+        let (pane, mut client) = wrapped_prompt_pane("pwsh-prompt-skipped", &shell, dir.path(), "")?;
+        let plain = format!("$global:mode = 'plain' ; {}", exit_three());
+        type_at_prompt(&pane, &mut client, 1, &plain)?;
+        let kept = expect_kept_prompt_after(&mut client, b"plain> ", Some(b"\x1b]133;D;3\x07"), 0);
+        // the integration's prompt ends the line for the marks, so the prompt after it has no second end
+        type_at_prompt(&pane, &mut client, 2, "$null = & $global:inner ; hold")?;
+        let held = expect_raw_after(&mut client, b"<held>", kept);
         pane.write(b"\x03")?;
-        let bare = expect_kept_prompt_after(&mut client, b"PS>", None, held);
-        type_at_prompt(&pane, &mut client, 3, &format!("$global:mode = '' ; {}", exit_three()))?;
+        let kept = expect_kept_prompt_after(&mut client, b"plain> ", None, held);
+        type_at_prompt(&pane, &mut client, 3, "$global:mode = 'before'")?;
+        let held = expect_raw_after(&mut client, b"<held>", kept);
+        pane.write(b"\x03")?;
+        let bare = expect_kept_prompt_after(&mut client, b"PS>", Some(b"\x1b]133;D;0\x07"), held);
+        type_at_prompt(&pane, &mut client, 4, &format!("$global:mode = '' ; {}", exit_three()))?;
         let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07", bare);
         expect_prompt_after(&mut client, b"ok> ", ran);
         pane.kill(true)?;
