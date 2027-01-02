@@ -487,13 +487,21 @@ pub(crate) fn screen_text(buffer: &[u8]) -> String {
     lines.join("\n")
 }
 
-/// The id and the generation of each image of a full row buffer, and how many placements they have.
-pub(crate) fn images(buffer: &[u8]) -> (Vec<(u32, u64)>, u32) {
+#[derive(Default)]
+pub(crate) struct Images {
+    /// The id and the generation of each image.
+    pub(crate) held: Vec<(u32, u64)>,
+    /// The image id and the first row of each placement.
+    pub(crate) placed: Vec<(u32, i32)>,
+}
+
+/// The images of a full row buffer.
+pub(crate) fn images(buffer: &[u8]) -> Images {
     let mut reader = Reader(buffer);
     reader.skip(6);
     let flags = reader.u16();
     if flags & FRAME_IMAGES == 0 {
-        return (Vec::new(), 0);
+        return Images::default();
     }
     reader.skip(30);
     for _ in 0..reader.u16() {
@@ -506,14 +514,23 @@ pub(crate) fn images(buffer: &[u8]) -> (Vec<(u32, u64)>, u32) {
     }
     let selected = usize::from(reader.u16());
     reader.skip(selected * 6 + 8);
-    let images = (0..reader.u32())
+    let held: Vec<(u32, u64)> = (0..reader.u32())
         .map(|_| {
             let key = (reader.u32(), reader.u64());
             reader.skip(8);
             key
         })
         .collect();
-    (images, reader.u32())
+    let placed = (0..reader.u32())
+        .map(|_| {
+            let image = usize::try_from(reader.u32()).expect("an index");
+            reader.skip(5);
+            let row = reader.u32().cast_signed();
+            reader.skip(32);
+            (held[image].0, row)
+        })
+        .collect();
+    Images { held, placed }
 }
 
 pub(crate) struct Reader<'a>(&'a [u8]);

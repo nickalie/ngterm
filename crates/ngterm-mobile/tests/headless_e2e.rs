@@ -85,7 +85,7 @@
 //! The test of [`pictures`] prints a picture in the pane: it is there again after a hide and a show, after a lost link
 //! and after Take control, each of which attaches the pane to a new terminal. Two more print several: one larger than
 //! what a phone gets for an attach does not come and leaves nothing behind, while the ones around it come, and an
-//! attach in the middle of a picture keeps the one before it.
+//! attach in the middle of a picture keeps the one before it, and the other comes after its last part.
 //!
 //! Without `sshd` a test skips with a reason, unless `CI` is set: there it fails.
 //!

@@ -1,7 +1,8 @@
 //! A picture that stands on the screen of the machine's pane before the phone attaches it: it is there after the phone
 //! hid and showed the pane, after a lost link and after Take control. One that is larger than what a phone gets for an
 //! attach leaves no image behind, on the shell's screen under a full-screen program too, and those around it come. An
-//! attach in the middle of a picture that the program sends in parts keeps the picture that was there.
+//! attach in the middle of a picture that the program sends in parts keeps the picture that was there. The other one
+//! comes after its last part, with its pixels, and what the program draws below it is in the right rows.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 use ngterm_mobile::rows::FRAME_IMAGES;
 
 use crate::machine::{World, quoted};
-use crate::phone::{Client, GRID, MACHINE_ID, WAIT, block_on, enter, images};
+use crate::phone::{Client, GRID, Images, MACHINE_ID, WAIT, block_on, enter, images};
 use crate::steps::{create_and_read, reconnect};
 
 const SIDE: u32 = 200;
@@ -103,20 +104,25 @@ const PART: usize = 4096;
 /// A picture of this many pixels a side takes 23 MB as it is sent: more than the 16 MiB that a phone gets.
 const TOO_LARGE: u32 = 2400;
 
-/// Draws a picture of `side` x `side` random pixels over four rows, in parts as `kitten icat` sends it.
-fn draw(id: u32, side: u32) -> String {
-    use base64::Engine as _;
+/// The red, green and blue of the `side` x `side` random pixels of the picture `id`.
+fn noise(id: u32, side: u32) -> Vec<u8> {
+    let length = usize::try_from(side * side * 3).expect("a length");
     let mut state = 0x2545_F491_4F6C_DD1D_u64 ^ u64::from(id);
-    let noise: Vec<u8> = (0..(side * side * 3).div_ceil(8))
+    (0..length.div_ceil(8))
         .flat_map(|_| {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
             state.to_le_bytes()
         })
-        .collect();
-    let bytes = usize::try_from(side * side * 3).expect("a length");
-    let data = base64::engine::general_purpose::STANDARD.encode(&noise[..bytes]);
+        .take(length)
+        .collect()
+}
+
+/// Draws the picture `id` of `side` x `side` pixels over four rows, in parts as `kitten icat` sends it.
+fn draw(id: u32, side: u32) -> String {
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(noise(id, side));
     let mut keys = format!("a=T,q=2,i={id},f=24,s={side},v={side},c=10,r=4,");
     let mut left = data.as_str();
     let mut out = String::new();
@@ -198,35 +204,44 @@ impl<'a> Stage<'a> {
             .wait("the pane attached again", |seen| seen.attached > attached);
     }
 
-    /// Waits until the pane shows `text` and holds the images `ids` alone, each with one placement and with pixels.
-    fn wait(&mut self, when: &str, text: &str, ids: &[u32]) {
+    /// Waits until the pane shows `text` and holds `pictures` alone, each one given as its id, its side and its first
+    /// row: with one placement, and with the pixels that the program sent.
+    fn wait(&mut self, when: &str, text: &str, pictures: &[(u32, u32, i32)]) {
         self.phone.wait_screen(text);
+        let rows: Vec<(u32, i32)> = pictures.iter().map(|(id, _, row)| (*id, *row)).collect();
+        let sent: Vec<(u32, Vec<u8>)> = pictures
+            .iter()
+            .map(|(id, side, _)| {
+                let pixels = noise(*id, *side);
+                let opaque = pixels.chunks(3).flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255]);
+                (*id, opaque.collect())
+            })
+            .collect();
         let deadline = Instant::now() + WAIT;
         loop {
             self.phone.drain();
             let pane = self.phone.terminal.clone().expect("a shown pane");
-            let frame = pane.frame(0).expect("a frame");
-            let (held, placements) = images(&frame);
-            let mut found: Vec<u32> = held.iter().map(|(id, ..)| *id).collect();
-            found.sort_unstable();
-            if found == ids && placements as usize == ids.len() && self.opaque(&held) {
+            let Images { held, mut placed } = images(&pane.frame(0).expect("a frame"));
+            placed.sort_unstable();
+            let mut shown: Vec<(u32, Vec<u8>)> = held
+                .iter()
+                .filter_map(|(id, generation)| Some((*id, pane.image(*id, *generation)?.pixels)))
+                .collect();
+            shown.sort_unstable();
+            if held.len() == sent.len() && placed == rows && shown == sent {
                 return;
             }
+            let wrong: Vec<u32> = shown
+                .iter()
+                .filter(|one| !sent.contains(one))
+                .map(|(id, _)| *id)
+                .collect();
             assert!(
                 Instant::now() < deadline,
-                "{when}: the pane holds {held:?} with {placements} placements, not {ids:?} with their pixels"
+                "{when}: the pane holds {held:?} at the rows {placed:?}, not {rows:?}; not the pixels sent: {wrong:?}"
             );
             thread::sleep(Duration::from_millis(50));
         }
-    }
-
-    /// Whether each image has its pixels: one that only holds the place of an image is transparent.
-    fn opaque(&self, held: &[(u32, u64)]) -> bool {
-        let pane = self.phone.terminal.as_ref().expect("a shown pane");
-        held.iter().all(|(id, generation)| {
-            pane.image(*id, *generation)
-                .is_some_and(|image| image.pixels.chunks(4).all(|pixel| pixel[3] == 255))
-        })
     }
 }
 
@@ -237,33 +252,37 @@ pub(crate) fn a_picture_past_the_limit_leaves_nothing_behind(world: &World, phon
     stage.phone.wait_screen("drawn");
 
     stage.attach_again();
-    stage.wait("after an attach", "drawn", &[1, 3]);
+    stage.wait("after an attach", "drawn", &[(1, 64, 0), (3, 64, 8)]);
     stage.print(&format!("\r\n{}more", draw(4, 64)));
-    stage.wait("a later picture", "more", &[1, 3, 4]);
+    stage.wait("a later picture", "more", &[(1, 64, 0), (3, 64, 8), (4, 64, 13)]);
 
     stage.print(&format!("\x1b[?1049h\x1b[H{}full", draw(1, 64)));
-    stage.wait("the full-screen program", "full", &[1]);
+    stage.wait("the full-screen program", "full", &[(1, 64, 0)]);
     stage.attach_again();
-    stage.wait("after an attach under it", "full", &[1]);
+    stage.wait("after an attach under it", "full", &[(1, 64, 0)]);
     stage.print("\x1b[?1049l");
-    stage.wait("after its end", "more", &[1, 3, 4]);
+    stage.wait("after its end", "more", &[(1, 64, 0), (3, 64, 8), (4, 64, 13)]);
 }
 
 pub(crate) fn an_attach_in_the_middle_of_a_picture_keeps_the_one_before_it(world: &World, phone: &mut Client) {
     let mut stage = Stage::new(world, phone);
     stage.print(&format!("{}first\r\n", draw(1, 64)));
-    stage.wait("the first picture", "first", &[1]);
+    stage.wait("the first picture", "first", &[(1, 64, 0)]);
     let second = draw(2, 200);
     let cut = second[..second.len() / 2].rfind("\x1b_G").expect("a part");
     stage.print(&second[..cut]);
 
     stage.attach_again();
-    stage.wait("in the middle of the second", "first", &[1]);
+    stage.wait("in the middle of the second", "first", &[(1, 64, 0)]);
     stage.print(&format!("{}second", &second[cut..]));
-    stage.wait("after the end of the second", "second", &[1]);
+    stage.wait("after the end of the second", "second", &[(1, 64, 0), (2, 200, 5)]);
     stage.print(&format!("\r\n{}third", draw(3, 64)));
-    stage.wait("the third picture", "third", &[1, 3]);
+    stage.wait("the third picture", "third", &[(1, 64, 0), (2, 200, 5), (3, 64, 10)]);
 
     stage.attach_again();
-    stage.wait("after one more attach", "third", &[1, 2, 3]);
+    stage.wait(
+        "after one more attach",
+        "third",
+        &[(1, 64, 0), (2, 200, 5), (3, 64, 10)],
+    );
 }
