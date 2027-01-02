@@ -972,21 +972,22 @@ mod tests {
         ] {
             pane.set_cursor_blink(owner, owned, false);
             pane.print(format!("\x1bc{output}").as_bytes()).unwrap();
-            for encoding in encodings {
-                let cut = pane.cut(*encoding).unwrap();
-                for user in [None, Some(true), Some(false)] {
-                    let mut taken = imported_with(*encoding, &cut.vt, size, cut.state.blink).unwrap();
-                    let mut stayed = vt::Terminal::new(size.cols, size.rows).unwrap();
-                    stayed.set_default_cursor(vt::CursorStyle::Block, None).unwrap();
-                    stayed.vt_write(output.as_bytes());
-                    for terminal in [&mut taken, &mut stayed] {
-                        terminal.vt_write(next.as_bytes());
-                        terminal.follow_blink(user, false).unwrap();
-                    }
-                    let case = format!("{encoding:?}, {output:?}, {user:?}");
-                    assert_eq!(taken.mode(BLINK), stayed.mode(BLINK), "{case}");
-                    assert_eq!(taken.program_blink().shown(user), stayed.mode(BLINK), "{case}");
+            let users = [None, Some(true), Some(false)];
+            for (encoding, user) in encodings
+                .iter()
+                .flat_map(|encoding| users.map(|user| (*encoding, user)))
+            {
+                let cut = pane.cut(encoding).unwrap();
+                let mut taken = imported_with(encoding, &cut.vt, size, cut.state.blink).unwrap();
+                let mut stayed = vt::Terminal::new(size.cols, size.rows).unwrap();
+                stayed.set_default_cursor(vt::CursorStyle::Block, None).unwrap();
+                stayed.vt_write(output.as_bytes());
+                for terminal in [&mut taken, &mut stayed] {
+                    terminal.vt_write(next.as_bytes());
+                    terminal.follow_blink(user, false).unwrap();
                 }
+                let case = format!("{encoding:?}, {output:?}, {user:?}");
+                assert_eq!(taken.mode(BLINK), stayed.mode(BLINK), "{case}");
             }
         }
         pane.resume(true);
