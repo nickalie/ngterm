@@ -84,11 +84,14 @@ $global:__NgtermIntegration = & {
             $reader = & $state.ActiveReader
             if (-not $state.OwnReader -or -not $reader -or [object]::ReferenceEquals($reader, $state.Reader) -or
                 -not $reader.Module -or $reader.Module.Name -ne 'PSReadLine') { return }
-            $state.ReadLine = $reader
+            # the user's $WhatIfPreference, $ConfirmPreference and $ErrorActionPreference do not apply to it
             Microsoft.PowerShell.Management\Set-Item -LiteralPath Function:\global:PSConsoleHostReadLine `
-                -Value $state.OwnReader
-            $state.OwnReader = & $state.ActiveReader
-            $state.Reader = $state.OwnReader
+                -Value $state.OwnReader -WhatIf:$false -Confirm:$false -ErrorAction Ignore
+            $active = & $state.ActiveReader
+            if ([object]::ReferenceEquals($active, $reader)) { return }
+            $state.ReadLine = $reader
+            $state.OwnReader = $active
+            $state.Reader = $active
         }
         # whether a C mark waits for its D
         Running  = $false
