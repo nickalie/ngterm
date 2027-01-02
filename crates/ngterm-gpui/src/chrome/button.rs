@@ -411,6 +411,9 @@ struct MenuKeyboard {
     /// The trigger that got the keyboard last: assistive technology can focus it and then press another one.
     taken_by: Option<WeakFocusHandle>,
     open: Vec<WeakFocusHandle>,
+    /// The popup that closed last and the holder that takes the keyboard from it: a menu that opened over the popup
+    /// gives the keyboard back to it, though it is gone.
+    closed: Option<(FocusHandle, FocusHandle)>,
 }
 
 #[derive(Default)]
@@ -443,12 +446,11 @@ fn remember_keyboard(trigger: &FocusHandle, window: &Window, cx: &mut App) {
     }
 }
 
-/// The menu of `trigger` opened. `closed` is its last popup's focus and the holder that takes the keyboard from it: a
-/// context menu gives the keyboard back to that popup, and this opening replaces the popup, so the record takes the
-/// holder.
-fn menu_opened(trigger: &FocusHandle, closed: Option<(FocusHandle, FocusHandle)>, window: &Window, cx: &mut App) {
+/// The menu of `trigger` opened. If a context menu gave the keyboard back to a closed popup before the press, the record
+/// takes that popup's holder.
+fn menu_opened(trigger: &FocusHandle, window: &Window, cx: &mut App) {
     let keyboard = menu_keyboard(window, cx);
-    if let Some((popup, back)) = closed
+    if let Some((popup, back)) = keyboard.closed.take()
         && keyboard.before.as_ref() == Some(&popup)
     {
         keyboard.before = Some(back);
@@ -460,9 +462,9 @@ fn menu_opened(trigger: &FocusHandle, closed: Option<(FocusHandle, FocusHandle)>
 
 /// The menu of `trigger` closed; when it was the last open menu of the window, the record ends. If the keyboard is
 /// on a trigger that `returns` it, what held it before the press gets it back at once, so the keys typed next reach
-/// it (a terminal) and not the trigger, before any later sync moves the focus. That holder is returned either way: a
-/// menu that opened over this one gives the keyboard back to this one's popup, and the holder takes it then.
-fn menu_closed(trigger: &FocusHandle, returns: bool, window: &mut Window, cx: &mut App) -> Option<FocusHandle> {
+/// it (a terminal) and not the trigger, before any later sync moves the focus. That holder stays on record with
+/// `popup`, the menu's own, for [`leave_closed_popup`].
+fn menu_closed(trigger: &FocusHandle, popup: Option<FocusHandle>, returns: bool, window: &mut Window, cx: &mut App) {
     let held = trigger.is_focused(window);
     let keyboard = menu_keyboard(window, cx);
     keyboard.open.retain(|open| open != trigger);
@@ -470,12 +472,24 @@ fn menu_closed(trigger: &FocusHandle, returns: bool, window: &mut Window, cx: &m
         keyboard.before.take()
     } else {
         keyboard.before.clone()
-    }
-    .filter(|_| returns)?;
+    };
+    let Some(before) = before.filter(|_| returns) else {
+        return;
+    };
+    keyboard.closed = popup.map(|popup| (popup, before.clone()));
     if held {
         window.focus(&before, cx);
     }
-    Some(before)
+}
+
+/// A menu that opened over another one gave the keyboard back to the closed popup of that one: the holder from before
+/// both gets it.
+pub fn leave_closed_popup(window: &mut Window, cx: &mut App) {
+    let Some(focused) = window.focused(cx) else { return };
+    let closed = &mut menu_keyboard(window, cx).closed;
+    if let Some((_, back)) = closed.take_if(|(popup, _)| *popup == focused) {
+        window.focus(&back, cx);
+    }
 }
 
 /// A menu's trigger: the button, its press left to the popover around it, holding a focus of its own, `focus` (the
@@ -551,13 +565,11 @@ impl Selectable for Trigger {
 impl DropdownMenu for Trigger {}
 
 /// The popup a menu button last built: the library's dropdown keeps it for the next opening unless it dismissed
-/// itself (a press on the open button closes the menu without a dismiss). A menu that opened over it records its
-/// focus as the one to restore, though that popup is gone once its menu closes: `back` takes the keyboard then.
+/// itself (a press on the open button closes the menu without a dismiss).
 #[derive(Default)]
 struct KeptPopup {
     popup: Option<WeakEntity<PopupMenu>>,
     focus: Option<FocusHandle>,
-    back: Option<FocusHandle>,
     lost: Option<Subscription>,
 }
 
@@ -566,13 +578,7 @@ impl KeptPopup {
         self.popup = Some(popup);
         self.focus = Some(focus);
         if self.lost.is_none() {
-            self.lost = Some(cx.on_focus_lost(window, |kept, window, cx| {
-                if window.focused(cx) == kept.focus
-                    && let Some(back) = kept.back.take()
-                {
-                    window.focus(&back, cx);
-                }
-            }));
+            self.lost = Some(cx.on_focus_lost(window, |_, window, cx| leave_closed_popup(window, cx)));
         }
     }
 }
@@ -606,20 +612,13 @@ impl RenderOnce for Button {
         let handler = menu.on_open_change;
         popover
             .on_open_change(move |open, window, cx| {
-                let back = match &focus {
-                    Some(trigger) if *open => {
-                        let closed = kept.as_ref().and_then(|kept| {
-                            let kept = kept.read(cx);
-                            kept.focus.clone().zip(kept.back.clone())
-                        });
-                        menu_opened(trigger, closed, window, cx);
-                        None
+                if let Some(trigger) = &focus {
+                    if *open {
+                        menu_opened(trigger, window, cx);
+                    } else {
+                        let popup = kept.as_ref().and_then(|kept| kept.read(cx).focus.clone());
+                        menu_closed(trigger, popup, !in_tab_order, window, cx);
                     }
-                    Some(trigger) => menu_closed(trigger, !in_tab_order, window, cx),
-                    None => None,
-                };
-                if let Some(kept) = &kept {
-                    kept.update(cx, |kept, _| kept.back = back);
                 }
                 // the caller hears the opening before the kept popup's rebuild, as it hears it before a new popup's
                 if let Some(handler) = &handler {

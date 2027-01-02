@@ -1590,6 +1590,24 @@ impl Shell<'_> {
         })
     }
 
+    fn open_dashboard(&mut self) {
+        let response = self.state.core.dispatch(&ngterm_proto::Request {
+            cmd: ngterm_proto::Command::Dashboard,
+            target: None,
+            args: Some(ngterm_proto::Args {
+                mru: Some(true),
+                ..ngterm_proto::Args::default()
+            }),
+        });
+        assert!(response.ok, "{response:?}");
+        self.state.settle();
+        self.settle();
+    }
+
+    fn dashboard_holds(&mut self) -> bool {
+        self.holds(|view, cx| view.deck().read(cx).grid_focus().cloned())
+    }
+
     fn session_command(&mut self, command: ngterm_proto::command::SessionCmd, args: ngterm_proto::Args) {
         let session = self.active().unwrap();
         let response = self.state.core.dispatch(&ngterm_proto::Request {
@@ -1657,6 +1675,66 @@ fn escape_gives_the_keyboard_at_once_to_what_the_model_names_after_a_change_unde
         assert!(s.bar_holds(), "{menu}: a session came up under it with its find bar");
         s.settle();
         s.end_search();
+    }
+}
+
+#[gpui_kit::test]
+fn escape_gives_the_keyboard_at_once_to_a_dashboard_that_opened_under_the_app_menu(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    s.cx.activate_a11y();
+    for from_the_search_field in [false, true] {
+        if from_the_search_field {
+            s.search_chord();
+            assert!(s.search_field_holds());
+        }
+        s.open_menu("app-menu-button");
+        s.open_dashboard();
+        assert!(!s.dashboard_holds(), "the menu keeps the keyboard");
+        s.cx.simulate_keystrokes("escape");
+        assert!(
+            s.dashboard_holds(),
+            "opened from the search field: {from_the_search_field}"
+        );
+        s.settle();
+        assert!(s.dashboard_holds(), "the sync leaves it there");
+        s.cx.simulate_keystrokes("escape");
+        s.settle();
+        assert!(s.terminal_focused(), "the dashboard closed");
+    }
+}
+
+/// The row menu gives the keyboard back to the popup of the menu before it, which is gone.
+#[gpui_kit::test]
+fn escape_on_a_row_menu_over_another_menu_gives_the_field_the_keyboard_back(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    s.cx.activate_a11y();
+    for menu in ["add-session", "app-menu-button"] {
+        s.start_search();
+        s.open_menu(menu);
+        s.open_menu("row menu");
+        s.cx.simulate_keystrokes("escape");
+        assert!(s.bar_holds(), "{menu}: the find bar has the keyboard at once");
+        s.settle();
+        assert!(s.bar_holds(), "{menu}: the find bar keeps it");
+        s.end_search();
+
+        s.search_chord();
+        s.open_menu(menu);
+        s.open_menu("row menu");
+        s.cx.simulate_keystrokes("escape");
+        assert!(
+            s.search_field_holds(),
+            "{menu}: the search field has the keyboard at once"
+        );
+        s.settle();
+        assert!(s.search_field_holds(), "{menu}: the search field keeps it");
+        crate::keymap_dispatch::release_simulated("escape");
+        s.cx.simulate_keystrokes("escape");
+        crate::keymap_dispatch::release_simulated("escape");
+        s.settle();
+        assert!(s.terminal_focused(), "{menu}");
     }
 }
 

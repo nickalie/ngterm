@@ -1065,6 +1065,7 @@ impl WindowView {
         if dialog || !window.last_input_was_keyboard() || self.menu_open(cx) {
             return;
         }
+        crate::chrome::button::leave_closed_popup(window, cx);
         let owner = self.sidebar.read(cx).keyboard_owner(cx);
         self.deck
             .update(cx, |deck, cx| deck.popup_closed_by_key(owner.as_ref(), window, cx));

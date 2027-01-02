@@ -665,10 +665,14 @@ impl Deck {
         let kept = owner.is_some_and(|owner| owner.is_focused(window))
             || self.keeper.as_ref().is_some_and(|keeper| keeper.is_focused(window))
             || self.focus_moves.reporting.load(Ordering::Relaxed);
-        if !self.held || kept || crate::quick::holds_keyboard(cx) {
+        if !self.held || crate::quick::holds_keyboard(cx) {
             return;
         }
-        if let Some(handle) = self.shown.and_then(|id| self.after_popup(id, window, cx)) {
+        let handle = match self.shown {
+            Some(id) => self.after_popup(id, window, cx).filter(|_| !kept),
+            None => self.focus_target(cx),
+        };
+        if let Some(handle) = handle {
             window.focus(&handle, cx);
         }
     }
