@@ -38,9 +38,13 @@ def _text(ctl, sid, pane="left"):
 
 def _cat(ctl, **args):
     sid = assert_ok(ctl.request("session.new", command="cat", **args))["id"]
-    ctl.wait_mounted(sid, "left")
-    assert_ok(ctl.request("session.type", sid, pane="left", text="cat-reads\n"))
-    ctl.wait_text(sid, r"cat-reads[\s\S]*cat-reads", all=True, pane="left")
+    try:
+        ctl.wait_mounted(sid, "left")
+        assert_ok(ctl.request("session.type", sid, pane="left", text="cat-reads\n"))
+        ctl.wait_text(sid, r"cat-reads[\s\S]*cat-reads", all=True, pane="left")
+    except BaseException:
+        ctl.request("session.close", sid)
+        raise
     return sid
 
 
