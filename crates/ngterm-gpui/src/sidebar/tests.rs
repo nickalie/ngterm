@@ -1284,7 +1284,7 @@ fn a_hovering_session_drag_spring_loads_a_folded_workspace_and_folds_it_back_unl
     let (library, _) = library();
     let (mut h, cx) = harness(cx, library, AppSettings::default());
     let two = h.id_of("two", cx);
-    h.view.update(cx, |sidebar, _| sidebar.toggle(two));
+    h.view.update(cx, |sidebar, cx| sidebar.toggle(two, cx));
     h.settle(cx);
     assert_eq!(h.names(cx).len(), 4);
     let from = bounds(cx, "row:u").center();
@@ -2798,7 +2798,7 @@ fn clicks_on_the_row_being_renamed_or_on_no_row_change_nothing(cx: &mut TestAppC
         sidebar.row_clicked(u, 1, Modifiers::default(), window, cx);
         sidebar.row_clicked(Uuid::new_v4(), 1, Modifiers::default(), window, cx);
         // a plain session row has nothing to fold
-        sidebar.toggle(srv);
+        sidebar.toggle(srv, cx);
     });
     assert!(h.posted.0.lock().unwrap().is_empty(), "nothing asked of the model");
     assert_eq!(h.view.read_with(cx, |sidebar, _| sidebar.editing()), Some(u));
@@ -2937,7 +2937,7 @@ fn folding_the_renamed_rows_workspace_ends_the_edit_with_the_typed_name(cx: &mut
     begin_rename(&h, cx, u);
     h.settle(cx);
     cx.simulate_input("build");
-    h.view.update(cx, |sidebar, _| sidebar.toggle(first));
+    h.view.update(cx, |sidebar, cx| sidebar.toggle(first, cx));
     h.settle(cx);
     assert_eq!(editing(&h, cx), (None, None), "the fold ended the edit");
     assert_eq!(h.store().session(u).unwrap().display_name(), "build");
@@ -3141,11 +3141,29 @@ fn three_workspaces(cx: &mut TestAppContext) -> (Harness, &mut VisualTestContext
     let (mut h, cx) = harness(cx, library, AppSettings::default());
     for label in ["two", "three"] {
         let id = h.id_of(label, cx);
-        h.view.update(cx, |sidebar, _| sidebar.toggle(id));
+        h.view.update(cx, |sidebar, cx| sidebar.toggle(id, cx));
         h.settle(cx);
     }
     assert_eq!(h.names(cx), ["w:workspace 1", "s:u", "s:srv*", "w:two", "w:three"]);
     (h, cx)
+}
+
+/// The rows follow a fold before the sync, which then finds nothing new: the fold itself asks for the frame.
+#[gpui_kit::test]
+fn a_fold_of_a_workspace_with_no_sessions_draws_its_chevron(cx: &mut TestAppContext) {
+    let (mut library, window) = library();
+    let empty = library.store_mut(window).unwrap().add_workspace("empty");
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    let row = bounds(cx, "row:empty").center();
+    for expanded in [false, true] {
+        cx.simulate_click(row, Modifiers::default());
+        h.settle(cx);
+        let redraws = counted(&h.view, cx);
+        cx.executor().advance_clock(DOUBLE_CLICK);
+        h.settle(cx);
+        assert_eq!(h.store().workspace(empty).unwrap().is_expanded, expanded);
+        assert!(redraws.get() > 0, "expanded: {expanded}");
+    }
 }
 
 /// A session drag hovering a folded workspace opens it; moving on to another one opens that and folds the first back,
@@ -3853,7 +3871,7 @@ fn a_search_opens_a_folded_workspace_and_its_rows_neither_fold_nor_drag(cx: &mut
     let (library, _) = library();
     let (mut h, cx) = harness(cx, library, AppSettings::default());
     let two = h.id_of("two", cx);
-    h.view.update(cx, |sidebar, _| sidebar.toggle(two));
+    h.view.update(cx, |sidebar, cx| sidebar.toggle(two, cx));
     h.settle(cx);
     assert_eq!(h.names(cx), ["w:workspace 1", "s:u", "s:srv*", "w:two"]);
     h.search("ar", cx);

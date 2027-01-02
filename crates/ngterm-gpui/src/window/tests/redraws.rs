@@ -45,6 +45,30 @@ fn a_report_that_changes_nothing_on_the_screen_draws_no_frame(cx: &mut TestAppCo
     assert_eq!(s.frames_for(|_| {}), 0, "with the search bar open");
 }
 
+/// With no terminal on the screen, no grid changes its size, which would draw the window again.
+#[gpui_kit::test]
+fn a_gui_ask_follows_the_terminal_area(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.store().select_session(None);
+    open_gui_ask(&mut s);
+    let off_center = |s: &mut Shell<'_>| {
+        s.settle();
+        for _ in 0..4 {
+            s.cx.update(gpui_kit::Window::simulate_next_frame);
+            s.cx.run_until_parked();
+        }
+        let area = s.cx.debug_bounds("deck").expect("the deck").center().x;
+        let panel = s.cx.debug_bounds("ask-content").expect("the ask").center().x;
+        (f32::from(area), f32::from(panel - area).abs())
+    };
+    let (beside, off) = off_center(&mut s);
+    assert!(off < 1., "beside the sidebar: {off}");
+    s.store().set_sidebar_visible(false);
+    let (alone, off) = off_center(&mut s);
+    assert!((alone - beside).abs() > 1., "the area moved");
+    assert!(off < 1., "without the sidebar: {off}");
+}
+
 #[gpui_kit::test]
 fn each_change_that_shows_draws_a_frame(cx: &mut TestAppContext) {
     let mut s = shell(cx);

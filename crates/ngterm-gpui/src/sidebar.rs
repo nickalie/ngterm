@@ -558,13 +558,13 @@ impl Sidebar {
     }
 
     /// A press of assistive technology on row `id`: a single click, with no second one to wait for.
-    fn row_pressed(&mut self, id: Uuid) {
+    fn row_pressed(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let Some(row) = self.row(id).filter(|row| self.takes_press(row)) else {
             return;
         };
         if row.is_workspace() {
             self.cancel_toggle();
-            self.toggle(id);
+            self.toggle(id, cx);
         } else {
             self.session_clicked(id, Modifiers::default());
         }
@@ -576,17 +576,17 @@ impl Sidebar {
         self.finish_rename(true, cx);
         self.cancel_toggle();
         if self.row(id).and_then(SidebarRow::expanded) == Some(!open) {
-            self.toggle(id);
+            self.toggle(id, cx);
         }
     }
 
     /// A click on workspace row `id`'s icon, each click of a double-click too: folds or opens it at once, whatever the
     /// row-click setting, and never renames (upstream's `clickHitsWorkspaceIcon`, #952).
-    fn icon_clicked(&mut self, id: Uuid) {
+    fn icon_clicked(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.cancel_toggle();
         // a search shows every row it keeps open: a fold would change nothing on screen
         if !self.searching() {
-            self.toggle(id);
+            self.toggle(id, cx);
         }
     }
 
@@ -604,10 +604,10 @@ impl Sidebar {
         }
         self.pending_toggle = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DOUBLE_CLICK).await;
-            let toggled = this.update(cx, |this, _| {
+            let toggled = this.update(cx, |this, cx| {
                 this.pending_toggle = None;
                 if this.context.row_click_expands {
-                    this.toggle(id);
+                    this.toggle(id, cx);
                 }
             });
             if toggled.is_err() {
@@ -619,7 +619,7 @@ impl Sidebar {
     /// Opens or folds workspace row `id`, or parent row `id`'s companions, persisted (a user toggle: the disclosure,
     /// a workspace row or icon click, or the row menu's Collapse Workspace / Expand Workspace). The row, workspace or
     /// parent, follows at once, the fold persisting through the store (upstream's `parentExpansionChanged`).
-    pub fn toggle(&mut self, id: Uuid) {
+    pub fn toggle(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let Some(row) = self.rows.iter_mut().find(|row| row.id == id) else {
             return;
         };
@@ -635,6 +635,7 @@ impl Sidebar {
             }
             RowKind::Session { .. } => return,
         };
+        cx.notify();
         if row.is_workspace() {
             let toggle = self.expansion.set_by_user(id, expanded);
             let window = self.window;
@@ -775,7 +776,7 @@ impl Sidebar {
             }
             MenuAction::NewSession(workspace) => self.act(SidebarAction::NewSession { workspace }),
             MenuAction::OpenDirectory(workspace) => self.open_directory(workspace, window, cx),
-            MenuAction::ToggleExpansion(workspace) => self.toggle(workspace),
+            MenuAction::ToggleExpansion(workspace) => self.toggle(workspace, cx),
             MenuAction::ToggleFocus(id) => self.act(SidebarAction::ToggleFocus(id)),
             MenuAction::FocusMembership { workspace, member } => {
                 self.act(SidebarAction::SetFocusMembership { workspace, member });

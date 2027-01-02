@@ -340,6 +340,65 @@ fn the_custom_commands_popover_leads_with_the_most_run_and_runs_by_keyboard(cx: 
     );
 }
 
+/// What an open popover lists changes under it: it draws the new rows, as a key runs them. A closed one draws nothing.
+#[gpui_kit::test]
+fn only_a_change_of_what_the_open_popover_lists_draws_it_again(cx: &mut TestAppContext) {
+    use ngterm_core::model::{AgentIndicator, AgentStatus};
+
+    let dir = tempfile::tempdir().unwrap();
+    let prepare = six_commands(dir.path());
+    let persistence = ngterm_core::persist::LibraryPersistence::new(dir.path());
+    let (mut h, cx) = harness_with(cx, Some(persistence), prepare);
+    let asked = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counter = std::rc::Rc::clone(&asked);
+    cx.update(|_, cx| {
+        cx.observe(&h.view, move |_, _| counter.set(counter.get() + 1)).detach();
+    });
+    let frames_for = |h: &mut Harness, cx: &mut VisualTestContext, change: &dyn Fn(&mut Core)| {
+        h.settle(cx);
+        asked.set(0);
+        change(&mut h.state.core);
+        h.settle(cx);
+        asked.get()
+    };
+    let keymap = dir.path().join("config/keymap.conf");
+    let reload = |commands: &'static str| {
+        let keymap = keymap.clone();
+        move |core: &mut Core| {
+            std::fs::write(&keymap, commands).unwrap();
+            core.reload_keymap();
+        }
+    };
+    let color = |hex: &'static str| {
+        move |core: &mut Core| {
+            core.update_settings(|settings| settings.blocked_status_color_hex = Some(hex.to_owned()));
+        }
+    };
+    let (window, srv) = (h.window, h.sessions[1]);
+    let blocked = move |core: &mut Core| {
+        let status = AgentIndicator {
+            status: AgentStatus::Blocked,
+            ..AgentIndicator::default()
+        };
+        core.library_mut()
+            .store_mut(window)
+            .unwrap()
+            .set_agent_indicator(status, srv);
+    };
+    assert_eq!(frames_for(&mut h, cx, &blocked), 0, "closed");
+    assert_eq!(frames_for(&mut h, cx, &color("#112233")), 0, "closed");
+
+    h.open(PopoverKind::Recent, cx);
+    assert_eq!(frames_for(&mut h, cx, &|_| {}), 0, "nothing changed");
+    assert!(frames_for(&mut h, cx, &color("#445566")) > 0, "the color of a status");
+
+    h.open(PopoverKind::CustomCommands, cx);
+    let reordered = reload("command \"two\" true\ncommand \"one\" true\n");
+    assert!(frames_for(&mut h, cx, &reordered) > 0, "the commands");
+    assert_eq!(h.view.read_with(cx, |p, _| p.row_titles()), ["two", "one"]);
+    assert_eq!(frames_for(&mut h, cx, &|_| {}), 0, "nothing changed");
+}
+
 /// A bound command draws its chord after the name; a palette-only command has no trailing label.
 #[gpui_kit::test]
 fn a_custom_command_line_draws_its_chord_at_the_trailing_edge(cx: &mut TestAppContext) {

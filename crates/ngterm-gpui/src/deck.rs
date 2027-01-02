@@ -1632,8 +1632,8 @@ impl Render for Deck {
         let anchor = canvas(
             move |bounds, window, _| {
                 if recorded.replace(Some(bounds)) != Some(bounds) {
-                    // a GUI ask anchored here follows on the next frame
-                    window.refresh();
+                    // the layers over the deck are placed from these bounds; a frame being drawn takes no refresh
+                    window.on_next_frame(|window, _| window.refresh());
                 }
             },
             move |_, (), window, _| {

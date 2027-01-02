@@ -330,7 +330,7 @@ impl Sidebar {
                     .child(leading_icon(row, glyph_ink).when(workspace, |icon| {
                         icon.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
-                            this.icon_clicked(id);
+                            this.icon_clicked(id, cx);
                         }))
                     }))
                     .child(div().flex_none().w(px(GAP)))
@@ -501,9 +501,9 @@ impl Sidebar {
                 })
             })
             .when(self.takes_press(row), |name| {
-                name.on_click(cx.listener(move |this, event: &ClickEvent, _, _| {
+                name.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     if event.is_keyboard() {
-                        this.row_pressed(id);
+                        this.row_pressed(id, cx);
                     }
                 }))
             })
@@ -523,7 +523,7 @@ impl Sidebar {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.cancel_toggle();
-                this.toggle(id);
+                this.toggle(id, cx);
             }))
     }
 

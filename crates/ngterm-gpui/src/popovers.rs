@@ -141,20 +141,21 @@ impl Popovers {
         }
     }
 
+    /// The open popover's rows, in order.
+    fn listed(&self) -> Vec<Row> {
+        self.open.map(|open| self.rows(open.kind)).unwrap_or_default()
+    }
+
     /// The labels of the open popover's rows, in order (tests).
     #[must_use]
     pub fn row_titles(&self) -> Vec<String> {
-        self.open
-            .map(|open| {
-                self.rows(open.kind)
-                    .into_iter()
-                    .map(|row| match row {
-                        Row::Session(row) => row.title,
-                        Row::Command(command, _) => command.name,
-                    })
-                    .collect()
+        self.listed()
+            .into_iter()
+            .map(|row| match row {
+                Row::Session(row) => row.title,
+                Row::Command(command, _) => command.name,
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     /// The button of `kind` was clicked: its popover opens hanging from `anchor` (another one closing), or closes
@@ -203,24 +204,22 @@ impl Popovers {
             model.attention.is_some_and(|button| button.enabled),
             model.custom_commands.is_some_and(|button| button.enabled),
         ];
-        self.settings = core.settings().clone();
-        let recent = core.recent_session_rows(self.window);
-        let attention = core.attention_rows();
+        let listed = self.listed();
+        let settings = std::mem::replace(&mut self.settings, core.settings().clone());
+        self.recent = core.recent_session_rows(self.window);
+        self.attention = core.attention_rows();
         let generation = core.keymap_generation();
         let commands_open = self.open_kind() == Some(PopoverKind::CustomCommands);
         if (commands_open || self.generation != Some(generation)) && self.enabled[2] {
             self.generation = Some(generation);
             self.commands = core.custom_command_rows();
         }
-        let changed = recent != self.recent || attention != self.attention;
-        self.recent = recent;
-        self.attention = attention;
         if let Some(open) = self.open
             && (!self.enabled[slot(open.kind)] || self.rows(open.kind).is_empty())
         {
             self.close(cx);
         }
-        if changed {
+        if self.is_open() && (self.listed() != listed || self.settings != settings) {
             cx.notify();
         }
     }
