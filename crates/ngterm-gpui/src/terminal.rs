@@ -1455,6 +1455,8 @@ impl TerminalView {
             self.shown = shown;
             if shown {
                 self.link_follows_output(cx);
+            } else {
+                self.stop_blink();
             }
             cx.notify();
         }
@@ -1565,8 +1567,7 @@ impl TerminalView {
                 .as_ref()
                 .is_some_and(|frame| frame.cursor.blinking && frame.cursor.visible);
         if !blinking {
-            self.blink = None;
-            self.blink_on = true;
+            self.stop_blink();
             return;
         }
         if self.blink.is_some() {
@@ -1588,6 +1589,13 @@ impl TerminalView {
     }
 }
 
+impl TerminalView {
+    fn stop_blink(&mut self) {
+        self.blink = None;
+        self.blink_on = true;
+    }
+}
+
 impl Focusable for TerminalView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -1602,7 +1610,7 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.role == ViewRole::Owner && self.focus.is_focused(window);
+        let focused = self.role == ViewRole::Owner && self.focus.is_focused(window) && window.is_window_active();
         let element = TerminalElement::new(cx.entity(), focused);
         let label = self.own_link_label(cx);
         let root = div().relative().size_full().min_w(px(0.)).min_h(px(0.));
