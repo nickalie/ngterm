@@ -6731,6 +6731,20 @@ impl Window {
         true
     }
 
+    /// Ends the composition of an input method in the window's own content. The element keeps the text, and `typed`
+    /// follows it. For the app to call before it moves the focus itself: the platform tells the element nothing then
+    /// (ngterm patch 0016).
+    pub fn end_composition(&mut self, typed: &str, cx: &mut App) {
+        let Some(mut input_handler) = self.platform_window.take_input_handler() else {
+            return;
+        };
+        input_handler.unmark_text_during_update(self, cx);
+        if !typed.is_empty() && input_handler.focus_id() == self.focus {
+            input_handler.dispatch_input(typed, self, cx);
+        }
+        self.platform_window.set_input_handler(input_handler);
+    }
+
     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
         if self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
