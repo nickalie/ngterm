@@ -23,6 +23,8 @@ pub struct ProgramBlink {
     pub shape: Option<bool>,
     /// What DEC mode 12 said since that DECSCUSR.
     pub mode: Option<bool>,
+    /// What the last save of mode 12 (`CSI ?12s`) kept for `CSI ?12r`.
+    pub saved: bool,
 }
 
 impl ProgramBlink {
@@ -118,7 +120,6 @@ enum State {
 pub struct BlinkTracker {
     state: State,
     program: ProgramBlink,
-    saved: bool,
 }
 
 impl BlinkTracker {
@@ -205,9 +206,12 @@ impl BlinkTracker {
     fn run(&mut self, command: Command) {
         match command {
             Command::Mode(blink) => self.program.mode = Some(blink),
-            Command::Save => self.saved = self.program.shown(None),
-            Command::Restore => self.program.mode = Some(self.saved),
-            Command::Shape(shape) => self.program = ProgramBlink { shape, mode: None },
+            Command::Save => self.program.saved = self.program.shown(None),
+            Command::Restore => self.program.mode = Some(self.program.saved),
+            Command::Shape(shape) => {
+                self.program.shape = shape;
+                self.program.mode = None;
+            }
         }
     }
 }
@@ -306,7 +310,7 @@ mod tests {
         ] {
             let mut tracker = BlinkTracker::default();
             tracker.read(output);
-            let ProgramBlink { shape, mode } = tracker.program();
+            let ProgramBlink { shape, mode, .. } = tracker.program();
             assert_eq!((shape, mode), program, "{}", output.escape_ascii());
         }
     }
@@ -403,6 +407,7 @@ mod tests {
         let program = ProgramBlink {
             shape: Some(true),
             mode: Some(false),
+            saved: false,
         };
         assert_eq!(restored.program_blink(), program);
         restored.reset();

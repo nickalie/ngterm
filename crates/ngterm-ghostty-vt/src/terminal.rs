@@ -482,9 +482,10 @@ impl Terminal {
     }
 
     /// Gives a restored terminal the [`Terminal::program_blink`] of the one it came from, which the library's snapshot
-    /// does not hold. An unfinished sequence of the snapshot is read again.
+    /// does not hold, and shows it. An unfinished sequence of the snapshot is read again.
     pub fn restore_program_blink(&mut self, program: ProgramBlink) {
         self.blink = BlinkTracker::with(program);
+        self.hold_blink(program.shown(self.configured_blink));
         if let Ok(Continuation::Bytes(bytes)) = self.continuation() {
             self.blink.read(&bytes);
         }
@@ -539,8 +540,9 @@ impl Terminal {
     /// default cursor has the configured blink.
     fn holding_blink<T>(&mut self, command: &[u8], write: impl FnOnce(&mut Self) -> T) -> T {
         self.blink.read(command);
+        let program = self.program_blink();
         let blinks = match self.configured_blink {
-            Some(configured) if self.program_blink() == ProgramBlink::default() => configured,
+            Some(configured) if program.shape.is_none() && program.mode.is_none() => configured,
             _ => self.mode(BLINK),
         };
         let result = write(self);

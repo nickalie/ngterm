@@ -663,6 +663,7 @@ impl Pane {
     /// gives it: `style` is a ghostty `cursor-style` name. A `style` of `None`, or one not known, is a block, and a
     /// `blink` of `None` blinks, as in ghostty. A cursor a program set (DECSCUSR) stays as it set it. A blink it set
     /// alone (DEC mode 12) counts only with a `blink` of `None`, and can end when this cursor changes, as in ghostty.
+    /// A program that asked for color scheme reports (mode 2031) gets one on each change, as on a config reload.
     ///
     /// # Errors
     ///

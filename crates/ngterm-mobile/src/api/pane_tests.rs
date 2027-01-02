@@ -603,6 +603,23 @@ fn a_programs_blink_counts_while_the_view_sets_none() {
     assert_eq!(drawn_cursor(&shown), (CursorStyle::Bar, true));
 }
 
+/// The attach of the machine asks for the blink again on this report, and answers the programs with it.
+#[test]
+fn a_change_of_the_blink_alone_is_reported_once() {
+    let shown = Shown::new();
+    let blink = |blink| shown.pane.set_cursor(Some("bar".to_owned()), blink);
+    assert_eq!(blink(Some(true)), Ok(()));
+    shown.feed(b"\x1b[?2031h");
+    for (set, sent) in [
+        (Some(false), b"\x1b[?997;2n".as_slice()),
+        (Some(false), b""),
+        (None, b"\x1b[?997;2n"),
+    ] {
+        assert_eq!(blink(set), Ok(()));
+        assert_eq!(shown.sent(), sent, "{set:?}");
+    }
+}
+
 #[test]
 fn every_later_terminal_starts_from_the_views_cursor() {
     let (pane, slot, sized) = empty();
