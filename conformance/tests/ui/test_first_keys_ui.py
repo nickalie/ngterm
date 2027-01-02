@@ -10,10 +10,12 @@ import uuid
 
 import pytest
 from agterm_conformance.command_line import login_shell_print
-from agterm_conformance.match import assert_ok, find_session, sessions
+from agterm_conformance.match import active_session_id, assert_ok, find_session, sessions
 from agterm_conformance.wait import wait_until
+from agterm_conformance.x11_keyboard import chord_click_chord
 
 MACOS = sys.platform == "darwin"
+SPLIT, SCRATCH, FIND = ("cmd+d", "cmd+j", "cmd+f") if MACOS else ("ctrl+shift+d", "ctrl+shift+j", "ctrl+shift+f")
 FOCUS_LEFT, FOCUS_RIGHT = ("cmd+alt+left", "cmd+alt+right") if MACOS else ("ctrl+shift+left", "ctrl+shift+right")
 
 
@@ -79,3 +81,103 @@ def test_the_first_word_after_a_split_focus_key_reaches_the_other_pane(ctl, ui, 
         ui.type_text(word)
         ctl.wait_text(cat, re.escape(word), all=True, pane=pane)
         assert _text(ctl, cat, other) == before, f"the {other} pane got a part of the word"
+
+
+def _second_session(ctl, **more):
+    """A session that runs `cat` too, and shows now."""
+    sid = assert_ok(ctl.request("session.new", command="cat", **more))["id"]
+    ctl.wait_mounted(sid, "left")
+    assert_ok(ctl.request("session.type", sid, pane="left", text="cat-reads\n"))
+    ctl.wait_text(sid, r"cat-reads[\s\S]*cat-reads", all=True, pane="left")
+    ctl.wait_tree(lambda tree: active_session_id(tree) == sid)
+    return sid
+
+
+def _click_row_and_type(ui, name, word):
+    row = wait_until(lambda: next((row for row in ui.all("session-row") if ui.text(row) == name), None))
+    if ui.name == "atspi":
+        # `ui.mouse_click` waits after the press, and the first key must not
+        x, y, width, height = ui.frame(row)
+        chord_click_chord(ui, "x", (x + width / 2, y + height / 2), word[0])
+        ui.type_text(word[1:])
+    else:
+        ui.mouse_click(row)
+        ui.type_text(word)
+
+
+def _wait_moved(ctl, new, old, word):
+    """`word` is in the pane `new`, and the pane `old` got no part of it."""
+    ctl.wait_text(new[0], re.escape(word), all=True, pane=new[1])
+    assert word[0] not in _text(ctl, *old).replace("cat-reads", ""), "the old pane got a part of the word"
+
+
+@pytest.mark.covers("behavior:pane.typing", "session.split", "session.scratch")
+@pytest.mark.parametrize(("chord", "pane"), [(SPLIT, "right"), (SCRATCH, "scratch")], ids=["split", "scratch"])
+def test_the_first_word_after_a_key_that_opens_a_pane_reaches_that_pane(ctl, ui, cat, chord, pane):
+    word = _word()
+    ui.press(chord)
+    ui.type_text(word)
+    ctl.wait_mounted(cat, pane)
+    _wait_moved(ctl, (cat, pane), (cat, "left"), word)
+
+
+@pytest.mark.covers("behavior:pane.typing", "session.scratch")
+def test_the_first_word_after_the_scratch_closes_reaches_the_pane_below(ctl, ui, cat):
+    assert_ok(ctl.request("session.scratch", cat, mode="on"))
+    ctl.wait_mounted(cat, "scratch")
+    wait_until(lambda: _text(ctl, cat, "scratch").strip())
+    word = _word()
+    ui.press(SCRATCH)
+    ui.type_text(word)
+    ctl.wait_text(cat, re.escape(word), all=True, pane="left")
+
+
+@pytest.mark.covers("behavior:pane.typing", "session.select", "ui:session-row")
+@pytest.mark.parametrize("way", ["row", "switcher"])
+def test_the_first_word_after_another_session_shows_reaches_that_session(ctl, ui, cat, way):
+    name = f"to-{uuid.uuid4().hex[:8]}"
+    new = _second_session(ctl, name=name)
+    try:
+        assert_ok(ctl.request("session.select", cat))
+        ctl.wait_tree(lambda tree: active_session_id(tree) == cat)
+        word = _word()
+        if way == "row":
+            _click_row_and_type(ui, name, word)
+        else:
+            ui.press("ctrl+tab")
+            ui.type_text(word)
+        _wait_moved(ctl, (new, "left"), (cat, "left"), word)
+    finally:
+        ctl.request("session.close", new)
+
+
+@pytest.mark.covers("behavior:pane.typing", "ui:search-field")
+def test_the_first_word_after_the_search_ends_reaches_the_pane(ctl, ui, cat):
+    ui.press(FIND)
+    ui.find("search-field", role="text-field")
+    wait_until(lambda: ui.focused_id() == "search-field")
+    word = _word()
+    ui.press("escape")
+    ui.type_text(word)
+    ctl.wait_text(cat, re.escape(word), all=True, pane="left")
+
+
+@pytest.mark.covers("behavior:pane.typing", "ui:session-row")
+def test_the_first_word_after_a_click_on_a_restored_session_reaches_its_new_program(launch, ui_for):
+    ctl = launch()
+    shown = active_session_id(ctl.tree())
+    sid = assert_ok(ctl.request("session.new", name="restored"))["id"]
+    ctl.wait_mounted(sid, "left")
+    assert_ok(ctl.request("session.select", shown))
+    ctl.wait_tree(lambda tree: active_session_id(tree) == shown)
+    ctl = launch.relaunch(ctl, user_quit=True)
+    ui = ui_for(ctl)
+    if ui.name == "atspi":
+        ui._activate(ui.window())
+    ctl.wait_mounted(shown, "left")
+    assert find_session(ctl.tree(), sid).get("realized") is False, "the program of the session already runs"
+    word = _word()
+    _click_row_and_type(ui, "restored", word)
+    ctl.wait_mounted(sid, "left")
+    ctl.wait_text(sid, re.escape(word), all=True, pane="left")
+    assert word[0] not in _text(ctl, shown), "the old session got a part of the word"
