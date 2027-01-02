@@ -87,6 +87,7 @@ fn focus_sidebar_search(window: Uuid, cx: &mut App) {
         view.search_field()
             .clone()
             .update(cx, |field, cx| field.focus(root, cx));
+        view.dismiss_menus(cx);
     });
     if focused.is_err() {
         tracing::debug!(%window, "the window closed before its search field took the keyboard");

@@ -296,9 +296,12 @@ impl Sidebar {
         self.menu.as_ref().is_some_and(|menu| menu.popup.upgrade().is_some())
     }
 
-    /// The menu of `owner` opened in `popup`, replacing any other.
+    /// The menu of `owner` opened in `popup`. Any other closes: assistive technology opens one over another.
     fn menu_opened(&mut self, owner: MenuOwner, popup: &Entity<PopupMenu>, cx: &mut Context<Self>) {
         let id = popup.entity_id();
+        if self.menu.as_ref().is_some_and(|open| open.popup.entity_id() != id) {
+            self.dismiss_menu(cx);
+        }
         self.menu = Some(OpenMenu {
             owner,
             popup: popup.downgrade(),
