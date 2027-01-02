@@ -557,6 +557,24 @@ fn an_unindexed_window_whose_file_hides_panes_blocks_the_reap_until_it_is_delete
     }
 }
 
+/// A crash can leave the file of a new window and an index without it: the next launch lists the window, and its session
+/// opens with it.
+#[test]
+fn an_unindexed_window_with_a_complete_file_comes_back_with_its_session() {
+    let (mut live, state, window, _) = with_closed_window();
+    let pane = saved_pane(&mut live, window);
+    unindex(state.path(), window);
+    relaunch(&mut live, state.path());
+    assert!(live.kills().is_empty());
+    assert!(complete(&mut live));
+    assert!(live.core().library().windows().iter().any(|info| info.id == window));
+    assert!(!live.core().library().is_open(window));
+    live.core().open_window(window);
+    let store = live.core().library().store(window).unwrap();
+    assert_eq!(store.sessions().next().unwrap().pane_identity, pane);
+    assert_deletion_frees(&mut live, state.path(), window, &daemon_name(pane), "complete file");
+}
+
 /// A write to the state directory, and if it landed.
 #[cfg(unix)]
 type Write = fn(&mut Core) -> bool;

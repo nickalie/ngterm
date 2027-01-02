@@ -29,8 +29,9 @@
 //!   Ctrl-C reaches the app alone; it ends when the app quits it or goes away (the end of its socket), never through
 //!   `bwrap --die-with-parent`, which would kill it with the thread that started it.
 //! - The end: [`crate::Host::shutdown`] quits the engine (pages closed and every web process ended, its last answer
-//!   flushed before the worker exits) and waits `STOP_TIMEOUT` for it, then closes the socket, which frees a writer
-//!   stuck on a worker that stopped reading, and reaps the worker, killing its group when it does not end at once. A
+//!   flushed before the worker exits), closes the socket, which frees a writer stuck on a worker that stopped reading,
+//!   and reaps the worker, all within `STOP_TIMEOUT`. An engine that does not stop is killed first, alone: the network
+//!   process then saves what the pages stored and ends by itself. At the end of the time the whole group is killed. A
 //!   worker whose app went away (the end of its socket) stops its engine the same way before it ends. A worker that
 //!   ends unasked answers every evaluation still waiting with an error and closes the event channel: the consumer's
 //!   pages cannot come back in this process.

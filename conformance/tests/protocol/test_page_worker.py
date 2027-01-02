@@ -1,7 +1,8 @@
 """The Linux build's page worker (`ngterm-web`, the process its HTML pages' engine runs in) when it breaks: a worker that
 ends, fails a read or stops reading during its start fails the start, one that breaks its protocol later fails every
 page for the rest of the run, a frame it sends for a page the app closed is dropped, so is a page's request the app
-answers after the page closed, and a worker whose app quit ends. Each page's web process lives as long as its
+answers after the page closed, and a worker whose app quit ends, also one that no longer answers, which does not hold
+the quit. Each page's web process lives as long as its
 page: a closed page's process ends, even one whose script never returns, and a hidden or open page keeps its own. A
 Rust-only extension (capability `web-worker-faults`, conformance/docs/rust-build.md > Rust-only extensions): each test
 launches an instance of its own, a fault test's worker playing one fault (`launch(web_worker_fault=...)`), since the
@@ -13,7 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
-from agterm_conformance import clock
+from agterm_conformance import clock, llvm_profiles
 from agterm_conformance.match import assert_error, assert_ok, find_session
 from agterm_conformance.plugin import Ctl
 
@@ -27,6 +28,8 @@ ENDED = "the web engine ended unexpectedly; restart ngterm to show pages again"
 REFUSED = "session.overlay.open: html overlays are not available here: "
 WORKER_PROGRAMS = ("ngterm-web", "bwrap")
 WAIT = 20.0
+# the app gives a worker that does not answer 1 s; the rest is for a loaded host
+UNANSWERED_QUIT = 4.0
 
 
 def _page(ctl, sid, name, body):
@@ -199,7 +202,19 @@ def test_a_page_worker_whose_app_quits_during_its_start_ends(faulty):
     worker = _worker(faulty.instance)
     faulty.instance.process.send_signal(signal.SIGTERM)
     clock.wait_process(faulty.instance.process, WAIT)
-    _wait_ended(worker, "the page worker did not end after its app quit")
+    assert _ended(worker), "the page worker outlives the app that quit"
+
+
+@pytest.mark.covers("session.overlay.open")
+@pytest.mark.parametrize("faulty", ["hello-after-hang-up"], indirect=True)
+def test_a_page_worker_whose_app_dies_during_its_start_ends(faulty):
+    _page(faulty, _new(faulty), "starting.html", "starting")
+    worker = _worker(faulty.instance)
+    process = faulty.instance.process
+    process.kill()
+    clock.wait_process(process, WAIT)
+    llvm_profiles.record_lost(process.pid, process.args[0], "a test killed the app")
+    _wait_ended(worker, "the page worker did not end after its app died")
 
 
 @pytest.mark.covers("session.overlay.open", "session.overlay.close", "field:tree.session.htmlOverlays")
@@ -269,6 +284,22 @@ PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c020000000b4944415478da63"
     "64f80f00010501012718e3660000000049454e44ae426082"
 )
+
+
+def _group(pid):
+    """The processes still running in the process group that `pid` leads, by name."""
+    found = {}
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            name, fields = Path(f"/proc/{entry.name}/stat").read_text().split("(", 1)[1].rsplit(")", 1)
+        except OSError:
+            continue
+        state, _, group = fields.split()[:3]
+        if int(group) == pid and state != "Z":
+            found[int(entry.name)] = name
+    return found
 
 
 def _parents():
@@ -427,3 +458,19 @@ def test_a_hidden_page_keeps_its_web_process_and_runs_on(app, ctl):
     assert _web_processes(app) == {process}
     assert_ok(ctl.request("session.overlay.close", sid))
     _wait_ended(process, "the closed page's web process still runs")
+
+
+@pytest.mark.covers("session.overlay.open")
+def test_a_page_worker_that_does_not_answer_does_not_hold_the_quit(app, ctl):
+    sid = _new(ctl)
+    page = _page(ctl, sid, "open.html", "open")
+    _page_state(ctl, sid, page, "loaded")
+    worker = _worker(ctl.instance)
+    group = _group(worker)
+    assert WEB_PROCESS in group.values(), group
+    for pid, name in group.items():
+        if not name.startswith("WPE"):
+            os.kill(pid, signal.SIGSTOP)
+    ctl.instance.process.send_signal(signal.SIGTERM)
+    clock.wait_process(ctl.instance.process, UNANSWERED_QUIT)
+    assert not _group(worker), "processes of the page worker outlive the app"

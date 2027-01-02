@@ -726,7 +726,8 @@ pub(super) fn reset() {
     with(|registry| *registry = Registry::default());
 }
 
-/// Ends the engine at the quit: every page closes and the engine stops (a bounded wait).
+/// Ends the engine at the quit: every page closes and the engine stops (a bounded wait); one that still starts is
+/// killed.
 pub fn shutdown() {
     let engine = with(|registry| {
         registry.pages.clear();
@@ -736,8 +737,10 @@ pub fn shutdown() {
             EngineState::Failed("the app is quitting".to_owned()),
         )
     });
-    if let EngineState::Running(web) = engine {
-        web.shut_down();
+    match engine {
+        EngineState::Running(web) => web.shut_down(),
+        EngineState::Starting | EngineState::Downloading { .. } => ngterm_wpe_client::worker::abandon_start(),
+        _ => {}
     }
 }
 

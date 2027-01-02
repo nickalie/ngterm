@@ -15,13 +15,17 @@
 //! missing or corrupt window file opens as an empty tree. Write failures are logged and leave the model as it is; a
 //! failed index write is retried once a snapshot write shows the disk takes writes again. A failed index write marks
 //! the library ([`LibraryPersistence::index_unsaved`]) and a failed snapshot save its window
-//! ([`LibraryPersistence::snapshot_unsaved`]) until a write of the same file lands.
+//! ([`LibraryPersistence::snapshot_unsaved`]) until a write of the same file lands. In the running app a save counts as
+//! landed once [`writer`] has it; [`LibraryPersistence::mark_late_failures`] marks the ones that failed after that.
 //!
-//! When the save of a local window fails and its file does not list all its panes, the empty file `<ID>.unsaved` in the
-//! state directory records that, because only the disk can tell the next launch. The next save that lands removes it.
-//! While it is there, the snapshot file reads as a tree with a loss ([`Snapshot::lost_tree`]), so no live session is
-//! taken for an orphan. It stays out of `windows/`, whose own permissions can be why the save failed. A launch lists a
-//! window with a loss that the index does not name as a closed one, so the user can delete it and the loss with it.
+//! While the file of a local window does not list all its panes, because a save waits for the disk or failed, the empty
+//! file `<ID>.unsaved` in the state directory records that: after a crash only the disk can tell the next launch. It
+//! goes when the file lists them all. While it is there, the snapshot file reads as a tree with a loss
+//! ([`Snapshot::lost_tree`]), so no live session is taken for an orphan. It stays out of `windows/`, whose own
+//! permissions can be why the save failed.
+//!
+//! A launch lists each window that the index does not name as a closed one: the app can end between the two files of a
+//! new window. The files of a deleted window thus go with the save of the index that no longer names it, not before.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -34,6 +38,7 @@ use uuid::Uuid;
 use super::parse_uuid_string;
 use super::recent_closed::RecentClosedStore;
 use super::snapshot::{PersistenceStore, Snapshot, WindowEntry, WindowSourceEntry, WindowsIndex};
+use super::writer;
 use crate::model::{
     AppStore, PendingCloseTimer, RecentClosedChange, RemoteSource, SaveRequest, Session, WatermarkRemoval, WindowEvent,
     WindowInfo, WindowLibrary,
@@ -47,7 +52,7 @@ use crate::watermark;
 pub const INDEX_FILE_NAME: &str = "windows.json";
 /// The directory of the per-window snapshots.
 pub const WINDOWS_SUBDIRECTORY: &str = "windows";
-/// The extension of the mark a window's failed save leaves in the state directory.
+/// The extension of the mark of a window whose file lacks panes, in the state directory.
 const UNSAVED_EXTENSION: &str = "unsaved";
 /// The single-window snapshot of builds before the window library.
 pub const LEGACY_FILE_NAME: &str = "workspaces.json";
@@ -87,10 +92,11 @@ pub struct LibraryPersistence {
     /// The windows whose only launch write is the rewrite after a failed capture strip, which upstream does not make
     /// (it just disarms), so it marks nothing; empty outside [`Self::bootstrap`].
     launch_unchecked: HashSet<Uuid>,
-    /// The windows whose failed save the disk refused to mark too: this run still knows, and tries again after the next
-    /// save that lands.
-    unmarked: HashSet<Uuid>,
-    /// The windows removed for good: a file whose best-effort delete failed is not a stray that still holds panes.
+    /// The last trees of the windows whose mark the disk refused: this run still knows, and compares them with the files
+    /// again after the next save that lands.
+    unmarked: HashMap<Uuid, Snapshot>,
+    /// The windows removed for good, whose files each save of the index deletes: one that is still there is not a stray
+    /// that holds panes.
     removed: HashSet<Uuid>,
     /// The live debounced write of each window, by token.
     pending: HashMap<Uuid, u64>,
@@ -108,7 +114,7 @@ impl LibraryPersistence {
             index_unsaved: false,
             snapshot_unsaved: HashSet::new(),
             launch_unchecked: HashSet::new(),
-            unmarked: HashSet::new(),
+            unmarked: HashMap::new(),
             removed: HashSet::new(),
             pending: HashMap::new(),
             next_token: 0,
@@ -150,49 +156,46 @@ impl LibraryPersistence {
         self.directory.join(format!("{}.{UNSAVED_EXTENSION}", uuid_string(id)))
     }
 
-    fn mark_unsaved(&mut self, id: Uuid) {
-        match fs::File::create(self.unsaved_path(id)).and_then(|mark| mark.sync_all()) {
+    fn retry_marks(&mut self) {
+        for (id, snapshot) in std::mem::take(&mut self.unmarked) {
+            self.update_mark(id, &snapshot);
+        }
+    }
+
+    /// Writes window `id`'s file; its mark goes when that is on the disk, for the file then holds what the mark says.
+    fn save_snapshot(&self, id: Uuid, snapshot: &Snapshot) -> std::io::Result<()> {
+        super::json::save_json_and_delete(&self.window_path(id), snapshot, &[self.unsaved_path(id)])
+    }
+
+    /// Makes window `id`'s mark say whether its file lacks a pane of `snapshot`, now or after a save that waits: a
+    /// crash or a failed save can leave each of them.
+    fn update_mark(&mut self, id: Uuid, snapshot: &Snapshot) {
+        let marked = writer::update_mark(&self.window_path(id), &self.unsaved_path(id), |saved| {
+            lists_panes_of(saved, snapshot)
+        });
+        match marked {
             Ok(()) => {
                 self.unmarked.remove(&id);
             }
             Err(error) => {
-                tracing::warn!(%error, window = %id, "recording the window's failed save failed");
-                self.unmarked.insert(id);
+                tracing::warn!(%error, window = %id, "recording that the window's file lacks panes failed");
+                self.unmarked.insert(id, snapshot.clone());
             }
         }
     }
 
-    fn retry_marks(&mut self) {
-        for id in std::mem::take(&mut self.unmarked) {
-            self.mark_unsaved(id);
-        }
-    }
-
-    fn clear_unsaved(&mut self, id: Uuid) {
-        self.unmarked.remove(&id);
-        if let Err(error) = fs::remove_file(self.unsaved_path(id))
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!(%error, window = %id, "clearing the record of the window's failed save failed");
-        }
-    }
-
-    /// Whether window `id`'s file already lists every pane of `snapshot`, so a save that failed loses no pane.
-    fn lists_panes_of(&self, id: Uuid, snapshot: &Snapshot) -> bool {
-        let Ok(saved) = self.read_window_checked(id) else {
-            return false;
-        };
-        let listed: HashSet<Uuid> = saved.claimed_panes().flatten().collect();
-        saved.lost_tree.is_none()
-            && snapshot.lost_tree.is_none()
-            && snapshot
-                .claimed_panes()
-                .all(|pane| pane.is_some_and(|pane| listed.contains(&pane)))
-    }
-
-    /// Whether window `id`'s file can be older than its last tree; a mark that cannot be looked up counts as one.
+    /// Whether window `id`'s file can lack a pane of its last tree: by its mark, or by a tree that has no mark yet, which
+    /// the disk refused or [`Self::mark_late_failures`] did not see. A mark that cannot be looked up counts as one.
     fn is_marked_unsaved(&self, id: Uuid) -> bool {
-        self.unmarked.contains(&id) || self.unsaved_path(id).try_exists().unwrap_or(true)
+        let refused = writer::failed(&self.window_path(id)).map(|bytes| refused_tree(&bytes));
+        let mut without_mark = self.unmarked.get(&id).into_iter().chain(&refused);
+        without_mark.any(|tree| self.lacks_panes_of(id, tree))
+            || writer::try_exists(&self.unsaved_path(id)).unwrap_or(true)
+    }
+
+    /// Whether window `id`'s file, as the app reads it, lacks a pane of `snapshot`; true when nobody can know it.
+    fn lacks_panes_of(&self, id: Uuid, snapshot: &Snapshot) -> bool {
+        !writer::read(&self.window_path(id)).is_ok_and(|saved| lists_panes_of(&saved, snapshot))
     }
 
     fn window_store(&self, id: Uuid) -> PersistenceStore {
@@ -203,8 +206,7 @@ impl LibraryPersistence {
     /// closed window `id`'s file, which its store reads again when it opens. A row saved without an endpoint takes no
     /// mark, and a file that cannot be read is left alone.
     pub(crate) fn mark_window_rows_followed(&self, id: Uuid, marks: &[String], origin: &crate::model::SavedOrigin<'_>) {
-        let store = self.window_store(id);
-        let Ok(mut snapshot) = store.load_checked() else {
+        let Ok(mut snapshot) = self.read_window_checked(id) else {
             return;
         };
         let Some(rows) = snapshot.remote_sessions.as_mut() else {
@@ -213,13 +215,13 @@ impl LibraryPersistence {
         if !crate::model::mark_saved_rows(rows, marks, origin) {
             return;
         }
-        if let Err(error) = store.save(&snapshot) {
+        if let Err(error) = self.save_snapshot(id, &snapshot) {
             tracing::warn!(%error, window = %id, "could not record handled companions in a closed window");
         }
     }
 
-    /// Window `id`'s snapshot as its file holds it, read without writing anything. A file that a failed save left
-    /// behind its window carries that as its loss ([`Snapshot::lost_tree`]).
+    /// Window `id`'s snapshot as its file holds it, read without writing anything. A file that is behind its window
+    /// carries that as its loss ([`Snapshot::lost_tree`]).
     ///
     /// # Errors
     ///
@@ -227,21 +229,27 @@ impl LibraryPersistence {
     pub fn read_window_checked(&self, id: Uuid) -> Result<Snapshot, super::snapshot::LoadError> {
         let mut snapshot = self.window_store(id).load_checked()?;
         if snapshot.lost_tree.is_none() && self.is_marked_unsaved(id) {
-            snapshot.lost_tree = Some("the last save of the window failed".to_owned());
+            snapshot.lost_tree = Some("the last save of the window did not reach the disk".to_owned());
         }
         Ok(snapshot)
     }
 
-    /// The windows on disk the index does not list, by their file or by the mark of a failed save, sorted by id: a stale
-    /// index hides a surviving window's file, whose panes would otherwise read as unclaimed. A missing directory holds
-    /// none, and a removed window's leftover file is none.
+    /// The windows on disk the index does not list, by their file or by the mark that it lacks panes, sorted by id: a
+    /// stale index hides a surviving window's file, whose panes would otherwise read as unclaimed. A missing directory
+    /// holds none, and a removed window's leftover file is none. Each spelling of an id in a file name counts, because a
+    /// file that is not found here lets the prune end its live sessions.
     ///
     /// # Errors
     ///
     /// A directory or one of its entries could not be read, which is not the answer "none".
     pub fn stray_window_ids(&self, indexed: &HashSet<Uuid>) -> std::io::Result<Vec<Uuid>> {
-        let mut strays = window_ids_in(&self.windows_directory(), "json")?;
-        strays.extend(window_ids_in(&self.directory, UNSAVED_EXTENSION)?);
+        self.stray_windows(indexed, parse_uuid_string)
+    }
+
+    /// [`Self::stray_window_ids`] of the files whose stem `parse` takes.
+    fn stray_windows(&self, indexed: &HashSet<Uuid>, parse: ParseStem) -> std::io::Result<Vec<Uuid>> {
+        let mut strays = window_ids_in(&self.windows_directory(), "json", parse)?;
+        strays.extend(window_ids_in(&self.directory, UNSAVED_EXTENSION, parse)?);
         strays.retain(|id| !indexed.contains(id) && !self.removed.contains(id));
         strays.sort_by_key(|id| uuid_string(*id));
         strays.dedup();
@@ -303,24 +311,17 @@ impl LibraryPersistence {
         library
     }
 
-    /// Lists each unindexed window that makes the claim walk incomplete as a closed one: only a listed window can be
-    /// deleted, and it stops every reap until then.
+    /// Lists each unindexed window as a closed one: only a listed window can be opened or deleted, and its panes keep
+    /// their live sessions until then. As in the recovery, a file under another spelling of its id is none.
     fn list_lost_windows(&self, library: &mut WindowLibrary) {
         let indexed = library.windows().iter().map(|info| info.id).collect();
-        let strays = self.stray_window_ids(&indexed).unwrap_or_else(|error| {
-            tracing::warn!(%error, "listing the windows with a loss failed");
+        let strays = self.stray_windows(&indexed, parse_own_stem).unwrap_or_else(|error| {
+            tracing::warn!(%error, "listing the windows that the index lacks failed");
             Vec::new()
         });
         for id in strays {
-            let hides_panes = match self.read_window_checked(id) {
-                Ok(saved) => saved.lost_tree.is_some() || saved.claimed_panes().any(|pane| pane.is_none()),
-                // a file under another spelling of the id would come back after each deletion
-                Err(_) => self.is_marked_unsaved(id) || self.window_path(id).exists(),
-            };
-            if hides_panes {
-                let name = library.default_window_name();
-                library.insert_window(WindowInfo { id, name });
-            }
+            let name = library.default_window_name();
+            library.insert_window(WindowInfo { id, name });
         }
     }
 
@@ -460,13 +461,7 @@ impl LibraryPersistence {
     fn loaded_window(&self, id: Uuid) -> (Snapshot, bool) {
         match self.read_window_checked(id) {
             Ok(snapshot) => (snapshot, true),
-            Err(error) => {
-                let empty = Snapshot {
-                    lost_tree: Some(error.to_string()),
-                    ..Snapshot::default()
-                };
-                (empty, !self.window_path(id).exists())
-            }
+            Err(error) => (unreadable_tree(&error), !self.window_path(id).exists()),
         }
     }
 
@@ -480,7 +475,7 @@ impl LibraryPersistence {
         {
             session.drop_captured_commands();
         }
-        match self.window_store(id).save(&stripped) {
+        match self.save_snapshot(id, &stripped) {
             Ok(()) => true,
             Err(error) => {
                 tracing::warn!(%error, window = %id, "stripping the captured commands failed");
@@ -632,14 +627,17 @@ impl LibraryPersistence {
             }
         } else {
             let snapshot = store.snapshot_with_leads(library.saved_leads());
-            if let Err(error) = self.window_store(id).save(&snapshot) {
+            if writer::defers() {
+                // before the save: the daemon of a new pane starts while it waits
+                self.update_mark(id, &snapshot);
+            }
+            if let Err(error) = self.save_snapshot(id, &snapshot) {
                 tracing::warn!(%error, window = %id, "saving the window failed");
-                if !self.lists_panes_of(id, &snapshot) {
-                    self.mark_unsaved(id);
-                }
+                self.update_mark(id, &snapshot);
                 return Some(false);
             }
-            self.clear_unsaved(id);
+            // the save can still wait, so a mark that the disk refused stays due
+            self.unmarked.entry(id).and_modify(|tree| *tree = snapshot);
             if let Some(store) = library.store_mut(id) {
                 store.sessions_mut().for_each(Session::drop_unsaved_foreground_samples);
             }
@@ -652,7 +650,43 @@ impl LibraryPersistence {
         Some(true)
     }
 
-    /// Writes `windows.json`: the window list with open flags, and the frontmost window. Whether it landed.
+    /// Marks the windows and the index of `failures`, whose saves failed after [`writer`] had taken them.
+    pub(crate) fn mark_late_failures(&mut self, library: &WindowLibrary, failures: &writer::Failures) {
+        self.index_unsaved |= failures.contains_key(&self.index_path());
+        for id in library.windows().iter().map(|info| info.id) {
+            let view_failed = failures.contains_key(&self.remote_view_path(id));
+            let tree_failure = failures.get(&self.window_path(id));
+            if !view_failed && tree_failure.is_none() {
+                continue;
+            }
+            let store = library.store(id);
+            if store.is_some() {
+                self.snapshot_unsaved.insert(id);
+            }
+            match (store, tree_failure) {
+                (Some(store), Some(_)) => {
+                    self.update_mark(id, &store.snapshot_with_leads(library.saved_leads()));
+                }
+                (None, Some(failure)) => {
+                    let refused = refused_tree(&failure.bytes);
+                    // never deletes a mark: a newer save that failed at once can have made it
+                    if self.lacks_panes_of(id, &refused) {
+                        self.unmarked.entry(id).or_insert(refused);
+                        self.retry_marks();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Waits for the disk to take window `id`; whether it is on it.
+    pub(crate) fn wait_for_window(&self, id: Uuid) -> bool {
+        writer::wait(&self.window_path(id)) && writer::wait(&self.remote_view_path(id))
+    }
+
+    /// Writes `windows.json`: the window list with open flags, and the frontmost window. The files of the removed windows
+    /// go once it is on the disk. Whether it landed.
     pub fn save_index(&mut self, library: &WindowLibrary) -> bool {
         let entries = library
             .windows()
@@ -669,7 +703,18 @@ impl LibraryPersistence {
             })
             .collect();
         let index = WindowsIndex::new(library.frontmost_window_id, entries);
-        match super::json::save_json(&self.index_path(), &index) {
+        let obsolete: Vec<PathBuf> = self
+            .removed
+            .iter()
+            .flat_map(|id| {
+                [
+                    self.window_path(*id),
+                    self.remote_view_path(*id),
+                    self.unsaved_path(*id),
+                ]
+            })
+            .collect();
+        match super::json::save_json_and_delete(&self.index_path(), &index, &obsolete) {
             Ok(()) => {
                 self.index_unsaved = false;
                 self.retry_marks();
@@ -713,8 +758,8 @@ impl LibraryPersistence {
         }
     }
 
-    /// Removes a window for good: its pending write is dropped and its file deleted. Keeps the last window. Commit
-    /// afterwards.
+    /// Removes a window for good: its pending write is dropped, and the next save of the index deletes its files. Keeps
+    /// the last window. Commit afterwards.
     pub fn remove_window(&mut self, library: &mut WindowLibrary, id: Uuid) {
         if !library.can_remove_window() || !library.windows().iter().any(|info| info.id == id) {
             return;
@@ -741,10 +786,7 @@ impl LibraryPersistence {
         }
         library.remove_window(id);
         self.removed.insert(id);
-        // best effort: a window that never wrote its file has nothing to remove
-        let _ = fs::remove_file(self.window_path(id));
-        let _ = fs::remove_file(self.remote_view_path(id));
-        self.clear_unsaved(id);
+        self.unmarked.remove(&id);
     }
 
     /// Clears every session's font size in every window: open ones live, closed ones by rewriting their file when
@@ -755,8 +797,9 @@ impl LibraryPersistence {
             if library.is_open(info.id) {
                 continue;
             }
-            let store = self.window_store(info.id);
-            let mut snapshot = store.load();
+            let Ok(mut snapshot) = self.read_window_checked(info.id) else {
+                continue;
+            };
             let mut changed = false;
             for session in snapshot
                 .workspaces
@@ -765,7 +808,7 @@ impl LibraryPersistence {
             {
                 changed |= session.font_size.take().is_some();
             }
-            if changed && let Err(error) = store.save(&snapshot) {
+            if changed && let Err(error) = self.save_snapshot(info.id, &snapshot) {
                 tracing::warn!(%error, window = %info.id, "clearing a closed window's font sizes failed");
             }
         }
@@ -789,10 +832,46 @@ fn disarm_captures(store: &mut AppStore) -> bool {
     stripped
 }
 
+/// The empty tree that records why the real one cannot be read.
+fn unreadable_tree(error: &super::snapshot::LoadError) -> Snapshot {
+    Snapshot {
+        lost_tree: Some(error.to_string()),
+        ..Snapshot::default()
+    }
+}
+
+/// The tree in `bytes`, which the disk did not take.
+fn refused_tree(bytes: &[u8]) -> Snapshot {
+    Snapshot::decode(bytes).unwrap_or_else(|error| unreadable_tree(&error))
+}
+
+/// Whether the file content `saved` lists every pane of `snapshot`.
+fn lists_panes_of(saved: &[u8], snapshot: &Snapshot) -> bool {
+    let Ok(saved) = Snapshot::decode(saved) else {
+        return false;
+    };
+    let listed: HashSet<Uuid> = saved.claimed_panes().flatten().collect();
+    // a file with its own loss is never read as complete
+    saved.lost_tree.is_some()
+        || snapshot.lost_tree.is_none()
+            && snapshot
+                .claimed_panes()
+                .all(|pane| pane.is_some_and(|pane| listed.contains(&pane)))
+}
+
+/// Reads the window id in the stem of a file name.
+type ParseStem = fn(&str) -> Option<Uuid>;
+
+/// The id in `stem` when it is spelled as [`LibraryPersistence::window_path`] spells it. The name decides, not a look at
+/// that path: a file system that ignores case finds each spelling there.
+fn parse_own_stem(stem: &str) -> Option<Uuid> {
+    parse_uuid_string(stem).filter(|id| uuid_string(*id) == stem)
+}
+
 /// The ids of the windows with a `<ID>.<extension>` file in `directory`, none when it does not exist.
-fn window_ids_in(directory: &Path, extension: &str) -> std::io::Result<Vec<Uuid>> {
+fn window_ids_in(directory: &Path, extension: &str, parse: ParseStem) -> std::io::Result<Vec<Uuid>> {
     match fs::read_dir(directory) {
-        Ok(entries) => listed_window_ids(entries.map(|entry| entry.map(|entry| entry.path())), extension),
+        Ok(entries) => listed_window_ids(entries.map(|entry| entry.map(|entry| entry.path())), extension, parse),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }
@@ -802,12 +881,13 @@ fn window_ids_in(directory: &Path, extension: &str) -> std::io::Result<Vec<Uuid>
 fn listed_window_ids(
     paths: impl Iterator<Item = std::io::Result<PathBuf>>,
     extension: &str,
+    parse: ParseStem,
 ) -> std::io::Result<Vec<Uuid>> {
     let paths: Vec<PathBuf> = paths.collect::<Result<_, _>>()?;
     Ok(paths
         .iter()
         .filter(|path| path.extension().is_some_and(|found| found == extension))
-        .filter_map(|path| parse_uuid_string(path.file_stem()?.to_str()?))
+        .filter_map(|path| parse(path.file_stem()?.to_str()?))
         .collect())
 }
 
@@ -829,7 +909,7 @@ fn window_file_ids(directory: &Path) -> Option<Vec<Uuid>> {
         names
             .iter()
             .filter_map(|name| name.strip_suffix(".json"))
-            .filter_map(|stem| parse_uuid_string(stem).filter(|id| uuid_string(*id) == stem))
+            .filter_map(parse_own_stem)
             .collect(),
     )
 }
@@ -856,9 +936,38 @@ mod tests {
         let id = Uuid::new_v4();
         let file = || Ok(PathBuf::from(format!("windows/{}.json", uuid_string(id))));
         let other = || Ok(PathBuf::from("windows/notes.txt"));
-        assert_eq!(listed_window_ids([file(), other()].into_iter(), "json").unwrap(), [id]);
-        let failed = Err(std::io::Error::other("bad entry"));
-        assert!(listed_window_ids([file(), failed].into_iter(), "json").is_err());
+        let listed =
+            |paths: [std::io::Result<PathBuf>; 2]| listed_window_ids(paths.into_iter(), "json", parse_uuid_string);
+        assert_eq!(listed([file(), other()]).unwrap(), [id]);
+        assert!(listed([file(), Err(std::io::Error::other("bad entry"))]).is_err());
+    }
+
+    /// A file system that ignores case also finds the other spellings at the path of the window.
+    #[test]
+    fn only_the_exact_name_of_a_window_file_gives_a_window_to_list() {
+        let (own, other) = (Uuid::from_u128(0xa), Uuid::from_u128(0xb));
+        let names = [uuid_string(own), uuid_string(other).to_lowercase()];
+        let paths = || {
+            names
+                .iter()
+                .map(|name| Ok(PathBuf::from(format!("windows/{name}.json"))))
+        };
+        assert_eq!(listed_window_ids(paths(), "json", parse_own_stem).unwrap(), [own]);
+        assert_eq!(
+            listed_window_ids(paths(), "json", parse_uuid_string).unwrap(),
+            [own, other]
+        );
+    }
+
+    #[test]
+    fn a_stray_window_is_found_by_each_spelling_of_its_file_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let persistence = LibraryPersistence::new(dir.path());
+        let id = Uuid::from_u128(0xa);
+        fs::create_dir(persistence.windows_directory()).unwrap();
+        let name = format!("{}.json", uuid_string(id).to_lowercase());
+        fs::write(persistence.windows_directory().join(name), "{}").unwrap();
+        assert_eq!(persistence.stray_window_ids(&HashSet::new()).unwrap(), [id]);
     }
 
     /// Recovery rewrites a window whose captures it disarmed after the strip landed (upstream's `store.save()` in

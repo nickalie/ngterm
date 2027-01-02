@@ -50,10 +50,15 @@ use crate::spec::ViewId;
 
 /// How long the worker may take to say hello and start its engine.
 const START_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long a shutdown waits for the worker's engine to close its pages.
-const STOP_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a worker that should end may take before its group is killed.
+/// How long a shutdown waits for the worker and its page processes in all: the app's quit waits for it.
+const STOP_TIMEOUT: Duration = Duration::from_secs(1);
+/// The part of [`STOP_TIMEOUT`] in tenths that the engine gets to close its pages. The rest is the network process's,
+/// which saves the last half second of the pages' storage when an engine that did not stop is killed.
+const ENGINE_TENTHS: u32 = 7;
+/// How long a worker that ended unasked, and its page processes, may take before their group is killed.
 const REAP_GRACE: Duration = Duration::from_secs(2);
+/// How long a killed worker may take to go: one in an uninterruptible wait is left to the system.
+const KILL_GRACE: Duration = Duration::from_millis(200);
 /// What an evaluation gets when the worker is gone.
 const ENDED: &str = "the web engine ended";
 /// What a request gets whose answer is larger than the worker reads ([`Client::refuse`]).
@@ -350,36 +355,133 @@ struct Worker {
     child: Mutex<Option<Child>>,
     /// How it ended, once reaped: a later caller of [`Worker::reap`] gets it too.
     ended: OnceLock<ExitStatus>,
+    /// When a shutdown stops waiting, which a [`Worker::reap`] under way keeps to too.
+    kill_at: OnceLock<Instant>,
     group: i32,
 }
 
 impl Worker {
-    /// Waits `grace` for the worker to end, then kills its group; reaps it either way, and gives how it ended. Once: a
-    /// second call (the reader and the shutdown may both get here) reaps nothing and gives the first call's status.
+    fn new(child: Child) -> Arc<Self> {
+        Arc::new(Self {
+            group: i32::try_from(child.id()).unwrap_or(i32::MAX),
+            child: Mutex::new(Some(child)),
+            ended: OnceLock::new(),
+            kill_at: OnceLock::new(),
+        })
+    }
+
+    /// Kills the engine's process `pid` alone, when it is in the worker's group: its page processes then end by
+    /// themselves, the network process after it saved the pages' stores.
+    fn kill_engine(&self, pid: u32) {
+        let Ok(pid) = i32::try_from(pid) else { return };
+        // SAFETY: `getpgid` only reads the process table.
+        if pid > 0 && unsafe { libc::getpgid(pid) } == self.group {
+            // SAFETY: `kill` only sends a signal, to a process of the group the worker leads.
+            let _ = unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+
+    fn kill_group(&self) {
+        // SAFETY: `kill` only sends a signal, to the group the worker leads (it was started as its leader).
+        let _ = unsafe { libc::kill(-self.group, libc::SIGKILL) };
+    }
+
+    /// Ends the worker and its page processes by `deadline`.
+    fn end_by(&self, deadline: Instant) {
+        let _ = self.kill_at.set(deadline);
+        self.reap(deadline.saturating_duration_since(Instant::now()));
+    }
+
+    /// Waits `grace` for the worker and its page processes to end, then kills their group; reaps the worker either way,
+    /// and gives how it ended. Once: a second call (the reader and the shutdown may both get here) reaps nothing and
+    /// gives the first call's status.
     fn reap(&self, grace: Duration) -> Option<ExitStatus> {
         // held throughout: a second caller returns only once the worker is reaped
         let mut slot = self.child.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(child) = slot.take() else {
             return self.ended.get().copied();
         };
-        let status = Self::wait(child, self.group, grace)?;
+        let status = self.wait(child, grace)?;
         Some(*self.ended.get_or_init(|| status))
     }
 
-    fn wait(mut child: Child, group: i32, grace: Duration) -> Option<ExitStatus> {
-        let deadline = Instant::now() + grace;
+    fn wait(&self, mut child: Child, grace: Duration) -> Option<ExitStatus> {
+        let limit = Instant::now() + grace;
+        let mut status = None;
+        let mut killed = None;
         loop {
-            match child.try_wait() {
-                Ok(Some(status)) => return Some(status),
-                Err(_) => return None,
-                Ok(None) if Instant::now() >= deadline => break,
-                Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            if status.is_none() {
+                status = child.try_wait().ok()?;
+            }
+            if status.is_some() && !group_runs(self.group) {
+                return status;
+            }
+            let now = Instant::now();
+            let kill_at = self.kill_at.get().map_or(limit, |kill_at| limit.min(*kill_at));
+            match killed {
+                // the group's id stays taken while a process is in it, so it names no other group here
+                None if now >= kill_at => {
+                    tracing::warn!("the WPE worker or a page process of it did not end in time: killing them");
+                    self.kill_group();
+                    killed = Some(now);
+                }
+                Some(killed) if now >= killed + KILL_GRACE => return status,
+                _ => std::thread::sleep(POLL),
             }
         }
-        tracing::warn!("the WPE worker did not end within {grace:?}: killing it");
-        // SAFETY: `kill` only sends a signal, to the group the worker leads (it was started as its leader).
-        let _ = unsafe { libc::kill(-group, libc::SIGKILL) };
-        child.wait().ok()
+    }
+}
+
+const POLL: Duration = Duration::from_millis(10);
+
+/// Whether a process of `group` still runs; one that only waits to be reaped does not.
+fn group_runs(group: i32) -> bool {
+    let Ok(processes) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    processes
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .as_encoded_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_digit)
+        })
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("stat")).ok())
+        .any(|stat| running_group(&stat) == Some(group))
+}
+
+/// The process group in `/proc/<pid>/stat`'s text, `None` for a process that has ended.
+fn running_group(stat: &str) -> Option<i32> {
+    // the command name in parentheses can hold spaces and parentheses itself
+    let mut fields = stat.get(stat.rfind(')')? + 1..)?.split_whitespace();
+    let state = fields.next()?;
+    let group = fields.nth(1)?.parse().ok()?;
+    (!matches!(state, "Z" | "X")).then_some(group)
+}
+
+/// The worker started last, so a quit can end one whose start still runs on another thread.
+static LATEST: Mutex<Latest> = Mutex::new(Latest {
+    worker: None,
+    abandoned: false,
+});
+
+struct Latest {
+    worker: Option<Arc<Worker>>,
+    /// No worker starts any more.
+    abandoned: bool,
+}
+
+/// Ends a worker whose start is under way, at once, for it has no page yet; no later start gets one.
+pub fn abandon_start() {
+    let worker = {
+        let mut latest = lock(&LATEST);
+        latest.abandoned = true;
+        latest.worker.take()
+    };
+    if let Some(worker) = worker {
+        worker.end_by(Instant::now());
     }
 }
 
@@ -699,12 +801,16 @@ impl Client {
             .and_then(|image| image.as_ref().ok())
             .ok_or_else(|| StartError::Worker("the worker image is unavailable".to_owned()))?;
         let command = locked_worker_command(image.as_raw_fd(), source)?;
-        let (child, socket) = spawn(command, Some(image.as_raw_fd()))?;
-        let worker = Arc::new(Worker {
-            group: i32::try_from(child.id()).unwrap_or(i32::MAX),
-            child: Mutex::new(Some(child)),
-            ended: OnceLock::new(),
-        });
+        let (worker, socket) = {
+            let mut latest = lock(&LATEST);
+            if latest.abandoned {
+                return Err(StartError::Worker("the app is quitting".to_owned()));
+            }
+            let (child, socket) = spawn(command, Some(image.as_raw_fd()))?;
+            let worker = Worker::new(child);
+            latest.worker = Some(Arc::clone(&worker));
+            (worker, socket)
+        };
         let pid = match handshake(socket.as_fd(), config, START_TIMEOUT) {
             Ok(pid) => pid,
             Err(error) => {
@@ -873,23 +979,26 @@ impl Client {
         self.end.get().copied()
     }
 
-    /// Quits the worker's engine and waits for it (a bounded time), then closes the socket and reaps the worker.
-    /// Once: a second call returns at once.
+    /// Quits the worker's engine and waits for it, then closes the socket and reaps the worker, all within
+    /// [`STOP_TIMEOUT`]; what still runs then is killed. Once: a second call returns at once.
     pub fn shutdown(&self) {
         let taken = self.stopped.lock().unwrap_or_else(PoisonError::into_inner).take();
         let Some(stopped) = taken else { return };
         // nobody reads the events past here: a reader held by a full queue goes on to the worker's last word
         self.events.close();
+        let deadline = Instant::now() + self.stop_timeout;
+        let engine = self.stop_timeout * ENGINE_TENTHS / 10;
         self.send(EngineCommand::Quit);
-        match stopped.recv_timeout(self.stop_timeout) {
+        match stopped.recv_timeout(engine) {
             Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                tracing::warn!("the WPE worker did not stop within {:?}", self.stop_timeout);
+                tracing::warn!("the WPE worker did not stop within {engine:?}: killing its engine");
+                self.worker.kill_engine(self.pid);
             }
         }
         // frees a writer stuck on a worker that stopped reading, and the reader
         self.outgoing.shut();
-        self.worker.reap(REAP_GRACE);
+        self.worker.end_by(deadline);
         lock(&self.pages).0.clear();
     }
 }
@@ -1517,12 +1626,7 @@ mod tests {
         let (ours, theirs) =
             rustix::net::socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC, None).unwrap();
         let child = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
-        let worker = Arc::new(Worker {
-            group: i32::try_from(child.id()).unwrap(),
-            child: Mutex::new(Some(child)),
-            ended: OnceLock::new(),
-        });
-        (worker, ours, theirs)
+        (Worker::new(child), ours, theirs)
     }
 
     fn alive(pid: i32) -> bool {
@@ -1542,9 +1646,117 @@ mod tests {
         let started = Instant::now();
         client.shutdown();
         let took = started.elapsed();
-        assert!(took < Duration::from_secs(4), "the shutdown took {took:?}");
+        assert!(took < Duration::from_millis(1800), "the shutdown took {took:?}");
         assert!(!alive(pid), "the worker was killed and reaped");
         assert!(events.recv_blocking().is_err(), "the event channel closed");
+    }
+
+    /// A client of `script` run by `sh` as the worker, and the worker's end of the socket.
+    fn scripted(script: &str, limit: Duration) -> (Client, i32, OwnedFd) {
+        let (ours, theirs) =
+            rustix::net::socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, SocketFlags::CLOEXEC, None).unwrap();
+        let child = Command::new("sh")
+            .args(["-c", script])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let worker = Worker::new(child);
+        let group = worker.group;
+        let (client, _) = Client::running(ours, worker, pid, limit, STALL_TIMEOUT);
+        (client, group, theirs)
+    }
+
+    fn until(what: &str, reached: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !reached() {
+            assert!(started.elapsed() < Duration::from_secs(20), "{what}");
+            std::thread::sleep(POLL);
+        }
+    }
+
+    #[test]
+    fn a_shutdown_leaves_no_page_process_of_a_worker_that_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let ready = dir.path().join("ready");
+        let script = format!("sleep 30 & echo > '{}'; exec sleep 0.05", ready.display());
+        let (client, group, socket) = scripted(&script, Duration::from_millis(300));
+        until("the page process started", || ready.exists());
+        drop(socket);
+        client.shutdown();
+        assert!(!group_runs(group), "the page process outlives the quit");
+    }
+
+    /// The engine is killed before its group, so a process that saves something once the engine is gone still does.
+    #[test]
+    fn a_shutdown_of_a_stopped_worker_lets_its_other_processes_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ready, saved) = (dir.path().join("ready"), dir.path().join("saved"));
+        let script = format!(
+            "(while kill -0 $$ 2>/dev/null; do sleep 0.02; done; echo > '{}') & echo > '{}'; kill -STOP $$",
+            saved.display(),
+            ready.display()
+        );
+        let (client, group, _socket) = scripted(&script, Duration::from_secs(3));
+        until("the worker started", || ready.exists());
+        client.shutdown();
+        assert!(saved.exists(), "the group was killed before its save");
+        assert!(!group_runs(group));
+    }
+
+    /// The reader, which waits longer for a worker that hung up, does not hold the quit.
+    #[test]
+    fn a_shutdown_ends_the_readers_wait_for_a_worker_that_hung_up() {
+        let (client, group, socket) = scripted("sleep 30 & exec sleep 30", Duration::from_millis(200));
+        drop(socket);
+        until("the reader waits for the worker", || {
+            client.worker.child.try_lock().is_err()
+        });
+        let started = Instant::now();
+        client.shutdown();
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(1500), "the shutdown took {took:?}");
+        assert!(!group_runs(group));
+    }
+
+    #[test]
+    fn only_a_process_of_the_workers_group_is_killed_as_its_engine() {
+        let (worker, _ours, _theirs) = sleeper();
+        let mut other = Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+        worker.kill_engine(other.id());
+        assert!(other.try_wait().unwrap().is_none(), "a process of another group");
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert!(group_runs(worker.group));
+        worker.end_by(Instant::now());
+        assert!(!group_runs(worker.group));
+    }
+
+    #[test]
+    fn a_group_counts_a_process_past_an_odd_name_and_no_ended_one() {
+        assert_eq!(running_group("42 (a) b (c) S 1 77 42 0"), Some(77));
+        assert_eq!(running_group("42 (sleep) Z 1 77 42 0"), None);
+        assert_eq!(running_group("42 (sleep"), None);
+    }
+
+    #[test]
+    fn an_abandoned_start_ends_its_worker_and_no_later_one_starts() {
+        ngterm_host::fakes::run_alone(|| {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("worker");
+            ngterm_host::fakes::write_executable(&path, "#!/bin/sh\nexec sleep 30\n").unwrap();
+            pin_worker_path(&path).unwrap();
+            let started = Instant::now();
+            let start = std::thread::spawn(|| Client::start(&config(), &crate::EngineSource::System).map(|_| ()));
+            until("the worker started", || lock(&LATEST).worker.is_some());
+            let group = lock(&LATEST).worker.as_ref().unwrap().group;
+            abandon_start();
+            assert!(!group_runs(group));
+            assert!(start.join().unwrap().is_err());
+            let late = Client::start(&config(), &crate::EngineSource::System).map(|_| ());
+            assert!(late.unwrap_err().to_string().contains("the app is quitting"));
+            assert!(started.elapsed() < START_TIMEOUT);
+        });
     }
 
     #[test]
@@ -2540,11 +2752,7 @@ mod tests {
         sleep.arg("30");
         let (child, socket) = spawn(sleep, None).unwrap();
         let pid = i32::try_from(child.id()).unwrap();
-        let worker = Worker {
-            group: pid,
-            child: Mutex::new(Some(child)),
-            ended: OnceLock::new(),
-        };
+        let worker = Worker::new(child);
         let config = HostConfig {
             frames: crate::config::FrameMode::Shm,
             schemes: Vec::new(),
@@ -2673,6 +2881,7 @@ mod tests {
         let worker = Arc::new(Worker {
             child: Mutex::new(None),
             ended: OnceLock::new(),
+            kill_at: OnceLock::new(),
             group: 0,
         });
         let (client, events) = Client::running(ours, worker, 123, Duration::from_millis(200), STALL_TIMEOUT);

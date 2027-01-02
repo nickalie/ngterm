@@ -46,7 +46,7 @@ use crate::held_questions::HeldQuestions;
 use crate::html::HtmlSource;
 use crate::messages::MessageBus;
 use crate::model::{AgentStatus, Session, SessionContent, StatusShape};
-use crate::persist::AppSettings;
+use crate::persist::{AppSettings, writer};
 
 /// How long a subscriber may leave a ping unanswered (upstream's `CatalogHub(staleTimeout: 30)`).
 pub const STALE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -275,26 +275,38 @@ impl Served {
         self.hub.subscriber_count() > 0 || self.activity_watched()
     }
 
-    /// Writes the table; whether it landed. A failed write keeps the table in memory and marks it unsaved.
-    pub(crate) fn save(&mut self) -> bool {
+    /// Writes the table with `write`, a save of [`writer`]; whether it was taken ([`Self::landed`] waits for the disk). A
+    /// failed write keeps the table in memory and marks it unsaved.
+    pub(crate) fn save(&mut self, write: fn(&Path, Vec<u8>) -> std::io::Result<()>) -> bool {
         let Some(path) = &self.table_path else {
             self.unsaved = false;
             return true;
         };
         let written = serde_json::to_vec(&self.table)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| crate::persist::json::write_atomic(path, &bytes));
+            .and_then(|bytes| write(path, bytes));
         if let Err(error) = &written {
             tracing::error!(%error, path = %path.display(), "the catalog's operation table was not saved");
         }
         self.unsaved = written.is_err();
         !self.unsaved
     }
+
+    /// Waits for the disk to take the last [`Self::save`]; whether it did.
+    pub(crate) fn landed(&self) -> bool {
+        !self.unsaved && self.table_path.as_deref().is_none_or(writer::wait)
+    }
+
+    /// Marks the table when `failures` has it. An unsaved table then waits for its windows: one of them can be there too.
+    pub(crate) fn mark_late_failures(&mut self, failures: &writer::Failures) {
+        self.unsaved |= self.table_path.as_ref().is_some_and(|path| failures.contains_key(path));
+        self.windows_unsaved |= self.unsaved;
+    }
 }
 
 /// The table `path` holds; a missing, unreadable or malformed one reads as empty and keeps the catalog.
 pub(crate) fn load_table(path: &Path) -> CatalogOperationTable {
-    match std::fs::read(path) {
+    match writer::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
             tracing::warn!(%error, path = %path.display(), "the catalog's operation table is malformed; starting empty");
             CatalogOperationTable::default()
