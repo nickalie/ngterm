@@ -2315,7 +2315,7 @@ fn cover_the_waiting_pane(core: &mut crate::Core, token: &str) {
     core.live.leads.begin(pane, attachment, false);
     core.live.leads.apply(pane, &follower);
     let cover = core.pane_lead_cover(token).expect("covered");
-    assert!(!cover.offers_takeover, "{cover:?}");
+    assert!(!cover.offers_takeover && cover.attaching, "{cover:?}");
 }
 
 /// Runs the due probes until none is left running.

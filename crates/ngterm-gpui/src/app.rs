@@ -944,7 +944,7 @@ mod tests {
         dir: &Path,
         launcher: crate::pane::Launcher,
         cx: &mut App,
-    ) -> (gpui_kit::WindowHandle<crate::window::WindowView>, uuid::Uuid) {
+    ) -> (gpui_kit::WindowHandle<crate::window::WindowView>, uuid::Uuid, Rc<Shell>) {
         use ngterm_proto::{Args, Command, command::SessionCmd};
 
         let shell = Rc::new(test_shell_with(dir, launcher, cx));
@@ -975,7 +975,8 @@ mod tests {
         land(&shell, &shell.state, cx);
         let windows = shell.windows.borrow();
         let window = windows.frontmost(&shell.state.read(cx).core).unwrap().handle;
-        (window, other)
+        drop(windows);
+        (window, other, shell)
     }
 
     /// A click whose press and release come with no turn of the loop between or after them.
@@ -1018,7 +1019,7 @@ mod tests {
             let command = crate::pane::tests::idle_command();
             Box::new(move |config| ngterm_term::Pane::spawn(&command, &config))
         });
-        let (window, other) = cx.update(|cx| split_app(dir.path(), launcher, cx));
+        let (window, other, _shell) = cx.update(|cx| split_app(dir.path(), launcher, cx));
         let any = gpui_kit::AnyWindowHandle::from(window);
         let mut drawn = gpui_kit::VisualTestContext::from_window(any, cx);
         drawn.update(|window, _| window.activate_window());
@@ -1064,7 +1065,7 @@ mod tests {
         let _end = crate::terminal::QuitAtEnd(cx.clone());
         let dir = tempfile::tempdir().unwrap();
         let launcher: crate::pane::Launcher = Rc::new(|_| Box::new(|_| Err(ngterm_term::PaneError::Closed)));
-        let (window, other) = cx.update(|cx| split_app(dir.path(), launcher, cx));
+        let (window, other, _shell) = cx.update(|cx| split_app(dir.path(), launcher, cx));
         let any = gpui_kit::AnyWindowHandle::from(window);
         let mut drawn = gpui_kit::VisualTestContext::from_window(any, cx);
         drawn.update(|window, _| window.activate_window());
@@ -1114,6 +1115,82 @@ mod tests {
         assert!(![first, other].contains(&fresh), "New Session");
     }
 
+    /// As [`an_input_that_moves_the_focus_gives_the_keyboard_before_the_next_key`], for a key that answers a held exit.
+    #[gpui_kit::test]
+    fn the_key_that_closes_a_held_overlay_gives_the_pane_the_keyboard_before_the_next_key(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use ngterm_proto::{Args, Command, command::SessionCmd};
+
+        cx.executor().allow_parking();
+        let _end = crate::terminal::QuitAtEnd(cx.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let launcher: crate::pane::Launcher = Rc::new(|_| {
+            let command = crate::pane::tests::idle_command();
+            Box::new(move |config| ngterm_term::Pane::spawn(&command, &config))
+        });
+        let (window, _, shell) = cx.update(|cx| split_app(dir.path(), launcher, cx));
+        let any = gpui_kit::AnyWindowHandle::from(window);
+        let mut drawn = gpui_kit::VisualTestContext::from_window(any, cx);
+        drawn.update(|window, _| window.activate_window());
+        crate::terminal::run_frame(&mut drawn);
+        let under = pane_with_keyboard(window, cx).map(|(session, pane, _)| (session, pane));
+        assert!(under.is_some());
+
+        let open = Request {
+            cmd: Command::Session(SessionCmd::OverlayOpen),
+            target: None,
+            args: Some(Args {
+                command: Some("idle".to_owned()),
+                ..Args::default()
+            }),
+        };
+        let opened = shell.main_loop.post(Box::new(move |state: &mut AppState| {
+            assert!(state.core.dispatch(&open).ok);
+            state.settle();
+        }));
+        assert!(opened.is_ok());
+        let program = |cx: &mut gpui_kit::TestAppContext| {
+            let find =
+                |view: &mut crate::window::WindowView, _: &mut gpui_kit::Window, cx: &mut gpui_kit::Context<_>| {
+                    let deck = view.deck().read(cx);
+                    let page = deck.page(deck.shown()?)?;
+                    Some(page.overlays().program()?.terminal().clone())
+                };
+            window.update(cx, find).unwrap()
+        };
+        let deadline = Instant::now() + std::time::Duration::from_secs(20);
+        let program = loop {
+            crate::terminal::run_frame(&mut drawn);
+            let started =
+                program(cx).filter(|program| program.read_with(cx, |program, _| program.shared().is_realized()));
+            if let Some(started) = started {
+                break started;
+            }
+            assert!(Instant::now() < deadline, "the program did not start");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        program.update(cx, |_, cx| {
+            cx.emit(crate::terminal::TerminalEvent::Pane(ngterm_term::PaneEvent::Exited(
+                ngterm_term::ExitStatus {
+                    code: 0,
+                    unknown: false,
+                    signal: None,
+                    held: true,
+                },
+            )));
+        });
+        crate::terminal::run_frame(&mut drawn);
+        assert_eq!(pane_with_keyboard(window, cx), None, "the overlay has the keyboard");
+        let key = gpui_kit::Keystroke::parse("q").unwrap();
+        any.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx))
+            .unwrap();
+        assert_eq!(
+            pane_with_keyboard(window, cx).map(|(session, pane, _)| (session, pane)),
+            under
+        );
+    }
+
     /// A field sends each edit in a task, and a task of an earlier edit must not take a later one back.
     #[gpui_kit::test]
     fn quick_edits_of_a_field_all_stay(cx: &mut gpui_kit::TestAppContext) {
@@ -1121,7 +1198,7 @@ mod tests {
         let _end = crate::terminal::QuitAtEnd(cx.clone());
         let dir = tempfile::tempdir().unwrap();
         let launcher: crate::pane::Launcher = Rc::new(|_| Box::new(|_| Err(ngterm_term::PaneError::Closed)));
-        let (window, _) = cx.update(|cx| split_app(dir.path(), launcher, cx));
+        let (window, ..) = cx.update(|cx| split_app(dir.path(), launcher, cx));
         let mut drawn = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         drawn.update(|window, _| window.activate_window());
         crate::terminal::run_frame(&mut drawn);

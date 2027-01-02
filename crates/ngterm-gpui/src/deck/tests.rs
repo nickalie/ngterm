@@ -3320,6 +3320,81 @@ fn the_keys_after_the_ask_reach_the_program(cx: &mut TestAppContext, ask: impl F
     let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
     ask(&mut h, session, &token);
     h.cx.simulate_keystrokes("b c");
+    let nonce = take_over(&mut h, session, "d");
+    h.cx.simulate_keystrokes("e");
+    let fresh = h.shared(session, &token);
+    assert!(!Rc::ptr_eq(&fresh, &shared));
+    assert!(
+        !shown_text(&fresh).contains('b'),
+        "the program gets nothing before the pane leads"
+    );
+    report_role(&mut h, session, &token, &nonce, "leader");
+    h.until("the keys in the program", |_| shown_text(&fresh).contains("bcde"));
+    assert!(!shown_text(&fresh).contains('a'), "the key that asked is no input");
+}
+
+/// Another client can take the lead again before this one has it. The cover then offers the takeover as at first.
+#[gpui_kit::test]
+fn the_key_after_a_takeover_that_failed_asks_again_and_is_no_input(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, token, _) = covered_live_pane(cx, resources.path());
+    h.cx.simulate_keystrokes("a b");
+    let nonce = take_over(&mut h, session, "c");
+    report_role(&mut h, session, &token, &nonce, "follower");
+    assert!(h.shared(session, &token).lead_covered());
+
+    h.cx.simulate_keystrokes("x y");
+    let nonce = take_over(&mut h, session, "z");
+    // the user still holds the key that asked
+    crate::keymap_dispatch::simulate_repeats(true);
+    h.cx.simulate_keystrokes("x");
+    crate::keymap_dispatch::simulate_repeats(false);
+    report_role(&mut h, session, &token, &nonce, "leader");
+    let fresh = h.shared(session, &token);
+    h.until("the keys in the program", |_| shown_text(&fresh).contains("yz"));
+    let text = shown_text(&fresh);
+    assert!(!text.contains(['a', 'b', 'c', 'x']), "{text:?}");
+}
+
+/// The windows can sync for another task while the ask is still in the queue.
+#[gpui_kit::test]
+fn a_sync_before_the_core_has_the_ask_keeps_the_input_after_it(cx: &mut TestAppContext) {
+    the_keys_after_the_ask_reach_the_program(cx, |h, _, _| {
+        h.cx.simulate_keystrokes("a");
+        let (deck, state) = (h.deck.clone(), &mut h.state);
+        h.cx.update(|window, cx| deck.update(cx, |deck, cx| deck.reconcile(&mut state.core, false, window, cx)));
+    });
+}
+
+/// An ask that starts no attach leaves the cover as it was, and the next key asks again.
+#[gpui_kit::test]
+fn a_key_after_an_ask_that_started_nothing_asks_again(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
+    h.cx.simulate_keystrokes("a");
+    h.cx.simulate_keystrokes("b");
+    h.turn();
+    for replacement in h.state.core.take_pane_replacements() {
+        h.state.core.replacement_dropped(&replacement);
+    }
+    h.turn();
+    h.cx.simulate_keystrokes("x y");
+    let nonce = take_over(&mut h, session, "z");
+    report_role(&mut h, session, &token, &nonce, "leader");
+    let fresh = h.shared(session, &token);
+    assert!(!Rc::ptr_eq(&fresh, &shared));
+    h.until("the keys in the program", |_| shown_text(&fresh).contains("yz"));
+    let text = shown_text(&fresh);
+    assert!(!text.contains(['a', 'b', 'x']), "{text:?}");
+}
+
+fn shown_text(shared: &Shared) -> String {
+    shared.pane().unwrap().frame().frame.lines().join("\n")
+}
+
+/// Runs the one takeover that the core asked for, `typed` between the new terminal and the start of its program; the nonce
+/// of its attachment.
+fn take_over(h: &mut Harness<'_>, session: Uuid, typed: &'static str) -> String {
     h.turn();
     let replacements = h.state.core.take_pane_replacements();
     assert_eq!(replacements.len(), 1, "one takeover");
@@ -3330,26 +3405,15 @@ fn the_keys_after_the_ask_reach_the_program(cx: &mut TestAppContext, ask: impl F
         })
     }));
     h.state.core.pane_replaced(&replacements[0]);
-    h.cx.simulate_keystrokes("d");
+    h.cx.simulate_keystrokes(typed);
     h.until("the fresh terminal to start", |h| h.realized(session, StatusPane::Left));
-    h.cx.simulate_keystrokes("e");
-    let fresh = h.shared(session, &token);
-    assert!(!Rc::ptr_eq(&fresh, &shared));
-    let text = |fresh: &Rc<Shared>| fresh.pane().unwrap().frame().frame.lines().join("\n");
-    assert!(
-        !text(&fresh).contains('b'),
-        "the program gets nothing before the pane leads"
-    );
+    let env = &replacements[0].env;
+    let nonce = env.iter().find(|(key, _)| key == "NGTERM_LIVE_MANAGED").unwrap();
+    nonce.1.clone()
+}
 
-    let nonce = replacements[0]
-        .env
-        .iter()
-        .find(|(key, _)| key == "NGTERM_LIVE_MANAGED")
-        .unwrap()
-        .1
-        .clone();
-    let report = ngterm_core::PaneReport::Title(format!("ngterm-live-role;{nonce}:leader:1"));
-    h.state.report_pane(session, &token, &report);
-    h.until("the keys in the program", |_| text(&fresh).contains("bcde"));
-    assert!(!text(&fresh).contains('a'), "the key that asked is no input");
+fn report_role(h: &mut Harness<'_>, session: Uuid, token: &str, nonce: &str, role: &str) {
+    let report = ngterm_core::PaneReport::Title(format!("ngterm-live-role;{nonce}:{role}:1"));
+    h.state.report_pane(session, token, &report);
+    h.turn();
 }

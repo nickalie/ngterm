@@ -4805,6 +4805,67 @@ fn input_for_a_program_that_cannot_start_goes_nowhere(cx: &mut TestAppContext) {
     assert!(!taken, "the window has the keys of a terminal that waits for nothing");
 }
 
+/// A cover offers any key, thus a chord that moves the focus asks too, and so does the text of an input method.
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_chord_and_composed_text_ask_for_the_lead_and_are_no_input(cx: &mut TestAppContext) {
+    use ngterm_core::split_focus::SplitPlace;
+
+    for by_text in [false, true] {
+        let mut cx = cx.clone();
+        let mut f = fixture(&mut cx, RECORD, config(""));
+        f.activate();
+        f.focus();
+        let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+        shared.set_split_place(Some(SplitPlace {
+            axis: ngterm_core::model::SplitAxis::LeftRight,
+            second: true,
+        }));
+        let asks = Rc::new(std::cell::Cell::new(0));
+        let (counted, asking) = (Rc::clone(&asks), Rc::downgrade(&shared));
+        shared.set_lead_covered(true);
+        shared.hold_keys(Some(KeyHold::every_key(move || {
+            counted.set(counted.get() + 1);
+            asking.upgrade().unwrap().ask_lead();
+        })));
+        if by_text {
+            f.view.update_in(f.cx, |view, window, cx| {
+                view.replace_text_in_range(None, "ime", window, cx);
+            });
+        } else {
+            f.type_keys("ctrl-alt-left");
+        }
+        assert_eq!(asks.get(), 1, "by text: {by_text}");
+        let moved = f
+            .events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, TerminalEvent::GotoSplit(_)));
+        assert!(!moved);
+        f.type_keys("b");
+        shared.hold_keys(None);
+        shared.set_lead_covered(false);
+        assert_eq!(f.got("z"), "bz", "by text: {by_text}");
+    }
+}
+
+/// A program that ended at once holds its exit, and the text that waited is no answer to "Press any key to close".
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn input_that_waited_closes_no_held_exit(cx: &mut TestAppContext) {
+    let (mut f, launch) = not_ready(cx, RECORD);
+    f.type_keys("l s");
+    let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    let closed = Rc::new(std::cell::Cell::new(0));
+    let counted = Rc::clone(&closed);
+    shared.hold_keys(Some(KeyHold::input_key(move || counted.set(counted.get() + 1))));
+    f.launch(launch);
+    f.wait_painted("ready");
+    assert_eq!(closed.get(), 0);
+    f.type_keys("x");
+    assert_eq!(closed.get(), 1, "a new key closes it");
+}
+
 /// The next key belongs to the other pane, thus the focus does not wait for the program.
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]

@@ -1776,8 +1776,8 @@ fn a_follower_is_covered_and_taken_over_with_the_claim() {
     assert!(report(&mut live, &token, &nonce, "follower", 1));
     let cover = live.core().pane_lead_cover(&token).unwrap();
     assert_eq!(
-        (cover.title, cover.offers_takeover),
-        ("In use from another machine", true)
+        (cover.title, cover.offers_takeover, cover.attaching),
+        ("In use from another machine", true, false)
     );
     let sid = wire(live.session);
     // a covered pane's own surface answers nothing
@@ -1873,7 +1873,10 @@ fn a_reattach_without_the_claim_reads_reconnecting() {
     let nonce = spawn_live(&mut live);
     unowned_retry(&mut live, &token, &nonce);
     let cover = live.core().pane_lead_cover(&token).unwrap();
-    assert_eq!((cover.title, cover.offers_takeover), ("Reconnecting…", true));
+    assert_eq!(
+        (cover.title, cover.offers_takeover, cover.attaching),
+        ("Reconnecting…", true, true)
+    );
 }
 
 /// Upstream's #1071: `session lead` during a reattach that claims nothing answers ok and takes the lead on the first
@@ -1933,7 +1936,10 @@ fn a_key_on_a_reconnecting_cover_takes_over_a_follower_report() {
     let replacements = live.core().take_pane_replacements();
     assert!(replacements.len() == 1 && claims(&replacements[0]));
     let cover = live.core().pane_lead_cover(&token).unwrap();
-    assert_eq!((cover.title, cover.offers_takeover), ("Taking over…", false));
+    assert_eq!(
+        (cover.title, cover.offers_takeover, cover.attaching),
+        ("Taking over…", false, true)
+    );
     assert!(
         !live.fixture.core.take_pane_lead(live.session, &token),
         "a takeover on its way"

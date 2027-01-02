@@ -399,6 +399,7 @@ mod tests {
             cover: Some(LeadCover {
                 title: "In use from another machine",
                 offers_takeover: true,
+                attaching: false,
             }),
             holds_keys: true,
             notice: None,
@@ -473,6 +474,7 @@ mod tests {
             cover: Some(LeadCover {
                 title: "In use from another machine",
                 offers_takeover,
+                attaching: false,
             }),
             holds_keys: true,
             notice: None,
@@ -621,6 +623,7 @@ mod tests {
                 cover: Some(LeadCover {
                     title: "In use from another machine",
                     offers_takeover: true,
+                    attaching: false,
                 }),
                 holds_keys: true,
                 notice: Some(reconnecting(Some("1 failed attempt · ssh: Connection refused"))),

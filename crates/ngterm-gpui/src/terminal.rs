@@ -63,7 +63,7 @@ mod tests;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::FluentBuilder as _;
@@ -282,6 +282,9 @@ pub struct KeyHold {
     keys: HeldKeys,
     run: Rc<dyn Fn()>,
 }
+
+/// An ask of the user for the lead of a covered pane: whether the core took it up ([`Shared::ask_lead`]).
+pub(crate) type LeadAsk = Arc<AtomicBool>;
 
 /// The keys that a [`KeyHold`] takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -502,8 +505,8 @@ pub struct Shared {
     paste_sink: RefCell<Option<PasteSink>>,
     /// Another machine leads the pane's live session, so its daemon drops what this terminal sends.
     lead_covered: Cell<bool>,
-    /// The user asked for the lead of the covered pane: the keys wait for it ([`Self::awaits_keys`]).
-    lead_asked: Cell<bool>,
+    /// The user's ask for the lead of the covered pane, until the cover goes or the ask fails.
+    lead_ask: RefCell<Option<LeadAsk>>,
     /// Where the pane lies in its session's split, while `goto_split` can leave it.
     split_place: Cell<Option<SplitPlace>>,
     /// The terminal attached to a live pane under its own nonce, while another window's terminal runs the attachment
@@ -844,26 +847,42 @@ impl Shared {
     /// Marks the pane covered while another machine leads its live session, or not.
     pub fn set_lead_covered(&self, covered: bool) {
         if self.lead_covered.replace(covered) != covered && !covered {
-            self.lead_asked.set(false);
+            self.lead_ask.take();
             // the keys that waited for the lead
             self.poke();
         }
     }
 
-    /// The user asked for the lead of this covered pane.
-    pub(crate) fn ask_lead(&self) {
-        self.lead_asked.set(self.lead_covered());
+    /// The user asks for the lead of this covered pane. The task that brings the ask to the core sets it.
+    pub(crate) fn ask_lead(&self) -> LeadAsk {
+        let ask = LeadAsk::default();
+        if self.lead_covered() {
+            *self.lead_ask.borrow_mut() = Some(Arc::clone(&ask));
+        }
+        ask
+    }
+
+    /// Whether the next input asks for the lead of this covered pane, and so is no input for its program.
+    fn lacks_ask(&self) -> bool {
+        self.lead_covered() && self.lead_ask.borrow().is_none()
+    }
+
+    /// No attach that can bring the lead is on its way: ends an ask that the core took up, and says whether one ended.
+    /// An ask that is still on its way to the core stays.
+    fn end_failed_ask(&self) -> bool {
+        let ended = self.lead_ask.borrow_mut().take_if(|ask| ask.load(Ordering::Relaxed));
+        ended.is_some()
     }
 
     /// This terminal replaces `old` in its pane, where the user may have asked for the lead.
     fn continue_lead(&self, old: &Self) {
         self.lead_covered.set(old.lead_covered());
-        self.lead_asked.set(old.lead_asked.get());
+        self.lead_ask.replace(old.lead_ask.borrow().clone());
     }
 
-    /// Whether keys wait for the terminal: its program did not start yet, or it takes the lead the user asked for.
-    fn awaits_keys(&self) -> bool {
-        matches!(self.status.get(), Status::Pending | Status::Waiting | Status::Spawning) || self.lead_asked.get()
+    /// Whether input waits for the terminal: its program did not start yet, or another machine leads the pane.
+    fn awaits_input(&self) -> bool {
+        matches!(self.status.get(), Status::Pending | Status::Waiting | Status::Spawning) || self.lead_covered()
     }
 
     /// Whether another machine leads the pane's live session.
@@ -903,21 +922,21 @@ impl Shared {
     }
 
     /// A key press reached the terminal, ahead of its bindings: whether a hold on every key took it.
-    pub fn takes_every_key(&self) -> bool {
-        self.run_hold(|keys| keys == HeldKeys::Every)
+    pub fn takes_every_key(&self, cx: &mut App) -> bool {
+        self.run_hold(|keys| keys == HeldKeys::Every, cx)
     }
 
     /// A key or a text has input for the program: whether the hold took it. The program gets it only otherwise.
-    pub fn takes_input(&self) -> bool {
-        self.run_hold(|_| true)
+    pub fn takes_input(&self, cx: &mut App) -> bool {
+        self.run_hold(|_| true, cx)
     }
 
-    fn run_hold(&self, takes: impl Fn(HeldKeys) -> bool) -> bool {
+    fn run_hold(&self, takes: impl Fn(HeldKeys) -> bool, cx: &mut App) -> bool {
         // the hold can replace itself while it runs
         let hold = self.key_hold.borrow().clone().filter(|hold| takes(hold.keys));
         if let Some(hold) = &hold {
-            self.ask_lead();
             (hold.run)();
+            crate::main_loop::run_after_own_key(cx);
         }
         hold.is_some()
     }
@@ -1210,7 +1229,7 @@ impl Terminal {
             paste_tickets: RefCell::new(paste::Tickets::default()),
             paste_sink: RefCell::new(None),
             lead_covered: Cell::new(false),
-            lead_asked: Cell::new(false),
+            lead_ask: RefCell::new(None),
             split_place: Cell::new(None),
             lead_mirror: Cell::new(false),
             font_override: Cell::new(None),

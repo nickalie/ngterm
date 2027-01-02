@@ -1121,7 +1121,7 @@ impl Deck {
         page.plan = Some(layout);
         page.covers = covers;
         page.show(shown, cx);
-        hold_keys(page, &self.env.poster);
+        hold_keys(page, &self.env.poster, cx);
         let opacity = crate::chrome::translucency(cx).opacity;
         sync_watermarks(&self.env, page, session, opacity, cx);
         sync_ask(page, session, sync, ask_shown, &mut mount, cx);
@@ -2244,11 +2244,7 @@ fn cover_clicks(poster: &Poster, session: Uuid, pane: &PaneTerminal) -> pane_lea
     pane_lead::Clicks {
         take: Rc::new(move |_, cx| {
             pressed(cx);
-            shared.ask_lead();
-            let token = take_token.clone();
-            post(&take_poster, move |state: &mut AppState| {
-                take_lead(state, session, &token);
-            });
+            ask_lead(&take_poster, session, &take_token, &shared);
         }),
         retry: Rc::new(move |_, cx| {
             retried(cx);
@@ -2262,20 +2258,28 @@ fn cover_clicks(poster: &Poster, session: Uuid, pane: &PaneTerminal) -> pane_lea
     }
 }
 
-fn take_lead(state: &mut AppState, session: Uuid, token: &str) {
-    if state.core.take_pane_lead(session, token) {
+/// Asks the core for the lead of the pane `token` of `session`, whose terminal is `shared`. The state settles in each
+/// case, as the sync after it ends an ask that brought no attach ([`hold_keys`]).
+fn ask_lead(poster: &Poster, session: Uuid, token: &str, shared: &Shared) {
+    let (token, ask) = (token.to_owned(), shared.ask_lead());
+    post(poster, move |state: &mut AppState| {
+        state.core.take_pane_lead(session, &token);
+        ask.store(true, Ordering::Relaxed);
         state.settle();
-    }
+    });
 }
 
 /// Marks every terminal of `page` holding its keys or not: covered or waiting to be attached again (a key press asks
 /// the core to take the pane over or retry), or its program's exit held (a key press closes the pane).
-fn hold_keys(page: &Page, poster: &Poster) {
+fn hold_keys(page: &Page, poster: &Poster, cx: &mut App) {
     for pane in &page.panes {
         let cover = page.cover(pane.token());
         pane.cover_holds.set(cover.is_some_and(|cover| cover.holds_keys));
-        pane.shared
-            .set_lead_covered(cover.is_some_and(|cover| cover.cover.is_some()));
+        let lead = cover.and_then(|cover| cover.cover.as_ref());
+        pane.shared.set_lead_covered(lead.is_some());
+        if lead.is_some_and(|lead| !lead.attaching) {
+            pane.view.update(cx, |view, _| view.lead_settled());
+        }
         refresh_hold(pane, poster, page.session);
         watch_question(pane, page.session);
     }
@@ -2313,9 +2317,11 @@ fn refresh_hold(pane: &PaneTerminal, poster: &Poster, session: Uuid) {
             KeyHold::input_key(run)
         })
     } else if covered {
+        let shared = Rc::downgrade(&pane.shared);
         Some(KeyHold::every_key(move || {
-            let token = token.clone();
-            post(&poster, move |state: &mut AppState| take_lead(state, session, &token));
+            if let Some(shared) = shared.upgrade() {
+                ask_lead(&poster, session, &token, &shared);
+            }
         }))
     } else {
         None
