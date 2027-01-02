@@ -245,7 +245,7 @@ pub trait Surface {
 
     /// Runs a libghostty binding action on this terminal (`paste_from_clipboard`, `select_all`, `start_search`,
     /// `search:<needle>`, `navigate_search:next`, `end_search`, `increase_font_size:1`, ...). False when the terminal
-    /// is not realized, so nothing ran.
+    /// is not realized, so nothing ran there; the find bar can still open and close.
     fn binding_action(&mut self, action: &str) -> bool;
 
     /// Pastes the standard clipboard as Ctrl+V does (`session.paste`): the ticket whose end

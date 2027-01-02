@@ -1095,6 +1095,34 @@ mod tests {
         }
     }
 
+    /// As [`the_keys_that_open_and_close_the_find_bar_move_the_keyboard_before_the_next_key`], before the program starts.
+    #[gpui_kit::test]
+    fn find_takes_and_gives_back_the_keyboard_of_a_pane_that_did_not_start(cx: &mut gpui_kit::TestAppContext) {
+        cx.executor().allow_parking();
+        let _end = crate::terminal::QuitAtEnd(cx.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let launcher: crate::pane::Launcher = Rc::new(|_| Box::new(|_| Err(ngterm_term::PaneError::Closed)));
+        let (window, ..) = cx.update(|cx| split_app(dir.path(), launcher, cx));
+        let any = gpui_kit::AnyWindowHandle::from(window);
+        any.update(cx, |_, window, _| window.activate_window()).unwrap();
+        let press = |cx: &mut gpui_kit::TestAppContext, key: &'static str| {
+            let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+            any.update(cx, |_, window, cx| window.dispatch_keystroke(keystroke, cx))
+                .unwrap();
+        };
+        // New Session and the keys after it come with no frame between them
+        press(cx, "ctrl-shift-t");
+        let pane = pane_with_keyboard(window, cx);
+        assert!(pane.is_some_and(|(_, _, runs)| !runs), "{pane:?}");
+        for key in ["ctrl-shift-f", "f", "o", "o"] {
+            press(cx, key);
+        }
+        let text = window.update(cx, |view, _, cx| view.search_bar().read(cx).field().read(cx).value());
+        assert_eq!(text.unwrap(), "foo", "the field gets the keys after Find");
+        press(cx, "escape");
+        assert_eq!(pane_with_keyboard(window, cx), pane, "Escape in the field");
+    }
+
     /// As [`an_input_that_moves_the_focus_gives_the_keyboard_before_the_next_key`], for keys that a part of the app has.
     #[gpui_kit::test]
     fn a_key_of_the_app_that_shows_a_session_gives_it_the_keyboard_before_the_next_key(

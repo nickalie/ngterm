@@ -10,7 +10,8 @@
 //!   GPUI context (the core calls it inside main-loop tasks): what it cannot do without one goes into one queue for
 //!   all terminals. The pump does it on the next foreground tick, after the core's task, but a copy, a
 //!   paste, a `goto_split`, or the start or the end of a search by a key or the mouse at the end of that input
-//!   (`keyboard::run_urgent`); binding actions are accepted for a realized terminal, as the GTK build's were.
+//!   (`keyboard::run_urgent`); binding actions are accepted for a realized terminal, as the GTK build's were. Only the
+//!   find bar opens and closes before that.
 //! - [`TerminalView`] (an entity per view) draws the pane's shared frame with its own row cache. The [`ViewRole::Owner`]
 //!   view lays the grid out, starts the pane at its first nonzero size (deferred out of prepaint, as GTK creates its
 //!   surface on a tick once the area has a size) and resizes it; a [`ViewRole::Viewer`] (the dashboard's second

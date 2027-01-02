@@ -150,6 +150,13 @@ impl Surface for TerminalSurface {
 
     fn binding_action(&mut self, action: &str) -> bool {
         if !self.shared.is_realized() {
+            // the keys after Find are for its field, also before the program starts
+            let find_bar = match action {
+                "start_search" if self.shared.is_unready() => TerminalEvent::StartSearch(String::new()),
+                "end_search" => TerminalEvent::EndSearch,
+                _ => return false,
+            };
+            self.shared.queue(Effect::Emit(find_bar));
             return false;
         }
         match Action::from_str(action) {
