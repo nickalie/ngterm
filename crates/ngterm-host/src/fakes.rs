@@ -449,8 +449,8 @@ pub struct FakeSessionHost {
     available: bool,
     sessions: Mutex<BTreeMap<String, FakeLiveSession>>,
     list_error: Mutex<Option<String>>,
-    /// While set, no listing answers before this time ([`FakeSessionHost::hold_lists`]).
-    lists_held: (Mutex<Option<Instant>>, Condvar),
+    /// While set, each listing waits ([`FakeSessionHost::hold_lists`]).
+    lists_held: Hold,
     /// The error a screen read of a name gives while the daemon stays listed.
     screen_errors: Mutex<BTreeMap<String, String>>,
     /// The timeout of every [`SessionHost::list_within`], in order.
@@ -460,7 +460,7 @@ pub struct FakeSessionHost {
     /// Every daemon given up, in order.
     disowned: Mutex<Vec<String>>,
     /// While set, each kill waits ([`FakeSessionHost::hold_kills`]).
-    kills_held: (Mutex<bool>, Condvar),
+    kills_held: Hold,
     /// The outcome a kill of a name reports instead of killing it.
     kill_outcomes: Mutex<BTreeMap<String, KillOutcome>>,
     /// The foreground job each shell pid reports.
@@ -471,14 +471,45 @@ pub struct FakeSessionHost {
     ended: Mutex<Vec<crate::ProcessRecord>>,
 }
 
+/// What the calls of a [`FakeSessionHost`] wait on while it is set.
+#[derive(Default)]
+struct Hold(Mutex<bool>, Condvar);
+
+impl Hold {
+    const STEP: Duration = Duration::from_millis(10);
+
+    fn set(&self, held: bool) {
+        *lock(&self.0) = held;
+        self.1.notify_all();
+    }
+
+    /// Whether the hold ends within `limit`. It counts steps, not time: a stop of the test process must not use up the
+    /// limit.
+    fn ends_within(&self, limit: Duration) -> bool {
+        let mut held = lock(&self.0);
+        let mut waited = Duration::ZERO;
+        while *held {
+            if waited >= limit {
+                return false;
+            }
+            held = self
+                .1
+                .wait_timeout(held, Self::STEP)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+            waited += Self::STEP;
+        }
+        true
+    }
+}
+
 /// The listings of a [`FakeSessionHost`] answer again when this is dropped.
 #[must_use]
 pub struct HeldLists<'a>(&'a FakeSessionHost);
 
 impl Drop for HeldLists<'_> {
     fn drop(&mut self) {
-        *lock(&self.0.lists_held.0) = None;
-        self.0.lists_held.1.notify_all();
+        self.0.lists_held.set(false);
     }
 }
 
@@ -493,8 +524,7 @@ impl FakeSessionHost {
 
     /// Lets each kill wait, before it counts, until the next call with `false`: a program that holds up its end.
     pub fn hold_kills(&self, held: bool) {
-        *lock(&self.kills_held.0) = held;
-        self.kills_held.1.notify_all();
+        self.kills_held.set(held);
     }
 
     /// An available host with no daemons.
@@ -504,12 +534,12 @@ impl FakeSessionHost {
             available: true,
             sessions: Mutex::default(),
             list_error: Mutex::default(),
-            lists_held: (Mutex::default(), Condvar::new()),
+            lists_held: Hold::default(),
             screen_errors: Mutex::default(),
             bounded_listings: Mutex::default(),
             kills: Mutex::default(),
             disowned: Mutex::default(),
-            kills_held: (Mutex::default(), Condvar::new()),
+            kills_held: Hold::default(),
             kill_outcomes: Mutex::default(),
             jobs: Mutex::default(),
             running: Mutex::default(),
@@ -517,33 +547,29 @@ impl FakeSessionHost {
         }
     }
 
-    /// Holds each listing until the guard goes, as a stopped session server does, and for ten seconds
-    /// at most: a test whose own thread waits for a listing fails and does not hang.
+    /// Holds each listing until the guard goes, as a stopped session server does, or until one waited for ten seconds:
+    /// a test whose own thread waits for a listing fails and does not hang.
     pub fn hold_lists(&self) -> HeldLists<'_> {
-        *lock(&self.lists_held.0) = Some(Instant::now() + Self::LONGEST_HOLD);
+        self.lists_held.set(true);
         HeldLists(self)
+    }
+
+    /// Whether the listings still wait.
+    #[must_use]
+    pub fn holds_lists(&self) -> bool {
+        *lock(&self.lists_held.0)
     }
 
     /// Whether the listings answer within `timeout`.
     fn lists_answer(&self, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        let mut held = lock(&self.lists_held.0);
-        while let Some(until) = *held {
-            let now = Instant::now();
-            if now >= until {
-                return true;
-            }
-            if now >= deadline {
-                return false;
-            }
-            held = self
-                .lists_held
-                .1
-                .wait_timeout(held, until.min(deadline) - now)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+        if self.lists_held.ends_within(timeout.min(Self::LONGEST_HOLD)) {
+            return true;
         }
-        true
+        let over = timeout >= Self::LONGEST_HOLD;
+        if over {
+            self.lists_held.set(false);
+        }
+        over
     }
 
     /// A host whose binary is not staged: nothing can be listed or run.
@@ -733,11 +759,7 @@ impl SessionHost for FakeSessionHost {
         if let Err(error) = self.require_available() {
             return KillOutcome::Failed(error.0);
         }
-        let held = self
-            .kills_held
-            .1
-            .wait_timeout_while(lock(&self.kills_held.0), Self::LONGEST_HOLD, |held| *held);
-        drop(held);
+        self.kills_held.ends_within(Self::LONGEST_HOLD);
         lock(&self.kills).push((name.to_owned(), force));
         if let Some(outcome) = lock(&self.kill_outcomes).get(name) {
             return outcome.clone();
@@ -1510,6 +1532,18 @@ mod tests {
         assert!(host.list().is_err());
         host.heal_list();
         assert_eq!(host.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_held_listing_runs_out_of_its_time_and_answers_after_the_hold() {
+        let host = FakeSessionHost::new();
+        host.insert("ngterm-a", "$ ");
+        let held = host.hold_lists();
+        assert!(host.list_within(Duration::from_millis(20)).is_err());
+        assert!(host.holds_lists());
+        drop(held);
+        assert!(!host.holds_lists());
+        assert_eq!(host.list_within(Duration::from_millis(20)).unwrap().len(), 1);
     }
 
     #[test]
