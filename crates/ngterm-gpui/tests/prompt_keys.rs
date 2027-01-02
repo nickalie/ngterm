@@ -516,8 +516,11 @@ mod prompt_keys {
             self.wait("active window", Self::active).await
         }
 
-        async fn focus_terminal(&mut self) -> Result<(), String> {
+        /// Gives the terminal the keyboard and the user's text to the clipboard.
+        async fn prepare(&mut self) -> Result<(), String> {
             self.activate().await?;
+            self.cx
+                .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(FROM_USER.to_owned())));
             self.window
                 .update(&mut self.cx, |root, window, cx| {
                     window.focus(&root.terminal.read(cx).focus_handle(cx), cx);
@@ -528,9 +531,7 @@ mod prompt_keys {
         }
 
         async fn round(&mut self, work: Work, input: Input, busy: Duration, count: &mut Count) -> Result<(), String> {
-            self.focus_terminal().await?;
-            self.cx
-                .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(FROM_USER.to_owned())));
+            self.prepare().await?;
             let pane = self.pane().ok_or("no pane")?;
             self.forget_drawn();
             let start = Instant::now();
@@ -631,9 +632,7 @@ mod prompt_keys {
 
         /// A prompt that opens while the window is hidden takes a key after the window is shown.
         async fn hidden(&mut self) -> Result<(), String> {
-            self.focus_terminal().await?;
-            self.cx
-                .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(FROM_USER.to_owned())));
+            self.prepare().await?;
             self.hide();
             self.forget_drawn();
             self.pause(HIDDEN).await;
@@ -659,9 +658,7 @@ mod prompt_keys {
 
         /// The program gets `input` while nothing asks.
         async fn plain(&mut self, input: Input) -> Result<(), String> {
-            self.focus_terminal().await?;
-            self.cx
-                .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(FROM_USER.to_owned())));
+            self.prepare().await?;
             press(input);
             self.wait("plain input", |stage| stage.line().ends_with(input.shown()))
                 .await
