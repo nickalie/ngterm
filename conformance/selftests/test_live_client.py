@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from agterm_conformance import llvm_profiles
-from agterm_conformance.live_client import GONE_GUARD, WINDOWS_GONE_GUARD, leading_client
+from agterm_conformance.live_client import GONE_GUARD, WINDOWS_GONE_GUARD, leading_client, print_output
 from agterm_conformance.piped_process import PipedProcess
 from agterm_conformance.wait import wait_until
 from agterm_conformance.pty_process import PtyProcess
@@ -119,3 +119,25 @@ def test_leading_client_on_windows_attaches_on_pipes_without_the_instances_app_v
         _printed(client, "attach|ngterm-abc|" + "|".join(WINDOWS_GONE_GUARD) + "|")
         _printed(client, f"env [unset] [kept] {instance.live_dir} 1")
     assert client.process.returncode == 0
+
+
+def test_print_output_gives_the_data_to_the_sessions_print_in_the_instances_namespace(
+    tmp_path: Path, instance: SimpleNamespace
+) -> None:
+    fake = _script(
+        tmp_path,
+        'dir=$(dirname "$0")\n'
+        'echo "$* $NGTERM_LIVE_DIR [${NGTERM_LIVE_SESSION-unset}] [${NGTERM_LIVE_SESSION_PREFIX-unset}]" > "$dir/line"\n'
+        'cat > "$dir/data"\n',
+    )
+    endpoint = {"executable": str(fake), "socketDirectory": instance.live_dir}
+    print_output(instance, endpoint, "ngterm-abc", b"\x1b_Ga=d\x1b\\\r\n")
+    assert (tmp_path / "line").read_text() == f"print ngterm-abc {instance.live_dir} [] []\n"
+    assert (tmp_path / "data").read_bytes() == b"\x1b_Ga=d\x1b\\\r\n"
+
+
+def test_print_output_raises_what_the_print_complains_about(tmp_path: Path, instance: SimpleNamespace) -> None:
+    fake = _script(tmp_path, "cat > /dev/null; echo 'no live session' >&2; exit 1\n")
+    endpoint = {"executable": str(fake), "socketDirectory": instance.live_dir}
+    with pytest.raises(RuntimeError, match="exited 1: no live session"):
+        print_output(instance, endpoint, "ngterm-abc", b"text")
