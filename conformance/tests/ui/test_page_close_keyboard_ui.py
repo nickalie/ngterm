@@ -4,6 +4,9 @@ Each check sends text first and keys after it. Text has no key on Windows (`VK_P
 focus there still gets keys, but no text: a check with keys alone would miss that. The panes run `cat`, which echoes
 what reaches it. The web page writes the text of its field and its focus into its title, which the tree shows.
 
+Windows can change the order of keys that wait while a web view goes: the window of the browser leaves the input queue
+that it shares with the app, and newer keys can pass older ones. `_same_text` lets that pass, and nothing else.
+
 An extension of ngterm's own: nobody ran these cases on the reference, so it skips them."""
 
 import contextlib
@@ -135,6 +138,20 @@ def _typed_across(ui, action):
         ui.type_text(piece)
     ui.press(*KEYS)
     return "".join(pieces) + KEYS
+
+
+def _same_text(ui, shown, typed):
+    """Whether `shown` is the text typed across a close: each character one time, and in order except on Windows."""
+    return shown == typed or (ui.name == "uia" and sorted(shown) == sorted(typed))
+
+
+def _pane_has_typed_across(ctl, ui, sid, pane, typed):
+    def reached():
+        lines = assert_ok(ctl.request("session.text", sid, pane=pane, all=True))["text"].splitlines()
+        assert any(_same_text(ui, line.strip(), typed) for line in lines), lines[-3:]
+        return True
+
+    wait_until(reached)
 
 
 # -- the pages
@@ -374,7 +391,7 @@ def test_text_typed_into_the_other_pane_loses_nothing_while_a_page_closes(ctl, u
         _pane_gets_the_keyboard(ctl, ui, cat)
         typed = _typed_across(ui, close_itself if closes == "script" else lambda: _close(ctl, cat, "right"))
         _gone(ctl, cat, "right")
-        _pane_has(ctl, cat, "left", typed)
+        _pane_has_typed_across(ctl, ui, cat, "left", typed)
         ui.press("return")
         _pane_gets_the_keyboard(ctl, ui, cat)
         assert not find_session(ctl.tree(), cat).get("splitFocused"), "the close moved the split focus"
@@ -399,8 +416,10 @@ def test_the_page_of_one_pane_closes_and_the_page_of_the_other_keeps_the_keyboar
         typed = _typed_across(ui, close_itself if closes == "script" else lambda: _close(ctl, cat, closing))
         _gone(ctl, cat, closing)
         typed += _typed(ui)
-        after = _shows(ctl, cat, staying, lambda state: state["text"].endswith(typed))
-        assert after == {"text": before["text"] + typed, "focused": True, "blurs": before["blurs"]}
+        start = len(before["text"])
+        after = _shows(ctl, cat, staying, lambda state: _same_text(ui, state["text"][start:], typed))
+        assert after == before | {"text": after["text"]}
+        assert after["text"].startswith(before["text"])
         shot(ui, f"other-page-keeps-{staying}-{closes}")
         _close(ctl, cat, staying)
         _gone(ctl, cat, staying)
@@ -416,7 +435,7 @@ def _palette(ctl, ui, sid):
     ui.find("command-palette", role="text-field")
 
     def holds(text):
-        wait_until(lambda: ui.text(ui.find("command-palette", role="text-field")) == text)
+        wait_until(lambda: _same_text(ui, ui.text(ui.find("command-palette", role="text-field")), text))
         ui.press("escape")
         ui.absent("command-palette")
 
@@ -432,8 +451,9 @@ def _dialog(ctl, ui, sid):
     ask = assert_ok(ctl.request("ask.open", sid, title="Name?", input="line", style="gui"))["id"]
 
     def holds(text):
+        wait_until(lambda: _same_text(ui, ui.text(ui.find("ask-input", role="text-field")), text))
         ui.press("return")
-        assert wait_until(lambda: assert_ok(ctl.request("ask.result", ask))["ask"].get("text")) == text
+        assert _same_text(ui, wait_until(lambda: assert_ok(ctl.request("ask.result", ask))["ask"].get("text")), text)
         ui.absent("ask-dialog")
 
     try:
@@ -533,7 +553,7 @@ def test_a_page_that_went_out_of_sight_closes_and_the_keyboard_is_in_the_pane(ct
         if closes == "out-of-sight":
             typed = _typed_across(ui, lambda: _close(ctl, cat))
             _gone(ctl, cat)
-            _pane_has(ctl, shown, "left", typed)
+            _pane_has_typed_across(ctl, ui, shown, "left", typed)
             return
     _page_gets_the_keyboard(ctl, ui, cat)
     _close(ctl, cat)
@@ -581,7 +601,7 @@ def test_a_page_closes_in_a_window_behind_the_one_with_the_keyboard(launch, ui_f
     _pane_gets_the_keyboard(ctl, ui, second)
     typed = _typed_across(ui, lambda: _close(ctl, first))
     _gone(ctl, first, window=behind)
-    _pane_has(ctl, second, "left", typed)
+    _pane_has_typed_across(ctl, ui, second, "left", typed)
     ui.press("return")
     _pane_gets_the_keyboard(ctl, ui, second)
     ui.mouse_click(_row(ui, "first-row"))
