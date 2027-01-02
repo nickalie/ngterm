@@ -44,11 +44,31 @@ unsafe extern "C" {
         text: *mut c_char,
         capacity: u32,
     );
+    fn ngterm_discard_marked_text(view: *mut c_void);
     fn ngterm_accessibility_start(changed: extern "C" fn(bool, bool));
     fn ngterm_app_active() -> bool;
     fn ngterm_app_activation_start(changed: extern "C" fn());
     fn ngterm_serving_activity_begin() -> *mut c_void;
     fn ngterm_serving_activity_end(activity: *mut c_void);
+}
+
+/// Drops what `window`'s input context composes, a pending dead key included. `AppKit` can call GPUI's input handler
+/// from inside, so this runs in the app's next turn.
+pub fn discard_marked_text(window: &gpui_kit::Window, cx: &gpui_kit::App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(RawWindowHandle::AppKit(handle)) = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
+    else {
+        return;
+    };
+    // SAFETY: GPUI's live NSView, on the main thread; the retained object outlives its window if that closes meanwhile.
+    let view = unsafe { objc2::rc::Retained::retain(handle.ns_view.as_ptr().cast::<objc2::runtime::AnyObject>()) };
+    cx.spawn(async move |_| {
+        if let Some(view) = view {
+            // SAFETY: a live NSView on the main thread, where GPUI's foreground tasks run.
+            unsafe { ngterm_discard_marked_text(objc2::rc::Retained::as_ptr(&view).cast_mut().cast()) };
+        }
+    })
+    .detach();
 }
 
 /// What the display, the lock and the input say about the use of this machine.

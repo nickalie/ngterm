@@ -165,10 +165,11 @@ ngterm-update = { workspace = true, features = ["fakes"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 gpui-pre-wgpu.workspace = true
 
-# the native key adapter's test builds the key events it reads (tests/macos_key_event.rs)
+# the native key adapter's test builds the key events it reads (tests/macos_key_event.rs), as the dead key's does
+# (tests/macos_dead_key.rs)
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { workspace = true, features = ["NSEvent", "NSGraphicsContext", "objc2-core-graphics"] }
-objc2-core-graphics = { workspace = true, features = ["CGEvent", "CGEventTypes"] }
+objc2-core-graphics = { workspace = true, features = ["CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "libc"] }
 objc2-foundation = { workspace = true, features = ["NSGeometry", "NSString"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
@@ -218,6 +219,11 @@ harness = false
 # (tests/macos_key_event.rs).
 [[test]]
 name = "macos_key_event"
+harness = false
+
+# A dead key that no terminal took, in a real window on the main thread GPUI wants
+[[test]]
+name = "macos_dead_key"
 harness = false
 
 # The font CoreText and DirectWrite choose for an emoji cluster (tests/emoji_font.rs).
