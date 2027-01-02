@@ -35,7 +35,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::{App, ClipboardItem, Context, Global};
+use gpui_kit::{App, ClipboardItem, Context, Entity, Global};
 use ngterm_core::clipboard_policy::{ClipboardAccess, ClipboardDecision, ClipboardPromptPolicy};
 use ngterm_core::ghostty_config::ClipboardAccess as ConfigAccess;
 use ngterm_term::{
@@ -45,7 +45,7 @@ use ngterm_term::{
 
 use super::selection_clipboard::{self, MimeFailure};
 
-use super::{Shared, Terminal};
+use super::{Shared, Terminal, clipboard_preview};
 
 const TEXT: &str = "text/plain";
 
@@ -353,7 +353,7 @@ fn kitty_read(shared: &Rc<Shared>, read: &ClipboardReadRequest, cx: &mut App) {
         reply(shared, snapshot.answer(false));
         return;
     }
-    let preview = snapshot.contents.clone();
+    let preview = clipboard_preview::view(&snapshot.contents, ClipboardAccess::Read, cx);
     let (mimes, list) = (read.mimes.clone(), read.list);
     let requester = Rc::clone(shared);
     let decided: KittyWaiter = Box::new(move |allowed, remember, cx| {
@@ -366,14 +366,10 @@ fn kitty_read(shared: &Rc<Shared>, read: &ClipboardReadRequest, cx: &mut App) {
         };
         reply(&requester, answer);
     });
-    present_kitty(
-        ClipboardAccess::Read,
-        shared.key(),
-        read.can_remember,
-        &preview,
-        decided,
-        cx,
-    );
+    let (terminal, can_remember) = (shared.key(), read.can_remember);
+    after_waiting_input(cx, move |cx| {
+        present_kitty(ClipboardAccess::Read, terminal, can_remember, preview, decided, cx);
+    });
 }
 
 fn kitty_write(shared: &Rc<Shared>, write: &ClipboardWrite, cx: &mut App) {
@@ -409,26 +405,24 @@ fn kitty_write(shared: &Rc<Shared>, write: &ClipboardWrite, cx: &mut App) {
         perform(true, false, cx);
         return;
     }
-    present_kitty(
-        ClipboardAccess::Write,
-        shared.key(),
-        write.can_remember,
-        &write.contents,
-        Box::new(perform),
-        cx,
-    );
+    let preview = clipboard_preview::view(&write.contents, ClipboardAccess::Write, cx);
+    let (terminal, can_remember) = (shared.key(), write.can_remember);
+    after_waiting_input(cx, move |cx| {
+        let decided = Box::new(perform);
+        present_kitty(ClipboardAccess::Write, terminal, can_remember, preview, decided, cx);
+    });
 }
 
 /// Runs once with whether the user allowed a Kitty request and whether they asked to remember it.
 type KittyWaiter = Box<dyn FnOnce(bool, bool, &mut App)>;
 
-/// Asks about one Kitty request over the requesting terminal's window, with the preview of `contents`; a terminal
-/// with no window to ask in is refused. Each request gets its own prompt (its own data); the window's alerts queue.
+/// Asks about one Kitty request over the requesting terminal's window, with `preview`; a terminal with no window to ask
+/// in is refused. Each request gets its own prompt (its own data); the window's alerts queue.
 fn present_kitty(
     access: ClipboardAccess,
     terminal: u64,
     can_remember: bool,
-    contents: &[ClipboardContent],
+    preview: Entity<clipboard_preview::Preview>,
     decided: KittyWaiter,
     cx: &mut App,
 ) {
@@ -438,7 +432,6 @@ fn present_kitty(
     let shown = super::keyboard::window_of(terminal).and_then(|handle| {
         handle
             .update(cx, |_, window, cx| {
-                let preview = super::clipboard_preview::view(contents, access, cx);
                 let Some(decided) = decided.take() else {
                     return;
                 };
@@ -463,6 +456,12 @@ fn present_kitty(
     }
 }
 
+/// Opens a prompt in a task of its own. A copy by the user handles the requests before it ahead of the input that waits,
+/// and a prompt that opened there would take that input.
+fn after_waiting_input(cx: &App, open: impl FnOnce(&mut App) + 'static) {
+    cx.spawn(async move |cx| cx.update(open)).detach();
+}
+
 /// Resolves a program's clipboard access: at once with a remembered session choice, else after the prompt.
 fn request(access: ClipboardAccess, shared: &Shared, cx: &mut App, waiter: Waiter) {
     let key = PromptKey {
@@ -472,7 +471,7 @@ fn request(access: ClipboardAccess, shared: &Shared, cx: &mut App, waiter: Waite
     let admission = cx.default_global::<ClipboardPrompts>().admit(key, waiter);
     match admission {
         Admission::Decided(waiter, allowed) => waiter(allowed, cx),
-        Admission::Prompt(id) => present(key, id, cx),
+        Admission::Prompt(id) => after_waiting_input(cx, move |cx| present(key, id, cx)),
         Admission::Queued => {}
     }
 }

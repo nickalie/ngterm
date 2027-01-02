@@ -3176,7 +3176,7 @@ fn select_hello(f: &mut Fixture<'_>) {
 /// A program that copies `program` at Enter. The pane reads nothing after the copy until the app answered it, so the
 /// text that shows it comes first.
 const COPIES_ON_ENTER: &str = "stty -echo; printf 'ready\\r\\nhello\\r\\n'; read _; \
-                               printf 'written\\033]52;c;cHJvZ3JhbQ==\\007'; exec sleep 30";
+                               printf 'written\\033]52;c;cHJvZ3JhbQ==\\007'; read _; printf answered; exec sleep 30";
 
 /// The text on `location` that the next input finds after `input`: no task of the app runs between them.
 fn text_after(
@@ -3358,19 +3358,29 @@ fn a_copy_replaces_the_text_that_a_program_in_another_pane_wrote_before_it(cx: &
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_program_that_wants_to_copy_still_asks_when_the_user_copies_first(cx: &mut TestAppContext) {
-    let mut f = fixture(cx, COPIES_ON_ENTER, config("clipboard-write = ask\n"));
-    f.wait_painted("hello");
-    f.focus();
-    select_hello(&mut f);
-    f.next_line_unpainted("written");
-    let copied = text_after(&mut f, STANDARD, |window, cx| {
-        window.dispatch_keystroke(keystroke("ctrl-shift-c"), cx);
-    });
-    assert_eq!(copied.as_deref(), Some("hello"));
-    f.settle(Fixture::alert_open);
-    f.answer_alert("Allow", false);
-    f.settle(|f| offered(f, STANDARD).0.as_deref() == Some("program"));
+fn a_program_that_wants_to_copy_asks_after_the_keys_that_follow_a_copy_by_the_user(cx: &mut TestAppContext) {
+    let kitty = COPIES_ON_ENTER.replace(
+        "\\033]52;c;cHJvZ3JhbQ==\\007",
+        "\\033]5522;type=write\\033\\\\\\033]5522;type=wdata:mime=dGV4dC9wbGFpbg==;cHJvZ3JhbQ==\\033\\\\\
+         \\033]5522;type=wdata\\033\\\\",
+    );
+    for program in [COPIES_ON_ENTER, &kitty] {
+        let mut f = fixture(cx, program, config("clipboard-write = ask\n"));
+        f.wait_painted("hello");
+        f.focus();
+        select_hello(&mut f);
+        f.next_line_unpainted("written");
+        for key in ["ctrl-shift-c", "enter"] {
+            let copied = text_after(&mut f, STANDARD, |window, cx| {
+                window.dispatch_keystroke(keystroke(key), cx);
+            });
+            assert_eq!(copied.as_deref(), Some("hello"), "{key}: {program}");
+        }
+        f.settle(Fixture::alert_open);
+        f.answer_alert("Allow", false);
+        f.settle(|f| offered(f, STANDARD).0.as_deref() == Some("program"));
+        f.wait_painted("answered");
+    }
 }
 
 #[gpui_kit::test]
