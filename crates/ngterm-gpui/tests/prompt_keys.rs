@@ -1,7 +1,8 @@
-//! The keys that wait for the app while a program asks for the clipboard, in a real window: the user made them before
-//! the prompt was on the screen, thus they go to the program and never answer it. A key after that answers the prompt.
+//! The keys and the clicks that wait for the app while a program asks for the clipboard, in a real window: the user made
+//! them before the prompt was on the screen. Thus such a key goes to the program, such a click does nothing, and none
+//! answers the prompt. The same input after that answers it.
 //! In some cases the user makes them during the first frame of the prompt, and only their time tells that.
-//! The keys come through the system's own queue, and the main thread is busy while they arrive. It runs without a
+//! The input comes through the system's own queue, and the main thread is busy while they arrive. It runs without a
 //! harness because GPUI wants the main thread.
 #[cfg(not(any(windows, target_os = "macos")))]
 fn main() {}
@@ -25,7 +26,10 @@ mod prompt_keys {
     use std::time::{Duration, Instant};
 
     use gpui_kit::prelude::*;
-    use gpui_kit::{App, AsyncApp, ClipboardItem, Entity, Focusable as _, QuitMode, WindowHandle, WindowOptions, div};
+    use gpui_kit::{
+        App, AsyncApp, ClipboardItem, Entity, Focusable as _, Pixels, Point, QuitMode, Window, WindowHandle,
+        WindowOptions, div, point, px,
+    };
     use ngterm_core::ghostty_config::{DEFAULTS, Loader};
     use ngterm_gpui::modal;
     use ngterm_gpui::terminal::{
@@ -42,7 +46,7 @@ mod prompt_keys {
     const HIDDEN: Duration = Duration::from_secs(1);
     const ROUNDS: usize = 5;
     /// What the main thread is busy with and for how long. The input comes in the middle.
-    const CASES: [(Work, Input, Duration); 7] = [
+    const CASES: [(Work, Input, Duration); 8] = [
         (Work::Frame, Input::Enter, Duration::from_millis(50)),
         (Work::Frame, Input::Paste, Duration::from_millis(50)),
         (Work::Task, Input::Enter, Duration::from_millis(50)),
@@ -50,6 +54,7 @@ mod prompt_keys {
         (Work::Prompt, Input::Enter, Duration::from_millis(50)),
         (Work::Prompt, Input::Paste, Duration::from_millis(50)),
         (Work::Prompt, Input::Text, Duration::from_millis(50)),
+        (Work::Prompt, Input::Click, Duration::from_millis(50)),
     ];
 
     /// The argument that makes this binary the program of the pane.
@@ -69,6 +74,8 @@ mod prompt_keys {
         Paste,
         /// Text with no key of its own on Windows, as an on-screen keyboard sends it. A letter on macOS.
         Text,
+        /// On each of [`allow_points`].
+        Click,
     }
 
     impl Input {
@@ -78,6 +85,7 @@ mod prompt_keys {
                 Self::Enter => "0d",
                 Self::Paste => "7070",
                 Self::Text => "71",
+                Self::Click => "",
             }
         }
     }
@@ -144,6 +152,7 @@ mod prompt_keys {
             Input::Enter => &[VK_RETURN],
             Input::Paste => &[VK_CONTROL, VK_SHIFT, 0x56],
             Input::Text => &[0],
+            Input::Click => return,
         };
         let scan = |key: u16| {
             // SAFETY: a plain call with plain arguments.
@@ -208,6 +217,7 @@ mod prompt_keys {
             Input::Enter => (36, CGEventFlags::empty()),
             Input::Paste => (9, CGEventFlags::MaskCommand),
             Input::Text => (12, CGEventFlags::empty()),
+            Input::Click => return,
         };
         for down in [true, false] {
             let event = CGEvent::new_keyboard_event(None, code, down).unwrap();
@@ -217,19 +227,125 @@ mod prompt_keys {
         }
     }
 
+    /// Points in the column of the Allow button, from below the prompt up to its middle: the first one that meets the
+    /// prompt is on the button.
+    fn allow_points(window: &Window) -> Vec<Point<Pixels>> {
+        const RIGHT_OF_THE_MIDDLE: f32 = 83.;
+        let middle = window.viewport_size() / 2.;
+        (0_u8..14)
+            .rev()
+            .map(|step| {
+                point(
+                    middle.width + px(RIGHT_OF_THE_MIDDLE),
+                    middle.height + px(12.) * f32::from(step),
+                )
+            })
+            .collect()
+    }
+
+    #[cfg(windows)]
+    fn click(window: &Window, points: &[Point<Pixels>]) {
+        use raw_window_handle::RawWindowHandle;
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+            MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        let RawWindowHandle::Win32(handle) = raw_window_handle::HasWindowHandle::window_handle(window)
+            .unwrap()
+            .as_raw()
+        else {
+            eprintln!("prompt_keys: no Win32 window");
+            exit(1);
+        };
+        let handle = std::ptr::with_exposed_provenance_mut(handle.hwnd.get().cast_unsigned());
+        let physical = |length: Pixels| pixels(f32::from(length) * window.scale_factor());
+        // SendInput takes a place of the main screen in parts of 65536
+        let part = |place: i32, screen| {
+            // SAFETY: a plain call with a plain argument.
+            let size = unsafe { GetSystemMetrics(screen) };
+            (place * 65536 + size / 2) / size
+        };
+        let events: Vec<INPUT> = points
+            .iter()
+            .flat_map(|at| {
+                let mut place = POINT {
+                    x: physical(at.x),
+                    y: physical(at.y),
+                };
+                // SAFETY: the live window and a live point.
+                assert_ne!(unsafe { ClientToScreen(handle, &raw mut place) }, 0);
+                [MOUSEEVENTF_MOVE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP].map(|flags| INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT {
+                            dx: part(place.x, SM_CXSCREEN),
+                            dy: part(place.y, SM_CYSCREEN),
+                            mouseData: 0,
+                            dwFlags: flags | MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                })
+            })
+            .collect();
+        let count = u32::try_from(events.len()).unwrap();
+        // SAFETY: a live array of `count` mouse events.
+        let sent = unsafe { SendInput(count, events.as_ptr(), i32::try_from(size_of::<INPUT>()).unwrap()) };
+        assert_eq!(sent, count, "SendInput");
+    }
+
+    #[cfg(windows)]
+    #[expect(clippy::cast_possible_truncation, reason = "a place in a window")]
+    fn pixels(length: f32) -> i32 {
+        length.round() as i32
+    }
+
+    #[cfg(target_os = "macos")]
+    fn click(window: &Window, points: &[Point<Pixels>]) {
+        use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
+        use objc2_foundation::{MainThreadMarker, NSPoint, NSProcessInfo};
+        let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+        let number = app.keyWindow().unwrap().windowNumber();
+        let height = window.viewport_size().height;
+        for at in points {
+            // from the bottom of the window
+            let place = NSPoint::new(f32::from(at.x).into(), f32::from(height - at.y).into());
+            for (kind, pressure) in [(NSEventType::LeftMouseDown, 1.), (NSEventType::LeftMouseUp, 0.)] {
+                let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                    kind,
+                    place,
+                    NSEventModifierFlags::empty(),
+                    NSProcessInfo::processInfo().systemUptime(),
+                    number,
+                    None,
+                    0,
+                    1,
+                    pressure,
+                );
+                app.postEvent_atStart(&event.unwrap(), false);
+            }
+        }
+    }
+
+    type User = Box<dyn FnOnce(&Window)>;
+
     struct Root {
         terminal: Entity<TerminalView>,
         /// When a prompt was first drawn in this round.
         drawn: Option<Instant>,
         /// What the user does during the first frame of the next prompt.
-        in_prompt: Option<Box<dyn FnOnce()>>,
+        in_prompt: Option<User>,
     }
 
     impl Render for Root {
-        fn render(&mut self, window: &mut gpui_kit::Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
             if self.drawn.is_none() && modal::alert_open(window.window_handle(), cx) {
                 if let Some(user) = self.in_prompt.take() {
-                    user();
+                    user(window);
                 }
                 let root = cx.weak_entity();
                 // after the draw; the draw for a key is presented only with the next frame
@@ -277,6 +393,14 @@ mod prompt_keys {
         press_while_busy(input, busy)
     }
 
+    fn click_while_busy(window: &Window, busy: Duration) -> Instant {
+        std::thread::sleep(busy / 2);
+        let pressed = Instant::now();
+        click(window, &allow_points(window));
+        std::thread::sleep(busy / 2);
+        pressed
+    }
+
     fn press_while_busy(input: Input, busy: Duration) -> Instant {
         let user = std::thread::spawn(move || {
             std::thread::sleep(busy / 2);
@@ -310,7 +434,7 @@ mod prompt_keys {
         }
 
         fn pane(&mut self) -> Option<Rc<Pane>> {
-            let update = |root: &mut Root, _: &mut gpui_kit::Window, cx: &mut gpui_kit::Context<Root>| {
+            let update = |root: &mut Root, _: &mut Window, cx: &mut gpui_kit::Context<Root>| {
                 root.terminal.read(cx).shared().pane()
             };
             self.window.update(&mut self.cx, update).unwrap()
@@ -424,7 +548,12 @@ mod prompt_keys {
                     .unwrap(),
                 Work::Prompt => {
                     let asked = Rc::clone(&asked);
-                    let user = move || asked.set(Some(press_while_busy(input, busy)));
+                    let user = move |window: &Window| {
+                        asked.set(Some(match input {
+                            Input::Click => click_while_busy(window, busy),
+                            _ => press_while_busy(input, busy),
+                        }));
+                    };
                     self.window
                         .update(&mut self.cx, |root, _, _| root.in_prompt = Some(Box::new(user)))
                         .unwrap();
@@ -447,13 +576,17 @@ mod prompt_keys {
             } else {
                 let after = |at: Option<Instant>| at.map(|at| at.duration_since(start));
                 println!(
-                    "prompt_keys: {input:?} at {:?}, prompt drawn at {:?}, keyboard at {:?}, Enter at {:?}",
+                    "prompt_keys: {input:?} at {:?}, prompt drawn at {:?}, keyboard at {:?}, answer at {:?}",
                     after(asked.get()),
                     after(self.drawn()),
                     after(Some(keyboard)),
                     start.elapsed()
                 );
-                press(Input::Enter);
+                if input == Input::Click {
+                    self.click_allow().await;
+                } else {
+                    press(Input::Enter);
+                }
                 if self.wait("answer", answered).await.is_err() {
                     count.deaf += 1;
                     self.deny();
@@ -467,6 +600,23 @@ mod prompt_keys {
                 println!("prompt_keys: {input:?} did not reach the program: {line:?}");
             }
             Ok(())
+        }
+
+        /// Clicks until the prompt closes: a later click would change the selection in the terminal.
+        async fn click_allow(&mut self) {
+            let points = self
+                .window
+                .update(&mut self.cx, |_, window, _| allow_points(window))
+                .unwrap();
+            for at in points {
+                if !self.prompt_open() {
+                    return;
+                }
+                self.window
+                    .update(&mut self.cx, |_, window, _| click(window, &[at]))
+                    .unwrap();
+                self.pause(Duration::from_millis(100)).await;
+            }
         }
 
         fn hide(&mut self) {
@@ -534,7 +684,7 @@ mod prompt_keys {
         }
         stage.hidden().await?;
         if failed {
-            return Err("an input before the prompt was on the screen did not go to the program".to_owned());
+            return Err("an input before the prompt was on the screen answered it or got lost".to_owned());
         }
         Ok(())
     }

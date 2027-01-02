@@ -1816,9 +1816,10 @@ OSC 52's.
 
 A clipboard prompt takes only the input that the user makes after the prompt is on the screen (`modal/guard.rs` in
 `ngterm-gpui`). Until the older input is gone, the keyboard stays where it was. Thus an older key, paste or text goes
-there in its order, and an older click does nothing. Windows and macOS tell the age of an input by its time stamp. On
-Linux the prompt takes the keyboard in the turn of the loop after its first frame, when the loop read the input once
-more. `crates/ngterm-gpui/tests/prompt_keys.rs` measures this in a real window on Windows and macOS.
+there in its order, and an older click does nothing. Then the prompt types an open composition as it is, where it
+started, and takes the keyboard. Windows and macOS tell the age of an input by its time stamp. On Linux the prompt takes
+input in the turn of the loop after its first frame, when the loop read the input once more.
+`crates/ngterm-gpui/tests/prompt_keys.rs` measures keys, pastes, text and clicks in a real window on Windows and macOS.
 
 The Android and iOS apps take a program's reads and writes the same way, per MIME type, on the device's one clipboard:
 it keeps text, HTML and images (Android's clip with its image behind the app's content URI, iOS's pasteboard item),
