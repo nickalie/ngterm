@@ -1,6 +1,7 @@
 #![cfg(all(windows, feature = "local"))]
 //! Which program has the foreground of a pane that is not live, on real Windows consoles: the one that the user typed,
-//! also after a hidden program or one in the background, in `cmd.exe`, in Git Bash and in a `--command` pane.
+//! also after a hidden program or one in the background, in `cmd.exe`, in Git Bash, in PowerShell and in a `--command`
+//! pane.
 //!
 //! Each program is a ping to a loopback address of its own, which tells it from the pings of the other tests. A ping that
 //! shows its answers is on the console of the pane, so a wait for one needs no sleep.
@@ -193,19 +194,23 @@ fn a_typed_program_has_the_foreground_and_not_the_one_it_starts() -> TestResult 
     Ok(())
 }
 
+/// The variables of the ngterm that the test runs in.
+fn isolation() -> Vec<String> {
+    std::env::vars_os()
+        .map(|(key, _)| key.to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("NGTERM_") || name.starts_with("AGTERM_"))
+        .collect()
+}
+
 #[test]
 fn a_command_pane_holds_only_its_visible_program() -> TestResult {
     let (hidden, background, visible) = ("127.61.4.1", "127.61.4.2", "127.61.4.3");
-    let isolation = std::env::vars_os()
-        .map(|(key, _)| key.to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("NGTERM_") || name.starts_with("AGTERM_"))
-        .collect();
     let launch = Launch {
         command: Some(format!(
             "start \"\" /min ping -n 600 {hidden}& start /b ping -n 600 {background}& ping -n 600 {visible}"
         )),
         working_directory: Some(std::env::temp_dir()),
-        env_remove: isolation,
+        env_remove: isolation(),
         ..Launch::default()
     };
     let host = Host::new(&GhosttyConfig::default(), None, None, None);
@@ -253,5 +258,101 @@ fn a_program_in_the_background_of_git_bash_gives_the_pane_to_the_typed_one() -> 
     wait_foreground(&pane, typed);
     end_typed(&pane, typed);
     assert!(ping_to(background).is_some());
+    Ok(())
+}
+
+/// Waits until the shell ran a line after the one before, thus is at its prompt again.
+#[track_caller]
+fn wait_prompt_after(pane: &Pane, round: &str) -> TestResult {
+    type_line(pane, &format!("echo at''prompt{round}"))?;
+    wait_text(pane, &format!("atprompt{round}"));
+    Ok(())
+}
+
+/// `&` of Git Bash gives an MSYS program no process group of Windows, and its parent is gone.
+#[test]
+fn an_msys_program_in_the_background_of_git_bash_never_has_the_foreground() -> TestResult {
+    for (line, program, last, typed) in [
+        ("sleep 610701 &", "sleep", "610701", "610702"),
+        (
+            "nohup ping -n 600 127.61.7.1 >/dev/null 2>&1 &",
+            "nohup",
+            "127.61.7.1",
+            "610703",
+        ),
+    ] {
+        let pane = start(git_bash()?.display().to_string(), &[], "$")?;
+        type_line(&pane, line)?;
+        let is = |argv: &[String], wanted: &str, last: &str| {
+            name(argv) == wanted && argv.last().is_some_and(|argument| argument == last)
+        };
+        wait_for(&pane, line, || {
+            let mut table = read_table()?.into_iter().filter_map(|entry| argv(entry.record.pid));
+            table.find(|argv| is(argv, program, last))
+        });
+        wait_prompt_after(&pane, "1")?;
+        wait_for(&pane, "the shell at its prompt", || {
+            shell_has_the_foreground(&pane).then_some(())
+        });
+
+        type_line(&pane, &format!("sleep {typed}"))?;
+        wait_for(&pane, typed, || {
+            foreground(&pane).filter(|argv| is(argv, "sleep", typed))
+        });
+        pane.write(b"\x03")?;
+        wait_prompt_after(&pane, "2")?;
+        assert!(shell_has_the_foreground(&pane), "{:?}", foreground(&pane));
+
+        type_line(&pane, "fg")?;
+        wait_for(&pane, "fg", || foreground(&pane).filter(|argv| is(argv, program, last)));
+    }
+    Ok(())
+}
+
+/// The marks of the integration tell a program that shares the console and the process group of the shell.
+#[test]
+fn a_program_in_the_background_of_a_plain_powershell_never_has_the_foreground() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let script = root.path().join("share/ngterm/shell-integration/pwsh/ngterm.ps1");
+    std::fs::create_dir_all(script.parent().ok_or("no parent")?)?;
+    std::fs::copy(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../resources/shell-integration/pwsh/ngterm.ps1"
+        ),
+        &script,
+    )?;
+    for (shell, background, typed) in [
+        ("powershell.exe -NoLogo", "127.61.8.1", "127.61.8.2"),
+        ("pwsh.exe -NoLogo", "127.61.8.3", "127.61.8.4"),
+    ] {
+        let bin = Some(root.path().join("bin"));
+        let host = Host::new(&GhosttyConfig::default(), Some(shell.to_owned()), None, bin);
+        let launch = Launch {
+            working_directory: Some(root.path().to_owned()),
+            env_remove: isolation(),
+            ..Launch::default()
+        };
+        let pane = Pane::launch(&launch, &host, &PaneConfig::new(SIZE))?;
+        wait_text(&pane, "PS ");
+        let output = root.path().join(background);
+        type_line(
+            &pane,
+            &format!(
+                "Start-Process ping -ArgumentList '-n 600 {background}' -NoNewWindow -RedirectStandardOutput '{}'",
+                output.display()
+            ),
+        )?;
+        wait_ping(&pane, background);
+        type_line(&pane, "'at' + 'prompt'")?;
+        wait_text(&pane, "atprompt");
+        wait_for(&pane, "the shell at its prompt", || {
+            shell_has_the_foreground(&pane).then_some(())
+        });
+        type_line(&pane, &format!("ping -n 600 {typed}"))?;
+        wait_foreground(&pane, typed);
+        end_typed(&pane, typed);
+        assert!(ping_to(background).is_some());
+    }
     Ok(())
 }

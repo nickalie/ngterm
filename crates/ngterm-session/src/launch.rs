@@ -47,6 +47,12 @@ const BUNDLED_RESOURCES: &str = "share/ghostty";
 /// `GHOSTTY_RESOURCES_DIR` (Ghostty and other libghostty terminals export it to their shells) names no ngterm file.
 const OWN_RESOURCES: &str = "share/ngterm";
 
+/// ngterm's own resources for its executables in `exe_dir`.
+#[must_use]
+pub fn own_resources(exe_dir: &Path) -> Option<PathBuf> {
+    Some(paths::join_relative(exe_dir.parent()?, OWN_RESOURCES))
+}
+
 /// The host's live-launch inputs, read once.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Runtime {
@@ -102,7 +108,7 @@ impl Runtime {
             command_shell: None,
             resources_dir: var("GHOSTTY_RESOURCES_DIR")
                 .or_else(|| staged_root.map(|root| paths::join_relative(root, BUNDLED_RESOURCES))),
-            own_resources_dir: staged_root.map(|root| paths::join_relative(root, OWN_RESOURCES)),
+            own_resources_dir: exe_dir.and_then(own_resources),
             state_dir: paths::state_dir(env),
             inherited: Inherited::read(env),
         }

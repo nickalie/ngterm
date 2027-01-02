@@ -35,7 +35,8 @@ Linux build unless it names another OS.
   (an `agterm` skill there is left alone).
 - One extension beyond upstream: Live sessions in bash and PowerShell login shells too (upstream: zsh and fish),
   under the Rust-only capability `live-any-shell`; PowerShell gets ngterm's own shell integration
-  (`resources/shell-integration/pwsh`), since Ghostty has none.
+  (`resources/shell-integration/pwsh`), since Ghostty has none. A plain pane that runs PowerShell as its shell loads it
+  too, if `shell-integration` is `detect` and its arguments give no command and no script.
 - Oh My Pi (`omp`) has a separate managed lifecycle extension, installed when `~/.omp/agent` exists:
   `~/.omp/agent/extensions/ngterm-status.ts`. It reports `active --blink` on `agent_start`, keeps that status on
   `agent_end` while `willContinue` is true (including background work), reports `completed --auto-reset` on the final
@@ -3426,7 +3427,7 @@ The local runners run the whole suite unsharded, as before.
 - `packaging/windows/`: the Windows installer's WiX source.
 - `resources/`: the agent-status hooks and agent skill the app installs (the skill at `resources/skills/ngterm`,
   upstream's `plugins/agterm/skills/agterm` plus `build/patches/skill-ngterm`), and ngterm's PowerShell integration
-  (`shell-integration/pwsh`), which live sessions load; the app icon in every form (`icons/`, its README says where
+  (`shell-integration/pwsh`), which live and plain panes load; the app icon in every form (`icons/`, its README says where
   each goes).
 - `docs/plans/`: implementation plans.
 - `.upstream/agterm`, `.upstream/herdr`: read-only reference clones, git-ignored through `.git/info/exclude`. When

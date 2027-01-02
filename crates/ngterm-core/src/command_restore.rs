@@ -270,6 +270,28 @@ fn powershell_holds_prompt(host: PowerShellHost, arguments: &[String]) -> bool {
     parser.holds_prompt()
 }
 
+/// Whether `arguments` give the PowerShell `program` options alone, each with its value: no command, no script, and
+/// nothing that it takes for one. `false` for any other program.
+pub(crate) fn powershell_has_options_alone(program: &str, arguments: &[String]) -> bool {
+    let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let Some(host) = PowerShellHost::of(name) else {
+        return false;
+    };
+    let mut arguments = arguments.iter().map(|argument| argument.trim());
+    while let Some(argument) = arguments.next() {
+        let option = switch_key(host, argument).and_then(|key| host_option(host, &key.to_lowercase()));
+        let is_whole = match option {
+            Some(HostOption::NoExit | HostOption::Switch) => true,
+            Some(HostOption::Valued) => arguments.next().is_some(),
+            _ => false,
+        };
+        if !is_whole {
+            return false;
+        }
+    }
+    true
+}
+
 /// What a PowerShell's host options have said so far about its prompt.
 #[derive(Debug, Default)]
 struct HostParser {

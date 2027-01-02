@@ -1150,7 +1150,6 @@ mod tests {
         assert!(output.status.success(), "{output:?}");
         // a strict-mode error is no failure of the script, only its message
         assert!(output.stderr.is_empty(), "{output:?}");
-        assert!(!stdout.contains("did not load"), "{stdout:?}");
         let prompt = "\u{1b}]133;A\u{7}HOST|PS> \u{1b}]133;B\u{7}";
         let (first, second) = stdout
             .split_once(&format!("{prompt}|"))
@@ -1161,6 +1160,34 @@ mod tests {
             second.contains("\u{1b}]133;D;0\u{7}") && second.ends_with(prompt),
             "{stdout:?}"
         );
+    }
+
+    /// A plain pane's user did not ask for the integration, so a load that fails is no message on their screen.
+    #[test]
+    fn an_integration_that_does_not_load_shows_nothing() {
+        let Some(pwsh) = pwsh() else {
+            eprintln!("SKIPPED: no pwsh on PATH");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let broken = dir.path().join("broken.ps1");
+        fs::write(&broken, "function global:prompt { 'broken").unwrap();
+        for (before, script) in [
+            ("", dir.path().join("none.ps1")),
+            ("", broken),
+            (
+                "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage' ; ",
+                integration_script(),
+            ),
+        ] {
+            let line = format!(
+                "$env:NGTERM_PWSH_INTEGRATION = {} ; {before}{PWSH_LOAD} ; \"loaded: $([bool]$__NgtermIntegration)\"",
+                powershell_quoted(&script.display().to_string())
+            );
+            let output = run_pwsh(&pwsh, &line, &dir.path().join("unused"));
+            assert!(output.status.success() && output.stderr.is_empty(), "{output:?}");
+            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "loaded: False");
+        }
     }
 
     /// A shell with a line reader signs each start and each prompt, also after a function of the user's wraps the reader of

@@ -20,14 +20,15 @@
 //!   Ghostty runs its shell on Windows (`termio/Exec.zig`): a value naming a file runs whole (a relative one found in
 //!   the launch's directory first, where the child runs; the login shell from
 //!   [`ngterm_session::launch::login_shell`] is a full path, often under `C:\Program Files`), anything else (the
-//!   config's `command`) is split on whitespace as Ghostty splits it, quotes and all. No shell
-//!   integration is injected there (the zsh, bash and fish ones are POSIX shells'); `PATH` takes `;`.
+//!   config's `command`) is split on whitespace as Ghostty splits it, quotes and all. Of the shell
+//!   integrations, only PowerShell's is injected there (the zsh, bash and fish ones are POSIX shells'); `PATH` takes `;`.
 //! - **Environment**, later steps winning: the app's own; `GHOSTTY_LOG` and `VTE_VERSION` removed, and every inherited
 //!   `AGTERM_*` and `ZMX_*` variable (an upstream agterm the app was started under, and the zmx session upstream wraps
 //!   its pane in, which `agtermctl`, its hooks, `zmx` and the agents in the pane would otherwise act on; the app's own
 //!   `NGTERM_*` ones stay); the terminal
 //!   identity ([`Host`]); `GHOSTTY_SHELL_FEATURES`; the shell integration of a zsh, bash or fish command line
-//!   ([`ngterm_core::live::shell_integration::setup`], as `shell-integration` asks); the config's `env`; the launch's
+//!   ([`ngterm_core::live::shell_integration::setup`], as `shell-integration` asks), and ngterm's own of a PowerShell
+//!   that runs as the pane's shell, on every OS ([`Host::integrate_powershell`]); the config's `env`; the launch's
 //!   own variables; `PWD` for a working directory, removed instead on Windows (an MSYS bash adopts its Windows
 //!   spelling). On Windows, whose names ignore case, a later step's key replaces every spelling of it (`PATH` over
 //!   `Path`).
@@ -48,10 +49,11 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ngterm_core::command_restore::{PaneInput, should_restore_in_program};
+use ngterm_core::command_restore::{PaneInput, shell_quoted_line, should_restore_in_program};
 use ngterm_core::ghostty_config::{
     GhosttyConfig, InputSource, ShellIntegration, ShellIntegrationFeatures, WorkingDirectory,
 };
@@ -260,6 +262,7 @@ impl Host {
             Some(run) => run.program(integration.profile_args.as_deref()),
             None => program(&line, launch.command.is_none(), cwd.as_deref(), env),
         };
+        self.integrate_powershell(launch, &mut command, &mut vars);
         command.cwd = cwd;
         command.env_remove = vars.removed.into_iter().map(Into::into).collect();
         command.env = vars
@@ -333,6 +336,25 @@ impl Host {
             }
         }
         integrated
+    }
+
+    /// Make the PowerShell that `command` runs as the pane's shell load ngterm's integration, as in a live pane. Any
+    /// other program, and a PowerShell that the user gave a command, stay as they are.
+    fn integrate_powershell(&self, launch: &Launch, command: &mut PaneCommand, vars: &mut Vars) {
+        let resources = self
+            .bin_dir
+            .as_deref()
+            .filter(|_| launch.command.is_none() && self.shell_integration == ShellIntegration::Detect)
+            .and_then(ngterm_session::launch::own_resources)
+            .filter(|own| LoginShell::Pwsh.is_bundled(own));
+        let Some(resources) = resources else { return };
+        let Some(args) = powershell_args(command) else { return };
+        command.args = args;
+        let mut variables = BTreeMap::new();
+        shell_integration::inject(LoginShell::Pwsh, &resources, &Inherited::default(), &mut variables);
+        for (key, value) in variables {
+            vars.set(&key, value);
+        }
     }
 
     /// Whether and how the shell integration is injected into `launch` (never on Windows: the zsh, bash and fish
@@ -535,6 +557,32 @@ fn windows_shell(value: &str, cwd: Option<&Path>, is_file: impl Fn(&Path) -> boo
         PaneCommand::new(words.next().unwrap_or(value)).args(words)
     };
     (command, value.to_owned())
+}
+
+/// The arguments of `command` with which its PowerShell loads the integration
+/// ([`shell_integration::powershell_arguments`]); `None` when it runs no PowerShell, or one with a command of its own.
+fn powershell_args(command: &PaneCommand) -> Option<Vec<OsString>> {
+    let words: Vec<String> = std::iter::once(&command.program)
+        .chain(&command.args)
+        .map(|word| word.to_str().map(str::to_owned))
+        .collect::<Option<_>>()?;
+    let [program, args @ ..] = words.as_slice() else {
+        return None;
+    };
+    // a login shell of Unix, a line of `/bin/sh -c`
+    if let [flag, line] = args
+        && program == command_line::POSIX_SHELL
+        && flag == "-c"
+    {
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || " \t/._-:=,+@%".contains(c);
+        let mut words = line.split_whitespace().map(str::to_owned);
+        let inner = words.next().filter(|_| line.chars().all(is_plain))?;
+        let all = shell_integration::powershell_arguments(&inner, &words.collect::<Vec<_>>())?;
+        let all: Vec<String> = std::iter::once(inner).chain(all).collect();
+        return Some(vec!["-c".into(), shell_quoted_line(&all).into()]);
+    }
+    let args = shell_integration::powershell_arguments(program, args)?;
+    Some(args.into_iter().map(Into::into).collect())
 }
 
 /// How a launch's shell integration is injected.
@@ -922,8 +970,6 @@ const FAILED_START_STATUS: u32 = 1;
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-
     use ngterm_core::ghostty_config::Loader;
     use ngterm_core::paths::MapEnv;
 
@@ -1515,6 +1561,97 @@ mod tests {
         for unported in ["elvish", "nushell"] {
             let host = host_of(&format!("shell-integration = {unported}\n"), Some(resources.path()));
             assert!(!set(&host.prepare(&bash, &env)).contains_key("ENV"), "{unported}");
+        }
+    }
+
+    /// The directory of the executables of a staged build that has the PowerShell integration.
+    fn staged_bin() -> (tempfile::TempDir, PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let script = root.path().join("share/ngterm/shell-integration/pwsh/ngterm.ps1");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        let bin = root.path().join("bin");
+        (root, bin)
+    }
+
+    #[test]
+    fn a_powershell_that_is_the_shell_of_a_pane_loads_the_integration() {
+        use ngterm_core::shell_profiles::ShellProfile;
+
+        const VARIABLE: &str = shell_integration::PWSH_INTEGRATION_VARIABLE;
+        let (_root, bin) = staged_bin();
+        let pane = |shell: &str| Host {
+            shell: shell.to_owned(),
+            bin_dir: Some(bin.clone()),
+            ..host(None)
+        };
+        let env = MapEnv::new();
+        let load = ["-NoExit", "-Command", shell_integration::PWSH_LOAD];
+        let expected = |program: &str, own: &[&str]| -> Vec<OsString> {
+            if cfg!(windows) {
+                return own.iter().chain(&load).map(OsString::from).collect();
+            }
+            let words: Vec<&str> = std::iter::once(program)
+                .chain(own.iter().copied())
+                .chain(load)
+                .collect();
+            vec!["-c".into(), shell_quoted_line(&words).into()]
+        };
+
+        let prepared = pane("pwsh -NoLogo").prepare(&Launch::default(), &env);
+        assert_eq!(prepared.command.args, expected("pwsh", &["-NoLogo"]));
+        let script = set(&prepared)[VARIABLE].clone();
+        assert!(Path::new(&script).is_file(), "{script}");
+        let ExitPolicy::Launched { argv, .. } = &prepared.exit else {
+            panic!("{:?}", prepared.exit);
+        };
+        assert!(
+            !argv.contains("-Command"),
+            "a failure report names the user's own line: {argv}"
+        );
+
+        let profile = Launch {
+            shell_profile: Some(ShellProfile::new(
+                "ps",
+                "PowerShell",
+                r"C:\Program Files\PowerShell\7\pwsh.exe".into(),
+                &["-NoProfile", "-wd", r"C:\work dir"],
+            )),
+            ..Launch::default()
+        };
+        let prepared = pane("/bin/zsh").prepare(&profile, &env);
+        let own = ["-NoProfile", "-wd", r"C:\work dir"];
+        let all: Vec<OsString> = own.iter().chain(&load).map(OsString::from).collect();
+        assert_eq!(prepared.command.args, all);
+        assert!(set(&prepared).contains_key(VARIABLE));
+
+        let command = Launch {
+            command: Some("pwsh -NoLogo".to_owned()),
+            ..Launch::default()
+        };
+        let none = Host {
+            shell_integration: ShellIntegration::None,
+            ..pane("pwsh -NoLogo")
+        };
+        let not_staged = Host {
+            bin_dir: None,
+            ..pane("pwsh -NoLogo")
+        };
+        for (what, host, launch) in [
+            ("a command", pane("pwsh -NoLogo"), &command),
+            ("shell-integration = none", none, &Launch::default()),
+            ("no script", not_staged, &Launch::default()),
+            ("a script", pane("pwsh -File x.ps1"), &Launch::default()),
+            ("another shell", pane("/bin/zsh -l"), &Launch::default()),
+            ("more than words", pane("pwsh -NoLogo; $x"), &Launch::default()),
+        ] {
+            let prepared = host.prepare(launch, &env);
+            assert!(!set(&prepared).contains_key(VARIABLE), "{what}");
+            let words = prepared.command.args.iter().chain(&prepared.command.raw_args);
+            assert!(
+                words.into_iter().all(|word| !word.to_string_lossy().contains(VARIABLE)),
+                "{what}"
+            );
         }
     }
 

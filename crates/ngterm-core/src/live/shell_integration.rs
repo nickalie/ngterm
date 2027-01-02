@@ -54,17 +54,17 @@ pub const GIT_BASH_SHIM: &str = "shell-integration/git-bash/bash-env";
 /// The variable naming Ghostty's bash integration for [`GIT_BASH_SHIM`], which unsets it.
 pub const GIT_BASH_GHOSTTY_VARIABLE: &str = "NGTERM_GIT_BASH_GHOSTTY";
 
-/// The variable naming the PowerShell integration script a live pane's PowerShell loads ([`PWSH_LOAD`]).
+/// The variable naming the PowerShell integration script a pane's PowerShell loads ([`PWSH_LOAD`]).
 pub const PWSH_INTEGRATION_VARIABLE: &str = "NGTERM_PWSH_INTEGRATION";
 /// The PowerShell integration's directory under `shell-integration`, and its script there.
 const PWSH_DIRECTORY: &str = "pwsh";
 const PWSH_SCRIPT: &str = "ngterm.ps1";
 /// The statement that loads the PowerShell integration [`PWSH_INTEGRATION_VARIABLE`] names into the global scope as a
-/// script block (no execution policy applies to one): nothing without the variable, a warning when the load fails.
-/// Only language syntax, .NET calls and a module-qualified cmdlet, so no alias or function of the user's takes it over.
+/// script block (no execution policy applies to one): nothing without the variable, and nothing on the screen when the
+/// load fails, as in the constrained language mode. Only language syntax and .NET calls, so no alias or function of the
+/// user's takes it over.
 pub const PWSH_LOAD: &str = "if ($env:NGTERM_PWSH_INTEGRATION) { try { . ([scriptblock]::Create(\
-    [System.IO.File]::ReadAllText($env:NGTERM_PWSH_INTEGRATION))) } catch { \
-    Microsoft.PowerShell.Utility\\Write-Warning \"ngterm: the shell integration did not load: $_\" } }";
+    [System.IO.File]::ReadAllText($env:NGTERM_PWSH_INTEGRATION))) } catch { } }";
 /// PowerShell's flags before the `-Command` that loads the integration: no banner, and an interactive shell once the
 /// command ran. `-Login` (Unix only, where it must come first) makes it a login shell, as the server makes zsh and fish
 /// one; Windows has no login profiles, and Windows PowerShell 5.1 refuses the flag.
@@ -450,9 +450,9 @@ pub fn merged_data_dirs(root: &str, value: Option<&str>) -> String {
 /// `None`, with `environment` untouched, for any other program, an integration that is not bundled, a bash given
 /// `--posix` or `-c` (no interactive start to hook), and a line with quotes or escapes, which this split does not parse
 /// (Ghostty's does; such a line runs without the integration). Ghostty's elvish and nushell integrations are not
-/// ported, and Ghostty has no PowerShell one: a plain pane's PowerShell runs as given. On macOS `/bin/bash` is not
-/// detected, as Ghostty's `detectShell` does not: Apple's patched bash 3.2 skips the `ENV` startup the bash
-/// integration rides on.
+/// ported, and Ghostty has no PowerShell one: a plain pane loads ngterm's ([`powershell_arguments`]). On macOS
+/// `/bin/bash` is not detected, as Ghostty's `detectShell` does not: Apple's patched bash 3.2 skips the `ENV` startup
+/// the bash integration rides on.
 #[must_use]
 pub fn setup(
     command: &str,
@@ -461,6 +461,17 @@ pub fn setup(
     environment: &mut BTreeMap<String, String>,
 ) -> Option<String> {
     setup_as(None, command, resources, inherited, environment)
+}
+
+/// The arguments of a plain pane's PowerShell `program`: the user's own `arguments`, then those that load the
+/// integration as in a live pane ([`PWSH_LOAD`]). `None` for any other program, and when `arguments` give a command or
+/// a script.
+#[must_use]
+pub fn powershell_arguments(program: &str, arguments: &[String]) -> Option<Vec<String>> {
+    crate::command_restore::powershell_has_options_alone(program, arguments).then(|| {
+        let load = ["-NoExit", "-Command", PWSH_LOAD].map(str::to_owned);
+        arguments.iter().cloned().chain(load).collect()
+    })
 }
 
 /// The shell `exe` is, as Ghostty's `detectShell` (`termio/shell_integration.zig`) tells it: on `darwin`, Apple's
@@ -496,7 +507,7 @@ pub fn setup_as(
             (line, Some(flags))
         }
         LoginShell::Zsh | LoginShell::Fish => (command.to_owned(), None),
-        // Ghostty's automatic integration knows no PowerShell, and a plain pane's follows it
+        // ngterm's own, which `powershell_arguments` loads
         LoginShell::Pwsh => return None,
     };
     inject(shell, resources, inherited, environment);
@@ -1165,8 +1176,7 @@ mod tests {
         assert_eq!(
             PWSH_LOAD,
             "if ($env:NGTERM_PWSH_INTEGRATION) { try { . ([scriptblock]::Create([System.IO.File]::ReadAllText(\
-             $env:NGTERM_PWSH_INTEGRATION))) } catch { Microsoft.PowerShell.Utility\\Write-Warning \"ngterm: the \
-             shell integration did not load: $_\" } }"
+             $env:NGTERM_PWSH_INTEGRATION))) } catch { } }"
         );
         assert!(PWSH_LOAD.contains(&format!("$env:{PWSH_INTEGRATION_VARIABLE}")));
     }
@@ -1195,8 +1205,47 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_panes_powershell_runs_without_an_integration() {
-        // Ghostty's automatic integration has none for PowerShell
+    fn a_plain_panes_powershell_loads_the_integration_after_its_own_options() {
+        let arguments = |program: &str, own: &[&str]| {
+            let own: Vec<String> = own.iter().map(|word| (*word).to_owned()).collect();
+            let all = powershell_arguments(program, &own)?;
+            assert_eq!(all[..own.len()], own, "the user's come first, as they are");
+            Some(all[own.len()..].to_vec())
+        };
+        let load = Some(vec!["-NoExit".to_owned(), "-Command".to_owned(), PWSH_LOAD.to_owned()]);
+        for own in [
+            &[][..],
+            &["-NoLogo"],
+            &["-NoProfile", "-ExecutionPolicy", "Bypass"],
+            &["/nop", "-wd", r"C:\work dir"],
+            &["-NoExit"],
+        ] {
+            assert_eq!(
+                arguments(r"C:\Program Files\PowerShell\7\pwsh.exe", own),
+                load,
+                "{own:?}"
+            );
+        }
+        assert_eq!(arguments("powershell.exe", &["-Version", "5.1", "-Sta"]), load);
+        for own in [
+            &["-Command", "Get-Date"][..],
+            &["-NoExit", "-c", ". ./setup.ps1"],
+            &["-NoLogo", "-File", "x.ps1"],
+            &["-File", "-"],
+            &["-EncodedCommand", "ZQBjAGgAbwA="],
+            &["x.ps1"],
+            &["-Version"],
+            &["-ExecutionPolicy"],
+            &[""],
+        ] {
+            assert_eq!(arguments("pwsh", own), None, "{own:?}");
+        }
+        assert_eq!(arguments("powershell", &["Get-Date"]), None);
+        assert_eq!(arguments("bash", &["-NoLogo"]), None);
+    }
+
+    #[test]
+    fn ghosttys_own_setup_has_no_powershell() {
         let resources = bundled();
         for command in ["pwsh", "/usr/bin/pwsh -NoLogo", "powershell.exe"] {
             assert_eq!(set_up(resources.path(), command), (None, BTreeMap::new()), "{command}");
