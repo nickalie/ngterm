@@ -387,6 +387,12 @@ enum Effect {
     Spawn,
 }
 
+impl Effect {
+    fn copies(&self) -> bool {
+        matches!(self, Self::Copy(..) | Self::CopyHtml { .. })
+    }
+}
+
 /// How a new config reached a terminal, which decides what its font size does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConfigChange {
@@ -910,10 +916,9 @@ impl Shared {
         let _ = self.wake.try_send(());
     }
 
-    /// Whether the queued work has a copy that is not on its clipboard yet.
-    fn copy_waits(&self) -> bool {
-        let copies = |effect: &Effect| matches!(effect, Effect::Copy(..) | Effect::CopyHtml { .. });
-        self.effects.borrow().iter().any(copies)
+    /// How many copies of the queued work are not on their clipboard yet.
+    fn waiting_copies(&self) -> usize {
+        self.effects.borrow().iter().filter(|effect| effect.copies()).count()
     }
 
     fn queue(&self, effect: Effect) {
@@ -1258,6 +1263,16 @@ impl Terminal {
 
     /// One wake: the pane's events, the queued work, and a redraw.
     fn pump(&mut self, cx: &mut Context<Self>) {
+        self.pump_to_copy(cx);
+        let shared = Rc::clone(&self.shared);
+        let effects = std::mem::take(&mut *shared.effects.borrow_mut());
+        for effect in effects {
+            run_effect(&shared, effect, cx);
+        }
+    }
+
+    /// The part of a wake that comes before the first queued copy.
+    fn pump_to_copy(&mut self, cx: &mut Context<Self>) {
         let shared = Rc::clone(&self.shared);
         if let Some(pane) = shared.pane() {
             for event in pane.take_events() {
@@ -1266,7 +1281,11 @@ impl Terminal {
                 }
             }
         }
-        let effects = std::mem::take(&mut *shared.effects.borrow_mut());
+        let effects: Vec<_> = {
+            let mut queued = shared.effects.borrow_mut();
+            let end = queued.iter().position(Effect::copies).unwrap_or(queued.len());
+            queued.drain(..end).collect()
+        };
         for effect in effects {
             run_effect(&shared, effect, cx);
         }

@@ -105,23 +105,29 @@ fn all_terminals() -> Vec<Rc<Shared>> {
     OWNERS.with_borrow(|owners| owners.iter().filter_map(|owner| owner.shared.upgrade()).collect())
 }
 
-/// Puts each waiting copy on its clipboard at the end of this input, as the next input can be a paste anywhere.
-pub(super) fn write_copies(cx: &mut App) {
-    if !all_terminals().iter().any(|shared| shared.copy_waits()) {
+/// How many copies wait in all terminals ([`write_copies`]).
+pub(super) fn waiting_copies() -> usize {
+    all_terminals().iter().map(|shared| shared.waiting_copies()).sum()
+}
+
+/// Puts the copies of this input on their clipboard at its end, as the next input can be a paste anywhere. `before` is
+/// the [`waiting_copies`] before the input.
+pub(super) fn write_copies(before: usize, cx: &mut App) {
+    if waiting_copies() <= before {
         return;
     }
     // a prompt for a program's clipboard access needs the window, which is free only then
     cx.defer(|cx| {
         let views = OWNERS.with_borrow(|owners| owners.iter().map(|owner| owner.view.clone()).collect::<Vec<_>>());
-        let mut terminals: Vec<_> = views
+        let terminals: Vec<_> = views
             .iter()
             .filter_map(|view| Some(view.upgrade()?.read(cx).terminal.clone()))
-            .filter(|terminal| !terminal.read(cx).shared.effects.borrow().is_empty())
             .collect();
-        // a paste that another terminal queued before the copy goes first
-        terminals.sort_by_key(|terminal| terminal.read(cx).shared.copy_waits());
-        for terminal in terminals {
-            terminal.update(cx, super::Terminal::pump);
+        // a paste or a program's write that waits in any terminal is older than the copy
+        for pass in [super::Terminal::pump_to_copy, super::Terminal::pump] {
+            for terminal in &terminals {
+                terminal.update(cx, pass);
+            }
         }
     });
 }
@@ -353,8 +359,9 @@ impl TerminalView {
         if stroke.composing {
             return false;
         }
+        let waiting = waiting_copies();
         let taker = self.take_key(stroke, cx);
-        write_copies(cx);
+        write_copies(waiting, cx);
         if taker == KeyTaker::Question {
             self.keys.handed_back = Some(stroke.identity);
         } else {
