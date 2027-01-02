@@ -3939,6 +3939,22 @@ fn a_session_selected_while_a_prompt_waits_has_the_keyboard_until_the_prompt_tak
 }
 
 #[gpui_kit::test]
+fn keys_typed_right_after_the_search_chord_reach_the_field_while_a_prompt_waits(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.with_keys();
+    open_prompt_before_the_sync(&mut s, &Rc::default());
+    s.settle();
+    s.cx.simulate_keystrokes("ctrl-alt-shift-f v a");
+    assert!(s.alert_open() && s.search_field_holds());
+    s.settle();
+    assert_eq!(s.sidebar_search(), "va");
+    crate::terminal::run_frame(s.cx);
+    assert!(!s.search_field_holds(), "the prompt has the keyboard");
+    s.cx.simulate_keystrokes("escape");
+    assert!(!s.alert_open());
+}
+
+#[gpui_kit::test]
 fn a_menu_stays_open_until_a_prompt_takes_the_keyboard(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.cx.activate_a11y();
