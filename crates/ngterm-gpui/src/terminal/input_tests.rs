@@ -3309,6 +3309,12 @@ impl Panes<'_> {
         });
     }
 
+    /// Selects all text of `view` as a command does, without an input.
+    fn select_all(&mut self, view: &Entity<TerminalView>) {
+        let shared = view.read_with(self.cx, |view, _| Rc::clone(view.shared()));
+        assert!(super::TerminalSurface::new(shared).binding_action("select_all"));
+    }
+
     fn clipboard(&mut self) -> Option<String> {
         self.cx.read_from_clipboard().and_then(|item| item.text())
     }
@@ -3357,11 +3363,26 @@ fn a_paste_gets_a_copy_that_another_pane_made_before_it_without_an_input(cx: &mu
     let mut f = panes(cx, SHOWS_LEFT, SHOWS_RIGHT, "copy-on-select = clipboard\n");
     let (left, right) = (f.left.clone(), f.right.clone());
     f.seed("seeded");
-    let shared = left.read_with(f.cx, |view, _| Rc::clone(view.shared()));
-    let mut surface = super::TerminalSurface::new(shared);
-    assert!(surface.binding_action("select_all"));
+    f.select_all(&left);
     f.press(&right, "ctrl-shift-v");
     wait_view(&right, "left", f.cx);
+}
+
+#[gpui_kit::test]
+#[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
+fn a_copy_by_a_key_replaces_a_copy_that_another_pane_made_before_it_without_an_input(cx: &mut TestAppContext) {
+    let mut f = panes(cx, SHOWS_LEFT, SHOWS_RIGHT, "copy-on-select = clipboard\n");
+    let (left, right) = (f.left.clone(), f.right.clone());
+    for (user, text, other, old) in [(&left, "left", &right, "first"), (&right, "right", &left, "second")] {
+        f.select(user, u16::try_from(text.len()).unwrap());
+        f.seed(old);
+        f.press(user, "ctrl-shift-v");
+        f.select_all(other);
+        f.press(user, "ctrl-shift-c");
+        assert_eq!(f.clipboard().as_deref(), Some(text));
+        wait_view(user, old, f.cx);
+        assert_eq!(f.clipboard().as_deref(), Some(text));
+    }
 }
 
 #[gpui_kit::test]

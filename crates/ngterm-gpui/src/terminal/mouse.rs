@@ -401,7 +401,7 @@ impl TerminalView {
         self.refresh_link(&pane, inside.then_some(position), cx);
         self.pointer.held[index] = true;
         self.pointer.reported[index] = false;
-        let waiting = keyboard::waiting_copies();
+        let waiting = keyboard::waiting_work();
         self.press(&pane, index, position, cx);
         keyboard::write_copies(waiting, cx);
         cx.notify();
@@ -591,7 +591,7 @@ impl TerminalView {
         if self.tracking(&pane) {
             self.refresh_link(&pane, inside.then_some(position), cx);
         }
-        let waiting = keyboard::waiting_copies();
+        let waiting = keyboard::waiting_work();
         if reported {
             self.report(&pane, MouseAction::Release, Some(pane_button(index)), position);
         } else if index == 0 {

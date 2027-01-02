@@ -916,9 +916,16 @@ impl Shared {
         let _ = self.wake.try_send(());
     }
 
-    /// How many copies of the queued work are not on their clipboard yet.
-    fn waiting_copies(&self) -> usize {
-        self.effects.borrow().iter().filter(|effect| effect.copies()).count()
+    /// Whether a copy waits in the queue after its first `older` effects.
+    fn copies_after(&self, older: usize) -> bool {
+        self.effects.borrow().iter().skip(older).any(Effect::copies)
+    }
+
+    /// Takes all effects after the first `older` ones from the queue.
+    fn take_after(&self, older: usize) -> Vec<Effect> {
+        let mut queued = self.effects.borrow_mut();
+        let older = older.min(queued.len());
+        queued.split_off(older)
     }
 
     fn queue(&self, effect: Effect) {
