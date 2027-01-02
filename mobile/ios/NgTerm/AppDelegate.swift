@@ -44,7 +44,11 @@ internal final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotific
     override internal init() {
         #if DEBUG
             if ProcessInfo.processInfo.arguments.contains(Self.stillArgument) {
-                StillViews.hold()
+                if ProcessInfo.processInfo.arguments.contains("-ngterm-probe-old") {
+                    UIView.setAnimationsEnabled(false)
+                } else {
+                    StillViews.hold()
+                }
             }
         #endif
         let choice = CoreChoice(arguments: ProcessInfo.processInfo.arguments)

@@ -787,7 +787,7 @@ action_smoke() {
 
 action_unit() {
   rm -rf "$BUILD_DIR/snapshot-failures"
-  run_test_plan Unit
+  run_test_plan Unit ${UNIT_ONLY:+"-only-testing:NgTermTests/$UNIT_ONLY"}
 }
 
 action_coverage() {
