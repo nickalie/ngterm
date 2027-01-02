@@ -555,7 +555,8 @@ impl Core {
         }
     }
 
-    /// Removes window `id` for good, its file deleted; keeps the last window. Commit afterwards.
+    /// Removes window `id` for good; the index save of the next commit deletes its files. Keeps the last window. Commit
+    /// afterwards.
     pub(crate) fn remove_window(&mut self, id: Uuid) {
         let name = self
             .library
