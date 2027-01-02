@@ -705,7 +705,7 @@ impl WindowView {
         {
             return Some(Taken::Key);
         }
-        if self.takes_search_chord(stroke, cx) {
+        if self.takes_search_chord(stroke, window, cx) {
             crate::keymap_dispatch::end_sequence(stroke);
             self.search_field.update(cx, |field, cx| field.focus(window, cx));
             return Some(Taken::Chord);
@@ -759,7 +759,7 @@ impl WindowView {
     /// dashboard the core disables the action. A live leader or repeat window that the chord advances takes it first;
     /// one that the chord does not advance, or one that ran out, ends, as the router ends it on a press it does not
     /// match.
-    fn takes_search_chord(&self, stroke: &KeyStroke, cx: &App) -> bool {
+    fn takes_search_chord(&self, stroke: &KeyStroke, window: &Window, cx: &App) -> bool {
         crate::keymap_dispatch::menu_action(stroke) == Some(ngterm_core::keymap::BuiltinAction::FocusSidebarSearch)
             && !crate::keymap_dispatch::sequence_takes(stroke)
             && self.sidebar.read(cx).is_shown()
@@ -767,7 +767,7 @@ impl WindowView {
             && self.picker.is_none()
             && self.palette.is_none()
             && self.settings.is_none()
-            && !self.alert_up
+            && !crate::modal::alert_takes_keyboard(window.window_handle(), cx)
             && !self.popovers.read(cx).is_open()
             && !self.menu_open(cx)
     }
