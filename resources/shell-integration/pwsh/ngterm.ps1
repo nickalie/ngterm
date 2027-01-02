@@ -13,6 +13,8 @@
 #   the text the wrapped prompt last returned to the shell (PowerShell's own before that, or for text that is only
 #   white space), so a prompt whose text shows the status shows the last prompt's form, and the D mark the status of
 #   the command before it, once PowerShell's Ctrl+C thread ended, as it flushes the console's input after the stop;
+#   a prompt that did not run the one of this script (the user replaced it, a wrapper did not get to it or did not
+#   call it) stays as it is, and gets its marks there: D, then P in place of A, as P does not move the cursor, and B;
 #   not in a remote session, whose prompt the shell shows;
 # - OSC 7 with the working directory, in Ghostty's kitty-shell-cwd form; a Windows path is written with `/` after a
 #   leading one (`/C:/Users/me`), any other path as it is; control characters are left out of the host and the path,
@@ -76,25 +78,28 @@ $global:__NgtermIntegration = & {
         }
         # whether a C mark waits for its D
         Running  = $false
-        # whether a prompt is due and the one of this script has not ended
-        Pending  = $true
+        # whether the prompt of this script started for the due prompt, and whether it has not ended since
+        Started  = $false
+        Pending  = $false
         # whether the wrapped line reader runs, which can run the prompt too (InvokePrompt: Ctrl+L, a transient prompt)
         Reading  = $false
         # the pipeline that runs the due prompt, $null before the prompt of this script started in it
         Run      = $null
         RunningPipeline = $runningPipeline
-        # the active prompt that last ran the one of this script: that one, or a function of the user's that wraps it
-        Caller   = $null
+        # the prompt of this script
+        Own      = $null
         ActivePrompt = {
             $active = Microsoft.PowerShell.Management\Get-Item -LiteralPath Function:\prompt -ErrorAction Ignore
             if ($active) { $active.ScriptBlock }
         }
         # whether a Ctrl+C stopped the due prompt: PowerShell drops its text up to the end of the pipeline, thus also
-        # after the prompt returned it. A prompt that replaced the one of this script is not ours to draw
+        # after the prompt returned it. If this script's did not start, only its own place as the prompt proves a stop:
+        # a prompt of the user's can also leave it out
         Stopped  = {
             $state = $global:__NgtermIntegration
-            if ($state.Run -and "$($state.Run.PipelineStateInfo.State)" -eq 'Stopped') { return $true }
-            $state.Pending -and [object]::ReferenceEquals((& $state.ActivePrompt), $state.Caller)
+            if (-not $state.Started) { return [object]::ReferenceEquals((& $state.ActivePrompt), $state.Own) }
+            if (-not $state.Run) { return $state.Pending }
+            "$($state.Run.PipelineStateInfo.State)" -eq 'Stopped'
         }
         # the status the due prompt read, $null before it read it
         Status   = $null
@@ -149,9 +154,9 @@ $global:__NgtermIntegration = & {
             "PS $($location -replace '\p{Cc}', '')$('>' * ($NestedPromptLevel + 1)) "
         }
         # writes what comes before the prompt's text: the last command's D mark, the directory, the title, the cursor
-        # and the A mark, ahead of what the wrapped prompt writes to the host itself (Write-Host)
+        # and the mark $start (A), ahead of what the wrapped prompt writes to the host itself (Write-Host)
         Begin = {
-            param($succeeded, $exitCode)
+            param($succeeded, $exitCode, $start)
             $state = $global:__NgtermIntegration
             $esc = [char]27
             $bel = [char]7
@@ -181,7 +186,7 @@ $global:__NgtermIntegration = & {
                 $marks += "$esc]2;$($title -replace '\p{Cc}', '')$bel"
             }
             if ($state.Cursor) { $marks += "$esc[$($state.Cursor) q" }
-            [System.Console]::Write("$marks$esc]133;A$bel")
+            [System.Console]::Write("$marks$esc]133;$start$bel")
             # only once its D mark is out, so a redraw after a stop before it still writes the mark
             $state.Running = $false
         }
@@ -205,19 +210,22 @@ function global:prompt {
     # first, before any statement replaces it
     $succeeded = $?
     $state = $global:__NgtermIntegration
-    # a prompt the line reader runs is not the one a redraw shows
-    $due = -not $state.Reading
+    $run = if ($state.RunningPipeline) {
+        $state.RunningPipeline.Invoke([System.Management.Automation.Runspaces.Runspace]::DefaultRunspace, $null)
+    }
+    # a redraw shows the prompt that the shell runs: not one that the line reader runs, and not one in a command line,
+    # whose pipeline has the text of that line, and Out-Default after it
+    $due = -not $state.Reading -and
+        (-not $run -or ($run.Commands.Count -eq 1 -and $run.Commands[0].CommandText -eq 'prompt'))
     if ($due) {
+        $state.Run = $run
         $state.Pending = $true
-        $state.Run = if ($state.RunningPipeline) {
-            $state.RunningPipeline.Invoke([System.Management.Automation.Runspaces.Runspace]::DefaultRunspace, $null)
-        }
-        $state.Caller = & $state.ActivePrompt
+        $state.Started = $true
     }
     $state.Status = $succeeded -and -not $state.CodexFailed
     $state.CodexFailed = $false
     $exitCode = & $state.ExitCode
-    & $state.Begin $state.Status $exitCode
+    & $state.Begin $state.Status $exitCode 'A'
     # the wrapped prompt sees the command's status: its exit code, and $? false through an ignored error
     if ($null -ne $exitCode) { $global:LASTEXITCODE = $exitCode }
     if (-not $state.Status) { Microsoft.PowerShell.Utility\Write-Error -Message 'failed' -ErrorAction Ignore }
@@ -227,7 +235,7 @@ function global:prompt {
         } catch {
             # a prompt that fails is not drawn again: the shell's PS> and the line reader stay as they were. A stop
             # never gets here: PowerShell sends it past every catch of a script.
-            $state.Pending = $false
+            if ($due) { $state.Pending = $false }
             throw
         }
     } else {
@@ -235,14 +243,16 @@ function global:prompt {
     }
     if ($null -ne $exitCode) { $global:LASTEXITCODE = $exitCode }
     if ($state.Prompt -and $due) { $state.Text = $text }
-    $state.Pending = $false
+    if ($due) { $state.Pending = $false }
     "$text$([char]27)]133;B$([char]7)"
 }
 
-$global:__NgtermIntegration.Caller = & $global:__NgtermIntegration.ActivePrompt
+$global:__NgtermIntegration.Own = & $global:__NgtermIntegration.ActivePrompt
 
 if ($global:__NgtermIntegration.ReadLine) {
     function global:PSConsoleHostReadLine {
+        # first, as in the prompt: PowerShell keeps the command's status past the prompt
+        $succeeded = $?
         $state = $global:__NgtermIntegration
         # it runs, so what replaced it wraps it
         $state.Reader = & $state.ActiveReader
@@ -257,19 +267,24 @@ if ($global:__NgtermIntegration.ReadLine) {
             & $state.AwaitBreak
             # the bare prompt's line cleared first
             [System.Console]::Write("`r$esc[K")
-            & $state.Begin $state.Status (& $state.ExitCode)
+            & $state.Begin $state.Status (& $state.ExitCode) 'A'
             [System.Console]::Write("$text$esc]133;B$bel")
+        } elseif (-not $remote -and -not $state.Started) {
+            & $state.AwaitBreak
+            & $state.Begin ($succeeded -and -not $state.CodexFailed) (& $state.ExitCode) 'P'
+            $state.CodexFailed = $false
+            [System.Console]::Write("$esc]133;B$bel")
         }
-        $state.Pending = $false
         $state.Reading = $true
         try {
             $line = -join @(& $state.ReadLine)
         } finally {
             # the next prompt is due from here
             $state.Reading = $false
+            $state.Started = $false
+            $state.Pending = $false
             $state.Run = $null
             $state.Status = $null
-            $state.Pending = $true
         }
         $marks = ''
         if ($state.Cursor) { $marks += "$esc[0 q" }
