@@ -1301,6 +1301,11 @@ impl Deck {
             return;
         };
         if matches!(event, TerminalEvent::FocusFollowsMouse) {
+            if self.held {
+                // the popup keeps the keyboard, and the pointer asks again at its next move
+                pane.view.update(cx, |view, _| view.focus_changed());
+                return;
+            }
             // as a click would: the focus listener reports it (Ghostty's `moveFocus`)
             let handle = pane.focus_handle(cx);
             window.focus(&handle, cx);
