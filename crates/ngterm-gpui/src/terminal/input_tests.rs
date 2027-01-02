@@ -3603,18 +3603,22 @@ fn a_late_key_that_the_terminal_leaves_to_the_system_gets_there(cx: &mut TestApp
 
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
-fn a_prompt_waits_for_the_keyboard_until_the_composition_in_the_terminal_ends(cx: &mut TestAppContext) {
+fn a_prompt_types_the_open_composition_into_the_terminal_and_takes_the_keyboard(cx: &mut TestAppContext) {
+    use crate::modal::clock::system::{INPUT, NOW, WAITING};
     let mut f = prompt_off_screen(cx);
     let shared = f.view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
     shared.set_preedit(Some("か".to_owned()));
-    for _ in 0..4 {
-        super::run_frame(f.cx);
-    }
-    // as the window does at each change of the model
-    refocus_alert(&mut f);
-    assert!(f.alert_open() && !prompt_has_keyboard(&mut f));
-    shared.set_preedit(None);
-    f.settle(prompt_has_keyboard);
+    NOW.set(Some(7));
+    WAITING.set(Some(7));
+    super::run_frame(f.cx);
+    assert!(shared.preedit().is_some(), "older input can still go into it");
+    WAITING.set(None);
+    super::run_frame(f.cx);
+    assert!(prompt_has_keyboard(&mut f) && shared.preedit().is_none());
+    INPUT.set(8);
+    f.type_keys("enter");
+    assert!(!f.alert_open(), "the first Enter answers");
+    f.wait_painted("M-cM-^AM-^K");
 }
 
 #[gpui_kit::test]

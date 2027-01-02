@@ -90,6 +90,9 @@ fn layouts_child() {
         "00010409",
         "a refused selection leaves the layout alone"
     );
+    loaded.load("00020409");
+    backend.select("00020409").unwrap();
+    a_dead_key_gives_its_accent_one_time();
     backend.select(&original).unwrap();
     assert_eq!(os_current(), original);
     assert_eq!(registry_string(LAYOUTS_KEY, "no such value"), None);
@@ -100,6 +103,17 @@ fn layouts_child() {
     assert_eq!(klid_of_layout_id(u16::MAX), None);
     assert_eq!(klid(0xE020_0804usize as HKL).as_deref(), Some("E0200804"));
     missing_catalog(&mut backend);
+}
+
+/// On the US-International layout, where the apostrophe is a dead key.
+fn a_dead_key_gives_its_accent_one_time() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_OEM_7;
+    let mut text = [0u16; 8];
+    // SAFETY: a 256-byte keyboard state and a live buffer of 8 units.
+    let dead = unsafe { ToUnicode(u32::from(VK_OEM_7), 0x28, [0; 256].as_ptr(), text.as_mut_ptr(), 8, 0) };
+    assert_eq!(dead, -1);
+    assert_eq!(take_pending_accent(), "'");
+    assert_eq!(take_pending_accent(), "");
 }
 
 /// An unreadable layout catalog leaves ordinary layouts usable by id and reports an unresolved variant explicitly.

@@ -22,8 +22,9 @@
 //!   gives `VK_PACKET` input (on-screen keyboards, automation) this way too. The candidate window is placed at
 //!   the cursor's cell. On macOS a dead key never goes to the input method: the terminal composes it with the next key
 //!   (`input::DeadKeys`), its accent the preedit meanwhile, and drops it when the view loses the keyboard. There a
-//!   composition is typed when another view of the window gets the focus, and stays when the window is left. A
-//!   terminal that holds its keys drops it instead, as no key was pressed.
+//!   composition is typed when another view of the window gets the focus, and stays when the window is left. On each
+//!   system a composition and the accent of a dead key are typed when a program's prompt takes the keyboard
+//!   ([`end_composition`]). A terminal that holds its keys drops them instead, as no key was pressed.
 //! - Focus reports (mode 1004): the view holds the keyboard and its window is active; sent on each change.
 
 use std::cell::RefCell;
@@ -132,9 +133,11 @@ fn focused(window: &Window) -> Option<(WeakEntity<TerminalView>, Rc<Shared>)> {
     })
 }
 
-/// Whether a composition is open in the terminal that holds `window`'s keyboard.
-pub fn composes(window: &Window) -> bool {
-    focused(window).is_some_and(|(_, shared)| shared.preedit().is_some())
+/// Types what the terminal that holds `window`'s keyboard composes. The caller ends the composition of the system.
+pub fn end_composition(window: &Window, cx: &mut App) {
+    if let Some((view, _)) = focused(window) {
+        let _ = view.update(cx, TerminalView::type_composition);
+    }
 }
 
 /// The [`Shared::key`] of the terminal that holds `window`'s keyboard, also of one whose program is gone.
@@ -568,8 +571,9 @@ impl TerminalView {
             }
         }
         #[cfg(target_os = "macos")]
-        if !self.focus.is_focused(window) {
-            self.end_composition(window, cx);
+        if !self.focus.is_focused(window) && self.type_composition(cx) {
+            // the window has one input context, which the next view takes
+            crate::macos::discard_marked_text(window, cx);
         }
         if self.report_focus(focused) {
             cx.notify();
@@ -648,19 +652,19 @@ impl TerminalView {
         }
     }
 
-    /// Types what the input method composes here: the window has one input context, which the next view takes.
-    #[cfg(target_os = "macos")]
-    fn end_composition(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// Types what the input method composes here. Whether there was something.
+    fn type_composition(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(text) = self.shared.preedit() else {
-            return;
+            return false;
         };
         if self.shared.holds_keys() {
+            self.keys.dead_keys.clear();
             self.shared.set_preedit(None);
         } else {
             self.commit(&text);
         }
-        crate::macos::discard_marked_text(window, cx);
         cx.notify();
+        true
     }
 
     /// Text an input method committed: typed, the composition ended.

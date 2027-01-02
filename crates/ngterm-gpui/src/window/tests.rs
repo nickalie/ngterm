@@ -3916,22 +3916,58 @@ fn the_terminal_has_the_keyboard_as_soon_as_an_alert_is_gone(cx: &mut TestAppCon
     assert!(s.terminal_focused(), "the terminal has the keyboard back");
 }
 
+/// A session that the window does not show.
+fn hidden_session(s: &mut Shell<'_>) -> Uuid {
+    let shown = s.active().unwrap();
+    let store = s.state.core.library().store(s.window).unwrap();
+    let mut sessions = store.sessions().map(ngterm_core::model::Session::id);
+    sessions.find(|id| *id != shown).unwrap()
+}
+
+#[gpui_kit::test]
+fn a_session_selected_while_a_prompt_waits_has_the_keyboard_until_the_prompt_takes_it(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    let other = hidden_session(&mut s);
+    open_prompt_before_the_sync(&mut s, &Rc::default());
+    s.settle();
+    s.select(other);
+    assert!(s.alert_open() && s.active() == Some(other) && s.terminal_focused());
+    crate::terminal::run_frame(s.cx);
+    assert!(!s.terminal_focused(), "the prompt has the keyboard");
+    s.cx.simulate_keystrokes("escape");
+    assert!(!s.alert_open() && s.terminal_focused());
+}
+
+#[gpui_kit::test]
+fn a_menu_stays_open_until_a_prompt_takes_the_keyboard(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    for menu in MENUS_OVER_VAR {
+        s.open_menu(menu);
+        open_prompt_before_the_sync(&mut s, &Rc::default());
+        s.settle();
+        assert!(s.alert_open() && !s.terminal_focused());
+        assert_eq!(s.menus_drawn(), 1, "{menu}");
+        crate::terminal::run_frame(s.cx);
+        s.settle();
+        assert_eq!(s.menus_drawn(), 0, "{menu}");
+        s.cx.simulate_keystrokes("escape");
+        s.settle();
+        assert!(!s.alert_open() && s.terminal_focused(), "{menu}");
+    }
+}
+
 #[gpui_kit::test]
 fn the_shown_terminal_has_the_keyboard_until_the_next_prompt_takes_it(cx: &mut TestAppContext) {
     let mut s = shell(cx);
-    let shown = s.active().unwrap();
-    let store = s.state.core.library().store(s.window).unwrap();
-    let other = store
-        .sessions()
-        .map(ngterm_core::model::Session::id)
-        .find(|id| *id != shown);
+    let other = hidden_session(&mut s);
     s.cx.update(|window, cx| {
         let spec = crate::modal::AlertSpec::info("first", "");
         crate::modal::open_alert(window, spec, |_, _, _| {}, cx);
     });
     open_prompt_before_the_sync(&mut s, &Rc::default());
     s.settle();
-    s.select(other.unwrap());
+    s.select(other);
     assert!(s.alert_open() && !s.terminal_focused());
     s.cx.update(|window, cx| crate::modal::answer_front_alert(window, "OK", cx));
     assert!(s.alert_open() && s.terminal_focused());

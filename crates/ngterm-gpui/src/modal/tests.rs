@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui_kit::{TestAppContext, VisualTestContext, div};
+use gpui_kit::{EntityInputHandler as _, TestAppContext, VisualTestContext, div};
 
 use super::focus::reveal_offset;
 use super::*;
@@ -222,11 +222,8 @@ impl Render for FieldUnderAlert {
     }
 }
 
-#[gpui_kit::test]
-fn a_late_key_goes_to_the_field_that_had_the_keyboard(cx: &mut TestAppContext) {
-    use clock::system::{INPUT, NOW};
-    let cx = host(cx);
-    cx.update(|_, cx| crate::keymap_dispatch::init(cx));
+/// Shows an empty field that has the keyboard.
+fn field_under_alert(cx: &mut VisualTestContext) -> Entity<InputState> {
     let field = cx.update(|window, cx| {
         let field = cx.new(|cx| InputState::new(window, cx));
         let shown = field.clone();
@@ -234,6 +231,16 @@ fn a_late_key_goes_to_the_field_that_had_the_keyboard(cx: &mut TestAppContext) {
         field.update(cx, |field, cx| field.focus(window, cx));
         field
     });
+    cx.run_until_parked();
+    field
+}
+
+#[gpui_kit::test]
+fn a_late_key_goes_to_the_field_that_had_the_keyboard(cx: &mut TestAppContext) {
+    use clock::system::{INPUT, NOW};
+    let cx = host(cx);
+    cx.update(|_, cx| crate::keymap_dispatch::init(cx));
+    let field = field_under_alert(cx);
     let answers = Answers::default();
     NOW.set(Some(7));
     let prompt = open_programs(cx, &answers);
@@ -249,16 +256,41 @@ fn a_late_key_goes_to_the_field_that_had_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(answers.borrow().len(), 1);
 }
 
-/// With no time of an input, the loop must read the input once more before the prompt takes the keyboard.
+/// With no time of an input, the loop must read the input once more before the prompt takes input.
 #[gpui_kit::test]
-fn a_prompt_with_no_time_takes_the_keyboard_one_task_after_it_is_on_the_screen(cx: &mut TestAppContext) {
+fn a_prompt_with_no_time_takes_input_one_task_after_it_is_on_the_screen(cx: &mut TestAppContext) {
     let cx = host(cx);
-    let prompt = open_programs(cx, &Answers::default());
+    let answers = Answers::default();
+    let prompt = open_programs(cx, &answers);
+    let allow = cx.debug_bounds("alert-button-1").unwrap().center();
     cx.update(Window::simulate_next_frame);
     assert!(cx.executor().tick());
     assert!(!focused(cx, &prompt));
+    cx.simulate_click(allow, gpui_kit::Modifiers::default());
+    assert!(answers.borrow().is_empty(), "the press can be older than the prompt");
     cx.run_until_parked();
     assert!(focused(cx, &prompt));
+    cx.simulate_click(allow, gpui_kit::Modifiers::default());
+    assert_eq!(answers.borrow().len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_prompt_ends_the_composition_of_a_field_and_the_field_keeps_the_text(cx: &mut TestAppContext) {
+    let cx = host(cx);
+    let field = field_under_alert(cx);
+    field.update_in(cx, |field, window, cx| {
+        field.replace_and_mark_text_in_range(None, "か", None, window, cx);
+    });
+    let answers = Answers::default();
+    let prompt = open_programs(cx, &answers);
+    crate::terminal::run_frame(cx);
+    assert!(focused(cx, &prompt));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(answers.borrow().len(), 1);
+    field.update_in(cx, |field, window, cx| field.focus(window, cx));
+    cx.run_until_parked();
+    cx.simulate_text("x");
+    assert_eq!(field.read_with(cx, |field, _| field.value().to_string()), "かx");
 }
 
 #[gpui_kit::test]

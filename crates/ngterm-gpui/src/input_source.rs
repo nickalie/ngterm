@@ -45,6 +45,8 @@ mod macos;
 pub use macos::keyboard_layout_id;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(crate) use windows::take_pending_accent;
 
 use std::collections::HashSet;
 use std::error::Error;
