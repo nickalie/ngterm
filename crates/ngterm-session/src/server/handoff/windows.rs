@@ -649,7 +649,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 0,
             cell_height_px: 0,
-            image_uploads: [None; 2],
+            image_uploads: [None, None],
             blink: None,
             offset: 0,
             revision: 0,

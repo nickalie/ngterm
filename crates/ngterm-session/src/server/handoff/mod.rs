@@ -203,10 +203,10 @@ pub struct PaneState {
     pub cell_width_px: u32,
     #[serde(default)]
     pub cell_height_px: u32,
-    /// The images that the program sent only the first parts of, on the primary screen and on the alternate one: the id
-    /// of the image that each one replaces, 0 for none. An older server sends none.
+    /// The images that the program sent only the first parts of, on the primary screen and on the alternate one: the
+    /// control data of each first part. An older server sends none.
     #[serde(default)]
-    pub image_uploads: [Option<u32>; 2],
+    pub image_uploads: [Option<String>; 2],
     /// What the program chose for the blink of the cursor; an older server sends none.
     #[serde(default)]
     pub blink: Option<BlinkState>,
@@ -882,7 +882,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 9,
             cell_height_px: 18,
-            image_uploads: [None, Some(7)],
+            image_uploads: [None, Some("a=T,i=7,m=1".to_owned())],
             blink: None,
             offset: 1234,
             revision: 7,
@@ -973,7 +973,7 @@ mod tests {
         }
         let released = serde_json::from_value::<PaneState>(value).unwrap();
         assert_eq!((released.cell_width_px, released.cell_height_px), (0, 0));
-        assert_eq!(released.image_uploads, [None; 2]);
+        assert_eq!(released.image_uploads, [None, None]);
     }
 
     #[test]

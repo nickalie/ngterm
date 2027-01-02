@@ -381,6 +381,7 @@ impl Client {
                     | ClientEvent::Delegated { .. }
                     | ClientEvent::KittyBarrier { .. }
                     | ClientEvent::ImagesDue { .. }
+                    | ClientEvent::ImageLate { .. }
                     | ClientEvent::Images { .. }
                     | ClientEvent::ImagesTaken { .. }
                     | ClientEvent::Overflowed { .. } => {}

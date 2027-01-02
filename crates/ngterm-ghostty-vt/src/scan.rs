@@ -33,11 +33,12 @@ pub(crate) const MAX_BODY: usize = 4096;
 /// What a Kitty graphics command does to an image that a program sends in parts ([`Scanner::kitty_upload`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KittyUpload {
-    /// It is a part, and more follow. Ghostty deletes the image `replaces` when the last one came; a later part seldom
-    /// names it.
-    Open { replaces: Option<u32> },
-    /// It is the last part, or it gives the upload up.
-    Ended,
+    /// It is a part, and more follow.
+    Open,
+    /// It is the last part.
+    Complete,
+    /// It gives the upload up: Ghostty drops the parts that came.
+    GivenUp,
     /// Nothing: an upload that is open stays open.
     Unchanged,
 }
@@ -172,6 +173,13 @@ fn anywhere(byte: u8) -> Option<State> {
     }
 }
 
+/// The value of `key` in the control data of a Kitty graphics command: the last one counts.
+#[must_use]
+pub fn kitty_key(control: &[u8], key: u8) -> Option<&[u8]> {
+    let mut pairs = control.split(|byte| *byte == b',').rev();
+    pairs.find_map(|pair| pair.strip_prefix(&[key, b'=']))
+}
+
 impl Scanner {
     /// Advance over `bytes` until a clipboard read or write commit dispatch byte: returns its offset (the byte is consumed, so
     /// the next call starts after it) and the read, or `None` when `bytes` holds none.
@@ -277,28 +285,24 @@ impl Scanner {
     #[must_use]
     pub fn kitty_upload(&self) -> KittyUpload {
         let Some(control) = &self.control else {
-            return KittyUpload::Open { replaces: None };
+            return KittyUpload::Open;
         };
-        let value = |key: u8| {
-            let mut pairs = control.split(|byte| *byte == b',').rev();
-            pairs.find_map(|pair| pair.strip_prefix(&[key, b'=']))
-        };
-        let action = value(b'a').unwrap_or(b"t");
-        // Ghostty reads `m` only with the data in the command itself
-        let more = !matches!(value(b't'), Some(b"f" | b"t" | b"s"))
-            && value(b'm').is_some_and(|more| more.iter().any(|digit| *digit != b'0'));
-        match action {
-            b"t" | b"T" | b"f" if more => {
-                // a frame is added to its image
-                let id = value(b'i').filter(|_| action != b"f");
-                let id = id.and_then(|id| std::str::from_utf8(id).ok()?.parse().ok());
-                KittyUpload::Open {
-                    replaces: id.filter(|id| *id != 0),
-                }
-            }
-            b"t" | b"T" | b"f" | b"d" => KittyUpload::Ended,
+        match kitty_key(control, b'a').unwrap_or(b"t") {
+            // the data is not in the command itself, and Ghostty does not read `m`
+            b"t" | b"T" | b"f" if matches!(kitty_key(control, b't'), Some(b"f" | b"t" | b"s")) => KittyUpload::GivenUp,
+            b"t" | b"T" | b"f" => match kitty_key(control, b'm') {
+                Some(more) if more.iter().any(|digit| *digit != b'0') => KittyUpload::Open,
+                _ => KittyUpload::Complete,
+            },
+            b"d" => KittyUpload::GivenUp,
             _ => KittyUpload::Unchanged,
         }
+    }
+
+    /// The control data of that command ([`kitty_key`]); empty when it was longer than [`MAX_BODY`].
+    #[must_use]
+    pub fn kitty_control(&self) -> &[u8] {
+        self.control.as_deref().unwrap_or_default()
     }
 
     /// One byte inside an SOS, PM or APC string: its first payload byte tells a Kitty graphics command, and a byte that
@@ -757,22 +761,21 @@ mod tests {
     #[test]
     fn an_image_in_parts_is_open_until_its_last_part() {
         let long = format!("i=1,{}m=0;AAAA", "s=1,".repeat(MAX_BODY / 4));
-        let open = |replaces| KittyUpload::Open { replaces };
         for (command, upload) in [
-            ("a=t,i=1,f=24,s=1,v=1,m=1;AAAA", open(Some(1))),
-            ("a=T,m=1,i=17", open(Some(17))),
-            ("a=T,I=17,m=1;AAAA", open(None)),
-            ("a=t,i=0,m=1;AAAA", open(None)),
-            ("a=f,i=1,m=1;m=0,AAAA", open(None)),
-            ("m=1;AAAA", open(None)),
-            ("a=T,t=d,i=1,m=1;AAAA", open(Some(1))),
-            (&long, open(None)),
-            ("m=0;AAAA", KittyUpload::Ended),
-            ("i=1,s=1,v=1;AAAA", KittyUpload::Ended),
-            ("a=d", KittyUpload::Ended),
-            ("a=T,t=s,i=1,m=1;AAAA", KittyUpload::Ended),
-            ("t=f,i=1,m=1;AAAA", KittyUpload::Ended),
-            ("a=f,t=t,i=1,m=1;AAAA", KittyUpload::Ended),
+            ("a=t,i=1,f=24,s=1,v=1,m=1;AAAA", KittyUpload::Open),
+            ("a=T,m=1,i=17", KittyUpload::Open),
+            ("a=T,I=17,m=1;AAAA", KittyUpload::Open),
+            ("a=t,i=0,m=1;AAAA", KittyUpload::Open),
+            ("a=f,i=1,m=1;m=0,AAAA", KittyUpload::Open),
+            ("m=1;AAAA", KittyUpload::Open),
+            ("a=T,t=d,i=1,m=1;AAAA", KittyUpload::Open),
+            (&long, KittyUpload::Open),
+            ("m=0;AAAA", KittyUpload::Complete),
+            ("i=1,s=1,v=1;AAAA", KittyUpload::Complete),
+            ("a=d", KittyUpload::GivenUp),
+            ("a=T,t=s,i=1,m=1;AAAA", KittyUpload::GivenUp),
+            ("t=f,i=1,m=1;AAAA", KittyUpload::GivenUp),
+            ("a=f,t=t,i=1,m=1;AAAA", KittyUpload::GivenUp),
             ("a=p,i=1,m=1", KittyUpload::Unchanged),
             ("a=q,i=1,s=1,v=1;AAAA", KittyUpload::Unchanged),
         ] {
@@ -784,6 +787,9 @@ mod tests {
             assert_eq!(scanner.kitty_upload(), upload, "{command}");
             assert_eq!(scanner.find(b"\x1b\\text"), None);
             assert_eq!(scanner.kitty_upload(), upload, "{command}, after it");
+            let control = command.split(';').next().unwrap();
+            let kept = if control.len() > MAX_BODY { "" } else { control };
+            assert_eq!(scanner.kitty_control(), kept.as_bytes());
         }
     }
 

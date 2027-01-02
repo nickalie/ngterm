@@ -54,6 +54,8 @@ struct Viewer {
     answers: Arc<AtomicU64>,
     /// The bytes of each part so far.
     parts: Vec<usize>,
+    /// The images that came after the snapshot.
+    late: usize,
     epoch: u64,
 }
 
@@ -87,7 +89,7 @@ impl Viewer {
         state.clients.snapshot(id, offset, grid, data);
         if images.is_some() {
             state.clients.want_images(id);
-            state.clients.images_due(id, offset, listed);
+            state.clients.images_due(id, listed);
         }
         drop(state);
         Self::of(core, subscription, images, size)
@@ -107,6 +109,7 @@ impl Viewer {
             terminal,
             answers,
             parts: Vec::new(),
+            late: 0,
             epoch: 0,
         }
     }
@@ -119,7 +122,13 @@ impl Viewer {
                 self.terminal.vt_write(&data);
             }
             ClientEvent::Output { data, .. } => self.terminal.vt_write(&data),
-            ClientEvent::ImagesDue { epoch, offset, listed } => self.sender.begin(epoch, offset, listed),
+            ClientEvent::ImagesDue { epoch, listed } => self.sender.begin(epoch, listed),
+            ClientEvent::ImageLate { epoch, listed, data } => {
+                assert_eq!(epoch, self.epoch);
+                self.late += 1;
+                self.sender.add(listed, data.len());
+                self.terminal.vt_write(&data);
+            }
             ClientEvent::Images { data, epoch } => {
                 assert_eq!(epoch, self.epoch);
                 self.parts.push(data.len());
@@ -535,7 +544,7 @@ fn a_client_that_fell_behind_gets_the_images_again_within_its_budget() {
     data.splice(0..0, *b"lost\r\n");
     let (offset, size) = (state.offset, state.size);
     state.clients.snapshot(id, offset, size, data);
-    state.clients.images_due(id, offset, listed);
+    state.clients.images_due(id, listed);
     drop(state);
     viewer.finish();
     viewer.assert_shows_the_session("after a resync");
@@ -555,7 +564,7 @@ fn a_snapshot_without_images_ends_those_of_the_one_before_it() {
     let mut state = core.lock();
     let (offset, size) = (state.offset, state.size);
     state.clients.snapshot(id, offset, size, b"\x1bc".to_vec());
-    state.clients.images_due(id, offset, Listed::default());
+    state.clients.images_due(id, Listed::default());
     drop(state);
     viewer.finish();
     assert!(viewer.sender.idle());
@@ -611,7 +620,7 @@ fn an_attach_and_a_resync_of_a_pane_wait_for_the_end_of_an_image_in_parts() {
         viewer.finish();
         let expected = rgba(&mut pane.core.lock().terminal, 2);
         assert!(expected.is_some());
-        let shown = viewer.pixels(2) == expected;
+        let shown = viewer.pixels(2) == expected && viewer.late == 0;
         assert!(pane.kill(true).unwrap());
         assert!(shown || !in_time, "resync: {resync}");
         in_time
@@ -643,26 +652,175 @@ fn the_wait_for_the_end_of_an_image_is_a_part_of_the_wait_for_a_cut() {
     assert!((0..20).any(|_| in_time()), "two waits");
 }
 
+/// A client that attaches now, without the wait for the end of an image in parts.
+fn attach_at_once(core: &Arc<Core>) -> Viewer {
+    Viewer::within(core, Some(Images::Local), SIZE, Duration::ZERO)
+}
+
+#[test]
+fn an_image_whose_first_parts_came_before_the_attach_comes_after_its_last_part() {
+    let png = |keys: &str| format!("\x1b_Ga=T,q=2,f=100{keys};{}\x1b\\", png(90, 60));
+    for (case, place, command, images) in [
+        ("moves", "", image('T', 2, 50, ",c=20,r=4"), 2),
+        ("moves by its pixels", "", image('T', 2, 50, ""), 2),
+        ("stays", "", image('T', 2, 50, ",c=20,r=4,C=1"), 2),
+        ("scrolls", "\x1b[23;1H", image('T', 2, 50, ",c=20,r=4"), 2),
+        ("wraps", "\x1b[5;75H", image('T', 2, 50, ",c=20,r=4"), 2),
+        ("in a region", "\x1b[2;6r\x1b[5;3H", image('T', 2, 50, ",c=20,r=4"), 2),
+        (
+            "named",
+            "",
+            image('T', 2, 50, ",p=1001,z=-3,x=4,y=5,w=20,h=10,X=3,Y=2,c=3,r=3"),
+            2,
+        ),
+        ("virtual", "", image('T', 2, 50, ",U=1,c=2,r=2"), 2),
+        ("no id", "", image('T', 0, 50, ",c=20,r=4"), 1),
+        ("a PNG", "", png(",i=2"), 2),
+        ("a PNG with no id", "", png(""), 1),
+        ("not placed", "", image('t', 2, 50, ""), 1),
+        ("broken", "", image('T', 2, 50, ",s=51"), 0),
+        ("broken with no id", "", image('T', 0, 50, ",s=51"), 0),
+    ] {
+        for (start, end) in UNDER_A_PROGRAM {
+            let core = session();
+            core.read(format!("{}{start}\x1b[3;1Hfirst\r\n{place}", image('T', 1, 60, "")).as_bytes());
+            let (first, rest) = in_parts(&command);
+            let (middle, last) = in_parts(&rest);
+            let middle = middle.replacen("m=0,", "", 1);
+            core.read(format!("{first}{middle}").as_bytes());
+            let mut viewer = attach_at_once(&core);
+            viewer.finish();
+            // the attach stands between two parts, and then inside one
+            let (half, other_half) = last.split_at(last.len() / 2);
+            core.read(half.as_bytes());
+            let mut later = attach_at_once(&core);
+            core.read(format!("{other_half}below\r\n\x1b_Ga=p,q=2,i=2,p=1002,c=3,r=2\x1b\\next").as_bytes());
+            let shown = drawn(&mut core.lock().terminal);
+            let other = shown.iter().filter(|drawn| drawn.image != 1).count();
+            assert_eq!(other, images, "{case}");
+            for viewer in [&mut viewer, &mut later] {
+                viewer.finish();
+                viewer.assert_shows_the_session(case);
+            }
+            core.read(end.as_bytes());
+            for viewer in [&mut viewer, &mut later] {
+                viewer.finish();
+                viewer.assert_shows_the_session(case);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_client_of_another_grid_gets_a_late_image_as_if_it_had_all_its_parts() {
+    let core = session();
+    let grid = GridSize { cols: 60, rows: 12 };
+    let attach = || Viewer::within(&core, Some(Images::Local), grid, Duration::ZERO);
+    core.read(b"\x1b[10;1H");
+    let mut early = attach();
+    let (first, rest) = in_parts(&image('T', 2, 50, ",c=20,r=4"));
+    core.read(first.as_bytes());
+    let mut late = attach();
+    core.read(format!("{rest}below").as_bytes());
+    early.finish();
+    late.finish();
+    assert_eq!(late.terminal.cursor(), early.terminal.cursor());
+    assert_eq!(drawn(&mut late.terminal), drawn(&mut early.terminal));
+    assert!(late.pixels(2).is_some());
+}
+
+#[test]
+fn a_client_that_falls_behind_between_two_parts_of_an_image_gets_it() {
+    let core = session();
+    let mut viewer = attach_at_once(&core);
+    let (first, rest) = in_parts(&image('T', 2, 50, ",c=20,r=4"));
+    core.read(format!("text\r\n{first}").as_bytes());
+    viewer.settle();
+    let id = viewer.subscription.id();
+    let mut state = core.lock();
+    let (data, listed) = capture(&mut state, Kind::Resync, id, true).unwrap();
+    let (offset, size) = (state.offset, state.size);
+    state.clients.snapshot(id, offset, size, data);
+    state.clients.images_due(id, listed);
+    drop(state);
+    core.read(format!("{rest}below").as_bytes());
+    viewer.finish();
+    viewer.assert_shows_the_session("after a resync");
+}
+
+#[test]
+fn a_late_image_over_the_budget_keeps_its_rows() {
+    let core = session();
+    let (first, rest) = in_parts(&image('T', 2, 200, ",c=20,r=4"));
+    core.read(first.as_bytes());
+    let mut viewer = Viewer::within(&core, Some(Images::Remote), SIZE, Duration::ZERO);
+    viewer.sender.left = 4096;
+    core.read(format!("{rest}below").as_bytes());
+    viewer.finish();
+    assert_eq!(viewer.pixels(2), None);
+    assert_eq!(viewer.terminal.cursor(), core.lock().terminal.cursor());
+}
+
+#[test]
+fn a_client_shows_what_the_session_makes_of_the_output_after_an_image_that_never_ended() {
+    let whole = |id: u32| image('T', id, 40, ",c=8,r=3");
+    let (again, rest) = in_parts(&whole(4));
+    for (case, before, after) in [
+        ("the next image", String::new(), whole(3)),
+        ("the next image in parts", String::new(), format!("{again}{rest}")),
+        ("a reset before the attach", "\x1bc".to_owned(), whole(3)),
+        ("a reset after it", String::new(), format!("\x1bc{}", whole(3))),
+        (
+            "a delete before the attach",
+            "\x1b_Ga=d,d=I,i=9,q=2\x1b\\".to_owned(),
+            whole(3),
+        ),
+        (
+            "a delete after it",
+            String::new(),
+            format!("\x1b_Ga=d,d=I,i=9,q=2\x1b\\{}", whole(3)),
+        ),
+        (
+            "an image from a file that is not there",
+            String::new(),
+            format!("\x1b_Ga=T,q=2,i=5,t=f,f=100;L25vbmU=\x1b\\{}", whole(3)),
+        ),
+    ] {
+        // with an image whose pixels follow the snapshot, and without one
+        for earlier in [image('T', 1, 300, ""), String::new()] {
+            let core = session();
+            let (first, _) = in_parts(&image('T', 2, 50, ",c=20,r=4"));
+            core.read(format!("{earlier}\r\n{first}^C\r\n{before}$ ").as_bytes());
+            let mut viewer = attach_at_once(&core);
+            viewer.finish();
+            viewer.assert_shows_the_session(case);
+            core.read(format!("{after}\r\n$ {}\r\n$ ", whole(6)).as_bytes());
+            viewer.finish();
+            viewer.assert_shows_the_session(case);
+        }
+    }
+}
+
 #[test]
 fn a_snapshot_between_two_parts_of_an_image_leaves_out_the_one_that_it_replaces() {
     for alternate in [false, true] {
         let core = session();
         core.read((image('T', 1, 60, "") + "\r\n" + &image('T', 2, 50, "")).as_bytes());
-        let (first, rest) = in_parts(&image('T', 2, 50, ""));
+        let (first, rest) = in_parts(&image('T', 2, 40, ""));
         // a part in the middle names no image
         core.read(format!("\x1b[10;10H{first}\x1b_Gm=1;\x1b\\").as_bytes());
         if alternate {
             core.read(b"\x1b[?1049h");
         }
-        let mut viewer = Viewer::within(&core, Some(Images::Local), SIZE, Duration::ZERO);
+        let mut viewer = attach_at_once(&core);
         if alternate {
             core.read(b"\x1b[?1049l");
         }
         viewer.finish();
+        assert_eq!(viewer.pixels(2), None, "{alternate}");
         core.read(rest.as_bytes());
         viewer.finish();
-        assert_eq!(viewer.pixels(2), None, "{alternate}");
-        assert_eq!(viewer.pixels(1), rgba(&mut core.lock().terminal, 1), "{alternate}");
+        viewer.assert_shows_the_session(&format!("{alternate}"));
     }
 }
 
@@ -686,20 +844,32 @@ fn an_image_that_the_program_never_ended_holds_up_no_later_client() {
 }
 
 #[test]
-fn the_uploads_cross_an_update_handoff() {
-    for (command, replaced) in [(image('T', 2, 50, ""), Some(2)), (image('T', 0, 50, ""), None)] {
-        let core = session();
-        core.read(in_parts(&command).0.as_bytes());
-        let state = core.lock();
-        let cut = state.replies.uploads.cut();
-        assert_eq!(cut, [Some(replaced.unwrap_or(0)), None]);
-        let taken = Uploads::taken(cut, state.offset);
-        assert_eq!(taken.replaced(), [replaced, None]);
-        assert!(
-            !taken.reached(0, state.offset),
-            "a client that attaches there got no part"
-        );
-        assert!(taken.reached(0, state.offset - 1));
+fn an_image_in_parts_crosses_an_update_handoff_for_the_clients_that_come_after_it() {
+    for command in [image('T', 2, 50, ",c=20,r=4"), image('T', 0, 50, ",c=20,r=4")] {
+        let (old, new) = (session(), session());
+        let (first, rest) = in_parts(&command);
+        old.read(format!("{}text\r\n{first}", image('T', 1, 60, "")).as_bytes());
+        let (cut, bytes, offset) = {
+            let state = old.lock();
+            let bytes = state.terminal.encode_snapshot().unwrap();
+            (state.replies.uploads.cut(), bytes, state.offset)
+        };
+        let mut state = new.lock();
+        let options = vt::SnapshotOptions {
+            retain_continuation: true,
+            ..vt::SnapshotOptions::default()
+        };
+        state.terminal = Terminal::restore_snapshot(bytes, options).unwrap();
+        while state.terminal.restore_history_page().unwrap().is_some() {}
+        let generation = state.terminal.kitty_graphics().unwrap().generation();
+        state.replies.uploads = Uploads::taken(cut, offset, generation);
+        state.offset = offset;
+        drop(state);
+        let mut viewer = attach_at_once(&new);
+        new.read(format!("{rest}below").as_bytes());
+        viewer.finish();
+        viewer.assert_shows_the_session("after a handoff");
+        assert_eq!(drawn(&mut viewer.terminal).len(), 2);
     }
 }
 

@@ -103,13 +103,19 @@ pub enum ClientEvent {
     /// The output before it ended with a Kitty graphics command the client, as the reply owner, is to answer in its
     /// epoch `epoch` ([`super::replies`]).
     KittyBarrier { id: u64, epoch: u64 },
-    /// The snapshot of `epoch`, at `offset`, left the images `listed` transparent: their pixels are to follow
+    /// The snapshot of `epoch` left the images `listed` transparent: their pixels are to follow
     /// (`Pane::send_images`). It comes after each snapshot of a client that shows images, also with an empty list, as it
     /// ends what was to follow the snapshot before it.
     ImagesDue {
         epoch: u64,
-        offset: u64,
         listed: super::snapshot::Listed,
+    },
+    /// The output before it ended with the last part of an image whose first parts the client did not get: `data`, for
+    /// the client's terminal as output, puts it there, transparent, and the pixels of `listed` are to follow too.
+    ImageLate {
+        epoch: u64,
+        listed: super::snapshot::Listed,
+        data: Vec<u8>,
     },
     /// A part of those pixels, for the client's terminal as output.
     Images { epoch: u64, data: Vec<u8> },
@@ -147,6 +153,8 @@ struct Queue {
     closed: bool,
     /// The client's epoch: its snapshots so far.
     epoch: u64,
+    /// The offset of the output that the snapshot of `epoch` stands at.
+    from: u64,
     /// When the client was resynced, within the last budget window.
     resyncs: VecDeque<Instant>,
     /// Where the client's copy of the stream stopped at its first overflow since it was last sent a snapshot: a
@@ -168,6 +176,7 @@ impl Queue {
             overflowed: false,
             closed: false,
             epoch: 0,
+            from: 0,
             resyncs: VecDeque::new(),
             missed_since: None,
             images: false,
@@ -216,6 +225,7 @@ impl Queue {
             ClientEvent::Delegated { .. }
             | ClientEvent::KittyBarrier { .. }
             | ClientEvent::ImagesDue { .. }
+            | ClientEvent::ImageLate { .. }
             | ClientEvent::Images { .. }
             | ClientEvent::ImagesTaken { .. } => false,
             ClientEvent::Role { .. }
@@ -236,6 +246,7 @@ impl Queue {
             return None;
         }
         self.epoch += 1;
+        self.from = offset;
         self.overflowed = false;
         self.events.push_back(ClientEvent::Snapshot {
             epoch: self.epoch,
@@ -557,13 +568,40 @@ impl Clients {
         self.slot(id).is_some_and(|slot| slot.lock().images)
     }
 
-    /// Queue what the snapshot just queued for the client `id`, at `offset`, left transparent, if the client shows images.
-    pub(super) fn images_due(&mut self, id: ClientId, offset: u64, listed: super::snapshot::Listed) {
+    /// Queue what the snapshot just queued for the client `id` left transparent, if the client shows images.
+    pub(super) fn images_due(&mut self, id: ClientId, listed: super::snapshot::Listed) {
         if let Some(slot) = self.slot(id).filter(|slot| slot.lock().images) {
             slot.with(|queue| {
-                queue.push_in_epoch(|epoch| ClientEvent::ImagesDue { epoch, offset, listed });
+                queue.push_in_epoch(|epoch| ClientEvent::ImagesDue { epoch, listed });
             });
         }
+    }
+
+    /// Queue what `make` returns ([`ClientEvent::ImageLate`]) for each client that shows images and whose snapshot stands
+    /// at `start` of the output or after it. Without such a client, `make` does not run.
+    pub(super) fn image_late(&mut self, start: u64, make: impl FnOnce() -> Option<(super::snapshot::Listed, Vec<u8>)>) {
+        let missed = |slot: &Slot| {
+            let queue = slot.lock();
+            queue.images && !queue.overflowed && !queue.closed && queue.from >= start
+        };
+        let slots: Vec<_> = self.slots.iter().filter(|(_, slot)| missed(slot)).collect();
+        if slots.is_empty() {
+            return;
+        }
+        let Some((listed, data)) = make() else {
+            return;
+        };
+        for (_, slot) in slots {
+            let (listed, data) = (listed.clone(), data.clone());
+            slot.with(|queue| {
+                queue.push_in_epoch(|epoch| ClientEvent::ImageLate { epoch, listed, data });
+            });
+        }
+    }
+
+    /// The offset of the output that the last snapshot of the client `id` stands at; `None` when it is not attached.
+    pub(super) fn from(&self, id: ClientId) -> Option<u64> {
+        self.slot(id).map(|slot| slot.lock().from)
     }
 
     /// Queue a part of the images of `epoch` for the client `id`; false, nothing queued, when it is not attached, or
@@ -704,7 +742,7 @@ mod tests {
         let mut clients = Clients::new(4);
         let client = clients.attach(1);
         assert_eq!(clients.snapshot(1, 0, SIZE, Vec::new()), Some(1));
-        clients.images_due(1, 0, crate::server::snapshot::Listed::default());
+        clients.images_due(1, crate::server::snapshot::Listed::default());
         assert_eq!(drain(&client).len(), 1, "a client that shows no images");
         assert!(!clients.images(1, 2, b"later".to_vec()), "another epoch");
         assert!(!clients.images(9, 1, b"none".to_vec()), "no such client");
@@ -732,6 +770,38 @@ mod tests {
         assert_eq!(clients.overflowed(1), Some(true));
         assert!(!clients.images(1, 1, b"cd".to_vec()), "a client that fell behind");
         assert_eq!(drain(&client), [ClientEvent::Overflowed { offset: 1 }]);
+    }
+
+    #[test]
+    fn a_late_image_goes_only_to_the_clients_that_show_images_and_attached_after_its_first_part() {
+        let mut clients = Clients::new(4);
+        let subscriptions = [1, 2, 3, 4].map(|id| clients.attach(id));
+        for (id, offset, images) in [(1, 9, true), (2, 10, true), (3, 10, false), (4, 10, true)] {
+            assert_eq!(clients.snapshot(id, offset, SIZE, Vec::new()), Some(1));
+            if images {
+                clients.want_images(id);
+            }
+        }
+        for subscription in &subscriptions[..3] {
+            assert_eq!(drain(subscription).len(), 1);
+        }
+        clients.output(10, b"abc");
+        for subscription in &subscriptions[..3] {
+            assert_eq!(drain(subscription).len(), 1);
+        }
+        clients.output(13, b"de");
+        assert_eq!(clients.overflowed(4), Some(true));
+        let listed = crate::server::snapshot::Listed::default();
+        clients.image_late(10, || Some((listed.clone(), b"late".to_vec())));
+        clients.image_late(11, || panic!("no client attached so late"));
+        let late = ClientEvent::ImageLate {
+            epoch: 1,
+            listed,
+            data: b"late".to_vec(),
+        };
+        let counts =
+            subscriptions.map(|subscription| drain(&subscription).iter().filter(|event| **event == late).count());
+        assert_eq!(counts, [0, 1, 0, 0]);
     }
 
     #[test]
