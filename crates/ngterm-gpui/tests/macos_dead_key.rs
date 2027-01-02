@@ -1,7 +1,7 @@
 //! An Option dead key pressed while no terminal has the keyboard, in a real window of GPUI: the input context of the
 //! window takes it, and the accent must not come out in the terminal that gets the keyboard next. But a terminal that
-//! shows a composition keeps what the context holds. The keys come as Quartz events, as those of the keyboard do. It
-//! runs without a harness because GPUI's macOS platform wants the main thread.
+//! shows a composition keeps what the context holds, until the focus leaves it. The keys come as Quartz events, as
+//! those of the keyboard do. It runs without a harness because GPUI's macOS platform wants the main thread.
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
@@ -39,6 +39,7 @@ mod dead_key {
     const X: u16 = 7;
     const BACKSPACE: u16 = 51;
     const ESCAPE: u16 = 53;
+    const NONE: CGEventFlags = CGEventFlags::empty();
 
     struct Root {
         terminals: [Entity<TerminalView>; 2],
@@ -152,15 +153,19 @@ mod dead_key {
         }
     }
 
-    async fn checks(stage: &mut Stage) -> Result<(), String> {
-        const NONE: CGEventFlags = CGEventFlags::empty();
+    /// Leaves an accent in the input context, with no terminal in focus.
+    async fn leave_accent(stage: &mut Stage) {
+        stage.focus(None).await;
+        press(E, CGEventFlags::MaskAlternate);
+        stage.pause(Duration::from_millis(300)).await;
+    }
+
+    async fn focus_checks(stage: &mut Stage) -> Result<(), String> {
         for terminal in [0, 1] {
             stage.wait_text(terminal, "ready").await?;
         }
         for (terminal, key, typed) in [(1, BACKSPACE, "^?"), (0, ESCAPE, "^[")] {
-            stage.focus(None).await;
-            press(E, CGEventFlags::MaskAlternate);
-            stage.pause(Duration::from_millis(300)).await;
+            leave_accent(stage).await;
             stage.focus(Some(terminal)).await;
             press(X, NONE);
             stage.wait_text(terminal, "ready\nx").await?;
@@ -168,14 +173,33 @@ mod dead_key {
             press(E, NONE);
             stage.wait_text(terminal, &format!("ready\nx{typed}e")).await?;
         }
-        stage.wait_text(1, "ready\nx^?e").await?;
-        stage.focus(None).await;
-        press(E, CGEventFlags::MaskAlternate);
-        stage.pause(Duration::from_millis(300)).await;
+        stage.wait_text(1, "ready\nx^?e").await
+    }
+
+    async fn composing_checks(stage: &mut Stage) -> Result<(), String> {
+        leave_accent(stage).await;
         stage.focus_composing(1).await;
         press(X, NONE);
         press(BACKSPACE, NONE);
-        stage.wait(1, "an accent", |text| text.contains('´')).await
+        stage.wait(1, "an accent", |text| text.contains('´')).await?;
+        // a terminal that loses the focus while it composes takes the accent out of the context
+        leave_accent(stage).await;
+        stage.focus_composing(0).await;
+        stage.focus(None).await;
+        stage.focus_composing(0).await;
+        press(X, NONE);
+        press(BACKSPACE, NONE);
+        stage.wait(0, "x^? at the end", |text| text.ends_with("x^?")).await?;
+        let text = stage.text(0);
+        if text.contains('´') {
+            return Err(format!("terminal 0 shows {text:?}, want no accent"));
+        }
+        Ok(())
+    }
+
+    async fn checks(stage: &mut Stage) -> Result<(), String> {
+        focus_checks(stage).await?;
+        composing_checks(stage).await
     }
 
     pub fn run() {
