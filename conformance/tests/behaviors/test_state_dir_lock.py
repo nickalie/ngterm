@@ -10,6 +10,7 @@ from shlex import quote
 
 import pytest
 from agterm_conformance import clock
+from agterm_conformance.command_line import read_written
 from agterm_conformance.match import assert_ok, session_ids, window_ids, workspace_ids
 from agterm_conformance.wait import wait_until
 
@@ -18,23 +19,27 @@ REFUSAL_TIMEOUT = 15.0
 SETTLE = 1.0
 
 
-def _window_files(state_dir: Path) -> dict[str, bytes]:
+def _window_files(state_dir: Path) -> dict[str, str]:
     """`windows.json` and every window file, by path relative to the state dir."""
     paths = [state_dir / "windows.json", *sorted((state_dir / "windows").glob("*.json"))]
-    return {path.relative_to(state_dir).as_posix(): path.read_bytes() for path in paths if path.is_file()}
+    return {path.relative_to(state_dir).as_posix(): read_written(path) for path in paths if path.is_file()}
 
 
 class _Settled:
-    """A `wait_until` check: the window files once one of them holds `session_id` and none has changed for SETTLE
-    seconds, longer than the debounce of a selection's save (0.3s upstream), so no save of the owner is pending."""
+    """A `wait_until` check: the window files once one of them holds `session_id` and for SETTLE seconds none has
+    changed and no save has waited for the disk (the Rust build's temporary files). That is longer than the debounce of a
+    selection's save (0.3s upstream), so no save of the owner is pending."""
 
     def __init__(self, state_dir: Path, session_id: str) -> None:
         self.state_dir = state_dir
-        self.needle = session_id.lower().encode()
-        self.seen: dict[str, bytes] | None = None
+        self.needle = session_id.lower()
+        self.seen: dict[str, str] | None = None
         self.since = 0.0
 
-    def __call__(self) -> dict[str, bytes] | None:
+    def __call__(self) -> dict[str, str] | None:
+        if [*self.state_dir.glob(".*.tmp"), *(self.state_dir / "windows").glob(".*.tmp")]:
+            self.seen = None
+            return None
         files = _window_files(self.state_dir)
         if not any(self.needle in content.lower() for content in files.values()):
             return None

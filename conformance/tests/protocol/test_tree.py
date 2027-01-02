@@ -2,11 +2,11 @@
 so it stays fresh for all of them; a test that changes state takes an instance of its own."""
 
 import shlex
-import shutil
 import socket
 import time
 
 import pytest
+from agterm_conformance.command_line import read_written
 from agterm_conformance.match import (
     assert_absent,
     assert_ok,
@@ -17,6 +17,7 @@ from agterm_conformance.match import (
     sessions,
 )
 from agterm_conformance.recording_program import RecordingProgram
+from agterm_conformance.state_files import blocked, wait_window_saved
 from agterm_conformance.wait import wait_until
 
 
@@ -235,26 +236,12 @@ def test_attention_across_windows_reaches_every_window(ctl, launch):
 def test_index_unsaved_while_windows_json_cannot_be_written(app, ctl):
     (window,) = assert_ok(ctl.request("window.list"))["windows"]
     index = app.state_dir / "windows.json"
-    index.unlink(missing_ok=True)
-    # A directory in its place makes the atomic replace fail until it is gone.
-    index.mkdir()
-    (index / "blocker").write_text("")
-    assert_ok(ctl.request("window.rename", window["id"], name="unsaved"))
-    assert ctl.tree()["tree"]["indexUnsaved"] is True
-    shutil.rmtree(index)
-    assert_ok(ctl.request("window.rename", window["id"], name="saved"))
+    with blocked(index):
+        assert_ok(ctl.request("window.rename", window["id"], name="refused"))
+        assert ctl.tree()["tree"]["indexUnsaved"] is True
+    assert_ok(ctl.request("window.rename", window["id"], name="saved again"))
     assert_absent(ctl.tree()["tree"], "indexUnsaved")
-    wait_until(index.is_file)
-
-
-def _window_file(app, window_id):
-    """`windows/<id>.json` of `window_id` once it is on disk; the id is matched without regard to case."""
-
-    def found():
-        files = (app.state_dir / "windows").glob("*.json")
-        return next((path for path in files if path.stem.lower() == window_id.lower()), None)
-
-    return wait_until(found)
+    wait_until(lambda: "saved again" in read_written(index))
 
 
 @pytest.mark.since("0.41.0")
@@ -262,21 +249,17 @@ def _window_file(app, window_id):
 def test_snapshot_unsaved_while_a_windows_file_cannot_be_written(app, ctl):
     (window,) = assert_ok(ctl.request("window.list"))["windows"]
     (sid,) = session_ids(ctl.tree())
-    assert_ok(ctl.request("session.rename", sid, name="saved"))
-    snapshot = _window_file(app, window["id"])
+    assert_ok(ctl.request("session.rename", sid, name="saved before the block"))
+    snapshot = wait_window_saved(app.state_dir, window["id"], "saved before the block")
     assert_absent(ctl.tree()["tree"], "snapshotUnsaved")
-    snapshot.unlink()
-    # A directory in its place makes the window's saves fail until it is gone.
-    snapshot.mkdir()
-    (snapshot / "blocker").write_text("")
-    assert_ok(ctl.request("session.rename", sid, name="unsaved"))
-    tree = ctl.wait_tree(lambda result: result["tree"].get("snapshotUnsaved") is True)["tree"]
-    # per window, apart from the index
-    assert_absent(tree, "indexUnsaved")
-    shutil.rmtree(snapshot)
+    with blocked(snapshot):
+        assert_ok(ctl.request("session.rename", sid, name="refused"))
+        tree = ctl.wait_tree(lambda result: result["tree"].get("snapshotUnsaved") is True)["tree"]
+        # per window, apart from the index
+        assert_absent(tree, "indexUnsaved")
     assert_ok(ctl.request("session.rename", sid, name="saved again"))
     ctl.wait_tree(lambda result: "snapshotUnsaved" not in result["tree"])
-    wait_until(snapshot.is_file)
+    wait_window_saved(app.state_dir, window["id"], "saved again")
 
 
 @pytest.mark.since("0.39.1")

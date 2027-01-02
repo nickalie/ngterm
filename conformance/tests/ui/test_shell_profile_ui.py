@@ -9,9 +9,8 @@ import json
 import sys
 
 import pytest
-from agterm_conformance.command_line import read_written
 from agterm_conformance.drivers.base import ElementNotFound
-from agterm_conformance.match import find_session, session_ids
+from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.shell_profiles import (
     ALPHA,
     BETA,
@@ -22,6 +21,7 @@ from agterm_conformance.shell_profiles import (
     settings as _settings,
     shell_of,
 )
+from agterm_conformance.state_files import saved_json, wait_saved
 from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
 
 WINDOWS = sys.platform == "win32"
@@ -62,9 +62,14 @@ def _choose(ui, item):
 
 
 def _stored_default(ctl):
-    return json.loads(read_written(ctl.instance.state_dir / "settings.json")).get(
-        "defaultShellProfile"
-    )
+    return saved_json(ctl.instance.state_dir / "settings.json").get("defaultShellProfile")
+
+
+def _default_of_a_later_save(ctl):
+    """The stored default once the change of another setting is on the disk, and all changes before it."""
+    assert_ok(ctl.request("sidebar.density", mode="compact"))
+    path = ctl.instance.state_dir / "settings.json"
+    return wait_saved(path, lambda settings: settings.get("sidebarDensity") == "compact").get("defaultShellProfile")
 
 
 def _added(ctl, before):
@@ -148,7 +153,7 @@ def test_a_default_whose_shell_is_gone_is_kept_and_flagged(launch, ui_for):
     _open_general(ui)
     # never silently replaced by another shell: the picker keeps it, and the hint asks for another
     assert "no longer installed" in ui.text(ui.find("settings-shell-profile-missing", role="text"))
-    assert _stored_default(ctl) == gone
+    assert _default_of_a_later_save(ctl) == gone
 
 
 @SHELL_PROFILES
@@ -167,7 +172,7 @@ def test_the_add_session_menu_starts_one_session_with_a_profile_in_its_directory
     ctl.wait_tree(lambda tree: find_session(tree, beta).get("cwd") == str(start))
     # the choice was for that session alone: New Session still runs the default
     assert shell_of(ctl, _from_menu(ctl, ui, "New Session")) == ALPHA
-    assert _stored_default(ctl) == _profile(ALPHA)
+    assert _default_of_a_later_save(ctl) == _profile(ALPHA)
 
 
 def _seed(ctl, **changes):

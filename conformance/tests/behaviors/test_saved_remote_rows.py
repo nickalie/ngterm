@@ -6,8 +6,9 @@ import json
 import time
 
 import pytest
-from agterm_conformance.match import session_ids
+from agterm_conformance.match import assert_ok, session_ids
 from agterm_conformance.ssh_stand_in import SshStandIn
+from agterm_conformance.state_files import saved_json, wait_window_saved
 from agterm_conformance.wait import wait_until
 
 pytestmark = pytest.mark.requires("live-any-shell", reason="the file format of an older Rust build")
@@ -26,16 +27,17 @@ def test_the_rows_of_a_machine_that_does_not_answer_stay_saved_with_the_start_of
     ssh = SshStandIn(tmp_path)
     ctl = launch(path_prefix=[ssh.bin])
     local = session_ids(ctl.tree())
-    (path,) = (ctl.instance.state_dir / "windows").glob("*.json")
+    (window,) = assert_ok(ctl.request("window.list"))["windows"]
+    path = wait_window_saved(ctl.instance.state_dir, window["id"], local[0])
 
     def save():
-        window = json.loads(path.read_text(encoding="utf-8"))
+        window = saved_json(path)
         workspace = window["workspaces"][0]
         window["remoteSessions"] = [_saved_row(workspace, HOST, "waits"), _saved_row(workspace, "-oProxy", "invalid")]
         path.write_text(json.dumps(window), encoding="utf-8")
 
     def waiting():
-        rows = json.loads(path.read_text(encoding="utf-8")).get("remoteSessions", [])
+        rows = saved_json(path).get("remoteSessions", [])
         assert [(row["host"], row["name"]) for row in rows] == [(HOST, "waits")]
         assert "waitingSince" in rows[0], rows
         return rows[0]["waitingSince"]

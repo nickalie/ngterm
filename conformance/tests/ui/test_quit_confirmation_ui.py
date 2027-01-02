@@ -1,12 +1,12 @@
 """The app menu's Quit with a window open, as a user meets it: the alert, its "Don't ask again" check, and what a
 relaunch does once the check went with Quit (upstream's `applicationShouldTerminate` and `QuitPrompt`)."""
 
-import json
 import os
 
 import pytest
 from agterm_conformance import clock
 from agterm_conformance.match import assert_ok, session_ids
+from agterm_conformance.state_files import saved_json, wait_saved
 from agterm_conformance.wait import DEFAULT_TIMEOUT, wait_until
 
 TITLES = {"rust": "Quit Ngterm?", "swift-macos": "Quit Agterm?"}
@@ -38,8 +38,11 @@ def _shot(ui, name):
 
 
 def _settings(instance):
-    path = instance.state_dir / "settings.json"
-    return json.loads(path.read_text()) if path.exists() else {}
+    return saved_json(_settings_file(instance))
+
+
+def _settings_file(instance):
+    return instance.state_dir / "settings.json"
 
 
 def _quit(ui):
@@ -85,7 +88,10 @@ def test_quit_asks_with_an_unchecked_dont_ask_again_and_cancel_ignores_the_check
     ui.press("escape")
     wait_until(lambda: title not in ui.tree_dump(), timeout=ui.timeout)
     assert instance.process.poll() is None, "Cancel quit the app"
-    assert "confirmQuit" not in _settings(instance)
+    # a later change that is on the disk shows that the answer before it stored nothing
+    assert_ok(ctl.request("sidebar.density", mode="compact"))
+    settings = wait_saved(_settings_file(instance), lambda settings: settings.get("sidebarDensity") == "compact")
+    assert "confirmQuit" not in settings
 
     _quit(ui)
     assert UNCHECKED in _asked(ui), "the check does not keep its tick to the next alert"

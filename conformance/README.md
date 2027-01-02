@@ -69,6 +69,10 @@ vocabulary) is in [docs/rust-build.md](docs/rust-build.md).
 - `tests/ui`: accessibility ids from `ui-ids.yaml`, through `ui` (UI layer below).
 - `selftests`: the harness itself, host-free; they run without `--impl`.
 
+A command can answer before the file that it changes is on the disk. A test that reads, replaces or blocks a state
+file (`settings.json`, `windows.json`, `windows/*.json`) waits for the contents that it wants, with
+`agterm_conformance/state_files.py`. To prove that a file did not get something, wait for a later save of it first.
+
 A remote attach test takes `remote_origin` and `remote_viewer` (`agterm_conformance/remote_origin.py`). The origin is
 another instance of the build with Live on or, parametrized indirectly with `"headless"`, the staged
 `ngterm-headless`, behind an `sshd` of the harness's own on 127.0.0.1. The viewer's ssh reaches it as

@@ -14,7 +14,7 @@ from contextlib import contextmanager
 
 import pytest
 from agterm_conformance import clock, llvm_profiles
-from agterm_conformance.command_line import login_shell_print
+from agterm_conformance.command_line import login_shell_print, read_written
 from agterm_conformance.match import (
     assert_absent,
     assert_error,
@@ -26,6 +26,7 @@ from agterm_conformance.match import (
 )
 from agterm_conformance.plugin import Launcher, launch_options
 from agterm_conformance.ported_ahead import ported_ahead
+from agterm_conformance.state_files import blocked, wait_window_saved
 from agterm_conformance.wait import MOUNTED_FIELD, wait_until
 
 WINDOWS = sys.platform == "win32"
@@ -395,7 +396,7 @@ def _wait_saved(ctl, programs):
         commands = {
             session["id"].upper(): program_argv(session["foregroundCommand"])
             for file in files
-            for workspace in json.loads(file.read_text())["workspaces"]
+            for workspace in json.loads(read_written(file))["workspaces"]
             for session in workspace["sessions"]
             if session.get("foregroundCommand")
         }
@@ -655,18 +656,11 @@ def _live_row(ctl, sid):
     return running(ctl.wait_response(ctl.vocabulary.command("live.list"), None, running))
 
 
-@contextmanager
-def _refused_saves(ctl):
-    """The only window's file as a directory, so each save of the window fails; the file is back afterwards."""
-    (saved,) = (ctl.instance.state_dir / "windows").glob("*.json")
-    kept = saved.read_bytes()
-    saved.unlink()
-    (saved / "blocker").mkdir(parents=True)
-    try:
-        yield saved
-    finally:
-        shutil.rmtree(saved)
-        saved.write_bytes(kept)
+def _refused_saves(ctl, kept):
+    """The only window's file as a directory, so each save of the window fails; the file with the session `kept` is back
+    afterwards."""
+    (window,) = assert_ok(ctl.request("window.list"))["windows"]
+    return blocked(wait_window_saved(ctl.instance.state_dir, window["id"], kept))
 
 
 @pytest.mark.requires("live-any-shell", reason="the mark of a window whose file lacks panes is the Rust build's own")
@@ -674,7 +668,7 @@ def _refused_saves(ctl):
 def test_a_live_session_that_no_save_took_outlives_a_crash(launch):
     ctl = launch(settings={"restoreMode": "live"})
     kept = _live_row(ctl, _new(ctl))
-    with _refused_saves(ctl):
+    with _refused_saves(ctl, kept["sessionID"]):
         unsaved = _live_row(ctl, _new(ctl))
         _kill(ctl.instance)
 
@@ -705,12 +699,12 @@ def test_a_live_session_that_no_save_took_outlives_a_crash(launch):
 @pytest.mark.covers("behavior:restore.live-session-survives-relaunch", "live.list")
 def test_a_save_that_lands_after_a_refused_one_brings_the_live_session_back_after_a_crash(launch):
     ctl = launch(settings={"restoreMode": "live"})
-    _live_row(ctl, _new(ctl))
-    with _refused_saves(ctl) as saved:
+    kept = _live_row(ctl, _new(ctl))
+    with _refused_saves(ctl, kept["sessionID"]) as saved:
         sid = _new(ctl)
         before = _live_row(ctl, sid)
     assert_ok(ctl.request("session.rename", sid, name="saved again"))
-    wait_until(lambda: "saved again" in saved.read_text(encoding="utf-8"))
+    wait_until(lambda: "saved again" in read_written(saved))
     wait_until(lambda: not list(ctl.instance.state_dir.glob("*.unsaved")))
     _kill(ctl.instance)
 

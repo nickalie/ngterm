@@ -2,19 +2,17 @@
 or after its Escape, keeps the theme the palette found. The preview is a person's selection in the palette, so the
 case is a ui test."""
 
-import json
-
 import pytest
-from agterm_conformance.command_line import read_written
 from agterm_conformance.match import assert_ok, session_ids
+from agterm_conformance.state_files import wait_saved
 from agterm_conformance.wait import wait_until
 
 COMMITTED = "Alabaster"
 PREVIEWED = "Dracula"
 
 
-def _saved(ctl):
-    return json.loads(read_written(ctl.instance.state_dir / "settings.json"))
+def _wait_settings(ctl, accept):
+    return wait_saved(ctl.instance.state_dir / "settings.json", accept)
 
 
 def _live_theme(ctl):
@@ -36,16 +34,14 @@ def test_a_setting_saved_mid_preview_keeps_the_committed_theme(launch, ui_for):
     ui.set_text(ui.find("command-palette", role="text-field"), PREVIEWED)
     wait_until(lambda: (_live_theme(ctl) or "").startswith(PREVIEWED), timeout=ui.timeout)
     assert_ok(ctl.request("sidebar.density", mode="compact"))
-    saved = _saved(ctl)
-    assert saved.get("sidebarDensity") == "compact", saved
+    saved = _wait_settings(ctl, lambda settings: settings.get("sidebarDensity") == "compact")
     assert saved.get("theme") == COMMITTED, saved
 
     ui.press("escape")
     ui.absent("command-palette")
     assert _live_theme(ctl) == COMMITTED
     assert_ok(ctl.request("sidebar.density", mode="default"))
-    saved = _saved(ctl)
-    assert "sidebarDensity" not in saved, saved
+    saved = _wait_settings(ctl, lambda settings: "sidebarDensity" not in settings)
     assert saved.get("theme") == COMMITTED, saved
 
 
@@ -63,4 +59,4 @@ def test_a_part_of_an_accented_name_finds_the_theme(adapter, launch, ui_for):
     wait_until(lambda: _live_theme(ctl) == name, timeout=ui.timeout)
     ui.press("return")
     ui.absent("command-palette")
-    wait_until(lambda: _saved(ctl).get("theme") == name)
+    _wait_settings(ctl, lambda settings: settings.get("theme") == name)

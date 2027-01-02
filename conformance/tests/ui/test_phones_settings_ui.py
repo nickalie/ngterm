@@ -119,7 +119,8 @@ def test_another_ssh_server_is_checked_and_its_fields_reset(launch, ui_for, tmp_
     ui.absent("settings-phones-sshd-config-reset")
     ui.click("settings-phones-sshd-program-reset")
     ui.absent("settings-phones-sshd-program-reset")
-    assert _settings(ctl)["pairingSshd"] == {"enabled": True, "program": "", "config": "", "port": "2222"}
+    stored = {"enabled": True, "program": "", "config": "", "port": "2222"}
+    wait_until(lambda: _settings(ctl)["pairingSshd"] == stored)
     wait_until(lambda: ui.text("settings-phones-sshd-problem") == "Choose the sshd program.")
 
 

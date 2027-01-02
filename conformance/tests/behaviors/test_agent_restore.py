@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from agterm_conformance import clock, llvm_profiles
+from agterm_conformance.command_line import read_written
 from agterm_conformance.impls import base
 from agterm_conformance.match import assert_ok, find_session, session_ids
 from agterm_conformance.nodejs import node_program
@@ -238,7 +239,7 @@ class Machine:
         return {
             session["id"].upper(): session
             for file in (self.ctl.instance.state_dir / "windows").glob("*.json")
-            for workspace in json.loads(file.read_text())["workspaces"]
+            for workspace in json.loads(read_written(file))["workspaces"]
             for session in workspace["sessions"]
         }
 
@@ -1323,7 +1324,7 @@ def test_a_program_that_fg_continued_comes_back_and_the_ended_one_beside_it_does
         machine.type_program(sid, pane)
 
     def saved():
-        row = machine.saved()[sid.upper()]
+        row = machine.saved().get(sid.upper(), {})
         return row.get("foregroundCommand") and row.get("splitForegroundCommand")
 
     def type_right(text):

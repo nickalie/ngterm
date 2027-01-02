@@ -30,13 +30,11 @@ def _id():
 @pytest.mark.since("0.39.1")
 @pytest.mark.covers("recent.open", "recent.list")
 def test_a_companion_whose_parent_is_nowhere_is_refused_by_name(launch):
-    ctl = launch()
     entry = _id()
     snapshot = {"id": _id(), "customName": "logs", "cwd": "/tmp", "parentID": _id()}
     place = {"workspaceID": _id(), "workspaceName": "gone", "workspaceIndex": 0, "sessionIndex": 0}
     item = {"id": entry, "kind": "session", "title": "logs", "closedAt": 0, "session": {**place, "snapshot": snapshot}}
-    (ctl.instance.state_dir / "recent-closed.json").write_text(json.dumps({"version": 1, "items": [item]}))
-    ctl = launch.relaunch(ctl)
+    ctl = _relaunched_on(launch, launch(), [item])
     (listed,) = assert_ok(ctl.request("recent.list"))["recent"]
     assert listed["id"] == entry
 
@@ -59,13 +57,11 @@ SAVED_PAGE = {
 @pytest.mark.since("0.42.0")
 @pytest.mark.covers("recent.open", "field:tree.session.content")
 def test_a_page_session_whose_saved_page_this_build_cannot_open_reopens_as_a_page_row(launch):
-    ctl = launch()
     entry, row = _id(), _id()
     snapshot = {"id": row, "customName": "docs", "cwd": "/tmp", **SAVED_PAGE}
     place = {"workspaceID": _id(), "workspaceName": "gone", "workspaceIndex": 0, "sessionIndex": 0}
     item = {"id": entry, "kind": "session", "title": "docs", "closedAt": 0, "session": {**place, "snapshot": snapshot}}
-    (ctl.instance.state_dir / "recent-closed.json").write_text(json.dumps({"version": 1, "items": [item]}))
-    ctl = launch.relaunch(ctl)
+    ctl = _relaunched_on(launch, launch(), [item])
 
     assert_ok(ctl.request("recent.open", entry))
     # a page row, never a terminal, that shows the reason as its failed page
