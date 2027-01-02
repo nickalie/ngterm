@@ -670,7 +670,7 @@ impl Sidebar {
                 let mut remote = false;
                 if let Some(entity) = sidebar.upgrade() {
                     let menu = cx.entity();
-                    entity.update(cx, |this, cx| this.add_session_menu_opened(&menu, cx));
+                    entity.update(cx, |this, cx| this.menu_opened(MenuOwner::AddSession, &menu, cx));
                     let context = &entity.read(cx).context;
                     remote = context.menu.remote.is_some();
                     // a profile's shell would run on this machine, which a remote window shows only from its server
