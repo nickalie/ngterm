@@ -1041,6 +1041,37 @@ fn a_ctrl_c_after_the_integrations_prompt_ended_leaves_the_integrated_prompt() -
     Ok(())
 }
 
+/// A prompt that the user defines at the prompt replaces the integration's, and the line editor does not draw over it.
+#[test]
+fn a_prompt_that_replaces_the_integrations_is_not_drawn_over() -> TestResult {
+    for shell in powershells()? {
+        let dir = tempfile::tempdir()?;
+        let resources = staged_resources(dir.path())?;
+        let environment = session_environment(dir.path(), &resources)?;
+        let spec = session(LoginShell::Pwsh.login_arguments(&shell), &environment, dir.path());
+        let (pane, creator) = Pane::spawn(config("pwsh-prompt-replaced", dir.path(), spec))?;
+        let mut client = Client::new(creator);
+        type_at_prompt(&pane, &mut client, 1, "function prompt { 'mine' + '> ' }")?;
+        let mine = expect_raw_after(&mut client, b"mine> ", 0);
+        let reading = if cfg!(unix) {
+            expect_raw_after(&mut client, CURSOR_QUERY, mine)
+        } else {
+            mine
+        };
+        type_from(&pane, &mut client, reading, "'next-' + 'line'")?;
+        let ran = expect_raw_after(&mut client, b"next-line", reading);
+        let next = expect_raw_after(&mut client, b"mine> ", ran);
+        assert_eq!(
+            find_end(&client.output[..next], PROMPT_MARK, mine),
+            None,
+            "the integration drew its prompt over the user's: {:?}",
+            String::from_utf8_lossy(&client.output)
+        );
+        pane.kill(true)?;
+    }
+    Ok(())
+}
+
 /// A wrapped prompt that fails is not drawn again: the shell shows its bare `PS>` as it does with no integration, and
 /// `PSReadLine` still reads the line, so the command's marks follow.
 #[test]
