@@ -639,8 +639,9 @@ impl Deck {
     /// shown terminal the keyboard the popup handed back, unless the popup's item gave it to `owner` (the sidebar's
     /// live rename field); an alert the item opened is a modal, which the deck waits on until it closes. The find
     /// bar's field keeps a keyboard the popup gave back to it when nothing moved meanwhile, and gets it when its
-    /// session came up meanwhile; any other focus outside the terminals (a handle the popup restored to a field gone
-    /// meanwhile) does not keep it.
+    /// session came up meanwhile; an element of the shown page that the user clicked to close the popup keeps the
+    /// keyboard; any other focus outside the terminals (a handle the popup restored to a field gone meanwhile) does not
+    /// keep it.
     pub fn hold_keyboard(&mut self, held: bool, owner: Option<FocusHandle>) {
         // a popup that closes hands the keyboard back to the shown terminal even when nothing moved meanwhile: the
         // popup may have kept it (a dismissed menu, a dialog its item opened)
@@ -1149,6 +1150,9 @@ impl Deck {
             self.set_focused(desired);
             return None;
         }
+        if released && !refocus && self.take_click(id, window, cx) {
+            return None;
+        }
         let reporting = !changed && self.focus_moves.reporting.load(Ordering::Relaxed);
         // a closed popup may have kept the keyboard though nothing moved (an item that opens nothing)
         let mut returned = target.iter().map(|(_, handle)| handle).chain(&self.find);
@@ -1174,6 +1178,24 @@ impl Deck {
     /// hold named (an alert or a popover holding it is a modal, which the deck never moves the keyboard under).
     fn keyboard_owned(&self, window: &Window) -> bool {
         self.owner.as_ref().is_some_and(|owner| owner.is_focused(window))
+    }
+
+    /// Takes over the keyboard move of the click that closed a popup, when the deck syncs before the next frame: GPUI
+    /// runs the focus listeners only there. Whether an element of `session`'s page has the keyboard that the deck did
+    /// not know of: a popup gives the keyboard back only to the element that the deck knows.
+    fn take_click(&mut self, session: Uuid, window: &Window, cx: &mut Context<Self>) -> bool {
+        let (Some(page), Some(known)) = (self.pages.get(&session), self.focused.clone()) else {
+            return false;
+        };
+        let terminal = page.panes.iter().find(|pane| pane.focus_handle(cx).is_focused(window));
+        if let Some((ask, _)) = page.ask_focus(cx).filter(|(_, handle)| handle.is_focused(window)) {
+            self.set_focused(Some((session, ask)));
+        } else if let Some(token) = terminal.map(|pane| pane.token().to_owned()) {
+            self.terminal_focused(session, &token, cx);
+        } else if let Some((key, pane_generation)) = page.overlays.focused(window, cx) {
+            self.overlay_focused(session, &key, pane_generation, cx);
+        }
+        self.focused.as_ref() != Some(&known)
     }
 
     /// Records where keyboard focus went, counting a move; a user move's report still queued is overtaken.
