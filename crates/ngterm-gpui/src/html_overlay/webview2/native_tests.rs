@@ -536,8 +536,17 @@ fn browser_pid(native: &Native) -> u32 {
 
 /// Pumps COM callbacks and hidden-window messages until an observable answer arrives, with a finite deadline.
 #[track_caller]
-fn pump_until(mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(15);
+fn pump_until(ready: impl FnMut() -> bool) {
+    pump_within(Duration::from_secs(15), ready);
+}
+
+/// How long the browser's threads of the lowest priority may take. They write the network history of a clear and end
+/// with a killed browser, and a machine with every CPU busy left them waiting up to 98 seconds.
+const STARVED: Duration = Duration::from_secs(180);
+
+#[track_caller]
+fn pump_within(limit: Duration, mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + limit;
     while !ready() {
         assert!(Instant::now() < deadline, "WebView2 did not report its result");
         let mut message = MSG::default();
@@ -771,7 +780,7 @@ fn browser_child() {
     let destroyed = unsafe { DestroyWindow(std::ptr::with_exposed_provenance_mut(parent.cast_unsigned())) };
     assert_ne!(destroyed, 0);
     HOST.set(0);
-    pump_until(|| {
+    pump_within(STARVED, || {
         // SAFETY: the process handle opened above, polled without blocking the message loop.
         (unsafe { windows_sys::Win32::System::Threading::WaitForSingleObject(browser, 0) }) == 0
     });
@@ -786,7 +795,7 @@ fn browser_child() {
 /// a helper that outlives the browser fails the test instead of leaving the folder in `%TEMP%`.
 fn profiles_released(dir: tempfile::TempDir) {
     let folder = dir.keep();
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + STARVED;
     while let Err(error) = std::fs::remove_dir_all(&folder) {
         assert!(
             Instant::now() < deadline,
@@ -1714,7 +1723,7 @@ fn saved_profile_clear(parent: isize, environment: &ICoreWebView2Environment, di
         }),
     );
     assert!(returned.is_some(), "the clear keeps the shared environment");
-    pump_until(|| result.lock().unwrap().is_some());
+    pump_within(STARVED, || result.lock().unwrap().is_some());
     assert_eq!(result.lock().unwrap().take().unwrap(), Ok(()));
     assert_eq!(
         renderer_answer(native.as_ref(), "document.cookie"),
@@ -2147,7 +2156,7 @@ fn nothing_loads_ahead_of_a_navigation(environment: &ICoreWebView2Environment, d
     let result = Rc::new(RefCell::new(None));
     let done = Rc::clone(&result);
     clear_profile(parent, &saved, Box::new(move |answer| drop(done.replace(Some(answer)))));
-    pump_until(|| result.borrow().is_some());
+    pump_within(STARVED, || result.borrow().is_some());
     assert_eq!(result.take(), Some(Ok(())));
     loads_nothing_ahead(parent, saved, true);
     drop(ANCHORS.take());
