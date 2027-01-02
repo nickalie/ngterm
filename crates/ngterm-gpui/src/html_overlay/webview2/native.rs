@@ -745,27 +745,20 @@ fn system_language() -> String {
     String::from_utf16_lossy(&name[..length])
 }
 
-/// A new environment for `store`. The browser process starts with its first web view. `WEBVIEW2_USER_DATA_FOLDER` or a
-/// policy can put both browsers in one folder, where `WebView2` refuses a second set of options: the web pages' serve all.
+/// A new environment for `store`. The browser process starts with its first web view. One folder takes one set of options,
+/// and `WEBVIEW2_USER_DATA_FOLDER` or a policy puts every environment in the same folder, at any path. So a local page has
+/// its own browser only if `WebView2` reports two folders for the two browsers, else it runs in the web pages'.
 fn new_environment(store: &Store) -> Result<ICoreWebView2Environment, webview2_com::Error> {
-    let environment = environment_at(&store.user_data, store.browser)?;
-    if store.browser == Browser::Web || has_own_folder(&environment, store) {
-        return Ok(environment);
+    let own = environment_at(&store.user_data, store.browser)?;
+    if store.browser == Browser::Web {
+        return Ok(own);
     }
-    environment_at(&store.user_data, Browser::Web)
-}
-
-/// Whether `environment`, made for `store`, has a folder of its own. An override can have any path, also that of `store`,
-/// but it answers a request for another folder, here the parent, with the same one. An unreadable folder counts as shared.
-fn has_own_folder(environment: &ICoreWebView2Environment, store: &Store) -> bool {
-    let Some(Ok(other)) = store
-        .user_data
-        .parent()
-        .map(|parent| environment_at(parent, Browser::Web))
-    else {
-        return false;
-    };
-    matches!((reported_folder(environment), reported_folder(&other)), (Ok(own), Ok(other)) if own != other)
+    Ok(
+        match environment_at(&store.user_data.with_file_name(store::WEB_FOLDER), Browser::Web) {
+            Ok(web) if reported_folder(&web) == reported_folder(&own) => web,
+            _ => own,
+        },
+    )
 }
 
 /// The user data folder that `environment` uses.
