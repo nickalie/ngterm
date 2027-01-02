@@ -18,7 +18,7 @@ pub const SHELL_VARIABLE: &str = "NGTERM_SHELL";
 
 /// Which pane of a session a surface fills (upstream's `StatusPane`), baked in as `NGTERM_PANE` so the status hook
 /// forwards `--pane` and a background pane's status records which surface blocked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StatusPane {
     /// The main pane.
     Left,

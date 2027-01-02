@@ -8,7 +8,9 @@ use ngterm_proto::Response;
 
 use crate::Core;
 use crate::dispatch::Dispatched;
-use crate::persist::writer::Landing;
+use crate::model::PaneRestore;
+use crate::persist::AppSettings;
+use crate::persist::writer::{self, Landing};
 
 const FIRST_PAUSE: Duration = Duration::from_millis(2);
 const LONGEST_PAUSE: Duration = Duration::from_millis(50);
@@ -98,6 +100,32 @@ impl<T> Unlanded<T> {
             before = older.before;
         }
         Some((written, before))
+    }
+}
+
+impl Core {
+    /// Puts back each restore mode and pin that the disk refused after its save was taken, unless a newer value came.
+    pub(crate) fn settle_unlanded(&mut self) {
+        if let Some((written, before)) = self.restore.unlanded_mode.settle(AppSettings::same_restore_mode)
+            && self.settings.same_restore_mode(&written)
+        {
+            self.settings.put_back_restore_mode(before);
+            // another settings change can have saved the refused mode meanwhile; after the quit save nothing may wait
+            if writer::defers() {
+                self.save_settings();
+            }
+        }
+        let mut refused = Vec::new();
+        self.restore.unlanded_pins.retain(|pane, changes| {
+            refused.extend(changes.settle(PaneRestore::same_pin).map(|change| (*pane, change)));
+            !changes.is_empty()
+        });
+        for ((id, pane), (written, before)) in refused {
+            let window = self.library.window_holding_session(id);
+            if let Some(store) = window.and_then(|window| self.library.store_mut(window)) {
+                store.put_back_pane_restore(&written, before, pane, id);
+            }
+        }
     }
 }
 

@@ -90,7 +90,7 @@ fn a_remote_window_saves_the_lead_its_rows_panes_hold_and_nothing_for_a_follower
     let saved = |remote: &mut Remote, role: &str| {
         let title = crate::PaneReport::Title(format!("ngterm-live-role;{nonce}:{role}:3"));
         assert!(remote.fixture.core.report_pane(a.id(), &token, &title));
-        assert!(remote.fixture.core.save_window_checked(remote.window));
+        assert!(remote.fixture.core.save_window(remote.window));
         RemoteWindowViewState::load(&view_path(remote))
             .sessions
             .get(&a.id())

@@ -646,10 +646,10 @@ impl Core {
         op_id: &str,
         sent: Option<&super::operations::CatalogPosition>,
         window: Option<&str>,
-    ) -> Response {
+    ) -> Dispatched {
         let window = match self.origin_window(window) {
             Ok(window) => window,
-            Err(refusal) => return Response::failure(self.origin_refusal(&refusal)),
+            Err(refusal) => return Dispatched::Done(Response::failure(self.origin_refusal(&refusal))),
         };
         self.ensure_origin_catalog(window);
         self.catalog_operation(op_id, sent, Some(window))

@@ -158,7 +158,7 @@ fn a_program_outside_its_panes_directory_is_not_sampled() {
     app.pass();
     app.model().set_current_cwd(&path(&elsewhere));
     let window = app.core.library().open_ids()[0];
-    assert!(app.core.save_window_checked(window));
+    assert!(app.core.save_window(window));
     assert_eq!(app.saved().foreground_command, None);
     let start = path(&app.cwd);
     app.model().set_current_cwd(&start);
@@ -204,7 +204,7 @@ fn a_failed_write_is_made_again_in_the_fresh_shell_mode_too() {
     let windows = app.dir.path().join("windows");
     let _ = std::fs::remove_dir_all(&windows);
     std::fs::write(&windows, "in the way").unwrap();
-    assert!(!app.core.save_window_checked(window));
+    assert!(!app.core.save_window(window));
     std::fs::remove_file(&windows).unwrap();
     app.pass();
     assert_eq!(app.saved().cwd, path(&app.cwd));
@@ -460,7 +460,7 @@ fn a_waiting_splits_command_keeps_its_directory_when_the_main_pane_moves() {
     let elsewhere = tempfile::tempdir().unwrap();
     app.model().set_current_cwd(&path(&elsewhere));
     let window = app.core.library().open_ids()[0];
-    assert!(app.core.save_window_checked(window));
+    assert!(app.core.save_window(window));
     host.fail_list("the server is gone");
     app.pass();
     let saved = app.saved();

@@ -680,9 +680,9 @@ impl LibraryPersistence {
         }
     }
 
-    /// Waits for the disk to take window `id`; whether it is on it.
-    pub(crate) fn wait_for_window(&self, id: Uuid) -> bool {
-        writer::wait(&self.window_path(id)) && writer::wait(&self.remote_view_path(id))
+    /// Follows the last save of window `id` to the disk.
+    pub(crate) fn follow_window(&self, id: Uuid) -> [writer::Landing; 2] {
+        [self.window_path(id), self.remote_view_path(id)].map(|path| writer::follow(&path))
     }
 
     /// Writes `windows.json`: the window list with open flags, and the frontmost window. The files of the removed windows

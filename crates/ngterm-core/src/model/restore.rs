@@ -145,12 +145,27 @@ impl AppStore {
         true
     }
 
-    /// Puts back what pane `pane` restored with before a change whose write failed.
-    pub(crate) fn put_back_pane_restore(&mut self, previous: PaneRestore, pane: StatusPane, id: Uuid) {
-        if let Some(restore) = self.session_mut(id).and_then(|session| session.pane_restore_mut(pane)) {
+    /// Puts back what pane `pane` restored with before the change to `written`, whose write failed. A newer pin stays,
+    /// and so does what else changed while the write waited.
+    pub(crate) fn put_back_pane_restore(
+        &mut self,
+        written: &PaneRestore,
+        previous: PaneRestore,
+        pane: StatusPane,
+        id: Uuid,
+    ) {
+        let Some(restore) = self.session_mut(id).and_then(|session| session.pane_restore_mut(pane)) else {
+            return;
+        };
+        if restore == written {
             *restore = previous;
-            self.save();
+        } else if restore.same_pin(written) {
+            restore.command = previous.command;
+            restore.agent_ended = previous.agent_ended;
+        } else {
+            return;
         }
+        self.save();
     }
 }
 

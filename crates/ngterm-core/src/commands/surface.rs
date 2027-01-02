@@ -6,7 +6,9 @@
 use std::time::Duration;
 
 use ngterm_host::{PasteOutcome, TextScope};
-use ngterm_proto::command::{BrowserCmd, ConfigCmd, LiveCmd, QuickCmd, RemoteCmd, SessionCmd, UpdateCmd, WindowCmd};
+use ngterm_proto::command::{
+    BrowserCmd, CatalogCmd, ConfigCmd, LiveCmd, QuickCmd, RemoteCmd, SessionCmd, UpdateCmd, WindowCmd,
+};
 use ngterm_proto::{Args, Command, ControlResult, Request};
 use uuid::Uuid;
 
@@ -153,6 +155,9 @@ pub(crate) fn deferred(core: &mut Core, request: &Request) -> Option<Dispatched>
         Command::Session(SessionCmd::OverlayExpand) => Some(super::overlay_text::begin_expand(core, request)),
         Command::Session(SessionCmd::Swap) => Some(super::panes::begin_swap(core, request)),
         Command::Session(SessionCmd::Restart) => Some(super::restart::begin(core, request)),
+        Command::Session(SessionCmd::Restore) => Some(super::restore::begin(core, request)),
+        Command::Restore(cmd) => Some(super::restore::begin_group(core, cmd, request)),
+        Command::Catalog(CatalogCmd::Op) => Some(super::catalog::begin_op(core, request)),
         Command::Quick(QuickCmd::Type | QuickCmd::Text) => Some(super::quick::begin(core, request)),
         Command::Config(ConfigCmd::Reload) => Some(super::config::begin_reload(core)),
         Command::Browser(BrowserCmd::Clear) => Some(super::browser::begin_clear(core, request)),

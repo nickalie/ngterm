@@ -2,7 +2,7 @@
 //! `CatalogOperationsTests`): a structural command sent with an `opID` runs once and answers its receipt, a repeat
 //! answers the same, a lookup fences an unseen id, and nothing only memory holds is handed out.
 
-use ngterm_proto::command::{CatalogCmd, LiveCmd, SessionCmd, WorkspaceCmd};
+use ngterm_proto::command::{CatalogCmd, LiveCmd, RestoreCmd, SessionCmd, WorkspaceCmd};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -442,7 +442,7 @@ fn fill_table(f: &mut Fixture, position: &CatalogPosition) {
     }
 }
 
-fn on_disk(dir: &std::path::Path) -> CatalogOperationTable {
+pub(super) fn on_disk(dir: &std::path::Path) -> CatalogOperationTable {
     serde_json::from_slice(&std::fs::read(dir.join(OPERATIONS_FILE_NAME)).unwrap()).unwrap()
 }
 
@@ -837,7 +837,7 @@ fn swap_request(session: Uuid, op_id: &str, epoch: String) -> Request {
 
 /// A core over a library bootstrapped from `dir` that serves its catalog there too, as `ngterm-headless` does; the
 /// path of its window's file.
-fn persistent_served(dir: &Path) -> (Core, PathBuf) {
+pub(super) fn persistent_served(dir: &Path) -> (Core, PathBuf) {
     let mut persistence = LibraryPersistence::new(dir);
     let library = persistence.bootstrap("/home/u");
     let window = library.active_window_id().expect("the seeded window");
@@ -1268,9 +1268,17 @@ fn new_workspace(core: &mut Core, op_id: &str) -> Response {
     })
 }
 
+fn choose_mode(core: &mut Core, mode: &str) -> Response {
+    core.dispatch(&Request {
+        cmd: Command::Restore(RestoreCmd::Mode),
+        target: None,
+        args: Some(args(|a| a.mode = Some(mode.to_owned()))),
+    })
+}
+
 /// With the state files' writer, the answers that promise a saved state still wait for the disk.
 #[test]
-fn a_receipt_a_pin_and_the_restore_mode_wait_for_the_disk() {
+fn a_receipt_and_the_restore_mode_wait_for_the_disk() {
     run_alone(|| {
         let dir = tempfile::tempdir().unwrap();
         let (mut core, file) = persistent_served(dir.path());
@@ -1290,14 +1298,12 @@ fn a_receipt_a_pin_and_the_restore_mode_wait_for_the_disk() {
         assert!(reply.ok, "{reply:?}");
         assert!(std::fs::read_to_string(&file).unwrap().contains("\"dev\""));
         assert!(on_disk(dir.path()).receipt("ws").is_some());
-        assert!(core.save_restore_mode(crate::persist::RestoreMode::Live));
+        assert!(choose_mode(&mut core, "live").ok);
         let settings = dir.path().join("settings.json");
         assert!(std::fs::read_to_string(&settings).unwrap().contains("live"));
 
         broken.store(true, Ordering::SeqCst);
-        let window = core.library().active_window_id().unwrap();
-        assert!(!core.save_window_checked(window));
-        assert!(!core.save_restore_mode(crate::persist::RestoreMode::None));
+        assert!(!choose_mode(&mut core, "none").ok);
         assert_eq!(core.configured_restore_mode(), crate::persist::RestoreMode::Live);
         assert!(!new_workspace(&mut core, "second").ok);
         assert!(on_disk(dir.path()).receipt("second").is_none());

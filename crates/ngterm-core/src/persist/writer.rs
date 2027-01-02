@@ -40,7 +40,6 @@ pub(crate) type Failures = BTreeMap<PathBuf, Failure>;
 
 /// A save that did not land after it was accepted.
 pub(crate) struct Failure {
-    error: io::Error,
     /// What the file did not get.
     pub(crate) bytes: Arc<[u8]>,
 }
@@ -186,20 +185,7 @@ pub fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Waits until nothing of `path` waits; false when its last save failed after it was accepted, which
-/// [`take_failure`] then gives.
-pub(crate) fn wait(path: &Path) -> bool {
-    WRITER.get().is_none_or(|writer| writer.wait(path))
-}
-
-/// Why the last save of `path` did not land after it was accepted; given once, here or by [`take_failures`].
-pub(crate) fn take_failure(path: &Path) -> Option<io::Error> {
-    let failure = WRITER.get()?.lock().failures.remove(path)?;
-    Some(failure.error)
-}
-
 /// Follows the last [`save`] of `path` to the disk.
-#[expect(dead_code, reason = "the commands that wait for the disk use it in the next change")]
 pub(crate) fn follow(path: &Path) -> Landing {
     WRITER
         .get()
@@ -402,13 +388,13 @@ impl Queue {
             }
             Err(error) => {
                 let _ = fs::remove_file(&save.temporary);
-                self.fail(save, error);
+                self.fail(save, &error);
             }
         }
     }
 
     /// Records the failed `save` and drops the last saves, unless a newer step of its file waits.
-    fn fail(&mut self, mut save: Save, error: io::Error) {
+    fn fail(&mut self, mut save: Save, error: &io::Error) {
         tracing::warn!(%error, path = %save.path.display(), "a state file was not saved");
         if self.step(&save.path).is_some() {
             self.pass_on(&mut save);
@@ -416,16 +402,16 @@ impl Queue {
         }
         for step in std::mem::take(&mut self.last) {
             if let Some(dropped) = step.discard() {
-                self.record(dropped, not_first());
+                self.record(dropped);
             }
         }
-        self.record(save, error);
+        self.record(save);
     }
 
-    fn record(&mut self, save: Save, error: io::Error) {
+    fn record(&mut self, save: Save) {
         save.followers.into_iter().for_each(|follower| follower.end(false));
         let bytes = save.bytes;
-        self.failures.insert(save.path, Failure { error, bytes });
+        self.failures.insert(save.path, Failure { bytes });
     }
 }
 
@@ -571,14 +557,6 @@ impl StateWriter {
         self.lock().pending(path)
     }
 
-    fn wait(&self, path: &Path) -> bool {
-        let mut queue = self.lock();
-        while queue.pending(path).is_some() {
-            queue = self.shared.changed(queue);
-        }
-        !queue.failures.contains_key(path)
-    }
-
     fn settle(&self, limit: Duration) -> MutexGuard<'_, Queue> {
         self.shared
             .changed
@@ -647,3 +625,5 @@ fn sweep(directory: &Path) {
 #[cfg(test)]
 #[path = "writer_tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::wait;

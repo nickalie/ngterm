@@ -21,7 +21,6 @@ pub(crate) mod headless;
 pub(crate) mod hooks;
 pub(crate) mod hud;
 pub(crate) mod keymap;
-#[expect(dead_code, reason = "the commands that wait for the disk use it in the next change")]
 pub(crate) mod landing;
 pub(crate) mod live;
 pub(crate) mod messages;

@@ -18,7 +18,7 @@
 //! upstream, its attach at launch is what connects the row. With no other unshown session that spawns, upstream's
 //! launch spawn pacer has nothing to pace, and the build has none.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::rc::Rc;
@@ -32,9 +32,10 @@ use crate::command_restore::{DENYLIST_FILE, DENYLIST_STARTER, parse_denylist};
 use ngterm_proto::ControlTree;
 
 use crate::command_restore::PaneForeground;
+use crate::commands::landing::Unlanded;
 use crate::commands::live::launch::{cached_foreground_group, live_foreground_group, pane_seed};
-use crate::model::{AppStore, Session, StatusPane, SurfaceSlot, WindowLibrary};
-use crate::persist::RestoreMode;
+use crate::model::{AppStore, PaneRestore, Session, StatusPane, SurfaceSlot, WindowLibrary};
+use crate::persist::{AppSettings, RestoreMode};
 use crate::projection::session_nodes;
 use crate::remote::ssh::ended_command;
 use crate::restore::capture::{
@@ -107,6 +108,9 @@ pub(crate) struct RestoreRuntime {
     /// read before it is dropped (`restore::autosave`).
     pub(crate) capture_generation: u64,
     pub(crate) exit_clock: ExitClock,
+    /// The restore modes and the pins whose saves wait for the disk ([`Core::settle_unlanded`]).
+    pub(crate) unlanded_mode: Unlanded<AppSettings>,
+    pub(crate) unlanded_pins: HashMap<(Uuid, StatusPane), Unlanded<PaneRestore>>,
 }
 
 impl fmt::Debug for RestoreRuntime {

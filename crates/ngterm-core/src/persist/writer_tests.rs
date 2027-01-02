@@ -45,6 +45,21 @@ impl Disk {
     }
 }
 
+/// Waits until nothing of `path` waits; false when its last save failed after it was accepted.
+pub(crate) fn wait(path: &Path) -> bool {
+    WRITER.get().is_none_or(|writer| writer.wait(path))
+}
+
+impl StateWriter {
+    fn wait(&self, path: &Path) -> bool {
+        let mut queue = self.lock();
+        while queue.pending(path).is_some() {
+            queue = self.shared.changed(queue);
+        }
+        !queue.failures.contains_key(path)
+    }
+}
+
 fn broken() -> io::Result<()> {
     Err(io::Error::other("the disk broke"))
 }

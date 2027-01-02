@@ -9,33 +9,42 @@ use ngterm_proto::{CatalogReceipt, Request, Response};
 use super::args_of;
 use crate::Core;
 use crate::catalog::operations::CatalogPosition;
+use crate::dispatch::Dispatched;
 use crate::error::ControlError;
 use crate::model::naming::trimmed_or_none;
 
-/// Answers `cmd`: a catalog's subscription (its stream starts once this reply is out) or operation lookup, else the
-/// refusal.
+/// Answers `cmd`: a catalog's subscription (its stream starts once this reply is out), else the refusal. `catalog.op`
+/// starts through [`begin_op`].
 pub(crate) fn dispatch(core: &mut Core, cmd: CatalogCmd, request: &Request) -> Result<Response, ControlError> {
     if !core.serves_any_catalog() {
         return Err(refusal(cmd, request));
     }
     match cmd {
         CatalogCmd::Subscribe => Ok(Response::success()),
-        CatalogCmd::Op => {
-            check_op_args(request).map_err(ControlError::rejected)?;
-            let op_id = request.target.as_deref().and_then(trimmed_or_none).unwrap_or_default();
-            let args = args_of(request);
-            let sent = args
-                .epoch
-                .as_deref()
-                .and_then(trimmed_or_none)
-                .zip(args.rev)
-                .map(|(epoch, rev)| CatalogPosition { epoch, rev });
-            if core.serves_catalog() {
-                return Ok(core.catalog_operation(&op_id, sent.as_ref(), None));
-            }
-            Ok(core.origin_catalog_operation(&op_id, sent.as_ref(), args.window.as_deref()))
-        }
+        CatalogCmd::Op => Err(ControlError::NotSupported(request.cmd)),
     }
+}
+
+/// Starts `catalog.op`, whose answer waits for the disk.
+pub(crate) fn begin_op(core: &mut Core, request: &Request) -> Dispatched {
+    if !core.serves_any_catalog() {
+        return Dispatched::Done(refusal(CatalogCmd::Op, request).into());
+    }
+    if let Err(error) = check_op_args(request) {
+        return Dispatched::Done(ControlError::rejected(error).into());
+    }
+    let op_id = request.target.as_deref().and_then(trimmed_or_none).unwrap_or_default();
+    let args = args_of(request);
+    let sent = args
+        .epoch
+        .as_deref()
+        .and_then(trimmed_or_none)
+        .zip(args.rev)
+        .map(|(epoch, rev)| CatalogPosition { epoch, rev });
+    if core.serves_catalog() {
+        return core.catalog_operation(&op_id, sent.as_ref(), None);
+    }
+    core.origin_catalog_operation(&op_id, sent.as_ref(), args.window.as_deref())
 }
 
 const SUBSCRIBE_NOT_SERVED: &str = "catalog.subscribe is not served by this ngterm";
