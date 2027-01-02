@@ -2142,3 +2142,169 @@ fn invalid_specifications(parent: isize, environment: &ICoreWebView2Environment,
         "the clear reports why it could not start"
     );
 }
+
+// MARK: - probe 2914
+
+/// An environment as wry makes it, with the tracking prevention of Edge on or off.
+fn probe_environment(user_data: &Path, tracking: bool, switches: &str) -> ICoreWebView2Environment {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2EnvironmentOptions,
+    };
+    use webview2_com::{CoreWebView2EnvironmentOptions, CreateCoreWebView2EnvironmentCompletedHandler};
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let options = CoreWebView2EnvironmentOptions::default();
+    // SAFETY: this thread alone has the options.
+    unsafe {
+        options.set_additional_browser_arguments(format!("{BROWSER_ARGUMENTS} {switches}"));
+        options.set_enable_tracking_prevention(tracking);
+    }
+    let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |code, environment| {
+        let _ = sender.send(code.map(|()| environment.unwrap()));
+        Ok(())
+    }));
+    // SAFETY: a COM call on this STA with strings that live through it.
+    unsafe {
+        CreateCoreWebView2EnvironmentWithOptions(
+            windows::core::PCWSTR::null(),
+            &HSTRING::from(user_data),
+            &ICoreWebView2EnvironmentOptions::from(options),
+            &handler,
+        )
+    }
+    .unwrap();
+    webview2_com::wait_with_pump(receiver).unwrap().unwrap()
+}
+
+fn probe_read(folder: &Path) -> usize {
+    std::fs::read_dir(folder).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| {
+                if entry.path().is_dir() {
+                    probe_read(&entry.path())
+                } else {
+                    std::fs::read(entry.path()).map_or(0, |bytes| bytes.len())
+                }
+            })
+            .sum()
+    })
+}
+
+/// Opens and closes pages as lines on stdin ask: `open|variant|folder|profile|private|address|switches`, `none`, `close`.
+#[test]
+#[ignore = "probe"]
+fn probe_starts() {
+    use std::io::BufRead as _;
+
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL, COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE, ICoreWebView2Profile3,
+    };
+
+    // SAFETY: this test thread's own apartment.
+    assert!(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED.cast_unsigned()) } >= 0);
+    let parent = host_window().unwrap();
+    let lists = PathBuf::from(std::env::var("PROBE_LISTS").unwrap());
+    let (sender, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let _ = sender.send(line.unwrap());
+        }
+    });
+    let mut environments: Vec<(String, ICoreWebView2Environment)> = Vec::new();
+    let mut pages: Vec<Native> = Vec::new();
+    let level = |native: &Native, set: bool| {
+        // SAFETY: COM calls on the web view's own thread, into a local.
+        unsafe {
+            let profile = native.webview().cast::<ICoreWebView2_13>().unwrap().Profile().unwrap();
+            let profile = profile.cast::<ICoreWebView2Profile3>().unwrap();
+            if set {
+                profile
+                    .SetPreferredTrackingPreventionLevel(COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE)
+                    .unwrap();
+            }
+            let mut level = COREWEBVIEW2_TRACKING_PREVENTION_LEVEL::default();
+            profile.PreferredTrackingPreventionLevel(&raw mut level).unwrap();
+            level.0
+        }
+    };
+    loop {
+        let line = match lines.try_recv() {
+            Ok(line) => line,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                let _ = pump_for(Duration::from_millis(5));
+                continue;
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+        };
+        let asked: Vec<&str> = line.trim().split('|').collect();
+        match asked[0] {
+            "open" => {
+                let (variant, folder, address) = (asked[1], asked[2], asked[5]);
+                let begun = Instant::now();
+                let read = if variant == "ahead" { probe_read(&lists) } else { 0 };
+                let ahead = begun.elapsed().as_secs_f64() * 1000.0;
+                let environment = match environments.iter().find(|(name, _)| name == folder) {
+                    Some((_, environment)) => environment.clone(),
+                    None => {
+                        let made = probe_environment(Path::new(folder), variant != "off", asked[6]);
+                        environments.push((folder.to_owned(), made.clone()));
+                        made
+                    }
+                };
+                let environment_made = begun.elapsed().as_millis();
+                let reports = Rc::new(RefCell::new(Vec::new()));
+                let mut page = spec(parent, Path::new(folder), &reports);
+                page.store.environment = Some(environment);
+                page.store.profile = asked[3].to_owned();
+                page.store.private = asked[4] == "1";
+                page.block_network = false;
+                page.grant = None;
+                page.trusted_document_script = None;
+                page.text_channel = false;
+                if address.is_empty() {
+                    page.text
+                        .as_ref()
+                        .unwrap()
+                        .lock()
+                        .unwrap()
+                        .replace("<title>Text</title>text".into());
+                } else {
+                    page.text = None;
+                }
+                let native = Native::create(&page).unwrap();
+                let created = begun.elapsed().as_millis();
+                if address.is_empty() {
+                    native.load_url(&scheme::text_address(uuid::Uuid::new_v4()));
+                } else {
+                    native.load_url(address);
+                }
+                let until = Instant::now() + Duration::from_secs(40);
+                let mut success = None;
+                while success.is_none() && Instant::now() < until {
+                    let _ = pump_for(Duration::from_millis(1));
+                    success = reports.borrow().iter().find_map(|report| match report {
+                        Report::Completed { success, .. } => Some(*success),
+                        _ => None,
+                    });
+                }
+                let loaded = begun.elapsed().as_millis();
+                println!(
+                    "PROBE {}",
+                    serde_json::json!({"ahead": ahead, "read": read, "environment": environment_made,
+                        "created": created, "loaded": loaded, "success": success, "level": level(&native, false)})
+                );
+                pages.push(native);
+            }
+            "none" => println!(
+                "PROBE {}",
+                serde_json::json!({"level": level(pages.last().unwrap(), true)})
+            ),
+            _ => {
+                pages.clear();
+                environments.clear();
+                println!("PROBE {}", serde_json::json!({"closed": true}));
+            }
+        }
+    }
+}
