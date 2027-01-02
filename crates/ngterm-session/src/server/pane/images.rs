@@ -15,6 +15,8 @@
 //! - An image whose first parts came before the client's snapshot comes after its last part ([`State::graphics_ran`]):
 //!   transparent and placed by the program's own keys, so the rows after it are right at once, then its pixels as above.
 //!   It does not wait for the answer to the part before it. If the parts make no image, the one that they replace goes.
+//!   When a flood of images makes the session's terminal drop the parts ([`State::images_dropped`]), each client drops
+//!   them at that place of the output.
 //! - A command acts on the screen that shows, so each screen has its own queue ([`Queue`]), which goes on where it
 //!   stopped when its screen shows again.
 //! - An image whose pixels change meanwhile is read again. After [`RESTARTS`] the program draws it all the time, and what
@@ -32,12 +34,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
-use ngterm_ghostty_vt::{KittyFormat, KittyImage, kitty_key};
+use ngterm_ghostty_vt::{KittyFormat, KittyGraphics, KittyImage, Terminal, kitty_key};
 
 use super::{Core, Pane, State, UPLOAD_WAIT};
 use crate::protocol::Images;
 use crate::server::clients::ClientId;
-use crate::server::snapshot::{LOAD, LOAD_END, Listed, Stored, late_image, no_image};
+use crate::server::snapshot::{LOAD, LOAD_END, Listed, Stored, late_image, no_image, on_hidden_screen, replaced_id};
 
 /// The pixels that one command draws, at least one row.
 const BAND: usize = 64 * 1024;
@@ -63,10 +65,13 @@ pub struct Uploads([Option<Upload>; 2]);
 pub struct Upload {
     /// The control data of the first part, which says what the last one does.
     head: Vec<u8>,
+    /// The image that the terminal had under the id of this one.
+    replaced: Option<u32>,
     /// The offset of the output after the first part.
     start: u64,
-    /// The offset of the output after the last part so far, and the generation of the images then.
+    /// The offset of the output after the last part so far.
     end: u64,
+    /// The generation of the images after the last graphics command so far.
     generation: u64,
     at: Instant,
 }
@@ -74,6 +79,7 @@ pub struct Upload {
 impl Upload {
     fn new(head: Vec<u8>, offset: u64, generation: u64) -> Self {
         Self {
+            replaced: replaced_id(&head),
             head,
             start: offset,
             end: offset,
@@ -90,7 +96,7 @@ fn is_part(control: Option<&[u8]>) -> bool {
 
 impl Uploads {
     /// Whether each screen has one.
-    pub(super) fn unfinished(&self) -> [bool; 2] {
+    pub(in crate::server) fn unfinished(&self) -> [bool; 2] {
         self.0.each_ref().map(Option::is_some)
     }
 
@@ -139,8 +145,12 @@ impl State {
         }
         if self.terminal.kitty_upload_open() {
             let graphics = self.terminal.kitty_graphics();
-            let generation = graphics.map_or(0, |graphics| graphics.generation());
-            let first = || Upload::new(control.unwrap_or_default().to_vec(), self.offset, generation);
+            let generation = graphics.as_ref().map_or(0, KittyGraphics::generation);
+            let there = |id: &u32| graphics.as_ref().is_some_and(|graphics| graphics.image(*id).is_some());
+            let first = || Upload {
+                replaced: control.and_then(replaced_id).filter(there),
+                ..Upload::new(control.unwrap_or_default().to_vec(), self.offset, generation)
+            };
             let upload = upload.get_or_insert_with(first);
             upload.generation = generation;
             if is_part(control) {
@@ -154,7 +164,7 @@ impl State {
         let terminal = &mut self.terminal;
         self.clients.image_late(upload.start, || {
             let mut listed = Listed::default();
-            let mut data = match late_image(terminal, &upload.head, upload.generation) {
+            let data = match late_image(terminal, &upload.head, upload.generation) {
                 Some((stored, data)) => {
                     let screen = if alternate {
                         &mut listed.alternate
@@ -164,16 +174,41 @@ impl State {
                     screen.push(stored);
                     data
                 }
-                None => no_image(&upload.head, control.unwrap_or_default()),
+                None => no_image(upload.replaced, control.unwrap_or_default()),
             };
-            if !terminal.at_ground() {
-                // the output stands between the ESC and the \ of the last part: this ends it, and that \ ends this
-                data.pop();
-                data.insert(0, b'\\');
-            }
-            (listed, data)
+            (listed, after_command(terminal, data))
         });
     }
+
+    /// The terminal dropped all images with the parts that came so far, at ground or after a graphics command. No command
+    /// of the program says so, thus each client that shows images is told, also one that has the first part.
+    pub(in crate::server) fn images_dropped(&mut self) {
+        let alternate = self.terminal.alternate_screen();
+        let uploads = std::mem::take(&mut self.replies.uploads).0;
+        for (upload, on_alternate) in uploads.into_iter().zip([false, true]) {
+            let Some(upload) = upload else {
+                continue;
+            };
+            self.clients.image_late(0, || {
+                let data = no_image(upload.replaced, b"");
+                let data = if on_alternate == alternate {
+                    data
+                } else {
+                    on_hidden_screen(alternate, &data)
+                };
+                (Listed::default(), after_command(&self.terminal, data))
+            });
+        }
+    }
+}
+
+/// `data` for the clients at a place of the output that is at ground or after the ESC that ended a graphics command.
+fn after_command(terminal: &Terminal, data: Vec<u8>) -> Vec<u8> {
+    if terminal.at_ground() {
+        return data;
+    }
+    // the \ ends that command, and the ESC stands before what the program sends next
+    [b"\\", &data[..], b"\x1b"].concat()
 }
 
 /// What the writer of a client does next.

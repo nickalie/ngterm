@@ -112,7 +112,8 @@ pub enum ClientEvent {
     },
     /// The output before it ended with the last part of an image whose first parts the client did not get: `data`, for
     /// the client's terminal as output, puts it there, transparent, and the pixels of `listed` are to follow too. When the
-    /// parts made no image, `data` deletes the one that they replaced.
+    /// parts made no image, `data` deletes the one that they replaced. It also comes when the session's terminal dropped
+    /// the parts in a flood of images, then to each client that shows images.
     ImageLate {
         epoch: u64,
         listed: super::snapshot::Listed,

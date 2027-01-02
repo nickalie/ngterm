@@ -930,42 +930,103 @@ fn an_image_that_never_ended_on_the_hidden_screen_takes_the_next_one_there_at_ea
 }
 
 #[test]
-fn an_image_from_a_file_that_takes_the_id_of_an_unfinished_one_stays_at_a_client() {
+fn a_command_with_a_file_that_ends_an_image_in_parts_does_at_a_client_what_it_does_alone() {
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), [1, 2, 3]).unwrap();
     let path = file.path().canonicalize().unwrap();
     let path = path.to_str().unwrap();
     // Ghostty takes no raw device path of Windows
     let path = STANDARD.encode(path.strip_prefix(r"\\?\").unwrap_or(path));
-    for (id, old) in [(2, true), (3, false)] {
+    for (case, old, parts, command, file_at, old_stays) in [
+        ("the same id", Some(2), 2, "a=T,i=2", Some(2), true),
+        ("another id", Some(2), 2, "a=T,i=3", Some(3), false),
+        ("no action", Some(2), 2, "i=2", Some(2), true),
+        ("a frame", Some(2), 2, "a=f,i=2", None, false),
+        ("a number", Some(1), 1, "a=T,I=7", Some(2), false),
+        ("a number that gets the free id", None, 1, "a=T,I=7", Some(1), true),
+    ] {
         let core = session();
-        let (first, _) = in_parts(&image('T', 2, 40, ""));
-        core.read(format!("{}\r\n{first}", image('T', 2, 50, "")).as_bytes());
+        let old_image = old.map_or(String::new(), |id| image('T', id, 50, "") + "\r\n");
+        let (first, _) = in_parts(&image('T', parts, 40, ""));
+        core.read(format!("{old_image}{first}").as_bytes());
         let mut viewer = attach_at_once(&core);
         viewer.terminal.set_kitty_image_media(true, None, false).unwrap();
-        core.read(format!("\x1b_Ga=T,q=2,t=f,i={id},f=24,s=1,v=1;{path}\x1b\\").as_bytes());
+        core.read(format!("\x1b_G{command},q=2,t=f,f=24,s=1,v=1;{path}\x1b\\").as_bytes());
         viewer.finish();
-        assert_eq!(viewer.pixels(id), Some(vec![1, 2, 3, 255]), "{id}");
-        assert_eq!(viewer.pixels(2).is_some(), old, "{id}");
+        if let Some(id) = file_at {
+            assert_eq!(viewer.pixels(id), Some(vec![1, 2, 3, 255]), "{case}");
+        }
+        assert_eq!(viewer.pixels(parts).is_some(), old_stays, "{case}");
+        assert!(rgba(&mut core.lock().terminal, parts).is_none(), "{case}");
     }
 }
 
 #[test]
-fn a_flood_that_drops_the_images_also_drops_the_parts_of_one() {
+fn a_flood_that_drops_the_images_ends_the_parts_of_one_at_each_client() {
+    const SHOW: &str = "\x1b[?1049h";
+    const HIDE: &str = "\x1b[?1049l";
+    let other_grid = GridSize { cols: 60, rows: 20 };
+    let small = image('T', 1, 10, "");
+    let flood = "\x1b_Ga=p,q=2,i=1,C=1\x1b\\".repeat(vt::MAX_IMAGE_PLACEMENTS + 1);
+    let next = format!("{}\r\n$ ", image('T', 3, 40, ",c=8,r=3"));
+    // the screen of the parts, what hides it before the flood, and what shows it again
+    for (screen, away, back) in [("", "", ""), ("", SHOW, HIDE), (SHOW, HIDE, SHOW)] {
+        // the flood ends between two sequences, inside one, and inside the next image, which is then the last part
+        for (cut, id) in [(0, 0), (0, 2), (2, 2), (20, 2)] {
+            let case = format!("{screen:?} {away:?} {cut} {id}");
+            let core = session();
+            core.read(format!("{screen}{small}\r\n").as_bytes());
+            let mut viewers = vec![attach_at_once(&core)];
+            // all the pixels, and no end
+            let whole = image('T', id, 50, ",c=20,r=4").replacen(';', ",m=1;", 1);
+            core.read(whole.as_bytes());
+            viewers.push(attach_at_once(&core));
+            viewers.push(Viewer::within(&core, Some(Images::Local), other_grid, Duration::ZERO));
+            let again = if away.is_empty() { "" } else { &small };
+            let after = format!("{back}\x1b[0m{next}");
+            core.read(format!("{away}{again}{flood}{}", &after[..cut]).as_bytes());
+            if cut == 0 {
+                assert_eq!(core.lock().terminal.kitty_placements(), 0, "{case}");
+                viewers.push(attach_at_once(&core));
+            }
+            core.read(&after.as_bytes()[cut..]);
+            let (cursor, pixels) = {
+                let mut state = core.lock();
+                (state.terminal.cursor(), rgba(&mut state.terminal, 3))
+            };
+            assert_eq!(pixels.is_some(), cut < 20, "{case}");
+            for (nth, viewer) in viewers.iter_mut().enumerate() {
+                viewer.finish();
+                assert_eq!(viewer.pixels(3), pixels, "{case}, viewer {nth}");
+                assert_eq!(viewer.terminal.cursor(), cursor, "{case}, viewer {nth}");
+                assert_eq!(viewer.answers.load(Ordering::Relaxed), 0, "{case}, viewer {nth}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_flood_of_commands_that_never_end_a_sequence_is_bounded_and_ends_the_parts_of_an_image() {
     let core = session();
-    let (first, _) = in_parts(&image('T', 2, 50, ",c=20,r=4"));
-    core.read(format!("{}\r\n{first}", image('T', 1, 10, "")).as_bytes());
-    core.read(
-        "\x1b_Ga=p,q=2,i=1,C=1\x1b\\"
-            .repeat(vt::MAX_IMAGE_PLACEMENTS + 1)
-            .as_bytes(),
-    );
+    core.read(image('T', 1, 10, "").as_bytes());
+    let mut viewers = vec![attach_at_once(&core)];
+    core.read(in_parts(&image('T', 2, 50, ",c=20,r=4")).0.as_bytes());
+    viewers.push(attach_at_once(&core));
+    // each ESC ends a command and starts the next one
+    let place = "_Ga=p,q=2,i=1,C=1\x1b";
+    core.read(format!("\x1b{}", place.repeat(vt::MAX_IMAGE_PLACEMENTS + 1)).as_bytes());
+    core.read(place.as_bytes());
     assert_eq!(core.lock().terminal.kitty_placements(), 0);
-    let mut viewer = attach_at_once(&core);
-    core.read(format!("{}\r\n$ ", image('T', 3, 40, ",c=8,r=3")).as_bytes());
-    viewer.finish();
-    viewer.assert_shows_the_session("after the flood");
-    assert_eq!(drawn(&mut viewer.terminal).len(), 1);
+    core.read(format!("{}below", &image('T', 3, 40, ",c=8,r=3")[1..]).as_bytes());
+    let mut state = core.lock();
+    let (cursor, pixels) = (state.terminal.cursor(), rgba(&mut state.terminal, 3));
+    drop(state);
+    assert!(pixels.is_some());
+    for viewer in &mut viewers {
+        viewer.finish();
+        assert_eq!(viewer.pixels(3), pixels);
+        assert_eq!(viewer.terminal.cursor(), cursor);
+    }
 }
 
 #[test]

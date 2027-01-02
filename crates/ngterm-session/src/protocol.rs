@@ -1280,7 +1280,8 @@ pub enum AttachServerMessage {
     /// Pixels of the images that the snapshot of `epoch` left transparent, fed to the client's terminal as output. They
     /// take no place in the output's offsets. After such a snapshot the first one has no data. One also comes, in order
     /// with the output, at the end of an image whose first parts came before the snapshot: it stores and places that
-    /// image, which moves the cursor, or deletes the image that it replaced. The client answers each with
+    /// image, which moves the cursor, or deletes the image that it replaced. So does one when the session's terminal
+    /// drops the parts of an image in a flood. The client answers each with
     /// [`AttachClientMessage::ImagesTaken`]. Only to a client with [`CAPABILITY_IMAGES`] or
     /// [`CAPABILITY_IMAGES_REMOTE`].
     Images { epoch: u64, data: Vec<u8> },

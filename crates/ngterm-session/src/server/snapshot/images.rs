@@ -11,7 +11,7 @@
 //! parts. [`LOAD`] stands for the first ones, so the client's terminal takes the last parts, and all else that the
 //! program sends, as the session's does, but makes no image of them. When the session's terminal has the image, the
 //! client gets it too ([`late_image`]). Until then both show the image whose id the program uses again. It goes at the
-//! client too when the parts make no image ([`no_image`]).
+//! client too when the parts make no image, or when the session's terminal drops them ([`no_image`]).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -33,8 +33,8 @@ const PLACEHOLDER: char = '\u{10EEEE}';
 /// client must not answer the program for it.
 pub const LOAD: &[u8] = b"\x1b_Ga=t,q=2,f=100,m=1;AAAA\x1b\\";
 
-/// Ends [`LOAD`], for a command that Ghostty would take as its next part.
-pub const LOAD_END: &[u8] = b"\x1b_Gm=0,q=2;\x1b\\";
+/// Ends [`LOAD`], or the parts of an image of the program: a deletion that names no image, and each one ends them.
+pub const LOAD_END: &[u8] = b"\x1b_Ga=d,d=i,q=2\x1b\\";
 
 /// The keys of a command that say where and how it shows an image.
 const DISPLAY_KEYS: &[u8] = b"pcrxywhXYzCUPQHV";
@@ -253,19 +253,34 @@ pub fn late_image(terminal: &mut Terminal, head: &[u8], generation: u64) -> Opti
     Some((image.stored, data))
 }
 
-/// As [`late_image`], for parts that made no image: it ends [`LOAD`], if the last part did not, and deletes the image
-/// that they replaced, as Ghostty does then. A frame replaces none. `last` is the control data of the command that ended
-/// the parts: a file under the same id shows at a client alone, whose terminal can read it.
+/// As [`late_image`], for parts that made no image: it ends them at the client, if the last command did not, and deletes
+/// the image that they `replaced`, as Ghostty does then. `last` is the control data of the command that ended them, empty
+/// for none: an image from a file shows at a client alone, whose terminal can read it, and can have taken that id.
 #[must_use]
-pub fn no_image(head: &[u8], last: &[u8]) -> Vec<u8> {
-    let frame = kitty_key(head, b'a') == Some(b"f");
-    let file = matches!(kitty_key(last, b't'), Some(b"f" | b"t" | b"s"));
-    let id = image_id(head);
-    let stays = frame || (file && image_id(last) == id);
-    match id.filter(|_| !stays) {
+pub fn no_image(replaced: Option<u32>, last: &[u8]) -> Vec<u8> {
+    let file = matches!(kitty_key(last, b'a'), None | Some(b"t" | b"T"))
+        && matches!(kitty_key(last, b't'), Some(b"f" | b"t" | b"s"));
+    let taken = image_id(last).filter(|_| file);
+    match replaced.filter(|id| taken != Some(*id)) {
         Some(id) => format!("\x1b_Ga=d,d=I,q=2,i={id}\x1b\\").into_bytes(),
         None => LOAD_END.to_vec(),
     }
+}
+
+/// The id whose image the parts replace that start with the control data `head`. A frame replaces none.
+#[must_use]
+pub fn replaced_id(head: &[u8]) -> Option<u32> {
+    image_id(head).filter(|_| kitty_key(head, b'a') != Some(b"f"))
+}
+
+/// `data` for the screen that a client's terminal does not show, where `alternate` is the one that it shows. Only the
+/// cursor of the hidden screen changes, and each way to show that screen sets it.
+#[must_use]
+pub fn on_hidden_screen(alternate: bool, data: &[u8]) -> Vec<u8> {
+    const SHOW: &[u8] = b"\x1b[?47h";
+    const HIDE: &[u8] = b"\x1b[?47l";
+    let (away, back) = if alternate { (HIDE, SHOW) } else { (SHOW, HIDE) };
+    [away, data, back].concat()
 }
 
 /// The id that the program gives an image in the control data `head`.

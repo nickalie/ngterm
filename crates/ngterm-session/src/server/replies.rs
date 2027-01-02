@@ -773,6 +773,8 @@ pub struct Replies {
     feeding: bool,
     /// A clear waits for a point of the program's output where it can be done ([`super::pane::Pane::clear`]).
     clear_due: Option<Clear>,
+    /// The images of the last feed are still to be bounded ([`State::bound_images_if_due`]).
+    bound_due: bool,
     /// The program ended: every read is denied without asking, and no Kitty barrier opens.
     denied: bool,
     /// How long a clipboard read waits for the owner's answer.
@@ -840,6 +842,7 @@ impl Replies {
             overflow_deadline: None,
             feeding: false,
             clear_due: None,
+            bound_due: false,
             denied: false,
             wait,
             kitty_wait,
@@ -1114,8 +1117,8 @@ impl State {
     }
 
     /// Feed each prefix once, forwarding its output before opening its Kitty barrier. Ghostty alone decides the
-    /// boundaries and whether the command ran; the scanner identifies its first payload byte, and says if more parts
-    /// of an image follow. A pending clear is done at the first point where it can be.
+    /// boundaries and whether the command ran; the scanner identifies its first payload byte and keeps its control data.
+    /// A pending clear is done at the first point where it can be, and so is the bound of the images.
     #[expect(
         clippy::expect_used,
         reason = "live handle, slice and nonempty flags satisfy the C argument contract"
@@ -1124,11 +1127,15 @@ impl State {
         self.replies.feeding = true;
         loop {
             self.clear_if_due();
+            self.bound_images_if_due(false);
             if bytes.is_empty() {
                 break;
             }
             let mut boundaries = Boundaries::APC_END;
-            boundaries.set(Boundaries::GROUND, self.replies.clear_due.is_some());
+            boundaries.set(
+                Boundaries::GROUND,
+                self.replies.clear_due.is_some() || self.replies.bound_due,
+            );
             let stop = self
                 .terminal
                 .vt_write_more_until(bytes, boundaries)
@@ -1148,6 +1155,7 @@ impl State {
             self.advance(chunk);
             if kitty {
                 self.graphics_ran();
+                self.bound_images_if_due(true);
                 self.barrier(discard);
             }
             bytes = rest;
@@ -1162,11 +1170,23 @@ impl State {
         }
         drop(writes);
         self.replies.feeding = false;
+        self.replies.bound_due = true;
+        self.bound_images_if_due(false);
+    }
+
+    /// Bounds the images of the feed before. In the middle of an image in parts this waits for the next place where the
+    /// clients can be told that the parts are gone: at ground, or after a graphics command (`ran`).
+    fn bound_images_if_due(&mut self, ran: bool) {
+        let tell = self.replies.uploads.unfinished().contains(&true);
+        if !self.replies.bound_due || (tell && !ran && !self.terminal.at_ground()) {
+            return;
+        }
+        self.replies.bound_due = false;
         match self.terminal.bound_images() {
             Ok(false) => {}
             Ok(true) => {
-                self.replies.uploads = Uploads::default();
                 tracing::warn!("too many images in a live session: all of them go");
+                self.images_dropped();
             }
             Err(err) => tracing::warn!(%err, "the images of a flood stay"),
         }

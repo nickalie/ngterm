@@ -73,7 +73,7 @@ mod history;
 mod images;
 
 pub use cursor::{mark_default as mark_default_cursor, restore_marked};
-pub use images::{LOAD, LOAD_END, Listed, Stored, late_image, no_image};
+pub use images::{LOAD, LOAD_END, Listed, Stored, late_image, no_image, on_hidden_screen, replaced_id};
 
 /// The longest unfinished sequence the session's terminal keeps for a snapshot: the largest default buffer of the
 /// library's APC protocols (`apc.Protocol.maxDefaultBytes`, 65 MiB for a Kitty image), the limit the library's own
@@ -195,7 +195,7 @@ fn capture_all(
     }
     if !terminal.alternate_screen() && wanted.as_ref().is_some_and(|wanted| wanted.unfinished[1]) {
         // the hidden screen keeps its parts, also when a program clears it and shows it again
-        out.extend([b"\x1b[?47h", LOAD, b"\x1b[?47l"].concat());
+        out.extend(on_hidden_screen(false, LOAD));
     }
     let switch = (terminal.alternate_screen() && continuation.is_some()).then(|| alternate_mode(terminal));
     if let Some(mode) = switch {
