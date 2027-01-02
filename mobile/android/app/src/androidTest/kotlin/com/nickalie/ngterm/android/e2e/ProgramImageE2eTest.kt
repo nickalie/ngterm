@@ -1,5 +1,6 @@
 package com.nickalie.ngterm.android.e2e
 
+import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.view.KeyEvent
 import androidx.compose.ui.test.onNodeWithText
@@ -7,6 +8,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.nickalie.ngterm.android.e2e.CatalogDriving.awaitRow
 import com.nickalie.ngterm.android.e2e.CatalogDriving.openTheMachine
 import com.nickalie.ngterm.android.e2e.PictureDriving.PICTURE
@@ -74,10 +77,24 @@ class ProgramImageE2eTest {
         orientation: Int,
         turned: (Int, Int) -> Boolean,
     ) {
-        compose.activityRule.scenario.onActivity { it.requestedOrientation = orientation }
+        var old: Activity? = null
+        compose.activityRule.scenario.onActivity {
+            old = it
+            it.requestedOrientation = orientation
+        }
+        // each query waits for a frame of the window that shows, without a limit: one of the old window never comes
+        compose.waitUntil(SessionLinkDriver.CONNECT_WAIT_MS) { resumed().any { it !== old } }
         compose.waitUntil(SessionLinkDriver.CONNECT_WAIT_MS) {
             val root = compose.onRoot().fetchSemanticsNode().size
             turned(root.width, root.height)
         }
+    }
+
+    private fun resumed(): Collection<Activity> {
+        var activities: Collection<Activity> = emptyList()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            activities = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+        }
+        return activities
     }
 }
