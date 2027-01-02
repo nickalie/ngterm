@@ -275,6 +275,7 @@ pub struct Launch {
 /// Runs the app until it quits; the exit status.
 #[must_use]
 pub fn run(launch: Launch) -> i32 {
+    LAUNCHING.store(true, Ordering::Release);
     // GPUI's Linux default quits when the last window closes, which hiding the quick terminal (a removed layer
     // surface) would trigger: this app quits only through its own quit path
     let app = gpui_kit::application()
@@ -292,7 +293,7 @@ pub fn run(launch: Launch) -> i32 {
         });
         let poster = Arc::downgrade(&posting);
         app.on_open_urls(move |urls| {
-            crate::state::session_link_open::open_urls(&poster, urls, !LAUNCHED.load(Ordering::Acquire));
+            crate::state::session_link_open::open_urls(&poster, urls, is_launching());
         });
     }
     // SIGTERM (the console's Ctrl events and the session's end on Windows) is this process's from here: it is the
@@ -757,9 +758,14 @@ fn drain_session_link(shell: &Shell, state: &Entity<AppState>, cx: &mut App) -> 
     })
 }
 
-/// Set once the launch has started the app: a URL the system opens before it came with the launch (upstream's
-/// `AppDelegate.launchFinished`).
-static LAUNCHED: AtomicBool = AtomicBool::new(false);
+/// Set until the launch has started the app.
+pub(crate) static LAUNCHING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the launch still runs: a URL the system opens then came with it (upstream's `AppDelegate.launchFinished`),
+/// and a quit cannot reach the main loop (`signals.rs`).
+pub(crate) fn is_launching() -> bool {
+    LAUNCHING.load(Ordering::Acquire)
+}
 
 /// The session link this launch was started with waits for the restored windows; from here a URL the system opens
 /// came after the launch.
@@ -769,7 +775,7 @@ fn open_launch_link(link: Option<String>, poster: &Poster) {
             state.session_link_opened(&link, Activation::default(), true, Instant::now());
         });
     }
-    LAUNCHED.store(true, Ordering::Release);
+    LAUNCHING.store(false, Ordering::Release);
 }
 
 /// The bus requests become main-loop tasks, in arrival order.
