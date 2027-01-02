@@ -263,15 +263,16 @@ impl HtmlHost for ClearHost {
         }
         log.clears += 1;
         log.clearing = true;
+        log.failure = None;
         Ok(StoreClear::Started)
     }
 
     fn saved_store_clear(&self) -> ClearProgress {
-        let mut log = self.0.borrow_mut();
+        let log = self.0.borrow();
         if log.clearing {
             ClearProgress::Running
         } else {
-            log.failure.take().map_or(ClearProgress::Done, ClearProgress::Failed)
+            log.failure.clone().map_or(ClearProgress::Done, ClearProgress::Failed)
         }
     }
 }
@@ -340,7 +341,7 @@ fn a_clear_the_web_engine_fails_answers_its_error() {
     log.borrow_mut().clearing = false;
     assert!(
         matches!(resume(&mut fixture.core), Dispatched::Done(response) if response == Response::success()),
-        "the failure was answered once"
+        "the failure is not the answer of the next clear"
     );
 }
 

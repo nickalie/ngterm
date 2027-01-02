@@ -1546,7 +1546,7 @@ fn store_ready(engine: &FakeEngine, cx: &mut TestAppContext, directory: &TempDir
 }
 
 #[gpui_kit::test]
-fn the_saved_store_clears_in_a_windows_hidden_web_view_and_reports_once(cx: &mut TestAppContext) {
+fn the_saved_store_clears_in_a_windows_hidden_web_view_and_reports_to_each_request(cx: &mut TestAppContext) {
     let engine = pumped(cx);
     let directory = TempDir::new().unwrap();
     store_ready(&engine, cx, &directory);
@@ -1561,11 +1561,15 @@ fn the_saved_store_clears_in_a_windows_hidden_web_view_and_reports_once(cx: &mut
         assert!(!store.private);
         engine.finish_clear(result.clone());
         settle_until(cx, || !with(|registry| registry.clearing));
-        assert_eq!(
-            PageHost.saved_store_clear(),
-            result.map_or_else(ClearProgress::Failed, |()| ClearProgress::Done)
-        );
-        assert_eq!(PageHost.saved_store_clear(), ClearProgress::Done);
+        for request in ["the first", "another"] {
+            assert_eq!(
+                PageHost.saved_store_clear(),
+                result
+                    .clone()
+                    .map_or_else(ClearProgress::Failed, |()| ClearProgress::Done),
+                "{request} request that waits"
+            );
+        }
     }
 }
 

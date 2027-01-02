@@ -211,7 +211,7 @@ impl HtmlHost for PageHost {
             } else {
                 registry
                     .clear_failure
-                    .take()
+                    .clone()
                     .map_or(ClearProgress::Done, ClearProgress::Failed)
             }
         })

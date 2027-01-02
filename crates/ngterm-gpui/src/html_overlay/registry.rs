@@ -326,7 +326,7 @@ impl HtmlHost for PageHost {
             } else {
                 registry
                     .clear_failure
-                    .take()
+                    .clone()
                     .map_or(ClearProgress::Done, ClearProgress::Failed)
             }
         })
@@ -966,7 +966,7 @@ fn saved_session(web: &Rc<dyn Web>) -> Option<SessionId> {
 /// while a page built on the store is still registered (a soft-closed session's included, whose login would be written
 /// back), and when the profile cannot be read; a profile never created has nothing to remove and is not created for
 /// it. The engine empties the store asynchronously; [`HtmlHost::saved_store_clear`] runs until it is done and then
-/// reports the engine's error, if any, once.
+/// reports the engine's error, if any, until the next clear.
 fn clear_saved_store() -> Result<StoreClear, String> {
     let (clearing, open, state_dir) = with(|registry| {
         let open = registry.pages.values().filter(|page| page.uses_saved_store()).count();

@@ -1047,7 +1047,8 @@ pub trait HtmlHost {
         Err(errors::PERSISTENT_UNAVAILABLE.to_owned())
     }
 
-    /// How the clear [`HtmlHost::clear_saved_store`] started is going; a failure is answered once.
+    /// How the clear [`HtmlHost::clear_saved_store`] started is going; a failure stays the answer until
+    /// the next clear starts, for each request that waits.
     fn saved_store_clear(&self) -> ClearProgress {
         ClearProgress::Done
     }

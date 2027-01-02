@@ -260,7 +260,7 @@ fn saved_pages_share_one_store_and_temporary_pages_get_separate_stores() {
 }
 
 #[gpui_kit::test]
-fn saved_store_clear_reports_completion_or_one_failure(cx: &mut TestAppContext) {
+fn saved_store_clear_reports_its_result_to_each_request(cx: &mut TestAppContext) {
     let web = replies();
     let dir = tempfile::tempdir().unwrap();
     with(|registry| registry.state_dir = Some(dir.path().to_owned()));
@@ -281,11 +281,15 @@ fn saved_store_clear_reports_completion_or_one_failure(cx: &mut TestAppContext) 
                 cx,
             );
         });
-        assert_eq!(
-            PageHost.saved_store_clear(),
-            result.map_or_else(ClearProgress::Failed, |()| ClearProgress::Done)
-        );
-        assert_eq!(PageHost.saved_store_clear(), ClearProgress::Done);
+        for request in ["the first", "another"] {
+            assert_eq!(
+                PageHost.saved_store_clear(),
+                result
+                    .clone()
+                    .map_or_else(ClearProgress::Failed, |()| ClearProgress::Done),
+                "{request} request that waits"
+            );
+        }
     }
     assert_eq!(web.cleared.borrow().len(), 2);
 }
@@ -308,7 +312,6 @@ fn an_engine_exit_finishes_a_pending_clear_and_shutdown_refuses_late_starts() {
     with(|registry| registry.clearing = true);
     engine_ended(WorkerEnd::Failed);
     assert_eq!(PageHost.saved_store_clear(), ClearProgress::Failed(ENDED.to_owned()));
-    assert_eq!(PageHost.saved_store_clear(), ClearProgress::Done);
     assert_eq!(engine().err().as_deref(), Some(ENDED));
     engine_ended(WorkerEnd::Failed);
     use_web(web.clone());
