@@ -38,9 +38,9 @@
 //! A program that waits for input can miss a key: the console host finds its input queue empty, releases its lock, and
 //! only then registers the wait (`ApiDispatchers::ServerGetConsoleInput` before microsoft/terminal#18816, with
 //! `ReadConsoleW` and `ReadFile` the same). A key that comes between the two stays in the queue and wakes nobody until
-//! the next input. Thus from the first win32-input-mode sequence on, a key-up follows the last write by
-//! [`WAKE_DELAY`]: it wakes the program, which then reads the key. None follows a write that ends inside a sequence or a
-//! character ([`Tail`]), as the key-up would cut it.
+//! the next input. Thus a key-up follows the last write by [`WAKE_DELAY`]: it wakes the program, which then reads the
+//! key. None follows a write that ends inside a sequence or a character ([`Tail`]), as the key-up would cut it. One that
+//! is due before the console host asked for win32-input-mode waits for that.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -862,8 +862,8 @@ fn os_error(err: &io::Error) -> Option<u32> {
 }
 
 /// The next chunk for the writer, which holds it (`busy`) until written: what is queued, or a [`KEY_UP`] when nothing is
-/// by `wake_at`; `None` once the outbox closed.
-fn next_chunk(shared: &Shared, wake_at: Option<Instant>) -> Option<Chunk> {
+/// by `wake_at` and the console host reads it; `None` once the outbox closed.
+fn next_chunk(shared: &Shared, inner: &Inner, wake_at: Option<Instant>) -> Option<Chunk> {
     let mut outbox = shared.outbox();
     loop {
         if outbox.gate == Gate::Closed {
@@ -876,7 +876,9 @@ fn next_chunk(shared: &Shared, wake_at: Option<Instant>) -> Option<Chunk> {
             return Some(chunk);
         }
         let wait = match wake_at {
-            Some(at) if outbox.gate == Gate::Open => at.saturating_duration_since(Instant::now()),
+            Some(at) if outbox.gate == Gate::Open && inner.win32_input.load(Ordering::Acquire) => {
+                at.saturating_duration_since(Instant::now())
+            }
             _ => IDLE_WAIT,
         };
         if wait.is_zero() {
@@ -893,13 +895,13 @@ fn next_chunk(shared: &Shared, wake_at: Option<Instant>) -> Option<Chunk> {
 
 /// Write the outbox into the console's input pipe, a chunk at a time, until it closes or a write fails; a chunk after a
 /// resize leads with [`Inner::resize_lead`], and each chunk from the first lead or key record on goes through
-/// [`free_held_keys`] and, unless it ends inside a sequence, is followed by one [`KEY_UP`] when no other chunk comes
+/// [`free_held_keys`]. A chunk that does not end inside a sequence is followed by one [`KEY_UP`] when no other chunk comes
 /// within `wake_delay`. Characters go as presses if the console host takes them.
 fn write_loop(shared: &Shared, inner: &Inner, wake_delay: Duration) {
     let mut sent_record = false;
     let mut tail = Tail::Whole;
     let mut wake_at = None;
-    while let Some(chunk) = next_chunk(shared, wake_at) {
+    while let Some(chunk) = next_chunk(shared, inner, wake_at) {
         let mut writer = &inner.input;
         let lead = inner.resize_lead();
         let presses = chunk.characters && inner.takes_presses();
@@ -928,7 +930,7 @@ fn write_loop(shared: &Shared, inner: &Inner, wake_delay: Duration) {
         };
         wake_at = Instant::now()
             .checked_add(wake_delay)
-            .filter(|_| sent_record && tail == Tail::Whole && bytes != KEY_UP);
+            .filter(|_| tail == Tail::Whole && bytes != KEY_UP);
         shared.outbox().busy = false;
         shared.outbox_changed.notify_all();
         if let Err(err) = result {
@@ -1665,9 +1667,9 @@ mod tests {
     }
 
     #[test]
-    fn one_key_up_follows_the_last_write_after_a_key_record() {
+    fn one_key_up_follows_the_last_write() {
         let (actor, pipes) = waking_win32_input_actor(WAKE_DELAY);
-        for chunk in [RECORD, b"a"] {
+        for chunk in [&b"line\r"[..], RECORD, b"a"] {
             let queued = Instant::now();
             actor.handle.write_input(chunk).expect("queued");
             assert_eq!(pipes.written(chunk.len() + KEY_UP.len()), [chunk, KEY_UP].concat());
@@ -1692,7 +1694,32 @@ mod tests {
     }
 
     #[test]
-    fn no_key_up_follows_a_write_before_the_first_key_record() {
+    fn the_key_up_of_an_early_write_waits_until_the_console_host_reads_it() {
+        let (master, pipes) = piped_master();
+        let actor = start_on(windows_build(), Duration::ZERO, master, |_| {});
+        actor.handle.write_input(b"a").expect("queued");
+        assert_eq!(pipes.written(1), b"a");
+        let key_up = std::thread::scope(|scope| {
+            let next = scope.spawn(|| pipes.written(KEY_UP.len()));
+            std::thread::sleep(WAKE_DELAY * 4);
+            assert!(!next.is_finished(), "a key-up came before the request");
+            pipes.feed(WIN32_INPUT_MODE);
+            next.join().expect("the reader")
+        });
+        assert_eq!(key_up, KEY_UP);
+    }
+
+    #[test]
+    fn an_esc_after_the_key_up_of_plain_text_goes_as_a_win32_key() {
+        let (actor, pipes) = waking_win32_input_actor(WAKE_DELAY);
+        actor.handle.write_input(b"a").expect("queued");
+        assert_eq!(pipes.written(1 + KEY_UP.len()), [b"a", KEY_UP].concat());
+        actor.handle.write_input(b"\x1b").expect("queued");
+        assert_eq!(pipes.written(ESC_KEY.len()), ESC_KEY);
+    }
+
+    #[test]
+    fn no_key_up_follows_a_bare_esc() {
         let (actor, pipes) = waking_win32_input_actor(WAKE_DELAY);
         actor.handle.write_input(b"\x1b").expect("queued");
         std::thread::sleep(WAKE_DELAY * 4);
