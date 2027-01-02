@@ -46,6 +46,10 @@ def _ampersand(address, folder):
     return f"ping -t {address} >/dev/null &"
 
 
+def _nohup(address, folder):
+    return f"nohup ping -t {address} >/dev/null 2>&1 &"
+
+
 def _typed(address):
     return ["ping", "-t", address]
 
@@ -91,6 +95,21 @@ def _type_ping(ctl, sid, address):
     assert_ok(ctl.request("session.type", sid, text=f"ping -t {address}\n"))
     wait_until(lambda: running([address]), timeout=SHELL_START)
     _wait_typed(ctl, sid, address)
+
+
+def _rerun_pane(launch, shell):
+    """An app that starts the programs of its panes again, and a session at the prompt of `shell`."""
+    path = None if shell == "sh" else windows_shell(shell)
+    if path is None and shell != "sh":
+        pytest.skip(f"no {shell} on this machine")
+    ctl = launch(settings={"restoreMode": "rerun"}, pane_shell=path)
+    sid = assert_ok(ctl.request("session.new"))["id"]
+    ctl.wait_mounted(sid, "left")
+    if shell == "sh":
+        ctl.wait_text(sid, r"\$\s*\Z", timeout=SHELL_START)
+    else:
+        wait_prompt(ctl, sid, shell)
+    return ctl, sid
 
 
 def _live_powershell(launch):
@@ -181,6 +200,20 @@ def test_an_import_of_the_line_editor_keeps_the_typed_program_in_the_foreground(
 
 @WINDOWS_SHELLS
 @LIVE
+@pytest.mark.covers("field:tree.session.foreground", "field:tree.session.foregroundShell")
+def test_an_import_of_the_line_editor_keeps_a_later_program_in_the_background(launch, tmp_path):
+    ctl, sid = _live_powershell(launch)
+    behind, typed = addresses(2)
+    assert_ok(ctl.request("session.type", sid, text="Import-Module PSReadLine -Force; 'IM' + 'PORTED'\n"))
+    ctl.wait_text(sid, r"(?m)^IMPORTED$", timeout=SHELL_START)
+    wait_prompt(ctl, sid, "pwsh")
+    _start_background(ctl, sid, "pwsh", _no_new_window(behind, tmp_path), behind)
+    _type_ping(ctl, sid, typed)
+    assert running([behind]) == {behind}
+
+
+@WINDOWS_SHELLS
+@LIVE
 @pytest.mark.covers("field:tree.session.foreground")
 def test_a_shell_in_the_typed_program_does_not_take_its_foreground(launch, tmp_path):
     """As `ssh` to a host whose shell reports its prompts and its command lines too."""
@@ -209,19 +242,11 @@ def test_a_shell_in_the_typed_program_does_not_take_its_foreground(launch, tmp_p
         pytest.param("cmd", _minimized, id="cmd-minimized"),
         pytest.param("cmd", _start_b, id="cmd-start-b"),
         pytest.param("sh", _ampersand, id="git-bash"),
+        pytest.param("sh", _nohup, id="git-bash-nohup"),
     ],
 )
 def test_a_rerun_starts_only_the_typed_program_again(launch, tmp_path, shell, background):
-    path = None if shell == "sh" else windows_shell(shell)
-    if path is None and shell != "sh":
-        pytest.skip(f"no {shell} on this machine")
-    ctl = launch(settings={"restoreMode": "rerun"}, pane_shell=path)
-    sid = assert_ok(ctl.request("session.new"))["id"]
-    ctl.wait_mounted(sid, "left")
-    if shell == "sh":
-        ctl.wait_text(sid, r"\$\s*\Z", timeout=SHELL_START)
-    else:
-        wait_prompt(ctl, sid, shell)
+    ctl, sid = _rerun_pane(launch, shell)
     behind, typed = addresses(2)
     _start_background(ctl, sid, shell, background(behind, tmp_path), behind)
     _type_ping(ctl, sid, typed)
@@ -231,3 +256,18 @@ def test_a_rerun_starts_only_the_typed_program_again(launch, tmp_path, shell, ba
     ctl.wait_mounted(sid, "left")
     _wait_typed(ctl, sid, typed)
     assert running([behind, typed]) == {typed}
+
+
+@WINDOWS_SHELLS
+@pytest.mark.covers("behavior:restore.rerun-replays-captured-command", "field:tree.session.foregroundShell")
+def test_a_rerun_leaves_a_prompt_after_a_program_in_the_background_of_git_bash(launch, tmp_path):
+    ctl, sid = _rerun_pane(launch, "sh")
+    (behind,) = addresses(1)
+    _start_background(ctl, sid, "sh", _nohup(behind, tmp_path), behind)
+    gone = functools.partial(wait_until, lambda: not running([behind]), timeout=TREE_END)
+    ctl = launch.relaunch(ctl, between=gone)
+    ctl.wait_mounted(sid, "left")
+    assert_ok(ctl.request("session.type", sid, text=_print_line("sh", "AFTERRELAUNCH")))
+    ctl.wait_text(sid, r"(?m)^AFTERRELAUNCH$", timeout=SHELL_START)
+    ctl.wait_tree(lambda tree: _at_prompt(find_session(tree, sid), "sh"))
+    assert running([behind]) == set()
