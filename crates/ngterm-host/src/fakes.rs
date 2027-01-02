@@ -473,13 +473,20 @@ pub struct FakeSessionHost {
 
 /// What the calls of a [`FakeSessionHost`] wait on while it is set.
 #[derive(Default)]
-struct Hold(Mutex<bool>, Condvar);
+struct Hold(Mutex<Held>, Condvar);
+
+#[derive(Default)]
+struct Held {
+    on: bool,
+    /// How long all its calls waited so far.
+    waited: Duration,
+}
 
 impl Hold {
     const STEP: Duration = Duration::from_millis(10);
 
     fn set(&self, held: bool) {
-        *lock(&self.0) = held;
+        lock(&self.0).on = held;
         self.1.notify_all();
     }
 
@@ -488,7 +495,7 @@ impl Hold {
     fn ends_within(&self, limit: Duration) -> bool {
         let mut held = lock(&self.0);
         let mut waited = Duration::ZERO;
-        while *held {
+        while held.on {
             if waited >= limit {
                 return false;
             }
@@ -498,6 +505,7 @@ impl Hold {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
             waited += Self::STEP;
+            held.waited += Self::STEP;
         }
         true
     }
@@ -554,10 +562,11 @@ impl FakeSessionHost {
         HeldLists(self)
     }
 
-    /// Whether the listings still wait.
+    /// How long the listings waited in all holds so far. While one waits, this is a clock that a stop of the test
+    /// process does not move on.
     #[must_use]
-    pub fn holds_lists(&self) -> bool {
-        *lock(&self.lists_held.0)
+    pub fn lists_waited(&self) -> Duration {
+        lock(&self.lists_held.0).waited
     }
 
     /// Whether the listings answer within `timeout`.
@@ -1540,10 +1549,10 @@ mod tests {
         host.insert("ngterm-a", "$ ");
         let held = host.hold_lists();
         assert!(host.list_within(Duration::from_millis(20)).is_err());
-        assert!(host.holds_lists());
+        assert_eq!(host.lists_waited(), Duration::from_millis(20));
         drop(held);
-        assert!(!host.holds_lists());
         assert_eq!(host.list_within(Duration::from_millis(20)).unwrap().len(), 1);
+        assert_eq!(host.lists_waited(), Duration::from_millis(20));
     }
 
     #[test]

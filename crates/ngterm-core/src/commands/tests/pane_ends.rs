@@ -352,6 +352,18 @@ fn a_close_that_can_be_undone_answers_at_once() {
     assert!(live.kills().is_empty());
 }
 
+/// The longest that the main loop may stand still for an end that the session server does not answer.
+const AT_ONCE: Duration = Duration::from_secs(1);
+
+/// Runs `step` while a listing of the stopped `host` waits, and fails with `late` if the listing waited for `limit`
+/// meanwhile.
+fn within<T>(host: &FakeSessionHost, limit: Duration, late: &str, step: impl FnOnce() -> T) -> T {
+    let end = host.lists_waited() + limit;
+    let done = step();
+    assert!(host.lists_waited() < end, "{late}");
+    done
+}
+
 type InTheStall = dyn Fn(&mut Live);
 
 /// Waits until `host` was asked for `count` listings with a limit.
@@ -374,8 +386,9 @@ fn stall(live: &mut Live, daemon: &str, end: impl FnOnce(&mut Live), in_the_stal
     live.core().finish_pane_ends();
     // the one that ran out, and the one that stays open
     await_listings(&host, 2);
-    in_the_stall(live);
-    assert!(host.holds_lists(), "the main loop waited for the stopped server");
+    within(&host, AT_ONCE, "the main loop waited for the stopped server", || {
+        in_the_stall(live);
+    });
     assert!(host.kills().is_empty(), "a kill went to a stopped server");
     drop(stalled);
     land(live, &posted);
@@ -384,8 +397,10 @@ fn stall(live: &mut Live, daemon: &str, end: impl FnOnce(&mut Live), in_the_stal
 /// [`stall`] in which the pane of `live` closes.
 fn go_on_after_a_stall(live: &mut Live, in_the_stall: impl FnOnce(&mut Live)) {
     let close = |live: &mut Live| {
-        let answer = answered(live, SessionCmd::Close, |_| {});
-        assert!(answer.try_recv().is_err(), "the close held the main loop");
+        let host = Arc::clone(&live.host);
+        let answer = within(&host, AT_ONCE, "the close held the main loop", || {
+            answered(live, SessionCmd::Close, |_| {})
+        });
         polls::recv(&answer, NO_ANSWER);
     };
     let daemon = daemon_name(live.left);
@@ -517,8 +532,9 @@ fn a_pane_opened_again_at_once_in_a_stall_takes_its_end_back() {
     let host = Arc::clone(&live.host);
     let stalled = host.hold_lists();
     let answer = answered(&mut live, SessionCmd::Close, |_| {});
-    reopen_and_start(&mut live);
-    assert!(answer.try_recv().is_err(), "the pane waited for the stopped server");
+    within(&host, AT_ONCE, "the pane waited for the stopped server", || {
+        reopen_and_start(&mut live);
+    });
     drop(stalled);
     polls::recv(&answer, NO_ANSWER);
     live.core().commit();
@@ -594,6 +610,9 @@ fn a_scratch_that_waited_for_a_kill_that_fails_gets_no_second_one() {
     assert!(live.host.session(&daemon).is_some());
 }
 
+/// The longest that a quit may wait for the one listing of an end, which has 3 s.
+const LONGEST_QUIT: Duration = Duration::from_secs(5);
+
 /// The next launch has the orphan then.
 #[test]
 fn a_quit_waits_for_no_stopped_server() {
@@ -603,8 +622,9 @@ fn a_quit_waits_for_no_stopped_server() {
     let host = Arc::clone(&live.host);
     let _stalled = host.hold_lists();
     let answer = answered(&mut live, SessionCmd::Close, |_| {});
-    live.core().finish_pane_ends();
-    assert!(host.holds_lists(), "the quit waited for the stopped server");
+    within(&host, LONGEST_QUIT, "the quit waited for the stopped server", || {
+        live.core().finish_pane_ends();
+    });
     assert!(answer.try_recv().is_ok(), "the quit went on with no answer sent");
     assert!(live.host.kills().is_empty());
 }
