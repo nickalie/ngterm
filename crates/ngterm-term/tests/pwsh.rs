@@ -1,7 +1,7 @@
 #![cfg(feature = "local")]
 //! A live pane's PowerShell 7 (`pwsh`) with this repository's integration, over a real PTY and the pane's terminal:
 //! after a Ctrl+C stops the prompt, the prompt drawn again carries its own marks on its own row, so `jump_to_prompt`
-//! lands on it and on the prompts around it.
+//! lands on it and on the prompts around it. It also lands on a prompt of the user's that replaced the integration's.
 //!
 //! Linux only, and only with a `pwsh` on `PATH` (every CI runner carries one): Windows' pseudoconsole re-renders the
 //! screen, and on the macOS runner the shell's output stopped when the screen was full, for a cause not found yet
@@ -90,6 +90,19 @@ fn top_line(pane: &Pane) -> String {
     pane.frame().frame.lines()[0].clone()
 }
 
+/// A pane in `dir` whose profile runs `profile`, then loads the integration.
+fn spawn(shell: PathBuf, dir: &Path, profile: &str) -> TestResult<Pane> {
+    let command = PaneCommand::new(shell)
+        .args(LoginShell::Pwsh.script_flags())
+        .arg(format!("{profile} ; {PROBE_KEY} ; {}", shell_integration::PWSH_LOAD))
+        .cwd(dir)
+        .env_clear();
+    let command = environment(dir)?
+        .into_iter()
+        .fold(command, |command, (key, value)| command.env(key, value));
+    Ok(Pane::spawn(&command, &PaneConfig::new(SIZE))?)
+}
+
 #[test]
 fn a_prompt_drawn_again_after_a_ctrl_c_is_a_prompt_to_jump_to() -> TestResult {
     let Some(shell) = pwsh() else {
@@ -97,18 +110,7 @@ fn a_prompt_drawn_again_after_a_ctrl_c_is_a_prompt_to_jump_to() -> TestResult {
         return Ok(());
     };
     let dir = tempfile::tempdir()?;
-    let command = PaneCommand::new(shell)
-        .args(LoginShell::Pwsh.script_flags())
-        .arg(format!(
-            "{HELD_PROMPT} ; {PROBE_KEY} ; {}",
-            shell_integration::PWSH_LOAD
-        ))
-        .cwd(dir.path())
-        .env_clear();
-    let command = environment(dir.path())?
-        .into_iter()
-        .fold(command, |command, (key, value)| command.env(key, value));
-    let pane = Pane::spawn(&command, &PaneConfig::new(SIZE))?;
+    let pane = spawn(shell, dir.path(), HELD_PROMPT)?;
 
     let mut probes = 0;
     wait_text(&pane, "<held>");
@@ -157,6 +159,41 @@ fn a_prompt_drawn_again_after_a_ctrl_c_is_a_prompt_to_jump_to() -> TestResult {
     wait_frame(&pane, |frame| frame.lines()[0] == "<held>");
     pane.scroll(Scroll::Prompts(1));
     wait_frame(&pane, |frame| frame.lines()[0].starts_with(redrawn));
+    drop(pane);
+    Ok(())
+}
+
+#[test]
+fn a_prompt_that_replaces_the_integrations_is_a_prompt_to_jump_to() -> TestResult {
+    let Some(shell) = pwsh() else {
+        eprintln!("SKIPPED: no pwsh on PATH");
+        return Ok(());
+    };
+    let dir = tempfile::tempdir()?;
+    let pane = spawn(shell, dir.path(), "function global:prompt { 'ok> ' }")?;
+
+    let mut probes = 0;
+    type_line(&pane, &mut probes, "function prompt { 'mine' + '> ' }")?;
+    wait_text(&pane, "mine>");
+    for name in ["first", "second"] {
+        type_line(&pane, &mut probes, &format!("1..30 | % {{ \"{name} $_\" }}"))?;
+        wait_text(&pane, &format!("{name} 30"));
+    }
+    wait_frame(&pane, |frame| {
+        frame
+            .lines()
+            .iter()
+            .rev()
+            .find(|line| !line.is_empty())
+            .is_some_and(|line| line.trim_end() == "mine>")
+    });
+
+    for name in ["second", "first"] {
+        pane.scroll(Scroll::Prompts(-1));
+        wait_frame(&pane, |frame| {
+            frame.lines()[0].starts_with(&format!("mine> 1..30 | % {{ \"{name}"))
+        });
+    }
     drop(pane);
     Ok(())
 }

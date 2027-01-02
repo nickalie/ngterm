@@ -219,6 +219,29 @@ fn expect_prompt_after(client: &mut Client, text: &[u8], from: usize) -> usize {
     end
 }
 
+/// Read `client` until it shows a prompt at or after the offset `from` that the integration did not draw: `text`, then
+/// the integration's marks up to its input mark, `end` the D mark among them, and no second prompt. Where the input mark
+/// ends.
+#[track_caller]
+fn expect_kept_prompt_after(client: &mut Client, text: &[u8], end: Option<&[u8]>, from: usize) -> usize {
+    let shown = expect_raw_after(client, text, from);
+    let input = expect_raw_after(client, INPUT_MARK, shown);
+    let marks = &client.output[shown..input];
+    let has = |mark: &[u8]| find_end(marks, mark, 0).is_some();
+    let output = String::from_utf8_lossy(marks);
+    assert!(
+        !has(PROMPT_MARK),
+        "the integration drew its prompt over the user's: {output:?}"
+    );
+    assert!(has(KEPT_PROMPT_MARK), "no prompt mark: {output:?}");
+    assert!(has(b"\x1b]7;kitty-shell-cwd://"), "no directory: {output:?}");
+    match end {
+        Some(end) => assert!(has(end), "no {:?}: {output:?}", String::from_utf8_lossy(end)),
+        None => assert!(!has(b"\x1b]133;D"), "a second end of the command: {output:?}"),
+    }
+    input
+}
+
 /// Whether `bytes` hold only carriage returns and CSI sequences: nothing that shows as text.
 fn only_rendering(mut bytes: &[u8]) -> bool {
     while let Some((&first, rest)) = bytes.split_first() {
@@ -239,6 +262,8 @@ fn only_rendering(mut bytes: &[u8]) -> bool {
 
 /// The integration's mark where a prompt starts.
 const PROMPT_MARK: &[u8] = b"\x1b]133;A\x07";
+/// The integration's mark at the end of a prompt that it did not draw.
+const KEPT_PROMPT_MARK: &[u8] = b"\x1b]133;P\x07";
 /// The integration's mark where a prompt's input starts.
 const INPUT_MARK: &[u8] = b"\x1b]133;B\x07";
 /// The cursor query `PSReadLine` sends on Unix once it reads a line, its terminal out of the cooked mode.
@@ -986,6 +1011,24 @@ fn a_ctrl_c_during_a_prompt_that_draws_itself_leaves_powershells_prompt() -> Tes
     Ok(())
 }
 
+/// What keeps the integration's prompt in `$global:inner`.
+const KEEP_INNER: &str =
+    "$global:inner = (Microsoft.PowerShell.Management\\Get-Item -LiteralPath Function:\\prompt).ScriptBlock";
+
+/// A pane of `shell` with the prompt `ok> ` of a profile, the integration, and then `after`.
+fn ok_prompt_pane(name: &str, shell: &str, dir: &Path, after: &str) -> TestResult<(Pane, Client)> {
+    let resources = staged_resources(dir)?;
+    let environment = session_environment(dir, &resources)?;
+    let mut argv = vec![shell.to_owned()];
+    argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
+    argv.push(format!(
+        "function global:prompt {{ 'ok> ' }} ; {} ; {after}",
+        shell_integration::PWSH_LOAD
+    ));
+    let (pane, creator) = Pane::spawn(config(name, dir, session(argv, &environment, dir)))?;
+    Ok((pane, Client::new(creator)))
+}
+
 /// A Ctrl+C that stops the prompt after the integration's own prompt function ended still leaves the integrated prompt.
 /// PowerShell drops all output of a prompt whose pipeline it stopped, up to the end of that pipeline, and shows its
 /// bare `PS>`. A prompt of the user's that wraps the integration's holds there, so the Ctrl+C always lands after it.
@@ -993,24 +1036,15 @@ fn a_ctrl_c_during_a_prompt_that_draws_itself_leaves_powershells_prompt() -> Tes
 fn a_ctrl_c_after_the_integrations_prompt_ended_leaves_the_integrated_prompt() -> TestResult {
     for shell in powershells()? {
         let dir = tempfile::tempdir()?;
-        let resources = staged_resources(dir.path())?;
-        let environment = session_environment(dir.path(), &resources)?;
-        let wrapper = "$global:hold = $true ; $global:inner = (Microsoft.PowerShell.Management\\Get-Item -LiteralPath \
-                       Function:\\prompt).ScriptBlock ; function global:prompt { $text = & $global:inner ; \
+        let wrapper = "$global:hold = $true ; function global:prompt { $text = & $global:inner ; \
                        if ($global:hold) { [System.Console]::Write('<held>') ; \
                        Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600 } ; $text }";
-        let mut argv = vec![shell];
-        argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
-        argv.push(format!(
-            "function global:prompt {{ 'ok> ' }} ; {} ; {wrapper}",
-            shell_integration::PWSH_LOAD
-        ));
-        let (pane, creator) = Pane::spawn(config(
+        let (pane, mut client) = ok_prompt_pane(
             "pwsh-prompt-wrapped",
+            &shell,
             dir.path(),
-            session(argv, &environment, dir.path()),
-        ))?;
-        let mut client = Client::new(creator);
+            &format!("{KEEP_INNER} ; {wrapper}"),
+        )?;
         let held = expect_raw_after(&mut client, b"<held>", 0);
         pane.write(b"\x03")?;
         let redrawn = expect_prompt_after(&mut client, b"ok> ", held);
@@ -1041,32 +1075,68 @@ fn a_ctrl_c_after_the_integrations_prompt_ended_leaves_the_integrated_prompt() -
     Ok(())
 }
 
-/// A prompt that the user defines at the prompt replaces the integration's, and the line editor does not draw over it.
+/// A prompt that the user defines at the prompt replaces the integration's. The line editor does not draw over it, also
+/// after a command line ran the integration's prompt and a Ctrl+C stopped that line, and the prompt gets its marks.
 #[test]
-fn a_prompt_that_replaces_the_integrations_is_not_drawn_over() -> TestResult {
+fn a_prompt_that_replaces_the_integrations_keeps_its_text_and_gets_its_marks() -> TestResult {
     for shell in powershells()? {
         let dir = tempfile::tempdir()?;
-        let resources = staged_resources(dir.path())?;
-        let environment = session_environment(dir.path(), &resources)?;
-        let spec = session(LoginShell::Pwsh.login_arguments(&shell), &environment, dir.path());
-        let (pane, creator) = Pane::spawn(config("pwsh-prompt-replaced", dir.path(), spec))?;
-        let mut client = Client::new(creator);
-        type_at_prompt(&pane, &mut client, 1, "function prompt { 'mine' + '> ' }")?;
-        let mine = expect_raw_after(&mut client, b"mine> ", 0);
-        let reading = if cfg!(unix) {
-            expect_raw_after(&mut client, CURSOR_QUERY, mine)
-        } else {
-            mine
-        };
-        type_from(&pane, &mut client, reading, "'next-' + 'line'")?;
-        let ran = expect_raw_after(&mut client, b"next-line", reading);
-        let next = expect_raw_after(&mut client, b"mine> ", ran);
-        assert_eq!(
-            find_end(&client.output[..next], PROMPT_MARK, mine),
-            None,
-            "the integration drew its prompt over the user's: {:?}",
-            String::from_utf8_lossy(&client.output)
-        );
+        let (pane, mut client) = ok_prompt_pane("pwsh-prompt-replaced", &shell, dir.path(), KEEP_INNER)?;
+        type_at_prompt(
+            &pane,
+            &mut client,
+            1,
+            &format!("function prompt {{ 'mine' + '> ' }} ; {}", exit_three()),
+        )?;
+        let kept = expect_kept_prompt_after(&mut client, b"mine> ", Some(b"\x1b]133;D;3\x07"), 0);
+        // a line that runs the integration's prompt ends there for the marks, and the next lines have their own end
+        type_at_prompt(
+            &pane,
+            &mut client,
+            2,
+            "$null = & $global:inner ; 'sleep' + 'ing' ; Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600",
+        )?;
+        let sleeping = expect_raw_after(&mut client, b"sleeping", kept);
+        pane.write(b"\x03")?;
+        let kept = expect_kept_prompt_after(&mut client, b"mine> ", None, sleeping);
+        type_at_prompt(&pane, &mut client, 3, "'next-' + 'line'")?;
+        let ran = expect_raw_after(&mut client, b"next-line", kept);
+        expect_kept_prompt_after(&mut client, b"mine> ", Some(b"\x1b]133;D;0\x07"), ran);
+        pane.kill(true)?;
+    }
+    Ok(())
+}
+
+/// A prompt of the user's that runs the integration's only at times gets its marks each time: the line editor does not
+/// draw over the prompt without it, nor over the bare `PS>` of one that a Ctrl+C stopped before it got to it.
+#[test]
+fn a_prompt_that_skips_the_integrations_keeps_its_text_and_gets_its_marks() -> TestResult {
+    for shell in powershells()? {
+        let dir = tempfile::tempdir()?;
+        let wrapper = "$global:mode = '' ; function global:prompt { if ($global:mode -eq 'plain') { return 'plain' + '> ' } \
+                       ; if ($global:mode -eq 'hold') { [System.Console]::Write('<held>') ; \
+                       Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600 } ; & $global:inner }";
+        let (pane, mut client) = ok_prompt_pane(
+            "pwsh-prompt-skipped",
+            &shell,
+            dir.path(),
+            &format!("{KEEP_INNER} ; {wrapper}"),
+        )?;
+        let first = expect_prompt_after(&mut client, b"ok> ", 0);
+        type_at_prompt(
+            &pane,
+            &mut client,
+            1,
+            &format!("$global:mode = 'plain' ; {}", exit_three()),
+        )?;
+        let plain = expect_kept_prompt_after(&mut client, b"plain> ", Some(b"\x1b]133;D;3\x07"), first);
+        type_at_prompt(&pane, &mut client, 2, "$null = & $global:inner ; $global:mode = 'hold'")?;
+        let held = expect_raw_after(&mut client, b"<held>", plain);
+        pane.write(b"\x03")?;
+        let bare = expect_kept_prompt_after(&mut client, b"PS>", None, held);
+        type_at_prompt(&pane, &mut client, 3, &format!("$global:mode = '' ; {}", exit_three()))?;
+        let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07", bare);
+        expect_prompt_after(&mut client, b"ok> ", ran);
         pane.kill(true)?;
     }
     Ok(())
