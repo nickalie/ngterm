@@ -227,6 +227,12 @@ harness = false
 name = "macos_dead_key"
 harness = false
 
+# The keys that wait while a program asks for the clipboard, in a real window on the main thread GPUI wants
+# (tests/prompt_keys.rs).
+[[test]]
+name = "prompt_keys"
+harness = false
+
 # The font CoreText and DirectWrite choose for an emoji cluster (tests/emoji_font.rs).
 [[test]]
 name = "emoji_font"
