@@ -733,12 +733,10 @@ impl PageState {
         self.drag.borrow().ratio.unwrap_or(model)
     }
 
-    /// The model took the ratio (a new plan with no drag running): the drag's own goes.
-    pub fn settle(&self) {
+    /// The model took the ratio (a new plan with no drag running): the drag's own goes. Whether there was one.
+    pub fn settle(&self) -> bool {
         let mut drag = self.drag.borrow_mut();
-        if drag.start.is_none() {
-            drag.ratio = None;
-        }
+        drag.start.is_none() && drag.ratio.take().is_some()
     }
 }
 

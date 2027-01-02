@@ -185,12 +185,15 @@ pub fn sync(core: &Core, config: &TerminalConfig, cx: &mut App) -> bool {
         cx.refresh_windows();
     }
     let colors = colors(config, core.settings());
-    kit::sync(&colors, cx);
+    if kit::sync(&colors, cx) {
+        cx.refresh_windows();
+    }
     if cx.try_global::<Chrome>().is_some_and(|shown| shown.0 == colors) {
         return false;
     }
     tracing::debug!(background = %colors.background, sidebar = %colors.sidebar, "chrome colors applied");
     cx.set_global(Chrome(colors));
+    cx.refresh_windows();
     true
 }
 

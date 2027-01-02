@@ -1,0 +1,103 @@
+//! The frames a sync asks for: none while nothing on the screen changed, one for each change that shows.
+
+use ngterm_core::PaneReport;
+use ngterm_core::model::{AgentIndicator, AgentStatus};
+
+use super::*;
+
+type Change = Box<dyn FnOnce(&mut Shell<'_>)>;
+
+impl Shell<'_> {
+    /// Lands `change` with its settle and syncs the window, and counts the frames drawn for it.
+    fn frames_for(&mut self, change: impl FnOnce(&mut Self)) -> usize {
+        self.settle();
+        let before = self.view.read_with(self.cx, |view, _| view.renders.frames.get());
+        change(self);
+        self.state.settle();
+        self.settle();
+        self.view.read_with(self.cx, |view, _| view.renders.frames.get()) - before
+    }
+
+    fn store(&mut self) -> &mut ngterm_core::model::AppStore {
+        self.state.core.library_mut().store_mut(self.window).unwrap()
+    }
+
+    fn report(&mut self, session: Uuid, report: &PaneReport) {
+        let token = self.view.read_with(self.cx, |view, cx| {
+            let deck = view.deck().read(cx);
+            let pane = deck.terminals().find(|pane| pane.spec.session == session);
+            pane.expect("the session has a terminal").token().to_owned()
+        });
+        assert!(self.state.core.report_pane(session, &token, report));
+    }
+}
+
+#[gpui_kit::test]
+fn a_report_that_changes_nothing_on_the_screen_draws_no_frame(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    let hidden = s.session("u").unwrap();
+    assert_eq!(s.frames_for(|_| {}), 0, "a settle alone");
+    for title in ["⠋ a task", "⠙ a task"] {
+        let frames = s.frames_for(|s| s.report(hidden, &PaneReport::Title(title.to_owned())));
+        assert_eq!(frames, 0, "{title}");
+    }
+}
+
+#[gpui_kit::test]
+fn each_change_that_shows_draws_a_frame(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    let (hidden, shown) = (s.session("u").unwrap(), s.session("var").unwrap());
+    let status = |status, blink| AgentIndicator {
+        status,
+        blink,
+        ..AgentIndicator::default()
+    };
+    let changes: Vec<(&str, Change)> = vec![
+        (
+            "a status",
+            Box::new(move |s| {
+                s.store()
+                    .set_agent_indicator(status(AgentStatus::Blocked, false), hidden);
+            }),
+        ),
+        (
+            "its blink",
+            Box::new(move |s| {
+                s.store()
+                    .set_agent_indicator(status(AgentStatus::Blocked, true), hidden);
+            }),
+        ),
+        (
+            "a directory in the name",
+            Box::new(move |s| s.report(hidden, &PaneReport::Pwd("/home/u/other".to_owned()))),
+        ),
+        (
+            "a split",
+            Box::new(move |s| {
+                s.session_command(
+                    ngterm_proto::command::SessionCmd::Split,
+                    ngterm_proto::Args {
+                        mode: Some("on".to_owned()),
+                        ..ngterm_proto::Args::default()
+                    },
+                );
+            }),
+        ),
+        (
+            "another session",
+            Box::new(move |s| {
+                s.store().select_session(Some(hidden));
+            }),
+        ),
+        (
+            "and back",
+            Box::new(move |s| {
+                s.store().select_session(Some(shown));
+            }),
+        ),
+    ];
+    for (name, change) in changes {
+        assert!(s.frames_for(change) > 0, "{name}");
+        assert_eq!(s.frames_for(|_| {}), 0, "after {name}");
+    }
+}

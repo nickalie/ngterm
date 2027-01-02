@@ -230,14 +230,14 @@ pub struct WindowView {
     search: Entity<SearchBar>,
     /// What a remote window's connection strip says ([`crate::remote_strip`]).
     strip: ngterm_core::remote::catalog::RemoteWindowStrip,
+    drawn: Option<Drawn>,
     /// The sidebar's session search field, which the title bar or the sidebar draws.
     search_field: Entity<crate::sidebar_search::SearchField>,
     switcher: Entity<SessionSwitcher>,
     /// Whether an alert was up at the last sync: the GUI ask it covered takes the keyboard back once it goes.
     alert_up: bool,
-    /// What the last render told the window's pages about what covers them.
     #[cfg(test)]
-    covered: Cell<bool>,
+    renders: Renders,
     layers: Vec<(Layer, AnyView)>,
     /// The OS window title's writes, coalesced so an animated title lands at most twice a second (upstream's
     /// `WindowAccessor.setTitle`, #817); a due trailing write is a timer on the window.
@@ -263,6 +263,24 @@ pub struct WindowView {
     raised: RaiseCell,
     poster: Poster,
     _subscriptions: Vec<Subscription>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct Renders {
+    /// What the last render told the window's pages about what covers them.
+    covered: Cell<bool>,
+    frames: Cell<usize>,
+}
+
+/// What the window draws beside its views, as of the last sync.
+#[derive(Debug, PartialEq)]
+struct Drawn {
+    strip: ngterm_core::remote::catalog::RemoteWindowStrip,
+    ask: Option<AnchorTarget>,
+    alert: bool,
+    menu: bool,
+    switcher: bool,
 }
 
 /// A window's first activation's knowledge of its build, shared with its activation observer ([`FirstFocus`]).
@@ -370,11 +388,12 @@ impl WindowView {
             settings: None,
             search,
             strip: ngterm_core::remote::catalog::RemoteWindowStrip::default(),
+            drawn: None,
             search_field,
             switcher,
             alert_up: false,
             #[cfg(test)]
-            covered: Cell::new(false),
+            renders: Renders::default(),
             layers,
             title: TitleThrottle::new(TITLE_WRITE_INTERVAL, UNTITLED),
             closing,
@@ -1030,8 +1049,23 @@ impl WindowView {
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.reveal_search_cursor(window, cx));
         self.sync_title(core, dialog || alert, window, cx);
-        cx.notify();
+        self.notify_if_drawn_changed(alert, cx);
         focused
+    }
+
+    /// Asks for a frame if the last sync changed what the window draws itself; its views ask for their own.
+    fn notify_if_drawn_changed(&mut self, alert: bool, cx: &mut Context<Self>) {
+        let drawn = Drawn {
+            strip: self.strip.clone(),
+            ask: self.ask.as_ref().and_then(|ask| ask.target),
+            alert,
+            menu: self.menu_open(cx),
+            switcher: self.switcher.read(cx).is_active(),
+        };
+        if self.drawn.as_ref() != Some(&drawn) {
+            self.drawn = Some(drawn);
+            cx.notify();
+        }
     }
 
     /// Whether a menu of the sidebar or the app menu is open: it holds the keyboard and is drawn over the content.
@@ -1173,6 +1207,8 @@ impl WindowView {
 
 impl Render for WindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        self.renders.frames.set(self.renders.frames.get() + 1);
         self.track_painted(window);
         let background = crate::chrome::backing(&crate::chrome::current(cx), window, cx);
         let appearance = crate::chrome::translucency(cx).appearance(window.is_fullscreen());
@@ -1202,7 +1238,7 @@ impl Render for WindowView {
                 .iter()
                 .any(|(layer, _)| !matches!(layer, Layer::Search | Layer::Switcher));
         #[cfg(test)]
-        self.covered.set(covered);
+        self.renders.covered.set(covered);
         crate::html_overlay::set_covered(window, covered, cx);
         crate::chrome::window_root("window", cx)
             .capture_key_up(|event: &KeyUpEvent, window, cx| {

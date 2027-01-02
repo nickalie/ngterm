@@ -217,7 +217,31 @@ pub struct OverlayLayer {
     pane_pages: Vec<OverlayPage>,
 }
 
+/// What a page draws of its overlays ([`OverlayLayer::drawn`]).
+#[derive(Debug, PartialEq)]
+pub struct DrawnOverlays {
+    terminals: Vec<gpui_kit::EntityId>,
+    placement: Option<ProgramPlacement>,
+    frame: Option<ProgramPlacement>,
+    pages: Vec<(gpui_kit::EntityId, bool)>,
+}
+
 impl OverlayLayer {
+    #[must_use]
+    pub fn drawn(&self) -> DrawnOverlays {
+        DrawnOverlays {
+            terminals: self.terminals().map(|overlay| overlay.view.entity_id()).collect(),
+            placement: self.placement,
+            frame: self.frame,
+            pages: self
+                .program_page
+                .iter()
+                .chain(&self.pane_pages)
+                .map(|page| (page.element.entity_id(), page.shown))
+                .collect(),
+        }
+    }
+
     /// The session-wide program's terminal.
     #[must_use]
     pub fn program(&self) -> Option<&OverlayTerminal> {

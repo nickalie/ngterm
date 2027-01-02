@@ -102,6 +102,16 @@ impl PageState {
     }
 }
 
+/// What the element draws from the page, beside its colors: [`Page::apply_theme`] redraws those.
+#[derive(Debug, PartialEq)]
+struct Drawn {
+    overlay: HtmlOverlay,
+    on_screen: bool,
+    origin_host: Option<String>,
+    waiting: bool,
+    engine: Option<super::engine_wait::Wait>,
+}
+
 /// Where a page is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Life {
@@ -136,6 +146,8 @@ pub(super) struct Page {
     element_window: Cell<Option<AnyWindowHandle>>,
     /// The window the page was last drawn in, which its prompts open over.
     window: Cell<Option<AnyWindowHandle>>,
+    /// What the last apply had the element draw.
+    drawn: RefCell<Option<Drawn>>,
     /// The size and scale the element was last laid out at.
     geometry: Cell<Option<Geometry>>,
     /// The element holds the keyboard: the engine's page is told so, also when it is made later.
@@ -200,6 +212,7 @@ impl Page {
             element: RefCell::new(None),
             element_window: Cell::new(None),
             window: Cell::new(None),
+            drawn: RefCell::new(None),
             geometry: Cell::new(None),
             focused: Cell::new(false),
             preedit: RefCell::new(None),
@@ -351,6 +364,21 @@ impl Page {
     pub(super) fn refresh(&self, cx: &mut App) {
         if let Some(element) = self.element() {
             element.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    fn refresh_if_drawn_changed(&self, cx: &mut App) {
+        let waiting = self.waits_for_engine();
+        let drawn = Drawn {
+            overlay: self.overlay(),
+            on_screen: self.on_screen(),
+            origin_host: self.origin_host(),
+            waiting,
+            engine: waiting.then(registry::engine_wait).flatten(),
+        };
+        if self.drawn.borrow().as_ref() != Some(&drawn) {
+            self.drawn.replace(Some(drawn));
+            self.refresh(cx);
         }
     }
 
@@ -865,7 +893,7 @@ impl Page {
         if let Some(page) = &self.text_bridge {
             page.apply(overlay, on_screen);
         }
-        self.refresh(cx);
+        self.refresh_if_drawn_changed(cx);
         if !on_screen {
             self.end_prompt(cx);
         }
