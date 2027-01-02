@@ -5,6 +5,7 @@
 #   0001 a disabled menu item reports its disabled state to assistive technology (`aria_disabled`), as AppKit does
 #        for upstream's disabled NSMenuItem
 #   0002 a color swatch that has the keyboard shows it, so a keyboard user sees which color Enter picks
+#   0003 an open context menu stays on the screen when its trigger moves, as a sidebar row does
 #
 # The source is the crates.io archive of GPUI_COMPONENT_VERSION, verified against GPUI_COMPONENT_SHA256 (the
 # checksum Cargo.lock recorded for it before the patch), unpacked verbatim apart from its Cargo.lock (which pins
@@ -37,7 +38,7 @@ case "${1:-}" in
   "") ;;
   --check) mode=check ;;
   --diff) mode='diff' ;;
-  -h | --help) sed -n '2,18s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+  -h | --help) sed -n '2,20s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
   *) die "unknown argument: $1 (see --help)" ;;
 esac
 

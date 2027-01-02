@@ -1247,7 +1247,8 @@ the same, through `scripts/vendor-portable-pty.sh` (`--check`, `--diff`), and so
 role), through `scripts/vendor-accesskit-atspi.sh`, and `vendor/accesskit_windows` (AccessKit's UI Automation
 mapping: a highlighted menu item keeps its Invoke pattern), through `scripts/vendor-accesskit-windows.sh`, and
 `vendor/gpui-component` (gpui-kit's widgets: a disabled menu item reports its disabled state to assistive
-technology, a color swatch shows that it has the keyboard), through `scripts/vendor-gpui-component.sh`.
+technology, a color swatch shows that it has the keyboard, an open context menu stays when its row moves), through
+`scripts/vendor-gpui-component.sh`.
 
 A press of assistive technology (AT-SPI, UIA, VoiceOver) differs from GPUI's (`build/patches/gpui-pre/0011`). GPUI
 presses the pointer at the center of the control, also when the control is out of view or something covers it, so the

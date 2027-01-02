@@ -1559,6 +1559,29 @@ fn a_find_bar_shown_with_its_session_gets_the_keyboard_when_the_menu_closes(cx: 
 }
 
 #[gpui_kit::test]
+fn a_row_menu_stays_open_when_its_row_moves(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    s.open_menu("row menu");
+    let (window, before) = (s.window, s.cx.debug_bounds("row:var").unwrap());
+    let first = s.session("u").unwrap();
+    let store = s.state.core.library_mut().store_mut(window).unwrap();
+    store.close_session(first);
+    s.settle();
+    let after = s.cx.debug_bounds("row:var").unwrap();
+    assert!(
+        !after.contains(&before.center()),
+        "the row is not at the press any more"
+    );
+    assert_eq!(s.menus_drawn(), 1, "its menu is still on the screen");
+    assert!(!s.terminal_focused(), "and has the keyboard");
+    s.cx.simulate_keystrokes("escape");
+    s.settle();
+    assert_eq!(s.menus_drawn(), 0, "Escape closes it");
+    assert!(s.terminal_focused(), "the terminal has the keyboard back");
+}
+
+#[gpui_kit::test]
 fn a_find_bar_gone_before_the_menu_closes_leaves_the_terminal_the_keyboard(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.cx.activate_a11y();
