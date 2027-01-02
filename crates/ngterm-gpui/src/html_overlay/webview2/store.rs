@@ -1,20 +1,26 @@
-//! The browser stores of `WebView2` pages: one `WebView2` environment per state directory, its user data folder
-//! `<state>/browser/webview2`, holding a profile per store (`WebView2`'s multi-profile support). The saved store is
+//! The browser stores of `WebView2` pages: two `WebView2` environments per state directory, the web pages' with its user
+//! data folder `<state>/browser/webview2` and the local pages' with `<state>/browser/webview2-local` ([`Browser`]), each
+//! holding a profile per store (`WebView2`'s multi-profile support). The saved store, always a web page's, is
 //! the profile named by the state directory's browser profile id (`ngterm_core::html::profile`, as the WPE host keys
 //! `<state>/browser/<id>/` by it), so saved logins outlive the page, the session and the app; every other page gets
-//! an `InPrivate` profile of its own, kept in memory and gone with the page, except the profile the anchor holds, which
-//! stays loaded until a saved page's anchor replaces it or the app quits. `WebView2` still makes a folder for each such
-//! profile, which is removed once the page closed; the anchored profile's folder and any left behind (the app ended
-//! first) go when the next environment is made.
+//! an `InPrivate` profile of its own, kept in memory and gone with the page, except the profile the browser's anchor
+//! holds, which stays loaded until a saved page's anchor replaces it or the app quits. `WebView2` still makes a folder for
+//! each such profile, which is removed once the page closed; the anchored profile's folder and any left behind (the app
+//! ended first) go when the next run makes its first page.
 
 use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
-/// The environment's user data folder under the state directory.
+use super::native_view::Browser;
+
+/// The user data folder of `browser`'s environment under the state directory: two browsers cannot share one.
 #[must_use]
-pub fn user_data_folder(state_dir: &Path) -> PathBuf {
-    state_dir.join("browser").join("webview2")
+pub fn user_data_folder(state_dir: &Path, browser: Browser) -> PathBuf {
+    state_dir.join("browser").join(match browser {
+        Browser::Web => "webview2",
+        Browser::Local => "webview2-local",
+    })
 }
 
 /// The saved store's profile name, by the browser profile id.
@@ -90,10 +96,11 @@ mod tests {
     }
 
     #[test]
-    fn the_stores_are_profiles_of_one_environment_under_the_state_directory() {
+    fn the_stores_are_profiles_of_the_environments_under_the_state_directory() {
         let state = Path::new(r"C:\Users\u\AppData\Local\ngterm");
-        let data = user_data_folder(state);
-        assert_eq!(data, state.join("browser").join("webview2"));
+        let data = user_data_folder(state, Browser::Web);
+        assert_eq!(data, state.join("browser").join("webview2"), "saved logins stay there");
+        assert_ne!(user_data_folder(state, Browser::Local), data);
         let saved = saved_profile(Uuid::nil());
         let page = page_profile();
         assert!(valid_profile_name(&saved) && valid_profile_name(&page));

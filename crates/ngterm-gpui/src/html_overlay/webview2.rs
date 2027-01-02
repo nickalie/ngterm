@@ -9,9 +9,10 @@
 //! show; anything the app draws over the content (a dialog, the palette, a popover, a menu, the switcher, an alert)
 //! hides the pages of its window meanwhile ([`set_covered`]), as a native window cannot sit under the app's drawing.
 //!
-//! - Stores (`store`): one `WebView2` environment per state directory, the saved store a profile named by the browser
-//!   profile id, every other page an `InPrivate` profile of its own. Saved logins live under
-//!   `<state>/browser/webview2`.
+//! - Stores (`store`): two `WebView2` environments per state directory, each with a browser process of its own once a
+//!   page needs it: the web pages' has Edge's tracking prevention, the one of the app's own pages and the user's files
+//!   does not (`native_view::Browser`). The saved store is a profile named by the browser profile id, every other page an
+//!   `InPrivate` profile of its own. Saved logins live under `<state>/browser/webview2`.
 //! - Files (`scheme`): a granted file page loads through a protocol of its own that serves only files inside its
 //!   grant, a replica through one that reads from the machine that opened it, a file page without a grant its text
 //!   through one that serves that text alone, read back as the `about:blank` that upstream loads it at.

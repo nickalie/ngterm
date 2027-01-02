@@ -1,7 +1,9 @@
 //! `WKWebsiteDataStore` UUIDs isolate each state directory's saved profile; incognito pages use memory stores.
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
-pub fn user_data_folder(state: &Path) -> PathBuf {
+
+use super::native_view::Browser;
+pub fn user_data_folder(state: &Path, _: Browser) -> PathBuf {
     state.join("browser/wkwebview")
 }
 pub fn saved_profile(id: Uuid) -> String {

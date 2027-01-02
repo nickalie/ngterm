@@ -41,6 +41,7 @@ pub(super) fn memory_spec(parent: isize, log: &Log) -> Spec {
         parent,
         store: Store {
             environment: None,
+            browser: Browser::Web,
             user_data: PathBuf::new(),
             profile: "page-test".to_owned(),
             private: true,
@@ -432,13 +433,14 @@ fn the_text_protocol_serves_nothing_but_a_loaded_document() {
 fn clearing_a_profile_that_is_not_a_store_is_refused() {
     let store = Store {
         environment: None,
+        browser: Browser::Web,
         user_data: PathBuf::new(),
         profile: "page-1".to_owned(),
         private: false,
     };
     let answer = Arc::new(Mutex::new(None));
     let slot = Arc::clone(&answer);
-    let environment = clear_profile(0, store, Box::new(move |result| *slot.lock().unwrap() = Some(result)));
+    let environment = clear_profile(0, &store, Box::new(move |result| *slot.lock().unwrap() = Some(result)));
     assert!(environment.is_none());
     assert_eq!(
         answer.lock().unwrap().take(),

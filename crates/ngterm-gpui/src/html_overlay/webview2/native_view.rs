@@ -6,12 +6,40 @@
 use std::rc::Rc;
 
 use async_channel::Receiver;
+use ngterm_core::html::HtmlSource;
 
 use super::super::text_page::Answer;
 use super::native::{self, Bounds, Environment, Native, Spec, Store};
 
 /// How a replica's read is answered, once its origin did: the responder, as the protocol handed it over.
 pub type ReadReply = Box<dyn FnOnce(wry::http::Response<Vec<u8>>) + Send>;
+
+/// Which of the app's browsers a page runs in: `WebView2` turns the tracking prevention of Edge on or off for a whole
+/// browser process, and a cold start with it can stall for five seconds. `WKWebView` has one engine for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Browser {
+    /// Web pages, with tracking prevention.
+    Web,
+    /// The app's own pages and the user's files, which load no web document in any frame, without it.
+    Local,
+}
+
+impl Browser {
+    /// The browser of a page that shows `source`.
+    pub const fn of(source: &HtmlSource) -> Self {
+        match source {
+            HtmlSource::Url(_) => Self::Web,
+            HtmlSource::File { .. }
+            | HtmlSource::Image { .. }
+            | HtmlSource::Markdown { .. }
+            | HtmlSource::Text { .. }
+            | HtmlSource::Document { .. }
+            | HtmlSource::Pdf { .. }
+            | HtmlSource::Replica { .. }
+            | HtmlSource::Unreadable { .. } => Self::Local,
+        }
+    }
+}
 
 /// A page's web view, as a page and the registry drive it.
 pub trait NativeView {
@@ -71,7 +99,7 @@ pub fn open_browser(uri: &str) -> bool {
 /// in, for the pages after it.
 pub fn clear_profile(
     parent: isize,
-    store: Store,
+    store: &Store,
     done: Box<dyn FnOnce(Result<(), String>) + Send>,
 ) -> Option<Environment> {
     #[cfg(test)]
@@ -93,6 +121,7 @@ mod tests {
                 parent: 0,
                 store: Store {
                     environment: None,
+                    browser: Browser::Local,
                     user_data: std::env::temp_dir(),
                     profile: "seam-test".to_owned(),
                     private: true,

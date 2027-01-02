@@ -18,7 +18,9 @@ fn profiles_are_named_by_kind() {
 #[test]
 fn the_folders_sit_under_the_state_directory() {
     let state = Path::new("/state");
-    assert_eq!(user_data_folder(state), Path::new("/state/browser/wkwebview"));
+    for browser in [Browser::Web, Browser::Local] {
+        assert_eq!(user_data_folder(state, browser), Path::new("/state/browser/wkwebview"));
+    }
     assert_eq!(profile_folder(state, "ngterm-x"), Path::new("/state/ngterm-x"));
 }
 
