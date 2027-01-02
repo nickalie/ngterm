@@ -75,6 +75,19 @@ fn pwsh() -> TestResult<Option<String>> {
         .map(|pwsh| pwsh.display().to_string()))
 }
 
+/// Each PowerShell of this host that loads the integration: [`pwsh`], and on Windows also Windows PowerShell 5.1.
+fn powershells() -> TestResult<Vec<String>> {
+    let mut shells: Vec<String> = pwsh()?.into_iter().collect();
+    if cfg!(windows) {
+        let system = std::env::var("SystemRoot")?;
+        shells.push(format!(r"{system}\System32\WindowsPowerShell\v1.0\powershell.exe"));
+    }
+    if shells.is_empty() {
+        eprintln!("SKIPPED: no pwsh on PATH");
+    }
+    Ok(shells)
+}
+
 /// The repository's integration script, staged as `scripts/stage.sh` stages it under a resources directory in `dir`.
 fn staged_resources(dir: &Path) -> TestResult<PathBuf> {
     let resources = dir.join("resources");
@@ -970,6 +983,61 @@ fn a_ctrl_c_during_a_prompt_that_draws_itself_leaves_powershells_prompt() -> Tes
     let redrawn = expect_raw_after(&mut client, b"\x1b]133;A\x07PS ", held);
     expect_raw_after(&mut client, INPUT_MARK, redrawn);
     pane.kill(true)?;
+    Ok(())
+}
+
+/// A Ctrl+C that stops the prompt after the integration's own prompt function ended still leaves the integrated prompt.
+/// PowerShell drops all output of a prompt whose pipeline it stopped, up to the end of that pipeline, and shows its
+/// bare `PS>`. A prompt of the user's that wraps the integration's holds there, so the Ctrl+C always lands after it.
+#[test]
+fn a_ctrl_c_after_the_integrations_prompt_ended_leaves_the_integrated_prompt() -> TestResult {
+    for shell in powershells()? {
+        let dir = tempfile::tempdir()?;
+        let resources = staged_resources(dir.path())?;
+        let environment = session_environment(dir.path(), &resources)?;
+        let wrapper = "$global:hold = $true ; $global:inner = (Microsoft.PowerShell.Management\\Get-Item -LiteralPath \
+                       Function:\\prompt).ScriptBlock ; function global:prompt { $text = & $global:inner ; \
+                       if ($global:hold) { [System.Console]::Write('<held>') ; \
+                       Microsoft.PowerShell.Utility\\Start-Sleep -Seconds 600 } ; $text }";
+        let mut argv = vec![shell];
+        argv.extend(LoginShell::Pwsh.script_flags().iter().map(|flag| (*flag).to_owned()));
+        argv.push(format!(
+            "function global:prompt {{ 'ok> ' }} ; {} ; {wrapper}",
+            shell_integration::PWSH_LOAD
+        ));
+        let (pane, creator) = Pane::spawn(config(
+            "pwsh-prompt-wrapped",
+            dir.path(),
+            session(argv, &environment, dir.path()),
+        ))?;
+        let mut client = Client::new(creator);
+        let held = expect_raw_after(&mut client, b"<held>", 0);
+        pane.write(b"\x03")?;
+        let redrawn = expect_prompt_after(&mut client, b"ok> ", held);
+        type_at_prompt(
+            &pane,
+            &mut client,
+            1,
+            &format!("$global:hold = $false ; {}", exit_three()),
+        )?;
+        // the prompt after it ran to its end, and is drawn once
+        let ran = expect_raw_after(&mut client, b"\x1b]133;D;3\x07", redrawn);
+        let next = expect_prompt_after(&mut client, b"ok> ", ran);
+        type_at_prompt(&pane, &mut client, 2, &exit_three())?;
+        let ran_again = expect_raw_after(&mut client, b"\x1b]133;D;3\x07", next);
+        assert_eq!(
+            find_end(&client.output[..ran_again], PROMPT_MARK, next),
+            None,
+            "a prompt that ran to its end was drawn again: {:?}",
+            String::from_utf8_lossy(&client.output)
+        );
+        // a line that runs the prompt itself does not hide the stop of the next one
+        type_at_prompt(&pane, &mut client, 3, "$null = prompt ; $global:hold = $true")?;
+        let held = expect_raw_after(&mut client, b"<held>", ran_again);
+        pane.write(b"\x03")?;
+        expect_prompt_after(&mut client, b"ok> ", held);
+        pane.kill(true)?;
+    }
     Ok(())
 }
 

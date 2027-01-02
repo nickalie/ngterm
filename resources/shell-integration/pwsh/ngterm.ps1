@@ -8,8 +8,8 @@
 # - OSC 133 marks: A where the prompt starts (ahead of what the profile's prompt writes to the host), B where its
 #   input starts, C when a command line is accepted (through PSReadLine, when it is loaded), with the signature of this
 #   shell and a time, and signed as a prompt ahead of D and A, D with the last command's status before the next prompt;
-#   a prompt a Ctrl+C stopped (PowerShell takes one late, on a thread of its own, and
-#   shows its bare PS> in place of the prompt it stopped) is drawn again with its marks before PSReadLine reads, with
+#   a prompt a Ctrl+C stopped (PowerShell takes one late, on a thread of its own, and shows its bare PS> in place of
+#   a prompt whose pipeline it stopped before the end) is drawn again with its marks before PSReadLine reads, with
 #   the text the wrapped prompt last returned to the shell (PowerShell's own before that, or for text that is only
 #   white space), so a prompt whose text shows the status shows the last prompt's form, and the D mark the status of
 #   the command before it, once PowerShell's Ctrl+C thread ended, as it flushes the console's input after the stop;
@@ -60,6 +60,8 @@ $global:__NgtermIntegration = & {
     }
     # without the lock, the field can hold a thread that is not started yet, which Join() refuses
     if (-not $hostLock) { $breakField = $null }
+    $runningPipeline = [System.Management.Automation.Runspaces.Runspace].GetMethod('GetCurrentlyRunningPipeline',
+        [System.Reflection.BindingFlags]'NonPublic, Instance')
     @{
         # the prompt and the line reader this script wraps
         Prompt   = if ($prompt) { $prompt.ScriptBlock } else { $null }
@@ -74,9 +76,20 @@ $global:__NgtermIntegration = & {
         }
         # whether a C mark waits for its D
         Running  = $false
-        # whether a prompt is due and has not ended: still set when the line reader runs, a Ctrl+C PowerShell took
-        # late stopped it, and the shell showed its bare PS> in its place, which the line reader then draws again
+        # whether a prompt is due and the one of this script has not ended
         Pending  = $true
+        # whether the wrapped line reader runs, which can run the prompt too (InvokePrompt: Ctrl+L, a transient prompt)
+        Reading  = $false
+        # the pipeline that runs the due prompt, $null before the prompt of this script started in it
+        Run      = $null
+        RunningPipeline = $runningPipeline
+        # whether a Ctrl+C stopped the due prompt: PowerShell drops its text up to the end of the pipeline, thus also
+        # after the prompt returned it.
+        Stopped  = {
+            $state = $global:__NgtermIntegration
+            if ($state.Run -and "$($state.Run.PipelineStateInfo.State)" -eq 'Stopped') { return $true }
+            $state.Pending
+        }
         # the status the due prompt read, $null before it read it
         Status   = $null
         # the text the wrapped prompt last returned when the shell ran it, which a redraw shows: running it again could
@@ -186,8 +199,14 @@ function global:prompt {
     # first, before any statement replaces it
     $succeeded = $?
     $state = $global:__NgtermIntegration
-    # a prompt the line reader runs (InvokePrompt: Ctrl+L, a transient prompt) is not the one a redraw shows
-    $due = $state.Pending
+    # a prompt the line reader runs is not the one a redraw shows
+    $due = -not $state.Reading
+    if ($due) {
+        $state.Pending = $true
+        $state.Run = if ($state.RunningPipeline) {
+            $state.RunningPipeline.Invoke([System.Management.Automation.Runspaces.Runspace]::DefaultRunspace, $null)
+        }
+    }
     $state.Status = $succeeded -and -not $state.CodexFailed
     $state.CodexFailed = $false
     $exitCode = & $state.ExitCode
@@ -223,7 +242,7 @@ if ($global:__NgtermIntegration.ReadLine) {
         # in a remote session (Enter-PSSession) the shell shows the remote prompt, and the local one never runs
         $remote = $Host -is [System.Management.Automation.Host.IHostSupportsInteractiveSession] -and
             $Host.IsRunspacePushed
-        if ($state.Pending -and -not $remote) {
+        if (-not $remote -and (& $state.Stopped)) {
             # a prompt that draws itself (Write-Host) and returns only a space shows PowerShell's own text instead
             $text = if ($state.Prompt -and "$($state.Text)".Trim()) { $state.Text } else { & $state.DefaultText }
             & $state.AwaitBreak
@@ -233,10 +252,16 @@ if ($global:__NgtermIntegration.ReadLine) {
             [System.Console]::Write("$text$esc]133;B$bel")
         }
         $state.Pending = $false
-        $line = -join @(& $state.ReadLine)
-        # the next prompt is due from here
-        $state.Status = $null
-        $state.Pending = $true
+        $state.Reading = $true
+        try {
+            $line = -join @(& $state.ReadLine)
+        } finally {
+            # the next prompt is due from here
+            $state.Reading = $false
+            $state.Run = $null
+            $state.Status = $null
+            $state.Pending = $true
+        }
         $marks = ''
         if ($state.Cursor) { $marks += "$esc[0 q" }
         if ($line.Trim()) {
