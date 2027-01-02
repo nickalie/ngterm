@@ -19,6 +19,7 @@ use super::recent::ReadOnly;
 use super::remote::{node, set_lead};
 use super::{Fixture, UNKNOWN, args, failure, logged, wire};
 use crate::commands::live::DAEMON_END_PROBE_TIMEOUT;
+use crate::commands::live::listing::ListingWait;
 use crate::dispatch::Dispatched;
 use crate::live::daemon_name;
 use crate::live::support::Inputs;
@@ -80,8 +81,9 @@ fn live_over(mut fixture: Fixture, mode: RestoreMode) -> Live {
     let host = Arc::new(FakeSessionHost::new());
     let resources = resources();
     install(&mut fixture.core, &host, resources.path(), mode);
-    // longer than any stop of the test process: a test of a shell that never comes sets its own
+    // longer than any stop of the test process: a test of a wait that runs out sets its own
     fixture.core.live.restart_waits.shell = std::time::Duration::from_secs(3600);
+    fixture.core.live.listing_wait = ListingWait(std::time::Duration::from_secs(3600));
     let session = fixture.sessions[0];
     let left = fixture.store().session(session).unwrap().pane_identity;
     let surface = FakeSurface::new(uuid_string(left)).with_live_session(true);
@@ -2396,12 +2398,16 @@ fn main_loop_listings_during_a_restart_s_wait_take_no_longer_than_the_reply_has_
         follow: SHORT_WAIT,
         ..Default::default()
     };
+    live.core().live.clock.hold();
     let dispatched = begin_restart(&mut live);
     let host = Arc::clone(&live.host);
     let mut before = None;
     let response = drive(live.core(), dispatched, |core, _| {
-        if !core.take_pane_replacements().is_empty() {
-            std::thread::sleep(INTO_THE_WAIT);
+        let launched = !core.take_pane_replacements().is_empty();
+        if launched || before.is_some() {
+            core.live.clock.advance(INTO_THE_WAIT);
+        }
+        if launched {
             let bounded = host.bounded_listings().len();
             before = Some(bounded);
             let _ = core.prepare_live_reset();
@@ -2525,6 +2531,7 @@ fn a_restart_serves_shutdown_mail_while_the_session_host_kill_is_waiting() {
 #[test]
 fn overlapping_restarts_wait_for_the_previous_kill_and_replacement() {
     let mut live = live();
+    live.core().live.clock.hold();
     let (wait, release) = block_kills(&mut live);
     let token = wire(live.left);
     let nonce = spawn_live(&mut live);
@@ -2758,6 +2765,7 @@ fn a_restart_without_a_usable_wrap_is_refused_before_anything_ends() {
 #[test]
 fn a_pane_that_moved_before_its_old_shell_showed_up_is_not_restarted() {
     let mut live = live();
+    live.core().live.clock.hold();
     live.split();
     let daemon = daemon_name(live.left);
     let host = Arc::clone(&live.host);
@@ -2890,10 +2898,14 @@ fn a_restart_waits_for_a_killed_program_that_ends_slowly() {
     live.host.set_job(100, vec![job]);
     let host = Arc::clone(&live.host);
     let daemon = daemon_name(live.left);
-    let begun = std::time::Instant::now();
+    live.core().live.clock.hold();
+    let begun = live.core().live.clock.now();
     let response = run_restart(&mut live, |core, _| {
+        if !host.kills().is_empty() {
+            core.live.clock.advance(std::time::Duration::from_millis(100));
+        }
         // the hangup grace of 1 s, then 1.5 s for the end
-        if begun.elapsed() > std::time::Duration::from_millis(2500) {
+        if core.live.clock.now() > begun + std::time::Duration::from_millis(2500) {
             host.finish_job_process(101);
         }
         if !core.take_pane_replacements().is_empty() {
@@ -2903,7 +2915,6 @@ fn a_restart_waits_for_a_killed_program_that_ends_slowly() {
             );
             host.set_record(&daemon, Some(1), Some(200), None);
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
     });
     assert_eq!(result(&response)["restart"]["newPid"], 200);
 }
