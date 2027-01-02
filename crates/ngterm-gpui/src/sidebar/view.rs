@@ -682,7 +682,7 @@ impl Sidebar {
             })
             .on_menu_open_change(move |open, _, cx| {
                 if let Some(entity) = closing.upgrade().filter(|_| !open) {
-                    entity.update(cx, |this, _| this.add_session_menu_closed());
+                    entity.update(cx, Sidebar::add_session_menu_closed);
                 }
             })
     }
@@ -749,7 +749,7 @@ fn row_menu(
 
 fn menu_closed(sidebar: &WeakEntity<Sidebar>, menu: EntityId, cx: &mut App) {
     if let Some(entity) = sidebar.upgrade() {
-        entity.update(cx, |this, _| this.menu_closed(menu));
+        entity.update(cx, |this, cx| this.menu_closed(menu, cx));
     }
 }
 

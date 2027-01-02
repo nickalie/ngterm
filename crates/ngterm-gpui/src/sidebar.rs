@@ -33,8 +33,8 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Context, Entity, EntityId, ExternalPaths, FocusHandle, Focusable as _,
-    Modifiers, ScrollHandle, Subscription, Task, WeakEntity, Window,
+    App, AppContext as _, ClipboardItem, Context, Entity, EntityId, EventEmitter, ExternalPaths, FocusHandle,
+    Focusable as _, Modifiers, ScrollHandle, Subscription, Task, WeakEntity, Window,
 };
 use ngterm_core::Core;
 use ngterm_core::model::{CompanionPromotion, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN};
@@ -195,6 +195,11 @@ struct OpenMenu {
     _released: Subscription,
 }
 
+/// The menu of the sidebar that held the keyboard closed.
+pub struct MenuClosed;
+
+impl EventEmitter<MenuClosed> for Sidebar {}
+
 impl Sidebar {
     /// The sidebar of model window `window`, its handlers posting through `poster`; it paints in the window chrome's
     /// colors ([`crate::chrome`]).
@@ -305,7 +310,7 @@ impl Sidebar {
         self.menu = Some(OpenMenu {
             owner,
             popup: popup.downgrade(),
-            _released: cx.observe_release(popup, move |this, _, _| this.menu_closed(id)),
+            _released: cx.observe_release(popup, move |this, _, cx| this.menu_closed(id, cx)),
         });
         // a sync tells the window's deck that the menu has the keyboard, and its pages that the menu covers them
         self.post(|_| {});
@@ -313,18 +318,19 @@ impl Sidebar {
 
     /// The menu in popup `popup` closed, dismissed or dropped: a sync lands the focus move the deck held for it (a
     /// right-click's narrowed selection shows another session). A menu another one replaced changes nothing.
-    fn menu_closed(&mut self, popup: EntityId) {
-        self.close_menu_if(|open| open.popup.entity_id() == popup);
+    fn menu_closed(&mut self, popup: EntityId, cx: &mut Context<Self>) {
+        self.close_menu_if(|open| open.popup.entity_id() == popup, cx);
     }
 
     /// The footer's add-session menu closed. Its popup can outlive it: a press on the open button keeps the popup for
     /// the next opening.
-    fn add_session_menu_closed(&mut self) {
-        self.close_menu_if(|open| open.owner == MenuOwner::AddSession);
+    fn add_session_menu_closed(&mut self, cx: &mut Context<Self>) {
+        self.close_menu_if(|open| open.owner == MenuOwner::AddSession, cx);
     }
 
-    fn close_menu_if(&mut self, closed: impl FnOnce(&OpenMenu) -> bool) {
+    fn close_menu_if(&mut self, closed: impl FnOnce(&OpenMenu) -> bool, cx: &mut Context<Self>) {
         if self.menu.take_if(|open| closed(open)).is_some() {
+            cx.emit(MenuClosed);
             self.post(|_| {});
         }
     }

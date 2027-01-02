@@ -659,6 +659,34 @@ impl Deck {
         self.owner = owner;
     }
 
+    /// A key closed the popup that holds the keyboard: what should have it gets it now, as the next keys can come
+    /// before the sync that ends the hold. That sync keeps the records and tells the model.
+    pub fn popup_closed_by_key(&self, owner: Option<&FocusHandle>, window: &mut Window, cx: &mut App) {
+        let kept = owner.is_some_and(|owner| owner.is_focused(window))
+            || self.keeper.as_ref().is_some_and(|keeper| keeper.is_focused(window))
+            || self.focus_moves.reporting.load(Ordering::Relaxed);
+        if !self.held || kept || crate::quick::holds_keyboard(cx) {
+            return;
+        }
+        if let Some(handle) = self.shown.and_then(|id| self.after_popup(id, window, cx)) {
+            window.focus(&handle, cx);
+        }
+    }
+
+    /// What takes the keyboard on the shown page `id` from a popup that closed, unless it has it already: the find bar
+    /// of a page that came up under the popup, else what the plan names.
+    fn after_popup(&self, id: Uuid, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let page = self.pages.get(&id)?;
+        let (key, target) = page.keyboard(cx).unzip();
+        let arrived = self.focused.as_ref().is_some_and(|(focused, _)| *focused != id);
+        let moved = key.map(|key| (id, key)) != self.focused;
+        let find_holds = self.find.as_ref().is_some_and(|find| find.is_focused(window));
+        if page.holds_keyboard(window, cx) || (find_holds && !moved) {
+            return None;
+        }
+        self.find.clone().filter(|_| arrived).or(target)
+    }
+
     /// Names the field that keeps the keyboard through a selection change (the deck's `keeper`) and the find bar's
     /// field while the bar is up, which keeps the keyboard a closed popup gave back to it.
     pub fn set_fields(&mut self, keeper: FocusHandle, find: Option<FocusHandle>) {
@@ -1160,10 +1188,14 @@ impl Deck {
             return None;
         }
         let reporting = !changed && self.focus_moves.reporting.load(Ordering::Relaxed);
-        let holds = self.pages.get(&id).is_some_and(|page| page.holds_keyboard(window, cx));
-        let find_holds = self.find.as_ref().is_some_and(|find| find.is_focused(window));
+        let handle = if released && !refocus {
+            self.after_popup(id, window, cx)
+        } else {
+            let holds = self.pages.get(&id).is_some_and(|page| page.holds_keyboard(window, cx));
+            target.map(|(_, handle)| handle).filter(|_| !holds)
+        };
         // a closed popup may have kept the keyboard though nothing moved (an item that opens nothing)
-        let kept = released && !holds && !find_holds;
+        let kept = released && handle.is_some();
         if ((desired == self.focused && !kept) || reporting) && !refocus {
             return None;
         }
@@ -1171,10 +1203,8 @@ impl Deck {
             // the search field keeps typing where it is; the next move after it lets go lands
             return None;
         }
-        let arrived = released && !refocus && self.focused.as_ref().is_some_and(|(focused, _)| *focused != id);
-        let find = self.find.clone().filter(|_| arrived);
         // a click that closed the popup put the keyboard there already, in an ask's field perhaps
-        if !holds && let Some(handle) = find.or(target.map(|(_, handle)| handle)) {
+        if let Some(handle) = handle {
             window.focus(&handle, cx);
         }
         self.set_focused(desired.clone());

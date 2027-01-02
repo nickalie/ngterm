@@ -1603,6 +1603,63 @@ impl Shell<'_> {
     }
 }
 
+/// The keys typed right after Escape come before the window's next sync.
+#[gpui_kit::test]
+fn escape_gives_the_keyboard_at_once_to_what_the_model_names_after_a_change_under_the_menu(cx: &mut TestAppContext) {
+    use ngterm_core::model::StatusPane;
+    use ngterm_proto::{Args, command::SessionCmd};
+
+    cx.executor().allow_parking();
+    let mut s = shell_with(cx, launcher_of(crate::pane::tests::idle_command));
+    s.cx.activate_a11y();
+    let (u, var) = (s.session("u").unwrap(), s.session("var").unwrap());
+    let in_pane = |pane: &str| Args {
+        pane: Some(pane.to_owned()),
+        ..Args::default()
+    };
+    s.session_command(SessionCmd::Split, Args::default());
+    for menu in MENUS_OVER_VAR {
+        s.session_command(SessionCmd::Focus, in_pane("left"));
+        let over_the_left = Args {
+            command: Some("exec cat".to_owned()),
+            ..in_pane("left")
+        };
+        s.session_command(SessionCmd::OverlayOpen, over_the_left);
+        assert!(s.pane_holds(StatusPane::Left), "{menu}: the overlay has the keyboard");
+        s.open_menu(menu);
+        s.session_command(SessionCmd::OverlayClose, in_pane("left"));
+        s.cx.simulate_keystrokes("escape");
+        assert!(s.pane_holds(StatusPane::Left), "{menu}: the overlay closed under it");
+        s.settle();
+
+        s.open_menu(menu);
+        s.session_command(SessionCmd::Focus, in_pane("right"));
+        s.cx.simulate_keystrokes("escape");
+        assert!(
+            s.pane_holds(StatusPane::Right),
+            "{menu}: the split focus moved under it"
+        );
+        s.settle();
+        assert!(s.pane_holds(StatusPane::Right), "{menu}: the sync leaves it there");
+
+        s.open_menu(menu);
+        s.select(u);
+        s.cx.simulate_keystrokes("escape");
+        assert!(
+            s.pane_holds(StatusPane::Left),
+            "{menu}: another session came up under it"
+        );
+        s.select(var);
+        s.start_search();
+        s.select(u);
+        s.open_menu_over_var(menu);
+        s.cx.simulate_keystrokes("escape");
+        assert!(s.bar_holds(), "{menu}: a session came up under it with its find bar");
+        s.settle();
+        s.end_search();
+    }
+}
+
 #[gpui_kit::test]
 fn a_click_on_the_terminal_that_closes_a_menu_keeps_the_keyboard_from_the_find_bar(cx: &mut TestAppContext) {
     let mut s = shell(cx);
