@@ -5,7 +5,8 @@
 //! the terminal (create, set the needle, feed, select, free) run under the VT lock too; a worker thread, alive while
 //! a needle is set, feeds it every [`REFRESH`] (as Ghostty's search thread does) and ticks it with only the search's
 //! mutex held, so a long scrollback is searched without stalling output or paint. Counts and the selected match go to
-//! the frontend as [`PaneEvent::SearchTotal`] and [`PaneEvent::SearchSelected`] when they change.
+//! the frontend as [`PaneEvent::SearchTotal`] and [`PaneEvent::SearchSelected`] when they change, and the worker wakes it
+//! only for a [`SearchState`] that changed (Ghostty's `search/Thread.zig`, `notify`).
 
 use std::sync::{Arc, MutexGuard};
 use std::thread::JoinHandle;
@@ -69,7 +70,7 @@ pub(crate) struct SearchSlot {
     search: Option<vt::Search>,
     state: SearchState,
     /// What the frontend was last told.
-    reported: (Option<usize>, Option<usize>),
+    reported: SearchState,
     worker: Option<JoinHandle<()>>,
     /// A worker runs (it clears this, under the mutex, when it decides to end).
     running: bool,
@@ -170,16 +171,20 @@ fn refresh(results: &vt::SearchResults, state: &mut SearchState) {
     state.selected_highlight = results.selected_match.map(Highlight::from_engine);
 }
 
-/// Tell the frontend what changed since it was last told.
-fn report(shared: &Shared, slot: &mut SearchSlot) {
-    let (total, selected) = (slot.state.total, slot.state.selected);
-    if slot.reported.0 != total {
-        shared.send(PaneEvent::SearchTotal(total));
+/// Queue what changed since the frontend was last told. Whether anything did, so the frontend must wake.
+fn report(shared: &Shared, slot: &mut SearchSlot) -> bool {
+    let SearchSlot { state, reported, .. } = slot;
+    if state == reported {
+        return false;
     }
-    if slot.reported.1 != selected {
-        shared.send(PaneEvent::SearchSelected(selected));
+    if reported.total != state.total {
+        shared.send(PaneEvent::SearchTotal(state.total));
     }
-    slot.reported = (total, selected);
+    if reported.selected != state.selected {
+        shared.send(PaneEvent::SearchSelected(state.selected));
+    }
+    reported.clone_from(state);
+    true
 }
 
 /// Start the worker unless one runs.
@@ -205,25 +210,9 @@ fn start_worker(shared: &Arc<Shared>, mut slot: MutexGuard<'_, SearchSlot>) {
     }
 }
 
-/// The worker: catch up, tick, report, wait; until the search ends or the pane goes.
+/// The worker: a pass, then a wait; until the search ends or the pane goes.
 fn run(shared: &Shared, mut epoch: u64) {
-    loop {
-        let Some(status) = feed(shared) else {
-            return;
-        };
-        let status = if status == vt::SearchStatus::Running {
-            tick(shared)
-        } else {
-            status
-        };
-        let mut slot = lock(&shared.search);
-        if slot.stopping || slot.search.is_none() {
-            slot.running = false;
-            return;
-        }
-        report(shared, &mut slot);
-        drop(slot);
-        shared.wake();
+    while let Some(status) = pass(shared) {
         if status == vt::SearchStatus::Complete {
             let slot = lock(&shared.search);
             let (slot, _) = shared
@@ -233,6 +222,25 @@ fn run(shared: &Shared, mut epoch: u64) {
             epoch = slot.epoch;
         }
     }
+}
+
+/// Catch up, tick and report; the status reached, or `None` when the worker must end.
+fn pass(shared: &Shared) -> Option<vt::SearchStatus> {
+    let mut status = feed(shared)?;
+    if status == vt::SearchStatus::Running {
+        status = tick(shared);
+    }
+    let mut slot = lock(&shared.search);
+    if slot.stopping || slot.search.is_none() {
+        slot.running = false;
+        return None;
+    }
+    let changed = report(shared, &mut slot);
+    drop(slot);
+    if changed {
+        shared.wake();
+    }
+    Some(status)
 }
 
 /// Feed the search under the VT lock and take its results; `None` when there is no search any more.
@@ -304,3 +312,6 @@ pub(crate) fn shut_down(shared: &Shared) {
         tracing::warn!(%err, "closing a search failed");
     }
 }
+
+#[cfg(test)]
+mod tests;
