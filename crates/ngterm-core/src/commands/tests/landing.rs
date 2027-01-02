@@ -364,6 +364,23 @@ fn a_refused_restore_mode_names_the_mode_that_the_settings_keep() {
     });
 }
 
+#[test]
+fn a_refused_restore_mode_leaves_a_mode_that_came_in_another_way() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut core, _) = persistent_served(dir.path());
+        assert!(core.save_restore_mode(RestoreMode::Rerun));
+        let disk = Disk::start(dir.path());
+        let waits = choose_mode(&mut core, "live");
+        disk.syncs();
+        assert!(core.update_settings(|settings| settings.choose_restore_mode(RestoreMode::None)));
+        disk.answer(&[false, false]);
+        let answer = waits.finish_now(&mut core);
+        assert_eq!(refusal(&answer), "could not save the restore mode; settings keep none");
+        assert_eq!(core.configured_restore_mode(), RestoreMode::None);
+    });
+}
+
 /// A client that goes away, or a main loop that closes, drops the wait. The commits alone then put the value back.
 #[test]
 fn a_dropped_wait_leaves_nothing_behind() {
