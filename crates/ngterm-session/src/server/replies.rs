@@ -399,6 +399,8 @@ struct Reported {
     pwd: String,
     /// The terminal holds something else.
     lost: bool,
+    /// The terminal was reset, which also dropped the parts of an image that came so far.
+    reset: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -415,6 +417,10 @@ impl Outlet {
     pub(in crate::server) fn adopt_reported(&self, terminal: &vt::Terminal) {
         self.report_title(&terminal.title());
         lock(&self.reported).pwd = terminal.pwd();
+    }
+    fn terminal_reset(&self) {
+        let mut reported = lock(&self.reported);
+        (reported.lost, reported.reset) = (true, true);
     }
     /// A role report or a link notice is no title of the program.
     fn report_title(&self, title: &str) {
@@ -639,7 +645,7 @@ impl ServerEffects {
 impl vt::Effects for ServerEffects {
     fn reset(&mut self) {
         self.outlet.set_alias_key(None);
-        lock(&self.outlet.reported).lost = true;
+        self.outlet.terminal_reset();
     }
 
     fn title_changed(&mut self, title: &str) {
@@ -751,7 +757,7 @@ pub struct Replies {
     facts: Facts,
     scanner: vt::Scanner,
     /// Payload classification at the terminal position (the consent scanner can look ahead).
-    graphics: vt::Scanner,
+    pub(super) graphics: vt::Scanner,
     /// The images that the program sent only the first parts of so far.
     pub(super) uploads: Uploads,
     /// While a read waits: its dispatch byte, then the output read after it.
@@ -1064,7 +1070,7 @@ impl State {
                     return;
                 };
                 self.replies.clear_due = None;
-                lock(&self.replies.outlet.reported).lost = true;
+                self.replies.outlet.terminal_reset();
                 self.put_back_reported();
                 self.advance(&reset);
             }
@@ -1072,9 +1078,13 @@ impl State {
         }
     }
 
-    /// Put the title and the directory that the program last reported back into the terminal, when it lost them.
+    /// Put the title and the directory that the program last reported back into the terminal, when it lost them. A reset
+    /// also ends each image that the program sent only the first parts of.
     fn put_back_reported(&mut self) {
         let mut reported = lock(&self.replies.outlet.reported);
+        if std::mem::take(&mut reported.reset) {
+            self.replies.uploads = Uploads::default();
+        }
         if !std::mem::take(&mut reported.lost) {
             return;
         }
@@ -1134,8 +1144,7 @@ impl State {
             };
             self.advance(chunk);
             if kitty {
-                let (screen, command) = (self.terminal.alternate_screen(), self.replies.graphics.kitty_upload());
-                self.replies.uploads.ran(screen, command, self.offset);
+                self.graphics_ran();
                 self.barrier(discard);
             }
             bytes = rest;

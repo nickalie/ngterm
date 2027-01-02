@@ -351,8 +351,12 @@ impl Pane {
             (state.cell_width_px, state.cell_height_px),
             (limits.delegation_wait, limits.kitty_wait),
         );
-        session_replies.uploads = Uploads::taken(state.image_uploads, state.offset);
-        let terminal = imported_terminal(state, vt, size, limits, &outlet, &mut session_replies)?;
+        let mut terminal = imported_terminal(state, vt, size, limits, &outlet, &mut session_replies)?;
+        // the parts that came so far cross in the library's own encoding alone
+        if state.vt == VtEncoding::Binary {
+            let generation = terminal.kitty_graphics().map_or(0, |graphics| graphics.generation());
+            session_replies.uploads = Uploads::taken(state.image_uploads.clone(), state.offset, generation);
+        }
         outlet.set_alias_key(state.clipboard_alias_key.clone());
         let parts = Parts {
             terminal,
@@ -556,7 +560,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 0,
             cell_height_px: 0,
-            image_uploads: [None; 2],
+            image_uploads: [None, None],
             blink: None,
             offset: 0,
             revision: 0,
@@ -680,7 +684,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 0,
             cell_height_px: 0,
-            image_uploads: [None; 2],
+            image_uploads: [None, None],
             blink: None,
             offset: 0,
             revision: 0,
@@ -739,7 +743,7 @@ mod tests {
             size,
             cell_width_px: 0,
             cell_height_px: 0,
-            image_uploads: [None; 2],
+            image_uploads: [None, None],
             blink: None,
             offset: 0,
             revision: 0,
@@ -915,7 +919,9 @@ mod tests {
             Limits::default(),
         )
         .unwrap();
-        assert_eq!(imported.core.lock().replies.uploads.replaced(), [Some(9), None]);
+        let unfinished = snapshot::Unfinished { replaces: Some(9) };
+        let crossed = (encoding == VtEncoding::Binary).then_some(unfinished);
+        assert_eq!(imported.core.lock().replies.uploads.unfinished(), [crossed, None]);
         // not this server's until activated: a drop before would end nothing
         assert!(imported.handed_over.load(Ordering::Acquire));
         #[cfg(windows)]
@@ -1256,7 +1262,7 @@ mod tests {
             size,
             cell_width_px: 0,
             cell_height_px: 0,
-            image_uploads: [None; 2],
+            image_uploads: [None, None],
             blink,
             offset: 0,
             revision: 0,
@@ -1658,7 +1664,7 @@ mod tests {
             size: GridSize { cols: 80, rows: 24 },
             cell_width_px: 0,
             cell_height_px: 0,
-            image_uploads: [None; 2],
+            image_uploads: [None, None],
             blink: None,
             offset: 0,
             revision: 0,

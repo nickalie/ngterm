@@ -4,9 +4,13 @@
 //!
 //! Left out: a placement whose cell a client cannot be sure of (a client of another grid, a row of the history that is
 //! the rest of a wrapped line, a placement relative to another one, whose parent the library does not tell), an image
-//! without a placement (the library lists none), one that ends with an upload whose first parts the client did not get,
-//! and the oldest images once the rest would take more than the session's terminal may hold, as each pixel takes four
-//! bytes here.
+//! without a placement (the library lists none), and the oldest images once the rest would take more than the session's
+//! terminal may hold, as each pixel takes four bytes here.
+//!
+//! An image that the program sent only the first parts of is not in the terminal yet, and the client gets only its last
+//! parts. [`LOAD`] stands for the first ones, so the client's terminal takes the last parts, and all else that the
+//! program sends, as the session's does, but makes no image of them. When the session's terminal has the image, the
+//! client gets it too ([`late_image`]).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -15,7 +19,7 @@ use std::sync::LazyLock;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use flate2::{Compress, Compression, FlushCompress};
-use ngterm_ghostty_vt::{FormatExtras, KittyOrigin, Point, PointTag, Terminal};
+use ngterm_ghostty_vt::{FormatExtras, KittyOrigin, Point, PointTag, Terminal, kitty_key};
 
 use super::{SnapshotError, active, failed, format};
 use crate::protocol::GridSize;
@@ -23,6 +27,23 @@ use crate::server::replies::KITTY_STORAGE_LIMIT;
 
 /// The character whose cells show a virtual placement (Ghostty's `kitty/graphics_unicode.zig`).
 const PLACEHOLDER: char = '\u{10EEEE}';
+
+/// The first part of an image that no last part makes whole: a PNG that does not start as one. Quiet, as the terminal of a
+/// client must not answer the program for it.
+pub const LOAD: &[u8] = b"\x1b_Ga=t,q=2,f=100,m=1;AAAA\x1b\\";
+
+/// Ends [`LOAD`], for a command that Ghostty would take as its next part.
+pub const LOAD_END: &[u8] = b"\x1b_Gm=0,q=2;\x1b\\";
+
+/// The keys of a command that say where and how it shows an image.
+const DISPLAY_KEYS: &[u8] = b"pcrxywhXYzCUPQHV";
+
+/// An image that the program sent only the first parts of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unfinished {
+    /// The image whose id it reuses, which goes when the last part comes: a snapshot leaves it out.
+    pub replaces: Option<u32>,
+}
 
 /// The transparent images that a snapshot has, for each screen, in the order to send their pixels in: those on the
 /// visible rows first, the newest first, then those of the history.
@@ -200,6 +221,54 @@ fn images(terminal: &mut Terminal, origins: &[KittyOrigin], shown: impl Fn(&Kitt
             left.is_some()
         })
         .collect()
+}
+
+/// For a client that did not get the first parts of an image: what puts it into the client's terminal as its last part
+/// put it into `terminal`, but transparent, and moves the cursor as far. `head` is the control data of the first part, and
+/// `generation` that of the images before the last one. `None` when the parts made no image, or a frame.
+pub fn late_image(terminal: &mut Terminal, head: &[u8], generation: u64) -> Option<(Stored, Vec<u8>)> {
+    let shows = match kitty_key(head, b'a') {
+        Some(b"T") => true,
+        Some(b"f") => return None,
+        _ => false,
+    };
+    let graphics = terminal.kitty_graphics()?;
+    let found = if let Some(id) = image_id(head) {
+        graphics.image(id)
+    } else {
+        let placements = graphics.placements().ok()?;
+        let images = placements.iter().filter_map(|shown| graphics.image(shown.image_id));
+        images.max_by_key(|image| image.generation)
+    };
+    let found = found.filter(|image| image.generation > generation)?;
+    let image = Image {
+        stored: Stored {
+            id: found.id,
+            generation: found.generation,
+        },
+        width: found.width,
+        height: found.height,
+        shown: shows,
+    };
+    let mut data = transparent(&image);
+    if shows {
+        data.extend(format!("\x1b_Ga=p,q=2,i={}", found.id).into_bytes());
+        for pair in head.split(|byte| *byte == b',') {
+            if matches!(pair, [key, b'=', ..] if DISPLAY_KEYS.contains(key)) {
+                data.push(b',');
+                data.extend_from_slice(pair);
+            }
+        }
+        data.extend_from_slice(b"\x1b\\");
+    }
+    Some((image.stored, data))
+}
+
+/// The id that the program gives an image in the control data `head`.
+#[must_use]
+pub fn image_id(head: &[u8]) -> Option<u32> {
+    let id = std::str::from_utf8(kitty_key(head, b'i')?).ok()?.parse().ok()?;
+    (id != 0).then_some(id)
 }
 
 /// The command that stores a transparent image of the size of `image` under its id.

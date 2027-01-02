@@ -1968,7 +1968,10 @@ panes keep a PTY of their own, and an instance with live sessions off starts no 
     (4 bytes for each pixel) would pass 64 MiB for a screen. The pixels of the shell's screen come when the full-screen
     program ends. An animation comes as the frame that shows.
   - When the program is in the middle of an image that it sends in parts, the attach waits for the end of that image, at
-    most half a second. After that, the client does not get that image, nor the one that it replaces.
+    most half a second. After that, the client gets only the last parts. Its terminal has a stand-in for the first ones,
+    so it takes each later command as the terminal of the session does. When the last part comes, the client gets the
+    image at once: transparent, with the keys that the program placed it with. Thus the rows below it are right. The
+    pixels follow as above. The attach does not wait for an image that never ends.
 - A snapshot under a full-screen program holds the screen of the shell too, with its scrollback, so the end of the
   program shows it on each client. The server writes that screen first, in synchronized output (DECSET 2026). A terminal
   that knows this mode paints only the program. The pane ends such a hold after one second, or when its grid changes.

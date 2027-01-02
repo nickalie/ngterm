@@ -678,8 +678,8 @@ impl Core {
 
     /// Wait, at most `wait`, until a snapshot can be taken (the terminal's continuation is known, or the session has
     /// no output yet); the state, still locked. For a client that shows `images`, the first [`UPLOAD_WAIT`] of that wait
-    /// is also for the end of an image that the program sends in parts: a snapshot has none of the parts that came
-    /// before it.
+    /// is also for the end of an image that the program sends in parts, so that the image comes with its pixels. After
+    /// it, the image comes late (`pane/images.rs`).
     ///
     /// # Errors
     ///
@@ -888,7 +888,7 @@ impl Pane {
         state.clients.snapshot(id, offset, size, data);
         if images {
             state.clients.want_images(id);
-            state.clients.images_due(id, offset, listed);
+            state.clients.images_due(id, listed);
         }
         let attached = Attached {
             subscription,
@@ -943,7 +943,7 @@ impl Pane {
                 recover(&state, id, &mut data);
                 let (offset, size) = (state.offset, state.size);
                 state.clients.snapshot(id, offset, size, data);
-                state.clients.images_due(id, offset, listed);
+                state.clients.images_due(id, listed);
                 state.resume_clipboards();
                 self.release(state);
                 Ok(())
@@ -1744,7 +1744,7 @@ fn capture(
     }
     let client = state.lead.size(id).unwrap_or(state.size);
     if images {
-        snapshot::capture_with_images(&mut state.terminal, kind, client, state.replies.uploads.replaced())
+        snapshot::capture_with_images(&mut state.terminal, kind, client, state.replies.uploads.unfinished())
     } else {
         let data = snapshot::capture_for(&mut state.terminal, kind, client)?;
         Ok((data, snapshot::Listed::default()))

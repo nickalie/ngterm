@@ -325,13 +325,17 @@ fn write_queue(stream: &Stream, pane: &Pane, subscription: &Subscription, mut im
                 endpoint::close(stream);
                 return;
             }
-            ClientEvent::ImagesDue { epoch, offset, listed } => {
+            ClientEvent::ImagesDue { epoch, listed } => {
                 let none = listed.is_empty();
-                images.begin(epoch, offset, listed);
+                images.begin(epoch, listed);
                 if none {
                     continue;
                 }
                 let data = Vec::new();
+                send(stream, &AttachServerMessage::Images { epoch, data })
+            }
+            ClientEvent::ImageLate { epoch, listed, data } => {
+                images.add(listed, data.len());
                 send(stream, &AttachServerMessage::Images { epoch, data })
             }
             ClientEvent::ImagesTaken { epoch } => {
@@ -394,6 +398,7 @@ fn send_event(stream: &Stream, event: ClientEvent) -> Result<(), FramingError> {
         ClientEvent::Overflowed { .. }
         | ClientEvent::Exit(_)
         | ClientEvent::ImagesDue { .. }
+        | ClientEvent::ImageLate { .. }
         | ClientEvent::ImagesTaken { .. } => Ok(()),
     }
 }

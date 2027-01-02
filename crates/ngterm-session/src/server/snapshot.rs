@@ -73,7 +73,7 @@ mod history;
 mod images;
 
 pub use cursor::{mark_default as mark_default_cursor, restore_marked};
-pub use images::{Listed, Stored};
+pub use images::{LOAD, LOAD_END, Listed, Stored, Unfinished, image_id, late_image};
 
 /// The longest unfinished sequence the session's terminal keeps for a snapshot: the largest default buffer of the
 /// library's APC protocols (`apc.Protocol.maxDefaultBytes`, 65 MiB for a Kitty image), the limit the library's own
@@ -151,9 +151,8 @@ pub fn capture_for(terminal: &mut Terminal, kind: Kind, client: GridSize) -> Res
 }
 
 /// As [`capture_for`], for a client that shows images: each one of the session is there, transparent, and the list says
-/// whose pixels are to follow. `replaced` has the image, on the primary screen and on the alternate one, whose id the
-/// program reuses for an image that it sent only the first parts of: it is left out, as its end does not reach the
-/// client.
+/// whose pixels are to follow. `unfinished` has the image, on the primary screen and on the alternate one, that the
+/// program sent only the first parts of.
 ///
 /// # Errors
 ///
@@ -162,10 +161,10 @@ pub fn capture_with_images(
     terminal: &mut Terminal,
     kind: Kind,
     client: GridSize,
-    replaced: [Option<u32>; 2],
+    unfinished: [Option<Unfinished>; 2],
 ) -> Result<(Vec<u8>, Listed), SnapshotError> {
     let mut wanted = Wanted {
-        replaced,
+        unfinished,
         listed: Listed::default(),
     };
     let bytes = capture_all(terminal, kind, client, Some(&mut wanted))?;
@@ -174,7 +173,7 @@ pub fn capture_with_images(
 
 /// The images of a snapshot for a client that shows them ([`capture_with_images`]).
 struct Wanted {
-    replaced: [Option<u32>; 2],
+    unfinished: [Option<Unfinished>; 2],
     listed: Listed,
 }
 
@@ -250,12 +249,15 @@ fn images_of(
     let Some(wanted) = wanted else {
         return Ok(images::Images::default());
     };
-    let (replaced, listed) = if terminal.alternate_screen() {
-        (wanted.replaced[1], &mut wanted.listed.alternate)
+    let (unfinished, listed) = if terminal.alternate_screen() {
+        (wanted.unfinished[1], &mut wanted.listed.alternate)
     } else {
-        (wanted.replaced[0], &mut wanted.listed.primary)
+        (wanted.unfinished[0], &mut wanted.listed.primary)
     };
-    let mut images = images::Images::read(terminal, client, replaced)?;
+    let mut images = images::Images::read(terminal, client, unfinished.and_then(|image| image.replaces))?;
+    if unfinished.is_some() {
+        images.visible.extend_from_slice(LOAD);
+    }
     *listed = std::mem::take(&mut images.listed);
     Ok(images)
 }
