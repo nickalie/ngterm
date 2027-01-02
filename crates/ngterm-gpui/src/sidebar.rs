@@ -307,19 +307,14 @@ impl Sidebar {
             popup: popup.downgrade(),
             _released: cx.observe_release(popup, move |this, _, _| this.menu_closed(id)),
         });
+        // a sync tells the window's deck that the menu has the keyboard, and its pages that the menu covers them
+        self.post(|_| {});
     }
 
     /// The menu in popup `popup` closed, dismissed or dropped: a sync lands the focus move the deck held for it (a
     /// right-click's narrowed selection shows another session). A menu another one replaced changes nothing.
     fn menu_closed(&mut self, popup: EntityId) {
         self.close_menu_if(|open| open.popup.entity_id() == popup);
-    }
-
-    /// The footer's add-session menu opened in `popup`, as the sidebar is drawn.
-    fn add_session_menu_opened(&mut self, popup: &Entity<PopupMenu>, cx: &mut Context<Self>) {
-        self.menu_opened(MenuOwner::AddSession, popup, cx);
-        // the window drew this frame without the menu: a sync tells its pages that the menu covers them
-        self.post(|_| {});
     }
 
     /// The footer's add-session menu closed. Its popup can outlive it: a press on the open button keeps the popup for

@@ -1071,6 +1071,21 @@ fn right_click(cx: &mut VisualTestContext, row: &'static str) {
     cx.run_until_parked();
 }
 
+/// A right-click changes no selection on the selected row and on a workspace's: only the menu can ask for the sync that
+/// tells the window of it.
+#[gpui_kit::test]
+fn a_row_menu_that_opens_asks_for_a_sync(cx: &mut TestAppContext) {
+    let (library, _) = library();
+    let (mut h, cx) = harness(cx, library, AppSettings::default());
+    for row in ["row:srv", "row:two"] {
+        h.settle(cx);
+        right_click(cx, row);
+        assert!(menu_open(&h, cx), "{row}: open");
+        assert!(!h.posted.0.lock().unwrap().is_empty(), "{row}: no sync");
+        cx.simulate_keystrokes("escape");
+    }
+}
+
 fn menu_open(h: &Harness, cx: &mut VisualTestContext) -> bool {
     h.view.read_with(cx, |sidebar, _| sidebar.menu_open())
 }

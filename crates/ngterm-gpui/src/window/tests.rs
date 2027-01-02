@@ -1742,6 +1742,36 @@ fn a_click_into_the_field_of_an_ask_that_closes_a_menu_keeps_the_keyboard_there(
 }
 
 #[gpui_kit::test]
+fn a_row_menu_keeps_the_keyboard_when_focus_follows_the_mouse_to_the_terminal(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    s.cx.update(|window, _| window.activate_window());
+    let terminal = s.view.read_with(s.cx, |view, cx| {
+        view.deck().read(cx).shown_terminal().unwrap().terminal.clone()
+    });
+    terminal.update(s.cx, |terminal, cx| {
+        terminal.set_config(crate::deck::tests::config_with("focus-follows-mouse = true\n"), cx);
+    });
+    s.settle();
+    s.open_var_row_menu();
+    if !s.posted.0.lock().unwrap().is_empty() {
+        // the app syncs only after a task
+        s.settle();
+    }
+    s.cx.simulate_mouse_move(
+        gpui_kit::point(px(480.), px(480.)),
+        None,
+        gpui_kit::Modifiers::default(),
+    );
+    s.cx.run_until_parked();
+    assert!(!s.terminal_focused(), "the menu has the keyboard");
+    s.cx.simulate_keystrokes("escape");
+    s.settle();
+    assert_eq!(s.menus_drawn(), 0, "Escape closes it");
+    assert!(s.terminal_focused(), "the terminal has the keyboard back");
+}
+
+#[gpui_kit::test]
 fn a_row_menu_stays_open_when_its_row_moves(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.cx.activate_a11y();
