@@ -111,19 +111,13 @@ pub(super) fn write_copies(cx: &mut App) {
     if EFFECTS.with_borrow(|queued| through_newest_copy(queued)) == 0 {
         return;
     }
-    // a prompt for a program's clipboard access needs the window, which is free only then
-    cx.defer(|cx| {
-        let views: Vec<_> =
-            OWNERS.with_borrow(|owners| owners.iter().filter_map(|owner| owner.view.upgrade()).collect());
-        for view in views {
-            let terminal = view.read(cx).terminal.clone();
-            terminal.update(cx, Terminal::take_events);
-        }
-        let queued: Vec<_> = EFFECTS.with_borrow_mut(|queued| queued.drain(..through_newest_copy(queued)).collect());
-        for (terminal, effect) in queued {
-            let _ = terminal.update(cx, |terminal, cx| run_effect(&terminal.shared, effect, cx));
-        }
-    });
+    for shared in all_terminals() {
+        let _ = shared.terminal.update(cx, Terminal::take_events);
+    }
+    let queued: Vec<_> = EFFECTS.with_borrow_mut(|queued| queued.drain(..through_newest_copy(queued)).collect());
+    for (terminal, effect) in queued {
+        let _ = terminal.update(cx, |terminal, cx| run_effect(&terminal.shared, effect, cx));
+    }
 }
 
 /// The owner view holding `window`'s keyboard.
