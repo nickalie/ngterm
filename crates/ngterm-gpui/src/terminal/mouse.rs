@@ -388,6 +388,7 @@ impl TerminalView {
         if index == 0 {
             self.pointer.had_focus = had_focus;
             window.focus(&self.focus, cx);
+            self.terminal.update(cx, |_, cx| cx.emit(TerminalEvent::Pressed));
         }
         let position = self.surface_position(event.position, bounds);
         self.pointer.last = Some(event.position);

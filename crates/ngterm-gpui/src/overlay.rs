@@ -317,26 +317,6 @@ impl OverlayLayer {
         }
     }
 
-    /// The overlay that has the window's keyboard (a terminal, or a page with an element in it): its focus key, and its
-    /// generation when it is a pane's.
-    #[must_use]
-    pub fn focused(&self, window: &Window, cx: &gpui_kit::App) -> Option<(String, Option<u64>)> {
-        let program = self.program.iter().map(|overlay| (overlay, None));
-        let panes = self.panes.iter().map(|overlay| (overlay, Some(overlay.generation)));
-        let terminal = program
-            .chain(panes)
-            .find(|(overlay, _)| overlay.focus_handle(cx).is_focused(window))
-            .map(|(overlay, pane)| (overlay.key.clone(), pane));
-        let program_page = self.program_page.iter().map(|page| (page, None));
-        let pane_pages = self.pane_pages.iter().map(|page| (page, Some(page.generation)));
-        terminal.or_else(|| {
-            program_page
-                .chain(pane_pages)
-                .find(|(page, _)| page.focus_handle(cx).contains_focused(window, cx))
-                .map(|(page, pane)| (page.key.clone(), pane))
-        })
-    }
-
     /// Hides every overlay terminal and page: the page is held out of the tree (a page off screen asks nothing, and a
     /// prompt it had goes, upstream's `setOnScreen(false)`).
     pub fn hide(&mut self, cx: &mut gpui_kit::App) {
@@ -540,7 +520,7 @@ fn mount_page(
     let (id, focused_key) = (session.id(), key.clone());
     // not `on_focus`: the error text of a failed page takes the keyboard inside the page
     let focus = cx.on_focus_in(&handle, mount.window, move |deck, _, cx| {
-        deck.overlay_focused(id, &focused_key, pane.map(|_| generation), cx);
+        deck.overlay_focused(id, &focused_key, pane.map(|_| generation), false, cx);
     });
     Some(OverlayPage {
         generation,
@@ -731,12 +711,18 @@ fn spawn(
         held: Rc::new(Cell::new(false)),
         progress: Waiting::default(),
     };
-    let events = cx.subscribe(&terminal, move |_, _, event: &TerminalEvent, _| route.event(event));
     let key = focus_key(generation, pane.is_some());
+    let pressed_key = key.clone();
+    let events = cx.subscribe(&terminal, move |deck, _, event: &TerminalEvent, cx| {
+        if matches!(event, TerminalEvent::Pressed) {
+            deck.overlay_focused(id, &pressed_key, pane.map(|_| generation), true, cx);
+        }
+        route.event(event);
+    });
     let handle = view.read(cx).focus_handle(cx);
     let focused_key = key.clone();
     let focus = cx.on_focus(&handle, mount.window, move |deck, _, cx| {
-        deck.overlay_focused(id, &focused_key, pane.map(|_| generation), cx);
+        deck.overlay_focused(id, &focused_key, pane.map(|_| generation), false, cx);
     });
     OverlayTerminal {
         generation,

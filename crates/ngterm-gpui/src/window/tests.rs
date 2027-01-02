@@ -1608,7 +1608,7 @@ fn a_click_on_the_terminal_that_closes_a_menu_keeps_the_keyboard_from_the_find_b
         assert!(s.terminal_focused(), "{menu}: the clicked terminal has the keyboard");
     }
 
-    let ask = s.open_terminal_ask();
+    let ask = s.open_terminal_ask(ngterm_proto::Args::default());
     s.select(u);
     s.open_menu_over_var("row menu");
     s.click_before_the_frame(gpui_kit::point(px(480.), px(480.)));
@@ -1656,6 +1656,88 @@ fn a_click_on_the_other_pane_that_closes_a_menu_moves_the_keyboard_there(cx: &mu
                 assert_eq!(right, pane == StatusPane::Right, "{menu}: the model follows");
             }
         }
+    }
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_pane_that_closes_a_menu_wins_over_a_change_under_the_menu(cx: &mut TestAppContext) {
+    use ngterm_core::model::StatusPane;
+    use ngterm_proto::{Args, command::SessionCmd};
+
+    cx.executor().allow_parking();
+    let mut s = shell_with(cx, launcher_of(crate::pane::tests::idle_command));
+    s.cx.activate_a11y();
+    s.session_command(SessionCmd::Split, Args::default());
+    let (left, right) = (gpui_kit::point(px(480.), px(480.)), gpui_kit::point(px(700.), px(480.)));
+    let scratch = |mode: &str| Args {
+        mode: Some(mode.to_owned()),
+        ..Args::default()
+    };
+    for menu in MENUS_OVER_VAR {
+        for closes_scratch in [false, true] {
+            s.click_before_the_frame(if closes_scratch { right } else { left });
+            if closes_scratch {
+                s.session_command(SessionCmd::Scratch, scratch("on"));
+            }
+            s.open_menu(menu);
+            if closes_scratch {
+                s.session_command(SessionCmd::Scratch, scratch("off"));
+            } else {
+                let focus_right = Args {
+                    pane: Some("right".to_owned()),
+                    ..Args::default()
+                };
+                s.session_command(SessionCmd::Focus, focus_right);
+            }
+            assert_eq!(s.menus_drawn(), 1, "{menu} stays open");
+            s.click_before_the_frame(left);
+            assert_eq!(s.menus_drawn(), 0, "{menu}: the click closes it");
+            assert!(
+                s.pane_holds(StatusPane::Left),
+                "{menu}: the clicked pane has the keyboard, scratch: {closes_scratch}"
+            );
+            let store = s.state.core.library().store(s.window).unwrap();
+            let split = &store.session(s.active().unwrap()).unwrap().split;
+            assert!(!split.focused, "{menu}: the model follows");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_click_into_the_field_of_an_ask_that_closes_a_menu_keeps_the_keyboard_there(cx: &mut TestAppContext) {
+    let mut s = shell(cx);
+    s.cx.activate_a11y();
+    let (u, var) = (s.session("u").unwrap(), s.session("var").unwrap());
+    for comes_up_with_the_bar in [false, true] {
+        s.select(var);
+        s.open_terminal_ask(ngterm_proto::Args {
+            choices: Some(vec![ngterm_proto::AskChoice {
+                id: "a".to_owned(),
+                label: "A".to_owned(),
+                subtitle: None,
+            }]),
+            other: Some("Another".to_owned()),
+            ..ngterm_proto::Args::default()
+        });
+        if comes_up_with_the_bar {
+            s.start_search();
+            s.select(u);
+            s.open_menu_over_var("row menu");
+        } else {
+            s.open_menu("row menu");
+        }
+        // a dialog that just came up draws its panel in the frame after it measured the page
+        s.settle();
+        let field = s.cx.debug_bounds("ask-input").expect("the field").center();
+        s.click_before_the_frame(field);
+        assert_eq!(s.menus_drawn(), 0, "the click closes the menu");
+        s.cx.simulate_keystrokes("y");
+        s.settle();
+        let store = s.state.core.library().store(s.window).unwrap();
+        let pending = store.session(var).unwrap().ask().expect("no button took the key");
+        assert_eq!(pending.draft.text(), "y", "bar: {comes_up_with_the_bar}");
+        s.cx.simulate_keystrokes("escape");
+        s.settle();
     }
 }
 
@@ -3609,8 +3691,8 @@ fn the_terminal_has_the_keyboard_as_soon_as_an_alert_is_gone(cx: &mut TestAppCon
 }
 
 impl Shell<'_> {
-    /// Opens an ask over the shown terminal, which `y` answers with `yes`: its id.
-    fn open_terminal_ask(&mut self) -> String {
+    /// Opens an ask with `form` over the shown terminal, which `y` answers with `yes`: its id.
+    fn open_terminal_ask(&mut self, form: ngterm_proto::Args) -> String {
         let session = self.active().unwrap();
         let response = self.state.core.dispatch(&ngterm_proto::Request {
             cmd: ngterm_proto::Command::Ask(ngterm_proto::command::AskCmd::Open),
@@ -3622,7 +3704,7 @@ impl Shell<'_> {
                     label: "Yes".to_owned(),
                     hotkey: Some("y".to_owned()),
                 }]),
-                ..ngterm_proto::Args::default()
+                ..form
             }),
         });
         assert!(response.ok, "{response:?}");
@@ -3637,7 +3719,7 @@ impl Shell<'_> {
 #[gpui_kit::test]
 fn a_terminal_ask_gets_the_keys_typed_as_soon_as_an_alert_over_it_is_gone(cx: &mut TestAppContext) {
     let mut s = shell(cx);
-    let id = s.open_terminal_ask();
+    let id = s.open_terminal_ask(ngterm_proto::Args::default());
     open_prompt(&mut s, &Rc::default());
     s.cx.simulate_keystrokes("escape y");
     s.settle();

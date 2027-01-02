@@ -1085,7 +1085,9 @@ fn covered_live_pane<'a>(cx: &'a mut TestAppContext, resources: &Path) -> (Harne
 fn a_key_press_on_a_covered_pane_takes_it_over_in_a_fresh_terminal(cx: &mut TestAppContext) {
     let resources = live_resources();
     let (mut h, session, token, shared) = covered_live_pane(cx, resources.path());
-    let clicks = super::cover_clicks(h.state.poster(), session, &token);
+    let clicks = h.deck.read_with(h.cx, |deck, _| {
+        super::cover_clicks(h.state.poster(), session, deck.terminal(session, &token).unwrap())
+    });
     // a click on the reconnect panel only retries, and a pane not waiting has nothing to retry
     click_asks_nothing(&mut h, &clicks.retry);
     // a key press takes the pane over: the core asks for a fresh attach with the claim, which replaces the terminal
@@ -1797,6 +1799,62 @@ fn focus_follows_the_mouse_into_a_pane_as_a_click_would(cx: &mut TestAppContext)
     assert!(h.focused(session, &primary), "the pointer's pane took the keyboard");
     h.turn();
     assert!(!h.session(session).split.focused, "the model's focus followed");
+}
+
+#[gpui_kit::test]
+fn a_press_on_a_panes_cover_that_closes_a_popup_gives_the_pane_the_keyboard(cx: &mut TestAppContext) {
+    let resources = live_resources();
+    let (mut h, session, left, _) = covered_live_pane(cx, resources.path());
+    h.dispatch(Command::Session(SessionCmd::Split), session, |_| {});
+    h.until("the split to start", |h| h.realized(session, StatusPane::Right));
+    let right = h.token(session, StatusPane::Right);
+    assert!(h.focused(session, &right));
+    let _menu = focus_elsewhere(&mut h);
+    hold(&mut h, true, None);
+    h.turn();
+    h.cx.hold_frames(true);
+    let over_the_left = gpui_kit::point(px(20.), px(20.));
+    h.cx.simulate_mouse_down(
+        over_the_left,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    hold(&mut h, false, None);
+    let _gave = reconcile_only(&mut h);
+    assert!(h.focused(session, &left), "the sync leaves it there");
+    h.cx.hold_frames(false);
+    h.turn();
+    assert!(h.focused(session, &left));
+    assert!(!h.session(session).split.focused, "the model follows");
+}
+
+/// The popup gives the keyboard back to the pane that had it, and the model names the other pane by then.
+#[gpui_kit::test]
+fn the_keyboard_that_a_popup_gives_back_is_no_click_of_the_user(cx: &mut TestAppContext) {
+    let (library, window, ids) = three_sessions();
+    let mut h = harness(cx, core_of(library), window);
+    let session = ids[0];
+    h.dispatch(Command::Session(SessionCmd::Split), session, |_| {});
+    h.until("both panes to start", |h| {
+        h.realized(session, StatusPane::Left) && h.realized(session, StatusPane::Right)
+    });
+    let (left, right) = (h.token(session, StatusPane::Left), h.token(session, StatusPane::Right));
+    click_focus(&mut h, session, &left);
+    h.turn();
+    let _menu = focus_elsewhere(&mut h);
+    hold(&mut h, true, None);
+    h.dispatch(Command::Session(SessionCmd::Focus), session, |args| {
+        args.pane = Some("right".to_owned());
+    });
+    h.turn();
+    click_focus(&mut h, session, &left);
+    hold(&mut h, false, None);
+    h.turn();
+    assert!(
+        h.focused(session, &right),
+        "the first sync gives it to the model's pane"
+    );
+    assert!(h.session(session).split.focused, "the model keeps its pane");
 }
 
 #[gpui_kit::test]
