@@ -810,6 +810,34 @@ fn a_closed_window_gets_the_mark_that_the_disk_refused_when_its_save_fails() {
     });
 }
 
+/// The daemon of the new pane runs while its save waits, so the mark must not wait for the end of that save.
+#[test]
+fn a_mark_that_the_disk_refused_is_made_while_the_save_of_the_window_waits() {
+    run_alone(|| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut persistence = LibraryPersistence::new(dir.path());
+        let mut library = persistence.bootstrap("/home/user");
+        let window = library.active_window_id().unwrap();
+        let (disk, sync) = Disk::new();
+        start_with(dir.path(), sync);
+        let mark = dir
+            .path()
+            .join(format!("{}.unsaved", crate::pane_env::uuid_string(window)));
+        fs::create_dir(&mark).unwrap();
+        set_pane(&mut library, window, uuid::Uuid::new_v4());
+        assert!(persistence.save_window(&mut library, window));
+        disk.stuck();
+        fs::remove_dir(&mark).unwrap();
+
+        assert!(persistence.save_index(&library));
+        assert!(lost_after_a_crash(dir.path(), window));
+        disk.done.send(Ok(())).unwrap();
+        disk.take(Ok(()));
+        assert!(wait(&persistence.index_path()));
+        assert!(!lost_after_a_crash(dir.path(), window));
+    });
+}
+
 /// The disk refuses the mark and the last save of a closed window, and the save in sync then decides what its file holds.
 fn a_closed_window_whose_mark_the_disk_refused_gets_none_once_its_file_is_complete(save_in_sync_lands: bool) {
     let dir = tempfile::tempdir().unwrap();
