@@ -656,7 +656,7 @@ fn a_crash_leaves_a_deleted_window_whole_or_gone() {
     });
 }
 
-/// The mark of a deleted window vouches for nothing: nothing deletes it later.
+/// The mark of a deleted window goes with the save of the index, also when a save of another file fails.
 #[test]
 fn a_deleted_window_leaves_no_mark_when_another_save_fails() {
     run_alone(|| {
