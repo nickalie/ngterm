@@ -195,7 +195,7 @@ struct OpenMenu {
     _released: Subscription,
 }
 
-/// The menu of the sidebar that held the keyboard closed.
+/// The menu that held the keyboard closed: one of the sidebar, or the app menu.
 pub struct MenuClosed;
 
 impl EventEmitter<MenuClosed> for Sidebar {}

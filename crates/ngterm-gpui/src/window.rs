@@ -327,7 +327,20 @@ impl WindowView {
         let titlebar = cx.new(|_| Titlebar::new(id, poster.clone()));
         let sidebar = cx.new(|_| Sidebar::new(id, poster.clone()));
         let popovers = cx.new(|cx| Popovers::new(id, poster.clone(), cx));
-        let bars = Self::observe_bars(&titlebar, &sidebar, window, cx);
+        let opening = cx.subscribe_in(
+            &titlebar,
+            window,
+            |view, _, event: &TitlebarEvent, window, cx| match *event {
+                TitlebarEvent::Popover { kind, anchor } => {
+                    view.popovers
+                        .update(cx, |popovers, cx| popovers.toggle(kind, anchor, window, cx));
+                    view.sync_popover_layer(cx);
+                }
+                TitlebarEvent::ToggleZoom => view.zoom.toggle(window, cx),
+            },
+        );
+        let menus = cx.subscribe_in(&sidebar, window, Self::menu_closed);
+        let app_menu = cx.subscribe_in(&titlebar, window, Self::menu_closed);
         let popped = cx.observe(&popovers, |view, _, cx| view.sync_popover_layer(cx));
         let alerts = Self::observe_alerts(window, cx);
         let search = cx.new(|cx| SearchBar::new(id, poster.clone(), window, cx));
@@ -341,9 +354,8 @@ impl WindowView {
             (Layer::Switcher, AnyView::from(switcher.clone())),
         ];
         // the desktop's light or dark side, where the platform reports it per window (`appearance.rs`)
-        let subscriptions = [activation, bounds, popped, alerts]
+        let subscriptions = [activation, bounds, opening, menus, app_menu, popped, alerts]
             .into_iter()
-            .chain(bars)
             .chain(crate::appearance::observe_window(&poster, window, cx))
             .collect();
         Self {
@@ -377,32 +389,6 @@ impl WindowView {
             poster,
             _subscriptions: subscriptions,
         }
-    }
-
-    /// What the title bar asks of the window, and each menu of the two bars that closes.
-    fn observe_bars(
-        titlebar: &Entity<Titlebar>,
-        sidebar: &Entity<Sidebar>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> [Subscription; 2] {
-        let asked = cx.subscribe_in(
-            titlebar,
-            window,
-            |view, _, event: &TitlebarEvent, window, cx| match *event {
-                TitlebarEvent::Popover { kind, anchor } => {
-                    view.popovers
-                        .update(cx, |popovers, cx| popovers.toggle(kind, anchor, window, cx));
-                    view.sync_popover_layer(cx);
-                }
-                TitlebarEvent::ToggleZoom => view.zoom.toggle(window, cx),
-                TitlebarEvent::MenuClosed => view.menu_closed(window, cx),
-            },
-        );
-        let menus = cx.subscribe_in(sidebar, window, |view, _, _: &MenuClosed, window, cx| {
-            view.menu_closed(window, cx);
-        });
-        [asked, menus]
     }
 
     /// An alert opening or closing (anywhere: the registry is the app's) is the window's to re-sync.
@@ -1055,7 +1041,7 @@ impl WindowView {
 
     /// A menu of the window closed. After a key, the deck gives the keyboard on at once. After a press it waits for the
     /// sync: the press can have moved the keyboard, and the listeners that tell so run with the next frame.
-    fn menu_closed(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn menu_closed<T>(&mut self, _: &Entity<T>, _: &MenuClosed, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = self.ask.is_some()
             || self.picker.is_some()
             || self.palette.is_some()
@@ -1065,7 +1051,6 @@ impl WindowView {
         if dialog || !window.last_input_was_keyboard() || self.menu_open(cx) {
             return;
         }
-        crate::chrome::button::leave_closed_popup(window, cx);
         let owner = self.sidebar.read(cx).keyboard_owner(cx);
         self.deck
             .update(cx, |deck, cx| deck.popup_closed_by_key(owner.as_ref(), window, cx));

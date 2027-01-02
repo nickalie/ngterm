@@ -60,6 +60,7 @@ use crate::chrome::button::Button as ChromeButton;
 use crate::chrome::{self, DIM_ALPHA, DIVIDER_ALPHA};
 use crate::fitted_text::fitted;
 use crate::interface_glyph;
+use crate::sidebar::MenuClosed;
 use crate::state::{AppState, Poster, post};
 
 /// The row's height in the normal mode (title and subtitle) and the compact one (upstream's `titlebarHeight`); the
@@ -203,8 +204,6 @@ pub enum TitlebarEvent {
     /// The maximize button or a double click on the bar: the window maximizes or restores, through its own requests
     /// ([`crate::window_zoom`]).
     ToggleZoom,
-    /// The app menu closed.
-    MenuClosed,
 }
 
 /// Where a popover opened by a click on the bar hangs from: the pointer's x at the bar's bottom edge, or the middle of
@@ -588,6 +587,7 @@ impl MenuTrack {
 }
 
 impl EventEmitter<TitlebarEvent> for Titlebar {}
+impl EventEmitter<MenuClosed> for Titlebar {}
 
 impl Titlebar {
     /// The bar of model window `window`; its buttons post through `poster`.
@@ -1228,7 +1228,7 @@ impl Titlebar {
             .on_menu_open_change(move |opened, _, cx| {
                 track.set_open(*opened, &poster);
                 if let Some(bar) = closing.upgrade().filter(|_| !opened) {
-                    bar.update(cx, |_, cx| cx.emit(TitlebarEvent::MenuClosed));
+                    bar.update(cx, |_, cx| cx.emit(MenuClosed));
                 }
             })
     }

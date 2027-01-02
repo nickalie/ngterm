@@ -665,21 +665,20 @@ impl Deck {
         let kept = owner.is_some_and(|owner| owner.is_focused(window))
             || self.keeper.as_ref().is_some_and(|keeper| keeper.is_focused(window))
             || self.focus_moves.reporting.load(Ordering::Relaxed);
-        if !self.held || crate::quick::holds_keyboard(cx) {
+        if !self.held || (kept && self.grid.is_none()) || crate::quick::holds_keyboard(cx) {
             return;
         }
-        let handle = match self.shown {
-            Some(id) => self.after_popup(id, window, cx).filter(|_| !kept),
-            None => self.focus_target(cx),
-        };
-        if let Some(handle) = handle {
+        if let Some(handle) = self.after_popup(window, cx) {
             window.focus(&handle, cx);
         }
     }
 
-    /// What takes the keyboard on the shown page `id` from a popup that closed, unless it has it already: the find bar
-    /// of a page that came up under the popup, else what the plan names.
-    fn after_popup(&self, id: Uuid, window: &Window, cx: &App) -> Option<FocusHandle> {
+    /// What takes the keyboard from a popup that closed, unless it has it already: the dashboard, the find bar of a page
+    /// that came up under the popup, else what the plan of the shown page names.
+    fn after_popup(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let Some(id) = self.shown else {
+            return self.focus_target(cx);
+        };
         let page = self.pages.get(&id)?;
         let (key, target) = page.keyboard(cx).unzip();
         let arrived = self.focused.as_ref().is_some_and(|(focused, _)| *focused != id);
@@ -1193,7 +1192,7 @@ impl Deck {
         }
         let reporting = !changed && self.focus_moves.reporting.load(Ordering::Relaxed);
         let handle = if released && !refocus {
-            self.after_popup(id, window, cx)
+            self.after_popup(window, cx)
         } else {
             let holds = self.pages.get(&id).is_some_and(|page| page.holds_keyboard(window, cx));
             target.map(|(_, handle)| handle).filter(|_| !holds)

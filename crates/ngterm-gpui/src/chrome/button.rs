@@ -20,8 +20,8 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenu};
 use gpui_kit::{
     Anchor, AnyView, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
     Focusable as _, Global, Hsla, InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement, Pixels,
-    Render, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled,
-    Subscription, Toggled, WeakEntity, WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
+    Render, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Toggled,
+    WeakEntity, WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
 };
 use ngterm_core::chrome::ChromeColors;
 
@@ -411,9 +411,6 @@ struct MenuKeyboard {
     /// The trigger that got the keyboard last: assistive technology can focus it and then press another one.
     taken_by: Option<WeakFocusHandle>,
     open: Vec<WeakFocusHandle>,
-    /// The popup that closed last and the holder that takes the keyboard from it: a menu that opened over the popup
-    /// gives the keyboard back to it, though it is gone.
-    closed: Option<(FocusHandle, FocusHandle)>,
 }
 
 #[derive(Default)]
@@ -446,15 +443,8 @@ fn remember_keyboard(trigger: &FocusHandle, window: &Window, cx: &mut App) {
     }
 }
 
-/// The menu of `trigger` opened. If a context menu gave the keyboard back to a closed popup before the press, the record
-/// takes that popup's holder.
 fn menu_opened(trigger: &FocusHandle, window: &Window, cx: &mut App) {
     let keyboard = menu_keyboard(window, cx);
-    if let Some((popup, back)) = keyboard.closed.take()
-        && keyboard.before.as_ref() == Some(&popup)
-    {
-        keyboard.before = Some(back);
-    }
     if !keyboard.open.iter().any(|open| open == trigger) {
         keyboard.open.push(trigger.downgrade());
     }
@@ -462,9 +452,8 @@ fn menu_opened(trigger: &FocusHandle, window: &Window, cx: &mut App) {
 
 /// The menu of `trigger` closed; when it was the last open menu of the window, the record ends. If the keyboard is
 /// on a trigger that `returns` it, what held it before the press gets it back at once, so the keys typed next reach
-/// it (a terminal) and not the trigger, before any later sync moves the focus. That holder stays on record with
-/// `popup`, the menu's own, for [`leave_closed_popup`].
-fn menu_closed(trigger: &FocusHandle, popup: Option<FocusHandle>, returns: bool, window: &mut Window, cx: &mut App) {
+/// it (a terminal) and not the trigger, before any later sync moves the focus.
+fn menu_closed(trigger: &FocusHandle, returns: bool, window: &mut Window, cx: &mut App) {
     let held = trigger.is_focused(window);
     let keyboard = menu_keyboard(window, cx);
     keyboard.open.retain(|open| open != trigger);
@@ -473,22 +462,8 @@ fn menu_closed(trigger: &FocusHandle, popup: Option<FocusHandle>, returns: bool,
     } else {
         keyboard.before.clone()
     };
-    let Some(before) = before.filter(|_| returns) else {
-        return;
-    };
-    keyboard.closed = popup.map(|popup| (popup, before.clone()));
-    if held {
+    if let Some(before) = before.filter(|_| returns && held) {
         window.focus(&before, cx);
-    }
-}
-
-/// A menu that opened over another one gave the keyboard back to the closed popup of that one: the holder from before
-/// both gets it.
-pub fn leave_closed_popup(window: &mut Window, cx: &mut App) {
-    let Some(focused) = window.focused(cx) else { return };
-    let closed = &mut menu_keyboard(window, cx).closed;
-    if let Some((_, back)) = closed.take_if(|(popup, _)| *popup == focused) {
-        window.focus(&back, cx);
     }
 }
 
@@ -567,21 +542,7 @@ impl DropdownMenu for Trigger {}
 /// The popup a menu button last built: the library's dropdown keeps it for the next opening unless it dismissed
 /// itself (a press on the open button closes the menu without a dismiss).
 #[derive(Default)]
-struct KeptPopup {
-    popup: Option<WeakEntity<PopupMenu>>,
-    focus: Option<FocusHandle>,
-    lost: Option<Subscription>,
-}
-
-impl KeptPopup {
-    fn keep(&mut self, popup: WeakEntity<PopupMenu>, focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
-        self.popup = Some(popup);
-        self.focus = Some(focus);
-        if self.lost.is_none() {
-            self.lost = Some(cx.on_focus_lost(window, |_, window, cx| leave_closed_popup(window, cx)));
-        }
-    }
-}
+struct KeptPopup(Option<WeakEntity<PopupMenu>>);
 
 impl RenderOnce for Button {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -593,9 +554,15 @@ impl RenderOnce for Button {
             .element_id
             .clone()
             .map(|id| window.use_keyed_state(ElementId::from((id, "kept-popup")), cx, |_, _| KeptPopup::default()));
-        let build: Rc<MenuBuilder> = Rc::new(menu.build);
-        let (record, first) = (kept.clone(), Rc::clone(&build));
         let in_tab_order = self.keyboard == Keyboard::TabStop;
+        let build: Rc<MenuBuilder> = Rc::new(Box::new(move |popup, window, cx| {
+            // a dismissed popup gives the keyboard back at once: a context menu that the same press opens must not
+            // record the popup as the holder
+            let before = menu_keyboard(window, cx).before.clone().filter(|_| !in_tab_order);
+            let popup = before.into_iter().fold(popup, PopupMenu::action_context);
+            (menu.build)(popup, window, cx)
+        }));
+        let (record, first) = (kept.clone(), Rc::clone(&build));
         let focus = self.own_focus(window, cx).map(|focus| focus.tab_stop(in_tab_order));
         let trigger = Trigger {
             button: self,
@@ -604,21 +571,18 @@ impl RenderOnce for Button {
         };
         let popover = trigger.dropdown_menu_with_anchor(menu.anchor, move |popup, window, cx| {
             if let Some(kept) = &record {
-                let (weak, focus) = (cx.entity().downgrade(), popup.focus_handle(cx));
-                kept.update(cx, |kept, cx| kept.keep(weak, focus, window, cx));
+                let popup = cx.entity().downgrade();
+                kept.update(cx, |kept, _| kept.0 = Some(popup));
             }
             first(popup, window, cx)
         });
         let handler = menu.on_open_change;
         popover
             .on_open_change(move |open, window, cx| {
-                if let Some(trigger) = &focus {
-                    if *open {
-                        menu_opened(trigger, window, cx);
-                    } else {
-                        let popup = kept.as_ref().and_then(|kept| kept.read(cx).focus.clone());
-                        menu_closed(trigger, popup, !in_tab_order, window, cx);
-                    }
+                match &focus {
+                    Some(trigger) if *open => menu_opened(trigger, window, cx),
+                    Some(trigger) => menu_closed(trigger, !in_tab_order, window, cx),
+                    None => {}
                 }
                 // the caller hears the opening before the kept popup's rebuild, as it hears it before a new popup's
                 if let Some(handler) = &handler {
@@ -626,7 +590,7 @@ impl RenderOnce for Button {
                 }
                 let kept = kept
                     .as_ref()
-                    .and_then(|kept| kept.read(cx).popup.as_ref().and_then(WeakEntity::upgrade));
+                    .and_then(|kept| kept.read(cx).0.as_ref().and_then(WeakEntity::upgrade));
                 if let Some(popup) = kept.filter(|_| *open) {
                     reopen(&popup, &build, window, cx);
                 }

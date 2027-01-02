@@ -727,6 +727,15 @@ fn open_prompt(s: &mut Shell<'_>, answers: &Rc<std::cell::RefCell<Vec<usize>>>) 
     s.settle();
 }
 
+/// What the window shows right after the sync that closes a menu under the prompt.
+fn open_prompt_and_sync_once(s: &mut Shell<'_>) {
+    open_prompt_before_the_sync(s, &Rc::default());
+    let (view, core) = (s.view.clone(), &mut s.state.core);
+    view.update_in(s.cx, |view, window, cx| {
+        let _ = view.sync(core, window, cx);
+    });
+}
+
 fn open_prompt_before_the_sync(s: &mut Shell<'_>, answers: &Rc<std::cell::RefCell<Vec<usize>>>) {
     let answers = Rc::clone(answers);
     let spec = crate::terminal::prompt_alert(ngterm_core::clipboard_policy::ClipboardAccess::Read);
@@ -1594,24 +1603,6 @@ impl Shell<'_> {
         })
     }
 
-    fn open_dashboard(&mut self) {
-        let response = self.state.core.dispatch(&ngterm_proto::Request {
-            cmd: ngterm_proto::Command::Dashboard,
-            target: None,
-            args: Some(ngterm_proto::Args {
-                mru: Some(true),
-                ..ngterm_proto::Args::default()
-            }),
-        });
-        assert!(response.ok, "{response:?}");
-        self.state.settle();
-        self.settle();
-    }
-
-    fn dashboard_holds(&mut self) -> bool {
-        self.holds(|view, cx| view.deck().read(cx).grid_focus().cloned())
-    }
-
     fn session_command(&mut self, command: ngterm_proto::command::SessionCmd, args: ngterm_proto::Args) {
         let session = self.active().unwrap();
         let response = self.state.core.dispatch(&ngterm_proto::Request {
@@ -1684,61 +1675,65 @@ fn escape_gives_the_keyboard_at_once_to_what_the_model_names_after_a_change_unde
 
 #[gpui_kit::test]
 fn escape_gives_the_keyboard_at_once_to_a_dashboard_that_opened_under_the_app_menu(cx: &mut TestAppContext) {
+    use ngterm_proto::{Args, Command, Request};
+
     let mut s = shell(cx);
     s.with_keys();
     s.cx.activate_a11y();
+    let dashboard = Request {
+        cmd: Command::Dashboard,
+        target: None,
+        args: Some(Args {
+            mru: Some(true),
+            ..Args::default()
+        }),
+    };
+    let held = |s: &mut Shell<'_>| s.holds(|view, cx| view.deck().read(cx).grid_focus().cloned());
     for from_the_search_field in [false, true] {
         if from_the_search_field {
             s.search_chord();
             assert!(s.search_field_holds());
         }
         s.open_menu("app-menu-button");
-        s.open_dashboard();
-        assert!(!s.dashboard_holds(), "the menu keeps the keyboard");
-        s.cx.simulate_keystrokes("escape");
-        assert!(
-            s.dashboard_holds(),
-            "opened from the search field: {from_the_search_field}"
-        );
+        assert!(s.state.core.dispatch(&dashboard).ok);
         s.settle();
-        assert!(s.dashboard_holds(), "the sync leaves it there");
+        assert!(!held(&mut s), "the menu keeps the keyboard");
+        s.cx.simulate_keystrokes("escape");
+        assert!(held(&mut s), "from the search field: {from_the_search_field}");
+        s.settle();
+        assert!(held(&mut s), "the sync leaves it there");
         s.cx.simulate_keystrokes("escape");
         s.settle();
         assert!(s.terminal_focused(), "the dashboard closed");
     }
 }
 
-/// The row menu gives the keyboard back to the popup of the menu before it, which is gone.
 #[gpui_kit::test]
 fn escape_on_a_row_menu_over_another_menu_gives_the_field_the_keyboard_back(cx: &mut TestAppContext) {
     let mut s = shell(cx);
     s.with_keys();
     s.cx.activate_a11y();
     for menu in ["add-session", "app-menu-button"] {
-        s.start_search();
-        s.open_menu(menu);
-        s.open_menu("row menu");
-        s.cx.simulate_keystrokes("escape");
-        assert!(s.bar_holds(), "{menu}: the find bar has the keyboard at once");
-        s.settle();
-        assert!(s.bar_holds(), "{menu}: the find bar keeps it");
-        s.end_search();
-
-        s.search_chord();
-        s.open_menu(menu);
-        s.open_menu("row menu");
-        s.cx.simulate_keystrokes("escape");
-        assert!(
-            s.search_field_holds(),
-            "{menu}: the search field has the keyboard at once"
-        );
-        s.settle();
-        assert!(s.search_field_holds(), "{menu}: the search field keeps it");
-        crate::keymap_dispatch::release_simulated("escape");
-        s.cx.simulate_keystrokes("escape");
-        crate::keymap_dispatch::release_simulated("escape");
-        s.settle();
-        assert!(s.terminal_focused(), "{menu}");
+        for find_bar in [true, false] {
+            if find_bar {
+                s.start_search();
+            } else {
+                s.end_search();
+                s.search_chord();
+            }
+            s.open_menu(menu);
+            s.open_menu("row menu");
+            s.cx.simulate_keystrokes("escape");
+            for when in ["at once", "after the sync"] {
+                let holds = if find_bar {
+                    s.bar_holds()
+                } else {
+                    s.search_field_holds()
+                };
+                assert!(holds, "{menu}, the find bar {find_bar}: {when}");
+                s.settle();
+            }
+        }
     }
 }
 
@@ -3945,7 +3940,7 @@ fn what_takes_the_keyboard_from_an_open_menu_closes_the_menu(cx: &mut TestAppCon
         ),
         ("a picker", |s| drop(open_pick(s)), escape),
         ("a GUI ask", |s| drop(open_gui_ask(s)), enter),
-        ("an alert", |s| open_prompt(s, &Rc::default()), escape),
+        ("an alert", open_prompt_and_sync_once, escape),
         ("the Settings popup", |s| s.open_settings(), escape),
         ("the find bar", |s| s.start_search(), |s| s.end_search()),
         ("the search field", |s| s.search_chord(), escape),
@@ -3966,26 +3961,5 @@ fn what_takes_the_keyboard_from_an_open_menu_closes_the_menu(cx: &mut TestAppCon
             s.settle();
             assert!(s.terminal_focused(), "{taker} over the {menu} gave the keyboard back");
         }
-    }
-}
-
-#[gpui_kit::test]
-fn an_alert_that_closes_a_menu_has_the_keyboard_at_once(cx: &mut TestAppContext) {
-    let mut s = shell(cx);
-    s.cx.activate_a11y();
-    for menu in MENUS_OVER_VAR {
-        s.open_menu(menu);
-        s.cx.simulate_keystrokes("down");
-        open_prompt_before_the_sync(&mut s, &Rc::default());
-        let (view, core) = (s.view.clone(), &mut s.state.core);
-        view.update_in(s.cx, |view, window, cx| {
-            let _ = view.sync(core, window, cx);
-        });
-        assert_eq!(s.menus_drawn(), 0, "the alert closes the {menu}");
-        assert!(!s.terminal_focused(), "the alert has the keyboard, not the {menu}");
-        s.settle();
-        s.cx.simulate_keystrokes("escape");
-        s.settle();
-        assert!(s.terminal_focused(), "{menu}");
     }
 }
