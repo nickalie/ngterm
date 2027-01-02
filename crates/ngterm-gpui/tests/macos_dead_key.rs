@@ -1,7 +1,7 @@
 //! An Option dead key pressed while no terminal has the keyboard, in a real window of GPUI: the input context of the
-//! window takes it, and the accent must not come out in the terminal that gets the keyboard next. The keys come as
-//! Quartz events, as those of the keyboard do. It runs without a harness because GPUI's
-//! macOS platform wants the main thread.
+//! window takes it, and the accent must not come out in the terminal that gets the keyboard next. But a terminal that
+//! shows a composition keeps what the context holds. The keys come as Quartz events, as those of the keyboard do. It
+//! runs without a harness because GPUI's macOS platform wants the main thread.
 #[cfg(not(target_os = "macos"))]
 fn main() {}
 
@@ -17,7 +17,10 @@ mod dead_key {
     use std::time::{Duration, Instant};
 
     use gpui_kit::prelude::*;
-    use gpui_kit::{App, AsyncApp, Entity, FocusHandle, Focusable as _, QuitMode, WindowHandle, WindowOptions, div};
+    use gpui_kit::{
+        App, AsyncApp, Entity, EntityInputHandler as _, FocusHandle, Focusable as _, QuitMode, WindowHandle,
+        WindowOptions, div,
+    };
     use ngterm_gpui::terminal::{
         Spawn, Terminal, TerminalConfig, TerminalSpec, TerminalView, ViewRole, register_embedded_fonts,
     };
@@ -107,11 +110,28 @@ mod dead_key {
             })
         }
 
+        /// Focuses `terminal` while it shows a composition.
+        async fn focus_composing(&mut self, terminal: usize) {
+            self.window
+                .update(&mut self.cx, |root, window, cx| {
+                    root.terminals[terminal].update(cx, |view, cx| {
+                        view.replace_and_mark_text_in_range(None, "に", None, window, cx);
+                        window.focus(&view.focus_handle(cx), cx);
+                    });
+                })
+                .unwrap();
+            self.pause(Duration::from_millis(300)).await;
+        }
+
         async fn wait_text(&mut self, terminal: usize, wanted: &str) -> Result<(), String> {
+            self.wait(terminal, wanted, |text| text == wanted).await
+        }
+
+        async fn wait(&mut self, terminal: usize, wanted: &str, shows: impl Fn(&str) -> bool) -> Result<(), String> {
             let end = Instant::now() + DEADLINE;
             loop {
                 let text = self.text(terminal);
-                if text == wanted {
+                if shows(&text) {
                     return Ok(());
                 }
                 if Instant::now() > end {
@@ -148,7 +168,14 @@ mod dead_key {
             press(E, NONE);
             stage.wait_text(terminal, &format!("ready\nx{typed}e")).await?;
         }
-        stage.wait_text(1, "ready\nx^?e").await
+        stage.wait_text(1, "ready\nx^?e").await?;
+        stage.focus(None).await;
+        press(E, CGEventFlags::MaskAlternate);
+        stage.pause(Duration::from_millis(300)).await;
+        stage.focus_composing(1).await;
+        press(X, NONE);
+        press(BACKSPACE, NONE);
+        stage.wait(1, "an accent", |text| text.contains('´')).await
     }
 
     pub fn run() {

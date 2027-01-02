@@ -21,7 +21,8 @@
 //!   carries the text ([`Pane::type_text`]), as upstream's `insertText` and Ghostty's committed text do. Windows
 //!   gives `VK_PACKET` input (on-screen keyboards, automation) this way too. The candidate window is placed at
 //!   the cursor's cell. On macOS a dead key never goes to the input method: the terminal composes it with the next key
-//!   (`input::DeadKeys`), its accent the preedit meanwhile, and drops it when the view loses the keyboard.
+//!   (`input::DeadKeys`), its accent the preedit meanwhile, and drops it when the view loses the keyboard. There a
+//!   composition is typed when another view of the window gets the focus, and stays when the window is left.
 //! - Focus reports (mode 1004): the view holds the keyboard and its window is active; sent on each change.
 
 use std::cell::RefCell;
@@ -560,6 +561,10 @@ impl TerminalView {
                 window.invalidate_character_coordinates();
             }
         }
+        #[cfg(target_os = "macos")]
+        if !self.focus.is_focused(window) {
+            self.end_composition(window, cx);
+        }
         if self.report_focus(focused) {
             cx.notify();
         }
@@ -634,6 +639,16 @@ impl TerminalView {
         if self.keys.dead_keys.is_pending() {
             self.keys.dead_keys.clear();
             self.shared.set_preedit(None);
+        }
+    }
+
+    /// Types what the input method composes here: the window has one input context, which the next view takes.
+    #[cfg(target_os = "macos")]
+    fn end_composition(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.shared.preedit() {
+            self.commit(&text);
+            crate::macos::discard_marked_text(window, cx);
+            cx.notify();
         }
     }
 

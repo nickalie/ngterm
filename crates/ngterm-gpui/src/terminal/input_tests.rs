@@ -1271,6 +1271,29 @@ fn a_composition_shows_at_the_cursor_and_its_commit_is_typed(cx: &mut TestAppCon
     assert!(painted.contains("日本z"), "{painted}");
 }
 
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn a_composition_is_typed_when_the_focus_leaves_and_stays_when_the_window_is_left(cx: &mut TestAppContext) {
+    let mut f = fixture(cx, "stty -echo -icanon; printf 'ready\\r\\n'; exec cat", config(""));
+    f.cx.update(|window, _| window.activate_window());
+    f.focus();
+    let view = f.view.clone();
+    let shared = view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
+    f.cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_and_mark_text_in_range(None, "にほ", None, window, cx);
+        });
+    });
+    f.cx.deactivate_window();
+    f.cx.update(|window, _| window.activate_window());
+    f.cx.run_until_parked();
+    assert_eq!(shared.preedit().as_deref(), Some("にほ"));
+    f.cx.update(Window::blur);
+    f.cx.run_until_parked();
+    assert_eq!(shared.preedit(), None);
+    f.wait_painted("にほ");
+}
+
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn candidate_bounds_follow_preedit_changes_and_focus_reentry(cx: &mut TestAppContext) {
@@ -1291,6 +1314,7 @@ fn candidate_bounds_follow_preedit_changes_and_focus_reentry(cx: &mut TestAppCon
     };
     let initial = candidate(&mut f, "に");
     assert_eq!(candidate(&mut f, "にほん"), initial);
+    candidate(&mut f, "");
     f.cx.update(Window::blur);
     f.pane().write(b"x").unwrap();
     f.wait_painted("moved");

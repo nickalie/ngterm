@@ -90,7 +90,8 @@ fn cursor_hiding_changes_with_mouse_configuration(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[cfg_attr(windows, ignore = "drives its pane with a POSIX sh script")]
 fn candidate_rectangle_follows_surface_scale_and_enlarged_font_metrics(cx: &mut TestAppContext) {
-    let f = Fixture::new(cx, "printf 'ready'; exec cat", "font-size = 24\n");
+    let mut f = Fixture::new(cx, "printf 'ready'; exec cat", "font-size = 24\n");
+    focus(&mut f);
     let view = f.view.clone();
     let element = Bounds::new(point(px(100.25), px(200.25)), size(px(640.), px(480.)));
     // Fixed expectations from the test face: its doubled font uses 19x42, 24x52 and 38x83
