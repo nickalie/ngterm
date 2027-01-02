@@ -2217,15 +2217,6 @@ fn browser_failures(
         .unwrap()
         .cast::<ICoreWebView2Profile2>()
         .unwrap();
-    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
-    // SAFETY: crash only this test web view's renderer, exercising the engine's actual process-failure event.
-    unsafe {
-        native
-            .webview()
-            .CallDevToolsProtocolMethod(&HSTRING::from("Page.crash"), &HSTRING::from("{}"), &handler)
-    }
-    .unwrap();
-    take_report(reports, |r| matches!(r, Report::ProcessFailed { browser: false }));
     let clear = || {
         let result = Rc::new(RefCell::new(None));
         let done = Rc::clone(&result);
@@ -2238,6 +2229,22 @@ fn browser_failures(
         );
         result
     };
+    let outlives_the_renderer = clear();
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+    // SAFETY: crash only this test web view's renderer, exercising the engine's actual process-failure event.
+    unsafe {
+        native
+            .webview()
+            .CallDevToolsProtocolMethod(&HSTRING::from("Page.crash"), &HSTRING::from("{}"), &handler)
+    }
+    .unwrap();
+    take_report(reports, |r| matches!(r, Report::ProcessFailed { browser: false }));
+    pump_until(|| outlives_the_renderer.borrow().is_some());
+    assert_eq!(
+        outlives_the_renderer.take(),
+        Some(Ok(())),
+        "only the browser's end ends a clear"
+    );
     let under_way = clear();
     assert_eq!(*under_way.borrow(), None, "the clear is under way as its browser ends");
     // SAFETY: this handle names only the browser started under this test's temporary profile, opened with terminate access.
