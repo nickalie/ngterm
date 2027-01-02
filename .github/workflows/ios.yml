@@ -24,8 +24,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - { leg: record-base, variants: "base", stress: "0" }
-          - { leg: record-moving, variants: "moving,moving,base", stress: "0" }
+          - { leg: compare-1, variants: "public,private,base", stress: "0" }
+          - { leg: compare-2, variants: "private,public,base", stress: "0" }
     name: ${{ matrix.leg }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

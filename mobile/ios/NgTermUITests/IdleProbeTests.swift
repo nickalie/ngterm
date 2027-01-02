@@ -94,8 +94,11 @@ internal final class IdleProbeTests: XCTestCase {
             app.buttons["settings"].tap()
             FormScroll.scroll(to: app.buttons["import-key"], in: app.collectionViews["settings-form"], swipes: 12)
             for count in 0..<Self.visits where !hasStalled && Date.now < end {
-                visit(app, isControl: launch == 0 && count == 1)
+                visit(app, isControl: false)
                 log("visit \(launch).\(count) \(variant) \(hasStalled ? "stalled" : "idle")")
+            }
+            if launch < Self.variants.count, !hasStalled {
+                dump("adds-\(launch)-\(variant)")
             }
             if launch == 0, Self.isStressed {
                 dump("stress")

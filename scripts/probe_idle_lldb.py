@@ -84,24 +84,11 @@ def __lldb_init_module(debugger, _):
 
 
 def symbols(debugger):
-    target = debugger.GetSelectedTarget()
-    found = []
-    for module in target.module_iter():
-        name = module.GetFileSpec().GetFilename() or ""
-        if name in ("XCTAutomationSupport", "XCTestSupport", "AutomationMode"):
-            everything = sorted({s.GetName() for s in module if s.GetName()})
-            section("symbols of " + name, "\n".join(everything))
-            found += [(name, s) for s in everything if re.search("nimation|Idle|uiesc", s)]
-    for name in ("UIKitCore", "AnimationKit", "QuartzCore"):
-        text = run(
-            debugger,
-            "image lookup -r -n 'nimations?(Are)?Idle|Idle.*nimation|InProcessAnimationManager|nimationsInProgress|"
-            "nimationTrack' " + name,
-        )
-        section("names in " + name, text)
-        for line in text.splitlines():
-            match = re.search(r"Summary: \w+`(.+?)(?: \+ \d+)?$", line)
-            if match and re.search("Idle|InProgress|haredManager|erformAfter|ompletion|dvance|isplayLink", match[1]):
-                found.append((name, match[1]))
-    for name, symbol in found[:220]:
-        section(name + " " + symbol, run(debugger, "disassemble -n '" + symbol.replace("'", "") + "'")[:9000])
+    for name in (
+        "+[UIView(Animation) _performWithAnimation:]",
+        "+[UIView(Animation) setAnimationsEnabled:]",
+        "+[UIView(Animation) areAnimationsEnabled]",
+        "+[UIView setAnimationsEnabled:]",
+        "+[UIView areAnimationsEnabled]",
+    ):
+        section(name, run(debugger, "disassemble -n '" + name + "'"))

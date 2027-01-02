@@ -45,6 +45,12 @@ internal final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotific
             IdleProbe.install()
             if ProcessInfo.processInfo.arguments.contains(Self.stillArgument) {
                 UIView.setAnimationsEnabled(false)
+                if ProcessInfo.processInfo.arguments.contains("-ngterm-probe-public") {
+                    IdleProbe.holdOffPublic()
+                }
+                if ProcessInfo.processInfo.arguments.contains("-ngterm-probe-private") {
+                    IdleProbe.holdOffPrivate()
+                }
             }
         #endif
         let choice = CoreChoice(arguments: ProcessInfo.processInfo.arguments)

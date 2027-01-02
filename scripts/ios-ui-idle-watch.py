@@ -227,7 +227,7 @@ def answer_requests(app, running, seen):
                 except OSError:
                     pass
             here = os.path.dirname(os.path.abspath(__file__))
-            symbols = "1" if label == "control-symbols" else "0"
+            symbols = "1" if label.startswith("adds-0") else "0"
             for pid in running(app):
                 lldb = ["env", "PROBE_SYMBOLS=" + symbols, "lldb", "--batch", "-O", KEEP_GOING, "-p", str(pid)]
                 lldb += ["-o", "command script import " + os.path.join(here, "probe_idle_lldb.py")]

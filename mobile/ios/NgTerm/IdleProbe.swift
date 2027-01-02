@@ -20,14 +20,20 @@
         nonisolated(unsafe) private static var counted = 0
         nonisolated(unsafe) private static var early = 0
         nonisolated(unsafe) private static var stateClass: AnyClass?
+        nonisolated(unsafe) private static var adds: [String: (count: Int, stack: [NSNumber])] = [:]
         private static let kept = 3_000
         private static let shown = 260
 
         private static func note(_ what: String, _ state: AnyObject, _ detail: String) {
             let pointer = UInt(bitPattern: Unmanaged.passUnretained(state).toOpaque())
-            let stack = Array(Thread.callStackReturnAddresses.dropFirst(2).prefix(36))
+            let stack = Array(Thread.callStackReturnAddresses.dropFirst(2).prefix(60))
             lock.lock()
             defer { lock.unlock() }
+            if what == "add" {
+                let chain = detail.components(separatedBy: ") ").last ?? detail
+                let sum = adds[chain]?.count ?? 0
+                adds[chain] = (sum + 1, stack)
+            }
             if what == "START" {
                 counted += 1
                 open[pointer, default: 0] += 1
@@ -73,6 +79,29 @@
             wrapStop(found)
             wrapAdd()
             wrapRemove()
+        }
+
+        /// Variant "public": nothing turns the view animations on again.
+        internal static func holdOffPublic() {
+            guard let method = class_getClassMethod(UIView.self, #selector(UIView.setAnimationsEnabled(_:))) else {
+                return
+            }
+            let block: @convention(block) (AnyObject, ObjCBool) -> Void = { _, _ in
+                // the view animations stay off
+            }
+            method_setImplementation(method, imp_implementationWithBlock(block))
+        }
+
+        /// Variant "private": a system block that asks for animations runs without them.
+        internal static func holdOffPrivate() {
+            let selector = NSSelectorFromString("_performWithAnimation:")
+            guard let method = class_getClassMethod(UIView.self, selector) else {
+                return
+            }
+            let block: @convention(block) (AnyObject, @convention(block) () -> Void) -> Void = { _, body in
+                body()
+            }
+            method_setImplementation(method, imp_implementationWithBlock(block))
         }
 
         private static func wrapStart(_ found: AnyClass) {
@@ -153,6 +182,11 @@
             lock.lock()
             defer { lock.unlock() }
             var lines = ["counted=\(counted) stops-before-a-start=\(early) events=\(events.count)"]
+            for (chain, sum) in adds {
+                let stack = sum.stack.map { "@0x" + String($0.uintValue, radix: 16) }.joined(separator: " ")
+                lines.append("ADDS \(sum.count) \(chain)")
+                lines.append("        stack \(stack)")
+            }
             for (state, count) in open {
                 lines.append("OPEN state=0x\(String(state, radix: 16)) count=\(count)")
             }
