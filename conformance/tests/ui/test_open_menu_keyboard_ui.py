@@ -4,6 +4,7 @@ menu and the app's main menu.
 An open menu has the keyboard until it closes. Then the text goes to the pane that the model names, or to the find bar
 of a session that came up under the menu. A click that closes the menu wins over the model: what the user clicked gets
 the text. A dialog takes the keyboard from the menu and closes it. The panes run `cat`, which echoes what reaches it.
+Live panes run a `RecordingProgram`: their login shell can be PowerShell, where `cat` is Get-Content.
 
 An extension of ngterm's own: nobody ran these cases on the reference, so it skips them."""
 
@@ -15,6 +16,7 @@ import pytest
 from agterm_conformance.command_line import login_shell_print
 from agterm_conformance.ghostty_config import configured
 from agterm_conformance.match import active_session_id, assert_ok, find_session, workspace_ids
+from agterm_conformance.recording_program import RecordingProgram
 from agterm_conformance.wait import wait_until
 
 # Window points low in each pane of a side-by-side split, clear of every menu.
@@ -147,6 +149,21 @@ def test_a_click_on_the_pane_that_had_the_keyboard_wins_over_a_focus_change_unde
     assert word not in _text(ctl, split_cat, "right")
 
 
+def _live_split(ctl, ui):
+    """A Live session with a program in each pane that reads the keyboard, and the left pane has the focus."""
+    left, right = RecordingProgram(ctl, ui), RecordingProgram(ctl, ui)
+    sid = assert_ok(ctl.request("session.new", name="menu-row", command=left.command))["id"]
+    ctl.wait_mounted(sid, "left")
+    assert_ok(ctl.request("session.split", sid, mode="on"))
+    ctl.wait_mounted(sid, "right")
+    assert_ok(ctl.request("session.restart", sid, pane="right", command=right.command))
+    for pane, program in (("left", left), ("right", right)):
+        program.write("program-reads\r\n")
+        ctl.wait_text(sid, "program-reads", all=True, pane=pane)
+    _focus(ctl, sid, "left")
+    return sid, left, right
+
+
 @contextlib.contextmanager
 def _another_client_leads(ctl, sid, pane):
     vocabulary = ctl.vocabulary
@@ -162,8 +179,7 @@ def _another_client_leads(ctl, sid, pane):
 def test_a_click_on_the_cover_of_a_led_pane_closes_the_menu_and_gives_that_pane_the_keyboard(launch, ui_for):
     ctl = launch(settings={"restoreMode": "live"})
     ui = ui_for(ctl)
-    sid = _cat(ctl, name="menu-row")
-    _split(ctl, sid)
+    sid, left, right = _live_split(ctl, ui)
     ctl.wait_own_lead(sid, "right")
     cover = ui.ui_ids.expand("pane-lead-cover-{pane}", pane="right")
     with _another_client_leads(ctl, sid, "right"):
@@ -175,7 +191,12 @@ def test_a_click_on_the_cover_of_a_led_pane_closes_the_menu_and_gives_that_pane_
         # the click takes the lead too, and the pane takes no text until it has it
         ui.absent(cover)
         ctl.wait_own_lead(sid, "right")
-        word = _pane_gets_the_text(ctl, ui, sid, "right")
+        word = _word()
+        ui.type_text(word)
+        right.wait_received(re.escape(word.encode()))
+        right.write(word)
+        ctl.wait_text(sid, re.escape(word), all=True, pane="right")
+        assert word.encode() not in left.received()
         assert word not in _text(ctl, sid)
 
 
