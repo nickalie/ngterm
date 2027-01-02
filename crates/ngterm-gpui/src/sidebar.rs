@@ -363,10 +363,11 @@ impl Sidebar {
         let covered = core.zoom_target(id).is_some() || core.dashboard(id).is_some();
         let settings = core.settings().clone();
         let tint_placement = core.tint_placement();
-        self.look = Look::of(crate::chrome::current(cx), &settings);
+        let look = std::mem::replace(&mut self.look, Look::of(crate::chrome::current(cx), &settings));
         let Some(store) = core.library_mut().store_mut(id) else {
             return;
         };
+        let (shown, width) = (self.shown, self.width);
         self.shown = store.sidebar().visible && !covered;
         self.width = store.sidebar().width;
         self.expansion.apply_requests(store);
@@ -378,7 +379,10 @@ impl Sidebar {
             self.look.top_level = TopLevel::InsetByParent;
         }
         store.note_sidebar_expansion(open.workspaces);
-        self.context = SidebarContext::take(store, &settings, tint_placement);
+        let context = std::mem::replace(
+            &mut self.context,
+            SidebarContext::take(store, &settings, tint_placement),
+        );
         let button_drawn = self.shown && self.context.footer.new_session;
         if !button_drawn && matches!(&self.menu, Some(open) if open.owner == MenuOwner::AddSession) {
             // without a frame, its popup would stay, and open again with the button
@@ -386,8 +390,15 @@ impl Sidebar {
         }
         let selected = store.selected_session_id();
         self.context.menu.remote = core.remote_window_facts(id);
+        let unchanged = self.rows == rows
+            && self.context == context
+            && self.look == look
+            && self.shown == shown
+            && self.width.total_cmp(&width).is_eq();
         self.show(rows, selected, cx);
-        cx.notify();
+        if !unchanged {
+            cx.notify();
+        }
     }
 
     /// Shows `rows`. A rename in progress survives every change that keeps its row, a row added, removed or moved
@@ -415,13 +426,14 @@ impl Sidebar {
             self.revealed = (selected, parent);
             if let Some(index) = selected.and_then(|id| self.index_of(id)) {
                 self.scroll.scroll_to_item(index);
+                cx.notify();
             }
         }
     }
 
     /// Scrolls the list to the search cursor's match when it moved while the field holds the keyboard, so Return never
     /// opens a row out of sight; the selected session's reveal ([`Self::show`]) does not follow the cursor.
-    pub fn reveal_search_cursor(&mut self, window: &Window, cx: &App) {
+    pub fn reveal_search_cursor(&mut self, window: &Window, cx: &mut Context<Self>) {
         let index = self
             .search_focused(window, cx)
             .then(|| self.rows.iter().position(|row| row.search.cursor))
@@ -431,6 +443,7 @@ impl Sidebar {
             self.revealed_cursor = cursor;
             if let Some(index) = index {
                 self.scroll.scroll_to_item(index);
+                cx.notify();
             }
         }
     }

@@ -1406,7 +1406,7 @@ fn a_menu_item_runs_in_its_window_and_the_terminal_gets_the_keyboard_back(cx: &m
 
 /// Whether the window's last render told its pages that something it draws covers them.
 fn pages_covered(s: &mut Shell<'_>) -> bool {
-    s.view.read_with(s.cx, |view, _| view.covered.get())
+    s.view.read_with(s.cx, |view, _| view.renders.covered.get())
 }
 
 #[gpui_kit::test]
@@ -1906,6 +1906,8 @@ fn a_click_into_the_field_of_an_ask_that_closes_a_menu_keeps_the_keyboard_there(
             s.open_menu("row menu");
         }
         // a dialog that just came up draws its panel in the frame after it measured the page
+        s.settle();
+        s.cx.update(gpui_kit::Window::simulate_next_frame);
         s.settle();
         let field = s.cx.debug_bounds("ask-input").expect("the field").center();
         s.click_before_the_frame(field);
@@ -3158,6 +3160,7 @@ fn a_control_gone_with_its_page_leaves_the_keyboard_on_the_settings_popup(cx: &m
 
 mod held_keys;
 mod overlay_visibility;
+mod redraws;
 
 #[gpui_kit::test]
 fn window_commands_resize_toggle_fullscreen_and_restore_keyboard_focus(cx: &mut TestAppContext) {
