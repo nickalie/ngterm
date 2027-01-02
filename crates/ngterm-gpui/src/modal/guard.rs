@@ -74,7 +74,7 @@ fn take_turn(alert: WeakEntity<Alert>, shown: Option<clock::Time>, window: &Wind
                     take_turn_after_a_frame(alert, shown, window);
                     return;
                 }
-                end_composition(window, cx);
+                end_composition(&pending_accent(window), window, cx);
                 let _ = alert.update(cx, |alert, cx| {
                     alert.guard = Guard::Up(shown);
                     alert.take_keyboard(window, cx);
@@ -95,18 +95,26 @@ fn is_open(alert: &WeakEntity<Alert>, cx: &App) -> bool {
     alert.read_with(cx, |alert, _| alert.done.is_some()).unwrap_or(false)
 }
 
-/// Types what an input method or a dead key composes into what has the keyboard, as it is now.
-fn end_composition(window: &mut Window, cx: &mut App) {
+/// Takes the accent of the dead key that the system keeps for the next key.
+#[cfg(windows)]
+fn pending_accent(window: &Window) -> String {
     // the windows of the app have one dead key, which is for the active one
-    #[cfg(windows)]
-    let accent = window
+    window
         .is_window_active()
         .then(crate::input_source::take_pending_accent)
-        .unwrap_or_default();
-    #[cfg(not(windows))]
-    let accent = String::new();
-    crate::terminal::end_composition(window, cx);
-    window.end_composition(&accent, cx);
+        .unwrap_or_default()
+}
+
+/// Elsewhere the accent is part of the composition.
+#[cfg(not(windows))]
+fn pending_accent(_: &Window) -> String {
+    String::new()
+}
+
+/// Types what an input method or a dead key composes into what has the keyboard, as it is now, and then `accent`.
+pub(crate) fn end_composition(accent: &str, window: &mut Window, cx: &mut App) {
+    let drops = crate::terminal::end_composition(window, cx);
+    window.end_composition(if drops { "" } else { accent }, cx);
     #[cfg(target_os = "macos")]
     crate::macos::discard_marked_text(window, cx);
 }
