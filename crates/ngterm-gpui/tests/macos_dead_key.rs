@@ -18,8 +18,8 @@ mod dead_key {
 
     use gpui_kit::prelude::*;
     use gpui_kit::{
-        App, AsyncApp, Entity, EntityInputHandler as _, FocusHandle, Focusable as _, QuitMode, WindowHandle,
-        WindowOptions, div,
+        AnyWindowHandle, App, AsyncApp, Entity, EntityInputHandler as _, FocusHandle, Focusable as _, QuitMode,
+        WindowHandle, WindowOptions, div,
     };
     use ngterm_gpui::terminal::{
         Spawn, Terminal, TerminalConfig, TerminalSpec, TerminalView, ViewRole, register_embedded_fonts,
@@ -40,6 +40,9 @@ mod dead_key {
     const BACKSPACE: u16 = 51;
     const ESCAPE: u16 = 53;
     const NONE: CGEventFlags = CGEventFlags::empty();
+
+    /// `cat -v` prints each byte of it as it is, in each locale.
+    const COMPOSED: &str = "人";
 
     struct Root {
         terminals: [Entity<TerminalView>; 2],
@@ -95,7 +98,16 @@ mod dead_key {
                     window.focus(&focus, cx);
                 })
                 .unwrap();
+            self.draw();
             self.pause(Duration::from_millis(300)).await;
+        }
+
+        /// Draws the frame that tells the views of a change of the focus. On a CI runner, the display can ask for it many
+        /// seconds late.
+        fn draw(&mut self) {
+            AnyWindowHandle::from(self.window)
+                .update(&mut self.cx, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
         }
 
         fn text(&mut self, terminal: usize) -> String {
@@ -116,11 +128,12 @@ mod dead_key {
             self.window
                 .update(&mut self.cx, |root, window, cx| {
                     root.terminals[terminal].update(cx, |view, cx| {
-                        view.replace_and_mark_text_in_range(None, "に", None, window, cx);
+                        view.replace_and_mark_text_in_range(None, COMPOSED, None, window, cx);
                         window.focus(&view.focus_handle(cx), cx);
                     });
                 })
                 .unwrap();
+            self.draw();
             self.pause(Duration::from_millis(300)).await;
         }
 
@@ -182,10 +195,13 @@ mod dead_key {
         press(X, NONE);
         press(BACKSPACE, NONE);
         stage.wait(1, "an accent", |text| text.contains('´')).await?;
-        // a terminal that loses the focus while it composes takes the accent out of the context
+        // a terminal that loses the focus while it composes types its text and takes the accent out of the context
         leave_accent(stage).await;
         stage.focus_composing(0).await;
         stage.focus(None).await;
+        stage
+            .wait(0, "the composed text", |text| text.contains(COMPOSED))
+            .await?;
         stage.focus_composing(0).await;
         press(X, NONE);
         press(BACKSPACE, NONE);
