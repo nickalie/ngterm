@@ -154,16 +154,18 @@ fn a_load_shows_the_zoom_that_is_set() {
 #[test]
 fn a_resize_gives_the_document_the_size_of_a_load_there() {
     for pages in [SLIDE, SMALL, PAPER, MIXED] {
-        let mut viewer = Viewer::load(pages, view(1600.0, 900.0));
-        let mut zoom = opened(1.5, File::of(pages), &mut viewer);
-        for at in [view(500.0, 900.0), view(1600.0, 300.0), view(1000.0, 700.0)] {
-            viewer.view = at;
-            turns(&mut zoom, &mut viewer);
-            let first = Viewer::load(pages, at).page();
-            assert_near(viewer.page(), first * 1.5);
-            set_zoom(&mut zoom, &mut viewer, 1.0);
-            assert_near(viewer.page(), first);
-            set_zoom(&mut zoom, &mut viewer, 1.5);
+        for app_zoom in [1.0, 1.5] {
+            let mut viewer = Viewer::load(pages, view(1600.0, 900.0));
+            let mut zoom = opened(app_zoom, File::of(pages), &mut viewer);
+            for at in [view(500.0, 900.0), view(1600.0, 300.0), view(1000.0, 700.0)] {
+                viewer.view = at;
+                turns(&mut zoom, &mut viewer);
+                let first = Viewer::load(pages, at).page();
+                assert_near(viewer.page(), first * app_zoom);
+                set_zoom(&mut zoom, &mut viewer, 1.0);
+                assert_near(viewer.page(), first);
+                set_zoom(&mut zoom, &mut viewer, app_zoom);
+            }
         }
     }
 }
