@@ -6,7 +6,7 @@
 //!
 //! [`resolve`] is display-free: it turns an indicator and the settings into a [`GlyphLook`], or `None` for `idle`,
 //! which renders nothing. [`glyph`] draws a look in place of the SF Symbol `*.fill` silhouettes and the heavy
-//! `checkmark` stroke (traced like the row icons, [`crate::row_icon`]) and pulses its opacity while the look blinks, unless the desktop turned animations off
+//! `checkmark` stroke (traced like the row icons, [`crate::row_icon`]) and blinks it while the look does, unless the desktop turned animations off
 //! ([`Motion`], GTK's `gtk-enable-animations`, upstream's reduce-motion check).
 
 #[cfg(test)]
@@ -39,12 +39,10 @@ const DEFAULT_COMPLETED: Rgb = rgb8(0x34, 0xC7, 0x59);
 const BOX: f64 = 16.0;
 /// The silhouette's extent within the slot (upstream's `glyphPointSize`).
 const GLYPH: f64 = 13.0;
-/// Half a blink: the fade from full opacity to [`BLINK_LOW`], or back, in microseconds.
-const BLINK_HALF_US: i32 = 500_000;
-/// The opacity a blink fades down to.
-const BLINK_LOW: f64 = 0.2;
-/// The blink's redraw rate: a fade needs no more.
-const BLINK_FPS: f32 = 30.0;
+/// How long a blink stays in each of its two phases.
+pub const BLINK_HALF: Duration = Duration::from_millis(500);
+/// The glyph's opacity in the low phase of a blink (the end of upstream's fade).
+const BLINK_LOW: f32 = 0.2;
 
 /// How a non-idle status glyph looks, resolved from the session's indicator and the settings.
 #[derive(Debug, Clone, PartialEq)]
@@ -160,26 +158,17 @@ pub fn hsla(rgb: Rgb) -> Hsla {
     .into()
 }
 
-/// The blink's opacity `elapsed_us` microseconds into it: a linear fade from 1.0 down to [`BLINK_LOW`] over half a
-/// second and back, forever (upstream's autoreversing `CABasicAnimation` on the layer's opacity).
-fn blink_opacity(elapsed_us: i64) -> f64 {
-    let half = f64::from(BLINK_HALF_US);
-    // within one fade-out-and-back period, so it fits an i32
-    let phase = f64::from(i32::try_from(elapsed_us.rem_euclid(2 * i64::from(BLINK_HALF_US))).unwrap_or(0));
-    let into_fade = if phase < half { phase } else { 2.0 * half - phase };
-    1.0 - (1.0 - BLINK_LOW) * into_fade / half
-}
-
-/// The blink's opacity at `delta` (0...1) through its one-second period.
-fn blink_at(delta: f32) -> f32 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a fraction of one second in microseconds"
-    )]
-    let elapsed = (f64::from(delta.clamp(0.0, 1.0)) * f64::from(2 * BLINK_HALF_US)).round() as i64;
-    #[expect(clippy::cast_possible_truncation, reason = "an opacity within 0...1")]
-    let opacity = blink_opacity(elapsed) as f32;
-    opacity
+/// `element` in the two phases of a blink, `apply` told of the low one. A frame draws the whole window, so a blink has no
+/// fade, and every blink of the app changes its phase in the same frame.
+pub fn blink<E: IntoElement + 'static>(
+    element: E,
+    id: &'static str,
+    apply: impl Fn(E, bool) -> E + 'static,
+) -> impl IntoElement {
+    let steps = Animation::new(BLINK_HALF * 2)
+        .repeat_synced()
+        .with_max_fps(1.0 / BLINK_HALF.as_secs_f32());
+    element.with_animation(id, steps, move |element, delta| apply(element, delta >= 0.5))
 }
 
 /// Whether the desktop lets things animate, kept current ([`watch_motion`]): on Linux GTK's `gtk-enable-animations`,
@@ -299,8 +288,7 @@ fn slot(look: &GlyphLook) -> gpui_kit::Stateful<gpui_kit::Div> {
 }
 
 /// `look`'s glyph in its 16-point slot, exposed under the element id `agent-status` as text whose value is the status's
-/// name (`blocked`), described by its hover text; it pulses while the look blinks and `animate` allows (the blink keeps
-/// running across redraws: the animation is keyed by the element, so reapplying the look shown leaves it alone).
+/// name (`blocked`), described by its hover text; it blinks while the look does and `animate` allows.
 #[must_use]
 pub fn glyph(look: &GlyphLook, animate: bool) -> impl IntoElement {
     let shape = look.shape;
@@ -331,12 +319,9 @@ pub fn glyph(look: &GlyphLook, animate: bool) -> impl IntoElement {
         .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx))
         .child(silhouette);
     if blinking {
-        let period = Duration::from_micros(u64::from(2 * BLINK_HALF_US.unsigned_abs()));
-        slot.with_animation(
-            "agent-status-blink",
-            Animation::new(period).repeat().with_max_fps(BLINK_FPS),
-            |slot, delta| slot.opacity(blink_at(delta)),
-        )
+        blink(slot, "agent-status-blink", |slot, low| {
+            slot.opacity(if low { BLINK_LOW } else { 1.0 })
+        })
         .into_any_element()
     } else {
         slot.into_any_element()

@@ -977,6 +977,8 @@ pub struct App {
     pub(crate) reduce_motion: bool,
     /// Origin of the shared clock that phase-locks synced repeating animations.
     pub(crate) synced_animation_epoch: Instant,
+    /// The views that wait for the next tick of each interval on the synced animation clock.
+    synced_ticks: FxHashMap<Duration, FxHashSet<EntityId>>,
     power_mode: PowerMode,
     /// Whether the app was created by [`Application::new_inaccessible`]. No
     /// accesskit APIs will be called when this flag is set.
@@ -1094,6 +1096,7 @@ impl App {
                 cursor_hide_mode: CursorHideMode::default(),
                 reduce_motion: false,
                 synced_animation_epoch,
+                synced_ticks: FxHashMap::default(),
                 power_mode,
                 accessibility_force_disabled: false,
 
@@ -1498,6 +1501,29 @@ impl App {
         tracked_entities.extend(entities.iter().copied());
         self.tracked_entities
             .insert(window_handle.id, tracked_entities);
+    }
+
+    /// Notifies `view` at the next multiple of `interval` on the synced animation clock, in one update with every
+    /// other view that waits for that tick, so that they share a frame.
+    pub(crate) fn notify_at_next_tick(&mut self, view: EntityId, interval: Duration) {
+        let waiting = self.synced_ticks.entry(interval).or_default();
+        let armed = !waiting.is_empty();
+        waiting.insert(view);
+        if armed {
+            return;
+        }
+        let elapsed = self.background_executor.now() - self.synced_animation_epoch;
+        let into_tick = elapsed.as_nanos() % interval.as_nanos().max(1);
+        let wait = interval - Duration::from_nanos(into_tick as u64);
+        self.spawn(async move |cx| {
+            cx.background_executor().timer(wait).await;
+            cx.update(|cx| {
+                for view in cx.synced_ticks.remove(&interval).unwrap_or_default() {
+                    cx.notify(view);
+                }
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn new_observer(&mut self, key: EntityId, value: Handler) -> Subscription {

@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, Hsla, InteractiveElement as _, IntoElement, Keystroke, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    AnyElement, Hsla, InteractiveElement as _, IntoElement, Keystroke, MouseButton, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use ngterm_core::Core;
 use ngterm_core::chrome::Rgb;
@@ -53,9 +53,8 @@ pub const UNSELECTED_CAPTION: f64 = 0.55;
 /// An idle chip's fill under a theme without a selection background: the foreground at this opacity over the backdrop
 /// (upstream's `dashboardPillColor` fallback, `chromeText.opacity(0.22)`).
 pub const IDLE_FILL: f64 = 0.22;
-/// The pulsing wash's peak and half period (upstream's `washPeakOpacity`, `pulseDuration`).
+/// The blinking wash's opacity (upstream's `washPeakOpacity`).
 pub const WASH_PEAK: f32 = 0.75;
-pub const PULSE_HALF: Duration = Duration::from_millis(450);
 /// How long a clicked cell's ring flashes before the click enters it (upstream's `dashboardClickEnterDelay`).
 pub const CLICK_ENTER_DELAY: Duration = Duration::from_millis(180);
 
@@ -468,27 +467,13 @@ fn caption(chrome: &ChromeCell, look: Look, animate: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// The pulsing wash over a blinking chip's fill: the fill stays opaque, the wash pulses on top.
+/// The wash over a blinking chip's fill: the fill stays opaque, the wash comes and goes on top.
 fn pulse(wash: Hsla) -> AnyElement {
-    div()
-        .id("dashboard-caption-wash")
-        .absolute()
-        .inset_0()
-        .bg(wash)
-        .with_animation(
-            "dashboard-caption-pulse",
-            Animation::new(PULSE_HALF * 2).repeat().with_max_fps(30.0),
-            |wash, delta| wash.opacity(pulse_at(delta)),
-        )
-        .into_any_element()
-}
-
-/// The wash's opacity `delta` of the way through a pulse: up to [`WASH_PEAK`] and back, eased.
-#[must_use]
-pub fn pulse_at(delta: f32) -> f32 {
-    let phase = if delta < 0.5 { delta * 2.0 } else { (1.0 - delta) * 2.0 };
-    let eased = 0.5 - 0.5 * (std::f32::consts::PI * phase).cos();
-    WASH_PEAK * eased
+    let wash = div().id("dashboard-caption-wash").absolute().inset_0().bg(wash);
+    crate::status_glyph::blink(wash, "dashboard-caption-pulse", |wash, low| {
+        wash.opacity(if low { WASH_PEAK } else { 0.0 })
+    })
+    .into_any_element()
 }
 
 /// A color's relative luminance (sRGB weights), which picks black or white text over it.

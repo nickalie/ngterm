@@ -17,7 +17,8 @@
 #                  before the primary one, and whether a font has a character itself, for a first family without letters
 #                  (0012); each cut and each wrap of a line between two grapheme clusters (0013); the painted shadows of a
 #                  frame, for tests (0014); the changes drawn before text that no key event brings, so that the text goes
-#                  to the element that has the focus now, and a test window that holds its frames (0015)
+#                  to the element that has the focus now, and a test window that holds its frames (0015); the frames of throttled
+#                  synced animations at the ticks of their shared clock (0016)
 #   gpui-pre-wgpu  the renderer's side of external surfaces (dmabufs imported through wgpu-hal Vulkan, acquired from
 #                  the foreign queue family and copied on the GPU into a texture of its own; CPU pixels uploaded by
 #                  damaged rectangles) and the Vulkan device opened with VK_EXT_image_drm_format_modifier and

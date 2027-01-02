@@ -115,14 +115,6 @@ fn a_companion_caption_names_its_parent() {
     assert_eq!(cells[1].caption, "api");
 }
 
-#[test]
-fn the_pulse_rises_to_its_peak_and_back() {
-    assert!(pulse_at(0.0).abs() < 1e-6);
-    assert!((pulse_at(0.5) - WASH_PEAK).abs() < 1e-6);
-    assert!(pulse_at(1.0).abs() < 1e-6);
-    assert!(pulse_at(0.25) > 0.0 && pulse_at(0.25) < WASH_PEAK);
-}
-
 /// Upstream's `dashboardPillColor` / `dashboardPillTextColor`: an idle chip is the theme's selection pill (the selected
 /// sidebar row's colors), the foreground at 0.22 over the backdrop without one; a status chip is the status color.
 #[test]
@@ -417,17 +409,12 @@ fn a_blinking_chip_pulses_in_the_grid(cx: &mut gpui_kit::TestAppContext) {
                 .collect::<Vec<_>>()
         })
     };
-    // The first animation sample is transparent; paint a later sample before inspecting the wash.
-    cx.executor().advance_clock(Duration::from_millis(10));
-    view.update(cx, |_, cx| cx.notify());
+    cx.executor().advance_clock(crate::status_glyph::BLINK_HALF);
     cx.run_until_parked();
     let drawn = washes(cx);
     assert_eq!(drawn.len(), 1, "only the blinking cell draws a white wash");
     let alpha = drawn[0].background.as_solid().unwrap().a;
-    assert!(
-        alpha > 0.0 && alpha <= WASH_PEAK,
-        "the wash is animated, not an opaque fill: {alpha}"
-    );
+    assert!((alpha - WASH_PEAK).abs() < 0.01, "the wash at its peak: {alpha}");
     let idle = cx.debug_bounds("dashboard-cell-1").unwrap();
     let scale = cx.update(|window, _| window.scale_factor());
     assert!(
