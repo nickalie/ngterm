@@ -23,7 +23,8 @@ from agterm_conformance.wait import WaitTimeout, wait_until
 
 pytestmark = pytest.mark.since("0.45.0")
 
-PAGE_TIMEOUT = 20.0
+PAGE_TIMEOUT = 8.0
+LOGS = {}
 ROUNDS = 5
 # How long another program must keep the keyboard after the close.
 HOLD = 1.5
@@ -35,10 +36,32 @@ CLOSE_BUTTON = (0.5, 0.9)
 PAGE = """<!doctype html><title>waiting</title><body style="margin:0">
 <textarea id="field" style="position:fixed;left:0;top:0;width:100%;height:60%"></textarea>
 <button id="close" style="position:fixed;left:0;bottom:0;width:100%;height:30%">Close</button><script>
-let blurs = 0;
-const show = () => {
-  document.title = JSON.stringify({text: field.value, focused: document.hasFocus(), blurs});
+let blurs = 0, log = [], last = performance.now(), count = 0, key = "", kind = "";
+const note = (what) => {
+  const now = performance.now();
+  log.push(count + what + "@" + field.selectionStart + "," + field.selectionEnd + "/" + field.value.length + "+" + Math.round(now - last));
 };
+const show = () => {
+  document.title = JSON.stringify({text: field.value, focused: document.hasFocus(), blurs, log: log.join(" ").slice(-700)});
+};
+field.addEventListener("keydown", (e) => {
+  const now = "k" + (e.keyCode === 231 || e.keyCode === 229 ? e.keyCode : "");
+  if (now !== key || field.selectionStart !== field.value.length || field.selectionEnd !== field.value.length) note(now + e.key);
+  key = now;
+});
+field.addEventListener("input", (e) => {
+  count += 1;
+  if (e.inputType !== kind || field.selectionStart !== field.value.length || performance.now() - last > 60) note("i" + e.data + (e.inputType === kind ? "" : e.inputType));
+  kind = e.inputType;
+  last = performance.now();
+});
+field.addEventListener("selectionchange", () => {
+  if (field.selectionStart !== field.value.length || field.selectionEnd !== field.value.length) note("s");
+});
+for (const kind of ["compositionstart", "compositionend"])
+  field.addEventListener(kind, (e) => note(kind.slice(11) + e.data));
+addEventListener("focus", () => note("focus"));
+addEventListener("blur", () => note("blur"));
 addEventListener("focus", show);
 addEventListener("blur", () => { blurs += 1; show(); });
 addEventListener("input", show);
@@ -157,6 +180,7 @@ def _shows(ctl, sid, pane, check):
         title = _page_of(tree, sid, pane).get("title") or ""
         assert title.startswith("{"), title
         states[:] = [json.loads(title)]
+        LOGS[pane] = states[0].pop("log", None)
         assert check(states[0]), title
         return True
 
@@ -586,3 +610,89 @@ def test_a_page_closes_in_a_window_behind_the_one_with_the_keyboard(launch, ui_f
     _pane_gets_the_keyboard(ctl, ui, second)
     ui.mouse_click(_row(ui, "first-row"))
     _pane_gets_the_keyboard(ctl, ui, first)
+
+
+# -- PROBE 2940: rounds of the cases that type across a close, and controls with no close
+
+
+def _round_staying(ctl, ui, sid, closing, closes):
+    test_the_page_of_one_pane_closes_and_the_page_of_the_other_keeps_the_keyboard(ctl, ui, sid, closing, closes)
+
+
+def _round_pane(ctl, ui, sid, closes):
+    test_text_typed_into_the_other_pane_loses_nothing_while_a_page_closes(ctl, ui, sid, closes)
+
+
+def _round_layer(ctl, ui, sid, layer):
+    test_a_page_closes_under_a_layer_that_keeps_the_keyboard(ctl, ui, sid, layer)
+
+
+def _one_page(ctl, ui, sid, how):
+    """One page, and nothing closes."""
+    _open(ctl, sid)
+    _page_gets_the_keyboard(ctl, ui, sid)
+    before = _shows(ctl, sid, None, lambda state: state["focused"])
+    if how == "pieces":
+        typed = _typed_across(ui, lambda: None) + _typed(ui)
+    else:
+        text = "".join([_word(), *(f"{number:x}" for number in range(PIECES))]).replace("-", "x")
+        typed = text + KEYS
+        if how == "keys":
+            ui.press(*text)
+        else:
+            ui.type_text(text)
+        ui.press(*KEYS)
+    after = _shows(ctl, sid, None, lambda state: len(state["text"]) >= len(before["text"] + typed))
+    assert after == {"text": before["text"] + typed, "focused": True, "blurs": before["blurs"]}
+
+
+ROUND_CASES = {
+    "left-control": lambda *a: _round_staying(*a, "left", "control"),
+    "left-script": lambda *a: _round_staying(*a, "left", "script"),
+    "right-control": lambda *a: _round_staying(*a, "right", "control"),
+    "right-script": lambda *a: _round_staying(*a, "right", "script"),
+    "pane-control": lambda *a: _round_pane(*a, "control"),
+    "pane-script": lambda *a: _round_pane(*a, "script"),
+    "palette": lambda *a: _round_layer(*a, _palette),
+    "dialog": lambda *a: _round_layer(*a, _dialog),
+    "one-page-pieces": lambda *a: _one_page(*a, "pieces"),
+    "one-page-batch": lambda *a: _one_page(*a, "batch"),
+    "one-page-keys": lambda *a: _one_page(*a, "keys"),
+}
+
+
+@pytest.mark.parametrize("case", list(ROUND_CASES))
+@pytest.mark.covers("behavior:pane.typing")
+def test_probe_rounds(ctl, ui, case):
+    import datetime
+    import os
+    import time
+    import traceback
+
+    now = lambda: datetime.datetime.now(datetime.UTC).strftime("%H:%M:%S.%f")
+    failed = 0
+    rounds = int(os.environ.get("PROBE_ROUNDS", "40"))
+    limit = time.monotonic() + float(os.environ.get("PROBE_LIMIT", "600"))
+    for number in range(rounds):
+        if time.monotonic() > limit:
+            break
+        LOGS.clear()
+        record = {"case": case, "round": number, "start": now(), "ok": True}
+        sid = None
+        try:
+            _window_in_front(ui)
+            sid = _cat(ctl)
+            ROUND_CASES[case](ctl, ui, sid)
+        except BaseException as error:
+            failed += 1
+            record |= {"ok": False, "error": f"{type(error).__name__}: {error}"[:1500],
+                       "at": [f"{f.name}:{f.lineno}" for f in traceback.extract_tb(error.__traceback__)][-8:]}
+            if isinstance(error, KeyboardInterrupt):
+                raise
+        finally:
+            record |= {"end": now(), "logs": dict((str(k), v) for k, v in LOGS.items())}
+            with open(os.environ["PROBE_OUT"], "a", encoding="utf-8") as out:
+                out.write(json.dumps(record) + "\n")
+            if sid:
+                ctl.request("session.close", sid)
+    assert not failed, f"{failed} rounds failed"

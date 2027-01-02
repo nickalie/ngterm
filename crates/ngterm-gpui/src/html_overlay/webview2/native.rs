@@ -596,6 +596,9 @@ impl NativeView for Native {
 
     /// Gives the web view the keyboard.
     fn focus(&self) {
+        tracing::info!("PROBE native {:?} MoveFocus, focus {:?}", self.container, unsafe {
+            GetFocus()
+        });
         let _ = self.view.focus();
     }
 
@@ -610,6 +613,12 @@ impl NativeView for Native {
         if holds(self.container) || (unsafe { GetActiveWindow() } == parent && !holds(parent)) {
             // SAFETY: the window the page is mounted in, of this thread: it is active, or it has a live child.
             unsafe { SetFocus(parent) };
+            tracing::info!(
+                "PROBE native {:?} SetFocus parent, focus was {focused:?}",
+                self.container
+            );
+        } else {
+            tracing::info!("PROBE native {:?} keeps focus {focused:?}", self.container);
         }
     }
 

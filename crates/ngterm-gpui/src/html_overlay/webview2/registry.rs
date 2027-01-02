@@ -300,8 +300,10 @@ fn run(job: Job, cx: &mut AsyncApp) {
         Job::Bury => {
             let buried = with(|registry| std::mem::take(&mut registry.graveyard));
             for (native, folder) in buried {
+                tracing::info!("PROBE bury");
                 native.focus_parent();
                 drop(native);
+                tracing::info!("PROBE buried");
                 if let Some(folder) = folder {
                     store::remove_later(folder);
                 }
