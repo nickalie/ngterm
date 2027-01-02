@@ -748,28 +748,35 @@ fn system_language() -> String {
 /// A new environment for `store`. The browser process starts with its first web view. `WEBVIEW2_USER_DATA_FOLDER` or a
 /// policy can put both browsers in one folder, where `WebView2` refuses a second set of options: the web pages' serve all.
 fn new_environment(store: &Store) -> Result<ICoreWebView2Environment, webview2_com::Error> {
-    let environment = environment_with(store, store.browser)?;
-    if store.browser == Browser::Web || keeps_folder(&environment, store) {
+    let environment = environment_at(&store.user_data, store.browser)?;
+    if store.browser == Browser::Web || has_own_folder(&environment, store) {
         return Ok(environment);
     }
-    environment_with(store, Browser::Web)
+    environment_at(&store.user_data, Browser::Web)
 }
 
-/// Whether `environment` uses the folder that `store` asked for, by its name: `WebView2` can spell the path its own way.
-fn keeps_folder(environment: &ICoreWebView2Environment, store: &Store) -> bool {
-    let folder = environment.cast::<ICoreWebView2Environment7>().and_then(|environment| {
-        // SAFETY: a COM getter on the environment's own thread, into a local.
-        string(|value| unsafe { environment.UserDataFolder(value) })
-    });
-    folder.is_ok_and(|folder| {
-        Path::new(&folder)
-            .ancestors()
-            .any(|at| at.file_name() == store.user_data.file_name())
-    })
+/// Whether `environment`, made for `store`, has a folder of its own. An override can have any path, also that of `store`,
+/// but it answers a request for another folder, here the parent, with the same one. An unreadable folder counts as shared.
+fn has_own_folder(environment: &ICoreWebView2Environment, store: &Store) -> bool {
+    let Some(Ok(other)) = store
+        .user_data
+        .parent()
+        .map(|parent| environment_at(parent, Browser::Web))
+    else {
+        return false;
+    };
+    matches!((reported_folder(environment), reported_folder(&other)), (Ok(own), Ok(other)) if own != other)
 }
 
-/// An environment on `store`'s folder with the options of `browser`.
-fn environment_with(store: &Store, browser: Browser) -> Result<ICoreWebView2Environment, webview2_com::Error> {
+/// The user data folder that `environment` uses.
+fn reported_folder(environment: &ICoreWebView2Environment) -> ComResult<String> {
+    let environment = environment.cast::<ICoreWebView2Environment7>()?;
+    // SAFETY: a COM getter on the environment's own thread, into a local.
+    string(|value| unsafe { environment.UserDataFolder(value) })
+}
+
+/// An environment on the folder `user_data` with the options of `browser`.
+fn environment_at(user_data: &Path, browser: Browser) -> Result<ICoreWebView2Environment, webview2_com::Error> {
     let (sender, answer) = std::sync::mpsc::channel();
     let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, environment| {
         let made = result.and_then(|()| environment.ok_or_else(|| E_POINTER.into()));
@@ -780,7 +787,7 @@ fn environment_with(store: &Store, browser: Browser) -> Result<ICoreWebView2Envi
     unsafe {
         CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
-            &HSTRING::from(store.user_data.as_path()),
+            &HSTRING::from(user_data),
             &ICoreWebView2EnvironmentOptions::from(options(browser)),
             &handler,
         )
