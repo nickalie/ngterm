@@ -1,5 +1,5 @@
-//! Which MSYS and Cygwin programs are in the foreground process group of their console. Windows does not know these
-//! groups: `bash` gives each job one, and tells the terminal which of them has the foreground (`tcsetpgrp`).
+//! The process groups of MSYS and Cygwin, and which of them has the foreground of its console. Windows does not know
+//! these groups: `bash` gives each job one, and tells the terminal which of them has the foreground (`tcsetpgrp`).
 //!
 //! The runtime (`msys-2.0.dll`, `cygwin1.dll`) keeps both facts in memory that its processes share. Each installation of
 //! it has an object directory of Windows, `\BaseNamedObjects\<runtime>-<key>`, and in it:
@@ -31,6 +31,7 @@ use windows_sys::Win32::Storage::FileSystem::READ_CONTROL;
 use windows_sys::Win32::System::Memory::{FILE_MAP_READ, MapViewOfFile, UnmapViewOfFile};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
+use super::MsysProcess;
 use super::windows::read_remote;
 
 /// `CYGWIN_VERSION_DLL_IDENTIFIER` and the version of the shared data, as the name of a directory starts.
@@ -50,6 +51,7 @@ mod terminal {
 /// The fields of `_pinfo`, as offsets in bytes: those after the name of the program follow its 32256 UTF-16 units.
 mod process {
     pub const PID: usize = 0;
+    pub const PARENT: usize = 8;
     pub const GROUP: usize = 24 + 2 * 32_256 + 8;
     pub const SESSION: usize = GROUP + 4;
     pub const TERMINAL: usize = GROUP + 8;
@@ -78,23 +80,28 @@ impl Consoles {
         Self(installations.flat_map(consoles_of).collect())
     }
 
-    /// Whether the Windows process `pid` is in the foreground process group of its console; `None` when it is no MSYS or
-    /// Cygwin process on one of these.
-    pub fn foreground_has(&self, pid: u32) -> Option<bool> {
-        self.0.iter().find_map(|console| console.foreground_has(pid))
+    /// The Windows process `pid`; `None` when neither MSYS nor Cygwin has it on one of these. A native program that one
+    /// of their processes started is there too.
+    pub fn process(&self, pid: u32) -> Option<MsysProcess> {
+        self.0.iter().find_map(|console| console.process(pid))
     }
 }
 
 impl Console {
-    fn foreground_has(&self, pid: u32) -> Option<bool> {
-        use process::{GROUP, PID, SESSION, TERMINAL};
+    fn process(&self, pid: u32) -> Option<MsysProcess> {
+        use process::{GROUP, PARENT, PID, SESSION, TERMINAL};
 
         let msys_pid: u32 = link_target(&self.objects, &format!("winpid.{pid}"))?.parse().ok()?;
         let record = open_section(&self.objects, &format!("cygpid.{msys_pid}"))?;
         // a program that `nohup` or `env` replaced with a native one has two Windows pids, and the record has the last
-        let [read_pid, session, device, group] = fields(&record, [PID, SESSION, TERMINAL, GROUP])?;
+        let [read_pid, parent, session, device, group] = fields(&record, [PID, PARENT, SESSION, TERMINAL, GROUP])?;
         let is_here = (read_pid, session, device) == (msys_pid, self.session, self.device);
-        is_here.then_some(group == self.foreground)
+        is_here.then_some(MsysProcess {
+            pid: msys_pid,
+            parent,
+            group,
+            has_foreground: group == self.foreground,
+        })
     }
 }
 

@@ -311,12 +311,15 @@ fn an_msys_program_in_the_background_of_git_bash_never_has_the_foreground() -> T
     Ok(())
 }
 
-/// Types `line`, which starts `sleep <background>` in the process group of the shell, then a sleep as a job.
+/// Types `line`, which starts a program in the process group of the shell, with `background` as its last argument. Then
+/// types a sleep as a job.
 #[track_caller]
 fn only_the_typed_sleep_has_the_foreground(pane: &Pane, line: &str, background: &str, typed: &str) -> TestResult {
     let is_sleep = |argv: &[String], time: &str| name(argv) == "sleep" && argv.last().is_some_and(|last| last == time);
     type_line(pane, line)?;
-    wait_process(pane, line, |argv| is_sleep(argv, background));
+    wait_process(pane, line, |argv| {
+        is_sleep(argv, background) || is_ping_to(argv, background)
+    });
     wait_at_prompt(pane, line);
     type_line(pane, &format!("sleep {typed}"))?;
     wait_for(pane, typed, || foreground(pane).filter(|argv| is_sleep(argv, typed)));
@@ -334,6 +337,54 @@ fn an_msys_program_in_the_group_of_git_bash_itself_never_has_the_foreground() ->
         only_the_typed_sleep_has_the_foreground(&pane, line, background, typed)?;
     }
     Ok(())
+}
+
+/// Windows shows that such a program comes from the shell, and gives it the process group of the shell.
+#[test]
+fn a_native_program_in_the_group_of_git_bash_itself_never_has_the_foreground() -> TestResult {
+    for (line, background, typed_sleep, typed_ping) in [
+        (
+            "exec 9> >(ping -n 600 127.61.8.1)",
+            "127.61.8.1",
+            "610741",
+            "127.61.8.2",
+        ),
+        (
+            "set +m; ping -n 600 127.61.8.3 & set -m",
+            "127.61.8.3",
+            "610742",
+            "127.61.8.4",
+        ),
+    ] {
+        let pane = start(git_bash()?.display().to_string(), &[], "$")?;
+        only_the_typed_sleep_has_the_foreground(&pane, line, background, typed_sleep)?;
+        let sleep = wait_process(&pane, typed_sleep, |argv| {
+            name(argv) == "sleep" && argv.last().is_some_and(|last| last == typed_sleep)
+        });
+        Sweeper::live().send(Signal::Kill, &[sleep.record]);
+        wait_at_prompt(&pane, "the prompt after the typed sleep");
+        type_line(&pane, &format!("ping -n 600 {typed_ping}"))?;
+        wait_foreground(&pane, typed_ping);
+        assert!(ping_to(background).is_some());
+    }
+    Ok(())
+}
+
+/// The native programs between the two shells have a record of MSYS too, but the inner `bash` is no fork of the outer one.
+#[test]
+fn an_msys_program_in_the_group_of_a_bash_below_a_native_program_never_has_the_foreground() -> TestResult {
+    let launcher = git_bash()?.with_file_name("bash.exe").display().to_string();
+    let pane = start(git_bash()?.display().to_string(), &[], "$")?;
+    type_line(&pane, &format!("PS1=in'ner#' '{launcher}' --norc"))?;
+    wait_text(&pane, "inner#");
+    only_the_typed_sleep_has_the_foreground(&pane, "exec 9> >(sleep 610751)", "610751", "610752")?;
+
+    let pane = start(git_bash()?.display().to_string(), &[], "$")?;
+    type_line(&pane, "powershell -NoLogo -NoProfile")?;
+    wait_text(&pane, "PS ");
+    type_line(&pane, &format!("$env:PS1 = 'in' + 'ner#'; & '{launcher}' --norc"))?;
+    wait_text(&pane, "inner#");
+    only_the_typed_sleep_has_the_foreground(&pane, "exec 9> >(sleep 610753)", "610753", "610754")
 }
 
 #[test]

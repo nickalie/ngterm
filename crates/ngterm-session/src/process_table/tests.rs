@@ -104,36 +104,70 @@ impl Clock {
             argv: Some(strings(argv)),
             console: Some(CONSOLE),
             group: Some(GROUP),
-            msys_foreground: None,
+            msys: None,
         }
     }
 
-    /// An MSYS shell that waits for a job, which has the foreground of the terminal.
+    /// An MSYS shell that waits for a job, which has the foreground of the terminal. A native program started it.
     fn msys_shell(self, pid: i32, parent: i32, argv: &[&str]) -> ConsoleMember {
-        in_msys_foreground(false, self.process(pid, parent, argv))
+        in_msys_group(pid, false, 1, self.process(pid, parent, argv))
     }
 
     /// An MSYS program, whose parent is gone, in the foreground of its terminal.
     fn msys_program(self, pid: i32, argv: &[&str]) -> ConsoleMember {
-        in_msys_foreground(true, self.process(pid, 999, argv))
+        in_msys_group(pid, true, 1, self.process(pid, 999, argv))
     }
 
-    /// Git Bash, and `bash` typed in PowerShell and in `bash`, whose fork is gone. The last process is the shell in use.
-    fn panes_of_msys_shells(self) -> [Vec<ConsoleMember>; 3] {
+    /// The native program `pid` that `shell` started in the process group `group`, and its parent: a fork that gave it
+    /// the record of MSYS.
+    fn native_program(self, pid: i32, shell: i32, group: i32, argv: &[&str]) -> [ConsoleMember; 2] {
+        let fork = self.process(pid - 1, shell, BASH);
+        [
+            fork,
+            in_msys_group(group, true, shell, self.process(pid, pid - 1, argv)),
+        ]
+    }
+
+    /// Git Bash, and `bash` typed in PowerShell, in `bash` (its fork is gone), and in a native program that the user
+    /// typed in `bash`: PowerShell, and the launcher `bin\bash.exe`. The last process is the shell in use.
+    fn panes_of_msys_shells(self) -> [Vec<ConsoleMember>; 5] {
         let bash = self.msys_shell(SHELL, 1, BASH);
+        let below = |native| {
+            let [fork, native] = self.native_program(12, SHELL, 12, native);
+            let inner = self.msys_shell(13, 12, BASH);
+            vec![bash.clone(), fork, out_of_msys_foreground(native), inner]
+        };
         [
             vec![bash.clone()],
             vec![self.process(SHELL, 1, PWSH), self.msys_shell(11, SHELL, BASH)],
-            vec![bash, self.msys_shell(11, 998, BASH)],
+            vec![bash.clone(), self.msys_shell(11, 998, BASH)],
+            below(PWSH),
+            below(BASH),
         ]
     }
 }
 
-fn in_msys_foreground(has_foreground: bool, member: ConsoleMember) -> ConsoleMember {
-    ConsoleMember {
-        msys_foreground: Some(has_foreground),
-        ..member
-    }
+/// `member` with an MSYS pid that is its pid.
+fn in_msys_group(group: i32, has_foreground: bool, parent: i32, member: ConsoleMember) -> ConsoleMember {
+    let [pid, parent, group] = [member.pid, parent, group].map(|id| u32::try_from(id).unwrap());
+    let msys = Some(MsysProcess {
+        pid,
+        parent,
+        group,
+        has_foreground,
+    });
+    ConsoleMember { msys, ..member }
+}
+
+fn out_of_msys_foreground(mut member: ConsoleMember) -> ConsoleMember {
+    member.msys.as_mut().unwrap().has_foreground = false;
+    member
+}
+
+/// The pane with its shell in use at the prompt, thus with the foreground of the terminal.
+fn at_the_prompt(mut pane: Vec<ConsoleMember>) -> Vec<ConsoleMember> {
+    pane.last_mut().unwrap().msys.as_mut().unwrap().has_foreground = true;
+    pane
 }
 
 fn signed(report: OwnReport) -> CommandLine {
@@ -282,16 +316,16 @@ fn an_msys_program_that_is_no_typed_job_never_has_the_foreground() {
     let clock = Clock::now();
     let none = CommandLine::default();
     for waiting in clock.panes_of_msys_shells() {
-        let background = in_msys_foreground(false, clock.process(20, 999, &["sleep", "600"]));
-        for shares_the_group in [false, true] {
-            let mut pane = waiting.clone();
-            pane.last_mut().unwrap().msys_foreground = Some(true);
-            pane.push(in_msys_foreground(shares_the_group, background.clone()));
+        let shell = waiting.last().unwrap().pid;
+        let sleep = clock.process(20, 999, &["sleep", "600"]);
+        let background = in_msys_group(20, false, 1, sleep.clone());
+        for program in [background.clone(), in_msys_group(shell, true, 1, sleep)] {
+            let pane = [at_the_prompt(waiting.clone()), vec![program]].concat();
             assert_eq!(foreground(&pane, &none), SHELL, "{pane:?}");
         }
         let window = ConsoleMember {
             console: Some(4004),
-            ..in_msys_foreground(true, clock.process(25, 998, BASH))
+            ..in_msys_group(25, true, 1, clock.process(25, 998, BASH))
         };
         let typed = clock.msys_program(30, &["sleep", "700"]);
         let pane = [&waiting[..], &[background, window, typed]].concat();
@@ -299,16 +333,54 @@ fn an_msys_program_that_is_no_typed_job_never_has_the_foreground() {
     }
 }
 
+/// `node server.js &` in a startup file, or `exec > >(node log.js)`: Windows shows its parents, and it stays in the
+/// Windows group of the shell.
+#[test]
+fn a_native_program_in_the_msys_group_of_its_shell_never_has_the_foreground() {
+    let clock = Clock::now();
+    let none = CommandLine::default();
+    for waiting in clock.panes_of_msys_shells() {
+        let shell = waiting.last().unwrap().pid;
+        let [fork, server] = clock.native_program(21, shell, shell, &["node", "server.js"]);
+        let pane = [at_the_prompt(waiting.clone()), vec![fork.clone(), server.clone()]].concat();
+        assert_eq!(foreground(&pane, &none), SHELL, "{pane:?}");
+
+        let waiting = [waiting, vec![fork, out_of_msys_foreground(server)]].concat();
+        let pane = [&waiting[..], &[clock.msys_program(30, &["vim"])]].concat();
+        assert_eq!(foreground(&pane, &none), 30, "{pane:?}");
+        let pane = [&waiting[..], &clock.native_program(41, shell, 41, &["ping"])].concat();
+        assert_eq!(foreground(&pane, &none), 41, "{pane:?}");
+    }
+}
+
+/// An MSYS process that a native program starts joins the foreground group of the terminal, thus the one of that program.
+#[test]
+fn a_typed_program_keeps_the_foreground_over_an_msys_process_in_its_group() {
+    let clock = Clock::now();
+    let none = CommandLine::default();
+    let bash = clock.msys_shell(SHELL, 1, BASH);
+    let [fork, agent] = clock.native_program(21, SHELL, 21, &["claude.exe"]);
+    let tool = in_msys_group(21, true, 1, clock.process(22, 21, &["bash.exe"]));
+    assert_eq!(foreground(&[bash.clone(), fork, agent, tool], &none), 21);
+
+    let [fork, pwsh] = clock.native_program(21, SHELL, 21, PWSH);
+    let sleep = in_msys_group(21, true, 1, clock.process(22, 21, &["sleep", "600"]));
+    assert_eq!(foreground(&[bash, fork, pwsh, sleep], &none), 22);
+}
+
 /// `(sleep 600; ls)`: the fork of the shell leads the group of the job.
 #[test]
-fn an_msys_program_in_the_group_of_a_fork_of_the_shell_has_the_foreground() {
+fn a_program_in_the_group_of_a_fork_of_the_shell_has_the_foreground() {
     let clock = Clock::now();
     let none = CommandLine::default();
     for mut pane in clock.panes_of_msys_shells() {
         let shell = pane.last().unwrap().pid;
-        pane.push(in_msys_foreground(true, clock.process(20, shell, BASH)));
-        pane.push(clock.msys_program(21, &["sleep", "600"]));
-        assert_eq!(foreground(&pane, &none), 21, "{pane:?}");
+        pane.push(in_msys_group(20, true, shell, clock.process(20, shell, BASH)));
+        let sleep = in_msys_group(20, true, 1, clock.process(22, 999, &["sleep", "600"]));
+        for job in [vec![sleep], clock.native_program(22, 20, 20, &["ping"]).to_vec()] {
+            let pane = [&pane[..], &job].concat();
+            assert_eq!(foreground(&pane, &none), 22, "{pane:?}");
+        }
     }
 }
 
@@ -347,7 +419,7 @@ fn an_msys_shell_elsewhere_gives_the_foreground_to_no_program_that_an_ended_one_
         let typed = clock.msys_shell(20, SHELL, BASH);
 
         let orphan = clock.msys_shell(20, 999, BASH);
-        let child = in_msys_foreground(true, clock.process(21, 20, &["node", "server.js"]));
+        let child = in_msys_group(21, true, 20, clock.process(21, 20, &["node", "server.js"]));
         assert_eq!(foreground(&[shell.clone(), orphan, child], &none), SHELL);
 
         let window = ConsoleMember {
