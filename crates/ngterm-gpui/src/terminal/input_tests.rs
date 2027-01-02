@@ -1271,9 +1271,9 @@ fn a_composition_shows_at_the_cursor_and_its_commit_is_typed(cx: &mut TestAppCon
     assert!(painted.contains("日本z"), "{painted}");
 }
 
+/// A terminal with the keyboard, where the input method composes "にほ".
 #[cfg(target_os = "macos")]
-#[gpui_kit::test]
-fn a_composition_is_typed_when_the_focus_leaves_and_stays_when_the_window_is_left(cx: &mut TestAppContext) {
+fn composing(cx: &mut TestAppContext) -> (Fixture<'_>, Rc<super::Shared>) {
     let mut f = fixture(cx, "stty -echo -icanon; printf 'ready\\r\\n'; exec cat", config(""));
     f.cx.update(|window, _| window.activate_window());
     f.focus();
@@ -1284,6 +1284,13 @@ fn a_composition_is_typed_when_the_focus_leaves_and_stays_when_the_window_is_lef
             view.replace_and_mark_text_in_range(None, "にほ", None, window, cx);
         });
     });
+    (f, shared)
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn a_composition_is_typed_when_the_focus_leaves_and_stays_when_the_window_is_left(cx: &mut TestAppContext) {
+    let (mut f, shared) = composing(cx);
     f.cx.deactivate_window();
     f.cx.update(|window, _| window.activate_window());
     f.cx.run_until_parked();
@@ -1298,16 +1305,7 @@ fn a_composition_is_typed_when_the_focus_leaves_and_stays_when_the_window_is_lef
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
 fn a_composition_in_a_terminal_that_holds_its_keys_is_dropped_when_the_focus_leaves(cx: &mut TestAppContext) {
-    let mut f = fixture(cx, "stty -echo -icanon; printf 'ready\\r\\n'; exec cat", config(""));
-    f.cx.update(|window, _| window.activate_window());
-    f.focus();
-    let view = f.view.clone();
-    let shared = view.read_with(f.cx, |view, _| Rc::clone(view.shared()));
-    f.cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.replace_and_mark_text_in_range(None, "にほ", None, window, cx);
-        });
-    });
+    let (mut f, shared) = composing(cx);
     let pressed = Rc::new(std::cell::Cell::new(0));
     let counted = Rc::clone(&pressed);
     shared.hold_keys(Some(KeyHold::input_key(move || counted.set(counted.get() + 1))));

@@ -649,9 +649,10 @@ impl TerminalView {
         let Some(text) = self.shared.preedit() else {
             return;
         };
-        self.shared.set_preedit(None);
-        if !text.is_empty() && !self.shared.holds_keys() {
-            self.type_text(&text);
+        if self.shared.holds_keys() {
+            self.shared.set_preedit(None);
+        } else {
+            self.commit(&text);
         }
         crate::macos::discard_marked_text(window, cx);
         cx.notify();
@@ -664,15 +665,8 @@ impl TerminalView {
         self.send_text(text);
     }
 
-    /// Text from a key press: a hold on the keys takes it first.
     fn send_text(&self, text: &str) {
-        if !text.is_empty() && !self.shared.takes_input() {
-            self.type_text(text);
-        }
-    }
-
-    fn type_text(&self, text: &str) {
-        if self.shared.is_readonly() {
+        if text.is_empty() || self.shared.takes_input() || self.shared.is_readonly() {
             return;
         }
         let Some(pane) = self.shared.pane().filter(|_| self.shared.is_realized()) else {
