@@ -69,16 +69,20 @@ jobs:
         run: |
           python -m pip install psutil
           python -u probe/stall_probe.py "$PROBE_EXE" "$(cygpath -w "$RUNNER_TEMP/probe-out")" product
-      - name: the real browser's unit tests, 5 times
+      - name: the new tests against two mutations
         if: always()
         run: |
-          failed=0
-          for n in 1 2 3 4 5; do
-            "$PROBE_EXE" html_overlay:: > "$RUNNER_TEMP/unit-$n.log" 2>&1 || { failed=1; echo "round $n FAILED"; grep -E "panicked|FAILED" "$RUNNER_TEMP/unit-$n.log"; }
-            grep "test result" "$RUNNER_TEMP/unit-$n.log"
-          done
-          grep -E "two|browser|sweeps|tracking|display_language" "$RUNNER_TEMP/unit-1.log" | grep "^test "
-          exit $failed
+          dir=crates/ngterm-gpui/src/html_overlay/webview2
+          tests="only_the_browser_of_the_web_pages_prevents_tracking only_a_web_page_runs_in_the_browser_that_prevents_tracking web_and_local_pages_keep_a_browser_each_in_an_isolated_process"
+          round() {
+            echo "=== $1"; git diff --stat
+            cargo test --locked -p ngterm-gpui --lib -- $tests 2>&1 | grep -E "^test |^error|test result|panicked" || true
+            git checkout -q -- "$dir"
+          }
+          sed -i 's/set_enable_tracking_prevention(browser == Browser::Web)/set_enable_tracking_prevention(matches!(browser, Browser::Web | Browser::Local))/' $dir/native.rs
+          round "protection on for both"
+          sed -i 's/| HtmlSource::Unreadable { .. } => Self::Local/| HtmlSource::Unreadable { .. } => Self::Web/' $dir/native_view.rs
+          round "each page in the browser of the web"
       - name: upload the measurements
         if: always()
         uses: actions/upload-artifact@v7
@@ -89,132 +93,3 @@ jobs:
             ${{ runner.temp }}/unit-*.log
           retention-days: 7
 
-  windows-build:
-    name: windows build (${{ matrix.build }})
-    runs-on: windows-2025
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - build: release
-            stage: conformance-stage
-            artifact: rust-windows-stage
-            retention: 5
-            flag: ""
-    steps: &windows-build-steps
-      - uses: actions/checkout@v7
-      - name: rust toolchain (rust-toolchain.toml), the only one installed
-        run: scripts/ci-rust-toolchain.sh
-      - name: llvm-tools (coverage)
-        if: matrix.build == 'coverage'
-        run: rustup component add llvm-tools
-      - name: cargo-llvm-cov (coverage)
-        if: matrix.build == 'coverage'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-llvm-cov@0.9.1
-      # the release build's cargo cache, under the name the unsharded job saved it; the coverage build has none
-      # (docs/development.md, CI caches)
-      - uses: Swatinem/rust-cache@v2
-        if: matrix.build == 'release'
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          shared-key: conformance-windows
-      # the vendor root the crates job's Windows leg saves on the same image, read only
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/.cache/ngterm/vendor/*
-            !~/.cache/ngterm/vendor/zig-cache-*
-            ~/.cache/ngterm/vendor/zig-cache-*/p
-          key: vendor-ngterm-windows-2025-${{ runner.arch }}-${{ hashFiles('build/pins.env', 'build/patches/ghostty-vt/**', 'scripts/lib/native.sh', 'crates/ngterm-ghostty-vt-sys/zig_build.rs', 'crates/ngterm-ghostty-vt-sys/build.rs', 'crates/ngterm-ghostty-vt-sys/lib_store.rs', 'crates/ngterm-ghostty-vt-sys/sdk.rs', 'crates/ngterm-ghostty-vt-sys/windows_sdk.ps1', '.cargo/config.toml') }}
-      - name: libghostty-vt prefix
-        run: scripts/build-ghostty-vt.sh
-      - name: terminal fonts
-        run: scripts/fetch-fonts.sh
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - name: install the suite
-        run: |
-          python -m venv .venv
-          .venv/Scripts/python.exe -m pip install -e conformance
-      - name: build and stage
-        run: conformance/tools/run-windows.sh ${{ matrix.flag }} --build-only
-      # the own profile of a program in a job that kills on close (ngterm_core::coverage::own_profile_in_killing_job),
-      # on ngterm-session, instrumented in release with run-windows.sh's target dir and settings: only this job builds
-      # ngterm-session with cfg(coverage) on Windows.
-      # Cargo uses the unchanged dependencies of the build above again, but the tests' ngterm-host feature `fakes`
-      # makes ngterm-host and the crates that use it compile again. A filter that matches no test passes, so the step
-      # also requires the one test to run.
-      - name: the own profile in a killing job (coverage)
-        if: matrix.build == 'coverage'
-        run: |
-          CARGO_TARGET_DIR="$(cygpath -w "$PWD/target/llvm-cov-target")"
-          export CARGO_TARGET_DIR
-          export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
-          eval "$(cargo llvm-cov show-env --sh)"
-          log="$RUNNER_TEMP/own-profile.log"
-          cargo test --release -p ngterm-session --test own_profile -- --exact \
-            a_program_in_a_job_that_kills_on_close_writes_a_profile_of_its_own | tee "$log"
-          grep -q "test result: ok. 1 passed" "$log"
-      # the staged tree the shards run, as a tar that keeps the modification time the live sessions' server's build
-      # id names (tools/stage-archive.sh); the release one also serves a run on a Windows VM against the same build
-      # (stage-archive.sh unpack, then run-windows.sh --stage)
-      - name: pack the stage
-        run: >-
-          conformance/tools/stage-archive.sh pack "target/${{ matrix.stage }}" "target/${{ matrix.stage }}.tar"
-      - name: upload the stage
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.artifact }}
-          path: target/${{ matrix.stage }}.tar
-          retention-days: ${{ matrix.retention }}
-          if-no-files-found: error
-
-  windows:
-    name: windows repeats (${{ matrix.part }})
-    needs: windows-build
-    runs-on: windows-2025
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - name: install the suite
-        run: |
-          python -m venv .venv
-          .venv/Scripts/python.exe -m pip install -e conformance
-      - name: download the stage
-        uses: actions/download-artifact@v8
-        with:
-          name: rust-windows-stage
-          path: target
-      - name: unpack the stage
-        run: conformance/tools/stage-archive.sh unpack target/conformance-stage.tar target/conformance-stage
-      - name: the pages of the app
-        run: |
-          mkdir -p conformance/reports
-          conformance/tools/run-windows.sh --stage "$PWD/target/conformance-stage" \
-            --out "$PWD/conformance/reports/repeat-${{ matrix.part }}" -- \
-            conformance/tests/protocol/test_config_browser.py conformance/tests/protocol/test_document_pages.py \
-            conformance/tests/ui/test_pdf_pages_ui.py conformance/tests/ui/test_text_page_clicks_ui.py \
-            conformance/tests/ui/test_html_overlay.py conformance/tests/ui/test_terminal_bindings.py \
-            conformance/tests/behaviors/test_page_restore.py conformance/tests/cli/test_document_pages_cli.py conformance/tests/protocol/test_remote_pages.py \
-            conformance/tests/protocol/test_page_loads_itself.py conformance/tests/protocol/test_page_moves.py \
-            conformance/tests/protocol/test_companions.py conformance/tests/protocol/test_overlay.py \
-            conformance/tests/behaviors/test_recent_closed.py conformance/tests/ui/test_page_input_order_ui.py || echo "exit $?"
-          cat conformance/reports/repeat-*/report.md | head -60
-      - name: upload the reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: repeats-${{ matrix.part }}
-          path: conformance/reports/
-          retention-days: 3

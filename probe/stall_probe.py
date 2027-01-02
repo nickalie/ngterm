@@ -187,7 +187,7 @@ def waits(path):
         time.sleep(0.25)
     events = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     events = events["traceEvents"] if isinstance(events, dict) else events
-    found = {"wait": [], "parse": []}
+    found = {"wait": [], "parse": [], "long": []}
     browser = [e["pid"] for e in events if e.get("name") == "thread_name" and e["args"]["name"] == "CrBrowserMain"]
     for e in events:
         if e.get("ph") == "X" and e["pid"] in browser:
@@ -196,6 +196,19 @@ def waits(path):
                 found["wait"].append(round(e["dur"] / 1000, 1))
             if "ParseTrackingListsFromDisk" in text and e["name"] == "ThreadPool_RunTask":
                 found["parse"].append(round(e["dur"] / 1000, 1))
+    main = {(e["pid"], e["tid"]) for e in events if e.get("name") == "thread_name" and e["args"]["name"] == "CrBrowserMain"}
+    starts = [e["ts"] for e in events if e.get("ts") and (e["pid"], e["tid"]) in main]
+    slices = sorted((e for e in events if e.get("ph") == "X" and (e["pid"], e["tid"]) in main), key=lambda e: e["ts"])
+    end = None
+    for e in slices:
+        at = round((e["ts"] - min(starts)) / 1000)
+        if end and e["ts"] - end > 700_000:
+            found["long"].append(f"no task for {(e['ts'] - end) / 1000:.0f} ms before {at}")
+        end = max(end or 0, e["ts"] + e.get("dur", 0))
+        args = e.get("args", {})
+        if e.get("dur", 0) > 700_000 and ("src_func" in args or "Blocking" in e["name"]):
+            found["long"].append(f"{args.get('src_func', e['name'])} {e['dur'] / 1000:.0f} ms, cpu {e.get('tdur', 0) / 1000:.0f}, at {at}")
+    found["long"] = found["long"][:6]
     return found
 
 
@@ -321,9 +334,20 @@ def main():
     random.seed(2914)
     driver = Driver()
     web = f"http://127.0.0.1:{WEB}/page"
-    for mode, rounds, limit in (("cold-all", 15, 400), ("cold-lists", 30, 300), ("warm", 60, 300)):
-        compare(driver, mode, ["local", "web", "default"], rounds, limit, address=web)
-    compare(driver, "cold-all", ["local", "web", "default"], 4, 120, trace=True, address=web)
+    for turn in range(10):
+        compare(driver, "cold-all", ["local"] * 1 + ["web"], 1, 60, trace=True, address=web)
+        compare(driver, "cold-all", ["local"], 6, 120, trace=True)
+    print("== all", flush=True)
+    for variant in ("local", "web"):
+        rows = [r for r in ROWS if r["variant"] == variant and "lost" not in r]
+        waited = [r for r in rows if r["wait"]]
+        slow = [r for r in rows if r["loaded"] > 2500]
+        print(f"   {variant}: starts with a trace {len(rows)}, with a wait for the lists {len(waited)} (95 % bound {bound(len(waited), len(rows)):.1f} %), "
+              f"with a parse of them {sum(bool(r['parse']) for r in rows)}, loaded {brief([r['loaded'] for r in rows])}, over 2.5 s {len(slow)}", flush=True)
+        for r in slow:
+            if variant == "local" or not r["wait"]:
+                print("      slow:", r["loaded"], "waits", r["wait"], "main thread", r["long"], flush=True)
+    print("   lost traces", sum("lost" in r for r in ROWS), flush=True)
     driver.process.stdin.close()
 
 
